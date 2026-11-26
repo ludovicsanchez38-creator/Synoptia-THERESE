@@ -1982,6 +1982,10 @@ ECHEC_DU_RETOUR_ARRIERE = (
     "Le retour à l'état précédent a aussi échoué : des données ont pu être "
     "perdues. Vérifie tes sauvegardes avant toute nouvelle tentative."
 )
+ECHEC_REOUVERTURE_APRES_RETOUR_ARRIERE = (
+    "Les fichiers de l'état précédent ont été remis, mais la base n'a pas pu être "
+    "rouverte. Vérifie tes sauvegardes avant toute nouvelle tentative."
+)
 
 
 def _finalize_safety_archive(
@@ -2163,6 +2167,8 @@ async def restore_backup(
     safety_included: list[str] = []
     safety_finalized = False
     safety_kept = False
+    reouverture_reussie: bool | None = None
+    accords_finalises = False
 
     def _wipe_volatile_dirs() -> None:
         # Restore PROPRE : les fichiers produits après la sauvegarde ne doivent
@@ -2192,6 +2198,18 @@ async def restore_backup(
             return True
         except Exception:
             logger.exception("Rollback du restore en échec")
+            return False
+
+    def _reprendre_les_accords_apres_echec() -> bool:
+        from app.services.consentements import terminer_restauration
+
+        try:
+            terminer_restauration()
+            return True
+        except Exception:
+            # Le journal durable continue de bloquer les envois cloud.
+            # L'échec de reprise ne doit pas masquer le résultat du retour arrière.
+            logger.exception("Reprise des accords cloud après restauration en échec")
             return False
 
     try:
@@ -2269,48 +2287,46 @@ async def restore_backup(
                     ),
                 )
             terminer_restauration()
-        except HTTPException as exc:
-            # Archive non sûre (path traversal) détectée APRÈS le wipe → rollback.
+            accords_finalises = True
+        except Exception as exc:
             await close_db()
-            retabli = _rollback()
+            fichiers_retablis = _rollback()
             kept = _finalize_safety_archive(
                 backup_dir, current_backup_name, safety_archive, password, safety_included
             )
             safety_finalized = True
-            if not retabli and isinstance(exc.detail, str):
-                # B-1203 : la vérification promet « tes données actuelles
-                # sont intactes » ; ce n'est vrai que si le rollback a réussi.
-                exc.detail = (
-                    f"{exc.detail.replace(DONNEES_INTACTES, '.')} {ECHEC_DU_RETOUR_ARRIERE}"
-                )
-            if kept and isinstance(exc.detail, str):
-                # F2 : dire aussi sur ce chemin que l'état d'avant tentative est
-                # conservé, chiffré avec la passphrase qui vient d'être saisie.
-                exc.detail = (
-                    f"{exc.detail} L'état d'avant tentative est conservé en "
-                    "sauvegarde chiffrée avec la passphrase saisie."
-                )
-            raise
-        except Exception as e:
-            await close_db()
-            retabli = _rollback()
-            kept = _finalize_safety_archive(
-                backup_dir, current_backup_name, safety_archive, password, safety_included
-            )
-            safety_finalized = True
-            suffix = (
+            reouverture_reussie = await _rouvrir_la_base_apres_restauration()
+            retour_confirme = fichiers_retablis and reouverture_reussie
+            if retour_confirme:
+                etat_du_retour = RETOUR_ARRIERE_REUSSI
+            elif fichiers_retablis:
+                etat_du_retour = ECHEC_REOUVERTURE_APRES_RETOUR_ARRIERE
+            else:
+                etat_du_retour = ECHEC_DU_RETOUR_ARRIERE
+            copie = (
                 " L'état d'avant tentative est conservé en sauvegarde chiffrée "
                 "avec la passphrase saisie."
                 if kept
                 else ""
             )
+            accords = ""
+            if reouverture_reussie and not _reprendre_les_accords_apres_echec():
+                accords = " Les envois cloud restent suspendus jusqu'à la reprise des accords."
+            if isinstance(exc, HTTPException):
+                if isinstance(exc.detail, str):
+                    # B-1203 : la copie et la réouverture doivent toutes deux
+                    # réussir avant de pouvoir dire que l'état est intact.
+                    if not retour_confirme:
+                        exc.detail = f"{exc.detail.replace(DONNEES_INTACTES, '.')} {etat_du_retour}"
+                    exc.detail += copie + accords
+                raise
             raise HTTPException(
                 status_code=500,
                 detail=(
-                    f"{message_pour_ecran(e, ou='pendant la restauration')} "
-                    f"{RETOUR_ARRIERE_REUSSI if retabli else ECHEC_DU_RETOUR_ARRIERE}{suffix}"
+                    f"{message_pour_ecran(exc, ou='pendant la restauration')} "
+                    f"{etat_du_retour}{copie}{accords}"
                 ),
-            ) from e
+            ) from exc
     finally:
         # B-1470 : la base fermée pour la restauration (ou son retour arrière)
         # n'était rouverte qu'au redémarrage : la lecture des préférences
@@ -2323,11 +2339,10 @@ async def restore_backup(
                 safety_kept = _finalize_safety_archive(
                     backup_dir, current_backup_name, safety_archive, password, safety_included
                 )
-            reouverture_reussie = await _rouvrir_la_base_apres_restauration()
-            # Réappliquer aussi après un retour arrière. En cas d'échec, le
-            # journal durable continue de bloquer tous les accords cloud.
-            from app.services.consentements import terminer_restauration
-            terminer_restauration()
+            if reouverture_reussie is None:
+                reouverture_reussie = await _rouvrir_la_base_apres_restauration()
+                if reouverture_reussie and not accords_finalises:
+                    _reprendre_les_accords_apres_echec()
             # B-1498 : la liste des connecteurs en mémoire suit le fichier remis.
             try:
                 from app.services.mcp_service import get_mcp_service

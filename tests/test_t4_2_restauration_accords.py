@@ -62,7 +62,12 @@ async def test_restauration_interrompue_bloque_et_reprend_sans_perdre_le_retrait
 
     monkeypatch.setattr(consentements, 'terminer_restauration', disque_indisponible)
     url = f"/api/data/restore/{sauvegarde.json()['backup_name']}?confirm=true"
-    assert (await client.post(url, json={'password': 'Passphrase-Test-123'})).status_code == 500
+    reponse = await client.post(url, json={'password': 'Passphrase-Test-123'})
+    assert reponse.status_code == 500
+    message = reponse.json()['message']
+    assert "Données restaurées à l'état précédent" in message
+    assert "sauvegarde chiffrée avec la passphrase saisie" in message
+    assert "Les envois cloud restent suspendus" in message
     assert not accord_valide('llm', 'openai')
 
     assert consentements.accords_courants() == []

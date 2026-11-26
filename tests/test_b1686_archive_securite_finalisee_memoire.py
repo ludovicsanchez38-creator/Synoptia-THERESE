@@ -1,6 +1,6 @@
 """B-1686 : chemin de finalisation de l'archive de sécurité, mémoire seulement.
 
-On lit l'AST du vrai finally, les deux handlers du retour arrière et l'appel
+On lit l'AST du vrai finally, le chemin du retour arrière et l'appel
 normal au finaliseur. Aucun import produit, HTTP, archive réelle, DB, clé,
 trousseau ou passphrase. Les objets archive/finaliseur sont des témoins mémoire.
 """
@@ -32,14 +32,21 @@ def calls_named(node, name):
 MAIN = next(n for n in RESTORE.body if isinstance(n, ast.Try) and n.finalbody
             and any(calls_named(x, "_rouvrir_la_base_apres_restauration")
                     for x in n.finalbody))
-INNER = next(n for n in MAIN.body if isinstance(n, ast.Try) and n.handlers
-             and isinstance(n.handlers[0].type, ast.Name)
-             and n.handlers[0].type.id == "HTTPException")
+INNER = next(n for n in MAIN.body if isinstance(n, ast.Try)
+             and any(calls_named(h, "_rollback") for h in n.handlers))
 # Conserver les initialisations et l'ordre du produit, avant ou après le fix.
-INITIALIZATIONS = [n for n in RESTORE.body if isinstance(n, ast.Assign)
-                   and RESTORE.body.index(n) < RESTORE.body.index(MAIN)
-                   and any(isinstance(t, ast.Name) and t.id in
-                           {"safety_finalized", "safety_kept"} for t in n.targets)]
+INITIALIZATIONS = [
+    n for n in RESTORE.body[:RESTORE.body.index(MAIN)]
+    if (isinstance(n, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id in {"safety_finalized", "safety_kept", "accords_finalises"}
+        for t in n.targets
+    )) or (isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+           and n.target.id == "reouverture_reussie")
+]
+REPRISE_ACCORDS = next(
+    n for n in RESTORE.body if isinstance(n, ast.FunctionDef)
+    and n.name == "_reprendre_les_accords_apres_echec"
+)
 NORMAL_AFTER = [n for n in RESTORE.body if isinstance(n, ast.Assign)
                 and any(isinstance(t, ast.Name) and t.id == "safety_kept"
                         for t in n.targets)
@@ -59,14 +66,14 @@ class RemoveProductImports(ast.NodeTransformer):
 # restent ceux du produit, dans leur ordre de contrôle réel.
 simulated_restore = ast.Expr(value=ast.Await(value=ast.Call(
     func=ast.Name(id="simuler_restauration", ctx=ast.Load()), args=[], keywords=[])))
-inner = ast.Try(body=[simulated_restore], handlers=copy.deepcopy(INNER.handlers),
+inner = ast.Try(body=[simulated_restore, copy.deepcopy(INNER.body[-1])], handlers=copy.deepcopy(INNER.handlers),
                 orelse=[], finalbody=[])
 main = ast.Try(body=[inner], handlers=[], orelse=[],
                finalbody=copy.deepcopy(MAIN.finalbody))
 function = ast.AsyncFunctionDef(
     name="chemin_finalisation_reel",
     args=ast.arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], defaults=[]),
-    body=[*copy.deepcopy(INITIALIZATIONS), main, *copy.deepcopy(NORMAL_AFTER),
+    body=[*copy.deepcopy(INITIALIZATIONS), copy.deepcopy(REPRISE_ACCORDS), main, *copy.deepcopy(NORMAL_AFTER),
           ast.Return(value=ast.Name(id="safety_kept", ctx=ast.Load()))],
     decorator_list=[], returns=None,
 )
@@ -101,7 +108,7 @@ def isolated_path(cancel_at=None, error=None, kept=True, archive_created=True,
     state = SimpleNamespace(safety_plain_present=archive_created, decrypted_temp_present=True,
                             chat_suspended=True, maintenance_active=True,
                             safety_encrypted_present=False, prior_backups_present=True)
-    reopen = AsyncMock(side_effect=asyncio.CancelledError if cancel_at == "reopen" else None)
+    reopen = AsyncMock(return_value=True, side_effect=asyncio.CancelledError if cancel_at == "reopen" else None)
     reload_mcp = AsyncMock(side_effect=asyncio.CancelledError if cancel_at == "mcp" else None)
     restore = AsyncMock(side_effect=error)
     def unlink_archive(*, missing_ok):
@@ -161,7 +168,10 @@ def isolated_path(cancel_at=None, error=None, kept=True, archive_created=True,
         ns["_finalize_safety_archive"] = finalizer
     for n in TREE.body:
         if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-            if n.targets[0].id in {"DONNEES_INTACTES", "RETOUR_ARRIERE_REUSSI", "ECHEC_DU_RETOUR_ARRIERE"}:
+            if n.targets[0].id in {
+                "DONNEES_INTACTES", "RETOUR_ARRIERE_REUSSI", "ECHEC_DU_RETOUR_ARRIERE",
+                "ECHEC_REOUVERTURE_APRES_RETOUR_ARRIERE",
+            }:
                 ns[n.targets[0].id] = ast.literal_eval(n.value)
     exec(COMPILED, ns)
     return ns["chemin_finalisation_reel"], state, finalizer, (reopen, reload_mcp)

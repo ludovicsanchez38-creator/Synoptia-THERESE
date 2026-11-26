@@ -108,6 +108,38 @@ async def test_temoin_un_rollback_reussi_remet_bien_l_etat(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_un_rollback_illisible_distingue_la_copie_de_la_reouverture(client, monkeypatch):
+    """La présence des fichiers remis ne prouve pas que la base fonctionne."""
+    data_dir = Path(settings.data_dir)
+    resp = await client.post("/api/data/backup", json={"password": PASSE})
+    assert resp.status_code == 200, resp.text
+    nom = resp.json()["backup_name"]
+    _etat_courant(data_dir)
+    vraie_extraction = data_router._safe_extractall
+    appels = []
+
+    def extraction(tar, dest):
+        appels.append(1)
+        if len(appels) == 1:
+            raise OSError(errno.ENOSPC, "Panne d'écriture simulée")
+        return vraie_extraction(tar, dest)
+
+    async def base_indisponible():
+        return False
+
+    monkeypatch.setattr(data_router, "_safe_extractall", extraction)
+    monkeypatch.setattr(data_router, "_rouvrir_la_base_apres_restauration", base_indisponible)
+    resp = await client.post(f"/api/data/restore/{nom}?confirm=true", json={"password": PASSE})
+
+    assert resp.status_code == 500, resp.text
+    assert len(appels) == 2
+    assert (data_dir / "images" / "img.png").read_bytes() == b"image-courante"
+    message = resp.json()["message"]
+    assert "les fichiers de l'état précédent ont été remis" in message.lower()
+    assert "la base n'a pas pu être rouverte" in message
+
+
+@pytest.mark.asyncio
 async def test_une_base_refusee_puis_un_rollback_en_echec_ne_dit_pas_intactes(client, monkeypatch):
     """B-1203 : régression de B-1179, la réponse disait à la fois « tes données
     actuelles sont intactes » (409 de la vérification) et « des données ont pu
