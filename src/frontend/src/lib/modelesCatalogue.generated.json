@@ -435,6 +435,10 @@
       "name": "Lingsante 3.1 Air Vl"
     },
     {
+      "id": "upstage/solar-mini-4-5",
+      "name": "Solar Mini 4.5"
+    },
+    {
       "id": "anthropic/claude-opus-4.8",
       "name": "Claude Opus 4.8"
     },

@@ -429,3 +429,42 @@ def test_le_repli_openrouter_place_lingsante_apres_sa_tete():
     assert fiche.fiches[modele].context_window == 131_072
     assert fiche.fiches[modele].limite_sortie_fournisseur == 32_768
     assert TOKEN_PRICES[modele] == {'input': .06, 'output': .18}
+
+
+def test_le_repli_openrouter_inclut_solar_mini_apres_les_modeles_recommandes():
+    from app.services import modeles_catalogue as catalogue
+
+    modele = "upstage/solar-mini-4-5"
+    openrouter = catalogue.CATALOGUE["openrouter"]
+    assert openrouter.modeles[:3] == (
+        "anthropic/claude-sonnet-4.6", "inclusionai/lingsante-3.1-air-vl", modele,
+    )
+    fiche = openrouter.fiches[modele]
+    assert fiche.context_window == 524_288
+    assert fiche.limite_sortie_fournisseur == 131_072
+    assert fiche.effort is None
+    assert catalogue.catalogue_pour_interface()["openrouter"][2]["id"] == modele
+
+
+@pytest.mark.parametrize(
+    ("jour", "entree", "sortie"),
+    [(2, 0.01, 0.04), (3, 0.10, 0.40)],
+)
+def test_solar_mini_revient_au_tarif_affiche_a_la_fin_de_la_preversion(
+    monkeypatch, jour, entree, sortie,
+):
+    from datetime import datetime
+
+    from app.services import token_tracker
+
+    class Horloge(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, jour, tzinfo=tz)
+
+    monkeypatch.setattr(token_tracker, "datetime", Horloge)
+    traceur = token_tracker.TokenTracker()
+    modele = "upstage/solar-mini-4-5"
+    assert traceur.tarif_connu(modele)
+    assert traceur.estimate_cost(modele, 1_000_000, 0) == entree
+    assert traceur.estimate_cost(modele, 0, 1_000_000) == sortie

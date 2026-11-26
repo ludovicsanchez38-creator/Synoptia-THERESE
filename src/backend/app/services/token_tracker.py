@@ -235,6 +235,8 @@ TOKEN_PRICES = {
     "hf:zai-org/GLM-4.7-Flash": {"input": 0.10, "output": 0.50},
     # https://openrouter.ai/inclusionai/lingsante-3.1-air-vl, 26/11/2026.
     "inclusionai/lingsante-3.1-air-vl": {"input": 0.06, "output": 0.18},
+    # Prix affiché hors remise de préversion chez OpenRouter.
+    "upstage/solar-mini-4-5": {"input": 0.10, "output": 0.40},
     # Ollama (local, no cost) + fallback
     "default": {"input": 0.0, "output": 0.0},
 }
@@ -347,6 +349,18 @@ BASCULES_TARIF: dict[str, BasculeTarif] = {
 # au 20 octobre 2026 à 00 h UTC exclu (quatorze jours). À revérifier sur
 # le tarif publié au basculement. Les montants soldés ne changent pas.
 PROMOTIONS: dict[str, PromotionTarif] = {
+    "upstage/solar-mini-4-5": PromotionTarif(
+        entree=0.01,
+        sortie=0.04,
+        debut=date(2026, 11, 24),
+        fin=date(2026, 12, 3),
+        source="https://console.upstage.ai/docs/models/solar-mini-4-5-preview",
+        hypothese=True,
+        lecture=(
+            "Le fournisseur unique Upstage date la fin de sa préversion au 3 décembre. "
+            "Le calcul suit la date UTC. Vérifier la bascule sur la grille OpenRouter."
+        ),
+    ),
     "mistral-large-4": PromotionTarif(
         entree=0.68,
         sortie=2.09,
