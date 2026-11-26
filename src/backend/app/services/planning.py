@@ -420,6 +420,8 @@ def _edge_weight(
 ) -> Fraction:
     predecessor_duration = durations[dependency.predecessor_task_id]
     successor_duration = durations[dependency.successor_task_id]
+    if dependency.kind == "finish_start" and dependency.lag_minutes == 0:
+        return predecessor_duration
     lag = Fraction(dependency.lag_minutes)
     if dependency.kind == "finish_start":
         return predecessor_duration + lag
@@ -669,6 +671,7 @@ def calculate_schedule(
     incoming: dict[str, list[PlanningDependencyInput]] = {
         task.id: [] for task in tasks
     }
+    poids = {dependency: _edge_weight(dependency, durations) for dependency in usable_dependencies}
     for dependency in usable_dependencies:
         incoming[dependency.successor_task_id].append(dependency)
     for edges in incoming.values():
@@ -680,9 +683,7 @@ def calculate_schedule(
         best = lower_bounds[task_id]
         chosen: str | None = None
         for dependency in incoming[task_id]:
-            candidate = earliest[dependency.predecessor_task_id] + _edge_weight(
-                dependency, durations
-            )
+            candidate = earliest[dependency.predecessor_task_id] + poids[dependency]
             if candidate > best or (
                 candidate == best
                 and (
@@ -733,7 +734,7 @@ def calculate_schedule(
             latest[task_id] = min(
                 latest[task_id],
                 latest[dependency.successor_task_id]
-                - _edge_weight(dependency, durations),
+                - poids[dependency],
             )
         if latest[task_id] < earliest[task_id]:
             errors.append(

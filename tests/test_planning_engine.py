@@ -237,3 +237,28 @@ def test_1000_taches_et_5000_dependances_restent_sous_une_seconde():
     assert result.state == "complete"
     assert result.project_duration_minutes == 1000
     assert elapsed < 1.0, f"calcul en {elapsed:.3f} s"
+
+
+def test_les_passes_du_graphe_reutilisent_le_poids_de_chaque_dependance(monkeypatch):
+    from collections import Counter
+
+    from app.services import planning
+
+    poids = planning._edge_weight
+    calculs = Counter()
+
+    def compter(dependance, durees):
+        calculs[dependance] += 1
+        return poids(dependance, durees)
+
+    monkeypatch.setattr(planning, '_edge_weight', compter)
+    dependances = [edge('A', 'B', lag=15), edge('A', 'C'), edge('B', 'C')]
+    resultat = calculate_schedule(
+        [task('A', 30), task('B', 20), task('C', 10)],
+        dependances,
+        starts_at=MONDAY_9,
+    )
+
+    assert resultat.state == 'complete'
+    assert resultat.project_duration_minutes == 75
+    assert calculs == Counter(dependances)
