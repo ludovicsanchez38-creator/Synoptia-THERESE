@@ -1680,9 +1680,14 @@ async def _list_calendar_events(
                 )
             return f"Aucun événement dans {periode}. {etat_sync} N'invente AUCUN autre événement."
 
-        lines = ([etat_sync] if etat_sync else []) + [
+        lines = [etat_sync] if etat_sync else []
+        if isinstance(calendrier, Calendar) and cal_id and cal_id in (calendrier.id, calendrier.remote_id):
+            nom_calendrier = " ".join(calendrier.summary.split())
+            if nom_calendrier:
+                lines.append(f"Calendrier consulté « {nom_calendrier} ».")
+        lines.extend([
             f"**{len(events)} événement(s) dans {periode} :**\n", *avertissements,
-        ]
+        ])
         for event in events:
             if event.all_day:
                 date_str = event.start.strftime("%d/%m/%Y") if event.start else ""
@@ -1700,8 +1705,8 @@ async def _list_calendar_events(
                 f"- **{date_str} {time_str}** - {event.summary}{location_str}{attendees_str}"
             )
 
-        # B-104 : titre, lieu et participants d'un evenement sont ecrits par un
-        # TIERS (une invitation vient de l'exterieur). Meme traitement que les
+        # B-104 : titre, lieu, participants et nom de l'agenda peuvent venir
+        # d'un tiers. Meme traitement que les
         # quatre voisins : enveloppe + neutralisation des marqueurs forges. Les
         # messages d'absence et d'erreur restent hors enveloppe : nos phrases.
         from app.services.prompt_security import get_prompt_security

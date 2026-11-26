@@ -44,6 +44,7 @@ async def test_occurrence_creee_par_api_independante_du_courrier(client, db_sess
     resultat = await _list_calendar_events(_periode(), db_session)
     assert "26/10/2026 10:00-11:00" in resultat, resultat
     assert "Revue veille subventions" in resultat
+    assert "Calendrier consulté « Mon calendrier »." in resultat
     assert "19/10" not in resultat
     assert "02/11" not in resultat
     distant.assert_not_awaited()
@@ -64,6 +65,8 @@ async def test_selection_non_principale_et_bornes_exclusives(db_session):
     poser_ecran(email_account_id="courrier", calendar_id="local")
     resultat = await _list_calendar_events(_periode(), db_session)
     assert "dedans" in resultat, resultat
+    assert "Calendrier consulté « Mon calendrier »." in resultat
+    assert "Calendrier consulté « Principal »." not in resultat
     assert all(nom not in resultat for nom in ("avant", "ailleurs", "— fin")), resultat
 
 
