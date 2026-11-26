@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { open } from '@tauri-apps/plugin-shell';
+import { isTauri } from '../../lib/utils';
 import { Button } from '../ui/Button';
 
 export function GuidePremierServiceIA({ provider, serviceConfigure, onRetest, retesting = false }: {
@@ -10,7 +11,8 @@ export function GuidePremierServiceIA({ provider, serviceConfigure, onRetest, re
 }) {
   const [erreur, setErreur] = useState<string | null>(null);
   function lien(href: string, texte: ReactNode) {
-    return <a href={href} className="text-accent-cyan-ink underline" onClick={(event) => {
+    return <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent-cyan-ink underline" onClick={(event) => {
+      if (!isTauri()) return;
       event.preventDefault();
       setErreur(null);
       void open(href).catch(() => setErreur('Le navigateur n’a pas pu s’ouvrir. Réessaie.'));
