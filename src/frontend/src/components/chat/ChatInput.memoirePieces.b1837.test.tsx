@@ -21,6 +21,18 @@ const apiMocks = vi.hoisted(() => ({
   createConversation: vi.fn().mockResolvedValue({ id: 'conv-serveur', title: 'Nouvelle conversation' }),
 }));
 
+const cheminPiece = vi.hoisted(() => '/travail/preuve.pdf');
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn().mockResolvedValue(cheminPiece) }));
+vi.mock('../../lib/utils', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/utils')>(),
+  isTauri: () => true,
+}));
+vi.mock('../../services/api/config', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../services/api/config')>(),
+  getWorkingDirectory: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock('../../services/api', () => ({
   ...apiMocks,
   ApiError: class ApiError extends Error {
@@ -77,16 +89,15 @@ describe('B-1837 : l’accord mémoire garde les pièces jointes', () => {
       }
     })());
 
-    const { container } = render(<ChatInput />);
+    render(<ChatInput />);
     const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(fileInput, { target: { files: [new File(['contenu'], 'preuve.pdf', { type: 'application/pdf' })] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Joindre un fichier' }));
     expect(await screen.findByText('Prêt')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'Analyse cette preuve' } });
     fireEvent.click(screen.getByTestId('chat-send-btn'));
 
     await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1));
-    expect(apiMocks.streamMessage.mock.calls[0][0]).toMatchObject({ file_paths: ['preuve.pdf'] });
+    expect(apiMocks.streamMessage.mock.calls[0][0]).toMatchObject({ file_paths: [cheminPiece] });
     await waitFor(() => expect(input).toHaveValue('Analyse cette preuve'));
     expect(screen.getByLabelText('Pièces jointes')).toHaveTextContent('Prêt');
 
@@ -94,7 +105,7 @@ describe('B-1837 : l’accord mémoire garde les pièces jointes', () => {
     await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(2));
     expect(apiMocks.streamMessage.mock.calls[1][0]).toMatchObject({
       resume_message_id: 'source-serveur',
-      file_paths: ['preuve.pdf'],
+      file_paths: [cheminPiece],
     });
     expect(useChatStore.getState().currentConversation()?.messages.filter((m) => m.role === 'user')).toHaveLength(1);
   });

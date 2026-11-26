@@ -46,12 +46,12 @@ import { copyToWorkingDirectory } from '../../services/api/files';
 import { streamMessage, streamDeepResearch, indexFile, cancelGeneration, annulerTraitement, ApiError, getLLMConfig, setLLMConfig, type LLMProvider } from '../../services/api';
 import type { StreamChunk } from '../../services/api/chat';
 import { useAutosave } from '../../hooks/useAutosave';
-import { cn } from '../../lib/utils';
+import { cn, isTauri } from '../../lib/utils';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import { estModeleOllamaCloud, FOURNISSEUR_OLLAMA_CLOUD, fournisseurDAccord } from '../../lib/ollamaCloud';
 import { effortRetireParLesOutils } from '../../lib/effortOpenAI';
 import { PLACEHOLDER_COMPOSEUR } from '../../lib/etabli';
-import { ACCEPT_FICHIERS, FILTRES_SELECTEUR } from '../../lib/formatsIndexables';
+import { FILTRES_SELECTEUR } from '../../lib/formatsIndexables';
 import {
   CLOUD_CONSENT_REVOKED_EVENT,
   grantCloudConsent,
@@ -203,7 +203,6 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const envoiEnPreparationRef = useRef(false);
   const generationEnCoursRef = useRef<string | null>(null);
   const annulationEnVolRef = useRef<Promise<unknown> | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const showKeyboardHints = useAccessibilityStore((state) => state.showKeyboardHints);
 
   const {
@@ -476,25 +475,17 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     setAttachedFiles((current) => current.filter((_, currentIndex) => currentIndex !== index));
   }, [cancelIndexation]);
 
-  // Handle browser file input change (fallback when Tauri dialog unavailable)
-  const handleBrowserFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    const files: DroppedFile[] = Array.from(fileList).map((f) => ({
-      path: f.name,
-      name: f.name,
-      size: f.size,
-      mimeType: f.type,
-    }));
-    handleFilesDropped(files);
-    // Reset input so the same file can be re-selected
-    e.target.value = '';
-  }, [handleFilesDropped]);
+  const [avisSelecteurFichier, setAvisSelecteurFichier] = useState<string | null>(null);
 
-  // Open file picker (Tauri dialog or browser fallback)
   const handleAttachClick = useCallback(async () => {
     if (isDisabled) return;
+    // L’indexation du chat demande un chemin accessible au moteur.
+    if (!isTauri()) {
+      setAvisSelecteurFichier('Pour joindre un fichier au chat, ouvre l’application de bureau THÉRÈSE. Dans le navigateur, tu peux ajouter un fichier à un projet.');
+      return;
+    }
 
+    setAvisSelecteurFichier(null);
     try {
       const dossier = await getWorkingDirectory().catch(() => null);
       const selected = await open({
@@ -524,8 +515,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         handleFilesDropped(files);
       }
     } catch {
-      // Tauri dialog not available (browser mode) - fallback to input[type=file]
-      fileInputRef.current?.click();
+      setAvisSelecteurFichier('Impossible d’ouvrir le sélecteur de fichiers. Réessaie ou dépose le fichier dans le chat.');
     }
   }, [isDisabled, handleFilesDropped]);
 
@@ -1814,15 +1804,19 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         </div>
       )}
 
-      {/* Hidden file input (browser fallback) */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        className="hidden"
-        accept={ACCEPT_FICHIERS}
-        onChange={handleBrowserFileChange}
-      />
+      {avisSelecteurFichier && (
+        <div className="mt-2 flex items-center gap-2 rounded-md border border-border bg-surface-elevated px-3">
+          <p role="status" className="flex-1 py-2 text-sm text-text">{avisSelecteurFichier}</p>
+          <button
+            type="button"
+            onClick={() => setAvisSelecteurFichier(null)}
+            aria-label="Fermer l’information sur les pièces jointes"
+            className="flex size-11 shrink-0 items-center justify-center text-text-muted hover:text-text"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
 
       {/* Hints + indicateur sauvegarde */}
       <div className="flex items-center justify-center gap-4 mt-2">

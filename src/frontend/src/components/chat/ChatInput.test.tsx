@@ -18,6 +18,18 @@ const apiMocks = vi.hoisted(() => ({
   indexFile: vi.fn(),
   createConversation: vi.fn().mockResolvedValue({ id: 'conv-serveur', title: 'Nouvelle conversation' }),
 }));
+const ouvrirLeSelecteur = vi.hoisted(() => vi.fn());
+const navigateur = vi.hoisted(() => ({ bureau: false }));
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: ouvrirLeSelecteur }));
+vi.mock('../../lib/utils', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/utils')>(),
+  isTauri: () => navigateur.bureau,
+}));
+vi.mock('../../services/api/config', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../services/api/config')>(),
+  getWorkingDirectory: vi.fn().mockResolvedValue(null),
+}));
 
 vi.mock('../../services/api', () => ({
   ...apiMocks,
@@ -44,6 +56,8 @@ vi.mock('./VoiceDictationButton', () => ({
 describe('ChatInput sans modèle', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    ouvrirLeSelecteur.mockReset();
+    navigateur.bureau = false;
     apiMocks.getLLMConfig.mockResolvedValue({
       provider: 'ollama',
       model: 'gemma4-tia:latest',
@@ -141,6 +155,47 @@ describe('ChatInput sans modèle', () => {
     expect(screen.queryByText('Micro indisponible')).not.toBeInTheDocument();
   });
 
+  it('explique où déposer un fichier quand le chat est ouvert dans un navigateur', async () => {
+    apiMocks.getLLMConfig.mockResolvedValue({
+      provider: 'ollama', model: 'gemma4-tia:latest',
+      available_models: ['gemma4-tia:latest'], available: true,
+    });
+    const { container } = render(<ChatInput />);
+    const message = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    fireEvent.change(message, { target: { value: 'Voici mon message' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Joindre un fichier' }));
+
+    expect(screen.getByText(/application de bureau THÉRÈSE/)).toHaveTextContent(/ajouter un fichier à un projet/i);
+    expect(ouvrirLeSelecteur).not.toHaveBeenCalled();
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    expect(apiMocks.indexFile).not.toHaveBeenCalled();
+    expect(screen.getByTestId('chat-send-btn')).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer l’information sur les pièces jointes' }));
+    expect(screen.queryByText(/application de bureau THÉRÈSE/)).not.toBeInTheDocument();
+  });
+
+  it('explique une erreur du sélecteur de bureau et permet de le rouvrir', async () => {
+    apiMocks.getLLMConfig.mockResolvedValue({
+      provider: 'ollama', model: 'gemma4-tia:latest',
+      available_models: ['gemma4-tia:latest'], available: true,
+    });
+    navigateur.bureau = true;
+    ouvrirLeSelecteur.mockRejectedValueOnce(new Error('Sélecteur indisponible')).mockResolvedValueOnce(null);
+    render(<ChatInput />);
+    await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    const joindre = screen.getByRole('button', { name: 'Joindre un fichier' });
+
+    fireEvent.click(joindre);
+    expect(await screen.findByText(/Impossible d’ouvrir le sélecteur de fichiers/)).toBeInTheDocument();
+    expect(apiMocks.indexFile).not.toHaveBeenCalled();
+
+    fireEvent.click(joindre);
+    await waitFor(() => expect(ouvrirLeSelecteur).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Impossible d’ouvrir le sélecteur de fichiers/)).not.toBeInTheDocument();
+    expect(apiMocks.indexFile).not.toHaveBeenCalled();
+  });
+
   it('masque immédiatement les indications de raccourcis selon le réglage d’accessibilité', async () => {
     apiMocks.getLLMConfig.mockResolvedValue({
       provider: 'ollama', model: 'gemma4-tia:latest',
@@ -197,12 +252,14 @@ describe('ChatInput sans modèle', () => {
       available_models: ['gemma4-tia:latest'], available: true,
     });
     apiMocks.indexFile.mockRejectedValueOnce(new Error('Index corrompu'));
-    const { container } = render(<ChatInput />);
+    navigateur.bureau = true;
+    ouvrirLeSelecteur.mockResolvedValue('/travail/audit.pdf');
+    render(<ChatInput />);
     const messageInput = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(fileInput, { target: { files: [new File(['contenu'], 'audit.pdf', { type: 'application/pdf' })] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Joindre un fichier' }));
 
     expect(await screen.findByText('Échec')).toBeInTheDocument();
+    expect(apiMocks.indexFile).toHaveBeenCalledWith('/travail/audit.pdf', expect.any(AbortSignal), undefined, true);
     expect(screen.getByRole('alert')).toHaveTextContent('Échec');
     fireEvent.change(messageInput, { target: { value: 'Analyse ce document' } });
     expect(screen.getByTestId('chat-send-btn')).toBeDisabled();
@@ -246,10 +303,11 @@ describe('ChatInput sans modèle', () => {
       throw new Error('Réseau interrompu');
     })());
 
-    const { container } = render(<ChatInput />);
+    navigateur.bureau = true;
+    ouvrirLeSelecteur.mockResolvedValue('/travail/preuve.pdf');
+    render(<ChatInput />);
     const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(fileInput, { target: { files: [new File(['contenu'], 'preuve.pdf', { type: 'application/pdf' })] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Joindre un fichier' }));
     expect(await screen.findByText('Prêt')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'Analyse cette preuve' } });
 

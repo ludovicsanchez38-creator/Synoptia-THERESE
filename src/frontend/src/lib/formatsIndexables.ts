@@ -65,6 +65,3 @@ export const FILTRES_SELECTEUR = [
   { name: 'Configuration et données', extensions: CONFIGURATION.map((e) => e.slice(1)) },
   { name: 'Code source', extensions: CODE.map((e) => e.slice(1)) },
 ] as const;
-
-/** Valeur de l'attribut `accept` d'un `<input type="file">`. */
-export const ACCEPT_FICHIERS = EXTENSIONS_INDEXABLES.join(',');

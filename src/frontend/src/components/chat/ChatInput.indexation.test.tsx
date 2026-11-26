@@ -28,6 +28,10 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock('../../services/api/config', () => ({ getWorkingDirectory: apiMocks.getWorkingDirectory }));
 vi.mock('../../services/api/files', () => ({ copyToWorkingDirectory: apiMocks.copyToWorkingDirectory }));
+vi.mock('../../lib/utils', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/utils')>(),
+  isTauri: () => true,
+}));
 
 const dropMock = vi.hoisted(() => ({ onDrop: null as null | ((files: unknown[]) => Promise<void>) }));
 
