@@ -91,7 +91,7 @@ export async function uploadProjectFile(
 
   if (!response.ok) {
     const data = await response.json().catch(() => null);
-    const message = data?.detail || `Erreur ${response.status}`;
+    const message = data?.detail || data?.message || `Erreur ${response.status}`;
     throw new ApiError(response.status, response.statusText, message);
   }
 

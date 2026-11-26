@@ -494,11 +494,16 @@ async def _ecrire_et_consigner(
     if items:
         try:
             await get_qdrant_service().async_add_memories(items)
-        except Exception:
+        except Exception as exc:
             # Les anciens fragments viennent d'être retirés : l'index est
             # vide. Le consigner avant de propager, sinon la base
             # promettrait un contenu introuvable.
             await _consigner_resultat(file_id, 0, datetime.now(UTC))
+            if isinstance(exc, OSError):
+                raise HTTPException(
+                    status_code=503,
+                    detail="L’indexation est indisponible. Les fichiers déjà déposés restent sur ce poste.",
+                ) from exc
             raise
         logger.info(f"Indexed {len(items)} chunks for file {file_name}")
         chunk_count = len(items)

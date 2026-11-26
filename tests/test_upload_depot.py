@@ -95,3 +95,34 @@ async def test_upload_refuse_avant_d_ecrire_un_fichier_trop_gros(
     )
     assert resp.status_code == 413
     assert not dest.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('nom', [
+    'note.md', 'contrat.txt', 'pièces.md', 'livraison finale.txt', 'cap-01.md',
+    'CHECKLIST.md', 'plan.v2.txt', 'préparation.md', 'essai (2).txt', 'facture-test.md',
+])
+async def test_depot_explique_l_indisponibilite_de_l_indexation(client, monkeypatch, nom):
+    from unittest.mock import AsyncMock, Mock
+
+    from app.services import indexation
+
+    qdrant = Mock()
+    qdrant.async_add_memories = AsyncMock(side_effect=OSError('modèle local absent du cache'))
+    monkeypatch.setattr(indexation, 'get_qdrant_service', lambda: qdrant)
+    projet = await client.post('/api/memory/projects', json={'name': 'Dépôt hors ligne'})
+    identifiant = projet.json()['id']
+
+    reponse = await client.post(
+        '/api/files/upload',
+        files={'file': (nom, b'Note de recette pour un projet fictif.', 'text/plain')},
+        data={'project_id': identifiant},
+        headers={'Origin': 'http://localhost:1420'},
+    )
+
+    assert reponse.status_code == 503, reponse.text
+    assert reponse.headers['access-control-allow-origin'] == 'http://localhost:1420'
+    assert 'indexation' in reponse.text.lower()
+    assert 'déposé' in reponse.text
+    assert 'absent du cache' not in reponse.text
+    assert (settings.data_dir / 'projects' / identifiant / 'files' / nom).exists()
