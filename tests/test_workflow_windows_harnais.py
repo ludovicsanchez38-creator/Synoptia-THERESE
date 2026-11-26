@@ -36,7 +36,7 @@ def test_le_backend_autonome_est_execute_directement_une_seule_fois():
 def test_la_suite_principale_ecarte_seulement_la_reexecution_runtime():
     commande_principale = _commandes_pytest()[1]
 
-    assert '-k "not test_le_dossier_src_backend_tests_tient_seul"' in commande_principale
+    assert '-k "not test_le_dossier_src_backend_tests_tient_seul and ($FILTRE_DU_LOT)"' in commande_principale
     assert "--ignore=tests/e2e" in commande_principale
 
 
@@ -75,3 +75,24 @@ def test_les_deux_racines_tournent_dans_des_jobs_paralleles_et_bornes():
     assert etape_autonome["timeout-minutes"] == 22
     assert etape_autonome["timeout-minutes"] < jobs["backend-autonomous-windows"]["timeout-minutes"] == 25
     assert "--timeout=60" in etape_autonome["run"]
+
+
+def test_la_suite_principale_repartit_les_tests_en_deux_partitions_complementaires():
+    contenu = yaml.safe_load(WORKFLOW.read_text(encoding='utf-8'))
+    suite = contenu['jobs']['backend-tests-windows']
+    strategy = suite['strategy']
+    assert strategy['fail-fast'] is False
+    lots = strategy['matrix']['include']
+    assert [lot['filtre'] for lot in lots] == [
+        '(test_b or test_r)', 'not (test_b or test_r)',
+    ]
+    commande = _commandes_pytest()[1]
+    assert 'and ($FILTRE_DU_LOT)' in commande
+    assert '--timeout=60' in commande
+    assert '${{ matrix.lot }}' in _nom_artifact_suite_principale(suite)
+    etape = next(e for e in suite['steps'] if 'pytest' in e.get('name', ''))
+    assert etape['timeout-minutes'] == 38
+
+
+def _nom_artifact_suite_principale(suite):
+    return next(e['with']['name'] for e in suite['steps'] if e.get('uses') == 'actions/upload-artifact@v4')

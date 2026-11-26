@@ -78,8 +78,18 @@ jobs:
           retention-days: 14
 
   backend-tests-windows:
-    name: Suite principale (Windows)
+    name: Suite principale (Windows, lot ${{ matrix.lot }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Deux filtres complémentaires. Les groupes de la première ligne
+          # pèsent environ la moitié de la durée mesurée sur le banc Linux.
+          - lot: 1
+            filtre: '(test_b or test_r)'
+          - lot: 2
+            filtre: 'not (test_b or test_r)'
     # 26/09/2026 : 4 100 tests ; sous charge (plusieurs runs en parallèle),
     # l'étape pytest a coupé à 26 min, à 97 % et sans un rouge (8cf82c1b).
     timeout-minutes: 44
@@ -113,7 +123,9 @@ jobs:
         # exclu : la racine est exécutée directement dans le job parallèle
         # backend-autonomous-windows. Ses collectes fichier par fichier restent
         # actives dans cette passe.
-        run: uv run pytest tests/ --ignore=tests/e2e -q --timeout=60 -p no:cacheprovider -k "not test_le_dossier_src_backend_tests_tient_seul" --junit-xml=junit-windows.xml
+        env:
+          FILTRE_DU_LOT: ${{ matrix.filtre }}
+        run: uv run pytest tests/ --ignore=tests/e2e -q --timeout=60 -p no:cacheprovider -k "not test_le_dossier_src_backend_tests_tient_seul and ($FILTRE_DU_LOT)" --junit-xml=junit-windows.xml
         timeout-minutes: 38
 
       - name: Bilan des échecs de la suite principale
@@ -144,6 +156,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: junit-windows-main
+          name: junit-windows-main-${{ matrix.lot }}
           path: junit-windows.xml
           retention-days: 14
