@@ -31,6 +31,9 @@ from icalendar import vDate, vDatetime
 logger = logging.getLogger(__name__)
 
 
+def fenetre_caldav_par_defaut(maintenant: datetime) -> tuple[datetime, datetime]:
+    return maintenant - timedelta(days=30), maintenant + timedelta(days=365)
+
 
 def _alarme(minutes_avant: int) -> IAlarm:
     """Un VALARM d'affichage `minutes_avant` minutes avant l'événement (B-481)."""
@@ -212,16 +215,9 @@ class CalDAVProvider(CalendarProvider):
             if not cal:
                 raise ValueError(f"Calendar {calendar_id} not found")
 
-            # Set default time range
-            if not time_min:
-                time_min_dt = datetime.now(UTC) - timedelta(days=30)
-            else:
-                time_min_dt = time_min
-
-            if not time_max:
-                time_max_dt = datetime.now(UTC) + timedelta(days=365)
-            else:
-                time_max_dt = time_max
+            debut, fin = fenetre_caldav_par_defaut(datetime.now(UTC))
+            time_min_dt = time_min or debut
+            time_max_dt = time_max or fin
 
             # Search events
             events = cal.date_search(

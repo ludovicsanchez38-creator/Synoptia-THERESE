@@ -54,3 +54,36 @@ async def test_setup_puis_sync_sans_compte_importe_les_evenements(client, db_ses
     calendrier = await db_session.get(Calendar, identifiant)
     assert calendrier.synced_at is not None and calendrier.sync_status == 'idle'
     assert len(serveur_caldav[0]) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("nombre", [0, 1, 2, 32, 249, 250, 251, 252, 499, 501])
+async def test_sync_importe_aussi_la_derniere_page_caldav(client, db_session, monkeypatch, nombre):
+    debut = datetime.now(UTC).replace(microsecond=0)
+    distants = []
+    for i in range(nombre):
+        start = debut + timedelta(hours=i)
+        end = start + timedelta(minutes=30)
+        distants.append(SimpleNamespace(data=(
+            'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n'
+            f'UID:page-{i:03d}\r\nSUMMARY:Rendez-vous de recette {i:03d}\r\n'
+            f'DTSTART:{start:%Y%m%dT%H%M%SZ}\r\nDTEND:{end:%Y%m%dT%H%M%SZ}\r\n'
+            'END:VEVENT\r\nEND:VCALENDAR\r\n'
+        )))
+    distant = SimpleNamespace(
+        id='agenda-distant-pagination', url='http://127.0.0.1:9/dav/pages/',
+        name='Agenda fictif paginé', date_search=lambda **_: distants,
+    )
+    principal = SimpleNamespace(calendars=lambda: [distant])
+    monkeypatch.setattr(CalDAVProvider, '_get_principal', lambda self: principal)
+    identifiant = await setup(client)
+
+    sync = await client.post('/api/calendar/sync')
+    assert sync.status_code == 200, sync.text
+    assert sync.json()['events_synced'] == nombre
+    copies = (await db_session.execute(
+        select(CalendarEvent).where(CalendarEvent.calendar_id == identifiant)
+    )).scalars().all()
+    assert {copie.summary for copie in copies} == {
+        f'Rendez-vous de recette {i:03d}' for i in range(nombre)
+    }

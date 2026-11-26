@@ -39,6 +39,7 @@ from app.services.calendar.base_provider import (
     allday_end_to_wire,
     id_occurrence,
 )
+from app.services.calendar.caldav_provider import fenetre_caldav_par_defaut
 from app.services.calendar.provider_factory import (
     get_calendar_provider,
     list_caldav_presets,
@@ -1898,16 +1899,24 @@ async def sync_calendar(
         calendars_count = len(calendars_result)
 
         total_events = 0
+        debut, fin = fenetre_caldav_par_defaut(datetime.now(UTC))
         for calendar in calendars_result:
+            # La lecture bornée collecte toutes les pages avant d'enregistrer
+            # l'état de synchronisation et de renouveler le cache CalDAV.
+            caldav = calendar.provider == "caldav"
             try:
                 events_result = await list_events(
                     calendar_id=calendar.id,
                     account_id=account_id,
+                    time_min=debut.isoformat() if caldav else None,
+                    time_max=fin.isoformat() if caldav else None,
                     max_results=250,
                     session=session,
                 )
             except Exception as exc:
-                if calendar.provider != "caldav":
+                if not caldav or (
+                    isinstance(exc, HTTPException) and exc.status_code == 409
+                ):
                     raise
                 logger.error("Synchronisation CalDAV échouée pour %s : %s", calendar.id, exc)
                 raise HTTPException(status_code=502, detail=(
