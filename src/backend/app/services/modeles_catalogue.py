@@ -112,7 +112,6 @@ _CONTEXTES_SYNTHETIC = {
     "syn:large:text": 524_288,
     "syn:small:text": 196_608,
     "syn:large:vision": 524_288,
-    "syn:small:vision": 524_288,
     "hf:moonshotai/Kimi-K3.1-Pro": 524_288,
     "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017": 524_288,
     "hf:zai-org/GLM-5.3": 524_288,
@@ -121,6 +120,13 @@ _CONTEXTES_SYNTHETIC = {
     "hf:openai/gpt-oss-120b": 131_072,
     "hf:zai-org/GLM-4.7-Flash": 196_608,
 }
+# https://api.synthetic.new/openai/v1/models, relevé du 26/11/2026.
+_INKLING_SYNTHETIC = "hf:thinkingmachines/Inkling-2-Mini"
+_FICHE_INKLING_SYNTHETIC = FicheModele(
+    effort={"low": "low", "medium": "medium", "xhigh": "xhigh", "max": "xhigh"},
+    context_window=1_024_000,
+    limite_sortie_fournisseur=65_536,
+)
 _LIBELLES_ALIAS_SYNTHETIC = {
     "syn:large:text": "Grand modèle texte (Synthetic)",
     "syn:small:text": "Petit modèle texte (Synthetic)",
@@ -439,6 +445,7 @@ CATALOGUE: dict[str, FicheFournisseur] = {
         context_window=131_072,
         modeles=(
             "syn:large:text",
+            _INKLING_SYNTHETIC,
             "syn:small:text",
             "syn:large:vision",
             "syn:small:vision",
@@ -451,12 +458,16 @@ CATALOGUE: dict[str, FicheFournisseur] = {
             "hf:zai-org/GLM-4.7-Flash",
         ),
         fiches={
-            modele: FicheModele(
-                effort={"low": "low", "medium": "medium", "high": "high", "max": "high"},
-                context_window=contexte,
-                limite_sortie_fournisseur=65_536,
-            )
-            for modele, contexte in _CONTEXTES_SYNTHETIC.items()
+            **{
+                modele: FicheModele(
+                    effort={"low": "low", "medium": "medium", "high": "high", "max": "high"},
+                    context_window=contexte,
+                    limite_sortie_fournisseur=65_536,
+                )
+                for modele, contexte in _CONTEXTES_SYNTHETIC.items()
+            },
+            _INKLING_SYNTHETIC: _FICHE_INKLING_SYNTHETIC,
+            "syn:small:vision": _FICHE_INKLING_SYNTHETIC,
         },
     ),
     "perplexity": FicheFournisseur(
@@ -471,10 +482,16 @@ CATALOGUE: dict[str, FicheFournisseur] = {
         context_window=200000,
         # Découverte dynamique - cette liste n'est que le repli.
         modeles=(
-            "anthropic/claude-sonnet-4.6", "anthropic/claude-opus-4.8",
+            "anthropic/claude-sonnet-4.6", "inclusionai/lingsante-3.1-air-vl",
+            "anthropic/claude-opus-4.8",
             "openai/gpt-5.5", "google/gemini-3.1-pro-preview",
             "google/gemini-3.5-flash", "meta-llama/llama-4-maverick",
         ),
+        fiches={
+            "inclusionai/lingsante-3.1-air-vl": FicheModele(
+                context_window=131_072, limite_sortie_fournisseur=32_768,
+            ),
+        },
     ),
     "ollama": FicheFournisseur(
         provider=LLMProvider.OLLAMA,

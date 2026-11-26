@@ -223,7 +223,9 @@ TOKEN_PRICES = {
     "syn:large:text": {"input": 0.60, "output": 1.20},
     "syn:small:text": {"input": 0.10, "output": 0.50},
     "syn:large:vision": {"input": 2.00, "output": 10.00},
-    "syn:small:vision": {"input": 0.60, "output": 1.20},
+    # L’alias a changé de modèle chez Synthetic depuis le relevé du 24/11.
+    "syn:small:vision": {"input": 0.08, "output": 0.40},
+    "hf:thinkingmachines/Inkling-2-Mini": {"input": 0.08, "output": 0.40},
     "hf:moonshotai/Kimi-K3.1-Pro": {"input": 2.00, "output": 10.00},
     "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017": {"input": 0.60, "output": 1.20},
     "hf:zai-org/GLM-5.3": {"input": 1.40, "output": 4.40},
@@ -231,6 +233,8 @@ TOKEN_PRICES = {
     "hf:Qwen/Qwen3.8-27B": {"input": 0.45, "output": 2.20},
     "hf:openai/gpt-oss-120b": {"input": 0.10, "output": 0.10},
     "hf:zai-org/GLM-4.7-Flash": {"input": 0.10, "output": 0.50},
+    # https://openrouter.ai/inclusionai/lingsante-3.1-air-vl, 26/11/2026.
+    "inclusionai/lingsante-3.1-air-vl": {"input": 0.06, "output": 0.18},
     # Ollama (local, no cost) + fallback
     "default": {"input": 0.0, "output": 0.0},
 }

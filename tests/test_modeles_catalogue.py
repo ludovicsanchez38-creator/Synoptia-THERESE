@@ -417,3 +417,15 @@ def test_deepseek_tres_eleve_suit_le_niveau_high_documente(modele):
     corps = fournisseur._build_request_body([{"role": "user", "content": "Bonjour"}])
 
     assert corps["reasoning_effort"] == "high"
+
+
+def test_le_repli_openrouter_place_lingsante_apres_sa_tete():
+    from app.services import modeles_catalogue as catalogue
+    from app.services.token_tracker import TOKEN_PRICES
+
+    modele = 'inclusionai/lingsante-3.1-air-vl'
+    fiche = catalogue.CATALOGUE['openrouter']
+    assert fiche.modeles[:2] == ('anthropic/claude-sonnet-4.6', modele)
+    assert fiche.fiches[modele].context_window == 131_072
+    assert fiche.fiches[modele].limite_sortie_fournisseur == 32_768
+    assert TOKEN_PRICES[modele] == {'input': .06, 'output': .18}

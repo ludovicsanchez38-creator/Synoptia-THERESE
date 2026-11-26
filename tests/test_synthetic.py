@@ -143,7 +143,8 @@ async def test_synthetic_replie_son_catalogue_si_le_service_ne_repond_pas(client
 
     assert liste.status_code == 200
     assert liste.json()["models"][0] == ALIAS
-    assert len([m for m in liste.json()["models"] if m.startswith("hf:")]) == 7
+    assert liste.json()["models"][1] == "hf:thinkingmachines/Inkling-2-Mini"
+    assert len([m for m in liste.json()["models"] if m.startswith("hf:")]) == 8
 
 
 @pytest.mark.asyncio
@@ -171,3 +172,19 @@ async def test_synthetic_utilise_la_base_declaree_sans_essayer_un_autre_endpoint
     assert urls == [f"{(base or API).rstrip('/')}/chat/completions"]
     attendu = "text" if statut == 200 else "error"
     assert flux[0].type == attendu
+
+
+def test_inkling_et_son_alias_reprennent_la_fiche_synthetic():
+    from app.services import modeles_catalogue as catalogue
+    from app.services.token_tracker import TOKEN_PRICES
+
+    modele = 'hf:thinkingmachines/Inkling-2-Mini'
+    alias = 'syn:small:vision'
+    fiche = catalogue.CATALOGUE['synthetic']
+    assert fiche.modeles[:2] == ('syn:large:text', modele)
+    for identifiant in (modele, alias):
+        specification = fiche.fiches[identifiant]
+        assert specification.context_window == 1_024_000
+        assert specification.limite_sortie_fournisseur == 65_536
+        assert catalogue.resoudre_effort(identifiant, 'xhigh') == 'xhigh'
+        assert TOKEN_PRICES[identifiant] == {'input': .08, 'output': .40}
