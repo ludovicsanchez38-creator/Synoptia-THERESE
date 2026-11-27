@@ -99,11 +99,17 @@ export function useAbandonDeSaisie({
   // B-1009 : `monte` écarte le faux démontage du double montage de StrictMode,
   // qui déplaçait le focus sur le premier contrôle du panneau.
   const monte = useRef(false);
+  const declencheurRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     monte.current = true;
     const actif = document.activeElement;
-    const declencheur = actif instanceof HTMLElement && actif !== document.body ? actif : null;
-    const panneau = racineSaisie.current?.parentElement?.closest<HTMLElement>(
+    const racine = racineSaisie.current;
+    // StrictMode rejoue l'effet alors que le premier champ a déjà le focus.
+    if (actif instanceof HTMLElement && actif !== document.body && !racine?.contains(actif)) {
+      declencheurRef.current = actif;
+    }
+    const declencheur = declencheurRef.current;
+    const panneau = racine?.parentElement?.closest<HTMLElement>(
       '[role="dialog"], [data-testid="tasks-panel"], [data-testid="calendar-panel"], [data-embedded-view]',
     ) ?? null;
     return () => {

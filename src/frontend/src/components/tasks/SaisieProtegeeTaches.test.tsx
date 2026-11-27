@@ -98,10 +98,11 @@ describe('B-989 : « Nouvelle tâche » pendant une modification', () => {
 describe('B-995 et B-996 : la question se dit, et le focus ne se perd pas', () => {
   beforeEach(() => { mockListTasks.mockResolvedValue([]); });
 
-  async function ouvrirUneSaisie() {
+  async function ouvrirUneSaisie(modeStrict = false) {
     poser([], null);
     useTaskStore.setState({ isTaskFormOpen: false } as never);
-    render(<TasksPanel isOpen onClose={() => {}} standalone />);
+    const panneau = <TasksPanel isOpen onClose={() => {}} standalone />;
+    render(modeStrict ? <StrictMode>{panneau}</StrictMode> : panneau);
     const nouvelle = await screen.findByRole('button', { name: /Nouvelle tâche/ });
     nouvelle.focus();
     await act(async () => { fireEvent.click(nouvelle); });
@@ -129,6 +130,13 @@ describe('B-995 et B-996 : la question se dit, et le focus ne se perd pas', () =
     await waitFor(() => expect(screen.getByRole('button', { name: /Nouvelle tâche/ })).toHaveFocus());
     expect(document.body).not.toHaveFocus();
     expect(nouvelle.isConnected).toBe(true);
+  });
+
+  it('n-B-020 : garde le déclencheur malgré la remise en place des effets en mode strict', async () => {
+    const nouvelle = await ouvrirUneSaisie(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Retour' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Abandonner' })); });
+    await waitFor(() => expect(nouvelle).toHaveFocus());
   });
 });
 
