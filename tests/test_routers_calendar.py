@@ -498,6 +498,38 @@ class TestEventsUpdate:
         assert data["location"] == "Salle B"
 
     @pytest.mark.asyncio
+    async def test_remplacer_une_journee_entiere_par_un_creneau_local(
+        self, client: AsyncClient, sample_event_all_day
+    ):
+        cal = await _create_local_calendar(client)
+        event = await _create_event_on_calendar(client, cal["id"], sample_event_all_day)
+        assert event["all_day"] is True
+        date = event["start_date"]
+        url = f"/api/calendar/events/{event['id']}?calendar_id={cal['id']}"
+        response = await client.put(
+            url,
+            json={
+                "start_datetime": f"{date}T10:15:00",
+                "end_datetime": f"{date}T11:45:00",
+                "timezone": "Europe/Paris",
+            },
+        )
+        assert_response_ok(response)
+        modifications = response.json()
+        assert modifications["all_day"] is False
+        assert modifications["start_date"] is None
+        assert modifications["end_date"] is None
+        assert modifications["start_datetime"].startswith(f"{date}T10:15:00")
+        assert modifications["end_datetime"].startswith(f"{date}T11:45:00")
+
+        relecture = await client.get(url)
+        assert_response_ok(relecture)
+        relu = relecture.json()
+        assert relu["all_day"] is False
+        assert relu["start_datetime"].startswith(f"{date}T10:15:00")
+        assert relu["end_datetime"].startswith(f"{date}T11:45:00")
+
+    @pytest.mark.asyncio
     async def test_update_event_google_requires_account(self, client: AsyncClient):
         """PUT /api/calendar/events/{id} - should require account_id for Google.
 

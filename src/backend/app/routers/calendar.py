@@ -1465,6 +1465,10 @@ async def update_event(
             end = datetime.strptime(request.end_date, "%Y-%m-%d").date()
             all_day = True
 
+        # Deux horaires permettent de sortir du mode « toute la journée ».
+        if request.start_datetime and request.end_datetime:
+            all_day = False
+
         # B-455 (05/09/2026) : aucune garde de cohérence à la mise à jour. Une
         # fin avant le début ou un participant sans adresse passaient en 200 et
         # se retrouvaient en base. La fenêtre se vérifie au point de fusion,
