@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import type { Task } from '../../services/api';
@@ -64,6 +64,16 @@ const afficherLesFiltres = () =>
   fireEvent.click(screen.getByRole('button', { name: 'Filtrer les tâches' }));
 const boutonEnregistrer = { name: /^Enregistrer$/ };
 
+function lectureDifferee() {
+  let resoudre!: (taches: Task[]) => void;
+  let rejeter!: (erreur: Error) => void;
+  const promesse = new Promise<Task[]>((resolve, reject) => {
+    resoudre = resolve;
+    rejeter = reject;
+  });
+  return { promesse, resoudre, rejeter };
+}
+
 it.each([
   ['étiquette', 'client', 'Tags', ''],
   ['statut', 'todo', 'Statut', 'in_progress'],
@@ -110,4 +120,55 @@ it('une création hors filtre reste accessible en retirant le filtre', async () 
 
   fireEvent.change(selecteur, { target: { value: '' } });
   expect(await screen.findByRole('button', { name: 'Ouvrir la tâche Vérifier le stock' })).toBeInTheDocument();
+});
+
+it('garde le dernier résultat quand une ancienne lecture arrive après lui', async () => {
+  const ancienne = lectureDifferee();
+  render(<TasksPanel standalone />);
+  await screen.findByRole('button', { name: 'Ouvrir la tâche Envoyer la maquette' });
+  afficherLesFiltres();
+  const filtre = screen.getByRole('combobox', { name: 'Filtrer par statut' });
+  api.listTasks.mockReturnValueOnce(ancienne.promesse).mockResolvedValueOnce([
+    { ...tache, title: 'Valider la maquette', status: 'done' },
+  ]);
+
+  fireEvent.change(filtre, { target: { value: 'todo' } });
+  fireEvent.change(filtre, { target: { value: 'done' } });
+  expect(await screen.findByRole('button', { name: 'Ouvrir la tâche Valider la maquette' })).toBeInTheDocument();
+  await act(async () => ancienne.resoudre([tache]));
+
+  expect(filtre).toHaveValue('done');
+  expect(screen.queryByRole('button', { name: 'Ouvrir la tâche Envoyer la maquette' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Ouvrir la tâche Valider la maquette' })).toBeInTheDocument();
+});
+
+it('ignore l’échec d’un rafraîchissement dépassé par un nouveau filtre', async () => {
+  const ancienne = lectureDifferee();
+  render(<TasksPanel standalone />);
+  await screen.findByRole('button', { name: 'Ouvrir la tâche Envoyer la maquette' });
+  afficherLesFiltres();
+  const rafraichir = screen.getByRole('button', { name: 'Rafraîchir les tâches' });
+  api.listTasks.mockReturnValueOnce(ancienne.promesse);
+  fireEvent.click(rafraichir);
+  expect(rafraichir).toHaveAttribute('aria-busy', 'true');
+
+  const filtre = screen.getByRole('combobox', { name: 'Filtrer par priorité' });
+  fireEvent.change(filtre, { target: { value: 'low' } });
+  await waitFor(() => expect(useTaskStore.getState().tasks).toEqual([]));
+  await act(async () => ancienne.rejeter(new Error('Ancienne lecture en échec')));
+
+  expect(screen.queryByText(/Impossible de rafraîchir les tâches/)).toBeNull();
+  expect(screen.queryByText(/Liste relue à/)).toBeNull();
+  expect(rafraichir).toHaveAttribute('aria-busy', 'false');
+});
+
+it('ignore une lecture encore en cours à la fermeture du panneau', async () => {
+  const ancienne = lectureDifferee();
+  api.listTasks.mockReturnValueOnce(ancienne.promesse);
+  const panneau = render(<TasksPanel isOpen />);
+  expect(api.listTasks).toHaveBeenCalledOnce();
+  panneau.rerender(<TasksPanel isOpen={false} />);
+  await act(async () => ancienne.resoudre([tache]));
+
+  expect(useTaskStore.getState().tasks).toEqual([]);
 });

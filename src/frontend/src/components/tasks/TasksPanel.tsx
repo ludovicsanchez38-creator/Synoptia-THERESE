@@ -9,7 +9,7 @@
  * primitives du lot 1. Mêmes données, mêmes états, mêmes destinations.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Plus, RefreshCw, Filter, AlertCircle } from 'lucide-react';
 import { useContactsStore } from '../../stores/contactsStore';
@@ -112,6 +112,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
   const [loading, setLoading] = useState(!hasCachedTasks);
   const [listeIncomplete, setListeIncomplete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lectureCourante = useRef(0);
   // P-148 : un filtre de projet (posé par « Voir les tâches » d'un projet)
   // déplie les filtres ; replié, il filtrait la liste sans le dire.
   const [showFilters, setShowFilters] = useState(() => Boolean(filterProjectId));
@@ -142,11 +143,12 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
 
   const effectiveOpen = standalone || isOpen;
 
-  // Load tasks on mount
+  // À la fermeture ou au changement de filtre, la lecture précédente
+  // ne peut plus modifier la liste du panneau.
   useEffect(() => {
-    if (effectiveOpen) {
-      loadTasks();
-    }
+    if (!effectiveOpen) return;
+    void loadTasks();
+    return () => { lectureCourante.current += 1; };
   }, [effectiveOpen, filterStatus, filterPriority, filterProjectId, filterTag]);
 
   // P-151 : la ligne et la carte nomment la personne liée ; le carnet doit
@@ -200,15 +202,10 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
   const [relectureEnCours, setRelectureEnCours] = useState(false);
   const [relueA, setRelueA] = useState<string | null>(null);
 
-  async function rafraichir() {
-    setRelectureEnCours(true);
-    setRelueA(null);
-    const reussie = await loadTasks();
-    setRelectureEnCours(false);
-    if (reussie) setRelueA(new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
-  }
-
-  async function loadTasks(): Promise<boolean> {
+  async function loadTasks(rafraichissement = false): Promise<void> {
+    const lecture = ++lectureCourante.current;
+    setRelectureEnCours(rafraichissement);
+    if (rafraichissement) setRelueA(null);
     if (!hasCachedTasks) setLoading(true);
     setError(null);
 
@@ -219,6 +216,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
       if (filterProjectId) params.project_id = filterProjectId;
 
       const result = await api.listTasks(params);
+      if (lecture !== lectureCourante.current) return;
       // Revue P-148, constat 10 : une seule page est lue. Au plafond, la
       // liste est peut-être tronquée, et la vue le dit.
       setListeIncomplete(result.length >= api.PLAFOND_TACHES);
@@ -229,15 +227,20 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
         ? result.filter((t) => (t.tags ?? []).includes(filterTag))
         : result;
       setTasks(visible);
-      return true;
+      if (rafraichissement) {
+        setRelueA(new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
+      }
     } catch (err: any) {
+      if (lecture !== lectureCourante.current) return;
       console.error('Failed to load tasks:', err);
       // B-532 : un échec de rechargement se dit même avec une liste en cache,
       // qui peut être périmée.
       setError(hasCachedTasks ? 'Impossible de rafraîchir les tâches : la liste affichée peut être périmée.' : 'Impossible de charger les tâches');
-      return false;
     } finally {
-      setLoading(false);
+      if (lecture === lectureCourante.current) {
+        setLoading(false);
+        setRelectureEnCours(false);
+      }
     }
   }
 
@@ -299,7 +302,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
           aria-label="Rafraîchir les tâches"
           aria-busy={relectureEnCours}
           disabled={relectureEnCours}
-          onClick={() => void rafraichir()}
+          onClick={() => void loadTasks(true)}
         >
           <RefreshCw className={`h-[18px] w-[18px] ${relectureEnCours ? 'animate-spin' : ''}`} />
         </Button>
