@@ -35,15 +35,16 @@ export interface CreateTaskRequest {
 
 export interface UpdateTaskRequest {
   title?: string;
-  description?: string;
+  /** Un champ facultatif transmis à null est effacé. */
+  description?: string | null;
   status?: string;
   priority?: string;
-  due_date?: string;
+  due_date?: string | null;
   /** P-150 : null détache la tâche du projet. */
   project_id?: string | null;
   /** null retire la personne liée. */
   contact_id?: string | null;
-  tags?: string[];
+  tags?: string[] | null;
 }
 
 /**

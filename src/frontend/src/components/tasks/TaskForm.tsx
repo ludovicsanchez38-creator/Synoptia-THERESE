@@ -166,14 +166,14 @@ export function TaskForm() {
         // Update existing task
         const request: api.UpdateTaskRequest = {
           title,
-          description: description || undefined,
+          description: description || null,
           status,
           priority,
-          due_date: dueDate ? `${dueDate}T00:00:00Z` : undefined,
+          due_date: dueDate ? `${dueDate}T00:00:00Z` : null,
           // P-150 : « Aucun » détache la tâche du projet.
           project_id: projectId || null,
           contact_id: contactId || null,
-          tags: tags.length > 0 ? tags : undefined,
+          tags: tags.length > 0 ? tags : null,
         };
 
         const updated = await api.updateTask(currentTaskId, request);
