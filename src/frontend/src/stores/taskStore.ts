@@ -72,6 +72,14 @@ export interface FiltresRetires {
   recherche: string | null;
 }
 
+function correspondAuxFiltres(tache: Task, etat: TaskStore): boolean {
+  const { filterStatus, filterPriority, filterProjectId, filterTag } = etat;
+  return (!filterStatus || tache.status === filterStatus)
+    && (!filterPriority || tache.priority === filterPriority)
+    && (!filterProjectId || tache.project_id === filterProjectId)
+    && (!filterTag || tache.tags?.includes(filterTag) === true);
+}
+
 export const useTaskStore = create<TaskStore>()(
   persist(
     (set) => ({
@@ -80,15 +88,19 @@ export const useTaskStore = create<TaskStore>()(
       currentTaskId: null,
       setTasks: (tasks) => set({ tasks }),
       setCurrentTask: (taskId) => set({ currentTaskId: taskId }),
+      // Le panneau charge une liste déjà filtrée. Les mutations locales
+      // appliquent les mêmes critères aux réponses du moteur.
       addTask: (task) =>
-        set((state) => ({
-          tasks: [...state.tasks, task],
-        })),
+        set((state) => correspondAuxFiltres(task, state)
+          ? { tasks: [...state.tasks, task] }
+          : state),
       updateTask: (taskId, updates) =>
         set((state) => ({
-          tasks: state.tasks.map((t) =>
-            t.id === taskId ? { ...t, ...updates } : t
-          ),
+          tasks: state.tasks.flatMap((task) => {
+            if (task.id !== taskId) return [task];
+            const actualisee = { ...task, ...updates };
+            return correspondAuxFiltres(actualisee, state) ? [actualisee] : [];
+          }),
         })),
       removeTask: (taskId) =>
         set((state) => ({
