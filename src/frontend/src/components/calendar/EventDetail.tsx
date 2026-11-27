@@ -24,6 +24,7 @@ import { Etiquette } from '../ui/Etiquette';
 import * as api from '../../services/api';
 import { Spinner } from '../ui/Spinner';
 import { pushEscapeHandler } from '../../lib/escapeStack';
+import { isPastCalendarEvent, parseLocalDateKey } from '../../lib/civilDate';
 
 export function EventDetail() {
   const { calendars, events, currentEventId, setCurrentEvent, setIsEventFormOpen, removeEvent } =
@@ -81,10 +82,10 @@ export function EventDetail() {
     );
   }
 
-  const startDate = event.all_day
-    ? new Date(event.start_date!)
+  const startDate = event.all_day && event.start_date
+    ? parseLocalDateKey(event.start_date)
     : new Date(event.start_datetime!);
-  const endDate = event.all_day ? new Date(event.end_date!) : new Date(event.end_datetime!);
+  const endDate = new Date(event.end_datetime!);
 
   return (
     <div className="h-full flex flex-col">
@@ -135,7 +136,7 @@ export function EventDetail() {
           className="mb-3"
           onClick={() => window.dispatchEvent(new CustomEvent('therese:preparer-seance', { detail: { evenement: event } }))}
         >
-          {endDate.getTime() < Date.now() ? 'Compte rendu de la séance' : 'Préparer la séance'}
+          {isPastCalendarEvent(event) ? 'Compte rendu de la séance' : 'Préparer la séance'}
         </Button>
 
         {/* Status : sans la garde, tout rendez-vous confirmé sortait « Annulé ». */}

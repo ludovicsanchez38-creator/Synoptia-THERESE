@@ -32,7 +32,10 @@ describe('P-117 : depuis l’Agenda, la séance mène à sa préparation ou à s
     window.addEventListener('therese:preparer-seance', ecouter);
     useEmailStore.setState({ currentAccountId: null });
   });
-  afterEach(() => window.removeEventListener('therese:preparer-seance', ecouter));
+  afterEach(() => {
+    window.removeEventListener('therese:preparer-seance', ecouter);
+    vi.useRealTimers();
+  });
 
   it('séance passée : « Compte rendu de la séance » demande le parcours sur cette séance', () => {
     const passee = seance(-3);
@@ -50,5 +53,24 @@ describe('P-117 : depuis l’Agenda, la séance mène à sa préparation ou à s
 
     expect(screen.getByRole('button', { name: 'Préparer la séance' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Compte rendu de la séance' })).toBeNull();
+  });
+
+  it.each<[string, Date, string]>([
+    ['pendant la dernière journée', new Date(2026, 10, 27, 16, 30), 'Préparer la séance'],
+    ['au début du jour suivant', new Date(2026, 10, 28), 'Compte rendu de la séance'],
+  ])('une séance sur plusieurs jours %s garde sa date civile et la bonne action', (_cas, maintenant, action) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(maintenant);
+    const evenement = {
+      id: 'e1', calendar_id: 'cal-1', summary: 'Séance Hélène', description: null,
+      location: null, start_datetime: null, end_datetime: null,
+      start_date: '2026-11-25', end_date: '2026-11-27', all_day: true,
+      attendees: [], recurrence: null, status: 'confirmed', synced_at: '2026-11-25T00:00:00Z',
+    };
+    useCalendarStore.setState({ events: [evenement], currentEventId: 'e1', isEventFormOpen: false, draftEvent: {} });
+    render(<EventDetail />);
+
+    expect(screen.getByRole('button', { name: action })).toBeInTheDocument();
+    expect(screen.getByText('mercredi 25 novembre 2026')).toBeInTheDocument();
   });
 });

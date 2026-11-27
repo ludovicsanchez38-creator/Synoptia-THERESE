@@ -23,6 +23,7 @@ import {
 } from './usePrototypeMeetingData';
 import { Spinner } from '../ui/Spinner';
 import { libelleTypeActivite, presenterActivite } from '../../lib/activitesCrm';
+import { isPastCalendarEvent, parseLocalDateKey } from '../../lib/civilDate';
 import { libelleDEtape } from '../crm/pipelineEtapes';
 
 function libelleEvenementsCharges(n: number, incomplete?: boolean): string {
@@ -39,7 +40,9 @@ function StateShell({ children }: { children: ReactNode }) {
 function eventDateValue(event: CalendarEvent): Date | null {
   const value = event.start_datetime || event.start_date;
   if (!value) return null;
-  const date = new Date(value);
+  const date = event.all_day && event.start_date
+    ? parseLocalDateKey(event.start_date)
+    : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
@@ -351,8 +354,7 @@ function EventPreparation({
   // P-117 (Claire, cycle 13) : l'action d'après séance était la dernière
   // section, trouvée par hasard. Elle dit ce qu'elle est, et vient en premier
   // quand la séance est passée.
-  const finDeSeance = event.end_datetime ? new Date(event.end_datetime) : event.end_date ? new Date(`${event.end_date}T23:59:59`) : null;
-  const seancePassee = finDeSeance !== null && finDeSeance.getTime() < Date.now();
+  const seancePassee = isPastCalendarEvent(event);
   const compteRendu = (
         <section className="rounded-md border border-border bg-surface p-4">
           <div className="flex items-center gap-2"><FileText className="h-4 w-4 text-domaine-factures" /><h3 className="text-sm font-bold text-text">Après la séance : compte rendu</h3></div>

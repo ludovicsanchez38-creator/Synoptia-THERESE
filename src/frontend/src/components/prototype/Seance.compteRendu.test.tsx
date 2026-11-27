@@ -6,7 +6,7 @@
  * séance passée le compte rendu vient en premier, sous un nom qui le dit.
  */
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Calendar, CalendarEvent, Contact } from '../../services/api';
 import { ACTIONS_ETABLI } from '../../lib/etabli';
 import { MeetingWorkspaceCanvas } from './MeetingConversationCard';
@@ -50,6 +50,8 @@ function ordreDesSections(): string[] {
 }
 
 describe('P-117 : le verbe dit ce qu’il ouvre, le compte rendu se trouve', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('le premier verbe de l’établi est « Écrire un e-mail »', () => {
     expect(ACTIONS_ETABLI.find((a) => a.id === 'email')?.label).toBe('Écrire un e-mail');
   });
@@ -63,5 +65,19 @@ describe('P-117 : le verbe dit ce qu’il ouvre, le compte rendu se trouve', () 
   it('séance à venir : la préparation reste en premier', () => {
     rendre(seance(new Date(Date.now() + 24 * 3_600_000)));
     expect(ordreDesSections()).toEqual(['Points à vérifier', 'Après la séance : compte rendu']);
+  });
+
+  it('séance sur toute la journée : le dernier instant reste consacré à la préparation', () => {
+    const maintenant = new Date(2026, 10, 27, 23, 59, 59, 999);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(maintenant);
+    rendre({
+      ...seance(maintenant),
+      all_day: true, start_datetime: null, end_datetime: null,
+      start_date: '2026-11-27', end_date: '2026-11-27',
+    });
+
+    expect(ordreDesSections()).toEqual(['Points à vérifier', 'Après la séance : compte rendu']);
+    expect(screen.getByText('ven. 27 nov.')).toBeInTheDocument();
   });
 });

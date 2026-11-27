@@ -66,6 +66,14 @@ interface EvenementCivil {
   end_datetime?: string | null;
 }
 
+/** Un rendez-vous sur toute la journée reste en cours jusqu'à la fin de son dernier jour civil. */
+export function isPastCalendarEvent(evenement: EvenementCivil, now: Date = new Date()): boolean {
+  if (evenement.end_date && (evenement.all_day || !evenement.end_datetime)) {
+    return evenement.end_date < localDateKey(now);
+  }
+  return Boolean(evenement.end_datetime && new Date(evenement.end_datetime).getTime() < now.getTime());
+}
+
 /** B-379 : toutes les clés de jour qu'un événement occupe. Une journée entière
  * couvre [start_date, end_date] (fin INCLUSIVE dans l'application, cf.
  * BUG-144) ; un rendez-vous horodaté garde sa clé de début (la grille le
