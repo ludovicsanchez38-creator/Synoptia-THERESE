@@ -234,9 +234,10 @@ export function EventForm() {
           // Update existing event
           const request: api.UpdateEventRequest = {
             summary,
-            description: description || undefined,
-            location: location || undefined,
-            attendees: attendees.length > 0 ? attendees : undefined,
+            // Une valeur vidée doit être transmise explicitement pour être effacée.
+            description: description || (event?.description ? '' : undefined),
+            location: location || (event?.location ? '' : undefined),
+            attendees: attendees.length > 0 || event?.attendees?.length ? attendees : undefined,
           };
 
           if (allDay) {

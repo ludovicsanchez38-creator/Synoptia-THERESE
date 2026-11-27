@@ -129,6 +129,40 @@ describe('EventForm - confirmation 0.40', () => {
       'event-1', expect.anything(), 'calendar-1', undefined,
     ));
   });
+
+  it.each(['local', 'google', 'caldav'])('transmet les champs effacés en modifiant un rendez-vous %s', async (provider) => {
+    seedCalendar(existingEvent, provider);
+    render(<PrototypeExternalActionConfirmationProvider><EventForm /></PrototypeExternalActionConfirmationProvider>);
+    fireEvent.change(await screen.findByDisplayValue('Manosque'), { target: { value: '' } });
+    fireEvent.change(screen.getByDisplayValue('Contexte initial'), { target: { value: '' } });
+    fireEvent.change(screen.getByDisplayValue('invite@example.fr'), { target: { value: ' , , ' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer la modification' }));
+
+    await waitFor(() => expect(updateEventMock).toHaveBeenCalledWith(
+      'event-1',
+      expect.objectContaining({ summary: 'Rendez-vous existant', location: '', description: '', attendees: [] }),
+      'calendar-1',
+      'account-1',
+    ));
+  });
+
+  it('omet les champs déjà absents quand seul le titre change', async () => {
+    seedCalendar({ ...existingEvent, location: null, description: null, attendees: null });
+    render(<PrototypeExternalActionConfirmationProvider><EventForm /></PrototypeExternalActionConfirmationProvider>);
+    fireEvent.change(await screen.findByDisplayValue('Rendez-vous existant'), { target: { value: 'Nouveau titre' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer la modification' }));
+
+    await waitFor(() => expect(updateEventMock).toHaveBeenCalledOnce());
+    const données = JSON.parse(JSON.stringify(updateEventMock.mock.calls[0][1]));
+    expect(données.summary).toBe('Nouveau titre');
+    expect(données).not.toHaveProperty('location');
+    expect(données).not.toHaveProperty('description');
+    expect(données).not.toHaveProperty('attendees');
+  });
 });
 
 // BUG-144 : un événement « toute la journée » limité à une seule date doit être
