@@ -102,6 +102,13 @@ async def test_synthetic_de_la_cle_au_rejeu_outil_par_les_routes_publiques(clien
         assert preferences["llm_provider"] == "synthetic"
         assert CLE_FICTIVE not in export.text
 
+        # Le compteur ci-dessous mesure les appels du dialogue. L’extraction
+        # de mémoire a ses propres tests et peut partir après la fin du flux.
+        extraction = await client.post("/api/config/preferences", json={
+            "key": "auto_extract_entities", "value": False, "category": "memory",
+        })
+        assert extraction.status_code == 200, extraction.text
+
         demande = {"message": f"Cherche la facture {reference}.", "stream": True}
         autre = await client.post("/api/consents", json={
             "purpose": "documents", "provider": "openai", "granted": True, "text_version": "3",
