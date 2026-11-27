@@ -968,7 +968,15 @@ def db_connect(db_path):
     passer par ici (data.py, agents.py, swarm.py, main.py, env.py).
     """
 
-    if db_is_encrypted(db_path):
+    moteur = sync_engine
+    if moteur is not None and moteur.url.database == str(db_path):
+        # Le pilote du moteur connaît déjà le mode de cette base. Sous POSIX,
+        # fermer un fichier ouvert hors de SQLite peut libérer ses verrous.
+        chiffree = _db_cipher_active
+    else:
+        chiffree = db_is_encrypted(db_path)
+
+    if chiffree:
         import sqlcipher3
 
         conn = sqlcipher3.connect(str(db_path))

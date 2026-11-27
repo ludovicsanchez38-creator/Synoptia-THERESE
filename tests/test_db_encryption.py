@@ -122,6 +122,21 @@ class TestMigration:
 
 
 class TestRuntime:
+    def test_la_migration_ne_relit_pas_l_entete_de_la_base_ouverte(self, client, monkeypatch):
+        from app.models import database
+
+        detecter = database.db_is_encrypted
+        lectures = []
+
+        def relever(chemin):
+            lectures.append(chemin)
+            return detecter(chemin)
+
+        monkeypatch.setattr(database, "db_is_encrypted", relever)
+        database.apply_adhoc_migrations(settings.db_path)
+
+        assert not lectures, "La migration a ouvert directement le fichier utilisé par le moteur."
+
     @pytest.mark.asyncio
     async def test_la_db_de_l_app_est_chiffree(self, client):
         """La DB créée/utilisée par l'app (fixtures init_db) est chiffrée :
