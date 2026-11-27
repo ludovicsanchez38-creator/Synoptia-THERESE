@@ -45,7 +45,7 @@ it.each([
   const saisie = screen.getByLabelText(libellé);
   expect(saisie).toHaveValue(ancienneValeur);
   fireEvent.change(saisie, { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Enregistrer', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: /^Enregistrer$/ }));
 
   await waitFor(() => expect(updateTask).toHaveBeenCalledOnce());
   expect(updateTask).toHaveBeenCalledWith(tâche.id, expect.objectContaining({ [champ]: null }));
@@ -55,7 +55,7 @@ it.each([
 it('transmet encore les valeurs conservées dans le formulaire', async () => {
   render(<TaskForm />);
   fireEvent.change(screen.getByPlaceholderText('Titre de la tâche'), { target: { value: 'Vérifier la maquette finale' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Enregistrer', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: /^Enregistrer$/ }));
 
   await waitFor(() => expect(updateTask).toHaveBeenCalledWith(tâche.id, expect.objectContaining({
     title: 'Vérifier la maquette finale',
