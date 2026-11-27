@@ -24,7 +24,12 @@ import { Etiquette } from '../ui/Etiquette';
 import * as api from '../../services/api';
 import { Spinner } from '../ui/Spinner';
 import { pushEscapeHandler } from '../../lib/escapeStack';
-import { isPastCalendarEvent, parseLocalDateKey } from '../../lib/civilDate';
+import { isPastCalendarEvent, localDateKey, parseLocalDateKey } from '../../lib/civilDate';
+
+const FORMAT_DATE: Intl.DateTimeFormatOptions = {
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+};
+const FORMAT_HEURE: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
 
 export function EventDetail() {
   const { calendars, events, currentEventId, setCurrentEvent, setIsEventFormOpen, removeEvent } =
@@ -85,7 +90,15 @@ export function EventDetail() {
   const startDate = event.all_day && event.start_date
     ? parseLocalDateKey(event.start_date)
     : new Date(event.start_datetime!);
-  const endDate = new Date(event.end_datetime!);
+  const endDate = event.all_day && event.end_date
+    ? parseLocalDateKey(event.end_date)
+    : new Date(event.end_datetime!);
+  const finRenseignee = event.all_day ? event.end_date : event.end_datetime;
+  const plusieursJours = finRenseignee && Number.isFinite(endDate.getTime())
+    && localDateKey(startDate) !== localDateKey(endDate);
+  const jourDebut = startDate.toLocaleDateString('fr-FR', FORMAT_DATE);
+  const heureDebut = event.all_day ? '' : startDate.toLocaleTimeString('fr-FR', FORMAT_HEURE);
+  const heureFin = event.all_day ? '' : endDate.toLocaleTimeString('fr-FR', FORMAT_HEURE);
 
   return (
     <div className="h-full flex flex-col">
@@ -154,24 +167,16 @@ export function EventDetail() {
           <Clock aria-hidden="true" className="w-[18px] h-[18px] text-accent mt-0.5 shrink-0" />
           <div>
             <p className="text-sm font-medium text-text">
-              {startDate.toLocaleDateString('fr-FR', {
-                weekday: 'long',
-                day: 'numeric',
-                month: 'long',
-                year: 'numeric',
-              })}
+              {plusieursJours && heureDebut ? `${jourDebut} à ${heureDebut}` : jourDebut}
             </p>
-            {!event.all_day && (
+            {plusieursJours && (
               <p className="text-sm text-text-muted mt-1">
-                {startDate.toLocaleTimeString('fr-FR', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}{' '}
-                -{' '}
-                {endDate.toLocaleTimeString('fr-FR', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+                Fin le {endDate.toLocaleDateString('fr-FR', FORMAT_DATE)}{heureFin && ` à ${heureFin}`}
+              </p>
+            )}
+            {!event.all_day && !plusieursJours && (
+              <p className="text-sm text-text-muted mt-1">
+                {heureDebut} - {heureFin}
               </p>
             )}
             {event.all_day && <p className="text-sm text-text-muted mt-1">Toute la journée</p>}
