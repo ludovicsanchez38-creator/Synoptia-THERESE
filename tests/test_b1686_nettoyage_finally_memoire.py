@@ -37,7 +37,12 @@ class RemoveProductImports(ast.NodeTransformer):
         return node
 
 
-body = [RemoveProductImports().visit(copy.deepcopy(x)) for x in finally_source]
+initialisation_reouverture = next(
+    n for n in restore.body if isinstance(n, ast.AnnAssign)
+    and isinstance(n.target, ast.Name) and n.target.id == "reouverture_reussie"
+)
+body = [copy.deepcopy(initialisation_reouverture)]
+body.extend(RemoveProductImports().visit(copy.deepcopy(x)) for x in finally_source)
 function = ast.AsyncFunctionDef(
     name="vrai_finally", args=ast.arguments(posonlyargs=[], args=[], kwonlyargs=[],
         kw_defaults=[], defaults=[]), body=body, decorator_list=[], returns=None,
@@ -50,7 +55,7 @@ compiled_finally = compile(module, str(SOURCE), "exec")
 def isolated_finally(cancel_at: str | None):
     state = SimpleNamespace(chat_suspended=True, maintenance_active=True,
         plaintext_present=True, unlink_missing_ok=None)
-    reopen = AsyncMock(side_effect=asyncio.CancelledError if cancel_at == "reopen" else None)
+    reopen = AsyncMock(return_value=True, side_effect=asyncio.CancelledError if cancel_at == "reopen" else None)
     reload_mcp = AsyncMock(side_effect=asyncio.CancelledError if cancel_at == "mcp" else None)
 
     def resume_chat():
@@ -69,8 +74,8 @@ def isolated_finally(cancel_at: str | None):
     ns = {
         # Ce contrôle vise les trois nettoyages ; l’archive est déjà finalisée.
         "safety_finalized": True,
+        "accords_finalises": True,
         "_rouvrir_la_base_apres_restauration": reopen,
-        "terminer_restauration": Mock(),
         "get_mcp_service": lambda: SimpleNamespace(recharger_la_configuration=reload_mcp),
         "reprendre_les_creations_du_chat": resume,
         "maintenance_mode": SimpleNamespace(end=end),

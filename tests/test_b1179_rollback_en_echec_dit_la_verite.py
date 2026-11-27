@@ -108,8 +108,12 @@ async def test_temoin_un_rollback_reussi_remet_bien_l_etat(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_un_rollback_illisible_distingue_la_copie_de_la_reouverture(client, monkeypatch):
+async def test_un_rollback_illisible_distingue_la_copie_de_la_reouverture(
+    client, monkeypatch, journal_restauration_isole,
+):
     """La présence des fichiers remis ne prouve pas que la base fonctionne."""
+    from app.services import consentements
+
     data_dir = Path(settings.data_dir)
     resp = await client.post("/api/data/backup", json={"password": PASSE})
     assert resp.status_code == 200, resp.text
@@ -137,6 +141,7 @@ async def test_un_rollback_illisible_distingue_la_copie_de_la_reouverture(client
     message = resp.json()["message"]
     assert "les fichiers de l'état précédent ont été remis" in message.lower()
     assert "la base n'a pas pu être rouverte" in message
+    assert consentements._restauration_en_attente()
 
 
 @pytest.mark.asyncio

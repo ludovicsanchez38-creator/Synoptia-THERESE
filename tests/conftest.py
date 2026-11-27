@@ -274,6 +274,15 @@ def sync_client() -> TestClient:
     return TestClient(app)
 
 
+@pytest.fixture
+def journal_restauration_isole(tmp_path, monkeypatch) -> None:
+    """Garde le journal durable des restaurations irrécupérables propre à chaque test."""
+    from app.services import consentements
+
+    chemin = tmp_path / "accords-restauration.json"
+    monkeypatch.setattr(consentements, "_journal_restauration", lambda: chemin)
+
+
 # ============================================================
 # Mock data fixtures
 # ============================================================

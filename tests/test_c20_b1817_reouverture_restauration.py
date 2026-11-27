@@ -5,10 +5,13 @@ from unittest.mock import AsyncMock
 import pytest
 from app.models import database
 from app.routers import data
+from app.services import consentements
 
 
 @pytest.mark.asyncio
-async def test_restauration_signale_la_reouverture_impossible(client, monkeypatch):
+async def test_restauration_signale_la_reouverture_impossible(
+    client, monkeypatch, journal_restauration_isole,
+):
     phrase = "sauvegarde-fictive-pour-test"
     sauvegarde = await client.post("/api/data/backup", json={"password": phrase})
     assert sauvegarde.status_code == 200
@@ -32,11 +35,12 @@ async def test_restauration_signale_la_reouverture_impossible(client, monkeypatc
     )
     assert appels, "le scénario doit atteindre la réouverture de la base"
     assert reponse.status_code >= 400 or reponse.json().get("success") is False
+    assert consentements._restauration_en_attente()
 
 
 @pytest.mark.asyncio
 async def test_restauration_refuse_une_initialisation_qui_echoue_apres_creation_des_moteurs(
-    client, monkeypatch,
+    client, monkeypatch, journal_restauration_isole,
 ):
     phrase = "sauvegarde-fictive-pour-test"
     sauvegarde = await client.post("/api/data/backup", json={"password": phrase})
@@ -53,6 +57,7 @@ async def test_restauration_refuse_une_initialisation_qui_echoue_apres_creation_
         f"/api/data/restore/{nom}?confirm=true", json={"password": phrase}
     )
     assert reponse.status_code >= 400 or reponse.json().get("success") is False
+    assert consentements._restauration_en_attente()
 
 
 @pytest.mark.asyncio
