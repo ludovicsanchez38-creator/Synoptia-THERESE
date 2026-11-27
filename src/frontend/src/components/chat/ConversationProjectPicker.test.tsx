@@ -220,6 +220,29 @@ describe('D6 : un rattachement qui échoue le dit', () => {
     expect(`${arg.title} ${arg.message}`.toLowerCase()).toMatch(/document|projet/);
   });
 
+  it.each([
+    { projet: 'projet-a', portee: 'project', libellé: 'Client Alpha' },
+    { projet: null, portee: 'all', libellé: 'Tous les projets' },
+  ])('indique le dernier choix connu quand le retour aux documents généraux échoue ($portee)', async ({
+    projet, portee, libellé,
+  }) => {
+    apiMocks.setConversationProject.mockRejectedValue(new Error('Service indisponible'));
+    render(<ConversationProjectPicker conversationId="conv-1" projectId={projet} memoryScope={portee} />);
+    await screen.findByRole('option', { name: libellé });
+    const sélecteur = screen.getByRole<HTMLSelectElement>('combobox');
+    const { fireEvent } = await import('@testing-library/react');
+
+    fireEvent.change(sélecteur, { target: { value: '' } });
+
+    await waitFor(() => expect(statusMocks.addNotification).toHaveBeenCalledTimes(1));
+    expect(apiMocks.setConversationProject).toHaveBeenCalledWith('conv-1', null, 'global');
+    expect(sélecteur.selectedOptions[0]?.textContent?.trim()).toBe(libellé);
+    expect(statusMocks.addNotification).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'warning',
+      message: expect.stringContaining('Le sélecteur affiche le dernier choix connu'),
+    }));
+  });
+
   it('ne prévient de rien quand le rattachement réussit', async () => {
     const { container } = render(
       <ConversationProjectPicker conversationId="conv-1" projectId={null} />

@@ -122,17 +122,14 @@ export function ConversationProjectPicker({
           });
           return;
         }
-        // D6 : le rétablissement était MUET. L'utilisateur voyait son choix
-        // revenir tout seul à « Documents généraux » et n'apprenait jamais que
-        // les documents de son projet restaient hors de portée. Une
-        // conversation neuve n'existe en base qu'au premier message : c'est le
-        // cas d'échec le plus fréquent, et le plus déroutant.
+        // Un rejet ne confirme pas le périmètre côté serveur. Le sélecteur
+        // revient au dernier choix connu, qui peut être un autre projet.
         useStatusStore.getState().addNotification({
           type: 'warning',
-          title: 'Documents du projet non rattachés',
+          title: 'Changement de projet non confirmé',
           message:
-            'Le rattachement n’a pas été enregistré : cette conversation consulte '
-            + 'toujours les documents généraux. Réessaie dans un instant.',
+            'Le sélecteur affiche le dernier choix connu pour les documents de cette conversation. '
+            + 'Réessaie dans un instant.',
         });
       } finally {
         setEnCours(false);
