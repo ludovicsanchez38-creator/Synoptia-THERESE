@@ -109,7 +109,7 @@ export function useAbandonDeSaisie({
     return () => {
       monte.current = false;
       setTimeout(() => {
-        if (monte.current) return;
+        if (monte.current || typeof document === 'undefined') return;
         const perdu = !document.activeElement || document.activeElement === document.body;
         if (!perdu) return;
         if (declencheur?.isConnected) { declencheur.focus(); return; }
