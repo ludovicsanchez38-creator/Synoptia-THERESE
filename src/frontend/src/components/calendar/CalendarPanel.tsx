@@ -80,7 +80,6 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   const {
     calendars,
     currentCalendarId,
-    events,
     currentEventId,
     viewMode,
     selectedDate,
@@ -107,6 +106,8 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   const sondageReauthRef = useRef<ReturnType<typeof setInterval> | null>(null);
   /** #124 : l'erreur affichée vient des agendas ; le chargement des événements ne l'efface pas. */
   const erreurDesAgendasRef = useRef(false);
+  const lectureEvenementsRef = useRef(0);
+  const panneauActifRef = useRef(false);
   useEffect(() => () => {
     if (sondageReauthRef.current) clearInterval(sondageReauthRef.current);
   }, []);
@@ -135,7 +136,6 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   }, [standalone, currentAccountId]);
 
   const hasCachedCalendars = calendars.length > 0;
-  const hasCachedEvents = events.length > 0;
   // B-236 : semé depuis le cache, ce drapeau lançait le chargement des
   // événements AVANT la réponse de loadCalendars, avec l'identifiant rehydraté
   // de « calendar-storage » — donc potentiellement celui d'une base morte. La
@@ -152,15 +152,22 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
 
   // Load calendars on mount (séquentiel : events se chargent APRÈS)
   useEffect(() => {
-    if (effectiveOpen) {
-      loadCalendars();
+    if (!effectiveOpen) {
+      setCalendarsReady(false);
+      return;
     }
+    panneauActifRef.current = true;
+    void loadCalendars();
+    return () => {
+      panneauActifRef.current = false;
+      lectureEvenementsRef.current += 1;
+    };
   }, [effectiveOpen, currentAccountId]);
 
   // Load events APRÈS les calendriers, ou quand le mois/calendrier change
   useEffect(() => {
     if (calendarsReady && currentCalendarId) {
-      loadEvents();
+      void loadEvents();
     }
   }, [calendarsReady, currentCalendarId, currentAccountId, selectedDate, viewMode]);
 
@@ -214,7 +221,21 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   }
 
   async function loadEvents() {
-    if (!currentCalendarId) return;
+    // La synchronisation et l'import peuvent se terminer après un changement
+    // de période. Lire le choix courant au moment de lancer la requête.
+    const { calendars, currentCalendarId, selectedDate, viewMode } = useCalendarStore.getState();
+    const { currentAccountId } = useEmailStore.getState();
+    if (!panneauActifRef.current || !currentCalendarId) return;
+
+    const lecture = ++lectureEvenementsRef.current;
+    function estCourante() {
+      const courant = useCalendarStore.getState();
+      return lecture === lectureEvenementsRef.current
+        && courant.currentCalendarId === currentCalendarId
+        && courant.selectedDate === selectedDate
+        && courant.viewMode === viewMode
+        && useEmailStore.getState().currentAccountId === currentAccountId;
+    }
 
     // #124 : un succès sur l'agenda local n'efface pas l'explication d'un 403 Google.
     if (!erreurDesAgendasRef.current) setError(null);
@@ -237,6 +258,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
         max_results: 250,
       });
 
+      if (!estCourante()) return;
       setEvents(evts);
       setStaleWarning(null); // B-271 : le rafraîchissement a réussi
 
@@ -252,11 +274,12 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
         }
       }
     } catch (err: any) {
+      if (!estCourante()) return;
       console.error('Failed to load events:', err);
       const msg = err?.message || '';
       const action = classifyCalendarError(msg, {
         fallback: 'Impossible de charger les événements',
-        hasCache: hasCachedEvents,
+        hasCache: useCalendarStore.getState().events.length > 0,
       });
       if (action.error !== null) setError(action.error);
       if (action.staleWarning) setStaleWarning(action.staleWarning);
@@ -274,9 +297,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
 
       // Reload calendars and events
       await loadCalendars();
-      if (currentCalendarId) {
-        await loadEvents();
-      }
+      await loadEvents();
     } catch (err: any) {
       console.error('Failed to sync calendar:', err);
       const msg = err?.message || '';
@@ -306,7 +327,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       addNotification({ type: 'success', title: 'Import ICS', message: result.message });
       // Recharger les événements
       await loadCalendars();
-      if (currentCalendarId) await loadEvents();
+      await loadEvents();
     } catch (err: any) {
       addNotification({ type: 'error', title: 'Erreur import', message: err.message });
     }
