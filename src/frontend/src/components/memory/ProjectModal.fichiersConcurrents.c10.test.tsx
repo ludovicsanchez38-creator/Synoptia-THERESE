@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileMetadata, Project } from '../../services/api';
 
@@ -87,5 +87,60 @@ describe('B-940 : les fichiers restent attachés au projet affiché', () => {
     expect(api.listProjectFiles.mock.calls.map(([id]) => id)).toEqual(['A', 'B']);
     expect(screen.getByText('fichier-B.pdf')).toBeInTheDocument();
     expect(screen.queryByText('fichier-A.pdf')).not.toBeInTheDocument();
+  });
+});
+
+describe('n-B-030 : reprendre la lecture des fichiers d’un projet', () => {
+  beforeEach(() => {
+    api.listProjectFiles.mockReset();
+    api.uploadProjectFile.mockReset();
+  });
+
+  it('signale la panne à l’ouverture et recharge la pièce depuis la même fiche', async () => {
+    const relecture = attente<ReturnType<typeof liste>>();
+    api.listProjectFiles.mockRejectedValueOnce(new Error('Panne de test')).mockReturnValueOnce(relecture.promise);
+    render(<ProjectModal {...props} project={projet('A')} />);
+
+    const alerte = await screen.findByText('Impossible de charger les fichiers du projet.');
+    expect(alerte).toBeVisible();
+    fireEvent.click(within(alerte.closest<HTMLElement>('[role="alert"]')!).getByRole('button', { name: 'Réessayer' }));
+    expect(screen.getByText('Chargement des fichiers du projet…')).toBeVisible();
+    expect(api.listProjectFiles.mock.calls).toEqual([['A'], ['A']]);
+
+    await act(async () => relecture.resolve(liste('pièce-retrouvée')));
+    expect(screen.getByText('pièce-retrouvée.pdf')).toBeVisible();
+    expect(screen.queryByText('Impossible de charger les fichiers du projet.')).toBeNull();
+  });
+
+  it('garde la pièce connue si le rafraîchissement échoue après un import', async () => {
+    api.listProjectFiles.mockResolvedValueOnce(liste('pièce-connue'))
+      .mockRejectedValueOnce(new Error('Panne après import'))
+      .mockResolvedValueOnce(liste('pièce-importée'));
+    api.uploadProjectFile.mockResolvedValue(undefined);
+    const { container } = render(<ProjectModal {...props} project={projet('A')} />);
+    await screen.findByText('pièce-connue.pdf');
+
+    fireEvent.change(container.querySelector('input[type=file]')!, {
+      target: { files: [new File(['test'], 'pièce-importée.pdf')] },
+    });
+
+    const alerte = await screen.findByText('Impossible de charger les fichiers du projet.');
+    expect(alerte).toBeVisible();
+    expect(screen.getByText('pièce-connue.pdf')).toBeVisible();
+    fireEvent.click(within(alerte.closest<HTMLElement>('[role="alert"]')!).getByRole('button', { name: 'Réessayer' }));
+    expect(await screen.findByText('pièce-importée.pdf')).toBeVisible();
+  });
+
+  it('ignore un échec reçu après l’ouverture d’un autre projet', async () => {
+    let rejeter!: (raison: Error) => void;
+    const ancienne = new Promise<never>((_, reject) => { rejeter = reject; });
+    api.listProjectFiles.mockReturnValueOnce(ancienne).mockResolvedValueOnce(liste('pièce-du-projet-B'));
+    const { rerender } = render(<ProjectModal {...props} project={projet('A')} />);
+    rerender(<ProjectModal {...props} project={projet('B')} />);
+    await screen.findByText('pièce-du-projet-B.pdf');
+
+    await act(async () => rejeter(new Error('Ancienne panne')));
+    expect(screen.queryByText('Impossible de charger les fichiers du projet.')).toBeNull();
+    expect(screen.getByText('pièce-du-projet-B.pdf')).toBeVisible();
   });
 });

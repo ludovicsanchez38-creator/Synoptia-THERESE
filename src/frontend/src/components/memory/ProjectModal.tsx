@@ -94,6 +94,7 @@ export function ProjectModal({ isOpen, onClose, onSaved, project, fermerSiIntact
   const [loadingContacts, setLoadingContacts] = useState(false);
   const [contactsCharges, setContactsCharges] = useState(false);
   const [projectFiles, setProjectFiles] = useState<api.FileMetadata[]>([]);
+  const [etatFichiers, setEtatFichiers] = useState<'chargement' | 'pret' | 'panne'>('chargement');
   const [fichiersTronques, setFichiersTronques] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -210,14 +211,17 @@ export function ProjectModal({ isOpen, onClose, onSaved, project, fermerSiIntact
   const loadProjectFiles = useCallback(async (projectId: string, contexte: number) => {
     if (contexte !== fichiersContexteRef.current) return;
     const requete = ++fichiersRequeteRef.current;
+    setEtatFichiers('chargement');
     try {
       const { files, truncated } = await api.listProjectFiles(projectId);
       if (contexte !== fichiersContexteRef.current || requete !== fichiersRequeteRef.current) return;
       setProjectFiles(files);
       setFichiersTronques(truncated);
+      setEtatFichiers('pret');
     } catch (err) {
       if (contexte === fichiersContexteRef.current && requete === fichiersRequeteRef.current) {
         console.error('Erreur chargement fichiers projet :', err);
+        setEtatFichiers('panne');
       }
     }
   }, []);
@@ -512,6 +516,28 @@ export function ProjectModal({ isOpen, onClose, onSaved, project, fermerSiIntact
                       Fichiers du projet
                     </label>
                     {/* Liste des fichiers */}
+                    {etatFichiers === 'chargement' && (
+                      <p role="status" className="text-sm text-text-muted flex items-center gap-1">
+                        <Spinner taille="ligne" />
+                        Chargement des fichiers du projet…
+                      </p>
+                    )}
+                    {etatFichiers === 'panne' && (
+                      <Alerte
+                        titre="Impossible de charger les fichiers du projet."
+                        icone={<AlertCircle className="w-4 h-4" />}
+                        action={(
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void loadProjectFiles(project.id, fichiersContexteRef.current)}
+                          >
+                            Réessayer
+                          </Button>
+                        )}
+                      />
+                    )}
                     {fichiersTronques && (
                       <p role="alert" className="text-sm text-warning">
                         Liste incomplète : seuls les fichiers les plus récents sont affichés.
