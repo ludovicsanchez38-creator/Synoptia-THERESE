@@ -159,7 +159,12 @@ export function PrivacyTab() {
   async function handleExportAll() {
     await runDataOperation('export', async () => {
       const result = await downloadAllData();
-      if (result !== 'cancelled') setDataMessage('Export global enregistré.');
+      if (result === 'cancelled') return;
+      setDataMessage(
+        result === 'desktop_saved'
+          ? 'Export global enregistré.'
+          : 'Téléchargement de l’export lancé.',
+      );
     });
   }
 

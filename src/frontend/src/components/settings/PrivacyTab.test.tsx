@@ -86,6 +86,25 @@ describe('PrivacyTab - opérations globales', () => {
     await waitFor(() => expect(deleteAllData).toHaveBeenCalledOnce());
   });
 
+  it.each([
+    ['browser_download_started', 'Téléchargement de l’export lancé.'],
+    ['desktop_saved', 'Export global enregistré.'],
+    ['cancelled', null],
+  ] as const)('annonce le résultat réel de l’export global (%s)', async (résultat, annonce) => {
+    vi.mocked(downloadAllData).mockResolvedValueOnce(résultat);
+    render(<PrivacyTab />);
+
+    const exporter = await screen.findByRole('button', { name: 'Exporter toutes mes données' });
+    fireEvent.click(exporter);
+    await waitFor(() => expect(exporter).toBeEnabled());
+
+    if (annonce === null) {
+      expect(screen.queryByRole('status')).toBeNull();
+    } else {
+      expect(screen.getByRole('status')).toHaveTextContent(annonce);
+    }
+  });
+
   it('verrouille la passphrase pendant la création et la conserve si la création échoue', async () => {
     let signalerÉchec!: (erreur: Error) => void;
     const création = new Promise<Awaited<ReturnType<typeof createBackup>>>((_, reject) => {
