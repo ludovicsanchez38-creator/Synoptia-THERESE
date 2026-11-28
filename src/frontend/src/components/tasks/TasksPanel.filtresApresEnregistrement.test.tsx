@@ -127,6 +127,34 @@ it('une création hors filtre reste accessible en retirant le filtre', async () 
 });
 
 it.each([
+  ['list', 'Ouvrir la tâche Envoyer la maquette', 'priorité', 'Priorité', 'low', { priority: 'low' }],
+  ['kanban', tache.title, 'statut', 'Statut', 'in_progress', { status: 'in_progress' }],
+] as const)('réaffiche une tâche modifiée qui rejoint le filtre actif en vue %s',
+  async (viewMode, nom, filtre, champ, valeur, modification) => {
+    useTaskStore.setState({ viewMode });
+    render(<TasksPanel standalone />);
+    afficherLesFiltres();
+    fireEvent.click(await screen.findByRole('button', { name: nom }));
+    const titre = await screen.findByPlaceholderText('Titre de la tâche');
+    expect(titre).toHaveValue(tache.title);
+
+    const selecteur = screen.getByRole('combobox', { name: `Filtrer par ${filtre}` });
+    fireEvent.change(selecteur, { target: { value: valeur } });
+    await waitFor(() => expect(useTaskStore.getState().tasks).toEqual([]));
+    expect(titre).toHaveValue(tache.title);
+    fireEvent.change(screen.getByLabelText(champ, { exact: true }), { target: { value: valeur } });
+    fireEvent.click(screen.getByRole('button', boutonEnregistrer));
+
+    await waitFor(() => expect(titre).not.toBeInTheDocument());
+    expect(api.updateTask).toHaveBeenCalledExactlyOnceWith(tache.id, expect.objectContaining(modification));
+    expect(api.createTask).not.toHaveBeenCalled();
+    expect(api.listTasks).toHaveBeenCalledTimes(2);
+    expect(selecteur).toHaveValue(valeur);
+    expect(screen.queryAllByRole('button', { name: nom })).toHaveLength(1);
+    expect(screen.getByText('1 tâche')).toBeInTheDocument();
+  });
+
+it.each([
   ['list', 'Ouvrir la tâche Envoyer la maquette', 'Ouvrir la tâche Classer les photos'],
   ['kanban', 'Envoyer la maquette', 'Classer les photos'],
 ] as const)('affiche le cache qui correspond au filtre pendant et après un échec en vue %s', async (viewMode, incluse, exclue) => {

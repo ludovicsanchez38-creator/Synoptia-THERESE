@@ -192,7 +192,14 @@ export function TaskForm() {
         };
 
         const updated = await api.updateTask(currentTaskId, request);
-        updateTaskInStore(currentTaskId, updated);
+        const etat = useTaskStore.getState();
+        // Un filtre choisi pendant l’édition peut avoir retiré la tâche de la liste.
+        if (etat.isTaskFormOpen && etat.currentTaskId === currentTaskId
+          && !etat.tasks.some((tache) => tache.id === currentTaskId)) {
+          addTask(updated);
+        } else {
+          updateTaskInStore(currentTaskId, updated);
+        }
       } else {
         // Create new task
         const request: api.CreateTaskRequest = {
