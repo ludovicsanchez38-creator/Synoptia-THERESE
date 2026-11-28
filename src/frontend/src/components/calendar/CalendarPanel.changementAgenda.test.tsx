@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../../services/api';
@@ -21,6 +21,7 @@ const atelier: api.Calendar = {
   timezone: 'Europe/Paris', primary: true, provider: 'local', synced_at: null,
 };
 const livraisons: api.Calendar = { ...atelier, id: 'livraisons', summary: 'Livraisons', primary: false };
+const cabinet: api.Calendar = { ...atelier, id: 'cabinet', summary: 'Cabinet principal' };
 const séance: api.CalendarEvent = {
   id: 'séance', calendar_id: atelier.id, summary: 'Séance de maquette',
   description: null, location: null, attendees: null, recurrence: null,
@@ -29,6 +30,9 @@ const séance: api.CalendarEvent = {
 };
 const remise: api.CalendarEvent = {
   ...séance, id: 'remise', calendar_id: livraisons.id, summary: 'Remise du dossier',
+};
+const suivi: api.CalendarEvent = {
+  ...séance, id: 'suivi', calendar_id: cabinet.id, summary: 'Suivi au cabinet',
 };
 
 const choixAgenda = () => screen.getByRole('combobox', { name: 'Agenda affiché' });
@@ -55,7 +59,7 @@ describe('Changement de l’agenda affiché', () => {
   beforeEach(() => {
     vi.mocked(api.listCalendars).mockResolvedValue([atelier, livraisons]);
     vi.mocked(api.listEvents).mockReset().mockImplementation(async (_compte, agenda) =>
-      agenda === atelier.id ? [séance] : [remise]);
+      [séance, remise, suivi].filter((événement) => événement.calendar_id === agenda));
     useCalendarStore.setState({
       calendars: [], currentCalendarId: null, events: [], currentEventId: null,
       selectedDate: new Date(2031, 1, 14), viewMode: 'list', isEventFormOpen: false,
@@ -118,5 +122,30 @@ describe('Changement de l’agenda affiché', () => {
     expect(screen.getByText(/Abandonner les modifications/)).toBeInTheDocument();
     expect(choixAgenda()).toHaveValue(atelier.id);
     expect(titre).toHaveValue('Maquette reportée');
+  });
+
+  it.each([
+    { cas: 'conserve le dernier agenda choisi s’il figure dans la liste', liste: [livraisons, cabinet], attendu: remise },
+    { cas: 'revient à l’agenda principal si le dernier choix a disparu', liste: [{ ...atelier, primary: false }, cabinet], attendu: suivi },
+  ])('$cas après une synchronisation', async ({ liste, attendu }) => {
+    vi.mocked(api.listCalendars).mockResolvedValueOnce([atelier, livraisons, { ...cabinet, primary: false }]);
+    await monterAgenda();
+    let répondre!: (agendas: api.Calendar[]) => void;
+    const lecture = new Promise<api.Calendar[]>((résoudre) => { répondre = résoudre; });
+    const listeRetardée = vi.fn(() => lecture);
+    vi.mocked(api.listCalendars).mockImplementationOnce(listeRetardée);
+    const synchroniser = screen.getByRole('button', { name: "Synchroniser l'agenda" });
+
+    fireEvent.click(synchroniser);
+    await waitFor(() => expect(listeRetardée).toHaveBeenCalledOnce());
+    choisirLivraisons();
+    await screen.findByRole('button', { name: /Remise du dossier/ });
+
+    await act(async () => répondre(liste));
+    expect(synchroniser).toBeEnabled();
+    expect(useCalendarStore.getState().currentCalendarId).toBe(attendu.calendar_id);
+    expect(choixAgenda()).toHaveValue(attendu.calendar_id);
+    expect(api.listEvents).toHaveBeenLastCalledWith(undefined, attendu.calendar_id, expect.anything());
+    expect(await screen.findByRole('button', { name: new RegExp(attendu.summary) })).toBeInTheDocument();
   });
 });

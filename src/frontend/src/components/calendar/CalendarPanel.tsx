@@ -198,8 +198,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       // "primary" ; sans ce fallback, rien n'était sélectionné et la création
       // d'événement restait bloquée sur « Aucun calendrier sélectionné ».
       const primary = cals.find((c) => c.primary) ?? cals[0];
-      const currentStillExists = cals.some((c) => c.id === currentCalendarId);
-      if (primary && (!currentCalendarId || !currentStillExists)) {
+      // Le choix peut changer pendant le rafraîchissement de la liste.
+      const agendaChoisi = useCalendarStore.getState().currentCalendarId;
+      if (primary && !cals.some((c) => c.id === agendaChoisi)) {
         setCurrentCalendar(primary.id);
       }
 
