@@ -10,7 +10,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Archive, Shield, Database, Clock, UserCheck, HardDrive, Download, Trash2, EyeOff, RotateCcw } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { purgeLocalPersistence } from '../../lib/purgeLocalData';
-import { getPurgeSettings, updatePurgeSettings } from '../../services/api/rgpd';
+import { getPurgeSettings, updatePurgeSettings, type PurgeSettingsResponse } from '../../services/api/rgpd';
 import {
   createBackup,
   deleteAllData,
@@ -75,8 +75,14 @@ export function PrivacyTab() {
   const [purgeIndisponible, setPurgeIndisponible] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [réglagesConfirmés, setRéglagesConfirmés] = useState<PurgeSettingsResponse | null>(null);
+  const purgeEnregistrée = réglagesConfirmés?.enabled === purgeEnabled && réglagesConfirmés.months === purgeMonths;
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!réglagesConfirmés) return;
+    const délai = window.setTimeout(() => setRéglagesConfirmés(null), 3000);
+    return () => window.clearTimeout(délai);
+  }, [réglagesConfirmés]);
   useEffect(() => {
     const signaler = () => setError('Ton accord n’a pas pu être enregistré. Vérifie que le moteur local est disponible, puis réessaie.');
     window.addEventListener(CONSENT_SAVE_ERROR, signaler);
@@ -241,11 +247,10 @@ export function PrivacyTab() {
     // les enregistrer pourrait réactiver une purge que l'utilisateur a coupée.
     if (purgeIndisponible) return;
     setSaving(true);
+    setRéglagesConfirmés(null);
     setError(null);
     try {
-      await updatePurgeSettings(purgeEnabled, purgeMonths);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
+      setRéglagesConfirmés(await updatePurgeSettings(purgeEnabled, purgeMonths));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde');
     } finally {
@@ -663,7 +668,10 @@ export function PrivacyTab() {
             </span>
           </div>
           <button
-            onClick={() => setPurgeEnabled(!purgeEnabled)}
+            onClick={() => {
+              setPurgeEnabled(!purgeEnabled);
+              setRéglagesConfirmés(null);
+            }}
             // B-1230 : sans réglages lus, rien à modifier (l'enregistrement est bloqué, B-1209).
             disabled={purgeIndisponible}
             className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
@@ -694,7 +702,10 @@ export function PrivacyTab() {
               max={60}
               step={6}
               value={purgeMonths}
-              onChange={(e) => setPurgeMonths(parseInt(e.target.value, 10))}
+              onChange={(e) => {
+                setPurgeMonths(parseInt(e.target.value, 10));
+                setRéglagesConfirmés(null);
+              }}
               className="w-full h-2 rounded-md appearance-none cursor-pointer bg-surface-elevated
                 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4
                 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full
@@ -726,7 +737,7 @@ export function PrivacyTab() {
                 <Spinner taille="ligne" className="mr-1.5" />
                 Enregistrement...
               </>
-            ) : saved ? (
+            ) : purgeEnregistrée ? (
               'Enregistré !'
             ) : (
               'Enregistrer'
