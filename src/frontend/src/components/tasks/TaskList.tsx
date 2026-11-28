@@ -129,7 +129,7 @@ export function TaskList() {
   }
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="@container h-full overflow-y-auto">
       {filteredTasks.map((task) => {
         const isOverdue = Boolean(
           task.due_date
@@ -182,7 +182,7 @@ export function TaskList() {
                     aria-label={`Ouvrir la tâche ${maskText(task.title)}`}
                     onClick={(e) => { e.stopPropagation(); handleTaskClick(task.id); }}
                     className={cn(
-                      'relative z-10 min-h-9 font-semibold text-left',
+                      'relative z-10 min-h-9 min-w-0 [overflow-wrap:anywhere] font-semibold text-left',
                       isDone ? 'line-through text-text-muted' : 'text-text',
                     )}
                   >
@@ -204,41 +204,44 @@ export function TaskList() {
               </div>
             </div>
 
-            {/* Droite */}
-            <div className="flex items-center gap-2 relative z-10">
-              {isOverdue && <Etiquette ton="erreur">En retard</Etiquette>}
+            {/* La largeur suit la liste pour laisser le titre et la corbeille accessibles. */}
+            <div className="relative z-10 flex max-w-[50cqw] items-start gap-2">
+              <div className="flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-2 [overflow-wrap:anywhere] empty:hidden">
+                {isOverdue && <Etiquette ton="erreur">En retard</Etiquette>}
 
-              {nomDeLaPersonneLiee(contacts, task.contact_id) && (
-                <span className="inline-flex items-center gap-1 text-xs text-text-muted" title="Personne liée">
-                  <User className="h-3 w-3" aria-hidden />
-                  {maskText(nomDeLaPersonneLiee(contacts, task.contact_id) as string)}
-                </span>
-              )}
+                {nomDeLaPersonneLiee(contacts, task.contact_id) && (
+                  <span className="inline-flex items-center gap-1 text-xs text-text-muted" title="Personne liée">
+                    <User className="h-3 w-3 shrink-0" aria-hidden />
+                    {maskText(nomDeLaPersonneLiee(contacts, task.contact_id) as string)}
+                  </span>
+                )}
 
-              {task.due_date && (
-                <span className="text-xs font-medium text-text-muted">
-                  {new Date(task.due_date).toLocaleDateString('fr-FR', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
-                </span>
-              )}
+                {task.due_date && (
+                  <span className="text-xs font-medium text-text-muted">
+                    {new Date(task.due_date).toLocaleDateString('fr-FR', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
+                  </span>
+                )}
 
-              {task.tags && task.tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="px-2 py-0.5 text-xs bg-accent-tint text-accent-cyan-ink rounded-sm"
-                >
-                  {/* Revue P-148, passe 2, constat 2 : une étiquette peut être
-                      un nom de client, masquée en démonstration comme ailleurs. */}
-                  {maskText(tag)}
-                </span>
-              ))}
+                {task.tags && task.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="px-2 py-0.5 text-xs bg-accent-tint text-accent-cyan-ink rounded-sm"
+                  >
+                    {/* Revue P-148, passe 2, constat 2 : une étiquette peut être
+                        un nom de client, masquée en démonstration comme ailleurs. */}
+                    {maskText(tag)}
+                  </span>
+                ))}
+              </div>
 
               <Button
                 variant="ghost"
                 size="icon"
+                className="shrink-0"
                 onClick={(e) => handleDelete(task, e)}
                 title="Supprimer"
                 aria-label={`Supprimer la tâche ${maskText(task.title)}`}
