@@ -64,3 +64,42 @@ it('transmet encore les valeurs conservées dans le formulaire', async () => {
     tags: tâche.tags,
   })));
 });
+
+it.each([
+  '2026-12-09T09:15:00',
+  '2026-12-09T00:00:00.450',
+])('préserve l’échéance horaire %s quand seul le titre change', async (échéance) => {
+  const tâcheHoraire = { ...tâche, due_date: échéance };
+  updateTask.mockImplementation(async (_: string, modification: UpdateTaskRequest) => ({
+    ...tâcheHoraire,
+    ...modification,
+  }));
+  useTaskStore.setState({ tasks: [tâcheHoraire] });
+
+  render(<TaskForm />);
+  expect(screen.getByLabelText('Date limite')).toHaveValue('2026-12-09');
+  fireEvent.change(screen.getByPlaceholderText('Titre de la tâche'), {
+    target: { value: 'Vérifier la maquette finale' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^Enregistrer$/ }));
+
+  await waitFor(() => expect(useTaskStore.getState().tasks[0].title).toBe('Vérifier la maquette finale'));
+  expect(useTaskStore.getState().tasks[0].due_date).toBe(échéance);
+});
+
+it.each([
+  ['', null],
+  ['2026-12-11', '2026-12-11T00:00:00Z'],
+])('applique la modification explicite de la date limite « %s »', async (valeur, dueDate) => {
+  useTaskStore.setState({ tasks: [{ ...tâche, due_date: '2026-12-09T09:15:00' }] });
+
+  render(<TaskForm />);
+  const saisie = screen.getByLabelText('Date limite');
+  expect(saisie).toHaveValue('2026-12-09');
+  fireEvent.change(saisie, { target: { value: valeur } });
+  fireEvent.click(screen.getByRole('button', { name: /^Enregistrer$/ }));
+
+  await waitFor(() => expect(updateTask).toHaveBeenCalledWith(tâche.id, expect.objectContaining({
+    due_date: dueDate,
+  })));
+});

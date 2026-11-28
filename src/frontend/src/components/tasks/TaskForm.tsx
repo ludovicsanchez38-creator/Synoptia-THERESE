@@ -110,6 +110,7 @@ export function TaskForm() {
   // l'objet (un rafraîchissement de la liste pendant la saisie réécrivait
   // les six champs avec les valeurs du serveur).
   const tacheChargeeRef = useRef<string | null>(null);
+  const echeanceChargee = useRef<string | null>(null);
   // B-974 : état de référence de la saisie ; null tant que la fiche à
   // modifier n'est pas chargée (la question reste alors posée).
   const [reference, setReference] = useState<string | null>(() =>
@@ -118,18 +119,20 @@ export function TaskForm() {
   useEffect(() => {
     if (isEditing && task && tacheChargeeRef.current !== task.id) {
       tacheChargeeRef.current = task.id;
+      echeanceChargee.current = task.due_date;
+      const jour = task.due_date?.split('T')[0] ?? '';
       setTitle(task.title);
       setDescription(task.description || '');
       setStatus(task.status);
       setPriority(task.priority);
-      setDueDate(task.due_date ? task.due_date.split('T')[0] : '');
+      setDueDate(jour);
       setProjectId(task.project_id || '');
       setProjetInitialId(task.project_id || '');
       setContactId(task.contact_id || '');
       setTagsInput(task.tags ? task.tags.join(', ') : '');
       setReference(JSON.stringify([
         task.title, task.description || '', task.status, task.priority,
-        task.due_date ? task.due_date.split('T')[0] : '', task.project_id || '',
+        jour, task.project_id || '',
         task.tags ? task.tags.join(', ') : '', task.contact_id || '',
       ]));
     } else if (!isEditing && tacheChargeeRef.current !== NOUVELLE_TACHE) {
@@ -139,6 +142,7 @@ export function TaskForm() {
       // l'est déjà).
       const dejaOuvert = tacheChargeeRef.current !== null;
       tacheChargeeRef.current = NOUVELLE_TACHE;
+      echeanceChargee.current = null;
       if (dejaOuvert) {
         setTitle(''); setDescription(''); setStatus('todo'); setPriority('medium');
         setDueDate(''); setProjectId(''); setTagsInput(''); setContactId('');
@@ -184,12 +188,18 @@ export function TaskForm() {
           description: description || null,
           status,
           priority,
-          due_date: dueDate ? `${dueDate}T00:00:00Z` : null,
           // P-150 : « Aucun » détache la tâche du projet.
           project_id: projectId || null,
           contact_id: contactId || null,
           tags: tags.length > 0 ? tags : null,
         };
+        // Le champ affiche le jour. Si celui-ci est conservé, le serveur
+        // garde la précision d’une échéance horaire déjà enregistrée.
+        const echeance = echeanceChargee.current;
+        const minuit = dueDate ? `${dueDate}T00:00:00` : null;
+        if (!echeance || echeance === minuit || echeance.split('T')[0] !== dueDate) {
+          request.due_date = minuit ? `${minuit}Z` : null;
+        }
 
         const updated = await api.updateTask(currentTaskId, request);
         const etat = useTaskStore.getState();
