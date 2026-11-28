@@ -67,6 +67,7 @@ export function TaskForm() {
   const [projetInitialId, setProjetInitialId] = useState('');
   // P-134 : une relance posée en tâche n'était reliée à personne.
   const [contactId, setContactId] = useState('');
+  const [contactInitialId, setContactInitialId] = useState('');
   const contacts = useContactsStore((s) => s.contacts);
   // P-150 : les projets auxquels rattacher la tâche (le filtre projet des
   // Tâches restait vide faute d'écran qui pose le projet).
@@ -89,11 +90,25 @@ export function TaskForm() {
     return () => { vivant = false; };
   }, [projets, idProjetHorsListe]);
   const contactsCharges = useContactsStore((s) => s.loaded);
+  const carnetEnErreur = useContactsStore((s) => s.error !== null);
   // Famille B-1080 : en démonstration, aucun vrai nom dans la liste.
   const { maskContact, maskProject, maskText } = useDemoMask();
   useEffect(() => {
     if (!contactsCharges) void useContactsStore.getState().fetchContacts().catch(() => undefined);
   }, [contactsCharges]);
+  // Le carnet est paginé. Le contact lié doit rester une option pendant l’édition.
+  const idContactHorsListe = contacts.some((fiche) => fiche.id === contactInitialId) ? '' : contactInitialId;
+  const [contactLuAPart, setContactLuAPart] = useState<api.Contact | null>(null);
+  useEffect(() => {
+    if ((!contactsCharges && !carnetEnErreur) || !idContactHorsListe) return;
+    let vivant = true;
+    api.getContact(idContactHorsListe)
+      .then((fiche) => { if (vivant) setContactLuAPart(fiche); })
+      .catch(() => {});
+    return () => { vivant = false; };
+  }, [contactsCharges, carnetEnErreur, idContactHorsListe]);
+  const contactRetrouve = contactLuAPart?.id === idContactHorsListe ? contactLuAPart : null;
+  const contactsProposes = contactRetrouve ? [...contacts, contactRetrouve] : contacts;
   const [tagsInput, setTagsInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -129,6 +144,7 @@ export function TaskForm() {
       setProjectId(task.project_id || '');
       setProjetInitialId(task.project_id || '');
       setContactId(task.contact_id || '');
+      setContactInitialId(task.contact_id || '');
       setTagsInput(task.tags ? task.tags.join(', ') : '');
       setReference(JSON.stringify([
         task.title, task.description || '', task.status, task.priority,
@@ -147,6 +163,7 @@ export function TaskForm() {
         setTitle(''); setDescription(''); setStatus('todo'); setPriority('medium');
         setDueDate(''); setProjectId(''); setTagsInput(''); setContactId('');
         setProjetInitialId('');
+        setContactInitialId('');
         setReference(JSON.stringify(['', '', 'todo', 'medium', '', '', '', '']));
       }
     }
@@ -378,13 +395,16 @@ export function TaskForm() {
             onChange={(e) => setContactId(e.target.value)}
             options={[
               { value: '', label: 'Aucun contact' },
-              ...contacts.map((fiche) => {
+              ...contactsProposes.map((fiche) => {
                 const contact = maskContact(fiche);
                 return {
                   value: fiche.id,
                   label: [contact.first_name, contact.last_name].filter(Boolean).join(' ') || contact.company || contact.email || 'Sans nom',
                 };
               }),
+              ...(idContactHorsListe && !contactRetrouve
+                ? [{ value: idContactHorsListe, label: 'Contact lié (nom indisponible)' }]
+                : []),
             ]}
           />
         </FormField>
