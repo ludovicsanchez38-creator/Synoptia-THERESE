@@ -144,3 +144,49 @@ describe('n-B-030 : reprendre la lecture des fichiers d’un projet', () => {
     expect(screen.getByText('pièce-du-projet-B.pdf')).toBeVisible();
   });
 });
+
+describe('n-B-031 : relire les fichiers après un import en échec', () => {
+  beforeEach(() => {
+    api.listProjectFiles.mockReset();
+    api.uploadProjectFile.mockReset();
+  });
+
+  it('affiche la pièce acceptée avant le refus de la suivante et conserve le message du refus', async () => {
+    api.listProjectFiles.mockResolvedValueOnce(liste('pièce-connue')).mockResolvedValueOnce({
+      files: [fichier('pièce-connue'), fichier('pièce-acceptée')],
+      total: 2,
+      truncated: false,
+    });
+    api.uploadProjectFile.mockResolvedValueOnce(fichier('pièce-acceptée'))
+      .mockRejectedValueOnce(new Error('La deuxième pièce est indisponible.'));
+    const { container } = render(<ProjectModal {...props} project={projet('A')} />);
+    await screen.findByText('pièce-connue.pdf');
+    const pièces = ['pièce-acceptée.pdf', 'pièce-refusée.pdf', 'pièce-suivante.pdf']
+      .map((nom) => new File(['test'], nom));
+
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: pièces } });
+
+    expect(await screen.findByText('La deuxième pièce est indisponible.')).toBeVisible();
+    expect(await screen.findByText('pièce-acceptée.pdf')).toBeVisible();
+    expect(screen.getByText('pièce-connue.pdf')).toBeVisible();
+    expect(screen.queryByText('pièce-refusée.pdf')).toBeNull();
+    expect(api.uploadProjectFile.mock.calls).toEqual([[pièces[0], 'A'], [pièces[1], 'A']]);
+    expect(api.listProjectFiles.mock.calls).toEqual([['A'], ['A']]);
+  });
+
+  it('relit la liste même si la réponse du seul import a été perdue après son enregistrement', async () => {
+    api.listProjectFiles.mockResolvedValueOnce({ files: [], total: 0, truncated: false })
+      .mockResolvedValueOnce(liste('pièce-enregistrée'));
+    api.uploadProjectFile.mockRejectedValueOnce(new Error('La réponse de l’import est indisponible.'));
+    const { container } = render(<ProjectModal {...props} project={projet('A')} />);
+    await act(async () => {});
+
+    fireEvent.change(container.querySelector('input[type=file]')!, {
+      target: { files: [new File(['test'], 'pièce-enregistrée.pdf')] },
+    });
+
+    expect(await screen.findByText('La réponse de l’import est indisponible.')).toBeVisible();
+    expect(await screen.findByText('pièce-enregistrée.pdf')).toBeVisible();
+    expect(api.uploadProjectFile).toHaveBeenCalledTimes(1);
+  });
+});

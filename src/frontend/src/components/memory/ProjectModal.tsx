@@ -254,12 +254,13 @@ export function ProjectModal({ isOpen, onClose, onSaved, project, fermerSiIntact
         if (contexte !== fichiersContexteRef.current || useDemoStore.getState().enabled) return;
         await api.uploadProjectFile(file, project.id);
       }
-      await loadProjectFiles(project.id, contexte);
     } catch (err) {
       if (contexte === fichiersContexteRef.current) {
         setError(err instanceof Error ? err.message : "Erreur lors de l'upload");
       }
     } finally {
+      // Le moteur peut avoir enregistré des pièces avant l’échec de l’import.
+      await loadProjectFiles(project.id, contexte);
       if (contexte === fichiersContexteRef.current) {
         setUploadingFile(false);
         if (fileInputRef.current) fileInputRef.current.value = '';
