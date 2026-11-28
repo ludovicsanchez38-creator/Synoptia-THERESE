@@ -216,8 +216,14 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
       if (filterPriority) params.priority = filterPriority;
       if (filterProjectId) params.project_id = filterProjectId;
 
-      const result = await api.listTasks(params);
-      if (lecture !== lectureCourante.current) return;
+      // Une écriture confirmée pendant la requête peut rendre sa réponse périmée.
+      let result: api.Task[];
+      let revision: number;
+      do {
+        revision = useTaskStore.getState().revisionDesMutations;
+        result = await api.listTasks(params);
+        if (lecture !== lectureCourante.current) return;
+      } while (revision !== useTaskStore.getState().revisionDesMutations);
       // Revue P-148, constat 10 : une seule page est lue. Au plafond, la
       // liste est peut-être tronquée, et la vue le dit.
       setListeIncomplete(result.length >= api.PLAFOND_TACHES);

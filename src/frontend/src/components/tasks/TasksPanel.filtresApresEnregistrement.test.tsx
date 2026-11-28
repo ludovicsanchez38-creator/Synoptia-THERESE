@@ -7,6 +7,7 @@ import { TasksPanel } from './TasksPanel';
 
 const api = vi.hoisted(() => ({
   createTask: vi.fn(),
+  deleteTask: vi.fn(),
   listProjects: vi.fn(),
   listTasks: vi.fn(),
   listContacts: vi.fn(),
@@ -57,6 +58,9 @@ beforeEach(() => {
     const creee = { ...tache, project_id: null, ...creation, id: 't-nouvelle' };
     enregistrees = [...enregistrees, creee];
     return creee;
+  });
+  api.deleteTask.mockImplementation(async (id: string) => {
+    enregistrees = enregistrees.filter((t) => t.id !== id);
   });
 });
 
@@ -200,4 +204,58 @@ it('ignore une lecture encore en cours à la fermeture du panneau', async () => 
   await act(async () => ancienne.resoudre([tache]));
 
   expect(useTaskStore.getState().tasks).toEqual([]);
+});
+
+it('garde une modification enregistrée pendant une lecture du filtre', async () => {
+  const ancienne = lectureDifferee();
+  render(<TasksPanel standalone />);
+  const ouvrir = await screen.findByRole('button', { name: 'Ouvrir la tâche Envoyer la maquette' });
+  afficherLesFiltres();
+  api.listTasks.mockReturnValueOnce(ancienne.promesse);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Filtrer par priorité' }), { target: { value: 'high' } });
+
+  fireEvent.click(ouvrir);
+  fireEvent.change(await screen.findByPlaceholderText('Titre de la tâche'), { target: { value: 'Signer la maquette' } });
+  fireEvent.click(screen.getByRole('button', boutonEnregistrer));
+  const nom = { name: 'Ouvrir la tâche Signer la maquette' };
+  await screen.findByRole('button', nom);
+  await act(async () => ancienne.resoudre([tache]));
+
+  expect(screen.getByRole('button', nom)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Ouvrir la tâche Envoyer la maquette' })).toBeNull();
+  expect(api.listTasks).toHaveBeenCalledTimes(3);
+  expect(api.listTasks).toHaveBeenLastCalledWith({ priority: 'high' });
+});
+
+it('garde une création enregistrée pendant un rafraîchissement', async () => {
+  const ancienne = lectureDifferee();
+  render(<TasksPanel standalone />);
+  await screen.findByRole('button', { name: 'Ouvrir la tâche Envoyer la maquette' });
+  api.listTasks.mockReturnValueOnce(ancienne.promesse);
+  const rafraichir = screen.getByRole('button', { name: 'Rafraîchir les tâches' });
+  fireEvent.click(rafraichir);
+  fireEvent.click(screen.getByRole('button', { name: 'Nouvelle tâche' }));
+  fireEvent.change(await screen.findByPlaceholderText('Titre de la tâche'), { target: { value: 'Vérifier le stock' } });
+  fireEvent.click(screen.getByRole('button', boutonEnregistrer));
+  const nom = { name: 'Ouvrir la tâche Vérifier le stock' };
+  await screen.findByRole('button', nom);
+  await act(async () => ancienne.resoudre([tache]));
+
+  expect(rafraichir).toHaveAttribute('aria-busy', 'false');
+  expect(screen.getByRole('button', nom)).toBeInTheDocument();
+});
+
+it('ne ressuscite pas une tâche supprimée pendant un rafraîchissement', async () => {
+  const ancienne = lectureDifferee();
+  render(<TasksPanel standalone />);
+  const nom = { name: 'Ouvrir la tâche Envoyer la maquette' };
+  await screen.findByRole('button', nom);
+  api.listTasks.mockReturnValueOnce(ancienne.promesse);
+  fireEvent.click(screen.getByRole('button', { name: 'Rafraîchir les tâches' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Supprimer la tâche Envoyer la maquette' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Supprimer définitivement' }));
+  await waitFor(() => expect(screen.queryByRole('button', nom)).toBeNull());
+  await act(async () => ancienne.resoudre([tache]));
+
+  expect(screen.queryByRole('button', nom)).toBeNull();
 });

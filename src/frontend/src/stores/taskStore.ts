@@ -13,6 +13,7 @@ import type { Task } from '../services/api';
 interface TaskStore {
   // Tasks
   tasks: Task[];
+  revisionDesMutations: number;
   currentTaskId: string | null;
   setTasks: (tasks: Task[]) => void;
   setCurrentTask: (taskId: string | null) => void;
@@ -86,15 +87,17 @@ export const useTaskStore = create<TaskStore>()(
     (set) => ({
       // Tasks
       tasks: [],
+      revisionDesMutations: 0,
       currentTaskId: null,
       setTasks: (tasks) => set({ tasks }),
       setCurrentTask: (taskId) => set({ currentTaskId: taskId }),
       // Le panneau charge une liste déjà filtrée. Les mutations locales
       // appliquent les mêmes critères aux réponses du moteur.
       addTask: (task) =>
-        set((state) => correspondAuxFiltres(task, state)
-          ? { tasks: [...state.tasks, task] }
-          : state),
+        set((state) => ({
+          tasks: correspondAuxFiltres(task, state) ? [...state.tasks, task] : state.tasks,
+          revisionDesMutations: state.revisionDesMutations + 1,
+        })),
       updateTask: (taskId, updates) =>
         set((state) => ({
           tasks: state.tasks.flatMap((task) => {
@@ -102,11 +105,13 @@ export const useTaskStore = create<TaskStore>()(
             const actualisee = { ...task, ...updates };
             return correspondAuxFiltres(actualisee, state) ? [actualisee] : [];
           }),
+          revisionDesMutations: state.revisionDesMutations + 1,
         })),
       removeTask: (taskId) =>
         set((state) => ({
           tasks: state.tasks.filter((t) => t.id !== taskId),
           currentTaskId: state.currentTaskId === taskId ? null : state.currentTaskId,
+          revisionDesMutations: state.revisionDesMutations + 1,
         })),
 
       // UI State
