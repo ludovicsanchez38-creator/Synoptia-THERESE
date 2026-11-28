@@ -349,7 +349,8 @@ export function PrivacyTab() {
               placeholder="Passphrase de chiffrement"
               aria-label="Passphrase de chiffrement de la sauvegarde"
               autoComplete="new-password"
-              className="rounded-md border border-border/50 bg-surface px-2 py-1.5 text-sm text-text placeholder:text-text-muted focus:border-accent-cyan focus:outline-none"
+              disabled={dataOperation === 'backup'}
+              className="rounded-md border border-border/50 bg-surface px-2 py-1.5 text-sm text-text placeholder:text-text-muted focus:border-accent-cyan focus:outline-none disabled:opacity-50"
             />
             <Button
               variant="primary"

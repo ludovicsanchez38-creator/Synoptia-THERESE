@@ -86,6 +86,39 @@ describe('PrivacyTab - opérations globales', () => {
     await waitFor(() => expect(deleteAllData).toHaveBeenCalledOnce());
   });
 
+  it('verrouille la passphrase pendant la création et la conserve si la création échoue', async () => {
+    let signalerÉchec!: (erreur: Error) => void;
+    const création = new Promise<Awaited<ReturnType<typeof createBackup>>>((_, reject) => {
+      signalerÉchec = reject;
+    });
+    vi.mocked(createBackup).mockReturnValueOnce(création);
+    render(<PrivacyTab />);
+
+    const passphrase = 'formule de recette';
+    const champ = await screen.findByLabelText('Passphrase de chiffrement de la sauvegarde');
+    const créer = screen.getByRole('button', { name: 'Créer une sauvegarde' });
+    fireEvent.change(champ, { target: { value: passphrase } });
+    fireEvent.click(créer);
+
+    expect(createBackup).toHaveBeenCalledWith(passphrase);
+    expect(créer).toBeDisabled();
+    expect(champ).toBeDisabled();
+    expect(champ).toHaveValue(passphrase);
+
+    const erreur = new Error('Création temporairement indisponible.');
+    await act(async () => signalerÉchec(erreur));
+    expect(screen.getByRole('alert')).toHaveTextContent(erreur.message);
+    expect(champ).toBeEnabled();
+    expect(champ).toHaveValue(passphrase);
+
+    fireEvent.click(créer);
+    await screen.findByText('Sauvegarde complète chiffrée créée localement.');
+    expect(createBackup).toHaveBeenCalledTimes(2);
+    expect(createBackup).toHaveBeenLastCalledWith(passphrase);
+    expect(champ).toBeEnabled();
+    expect(champ).toHaveValue('');
+  });
+
   it('affiche l’échec de réouverture après une restauration', async () => {
     const message = 'La base restaurée n’a pas pu être rouverte. Vérifie la base avant de reprendre.';
     vi.mocked(restoreBackup).mockRejectedValueOnce(new Error(message));
