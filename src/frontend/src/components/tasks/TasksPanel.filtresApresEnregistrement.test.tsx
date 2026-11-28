@@ -68,10 +68,10 @@ const afficherLesFiltres = () =>
   fireEvent.click(screen.getByRole('button', { name: 'Filtrer les tâches' }));
 const boutonEnregistrer = { name: /^Enregistrer$/ };
 
-function lectureDifferee() {
-  let resoudre!: (taches: Task[]) => void;
+function lectureDifferee<T = Task[]>() {
+  let resoudre!: (reponse: T) => void;
   let rejeter!: (erreur: Error) => void;
-  const promesse = new Promise<Task[]>((resolve, reject) => {
+  const promesse = new Promise<T>((resolve, reject) => {
     resoudre = resolve;
     rejeter = reject;
   });
@@ -244,6 +244,42 @@ it('garde une création enregistrée pendant un rafraîchissement', async () => 
   expect(rafraichir).toHaveAttribute('aria-busy', 'false');
   expect(screen.getByRole('button', nom)).toBeInTheDocument();
 });
+
+it.each([
+  ['list', 'Vérifier le stock', 'Ouvrir la tâche Vérifier le stock', 1],
+  ['kanban', tache.title, tache.title, 2],
+] as const)('affiche une seule carte par identifiant si le rafraîchissement devance la confirmation en vue %s',
+  async (viewMode, titre, nom, nombre) => {
+    const lecture = lectureDifferee();
+    const confirmation = lectureDifferee<Task>();
+    const creee = { ...tache, id: 't-nouvelle', title: titre };
+    api.createTask.mockReturnValueOnce(confirmation.promesse);
+    useTaskStore.setState({ viewMode, filterPriority: 'high' });
+    render(<TasksPanel standalone />);
+    await screen.findByRole('button', {
+      name: viewMode === 'list' ? 'Ouvrir la tâche Envoyer la maquette' : tache.title,
+    });
+
+    api.listTasks.mockReturnValueOnce(lecture.promesse);
+    fireEvent.click(screen.getByRole('button', { name: 'Rafraîchir les tâches' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Nouvelle tâche' }));
+    const champ = screen.getByPlaceholderText('Titre de la tâche');
+    fireEvent.change(champ, { target: { value: titre } });
+    fireEvent.change(screen.getByLabelText('Priorité', { exact: true }), { target: { value: 'high' } });
+    fireEvent.click(screen.getByRole('button', boutonEnregistrer));
+    expect(api.createTask).toHaveBeenCalledOnce();
+    expect(api.listTasks).toHaveBeenLastCalledWith({ priority: 'high' });
+
+    await act(async () => lecture.resoudre([tache, creee]));
+    expect(screen.getByRole('button', { name: 'Enregistrement...' })).toBeDisabled();
+    expect(screen.getByText('2 tâches')).toBeInTheDocument();
+    expect(useTaskStore.getState().tasks.map((t) => t.id)).toEqual([tache.id, creee.id]);
+    await act(async () => confirmation.resoudre(creee));
+
+    await waitFor(() => expect(champ).not.toBeInTheDocument());
+    expect(screen.getAllByRole('button', { name: nom })).toHaveLength(nombre);
+    expect(useTaskStore.getState().tasks.map((t) => t.id)).toEqual([tache.id, creee.id]);
+  });
 
 it('ne ressuscite pas une tâche supprimée pendant un rafraîchissement', async () => {
   const ancienne = lectureDifferee();

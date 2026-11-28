@@ -93,9 +93,12 @@ export const useTaskStore = create<TaskStore>()(
       setCurrentTask: (taskId) => set({ currentTaskId: taskId }),
       // Le panneau charge une liste déjà filtrée. Les mutations locales
       // appliquent les mêmes critères aux réponses du moteur.
+      // Le rafraîchissement peut avoir lu la nouvelle tâche avant sa confirmation.
       addTask: (task) =>
         set((state) => ({
-          tasks: correspondAuxFiltres(task, state) ? [...state.tasks, task] : state.tasks,
+          tasks: correspondAuxFiltres(task, state) && !state.tasks.some((tache) => tache.id === task.id)
+            ? [...state.tasks, task]
+            : state.tasks,
           revisionDesMutations: state.revisionDesMutations + 1,
         })),
       updateTask: (taskId, updates) =>
