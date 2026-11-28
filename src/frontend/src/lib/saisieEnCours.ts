@@ -22,7 +22,7 @@ export function inscrireSaisieEnCours(garde: Garde): () => void {
   };
 }
 
-/** Vrai si un formulaire modifié retient la sortie (il a alors posé sa question). */
+/** Vrai si un formulaire retient la sortie, par exemple pour confirmer un abandon. */
 export function sortieRetenueParUneSaisie(): boolean {
   for (let i = gardes.length - 1; i >= 0; i -= 1) {
     if (gardes[i]()) return true;

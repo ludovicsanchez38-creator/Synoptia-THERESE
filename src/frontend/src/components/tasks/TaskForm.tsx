@@ -170,6 +170,7 @@ export function TaskForm() {
   }, [isEditing, task]);
 
   async function handleSave() {
+    if (saving) return;
     if (!title.trim()) {
       // Les deux ensemble : le bandeau d'un échec précédent tombe, le champ
       // porte seul la demande.
@@ -186,6 +187,7 @@ export function TaskForm() {
     }
 
     setErreurTitre(null);
+    continuerSaisie();
     setSaving(true);
     setError(null);
 
@@ -266,7 +268,11 @@ export function TaskForm() {
   const modifie =
     reference === null ||
     JSON.stringify([title, description, status, priority, dueDate, projectId, tagsInput, contactId]) !== reference;
-  const { abandonDemande, demanderAbandon: handleCancel, continuerSaisie, racineSaisie, questionRef } = useAbandonDeSaisie({ modifie, abandonner });
+  const { abandonDemande, demanderAbandon: handleCancel, continuerSaisie, racineSaisie, questionRef } = useAbandonDeSaisie({
+    modifie,
+    abandonner,
+    sortieSuspendue: saving,
+  });
   // B-1370 (Zoé, cycle 13) : le formulaire s'ouvre sur son premier champ ;
   // le focus restait sur « Nouvelle tâche ». Un effet, pas `autoFocus` :
   // le déclencheur doit être mémorisé avant (B-996, retour à l'abandon).
@@ -286,7 +292,7 @@ export function TaskForm() {
     >
       {/* Header */}
       <div className="flex flex-wrap items-center gap-3 px-4 pt-4 pb-2">
-        <Button variant="ghost" size="icon" aria-label="Retour" onClick={handleCancel}>
+        <Button variant="ghost" size="icon" aria-label="Retour" onClick={handleCancel} disabled={saving}>
           <ChevronLeft className="h-[18px] w-[18px]" />
         </Button>
         <h3 className="text-lg font-semibold text-text">
@@ -316,7 +322,7 @@ export function TaskForm() {
       </div>
 
       {/* Form */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+      <fieldset disabled={saving} className="m-0 min-w-0 flex-1 overflow-y-auto border-0 px-4 py-4 space-y-4">
         {/* Réservée aux échecs de sauvegarde : un titre manquant se dit sous
             son champ, pas dans un bandeau. */}
         {error && (
@@ -440,7 +446,7 @@ export function TaskForm() {
             ]}
           />
         </FormField>
-      </div>
+      </fieldset>
     </motion.div>
   );
 }

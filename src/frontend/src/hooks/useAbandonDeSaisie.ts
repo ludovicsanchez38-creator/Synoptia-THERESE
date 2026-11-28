@@ -38,22 +38,26 @@ import { inscrireSaisieEnCours } from '../lib/saisieEnCours';
 export function useAbandonDeSaisie({
   modifie,
   abandonner,
+  sortieSuspendue = false,
 }: {
   /** La saisie diffère de son état de référence (ou celui-ci est inconnu). */
   modifie: boolean;
   /** Ferme le formulaire en jetant la saisie. */
   abandonner: () => void;
+  /** Attend la réponse d’une écriture avant toute sortie de la saisie. */
+  sortieSuspendue?: boolean;
 }) {
   const [abandonDemande, setAbandonDemande] = useState(false);
   const racineSaisie = useRef<HTMLDivElement | null>(null);
   const questionRef = useRef<HTMLDivElement | null>(null);
   const retourFocusRef = useRef<HTMLElement | null>(null);
-  const etat = useRef({ modifie, abandonDemande, abandonner });
+  const etat = useRef({ modifie, abandonDemande, abandonner, sortieSuspendue });
   useLayoutEffect(() => {
-    etat.current = { modifie, abandonDemande, abandonner };
+    etat.current = { modifie, abandonDemande, abandonner, sortieSuspendue };
   });
 
   const demanderAbandon = useCallback(() => {
+    if (etat.current.sortieSuspendue) return;
     if (etat.current.modifie) setAbandonDemande(true);
     else etat.current.abandonner();
   }, []);
@@ -75,6 +79,7 @@ export function useAbandonDeSaisie({
   useEffect(
     () =>
       inscrireSaisieEnCours(() => {
+        if (etat.current.sortieSuspendue) return true;
         if (!etat.current.modifie) return false;
         setAbandonDemande(true);
         return true;
