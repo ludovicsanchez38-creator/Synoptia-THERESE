@@ -32,7 +32,7 @@ import {
   useSortable,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { useTaskStore } from '../../stores/taskStore';
+import { useTachesFiltrees, useTaskStore } from '../../stores/taskStore';
 import type { Task } from '../../services/api';
 import * as api from '../../services/api';
 import { useDemoMask } from '../../hooks';
@@ -52,7 +52,8 @@ const COLUMNS: { id: string; label: string; ton: TonEtiquette }[] = [
 ];
 
 export function TaskKanban() {
-  const { tasks, searchQuery, setCurrentTask, setIsTaskFormOpen, updateTask } = useTaskStore();
+  const { searchQuery, setCurrentTask, setIsTaskFormOpen, updateTask } = useTaskStore();
+  const tasks = useTachesFiltrees();
   const { maskText } = useDemoMask();
   const [activeTask, setActiveTask] = useState<Task | null>(null);
 

@@ -122,6 +122,35 @@ it('une création hors filtre reste accessible en retirant le filtre', async () 
   expect(await screen.findByRole('button', { name: 'Ouvrir la tâche Vérifier le stock' })).toBeInTheDocument();
 });
 
+it.each([
+  ['list', 'Ouvrir la tâche Envoyer la maquette', 'Ouvrir la tâche Classer les photos'],
+  ['kanban', 'Envoyer la maquette', 'Classer les photos'],
+] as const)('affiche le cache qui correspond au filtre pendant et après un échec en vue %s', async (viewMode, incluse, exclue) => {
+  const lecture = lectureDifferee();
+  const autre: Task = { ...tache, id: 't-photos', title: 'Classer les photos', priority: 'low' };
+  api.listTasks.mockResolvedValueOnce([tache, autre]).mockReturnValueOnce(lecture.promesse)
+    .mockResolvedValueOnce([tache, autre]);
+  useTaskStore.setState({ viewMode });
+  render(<TasksPanel standalone />);
+  await screen.findByRole('button', { name: exclue });
+  afficherLesFiltres();
+  const filtre = screen.getByRole('combobox', { name: 'Filtrer par priorité' });
+  fireEvent.change(filtre, { target: { value: 'high' } });
+  expect(api.listTasks).toHaveBeenLastCalledWith({ priority: 'high' });
+  expect(screen.getByRole('button', { name: incluse })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: exclue })).toBeNull();
+  expect(screen.getByText('1 tâche')).toBeInTheDocument();
+
+  await act(async () => lecture.rejeter(new Error('Lecture filtrée indisponible')));
+  expect(screen.getByText(/Impossible de rafraîchir les tâches/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: incluse })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: exclue })).toBeNull();
+  expect(filtre).toHaveValue('high');
+
+  fireEvent.change(filtre, { target: { value: '' } });
+  expect(await screen.findByRole('button', { name: exclue })).toBeInTheDocument();
+});
+
 it('garde le dernier résultat quand une ancienne lecture arrive après lui', async () => {
   const ancienne = lectureDifferee();
   render(<TasksPanel standalone />);

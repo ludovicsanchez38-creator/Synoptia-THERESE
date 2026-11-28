@@ -7,6 +7,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { useShallow } from 'zustand/react/shallow';
 import type { Task } from '../services/api';
 
 interface TaskStore {
@@ -192,3 +193,12 @@ export const useTaskStore = create<TaskStore>()(
     }
   )
 );
+
+/** Le cache peut encore contenir le résultat du filtre précédent. */
+export function useTachesFiltrees(): Task[] {
+  return useTaskStore(useShallow((etat) => {
+    const { tasks, filterStatus, filterPriority, filterProjectId, filterTag } = etat;
+    if (!filterStatus && !filterPriority && !filterProjectId && !filterTag) return tasks;
+    return tasks.filter((tache) => correspondAuxFiltres(tache, etat));
+  }));
+}

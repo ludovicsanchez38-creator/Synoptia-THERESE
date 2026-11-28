@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Plus, RefreshCw, Filter, AlertCircle } from 'lucide-react';
 import { useContactsStore } from '../../stores/contactsStore';
-import { useTaskStore, type FiltresRetires } from '../../stores/taskStore';
+import { useTachesFiltrees, useTaskStore, type FiltresRetires } from '../../stores/taskStore';
 import { TaskKanban } from './TaskKanban';
 import { TaskList } from './TaskList';
 import { TaskForm } from './TaskForm';
@@ -108,7 +108,8 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
 
   const { enabled: demoEnabled, populateMap, maskProject, maskText } = useDemoMask();
 
-  const hasCachedTasks = tasks.length > 0;
+  const nombreDeTachesAffichees = useTachesFiltrees().length;
+  const hasCachedTasks = nombreDeTachesAffichees > 0;
   const [loading, setLoading] = useState(!hasCachedTasks);
   const [listeIncomplete, setListeIncomplete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -206,7 +207,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
     const lecture = ++lectureCourante.current;
     setRelectureEnCours(rafraichissement);
     if (rafraichissement) setRelueA(null);
-    if (!hasCachedTasks) setLoading(true);
+    setLoading(!hasCachedTasks);
     setError(null);
 
     try {
@@ -263,7 +264,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
             visible mais n'est plus un titre : deux titres de même texte, c'est
             un plan de page qui ment. */}
         <p className="text-lg font-semibold text-text">Tâches</p>
-        <p className="text-sm text-text-muted">{tasks.length} tâche{tasks.length > 1 ? 's' : ''}</p>
+        <p className="text-sm text-text-muted">{nombreDeTachesAffichees} tâche{nombreDeTachesAffichees > 1 ? 's' : ''}</p>
       </div>
 
       <div className="ml-auto flex flex-wrap items-center gap-2 max-[840px]:basis-full max-[840px]:ml-0">

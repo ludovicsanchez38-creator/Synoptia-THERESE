@@ -12,7 +12,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Circle, Clock, AlertCircle, Trash2, User } from 'lucide-react';
-import { useTaskStore } from '../../stores/taskStore';
+import { useTachesFiltrees, useTaskStore } from '../../stores/taskStore';
 import type { Task } from '../../services/api';
 import * as api from '../../services/api';
 import { useDemoMask } from '../../hooks';
@@ -29,8 +29,9 @@ import { nomDeLaPersonneLiee } from './personneLiee';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
 
 export function TaskList() {
-  const { tasks, searchQuery, setCurrentTask, setIsTaskFormOpen, updateTask, removeTask } =
+  const { searchQuery, setCurrentTask, setIsTaskFormOpen, updateTask, removeTask } =
     useTaskStore();
+  const tasks = useTachesFiltrees();
   const { maskText } = useDemoMask();
   const contacts = useContactsStore((s) => s.contacts);
   // D106 : plus de confirm() natif ; confirmation en ligne dans la carte,
