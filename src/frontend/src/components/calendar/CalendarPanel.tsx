@@ -279,7 +279,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       const msg = err?.message || '';
       const action = classifyCalendarError(msg, {
         fallback: 'Impossible de charger les événements',
-        hasCache: useCalendarStore.getState().events.length > 0,
+        hasCache: useCalendarStore.getState().events.some((event) => event.calendar_id === currentCalendarId),
       });
       if (action.error !== null) setError(action.error);
       if (action.staleWarning) setStaleWarning(action.staleWarning);
@@ -371,6 +371,22 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
 
   function handleToday() {
     setSelectedDate(new Date());
+  }
+
+  function choisirAgenda(id: string) {
+    if (id === currentCalendarId) return;
+
+    if (currentEventId) {
+      if (isEventFormOpen && sortieRetenueParUneSaisie()) return;
+      if (isEventFormOpen) {
+        clearDraft();
+        setIsEventFormOpen(false);
+      }
+      setCurrentEvent(null);
+    }
+
+    setStaleWarning(null);
+    setCurrentCalendar(id);
   }
 
   /** B-238 : choisir une vue est un geste qui RANGE la surface, pas seulement
@@ -529,7 +545,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
         <Select
           aria-label="Agenda affiché"
           value={currentCalendarId || ''}
-          onChange={(e) => setCurrentCalendar(e.target.value)}
+          onChange={(e) => choisirAgenda(e.target.value)}
           options={calendars.map((cal) => ({ value: cal.id, label: cal.summary }))}
         />
       </div>

@@ -60,12 +60,14 @@ function colonneLundiDabord(date: Date): number {
 }
 
 export function CalendarView() {
-  const { events, viewMode, selectedDate, showCancelled, searchQuery, setCurrentEvent } =
+  const { events, currentCalendarId, viewMode, selectedDate, showCancelled, searchQuery, setCurrentEvent } =
     useCalendarStore();
 
   // Filter events
   const filteredEvents = useMemo(() => {
-    let filtered = events;
+    let filtered = currentCalendarId
+      ? events.filter((event) => event.calendar_id === currentCalendarId)
+      : events;
 
     if (!showCancelled) {
       filtered = filtered.filter((evt) => evt.status !== 'cancelled');
@@ -82,7 +84,7 @@ export function CalendarView() {
     }
 
     return filtered;
-  }, [events, showCancelled, searchQuery]);
+  }, [events, currentCalendarId, showCancelled, searchQuery]);
 
   if (viewMode === 'list') {
     return <ListView events={filteredEvents} onEventClick={setCurrentEvent} />;
