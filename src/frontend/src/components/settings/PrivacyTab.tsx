@@ -171,6 +171,7 @@ export function PrivacyTab() {
   async function handleCreateBackup() {
     // US-003 : la sauvegarde est chiffrée, la passphrase est obligatoire.
     if (!backupPassword.trim()) {
+      setDataMessage(null);
       setDataError('Choisis une passphrase pour chiffrer la sauvegarde. Conserve-la : elle est indispensable pour restaurer.');
       return;
     }

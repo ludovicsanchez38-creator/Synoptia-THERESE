@@ -138,6 +138,32 @@ describe('PrivacyTab - opérations globales', () => {
     expect(champ).toHaveValue('');
   });
 
+  it.each([
+    { avant: 'un export navigateur', annonce: 'Téléchargement de l’export lancé.', saisie: '   ', appelsAvant: 0 },
+    { avant: 'une sauvegarde', annonce: 'Sauvegarde complète chiffrée créée localement.', saisie: '', appelsAvant: 1 },
+  ])('retire la réussite ($avant) si la nouvelle sauvegarde manque de passphrase', async ({ annonce, saisie, appelsAvant }) => {
+    render(<PrivacyTab />);
+
+    const créer = await screen.findByRole('button', { name: 'Créer une sauvegarde' });
+    const champ = screen.getByLabelText('Passphrase de chiffrement de la sauvegarde');
+    if (appelsAvant) {
+      fireEvent.change(champ, { target: { value: 'passphrase de recette' } });
+      fireEvent.click(créer);
+    } else {
+      vi.mocked(downloadAllData).mockResolvedValueOnce('browser_download_started');
+      fireEvent.click(screen.getByRole('button', { name: 'Exporter toutes mes données' }));
+    }
+    expect(await screen.findByText(annonce)).toBeInTheDocument();
+
+    fireEvent.change(champ, { target: { value: saisie } });
+    fireEvent.click(créer);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Choisis une passphrase');
+    expect(createBackup).toHaveBeenCalledTimes(appelsAvant);
+    expect(champ).toBeEnabled();
+    expect(screen.queryByText(annonce)).not.toBeInTheDocument();
+  });
+
   it('affiche l’échec de réouverture après une restauration', async () => {
     const message = 'La base restaurée n’a pas pu être rouverte. Vérifie la base avant de reprendre.';
     vi.mocked(restoreBackup).mockRejectedValueOnce(new Error(message));
