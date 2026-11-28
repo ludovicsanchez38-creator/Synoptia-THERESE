@@ -1,4 +1,4 @@
-import { CONSENT_SAVE_ERROR } from '../../lib/consentSync';
+import { CONSENT_SAVE_ERROR, CONSENT_SAVE_SUCCESS, flushConsentDecisions } from '../../lib/consentSync';
 /**
  * THÉRÈSE v2 - Privacy Tab (US-017)
  *
@@ -77,16 +77,23 @@ export function PrivacyTab() {
   const [saving, setSaving] = useState(false);
   const [réglagesConfirmés, setRéglagesConfirmés] = useState<PurgeSettingsResponse | null>(null);
   const purgeEnregistrée = réglagesConfirmés?.enabled === purgeEnabled && réglagesConfirmés.months === purgeMonths;
-  const [error, setError] = useState<string | null>(null);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
+  const [consentSaveError, setConsentSaveError] = useState(false);
+  const [retryingConsents, setRetryingConsents] = useState(false);
   useEffect(() => {
     if (!réglagesConfirmés) return;
     const délai = window.setTimeout(() => setRéglagesConfirmés(null), 3000);
     return () => window.clearTimeout(délai);
   }, [réglagesConfirmés]);
   useEffect(() => {
-    const signaler = () => setError('Ton accord n’a pas pu être enregistré. Vérifie que le moteur local est disponible, puis réessaie.');
-    window.addEventListener(CONSENT_SAVE_ERROR, signaler);
-    return () => window.removeEventListener(CONSENT_SAVE_ERROR, signaler);
+    const signalerÉchec = () => setConsentSaveError(true);
+    const signalerSuccès = () => setConsentSaveError(false);
+    window.addEventListener(CONSENT_SAVE_ERROR, signalerÉchec);
+    window.addEventListener(CONSENT_SAVE_SUCCESS, signalerSuccès);
+    return () => {
+      window.removeEventListener(CONSENT_SAVE_ERROR, signalerÉchec);
+      window.removeEventListener(CONSENT_SAVE_SUCCESS, signalerSuccès);
+    };
   }, []);
   const [backupList, setBackupList] = useState<BackupList>({ status: 'loading' });
   const backupRequestId = useRef(0);
@@ -125,6 +132,19 @@ export function PrivacyTab() {
     revokeCloudConsent(grant.purpose, grant.provider);
     setCloudGrants(listCloudConsents());
   }
+
+  async function handleRetryConsents() {
+    setRetryingConsents(true);
+    try {
+      await flushConsentDecisions();
+      setConsentSaveError(false);
+    } catch {
+      setConsentSaveError(true);
+    } finally {
+      setRetryingConsents(false);
+    }
+  }
+
   const [backupDeleteConfirmation, setBackupDeleteConfirmation] = useState<string | null>(null);
   const [deleteAllArmed, setDeleteAllArmed] = useState(false);
   const [deletePhrase, setDeletePhrase] = useState('');
@@ -248,11 +268,11 @@ export function PrivacyTab() {
     if (purgeIndisponible) return;
     setSaving(true);
     setRéglagesConfirmés(null);
-    setError(null);
+    setPurgeError(null);
     try {
       setRéglagesConfirmés(await updatePurgeSettings(purgeEnabled, purgeMonths));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde');
+      setPurgeError(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde');
     } finally {
       setSaving(false);
     }
@@ -463,6 +483,16 @@ export function PrivacyTab() {
           Chaque finalité a son propre accord : autoriser un fournisseur pour les messages
           ne l’autorise ni pour la voix ni pour les images.
         </p>
+        {consentSaveError && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <p role="alert" className="rounded-md border border-error/40 bg-[var(--color-error-tint)] p-3 text-xs text-error">
+              Ton accord n’a pas pu être enregistré. Vérifie que le moteur local est disponible.
+            </p>
+            <Button type="button" variant="secondary" size="sm" disabled={retryingConsents} onClick={handleRetryConsents}>
+              Réessayer l’enregistrement des accords
+            </Button>
+          </div>
+        )}
         {cloudGrants.length > 0 && (
           <ul className="mt-3 space-y-2">
             {cloudGrants.map((grant) => (
@@ -743,8 +773,8 @@ export function PrivacyTab() {
               'Enregistrer'
             )}
           </Button>
-          {error && (
-            <span role="alert" className="text-xs text-error">{error}</span>
+          {purgeError && (
+            <span role="alert" className="text-xs text-error">{purgeError}</span>
           )}
         </div>
       </section>

@@ -21,6 +21,7 @@ export function migrateConsentOutbox(id: string): void {
   localStorage.removeItem(CONSENT_OUTBOX_PREFIX);
 }
 export const CONSENT_SAVE_ERROR = 'therese:cloud-consent-save-error';
+export const CONSENT_SAVE_SUCCESS = 'therese:cloud-consent-save-success';
 interface Decision {
   event_id: string;
   purpose: CloudPurpose;
@@ -78,6 +79,7 @@ export function flushConsentDecisions(): Promise<void> {
       // Une réponse tardive acquitte seulement la file de son profil d'origine.
       localStorage.setItem(outbox(id), JSON.stringify(pending(id).filter(d => d.event_id !== decision.event_id)));
     }
+    if (profile() === id) window.dispatchEvent(new Event(CONSENT_SAVE_SUCCESS));
   })().finally(() => { inFlight.delete(id); });
   inFlight.set(id, flight);
   return flight;
