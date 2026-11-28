@@ -5,6 +5,7 @@ import { PrivacyTab } from './PrivacyTab';
 import {
   createBackup,
   deleteAllData,
+  deleteBackup,
   downloadAllData,
   listBackups,
   restoreBackup,
@@ -113,6 +114,31 @@ describe('PrivacyTab - opérations globales', () => {
 
     expect(screen.queryByText(erreur.message)).not.toBeInTheDocument();
     expect(screen.getByText(backup.backup_name)).toBeInTheDocument();
+  });
+
+  it('rend les sauvegardes anciennes accessibles dans l’ordre renvoyé par le moteur', async () => {
+    const archives = Array.from({ length: 7 }, (_, index) => ({
+      ...backup,
+      backup_name: `therese_backup_202607${18 - index}_120000`,
+      created_at: `2026-07-${18 - index}T12:00:00Z`,
+    }));
+    const ancienne = archives[6];
+    vi.mocked(listBackups).mockResolvedValue(archives);
+    vi.mocked(deleteBackup).mockResolvedValue({ deleted: true, backup_name: ancienne.backup_name });
+    render(<PrivacyTab />);
+
+    await screen.findByText(archives[0].backup_name);
+    expect(screen.getAllByText(/^therese_backup_/).map((ligne) => ligne.textContent)).toEqual(
+      archives.map((archive) => archive.backup_name),
+    );
+    expect(screen.getAllByRole('button', { name: 'Restaurer' })).toHaveLength(archives.length);
+
+    vi.mocked(listBackups).mockResolvedValue(archives.slice(0, -1));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Supprimer' })[6]);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer la suppression' }));
+    await waitFor(() => expect(screen.queryByText(ancienne.backup_name)).not.toBeInTheDocument());
+    expect(deleteBackup).toHaveBeenCalledWith(ancienne.backup_name);
+    expect(screen.getByText(archives[0].backup_name)).toBeInTheDocument();
   });
 
   it('après effacement global, annonce honnêtement les sauvegardes conservées (revue 0.40)', async () => {

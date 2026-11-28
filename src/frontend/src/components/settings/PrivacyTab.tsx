@@ -382,7 +382,7 @@ export function PrivacyTab() {
             <p className="px-3 py-4 text-xs text-text-muted">Aucune sauvegarde locale.</p>
           ) : (
             <div className="divide-y divide-border/20">
-              {backupList.items.slice(0, 5).map((backup) => {
+              {backupList.items.map((backup) => {
                 const restoring = dataOperation === `restore:${backup.backup_name}`;
                 const deleting = dataOperation === `delete-backup:${backup.backup_name}`;
                 return (
