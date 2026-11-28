@@ -35,6 +35,17 @@ const inFlight = new Map<string, Promise<void>>();
 function pending(id: string): Decision[] {
   return JSON.parse(localStorage.getItem(id ? outbox(id) : CONSENT_OUTBOX_PREFIX) || '[]');
 }
+
+/** La file du profil reste consultable quand l’écran des accords est fermé. */
+export function hasPendingConsentDecisions(): boolean {
+  try {
+    const decisions = pending(profile());
+    return Array.isArray(decisions) && decisions.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function checkProfile(id: string): void {
   if (!id || profile() !== id) {
     throw new Error('Le profil a changé. Reviens au profil concerné pour enregistrer tes accords avant de réessayer.');
@@ -58,17 +69,19 @@ export function queueConsentDecision(purpose: CloudPurpose, provider: string, gr
   localStorage.setItem(id ? outbox(id) : CONSENT_OUTBOX_PREFIX, JSON.stringify(decisions));
   const revisionKey = `${outbox(id)}:revision`;
   localStorage.setItem(revisionKey, String(Number(localStorage.getItem(revisionKey) || '0') + 1));
-  void flushConsentDecisions().catch(() => window.dispatchEvent(new Event(CONSENT_SAVE_ERROR)));
+  // La reprise signale son échec, quel que soit le geste qui l’a lancée.
+  void flushConsentDecisions().catch(() => undefined);
 }
 
 export function flushConsentDecisions(): Promise<void> {
   const id = profile();
   if (inFlight.has(id)) return inFlight.get(id)!;
-  if (id && JSON.parse(localStorage.getItem(CONSENT_OUTBOX_PREFIX) || '[]').length) {
-    return Promise.reject(new Error('Des accords attendent dans un profil non identifié. Rouvre ton profil habituel pour les synchroniser avant de réessayer.'));
-  }
-  if (!pending(id).length) return Promise.resolve();
+  const migrationBloquée = Boolean(id && pending('').length);
+  if (!migrationBloquée && !pending(id).length) return Promise.resolve();
   const flight = (async () => {
+    if (migrationBloquée) {
+      throw new Error('Des accords attendent dans un profil non identifié. Rouvre ton profil habituel pour les synchroniser avant de réessayer.');
+    }
     const { request } = await import('../services/api/core');
     checkProfile(id);
     while (pending(id).length) {
@@ -80,7 +93,10 @@ export function flushConsentDecisions(): Promise<void> {
       localStorage.setItem(outbox(id), JSON.stringify(pending(id).filter(d => d.event_id !== decision.event_id)));
     }
     if (profile() === id) window.dispatchEvent(new Event(CONSENT_SAVE_SUCCESS));
-  })().finally(() => { inFlight.delete(id); });
+  })().finally(() => { inFlight.delete(id); }).catch((erreur: unknown) => {
+    if (profile() === id) window.dispatchEvent(new Event(CONSENT_SAVE_ERROR));
+    throw erreur;
+  });
   inFlight.set(id, flight);
   return flight;
 }

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushConsentDecisions } from '../../lib/consentSync';
 import { request } from '../../services/api/core';
@@ -21,9 +21,10 @@ const section = (nom: string) => within(screen.getByRole('heading', { name: nom 
 
 async function refuserUnAccord() {
   vi.mocked(request).mockRejectedValueOnce(new Error('Moteur indisponible.'));
-  render(<PrivacyTab />);
+  const vue = render(<PrivacyTab />);
   fireEvent.click(await screen.findByRole('button', { name: 'Autoriser le Board cloud' }));
   await screen.findByText(erreurAccord);
+  return vue;
 }
 
 describe('n-B-049 : enregistrement des consentements cloud', () => {
@@ -73,5 +74,76 @@ describe('n-B-049 : enregistrement des consentements cloud', () => {
 
     expect(screen.queryByText(erreurAccord)).toBeNull();
     expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('retrouve une décision refusée en revenant aux consentements', async () => {
+    const vue = await refuserUnAccord();
+    vue.unmount();
+    localStorage.setItem('therese:data-profile', 'autre profil');
+    const autreProfil = render(<PrivacyTab />);
+    await screen.findByRole('heading', { name: 'Consentements cloud' });
+    expect(section('Consentements cloud').queryByRole('status')).toBeNull();
+    autreProfil.unmount();
+    localStorage.setItem('therese:data-profile', 'profil de recette');
+    const retour = render(<PrivacyTab />);
+    await screen.findByRole('heading', { name: 'Consentements cloud' });
+
+    const consentements = section('Consentements cloud');
+    expect(consentements.getByRole('status')).toHaveTextContent('Des décisions de consentement restent à enregistrer.');
+    expect(request).toHaveBeenCalledTimes(1);
+    const réessayer = consentements.getByRole('button', { name: 'Réessayer l’enregistrement des accords' });
+    await act(async () => { fireEvent.click(réessayer); });
+
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(request).mock.calls[1]).toEqual(vi.mocked(request).mock.calls[0]);
+    expect(consentements.queryByRole('status')).toBeNull();
+    retour.unmount();
+    render(<PrivacyTab />);
+    await screen.findByRole('heading', { name: 'Consentements cloud' });
+    expect(section('Consentements cloud').queryByRole('status')).toBeNull();
+  });
+
+  it('affiche une décision en cours sans annoncer un échec et réutilise l’envoi', async () => {
+    let confirmer!: (réponse: unknown) => void;
+    vi.mocked(request).mockImplementationOnce(() => new Promise(resolve => { confirmer = resolve; }));
+    const vue = render(<PrivacyTab />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Autoriser le Board cloud' }));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    vue.unmount();
+    render(<PrivacyTab />);
+
+    try {
+      await screen.findByRole('heading', { name: 'Consentements cloud' });
+      const consentements = section('Consentements cloud');
+      expect(consentements.getByRole('status')).toHaveTextContent('Des décisions de consentement restent à enregistrer.');
+      expect(consentements.queryByRole('alert')).toBeNull();
+      fireEvent.click(consentements.getByRole('button', { name: 'Réessayer l’enregistrement des accords' }));
+    } finally {
+      await act(async () => { confirmer({}); });
+    }
+
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(section('Consentements cloud').queryByRole('status')).toBeNull();
+  });
+
+  it('signale le refus d’une reprise automatique après le retour', async () => {
+    const vue = await refuserUnAccord();
+    vue.unmount();
+    render(<PrivacyTab />);
+    await screen.findByRole('heading', { name: 'Consentements cloud' });
+    const consentements = section('Consentements cloud');
+    expect(consentements.getByRole('status')).toHaveTextContent('Des décisions de consentement restent à enregistrer.');
+
+    vi.mocked(request).mockRejectedValueOnce(new Error('Reprise automatique refusée.'));
+    vi.mocked(updatePurgeSettings).mockImplementationOnce(async () => {
+      await flushConsentDecisions();
+      return { enabled: true, months: 36 };
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Enregistrer$/ }));
+    expect(await section('Purge automatique').findByRole('alert')).toHaveTextContent('Reprise automatique refusée.');
+
+    expect(consentements.getByRole('alert')).toHaveTextContent(erreurAccord);
+    expect(consentements.queryByRole('status')).toBeNull();
+    expect(vi.mocked(request).mock.calls[1]).toEqual(vi.mocked(request).mock.calls[0]);
   });
 });
