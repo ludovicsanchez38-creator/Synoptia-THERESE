@@ -66,22 +66,26 @@ export function ProjectsPanel() {
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocusTrap(dialogRef, { active: Boolean(deleteTarget) });
   const addNotification = useStatusStore((s) => s.addNotification);
+  const lectureCourante = useRef(0);
 
   const load = useCallback(async () => {
+    const lecture = ++lectureCourante.current;
     setLoading(true);
     try {
       const data = await api.listProjects(0, PLAFOND_PROJETS);
+      if (lecture !== lectureCourante.current) return;
       setProjects(data);
       setListeTronquee(data.length >= PLAFOND_PROJETS);
       setError(null);
     } catch (err) {
+      if (lecture !== lectureCourante.current) return;
       console.error('Failed to load projects:', err);
       // Le drapeau tombe avec la liste : rien ne doit survivre pour décrire
       // des données qui ne sont plus là (leçon B-009 côté factures).
       setListeTronquee(false);
       setError('Impossible de charger les projets.');
     } finally {
-      setLoading(false);
+      if (lecture === lectureCourante.current) setLoading(false);
     }
   }, []);
 
