@@ -126,6 +126,47 @@ it('une création hors filtre reste accessible en retirant le filtre', async () 
   expect(await screen.findByRole('button', { name: 'Ouvrir la tâche Vérifier le stock' })).toBeInTheDocument();
 });
 
+it.each([false, true])('propose la nouvelle étiquette dès l’enregistrement (filtre actif : %s)', async (filtreActif) => {
+  render(<TasksPanel standalone />);
+  const nom = { name: 'Ouvrir la tâche Envoyer la maquette' };
+  await screen.findByRole('button', nom);
+  afficherLesFiltres();
+  const selecteur = screen.getByRole('combobox', { name: 'Filtrer par étiquette' });
+  if (filtreActif) {
+    fireEvent.change(selecteur, { target: { value: 'client' } });
+    await waitFor(() => expect(api.listTasks).toHaveBeenCalledTimes(2));
+  }
+
+  fireEvent.click(screen.getByRole('button', nom));
+  fireEvent.change(await screen.findByLabelText('Tags', { exact: true }), { target: { value: 'révision' } });
+  fireEvent.click(screen.getByRole('button', boutonEnregistrer));
+  await waitFor(() => expect(screen.queryByRole('button', boutonEnregistrer)).toBeNull());
+
+  expect(screen.getByRole('option', { name: 'révision' })).toBeInTheDocument();
+  if (filtreActif) {
+    expect(selecteur).toHaveValue('client');
+    expect(screen.queryByRole('button', nom)).not.toBeInTheDocument();
+  } else {
+    expect(screen.queryByRole('option', { name: 'client' })).not.toBeInTheDocument();
+  }
+  fireEvent.change(selecteur, { target: { value: 'révision' } });
+  expect(await screen.findByRole('button', nom)).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: 'client' })).not.toBeInTheDocument();
+});
+
+it('retire l’étiquette du sélecteur après la suppression de la dernière tâche qui la porte', async () => {
+  render(<TasksPanel standalone />);
+  const nom = { name: 'Ouvrir la tâche Envoyer la maquette' };
+  await screen.findByRole('button', nom);
+  afficherLesFiltres();
+  expect(screen.getByRole('option', { name: 'client' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Supprimer la tâche Envoyer la maquette' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Supprimer définitivement' }));
+
+  await waitFor(() => expect(screen.queryByRole('button', nom)).not.toBeInTheDocument());
+  expect(screen.queryByRole('combobox', { name: 'Filtrer par étiquette' })).not.toBeInTheDocument();
+});
+
 it.each([
   ['list', 'Ouvrir la tâche Envoyer la maquette', 'priorité', 'Priorité', 'low', { priority: 'low' }],
   ['kanban', tache.title, 'statut', 'Statut', 'in_progress', { status: 'in_progress' }],

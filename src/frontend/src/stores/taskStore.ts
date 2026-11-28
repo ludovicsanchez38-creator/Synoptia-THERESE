@@ -74,12 +74,11 @@ export interface FiltresRetires {
   recherche: string | null;
 }
 
-function correspondAuxFiltres(tache: Task, etat: TaskStore): boolean {
-  const { filterStatus, filterPriority, filterProjectId, filterTag } = etat;
+function correspondAuxFiltresServeur(tache: Task, etat: TaskStore): boolean {
+  const { filterStatus, filterPriority, filterProjectId } = etat;
   return (!filterStatus || tache.status === filterStatus)
     && (!filterPriority || tache.priority === filterPriority)
-    && (!filterProjectId || tache.project_id === filterProjectId)
-    && (!filterTag || tache.tags?.includes(filterTag) === true);
+    && (!filterProjectId || tache.project_id === filterProjectId);
 }
 
 export const useTaskStore = create<TaskStore>()(
@@ -91,12 +90,12 @@ export const useTaskStore = create<TaskStore>()(
       currentTaskId: null,
       setTasks: (tasks) => set({ tasks }),
       setCurrentTask: (taskId) => set({ currentTaskId: taskId }),
-      // Le panneau charge une liste déjà filtrée. Les mutations locales
-      // appliquent les mêmes critères aux réponses du moteur.
+      // Le panneau conserve la page filtrée par le serveur pour que le menu
+      // des étiquettes suive les mutations, y compris hors du filtre actif.
       // Le rafraîchissement peut avoir lu la nouvelle tâche avant sa confirmation.
       addTask: (task) =>
         set((state) => ({
-          tasks: correspondAuxFiltres(task, state) && !state.tasks.some((tache) => tache.id === task.id)
+          tasks: correspondAuxFiltresServeur(task, state) && !state.tasks.some((tache) => tache.id === task.id)
             ? [...state.tasks, task]
             : state.tasks,
           revisionDesMutations: state.revisionDesMutations + 1,
@@ -106,7 +105,7 @@ export const useTaskStore = create<TaskStore>()(
           tasks: state.tasks.flatMap((task) => {
             if (task.id !== taskId) return [task];
             const actualisee = { ...task, ...updates };
-            return correspondAuxFiltres(actualisee, state) ? [actualisee] : [];
+            return correspondAuxFiltresServeur(actualisee, state) ? [actualisee] : [];
           }),
           revisionDesMutations: state.revisionDesMutations + 1,
         })),
@@ -203,10 +202,12 @@ export const useTaskStore = create<TaskStore>()(
 );
 
 /** Le cache peut encore contenir le résultat du filtre précédent. */
-export function useTachesFiltrees(): Task[] {
+export function useTachesFiltrees({ ignorerEtiquette = false } = {}): Task[] {
   return useTaskStore(useShallow((etat) => {
-    const { tasks, filterStatus, filterPriority, filterProjectId, filterTag } = etat;
+    const { tasks, filterStatus, filterPriority, filterProjectId } = etat;
+    const filterTag = ignorerEtiquette ? null : etat.filterTag;
     if (!filterStatus && !filterPriority && !filterProjectId && !filterTag) return tasks;
-    return tasks.filter((tache) => correspondAuxFiltres(tache, etat));
+    return tasks.filter((tache) => correspondAuxFiltresServeur(tache, etat)
+      && (!filterTag || tache.tags?.includes(filterTag) === true));
   }));
 }

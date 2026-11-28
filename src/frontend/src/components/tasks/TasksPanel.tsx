@@ -87,7 +87,6 @@ function RangeesSquelette() {
 
 export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelProps) {
   const {
-    tasks,
     viewMode,
     filterStatus,
     filterPriority,
@@ -123,23 +122,21 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
   // BUG-118 : filtres par projet (déjà supporté côté store/backend, UI manquante)
   // et par tag (filtré côté client, absent de l'API tâches).
   const [projects, setProjects] = useState<api.Project[]>([]);
-  const [availableTags, setAvailableTags] = useState<string[]>([]);
   // Revue P-148, constat 8 (B-1543) : l'étiquette vit dans le store, pour que
   // « Voir les tâches » d'un projet la remette à zéro sur une vue déjà montée.
   // Elle garde la durée de vie de l'ancien état local : quitter la vue l'oublie.
   // L'annonce des filtres retirés, elle, survit au démontage : sous
   // StrictMode, le démontage simulé du premier rendu l'aurait effacée.
   useEffect(() => () => { useTaskStore.setState({ filterTag: null }); }, []);
-  // B-1432 : les tags proposés suivent aussi les tâches affichées (une tâche
-  // créée ou modifiée dans l'écran), et gardent le tag du filtre actif pour
-  // qu'il reste lisible et révocable.
+  // Les options suivent les mutations de toutes les tâches du périmètre serveur.
+  // Garder l’étiquette active permet de retirer le filtre même sans résultat.
+  const tachesPourEtiquettes = useTachesFiltrees({ ignorerEtiquette: true });
   const tagsProposes = useMemo(
     () => [...new Set([
-      ...availableTags,
-      ...tasks.flatMap((t) => t.tags ?? []),
+      ...tachesPourEtiquettes.flatMap((t) => t.tags ?? []),
       ...(filterTag ? [filterTag] : []),
     ])].sort(),
-    [availableTags, tasks, filterTag],
+    [tachesPourEtiquettes, filterTag],
   );
 
   const effectiveOpen = standalone || isOpen;
@@ -227,13 +224,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
       // Revue P-148, constat 10 : une seule page est lue. Au plafond, la
       // liste est peut-être tronquée, et la vue le dit.
       setListeIncomplete(result.length >= api.PLAFOND_TACHES);
-      // BUG-118 : tags disponibles calculés sur le résultat serveur (avant filtre
-      // tag), puis filtrage tag côté client (l'API tâches ne connaît pas les tags).
-      setAvailableTags([...new Set(result.flatMap((t) => t.tags ?? []))].sort());
-      const visible = filterTag
-        ? result.filter((t) => (t.tags ?? []).includes(filterTag))
-        : result;
-      setTasks(visible);
+      setTasks(result);
       if (rafraichissement) {
         setRelueA(new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
       }
