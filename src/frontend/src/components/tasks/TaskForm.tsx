@@ -64,20 +64,33 @@ export function TaskForm() {
   const [priority, setPriority] = useState('medium');
   const [dueDate, setDueDate] = useState('');
   const [projectId, setProjectId] = useState('');
+  const [projetInitialId, setProjetInitialId] = useState('');
   // P-134 : une relance posée en tâche n'était reliée à personne.
   const [contactId, setContactId] = useState('');
   const contacts = useContactsStore((s) => s.contacts);
   // P-150 : les projets auxquels rattacher la tâche (le filtre projet des
   // Tâches restait vide faute d'écran qui pose le projet).
-  const [projets, setProjets] = useState<api.Project[]>([]);
+  const [projets, setProjets] = useState<api.Project[] | null>(null);
   useEffect(() => {
     let vivant = true;
     api.listProjects().then((liste) => { if (vivant) setProjets(liste); }).catch(() => { if (vivant) setProjets([]); });
     return () => { vivant = false; };
   }, []);
+  // Le projet déjà lié reste disponible après un changement de sélection,
+  // même quand il ne figure plus parmi les 50 derniers projets modifiés.
+  const idProjetHorsListe = projets?.some((projet) => projet.id === projetInitialId) ? '' : projetInitialId;
+  const [projetLuAPart, setProjetLuAPart] = useState<{ id: string; name: string } | null>(null);
+  useEffect(() => {
+    if (projets === null || !idProjetHorsListe) return;
+    let vivant = true;
+    api.getProject(idProjetHorsListe)
+      .then((projet) => { if (vivant) setProjetLuAPart(projet); })
+      .catch(() => {});
+    return () => { vivant = false; };
+  }, [projets, idProjetHorsListe]);
   const contactsCharges = useContactsStore((s) => s.loaded);
   // Famille B-1080 : en démonstration, aucun vrai nom dans la liste.
-  const { maskContact, maskText } = useDemoMask();
+  const { maskContact, maskProject, maskText } = useDemoMask();
   useEffect(() => {
     if (!contactsCharges) void useContactsStore.getState().fetchContacts().catch(() => undefined);
   }, [contactsCharges]);
@@ -111,6 +124,7 @@ export function TaskForm() {
       setPriority(task.priority);
       setDueDate(task.due_date ? task.due_date.split('T')[0] : '');
       setProjectId(task.project_id || '');
+      setProjetInitialId(task.project_id || '');
       setContactId(task.contact_id || '');
       setTagsInput(task.tags ? task.tags.join(', ') : '');
       setReference(JSON.stringify([
@@ -128,6 +142,7 @@ export function TaskForm() {
       if (dejaOuvert) {
         setTitle(''); setDescription(''); setStatus('todo'); setPriority('medium');
         setDueDate(''); setProjectId(''); setTagsInput(''); setContactId('');
+        setProjetInitialId('');
         setReference(JSON.stringify(['', '', 'todo', 'medium', '', '', '', '']));
       }
     }
@@ -378,7 +393,13 @@ export function TaskForm() {
             onChange={(e) => setProjectId(e.target.value)}
             options={[
               { value: '', label: 'Aucun projet' },
-              ...projets.map((projet) => ({ value: projet.id, label: maskText(projet.name) })),
+              ...(projets ?? []).map((projet) => ({ value: projet.id, label: maskText(projet.name) })),
+              ...(idProjetHorsListe ? [{
+                value: idProjetHorsListe,
+                label: projetLuAPart?.id === idProjetHorsListe
+                  ? maskProject(projetLuAPart).name
+                  : 'Projet lié (nom indisponible)',
+              }] : []),
             ]}
           />
         </FormField>
