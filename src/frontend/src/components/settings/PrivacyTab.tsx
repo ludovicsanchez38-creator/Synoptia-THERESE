@@ -6,7 +6,7 @@ import { CONSENT_SAVE_ERROR } from '../../lib/consentSync';
  * Politique de confidentialité in-app + configuration purge RGPD.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Archive, Shield, Database, Clock, UserCheck, HardDrive, Download, Trash2, EyeOff, RotateCcw } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { purgeLocalPersistence } from '../../lib/purgeLocalData';
@@ -63,6 +63,11 @@ const PURPOSE_LABELS: Record<CloudPurpose, string> = {
   images: 'Descriptions des visuels (Studio Images)',
 };
 
+type BackupList =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; items: BackupMetadata[] };
+
 export function PrivacyTab() {
   const [purgeEnabled, setPurgeEnabled] = useState(true);
   const [purgeMonths, setPurgeMonths] = useState(36);
@@ -77,8 +82,8 @@ export function PrivacyTab() {
     window.addEventListener(CONSENT_SAVE_ERROR, signaler);
     return () => window.removeEventListener(CONSENT_SAVE_ERROR, signaler);
   }, []);
-  const [backups, setBackups] = useState<BackupMetadata[]>([]);
-  const [backupLoading, setBackupLoading] = useState(true);
+  const [backupList, setBackupList] = useState<BackupList>({ status: 'loading' });
+  const backupRequestId = useRef(0);
   const [dataOperation, setDataOperation] = useState<string | null>(null);
   const [dataMessage, setDataMessage] = useState<string | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -124,14 +129,18 @@ export function PrivacyTab() {
   }, []);
 
   async function refreshBackups() {
-    setBackupLoading(true);
+    const requestId = ++backupRequestId.current;
+    setBackupList({ status: 'loading' });
+    let result: BackupList;
     try {
-      setBackups(await listBackups());
+      result = { status: 'ready', items: await listBackups() };
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Impossible de charger les sauvegardes');
-    } finally {
-      setBackupLoading(false);
+      result = {
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Impossible de charger les sauvegardes.',
+      };
     }
+    if (requestId === backupRequestId.current) setBackupList(result);
   }
 
   async function runDataOperation(name: string, operation: () => Promise<void>) {
@@ -365,13 +374,15 @@ export function PrivacyTab() {
             <span className="text-xs font-semibold text-text">Sauvegardes disponibles</span>
             <button type="button" onClick={() => void refreshBackups()} className="text-sm font-medium text-accent-cyan-ink hover:underline">Actualiser</button>
           </div>
-          {backupLoading ? (
+          {backupList.status === 'loading' ? (
             <div className="flex items-center gap-2 px-3 py-4 text-xs text-text-muted"><Spinner taille="ligne" />Chargement…</div>
-          ) : backups.length === 0 ? (
+          ) : backupList.status === 'error' ? (
+            <p role="alert" className="px-3 py-4 text-xs text-error">{backupList.message}</p>
+          ) : backupList.items.length === 0 ? (
             <p className="px-3 py-4 text-xs text-text-muted">Aucune sauvegarde locale.</p>
           ) : (
             <div className="divide-y divide-border/20">
-              {backups.slice(0, 5).map((backup) => {
+              {backupList.items.slice(0, 5).map((backup) => {
                 const restoring = dataOperation === `restore:${backup.backup_name}`;
                 const deleting = dataOperation === `delete-backup:${backup.backup_name}`;
                 return (

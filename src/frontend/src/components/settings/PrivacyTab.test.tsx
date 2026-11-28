@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { grantCloudConsent, hasCloudConsent } from '../../lib/consent';
 import { PrivacyTab } from './PrivacyTab';
@@ -96,6 +96,23 @@ describe('PrivacyTab - opérations globales', () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(screen.queryByText('Sauvegarde restaurée. Redémarre Thérèse.')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confirmer la restauration' })).toBeInTheDocument();
+  });
+
+  it('ignore l’échec d’une ancienne lecture après une actualisation réussie', async () => {
+    const erreur = new Error('Ancienne lecture indisponible.');
+    let refuser!: (raison: Error) => void;
+    const ancienneLecture = new Promise<Awaited<ReturnType<typeof listBackups>>>((_, reject) => {
+      refuser = reject;
+    });
+    vi.mocked(listBackups).mockReturnValueOnce(ancienneLecture);
+    render(<PrivacyTab />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actualiser' }));
+    expect(await screen.findByText(backup.backup_name)).toBeInTheDocument();
+    await act(async () => refuser(erreur));
+
+    expect(screen.queryByText(erreur.message)).not.toBeInTheDocument();
+    expect(screen.getByText(backup.backup_name)).toBeInTheDocument();
   });
 
   it('après effacement global, annonce honnêtement les sauvegardes conservées (revue 0.40)', async () => {

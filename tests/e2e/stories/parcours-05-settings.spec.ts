@@ -150,6 +150,31 @@ test.describe('Parcours 05 - Settings', () => {
     await ouvrirLOnglet(page, 'privacy');
   });
 
+  test('la liste des sauvegardes distingue un échec de lecture d’une liste vide', async ({ page }) => {
+    const erreur = 'Lecture des sauvegardes indisponible pendant l’essai.';
+    const archive = 'therese_backup_20261128_120000';
+    const sauvegarde = { backup_name: archive, created_at: '2026-11-28T12:00:00Z' };
+    let reponse: { status?: number; json: unknown } = { status: 503, json: { detail: erreur } };
+    await page.route((url) => url.pathname === '/api/data/backups', (requete) => requete.fulfill(reponse));
+    await ouvrirLOnglet(page, 'privacy');
+
+    const panneau = page.getByRole('tabpanel');
+    const listeVide = panneau.getByText('Aucune sauvegarde locale.', { exact: true });
+    const alerte = panneau.getByRole('alert').filter({ hasText: erreur });
+    const actualiser = panneau.getByRole('button', { name: 'Actualiser', exact: true });
+    await expect(alerte).toBeVisible();
+    await expect.soft(listeVide).toBeHidden({ timeout: 1_500 });
+
+    reponse = { json: { backups: [sauvegarde] } };
+    await actualiser.click();
+    await expect(panneau.getByText(archive, { exact: true })).toBeVisible();
+    await expect.soft(alerte).toBeHidden({ timeout: 1_500 });
+
+    reponse = { json: { backups: [] } };
+    await actualiser.click();
+    await expect(listeVide).toBeVisible();
+  });
+
   test("US-607.HP : cliquer sur l'onglet Avance affiche les parametres avances", async ({ page }) => {
     await passerEnModeContributeur(page);
     await ouvrirLOnglet(page, 'advanced');
