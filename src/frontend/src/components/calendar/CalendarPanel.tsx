@@ -332,28 +332,20 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
     }
   }
 
-  function handlePrevious() {
-    const newDate = new Date(selectedDate);
+  function changerPeriode(sens: -1 | 1) {
+    const nouvelleDate = new Date(selectedDate);
     if (viewMode === 'day') {
-      newDate.setDate(newDate.getDate() - 1);
+      nouvelleDate.setDate(nouvelleDate.getDate() + sens);
     } else if (viewMode === 'week') {
-      newDate.setDate(newDate.getDate() - 7);
+      nouvelleDate.setDate(nouvelleDate.getDate() + 7 * sens);
     } else {
-      newDate.setMonth(newDate.getMonth() - 1);
+      const moisCible = nouvelleDate.getMonth() + sens;
+      const finMoisCible = new Date(nouvelleDate);
+      finMoisCible.setMonth(moisCible + 1, 0);
+      // Le 31 doit rester dans le mois cible, même si ce mois est plus court.
+      nouvelleDate.setMonth(moisCible, Math.min(nouvelleDate.getDate(), finMoisCible.getDate()));
     }
-    setSelectedDate(newDate);
-  }
-
-  function handleNext() {
-    const newDate = new Date(selectedDate);
-    if (viewMode === 'day') {
-      newDate.setDate(newDate.getDate() + 1);
-    } else if (viewMode === 'week') {
-      newDate.setDate(newDate.getDate() + 7);
-    } else {
-      newDate.setMonth(newDate.getMonth() + 1);
-    }
-    setSelectedDate(newDate);
+    setSelectedDate(nouvelleDate);
   }
 
   function handleToday() {
@@ -489,13 +481,13 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       </div>
 
       <div className="flex items-center gap-2">
-        <Button variant="secondary" size="icon" onClick={handlePrevious} aria-label="Période précédente" title="Période précédente">
+        <Button variant="secondary" size="icon" onClick={() => changerPeriode(-1)} aria-label="Période précédente" title="Période précédente">
           <ChevronLeft className="w-4 h-4" />
         </Button>
         <Button variant="secondary" size="md" onClick={handleToday}>
           Aujourd'hui
         </Button>
-        <Button variant="secondary" size="icon" onClick={handleNext} aria-label="Période suivante" title="Période suivante">
+        <Button variant="secondary" size="icon" onClick={() => changerPeriode(1)} aria-label="Période suivante" title="Période suivante">
           <ChevronRight className="w-4 h-4" />
         </Button>
       </div>

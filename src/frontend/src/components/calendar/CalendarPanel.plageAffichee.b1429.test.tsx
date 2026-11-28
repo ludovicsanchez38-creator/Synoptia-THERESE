@@ -8,7 +8,7 @@
  *
  * La plage demandée couvre désormais exactement ce que la vue affiche.
  */
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../../services/api';
@@ -96,5 +96,51 @@ describe('B-1429 : l’Agenda demande tout ce que la vue affiche', () => {
     act(() => useCalendarStore.getState().setViewMode('week'));
     await waitFor(() => expect(derniereplage().debut.getTime()).toBe(new Date(2026, 8, 28).getTime()));
     expect(derniereplage().fin.getTime()).toBe(new Date(2026, 9, 5).getTime());
+  });
+});
+
+describe('Navigation mensuelle aux dates de fin de mois', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([
+    {
+      vue: 'month',
+      départ: new Date(2027, 0, 31),
+      sens: 'suivante',
+      titre: 'Février 2027',
+      sélection: new Date(2027, 1, 28),
+      début: new Date(2027, 1, 1),
+      fin: new Date(2027, 2, 15),
+    },
+    {
+      vue: 'list',
+      départ: new Date(2028, 2, 31),
+      sens: 'précédente',
+      titre: 'Février 2028',
+      sélection: new Date(2028, 1, 29),
+      début: new Date(2028, 1, 1),
+      fin: new Date(2028, 2, 1),
+    },
+    {
+      vue: 'list',
+      départ: new Date(2027, 11, 31),
+      sens: 'suivante',
+      titre: 'Janvier 2028',
+      sélection: new Date(2028, 0, 31),
+      début: new Date(2028, 0, 1),
+      fin: new Date(2028, 1, 1),
+    },
+  ] as const)('ouvre $titre via la période $sens en vue $vue', async ({
+    vue, départ, sens, titre, sélection, début, fin,
+  }) => {
+    preparer(vue, départ);
+    render(<CalendarPanel standalone />);
+    await waitFor(() => expect(api.listEvents).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: `Période ${sens}` }));
+
+    expect(screen.getByRole('heading', { name: titre })).toBeInTheDocument();
+    expect(useCalendarStore.getState().selectedDate).toEqual(sélection);
+    await waitFor(() => expect(derniereplage()).toEqual({ debut: début, fin }));
   });
 });
