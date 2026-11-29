@@ -41,6 +41,8 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
   const [montant, setMontant] = useState('');
   const [ajoutEnCours, setAjoutEnCours] = useState(false);
   const [erreurAjout, setErreurAjout] = useState<string | null>(null);
+  const [modificationEnCours, setModificationEnCours] = useState<string | null>(null);
+  const [erreurÉtape, setErreurÉtape] = useState<{ id: string; message: string } | null>(null);
   const envoiEnCours = useRef(false);
   // Aucun defaut cache : l'application ne choisit pas l'etape a la place de
   // qui travaille (« une fuite sous un lavabo n'est pas une piste »). Le
@@ -93,8 +95,24 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
   }
 
   async function basculer(id: string, phase: PhaseDePrestation) {
-    await changerLaPhase(id, phase);
-    await recharger();
+    if (envoiEnCours.current) return;
+    envoiEnCours.current = true;
+    setModificationEnCours(id);
+    setErreurÉtape(null);
+    try {
+      const confirmée = await changerLaPhase(id, phase);
+      setPrestations((actuelles) => actuelles.map((prestation) => (
+        prestation.id === id ? { ...prestation, phase: confirmée.phase } : prestation
+      )));
+    } catch (cause) {
+      setErreurÉtape({
+        id,
+        message: (cause instanceof Error && cause.message) || 'Sélectionne à nouveau l’étape pour réessayer.',
+      });
+    } finally {
+      envoiEnCours.current = false;
+      setModificationEnCours(null);
+    }
   }
 
   return (
@@ -122,7 +140,8 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
                   aria-label={`Étape de ${p.intitule}`}
                   className="rounded-sm border border-border bg-surface-2 px-2 py-1 text-sm text-text"
                   value={p.phase}
-                  onChange={(e) => basculer(p.id, e.target.value as PhaseDePrestation)}
+                  disabled={ajoutEnCours || modificationEnCours !== null}
+                  onChange={(e) => void basculer(p.id, e.target.value as PhaseDePrestation)}
                 >
                   {/* P-132 : une valeur que le pipeline ne connaît pas se dit
                       telle quelle ; sans cette option, le sélecteur
@@ -139,6 +158,14 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
                   ))}
                 </select>
               </div>
+              {modificationEnCours === p.id && (
+                <p role="status" className="mt-2 text-sm text-text-muted">Enregistrement de l’étape…</p>
+              )}
+              {erreurÉtape?.id === p.id && (
+                <Alerte titre="L’étape de la prestation n’a pas été enregistrée." className="mt-2">
+                  {erreurÉtape.message}
+                </Alerte>
+              )}
             </li>
           ))}
         </ul>
@@ -188,6 +215,7 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
           </label>
           <button
             type="button"
+            disabled={modificationEnCours !== null}
             onClick={ajouter}
             className="rounded-sm bg-accent px-3 py-1.5 text-sm font-medium text-ink-on-fill"
           >
