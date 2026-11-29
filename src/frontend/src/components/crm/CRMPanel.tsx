@@ -15,7 +15,7 @@ import { ListeDesPrestations } from './ListeDesPrestations';
 import { ExplicationDuScore } from './ExplicationDuScore';
 import { useCRMStore } from '../../stores/crmStore';
 import { useContactsStore } from '../../stores/contactsStore';
-import { listProjects, listActivities, updateContactStage, type ContactResponse, type ActivityResponse } from '../../services/api';
+import { listProjects, listActivities, type ContactResponse, type ActivityResponse } from '../../services/api';
 import { createCRMContact, type CreateCRMContactRequest } from '../../services/api/crm';
 import { importVCFFile, messageDEchecDImportVcard } from '../../services/api/memory';
 import { useDemoMask } from '../../hooks';
@@ -52,6 +52,8 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
     setSelectedContact,
     fetchContacts,
     upsertLocal,
+    etatsEtapeCrm,
+    changerEtapeCrm,
     truncated: contactsTronques,
   } = useContactsStore();
 
@@ -76,6 +78,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
   const effectiveOpen = standalone || isOpen;
 
   const selectedContact = contacts.find((c) => c.id === selectedContactId) || null;
+  const étatÉtape = selectedContact ? etatsEtapeCrm.get(selectedContact.id) : undefined;
 
   useEffect(() => {
     if (effectiveOpen) {
@@ -106,18 +109,10 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
     }
   };
 
-  const handleStageChange = async (contactId: string, newStage: string) => {
+  const handleStageChange = (contactId: string, newStage: string) => {
     // B-1689 (suite de B-1621) : déplacer une fiche réelle est bloqué en démo.
     if (gesteBloqueEnDemo()) return;
-    try {
-      setError(null);
-      const updated = await updateContactStage(contactId, newStage);
-      upsertLocal(updated);
-    } catch (err: any) {
-      console.error('Failed to update stage:', err);
-      // Lexique (RULES-DESIGN §13) : « Étape », jamais « stage » à l'écran.
-      setError(err?.message || 'Impossible de changer l’étape');
-    }
+    void changerEtapeCrm(contactId, newStage);
   };
 
   const handleContactClick = (contact: ContactResponse) => {
@@ -281,6 +276,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
             >
               <PipelineView
                 contacts={displayContacts}
+                etatsEtape={etatsEtapeCrm}
                 onContactClick={handleContactClick}
                 onStageChange={handleStageChange}
               />
@@ -340,13 +336,18 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
                         <Select
                           id="fiche-contact-etape"
                           value={displaySelectedContact.stage ?? 'contact'}
-                          disabled={demoEnabled}
-                          onChange={(event) => {
-                            const etape = event.target.value;
-                            void handleStageChange(selectedContact!.id, etape).then(() => setActivityRefreshKey((n) => n + 1));
-                          }}
+                          disabled={demoEnabled || étatÉtape === null}
+                          onChange={(event) => handleStageChange(displaySelectedContact.id, event.target.value)}
                           options={PIPELINE_ETAPES.map((e) => ({ value: e.id, label: e.label }))}
                         />
+                        {étatÉtape === null && (
+                          <p role="status" className="mt-2 text-sm text-text-muted">Enregistrement de l’étape…</p>
+                        )}
+                        {étatÉtape && (
+                          <Alerte titre="L’étape du contact n’a pas été enregistrée." className="mt-2">
+                            {étatÉtape}
+                          </Alerte>
+                        )}
                       </dd>
                     </div>
                     <div>
@@ -370,7 +371,10 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
               </section>
 
               <h3 className="mb-2 text-sm font-semibold text-text">Historique</h3>
-              <ActivityTimeline contactId={selectedContact!.id} key={activityRefreshKey} />
+              <ActivityTimeline
+                contactId={displaySelectedContact.id}
+                key={`${displaySelectedContact.stage}-${activityRefreshKey}`}
+              />
 
               {showAddActivity && selectedContact && (
                 <AddActivityModal

@@ -5,7 +5,7 @@
  * coordonnées, son étape (le nom d'écran, pas le code) et son score, avec
  * l'explication du score.
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useCRMStore } from '../../stores/crmStore';
@@ -38,6 +38,7 @@ import { CRMPanel } from './CRMPanel';
 
 describe('P-132 : l’étape se change depuis la fiche', () => {
   beforeEach(() => {
+    etapeChangee.mockReset();
     contactsLus.mockResolvedValue([elodie]);
     etapeChangee.mockResolvedValue({ ...elodie, stage: 'proposition', score: 120 });
     useCRMStore.setState({ projects: [], activeTab: 'activities' });
@@ -52,6 +53,69 @@ describe('P-132 : l’étape se change depuis la fiche', () => {
     fireEvent.change(etape, { target: { value: 'proposition' } });
     await waitFor(() => expect(etapeChangee).toHaveBeenCalledWith('ct-1', 'proposition'));
     await waitFor(() => expect((within(fiche).getByLabelText('Étape') as HTMLSelectElement).value).toBe('proposition'));
+  });
+
+  it('garde l’étape confirmée et n’envoie qu’un changement tant que le moteur répond', async () => {
+    let confirmer!: (contact: typeof elodie) => void;
+    etapeChangee.mockImplementationOnce(() => new Promise<typeof elodie>((resolve) => {
+      confirmer = resolve;
+    }));
+    render(<CRMPanel standalone />);
+    const fiche = await screen.findByRole('region', { name: 'Fiche de Élodie Martin' });
+    const etape = within(fiche).getByRole('combobox', { name: 'Étape' });
+
+    fireEvent.change(etape, { target: { value: 'proposition' } });
+    expect(etapeChangee).toHaveBeenCalledWith('ct-1', 'proposition');
+    try {
+      expect(etape).toHaveValue('discovery');
+      expect(etape).toBeDisabled();
+      expect(within(fiche).getByRole('status')).toHaveTextContent('Enregistrement de l’étape');
+      fireEvent.change(etape, { target: { value: 'signature' } });
+      expect(etapeChangee).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => confirmer({ ...elodie, stage: 'proposition' }));
+    }
+    expect(etape).toHaveValue('proposition');
+    expect(etape).toBeEnabled();
+  });
+
+  it('signale le refus sur la fiche et permet de reprendre le même changement', async () => {
+    etapeChangee.mockRejectedValueOnce(new Error('Écriture momentanément indisponible.'));
+    render(<CRMPanel standalone />);
+    const fiche = await screen.findByRole('region', { name: 'Fiche de Élodie Martin' });
+    const etape = within(fiche).getByRole('combobox', { name: 'Étape' });
+
+    fireEvent.change(etape, { target: { value: 'proposition' } });
+    expect(await within(fiche).findByRole('alert')).toHaveTextContent('Écriture momentanément indisponible.');
+    expect(etape).toHaveValue('discovery');
+    expect(etape).toBeEnabled();
+
+    fireEvent.change(etape, { target: { value: 'proposition' } });
+    await waitFor(() => expect(etape).toHaveValue('proposition'));
+    expect(within(fiche).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('retrouve l’enregistrement en cours après avoir quitté le CRM', async () => {
+    let confirmer!: (contact: typeof elodie) => void;
+    etapeChangee.mockImplementationOnce(() => new Promise<typeof elodie>((resolve) => {
+      confirmer = resolve;
+    }));
+    const premier = render(<CRMPanel standalone />);
+    const fiche = await screen.findByRole('region', { name: 'Fiche de Élodie Martin' });
+    fireEvent.change(within(fiche).getByLabelText('Étape'), { target: { value: 'signature' } });
+    premier.unmount();
+
+    render(<CRMPanel standalone />);
+    const réouverte = await screen.findByRole('region', { name: 'Fiche de Élodie Martin' });
+    const etape = within(réouverte).getByLabelText('Étape');
+    try {
+      expect(etape).toBeDisabled();
+      expect(etape).toHaveValue('discovery');
+    } finally {
+      await act(async () => confirmer({ ...elodie, stage: 'signature' }));
+    }
+    expect(etape).toBeEnabled();
+    expect(etape).toHaveValue('signature');
   });
 });
 

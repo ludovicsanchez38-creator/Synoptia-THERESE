@@ -7,7 +7,7 @@
  */
 
 import { create } from 'zustand';
-import type { Contact } from '../services/api';
+import { updateContactStage as apiUpdateContactStage, type Contact } from '../services/api';
 import {
   listContacts as apiListContacts,
   getContact as apiGetContact,
@@ -32,12 +32,15 @@ interface ContactsStore {
   loaded: boolean;
   error: string | null;
   selectedContactId: string | null;
+  /** Par contact, null pendant l’écriture et un message en cas de refus. */
+  etatsEtapeCrm: ReadonlyMap<string, string | null>;
   /** Lot F : le GET est plafonné à 200. True = le carnet a d'autres fiches. */
   truncated: boolean;
 
   fetchContacts: () => Promise<void>;
   createContact: (data: Partial<Contact>) => Promise<Contact>;
   updateContact: (id: string, patch: MiseAJourDeContact) => Promise<void>;
+  changerEtapeCrm: (id: string, étape: string) => Promise<void>;
   deleteContact: (id: string) => Promise<void>;
   search: (query: string) => Promise<void>;
   setSelectedContact: (id: string | null) => void;
@@ -80,7 +83,29 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
   loaded: false,
   error: null,
   selectedContactId: null,
+  etatsEtapeCrm: new Map(),
   truncated: false,
+
+  changerEtapeCrm: async (id, étape) => {
+    // La carte et la fiche partagent la même écriture, même après un remontage du CRM.
+    if (get().etatsEtapeCrm.get(id) === null) return;
+    const marquer = (message?: string | null) => {
+      set((état) => {
+        const etatsEtapeCrm = new Map(état.etatsEtapeCrm);
+        if (message === undefined) etatsEtapeCrm.delete(id);
+        else etatsEtapeCrm.set(id, message);
+        return { etatsEtapeCrm };
+      });
+    };
+    marquer(null);
+    try {
+      get().upsertLocal(await apiUpdateContactStage(id, étape));
+      marquer();
+    } catch (cause) {
+      const détail = cause instanceof Error && cause.message;
+      marquer(détail || 'Impossible de changer l’étape');
+    }
+  },
 
   fetchContacts: async () => {
     set({ loading: true, error: null });

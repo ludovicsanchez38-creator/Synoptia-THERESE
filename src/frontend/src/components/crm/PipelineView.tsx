@@ -8,6 +8,7 @@
 import { contactDisplayName } from '../prototype/prototypeReadModels';
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Alerte } from '../ui/Alerte';
 import { Etiquette } from '../ui/Etiquette';
 import { cn } from '../../lib/utils';
 import {
@@ -58,11 +59,12 @@ function colonnesMesurees(grille: HTMLElement): MesureColonne[] {
 
 interface PipelineViewProps {
   contacts: ContactResponse[];
+  etatsEtape?: ReadonlyMap<string, string | null>;
   onContactClick: (contact: ContactResponse) => void;
   onStageChange: (contactId: string, newStage: string) => void;
 }
 
-export function PipelineView({ contacts, onContactClick, onStageChange }: PipelineViewProps) {
+export function PipelineView({ contacts, etatsEtape, onContactClick, onStageChange }: PipelineViewProps) {
   const { maskText } = useDemoMask();
   const [contactsByStage, setContactsByStage] = useState<Record<string, ContactResponse[]>>({});
   const [activeContact, setActiveContact] = useState<ContactResponse | null>(null);
@@ -199,6 +201,7 @@ export function PipelineView({ contacts, onContactClick, onStageChange }: Pipeli
     if (!over) return;
 
     const contactId = active.id as string;
+    if (etatsEtape?.get(contactId) === null) return;
 
     const targetStage = stageDepuisCible(over.id as string);
 
@@ -288,6 +291,7 @@ export function PipelineView({ contacts, onContactClick, onStageChange }: Pipeli
                       <SortableContactCard
                         key={contact.id}
                         contact={contact}
+                        étatÉtape={etatsEtape?.get(contact.id)}
                         onClick={() => onContactClick(contact)}
                       />
                     ))}
@@ -371,10 +375,11 @@ function DroppableStage({ stage, count, children }: DroppableStageProps) {
 
 interface SortableContactCardProps {
   contact: ContactResponse;
+  étatÉtape?: string | null;
   onClick: () => void;
 }
 
-function SortableContactCard({ contact, onClick }: SortableContactCardProps) {
+function SortableContactCard({ contact, étatÉtape, onClick }: SortableContactCardProps) {
   const { maskText: masquer } = useDemoMask();
   // B-877 : le conteneur triable garde pour nom le seul nom du contact ; sans
   // cela, le bouton « Ouvrir la fiche » entrerait dans son nom calculé.
@@ -388,7 +393,7 @@ function SortableContactCard({ contact, onClick }: SortableContactCardProps) {
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: contact.id });
+  } = useSortable({ id: contact.id, disabled: { draggable: étatÉtape === null, droppable: false } });
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -400,7 +405,7 @@ function SortableContactCard({ contact, onClick }: SortableContactCardProps) {
     <div
       ref={(node) => { setNodeRef(node); setActivatorNodeRef(node); }}
       style={style}
-      {...attributes}
+      {...(étatÉtape === null ? {} : attributes)}
       {...listeners}
       className="min-w-0"
       aria-label={nomAccessible}
@@ -408,6 +413,7 @@ function SortableContactCard({ contact, onClick }: SortableContactCardProps) {
     >
       <ContactCard
         contact={contact}
+        étatÉtape={étatÉtape}
         onClick={onClick}
       />
     </div>
@@ -420,12 +426,13 @@ function SortableContactCard({ contact, onClick }: SortableContactCardProps) {
 
 interface ContactCardProps {
   contact: ContactResponse;
+  étatÉtape?: string | null;
   onClick: () => void;
   isOverlay?: boolean;
 }
 
 
-function ContactCard({ contact, onClick, isOverlay }: ContactCardProps) {
+function ContactCard({ contact, étatÉtape, onClick, isOverlay }: ContactCardProps) {
   const { maskText: masquer } = useDemoMask();
   return (
     <motion.div
@@ -439,7 +446,8 @@ function ContactCard({ contact, onClick, isOverlay }: ContactCardProps) {
       exit={isOverlay ? undefined : { opacity: 0, y: -10 }}
       onClick={onClick}
       className={cn(
-        'min-w-0 bg-surface border border-border rounded-sm p-3 cursor-grab text-sm',
+        'min-w-0 bg-surface border border-border rounded-sm p-3 text-sm',
+        étatÉtape !== null && 'cursor-grab',
         isOverlay && 'outline outline-2 outline-dashed outline-accent outline-offset-2 bg-accent-tint',
       )}
     >
@@ -456,6 +464,15 @@ function ContactCard({ contact, onClick, isOverlay }: ContactCardProps) {
 
       {contact.email && (
         <p className="min-w-0 text-sm text-text-muted truncate">{masquer(contact.email)}</p>
+      )}
+
+      {étatÉtape === null && (
+        <p role="status" className="mt-2 text-sm text-text-muted">Enregistrement de l’étape…</p>
+      )}
+      {étatÉtape && (
+        <Alerte titre="L’étape du contact n’a pas été enregistrée." className="mt-2">
+          {étatÉtape}
+        </Alerte>
       )}
 
       {/* B-877 : un vrai bouton pour ouvrir la fiche au clavier ; le conteneur
