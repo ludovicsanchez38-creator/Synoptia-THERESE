@@ -406,7 +406,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
 
           {activeTab === 'activities' && !selectedContact && (
             // B-205 : le fil charge les activités de TOUS les contacts
-            // (`listActivities` sans filtre) ; il doit donc les nommer depuis le
+            // (`listActivities` sans contact_id) ; il doit donc les nommer depuis le
             // magasin COMPLET, jamais depuis la vue filtrée du pipeline (filtre
             // délibéré, plus haut) — sinon la vue affiche une ligne qu'elle
             // s'interdit ensuite de nommer (« Contact inconnu »).
@@ -686,35 +686,34 @@ const GLOBAL_ACTIVITY_COLORS: Record<string, string> = {
 };
 
 function GlobalActivityView({ annuaire }: { annuaire: ContactResponse[] }) {
-  const [activities, setActivities] = useState<ActivityResponse[]>([]);
-  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
+  const [relecture, setRelecture] = useState(0);
+  const [lecture, setLecture] = useState<
+    { filtre: string; activites: ActivityResponse[] } | { filtre: string; erreur: true } | null
+  >(null);
   // B-442 : en démonstration, titres et descriptions citent des vrais noms.
   const { maskText } = useDemoMask();
-  // B-527 : une panne n'est pas un fil vide.
-  const [erreurActivites, setErreurActivites] = useState<string | null>(null);
 
   useEffect(() => {
-    loadAllActivities();
-  }, []);
+    let lectureActive = true;
+    // Le moteur applique le type avant de limiter la lecture aux 100 plus récentes.
+    const params = filter === 'all' ? { limit: 100 } : { limit: 100, type: filter };
+    const chargerActivites = async () => {
+      try {
+        const activites = await listActivities(params);
+        if (lectureActive) setLecture({ filtre: filter, activites });
+      } catch (error) {
+        if (!lectureActive) return;
+        console.error('Failed to load global activities:', error);
+        setLecture({ filtre: filter, erreur: true });
+      }
+    };
+    void chargerActivites();
+    return () => { lectureActive = false; };
+  }, [filter, relecture]);
 
-  const loadAllActivities = async () => {
-    try {
-      setLoading(true);
-      const data = await listActivities({ limit: 100 });
-      setActivities(data);
-      setErreurActivites(null);
-    } catch (error) {
-      console.error('Failed to load global activities:', error);
-      setErreurActivites('Les activités n’ont pas pu être lues. Réessaie dans un instant.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const filteredActivities = filter === 'all'
-    ? activities
-    : activities.filter(a => a.type === filter);
+  const lectureCourante = lecture?.filtre === filter ? lecture : null;
+  const activites = lectureCourante && 'activites' in lectureCourante ? lectureCourante.activites : null;
 
   const getContactName = (contactId: string | null) => {
     if (!contactId) return 'Sans contact';
@@ -758,7 +757,11 @@ function GlobalActivityView({ annuaire }: { annuaire: ContactResponse[] }) {
             <button
               key={chip.id}
               type="button"
-              onClick={() => setFilter(chip.id)}
+              onClick={() => {
+                if (isActive) return;
+                setLecture(null);
+                setFilter(chip.id);
+              }}
               aria-pressed={isActive}
               className={classeSegment(isActive)}
             >
@@ -769,27 +772,30 @@ function GlobalActivityView({ annuaire }: { annuaire: ContactResponse[] }) {
         })}
       </div>
 
-      {loading && (
+      {lectureCourante === null && (
         <div>
           <p role="status">Chargement des activités…</p>
           <Squelette lignes={3} />
         </div>
       )}
 
-      {!loading && erreurActivites && (
+      {lectureCourante && 'erreur' in lectureCourante && (
         <Alerte
           data-testid="crm-activites-erreur"
           action={
-            <Button variant="secondary" size="md" type="button" onClick={() => void loadAllActivities()}>
+            <Button variant="secondary" size="md" type="button" onClick={() => {
+              setLecture(null);
+              setRelecture(essai => essai + 1);
+            }}>
               Réessayer
             </Button>
           }
         >
-          {erreurActivites}
+          Les activités n’ont pas pu être lues. Réessaie dans un instant.
         </Alerte>
       )}
 
-      {!loading && !erreurActivites && filteredActivities.length === 0 && (
+      {activites?.length === 0 && (
         <EtatVide
           data-testid="crm-activites-vide"
           titre={
@@ -803,9 +809,9 @@ function GlobalActivityView({ annuaire }: { annuaire: ContactResponse[] }) {
       )}
 
       {/* Timeline */}
-      {!loading && filteredActivities.length > 0 && (
+      {activites && activites.length > 0 && (
         <div className="space-y-3">
-          {filteredActivities.map((activity, index) => {
+          {activites.map((activity, index) => {
             const Icon = GLOBAL_ACTIVITY_ICONS[activity.type] || FileText;
             const color = GLOBAL_ACTIVITY_COLORS[activity.type] || 'text-text-muted';
             const contactName = getContactName(activity.contact_id);
