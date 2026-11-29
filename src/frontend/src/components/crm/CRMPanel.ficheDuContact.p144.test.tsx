@@ -20,10 +20,15 @@ const elodie = vi.hoisted(() => ({
 
 const contactsLus = vi.hoisted(() => vi.fn());
 const etapeChangee = vi.hoisted(() => vi.fn());
+const activitesLues = vi.hoisted(() => vi.fn());
 
 vi.mock('../../services/api', async () => {
   const reel = await vi.importActual<typeof import('../../services/api')>('../../services/api');
   return { ...reel, listProjects: vi.fn().mockResolvedValue([]), listActivities: vi.fn().mockResolvedValue([]), updateContactStage: (...a: unknown[]) => etapeChangee(...a) };
+});
+vi.mock('../../services/api/crm-extended', async () => {
+  const reel = await vi.importActual<typeof import('../../services/api/crm-extended')>('../../services/api/crm-extended');
+  return { ...reel, listActivities: activitesLues };
 });
 vi.mock('../../services/api/memory', async () => {
   const reel = await vi.importActual<typeof import('../../services/api/memory')>('../../services/api/memory');
@@ -35,6 +40,10 @@ vi.mock('../../services/api/prestations', async () => {
 });
 
 import { CRMPanel } from './CRMPanel';
+
+beforeEach(() => {
+  activitesLues.mockReset().mockResolvedValue([]);
+});
 
 describe('P-132 : l’étape se change depuis la fiche', () => {
   beforeEach(() => {
@@ -53,6 +62,34 @@ describe('P-132 : l’étape se change depuis la fiche', () => {
     fireEvent.change(etape, { target: { value: 'proposition' } });
     await waitFor(() => expect(etapeChangee).toHaveBeenCalledWith('ct-1', 'proposition'));
     await waitFor(() => expect((within(fiche).getByLabelText('Étape') as HTMLSelectElement).value).toBe('proposition'));
+  });
+
+  it('relit le motif tant que l’explication reste ouverte et que le score change', async () => {
+    const activité = (avant: number, après: number, motif: string) => ({
+      id: `score-${après}`, contact_id: elodie.id, type: 'score_change', title: 'Score',
+      description: null, created_at: elodie.created_at,
+      extra_data: JSON.stringify({ old_score: avant, new_score: après, reason: motif }),
+    });
+    activitesLues.mockImplementation(({ type }: { type?: string }) => {
+      if (type !== 'score_change') return Promise.resolve([]);
+      const scoreCourant = useContactsStore.getState().contacts[0]?.score;
+      const dernier = scoreCourant === 120
+        ? activité(105, 120, 'stage_change_proposition')
+        : activité(95, 105, 'initial_creation');
+      return Promise.resolve([dernier]);
+    });
+
+    render(<CRMPanel standalone />);
+    const fiche = within(await screen.findByRole('region', { name: 'Fiche de Élodie Martin' }));
+    const bouton = fiche.getByRole('button', { name: 'Expliquer le score' });
+    fireEvent.click(bouton);
+    expect(await fiche.findByText(/95 → 105 · Motif : création de la fiche/)).toBeVisible();
+
+    fireEvent.change(fiche.getByLabelText('Étape'), { target: { value: 'proposition' } });
+    expect(await fiche.findByText('120')).toBeVisible();
+    expect(await fiche.findByText(/105 → 120 · Motif : changement d’étape/)).toBeVisible();
+    expect(fiche.queryByText(/95 → 105/)).not.toBeInTheDocument();
+    expect(bouton).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('garde l’étape confirmée et n’envoie qu’un changement tant que le moteur répond', async () => {

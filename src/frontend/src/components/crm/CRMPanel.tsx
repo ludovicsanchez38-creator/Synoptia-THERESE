@@ -354,7 +354,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
                       <dt className="flex flex-wrap items-center gap-1 text-text-muted">
                         Score
                         {/* P-152 : lisible au clavier, avec le motif du dernier changement. */}
-                        <ExplicationDuScore contactId={selectedContact!.id} />
+                        <ExplicationDuScore contactId={displaySelectedContact.id} score={displaySelectedContact.score} />
                       </dt>
                       <dd className="font-semibold tabular-nums text-text">{displaySelectedContact.score ?? 0}</dd>
                     </div>

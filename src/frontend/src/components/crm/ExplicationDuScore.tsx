@@ -14,18 +14,10 @@ import { pushEscapeHandler } from '../../lib/escapeStack';
 import { listActivities } from '../../services/api/crm-extended';
 import { SCORE_AIDE } from './pipelineEtapes';
 
-export function ExplicationDuScore({ contactId }: { contactId?: string }) {
-  const [ouverte, setOuverte] = useState(false);
+function DernierChangementDuScore({ contactId }: { contactId: string }) {
   const [dernierChangement, setDernierChangement] = useState<string | null>(null);
-  const idExplication = useId();
 
   useEffect(() => {
-    if (!ouverte) return;
-    return pushEscapeHandler(() => setOuverte(false));
-  }, [ouverte]);
-
-  useEffect(() => {
-    if (!ouverte || !contactId) return;
     let vivant = true;
     listActivities({ contact_id: contactId, type: 'score_change', limit: 1 })
       .then((activites) => {
@@ -37,7 +29,21 @@ export function ExplicationDuScore({ contactId }: { contactId?: string }) {
       })
       .catch(() => { if (vivant) setDernierChangement(null); });
     return () => { vivant = false; };
-  }, [ouverte, contactId]);
+  }, [contactId]);
+
+  return dernierChangement
+    ? <span className="block">Dernier changement : {dernierChangement}</span>
+    : null;
+}
+
+export function ExplicationDuScore({ contactId, score }: { contactId?: string; score?: number }) {
+  const [ouverte, setOuverte] = useState(false);
+  const idExplication = useId();
+
+  useEffect(() => {
+    if (!ouverte) return;
+    return pushEscapeHandler(() => setOuverte(false));
+  }, [ouverte]);
 
   return (
     <>
@@ -57,7 +63,8 @@ export function ExplicationDuScore({ contactId }: { contactId?: string }) {
       {ouverte && (
         <span id={idExplication} className="block basis-full text-xs font-normal leading-5 text-text-muted">
           {SCORE_AIDE}
-          {dernierChangement && <span className="block">Dernier changement : {dernierChangement}</span>}
+          {/* Repartir d’une lecture vide quand le score est confirmé, en gardant l’aide ouverte. */}
+          {contactId && <DernierChangementDuScore key={`${contactId}:${score}`} contactId={contactId} />}
         </span>
       )}
     </>

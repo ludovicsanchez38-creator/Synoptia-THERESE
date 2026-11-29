@@ -3,7 +3,7 @@
  * score était une infobulle d'icône SVG, ni focalisable ni lisible au
  * clavier, et générale : rien ne disait pourquoi CE score avait changé.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ listActivities: vi.fn() }));
@@ -12,6 +12,7 @@ vi.mock('../../services/api/crm-extended', async (importOriginal) => ({
   ...api,
 }));
 
+import type { ActivityResponse } from '../../services/api/crm-extended';
 import { SCORE_AIDE } from './pipelineEtapes';
 import { ExplicationDuScore } from './ExplicationDuScore';
 
@@ -38,6 +39,36 @@ describe('P-152 : l’explication du score', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expliquer le score' }));
     expect(await screen.findByText(/Dernier changement : Score recalculé : 50 → 80 · Motif : création de la fiche/)).toBeInTheDocument();
     expect(api.listActivities).toHaveBeenCalledWith({ contact_id: 'c1', type: 'score_change', limit: 1 });
+  });
+
+  it('écarte les motifs d’un score précédent pendant une nouvelle lecture', async () => {
+    const activité = (avant: number, après: number): ActivityResponse => ({
+      id: `score-${après}`, contact_id: 'c1', type: 'score_change', title: 'Score',
+      description: null, created_at: '2026-09-25T10:00:00',
+      extra_data: JSON.stringify({ old_score: avant, new_score: après, reason: 'manual_recalculation' }),
+    });
+    let résoudreLectureRetardée!: (activités: ActivityResponse[]) => void;
+    api.listActivities
+      .mockResolvedValueOnce([activité(50, 80)])
+      .mockImplementationOnce(() => new Promise<ActivityResponse[]>((resolve) => {
+        résoudreLectureRetardée = resolve;
+      }))
+      .mockResolvedValueOnce([activité(100, 110)]);
+    const { rerender } = render(<ExplicationDuScore contactId="c1" score={80} />);
+    const bouton = screen.getByRole('button', { name: 'Expliquer le score' });
+    bouton.focus();
+    fireEvent.click(bouton);
+    expect(await screen.findByText(/50 → 80/)).toBeVisible();
+
+    rerender(<ExplicationDuScore contactId="c1" score={100} />);
+    expect(screen.queryByText(/50 → 80/)).not.toBeInTheDocument();
+    expect(screen.getByText(SCORE_AIDE)).toBeVisible();
+    rerender(<ExplicationDuScore contactId="c1" score={110} />);
+    expect(await screen.findByText(/100 → 110/)).toBeVisible();
+    await act(async () => résoudreLectureRetardée([activité(80, 100)]));
+    expect(screen.queryByText(/80 → 100/)).not.toBeInTheDocument();
+    expect(screen.getByText(/100 → 110/)).toBeVisible();
+    expect(bouton).toHaveFocus();
   });
 });
 

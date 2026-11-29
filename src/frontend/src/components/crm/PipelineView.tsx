@@ -496,7 +496,7 @@ function ContactCard({ contact, étatÉtape, onClick, isOverlay }: ContactCardPr
         <div className="flex flex-wrap items-center gap-1">
           <span>Score</span>
           <span className="tabular-nums font-semibold text-text">{contact.score}</span>
-          <ExplicationDuScore contactId={contact.id} />
+          <ExplicationDuScore contactId={contact.id} score={contact.score} />
         </div>
 
         {contact.source ? <Etiquette ton="neutre">{contact.source}</Etiquette> : null}
