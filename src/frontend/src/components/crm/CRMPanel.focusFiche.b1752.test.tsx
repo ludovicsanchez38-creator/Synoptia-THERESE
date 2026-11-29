@@ -162,3 +162,27 @@ describe('B-1752 : le focus suit l’ouverture de la fiche CRM', () => {
     expect(document.activeElement).toBe(activites);
   });
 });
+
+it('revient de la fiche au fil de tous les contacts avec le focus dans Activités', async () => {
+  const titre = 'Point de suivi du second contact';
+  const autreActivité = {
+    id: 'activité-2', contact_id: 'autre-contact', type: 'note', title: titre,
+    description: null, extra_data: null, created_at: temoin.created_at,
+  };
+  lectures.activites.mockImplementation(({ contact_id }: { contact_id?: string }) =>
+    Promise.resolve(contact_id ? [] : [autreActivité]),
+  );
+
+  activerEntree(await rendrePipeline());
+  const fiche = await screen.findByRole('region', { name: 'Fiche de Élodie Martin' });
+  expect(screen.queryByRole('heading', { name: titre })).not.toBeInTheDocument();
+  expect(lectures.activites).toHaveBeenCalledWith({ contact_id: temoin.id, limit: 50 });
+
+  activerEntree(screen.getByRole('button', { name: 'Toutes les activités' }));
+  const activité = await screen.findByRole('heading', { name: titre });
+  await waitFor(() => expect(activité).toBeVisible());
+  expect(lectures.activites).toHaveBeenLastCalledWith({ limit: 100 });
+  expect(fiche).not.toBeInTheDocument();
+  expect(screen.getByRole('tabpanel', { name: 'Activités' })).toHaveFocus();
+  expect(useContactsStore.getState().selectedContactId).toBeNull();
+});

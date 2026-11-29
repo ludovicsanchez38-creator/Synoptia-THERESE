@@ -72,6 +72,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
   const [showAddActivity, setShowAddActivity] = useState(false);
   const [activityRefreshKey, setActivityRefreshKey] = useState(0);
   const vcfInputRef = useRef<HTMLInputElement>(null);
+  const panneauActivitesRef = useRef<HTMLDivElement>(null);
   const focusFicheDemande = useRef<{ contactId: string; origine: Element | null } | null>(null);
   const { enabled: demoEnabled, maskContact, populateMap } = useDemoMask();
 
@@ -244,6 +245,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
   const crmContent = (
     <div
       id={`crm-panel-${activeTab}`}
+      ref={panneauActivitesRef}
       role="tabpanel"
       aria-labelledby={`crm-tab-${activeTab}`}
       tabIndex={0}
@@ -295,9 +297,22 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
                   titre={`${displaySelectedContact.first_name} ${displaySelectedContact.last_name}`}
                   meta={displaySelectedContact.company || undefined}
                   actions={
-                    <Button variant="primary" size="md" onClick={() => setShowAddActivity(true)}>
-                      Ajouter une activité
-                    </Button>
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        type="button"
+                        onClick={() => {
+                          panneauActivitesRef.current?.focus();
+                          setSelectedContact(null);
+                        }}
+                      >
+                        Toutes les activités
+                      </Button>
+                      <Button variant="primary" size="md" onClick={() => setShowAddActivity(true)}>
+                        Ajouter une activité
+                      </Button>
+                    </>
                   }
                 />
                 {/* P-144 (Nathalie, cycle 13) : « Ouvrir la fiche » n'ouvrait ni
