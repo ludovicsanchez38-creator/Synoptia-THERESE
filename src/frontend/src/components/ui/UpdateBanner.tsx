@@ -16,29 +16,32 @@ type UpdateState =
   | { phase: 'manual' }
   | { phase: 'available'; version: string; body: string }
   | { phase: 'downloading'; version: string; progress: number }
+  | { phase: 'installing'; version: string }
   | { phase: 'ready'; version: string }
   | { phase: 'restart-required'; version: string }
   | { phase: 'error'; message: string };
 
-async function installationAutomatiqueAutorisee(): Promise<boolean> {
+type SystemeMiseAJour = 'linux' | 'macos' | 'windows';
+
+async function systemeInstallationAutomatique(): Promise<SystemeMiseAJour | null> {
   try {
     // B-1111 : même type d'installation que celui utilisé par le plugin Rust.
     // Un .deb extrait à la main ne doit pas tomber dans install_appimage.
     const { getBundleType } = await import('@tauri-apps/api/app');
     const type = await getBundleType();
-    if (!['deb', 'app', 'nsis', 'msi'].includes(type)) return false;
+    if (!['deb', 'app', 'nsis', 'msi'].includes(type)) return null;
     // Le système natif fait foi, même si la webview masque sa plateforme.
     const { invoke } = await import('@tauri-apps/api/core');
     const systeme = await invoke<{ os?: string; linux_debian?: boolean }>('get_system_info');
     switch (systeme?.os) {
-      case 'linux': return type === 'deb' && systeme.linux_debian === true;
-      case 'macos': return type === 'app';
-      case 'windows': return type === 'nsis' || type === 'msi';
-      default: return false;
+      case 'linux': return type === 'deb' && systeme.linux_debian === true ? 'linux' : null;
+      case 'macos': return type === 'app' ? 'macos' : null;
+      case 'windows': return type === 'nsis' || type === 'msi' ? 'windows' : null;
+      default: return null;
     }
   } catch {
     // Type inconnu ou API indisponible : proposer l'installation manuelle.
-    return false;
+    return null;
   }
 }
 
@@ -62,7 +65,7 @@ export function UpdateBanner() {
     if (!('__TAURI__' in window) || !automaticUpdateChecks()) return;
 
     try {
-      if (!(await installationAutomatiqueAutorisee())) {
+      if (!(await systemeInstallationAutomatique())) {
         setState({ phase: 'manual' });
         return;
       }
@@ -100,7 +103,8 @@ export function UpdateBanner() {
 
     try {
       // Revérifier au clic avant tout téléchargement ou arrêt du moteur.
-      if (!(await installationAutomatiqueAutorisee())) {
+      const systeme = await systemeInstallationAutomatique();
+      if (!systeme) {
         setState({ phase: 'manual' });
         return;
       }
@@ -154,16 +158,19 @@ export function UpdateBanner() {
           const progress = contentLength > 0
             ? Math.round((downloaded / contentLength) * 100)
             : 0;
-          setState({ phase: 'downloading', version, progress });
+          setState((prev) =>
+            prev.phase === 'downloading' ? { phase: 'downloading', version, progress } : prev
+          );
         } else if (event.event === 'Finished') {
-          setState({ phase: 'ready', version });
+          // Tauri signale la réception des octets avant de vérifier et installer le paquet.
+          setState((prev) =>
+            prev.phase === 'downloading' ? { phase: 'installing', version } : prev
+          );
         }
       });
 
-      // Si on arrive ici sans event Finished (fallback)
-      setState((prev) =>
-        prev.phase === 'downloading' ? { phase: 'ready', version } : prev
-      );
+      // Sous Windows, l’installateur prend en charge la relance.
+      setState({ phase: systeme === 'windows' ? 'installing' : 'ready', version });
     } catch (err) {
       console.error('[UpdateBanner] Erreur installation:', err);
       
@@ -212,13 +219,8 @@ export function UpdateBanner() {
     } catch (relaunchError) {
       console.error('[UpdateBanner] Erreur relaunch:', relaunchError);
 
-      // BUG-128 : à ce stade la mise à jour EST déjà téléchargée/installée
-      // (on venait de la phase « ready ») ; seul le redémarrage automatique n'a
-      // pas pu se déclencher. Sous Windows l'installeur NSIS passif (« /P /R »)
-      // gère lui-même le restart et le process est en cours d'arrêt quand
-      // relaunch() est appelé, ce qui fait légitimement échouer l'appel. Ce
-      // n'est donc pas une erreur de mise à jour : on informe calmement et on
-      // propose un redémarrage manuel plutôt qu'une alerte magenta trompeuse.
+      // L’installation est confirmée. Proposer un redémarrage manuel
+      // quand la relance par Tauri échoue.
       setState({ phase: 'restart-required', version });
     }
   }, []);
@@ -305,6 +307,13 @@ export function UpdateBanner() {
         </>
       )}
 
+      {state.phase === 'installing' && (
+        <>
+          <RefreshCw size={16} className="text-accent-cyan-ink shrink-0 animate-spin" />
+          <span className="text-text">Installation de la v{state.version}…</span>
+        </>
+      )}
+
       {state.phase === 'ready' && (
         <>
           <RefreshCw size={16} className="text-accent-cyan-ink shrink-0" />
@@ -327,7 +336,7 @@ export function UpdateBanner() {
               e.currentTarget.style.background = 'rgba(34, 211, 238, 0.2)';
             }}
           >
-            Redémarrer pour installer
+            Redémarrer THÉRÈSE
           </button>
         </>
       )}

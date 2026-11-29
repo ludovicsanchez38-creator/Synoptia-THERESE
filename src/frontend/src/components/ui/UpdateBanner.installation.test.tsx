@@ -2,15 +2,17 @@ import { installLocalStorageStub } from '../../test/localStorage-stub';
 /** B-1111 : aucune installation automatique Linux hors paquet Debian reconnu. */
 import { createServer, get } from 'node:http';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { DownloadEvent } from '@tauri-apps/plugin-updater';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const doubles = vi.hoisted(() => ({
-  getBundleType: vi.fn(), check: vi.fn(), downloadAndInstall: vi.fn(), invoke: vi.fn(), open: vi.fn(),
+  getBundleType: vi.fn(), check: vi.fn(), downloadAndInstall: vi.fn(), invoke: vi.fn(), open: vi.fn(), relaunch: vi.fn(),
 }));
 vi.mock('@tauri-apps/api/app', () => ({ getBundleType: doubles.getBundleType }));
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: doubles.check }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: doubles.invoke }));
 vi.mock('@tauri-apps/plugin-shell', () => ({ open: doubles.open }));
+vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: doubles.relaunch }));
 vi.mock('../../services/api/core', () => ({ API_BASE: 'http://moteur-invalide.test' }));
 
 import { UpdateBanner } from './UpdateBanner';
@@ -30,6 +32,29 @@ async function installer() {
   });
 }
 
+function suspendreInstallation() {
+  let terminer!: () => void;
+  let refuser!: (erreur: Error) => void;
+  const installation = new Promise<void>((resolve, reject) => {
+    terminer = resolve;
+    refuser = reject;
+  });
+  let notifier: ((evenement: DownloadEvent) => void) | undefined;
+  doubles.downloadAndInstall.mockImplementation((callback: (evenement: DownloadEvent) => void) => {
+    notifier = callback;
+    return installation;
+  });
+  return {
+    terminer,
+    refuser,
+    async terminerTelechargement() {
+      if (!notifier) throw new Error('Le téléchargement simulé n’a pas démarré');
+      const signaler = notifier;
+      await act(async () => signaler({ event: 'Finished' }));
+    },
+  };
+}
+
 describe('installation des mises à jour', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -40,6 +65,7 @@ describe('installation des mises à jour', () => {
     doubles.getBundleType.mockResolvedValue('appimage');
     doubles.check.mockResolvedValue({ available: true, version: '0.80.0', downloadAndInstall: doubles.downloadAndInstall });
     doubles.downloadAndInstall.mockResolvedValue(undefined);
+    doubles.relaunch.mockResolvedValue(undefined);
     // Le contrat natif fournit désormais la famille de la distribution (B-1801).
     doubles.invoke.mockResolvedValue({ os: 'linux', linux_debian: true });
     doubles.open.mockResolvedValue(undefined);
@@ -175,6 +201,66 @@ describe('installation des mises à jour', () => {
       else expect(doubles.invoke).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
     }
+  });
+
+  it.each(['nsis', 'msi'])('BUG-161 / %s : ne relance pas la version encore installée', async (type) => {
+    doubles.getBundleType.mockResolvedValue(type);
+    doubles.invoke.mockResolvedValue({ os: 'windows' });
+    const versionsRelancees: string[] = [];
+    doubles.relaunch.mockImplementation(async () => { versionsRelancees.push('0.83.0'); });
+    doubles.check.mockResolvedValue({ available: true, version: '0.84.0', downloadAndInstall: doubles.downloadAndInstall });
+    const installation = suspendreInstallation();
+    await demarrer();
+    await installer();
+    await installation.terminerTelechargement();
+
+    const redemarrer = screen.queryByTestId('update-restart-btn');
+    if (redemarrer) {
+      await act(async () => {
+        fireEvent.click(redemarrer);
+        await vi.advanceTimersByTimeAsync(1_000);
+        await vi.dynamicImportSettled();
+      });
+    }
+    expect(versionsRelancees).toEqual([]);
+    expect(redemarrer).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Installation de la v0.84.0');
+
+    // L’installateur natif reste seul responsable du redémarrage sous Windows.
+    await act(async () => { installation.terminer(); });
+    expect(screen.queryByTestId('update-restart-btn')).not.toBeInTheDocument();
+    expect(versionsRelancees).toEqual([]);
+  });
+
+  it.each([
+    ['linux', 'deb'],
+    ['macos', 'app'],
+  ])('attend la fin de l’installation avant de proposer le redémarrage sur %s', async (os, type) => {
+    doubles.getBundleType.mockResolvedValue(type);
+    doubles.invoke.mockResolvedValue({ os, linux_debian: true });
+    const installation = suspendreInstallation();
+    await demarrer();
+    await installer();
+    await installation.terminerTelechargement();
+
+    expect(screen.queryByTestId('update-restart-btn')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Installation de la v0.80.0');
+    await act(async () => { installation.terminer(); });
+    expect(screen.getByTestId('update-restart-btn')).toBeInTheDocument();
+  });
+
+  it('réarme le moteur après un refus de signature annoncé après le téléchargement', async () => {
+    doubles.getBundleType.mockResolvedValue('nsis');
+    doubles.invoke.mockResolvedValue({ os: 'windows' });
+    const installation = suspendreInstallation();
+    await demarrer();
+    await installer();
+    await installation.terminerTelechargement();
+
+    await act(async () => { installation.refuser(new Error('signature invalide')); });
+    expect(screen.getByRole('status')).toHaveTextContent(/erreur de signature/i);
+    expect(screen.queryByTestId('update-restart-btn')).not.toBeInTheDocument();
+    expect(doubles.invoke).toHaveBeenCalledWith('restart_backend');
   });
 
   it('revérifie au clic et conserve le moteur si le type devient inconnu', async () => {
