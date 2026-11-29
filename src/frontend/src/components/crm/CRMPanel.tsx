@@ -888,12 +888,18 @@ function AddActivityModal({ contactId, onClose, onCreated }: AddActivityModalPro
     setSubmitting(true);
     try {
       const { createActivity } = await import('../../services/api');
-      await createActivity({
+      const { etat_contact: état } = await createActivity({
         contact_id: contactId,
         type,
         title: title.trim(),
         description: description.trim() || undefined,
       });
+      const { contacts, upsertLocal } = useContactsStore.getState();
+      const fiche = contacts.find((contact) => contact.id === contactId);
+      // Le moteur sérialise les deux instants en UTC. La comparaison conserve les microsecondes.
+      if (fiche && état && état.updated_at > fiche.updated_at) {
+        upsertLocal({ ...fiche, ...état });
+      }
       onCreated();
     } catch (error) {
       console.error('Failed to create activity:', error);

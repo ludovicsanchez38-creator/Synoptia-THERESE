@@ -318,6 +318,10 @@ class TestCRMActivities:
         """POST /api/crm/activities - should create an activity."""
         contact = await _create_crm_contact(client, sample_crm_contact)
 
+        ancien = await client.patch(f"/api/memory/contacts/{contact['id']}", json={"score": 30, "next_follow_up": "2026-12-01"})
+        assert_response_ok(ancien)
+        assert ancien.json()["score"] == 30 != contact["score"]
+
         activity_data = {**sample_activity, "contact_id": contact["id"]}
         response = await client.post("/api/crm/activities", json=activity_data)
         assert_response_ok(response)
@@ -327,6 +331,15 @@ class TestCRMActivities:
         assert data["title"] == "Appel decouverte"
         assert data["contact_id"] == contact["id"]
         assert "id" in data
+
+        relu = await client.get(f"/api/memory/contacts/{contact['id']}")
+        assert_response_ok(relu)
+        fiche = relu.json()
+        assert fiche["score"] == contact["score"]
+        assert data["etat_contact"] == {
+            champ: fiche[champ] for champ in ("score", "updated_at", "last_interaction", "next_follow_up")
+        }
+        assert data["etat_contact"]["updated_at"] > ancien.json()["updated_at"]
 
     @pytest.mark.asyncio
     async def test_create_activity_contact_not_found(self, client: AsyncClient, sample_activity):

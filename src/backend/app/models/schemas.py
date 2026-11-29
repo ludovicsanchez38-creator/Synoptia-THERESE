@@ -1446,6 +1446,17 @@ class ActivityResponse(BaseModel):
     event_deleted: bool = False
 
 
+class EtatContactApresActivite(BaseModel):
+    score: int
+    updated_at: HorodatageUTC
+    last_interaction: HorodatageUTC
+    next_follow_up: datetime | None
+
+
+class ActiviteCreeeResponse(ActivityResponse):
+    etat_contact: EtatContactApresActivite | None = None
+
+
 class CreateActivityRequest(BaseModel):
     """Request pour créer une activité."""
 

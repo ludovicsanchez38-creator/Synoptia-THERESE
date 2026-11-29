@@ -21,6 +21,7 @@ from app.models.entities import (
     Project,
 )
 from app.models.schemas import (
+    ActiviteCreeeResponse,
     ActivityResponse,
     ContactResponse,
     ContactScoreUpdate,
@@ -35,6 +36,7 @@ from app.models.schemas import (
     CRMSyncResponse,
     CRMSyncStatsResponse,
     DeliverableResponse,
+    EtatContactApresActivite,
     UpdateContactStageRequest,
     UpdateDeliverableRequest,
 )
@@ -164,11 +166,11 @@ async def list_activities(
     return resultat
 
 
-@router.post("/activities", response_model=ActivityResponse)
+@router.post("/activities", response_model=ActiviteCreeeResponse)
 async def create_activity(
     request: CreateActivityRequest,
     session: AsyncSession = Depends(get_session),
-) -> ActivityResponse:
+) -> ActiviteCreeeResponse:
     """
     Crée une nouvelle activité dans la timeline.
     """
@@ -187,10 +189,10 @@ async def create_activity(
     resultat = json.loads(await _proteger_le_geste(geste()))
     if 'id' not in resultat:
         raise HTTPException(409, 'Une opération sur tes données est en cours. Réessaie ensuite.')
-    return ActivityResponse.model_validate(resultat)
+    return ActiviteCreeeResponse.model_validate(resultat)
 
 
-async def _creer_activite(request: CreateActivityRequest, session: AsyncSession) -> ActivityResponse:
+async def _creer_activite(request: CreateActivityRequest, session: AsyncSession) -> ActiviteCreeeResponse:
     from app.services.action_journal import verifier_texte
 
     if request.type == 'agent_action':
@@ -220,6 +222,7 @@ async def _creer_activite(request: CreateActivityRequest, session: AsyncSession)
     activity = Activity(contact_id=request.contact_id, project_id=projet_id,
         type=request.type, title=request.title, description=request.description, extra_data=request.extra_data)
     session.add(activity)
+    etat_contact = None
     if contact:
         from app.services.relances import GESTES_QUI_SOLDENT, solder_la_relance
         contact.last_interaction = datetime.now(UTC)
@@ -229,9 +232,15 @@ async def _creer_activite(request: CreateActivityRequest, session: AsyncSession)
         session.add(contact)
         if request.type in ['email', 'call', 'meeting']:
             await update_contact_score(session, contact, reason=f'interaction_{request.type}')
+        etat_contact = EtatContactApresActivite(
+            score=contact.score,
+            updated_at=contact.updated_at,
+            last_interaction=contact.last_interaction,
+            next_follow_up=contact.next_follow_up,
+        )
     await session.commit()
     await session.refresh(activity)
-    return _activity_to_response(activity)
+    return ActiviteCreeeResponse(**_activity_to_response(activity).model_dump(), etat_contact=etat_contact)
 
 
 def _liens_de_note(extra_data: str | None) -> str | None:

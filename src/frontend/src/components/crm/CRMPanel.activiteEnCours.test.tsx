@@ -84,3 +84,46 @@ it('protège la saisie de l’activité pendant l’envoi et la rend disponible 
   expect(fermer).toBeEnabled();
   expect(activité.getByRole('button', { name: 'Ajouter' })).toBeEnabled();
 });
+
+it.each(['confirmation', 'fiche plus récente', 'fiche retirée'] as const)(
+  'applique le score renvoyé après un appel selon l’état de la fiche : %s',
+  async (cas) => {
+    let confirmer!: (activité: Awaited<ReturnType<typeof createActivity>>) => void;
+    vi.mocked(createActivity).mockImplementation(() => new Promise((resolve) => {
+      confirmer = resolve;
+    }));
+    const initial = { ...contact, updated_at: '2026-11-29T10:00:01.000001+00:00', next_follow_up: '2026-12-01' };
+    useContactsStore.setState({ contacts: [initial], searchResults: [initial] });
+    render(<CRMPanel standalone />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ajouter une activité' }));
+    const dialogue = within(screen.getByRole('dialog', { name: 'Nouvelle activité CRM' }));
+    fireEvent.click(dialogue.getByRole('button', { name: 'Appel' }));
+    fireEvent.change(dialogue.getByRole('textbox', { name: /Titre/ }), { target: { value: 'Appel de confirmation' } });
+    fireEvent.click(dialogue.getByRole('button', { name: 'Ajouter', exact: true }));
+    await waitFor(() => expect(createActivity).toHaveBeenCalledTimes(1));
+
+    const état = {
+      score: 75, updated_at: '2026-11-29T10:00:01.000002+00:00',
+      last_interaction: '2026-11-29T10:00:01.000002+00:00', next_follow_up: null,
+    };
+    const activité = {
+      id: 'activité-1', contact_id: contact.id, type: 'call', title: 'Appel de confirmation',
+      description: null, extra_data: null, created_at: état.updated_at, etat_contact: état,
+    };
+    const plusRécente = { ...initial, score: 90, updated_at: '2026-11-29T10:00:01.000003+00:00' };
+    await act(async () => {
+      if (cas === 'fiche plus récente') useContactsStore.getState().upsertLocal(plusRécente);
+      if (cas === 'fiche retirée') useContactsStore.getState().removeLocal(contact.id);
+      confirmer(activité);
+    });
+
+    const attendu = cas === 'confirmation' ? [{ ...initial, ...état }]
+      : cas === 'fiche plus récente' ? [plusRécente] : [];
+    expect(useContactsStore.getState().contacts).toEqual(attendu);
+    expect(useContactsStore.getState().searchResults).toEqual(attendu);
+    if (cas === 'confirmation') {
+      expect(within(screen.getByRole('region', { name: 'Fiche de Mina Rivage' })).getByText('75')).toBeVisible();
+    }
+    useContactsStore.setState({ searchResults: null });
+  },
+);

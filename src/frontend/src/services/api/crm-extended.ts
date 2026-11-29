@@ -29,6 +29,10 @@ export interface ActivityResponse {
   remplace_id?: string | null;
 }
 
+interface ActiviteCreeeResponse extends ActivityResponse {
+  etat_contact?: Pick<Contact, 'score' | 'updated_at' | 'last_interaction' | 'next_follow_up'> | null;
+}
+
 export interface DeliverableResponse {
   id: string;
   project_id: string;
@@ -120,7 +124,7 @@ export async function createActivity(data: {
   title: string;
   description?: string;
   extra_data?: string;
-}): Promise<ActivityResponse> {
+}): Promise<ActiviteCreeeResponse> {
   const response = await apiFetch(`${API_BASE}/api/crm/activities`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
