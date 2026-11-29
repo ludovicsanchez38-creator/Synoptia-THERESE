@@ -99,7 +99,7 @@ it.each(['confirmation', 'fiche plus récente', 'fiche retirée'] as const)(
     const dialogue = within(screen.getByRole('dialog', { name: 'Nouvelle activité CRM' }));
     fireEvent.click(dialogue.getByRole('button', { name: 'Appel' }));
     fireEvent.change(dialogue.getByRole('textbox', { name: /Titre/ }), { target: { value: 'Appel de confirmation' } });
-    fireEvent.click(dialogue.getByRole('button', { name: 'Ajouter', exact: true }));
+    fireEvent.click(dialogue.getByRole('button', { name: /^Ajouter$/ }));
     await waitFor(() => expect(createActivity).toHaveBeenCalledTimes(1));
 
     const état = {
