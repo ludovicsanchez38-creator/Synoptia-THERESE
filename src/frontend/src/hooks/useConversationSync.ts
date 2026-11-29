@@ -116,6 +116,7 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
  *  ou un plafond de sécurité — au-delà, on avoue la troncature. */
 export const PAGE_CONVERSATIONS = 50;
 export const PLAFOND_CONVERSATIONS = 500;
+export const PAGE_MESSAGES = 100;
 
 export async function chargerConversationsPaginees(
   lister: (limit: number, offset: number) => Promise<ConversationResponse[]>,
@@ -174,7 +175,13 @@ export function useConversationSync() {
         const local = localConversations.find((l) => l.id === synced.id);
         if (local && local.messages.length > 0) {
           // Toujours préserver les messages locaux existants plutôt qu'un tableau vide du backend
-          return { ...synced, messages: local.messages, messageCount: Math.max(local.messages.length, synced.messageCount || 0) };
+          return {
+            ...synced,
+            messages: local.messages,
+            messageCount: Math.max(local.messages.length, synced.messageCount || 0),
+            anciensNonCharges: local.anciensNonCharges,
+            messagesAjoutesAuDebut: local.messagesAjoutesAuDebut,
+          };
         }
         return synced;
       });
@@ -203,13 +210,15 @@ export function useConversationSync() {
     try {
       const source = useAgentMemoryStore.getState();
       const cible = source.sourceConversationId === conversationId ? source.sourceMessageId : null;
-      const messages = cible ? await getConversationMessages(conversationId, 100, cible) : await getConversationMessages(conversationId);
+      const messages = cible ? await getConversationMessages(conversationId, PAGE_MESSAGES, cible) : await getConversationMessages(conversationId);
 
       // Convert backend format to local format (restaure fichier de skill + provider)
       const formattedMessages = messages.map(formatMessageFromResponse);
 
       // Update store with loaded messages
-      setConversationMessages(conversationId, formattedMessages);
+      // Près d’un message source, le total du fil comprend aussi des messages plus récents.
+      if (cible) setConversationMessages(conversationId, formattedMessages, messages.length < PAGE_MESSAGES ? 0 : null);
+      else setConversationMessages(conversationId, formattedMessages);
 
       return formattedMessages;
     } catch (error) {

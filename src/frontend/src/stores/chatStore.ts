@@ -75,6 +75,9 @@ export interface Conversation {
   createdAt: Date;
   updatedAt: Date;
   messageCount?: number;
+  /** `null` lorsque la fenêtre est centrée sur un message source et le total antérieur est inconnu. */
+  anciensNonCharges?: number | null;
+  messagesAjoutesAuDebut?: number;
   synced?: boolean;
   /** Projet de rattachement (0.43). Commande le cloisonnement du contexte
    *  documentaire : `null`/absent = toute la mémoire est consultable. */
@@ -127,7 +130,8 @@ interface ChatStore {
   // Sync actions
   setConversations: (conversations: Conversation[]) => void;
   setConversationsTruncated: (truncated: boolean) => void;
-  setConversationMessages: (conversationId: string, messages: Message[]) => void;
+  setConversationMessages: (conversationId: string, messages: Message[], anciensNonCharges?: number | null) => void;
+  ajouterHistorique: (conversationId: string, ancre: string, messages: Message[], pageComplete: boolean) => void;
   updateConversationId: (oldId: string, newId: string) => void;
 }
 
@@ -243,6 +247,9 @@ export const useChatStore = create<ChatStore>()(
                 ? {
                     ...c,
                     messages: [...c.messages, newMessage],
+                    messageCount: c.messageCount === undefined
+                      ? undefined
+                      : Math.max(c.messageCount, c.messages.length) + 1,
                     updatedAt: new Date(),
                     // Update title from first user message
                     title:
@@ -365,7 +372,14 @@ export const useChatStore = create<ChatStore>()(
         set((state) => ({
           conversations: state.conversations.map((c) =>
             c.id === state.currentConversationId
-              ? { ...c, messages: [], updatedAt: new Date() }
+              ? {
+                  ...c,
+                  messages: [],
+                  messageCount: 0,
+                  anciensNonCharges: 0,
+                  messagesAjoutesAuDebut: undefined,
+                  updatedAt: new Date(),
+                }
               : c
           ),
         }));
@@ -404,7 +418,7 @@ export const useChatStore = create<ChatStore>()(
 
       setConversationsTruncated: (truncated) => set({ conversationsTruncated: truncated }),
 
-      setConversationMessages: (conversationId, messages) => {
+      setConversationMessages: (conversationId, messages, anciensNonCharges) => {
         appliquerLectureChat(() => set((state) => {
           const existingConv = state.conversations.find((c) => c.id === conversationId);
 
@@ -424,6 +438,8 @@ export const useChatStore = create<ChatStore>()(
                   ? {
                       ...c,
                       messages,
+                      anciensNonCharges,
+                      messagesAjoutesAuDebut: undefined,
                       // Lot F : le GET /messages est plafonné (100). Le listing
                       // connaît le vrai total. L'écraser faisait taire le plafond.
                       messageCount: Math.max(c.messageCount ?? 0, messages.length),
@@ -446,6 +462,7 @@ export const useChatStore = create<ChatStore>()(
               createdAt: messages[0]?.timestamp || new Date(),
               updatedAt: messages[messages.length - 1]?.timestamp || new Date(),
               messageCount: messages.length,
+              anciensNonCharges,
               synced: true,
             };
 
@@ -453,6 +470,25 @@ export const useChatStore = create<ChatStore>()(
               conversations: [newConversation, ...state.conversations],
             };
           }
+        }));
+      },
+
+      ajouterHistorique: (conversationId, ancre, messages, pageComplete) => {
+        appliquerLectureChat(() => set((state) => {
+          const conversation = state.conversations.find((c) => c.id === conversationId);
+          if (state.currentConversationId !== conversationId || conversation?.messages[0]?.id !== ancre) return state;
+
+          const ids = new Set(conversation.messages.map((message) => message.id));
+          const anciens = messages.filter((message) => !ids.has(message.id));
+          const chargés = [...anciens, ...conversation.messages];
+          return {
+            conversations: state.conversations.map((c) => c.id === conversationId ? {
+              ...c,
+              messages: chargés,
+              messagesAjoutesAuDebut: (c.messagesAjoutesAuDebut ?? 0) + anciens.length,
+              anciensNonCharges: !pageComplete ? 0 : c.anciensNonCharges,
+            } : c),
+          };
         }));
       },
 
@@ -479,11 +515,18 @@ export const useChatStore = create<ChatStore>()(
         // le streaming persistait un curseur fantôme éternel)
         conversations: state.conversations
           .filter((c) => !c.ephemeral)
-          .map((c) =>
-            c.messages.some((m) => m.isStreaming)
-              ? { ...c, messages: c.messages.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)) }
-              : c
-          ),
+          .map(({ messagesAjoutesAuDebut, ...conversation }) => {
+            // Ces pages sont déjà en base. Les renvoyer grossirait chaque sauvegarde suivante.
+            const messages = messagesAjoutesAuDebut
+              ? conversation.messages.slice(messagesAjoutesAuDebut)
+              : conversation.messages;
+            return {
+              ...conversation,
+              messages: messages.some((m) => m.isStreaming)
+                ? messages.map((m) => m.isStreaming ? { ...m, isStreaming: false } : m)
+                : messages,
+            };
+          }),
         // BUG-076 : ne pas restaurer la dernière conversation au lancement
         // L'app démarre toujours sur l'écran d'accueil
       }),

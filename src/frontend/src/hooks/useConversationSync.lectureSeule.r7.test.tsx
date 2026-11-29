@@ -79,6 +79,38 @@ describe('R7 : consulter les données ne réimporte pas le chat', () => {
       .toEqual(expect.arrayContaining([expect.objectContaining({ content: 'Résultat local à conserver' })]));
   });
 
+  it('les pages déjà lues dans SQL ne repartent pas lors de la sauvegarde d’un message local', async () => {
+    renderHook(() => useConversationSync());
+    await laisserPasserLaSauvegarde();
+    vi.mocked(request).mockResolvedValue({ success: true });
+    act(() => useChatStore.getState().loadConversation('conversation-history'));
+    await laisserPasserLaSauvegarde();
+    act(() => useChatStore.getState().ajouterHistorique('conversation-history', 'message-1', [{
+      id: 'message-0', role: 'user', content: 'Historique déjà enregistré', timestamp: new Date(date),
+    }], false));
+    await laisserPasserLaSauvegarde();
+    expect(request).not.toHaveBeenCalled();
+
+    const id = 'message-local';
+    act(() => { useChatStore.getState().addMessage({ id, role: 'assistant', content: 'Résultat local nouveau' }); });
+    await laisserPasserLaSauvegarde();
+    expect(request).toHaveBeenCalledOnce();
+    const écrit = JSON.parse(vi.mocked(request).mock.calls[0][1]!.body as string).conversations[0];
+    expect(écrit.messages.map((message: { id: string }) => message.id)).toEqual(['message-1', id]);
+    expect(useChatStore.getState().currentConversation()?.messages.map((message) => message.id))
+      .toEqual(['message-0', 'message-1', id]);
+
+    const reprise = 'message-après-effacement';
+    act(() => {
+      useChatStore.getState().clearCurrentConversation();
+      useChatStore.getState().addMessage({ id: reprise, role: 'user', content: 'Un nouveau départ' });
+    });
+    await laisserPasserLaSauvegarde();
+    expect(request).toHaveBeenCalledTimes(2);
+    const aprèsEffacement = JSON.parse(vi.mocked(request).mock.calls[1][1]!.body as string).conversations[0];
+    expect(aprèsEffacement.messages.map((message: { id: string }) => message.id)).toEqual([reprise]);
+  });
+
   it('un vrai refus de sauvegarde reste signalé et son action permet de réessayer', async () => {
     renderHook(() => useConversationSync());
     await laisserPasserLaSauvegarde();

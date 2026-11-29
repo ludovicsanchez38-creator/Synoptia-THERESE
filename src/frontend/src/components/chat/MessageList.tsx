@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useChatStore } from '../../stores/chatStore';
@@ -14,8 +14,10 @@ import { HomeCommands } from '../home';
 import { EntitySuggestion } from './EntitySuggestion';
 import { useDemoMask } from '../../hooks';
 import { computeFollowOutput } from './followOutput';
-import { conversationEstTronquee } from './conversationTronquee';
-import type { Message } from '../../stores/chatStore';
+import { nombreMessagesManquants } from './conversationTronquee';
+import { formatMessageFromResponse, PAGE_MESSAGES } from '../../hooks/useConversationSync';
+import { getConversationMessages } from '../../services/api';
+import type { Conversation, Message } from '../../stores/chatStore';
 
 interface MessageListProps {
   onPromptSelect?: (prompt: string, skillId?: string) => void;
@@ -29,25 +31,52 @@ interface MessageListProps {
 // l'animation d'entrée du TypingIndicator rejouait en boucle pendant tout le
 // stream. Le Footer lit les stores directement pour rester autonome.
 function ListHeader() {
-  const conversations = useChatStore((state) => state.conversations);
-  const currentConversationId = useChatStore((state) => state.currentConversationId);
-  const conversation = conversations.find((c) => c.id === currentConversationId) || null;
-  if (conversationEstTronquee(conversation)) {
-    const affiches = conversation!.messages.length;
-    const total = conversation!.messageCount ?? affiches;
-    return (
-      <div className="pt-4 px-4">
-        <div
-          role="alert"
-          className="max-w-3xl mx-auto mb-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning"
-        >
-          Conversation incomplète : {affiches} / {total} messages affichés.
-          Les plus anciens ne sont pas à l'écran.
-        </div>
-      </div>
-    );
-  }
   return <div className="pt-4" aria-hidden="true" />;
+}
+
+function ChargementHistorique({ conversation }: { conversation: Conversation }) {
+  const [enCours, setEnCours] = useState(false);
+  const [erreur, setErreur] = useState(false);
+  const restants = conversation.anciensNonCharges === undefined
+    ? nombreMessagesManquants(conversation)
+    : conversation.anciensNonCharges;
+  if (restants === 0) return null;
+
+  async function charger() {
+    const ancre = conversation.messages[0].id;
+    setEnCours(true);
+    setErreur(false);
+    try {
+      // La route existante inclut le message demandé en dernière position.
+      const page = await getConversationMessages(conversation.id, PAGE_MESSAGES + 1, ancre);
+      if (page.at(-1)?.id !== ancre) throw new Error('Ancre absente de la page');
+      useChatStore.getState().ajouterHistorique(
+        conversation.id, ancre, page.slice(0, -1).map(formatMessageFromResponse), page.length > PAGE_MESSAGES,
+      );
+    } catch {
+      setErreur(true);
+    } finally {
+      setEnCours(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-wrap items-center gap-x-3 px-4 pt-2 text-xs text-text-muted">
+      <span role="status">
+        {erreur ? 'Impossible de charger les messages plus anciens.' : restants === 1
+          ? '1 message plus ancien non chargé'
+          : restants === null ? '' : `${restants} messages plus anciens non chargés`}
+      </span>
+      <button
+        type="button"
+        disabled={enCours}
+        onClick={() => void charger()}
+        className="rounded-sm px-1 py-1 text-accent underline underline-offset-2 focus-visible:outline-2 disabled:opacity-60"
+      >
+        {enCours ? 'Chargement…' : 'Charger les messages plus anciens'}
+      </button>
+    </div>
+  );
 }
 
 function ListFooter() {
@@ -98,10 +127,12 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
   const confirmationsEnAttente = useToolConfirmationStore((state) => state.pending.length);
   const hauteurCalqueConfirmation = useToolConfirmationStore((state) => state.hauteurCalque);
   const announceMessages = useAccessibilityStore((s) => s.announceMessages);
-  const prevMsgCountRef = useRef(0);
+  const dernierMessageVu = useRef<string | undefined>(undefined);
 
   // Compute current conversation from subscribed state
   const conversation = conversations.find((c) => c.id === currentConversationId) || null;
+  const ajoutsEnTête = conversation?.messagesAjoutesAuDebut ?? 0;
+  const suiviHistorique = useRef({ conversationId: currentConversationId, ajoutsEnTête });
 
   const handleEntityDismiss = useCallback((messageId: string) => {
     clearMessageEntities(messageId);
@@ -114,14 +145,11 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
   // US-012 : Annoncer les nouveaux messages assistant au lecteur d'écran
   useEffect(() => {
     if (!conversation || !announceMessages) return;
-    const msgCount = conversation.messages.length;
-    if (msgCount > prevMsgCountRef.current && msgCount > 0) {
-      const lastMsg = conversation.messages[msgCount - 1];
-      if (lastMsg.role === 'assistant' && !lastMsg.isStreaming) {
-        announceToScreenReader('Nouveau message de Thérèse');
-      }
+    const dernier = conversation.messages.at(-1);
+    if (dernier && dernier.id !== dernierMessageVu.current && dernier.role === 'assistant' && !dernier.isStreaming) {
+      announceToScreenReader('Nouveau message de Thérèse');
     }
-    prevMsgCountRef.current = msgCount;
+    dernierMessageVu.current = dernier?.id;
   }, [conversation?.messages, announceMessages]);
 
   // Mode démo : masquer le contenu des messages avant rendu
@@ -147,10 +175,34 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
     }));
   }, [demoEnabled, conversation, maskText]);
 
+  // Une bulle mémorisée garde son action. Au clic, elle doit lire la fenêtre
+  // affichée à cet instant, qui peut inclure des messages chargés depuis.
+  const fenêtreAffichée = useRef(displayMessages);
+  useLayoutEffect(() => {
+    fenêtreAffichée.current = displayMessages;
+  }, [displayMessages]);
+
   // US-010 : le scroll ne « colle » au bas que si l'utilisateur y est déjà.
   // react-virtuoso gère la position ; followOutput décide du comportement.
+  useLayoutEffect(() => {
+    const suivi = suiviHistorique.current;
+    if (suivi.conversationId !== currentConversationId || suivi.ajoutsEnTête > ajoutsEnTête) {
+      suiviHistorique.current = { conversationId: currentConversationId, ajoutsEnTête };
+    }
+  }, [currentConversationId, ajoutsEnTête]);
   const followOutput = useCallback(
-    (isAtBottom: boolean) => computeFollowOutput(isAtBottom, isStreaming),
+    (isAtBottom: boolean) => {
+      const courant = useChatStore.getState().currentConversation();
+      const suivi = suiviHistorique.current;
+      const nouveauSuivi = {
+        conversationId: courant?.id ?? null,
+        ajoutsEnTête: courant?.messagesAjoutesAuDebut ?? 0,
+      };
+      suiviHistorique.current = nouveauSuivi;
+      // Virtuoso conserve déjà la position quand on ajoute au début du fil.
+      if (suivi.conversationId === nouveauSuivi.conversationId && suivi.ajoutsEnTête < nouveauSuivi.ajoutsEnTête) return false;
+      return computeFollowOutput(isAtBottom, isStreaming);
+    },
     [isStreaming]
   );
 
@@ -166,18 +218,23 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
     return () => window.removeEventListener('therese:scroll-chat-bottom', onScrollBottom);
   }, []);
 
+  // Virtuoso requiert un indice positif qui diminue à chaque ajout en tête.
+  const firstItemIndex = 1_000_000_000 - ajoutsEnTête;
+
   const itemContent = useCallback(
-    (index: number, message: Message) => (
+    (_index: number, message: Message) => (
       <div className="max-w-3xl mx-auto px-4 py-2" data-testid="chat-message-item">
         <MessageBubble
           message={message}
           onSaveAsCommand={
             message.role === 'assistant' && !message.isStreaming && onSaveAsCommand
               ? () => {
+                  const messages = fenêtreAffichée.current;
+                  const position = messages.findIndex(({ id }) => id === message.id);
                   let userPrompt = '';
-                  for (let i = index - 1; i >= 0; i--) {
-                    if (displayMessages[i].role === 'user') {
-                      userPrompt = displayMessages[i].content;
+                  for (let i = position - 1; i >= 0; i--) {
+                    if (messages[i].role === 'user') {
+                      userPrompt = messages[i].content;
                       break;
                     }
                   }
@@ -202,7 +259,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
         )}
       </div>
     ),
-    [displayMessages, onSaveAsCommand, handleEntityDismiss, handleEntitySaved]
+    [onSaveAsCommand, handleEntityDismiss, handleEntitySaved]
   );
 
   // Empty state with guided prompts UI
@@ -224,6 +281,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
       aria-label="Messages de la conversation"
       data-testid="chat-message-list"
     >
+      <ChargementHistorique key={conversation.id} conversation={conversation} />
       <div className="min-h-0 flex-1">
         {/* US-010 : virtualisation - seuls les messages visibles sont montés,
             les longues conversations restent fluides.
@@ -235,6 +293,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
           key={conversation.id}
           style={{ height: '100%' }}
           data={displayMessages}
+          firstItemIndex={firstItemIndex}
           computeItemKey={(index, message) => message.id || String(index)}
           itemContent={itemContent}
           followOutput={followOutput}

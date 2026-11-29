@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { conversationEstTronquee } from './conversationTronquee';
+import { nombreMessagesManquants } from './conversationTronquee';
 
-describe('conversationEstTronquee', () => {
+describe('nombreMessagesManquants', () => {
   it('est vraie quand le listing annonce plus que la fenêtre chargée', () => {
     expect(
-      conversationEstTronquee({ messageCount: 110, messages: { length: 100 } }),
-    ).toBe(true);
+      nombreMessagesManquants({ messageCount: 110, messages: { length: 100 } }),
+    ).toBe(10);
   });
 
   it('est fausse quand tout le fil est à l’écran', () => {
     expect(
-      conversationEstTronquee({ messageCount: 12, messages: { length: 12 } }),
-    ).toBe(false);
+      nombreMessagesManquants({ messageCount: 12, messages: { length: 12 } }),
+    ).toBe(0);
   });
 
   it('est fausse sans conversation', () => {
-    expect(conversationEstTronquee(null)).toBe(false);
+    expect(nombreMessagesManquants(null)).toBe(0);
   });
 });
