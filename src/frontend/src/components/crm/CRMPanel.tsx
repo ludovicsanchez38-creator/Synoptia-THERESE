@@ -856,24 +856,30 @@ function AddActivityModal({ contactId, onClose, onCreated }: AddActivityModalPro
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const envoiEnCours = useRef(false);
   const [activityError, setActivityError] = useState<string | null>(null);
 
   // B-336 : même inscription dans la pile Échap que CreateContactModal (B-262) ;
   // sans elle, Échap retombait sur la cascade de la coque et éjectait la vue CRM.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  useEffect(() => pushEscapeHandler(() => onCloseRef.current()), []);
+  const fermer = useCallback(() => {
+    if (!envoiEnCours.current) onCloseRef.current();
+  }, []);
+  useEffect(() => pushEscapeHandler(fermer), [fermer]);
   const dialogueRef = useRef<HTMLDivElement>(null);
   // B-1922 : même piège que le nouveau contact. Échap reste dans la pile (B-336).
   useDialogFocusTrap(dialogueRef, { active: true, isolateBackground: true });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (envoiEnCours.current) return;
     if (!title.trim()) {
       setActivityError('Le titre est obligatoire.');
       return;
     }
 
+    envoiEnCours.current = true;
     setActivityError(null);
     setSubmitting(true);
     try {
@@ -890,13 +896,14 @@ function AddActivityModal({ contactId, onClose, onCreated }: AddActivityModalPro
       // B-528 : l'échec serveur passe par le même bandeau que la validation locale.
       setActivityError('L’activité n’a pas été enregistrée. Réessaie dans un instant.');
     } finally {
+      envoiEnCours.current = false;
       setSubmitting(false);
     }
   };
 
   return (
     <div className={`fixed inset-0 flex items-center justify-center ${Z_LAYER.MODAL_NESTED}`}>
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/30" onClick={fermer} />
       <motion.div
         ref={dialogueRef}
         role="dialog"
@@ -909,12 +916,12 @@ function AddActivityModal({ contactId, onClose, onCreated }: AddActivityModalPro
       >
         <div className="flex items-center justify-between mb-6">
           <h3 className="text-lg font-semibold text-text-primary">Nouvelle activité</h3>
-          <Button variant="ghost" size="icon" onClick={onClose} type="button" aria-label="Fermer la nouvelle activité">
+          <Button variant="ghost" size="icon" onClick={fermer} type="button" disabled={submitting} aria-label="Fermer la nouvelle activité">
             <X className="w-5 h-5 text-text-muted" />
           </Button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} aria-busy={submitting} className="space-y-4">
           {activityError && <Alerte>{activityError}</Alerte>}
           <div>
             <p className="block text-sm font-semibold text-text mb-2">Type</p>
@@ -927,8 +934,9 @@ function AddActivityModal({ contactId, onClose, onCreated }: AddActivityModalPro
                     key={at.id}
                     type="button"
                     onClick={() => setType(at.id)}
+                    disabled={submitting}
                     aria-pressed={isActive}
-              className={classeSegment(isActive)}
+                    className={classeSegment(isActive)}
                   >
                     <AtIcon size={18} />
                     {at.label}
@@ -943,6 +951,7 @@ function AddActivityModal({ contactId, onClose, onCreated }: AddActivityModalPro
               id="crmpanel-titre"
               type="text"
               value={title}
+              disabled={submitting}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Ex: Appel de suivi, Envoi devis..."
               required
@@ -953,6 +962,7 @@ function AddActivityModal({ contactId, onClose, onCreated }: AddActivityModalPro
             <Textarea
               id="crmpanel-description"
               value={description}
+              disabled={submitting}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Détails de l'activité..."
               rows={3}
@@ -960,7 +970,7 @@ function AddActivityModal({ contactId, onClose, onCreated }: AddActivityModalPro
           </FormField>
 
           <div className="flex justify-end gap-3 pt-2">
-            <Button type="button" variant="ghost" size="md" onClick={onClose}>
+            <Button type="button" variant="ghost" size="md" onClick={fermer} disabled={submitting}>
               Annuler
             </Button>
             <Button
