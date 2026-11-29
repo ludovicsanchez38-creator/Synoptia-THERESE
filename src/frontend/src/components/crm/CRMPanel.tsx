@@ -5,7 +5,7 @@
  * Utilise crmStore avec persistance pour affichage instantané.
  */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, UserPlus, Upload, Mail, Phone, FileText, Users, AlertCircle } from 'lucide-react';
 import { PipelineView } from './PipelineView';
@@ -144,15 +144,10 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
   };
 
   const handleCreateContact = async (data: CreateCRMContactRequest) => {
-    try {
-      setError(null);
-      const newContact = await createCRMContact(data);
-      upsertLocal(newContact);
-      setShowCreateForm(false);
-    } catch (err: any) {
-      console.error('Failed to create contact:', err);
-      setError(err?.message || 'Impossible de créer le contact');
-    }
+    setError(null);
+    const newContact = await createCRMContact(data);
+    upsertLocal(newContact);
+    setShowCreateForm(false);
   };
 
   // Contacts masqués pour le mode démo
@@ -471,7 +466,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
 
 interface CreateContactModalProps {
   onClose: () => void;
-  onCreate: (data: CreateCRMContactRequest) => void;
+  onCreate: (data: CreateCRMContactRequest) => Promise<void>;
 }
 
 // Une fiche ne naît ni perdue (P-132) ni archivée : ces deux issues se posent
@@ -489,6 +484,7 @@ function CreateContactModal({ onClose, onCreate }: CreateContactModalProps) {
     stage: 'contact',
   });
   const [submitting, setSubmitting] = useState(false);
+  const envoiEnCours = useRef(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   // B-262 : le formulaire se déclare `aria-modal` mais n'était inscrit NI dans
@@ -501,7 +497,10 @@ function CreateContactModal({ onClose, onCreate }: CreateContactModalProps) {
   // rendu.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  useEffect(() => pushEscapeHandler(() => onCloseRef.current()), []);
+  const fermer = useCallback(() => {
+    if (!envoiEnCours.current) onCloseRef.current();
+  }, []);
+  useEffect(() => pushEscapeHandler(fermer), [fermer]);
   const dialogueRef = useRef<HTMLDivElement>(null);
   // B-1922 : le dialogue est aria-modal. Le piège déplace le focus et le
   // retient. Échap reste dans la pile (B-262), pas dans le piège.
@@ -509,23 +508,29 @@ function CreateContactModal({ onClose, onCreate }: CreateContactModalProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (envoiEnCours.current) return;
     if (!form.first_name.trim()) {
       setFormError('Le prénom est obligatoire.');
       return;
     }
 
+    envoiEnCours.current = true;
     setFormError(null);
     setSubmitting(true);
     try {
       await onCreate(form);
+    } catch (err) {
+      console.error('Failed to create contact:', err);
+      setFormError((err instanceof Error && err.message) || 'Impossible de créer le contact');
     } finally {
+      envoiEnCours.current = false;
       setSubmitting(false);
     }
   };
 
   return (
     <div className={`fixed inset-0 flex items-center justify-center ${Z_LAYER.MODAL_NESTED}`}>
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/30" onClick={fermer} />
       <motion.div
         ref={dialogueRef}
         role="dialog"
@@ -538,83 +543,85 @@ function CreateContactModal({ onClose, onCreate }: CreateContactModalProps) {
       >
         <div className="flex items-center justify-between mb-6">
           <h3 className="text-lg font-semibold text-text-primary">Nouveau contact</h3>
-          <Button variant="ghost" size="icon" onClick={onClose} type="button" aria-label="Fermer le nouveau contact">
+          <Button variant="ghost" size="icon" onClick={fermer} type="button" disabled={submitting} aria-label="Fermer le nouveau contact">
             <X className="w-5 h-5 text-text-muted" />
           </Button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} aria-busy={submitting} className="space-y-4">
           {formError && <Alerte>{formError}</Alerte>}
-          <div className="grid grid-cols-2 gap-4">
-            <FormField htmlFor="crmpanel-prenom" label="Prénom *">
-              <Input
-                id="crmpanel-prenom"
-                type="text"
-                value={form.first_name}
-                onChange={(e) => setForm(prev => ({ ...prev, first_name: e.target.value }))}
-                required
-              />
-            </FormField>
-            <FormField htmlFor="crmpanel-nom" label="Nom">
-              <Input
-                id="crmpanel-nom"
-                type="text"
-                value={form.last_name || ''}
-                onChange={(e) => setForm(prev => ({ ...prev, last_name: e.target.value }))}
-              />
-            </FormField>
-          </div>
+          <fieldset disabled={submitting} className="m-0 min-w-0 space-y-4 border-0 p-0">
+            <div className="grid grid-cols-2 gap-4">
+              <FormField htmlFor="crmpanel-prenom" label="Prénom *">
+                <Input
+                  id="crmpanel-prenom"
+                  type="text"
+                  value={form.first_name}
+                  onChange={(e) => setForm(prev => ({ ...prev, first_name: e.target.value }))}
+                  required
+                />
+              </FormField>
+              <FormField htmlFor="crmpanel-nom" label="Nom">
+                <Input
+                  id="crmpanel-nom"
+                  type="text"
+                  value={form.last_name || ''}
+                  onChange={(e) => setForm(prev => ({ ...prev, last_name: e.target.value }))}
+                />
+              </FormField>
+            </div>
 
-          <FormField htmlFor="crmpanel-entreprise" label="Entreprise">
-            <Input
-              id="crmpanel-entreprise"
-              type="text"
-              value={form.company || ''}
-              onChange={(e) => setForm(prev => ({ ...prev, company: e.target.value }))}
-            />
-          </FormField>
-
-          <div className="grid grid-cols-2 gap-4">
-            <FormField htmlFor="crmpanel-email" label="Email">
+            <FormField htmlFor="crmpanel-entreprise" label="Entreprise">
               <Input
-                id="crmpanel-email"
-                type="email"
-                value={form.email || ''}
-                onChange={(e) => setForm(prev => ({ ...prev, email: e.target.value }))}
-              />
-            </FormField>
-            <FormField htmlFor="crmpanel-telephone" label="Téléphone">
-              <Input
-                id="crmpanel-telephone"
-                type="tel"
-                value={form.phone || ''}
-                onChange={(e) => setForm(prev => ({ ...prev, phone: e.target.value }))}
-              />
-            </FormField>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <FormField htmlFor="crmpanel-source" label="Source">
-              <Input
-                id="crmpanel-source"
+                id="crmpanel-entreprise"
                 type="text"
-                value={form.source || ''}
-                onChange={(e) => setForm(prev => ({ ...prev, source: e.target.value }))}
-                placeholder="LinkedIn, Site web..."
+                value={form.company || ''}
+                onChange={(e) => setForm(prev => ({ ...prev, company: e.target.value }))}
               />
             </FormField>
-            <FormField htmlFor="crmpanel-stage" label="Étape">
-              <Select
-                id="crmpanel-stage"
-                value={form.stage}
-                onChange={(e) => setForm(prev => ({ ...prev, stage: e.target.value }))}
-                options={STAGES.map((s) => ({ value: s.id, label: s.label }))}
-              />
-            </FormField>
-          </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <FormField htmlFor="crmpanel-email" label="Email">
+                <Input
+                  id="crmpanel-email"
+                  type="email"
+                  value={form.email || ''}
+                  onChange={(e) => setForm(prev => ({ ...prev, email: e.target.value }))}
+                />
+              </FormField>
+              <FormField htmlFor="crmpanel-telephone" label="Téléphone">
+                <Input
+                  id="crmpanel-telephone"
+                  type="tel"
+                  value={form.phone || ''}
+                  onChange={(e) => setForm(prev => ({ ...prev, phone: e.target.value }))}
+                />
+              </FormField>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <FormField htmlFor="crmpanel-source" label="Source">
+                <Input
+                  id="crmpanel-source"
+                  type="text"
+                  value={form.source || ''}
+                  onChange={(e) => setForm(prev => ({ ...prev, source: e.target.value }))}
+                  placeholder="LinkedIn, Site web..."
+                />
+              </FormField>
+              <FormField htmlFor="crmpanel-stage" label="Étape">
+                <Select
+                  id="crmpanel-stage"
+                  value={form.stage}
+                  onChange={(e) => setForm(prev => ({ ...prev, stage: e.target.value }))}
+                  options={STAGES.map((s) => ({ value: s.id, label: s.label }))}
+                />
+              </FormField>
+            </div>
+          </fieldset>
 
           <div className="flex justify-end gap-3 pt-2">
-            <Button type="button" variant="ghost" size="md" onClick={onClose}>
+            <Button type="button" variant="ghost" size="md" onClick={fermer} disabled={submitting}>
               Annuler
             </Button>
             <Button
