@@ -1,6 +1,9 @@
 """P-039 : preuves du moteur PERT/CPM pur et déterministe."""
 
+import subprocess
+import sys
 from datetime import datetime
+from pathlib import Path
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
@@ -220,7 +223,7 @@ def test_resultat_ne_depend_pas_de_l_ordre_des_entrees():
     assert first.forecast.standard_deviation_minutes == 10
 
 
-def test_1000_taches_et_5000_dependances_restent_sous_une_seconde():
+def _mesurer_le_graphe_de_planification():
     tasks = [task(f"T{index:04d}", 1) for index in range(1000)]
     dependencies = [
         edge(f"T{index:04d}", f"T{index + step:04d}")
@@ -237,6 +240,26 @@ def test_1000_taches_et_5000_dependances_restent_sous_une_seconde():
     assert result.state == "complete"
     assert result.project_duration_minutes == 1000
     assert elapsed < 1.0, f"calcul en {elapsed:.3f} s"
+
+
+def test_1000_taches_et_5000_dependances_restent_sous_une_seconde():
+    # Le chronomètre porte sur le calcul pur. Le processus de la suite peut
+    # consacrer une seconde à collecter des objets d'autres tests.
+    fichier = Path(__file__).resolve()
+    backend = fichier.parent.parent / "src" / "backend"
+    lancer = (
+        "import runpy, sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "runpy.run_path(sys.argv[2], run_name='__main__')\n"
+    )
+    résultat = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", "-c", lancer, str(backend), str(fichier)],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=15,
+        check=False,
+    )
+    assert résultat.returncode == 0, résultat.stderr or résultat.stdout
 
 
 def test_les_passes_du_graphe_reutilisent_le_poids_de_chaque_dependance(monkeypatch):
@@ -262,3 +285,7 @@ def test_les_passes_du_graphe_reutilisent_le_poids_de_chaque_dependance(monkeypa
     assert resultat.state == 'complete'
     assert resultat.project_duration_minutes == 75
     assert calculs == Counter(dependances)
+
+
+if __name__ == "__main__":
+    _mesurer_le_graphe_de_planification()
