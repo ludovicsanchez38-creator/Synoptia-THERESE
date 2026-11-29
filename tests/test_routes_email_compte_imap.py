@@ -374,6 +374,125 @@ class TestLaClassificationEmprunteLaBrancheImap:
         assert corps["priority"], corps
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("sujet", "categorie", "priorite", "score"),
+        [
+            ("Fichier pour le studio", "unknown", "medium", 55),
+            ("Suivi du poste", "unknown", "medium", 55),
+            ("Copie du rapport", "unknown", "medium", 55),
+            ("Document (PO) n° 42", "business", "high", 85),
+        ],
+    )
+    async def test_seul_po_isole_compte_dans_le_classement(
+        self, client, sujet, categorie, priorite, score
+    ):
+        from datetime import datetime
+
+        from app.services.email.base_provider import EmailMessageDTO
+
+        compte = await _poser_compte_imap(client)
+        provider = MagicMock()
+        message = EmailMessageDTO(
+            id="INBOX::59",
+            thread_id="INBOX::59",
+            subject=sujet,
+            snippet="Rien à faire.",
+            from_email="camille@example.invalid",
+            from_name="Camille",
+            date=datetime(2020, 1, 1),
+            labels=["INBOX"],
+            has_attachments=True,
+            attachment_count=1,
+        )
+        provider.get_message = AsyncMock(return_value=message)
+        route = f"/api/email/messages/{message.id}/classify?account_id={compte}"
+
+        with (
+            patch("app.routers.email.get_email_provider", return_value=provider),
+            patch("app.routers.email.decrypt_value", return_value="secret"),
+        ):
+            resultat = await client.post(route, json={"force_reclassify": False})
+            relu = await client.post(route, json={"force_reclassify": True})
+
+        provider.get_message.assert_awaited_once_with(message.id)
+        for reponse in (resultat, relu):
+            assert reponse.status_code == 200, reponse.text
+            corps = reponse.json()
+            assert (corps["category"], corps["priority"], corps["score"]) == (
+                categorie, priorite, score
+            ), corps
+            assert corps["signals"].get("business") == (["po"] if categorie == "business" else None)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("sujet", "ancien_motif", "priorite", "en_cache"),
+        [
+            (
+                "Fichier pour le studio",
+                "Rouge (score: 85) - Catégorie : Business • Business : po • Pièce jointe",
+                "medium",
+                False,
+            ),
+            (
+                "Document (PO) n° 42",
+                "Rouge (score: 85) - Catégorie : Business • Business : po • Pièce jointe",
+                "high",
+                True,
+            ),
+            (
+                "Devis pour le studio",
+                "Rouge (score: 85) - Catégorie : Business • Business : devis, po",
+                "high",
+                False,
+            ),
+            ("Fichier pour le studio", "Défini manuellement par l'utilisateur", "high", True),
+        ],
+    )
+    async def test_reclasse_seulement_les_anciens_faux_po(
+        self, client, sujet, ancien_motif, priorite, en_cache
+    ):
+        from datetime import datetime
+
+        from app.models import database
+        from app.models.entities import EmailMessage
+        from sqlmodel import Session
+
+        compte = await _poser_compte_imap(client)
+        date = datetime(2020, 1, 1)
+        message = EmailMessage(
+            id="INBOX::59",
+            thread_id="INBOX::59",
+            account_id=compte,
+            subject=sujet,
+            from_email="camille@example.invalid",
+            to_emails="[]",
+            date=date,
+            internal_date=date,
+            labels='["INBOX"]',
+            has_attachments=True,
+            category="business",
+            priority="high",
+            priority_score=85,
+            priority_reason=ancien_motif,
+        )
+        with Session(database.sync_engine) as session:
+            session.add(message)
+            session.commit()
+
+        route = f"/api/email/messages/INBOX::59/classify?account_id={compte}"
+        resultat = await client.post(route, json={"force_reclassify": False})
+        assert resultat.status_code == 200, resultat.text
+        corps = resultat.json()
+        assert corps["priority"] == priorite, corps
+        assert corps["cached"] is en_cache, corps
+        if not en_cache:
+            assert "po" not in corps["signals"].get("business", [])
+            suivant = await client.post(route, json={"force_reclassify": False})
+            assert suivant.status_code == 200, suivant.text
+            assert suivant.json()["cached"] is True
+            assert suivant.json()["reason"] == corps["reason"]
+
+    @pytest.mark.asyncio
     async def test_un_serveur_imap_injoignable_reste_nomme(self, client):
         """La nouvelle branche ne réintroduit pas le recopiage de l'exception
         fermé par B-253."""

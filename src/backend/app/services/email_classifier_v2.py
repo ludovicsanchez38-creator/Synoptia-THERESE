@@ -15,6 +15,29 @@ Sources :
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from unicodedata import normalize
+
+_PO_ISOLE = re.compile(r"\bpo\b")
+_ANCIEN_MOTIF_PO = re.compile(r"(?:^| • )Business : (?:[^,•]+, )?po(?=, | • |$)")
+
+
+def _texte_classement(sujet: str | None, extrait: str | None, nom: str | None) -> str:
+    return f"{sujet or ''} {extrait or ''} {nom or ''}".lower()
+
+
+def _contient_po_isole(texte: str) -> bool:
+    return _PO_ISOLE.search(normalize("NFC", texte)) is not None
+
+
+def classement_po_obsolete(
+    motif: str | None, sujet: str | None, extrait: str | None, nom: str | None
+) -> bool:
+    """Détecte un ancien signal automatique « po » pris dans un autre mot."""
+    return (
+        motif is not None
+        and _ANCIEN_MOTIF_PO.search(motif) is not None
+        and not _contient_po_isole(_texte_classement(sujet, extrait, nom))
+    )
 
 
 @dataclass
@@ -191,7 +214,7 @@ class EmailClassifierV2:
         category = "unknown"
 
         # Texte complet pour analyse
-        full_text = f"{subject} {snippet} {from_name}".lower()
+        full_text = _texte_classement(subject, snippet, from_name)
         from_email_lower = from_email.lower()
 
         # ============================================================
@@ -217,7 +240,10 @@ class EmailClassifierV2:
             signals['administrative'] = admin_found[:3] if admin_found else ['sender']
 
         # Business (priorité haute si urgent, moyenne sinon)
-        business_found = [kw for kw in EmailClassifierV2.BUSINESS_KEYWORDS if kw in full_text]
+        business_found = [
+            kw for kw in EmailClassifierV2.BUSINESS_KEYWORDS
+            if kw in full_text and (kw != "po" or _contient_po_isole(full_text))
+        ]
         sender_business = any(s in from_email_lower for s in EmailClassifierV2.BUSINESS_SENDERS)
 
         if (business_found or sender_business) and category == "unknown":
