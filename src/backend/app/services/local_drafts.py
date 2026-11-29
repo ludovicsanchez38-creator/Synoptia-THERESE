@@ -67,6 +67,8 @@ async def _actualiser(session: Any, account: Any, request: Any, message_id: str,
     message.to_emails = json.dumps(request.to)
     message.cc_emails = json.dumps(request.cc or [])
     message.bcc_emails = json.dumps(request.bcc or [])
+    message.attachment_count = len(request.attachments)
+    message.has_attachments = bool(request.attachments)
     message.body_html = request.body if request.html else None
     message.body_plain = None if request.html else request.body
     message.date = now

@@ -111,7 +111,7 @@ test.describe('Parcours 03 - Email', () => {
   });
 });
 
-test('B-1923 : rédiger un e-mail sans bouton Joindre', async ({ page, request }) => {
+test('n-B-060 : rédiger un e-mail et vérifier le poids des pièces jointes', async ({ page, request }) => {
   await page.route('**/api/email/auth/status', route => route.fulfill({
     json: {
       connected: true,
@@ -130,5 +130,12 @@ test('B-1923 : rédiger un e-mail sans bouton Joindre', async ({ page, request }
   await expect(panneau.getByRole('heading', { name: 'Nouveau message' })).toBeVisible();
   await expect(panneau.getByRole('button', { name: 'Envoyer', exact: true })).toBeEnabled();
   await expect(panneau.getByRole('button', { name: 'Sauvegarder brouillon' })).toBeEnabled();
-  await expect(panneau.getByRole('button', { name: 'Joindre', exact: true })).toHaveCount(0);
+  await expect(panneau.getByRole('button', { name: 'Joindre des fichiers', exact: true })).toBeEnabled();
+  await panneau.getByLabel('Joindre des fichiers', { exact: true }).setInputFiles([
+    { name: 'devis.txt', mimeType: 'text/plain', buffer: Buffer.from('devis') },
+    { name: 'annexe.txt', mimeType: 'text/plain', buffer: Buffer.from('annexe') },
+  ]);
+  await expect(panneau.getByRole('status', { name: 'Poids total des pièces jointes' })).toHaveText(/11 o/);
+  await panneau.getByRole('button', { name: 'Retirer annexe.txt' }).click();
+  await expect(panneau.getByRole('status', { name: 'Poids total des pièces jointes' })).toHaveText(/5 o/);
 });

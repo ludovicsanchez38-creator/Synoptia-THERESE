@@ -11,7 +11,11 @@ Local First - IMAP/SMTP Provider
 import html
 import json
 import logging
+import re
+from base64 import b64decode, b64encode, urlsafe_b64decode
 from datetime import datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
 from typing import Any
 
 from app.models.database import get_session
@@ -19,6 +23,7 @@ from app.models.entities import Contact, EmailAccount, EmailMessage
 from app.models.schemas_email import (
     ClassifyEmailRequest,
     EmailAccountResponse,
+    EmailAttachment,
     GenerateResponseRequest,
     ImapSetupRequest,
     ImapTestRequest,
@@ -32,7 +37,7 @@ from app.models.schemas_email import (
     UpdatePriorityRequest,
     UpdateSignatureRequest,
 )
-from app.services.email.base_provider import EmailProvider
+from app.services.email.base_provider import EmailProvider, LimiteTailleCourriel
 from app.services.email.imap_smtp_provider import ImapSmtpProvider
 from app.services.email.provider_factory import (
     get_email_provider,
@@ -57,6 +62,42 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 logger = logging.getLogger(__name__)
+LIMITE_PIECES_JOINTES = 25_000_000
+_TYPE_PIECE_JOINTE = re.compile(r"(?:application|audio|font|image|model|text|video)/[\w!#$&^.+-]+", re.ASCII)
+
+
+def _pieces_jointes(pieces: list[EmailAttachment]) -> list[tuple[str, bytes, str]]:
+    fichiers = []
+    restant = LIMITE_PIECES_JOINTES
+    for piece in pieces:
+        if len(piece.content_base64) > 4 * ((restant + 2) // 3):
+            raise HTTPException(413, "Le poids total des pièces jointes dépasse la limite de 25 Mo.")
+        try:
+            contenu = b64decode(piece.content_base64, validate=True)
+        except ValueError:
+            raise HTTPException(422, "Une pièce jointe est illisible.") from None
+        restant -= len(contenu)
+        if restant < 0:
+            raise HTTPException(413, "Le poids total des pièces jointes dépasse la limite de 25 Mo.")
+        if not piece.filename.strip() or any(ord(c) < 32 or ord(c) == 127 for c in piece.filename):
+            raise HTTPException(422, "Une pièce jointe porte un nom de fichier invalide.")
+        type_mime = piece.content_type.lower()
+        if not _TYPE_PIECE_JOINTE.fullmatch(type_mime):
+            type_mime = "application/octet-stream"
+        fichiers.append((piece.filename, contenu, type_mime))
+    return fichiers
+
+
+def _refus_taille_compte() -> HTTPException:
+    return HTTPException(413, "Ce message dépasse la limite de taille de cette boîte. Retire une pièce jointe puis réessaie.")
+
+
+def _est_refus_taille_gmail(exc: HTTPException) -> bool:
+    detail = str(exc.detail).lower()
+    return exc.status_code == 413 or (
+        exc.status_code == 400
+        and any(indice in detail for indice in ("message size", "message too large", "attachment size", "maximum size"))
+    )
 
 
 def _provider_imap(account: EmailAccount) -> EmailProvider:
@@ -1304,6 +1345,7 @@ async def send_email(
     if not account:
         raise HTTPException(status_code=404, detail="Email account not found")
 
+    pieces = _pieces_jointes(request.attachments)
     from app.services.provenance_store import provenance_mail
     marque_ia = await provenance_mail(session, request.ai_generation_id, account_id)
 
@@ -1340,12 +1382,15 @@ async def send_email(
             cc=request.cc or [],
             bcc=request.bcc or [],
             is_html=is_html,
+            attachments=pieces,
             ai_provenance=marque_ia,
         )
         # B-819 : comme les branches IMAP, une panne SMTP se dit en 502 nommé,
         # le détail technique reste au journal.
         try:
             message_id = await provider.send_message(send_req)
+        except LimiteTailleCourriel:
+            raise _refus_taille_compte() from None
         except HTTPException:
             raise
         except Exception as e:
@@ -1357,16 +1402,63 @@ async def send_email(
         return {"id": message_id, "labelIds": ["SENT"]}
     else:
         gmail = await get_gmail_service_for_account(account_id, session)
-        result = await gmail.send_message(
-            to=request.to,
-            subject=request.subject,
-            body=body,
-            cc=request.cc,
-            bcc=request.bcc,
-            html=is_html,
-            **parametres_mime(marque_ia),
-        )
-        return result
+        try:
+            return await gmail.send_message(
+                to=request.to,
+                subject=request.subject,
+                body=body,
+                cc=request.cc,
+                bcc=request.bcc,
+                html=is_html,
+                attachments=pieces or None,
+                **parametres_mime(marque_ia),
+            )
+        except HTTPException as exc:
+            if pieces and _est_refus_taille_gmail(exc):
+                raise _refus_taille_compte() from None
+            raise
+
+
+@router.get("/draft-attachments")
+async def lire_pieces_du_brouillon(
+    message_id: str, account_id: str = Query(...), session: AsyncSession = Depends(get_session),
+) -> list[EmailAttachment]:
+    account = await _compte_email(account_id, session)
+    brouillon = await session.get(EmailMessage, message_id)
+    if brouillon is None or brouillon.account_id != account_id or not brouillon.is_draft:
+        raise HTTPException(404, "Brouillon supprimé ou déjà envoyé.")
+
+    try:
+        if account.provider == "imap":
+            message = await _provider_imap(account).get_message(message_id, include_attachments=True)
+            pieces = [
+                EmailAttachment(filename=piece.filename, content_type=piece.content_type,
+                                content_base64=b64encode(piece.content).decode("ascii"))
+                for piece in message.attachments if piece.content is not None
+            ]
+        else:
+            gmail = await get_gmail_service_for_account(account_id, session)
+            distant = await gmail.get_message(message_id, format="raw")
+            raw = distant["raw"]
+            mime = BytesParser(policy=policy.default).parsebytes(urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+            pieces = []
+            for part in mime.walk():
+                if part.get_content_disposition() != "attachment":
+                    continue
+                contenu = part.get_payload(decode=True)
+                if not isinstance(contenu, bytes):
+                    raise ValueError("Pièce jointe MIME illisible")
+                pieces.append(EmailAttachment(filename=part.get_filename() or "pièce jointe",
+                                              content_type=part.get_content_type(),
+                                              content_base64=b64encode(contenu).decode("ascii")))
+        if len(pieces) < max(brouillon.attachment_count or 0, int(brouillon.has_attachments)):
+            raise ValueError("Pièces jointes manquantes dans le brouillon distant")
+        return pieces
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Lecture des pièces jointes du brouillon impossible (%s)", type(exc).__name__)
+        raise HTTPException(502, "Impossible de lire les pièces jointes du brouillon. Réessaie.") from None
 
 
 @router.post("/messages/draft")
@@ -1396,6 +1488,7 @@ async def create_draft(
     from app.services.memory_tools import generation_des_donnees
     generation = generation_des_donnees()
     account = await _compte_email(account_id, session)
+    pieces = _pieces_jointes(request.attachments)
     from app.services.local_drafts import actualiser_cache, identifiant_du_brouillon
     if source_message_id:
         source = await session.get(EmailMessage, source_message_id)
@@ -1422,6 +1515,7 @@ async def create_draft(
             cc=request.cc or [],
             bcc=request.bcc or [],
             is_html=request.html,
+            attachments=pieces,
             ai_provenance=marque_ia,
         )
         try:
@@ -1454,6 +1548,7 @@ async def create_draft(
             cc=request.cc,
             bcc=request.bcc,
             html=request.html,
+            attachments=pieces or None,
             **parametres_mime(marque_ia),
         )
         message = remplace.get('message') or {}
@@ -1466,6 +1561,7 @@ async def create_draft(
         cc=request.cc,
         bcc=request.bcc,
         html=request.html,
+        attachments=pieces or None,
         **parametres_mime(marque_ia),
     )
     message = cree.get('message') or {}

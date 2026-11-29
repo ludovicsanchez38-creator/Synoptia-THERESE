@@ -95,6 +95,12 @@ class MessageListRequest(BaseModel):
     label_ids: list[str] | None = None
 
 
+class EmailAttachment(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str = "application/octet-stream"
+    content_base64: str
+
+
 class SendEmailRequest(BaseModel):
     """Send email request."""
 
@@ -105,6 +111,7 @@ class SendEmailRequest(BaseModel):
     cc: list[str] | None = None
     bcc: list[str] | None = None
     html: bool = False
+    attachments: list[EmailAttachment] = Field(default_factory=list)
 
 
 class ModifyMessageRequest(BaseModel):

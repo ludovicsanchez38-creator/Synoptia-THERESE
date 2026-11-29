@@ -173,7 +173,10 @@ class GmailService:
                 raise HTTPException(status_code=401, detail="Access token expired or invalid")
 
             if response.status_code >= 400:
-                error_data = response.json() if response.content else {}
+                try:
+                    error_data = response.json() if response.content else {}
+                except ValueError:
+                    error_data = {}
                 logger.error(f"Gmail API error: {response.status_code} {error_data}")
                 raise HTTPException(
                     status_code=response.status_code,

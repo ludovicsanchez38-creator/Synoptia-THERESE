@@ -5,8 +5,8 @@
  * Phase 1 Frontend - Email
  */
 
-import { useState, useEffect } from 'react';
-import { Send, X, ChevronDown, ChevronUp } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { Send, X, ChevronDown, ChevronUp, Paperclip } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -16,8 +16,15 @@ import { Alerte } from '../ui/Alerte';
 import { useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
 import * as api from '../../services/api';
 import { Spinner } from '../ui/Spinner';
+import { LIMITE_PIECES_JOINTES, lirePiecesJointes, poidsLisible } from './piecesJointes';
 
-export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; sourceMessageId?: string } = {}) {
+interface EmailComposeProps {
+  draftId?: string;
+  sourceMessageId?: string;
+  piecesInitiales?: File[];
+}
+
+export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: EmailComposeProps = {}) {
   const requestExternalAction = useExternalActionConfirmation();
   const {
     accounts,
@@ -44,6 +51,10 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [fichiers, setFichiers] = useState(piecesInitiales ?? []);
+  const selectionFichiers = useRef<HTMLInputElement>(null);
+  const poidsTotal = fichiers.reduce((total, fichier) => total + fichier.size, 0);
+  const limiteDepassee = poidsTotal > LIMITE_PIECES_JOINTES;
 
   // Synchroniser toInput avec draftRecipients (au cas où le store change après le mount)
   useEffect(() => {
@@ -57,6 +68,7 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
   }
 
   function handleSend() {
+    if (sending || limiteDepassee) return;
     if (!currentAccountId) {
       setError('Aucun compte email configuré. Ajoute un compte dans les paramètres.');
       return;
@@ -106,6 +118,10 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
         { label: 'Cci', value: bccList.join(', ') },
         { label: 'Objet', value: draftSubject },
         { label: 'Message', value: draftBody },
+        ...(fichiers.length ? [
+          { label: 'Pièces jointes', value: fichiers.map(fichier => fichier.name).join(', ') },
+          { label: 'Poids total des pièces jointes', value: poidsLisible(poidsTotal) },
+        ] : []),
       ],
     }, async () => {
       setSending(true);
@@ -114,6 +130,8 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
       const abandon = new AbortController();
       let delai: ReturnType<typeof setTimeout> | undefined;
       try {
+        const charge = fichiers.length ? { ...email, attachments: await lirePiecesJointes(fichiers) } : email;
+        if (useEmailStore.getState().currentAccountId !== currentAccountId) return;
         // BUG-085 : 35 s pour ne pas bloquer le spinner. B-1838 : ce délai
         // coupe l'appel, et il est désarmé si l'envoi finit avant.
         await new Promise<void>((resolve, reject) => {
@@ -121,7 +139,7 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
             abandon.abort();
             reject(new Error('TIMEOUT'));
           }, 35000);
-          void api.sendEmail(currentAccountId, email, abandon.signal).then(
+          void api.sendEmail(currentAccountId, charge, abandon.signal).then(
             () => {
               if (delai !== undefined) clearTimeout(delai);
               resolve();
@@ -133,8 +151,7 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
           );
         });
 
-        clearDraft();
-        setIsComposing(false);
+        fermerBrouillon();
       } catch (err) {
         console.error('Failed to send email:', err);
         const delaiDepasse = err instanceof Error && (
@@ -153,6 +170,7 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
   }
 
   async function handleSaveDraft() {
+    if (sending || limiteDepassee) return;
     if (!currentAccountId) {
       setError('Aucun compte email configuré. Ajoute un compte dans les paramètres.');
       return;
@@ -177,16 +195,17 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
         bcc: bccList.length > 0 ? bccList : undefined,
         subject: draftSubject,
         body: draftBody,
-      ...(draftGenerationId ? { ai_generation_id: draftGenerationId } : {}),
+        ...(draftGenerationId ? { ai_generation_id: draftGenerationId } : {}),
+        ...(fichiers.length ? { attachments: await lirePiecesJointes(fichiers) } : {}),
         html: draftIsHtml,
       };
+      if (useEmailStore.getState().currentAccountId !== currentAccountId) return;
       const source = sourceMessageId || editingDraftId;
       if (source) await api.createDraft(currentAccountId, demande, undefined, source);
       else if (draftId) await api.createDraft(currentAccountId, demande, draftId);
       else await api.createDraft(currentAccountId, demande);
 
-      clearDraft();
-      setIsComposing(false);
+      fermerBrouillon();
     } catch (err) {
       console.error('Failed to save draft:', err);
       setError(err instanceof Error ? err.message : 'Échec de la sauvegarde');
@@ -197,9 +216,8 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
 
   function handleCancel() {
     // Si le brouillon est vide, fermer directement sans confirmation
-    if (!draftBody.trim() && !draftSubject.trim() && !toInput.trim()) {
-      clearDraft();
-      setIsComposing(false);
+    if (!draftBody.trim() && !draftSubject.trim() && !toInput.trim() && fichiers.length === 0) {
+      fermerBrouillon();
       return;
     }
     setShowCancelConfirm(true);
@@ -207,6 +225,11 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
 
   function confirmCancel() {
     setShowCancelConfirm(false);
+    fermerBrouillon();
+  }
+
+  function fermerBrouillon() {
+    setFichiers([]);
     clearDraft();
     setIsComposing(false);
   }
@@ -227,7 +250,7 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
       </div>
 
       {/* Form */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex-1 flex min-h-0 flex-col overflow-auto">
         {/* Recipients */}
         <div className="border-b border-border px-6 py-3">
           <div className="flex flex-wrap items-end gap-3">
@@ -290,7 +313,7 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-hidden">
+        <div className="flex-1 min-h-28 overflow-hidden">
           <Textarea
             aria-label="Corps du message"
             value={draftBody}
@@ -299,6 +322,28 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
             className="h-full resize-none rounded-sm border-0 px-6 py-4 focus:ring-inset"
           />
         </div>
+        {fichiers.length > 0 && (
+          <div className="space-y-2 border-t border-border px-6 py-3">
+            <ul aria-label="Pièces jointes" className="max-h-28 space-y-1 overflow-auto">
+              {fichiers.map((fichier, index) => (
+                <li key={index} className="flex items-center gap-2 text-sm text-text">
+                  <span className="min-w-0 flex-1 break-all">{fichier.name}</span>
+                  <span className="shrink-0 text-text-muted">{poidsLisible(fichier.size)}</span>
+                  <Button variant="ghost" size="icon" aria-label={`Retirer ${fichier.name}`} disabled={sending}
+                    onClick={() => {
+                      setFichiers(choix => choix.filter((_, i) => i !== index));
+                      setError(null);
+                    }}>
+                    <X className="h-4 w-4" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <p role="status" aria-label="Poids total des pièces jointes" className="text-sm text-text-muted">
+              Poids total des pièces jointes · {poidsLisible(poidsTotal)}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Confirmation d'abandon */}
@@ -324,13 +369,15 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
 
       {/* Actions */}
       <div className="px-6 py-4 border-t border-border/30">
-        {error && (
-          <Alerte className="mb-3">{error}</Alerte>
+        {(limiteDepassee || error) && (
+          <Alerte className="mb-3">
+            {limiteDepassee ? 'Le poids total dépasse la limite de 25 Mo. Retire une pièce jointe pour continuer.' : error}
+          </Alerte>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 max-[840px]:items-stretch">
           <div className="flex flex-wrap items-center gap-2 max-[840px]:basis-full">
-            <Button variant="primary" size="sm" onClick={handleSend} disabled={sending}>
+            <Button variant="primary" size="sm" onClick={handleSend} disabled={sending || limiteDepassee}>
               {sending ? (
                 <>
                   <Spinner taille="bouton" className="mr-2" />
@@ -343,8 +390,20 @@ export function EmailCompose({ draftId, sourceMessageId }: { draftId?: string; s
                 </>
               )}
             </Button>
-            <Button variant="ghost" size="sm" onClick={handleSaveDraft} disabled={sending}>
+            <Button variant="ghost" size="sm" onClick={handleSaveDraft} disabled={sending || limiteDepassee}>
               Sauvegarder brouillon
+            </Button>
+            <input ref={selectionFichiers} type="file" aria-label="Joindre des fichiers" multiple hidden
+              onChange={event => {
+                const selection = Array.from(event.currentTarget.files ?? []);
+                setFichiers(choix => [...choix, ...selection]);
+                event.currentTarget.value = '';
+                setError(null);
+              }}
+            />
+            <Button variant="ghost" size="sm" onClick={() => selectionFichiers.current?.click()} disabled={sending}>
+              <Paperclip className="mr-2 h-4 w-4" />
+              Joindre des fichiers
             </Button>
           </div>
         </div>

@@ -4,7 +4,7 @@
  * Gestion email Gmail OAuth, messages, labels et fonctionnalités intelligentes.
  */
 
-import { API_BASE, apiFetch } from './core';
+import { API_BASE, apiFetch, request } from './core';
 
 export interface EmailAccount {
   id: string;
@@ -78,6 +78,12 @@ export interface OAuthFlowData {
   redirect_uri: string;
 }
 
+export interface EmailAttachment {
+  filename: string;
+  content_type: string;
+  content_base64: string;
+}
+
 export interface SendEmailRequest {
   ai_generation_id?: string;
   to: string[];
@@ -86,6 +92,11 @@ export interface SendEmailRequest {
   cc?: string[];
   bcc?: string[];
   html?: boolean;
+  attachments?: EmailAttachment[];
+}
+
+export function getDraftAttachments(accountId: string, messageId: string): Promise<EmailAttachment[]> {
+  return request(`/api/email/draft-attachments?message_id=${encodeURIComponent(messageId)}&account_id=${encodeURIComponent(accountId)}`);
 }
 
 export interface GoogleCredentials {
@@ -311,6 +322,10 @@ export async function sendEmail(
     body: JSON.stringify(req),
     signal,
   });
+  if (response.status === 413) {
+    const refus = await response.json().catch(() => null);
+    throw new Error(refus?.message || 'Ce message dépasse la limite de taille de cette boîte.');
+  }
   if (!response.ok) throw new Error('L’envoi du message a échoué');
   const lecture = response.json();
   if (!signal) return lecture;
@@ -362,6 +377,10 @@ export async function createDraft(
       body: JSON.stringify(req),
     },
   );
+  if (response.status === 413) {
+    const refus = await response.json().catch(() => null);
+    throw new Error(refus?.message || 'Les pièces jointes dépassent la limite de taille de cette boîte.');
+  }
   if (!response.ok) throw new Error('Impossible d’enregistrer le brouillon');
   return response.json();
 }

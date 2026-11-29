@@ -70,12 +70,12 @@ describe('EmailCompose - confirmation 0.40', () => {
     });
   });
 
-  it('B-1923 : le composeur garde l’envoi et le brouillon sans bouton Joindre', () => {
+  it('Le composeur propose l’envoi, le brouillon et les pièces jointes', () => {
     render(<EmailCompose />);
 
     expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Sauvegarder brouillon' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Joindre' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Joindre des fichiers' })).toBeEnabled();
   });
 
   const compositions: Array<[string, Partial<ReturnType<typeof useEmailStore.getState>>]> = [
@@ -91,7 +91,7 @@ describe('EmailCompose - confirmation 0.40', () => {
     ['objet accentué', { draftSubject: 'Préparation du devis de février' }],
   ];
 
-  it.each(compositions)('garde le composeur sans Joindre pour %s', (_nom, brouillon) => {
+  it.each(compositions)('garde les pièces jointes accessibles pour %s', (_nom, brouillon) => {
     useEmailStore.setState({
       draftReplyTo: [],
       draftGenerationId: undefined,
@@ -102,7 +102,7 @@ describe('EmailCompose - confirmation 0.40', () => {
 
     expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Sauvegarder brouillon' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Joindre' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Joindre des fichiers' })).toBeEnabled();
   });
 
   it('conserve l’envoi direct en mode classique', async () => {

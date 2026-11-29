@@ -4,6 +4,8 @@ import { getInvoice, type Invoice } from '../../services/api/invoices';
 import { InvoiceForm } from '../invoices/InvoiceForm';
 import { DocumentWorkspace } from '../documents/DocumentWorkspace';
 import { EmailCompose } from '../email/EmailCompose';
+import { fichierDuBrouillon } from '../email/piecesJointes';
+import { getDraftAttachments } from '../../services/api/email';
 import { listenMemoryChanges } from '../../services/api/memoryCards';
 import { useEmailStore } from '../../stores/emailStore';
 import { useDemoMask } from '../../hooks/useDemoMask';
@@ -19,9 +21,10 @@ export function MemoryDraftsBranch() {
   const [error, setError] = useState('');
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
-  const [mail, setMail] = useState<string | null>(null);
+  const [mail, setMail] = useState<{ id: string; pieces?: File[] } | null>(null);
   const [opening, setOpening] = useState(false);
   const composing = useEmailStore(s => s.isComposing);
+  const sourceMessageId = useEmailStore(s => s.editingDraftId);
   const temporary = useEmailStore(s => Boolean(s.draftBody || s.draftSubject || s.draftRecipients.length || s.isComposing));
   const demo = useDemoMask();
   useEffect(() => listenMemoryChanges(() => {
@@ -42,6 +45,7 @@ export function MemoryDraftsBranch() {
       else if (item.kind === 'email') {
         if (temporary) return;
         const d = await getLocalEmailDraft(item.id);
+        const pieces = d.has_attachments ? (await getDraftAttachments(d.account_id, d.id)).map(fichierDuBrouillon) : undefined;
         if (gesteBloqueEnDemo()) return;
         const store = useEmailStore.getState();
         // Une saisie apparue pendant la lecture n'est jamais écrasée.
@@ -50,7 +54,7 @@ export function MemoryDraftsBranch() {
         store.startComposing(d.to_emails, d.subject, d.body_plain || d.body_html || '', [], d.ai_generation_id || undefined);
         store.setDraftCc(d.cc_emails); store.setDraftBcc(d.bcc_emails); store.setDraftIsHtml(!d.body_plain && Boolean(d.body_html));
         useEmailStore.setState({ editingDraftId: d.id });
-        setMail(d.id);
+        setMail({ id: d.id, pieces });
       } else {
         const piece = await getInvoice(item.id);
         if (piece.status !== 'draft') throw new Error('Ce brouillon a déjà changé de statut.');
@@ -62,7 +66,7 @@ export function MemoryDraftsBranch() {
   if (!demo.enabled && documentId) return <DocumentWorkspace documentId={documentId} onBack={() => { setDocumentId(null); setRevision(r => r + 1); }} />;
   return <section aria-label="Tes brouillons en cours" className="space-y-3">
     <p>Devis, factures, documents en cours et mails déjà sauvegardés. Cette liste ne déclenche aucune sauvegarde.</p>
-    {temporary && <div><button className={classe} disabled={demo.enabled} onClick={() => { if (!gesteBloqueEnDemo()) { useEmailStore.getState().setIsComposing(true); setMail('temporaire'); } }}>En cours de saisie</button><p>Ce composeur reste temporaire jusqu’à ta sauvegarde. Termine ta saisie avant d’ouvrir un autre mail.</p></div>}
+    {temporary && <div><button className={classe} disabled={demo.enabled} onClick={() => { if (!gesteBloqueEnDemo()) { useEmailStore.getState().setIsComposing(true); setMail(enCours => enCours ?? { id: 'temporaire' }); } }}>En cours de saisie</button><p>Ce composeur reste temporaire jusqu’à ta sauvegarde. Termine ta saisie avant d’ouvrir un autre mail.</p></div>}
     {error && <p role="alert">{error} <button className={classe} onClick={() => setRevision(r => r + 1)}>Réessayer</button></p>}
     {loading ? <p role="status">Lecture de tes brouillons…</p> : !error && !items.length ? <p>Aucun brouillon sauvegardé pour le moment.</p> : <ul className="space-y-2">{items.map(d => <li key={`${d.kind}-${d.id}`} className="rounded-md border border-border p-3">
       <button className={classe} disabled={demo.enabled || opening || (d.kind === 'email' && temporary)} onClick={() => void ouvrir(d)}>{demo.enabled ? 'Brouillon masqué en démonstration' : demo.maskText(d.title)}</button>
@@ -70,6 +74,10 @@ export function MemoryDraftsBranch() {
     </li>)}</ul>}
     {total > 50 && <div><button className={classe} disabled={!offset} onClick={() => setOffset(o => Math.max(0, o - 50))}>Précédents</button>{' '}<button className={classe} disabled={offset + 50 >= total} onClick={() => setOffset(o => o + 50)}>Suivants</button></div>}
     {invoice && !demo.enabled && <InvoiceForm invoice={invoice} onClose={() => setInvoice(null)} onSave={() => { setInvoice(null); setRevision(r => r + 1); }} />}
-    {mail && composing && !demo.enabled && <EmailCompose sourceMessageId={useEmailStore.getState().editingDraftId || undefined} />}
+    {mail && composing && !demo.enabled && <EmailCompose
+      key={mail.id}
+      sourceMessageId={sourceMessageId || undefined}
+      piecesInitiales={mail.id === sourceMessageId ? mail.pieces : undefined}
+    />}
   </section>;
 }

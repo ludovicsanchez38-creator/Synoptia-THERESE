@@ -31,7 +31,7 @@ async def brouillons(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, 
         return {'total': total, 'items': [dict(r) | {'updated_at': date_utc(r['updated_at']).isoformat()} for r in lignes]}
 
 
-@router.get('/email/{message_id}')
+@router.get('/email/{message_id:path}')
 async def mail_local(message_id: str) -> dict[str, Any]:
     async with get_session_context() as session:
         mail = await session.get(EmailMessage, message_id)
@@ -41,4 +41,5 @@ async def mail_local(message_id: str) -> dict[str, Any]:
                 'to_emails': json.loads(mail.to_emails or '[]'),
                 'cc_emails': json.loads(mail.cc_emails or '[]'),
                 'bcc_emails': json.loads(mail.bcc_emails or '[]'),
-                'ai_generation_id': mail.ai_generation_id, 'body_plain': mail.body_plain, 'body_html': mail.body_html}
+                'ai_generation_id': mail.ai_generation_id, 'body_plain': mail.body_plain, 'body_html': mail.body_html,
+                'has_attachments': mail.has_attachments}

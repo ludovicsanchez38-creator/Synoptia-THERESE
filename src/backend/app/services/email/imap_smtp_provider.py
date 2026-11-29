@@ -25,6 +25,7 @@ from app.services.email.base_provider import (
     EmailFolderDTO,
     EmailMessageDTO,
     EmailProvider,
+    LimiteTailleCourriel,
     SendEmailRequest,
 )
 from app.services.html_sanitizer import sanitize_html
@@ -448,7 +449,12 @@ class ImapSmtpProvider(EmailProvider):
     async def send_message(self, request: SendEmailRequest) -> str:
         """Send an email via SMTP."""
         # Create message
-        if request.is_html:
+        if request.is_html and request.attachments:
+            msg = MIMEMultipart("mixed")
+            contenu = MIMEMultipart("alternative")
+            contenu.attach(MIMEText(request.body, "html", "utf-8"))
+            msg.attach(contenu)
+        elif request.is_html:
             msg = MIMEMultipart("alternative")
             msg.attach(MIMEText(request.body, "html", "utf-8"))
         else:
@@ -487,7 +493,7 @@ class ImapSmtpProvider(EmailProvider):
             part = MIMEBase(*content_type.split("/", 1))
             part.set_payload(content)
             encoders.encode_base64(part)
-            part.add_header("Content-Disposition", f'attachment; filename="{filename}"')
+            part.add_header("Content-Disposition", "attachment", filename=filename)
             msg.attach(part)
 
         # Send via SMTP
@@ -516,6 +522,11 @@ class ImapSmtpProvider(EmailProvider):
                 + (hint or "Vérifie la connexion et la configuration du serveur SMTP.")
             ) from None
         except aiosmtplib.errors.SMTPException as e:
+            if request.attachments and isinstance(e, aiosmtplib.errors.SMTPResponseException) and (
+                (e.code == 552 and "5.2.2" not in e.message)
+                or e.message.startswith(("5.2.3", "5.3.4"))
+            ):
+                raise LimiteTailleCourriel from e
             raise RuntimeError(
                 _humanize_smtp_error(e, self._smtp_port, self._smtp_use_tls)
             ) from e

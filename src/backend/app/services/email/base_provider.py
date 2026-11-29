@@ -98,6 +98,10 @@ class SendEmailRequest:
     ai_provenance: dict[str, str] | None = None
 
 
+class LimiteTailleCourriel(Exception):
+    """Le serveur SMTP a refusé la taille du message."""
+
+
 class EmailProvider(ABC):
     """
     Abstract base class for email providers.
