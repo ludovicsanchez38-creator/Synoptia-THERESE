@@ -10,6 +10,8 @@ import { Send, X, ChevronDown, ChevronUp, Paperclip } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { Select } from '../ui/Select';
+import { texteDuCorps } from '../../lib/texteDuCorpsEmail';
 import { Textarea } from '../ui/Textarea';
 import { FormField } from '../ui/FormField';
 import { Alerte } from '../ui/Alerte';
@@ -17,6 +19,10 @@ import { useExternalActionConfirmation } from '../app/useExternalActionConfirmat
 import * as api from '../../services/api';
 import { Spinner } from '../ui/Spinner';
 import { LIMITE_PIECES_JOINTES, lirePiecesJointes, poidsLisible } from './piecesJointes';
+
+import { contientVariablesContact, resoudreVariablesContact } from './variablesContact';
+
+const TAILLE_PAGE_CONTACTS = 50;
 
 interface EmailComposeProps {
   draftId?: string;
@@ -52,6 +58,19 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
   const [error, setError] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [fichiers, setFichiers] = useState(piecesInitiales ?? []);
+  const [panneauVariables, setPanneauVariables] = useState<'inactif' | 'ouvert' | 'replié'>('inactif');
+  const [contacts, setContacts] = useState<api.Contact[]>([]);
+  const [idContact, setIdContact] = useState('');
+  const [contactsEnCours, setContactsEnCours] = useState(false);
+  const [erreurContacts, setErreurContacts] = useState(false);
+  const [pageContacts, setPageContacts] = useState(0);
+  const [plusDeContacts, setPlusDeContacts] = useState(false);
+  const variablesOuvertes = panneauVariables === 'ouvert';
+  const champs = { destinataires: toInput, sujet: draftSubject, corps: draftBody };
+  const utiliseVariables = panneauVariables !== 'inactif' && contientVariablesContact(champs);
+  const message = utiliseVariables
+    ? resoudreVariablesContact(champs, contacts.find(fiche => fiche.id === idContact), draftIsHtml)
+    : champs;
   const selectionFichiers = useRef<HTMLInputElement>(null);
   const poidsTotal = fichiers.reduce((total, fichier) => total + fichier.size, 0);
   const limiteDepassee = poidsTotal > LIMITE_PIECES_JOINTES;
@@ -67,6 +86,29 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
     return input.split(',').map((r) => r.trim()).filter((r) => r);
   }
 
+  async function chargerContacts() {
+    setContactsEnCours(true);
+    setErreurContacts(false);
+    try {
+      const page = await api.listContacts(pageContacts * TAILLE_PAGE_CONTACTS, TAILLE_PAGE_CONTACTS);
+      setContacts(liste => [...liste, ...page.filter(fiche => !liste.some(contact => contact.id === fiche.id))]);
+      setPageContacts(pageContacts + 1);
+      setPlusDeContacts(page.length === TAILLE_PAGE_CONTACTS);
+    } catch {
+      setErreurContacts(true);
+    } finally {
+      setContactsEnCours(false);
+    }
+  }
+
+  function contenuDuMessage() {
+    if ('erreur' in message) {
+      setError(message.erreur);
+      return null;
+    }
+    return message;
+  }
+
   function handleSend() {
     if (sending || limiteDepassee) return;
     if (!currentAccountId) {
@@ -74,7 +116,9 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
       return;
     }
 
-    const recipients = parseRecipients(toInput);
+    const contenu = contenuDuMessage();
+    if (!contenu) return;
+    const recipients = parseRecipients(contenu.destinataires);
     const ccList = parseRecipients(ccInput);
     const bccList = parseRecipients(bccInput);
 
@@ -91,7 +135,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
       return;
     }
 
-    if (!draftSubject.trim()) {
+    if (!contenu.sujet.trim()) {
       setError('Ajoute un objet');
       return;
     }
@@ -100,12 +144,13 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
       to: recipients,
       cc: ccList.length > 0 ? ccList : undefined,
       bcc: bccList.length > 0 ? bccList : undefined,
-      subject: draftSubject,
-      body: draftBody,
+      subject: contenu.sujet,
+      body: contenu.corps,
       ...(draftGenerationId ? { ai_generation_id: draftGenerationId } : {}),
       html: draftIsHtml,
     };
 
+    setError(null);
     requestExternalAction({
       title: 'Confirmer l’envoi de l’email',
       description: 'Vérifie les destinataires et le contenu. L’envoi ne partira qu’après ta confirmation.',
@@ -116,8 +161,9 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
         { label: 'Adresse de réponse du message reçu (Reply-To)', value: draftReplyTo?.join(', ') || '' },
         { label: 'Cc', value: ccList.join(', ') },
         { label: 'Cci', value: bccList.join(', ') },
-        { label: 'Objet', value: draftSubject },
-        { label: 'Message', value: draftBody },
+        { label: 'Objet', value: email.subject },
+        { label: 'Message', value: utiliseVariables && draftIsHtml
+          ? texteDuCorps({ body_plain: null, body_html: email.body }) : email.body },
         ...(fichiers.length ? [
           { label: 'Pièces jointes', value: fichiers.map(fichier => fichier.name).join(', ') },
           { label: 'Poids total des pièces jointes', value: poidsLisible(poidsTotal) },
@@ -176,11 +222,13 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
       return;
     }
 
-    const recipients = parseRecipients(toInput);
+    const contenu = contenuDuMessage();
+    if (!contenu) return;
+    const recipients = parseRecipients(contenu.destinataires);
     const ccList = parseRecipients(ccInput);
     const bccList = parseRecipients(bccInput);
 
-    if (recipients.length === 0 || !draftSubject.trim()) {
+    if (recipients.length === 0 || !contenu.sujet.trim()) {
       setError('Remplis au moins le destinataire et l\'objet');
       return;
     }
@@ -193,8 +241,8 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
         to: recipients,
         cc: ccList.length > 0 ? ccList : undefined,
         bcc: bccList.length > 0 ? bccList : undefined,
-        subject: draftSubject,
-        body: draftBody,
+        subject: contenu.sujet,
+        body: contenu.corps,
         ...(draftGenerationId ? { ai_generation_id: draftGenerationId } : {}),
         ...(fichiers.length ? { attachments: await lirePiecesJointes(fichiers) } : {}),
         html: draftIsHtml,
@@ -274,6 +322,48 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
           </div>
         </div>
 
+        <div className="border-b border-border px-6 py-2">
+          <Button variant="ghost" size="sm" aria-expanded={variablesOuvertes} disabled={sending}
+            onClick={() => {
+              setPanneauVariables(variablesOuvertes ? 'replié' : 'ouvert');
+              if (!variablesOuvertes && !pageContacts && !contactsEnCours) void chargerContacts();
+            }}>
+            Variables de contact
+          </Button>
+          {variablesOuvertes && (
+            <div className="space-y-2 py-2 text-sm">
+              <FormField label="Fiche de contact" htmlFor="emailcompose-contact">
+                <Select id="emailcompose-contact" value={idContact} disabled={sending}
+                  onChange={event => {
+                    setIdContact(event.target.value);
+                    setError(null);
+                  }}
+                  options={[
+                    { value: '', label: 'Choisir une fiche' },
+                    ...contacts.map(fiche => ({
+                      value: fiche.id,
+                      label: [[fiche.first_name, fiche.last_name].filter(Boolean).join(' '), fiche.company, fiche.email]
+                        .filter(Boolean).join(' · ') || 'Fiche sans nom ni adresse',
+                    })),
+                  ]} />
+              </FormField>
+              {contactsEnCours && <p role="status">Chargement des contacts…</p>}
+              {erreurContacts && <Alerte>Impossible de charger les contacts.</Alerte>}
+              {!contactsEnCours && !erreurContacts && contacts.length === 0 && <p>Aucune fiche de contact.</p>}
+              {(plusDeContacts || erreurContacts) && (
+                <Button variant="ghost" size="sm" disabled={contactsEnCours || sending} onClick={() => void chargerContacts()}>
+                  {erreurContacts ? 'Réessayer' : 'Afficher d’autres contacts'}
+                </Button>
+              )}
+              <p className="text-text-muted">
+                Dans À, utilise <code>{'{{email}}'}</code>. Dans l’objet et le message, utilise <code>{'{{prénom}}'}</code>,{' '}
+                <code>{'{{nom}}'}</code> ou <code>{'{{entreprise}}'}</code>. L’aperçu sous le message affiche les valeurs de la fiche.
+              </p>
+              <p className="text-text-muted">Un brouillon sauvegardé conserve les valeurs de la fiche.</p>
+            </div>
+          )}
+        </div>
+
         {/* CC / BCC */}
         {showCcBcc && (
           <>
@@ -322,6 +412,18 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
             className="h-full resize-none rounded-sm border-0 px-6 py-4 focus:ring-inset"
           />
         </div>
+        {utiliseVariables && !('erreur' in message) && (
+          <section aria-label="Aperçu des variables de contact" className="border-t border-border px-6 py-3 text-sm">
+            <h4 className="font-medium text-text">Aperçu des variables de contact</h4>
+            <dl className="mt-2 space-y-1 break-words text-text">
+              <div><dt className="inline text-text-muted">À · </dt><dd className="inline">{message.destinataires}</dd></div>
+              <div><dt className="inline text-text-muted">Objet · </dt><dd className="inline">{message.sujet}</dd></div>
+              <div><dt className="inline text-text-muted">Message · </dt><dd className="inline whitespace-pre-wrap">
+                {draftIsHtml ? texteDuCorps({ body_plain: null, body_html: message.corps }) : message.corps}
+              </dd></div>
+            </dl>
+          </section>
+        )}
         {fichiers.length > 0 && (
           <div className="space-y-2 border-t border-border px-6 py-3">
             <ul aria-label="Pièces jointes" className="max-h-28 space-y-1 overflow-auto">
