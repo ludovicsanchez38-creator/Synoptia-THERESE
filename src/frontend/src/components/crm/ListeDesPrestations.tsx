@@ -10,7 +10,7 @@
  * Actif, qui décrivent une personne), avec les mots des colonnes.
  */
 
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   changerLaPhase,
   creerUnePrestation,
@@ -18,6 +18,7 @@ import {
   type PhaseDePrestation,
   type Prestation,
 } from '../../services/api/prestations';
+import { Alerte } from '../ui/Alerte';
 import { ETAPES_DE_PRESTATION } from './pipelineEtapes';
 
 function montantLisible(montant: number | null): string {
@@ -38,6 +39,9 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
   const [erreur, setErreur] = useState<string | null>(null);
   const [intitule, setIntitule] = useState('');
   const [montant, setMontant] = useState('');
+  const [ajoutEnCours, setAjoutEnCours] = useState(false);
+  const [erreurAjout, setErreurAjout] = useState<string | null>(null);
+  const envoiEnCours = useRef(false);
   // Aucun defaut cache : l'application ne choisit pas l'etape a la place de
   // qui travaille (« une fuite sous un lavabo n'est pas une piste »). Le
   // choix est a l'ecran, et il part avec la creation.
@@ -63,20 +67,29 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
   async function ajouter() {
     const nom = intitule.trim();
     // Une prestation sans nom serait une ligne vide que Ludo devrait deviner.
-    if (!nom) return;
+    if (!nom || envoiEnCours.current) return;
     const brut = montant.trim().replace(',', '.');
-    await creerUnePrestation({
-      contact_id: contactId,
-      intitule: nom,
-      montant_ht: brut ? Number(brut) : null,
-      // Obligatoire cote API depuis la 0.59 : l'omettre rendait le bouton
-      // « Ajouter » inoperant, sans que rien ne le dise.
-      phase,
-    });
-    setIntitule('');
-    setMontant('');
-    setPhase('discovery');
-    await recharger();
+    envoiEnCours.current = true;
+    setAjoutEnCours(true);
+    setErreurAjout(null);
+    try {
+      await creerUnePrestation({
+        contact_id: contactId,
+        intitule: nom,
+        montant_ht: brut ? Number(brut) : null,
+        // L’API exige la phase choisie dans le formulaire.
+        phase,
+      });
+      setIntitule('');
+      setMontant('');
+      setPhase('discovery');
+      await recharger();
+    } catch (cause) {
+      setErreurAjout((cause instanceof Error && cause.message) || 'Réessaie avec la saisie conservée.');
+    } finally {
+      envoiEnCours.current = false;
+      setAjoutEnCours(false);
+    }
   }
 
   async function basculer(id: string, phase: PhaseDePrestation) {
@@ -134,7 +147,7 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
       {/* Revue du diff P-132, constat 5 : dans la fiche, « Étape » nomme déjà
           le contrôle qui change l'étape du contact, dès le choix. Celui-ci ne
           fait que préparer une prestation : il est groupé et nommé à part. */}
-      <fieldset className="m-0 min-w-0 border-0 p-0">
+      <fieldset className="m-0 min-w-0 border-0 p-0" disabled={ajoutEnCours} aria-busy={ajoutEnCours}>
         <legend className="sr-only">Nouvelle prestation</legend>
         <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
           <label className="text-xs text-text-muted">
@@ -178,9 +191,14 @@ export function ListeDesPrestations({ contactId }: { contactId: string }) {
             onClick={ajouter}
             className="rounded-sm bg-accent px-3 py-1.5 text-sm font-medium text-ink-on-fill"
           >
-            Ajouter
+            {ajoutEnCours ? 'Ajout en cours…' : 'Ajouter'}
           </button>
         </div>
+        {erreurAjout && (
+          <Alerte titre="La prestation n’a pas été enregistrée." className="mt-2">
+            {erreurAjout}
+          </Alerte>
+        )}
       </fieldset>
     </div>
   );
