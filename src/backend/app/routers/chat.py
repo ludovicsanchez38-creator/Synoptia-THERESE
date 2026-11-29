@@ -1690,7 +1690,7 @@ async def send_message(
     if request.resume_message_id:
         reprise = await session.get(Message, request.resume_message_id)
         dernier = (await session.execute(select(col(Message.id)).where(
-            Message.conversation_id == conversation.id, Message.role == 'user'
+            Message.conversation_id == conversation.id
         ).order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(1))).scalar_one_or_none()
         if not reprise or reprise.role != 'user' or reprise.conversation_id != conversation.id or reprise.content != request.message or dernier != reprise.id:
             raise HTTPException(409, 'Cet échange a changé. Renvoie ton message depuis le composeur.')
@@ -3429,6 +3429,19 @@ async def _do_stream_response(
                 cartes_outils, fichiers_outils = _cartes_des_fichiers_outils()
                 for carte in cartes_outils:
                     yield carte
+                delai_relance = getattr(event, "retry_after_seconds", None)
+                if (delai_relance is not None and source_message_id and not full_content
+                        and not tool_outcomes and not tool_calls_collected and not fichiers_outils
+                        and not pending_confirmations):
+                    # La demande est déjà en base. Le composeur relance cette
+                    # source et l'avis transitoire ne devient pas un tour du fil.
+                    refus = StreamChunk(
+                        type="error", content=error_content, conversation_id=conversation_id,
+                        message_id=source_message_id,
+                    ).model_dump()
+                    refus["retry_after_seconds"] = delai_relance
+                    yield f"data: {json.dumps(refus)}\n\n"
+                    return
                 error_data = StreamChunk(
                     type="error",
                     content=error_content,

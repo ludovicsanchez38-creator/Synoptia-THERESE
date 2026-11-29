@@ -108,6 +108,7 @@ interface ChatStore {
   loadConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
   addMessage: (message: Omit<Message, 'id' | 'timestamp'> & { id?: string }) => string;
+  removeMessage: (id: string) => void;
   updateMessage: (id: string, content: string, meta?: Partial<Message>) => void;
   setMessageEntities: (id: string, entities: DetectedEntities) => void;
   clearMessageEntities: (id: string) => void;
@@ -265,6 +266,19 @@ export const useChatStore = create<ChatStore>()(
 
         return messageId;
       },
+
+      removeMessage: (id) => set((state) => ({
+        conversations: state.conversations.map((c) => {
+          const messages = c.messages.filter((m) => m.id !== id);
+          if (messages.length === c.messages.length) return c;
+          return {
+            ...c,
+            messages,
+            messageCount: c.messageCount === undefined
+              ? undefined : Math.max(messages.length, c.messageCount - 1),
+          };
+        }),
+      })),
 
       updateMessage: (id, content, meta) => {
         // Revue adversariale US-010 : chercher le message par id dans TOUTES

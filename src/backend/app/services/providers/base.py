@@ -246,6 +246,8 @@ class StreamEvent:
     # par chat.py jusqu'au ToolTurn du rejeu.
     assistant_content_brut: Any | None = None
     cache_anthropic: CacheAnthropic | None = None
+    # Refus explicite du fournisseur : délai avant de proposer une relance.
+    retry_after_seconds: int | None = None
 
     def renseigner_usage(self, usage: dict[str, int]) -> None:
         if self.input_tokens is not None:
@@ -293,7 +295,7 @@ def message_erreur_http(provider: LLMProvider | None, status_code: int) -> str:
     """B-203/B-215 : traduit un code HTTP d'échec en phrase pour l'écran.
 
     Reprend mot pour mot la forme déjà tenue par `gemini._message_erreur_http`
-    et `openrouter._message_erreur_sse`, pour que les six fournisseurs qui
+    et `openrouter._erreur_openrouter`, pour que les six fournisseurs qui
     passaient par `raise_for_status()` cessent d'être les seuls à rendre le
     code nu (« API error: 401 »).
 

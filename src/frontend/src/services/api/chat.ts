@@ -73,6 +73,7 @@ export interface StreamChunk {
   content: string;
   conversation_id?: string;
   message_id?: string;
+  retry_after_seconds?: number | null;
   /** 0.46 : id du ProcessingTask de la génération (émis en premier). */
   generation_id?: string;
   entities?: DetectedEntities;

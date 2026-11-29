@@ -7,6 +7,9 @@ Accès unifié à 200+ modèles LLM via https://openrouter.ai/api/v1.
 
 import json
 import logging
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from math import ceil
 from typing import Any, AsyncGenerator
 
 import httpx
@@ -25,7 +28,22 @@ logger = logging.getLogger(__name__)
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
-def _message_erreur_sse(code: int | None, error_type: str | None) -> str:
+def _delai_relance(retry_after: str | None) -> int:
+    if retry_after:
+        try:
+            return max(1, int(retry_after))
+        except ValueError:
+            try:
+                date = parsedate_to_datetime(retry_after)
+                return max(1, ceil((date - datetime.now(UTC)).total_seconds()))
+            except (TypeError, ValueError, OverflowError):
+                pass
+    return 5
+
+
+def _erreur_openrouter(
+    code: int | None, error_type: str | None = None, retry_after: str | None = None,
+) -> StreamEvent:
     """Traduit une erreur SSE OpenRouter en message CLASSÉ, sans son corps.
 
     Deux exigences opposées, toutes deux obligatoires :
@@ -43,27 +61,38 @@ def _message_erreur_sse(code: int | None, error_type: str | None) -> str:
     """
     marqueur = (error_type or "").lower()
     if code == 401 or "auth" in marqueur or "key" in marqueur:
-        return "Clé API OpenRouter invalide ou expirée."
-    if code == 402 or "credit" in marqueur or "insufficient" in marqueur:
-        return "Crédit OpenRouter insuffisant. Recharge ton compte sur openrouter.ai."
-    if code == 429 or "rate_limit" in marqueur:
-        return "Trop de requêtes OpenRouter. Patiente quelques secondes."
+        texte = "Clé API OpenRouter invalide ou expirée."
+    elif code == 402 or "credit" in marqueur or "insufficient" in marqueur:
+        texte = "Crédit OpenRouter insuffisant. Recharge ton compte sur openrouter.ai."
+    elif code == 429 or "rate_limit" in marqueur:
+        return StreamEvent(
+            type="error", content="Trop de requêtes sur OpenRouter. Patiente avant de réessayer.",
+            retry_after_seconds=_delai_relance(retry_after),
+        )
     # OpenRouter classe ses pannes par `metadata.error_type` autant que par
     # code. Le premier jet ne regardait que les codes : un timeout - la panne
     # la plus banale - retombait sur « requête refusée », que le circuit
     # breaker ignore. Après un début de réponse en texte, l'appel comptait
     # même comme un SUCCÈS.
-    if code == 408 or "timeout" in marqueur:
-        return "Le service OpenRouter n'a pas répondu à temps (timeout)."
-    if "overloaded" in marqueur or "unavailable" in marqueur or marqueur == "server":
-        return "Le service OpenRouter est momentanément indisponible (API error: 503)."
-    if code is not None and code >= 500:
-        return f"Le service OpenRouter est momentanément indisponible (API error: {code})."
-    if code is not None:
+    elif code == 408 or "timeout" in marqueur:
+        texte = "Le service OpenRouter n'a pas répondu à temps (timeout)."
+    elif code == 404:
+        return StreamEvent(
+            type="error", content="Ce modèle n’est pas disponible sur OpenRouter pour cette demande. "
+            "Choisis un autre modèle et relance ta demande.",
+            retry_after_seconds=0,
+        )
+    elif "overloaded" in marqueur or "unavailable" in marqueur or marqueur == "server":
+        texte = "Le service OpenRouter est momentanément indisponible (API error: 503)."
+    elif code is not None and code >= 500:
+        texte = f"Le service OpenRouter est momentanément indisponible (API error: {code})."
+    elif code is not None:
         # Erreur de requête : basculer de fournisseur n'aiderait pas, donc
         # aucun marqueur de panne ici - c'est délibéré.
-        return f"OpenRouter a refusé la requête ({code})."
-    return "OpenRouter a signalé une erreur pendant la réponse."
+        texte = f"OpenRouter a refusé la requête ({code})."
+    else:
+        texte = "OpenRouter a signalé une erreur pendant la réponse."
+    return StreamEvent(type="error", content=texte)
 
 
 class OpenRouterProvider(BaseProvider):
@@ -172,12 +201,10 @@ class OpenRouterProvider(BaseProvider):
                                 # chemin local ou un identifiant : il reste au
                                 # LOG. Seule sa CLASSE va à l'écran.
                                 logger.error(f"OpenRouter SSE error: {err_msg}")
-                                yield StreamEvent(
-                                    type="error",
-                                    content=_message_erreur_sse(
-                                        code if isinstance(code, int) else None,
-                                        error_type if isinstance(error_type, str) else None,
-                                    ),
+                                yield _erreur_openrouter(
+                                    code if isinstance(code, int) else None,
+                                    error_type if isinstance(error_type, str) else None,
+                                    getattr(response, "headers", {}).get("Retry-After"),
                                 )
                                 stream_finished = True
                                 break
@@ -307,11 +334,7 @@ class OpenRouterProvider(BaseProvider):
             # Borne la longueur pour éviter de flooder l'UI avec un message très long
             api_error_msg = api_error_msg[:200]
 
-            if status == 401:
-                yield StreamEvent(type="error", content="Clé API OpenRouter invalide ou expirée.")
-            elif status == 402:
-                yield StreamEvent(type="error", content="Crédit OpenRouter insuffisant. Recharge ton compte sur openrouter.ai.")
-            elif status == 403:
+            if status == 403:
                 # 403 = pas de crédits, compte suspendu, ou clé sans permission
                 if api_error_msg:
                     yield StreamEvent(
@@ -325,8 +348,6 @@ class OpenRouterProvider(BaseProvider):
                         content="OpenRouter : accès refusé (403). Crédits insuffisants ou clé sans permission. "
                         "Recharge ton compte sur openrouter.ai/settings/billing ou choisis un modèle gratuit (:free).",
                     )
-            elif status == 429:
-                yield StreamEvent(type="error", content="Trop de requêtes OpenRouter. Patiente quelques secondes.")
             else:
                 # Les deux branches d'origine produisaient le MÊME texte, et
                 # ce texte - « Erreur API OpenRouter (503) » - n'était reconnu
@@ -334,9 +355,7 @@ class OpenRouterProvider(BaseProvider):
                 # anglaise. Un service indisponible n'était donc jamais compté
                 # et le fournisseur de secours ne prenait pas le relais. Le
                 # helper produit la forme classée, la même que pour le flux.
-                yield StreamEvent(
-                    type="error", content=_message_erreur_sse(status, None)
-                )
+                yield _erreur_openrouter(status, retry_after=getattr(response, "headers", {}).get("Retry-After"))
         except ErreurPourEcran:
             raise
         except Exception as e:

@@ -77,6 +77,14 @@ interface ChatInputProps {
   demandeDeFocus?: number;
 }
 
+interface RepriseFournisseur {
+  id: string;
+  conversationId: string;
+  message: string;
+  explication: string;
+  disponibleÀ: number;
+}
+
 interface PendingCloudConsent {
   memoryOrigin?: string;
   action: 'message' | 'deep-research';
@@ -207,6 +215,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
 
   const {
     addMessage,
+    removeMessage,
     updateMessage,
     setMessageEntities,
     setMessageMetadata,
@@ -244,6 +253,17 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   // redemande un accord (consentement par fournisseur, revue 0.40).
   const cloudConsentGrantedRef = useRef<string | null>(null);
   const repriseMemoireRef = useRef<{ message: string; id: string; conversationId: string } | null>(null);
+  const [repriseFournisseur, setRepriseFournisseur] = useState<RepriseFournisseur | null>(null);
+  const repriseActive = repriseFournisseur?.conversationId === currentConversationId
+    && repriseFournisseur.message === input.trim() ? repriseFournisseur : null;
+
+  useEffect(() => {
+    if (!repriseFournisseur?.disponibleÀ) return;
+    const minuteur = window.setTimeout(() => {
+      setRepriseFournisseur((reprise) => reprise === repriseFournisseur ? { ...reprise, disponibleÀ: 0 } : reprise);
+    }, Math.max(0, repriseFournisseur.disponibleÀ - Date.now()));
+    return () => window.clearTimeout(minuteur);
+  }, [repriseFournisseur]);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   // P-156 : l'effort choisi dans Paramètres se lit dans la puce du modèle.
   const [currentEffort, setCurrentEffort] = useState<string | null>(null);
@@ -585,6 +605,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     const trimmed = input.trim();
     if (!trimmed || isOffline || modelAvailable !== true) return;
     if (attachedFiles.some((file) => file.indexStatus !== 'ready')) return;
+    if (repriseActive && Date.now() < repriseActive.disponibleÀ) return;
 
     // Detection {{action: agent_id}} -> rediriger vers le panneau Actions
     const actionMatch = trimmed.match(/\{\{action\s*:\s*([a-zA-Z0-9_-]+)\s*\}\}/i);
@@ -695,6 +716,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     const repriseMemoire = repriseMemoireRef.current?.message === trimmed
       && repriseMemoireRef.current.conversationId === useChatStore.getState().currentConversationId
       ? repriseMemoireRef.current : null;
+    const reprise = repriseMemoire ?? (repriseActive?.conversationId === useChatStore.getState().currentConversationId
+      ? repriseActive : null);
     // Close slash menu if open
     setShowSlashMenu(false);
 
@@ -716,6 +739,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     setStreaming(true);
     setActivity('thinking', 'Envoi en cours...');
     let assistantMessageId = '';
+    let refusFournisseur: RepriseFournisseur | null = null;
     const accepterMessage = () => {
       if (assistantMessageId) return;
     // Add user message
@@ -725,7 +749,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     // Le drapeau n'était posé qu'au rechargement depuis le backend, or la
     // synchronisation préserve les messages locaux et ne recharge pas une
     // conversation déjà remplie.
-    if (!repriseMemoire) addMessage({
+    if (!reprise) addMessage({
       role: 'user',
       content: messageContent,
       ...(sentFiles.length > 0 ? { hasAttachments: true } : {}),
@@ -819,7 +843,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         include_memory: includeMemory,
         memory_card_grants: memoryCardGrantsForRequest(),
         memory_card_purpose: finaliteCloud,
-        ...(repriseMemoire ? { resume_message_id: repriseMemoire.id } : {}),
+        ...(reprise ? { resume_message_id: reprise.id } : {}),
         stream: true,
         ...(pendingSkillId && { skill_id: pendingSkillId }),
         ...(filePaths && { file_paths: filePaths }),
@@ -896,8 +920,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
               'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
               ...(chunk.purpose === 'documents' ? ['contenu intégral des documents joints ou relus à chaque message'] : []),
               MEMORY_CARDS_CATEGORY] });
-          useChatStore.setState(s => ({ conversations: s.conversations.map(c => ({ ...c,
-            messages: c.messages.filter(m => m.id !== assistantMessageId) })) }));
+          removeMessage(assistantMessageId);
         } else if (chunk.type === 'notice' && chunk.content) {
           // Tour 11 (relecture 10) : un avis système est rangé à part. Il
           // n'entre jamais dans le contenu copié, exporté ou mis en fichier.
@@ -979,6 +1002,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             message: chunk.content || 'Avertissement de plafond.',
           });
         } else if (chunk.type === 'error') {
+          if (chunk.message_id && chunk.conversation_id && typeof chunk.retry_after_seconds === 'number') {
+            const délai = Math.min(chunk.retry_after_seconds, 2_147_483) * 1000;
+            refusFournisseur = {
+              id: chunk.message_id, conversationId: chunk.conversation_id, message: trimmed,
+              explication: chunk.content, disponibleÀ: délai > 0 ? Date.now() + délai : 0,
+            };
+          }
           throw new Error(chunk.content || "Erreur lors de la génération");
         }
       }
@@ -988,6 +1018,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       // Finalize the message (remove streaming flag)
       updateMessage(assistantMessageId, accumulatedContent);
       if (!accordMemoireEnAttente) repriseMemoireRef.current = null;
+      setRepriseFournisseur((enAttente) => enAttente?.conversationId === backendConversationId ? null : enAttente);
     } catch (error) {
       // Stop batching on error
       stopBatching();
@@ -1005,8 +1036,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         // B-1510 : le message raté ne revient au champ et au brouillon que si
         // le champ est vide ; un texte tapé entre-temps n'est jamais écrasé.
         // Le champ fait foi : la conversation affichée est celle d'origine.
-        const champVide = !(textareaRef.current?.value ?? '').trim();
-        if (champVide) {
+        const texteDuChamp = (textareaRef.current?.value ?? '').trim();
+        if (!texteDuChamp || (refusFournisseur && texteDuChamp === trimmed)) {
           setInput(trimmed);
           saveDraft(trimmed);
         }
@@ -1015,6 +1046,11 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           for (const file of sentFiles) attachedPathsRef.current.add(file.path);
           return sentFiles;
         });
+        if (refusFournisseur) {
+          removeMessage(assistantMessageId);
+          setRepriseFournisseur(refusFournisseur);
+          return;
+        }
         console.error('Error sending message:', error);
 
         // BUG-070 : conversation fantôme → 404 persistant
@@ -1058,7 +1094,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     } finally {
       envoiEnPreparationRef.current = false;
     }
-  }, [destinationAccord, consentLabel, input, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview]);
+  }, [destinationAccord, consentLabel, input, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
 
   // Recherche approfondie
   const handleDeepResearch = useCallback(async () => {
@@ -1782,13 +1818,24 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           data-testid="chat-send-btn"
           className="h-11 w-11 flex-shrink-0"
           onClick={sendMessage}
-          disabled={isDisabled || !input.trim() || attachedFiles.some((file) => file.indexStatus !== 'ready')}
+          disabled={isDisabled || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
           title={isStreaming ? 'Envoyer en file d\'attente' : 'Envoyer (↵)'}
           aria-label={isStreaming ? 'Mettre le message en file d’attente' : 'Envoyer le message'}
         >
           <Send className="w-4 h-4" />
         </Button>
       </div>
+
+      {repriseActive && !isStreaming && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-elevated px-3 py-2">
+          <p role="status" className="min-w-0 flex-1 text-sm text-text">{repriseActive.explication}</p>
+          <button type="button" onClick={sendMessage}
+            disabled={isDisabled || Boolean(repriseActive.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
+            className="min-h-11 rounded-sm border border-border px-2 text-sm font-semibold text-text disabled:opacity-50">
+            Relancer la réponse
+          </button>
+        </div>
+      )}
 
       {/* Voice error message */}
       {voiceError && (
