@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-type ConnectionState = 'connected' | 'connecting' | 'disconnected' | 'error';
+export type ConnectionState = 'connected' | 'connecting' | 'slow' | 'disconnected' | 'error';
 type ActivityState = 'idle' | 'thinking' | 'streaming' | 'processing';
 
 interface Notification {

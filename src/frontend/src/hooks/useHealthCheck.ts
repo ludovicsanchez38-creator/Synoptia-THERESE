@@ -1,115 +1,112 @@
 /**
- * THÉRÈSE v2 - Health Check Hook
- *
- * Monitors backend health with periodic checks and latency tracking.
+ * THÉRÈSE v2 - Surveillance du moteur local
  */
 
 import { useEffect, useCallback, useRef } from 'react';
-import { useStatusStore } from '../stores/statusStore';
-import { checkHealth, type HealthStatus } from '../services/api';
+import { useStatusStore, type ConnectionState } from '../stores/statusStore';
+import { checkHealth } from '../services/api';
+import { DELAI_MOTEUR_LENT_MS, signalerLenteurMoteur } from '../services/api/core';
 
-const HEALTH_CHECK_INTERVAL = 30000; // 30 seconds
-const RETRY_DELAY = 2000; // 2 seconds on error
+const HEALTH_CHECK_INTERVAL = 30_000;
+const RETRY_DELAY = 2_000;
 const MAX_RETRIES = 5;
+const SEUIL_LENTEUR_MS = 5_000;
 
 export function useHealthCheck(enabled: boolean = true) {
-  const { setConnectionState, updatePing, addNotification } =
-    useStatusStore();
-
+  const { setConnectionState, updatePing, addNotification } = useStatusStore();
   const retriesRef = useRef(0);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sondeRef = useRef<Promise<boolean> | null>(null);
+  const lenteurRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const generationRef = useRef(0);
   const outageNotifiedRef = useRef(false);
   const wasConnectedRef = useRef(false);
 
-  const performCheck = useCallback(async (): Promise<boolean> => {
-    const start = Date.now();
+  const performCheck = useCallback((): Promise<boolean> => {
+    if (!enabled) return Promise.resolve(false);
+    if (sondeRef.current) return sondeRef.current;
 
-    try {
-      const health: HealthStatus = await checkHealth();
-      const latency = Date.now() - start;
+    const génération = generationRef.current;
+    const début = Date.now();
+    const publierÉtat = (état: ConnectionState) => {
+      signalerLenteurMoteur(état === 'slow');
+      setConnectionState(état);
+    };
+    lenteurRef.current = setTimeout(() => {
+      // Une coupure déjà constatée reste visible pendant sa vérification.
+      if (retriesRef.current === 0) publierÉtat('slow');
+    }, SEUIL_LENTEUR_MS);
 
-      setConnectionState('connected');
-      updatePing(latency);
-      retriesRef.current = 0;
-      outageNotifiedRef.current = false;
+    const sonde = checkHealth(DELAI_MOTEUR_LENT_MS).then(
+      (health) => {
+        if (generationRef.current !== génération) return false;
+        const latency = Date.now() - début;
+        updatePing(latency);
+        publierÉtat(latency >= SEUIL_LENTEUR_MS ? 'slow' : 'connected');
+        retriesRef.current = 0;
+        outageNotifiedRef.current = false;
 
-      // Journaliser uniquement la première connexion ou une reconnexion.
-      if (!wasConnectedRef.current) {
-        console.log(`[THÉRÈSE] Connected to backend v${health.version}`);
+        if (!wasConnectedRef.current) {
+          console.log(`[THÉRÈSE] Connected to backend v${health.version}`);
+        }
+        wasConnectedRef.current = true;
+        return true;
+      },
+      (error: unknown) => {
+        if (generationRef.current !== génération) return false;
+        const nom = (error as { name?: string } | null)?.name;
+        publierÉtat(nom === 'TimeoutError' ? 'error' : 'disconnected');
+        retriesRef.current++;
+        wasConnectedRef.current = false;
+        console.warn(`[THÉRÈSE] Health check failed (attempt ${retriesRef.current}):`, error);
+
+        // Une seule notification par coupure. La reconnexion continue.
+        if (retriesRef.current >= MAX_RETRIES && !outageNotifiedRef.current) {
+          outageNotifiedRef.current = true;
+          addNotification({
+            type: 'error',
+            title: 'Moteur local indisponible',
+            message: 'Nouvelle tentative automatique en arrière-plan',
+          });
+        }
+        return false;
+      },
+    ).finally(() => {
+      if (generationRef.current === génération) {
+        clearTimeout(lenteurRef.current);
+        sondeRef.current = null;
       }
-      wasConnectedRef.current = true;
+    });
+    sondeRef.current = sonde;
+    return sonde;
+  }, [enabled, setConnectionState, updatePing, addNotification]);
 
-      return true;
-    } catch (error) {
-      const latency = Date.now() - start;
-
-      if (latency > 5000) {
-        // Timeout
-        setConnectionState('error');
-      } else {
-        setConnectionState('disconnected');
-      }
-
-      retriesRef.current++;
-      wasConnectedRef.current = false;
-      console.warn(
-        `[THÉRÈSE] Health check failed (attempt ${retriesRef.current}):`,
-        error
-      );
-
-      // Une seule notification par coupure. Les contrôles continuent ensuite à
-      // cadence normale afin qu'un backend revenu tardivement soit détecté.
-      if (
-        retriesRef.current >= MAX_RETRIES &&
-        !outageNotifiedRef.current
-      ) {
-        outageNotifiedRef.current = true;
-        addNotification({
-          type: 'error',
-          title: 'Backend injoignable',
-          message: 'Nouvelle tentative automatique en arrière-plan',
-        });
-      }
-
-      return false;
-    }
-  }, [setConnectionState, updatePing, addNotification]);
-
-  // Boucle séquentielle : aucun contrôle ne se chevauche et une coupure ne peut
-  // jamais arrêter définitivement la reconnexion automatique.
   useEffect(() => {
     if (!enabled) return;
 
-    let cancelled = false;
+    const génération = generationRef.current;
+    let prochaineSonde: ReturnType<typeof setTimeout> | undefined;
     retriesRef.current = 0;
     outageNotifiedRef.current = false;
 
     const checkAndSchedule = async () => {
       const success = await performCheck();
-      if (cancelled) return;
-
-      const nextDelay =
-        success || retriesRef.current >= MAX_RETRIES
-          ? HEALTH_CHECK_INTERVAL
-          : RETRY_DELAY;
-
-      timeoutRef.current = setTimeout(() => {
-        void checkAndSchedule();
-      }, nextDelay);
+      if (generationRef.current !== génération) return;
+      prochaineSonde = setTimeout(
+        () => void checkAndSchedule(),
+        success || retriesRef.current >= MAX_RETRIES ? HEALTH_CHECK_INTERVAL : RETRY_DELAY,
+      );
     };
 
     void checkAndSchedule();
 
     return () => {
-      cancelled = true;
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-        timeoutRef.current = null;
-      }
+      generationRef.current = génération + 1;
+      signalerLenteurMoteur(false);
+      sondeRef.current = null;
+      clearTimeout(lenteurRef.current);
+      clearTimeout(prochaineSonde);
     };
   }, [enabled, performCheck]);
 
-  return {
-    refresh: performCheck,
-  };
+  return { refresh: performCheck };
 }

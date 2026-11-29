@@ -220,7 +220,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     queuedPrompt,
     setQueuedPrompt,
   } = useChatStore();
-  const { connectionState, setActivity } = useStatusStore();
+  const { connectionState, lastPing, setActivity } = useStatusStore();
   const openSettings = usePanelStore((state) => state.openSettings);
   // B-202 : quand les Paramètres sont déjà ouverts, le bandeau ne propose pas
   // de les « ouvrir » une seconde fois.
@@ -229,7 +229,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   // US-007 : Autosave brouillon
   const { saveDraft, restoreDraft, clearDraft, retrySave, lastSavedAt, draftError } = useAutosave(currentConversationId);
 
-  const isOffline = connectionState !== 'connected';
+  const peutContacterLeMoteur = connectionState === 'connected' || (connectionState === 'slow' && Boolean(lastPing));
+  const isOffline = !peutContacterLeMoteur;
   const hasQueuedPrompt = queuedPrompt !== null;
 
   // F-12 : modèle LLM actif + sélecteur rapide

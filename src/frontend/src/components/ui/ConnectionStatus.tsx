@@ -1,4 +1,4 @@
-import { Cpu, PowerOff, Loader } from 'lucide-react';
+import { Cpu, PowerOff, Loader, Clock } from 'lucide-react';
 import { useStatusStore } from '../../stores/statusStore';
 import { cn } from '../../lib/utils';
 
@@ -30,6 +30,12 @@ export function ConnectionStatus() {
       bgColor: 'bg-warning/10',
       label: 'Démarrage du moteur...',
     },
+    slow: {
+      icon: Clock,
+      color: 'text-warning',
+      bgColor: 'bg-warning/10',
+      label: 'L’ordinateur est peut-être très chargé',
+    },
     disconnected: {
       icon: PowerOff,
       color: 'text-text-muted',
@@ -49,8 +55,10 @@ export function ConnectionStatus() {
 
   return (
     <div
+      role="status"
       // P-113 : la latence est une mesure de développeur ; elle reste au survol.
-      title={connectionState === 'connected' && latency ? `Temps de réponse du moteur : ${latency} ms` : undefined}
+      title={(connectionState === 'connected' || connectionState === 'slow') && latency
+        ? `Temps de réponse du moteur : ${latency} ms` : undefined}
       className={cn(
         'flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs',
         config.bgColor
@@ -58,12 +66,12 @@ export function ConnectionStatus() {
     >
       <Icon
         className={cn(
-          'w-3.5 h-3.5',
+          'w-3.5 h-3.5 shrink-0',
           config.color,
           connectionState === 'connecting' && 'animate-spin'
         )}
       />
-      <span className={cn(config.color, 'whitespace-nowrap')}>{config.label}</span>
+      <span className={cn(config.color, 'leading-tight')}>{config.label}</span>
     </div>
   );
 }

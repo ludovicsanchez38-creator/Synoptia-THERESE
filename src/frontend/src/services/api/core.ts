@@ -147,6 +147,14 @@ export function getSessionToken(): string | null {
  * flux SSE) n'est plus soumis au délai.
  */
 export const API_TIMEOUT_MS = 30_000;
+/** Borne de la sonde périodique et des appels ordinaires en cas de lenteur (n-B-064). */
+export const DELAI_MOTEUR_LENT_MS = 45_000;
+
+let moteurLent = false;
+
+export function signalerLenteurMoteur(lent: boolean): void {
+  moteurLent = lent;
+}
 
 /**
  * Le début du message que NOUS écrivons quand un délai est dépassé.
@@ -315,7 +323,8 @@ export async function viderLesAccords(): Promise<void> {
  * encore persisté — rejouer est sans effet de bord.
  */
 export function apiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
-  const { timeoutMs = API_TIMEOUT_MS, ...init } = options;
+  const délaiParDéfaut = moteurLent ? DELAI_MOTEUR_LENT_MS : API_TIMEOUT_MS;
+  const { timeoutMs = délaiParDéfaut, ...init } = options;
 
   return (async () => {
     if (init.method && !['GET', 'HEAD'].includes(init.method.toUpperCase())
@@ -413,16 +422,16 @@ export interface Stats {
   db_path: string;
 }
 
-export async function checkHealth(): Promise<HealthStatus> {
+export async function checkHealth(timeoutMs = API_TIMEOUT_MS): Promise<HealthStatus> {
   // La version doit arriver en entier : le délai d'apiFetch s'arrête aux en-têtes.
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expiration = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      const erreur = new DOMException(`Délai de ${API_TIMEOUT_MS} ms dépassé`, 'TimeoutError');
+      const erreur = new DOMException(`Délai de ${timeoutMs} ms dépassé`, 'TimeoutError');
       reject(erreur);
       controller.abort(erreur);
-    }, API_TIMEOUT_MS);
+    }, timeoutMs);
   });
   try {
     // Une réponse tardive ne peut plus résoudre la tentative expirée.
