@@ -70,6 +70,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   // celui capturé au démarrage (l'utilisateur peut changer de compte pendant les 5 min).
   const compteCourantRef = useRef(currentAccountId);
   compteCourantRef.current = currentAccountId;
+  const lectureDossiersRef = useRef<symbol | null>(null);
   const [loading, setLoading] = useState(!hasCachedAccounts);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -116,12 +117,14 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     try {
       const status = await api.getEmailAuthStatus();
       setAccounts(status.accounts);
-      const accountStillExists = status.accounts.some((a: { id: string }) => a.id === currentAccountId);
-      if (status.accounts.length > 0 && (!currentAccountId || !accountStillExists)) {
-        setCurrentAccount(status.accounts[0].id);
-        await loadLabels(status.accounts[0].id);
-      } else if (currentAccountId && accountStillExists) {
-        await loadLabels(currentAccountId);
+      const compte = compteCourantRef.current;
+      if (compte && status.accounts.some((a) => a.id === compte)) {
+        await loadLabels(compte);
+      } else if (status.accounts.length > 0) {
+        const premierCompte = status.accounts[0].id;
+        compteCourantRef.current = premierCompte;
+        setCurrentAccount(premierCompte);
+        await loadLabels(premierCompte);
       }
     } catch (err) {
       console.error('Failed to load accounts from API:', err);
@@ -138,15 +141,22 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     }
   }
 
-  // B-473 : rend vrai en cas de succès, pour que Rafraîchir puisse signaler
-  // un échec au lieu de tourner puis se taire.
+  function lectureEstCourante(accountId: string, lecture: symbol | null): boolean {
+    return lecture === lectureDossiersRef.current && accountId === compteCourantRef.current;
+  }
+
+  // Une lecture peut encore arriver après un aller-retour entre deux boîtes.
   async function loadLabels(accountId: string): Promise<boolean> {
+    const lecture = Symbol();
+    lectureDossiersRef.current = lecture;
     try {
       const labelsData = await api.listEmailLabels(accountId);
+      if (!lectureEstCourante(accountId, lecture)) return false;
       setLabels(labelsData);
       setNeedsReauth(false);
       return true;
     } catch (err: any) {
+      if (!lectureEstCourante(accountId, lecture)) return false;
       console.error('Failed to load labels:', err);
       // Détecter si c'est un problème de token expiré
       if (err?.message?.includes('401') || err?.message?.includes('token') || err?.message?.includes('expired')) {
@@ -163,7 +173,10 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     }
     setSyncing(true);
     try {
-      const ok = await loadLabels(currentAccountId);
+      const chargement = loadLabels(currentAccountId);
+      const lecture = lectureDossiersRef.current;
+      const ok = await chargement;
+      if (!lectureEstCourante(currentAccountId, lecture)) return;
       if (!ok) {
         setError('Impossible de rafraîchir les dossiers. Vérifie la connexion du compte.');
         return;
@@ -188,7 +201,9 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   }
 
   function switchAccount(accountId: string) {
+    compteCourantRef.current = accountId;
     setCurrentAccount(accountId);
+    setError(null);
     setShowAccountMenu(false);
     loadLabels(accountId);
   }
@@ -232,6 +247,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           const compte = compteCourantRef.current;
           if (!compte) return;
           await api.listEmailLabels(compte);
+          if (compte !== compteCourantRef.current) return;
           if (pollRef.current) clearInterval(pollRef.current);
           setNeedsReauth(false);
           setReauthing(false);
@@ -250,6 +266,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   // Cleanup polling on unmount
   useEffect(() => {
     return () => {
+      lectureDossiersRef.current = null;
       if (pollRef.current) clearInterval(pollRef.current);
     };
   }, []);

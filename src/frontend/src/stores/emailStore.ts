@@ -110,6 +110,7 @@ export const useEmailStore = create<EmailStore>()(
           labels: [],
           currentLabelId: null,
           selectedLabels: [],
+          needsReauth: false,
           pageToken: null,
           hasMore: false,
           draftRecipients: [],
