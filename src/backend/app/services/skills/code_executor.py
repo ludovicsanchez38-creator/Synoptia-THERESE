@@ -684,10 +684,8 @@ def validate_code(code: str) -> tuple[bool, str]:
     """
     Valide la sécurité du code Python généré.
 
-    Vérifie :
-    1. Syntaxe Python valide (via ast.parse)
-    2. Pas de patterns dangereux (os, sys, subprocess, etc.)
-    3. Pas d'imports non autorisés
+    Vérifie la syntaxe, les noms privés, les motifs interdits et les appels
+    d'ouverture de fichier. La liste publique des imports dépend du format.
 
     Args:
         code: Code Python à valider
@@ -697,9 +695,23 @@ def validate_code(code: str) -> tuple[bool, str]:
     """
     # 1. Vérifier la syntaxe
     try:
-        ast.parse(code)
+        arbre = ast.parse(code)
     except SyntaxError as e:
         return False, f"Erreur de syntaxe Python : {e}"
+
+    # Valider la structure, sans traiter le texte des cellules ou les commentaires comme du code.
+    for noeud in ast.walk(arbre):
+        if isinstance(noeud, ast.Attribute) and noeud.attr.startswith("_"):
+            return False, "Attribut privé interdit dans le code généré"
+        nom_importe: str | None
+        if isinstance(noeud, ast.alias):
+            nom_importe = noeud.name
+        elif isinstance(noeud, ast.ImportFrom):
+            nom_importe = noeud.module
+        else:
+            continue
+        if nom_importe and any(segment.startswith("_") for segment in nom_importe.split(".")):
+            return False, "Import privé interdit dans le code généré"
 
     # 2. Vérifier les patterns bloqués, dans le code seulement (B-544)
     code_seul = _code_hors_chaines_et_commentaires(code)
