@@ -82,6 +82,9 @@ from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, select
 
+from ..services.email.archive_locale import nom_piece_recue as _nom_piece_recue
+from ..services.email.archive_locale import preparer_archive
+
 logger = logging.getLogger(__name__)
 LIMITE_PIECES_JOINTES = 25_000_000
 _TYPE_PIECE_JOINTE = re.compile(r"(?:application|audio|font|image|model|text|video)/[\w!#$&^.+-]+", re.ASCII)
@@ -1407,12 +1410,6 @@ async def _provider_pieces_recues(account_id: str, session: AsyncSession) -> Ema
     return get_email_provider("gmail", access_token=await ensure_valid_access_token(compte, session))
 
 
-def _nom_piece_recue(nom: str) -> str:
-    fichier = re.split(r"[/\\]", nom)[-1]
-    fichier = re.sub(r'[<>:"|?*\x00-\x1f\x7f]', "_", fichier).strip(" .")
-    return fichier or "pièce jointe"
-
-
 @router.get("/attachments")
 async def lister_pieces_recues(
     message_id: str, account_id: str = Query(...), session: AsyncSession = Depends(get_session),
@@ -1461,6 +1458,29 @@ async def telecharger_piece_recue(
         media_type="application/octet-stream",
         headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{nom}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/archive", response_class=Response)
+async def exporter_message(
+    message_id: str, account_id: str = Query(...), session: AsyncSession = Depends(get_session),
+) -> Response:
+    provider = await _provider_pieces_recues(account_id, session)
+    try:
+        nom, archive = await preparer_archive(provider, message_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Copie locale du courriel indisponible (%s)", type(exc).__name__)
+        raise HTTPException(502, "Impossible d’exporter une copie complète du message. Réessaie.") from None
+    return Response(
+        archive,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{nom}"',
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         },

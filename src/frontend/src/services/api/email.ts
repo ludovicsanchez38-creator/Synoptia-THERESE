@@ -333,30 +333,51 @@ export async function enregistrerPieceRecue(
   if (!réponse.ok) {
     throw new ApiError(réponse.status, réponse.statusText, 'Impossible de télécharger cette pièce jointe.');
   }
-  const fichier = await réponse.blob();
-  if (signal.aborted) return false;
+  const resultat = await enregistrerFichierEmail(await réponse.blob(), piece.filename, signal);
+  return resultat !== 'annule';
+}
+
+type ResultatFichierEmail = 'enregistre' | 'telechargement' | 'annule';
+
+async function enregistrerFichierEmail(fichier: Blob, nom: string, signal: AbortSignal): Promise<ResultatFichierEmail> {
+  if (signal.aborted) return 'annule';
   if ('__TAURI__' in window || '__TAURI_INTERNALS__' in window) {
     const [{ save }, { writeFile }] = await Promise.all([
       import('@tauri-apps/plugin-dialog'),
       import('@tauri-apps/plugin-fs'),
     ]);
-    if (signal.aborted) return false;
-    const destination = await save({ defaultPath: piece.filename });
-    if (!destination) return false;
+    if (signal.aborted) return 'annule';
+    const destination = await save({ defaultPath: nom });
+    if (!destination) return 'annule';
     const octets = new Uint8Array(await fichier.arrayBuffer());
-    if (signal.aborted) return false;
+    if (signal.aborted) return 'annule';
     await writeFile(destination, octets);
-  } else {
-    const url = URL.createObjectURL(fichier);
-    const lien = document.createElement('a');
-    lien.href = url;
-    lien.download = piece.filename;
-    document.body.appendChild(lien);
-    lien.click();
-    lien.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return 'enregistre';
   }
-  return true;
+
+  const url = URL.createObjectURL(fichier);
+  const lien = document.createElement('a');
+  lien.href = url;
+  lien.download = nom;
+  document.body.appendChild(lien);
+  lien.click();
+  lien.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return 'telechargement';
+}
+
+export async function exporterMessage(
+  accountId: string, messageId: string, signal: AbortSignal,
+): Promise<ResultatFichierEmail> {
+  const parametres = new URLSearchParams({ account_id: accountId, message_id: messageId });
+  const reponse = await apiFetch(`${API_BASE}/api/email/archive?${parametres}`, { signal, timeoutMs: null });
+  if (!reponse.ok || reponse.headers.get('Content-Type') !== 'application/zip') {
+    throw new ApiError(reponse.status, reponse.statusText, 'Impossible d’exporter une copie complète du message.');
+  }
+  const disposition = reponse.headers.get('Content-Disposition');
+  const nom = disposition?.match(/filename="(Courriel-\d{4}-\d{2}-\d{2}_\d{6}Z\.zip)"/)?.[1];
+  const date = new Date().toISOString().slice(0, 10);
+  return enregistrerFichierEmail(await reponse.blob(), nom ?? `Courriel-${date}.zip`, signal);
 }
 
 export async function sendEmail(
