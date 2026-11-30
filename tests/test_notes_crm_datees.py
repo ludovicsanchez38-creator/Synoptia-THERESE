@@ -10,7 +10,6 @@ from pydantic import ValidationError
 from sqlalchemy import text
 from sqlmodel import select
 
-
 NOTE = {
     "date": "2026-11-26",
     "titre": "Visite de l’atelier",
