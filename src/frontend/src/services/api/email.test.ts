@@ -11,10 +11,20 @@ vi.mock('./core', async () => {
   };
 });
 
-import { createDraft, getEmailSignature, modifyEmailMessage, updateEmailSignature } from './email';
+import { createDraft, getEmailMessage, getEmailSignature, modifyEmailMessage, updateEmailSignature } from './email';
 
 describe('Signature email API (quick win testeur)', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('getEmailMessage encode le chemin IMAP et conserve le compte dans la requête', async () => {
+    const message = { id: 'INBOX/Envoyés #2::214', subject: 'Courrier envoyé' };
+    mockApiFetch.mockResolvedValueOnce({ ok: true, json: async () => message });
+
+    await expect(getEmailMessage('acc-1', message.id)).resolves.toEqual(message);
+    expect(mockApiFetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:17293/api/email/messages/INBOX%2FEnvoy%C3%A9s%20%232%3A%3A214?account_id=acc-1'
+    );
+  });
 
   it('getEmailSignature appelle GET /accounts/{id}/signature', async () => {
     mockApiFetch.mockResolvedValueOnce({

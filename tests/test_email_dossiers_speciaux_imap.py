@@ -1,10 +1,12 @@
 """Le panneau de messagerie doit distinguer les dossiers physiques IMAP."""
 
 from contextlib import contextmanager
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import quote
 
 import pytest
 from app.services.email.imap_smtp_provider import ImapSmtpProvider
+from imap_tools import MailMessage
 from imap_tools.folder import FolderInfo
 
 
@@ -105,3 +107,68 @@ async def test_un_dossier_indisponible_ne_montre_pas_la_reception(client, boite)
     assert reponse.json()["messages"] == []
     assert "warning" in reponse.json()
     boite.fetch.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dossier, separateur", [
+    ("INBOX.INBOX.Sent", "."),
+    ("INBOX/INBOX/Sent Messages", "/"),
+])
+async def test_identifiant_envoi_ouvre_la_copie_des_envoyes(
+    client, boite, monkeypatch, dossier, separateur,
+):
+    smtp = AsyncMock()
+    monkeypatch.setattr("app.services.email.imap_smtp_provider.aiosmtplib.send", smtp)
+    boite.append.return_value = ("OK", [b"[APPENDUID 4 214] Append completed."])
+    boite.folder.list.return_value = [
+        FolderInfo("INBOX", separateur, ()),
+        FolderInfo(dossier, separateur, ("\\Sent",)),
+    ]
+    reception = MailMessage.from_bytes(
+        b"From: autre@example.test\r\nSubject: Courrier entrant\r\n\r\nAutre message."
+    )
+    reception.uid = "214"
+
+    def chercher(*_args, **_kwargs):
+        if boite.dossier_ouvert == "INBOX":
+            return [reception]
+        if boite.dossier_ouvert != dossier:
+            return []
+        copie = MailMessage.from_bytes(boite.append.call_args.args[0])
+        copie.uid = "214"
+        return [copie]
+
+    boite.fetch.side_effect = chercher
+    compte = await creer_compte(client)
+    params = {"account_id": compte}
+    objet = "Courrier envoyé"
+    envoi = await client.post("/api/email/messages", params=params, json={
+        "to": ["destinataire@example.test"], "subject": objet, "body": "Notre message.",
+    })
+    assert envoi.status_code == 200, envoi.text
+    assert boite.append.call_args.args[1] == dossier
+    smtp.assert_awaited_once()
+
+    identifiant = envoi.json()["id"]
+    lecture = await client.get(f"/api/email/messages/{quote(identifiant, safe='')}", params=params)
+    assert lecture.status_code == 200, lecture.text
+    assert lecture.json()["subject"] == objet
+    assert identifiant == lecture.json()["id"] == f"{dossier}::214"
+    homonyme = await client.get("/api/email/messages/214", params=params)
+    assert homonyme.status_code == 200, homonyme.text
+    assert homonyme.json()["subject"] == "Courrier entrant"
+
+
+@pytest.mark.asyncio
+async def test_envoi_sans_appenduid_conserve_la_confirmation(client, boite, monkeypatch):
+    smtp = AsyncMock()
+    monkeypatch.setattr("app.services.email.imap_smtp_provider.aiosmtplib.send", smtp)
+    boite.append.return_value = ("OK", [b"Append completed."])
+    compte = await creer_compte(client)
+    reponse = await client.post("/api/email/messages", params={"account_id": compte}, json={
+        "to": ["destinataire@example.test"], "subject": "Essai", "body": "Notre message.",
+    })
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["id"].startswith("sent_")
+    assert reponse.json()["labelIds"] == ["SENT"]
+    smtp.assert_awaited_once()

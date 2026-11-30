@@ -278,4 +278,4 @@ class TestB525LEnvoiSMTPDeposeUneCopieDansEnvoyes:
         assert appends, "aucune copie apposée dans Envoyés"
         assert appends[0][0] == "Sent"
         assert b"Devis" in appends[0][1]
-        assert identifiant == "42"
+        assert identifiant == "Sent::42"

@@ -578,7 +578,9 @@ class ImapSmtpProvider(EmailProvider):
                 resultat = await self._run_imap_operation(
                     _sync_append, timeout=IMAP_OPERATION_TIMEOUT, operation_name="IMAP append Envoyés"
                 )
-                identifiant = self._uid_appendu(resultat)
+                uid = self._uid_appendu(resultat)
+                if uid is not None:
+                    identifiant = self._identifiant(dossier, uid)
             else:
                 logger.warning("Dossier Envoyés introuvable : message envoyé mais non archivé")
         except Exception as e:

@@ -307,7 +307,7 @@ export async function listEmailMessages(
 }
 
 export async function getEmailMessage(accountId: string, messageId: string): Promise<EmailMessage> {
-  const response = await apiFetch(`${API_BASE}/api/email/messages/${messageId}?account_id=${accountId}`);
+  const response = await apiFetch(`${API_BASE}/api/email/messages/${encodeURIComponent(messageId)}?account_id=${accountId}`);
   if (!response.ok) throw new Error('Impossible de lire le message');
   return response.json();
 }

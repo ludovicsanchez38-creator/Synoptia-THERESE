@@ -38,7 +38,7 @@ async def test_append_archive_avec_fuseau(monkeypatch, operation):
         identifiant = await provider.create_draft(request)
     else:
         identifiant = await provider.update_draft('21', request)
-    assert identifiant == '42'
+    assert identifiant == ('Sent::42' if operation == 'envoyer' else '42')
     assert len(archives) == 1
     assert archives[0][0] == ('Sent' if operation == 'envoyer' else 'Drafts')
     assert b'Essai local' in archives[0][1]

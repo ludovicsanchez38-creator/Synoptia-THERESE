@@ -1232,7 +1232,7 @@ async def get_email_stats(
     }
 
 
-@router.get("/messages/{message_id}")
+@router.get("/messages/{message_id:path}")
 async def get_message(
     message_id: str,
     account_id: str = Query(...),
