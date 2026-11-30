@@ -18,25 +18,32 @@ from datetime import UTC, datetime, timedelta
 from unicodedata import normalize
 
 _PO_ISOLE = re.compile(r"\bpo\b")
+_RECU_ISOLE = re.compile(r"\breçu\b")
 _ANCIEN_MOTIF_PO = re.compile(r"(?:^| • )Business : (?:[^,•]+, )?po(?=, | • |$)")
+_ANCIEN_MOTIF_RECU = re.compile(r"(?:^| • )Transaction : (?:[^,•]+, )?reçu(?=, | • |$)")
 
 
 def _texte_classement(sujet: str | None, extrait: str | None, nom: str | None) -> str:
     return f"{sujet or ''} {extrait or ''} {nom or ''}".lower()
 
 
-def _contient_po_isole(texte: str) -> bool:
-    return _PO_ISOLE.search(normalize("NFC", texte)) is not None
+def _contient_mot_isole(motif: re.Pattern[str], texte: str) -> bool:
+    return motif.search(normalize("NFC", texte)) is not None
 
 
-def classement_po_obsolete(
+def classement_obsolete(
     motif: str | None, sujet: str | None, extrait: str | None, nom: str | None
 ) -> bool:
-    """Détecte un ancien signal automatique « po » pris dans un autre mot."""
+    """Détecte les anciens signaux « po » et « reçu » pris dans un autre mot."""
+    if motif is None:
+        return False
+    texte = _texte_classement(sujet, extrait, nom)
     return (
-        motif is not None
-        and _ANCIEN_MOTIF_PO.search(motif) is not None
-        and not _contient_po_isole(_texte_classement(sujet, extrait, nom))
+        _ANCIEN_MOTIF_PO.search(motif) is not None
+        and not _contient_mot_isole(_PO_ISOLE, texte)
+    ) or (
+        _ANCIEN_MOTIF_RECU.search(motif) is not None
+        and not _contient_mot_isole(_RECU_ISOLE, texte)
     )
 
 
@@ -222,7 +229,10 @@ class EmailClassifierV2:
         # ============================================================
 
         # Transactional (priorité haute)
-        transactional_found = [kw for kw in EmailClassifierV2.TRANSACTIONAL_KEYWORDS if kw in full_text]
+        transactional_found = [
+            kw for kw in EmailClassifierV2.TRANSACTIONAL_KEYWORDS
+            if (_contient_mot_isole(_RECU_ISOLE, full_text) if kw == "reçu" else kw in full_text)
+        ]
         sender_transactional = any(s in from_email_lower for s in EmailClassifierV2.TRANSACTIONAL_SENDERS)
 
         if transactional_found or sender_transactional:
@@ -242,7 +252,7 @@ class EmailClassifierV2:
         # Business (priorité haute si urgent, moyenne sinon)
         business_found = [
             kw for kw in EmailClassifierV2.BUSINESS_KEYWORDS
-            if kw in full_text and (kw != "po" or _contient_po_isole(full_text))
+            if kw in full_text and (kw != "po" or _contient_mot_isole(_PO_ISOLE, full_text))
         ]
         sender_business = any(s in from_email_lower for s in EmailClassifierV2.BUSINESS_SENDERS)
 

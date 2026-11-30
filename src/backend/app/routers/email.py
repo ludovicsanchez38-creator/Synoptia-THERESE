@@ -1953,7 +1953,7 @@ async def classify_email(
     US-EMAIL-08: Priorisation visuelle
     US-EMAIL-10: Classement automatique
     """
-    from app.services.email_classifier_v2 import EmailClassifierV2, classement_po_obsolete
+    from app.services.email_classifier_v2 import EmailClassifierV2, classement_obsolete
 
     # Get message from DB or fetch from Gmail
     message = await session.get(EmailMessage, message_id)
@@ -1992,11 +1992,11 @@ async def classify_email(
     if message.account_id != account_id:
         raise HTTPException(status_code=404, detail="Message not found")
 
-    # Réévaluer à la prochaine lecture les seuls anciens classements touchés par « po ».
+    # Réévaluer à la prochaine classification les anciens signaux automatiques erronés.
     if (
         message.priority
         and not request.force_reclassify
-        and not classement_po_obsolete(
+        and not classement_obsolete(
             message.priority_reason, message.subject, message.snippet, message.from_name
         )
     ):
