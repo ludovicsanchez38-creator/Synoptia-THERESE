@@ -32,7 +32,9 @@ from app.models.schemas import adresse_unique_valide
 from app.services.cloisonnement import cloison_contacts as _cloison_contacts
 from app.services.contexte_execution import ContexteExecution
 from app.services.crm_utils import DEFINITIONS_ETAPES, libelle_d_etape
+from app.services.meeting_notes import liens
 from app.services.memory_card_tools import MEMORY_CARD_TOOL
+from app.services.notes_crm import metadonnees_note_datee
 from app.services.qdrant import get_qdrant_service
 from sqlalchemy import case, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1145,16 +1147,17 @@ def _traces_du_contact(contact: Any, activites: list[Any]) -> list[dict[str, Any
         titre, texte = a.title, a.description
         if a.type == "stage_change":
             titre, texte = _changement_d_etape_lisible(a) or (titre, texte)
-        traces.append(
-            {
-                "origine": f"activite ({a.type})",
-                "date": a.created_at.isoformat() if a.created_at else None,
-                "titre": titre,
-                "texte": texte,
-                "statut": getattr(a, "statut", "en_vigueur"),
-                "remplacee_par": getattr(a, "remplace_id", None),
-            }
-        )
+        trace = {
+            "origine": f"activite ({a.type})",
+            "date": a.created_at.isoformat() if a.created_at else None,
+            "titre": titre,
+            "texte": texte,
+            "statut": getattr(a, "statut", "en_vigueur"),
+            "remplacee_par": getattr(a, "remplace_id", None),
+        }
+        if a.type == "note":
+            trace.update(metadonnees_note_datee(liens(a.extra_data)))
+        traces.append(trace)
     return traces
 
 

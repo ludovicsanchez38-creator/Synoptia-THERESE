@@ -243,10 +243,17 @@ async def _creer_activite(request: CreateActivityRequest, session: AsyncSession)
     return ActiviteCreeeResponse(**_activity_to_response(activity).model_dump(), etat_contact=etat_contact)
 
 
-def _liens_de_note(extra_data: str | None) -> str | None:
+def _metadonnees_de_correction(extra_data: str | None) -> str | None:
     from app.services.meeting_notes import liens
+    from app.services.notes_crm import metadonnees_note_datee
+
     extra = liens(extra_data)
-    return json.dumps({k: extra[k] for k in ('calendar_event_id', 'calendar_id', 'meeting_note_v') if k in extra}) if extra.get('calendar_event_id') and extra.get('calendar_id') else None
+    conservees = {}
+    if extra.get('calendar_event_id') and extra.get('calendar_id'):
+        conservees = {k: extra[k] for k in ('calendar_event_id', 'calendar_id', 'meeting_note_v') if k in extra}
+    if datee := metadonnees_note_datee(extra):
+        conservees['note_datee'] = datee
+    return json.dumps(conservees, ensure_ascii=False) if conservees else None
 
 
 class NouvelleNoteDeRendezVous(BaseModel):
@@ -304,7 +311,7 @@ async def corriger_trace(activity_id: str, request: CorrectionDeTrace) -> Activi
                 raise HTTPException(409, 'Cette trace a déjà été remplacée.')
             nouvelle = Activity(type=originale.type if originale.type == 'agent_action' else 'note',
                 title='Correction de trace', description=request.description,
-                extra_data=json.dumps({'outcome': 'annotation'}) if originale.type == 'agent_action' else _liens_de_note(originale.extra_data),
+                extra_data=json.dumps({'outcome': 'annotation'}) if originale.type == 'agent_action' else _metadonnees_de_correction(originale.extra_data),
                 contact_id=originale.contact_id, project_id=originale.project_id,
                 conversation_id=originale.conversation_id)
             session.add(nouvelle)
