@@ -5,16 +5,21 @@ Manages vector storage for semantic memory search.
 """
 
 import asyncio
+import json
 import logging
 import re
+import sqlite3
 import unicodedata
 from collections.abc import Collection, Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from app.config import settings
 from app.services.embeddings import embed_text, embed_texts
+from app.services.encryption import get_encryption_service
+from cryptography.fernet import InvalidToken
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
     Condition,
@@ -36,6 +41,19 @@ logger = logging.getLogger(__name__)
 #: au démarrage. Un payload de ces types sans périmètre est un vestige : il est
 #: exclu des recherches cloisonnées jusqu'à son reclassement.
 TYPES_RECLASSES = ("file", "contact", "project")
+_CHAMPS_INDEX = ("type", "entity_id", "scope", "scope_id")
+_CHAMP_CHIFFRE = "contenu_contact_chiffre"
+
+
+def _chiffrer_charge_contact(payload: dict[str, Any]) -> dict[str, Any]:
+    if payload.get("type") != "contact":
+        return payload
+    champs_publics = {cle: payload[cle] for cle in _CHAMPS_INDEX if cle in payload}
+    champs_prives = {cle: valeur for cle, valeur in payload.items() if cle not in champs_publics}
+    if set(champs_prives) == {_CHAMP_CHIFFRE}:
+        return payload
+    contenu = get_encryption_service().encrypt(json.dumps(champs_prives, ensure_ascii=False))
+    return {**champs_publics, _CHAMP_CHIFFRE: contenu}
 
 
 def _projets_des_contacts() -> dict[str, list[str]]:
@@ -157,8 +175,13 @@ class QdrantService:
                     "Ferme toutes les instances de THÉRÈSE, supprime "
                     f"le fichier {qdrant_dir / '.lock'} et réessaie."
                 ) from e
-        self._ensure_collection()
-        self.promouvoir_contacts_conversation()
+        try:
+            self._ensure_collection()
+            self._chiffrer_anciens_contacts(qdrant_dir)
+            self.promouvoir_contacts_conversation()
+        except Exception:
+            self.close()
+            raise
         self._initialized = True
         logger.info("Qdrant initialized successfully")
 
@@ -178,6 +201,43 @@ class QdrantService:
                 ),
             )
             logger.info(f"Collection {collection_name} created")
+
+    def _chiffrer_anciens_contacts(self, dossier: Path) -> None:
+        """Réécrit les charges existantes et compacte le stockage embarqué."""
+        collection = settings.qdrant_collection
+        stockage = dossier / "collection" / collection / "storage.sqlite"
+        temoin = stockage.with_name(".charges-contacts-chiffrees-v1")
+        if not stockage.is_file() or temoin.is_file():
+            return
+
+        filtre = Filter(must=[FieldCondition(key="type", match=MatchValue(value="contact"))])
+        offset = None
+        while True:
+            points, offset = self.client.scroll(
+                collection_name=collection, scroll_filter=filtre,
+                limit=128, offset=offset, with_payload=True,
+            )
+            for point in points:
+                ancien = point.payload or {}
+                protege = _chiffrer_charge_contact(ancien)
+                if protege != ancien:
+                    self.client.overwrite_payload(
+                        collection_name=collection, payload=protege, points=[point.id],
+                    )
+            if offset is None:
+                break
+
+        # Les pages libres peuvent encore contenir d'anciennes coordonnées.
+        # Fermer le client embarqué libère sa connexion avant la compaction.
+        self.close()
+        try:
+            with closing(sqlite3.connect(stockage, timeout=1.0)) as connexion:
+                connexion.execute("VACUUM")
+            temoin.touch()
+        except (sqlite3.OperationalError, OSError) as exc:
+            # Sans témoin, le prochain démarrage retente la compaction.
+            logger.warning("Compaction de l’index des contacts reportée : %s", exc)
+        self._client = QdrantClient(path=str(dossier))
 
     def promouvoir_contacts_conversation(self) -> None:
         """R1-2 : même migration que SQL, sans réencoder les fiches."""
@@ -229,12 +289,12 @@ class QdrantService:
         point_id = str(uuid4())
         embedding = embed_text(text)
 
-        payload = {
+        payload = _chiffrer_charge_contact({
             "text": text,
             "type": memory_type,
             "entity_id": entity_id,
             **(metadata or {}),
-        }
+        })
 
         self.client.upsert(
             collection_name=settings.qdrant_collection,
@@ -275,12 +335,12 @@ class QdrantService:
             point_id = str(uuid4())
             point_ids.append(point_id)
 
-            payload = {
+            payload = _chiffrer_charge_contact({
                 "text": item["text"],
                 "type": item["memory_type"],
                 "entity_id": item["entity_id"],
                 **(item.get("metadata") or {}),
-            }
+            })
 
             points.append(
                 PointStruct(
@@ -445,23 +505,29 @@ class QdrantService:
             score_threshold=score_threshold,
         ).points
 
-        return [
-            {
+        souvenirs = []
+        for hit in results:
+            payload = dict(hit.payload or {})
+            if payload.get("type") == "contact" and _CHAMP_CHIFFRE in payload:
+                try:
+                    contenu = get_encryption_service().decrypt(payload.pop(_CHAMP_CHIFFRE))
+                    payload.update(json.loads(contenu))
+                except (InvalidToken, ValueError, TypeError):
+                    logger.warning("Une fiche indexée est illisible et a été écartée.")
+                    continue
+            souvenirs.append({
                 "id": str(hit.id),
                 "score": hit.score,
-                "text": hit.payload.get("text") if hit.payload else None,
-                "type": hit.payload.get("type") if hit.payload else None,
-                "entity_id": hit.payload.get("entity_id") if hit.payload else None,
-                "scope": hit.payload.get("scope") if hit.payload else None,
-                "scope_id": hit.payload.get("scope_id") if hit.payload else None,
+                "text": payload.get("text"),
+                "type": payload.get("type"),
+                "entity_id": payload.get("entity_id"),
+                "scope": payload.get("scope"),
+                "scope_id": payload.get("scope_id"),
                 "metadata": {
-                    k: v
-                    for k, v in (hit.payload or {}).items()
-                    if k not in ("text", "type", "entity_id", "scope", "scope_id")
+                    k: v for k, v in payload.items() if k != "text" and k not in _CHAMPS_INDEX
                 },
-            }
-            for hit in results
-        ]
+            })
+        return souvenirs
 
     def rechercher_contenu_fichiers(
         self, query: str, limite: int = 200, *, scope: str | None = None,
