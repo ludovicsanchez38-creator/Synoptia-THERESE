@@ -449,7 +449,7 @@ def sonde_imap_hors_reseau(request, monkeypatch):
     async def _ok(self):
         # Même contrat que la vraie méthode (revue COCO 0.68.0 : la fixture
         # répondait `ok` et masquait la clé `success` lue par la route).
-        return {"success": True, "imap_ok": True, "smtp_ok": True, "message": "Connexion IMAP et SMTP reussie"}
+        return {"success": True, "imap_ok": True, "smtp_ok": True, "message": "Connexion IMAP et SMTP réussie"}
 
     monkeypatch.setattr(module.ImapSmtpProvider, "test_connection_details", _ok)
     yield

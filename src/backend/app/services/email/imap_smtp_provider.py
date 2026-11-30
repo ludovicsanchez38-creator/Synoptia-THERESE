@@ -1020,7 +1020,7 @@ class ImapSmtpProvider(EmailProvider):
 
         success = imap_result["ok"] and smtp_result["ok"]
         if success:
-            message = "Connexion IMAP et SMTP reussie"
+            message = "Connexion IMAP et SMTP réussie"
         else:
             parts = []
             if not imap_result["ok"]:

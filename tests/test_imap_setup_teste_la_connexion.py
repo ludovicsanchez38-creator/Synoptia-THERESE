@@ -4,6 +4,8 @@ d'enregistrer, et une panne dit pourquoi."""
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from sqlalchemy import func, select
 
@@ -48,8 +50,6 @@ async def test_la_vraie_sonde_qui_reussit_enregistre_le_compte(client, monkeypat
     """Revue COCO 0.68.0 (P1) : la route lisait `verdict["ok"]` alors que la vraie
     `test_connection_details()` répond `success` (+ `imap_ok`, `smtp_ok`). Tout compte
     IMAP valide sortait en 400 ; la fixture de test masquait le contrat."""
-    from unittest.mock import AsyncMock, patch
-
     from app.services.email import imap_smtp_provider as module
 
     with patch.object(module.ImapSmtpProvider, "_connect_mailbox"), patch(
@@ -59,3 +59,22 @@ async def test_la_vraie_sonde_qui_reussit_enregistre_le_compte(client, monkeypat
         reponse = await client.post("/api/email/auth/imap-setup", json=CORPS)
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["provider"] == "imap"
+
+
+@pytest.mark.imap_reel
+@pytest.mark.asyncio
+async def test_le_libelle_de_la_sonde_reussie_est_accentue(client):
+    from app.services.email import imap_smtp_provider as module
+
+    with patch.object(module.ImapSmtpProvider, "_connect_mailbox"), patch.object(
+        module.aiosmtplib, "SMTP", return_value=AsyncMock()
+    ):
+        reponse = await client.post("/api/email/auth/test-connection", json=CORPS)
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json() == {
+        "success": True,
+        "imap_ok": True,
+        "smtp_ok": True,
+        "message": "Connexion IMAP et SMTP réussie",
+    }
