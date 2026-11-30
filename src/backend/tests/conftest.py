@@ -17,6 +17,8 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
+from keyring import set_keyring
+from keyring.backends.fail import Keyring as TrousseauNeutralise
 from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
@@ -37,6 +39,9 @@ os.environ["THERESE_ENV"] = "test"
 os.environ["THERESE_DB_PATH"] = ":memory:"
 os.environ["THERESE_SKIP_SERVICES"] = "1"
 os.environ["THERESE_SONDE_CATALOGUE"] = "off"
+# Cette collecte autonome doit aussi neutraliser le backend hérité ou déjà chargé.
+os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.fail.Keyring"
+set_keyring(TrousseauNeutralise())
 # Isolation des donnees : ne JAMAIS toucher la base reelle de l'utilisateur.
 # `setdefault` respecte l'override de la suite complete et de la CI.
 os.environ.setdefault("THERESE_DATA_DIR", tempfile.mkdtemp(prefix="therese-backend-test-"))
