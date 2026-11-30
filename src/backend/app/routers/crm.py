@@ -66,6 +66,7 @@ from app.services.meeting_notes import liens
 from app.services.notes_crm import (
     SaisieNoteRendezVous,
     enregistrer_note_datee,
+    jour_chronologique_activite,
     metadonnees_note_datee,
 )
 from app.services.oauth import (
@@ -180,7 +181,9 @@ async def list_activities(
         statement = statement.where(func.json_extract(extra_json, '$.calendar_event_id') == calendar_event_id,
             func.json_extract(extra_json, '$.calendar_id') == calendar_id)
     # Ordre anti-chronologique
-    statement = statement.order_by(Activity.created_at.desc())
+    statement = statement.order_by(
+        jour_chronologique_activite().desc(), col(Activity.created_at).desc(), col(Activity.id),
+    )
 
     # Pagination
     statement = statement.offset(skip).limit(limit)

@@ -34,11 +34,11 @@ from app.services.contexte_execution import ContexteExecution
 from app.services.crm_utils import DEFINITIONS_ETAPES, libelle_d_etape
 from app.services.meeting_notes import liens
 from app.services.memory_card_tools import MEMORY_CARD_TOOL
-from app.services.notes_crm import metadonnees_note_datee
+from app.services.notes_crm import jour_chronologique_activite, metadonnees_note_datee
 from app.services.qdrant import get_qdrant_service
 from sqlalchemy import case, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import col, select
 
 logger = logging.getLogger(__name__)
 
@@ -914,10 +914,11 @@ async def fiche_selon_le_contrat(
     """
     # Les traces EN VIGUEUR d'abord : sinon quelques annulees remplissent la
     # fenetre de cinq et chassent la correction qui compte.
+    ordre = jour_chronologique_activite().desc(), col(Activity.created_at).desc(), col(Activity.id)
     en_vigueur = await session.execute(
         select(Activity)
         .where(Activity.contact_id == contact.id, Activity.statut == "en_vigueur")
-        .order_by(Activity.created_at.desc())
+        .order_by(*ordre)
         .limit(5)
     )
     activites = list(en_vigueur.scalars().all())
@@ -925,7 +926,7 @@ async def fiche_selon_le_contrat(
         annulees = await session.execute(
             select(Activity)
             .where(Activity.contact_id == contact.id, Activity.statut == "annulee")
-            .order_by(Activity.created_at.desc())
+            .order_by(*ordre)
             .limit(5 - len(activites))
         )
         activites.extend(annulees.scalars().all())
@@ -1076,7 +1077,8 @@ CONSIGNE_DE_LECTURE = (
     "etat_courant est ce que l'application a REELLEMENT enregistre. traces est "
     "ce qui a ete ecrit a un moment donne, sans garantie d'actualite. "
     "N'affirme QUE ce qui est dans etat_courant. S'il est vide, dis que tu n'as "
-    "pas d'etat enregistre et cite les traces en les datant. Si deux traces sont "
+    "pas d'etat enregistre et cite les traces en les datant. Pour une note datee, "
+    "date_metier indique le jour de l'echange. Si deux traces sont "
     "contradictoires, dis-le et ne tranche pas : la plus recente n'a pas "
     "forcement raison. Une trace de statut annulee a ete retiree par son "
     "auteur : ne t'appuie JAMAIS dessus, mentionne-la seulement pour "

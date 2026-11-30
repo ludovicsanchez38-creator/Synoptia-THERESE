@@ -16,7 +16,9 @@ from pydantic import (
     StringConstraints,
     field_validator,
 )
+from sqlalchemy import case, func
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import col, select
 
 _DATE_CIVILE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -100,6 +102,20 @@ def metadonnees_note_datee(extra: dict[str, Any]) -> dict[str, Any]:
     except ValueError:
         return {}
     return {"date_metier": date_metier, "prochaines_etapes": etapes}
+
+
+def jour_chronologique_activite() -> ColumnElement[str]:
+    """Jour de l’échange pour une note datée, jour de saisie pour les autres activités."""
+    donnees = col(Activity.extra_data)
+    extra = case((func.json_valid(donnees), donnees), else_="{}")
+    jour_note = func.json_extract(extra, "$.note_datee.date_metier")
+    note_datee = (
+        (col(Activity.type) == "note")
+        & (func.json_type(extra, "$.note_datee.prochaines_etapes") == "array")
+        & jour_note.between("0001-01-01", "9999-12-31")
+        & (jour_note == func.date(jour_note, "+0 days"))
+    )
+    return case((note_datee, jour_note), else_=func.date(col(Activity.created_at)))
 
 
 async def enregistrer_note_datee(
