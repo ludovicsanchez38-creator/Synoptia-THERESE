@@ -1,0 +1,142 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { formatMessageFromResponse } from '../../hooks/useConversationSync';
+import { useChatStore } from '../../stores/chatStore';
+import { usePanelStore } from '../../stores/panelStore';
+import { useStatusStore } from '../../stores/statusStore';
+import { ChatInput } from './ChatInput';
+import { MessageBubble } from './MessageBubble';
+
+const api = vi.hoisted(() => ({
+  etatSync: vi.fn(),
+  getLLMConfig: vi.fn(),
+  previsualiserDossierProjet: vi.fn(),
+  streamMessage: vi.fn(),
+}));
+
+vi.mock('../../services/api', () => ({
+  ...api,
+  ApiError: class ApiError extends Error { status = 500; },
+}));
+vi.mock('../../hooks/useAutosave', () => ({
+  useAutosave: () => ({
+    saveDraft: vi.fn(), restoreDraft: vi.fn(() => ''), clearDraft: vi.fn(), lastSavedAt: null,
+  }),
+}));
+vi.mock('../../hooks/useFileDrop', () => ({ useFileDrop: () => ({ isDragging: false }) }));
+vi.mock('./SlashCommandsMenu', () => ({
+  SlashCommandsMenu: () => null, detectSlashCommand: () => false,
+}));
+vi.mock('./ActionChips', () => ({ ActionChips: () => null }));
+vi.mock('../files/DropZone', () => ({ InlineDropZone: () => null, FileChip: () => null }));
+vi.mock('./VoiceDictationButton', () => ({ VoiceDictationButton: () => null }));
+
+async function* reponseFictive() {
+  yield { type: 'text', content: 'Voici les mesures relevées.' };
+  yield {
+    type: 'done', content: '', conversation_id: 'conversation-pompes', message_id: 'bilan',
+    references_dossier: ['atelier/mesures.txt'],
+  };
+}
+
+async function afficherApercu() {
+  render(<ChatInput />);
+  const champ = screen.getByTestId('chat-message-input');
+  fireEvent.change(champ, { target: { value: 'Résume les mesures du dossier.' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Analyser le dossier du projet' }));
+  const dialogue = await screen.findByRole('dialog', { name: 'Fichiers du dossier à analyser' });
+  return { champ, dialogue };
+}
+
+describe('Analyse du dossier déjà rattaché à un projet', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.etatSync.mockResolvedValue({
+      racine: '/documents-fictifs/projet-pompes', generation: 1, dernier_plan: null, run: null,
+    });
+    api.getLLMConfig.mockResolvedValue({
+      provider: 'ollama', model: 'gemma4-tia:latest', available_models: [], available: true,
+    });
+    api.previsualiserDossierProjet.mockResolvedValue({
+      id: 'lot-pompes',
+      lus: [{ chemin: 'atelier/mesures.txt', format: 'txt', octets: 32 }],
+      ignores: [{ chemin: 'export.zzz', format: 'zzz', octets: 16, motif: 'Format non pris en charge' }],
+      octets_lus: 32,
+      fournisseur: 'ollama',
+      modele: 'gemma4-tia:latest',
+      adresse: 'http://127.0.0.1:18508',
+      destination: null,
+      inventaire_partiel: false,
+    });
+    api.streamMessage.mockImplementation(reponseFictive);
+    useStatusStore.setState({ connectionState: 'connected' });
+    usePanelStore.setState({ showSettings: false, requestedSettingsTab: null });
+    useChatStore.setState({
+      conversations: [{
+        id: 'conversation-pompes', title: 'Pompes', projectId: 'projet-pompes',
+        memoryScope: 'project', messages: [], synced: true,
+        createdAt: new Date(), updatedAt: new Date(),
+      }],
+      currentConversationId: 'conversation-pompes', isStreaming: false, queuedPrompt: null,
+    });
+  });
+
+  it('présente le lot et garde le brouillon en cas d’annulation', async () => {
+    const { champ, dialogue } = await afficherApercu();
+
+    expect(dialogue).toHaveTextContent('atelier/mesures.txt');
+    expect(dialogue).toHaveTextContent('32 octets');
+    expect(dialogue).toHaveTextContent('export.zzz');
+    expect(dialogue).toHaveTextContent('Format non pris en charge');
+    expect(dialogue).toHaveTextContent('gemma4-tia:latest');
+    expect(dialogue).toHaveTextContent('http://127.0.0.1:18508');
+    expect(api.streamMessage).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialogue).getByRole('button', { name: 'Annuler' }));
+    await waitFor(() => expect(dialogue).not.toBeInTheDocument());
+    expect(champ).toHaveValue('Résume les mesures du dossier.');
+    expect(api.streamMessage).not.toHaveBeenCalled();
+  });
+
+  it('envoie une seule fois après confirmation, même avec un modèle local', async () => {
+    const { dialogue } = await afficherApercu();
+
+    expect(api.streamMessage).not.toHaveBeenCalled();
+    fireEvent.click(within(dialogue).getByRole('button', { name: 'Confirmer et envoyer' }));
+
+    await waitFor(() => expect(api.streamMessage).toHaveBeenCalledTimes(1));
+    expect(api.streamMessage.mock.calls[0][0]).toMatchObject({
+      conversation_id: 'conversation-pompes',
+      dossier_apercu_id: 'lot-pompes',
+      dossier_confirme: true,
+      message: 'Résume les mesures du dossier.',
+    });
+    await waitFor(() => {
+      const reponse = useChatStore.getState().currentConversation()?.messages.at(-1);
+      expect(reponse?.referencesDossier).toEqual(['atelier/mesures.txt']);
+    });
+  });
+
+  it('affiche les chemins relatifs des sources en rouvrant la réponse', () => {
+    const message = formatMessageFromResponse({
+      id: 'bilan',
+      conversation_id: 'conversation-pompes',
+      role: 'assistant',
+      content: 'Voici les mesures relevées.',
+      created_at: '2026-12-01T10:00:00Z',
+      model: null,
+      tokens_in: null,
+      tokens_out: null,
+      extra_data: JSON.stringify({
+        references_dossier: ['atelier/mesures.txt', 'bureau/mesures.txt'],
+        provenance_documents: 'documents',
+      }),
+    });
+    render(<MessageBubble message={message} />);
+
+    expect(screen.getByText('Voici les mesures relevées.')).toBeInTheDocument();
+    expect(screen.getByText('atelier/mesures.txt')).toBeInTheDocument();
+    expect(screen.getByText('bureau/mesures.txt')).toBeInTheDocument();
+  });
+});

@@ -633,6 +633,16 @@ export const MessageBubble = memo(function MessageBubble({
 
         {message.memoryReceipts?.map(r => <div key={`${r.id}:${r.version}`} className="mt-2"><MemoryReceipt id={r.id} /></div>)}
         {message.memoryUsed?.filter(id => !message.memoryReceipts?.some(r => r.id === id)).map(id => <div key={id} className="mt-2"><MemoryReceipt id={id} used /></div>)}
+        {!!message.referencesDossier?.length && !message.isStreaming && (
+          <div className="mt-3 rounded-md border border-border bg-surface/60 px-3 py-2 text-sm">
+            <p className="mb-1 text-xs font-semibold text-text-muted">Fichiers sources du dossier</p>
+            <ul className="space-y-1">
+              {message.referencesDossier.map((chemin) => (
+                <li key={chemin} className="break-all text-text">{chemin}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {message.webSources && message.webSources.length > 0 && !message.isStreaming && (
           <div className="mt-3 rounded-md w-full max-w-sm bg-surface/60 border border-border overflow-hidden">
             <p className="px-3 pt-2.5 text-xs font-semibold uppercase tracking-wide text-accent-cyan-ink">

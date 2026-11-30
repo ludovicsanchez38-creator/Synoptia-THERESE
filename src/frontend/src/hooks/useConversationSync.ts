@@ -35,6 +35,7 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
   let contexte: Message['contexte'];
   let memoryReceipts: Message['memoryReceipts'];
   let memoryUsed: string[] | undefined;
+  let referencesDossier: string[] | undefined;
   let imageId: string | undefined;
   // Revue Soso : le frontend doit savoir qu'un message portait des pièces
   // jointes. Sans cela, une conversation rechargée ignore que le backend va
@@ -57,6 +58,9 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
         hasAttachments = Array.isArray(parsed.attachments) && parsed.attachments.length > 0;
         // Tour 11 : avis système conservés à part, jamais dans le contenu.
         if (Array.isArray(parsed.avis)) avis = parsed.avis.filter((a: unknown): a is string => typeof a === 'string');
+        if (Array.isArray(parsed.references_dossier)) {
+          referencesDossier = parsed.references_dossier.filter((chemin: unknown): chemin is string => typeof chemin === 'string');
+        }
         if (Array.isArray(parsed.sources)) {
           webSources = parsed.sources as NonNullable<Message['webSources']>;
         }
@@ -94,6 +98,7 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
       ? { skillFile: skillFiles[0], skillFiles }
       : {}),
     ...(webSources.length > 0 ? { webSources } : {}),
+    ...(referencesDossier?.length ? { referencesDossier } : {}),
     ...(contexte ? { contexte } : {}),
     ...(avis.length > 0 ? { avis } : {}),
   };

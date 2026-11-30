@@ -63,6 +63,7 @@ import {
 import { VoiceDictationButton } from './VoiceDictationButton';
 import { useAccessibilityStore } from '../../stores/accessibilityStore';
 import { Spinner } from '../ui/Spinner';
+import { DossierProjetChat, type AccordDossier } from './DossierProjetChat';
 
 const MIN_ROWS = 2;
 const MAX_ROWS = 12;
@@ -88,6 +89,7 @@ interface RepriseFournisseur {
 interface PendingCloudConsent {
   memoryOrigin?: string;
   action: 'message' | 'deep-research';
+  dossier?: AccordDossier;
   // Revue Soso : la finalité fait partie de la demande. Un accord donné pour
   // les messages ne vaut pas pour l'envoi de documents.
   purpose: CloudPurpose;
@@ -601,14 +603,19 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     if (cible) zone.setSelectionRange(cible.debut, cible.fin);
   }, [input, variablesPreview]);
 
-  const sendMessage = useCallback(async () => {
+  const sendMessage = useCallback(async (dossier?: AccordDossier) => {
     const trimmed = input.trim();
+    if (dossier && (
+      isStreaming || attachedFiles.length > 0
+      || dossier.conversationId !== useChatStore.getState().currentConversationId
+      || (textareaRef.current?.value ?? input) !== dossier.brouillon
+    )) return;
     if (!trimmed || isOffline || modelAvailable !== true) return;
     if (attachedFiles.some((file) => file.indexStatus !== 'ready')) return;
     if (repriseActive && Date.now() < repriseActive.disponibleÀ) return;
 
     // Detection {{action: agent_id}} -> rediriger vers le panneau Actions
-    const actionMatch = trimmed.match(/\{\{action\s*:\s*([a-zA-Z0-9_-]+)\s*\}\}/i);
+    const actionMatch = dossier ? null : trimmed.match(/\{\{action\s*:\s*([a-zA-Z0-9_-]+)\s*\}\}/i);
     if (actionMatch) {
       const agentId = actionMatch[1];
       const actionsStore = useActionsStore.getState();
@@ -668,11 +675,11 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     // modèle (même motif que le moteur, FILE_COMMAND_PATTERN) : c'est un envoi
     // de document, pas un simple message.
     const COMMANDE_DE_FICHIER = /^\/(fichier|analyse)\s+\S/im;
-    let commandeDeFichier = COMMANDE_DE_FICHIER.test(trimmed);
+    let commandeDeFichier = !dossier && COMMANDE_DE_FICHIER.test(trimmed);
     // B-1530 : le moteur remplace les variables AVANT de lire les commandes ;
     // une variable qui porte « /fichier … » contournait l'accord. On teste
     // aussi le texte tel qu'il partira ; aperçu indisponible = texte saisi.
-    if (!commandeDeFichier && hasVariableTokens(trimmed)) {
+    if (!dossier && !commandeDeFichier && hasVariableTokens(trimmed)) {
       try {
         commandeDeFichier = COMMANDE_DE_FICHIER.test((await previewVariables(trimmed)).resolved ?? '');
       } catch {
@@ -680,7 +687,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       }
     }
     const finaliteCloud: CloudPurpose =
-      attachedFiles.length > 0 || commandeDeFichier
+      dossier || attachedFiles.length > 0 || commandeDeFichier
         ? 'documents'
         : 'llm';
     // B-1158 : l'accord porte sur la destination réelle ; un modèle Ollama
@@ -693,10 +700,16 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     ) {
       setPendingCloudConsent({
         action: 'message',
+        dossier,
+        ...(dossier ? { memoryOrigin: `${currentProvider}:${currentModel}` } : {}),
         purpose: finaliteCloud,
         provider: destinationMessage,
         providerLabel: consentLabel || libelleDuFournisseur(destinationMessage),
-        dataCategories: [
+        dataCategories: dossier ? [
+          'ton message et les passages pertinents de cette conversation',
+          'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
+          'le texte extrait des fichiers du dossier que tu as confirmés pour cet envoi',
+        ] : [
           ...responseDataCategories(true),
           'tes fiches mémoire utiles, renvoyées avec chaque échange où la mémoire est activée',
           MEMORY_CARDS_CATEGORY,
@@ -716,7 +729,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     const repriseMemoire = repriseMemoireRef.current?.message === trimmed
       && repriseMemoireRef.current.conversationId === useChatStore.getState().currentConversationId
       ? repriseMemoireRef.current : null;
-    const reprise = repriseMemoire ?? (repriseActive?.conversationId === useChatStore.getState().currentConversationId
+    const reprise = dossier ? null : repriseMemoire ?? (repriseActive?.conversationId === useChatStore.getState().currentConversationId
       ? repriseActive : null);
     // Close slash menu if open
     setShowSlashMenu(false);
@@ -832,6 +845,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         syncedConversationId = await assurerConversationPersistee(idCourant);
       }
 
+      if (dossier && syncedConversationId !== dossier.conversationId) return;
+
       // Stream response from backend (inclure skill_id si provient des guided prompts)
       const controller = new AbortController();
       abortRef.current = controller;
@@ -840,12 +855,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       const stream = streamMessage({
         message: trimmed,
         conversation_id: syncedConversationId || undefined,
-        include_memory: includeMemory,
-        memory_card_grants: memoryCardGrantsForRequest(),
+        include_memory: dossier ? false : includeMemory,
+        memory_card_grants: dossier ? [] : memoryCardGrantsForRequest(),
         memory_card_purpose: finaliteCloud,
         ...(reprise ? { resume_message_id: reprise.id } : {}),
         stream: true,
-        ...(pendingSkillId && { skill_id: pendingSkillId }),
+        ...(!dossier && pendingSkillId && { skill_id: pendingSkillId }),
+        ...(dossier && { dossier_apercu_id: dossier.id, dossier_confirme: true, disable_tools: true }),
         ...(filePaths && { file_paths: filePaths }),
         // Finding 1-2 (30/08) : le compte / l'agenda de l'écran. Sans eux
         // le backend refuse s'il y en a plusieurs, plutôt que de parler au
@@ -983,9 +999,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           // On affiche une carte de confirmation ; rien n'est exécuté sans clic.
           useToolConfirmationStore.getState().add(chunk.confirmation);
         } else if (chunk.type === 'done') {
-          if (chunk.memory_used?.length) {
+          if (chunk.memory_used?.length || chunk.references_dossier?.length) {
             const courant = useChatStore.getState().currentConversation()?.messages.find(m => m.id === assistantMessageId);
-            updateMessage(assistantMessageId, courant?.content ?? accumulatedContent, { memoryUsed: chunk.memory_used, isStreaming: true });
+            updateMessage(assistantMessageId, courant?.content ?? accumulatedContent, {
+              ...(chunk.memory_used?.length ? { memoryUsed: chunk.memory_used } : {}),
+              ...(chunk.references_dossier?.length ? { referencesDossier: chunk.references_dossier } : {}),
+              isStreaming: true,
+            });
           }
           // Store usage and uncertainty metadata (US-ESC-02, US-ESC-01)
           if (chunk.usage || chunk.uncertainty || chunk.contexte) {
@@ -1004,7 +1024,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             message: chunk.content || 'Avertissement de plafond.',
           });
         } else if (chunk.type === 'error') {
-          if (chunk.message_id && chunk.conversation_id && typeof chunk.retry_after_seconds === 'number') {
+          if (!dossier && chunk.message_id && chunk.conversation_id && typeof chunk.retry_after_seconds === 'number') {
             const délai = Math.min(chunk.retry_after_seconds, 2_147_483) * 1000;
             refusFournisseur = {
               id: chunk.message_id, conversationId: chunk.conversation_id, message: trimmed,
@@ -1070,9 +1090,11 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         }
 
         // B-1395 : une coupure du flux ne montre plus le texte brut du navigateur.
-        const errorMessage = isConversationGhost
-          ? "La conversation n'existait plus sur le serveur. Un nouveau chat a été créé automatiquement. Tu peux renvoyer ton message."
-          : messageDErreurDuFlux(error);
+        const errorMessage = dossier && error instanceof ApiError && error.status === 409
+          ? error.message
+          : isConversationGhost
+            ? "La conversation n'existait plus sur le serveur. Un nouveau chat a été créé automatiquement. Tu peux renvoyer ton message."
+            : messageDErreurDuFlux(error);
 
         // Update the placeholder message with error
         if (assistantMessageId) updateMessage(assistantMessageId, errorMessage);
@@ -1232,10 +1254,10 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     );
     cloudConsentGrantedRef.current =
       `${pendingCloudConsent.purpose}:${pendingCloudConsent.provider}`;
-    const action = pendingCloudConsent.action;
+    const { action, dossier } = pendingCloudConsent;
     setPendingCloudConsent(null);
     window.setTimeout(() => {
-      if (action === 'message') void sendMessageRef.current();
+      if (action === 'message') void sendMessageRef.current(dossier);
       else void deepResearchRef.current();
     }, 0);
   }, [destinationAccord, currentProvider, currentModel, pendingCloudConsent]);
@@ -1414,6 +1436,11 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     }
   }, [initialPrompt, onInitialPromptConsumed]);
 
+  const conversationDossier = currentConversation();
+  const projetDossier = conversationDossier?.memoryScope === 'project'
+    ? conversationDossier.projectId
+    : null;
+
   return (
     // B-1437 : repère du bord haut du composeur, pour la carte de confirmation.
     <div className="p-4 relative" data-zone-composeur="">
@@ -1557,6 +1584,19 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           inconnues={variablesPreview.unknown}
           onEnregistre={() => { void rafraichirApercu(input); }}
           onFermer={() => { setFormulaireVariablesOuvert(false); textareaRef.current?.focus(); }}
+        />
+      )}
+
+      {projetDossier && currentConversationId && conversationDossier?.synced && (
+        <DossierProjetChat
+          key={`${projetDossier}:${currentConversationId}`}
+          projectId={projetDossier}
+          conversationId={currentConversationId}
+          brouillon={input}
+          modele={currentModel}
+          destination={`${destinationAccord}:${currentModel}:${consentLabel}`}
+          indisponible={isDisabled || isStreaming || attachedFiles.length > 0}
+          onConfirmer={(accord) => void sendMessage(accord)}
         />
       )}
 
@@ -1819,7 +1859,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           size="icon"
           data-testid="chat-send-btn"
           className="h-11 w-11 flex-shrink-0"
-          onClick={sendMessage}
+          onClick={() => void sendMessage()}
           disabled={isDisabled || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
           title={isStreaming ? 'Envoyer en file d\'attente' : 'Envoyer (↵)'}
           aria-label={isStreaming ? 'Mettre le message en file d’attente' : 'Envoyer le message'}
@@ -1831,7 +1871,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       {repriseActive && !isStreaming && (
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-elevated px-3 py-2">
           <p role="status" className="min-w-0 flex-1 text-sm text-text">{repriseActive.explication}</p>
-          <button type="button" onClick={sendMessage}
+          <button type="button" onClick={() => void sendMessage()}
             disabled={isDisabled || Boolean(repriseActive.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
             className="min-h-11 rounded-sm border border-border px-2 text-sm font-semibold text-text disabled:opacity-50">
             Relancer la réponse

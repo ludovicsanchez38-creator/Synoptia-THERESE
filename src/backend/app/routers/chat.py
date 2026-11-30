@@ -31,6 +31,7 @@ from app.models.schemas import (
     MessageResponse,
     StreamChunk,
 )
+from app.services import dossier_projet
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -74,7 +75,12 @@ from app.services.provenance_documents import (
     memoriser_provenance,
     reprendre_messages_differes,
 )
-from app.services.providers.base import CacheAnthropic, LLMProvider, message_fournisseur_pour_ecran
+from app.services.providers.base import (
+    CacheAnthropic,
+    LLMConfig,
+    LLMProvider,
+    message_fournisseur_pour_ecran,
+)
 from app.services.qdrant import get_qdrant_service
 from app.services.skills.base import SkillExecuteRequest
 from app.services.slash_commands import (
@@ -115,8 +121,10 @@ from starlette.concurrency import run_in_threadpool
 logger = logging.getLogger(__name__)
 
 
-def _attribution(llm_service: Any) -> tuple[str, str]:
+def _attribution(llm_service: Any, configuration: LLMConfig | None = None) -> tuple[str, str]:
     """Fournisseur et modèle réels, y compris sur un faux LLM de test."""
+    if configuration is not None:
+        return configuration.provider.value, configuration.model
     methode = getattr(llm_service, "attribution", None)
     if callable(methode):
         resultat = methode()
@@ -1513,7 +1521,9 @@ def _controle_du_prompt(llm_service: Any, contexte: Any, jetons: int | None = No
 
     Un faux sans configuration n'a pas de modèle à tarifer : on ne refuse pas.
     """
-    config = getattr(llm_service, "config", None)
+    config = getattr(contexte, "config_dossier", None)
+    if not isinstance(config, LLMConfig):
+        config = getattr(llm_service, "config", None)
     if config is None:
         return {"allowed": True, "warnings": [], "errors": []}
     verdict: dict[str, Any] = get_token_tracker().check_limits(
@@ -1780,6 +1790,20 @@ def _memoriser_contexte(message: Message, bilan: dict[str, int]) -> None:
     message.extra_data = json.dumps(donnees)
 
 
+@router.post("/conversations/{conversation_id}/dossier/apercu")
+async def previsualiser_dossier_projet(
+    conversation_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> dossier_projet.ApercuDossier:
+    conversation = await session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(404, "Conversation not found")
+    try:
+        return await dossier_projet.previsualiser(conversation, copy(get_llm_service().config))
+    except dossier_projet.DossierIndisponible as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.post("/send")
 async def send_message(
     request: ChatRequest,
@@ -1813,6 +1837,10 @@ async def send_message(
             for m in sources_rfc
         ]
 
+    analyse_dossier = request.dossier_apercu_id is not None or request.dossier_confirme
+    if analyse_dossier and not request.conversation_id:
+        raise HTTPException(409, "Ouvre la conversation du projet et refais l’aperçu du dossier.")
+
     # Get or create conversation
     if request.conversation_id:
         result = await session.execute(
@@ -1825,6 +1853,24 @@ async def send_message(
         conversation = Conversation(title="Création de commande" if rfc_origine != "sans_document" else request.message[:50])
         session.add(conversation)
         await session.flush()
+
+    dossier: dossier_projet.DossierConfirme | None = None
+    if analyse_dossier:
+        from app.services.memory_card_context import documents_autorises
+
+        if not request.dossier_apercu_id or not request.dossier_confirme:
+            raise HTTPException(409, "Confirme les fichiers du dossier avant de les envoyer.")
+        if request.file_paths or request.skill_id or request.resume_message_id or request.rfc_source_ids:
+            raise HTTPException(409, "Envoie l’analyse du dossier séparément des pièces, reprises et actions.")
+        config_dossier = copy(get_llm_service().config)
+        if not documents_autorises(config_dossier, None):
+            raise HTTPException(409, "Autorise les documents pour ce fournisseur, puis refais l’aperçu.")
+        try:
+            dossier = await dossier_projet.confirmer(conversation, request.dossier_apercu_id, config_dossier)
+        except dossier_projet.AccordDossierInvalide as exc:
+            raise HTTPException(409, "Cet aperçu n’est plus valable. Refais l’aperçu du dossier.") from exc
+        request.include_memory = False
+        request.disable_tools = True
 
     reprise = None
     if request.resume_message_id:
@@ -1902,7 +1948,7 @@ async def send_message(
     # composé UNIQUEMENT de `{action: ...}` s'exécute localement, ZÉRO appel
     # LLM. Action inconnue -> réponse locale listant l'allowlist, jamais
     # transmise au modèle. Un message ordinaire poursuit le flux inchangé.
-    parsed_action = parse_action_message(request.message)
+    parsed_action = None if dossier else parse_action_message(request.message)
     produce_prompt: str | None = None
     if parsed_action is not None and parsed_action.kind == "produce":
         # Tranche 1b : production de fichier déterministe. Le skill est FORCÉ
@@ -2037,7 +2083,7 @@ async def send_message(
     # Court-circuit déterministe : /contact et /projet s'exécutent sans LLM ;
     # /rdv et la conversion Excel préparent une écriture soumise à confirmation.
     # Branche produire : aucun parseur ne retouche le message (tranche 0b).
-    parsed_cmd = None if produce_prompt is not None else parse_slash_command(request.message)
+    parsed_cmd = None if dossier or produce_prompt is not None else parse_slash_command(request.message)
     command_outcome = None
     if parsed_cmd is not None:
         cmd_name, cmd_rest = parsed_cmd
@@ -2130,10 +2176,9 @@ async def send_message(
         # LLM, et il n'est JAMAIS re-scanné par les directives inline.
         llm_user_message = produce_prompt
         cleaned_message, inline_cmds = request.message, []
-    elif request.rfc_source_ids:
-        # Tour 7 : une reprise RFC n'exécute aucune directive en ligne. Le
-        # mini-chat n'écrit rien ; un modèle de commande peut citer
-        # `[contact: …]` sans que ce soit une demande.
+    elif dossier or request.rfc_source_ids:
+        # Le dossier et le mini-chat traitent le texte comme une demande de
+        # lecture. Une directive citée n’exécute aucun geste dans THÉRÈSE.
         cleaned_message, inline_cmds = request.message, []
     else:
         cleaned_message, inline_cmds = parse_inline_commands(request.message)
@@ -2289,7 +2334,8 @@ async def send_message(
     # Le contrôle commun porte sur le texte final, après variables et balise d'action.
     from app.services.skills.intent_detector import parse_action_syntax
 
-    _, llm_user_message = parse_action_syntax(llm_user_message)
+    if dossier is None:
+        _, llm_user_message = parse_action_syntax(llm_user_message)
     _verifier_message_non_vide(llm_user_message, request.file_paths)
 
     # Handle streaming response
@@ -2305,7 +2351,8 @@ async def send_message(
                 disable_tools=request.disable_tools,
                 preamble=inline_preamble, actions_context=actions_context,
                 pending_confirmations=inline_pending_confirmations,
-                allow_file_commands=produce_prompt is None,
+                allow_file_commands=produce_prompt is None and dossier is None,
+                dossier=dossier,
                 detection_message=detection_message,
                 email_account_id=request.email_account_id,
                 calendar_id=request.calendar_id,
@@ -2352,7 +2399,8 @@ async def send_message(
         )
 
     llm_service = get_llm_service()
-    history, avis_historique = filtrer_historique(history, llm_service.config)
+    config_tour = dossier.config if dossier else llm_service.config
+    history, avis_historique = filtrer_historique(history, config_tour)
     if avis_historique:
         avis_reponse.append(avis_historique)
     documents_averes = source_documents_averes or (historique_documents_averes and not avis_historique)
@@ -2366,7 +2414,7 @@ async def send_message(
 
     memory_context = await _get_memory_context(
         llm_user_message, conversation_id=conversation.id, session=session,
-        inclure_fichiers=documents_autorises(llm_service.config, request.memory_card_grants),
+        inclure_fichiers=documents_autorises(config_tour, request.memory_card_grants),
     ) if request.include_memory else None
     documents_recuperes = getattr(memory_context, "contient_documents", bool(memory_context))
 
@@ -2387,7 +2435,7 @@ async def send_message(
     # Check for file commands and add file context (0e : parité stream,
     # jamais sur un texte dérivé - le prompt produire n'est pas scanné)
     file_commands = (
-        [] if produce_prompt is not None else _parse_file_commands(llm_user_message)
+        [] if dossier or produce_prompt is not None else _parse_file_commands(llm_user_message)
     )
     file_contexts = []
     file_errors = []
@@ -2424,7 +2472,7 @@ async def send_message(
 
     # BUG-160 : même rappel que sur le chemin streaming. Pas de contexte
     # ici : le chemin non-stream n'a ni génération ni annulation.
-    anciennes_pieces, avis_pieces = await _pieces_jointes_autorisees(
+    anciennes_pieces, avis_pieces = ([], "") if dossier else await _pieces_jointes_autorisees(
         conversation.id, session, list(request.file_paths or []), llm_service.config
     )
     if avis_pieces and not avis_historique:
@@ -2440,7 +2488,7 @@ async def send_message(
             logger.info("Pièce jointe d'un tour précédent non rejouée : %s", error)
 
     # Combine memory and file contexts
-    if (file_contexts or any(m.images for m in messages)) and not documents_autorises(llm_service.config, None):
+    if (file_contexts or any(m.images for m in messages)) and not documents_autorises(config_tour, None):
         from app.services.error_handler import ErreurPourEcran
         raise ErreurPourEcran("Ton accord « documents » pour ce fournisseur est nécessaire avant l’envoi de fichiers.")
     if file_contexts:
@@ -2477,7 +2525,7 @@ async def send_message(
         )
 
     if isinstance(llm_service, LLMService):
-        await llm_service.actualiser_fenetre_locale()
+        await llm_service.actualiser_fenetre_locale(dossier.config if dossier else None)
     messages_avant_coupe = [copy(m) for m in messages]
     context = llm_service.prepare_context(messages, memory_context=memory_context)
     context.contient_documents = bool(file_contexts) or any(m.images or m.contient_documents for m in messages) or documents_recuperes
@@ -2485,6 +2533,8 @@ async def send_message(
         file_contexts or any(m.images for m in messages) or documents_recuperes or documents_averes
     )
     context.memory_cards_enabled = request.include_memory
+    if dossier:
+        dossier.joindre(context)
     # Avant le filtre : un historique retiré faute d'accord reste un historique.
     context.premier_tour_conversation = not history_messages and not rfc_historique
     if request.include_memory:
@@ -2552,7 +2602,7 @@ async def send_message(
     # ~1 mot = 2 tokens en filet (providers pas encore migrés, cf CLAUDE.md).
     input_tokens = usage_sink.get("input_tokens") or len(request.message.split()) * 2
     output_tokens = usage_sink.get("output_tokens") or len(assistant_content.split()) * 2
-    fournisseur, modele = _attribution(llm_service)
+    fournisseur, modele = _attribution(llm_service, dossier.config if dossier else None)
     get_token_tracker().record_usage(
         conversation_id=conversation.id,
         model=modele,
@@ -2574,6 +2624,8 @@ async def send_message(
     bilan_contexte = bilan_depuis_fenetre(_passes_que_le_fournisseur_garde(messages), context)
     _memoriser_contexte(assistant_message, bilan_contexte)
     memoriser_provenance(assistant_message, marque_reponse(context))
+    if dossier:
+        dossier.consigner_references(assistant_message)
     if isinstance(getattr(context, 'memory_transmitted', None), list) and context.memory_transmitted:
         extra = json.loads(assistant_message.extra_data or '{}')
         extra['memory_used'] = context.memory_transmitted
@@ -2595,6 +2647,7 @@ async def send_message(
         avis=avis_reponse or None,
         created_at=assistant_message.created_at,
         confirmations=inline_pending_confirmations or None,
+        references_dossier=dossier.references if dossier else None,
     )
     await _ecrire_reponse(session, assistant_message)
     return response
@@ -2612,6 +2665,7 @@ async def _stream_response(
     actions_context: str | None = None,
     pending_confirmations: list[dict[str, Any]] | None = None,
     allow_file_commands: bool = True,
+    dossier: dossier_projet.DossierConfirme | None = None,
     detection_message: str | None = None,
     email_account_id: str | None = None,
     calendar_id: str | None = None,
@@ -2712,6 +2766,7 @@ async def _stream_response(
         preamble=preamble, actions_context=actions_context,
         pending_confirmations=pending_confirmations,
         allow_file_commands=allow_file_commands,
+        dossier=dossier,
         detection_message=detection_message,
         contexte=contexte_execution,
         email_account_id=email_account_id,
@@ -3011,6 +3066,7 @@ async def _do_stream_response(
     actions_context: str | None = None,
     pending_confirmations: list[dict[str, Any]] | None = None,
     allow_file_commands: bool = True,
+    dossier: dossier_projet.DossierConfirme | None = None,
     detection_message: str | None = None,
     contexte: ContexteExecution | None = None,
     email_account_id: str | None = None,
@@ -3096,16 +3152,17 @@ async def _do_stream_response(
     detection_source = (
         detection_message if detection_message is not None else user_message
     )
-    resolved_skill_id, resolved_format, cleaned_detection = (
-        resolve_skill_from_message(detection_source, explicit_skill_id=skill_id)
-    )
-    if detection_message is None:
-        user_message = cleaned_detection
-    else:
-        _tag_llm, user_message = parse_action_syntax(user_message)
-    if resolved_skill_id and resolved_skill_id != skill_id:
-        logger.info(f"Skill auto-détecté : {resolved_skill_id} (format: {resolved_format})")
-    skill_id = resolved_skill_id
+    if dossier is None:
+        resolved_skill_id, resolved_format, cleaned_detection = (
+            resolve_skill_from_message(detection_source, explicit_skill_id=skill_id)
+        )
+        if detection_message is None:
+            user_message = cleaned_detection
+        else:
+            _tag_llm, user_message = parse_action_syntax(user_message)
+        if resolved_skill_id and resolved_skill_id != skill_id:
+            logger.info(f"Skill auto-détecté : {resolved_skill_id} (format: {resolved_format})")
+        skill_id = resolved_skill_id
 
     # Sprint 2 - PERF-2.11: Check for prompt injection
     from app.services.prompt_security import check_prompt_safety, motif_de_blocage
@@ -3119,19 +3176,20 @@ async def _do_stream_response(
         return
 
     llm_service = get_llm_service()
+    config_tour = dossier.config if dossier else llm_service.config
     mcp_service = get_mcp_service()
 
     # Start performance tracking (US-PERF-01)
     perf_monitor = get_performance_monitor()
     stream_metrics = perf_monitor.start_stream(
         conversation_id,
-        provider=llm_service.config.provider.value,
-        model=llm_service.config.model,
+        provider=config_tour.provider.value,
+        model=config_tour.model,
     )
     first_token_recorded = False
 
     # Build context with conversation history
-    messages, avis_historique = filtrer_historique(history or [], llm_service.config)
+    messages, avis_historique = filtrer_historique(history or [], config_tour)
     # Tour 11 : les avis du tour, émis à part et conservés hors du contenu.
     avis_tour: list[str] = list(avis or [])
     if avis_historique:
@@ -3147,7 +3205,7 @@ async def _do_stream_response(
 
     memory_context = await _get_memory_context(
         user_message, conversation_id=conversation_id, session=session,
-        inclure_fichiers=documents_autorises(llm_service.config, memory_card_grants),
+        inclure_fichiers=documents_autorises(config_tour, memory_card_grants),
     ) if include_memory else None
     documents_recuperes = getattr(memory_context, "contient_documents", bool(memory_context))
 
@@ -3206,7 +3264,7 @@ async def _do_stream_response(
     # vide sa liste après l'envoi, donc sans ce rappel la conversation perd le
     # document dès le message suivant et THÉRÈSE répond, à juste titre, qu'elle
     # n'a aucun moyen de le lire.
-    anciennes_pieces, avis_pieces = await _pieces_jointes_autorisees(
+    anciennes_pieces, avis_pieces = ([], "") if dossier else await _pieces_jointes_autorisees(
         conversation_id, session, list(file_paths or []), llm_service.config
     )
     if avis_pieces and not avis_historique:
@@ -3238,7 +3296,7 @@ async def _do_stream_response(
         yield f"data: {json.dumps(status_data.model_dump())}\n\n"
 
     # Combine memory and file contexts
-    if (file_contexts or any(m.images for m in messages)) and not documents_autorises(llm_service.config, None):
+    if (file_contexts or any(m.images for m in messages)) and not documents_autorises(config_tour, None):
         from app.services.error_handler import ErreurPourEcran
         raise ErreurPourEcran("Ton accord « documents » pour ce fournisseur est nécessaire avant l’envoi de fichiers.")
     if file_contexts:
@@ -3276,7 +3334,7 @@ async def _do_stream_response(
         )
 
     if isinstance(llm_service, LLMService):
-        await llm_service.actualiser_fenetre_locale()
+        await llm_service.actualiser_fenetre_locale(dossier.config if dossier else None)
     messages_avant_coupe = [copy(m) for m in messages]
     context = llm_service.prepare_context(messages, memory_context=memory_context)
     context.contient_documents = bool(file_contexts) or any(m.images or m.contient_documents for m in messages) or documents_recuperes
@@ -3284,6 +3342,8 @@ async def _do_stream_response(
         file_contexts or any(m.images for m in messages) or documents_recuperes or documents_averes
     )
     context.memory_cards_enabled = include_memory
+    if dossier:
+        dossier.joindre(context)
     # Tour 10 : l'avis des anciennes préférences ne paraît qu'au premier message.
     context.premier_tour_conversation = not history
     if include_memory:
@@ -3347,7 +3407,7 @@ async def _do_stream_response(
         # Add web_search + browser tools for non-Gemini providers (if enabled).
         # BUG-141 : le browser n'est annoncé que si playwright est importable
         # (dépendance optionnelle e2e, absente de l'app packagée).
-        if web_search_enabled and llm_service.config.provider.value != "gemini":
+        if web_search_enabled and config_tour.provider.value != "gemini":
             tools = web_tools() + tools
 
         # Une action sensible déjà en attente ne doit pas être re-proposée au
@@ -3357,7 +3417,7 @@ async def _do_stream_response(
 
     from app.services.memory_card_context import alleger_outils_locaux
     outils_avant_borne = len(tools)
-    tools = alleger_outils_locaux(context, llm_service.config, tools)
+    tools = alleger_outils_locaux(context, config_tour, tools)
     context.ollama_outils_reduits = len(tools) < outils_avant_borne
 
     if tools:
@@ -3478,7 +3538,7 @@ async def _do_stream_response(
                 avis_tour.append(event.content)
                 yield f"data: {json.dumps({'type': 'notice', 'content': event.content, 'conversation_id': conversation_id}, ensure_ascii=False)}\n\n"
 
-            elif event.type == "tool_call" and event.tool_call:
+            elif event.type == "tool_call" and event.tool_call and dossier is None:
                 tool_calls_collected.append(event.tool_call)
                 if event.assistant_content_brut is not None:
                     assistant_brut_collected = event.assistant_content_brut
@@ -3611,7 +3671,7 @@ async def _do_stream_response(
                         "\n\nSi tu as déjà les données, écris « Convertis ce tableau en Excel : » "
                         "sur une ligne puis colle ton tableau Markdown."
                     )
-                if delai_relance is not None and source_message_id and aucun_resultat:
+                if dossier is None and delai_relance is not None and source_message_id and aucun_resultat:
                     # La demande est déjà en base. Le composeur relance cette
                     # source et l'avis transitoire ne devient pas un tour du fil.
                     refus = StreamChunk(
@@ -3635,7 +3695,7 @@ async def _do_stream_response(
                         conversation_id=conversation_id,
                         role="assistant",
                         content=saved_content,
-                        model=llm_service.config.model,
+                        model=config_tour.model,
                     )
                     if fichiers_outils:
                         # Sinon la carte vit le temps du flux et disparaît au
@@ -3684,7 +3744,7 @@ async def _do_stream_response(
                 conversation_id=conversation_id,
                 role="assistant",
                 content=full_content or f"⚠️ {message_erreur}",
-                model=llm_service.config.model if llm_service else "unknown",
+                model=config_tour.model if llm_service else "unknown",
             )
             if fichiers_outils:
                 # Sinon la carte vit le temps du flux et disparaît au
@@ -3766,7 +3826,7 @@ async def _do_stream_response(
             yield f"data: {json.dumps(fallback_chunk.model_dump())}\n\n"
 
     # Save complete assistant message
-    fournisseur, modele = _attribution(llm_service)
+    fournisseur, modele = _attribution(llm_service, dossier.config if dossier else None)
     assistant_message = Message(
         conversation_id=conversation_id,
         role="assistant",
@@ -3825,6 +3885,8 @@ async def _do_stream_response(
         return
 
     memoriser_provenance(assistant_message, marque_reponse(context))
+    if dossier:
+        dossier.consigner_references(assistant_message)
 
     # B-1494 : conversation supprimée pendant la réponse, aucun effet de plus.
     if not await _ecrire_reponse(session, assistant_message):
@@ -3951,6 +4013,8 @@ async def _do_stream_response(
     )
     done_dict = done_data.model_dump()
     done_dict["provider"] = fournisseur
+    if dossier:
+        done_dict["references_dossier"] = dossier.references
     done_dict["usage"] = {
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
@@ -3969,14 +4033,15 @@ async def _do_stream_response(
     # L'extraction continue en arrière-plan sans bloquer le stream SSE
     # NOTE: On ne passe PAS la session FastAPI car elle sera fermée après la requête.
     # La background task crée sa propre session via get_session_context().
-    asyncio.create_task(
-        _extract_entities_background(
-            user_message=user_message,
-            conversation_id=conversation_id,
-            message_id=assistant_message.id,
-            llm_service=llm_service,
+    if dossier is None:
+        asyncio.create_task(
+            _extract_entities_background(
+                user_message=user_message,
+                conversation_id=conversation_id,
+                message_id=assistant_message.id,
+                llm_service=llm_service,
+            )
         )
-    )
 
 
 def _skill_file_error_event(

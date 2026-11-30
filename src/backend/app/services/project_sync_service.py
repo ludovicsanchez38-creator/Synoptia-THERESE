@@ -231,7 +231,7 @@ async def _invalider_generation(session: AsyncSession, project_id: str) -> None:
 # Plan
 # ---------------------------------------------------------------------------
 
-def _racine_encore_valide(racine: Path, volume_attendu: int) -> bool:
+def racine_encore_valide(racine: Path, volume_attendu: int) -> bool:
     """La racine est-elle toujours là, sur le même volume ? Travail DISQUE."""
     return racine.is_dir() and _volume_id(racine) == volume_attendu
 
@@ -243,7 +243,7 @@ async def preparer_plan(project_id: str) -> SyncPlan:
         # Contrôle DISQUE avant le scan : hors de la boucle, comme le scan
         # lui-même. Sur un volume réseau qui se réveille, ces deux appels
         # figeaient toute l'application avant même d'avoir commencé.
-        racine_valide = await asyncio.to_thread(_racine_encore_valide, racine, root.volume_id)
+        racine_valide = await asyncio.to_thread(racine_encore_valide, racine, root.volume_id)
         if not racine_valide:
             from app.services.project_sync import ErreurDeScan
 
@@ -671,6 +671,13 @@ async def _racine_de(project_id: str) -> ProjectSyncRoot:
     if root is None or root.detachee:
         raise ErreurRacine("Ce projet n'a pas de dossier synchronisé.")
     return root
+
+
+@asynccontextmanager
+async def racine_pour_lecture(project_id: str) -> AsyncIterator[ProjectSyncRoot]:
+    """Lire les fichiers sans qu’un rattachement concurrent change leur racine."""
+    async with _verrou_du_projet(project_id):
+        yield await _racine_de(project_id)
 
 
 async def lire_plan(plan_id: str) -> SyncPlan | None:
