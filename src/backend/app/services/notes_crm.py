@@ -32,6 +32,21 @@ def _nettoyer_texte(valeur: Any) -> Any:
 
 
 _Etape = Annotated[str, StringConstraints(min_length=1, max_length=300), BeforeValidator(_nettoyer_texte)]
+_Titre = Annotated[str, StringConstraints(min_length=1, max_length=160), BeforeValidator(_nettoyer_texte)]
+
+
+def _date_civile(valeur: Any) -> datetime.date:
+    if type(valeur) is datetime.date:
+        return valeur
+    if not isinstance(valeur, str) or not _DATE_CIVILE.fullmatch(valeur):
+        raise ValueError("Saisis un jour civil au format AAAA-MM-JJ.")
+    try:
+        return datetime.date.fromisoformat(valeur)
+    except ValueError:
+        raise ValueError("Ce jour n’existe pas dans le calendrier.") from None
+
+
+DateCivile = Annotated[datetime.date, BeforeValidator(_date_civile)]
 
 
 class NoteDatee(BaseModel):
@@ -40,8 +55,8 @@ class NoteDatee(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     fiche_id: str = Field(min_length=1)
-    date: datetime.date
-    titre: str = Field(min_length=1, max_length=160)
+    date: DateCivile
+    titre: _Titre
     texte: str = Field(min_length=1, max_length=1200)
     prochaines_etapes: list[_Etape] = Field(default_factory=list, max_length=10)
 
@@ -52,22 +67,21 @@ class NoteDatee(BaseModel):
             raise ValueError("Choisis une fiche CRM.")
         return valeur
 
-    @field_validator("date", mode="before")
-    @classmethod
-    def _date_civile(cls, valeur: Any) -> datetime.date:
-        if type(valeur) is datetime.date:
-            return valeur
-        if not isinstance(valeur, str) or not _DATE_CIVILE.fullmatch(valeur):
-            raise ValueError("Saisis un jour civil au format AAAA-MM-JJ.")
-        try:
-            return datetime.date.fromisoformat(valeur)
-        except ValueError:
-            raise ValueError("Ce jour n’existe pas dans le calendrier.") from None
-
-    @field_validator("titre", "texte", mode="before")
+    @field_validator("texte", mode="before")
     @classmethod
     def _texte_saisi(cls, valeur: Any) -> Any:
         return _nettoyer_texte(valeur)
+
+
+class RappelDeNote(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    titre: _Titre
+    date: DateCivile
+
+
+class SaisieNoteRendezVous(NoteDatee):
+    rappel: RappelDeNote | None = None
 
 
 def metadonnees_note_datee(extra: dict[str, Any]) -> dict[str, Any]:
@@ -79,12 +93,18 @@ def metadonnees_note_datee(extra: dict[str, Any]) -> dict[str, Any]:
     etapes = note.get("prochaines_etapes")
     if not isinstance(date_metier, str) or not isinstance(etapes, list):
         return {}
-    if not _DATE_CIVILE.fullmatch(date_metier) or not all(isinstance(etape, str) for etape in etapes):
+    if not all(isinstance(etape, str) for etape in etapes):
+        return {}
+    try:
+        _date_civile(date_metier)
+    except ValueError:
         return {}
     return {"date_metier": date_metier, "prochaines_etapes": etapes}
 
 
-async def enregistrer_note_datee(session: AsyncSession, note: NoteDatee) -> Activity:
+async def enregistrer_note_datee(
+    session: AsyncSession, note: NoteDatee, *, activite_id: str | None = None,
+) -> Activity:
     """Écrit la note dans la transaction dont l'appelant possède le commit.
 
     L'appelant prend le verrou d'écriture SQLite avant de vérifier la portée
@@ -105,6 +125,8 @@ async def enregistrer_note_datee(session: AsyncSession, note: NoteDatee) -> Acti
         description=note.texte,
         extra_data=extra,
     )
+    if activite_id is not None:
+        activite.id = activite_id
     session.add(activite)
     await session.flush()
     return activite

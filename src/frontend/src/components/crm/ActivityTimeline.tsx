@@ -38,6 +38,7 @@ const ACTIVITY_COLORS = {
   stage_change: 'text-agent-cyan',
   score_change: 'text-agent-magenta',
 };
+const jourDeLaNote = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'UTC' });
 
 // B-566 puis B-1353 : `extra_data` (JSON brut), « Score: » et « Raison: »
 // ne s'affichent jamais ; `presenterActivite` en fait des phrases.
@@ -146,7 +147,9 @@ export function ActivityTimeline({ contactId, compacte = false }: ActivityTimeli
                     {titre}
                   </h4>
                   <span className={compacte ? 'text-xs text-text-muted' : 'text-xs text-text-muted whitespace-nowrap ml-2'}>
-                    {formatDate(activity.created_at)}
+                    {activity.date_metier
+                      ? <time dateTime={activity.date_metier}>{jourDeLaNote.format(new Date(activity.date_metier))}</time>
+                      : formatDate(activity.created_at)}
                   </span>
                 </div>
 
@@ -159,9 +162,19 @@ export function ActivityTimeline({ contactId, compacte = false }: ActivityTimeli
                 )}
 
                 {description && (
-                  <p className={`text-sm text-text-muted${annulee ? ' line-through opacity-60' : ''}`}>
+                  <p className={`whitespace-pre-wrap break-words text-sm text-text-muted${annulee ? ' line-through opacity-60' : ''}`}>
                     {description}
                   </p>
+                )}
+                {!!activity.prochaines_etapes?.length && (
+                  <div className={`mt-2 text-sm text-text-muted${annulee ? ' line-through opacity-60' : ''}`}>
+                    <p className="font-semibold">Prochaines étapes</p>
+                    <ul className="ml-4 list-disc break-words">
+                      {activity.prochaines_etapes.map((etape, position) => (
+                        <li key={position}>{maskText(etape)}</li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </div>
             </div>

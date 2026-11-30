@@ -7,8 +7,10 @@ Phase 5 - CRM Features + Local First Export/Import
 
 import json
 import logging
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, date, datetime, time
+from hashlib import sha256
+from pathlib import Path
+from typing import Any, cast
 
 from app.models.database import get_session
 from app.models.entities import (
@@ -19,6 +21,7 @@ from app.models.entities import (
     EmailAccount,
     Preference,
     Project,
+    Task,
 )
 from app.models.schemas import (
     ActiviteCreeeResponse,
@@ -53,6 +56,12 @@ from app.services.crm_utils import (
     upsert_task,
 )
 from app.services.error_handler import message_pour_ecran
+from app.services.meeting_notes import liens
+from app.services.notes_crm import (
+    SaisieNoteRendezVous,
+    enregistrer_note_datee,
+    metadonnees_note_datee,
+)
 from app.services.oauth import (
     GOOGLE_AUTH_URL,
     GOOGLE_TOKEN_URL,
@@ -62,12 +71,14 @@ from app.services.oauth import (
     get_oauth_service,
 )
 from app.services.scoring import calculate_base_score, update_contact_score
+from app.services.transcriptions_rendez_vous import TAILLE_MAX_TRANSCRIPTION, lire_transcription
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import UUID4, BaseModel
 from sqlalchemy import case
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, func, select
+from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +106,7 @@ router = APIRouter(tags=["crm"])
 
 def _activity_to_response(activity: Activity) -> ActivityResponse:
     """Convertit Activity entity en ActivityResponse schema."""
+    note = metadonnees_note_datee(liens(activity.extra_data)) if activity.type == 'note' else {}
     return ActivityResponse(
         id=activity.id,
         contact_id=activity.contact_id,
@@ -107,6 +119,8 @@ def _activity_to_response(activity: Activity) -> ActivityResponse:
         extra_data=activity.extra_data,
         statut=activity.statut,
         remplace_id=activity.remplace_id,
+        date_metier=date.fromisoformat(note['date_metier']) if note else None,
+        prochaines_etapes=note.get('prochaines_etapes'),
         # B-206 : passer le datetime, pas sa forme naïve. Le sérialiseur
         # `HorodatageUTC` lui rattache son fuseau (cf. schemas.py).
         created_at=activity.created_at,
@@ -154,7 +168,6 @@ async def list_activities(
     result = await session.execute(statement)
     activities = result.scalars().all()
 
-    from app.services.meeting_notes import liens
     resultat = []
     for activity in activities:
         reponse = _activity_to_response(activity)
@@ -197,7 +210,7 @@ async def _creer_activite(request: CreateActivityRequest, session: AsyncSession)
 
     if request.type == 'agent_action':
         raise HTTPException(422, 'Le reçu d’une action est produit uniquement par son exécution.')
-    from app.services.meeting_notes import liens, verifier_evenement
+    from app.services.meeting_notes import verifier_evenement
     extra = liens(request.extra_data)
     projet_id = request.project_id
     if request.type == 'note' and ('calendar_event_id' in extra or 'calendar_id' in extra):
@@ -244,9 +257,6 @@ async def _creer_activite(request: CreateActivityRequest, session: AsyncSession)
 
 
 def _metadonnees_de_correction(extra_data: str | None) -> str | None:
-    from app.services.meeting_notes import liens
-    from app.services.notes_crm import metadonnees_note_datee
-
     extra = liens(extra_data)
     conservees = {}
     if extra.get('calendar_event_id') and extra.get('calendar_id'):
@@ -254,6 +264,64 @@ def _metadonnees_de_correction(extra_data: str | None) -> str | None:
     if datee := metadonnees_note_datee(extra):
         conservees['note_datee'] = datee
     return json.dumps(conservees, ensure_ascii=False) if conservees else None
+
+
+@router.put('/notes-datees/{saisie_id}', response_model=ActivityResponse)
+async def saisir_note_datee(saisie_id: UUID4, demande: SaisieNoteRendezVous) -> ActivityResponse:
+    from app.models.database import get_session_context
+    from app.services.action_journal import verifier_texte
+    from app.services.memory_tools import _proteger_le_geste, generation_des_donnees
+    from sqlalchemy import text
+
+    note_id = str(saisie_id)
+    empreinte = sha256(demande.model_dump_json().encode()).hexdigest()
+    generation = generation_des_donnees()
+
+    async def geste() -> str:
+        async with get_session_context() as session:
+            await session.execute(text('BEGIN IMMEDIATE'))
+            if generation != generation_des_donnees():
+                raise HTTPException(409, 'Les données ont changé. Recharge la fiche.')
+            existante = await session.get(Activity, note_id)
+            if existante is not None:
+                if liens(existante.extra_data).get('empreinte_saisie') != empreinte:
+                    raise HTTPException(409, 'Une autre version de cette saisie est déjà enregistrée. Consulte l’historique.')
+                return cast(str, _activity_to_response(existante).model_dump_json())
+
+            activite = await enregistrer_note_datee(session, demande, activite_id=note_id)
+            extra = liens(activite.extra_data)
+            extra['empreinte_saisie'] = empreinte
+            activite.extra_data = json.dumps(extra, ensure_ascii=False)
+            if demande.rappel:
+                verifier_texte(demande.rappel.titre, None, None)
+                session.add(Task(
+                    contact_id=demande.fiche_id,
+                    title=demande.rappel.titre,
+                    due_date=datetime.combine(demande.rappel.date, time.min),
+                ))
+            return cast(str, _activity_to_response(activite).model_dump_json())
+
+    resultat = json.loads(await _proteger_le_geste(geste()))
+    if 'id' not in resultat:
+        raise HTTPException(409, 'Une opération sur tes données est en cours. Réessaie ensuite.')
+    return ActivityResponse.model_validate(resultat)
+
+
+@router.post('/transcriptions-rendez-vous')
+async def importer_transcription_rendez_vous(fichier: UploadFile = File(...)) -> dict[str, str]:
+    extension = Path(fichier.filename or '').suffix.lower()
+    if extension not in {'.vtt', '.docx'}:
+        raise HTTPException(415, 'Choisis une transcription Teams au format VTT ou DOCX.')
+    contenu = await fichier.read(TAILLE_MAX_TRANSCRIPTION + 1)
+    if len(contenu) > TAILLE_MAX_TRANSCRIPTION:
+        raise HTTPException(413, 'La transcription dépasse 5 Mo.')
+    try:
+        texte = await run_in_threadpool(lire_transcription, contenu, extension)
+    except Exception:
+        raise HTTPException(422, 'Impossible de lire la transcription. Vérifie le fichier exporté depuis Teams.') from None
+    if not texte:
+        raise HTTPException(422, 'La transcription ne contient aucun passage lisible.')
+    return {'texte': texte}
 
 
 class NouvelleNoteDeRendezVous(BaseModel):

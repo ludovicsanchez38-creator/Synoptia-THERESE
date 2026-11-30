@@ -97,7 +97,7 @@ export async function setupVoiceLocal(model?: string): Promise<void> {
  *   - status injoignable -> cloud SANS persister, pour re-tenter la
  *     réconciliation à la prochaine dictée.
  */
-async function resolveUseLocalForTranscription(): Promise<boolean> {
+export async function resolveUseLocalForTranscription(): Promise<boolean> {
   const pref = getVoiceLocalPreference();
   if (pref !== null) return pref;
 
@@ -148,22 +148,22 @@ export async function transcribeAudio(
   // cloud silencieux en cas d'échec - ce serait trahir le choix de l'utilisateur.
   const useLocal = await resolveUseLocalForTranscription();
 
+  if (useLocal) return transcribeLocalAudio(audioBlob, filename, signal);
+  return transcribeCloudAudio(audioBlob, filename, signal);
+}
+
+export async function transcribeCloudAudio(audioBlob: Blob, filename: string, signal?: AbortSignal): Promise<string> {
   // US-004 : aucune donnée vocale ne part vers le cloud (Groq) sans consentement
   // explicite ET spécifique à ce fournisseur (RGPD art. 7). Un consentement donné
   // pour un autre fournisseur (ex. images OpenAI) ne vaut pas pour la voix : on
   // exige que le fournisseur consenti soit bien Groq, sinon on refuse l'envoi.
-  if (!useLocal) {
-    if (!hasCloudConsent('voice', VOICE_CLOUD_PROVIDER)) {
-      throw new ApiError(
-        403,
-        'Consentement requis',
-        `La transcription cloud enverrait ton audio à ${VOICE_CLOUD_PROVIDER}. Autorise la dictée cloud dans Paramètres > Confidentialité > Consentements cloud, ou active la transcription 100 % locale.`,
-      );
-    }
+  if (!hasCloudConsent('voice', VOICE_CLOUD_PROVIDER)) {
+    throw new ApiError(
+      403,
+      'Consentement requis',
+      `La transcription cloud enverrait ton audio à ${VOICE_CLOUD_PROVIDER}. Autorise la dictée cloud dans Paramètres > Confidentialité > Consentements cloud, ou active la transcription 100 % locale.`,
+    );
   }
-
-  if (useLocal) return transcribeLocalAudio(audioBlob, filename, signal);
-
   return requestTranscription('/api/voice/transcribe', audioBlob, filename, signal);
 }
 
