@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from app.services.llm import LLMConfig, LLMProvider, Message, StreamEvent, get_llm_service
 from PIL import Image, PngImagePlugin
+from PIL.Image import open as ouvrir_image
 
 _PROPOSITION = '{"resume":"Essai à refaire.","technique":"Pression de 4 bar.","prochaines_etapes":["Réserver le banc."]}'
 
@@ -130,7 +131,8 @@ async def test_illustration_liee_a_la_note_et_a_sa_correction(client):
     assert reponse.headers['cache-control'] == 'no-store'
     assert b'metadonnees privees' not in reponse.content
     assert base64.b64encode(reponse.content).decode() not in str(trace)
-    assert Image.open(io.BytesIO(reponse.content)).size == (12, 12)
+    with ouvrir_image(io.BytesIO(reponse.content)) as illustration:
+        assert illustration.size == (12, 12)
     [rappel] = (await client.get('/api/tasks', params={'contact_id': identifiant})).json()
     assert rappel['title'] == 'Réserver le banc.'
 
