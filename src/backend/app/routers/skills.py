@@ -11,6 +11,7 @@ from typing import Any
 from app.models.database import get_session
 from app.models.entities import Contact, Project
 from app.models.schemas_skills import ExecuteSkillRequest, SkillInfo
+from app.services.agents import bac_a_sable
 from app.services.llm import LLMService, get_llm_service
 from app.services.skills import (
     SkillExecuteRequest,
@@ -18,6 +19,7 @@ from app.services.skills import (
     get_skills_registry,
 )
 from app.services.skills.base import SkillOutputType
+from app.services.skills.code_executor import CodeGenSkill
 from app.services.skills.model_capability import get_model_capability
 from app.services.token_tracker import enregistrer_usage_llm
 from app.services.user_profile import get_cached_profile
@@ -150,10 +152,11 @@ async def execute_skill(
                 llm_service.config.provider,
                 llm_service.config.model,
             )
-            if capability == "code":
+            sans_confinement = isinstance(skill, CodeGenSkill) and await bac_a_sable.confinement_indisponible()
+            if capability == "code" and not sans_confinement:
                 code_instruction = "\nIMPORTANT : Génère ta réponse sous forme d'un bloc de code Python (```python```) qui crée le fichier. Le code sera exécuté directement."
             else:
-                # Modèle non code-capable : demander du Markdown structuré
+                # Le rendu par gabarit prend du Markdown structuré.
                 system_addition = skill.get_markdown_prompt_addition()
                 logger.info(
                     f"Modèle {llm_service.config.model} ({llm_service.config.provider.value}) "

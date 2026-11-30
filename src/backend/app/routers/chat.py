@@ -3145,11 +3145,17 @@ async def _do_stream_response(
     # Injecter le system prompt du skill si skill_id fourni (Phase 1 v0.2.4)
     if skill_id:
         try:
+            from app.services.agents import bac_a_sable
             from app.services.skills import get_skills_registry
+            from app.services.skills.code_executor import CodeGenSkill
+
             registry = get_skills_registry()
             skill = registry.get(skill_id)
             if skill:
-                skill_context = skill.get_system_prompt_addition()
+                if isinstance(skill, CodeGenSkill) and await bac_a_sable.confinement_indisponible():
+                    skill_context = skill.get_markdown_prompt_addition()
+                else:
+                    skill_context = skill.get_system_prompt_addition()
                 if skill_context:
                     context.system_prompt += f"\n\n{skill_context}"
                     logger.info(f"Injected skill system prompt for: {skill_id}")

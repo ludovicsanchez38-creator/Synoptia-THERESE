@@ -10,6 +10,11 @@ En mode sidecar (PyInstaller), accepte --host et --port en arguments.
 import os
 import sys
 
+if __name__ == "__main__" and sys.argv[1:] == ["--processus-office"]:
+    from app.services.skills.code_executor import servir_processus_office
+
+    raise SystemExit(servir_processus_office())
+
 
 def _is_stream_valid(stream, *, readable: bool) -> bool:
     """Vérifie qu'un flux stdio est utilisable (pas seulement non-None)."""

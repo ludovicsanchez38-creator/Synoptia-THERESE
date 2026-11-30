@@ -7,14 +7,22 @@ Approche code-execution : LLM -> code Python -> exécution -> fichier.
 
 import ast
 import asyncio
+import contextlib
+import json
 import logging
-import multiprocessing
+import os
 import queue
 import re
+import shutil
+import signal
+import stat
+import sys
+import tempfile
 from abc import abstractmethod
 from pathlib import Path
 from typing import Any
 
+from app.services.agents import bac_a_sable
 from app.services.skills.base import BaseSkill, SkillParams, SkillResult
 
 logger = logging.getLogger(__name__)
@@ -1124,18 +1132,12 @@ def _run_generation_in_subprocess(
     nb_slides: int,
     result_queue: Any,
 ) -> None:
-    """Cible du sous-process spawn (US-001).
-
-    Exécutée dans un interpréteur frais qui n'hérite pas de la mémoire du
-    backend (token de session, clé Fernet) : une évasion éventuelle du
-    namespace restreint ne donne donc pas accès aux secrets du process
-    principal. Le résultat (ok / error) est remonté via la queue.
+    """Génère un document dans l'interpréteur de travail.
 
     Passe 4 : on importe les bibliothèques Office AVEC le vrai open
     (sinon site-packages est hors du dossier de sortie), puis on
     installe les gardes, puis on réécrit les `.save(...)` vers
-    output_path. Un code généré ne lit plus hors de ce qu'on lui
-    donne, et n'écrit plus hors du dossier de sortie.
+    output_path. Ces gardes complètent le confinement du lanceur.
     """
     restaurer_reseau = None
     restaurer_fs = None
@@ -1158,6 +1160,80 @@ def _run_generation_in_subprocess(
             restaurer_reseau()
         if restaurer_env is not None:
             restaurer_env()
+
+
+def servir_processus_office() -> int:
+    """Lit une génération sur l'entrée standard du processus confiné."""
+    demande = json.load(sys.stdin)
+    resultat: queue.Queue[tuple[str, str]] = queue.Queue()
+    _run_generation_in_subprocess(
+        demande["code"], str(Path.cwd() / f'document.{demande["format"]}'),
+        demande["titre"], demande["format"], demande["nb_slides"], resultat,
+    )
+    statut, _ = resultat.get_nowait()
+    return 0 if statut == "ok" else 1
+
+
+def _commande_processus_office() -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--processus-office"]
+    # -I exclut le répertoire courant et le site utilisateur. Le seul chemin
+    # ajouté est la racine du moteur, jamais celui de la demande.
+    return [
+        sys.executable, "-I", "-B", "-c",
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "from app.services.skills.code_executor import servir_processus_office; "
+        "raise SystemExit(servir_processus_office())",
+        str(Path(__file__).resolve().parents[3]),
+    ]
+
+
+def _publier_document_office(source: Path, destination: Path) -> None:
+    """Vérifie le fichier produit puis le publie atomiquement."""
+    # Le processus ne choisit pas ce nom et a été arrêté avant la lecture.
+    infos = source.lstat()
+    if not stat.S_ISREG(infos.st_mode) or infos.st_nlink != 1 or infos.st_size == 0:
+        raise CodeExecutionError("Le processus Office n’a pas produit de fichier exploitable.")
+
+    # L'espace de travail et le dossier de sortie peuvent être sur deux volumes.
+    with source.open("rb") as lecture, tempfile.TemporaryDirectory(
+        dir=destination.parent, prefix=".therese-office-",
+    ) as transit:
+        copie = Path(transit) / "document"
+        with copie.open("wb") as ecriture:
+            shutil.copyfileobj(lecture, ecriture)
+        copie.replace(destination)
+
+
+async def _lancer_processus_office(dossier: Path, demande: bytes) -> None:
+    lancement = bac_a_sable.preparer_lancement(_commande_processus_office(), dossier)
+    processus: asyncio.subprocess.Process | None = None
+    try:
+        lancement.env.update(HOME=str(dossier), THERESE_DATA_DIR=str(dossier / "donnees"))
+        processus = await asyncio.create_subprocess_exec(
+            *lancement.argv,
+            cwd=dossier,
+            env=lancement.env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            close_fds=True,
+            start_new_session=os.name == "posix",
+        )
+        await asyncio.wait_for(processus.communicate(demande), timeout=EXECUTION_TIMEOUT)
+        if processus.returncode != 0:
+            raise CodeExecutionError("La génération du document dans le confinement Office a échoué.")
+    finally:
+        if processus is not None:
+            # La session est propre au worker. Éteindre aussi ses descendants,
+            # même si le premier processus a déjà rendu son code retour.
+            with contextlib.suppress(ProcessLookupError):
+                if os.name == "posix":
+                    os.killpg(processus.pid, signal.SIGKILL)
+                elif processus.returncode is None:
+                    processus.kill()
+            await processus.wait()
+        lancement.nettoyer()
 
 
 async def execute_sandboxed(
@@ -1189,37 +1265,24 @@ async def execute_sandboxed(
     if not is_valid_imports:
         raise CodeExecutionError(f"Validation imports échouée : {import_error}")
 
-    # 3. Exécuter dans un sous-process spawn isolé (US-001).
-    # spawn => interpréteur neuf sans la mémoire du backend ; combiné au blocage
-    # des dunders, une évasion ne peut pas atteindre les secrets du process.
-    ctx = multiprocessing.get_context("spawn")
-    result_queue: Any = ctx.Queue()
-    process = ctx.Process(
-        target=_run_generation_in_subprocess,
-        args=(code, output_path, title, format_type, nb_slides, result_queue),
-        daemon=True,
-    )
+    if format_type not in ALLOWED_IMPORTS:
+        raise CodeExecutionError("Format Office non pris en charge.")
+    indisponible = await bac_a_sable.confinement_indisponible()
+    if indisponible:
+        raise CodeExecutionError(f"Exécution de code Office désactivée ({indisponible}).")
 
-    def _run_and_wait() -> tuple[str, str]:
-        process.start()
-        try:
-            status, detail = result_queue.get(timeout=EXECUTION_TIMEOUT)
-        except queue.Empty:
-            status, detail = "timeout", ""
-        finally:
-            if process.is_alive():
-                process.terminate()
-            process.join(5)
-        return status, detail
-
-    status, detail = await asyncio.to_thread(_run_and_wait)
-
-    if status == "timeout":
-        raise CodeExecutionError(
-            f"Timeout : l'exécution a dépassé {EXECUTION_TIMEOUT}s"
-        )
-    if status == "error":
-        raise CodeExecutionError(f"Erreur d'exécution : {detail}")
+    demande = json.dumps({
+        "code": code, "titre": title, "format": format_type, "nb_slides": nb_slides,
+    }).encode("utf-8")
+    try:
+        with tempfile.TemporaryDirectory(prefix="therese-office-") as temporaire:
+            dossier = Path(temporaire).resolve()
+            await _lancer_processus_office(dossier, demande)
+            _publier_document_office(dossier / f"document.{format_type}", Path(output_path))
+    except TimeoutError as exc:
+        raise CodeExecutionError(f"Timeout : l'exécution a dépassé {EXECUTION_TIMEOUT}s") from exc
+    except OSError as exc:
+        raise CodeExecutionError("Impossible de lancer le processus Office ou de récupérer le document.") from exc
 
 
 class CodeGenSkill(BaseSkill):
