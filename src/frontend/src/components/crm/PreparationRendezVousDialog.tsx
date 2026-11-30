@@ -144,7 +144,9 @@ export function PreparationRendezVousDialog({ ficheId, onClose }: PreparationRen
                     </p>
                     <p className="font-medium">{echange.titre}</p>
                     {echange.extrait && <p>{echange.extrait}</p>}
-                    {echange.prochaine_etape && <p className="text-text-muted">Suite : {echange.prochaine_etape}</p>}
+                    {echange.prochaine_etape && (
+                      <p className="text-text-muted">{'Suite\u2009: '}{echange.prochaine_etape}</p>
+                    )}
                   </li>
                 ))}
               </ul>
