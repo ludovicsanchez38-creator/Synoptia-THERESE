@@ -14,6 +14,9 @@ import { getTimedEventLayout } from './calendarEventLayout';
 import { trierLesEvenementsDuJour } from '../../lib/ordreDesEvenements';
 import { Carte } from '../ui/Carte';
 import { EtatVide } from '../ui/EtatVide';
+import { useDemoStore } from '../../stores/demoStore';
+import type { EcheanceAgenda } from '../../services/api/calendarEcheances';
+import { EcheancesDuJour, type CalqueEcheances, type OuvrirOrigineEcheance } from './CalqueEcheances';
 
 /** B-247 : la semaine française commence le LUNDI. Une seule liste pour les
  *  deux vues — le Mois et la Semaine tenaient chacun la leur, et le Mois avait
@@ -59,9 +62,36 @@ function colonneLundiDabord(date: Date): number {
   return (date.getDay() + 6) % 7;
 }
 
-export function CalendarView() {
-  const { events, currentCalendarId, viewMode, selectedDate, showCancelled, searchQuery, setCurrentEvent } =
-    useCalendarStore();
+export function CalendarView({ echeances, onOuvrirOrigine }: {
+  echeances?: EcheanceAgenda[];
+  onOuvrirOrigine?: OuvrirOrigineEcheance;
+} = {}) {
+  const {
+    events, currentCalendarId, viewMode, selectedDate, showCancelled, searchQuery,
+    setCurrentEvent, setSelectedDate, setViewMode,
+  } = useCalendarStore();
+  const demonstration = useDemoStore((etat) => etat.enabled);
+
+  const echeancesParJour = useMemo(() => {
+    const groupes = new Map<string, EcheanceAgenda[]>();
+    const recherche = searchQuery.toLocaleLowerCase('fr-FR');
+    for (const echeance of echeances ?? []) {
+      if (recherche && (demonstration || !echeance.titre.toLocaleLowerCase('fr-FR').includes(recherche))) continue;
+      const jour = groupes.get(echeance.jour);
+      if (jour) jour.push(echeance);
+      else groupes.set(echeance.jour, [echeance]);
+    }
+    return groupes;
+  }, [demonstration, echeances, searchQuery]);
+  const calque = onOuvrirOrigine && echeancesParJour.size > 0 ? {
+    parJour: echeancesParJour,
+    ouvrirOrigine: onOuvrirOrigine,
+    ouvrirJour: (jour: Date) => {
+      setSelectedDate(jour);
+      setViewMode('day');
+    },
+    demonstration,
+  } : undefined;
 
   // Filter events
   const filteredEvents = useMemo(() => {
@@ -87,19 +117,19 @@ export function CalendarView() {
   }, [events, currentCalendarId, showCancelled, searchQuery]);
 
   if (viewMode === 'list') {
-    return <ListView events={filteredEvents} onEventClick={setCurrentEvent} />;
+    return <ListView events={filteredEvents} onEventClick={setCurrentEvent} calque={calque} />;
   }
 
   if (viewMode === 'month') {
-    return <MonthView events={filteredEvents} selectedDate={selectedDate} onEventClick={setCurrentEvent} />;
+    return <MonthView events={filteredEvents} selectedDate={selectedDate} onEventClick={setCurrentEvent} calque={calque} />;
   }
 
   if (viewMode === 'week') {
-    return <WeekView events={filteredEvents} selectedDate={selectedDate} onEventClick={setCurrentEvent} />;
+    return <WeekView events={filteredEvents} selectedDate={selectedDate} onEventClick={setCurrentEvent} calque={calque} />;
   }
 
   if (viewMode === 'day') {
-    return <DayView events={filteredEvents} selectedDate={selectedDate} onEventClick={setCurrentEvent} />;
+    return <DayView events={filteredEvents} selectedDate={selectedDate} onEventClick={setCurrentEvent} calque={calque} />;
   }
 
   return (
@@ -116,9 +146,11 @@ export function CalendarView() {
 function ListView({
   events,
   onEventClick,
+  calque,
 }: {
   events: CalendarEvent[];
   onEventClick: (eventId: string) => void;
+  calque?: CalqueEcheances;
 }) {
   const groupedEvents = useMemo(() => {
     const groups: Record<string, CalendarEvent[]> = {};
@@ -133,16 +165,16 @@ function ListView({
       }
     });
 
-    // Sort by date descending
-    return Object.entries(groups).sort(([a], [b]) => b.localeCompare(a));
+    return groups;
   }, [events]);
+  const jours = [...new Set([...Object.keys(groupedEvents), ...(calque?.parJour.keys() ?? [])])].sort().reverse();
 
   return (
     <Carte as="section" aria-labelledby="agenda-periode" className="flex-1 min-h-0 overflow-y-auto">
-      {groupedEvents.length === 0 ? (
+      {jours.length === 0 ? (
         <EtatVide titre="Aucun événement" />
       ) : (
-        groupedEvents.map(([date, evts]) => (
+        jours.map((date) => (
           <div key={date}>
             {/* Le titre de jour partage le `px-4` de ses lignes : les deux
                 s'alignent sur la même marge gauche. L'écart entre groupes vient
@@ -154,7 +186,10 @@ function ListView({
                 month: 'long',
               })}
             </h3>
-            {evts.map((event) => (
+            {calque?.parJour.has(date) && (
+              <div className="px-4 pb-2"><EcheancesDuJour calque={calque} jour={date} /></div>
+            )}
+            {(groupedEvents[date] ?? []).map((event) => (
               <button
                 key={event.id}
                 type="button"
@@ -188,10 +223,12 @@ function MonthView({
   events,
   selectedDate,
   onEventClick,
+  calque,
 }: {
   events: CalendarEvent[];
   selectedDate: Date;
   onEventClick: (eventId: string) => void;
+  calque?: CalqueEcheances;
 }) {
   const { days, monthStart } = useMemo(() => {
     const year = selectedDate.getFullYear();
@@ -304,6 +341,7 @@ function MonthView({
               >
                 {day.getDate()}
               </div>
+              <EcheancesDuJour calque={calque} jour={dateKey} limite={2} />
               {dayEvents.slice(0, 3).map((event) => (
                 <button
                   key={event.id}
@@ -341,10 +379,12 @@ function WeekView({
   events,
   selectedDate,
   onEventClick,
+  calque,
 }: {
   events: CalendarEvent[];
   selectedDate: Date;
   onEventClick: (eventId: string) => void;
+  calque?: CalqueEcheances;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -435,7 +475,8 @@ function WeekView({
       ? (currentHour - weekStartHour) * HOUR_HEIGHT_PX + (currentMinute / 60) * HOUR_HEIGHT_PX
       : null;
 
-  const hasAnyAllDay = Object.keys(allDayByDate).length > 0;
+  const hasAnyAllDay = Object.keys(allDayByDate).length > 0
+    || weekDates.some((date) => calque?.parJour.has(localDateKey(date)));
 
   const weekDayLabels = ETIQUETTES_JOURS;
 
@@ -498,6 +539,7 @@ function WeekView({
                    taille du texte à la baisse. */
                 className={`border-l border-border p-1 min-h-[32px] ${isToday ? 'bg-surface-2' : ''}`}
               >
+                <EcheancesDuJour calque={calque} jour={dateStr} limite={2} />
                 {dayAllDay.map((event) => (
                   <button
                     key={event.id}
@@ -625,10 +667,12 @@ function DayView({
   events,
   selectedDate,
   onEventClick,
+  calque,
 }: {
   events: CalendarEvent[];
   selectedDate: Date;
   onEventClick: (eventId: string) => void;
+  calque?: CalqueEcheances;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -715,6 +759,12 @@ function DayView({
           )}
         </h3>
       </div>
+
+      {calque?.parJour.has(dateStr) && (
+        <div className="max-h-40 shrink-0 overflow-y-auto border-b border-border px-6 py-2">
+          <EcheancesDuJour calque={calque} jour={dateStr} />
+        </div>
+      )}
 
       {/* Bannière événements journée entière */}
       {allDayEvents.length > 0 && (

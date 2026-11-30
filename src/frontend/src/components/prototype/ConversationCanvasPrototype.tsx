@@ -90,7 +90,8 @@ import { getActions, runAction } from '../../lib/actionRegistry';
 import { CLIENT_ACTION_EVENT } from '../../lib/clientActions';
 import type { CreateInvoiceRequest, Invoice } from '../../services/api/invoices';
 import type { EmailMessage, SendEmailRequest } from '../../services/api/email';
-import type { Contact } from '../../services/api/memory';
+import { getContact, type Contact } from '../../services/api/memory';
+import type { OrigineEcheance } from '../../services/api/calendarEcheances';
 import type { BoardDecisionDetail, BoardRequest } from '../../services/api/board';
 import type { AgentTaskResponse, DiffResponse } from '../../services/api/agents';
 import type { CalendarEvent, CreateEventRequest } from '../../services/api/calendar';
@@ -957,6 +958,8 @@ export function ConversationCanvasPrototype() {
   const [deliverablesOpen, setDeliverablesOpen] = useState(false);
   const [imagesOpen, setImagesOpen] = useState(false);
   const [followUpsOpen, setFollowUpsOpen] = useState(false);
+  const [idRelanceDepuisAgenda, setIdRelanceDepuisAgenda] = useState<string | null>(null);
+  const ouvertureOrigineAgenda = useRef(0);
   const [voiceOpen, setVoiceOpen] = useState(false);
   // B-1370 : incrémenté quand une conversation est choisie dans le tiroir.
   const [focusDuComposeurDemande, setFocusDuComposeurDemande] = useState(0);
@@ -1324,6 +1327,31 @@ export function ConversationCanvasPrototype() {
     }
     return true;
   };
+  async function ouvrirOrigineEcheance(type: OrigineEcheance, id: string) {
+    const demande = ++ouvertureOrigineAgenda.current;
+    if (type === 'tache') {
+      if (openEmbeddedView('tasks')) useTaskStore.setState({ currentTaskId: id, isTaskFormOpen: true });
+    } else if (type === 'relance-email') {
+      if (blockStreamingNavigation()) return;
+      setIdRelanceDepuisAgenda(id);
+      setFollowUpsOpen(true);
+    } else {
+      const estAttendue = () => demande === ouvertureOrigineAgenda.current
+        && useNavigationStore.getState().activeView === 'calendar';
+      try {
+        const fiche = await getContact(id);
+        if (estAttendue()) usePanelStoreDirect.getState().openEditContact(fiche);
+      } catch {
+        if (!estAttendue()) return;
+        useStatusStore.getState().addNotification({
+          type: 'error',
+          title: 'Fiche indisponible',
+          message: 'La fiche à l’origine de cette relance n’a pas pu être ouverte.',
+        });
+      }
+    }
+  }
+
   /**
    * B-1386 (persona Nathalie, cycle 13) : un panneau-outil (Relances,
    * Livrables) ouvre une vue, qui le referme. La pile ne connaît que les vues :
@@ -1625,6 +1653,10 @@ export function ConversationCanvasPrototype() {
     const origine = panneauDOrigineRef.current;
     panneauDOrigineRef.current = null;
     if (origine?.vue === embeddedView) panneauARouvrirRef.current = origine.outil;
+    if (embeddedView === 'calendar') {
+      setIdRelanceDepuisAgenda(null);
+      setFollowUpsOpen(false);
+    }
     setEmbeddedView(null);
     // Remédiation NO-GO J0 : sans retour dans le store, `activeView` restait
     // sur la vue fermée. Rejouer la même action devenait un no-op
@@ -1649,7 +1681,10 @@ export function ConversationCanvasPrototype() {
     if (tool === 'calculator') setCalculatorOpen(false);
     else if (tool === 'deliverables') setDeliverablesOpen(false);
     else if (tool === 'images') setImagesOpen(false);
-    else if (tool === 'follow-ups') setFollowUpsOpen(false);
+    else if (tool === 'follow-ups') {
+      setIdRelanceDepuisAgenda(null);
+      setFollowUpsOpen(false);
+    }
     else setVoiceOpen(false);
     setCanvasOpen(false);
   }, []);
@@ -1740,7 +1775,8 @@ export function ConversationCanvasPrototype() {
         else if (chatOpen) {
           if (blockStreamingNavigation()) return;
           fermerLeChat();
-        } else if (embeddedView) collapseEmbeddedView();
+        } else if (embeddedView === 'calendar' && followUpsOpen) collapseToolPanel('follow-ups');
+        else if (embeddedView) collapseEmbeddedView();
         else if (calculatorOpen) collapseToolPanel('calculator');
         else if (deliverablesOpen) collapseToolPanel('deliverables');
         else if (imagesOpen) collapseToolPanel('images');
@@ -1900,7 +1936,12 @@ export function ConversationCanvasPrototype() {
     if (destination.kind === 'calculator') { setCalculatorOpen(true); setCanvasOpen(true); return; }
     if (destination.kind === 'deliverables') { setDeliverablesOpen(true); setCanvasOpen(true); return; }
     if (destination.kind === 'images') { setImagesOpen(true); setCanvasOpen(true); return; }
-    if (destination.kind === 'follow-ups') { setFollowUpsOpen(true); setCanvasOpen(true); return; }
+    if (destination.kind === 'follow-ups') {
+      setIdRelanceDepuisAgenda(null);
+      setFollowUpsOpen(true);
+      setCanvasOpen(true);
+      return;
+    }
     if (destination.kind === 'voice') { setVoiceOpen(true); setCanvasOpen(true); return; }
     if (destination.kind === 'view') {
       if (destination.view === 'chat') openChat();
@@ -2218,7 +2259,7 @@ export function ConversationCanvasPrototype() {
                 }}
               />
             ) : embeddedView ? (
-              <PrototypeUnifiedViewCanvas view={embeddedView} onClose={collapseEmbeddedView} />
+              <PrototypeUnifiedViewCanvas view={embeddedView} onClose={collapseEmbeddedView} onOuvrirOrigineEcheance={ouvrirOrigineEcheance} />
             ) : (
             <section data-testid="coque-colonne-principale" className="relative flex min-w-0 flex-1 flex-col bg-bg">
               <div
@@ -2641,6 +2682,7 @@ export function ConversationCanvasPrototype() {
                 />
               ) : followUpsOpen ? (
                 <FollowUpsWorkspaceCanvas
+                  idRelanceDemandee={idRelanceDepuisAgenda}
                   onClose={() => {
                     collapseToolPanel('follow-ups');
                   }}

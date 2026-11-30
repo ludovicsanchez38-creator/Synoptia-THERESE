@@ -24,31 +24,22 @@ from sqlmodel import select
 from sqlmodel.sql.expression import SelectOfScalar
 
 
-def contacts_a_relancer(maintenant: datetime | None = None) -> SelectOfScalar[Contact]:
-    """La requête que TOUTES les surfaces doivent utiliser.
-
-    Toute surface qui réécrit ce filtre chez elle recrée le jumeau. Un test
-    (`test_relance_une_seule_definition.py`) fige l'égalité des deux
-    consommateurs.
-    """
-    seuil = date_civile_paris(maintenant or datetime.now(UTC)).isoformat()
-    return (
-        select(Contact)
-        .where(
-            Contact.next_follow_up != None,  # noqa: E711
-            # `next_follow_up` représente un JOUR décidé, même si le schéma
-            # historique l'a stocké dans un DateTime. Comparer les instants
-            # faisait commencer le 30 à minuit UTC au lieu de minuit à Paris.
-            func.date(Contact.next_follow_up) <= seuil,
-            # `archive` est le tombeau RGPD, pas une etape commerciale :
-            # l'anonymisation y pose la fiche et efface tout SAUF cette date.
-            # Sans cette exclusion, le brief afficherait « Relancer [ANONYMISE] ».
-            Contact.stage != "archive",
-        )
-        # Sans tri explicite, l'ordre est celui de SQLite : la relance la plus
-        # en retard peut finir en bas de l'ecran.
-        .order_by(Contact.next_follow_up)
+def contacts_avec_relance() -> SelectOfScalar[Contact]:
+    """Les fiches avec une relance fixée, y compris les échéances futures."""
+    return select(Contact).where(
+        Contact.next_follow_up != None,  # noqa: E711
+        # L'anonymisation laisse la date en place sur les fiches archivées.
+        Contact.stage != "archive",
     )
+
+
+def contacts_a_relancer(maintenant: datetime | None = None) -> SelectOfScalar[Contact]:
+    """Requête commune des relances échues dans le brief et le tableau de bord."""
+    seuil = date_civile_paris(maintenant or datetime.now(UTC)).isoformat()
+    # La date représente un jour décidé à Paris, même si la colonne est un DateTime.
+    return contacts_avec_relance().where(
+        func.date(Contact.next_follow_up) <= seuil,
+    ).order_by(Contact.next_follow_up)
 
 
 # Ce qui compte comme « avoir relance » : un geste VERS la personne. Ecrire une
