@@ -1425,7 +1425,7 @@ async def lister_pieces_recues(
             pieces = (await provider.get_message(message_id)).attachments
         return [
             {"id": piece.attachment_id, "filename": _nom_piece_recue(piece.filename),
-             "content_type": piece.content_type, "size": piece.size}
+             "content_type": piece.content_type, "size": piece.size if piece.size is not None else 0}
             for piece in pieces if piece.attachment_id is not None
         ]
     except HTTPException:

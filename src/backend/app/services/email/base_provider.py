@@ -19,7 +19,7 @@ class EmailAttachmentDTO:
     """Data Transfer Object for email attachments."""
     filename: str
     content_type: str
-    size: int
+    size: int | None  # None when the provider did not declare the size
     content: bytes | None = None  # Only populated when explicitly requested
     attachment_id: str | None = None  # Provider-specific ID
 

@@ -9,6 +9,7 @@ import pytest
 from app.models.database import get_session_context
 from app.models.entities import EmailAccount
 from app.routers import email
+from app.services import http_client
 from app.services.email.base_provider import EmailAttachmentDTO, EmailMessageDTO
 from app.services.gmail_service import GmailService
 
@@ -137,3 +138,57 @@ async def test_archive_gmail_lit_la_piece_et_son_corps(client, compte_archive):
     assert b"Corps Complet" in fichiers["message.html"]
     assert fichiers["pieces-jointes/001-notes.txt"] == b"OK"
     assert lire.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("taille_message", "telechargement", "contenu"),
+    [
+        pytest.param(None, {"size": 2, "data": "T0s"}, b"OK", id="taille-donnee-au-telechargement"),
+        pytest.param(2, {"size": 2, "data": "T0s"}, b"OK", id="tailles-exactes"),
+        pytest.param(2, {"data": "T0s"}, b"OK", id="taille-donnee-dans-le-message"),
+        pytest.param(None, {"size": 0}, b"", id="piece-vide-verifiee"),
+        pytest.param(3, {"size": 2, "data": "T0s"}, None, id="taille-message-contradictoire"),
+        pytest.param(2, {"size": 3, "data": "T0s"}, None, id="taille-telechargement-contradictoire"),
+        pytest.param(0, {"size": 2, "data": "T0s"}, None, id="zero-explicite-contradictoire"),
+        pytest.param(None, {"size": 3, "data": "T0s"}, None, id="contenu-tronque"),
+        pytest.param(None, {"size": 2}, None, id="contenu-manquant"),
+        pytest.param(None, {"size": 2, "data": "!?"}, None, id="base64-invalide"),
+        pytest.param(None, {"data": "T0s"}, None, id="taille-inconnue"),
+        pytest.param(None, {}, None, id="corps-vide-sans-taille"),
+    ],
+)
+async def test_archive_gmail_verifie_la_piece_distante(
+    client, compte_archive, taille_message, telechargement, contenu,
+):
+    corps = {"attachmentId": "piece-fictive"}
+    if taille_message is not None:
+        corps["size"] = taille_message
+    lire = AsyncMock(return_value={
+        "id": "gmail-42", "threadId": "fil", "internalDate": "1796036400000",
+        "payload": {"mimeType": "multipart/mixed", "parts": [
+            {"mimeType": "text/plain", "body": {"data": "Q29ycHMgQ29tcGxldA"}},
+            {"mimeType": "text/plain", "filename": "notes.txt", "body": corps},
+        ]},
+    })
+    distant = MagicMock()
+    distant.json.return_value = telechargement
+    http = MagicMock()
+    http.get = AsyncMock(return_value=distant)
+    with (
+        patch.object(email, "ensure_valid_access_token", return_value="factice"),
+        patch.object(GmailService, "get_message", lire),
+        patch.object(http_client, "get_http_client", AsyncMock(return_value=http)),
+    ):
+        reponse = await client.get(
+            "/api/email/archive", params={"account_id": "archive-gmail", "message_id": "gmail-42"},
+        )
+
+    http.get.assert_awaited_once()
+    assert http.get.call_args.args[0].endswith("/gmail-42/attachments/piece-fictive")
+    if contenu is None:
+        assert reponse.status_code == 502, reponse.headers["content-type"]
+        assert "copie complète" in reponse.json()["message"]
+        assert "content-disposition" not in reponse.headers
+    else:
+        fichiers = vue_archive(reponse)
+        assert fichiers["pieces-jointes/001-notes.txt"] == contenu

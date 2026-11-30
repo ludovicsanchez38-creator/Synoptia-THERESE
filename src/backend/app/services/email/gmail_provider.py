@@ -290,12 +290,22 @@ class GmailProvider(EmailProvider):
                 )
                 réponse.raise_for_status()
                 corps = réponse.json()
-            données = corps["data"] if piece.size else corps.get("data", "")
+            taille = corps.get("size")
+            if taille is None:
+                taille = piece.size
+            elif piece.size is not None and taille != piece.size:
+                raise RuntimeError("Gmail annonce deux tailles différentes pour la pièce jointe.")
+            données = corps.get("data", "") if taille == 0 else corps.get("data")
+            if not isinstance(données, str):
+                raise RuntimeError("Gmail n’a pas fourni le contenu de la pièce jointe.")
             try:
-                piece.content = b64decode(données + "=" * (-len(données) % 4), altchars=b"-_", validate=True)
+                contenu = b64decode(données + "=" * (-len(données) % 4), altchars=b"-_", validate=True)
             except ErreurBase64 as exc:
                 raise RuntimeError("Le contenu de la pièce Gmail est illisible.") from exc
-            piece.size = len(piece.content)
+            if taille is not None and len(contenu) != taille:
+                raise RuntimeError("Le contenu de la pièce Gmail ne correspond pas à la taille annoncée.")
+            piece.content = contenu
+            piece.size = taille
             return piece
         raise ValueError("Pièce jointe introuvable dans ce message.")
 
@@ -360,6 +370,6 @@ class GmailProvider(EmailProvider):
         return EmailAttachmentDTO(
             filename=part["filename"],
             content_type=part.get("mimeType") or "application/octet-stream",
-            size=corps.get("size", 0),
+            size=corps.get("size"),
             attachment_id=corps.get("attachmentId") or f"part:{index}",
         )

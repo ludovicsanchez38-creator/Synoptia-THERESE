@@ -32,11 +32,14 @@ async def preparer_archive(provider: EmailProvider, message_id: str) -> tuple[st
     fichiers: dict[str, bytes] = {}
     for rang, piece in enumerate(message.attachments, 1):
         contenu = piece.content
+        taille = piece.size
         if contenu is None and piece.attachment_id is not None:
             fichier = await provider.get_attachment(message_id, piece.attachment_id)
             contenu = fichier.content
-        if contenu is None or len(contenu) != piece.size:
-            raise ValueError("Pièce jointe manquante ou de taille différente.")
+            if taille is None:
+                taille = fichier.size
+        if contenu is None or taille is None or len(contenu) != taille:
+            raise ValueError("Impossible de vérifier le contenu complet de la pièce jointe.")
         # Un préfixe préserve chaque pièce, y compris les doublons et les noms
         # réservés sous Windows. La longueur est bornée en octets pour l’extraction.
         nom = nom_piece_recue(piece.filename).encode()[:180].decode(errors="ignore").rstrip(" .")
