@@ -39,6 +39,8 @@ interface EmailStore {
   // UI State
   isEmailPanelOpen: boolean;
   isComposing: boolean;
+  /** État de l’envoi du brouillon courant, conservé si le panneau est remonté. */
+  envoiBrouillon: { etat: 'en cours' | 'incertain' } | null;
   /** Identifiant du brouillon sauvegardé en cours de correction, en mémoire vive uniquement. */
   editingDraftId: string | null;
   draftRecipients: string[];
@@ -104,6 +106,7 @@ export const useEmailStore = create<EmailStore>()(
         }
         set({
           currentAccountId: accountId,
+          envoiBrouillon: null,
           editingDraftId: null,
           messages: [],
           currentMessageId: null,
@@ -160,6 +163,7 @@ export const useEmailStore = create<EmailStore>()(
       editingDraftId: null,
       isEmailPanelOpen: false,
       isComposing: false,
+      envoiBrouillon: null,
       draftRecipients: [],
       draftReplyTo: [],
       draftCc: [],
@@ -178,6 +182,7 @@ export const useEmailStore = create<EmailStore>()(
       setDraftIsHtml: (isHtml) => set({ draftIsHtml: isHtml }),
       clearDraft: () =>
         set({
+          envoiBrouillon: null,
           editingDraftId: null,
           draftRecipients: [],
           draftReplyTo: [],
@@ -191,6 +196,7 @@ export const useEmailStore = create<EmailStore>()(
         }),
       startComposing: (recipients, subject, body, replyTo = [], generationId) =>
         set({
+          envoiBrouillon: null,
           editingDraftId: null,
           draftRecipients: recipients,
           draftReplyTo: replyTo,

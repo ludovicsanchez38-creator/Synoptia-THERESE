@@ -4,7 +4,7 @@
  * Gestion email Gmail OAuth, messages, labels et fonctionnalités intelligentes.
  */
 
-import { API_BASE, apiFetch, request } from './core';
+import { API_BASE, ApiError, apiFetch, request } from './core';
 
 export interface EmailAccount {
   id: string;
@@ -327,9 +327,8 @@ export async function sendEmail(
     const refus = await response.json().catch(() => null);
     throw new Error(refus?.message || 'Ce message dépasse la limite de taille de cette boîte.');
   }
-  if (!response.ok) throw new Error('L’envoi du message a échoué');
-  const lecture = response.json();
-  if (!signal) return lecture;
+  if (!response.ok) throw new ApiError(response.status, response.statusText, 'L’envoi du message a échoué');
+  if (!signal) return response.json();
   // Les en-têtes sont arrivés : le délai de apiFetch est déjà désarmé.
   // L'abandon du composeur doit encore interrompre la lecture du corps.
   return await new Promise((resolve, reject) => {
@@ -341,7 +340,7 @@ export async function sendEmail(
       return;
     }
     signal.addEventListener('abort', surAbandon, { once: true });
-    void lecture.then(
+    void response.json().then(
       (valeur) => {
         signal.removeEventListener('abort', surAbandon);
         resolve(valeur);

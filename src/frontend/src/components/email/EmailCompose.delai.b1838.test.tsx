@@ -6,6 +6,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AccordNonEnregistre, ApiError } from '../../services/api/core';
 import { useEmailStore } from '../../stores/emailStore';
 import { EmailCompose } from './EmailCompose';
 
@@ -23,6 +24,7 @@ function seedDraft() {
     ],
     currentAccountId: 'account-1',
     isComposing: true,
+    envoiBrouillon: null,
     draftRecipients: ['client@example.fr'],
     draftCc: [],
     draftBcc: [],
@@ -35,7 +37,7 @@ function seedDraft() {
 describe('B-1838 : le délai coupe vraiment l’envoi', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.clearAllMocks();
+    sendEmailMock.mockReset();
     seedDraft();
   });
 
@@ -59,7 +61,7 @@ describe('B-1838 : le délai coupe vraiment l’envoi', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(35_000); });
 
     expect(signal?.aborted).toBe(true);
-    expect(screen.getByRole('alert')).toHaveTextContent("L'envoi a expiré");
+    expect(screen.getByRole('alert')).toHaveTextContent("Impossible de confirmer l’envoi");
     expect(useEmailStore.getState().isComposing).toBe(true);
     expect(useEmailStore.getState().draftSubject).toBe('Point de suivi');
   });
@@ -77,5 +79,77 @@ describe('B-1838 : le délai coupe vraiment l’envoi', () => {
 
     expect(useEmailStore.getState().isComposing).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('ne renvoie pas le même brouillon quand la confirmation SMTP arrive après le délai', async () => {
+    let remises = 0;
+    sendEmailMock.mockImplementation((_compte: string, _email: unknown, signal: AbortSignal) =>
+      new Promise((resolve, reject) => {
+        setTimeout(() => {
+          remises += 1;
+          resolve({ id: 'copie-envoyée' });
+        }, 36_000);
+        signal.addEventListener('abort', () => reject(new DOMException('Abandon', 'AbortError')), { once: true });
+      }),
+    );
+
+    const vue = render(<EmailCompose />);
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(35_000); });
+    vue.unmount();
+    render(<EmailCompose />);
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(37_000); });
+
+    expect({ demandes: sendEmailMock.mock.calls.length, remises }).toEqual({ demandes: 1, remises: 1 });
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/a peut-être déjà été envoyé.*Envoyés/);
+    expect(useEmailStore.getState().draftSubject).toBe('Point de suivi');
+  });
+
+  it.each([
+    ['délai API à 30 s', new DOMException('Délai de 30000 ms dépassé', 'TimeoutError'), true],
+    ['abandon de lecture', new DOMException('Lecture interrompue', 'AbortError'), true],
+    ['coupure réseau', new TypeError('Load failed'), true],
+    ['réponse incomplète', new SyntaxError('Unexpected end of JSON input'), true],
+    ['erreur interne après la demande', new ApiError(500, 'Internal Server Error'), true],
+    ['réponse SMTP inconnue', new ApiError(502, 'Bad Gateway'), true],
+    ['proxy sans confirmation', new ApiError(504, 'Gateway Timeout'), true],
+    ['limite de taille explicite', new ApiError(413, 'Content Too Large'), false],
+    ['saisie refusée', new ApiError(422, 'Unprocessable Content'), false],
+    ['accord non enregistré', new AccordNonEnregistre('Accord refusé', null), false],
+  ] as const)('traite %s sans confondre reprise et double envoi', async (_nom, erreur, incertain) => {
+    sendEmailMock.mockRejectedValueOnce(erreur).mockResolvedValueOnce({ id: 'copie-envoyée' });
+
+    render(<EmailCompose />);
+    const envoyer = screen.getByRole('button', { name: 'Envoyer' });
+    fireEvent.click(envoyer);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    expect(useEmailStore.getState().draftSubject).toBe('Point de suivi');
+    expect((envoyer as HTMLButtonElement).disabled).toBe(incertain);
+    expect(screen.getByRole('alert')).toHaveTextContent(incertain ? /Envoyés/ : erreur.message);
+    fireEvent.click(envoyer);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(sendEmailMock).toHaveBeenCalledTimes(incertain ? 1 : 2);
+    expect(useEmailStore.getState().isComposing).toBe(incertain);
+  });
+
+  it('laisse intact le nouveau brouillon quand le compte quitté termine son envoi', async () => {
+    let confirmer!: (resultat: { id: string }) => void;
+    sendEmailMock.mockImplementationOnce(() => new Promise(resolve => { confirmer = resolve; }));
+    render(<EmailCompose />);
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+
+    act(() => {
+      const { setCurrentAccount, startComposing } = useEmailStore.getState();
+      setCurrentAccount('autre-compte');
+      startComposing(['nouveau@example.fr'], 'Autre message', 'Autre contenu');
+    });
+    await act(async () => { confirmer({ id: 'copie-envoyée' }); });
+
+    expect(useEmailStore.getState().draftSubject).toBe('Autre message');
+    expect(useEmailStore.getState().isComposing).toBe(true);
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled();
   });
 });

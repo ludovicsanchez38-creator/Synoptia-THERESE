@@ -17,6 +17,7 @@ import { FormField } from '../ui/FormField';
 import { Alerte } from '../ui/Alerte';
 import { useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
 import * as api from '../../services/api';
+import { ApiError } from '../../services/api/core';
 import { Spinner } from '../ui/Spinner';
 import { LIMITE_PIECES_JOINTES, lirePiecesJointes, poidsLisible } from './piecesJointes';
 
@@ -44,6 +45,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
     draftGenerationId,
     draftIsHtml,
     editingDraftId,
+    envoiBrouillon,
     setDraftSubject,
     setDraftBody,
     clearDraft,
@@ -54,7 +56,9 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
   const [ccInput, setCcInput] = useState(draftCc.join(', '));
   const [bccInput, setBccInput] = useState(draftBcc.join(', '));
   const [showCcBcc, setShowCcBcc] = useState(draftCc.length > 0 || draftBcc.length > 0);
-  const [sending, setSending] = useState(false);
+  const [sauvegardeEnCours, setSauvegardeEnCours] = useState(false);
+  const sending = sauvegardeEnCours || envoiBrouillon?.etat === 'en cours';
+  const envoiIncertain = envoiBrouillon?.etat === 'incertain';
   const [error, setError] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [fichiers, setFichiers] = useState(piecesInitiales ?? []);
@@ -110,7 +114,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
   }
 
   function handleSend() {
-    if (sending || limiteDepassee) return;
+    if (sending || limiteDepassee || envoiBrouillon) return;
     if (!currentAccountId) {
       setError('Aucun compte email configuré. Ajoute un compte dans les paramètres.');
       return;
@@ -170,21 +174,29 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
         ] : []),
       ],
     }, async () => {
-      setSending(true);
+      const brouillon = useEmailStore.getState();
+      if (!brouillon.isComposing || brouillon.currentAccountId !== currentAccountId || brouillon.envoiBrouillon) return;
+
+      const tentative = { etat: 'en cours' } as const;
+      const estLaTentativeCourante = () => useEmailStore.getState().envoiBrouillon === tentative;
+      useEmailStore.setState({ envoiBrouillon: tentative });
       setError(null);
 
       const abandon = new AbortController();
       let delai: ReturnType<typeof setTimeout> | undefined;
+      let demandePartie = false;
       try {
         const charge = fichiers.length ? { ...email, attachments: await lirePiecesJointes(fichiers) } : email;
-        if (useEmailStore.getState().currentAccountId !== currentAccountId) return;
-        // BUG-085 : 35 s pour ne pas bloquer le spinner. B-1838 : ce délai
-        // coupe l'appel, et il est désarmé si l'envoi finit avant.
+        if (!estLaTentativeCourante()) return;
+        demandePartie = true;
+        // Le délai borne l’attente du navigateur. Le serveur peut finir la
+        // remise SMTP après cette coupure (n-B-072).
         await new Promise<void>((resolve, reject) => {
           delai = setTimeout(() => {
-            abandon.abort();
-            reject(new Error('TIMEOUT'));
-          }, 35000);
+            const erreur = new DOMException('Délai de confirmation dépassé', 'TimeoutError');
+            abandon.abort(erreur);
+            reject(erreur);
+          }, 35_000);
           void api.sendEmail(currentAccountId, charge, abandon.signal).then(
             () => {
               if (delai !== undefined) clearTimeout(delai);
@@ -197,20 +209,22 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
           );
         });
 
-        fermerBrouillon();
+        if (estLaTentativeCourante()) fermerBrouillon();
       } catch (err) {
+        if (!estLaTentativeCourante()) return;
         console.error('Failed to send email:', err);
-        const delaiDepasse = err instanceof Error && (
-          err.message === 'TIMEOUT' || err.name === 'AbortError' || err.name === 'TimeoutError'
-        );
-        if (delaiDepasse) {
-          setError("L'envoi a expiré. Vérifie ta connexion et la configuration email.");
+        const nomErreur = (err as { name?: string } | null)?.name;
+        const confirmationManquante = err instanceof TypeError || err instanceof SyntaxError
+          || (err instanceof ApiError && err.status >= 500)
+          || nomErreur === 'AbortError' || nomErreur === 'TimeoutError';
+        if (demandePartie && confirmationManquante) {
+          useEmailStore.setState({ envoiBrouillon: { etat: 'incertain' } });
         } else {
           setError(err instanceof Error ? err.message : "Échec de l'envoi");
         }
       } finally {
         if (delai !== undefined) clearTimeout(delai);
-        setSending(false);
+        if (estLaTentativeCourante()) useEmailStore.setState({ envoiBrouillon: null });
       }
     });
   }
@@ -233,7 +247,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
       return;
     }
 
-    setSending(true);
+    setSauvegardeEnCours(true);
     setError(null);
 
     try {
@@ -258,7 +272,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
       console.error('Failed to save draft:', err);
       setError(err instanceof Error ? err.message : 'Échec de la sauvegarde');
     } finally {
-      setSending(false);
+      setSauvegardeEnCours(false);
     }
   }
 
@@ -291,6 +305,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
           variant="ghost"
           size="icon"
           onClick={handleCancel}
+          disabled={sending}
           aria-label="Fermer la composition"
         >
           <X className="w-5 h-5 text-text-muted" />
@@ -471,6 +486,12 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
 
       {/* Actions */}
       <div className="px-6 py-4 border-t border-border/30">
+        {envoiIncertain && (
+          <Alerte className="mb-3">
+            Impossible de confirmer l’envoi. Ce message a peut-être déjà été envoyé.
+            Sauvegarde ou ferme ce brouillon, puis vérifie le dossier Envoyés de cette boîte.
+          </Alerte>
+        )}
         {(limiteDepassee || error) && (
           <Alerte className="mb-3">
             {limiteDepassee ? 'Le poids total dépasse la limite de 25 Mo. Retire une pièce jointe pour continuer.' : error}
@@ -479,7 +500,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
 
         <div className="flex flex-wrap items-center justify-between gap-3 max-[840px]:items-stretch">
           <div className="flex flex-wrap items-center gap-2 max-[840px]:basis-full">
-            <Button variant="primary" size="sm" onClick={handleSend} disabled={sending || limiteDepassee}>
+            <Button variant="primary" size="sm" onClick={handleSend} disabled={sending || limiteDepassee || envoiIncertain}>
               {sending ? (
                 <>
                   <Spinner taille="bouton" className="mr-2" />
