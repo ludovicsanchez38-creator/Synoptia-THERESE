@@ -56,4 +56,19 @@ describe('EmailList - B-855, une page suivante arrivée après un changement de 
     expect(screen.queryByText('Deuxième message')).toBeNull();
     expect(useEmailStore.getState().messages.map((m) => m.id)).toEqual(['s1']);
   });
+
+  it('donne accès à la suite d’une recherche dont la première page est vide', async () => {
+    listEmailMessagesMock
+      .mockResolvedValueOnce({ messages: [], nextPageToken: 'page-2' })
+      .mockResolvedValueOnce({ messages: [message('m2', 'Facture non lue', 'INBOX')] });
+    useEmailStore.setState({ searchQuery: 'facture is:unread' });
+
+    render(<EmailList accountId="account-1" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Charger la suite' }));
+    expect(await screen.findByText('Facture non lue')).toBeVisible();
+    expect(listEmailMessagesMock).toHaveBeenLastCalledWith('account-1', expect.objectContaining({
+      pageToken: 'page-2', query: 'facture is:unread',
+    }));
+  });
 });

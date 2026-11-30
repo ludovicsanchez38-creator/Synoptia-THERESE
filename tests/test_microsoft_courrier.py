@@ -157,6 +157,57 @@ async def test_dossiers_recherche_et_page_liee_a_la_boite(api_locale, monkeypatc
     assert deuxieme.json()["messages"][0]["id"] == "deuxieme"
 
 
+@pytest.mark.parametrize(
+    "recherche,rubrique",
+    [("facture is:unread", {}), ("facture", {"label_ids": "STARRED"})],
+    ids=["non-lu", "favori"],
+)
+async def test_la_recherche_saute_une_page_sans_courrier_retenu(api_locale, monkeypatch, recherche, rubrique):
+    client, sessions = api_locale
+    liens = {page: f"{GRAPH}/me/messages?%24skiptoken={page}" for page in ("deux", "trois")}
+    appels = []
+
+    async def repondre(_transport, requete):
+        assert requete.method == "GET"
+        assert requete.url.host == "graph.microsoft.com"
+        assert requete.url.path == "/v1.0/me/messages"
+        assert requete.headers["Authorization"] == "Bearer pro-fictif"
+        page = requete.url.params.get("$skiptoken")
+        appels.append(page)
+        if page is None:
+            assert requete.url.params["$search"] == '"facture"'
+            assert requete.url.params["$top"] == "1"
+            return httpx.Response(200, json={
+                "value": [{"id": "lu-sans-drapeau", "subject": "Facture", "isRead": True}],
+                "@odata.nextLink": liens["deux"],
+            })
+        assert str(requete.url) == liens[page]
+        corps = {"value": [{
+            "id": page, "subject": "Facture", "isRead": False, "flag": {"flagStatus": "flagged"},
+        }]}
+        if page == "deux":
+            corps["@odata.nextLink"] = liens["trois"]
+        return httpx.Response(200, json=corps)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", repondre)
+    async with sessions() as session:
+        compte = await ajouter_compte(session, "pro")
+
+    params = {"account_id": compte, "query": recherche, "max_results": 1, **rubrique}
+    premiere = await client.get(f"{RACINE}/messages", headers=JETON_SESSION, params=params)
+    assert premiere.status_code == 200, premiere.text
+    assert [message["id"] for message in premiere.json()["messages"]] == ["deux"]
+
+    suite = premiere.json()["nextPageToken"]
+    assert suite
+    derniere = await client.get(
+        f"{RACINE}/messages", headers=JETON_SESSION, params={**params, "page_token": suite},
+    )
+    assert derniere.status_code == 200, derniere.text
+    assert [message["id"] for message in derniere.json()["messages"]] == ["trois"]
+    assert derniere.json()["nextPageToken"] is None
+    assert appels == [None, "deux", "trois"]
+
 @pytest.mark.asyncio
 async def test_lire_modifier_telecharger_et_mettre_en_corbeille(api_locale, monkeypatch):
     client, sessions = api_locale

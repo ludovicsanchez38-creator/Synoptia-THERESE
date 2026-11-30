@@ -371,7 +371,7 @@ export function EmailList({ accountId }: EmailListProps) {
           </div>
         ) : error && messages.length === 0 ? (
           <Alerte className="m-4">{error}</Alerte>
-        ) : messages.length === 0 ? (
+        ) : messages.length === 0 && !hasMore ? (
           <EtatVide titre="Aucun message">Cette rubrique ne contient aucun message.</EtatVide>
         ) : (
           <div className="divide-y divide-border/30">
