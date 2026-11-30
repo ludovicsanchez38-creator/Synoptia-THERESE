@@ -306,5 +306,29 @@ class RecetteContractTests(unittest.TestCase):
         self.assertNotIn('com.apple.security.cs.allow-jit', recette.DROITS_ATTENDUS)
         self.assertNotIn('com.apple.security.cs.allow-unsigned-executable-memory', recette.DROITS_ATTENDUS)
 
+    def _recette(self):
+        root = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location('recette', root / 'scripts/recette-macos.py')
+        recette = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(recette)
+        return recette
+
+    def test_recette_suit_le_mode_de_signature(self):
+        # Run 46473610683 (30/11/2026) : premier build signé Developer ID SYNOPTIA,
+        # notarisé et agrafé, refusé par la recette qui exigeait encore « ad hoc ».
+        recette = self._recette()
+        base = {"display_exit_code": 0, "entitlements_exit_code": 0, "hardened_runtime": True,
+                "entitlements": dict(recette.DROITS_ATTENDUS)}
+        adhoc = dict(base, ad_hoc=True, developer_id=False, team=None)
+        signe = dict(base, ad_hoc=False, developer_id=True, team="FR8J9247F2")
+        self.assertTrue(recette.signature_conforme(adhoc, False, None))
+        self.assertFalse(recette.signature_conforme(signe, False, None))
+        self.assertTrue(recette.signature_conforme(signe, True, "FR8J9247F2"))
+        self.assertFalse(recette.signature_conforme(adhoc, True, "FR8J9247F2"))
+        self.assertFalse(recette.signature_conforme(dict(signe, team="AUTRE00000"), True, "FR8J9247F2"))
+        self.assertFalse(recette.signature_conforme(dict(signe, hardened_runtime=False), True, "FR8J9247F2"))
+        self.assertFalse(recette.signature_conforme(dict(signe, entitlements={}), True, "FR8J9247F2"))
+
+
 if __name__ == '__main__':
     unittest.main()
