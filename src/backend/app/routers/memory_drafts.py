@@ -42,12 +42,14 @@ async def mail_local(message_id: str, account_id: str | None = None) -> dict[str
         mail = await session.get(EmailMessage, message_id)
         if mail is None or identifiant_fournisseur(mail) == message_id:
             if account_id is not None:
-                mail = await lire_message_cache(session, account_id, message_id)
-            else:
+                if mail is None or mail.account_id != account_id:
+                    mail = await lire_message_cache(session, account_id, message_id)
+            elif mail is None or mail.is_draft:
                 correspondances = await brouillons_par_identifiant_distant(session, message_id)
                 if len(correspondances) > 1:
                     raise HTTPException(409, 'Plusieurs boîtes ont ce brouillon. Choisis-le dans la liste des brouillons.')
-                mail = correspondances[0] if correspondances else None
+                if mail is None and correspondances:
+                    mail = correspondances[0]
         if mail is None or not mail.is_draft or (account_id is not None and mail.account_id != account_id):
             raise HTTPException(404, 'Brouillon supprimé ou déjà envoyé.')
         return {'id': identifiant_fournisseur(mail), 'account_id': mail.account_id, 'subject': mail.subject or '',
