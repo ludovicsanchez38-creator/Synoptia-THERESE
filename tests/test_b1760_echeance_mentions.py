@@ -20,6 +20,7 @@ import pytest
 from app.models import database as db
 from app.models.entities import Invoice
 from app.routers import invoices as factures
+from app.services import invoice_pdf
 from app.services.user_profile import UserProfile
 from httpx import AsyncClient
 from pypdf import PdfReader
@@ -75,6 +76,7 @@ def horloge(monkeypatch: pytest.MonkeyPatch):
             return cls.instant.astimezone(tz)
 
     monkeypatch.setattr(factures, "datetime", Horloge)
+    monkeypatch.setattr(invoice_pdf, "datetime", Horloge)
     return Horloge
 
 
@@ -207,7 +209,10 @@ async def _texte_pdf(
             "page_count": len(pages),
             "pages": pages,
         })
-    return " ".join(page.replace("\n", " ") for page in pages)
+    texte_pdf = " ".join(page.replace("\n", " ") for page in pages)
+    date_generation = factures.datetime.now().strftime("%d/%m/%Y")
+    assert f"Document généré par THÉRÈSE - {date_generation}" in texte_pdf
+    return texte_pdf
 
 
 def _echeance_coherente(avant: dict, apres: dict, iso: str, imprimee: str) -> None:
