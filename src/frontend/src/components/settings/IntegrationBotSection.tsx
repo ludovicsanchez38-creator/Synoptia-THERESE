@@ -9,6 +9,7 @@ const porteesDisponibles = [
   { valeur: 'taches:creer', libelle: 'Créer des tâches' },
   { valeur: 'agenda:lire', libelle: 'Consulter l’agenda en cache' },
   { valeur: 'brouillons:creer', libelle: 'Préparer des brouillons de mail locaux' },
+  { valeur: 'notes:creer', libelle: 'Créer des notes datées sur les fiches' },
 ] as const;
 type Portee = (typeof porteesDisponibles)[number]['valeur'];
 type EtatAcces = { actif: boolean; portees: Portee[]; calendriers?: string[] };

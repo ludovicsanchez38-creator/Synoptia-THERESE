@@ -35,9 +35,11 @@ from ..services.ecritures_bot import (
     RecuEcriture,
     TitreBot,
     ecrire_avec_recu,
+    verifier_corps,
     verifier_ligne,
     verifier_multiligne,
 )
+from ..services.notes_crm import NoteDatee, enregistrer_note_datee
 
 router = APIRouter(prefix=PREFIXE_BOT, tags=["THÉRÈSE Bot"])
 gestion = APIRouter(prefix=GESTION_BOT, tags=["Intégration Bot"])
@@ -243,6 +245,36 @@ async def creer_tache(
 
     return await ecrire_avec_recu(
         request, reponse, session, "taches:creer", demande, "Création de tâche par THÉRÈSE Bot", muter,
+    )
+
+
+EtapeNote = Annotated[str, Field(min_length=1, max_length=300), AfterValidator(verifier_ligne)]
+
+
+class DemandeNote(EcritureContact):
+    date: DateCivile
+    titre: TitreBot
+    texte: Annotated[str, Field(min_length=1, max_length=1200), AfterValidator(verifier_corps)]
+    prochaines_etapes: list[EtapeNote] = Field(default_factory=list, max_length=10)
+
+
+@router.post("/notes", status_code=201)
+async def creer_note(
+    demande: DemandeNote, request: Request, reponse: Response, session: Session,
+) -> RecuEcriture:
+    async def muter(transaction: AsyncSession) -> tuple[str, datetime]:
+        await _contact_autorise(transaction, demande.contact_id)
+        note = await enregistrer_note_datee(transaction, NoteDatee(
+            fiche_id=demande.contact_id,
+            date=demande.date,
+            titre=demande.titre,
+            texte=demande.texte,
+            prochaines_etapes=demande.prochaines_etapes,
+        ))
+        return note.id, note.created_at
+
+    return await ecrire_avec_recu(
+        request, reponse, session, "notes:creer", demande, "Création de note par THÉRÈSE Bot", muter,
     )
 
 
