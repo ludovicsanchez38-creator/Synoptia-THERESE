@@ -36,6 +36,17 @@ class TestLesFrontiers:
             )
             assert cat.modeles_ordonnes(fournisseur)[0] == frontier
 
+    def test_step_5_est_dans_le_repli_openrouter_avec_ses_limites(self):
+        from app.services import modeles_catalogue as cat
+        from app.services.token_tracker import TOKEN_PRICES
+
+        modele = "stepfun/step-5"
+        assert cat.modeles_ordonnes("openrouter")[:2] == ["anthropic/claude-sonnet-4.6", modele]
+        assert cat.catalogue_pour_interface()["openrouter"][1]["id"] == modele
+        assert cat.fenetre_de_contexte("openrouter", modele) == 1_000_000
+        assert cat.limite_sortie_fournisseur(modele) == 64_000
+        assert TOKEN_PRICES[modele] == {"input": 1.00, "output": 2.70}
+
     def test_le_catalogue_n_importe_pas_llm(self):
         """Le cycle est interdit, et c'est le graphe d'IMPORT qui l'atteste.
 
@@ -425,7 +436,7 @@ def test_le_repli_openrouter_place_lingsante_apres_sa_tete():
 
     modele = 'inclusionai/lingsante-3.1-air-vl'
     fiche = catalogue.CATALOGUE['openrouter']
-    assert fiche.modeles[:2] == ('anthropic/claude-sonnet-4.6', modele)
+    assert fiche.modeles[:3] == ('anthropic/claude-sonnet-4.6', 'stepfun/step-5', modele)
     assert fiche.fiches[modele].context_window == 131_072
     assert fiche.fiches[modele].limite_sortie_fournisseur == 32_768
     assert TOKEN_PRICES[modele] == {'input': .06, 'output': .18}
@@ -436,14 +447,14 @@ def test_le_repli_openrouter_inclut_solar_mini_apres_les_modeles_recommandes():
 
     modele = "upstage/solar-mini-4-5"
     openrouter = catalogue.CATALOGUE["openrouter"]
-    assert openrouter.modeles[:3] == (
-        "anthropic/claude-sonnet-4.6", "inclusionai/lingsante-3.1-air-vl", modele,
+    assert openrouter.modeles[:4] == (
+        "anthropic/claude-sonnet-4.6", "stepfun/step-5", "inclusionai/lingsante-3.1-air-vl", modele,
     )
     fiche = openrouter.fiches[modele]
     assert fiche.context_window == 524_288
     assert fiche.limite_sortie_fournisseur == 131_072
     assert fiche.effort is None
-    assert catalogue.catalogue_pour_interface()["openrouter"][2]["id"] == modele
+    assert catalogue.catalogue_pour_interface()["openrouter"][3]["id"] == modele
 
 
 @pytest.mark.parametrize(
