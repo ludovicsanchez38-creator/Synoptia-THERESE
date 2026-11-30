@@ -1,9 +1,10 @@
 """Contrat HTTP du Bot et chronologie commune des notes datées."""
 
 import json
+from datetime import UTC, datetime
 
 import pytest
-from app.models import database
+from app.models import database, entities
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 
@@ -30,7 +31,17 @@ def activites(bot, type_activite, contact_id="c-01"):
     return resultat.json()
 
 
-def test_note_datee_et_tache_ont_des_recus_distincts(bot):
+@pytest.mark.parametrize(
+    "instant", [datetime(2026, 2, 13, 12, 30, tzinfo=UTC), datetime(2026, 2, 14, 12, 30, tzinfo=UTC)],
+    ids=("meme-jour", "lendemain"),
+)
+def test_note_datee_et_tache_ont_des_recus_distincts(bot, monkeypatch, instant):
+    class HorlogeFigee(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz is not None else instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(entities, "datetime", HorlogeFigee)
     avant = bot.get("/api/crm/contacts/c-01", headers=BUREAU).json()
     jeton = ouvrir_acces(bot, ("notes:creer", "taches:creer", "contacts:lire"))
     entetes = {**jeton, **CLE}
@@ -53,7 +64,7 @@ def test_note_datee_et_tache_ont_des_recus_distincts(bot):
     assert json.loads(note["extra_data"])["note_datee"] == {
         "date_metier": NOTE["date"], "prochaines_etapes": NOTE["prochaines_etapes"],
     }
-    assert note["created_at"][:10] != NOTE["date"]
+    assert datetime.fromisoformat(note["created_at"]).replace(tzinfo=UTC) == instant
     assert note["description"] == NOTE["texte"]
     fiche = bot.get(f"{CONTACTS}/c-01", headers=jeton)
     assert fiche.status_code == 200
