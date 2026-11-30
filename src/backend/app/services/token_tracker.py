@@ -233,6 +233,8 @@ TOKEN_PRICES = {
     "hf:Qwen/Qwen3.8-27B": {"input": 0.45, "output": 2.20},
     "hf:openai/gpt-oss-120b": {"input": 0.10, "output": 0.10},
     "hf:zai-org/GLM-4.7-Flash": {"input": 0.10, "output": 0.50},
+    # https://openrouter.ai/stepfun/step-5, 30/11/2026.
+    "stepfun/step-5": {"input": 1.00, "output": 2.70},
     # https://openrouter.ai/inclusionai/lingsante-3.1-air-vl, 26/11/2026.
     "inclusionai/lingsante-3.1-air-vl": {"input": 0.06, "output": 0.18},
     # Prix affiché hors remise de préversion chez OpenRouter.

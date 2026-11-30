@@ -3,28 +3,29 @@
 from collections.abc import Sequence
 
 from app.models.entities import EmailMessage
-from sqlalchemy import literal, select
+from sqlalchemy import literal
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col
+from sqlmodel import col, select
 
-_PREFIXE_CACHE_COMPTE = "imap-cache:"
+_PREFIXE_IMAP = "imap-cache:"
+_SUFFIXE_IMAP = "!"
 
 
 def _prefixe_imap(account_id: str) -> str:
-    return f"{_PREFIXE_CACHE_COMPTE}{account_id}:"
+    return f"{_PREFIXE_IMAP}{account_id}:"
 
 
 def cle_cache_imap(account_id: str, message_id: str) -> str:
     # Un ID IMAP distant se termine par son UID numérique, avec ou sans dossier.
-    return f"{_prefixe_imap(account_id)}{message_id}!"
+    return f"{_prefixe_imap(account_id)}{message_id}{_SUFFIXE_IMAP}"
 
 
 def identifiant_fournisseur(message: EmailMessage) -> str:
     identifiant: str = message.id
     distant = identifiant.removeprefix(_prefixe_imap(message.account_id))
-    if distant != identifiant and distant.endswith("!"):
-        return distant[:-1]
+    if distant != identifiant and distant.endswith(_SUFFIXE_IMAP):
+        return distant.removesuffix(_SUFFIXE_IMAP)
     return identifiant
 
 
@@ -41,9 +42,21 @@ async def lire_message_cache(
     return None
 
 
+async def lire_reference_cache(session: AsyncSession, reference: str) -> EmailMessage | None:
+    """Accepte la clé locale ou, pour une ancienne URL, un ID distant unique."""
+    message = await session.get(EmailMessage, reference)
+    if message is not None:
+        return message
+
+    cle = literal(_PREFIXE_IMAP) + col(EmailMessage.account_id) + literal(f":{reference}{_SUFFIXE_IMAP}")
+    resultat = await session.execute(select(EmailMessage).where(col(EmailMessage.id) == cle).limit(2))
+    lignes: Sequence[EmailMessage] = resultat.scalars().all()
+    return lignes[0] if len(lignes) == 1 else None
+
+
 async def brouillons_par_identifiant_distant(session: AsyncSession, message_id: str) -> Sequence[EmailMessage]:
     """La route Mémoire accepte encore l’identifiant distant quand il désigne un seul brouillon."""
-    cle = literal(_PREFIXE_CACHE_COMPTE) + col(EmailMessage.account_id) + literal(f":{message_id}!")
+    cle = literal(_PREFIXE_IMAP) + col(EmailMessage.account_id) + literal(f":{message_id}{_SUFFIXE_IMAP}")
     requete = select(EmailMessage).where(col(EmailMessage.id) == cle, col(EmailMessage.is_draft).is_(True)).limit(2)
     resultat = await session.execute(requete)
     return list(resultat.scalars())

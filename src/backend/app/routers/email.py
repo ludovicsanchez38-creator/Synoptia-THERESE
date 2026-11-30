@@ -49,6 +49,7 @@ from app.services.email_cache import (
     identifiant_fournisseur,
     inserer_message_imap,
     lire_message_cache,
+    lire_reference_cache,
 )
 from app.services.encryption import decrypt_value, encrypt_value, is_value_encrypted
 from app.services.error_handler import message_pour_ecran
@@ -2271,7 +2272,7 @@ async def link_message_to_contact(
     from app.models.entities import Contact
 
     message = (await lire_message_cache(session, account_id, message_id)
-               if account_id else await session.get(EmailMessage, message_id))
+               if account_id is not None else await lire_reference_cache(session, message_id))
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
 

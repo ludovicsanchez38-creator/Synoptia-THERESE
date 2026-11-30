@@ -482,13 +482,17 @@ CATALOGUE: dict[str, FicheFournisseur] = {
         context_window=200000,
         # Découverte dynamique - cette liste n'est que le repli.
         modeles=(
-            "anthropic/claude-sonnet-4.6", "inclusionai/lingsante-3.1-air-vl",
+            "anthropic/claude-sonnet-4.6", "stepfun/step-5", "inclusionai/lingsante-3.1-air-vl",
             "upstage/solar-mini-4-5",
             "anthropic/claude-opus-4.8",
             "openai/gpt-5.5", "google/gemini-3.1-pro-preview",
             "google/gemini-3.5-flash", "meta-llama/llama-4-maverick",
         ),
         fiches={
+            # https://openrouter.ai/stepfun/step-5, 30/11/2026.
+            "stepfun/step-5": FicheModele(
+                context_window=1_000_000, limite_sortie_fournisseur=64_000,
+            ),
             "inclusionai/lingsante-3.1-air-vl": FicheModele(
                 context_window=131_072, limite_sortie_fournisseur=32_768,
             ),

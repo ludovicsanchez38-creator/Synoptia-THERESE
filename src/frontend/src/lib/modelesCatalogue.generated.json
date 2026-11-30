@@ -431,6 +431,10 @@
       "name": "Claude Sonnet 4.6"
     },
     {
+      "id": "stepfun/step-5",
+      "name": "Step 5"
+    },
+    {
       "id": "inclusionai/lingsante-3.1-air-vl",
       "name": "Lingsante 3.1 Air Vl"
     },
