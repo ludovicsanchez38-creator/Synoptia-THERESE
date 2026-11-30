@@ -58,7 +58,7 @@ interface CalendarStore {
 
   // Sync
   lastSyncAt: string | null;
-  setLastSyncAt: (timestamp: string) => void;
+  setLastSyncAt: (timestamp: string | null) => void;
 }
 
 export const useCalendarStore = create<CalendarStore>()(

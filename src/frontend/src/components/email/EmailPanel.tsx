@@ -36,6 +36,7 @@ import { EmailCompose } from './EmailCompose';
 import { EmailSetupWizard } from './wizard';
 import { SignatureEditorModal } from './SignatureEditorModal';
 import * as api from '../../services/api';
+import { ApiError } from '../../services/api/core';
 import { Z_LAYER } from '../../styles/z-layers';
 import { Spinner } from '../ui/Spinner';
 import { Alerte } from '../ui/Alerte';
@@ -76,6 +77,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [showAddAccount, setShowAddAccount] = useState(false);
+  const [reconnexionMicrosoft, setReconnexionMicrosoft] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showSignatureEditor, setShowSignatureEditor] = useState(false);
   const [reauthing, setReauthing] = useState(false);
@@ -160,7 +162,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
       if (!lectureEstCourante(accountId, lecture)) return false;
       console.error('Failed to load labels:', err);
       // Détecter si c'est un problème de token expiré
-      if (err?.message?.includes('401') || err?.message?.includes('token') || err?.message?.includes('expired')) {
+      if ((err instanceof ApiError && err.status === 401) || err?.message?.includes('401') || err?.message?.includes('token') || err?.message?.includes('expired')) {
         setNeedsReauth(true);
       }
       return false;
@@ -197,6 +199,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
 
   function handleAddAccountComplete() {
     setShowAddAccount(false);
+    setReconnexionMicrosoft(false);
     setShowSetupWizard(true);
     loadAccounts();
   }
@@ -221,6 +224,11 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
 
   async function handleReauthorize() {
     if (!currentAccountId || reauthing) return;
+    if (accounts.find((compte) => compte.id === currentAccountId)?.provider === 'microsoft') {
+      setReconnexionMicrosoft(true);
+      setShowAddAccount(true);
+      return;
+    }
     setReauthing(true);
 
     try {
@@ -298,7 +306,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   ];
 
   const compteImap = currentAccount?.provider === 'imap';
-  if (compteImap && labels.some((label) => label.systemLabels?.includes('SPAM'))) {
+  if ((compteImap || currentAccount?.provider === 'microsoft') && labels.some((label) => label.systemLabels?.includes('SPAM'))) {
     systemLabels.push({ id: 'SPAM', name: 'Indésirables', icon: ShieldAlert });
   }
 
@@ -434,7 +442,9 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                 </>
               )}
             </Button>}
-          >Connexion Gmail expirée. Reconnecte-toi pour continuer.</Alerte>
+          >{currentAccount?.provider === 'microsoft'
+            ? 'Reconnecte ton compte Microsoft pour accéder à ton courrier.'
+            : 'Connexion Gmail expirée. Reconnecte-toi pour continuer.'}</Alerte>
         )}
 
         {/* Content */}
@@ -448,15 +458,17 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           ) : (!isConnected && showSetupWizard) || showAddAccount ? (
             <div className="flex-1">
               <EmailSetupWizard
+                ouvrirMicrosoft={reconnexionMicrosoft}
                 onComplete={handleAddAccountComplete}
                 onCancel={() => {
                   setShowAddAccount(false);
+                  setReconnexionMicrosoft(false);
                   setShowSetupWizard(false);
                 }}
               />
             </div>
           ) : !isConnected ? (
-            <EtatVide className="flex-1 self-center" titre="Aucun compte email configuré" action={<Button ref={boutonConfigurerRef} variant="primary" size="sm" onClick={() => { rendreLeFocusAuBoutonRef.current = true; setShowSetupWizard(true); }}>Configurer un compte</Button>}>Connecte Gmail ou un compte IMAP/SMTP pour commencer.</EtatVide>
+            <EtatVide className="flex-1 self-center" titre="Aucun compte email configuré" action={<Button ref={boutonConfigurerRef} variant="primary" size="sm" onClick={() => { rendreLeFocusAuBoutonRef.current = true; setShowSetupWizard(true); }}>Configurer un compte</Button>}>Connecte un compte Gmail, Microsoft ou IMAP/SMTP pour commencer.</EtatVide>
           ) : isComposing ? (
             <EmailCompose />
           ) : (
@@ -677,7 +689,9 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                 </>
               )}
             </Button>}
-          >Connexion Gmail expirée. Reconnecte-toi pour continuer.</Alerte>
+          >{currentAccount?.provider === 'microsoft'
+            ? 'Reconnecte ton compte Microsoft pour accéder à ton courrier.'
+            : 'Connexion Gmail expirée. Reconnecte-toi pour continuer.'}</Alerte>
         )}
 
         {/* Content */}
@@ -691,9 +705,11 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           ) : (!isConnected && showSetupWizard) || showAddAccount ? (
             <div className="flex-1">
               <EmailSetupWizard
+                ouvrirMicrosoft={reconnexionMicrosoft}
                 onComplete={handleAddAccountComplete}
                 onCancel={() => {
                   setShowAddAccount(false);
+                  setReconnexionMicrosoft(false);
                   setShowSetupWizard(false);
                   if (!showAddAccount) toggleEmailPanel();
                 }}

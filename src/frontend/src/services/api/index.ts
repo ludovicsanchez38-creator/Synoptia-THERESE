@@ -332,6 +332,8 @@ export {
   generateEmailSetupGuide,
   initiateEmailOAuth,
   reauthorizeEmail,
+  reconnecterMicrosoft,
+  voirStatutMicrosoft,
   handleEmailOAuthCallback,
   getEmailAuthStatus,
   disconnectEmailAccount,

@@ -9,6 +9,7 @@ import { useEffect, useState, useRef } from 'react';
 import { Star, Paperclip, Search, Trash2 } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import * as api from '../../services/api';
+import { ApiError } from '../../services/api/core';
 import { EmailPriorityBadge } from './EmailPriorityBadge';
 import { mapEmailList } from '../prototype/emailReadModels';
 import { useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
@@ -26,6 +27,7 @@ export function EmailList({ accountId }: EmailListProps) {
   const requestExternalAction = useExternalActionConfirmation();
   const {
     messages,
+    accounts,
     setMessages,
     updateMessage,
     removeMessage,
@@ -41,6 +43,7 @@ export function EmailList({ accountId }: EmailListProps) {
     pageToken,
     setPageToken,
   } = useEmailStore();
+  const compteMicrosoft = accounts?.some((compte) => compte.id === accountId && compte.provider === 'microsoft');
 
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -151,7 +154,8 @@ export function EmailList({ accountId }: EmailListProps) {
       // BUG-066: Diagnostic complet de l'erreur (avant c'était opaque)
       const errMsg = err instanceof Error ? err.message : String(err);
       const isNetworkError = err instanceof TypeError || errMsg.includes('Load failed') || errMsg.includes('Failed to fetch');
-      const isAuthError = errMsg.includes('expired') || errMsg.includes('revoked') || errMsg.includes('401') || errMsg.includes('Token');
+      const isAuthError = (err instanceof ApiError && err.status === 401)
+        || errMsg.includes('expired') || errMsg.includes('revoked') || errMsg.includes('401') || errMsg.includes('Token');
 
       console.error('[Email] Échec chargement messages:', {
         message: errMsg,
@@ -163,7 +167,7 @@ export function EmailList({ accountId }: EmailListProps) {
       });
 
       // Retry automatique (max 3 tentatives, délai croissant)
-      if (retryCountRef.current < 3) {
+      if (retryCountRef.current < 3 && !(compteMicrosoft && isAuthError)) {
         retryCountRef.current++;
         const delay = retryCountRef.current * 1500; // 1.5s, 3s, 4.5s
         console.log(`[Email] Retry ${retryCountRef.current}/3 dans ${delay}ms...`);
@@ -180,7 +184,7 @@ export function EmailList({ accountId }: EmailListProps) {
 
       // Détecter expiration token OAuth (BUG-029)
       if (isAuthError) {
-        setError('Connexion Gmail expirée - reconnecte-toi.');
+        setError(compteMicrosoft ? errMsg : 'Connexion Gmail expirée - reconnecte-toi.');
         setNeedsReauth(true);
       } else if (isNetworkError) {
         // BUG-066: Erreur réseau identifiée clairement
@@ -295,8 +299,9 @@ export function EmailList({ accountId }: EmailListProps) {
         console.error('Failed to trash message:', err);
         const msg = err?.message || '';
         // B-774 : le 401 vaut session expirée ici comme dans le détail (EmailDetail).
-        if (msg.includes('expired') || msg.includes('revoked') || msg.includes('401') || msg.includes('Token')) {
-          setError('Connexion Gmail expirée - reconnecte-toi.');
+        if ((err instanceof ApiError && err.status === 401)
+            || msg.includes('expired') || msg.includes('revoked') || msg.includes('401') || msg.includes('Token')) {
+          setError(compteMicrosoft ? 'Reconnecte ton compte Microsoft.' : 'Connexion Gmail expirée - reconnecte-toi.');
           setNeedsReauth(true);
           setTimeout(() => setError(null), 5000);
         } else {

@@ -15,6 +15,7 @@
 import { useEffect, useState } from 'react';
 import { Mail } from 'lucide-react';
 
+import { libelleCompteEmail } from '../../lib/libelleCompteEmail';
 import { getEmailAuthStatus } from '../../services/api/email';
 import { usePanelStore } from '../../stores/panelStore';
 import { useNavigationStore } from '../../stores/navigationStore';
@@ -68,7 +69,7 @@ export function EmailAccountsSection() {
             <li key={compte.id} className="text-sm text-text">
               {compte.email}
               <span className="ml-2 text-xs text-text-muted">
-                {compte.provider}
+                {libelleCompteEmail(compte.provider)}
               </span>
             </li>
           ))}

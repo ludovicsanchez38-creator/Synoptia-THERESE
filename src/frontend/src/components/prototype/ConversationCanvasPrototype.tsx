@@ -1,3 +1,4 @@
+import { libelleCompteEmail } from '../../lib/libelleCompteEmail';
 import { Aide } from '../Aide';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -2429,7 +2430,7 @@ export function ConversationCanvasPrototype() {
                         <SourceChip
                           icon={<Mail className="h-3 w-3" />}
                           label={emailInboxResource.status === 'ready' && emailInboxResource.data.currentAccount
-                            ? `${emailInboxResource.data.currentAccount.provider === 'gmail' ? 'Gmail' : 'IMAP'} connecté`
+                            ? `${libelleCompteEmail(emailInboxResource.data.currentAccount.provider)} connecté`
                             : 'Email'}
                         />
                         <SourceChip icon={<ShieldCheck className="h-3 w-3" />} label="Brouillon confirmé, aucun envoi" />

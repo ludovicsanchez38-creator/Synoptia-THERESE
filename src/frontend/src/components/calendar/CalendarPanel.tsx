@@ -1,7 +1,7 @@
 /**
  * THÉRÈSE v2 - Calendar Panel
  *
- * Panel principal pour afficher et gérer le calendrier Google.
+ * Panel principal pour afficher et gérer les calendriers.
  * Phase 2 - Calendar
  */
 
@@ -101,19 +101,36 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reauthing, setReauthing] = useState(false);
+  const [compteMicrosoftAReconnecter, setCompteMicrosoftAReconnecter] = useState<string | null>(null);
+  const annulationReauthRef = useRef<AbortController | null>(null);
   // B-491 : le sondage de réautorisation meurt avec le panneau et DIT quand
   // il abandonne, au lieu de s'éteindre après cinq minutes sans un mot.
   const sondageReauthRef = useRef<ReturnType<typeof setInterval> | null>(null);
   /** #124 : l'erreur affichée vient des agendas ; le chargement des événements ne l'efface pas. */
   const erreurDesAgendasRef = useRef(false);
   const lectureEvenementsRef = useRef(0);
+  const lectureAgendasRef = useRef(0);
   const panneauActifRef = useRef(false);
   useEffect(() => () => {
     if (sondageReauthRef.current) clearInterval(sondageReauthRef.current);
+    annulationReauthRef.current?.abort();
   }, []);
   const icsInputRef = { current: null as HTMLInputElement | null };
 
   const currentAccount = accounts.find((acc) => acc.id === currentAccountId);
+  const microsoft = currentAccount?.provider === 'microsoft';
+  const requiertReconnexion = microsoft
+    ? compteMicrosoftAReconnecter === currentAccountId
+    : needsReauth;
+
+  function actualiserReconnexion(valeur: boolean | undefined) {
+    if (valeur === undefined) return;
+    if (microsoft) {
+      setCompteMicrosoftAReconnecter(valeur ? currentAccountId : null);
+    } else {
+      setNeedsReauth(valeur);
+    }
+  }
 
   const effectiveOpen = standalone || isOpen;
 
@@ -123,6 +140,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       api.getEmailAuthStatus().then((status) => {
         setAccounts(status.accounts);
         if (status.accounts.length > 0) {
+          if (status.accounts[0].provider === 'microsoft' && !useEmailStore.getState().currentAccountId) {
+            setCurrentCalendar(null);
+          }
           setCurrentAccount(status.accounts[0].id);
         } else {
           setLoading(false);
@@ -135,7 +155,6 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
     }
   }, [standalone, currentAccountId]);
 
-  const hasCachedCalendars = calendars.length > 0;
   // B-236 : semé depuis le cache, ce drapeau lançait le chargement des
   // événements AVANT la réponse de loadCalendars, avec l'identifiant rehydraté
   // de « calendar-storage » — donc potentiellement celui d'une base morte. La
@@ -157,10 +176,20 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       return;
     }
     panneauActifRef.current = true;
+    const agendaEnCache = useCalendarStore.getState().calendars
+      .find((cal) => cal.provider === 'microsoft' && cal.account_id !== currentAccountId);
+    if (agendaEnCache) {
+      setCalendarsReady(false);
+      setCalendars([]);
+      setEvents([]);
+      setCurrentCalendar(null);
+      setCurrentEvent(null);
+    }
     void loadCalendars();
     return () => {
       panneauActifRef.current = false;
       lectureEvenementsRef.current += 1;
+      lectureAgendasRef.current += 1;
     };
   }, [effectiveOpen, currentAccountId]);
 
@@ -172,12 +201,17 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   }, [calendarsReady, currentCalendarId, currentAccountId, selectedDate, viewMode]);
 
   async function loadCalendars() {
-    if (!hasCachedCalendars) setLoading(true);
+    const lecture = ++lectureAgendasRef.current;
+    const estCourante = () => lecture === lectureAgendasRef.current
+      && useEmailStore.getState().currentAccountId === currentAccountId;
+    const cacheDisponible = useCalendarStore.getState().calendars.length > 0;
+    if (!cacheDisponible) setLoading(true);
     setError(null);
     erreurDesAgendasRef.current = false;
 
     try {
       const cals = await api.listCalendars(currentAccountId || undefined);
+      if (!estCourante()) return;
       setCalendars(cals);
 
       // BUG-162 : désarmer la bannière « Connexion Google expirée » quand la
@@ -189,8 +223,8 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       // Le garde-fou compte : seul un calendrier GOOGLE réellement rendu prouve
       // que le jeton fonctionne. Un succès sur un calendrier local n'apprend
       // rien sur Google et ne doit pas éteindre une vraie expiration.
-      if (cals.some((cal) => cal.provider === 'google')) {
-        setNeedsReauth(false);
+      if (cals.some((cal) => cal.provider === (microsoft ? 'microsoft' : 'google'))) {
+        actualiserReconnexion(false);
       }
 
       // Auto-select : calendrier primaire, sinon le PREMIER disponible.
@@ -206,18 +240,19 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
 
       setCalendarsReady(true);
     } catch (err: any) {
+      if (!estCourante()) return;
       console.error('Failed to load calendars:', err);
       const msg = err?.message || '';
-      const action = classifyCalendarError(msg, { fallback: 'Impossible de charger les calendriers' });
+      const action = classifyCalendarError(msg, { fallback: 'Impossible de charger les calendriers', microsoft });
       if (action.error !== null) {
         setError(action.error);
         erreurDesAgendasRef.current = true;
       }
-      if (action.needsReauth !== undefined) setNeedsReauth(action.needsReauth);
+      actualiserReconnexion(action.needsReauth);
       // Si on a du cache, laisser les events se charger quand même
-      if (hasCachedCalendars) setCalendarsReady(true);
+      if (cacheDisponible) setCalendarsReady(true);
     } finally {
-      setLoading(false);
+      if (estCourante()) setLoading(false);
     }
   }
 
@@ -251,6 +286,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       // froid) : un calendrier Google sans account_id renvoyait 400 (recette
       // Ludo 16/07). On dérive donc l'account du calendrier lui-même.
       const currentCal = calendars.find((cal) => cal.id === currentCalendarId);
+      if (currentCal?.provider === 'microsoft' && currentCal.account_id !== currentAccountId) return;
       const effectiveAccountId = currentCal ? currentCal.account_id || undefined : currentAccountId || undefined;
 
       const evts = await api.listEvents(effectiveAccountId, currentCalendarId, {
@@ -265,8 +301,8 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
 
       // BUG-162 : même désarmement que dans loadCalendars, sur le chemin le
       // plus fréquent (changer de mois recharge les événements).
-      if (currentCal?.provider === 'google') {
-        setNeedsReauth(false);
+      if (currentCal?.provider === (microsoft ? 'microsoft' : 'google')) {
+        actualiserReconnexion(false);
         // Revue Grok 0.70.0 (P2) : un succès DEPUIS GOOGLE rend faux le message
         // posé par loadCalendars (403, expiration) ; il tombe avec le geste.
         if (erreurDesAgendasRef.current) {
@@ -280,11 +316,12 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       const msg = err?.message || '';
       const action = classifyCalendarError(msg, {
         fallback: 'Impossible de charger les événements',
+        microsoft,
         hasCache: useCalendarStore.getState().events.some((event) => event.calendar_id === currentCalendarId),
       });
       if (action.error !== null) setError(action.error);
       if (action.staleWarning) setStaleWarning(action.staleWarning);
-      if (action.needsReauth !== undefined) setNeedsReauth(action.needsReauth);
+      actualiserReconnexion(action.needsReauth);
     }
   }
 
@@ -294,17 +331,19 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
 
     try {
       const result = await api.syncCalendar(currentAccountId || undefined);
+      if (useEmailStore.getState().currentAccountId !== currentAccountId) return;
       setLastSyncAt(result.synced_at);
 
       // Reload calendars and events
       await loadCalendars();
       await loadEvents();
     } catch (err: any) {
+      if (useEmailStore.getState().currentAccountId !== currentAccountId) return;
       console.error('Failed to sync calendar:', err);
       const msg = err?.message || '';
-      const action = classifyCalendarError(msg, { fallback: 'Échec de la synchronisation' });
+      const action = classifyCalendarError(msg, { fallback: 'Échec de la synchronisation', microsoft });
       if (action.error !== null) setError(action.error);
-      if (action.needsReauth !== undefined) setNeedsReauth(action.needsReauth);
+      actualiserReconnexion(action.needsReauth);
     } finally {
       setSyncing(false);
     }
@@ -372,6 +411,26 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
 
   function handleToday() {
     setSelectedDate(new Date());
+  }
+
+  function choisirCompte(id: string) {
+    if (id === currentAccountId || (isEventFormOpen && sortieRetenueParUneSaisie())) return;
+    if (sondageReauthRef.current) clearInterval(sondageReauthRef.current);
+    sondageReauthRef.current = null;
+    annulationReauthRef.current?.abort();
+    setReauthing(false);
+    setCompteMicrosoftAReconnecter(null);
+    setError(null);
+    setStaleWarning(null);
+    setLastSyncAt(null);
+    setCalendarsReady(false);
+    setCalendars([]);
+    setEvents([]);
+    setCurrentCalendar(null);
+    setCurrentEvent(null);
+    clearDraft();
+    setIsEventFormOpen(false);
+    setCurrentAccount(id);
   }
 
   function choisirAgenda(id: string) {
@@ -449,14 +508,28 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   async function handleReauthorize() {
     if (!currentAccountId || reauthing) return;
     setReauthing(true);
+    const annulation = new AbortController();
+    annulationReauthRef.current?.abort();
+    annulationReauthRef.current = annulation;
 
     try {
-      const flow = await api.reauthorizeEmail(currentAccountId);
+      const flow = await (microsoft ? api.reconnecterMicrosoft(currentAccountId) : api.reauthorizeEmail(currentAccountId));
+      if (annulation.signal.aborted) return;
       const { open } = await import('@tauri-apps/plugin-shell');
       try {
         await open(flow.auth_url);
       } catch {
         window.open(flow.auth_url, '_blank');
+      }
+
+      if (annulation.signal.aborted) return;
+      function terminerReconnexion(message?: string) {
+        if (sondageReauthRef.current) clearInterval(sondageReauthRef.current);
+        sondageReauthRef.current = null;
+        annulation.abort();
+        actualiserReconnexion(false);
+        setReauthing(false);
+        setError(message || null);
       }
 
       // Poller le status pour détecter quand le token est renouvelé
@@ -468,11 +541,28 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
           clearInterval(poll);
           sondageReauthRef.current = null;
           setReauthing(false);
-          setError('La réautorisation Google n’a pas abouti en cinq minutes. Relance-la depuis la bannière.');
+          if (microsoft) {
+            terminerReconnexion('La connexion Microsoft a expiré. Réessaie depuis l’Agenda.');
+          } else {
+            setError('La réautorisation Google n’a pas abouti en cinq minutes. Relance-la depuis la bannière.');
+          }
           return;
         }
         try {
+          if (microsoft) {
+            const resultat = await api.voirStatutMicrosoft(flow.state, annulation.signal);
+            if (annulation.signal.aborted || resultat.status === 'pending') return;
+            if (resultat.status === 'failed') {
+              terminerReconnexion(resultat.message);
+              return;
+            }
+            terminerReconnexion();
+            await loadCalendars();
+            if (useEmailStore.getState().currentAccountId === currentAccountId) await loadEvents();
+            return;
+          }
           const cals = await api.listCalendars(currentAccountId);
+          if (annulation.signal.aborted) return;
           // B-057 : le succès était déduit de l'absence d'exception. Une liste
           // vide, ou qui ne contient que des agendas locaux, éteignait la
           // bannière et arrêtait le sondage sans que Google ait jamais répondu.
@@ -480,19 +570,20 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
           // (BUG-162) : seul un calendrier GOOGLE réellement rendu prouve que le
           // jeton fonctionne.
           if (!cals.some((cal) => cal.provider === 'google')) return;
-          clearInterval(poll);
-          sondageReauthRef.current = null;
-          setNeedsReauth(false);
-          setReauthing(false);
-          setError(null);
-          loadCalendars();
+          terminerReconnexion();
+          void loadCalendars();
         } catch {
           // Pas encore réautorisé
         }
       }, 3000);
       sondageReauthRef.current = poll;
     } catch (err) {
+      if (annulation.signal.aborted) return;
       console.error('Reauthorize failed:', err);
+      if (microsoft) {
+        actualiserReconnexion(false);
+        setError(err instanceof Error ? err.message : 'La reconnexion Microsoft a échoué.');
+      }
       setReauthing(false);
     }
   }
@@ -513,7 +604,14 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
             visible mais n'est plus un titre : deux titres de même texte, c'est
             un plan de page qui ment. */}
         <p className="text-lg font-semibold text-text">Agenda</p>
-        {currentAccount && (
+        {accounts.length > 1 && accounts.some((compte) => compte.provider === 'microsoft') ? (
+          <Select
+            aria-label="Compte de l’agenda"
+            value={currentAccountId || ''}
+            onChange={(e) => choisirCompte(e.target.value)}
+            options={accounts.map((compte) => ({ value: compte.id, label: compte.email }))}
+          />
+        ) : currentAccount && (
           <p className="text-sm text-text-muted">{currentAccount.email}</p>
         )}
       </div>
@@ -601,13 +699,15 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
     </div>
   );
 
-  const reauthBanner = needsReauth ? (
+  const reauthBanner = requiertReconnexion ? (
     // Un état dit en deux couleurs se lit comme deux états : tout passe par les
     // jetons d'attention, plus rien par l'ambre d'agent.
     <div className="px-4 py-3 border-b border-border bg-warning-tint flex items-center gap-3">
       <AlertTriangle className="w-4 h-4 text-warning shrink-0" />
       <p className="text-sm text-warning flex-1">
-        Connexion Google expirée. Reconnecte-toi pour synchroniser le calendrier.
+        {microsoft
+          ? error || 'Connexion Microsoft expirée. Reconnecte-toi pour synchroniser le calendrier.'
+          : 'Connexion Google expirée. Reconnecte-toi pour synchroniser le calendrier.'}
       </p>
       <Button
         variant="ghost"
@@ -639,7 +739,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   const horodatageDeSync = lastSyncAt
     ? ` (synchronisées le ${new Date(lastSyncAt).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })})`
     : '';
-  const erreurTotale = error && !needsReauth ? error : null;
+  const erreurTotale = error && !requiertReconnexion ? error : null;
   const reprise = (variante: 'ghost' | 'secondary') => (
     <Button variant={variante} size="md" onClick={handleSync} disabled={syncing}>
       Réessayer

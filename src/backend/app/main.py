@@ -77,6 +77,7 @@ from app.routers import (
 from app.routers.reprise import router as reprise_router
 from app.services.maintenance import RequestAdmission, maintenance_mode
 from app.services.mcp_service import get_mcp_service, initialize_mcp_service
+from app.services.microsoft_auth import MICROSOFT_CALLBACK_PATH
 from app.services.qdrant import close_qdrant, init_qdrant
 from app.services.skills import close_skills, init_skills
 
@@ -808,6 +809,11 @@ async def auth_middleware(request: Request, call_next):
     """Verifie le token de session sur toutes les requetes (sauf health check et bootstrap)."""
     # Laisser passer les requêtes OPTIONS (CORS preflight)
     if request.method == "OPTIONS":
+        return await call_next(request)
+
+    # Le navigateur de Microsoft renvoie un formulaire. Seul ce POST exact
+    # échappe au jeton local, et le retour exige un état PKCE encore en attente.
+    if request.method == "POST" and request.url.path == MICROSOFT_CALLBACK_PATH:
         return await call_next(request)
 
     # Endpoints exemptés

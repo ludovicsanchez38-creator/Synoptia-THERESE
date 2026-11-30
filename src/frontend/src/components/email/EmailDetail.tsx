@@ -21,6 +21,7 @@ import {
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
 import * as api from '../../services/api';
+import { ApiError } from '../../services/api/core';
 import { ResponseGeneratorModal } from './ResponseGeneratorModal';
 import { EmailPriorityBadge } from './EmailPriorityBadge';
 import { sanitizeEmailHtml } from '../../lib/sanitizeEmailHtml';
@@ -160,8 +161,12 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
       } catch (err: any) {
         console.error('Failed to trash message:', err);
         const msg = err?.message || '';
-        if (msg.includes('expired') || msg.includes('revoked') || msg.includes('401') || msg.includes('Token')) {
-          setTrashError('Connexion Gmail expirée. Reconnecte-toi via la bannière en haut.');
+        if ((err instanceof ApiError && err.status === 401)
+            || msg.includes('expired') || msg.includes('revoked') || msg.includes('401') || msg.includes('Token')) {
+          const microsoft = accounts.some((compte) => compte.id === accountId && compte.provider === 'microsoft');
+          setTrashError(microsoft
+            ? 'Reconnecte ton compte Microsoft via la bannière en haut.'
+            : 'Connexion Gmail expirée. Reconnecte-toi via la bannière en haut.');
           setNeedsReauth(true);
         } else {
           // B-533 : sans confirmation du serveur, le message reste à l'écran.

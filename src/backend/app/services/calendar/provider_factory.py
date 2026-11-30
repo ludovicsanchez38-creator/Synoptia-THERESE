@@ -8,23 +8,26 @@ Part of the "Local First" architecture.
 import logging
 from typing import Literal
 
+from app.models.entities import EmailAccount
 from app.services.calendar.base_provider import CalendarProvider
 from app.services.calendar.caldav_provider import CalDAVProvider
 from app.services.calendar.google_provider import GoogleCalendarProvider
 from app.services.calendar.local_provider import LocalCalendarProvider
+from app.services.calendar.microsoft_provider import MicrosoftCalendarProvider
+from app.services.microsoft_auth import PORTEES_AGENDA, ensure_microsoft_access_token
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
 
-CalendarProviderType = Literal["local", "google", "caldav"]
+CalendarProviderType = Literal["local", "google", "caldav", "microsoft"]
 
 
 def get_calendar_provider(
     provider_type: CalendarProviderType,
     # Local provider
     session: AsyncSession | None = None,
-    # Google OAuth
+    # OAuth Google ou Microsoft
     access_token: str | None = None,
     # CalDAV config
     caldav_url: str | None = None,
@@ -35,7 +38,7 @@ def get_calendar_provider(
     Create a calendar provider based on configuration.
 
     Args:
-        provider_type: Type of provider ('local', 'google', 'caldav')
+        provider_type: Type of provider ('local', 'google', 'caldav', 'microsoft')
 
         For Local:
             session: AsyncSession for database access
@@ -64,6 +67,11 @@ def get_calendar_provider(
             raise ValueError("Google provider requires access_token")
         return GoogleCalendarProvider(access_token=access_token)
 
+    elif provider_type == "microsoft":
+        if not access_token:
+            raise ValueError("Microsoft provider requires access_token")
+        return MicrosoftCalendarProvider(access_token=access_token)
+
     elif provider_type == "caldav":
         if not caldav_url or not caldav_username or not caldav_password:
             raise ValueError("CalDAV provider requires url, username, and password")
@@ -75,6 +83,11 @@ def get_calendar_provider(
 
     else:
         raise ValueError(f"Unknown provider type: {provider_type}")
+
+
+async def get_microsoft_calendar_provider(account: EmailAccount, session: AsyncSession) -> CalendarProvider:
+    access_token = await ensure_microsoft_access_token(account, session, portees=PORTEES_AGENDA)
+    return get_calendar_provider("microsoft", access_token=access_token)
 
 
 # Common CalDAV server configurations

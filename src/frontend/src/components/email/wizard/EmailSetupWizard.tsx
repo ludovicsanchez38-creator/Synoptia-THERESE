@@ -2,7 +2,7 @@
  * THÉRÈSE v2 - Email Setup Wizard
  *
  * Wizard guidé pour configurer l'email.
- * Supporte Gmail OAuth et SMTP/IMAP classique.
+ * Supporte Gmail OAuth, Microsoft 365, Outlook.com et SMTP/IMAP classique.
  */
 
 import { useState, useEffect, useRef } from 'react';
@@ -15,6 +15,7 @@ import { GuideStep } from './GuideStep';
 import { CredentialsStep } from './CredentialsStep';
 import { VerifyStep } from './VerifyStep';
 import { SmtpConfigStep } from './SmtpConfigStep';
+import { MicrosoftStep } from './MicrosoftStep';
 import * as api from '../../../services/api';
 import { Z_LAYER } from '../../../styles/z-layers';
 import { useDialogFocusTrap } from '../../../hooks/useDialogFocusTrap';
@@ -23,9 +24,10 @@ import { Button } from '../../ui/Button';
 interface EmailSetupWizardProps {
   onComplete: () => void;
   onCancel: () => void;
+  ouvrirMicrosoft?: boolean;
 }
 
-export type EmailProvider = 'gmail' | 'smtp';
+export type EmailProvider = 'gmail' | 'microsoft' | 'smtp';
 
 export interface WizardState {
   provider: EmailProvider | null;
@@ -35,10 +37,10 @@ export interface WizardState {
   useMcpCredentials: boolean;
 }
 
-export function EmailSetupWizard({ onComplete, onCancel }: EmailSetupWizardProps) {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+export function EmailSetupWizard({ onComplete, onCancel, ouvrirMicrosoft = false }: EmailSetupWizardProps) {
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(ouvrirMicrosoft ? 2 : 1);
   const [wizardState, setWizardState] = useState<WizardState>({
-    provider: null,
+    provider: ouvrirMicrosoft ? 'microsoft' : null,
     hasProject: null,
     clientId: '',
     clientSecret: '',
@@ -90,8 +92,8 @@ export function EmailSetupWizard({ onComplete, onCancel }: EmailSetupWizardProps
   };
 
   // Nombre d'étapes selon le provider
-  const totalSteps = wizardState.provider === 'smtp' ? 2 : 4;
-  const currentStep = wizardState.provider === 'smtp' ? Math.min(step, 2) : step;
+  const totalSteps = wizardState.provider === 'smtp' || wizardState.provider === 'microsoft' ? 2 : 4;
+  const currentStep = Math.min(step, totalSteps);
   const progressPercent = wizardState.provider ? (currentStep / totalSteps) * 100 : 0;
 
   // createPortal : rendu au niveau document.body pour éviter que Framer Motion
@@ -107,7 +109,7 @@ export function EmailSetupWizard({ onComplete, onCancel }: EmailSetupWizardProps
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="relative w-full max-w-2xl bg-surface border border-border/50 rounded-md shadow-2xl overflow-hidden"
+        className="relative w-full max-h-[95dvh] max-w-2xl bg-surface border border-border/50 rounded-md shadow-2xl overflow-y-auto"
       >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-4">
@@ -159,8 +161,8 @@ export function EmailSetupWizard({ onComplete, onCancel }: EmailSetupWizardProps
                 key="choice"
                 onSelect={(provider) => {
                   updateState({ provider });
-                  if (provider === 'smtp') {
-                    nextStep(); // Aller à SmtpConfigStep
+                  if (provider !== 'gmail') {
+                    nextStep();
                   } else if (mcpCredentials) {
                     setStep(4); // Skip étapes 2 et 3 pour Gmail avec MCP
                   } else {
@@ -177,7 +179,12 @@ export function EmailSetupWizard({ onComplete, onCancel }: EmailSetupWizardProps
                 key="smtp-config"
                 onBack={() => setStep(1)}
                 onSuccess={onComplete}
+                onMicrosoft={() => updateState({ provider: 'microsoft' })}
               />
+            )}
+
+            {step === 2 && wizardState.provider === 'microsoft' && (
+              <MicrosoftStep key="microsoft" onBack={() => setStep(1)} onSuccess={onComplete} />
             )}
 
             {/* Gmail flow : step 2 = guide */}

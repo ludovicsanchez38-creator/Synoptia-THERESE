@@ -1042,7 +1042,8 @@ async def _resoudre_compte_email(
         return account, None
 
     result = await session.execute(
-        select(EmailAccount).order_by(EmailAccount.created_at, EmailAccount.id)
+        select(EmailAccount)
+        .order_by(EmailAccount.created_at, EmailAccount.id)
     )
     comptes = list(result.scalars().all())
     if not comptes:
@@ -1083,9 +1084,11 @@ async def get_email_confirmation_destination(
 
 async def _get_email_provider(session: AsyncSession, account_id: str | None = None):
     """Provider e-mail du compte visé — jamais le premier de la table au hasard."""
-    from app.routers.email import ensure_valid_access_token
+    from app.routers.email import ensure_valid_access_token, provider_courrier_microsoft
     from app.services.email.provider_factory import get_email_provider
     from app.services.encryption import decrypt_value
+    from app.services.microsoft_auth import MICROSOFT_PROVIDER
+    from fastapi import HTTPException
 
     account, error = await _resoudre_compte_email(
         session, _id_compte_demande(account_id)
@@ -1098,6 +1101,11 @@ async def _get_email_provider(session: AsyncSession, account_id: str | None = No
         # Ne pas réassigner `account` ni redéchiffrer (AttributeError sinon).
         access_token = await ensure_valid_access_token(account, session)
         provider = get_email_provider("gmail", access_token=access_token)
+    elif account.provider == MICROSOFT_PROVIDER:
+        try:
+            provider = await provider_courrier_microsoft(account, session)
+        except HTTPException as exc:
+            return None, str(exc.detail)
     elif account.provider == "imap":
         provider = get_email_provider(
             "imap",
@@ -1121,7 +1129,10 @@ async def _provider_depuis_calendrier(
     """Construit le provider du calendrier visé. Erreur en str, jamais un 404."""
     from app.models.entities import EmailAccount
     from app.routers.email import ensure_valid_access_token
-    from app.services.calendar.provider_factory import get_calendar_provider
+    from app.services.calendar.provider_factory import (
+        get_calendar_provider,
+        get_microsoft_calendar_provider,
+    )
     from app.services.encryption import decrypt_value, is_value_encrypted
 
     if cal.provider == "local":
@@ -1135,6 +1146,17 @@ async def _provider_depuis_calendrier(
         access_token = await ensure_valid_access_token(account, session)
         api_id = cal.remote_id or cal.id
         return get_calendar_provider("google", access_token=access_token), api_id, None
+    if cal.provider == "microsoft":
+        from fastapi import HTTPException
+
+        account = await session.get(EmailAccount, cal.account_id)
+        if account is None:
+            return None, None, "Compte de l’agenda Microsoft introuvable."
+        try:
+            fournisseur = await get_microsoft_calendar_provider(account, session)
+        except HTTPException as exc:
+            return None, None, str(exc.detail)
+        return fournisseur, cal.remote_id or cal.id, None
     if cal.provider == "caldav":
         mot_de_passe = cal.caldav_password
         if mot_de_passe and is_value_encrypted(mot_de_passe):
@@ -1815,7 +1837,7 @@ async def _create_calendar_event(
             end=end,
             description=args.get("description"),
             location=args.get("location"),
-            attendees=attendees,
+            attendees=attendees or [],
             timezone=args.get("timezone") or "Europe/Paris",
         )
         event = await provider.create_event(request)
@@ -1834,8 +1856,16 @@ async def outils_workspace_disponibles(
 ) -> list[dict[str, Any]]:
     """R1-11 : annoncer les accès configurés, sans ouvrir de connexion réseau."""
     from app.models.entities import EmailAccount
+    from app.services.microsoft_auth import (
+        MICROSOFT_PROVIDER,
+        PORTEES_COURRIER,
+        a_les_portees_microsoft,
+    )
 
-    requete = select(EmailAccount).order_by(EmailAccount.created_at, EmailAccount.id)
+    requete = (
+        select(EmailAccount)
+        .order_by(EmailAccount.created_at, EmailAccount.id)
+    )
     compte_id = _compte_ecran.get()
     if compte_id:
         requete = requete.where(EmailAccount.id == compte_id)
@@ -1843,8 +1873,10 @@ async def outils_workspace_disponibles(
     lecture = bool(compte and (
         (compte.provider == 'gmail' and (compte.access_token or compte.refresh_token))
         or (compte.provider == 'imap' and compte.imap_host and compte.imap_password)
+        or (compte.provider == MICROSOFT_PROVIDER and (compte.access_token or compte.refresh_token)
+            and a_les_portees_microsoft(compte, PORTEES_COURRIER))
     ))
-    envoi = bool(lecture and compte and (compte.provider == 'gmail' or compte.smtp_host))
+    envoi = bool(lecture and compte and (compte.provider in ('gmail', MICROSOFT_PROVIDER) or compte.smtp_host))
     sans_lecture = {'read_emails', 'search_emails', 'summarize_emails'} if not lecture else set()
     sans_envoi = {'send_email'} if not envoi else set()
     return [o for o in (WORKSPACE_TOOLS if offerts is None else offerts)

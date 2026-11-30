@@ -16,11 +16,11 @@ from base64 import b64decode, b64encode, urlsafe_b64decode
 from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from app.models.database import get_session
-from app.models.entities import Contact, EmailAccount, EmailMessage
+from app.models.entities import Calendar, CalendarEvent, Contact, EmailAccount, EmailMessage
 from app.models.schemas_email import (
     ClassifyEmailRequest,
     EmailAccountResponse,
@@ -38,16 +38,24 @@ from app.models.schemas_email import (
     UpdatePriorityRequest,
     UpdateSignatureRequest,
 )
-from app.services.email.base_provider import EmailProvider, LimiteTailleCourriel
+from app.routers.microsoft import router as microsoft_router
+from app.services.email.base_provider import (
+    EmailFolderDTO,
+    EmailMessageDTO,
+    EmailProvider,
+    LimiteTailleCourriel,
+)
+from app.services.email.base_provider import SendEmailRequest as ProviderSendRequest
 from app.services.email.imap_smtp_provider import PREFIXE_DOSSIER_IMAP, ImapSmtpProvider
+from app.services.email.microsoft_provider import MicrosoftEmailProvider
 from app.services.email.provider_factory import (
     get_email_provider,
     list_common_providers,
 )
 from app.services.email_cache import (
-    cle_cache_imap,
+    cle_cache_par_compte,
     identifiant_fournisseur,
-    inserer_message_imap,
+    inserer_message_par_compte,
     lire_message_cache,
     lire_reference_cache,
 )
@@ -56,6 +64,11 @@ from app.services.error_handler import message_pour_ecran
 from app.services.gmail_service import GmailService, format_message_for_storage
 from app.services.http_client import get_http_client
 from app.services.marquage_ia import parametres_mime
+from app.services.microsoft_auth import (
+    MICROSOFT_PROVIDER,
+    PORTEES_COURRIER,
+    ensure_microsoft_access_token,
+)
 from app.services.oauth import (
     GOOGLE_ALL_SCOPES,
     GOOGLE_AUTH_URL,
@@ -67,7 +80,7 @@ from app.services.oauth import (
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import col, delete, select
 
 logger = logging.getLogger(__name__)
 LIMITE_PIECES_JOINTES = 25_000_000
@@ -124,8 +137,35 @@ def _provider_imap(account: EmailAccount) -> EmailProvider:
     )
 
 
+async def provider_courrier_microsoft(account: EmailAccount, session: AsyncSession) -> MicrosoftEmailProvider:
+    jeton = await ensure_microsoft_access_token(account, session, portees=PORTEES_COURRIER)
+    return cast(MicrosoftEmailProvider, get_email_provider("microsoft", access_token=jeton, account_id=account.id))
+
+
+def _dossier_microsoft_reponse(dossier: EmailFolderDTO) -> dict[str, Any]:
+    return {
+        "id": dossier.id, "name": dossier.name, "type": dossier.type,
+        "systemLabels": list(dossier.system_labels),
+        "messagesTotal": dossier.message_count, "messagesUnread": dossier.unread_count,
+    }
+
+
+def _resume_message_dto(message: EmailMessageDTO) -> dict[str, Any]:
+    return {
+        "id": message.id,
+        "threadId": message.thread_id or message.id,
+        "snippet": message.snippet or "",
+        "subject": message.subject or "(Pas de sujet)",
+        "from": f"{message.from_name or ''} <{message.from_email}>".strip(),
+        "date": message.date.isoformat() if message.date else "",
+        "labelIds": message.labels or [],
+        "is_read": message.is_read,
+        "is_starred": message.is_starred,
+    }
+
+
 def _message_cache_depuis_dto(dto: Any, account_id: str) -> EmailMessage:
-    """Un message IMAP mis en cache local, dans la forme que `EmailMessage`
+    """Un message de fournisseur mis en cache local, dans la forme que `EmailMessage`
     attend - l'equivalent de `format_message_for_storage` cote Gmail.
 
     B-259 : la colonne `date` est un DateTime SQLite, donc naif (cf `_utcnow`) ;
@@ -136,7 +176,7 @@ def _message_cache_depuis_dto(dto: Any, account_id: str) -> EmailMessage:
     if horodatage.tzinfo is not None:
         horodatage = horodatage.astimezone(timezone.utc).replace(tzinfo=None)
     return EmailMessage(
-        id=cle_cache_imap(account_id, dto.id),
+        id=cle_cache_par_compte(account_id, dto.id),
         thread_id=dto.thread_id or dto.id,
         account_id=account_id,
         subject=dto.subject,
@@ -181,6 +221,7 @@ _MARGE_RAFRAICHISSEMENT = timedelta(seconds=120)
 
 
 router = APIRouter()
+router.include_router(microsoft_router)
 
 
 # ============================================================
@@ -279,6 +320,9 @@ async def ensure_valid_access_token(
     Returns:
         Valid (decrypted) access token.
     """
+    if account.provider == MICROSOFT_PROVIDER:
+        raise HTTPException(409, "Utilise la connexion Microsoft pour ce compte.")
+
     access_token = (
         decrypt_value(account.access_token)
         if account.access_token and is_value_encrypted(account.access_token)
@@ -477,6 +521,8 @@ async def handle_oauth_callback(
     statement = select(EmailAccount).where(EmailAccount.email == email_address)
     result = await session.execute(statement)
     existing = result.scalar_one_or_none()
+    if existing and existing.provider == MICROSOFT_PROVIDER:
+        raise HTTPException(409, "Cette adresse est déjà connectée avec Microsoft.")
 
     if existing:
         # Update existing account
@@ -596,6 +642,11 @@ async def handle_oauth_redirect(
         statement = select(EmailAccount).where(EmailAccount.email == email_address)
         result = await session.execute(statement)
         existing = result.scalar_one_or_none()
+        if existing and existing.provider == MICROSOFT_PROVIDER:
+            return HTMLResponse(
+                "<p>Cette adresse est déjà connectée avec Microsoft dans THÉRÈSE.</p>",
+                status_code=409,
+            )
 
         if existing:
             existing.access_token = encrypt_value(tokens['access_token'])
@@ -657,7 +708,7 @@ async def reauthorize_account(
     Falls back to MCP Google Workspace credentials if needed.
     """
     account = await session.get(EmailAccount, account_id)
-    if not account:
+    if not account or account.provider == MICROSOFT_PROVIDER:
         raise HTTPException(status_code=404, detail="Account not found")
 
     client_id = None
@@ -742,7 +793,7 @@ async def update_oauth_credentials(
     Enregistre les identifiants OAuth, puis renouvelle le jeton si nécessaire.
     """
     account = await session.get(EmailAccount, account_id)
-    if not account:
+    if not account or account.provider == MICROSOFT_PROVIDER:
         raise HTTPException(status_code=404, detail="Compte introuvable")
 
     # Store credentials
@@ -816,6 +867,11 @@ async def disconnect_account(
     for msg in messages:
         await session.delete(msg)
 
+    if account.provider == MICROSOFT_PROVIDER:
+        agendas = select(Calendar.id).where(Calendar.account_id == account_id, Calendar.provider == MICROSOFT_PROVIDER)
+        await session.execute(delete(CalendarEvent).where(col(CalendarEvent.calendar_id).in_(agendas)))
+        await session.execute(delete(Calendar).where(Calendar.account_id == account_id, Calendar.provider == MICROSOFT_PROVIDER))
+
     # Delete account
     await session.delete(account)
     await session.commit()
@@ -869,6 +925,8 @@ async def setup_imap_account(
     statement = select(EmailAccount).where(EmailAccount.email == request.email)
     result = await session.execute(statement)
     existing = result.scalar_one_or_none()
+    if existing and existing.provider == MICROSOFT_PROVIDER:
+        raise HTTPException(409, "Cette adresse est déjà connectée avec Microsoft.")
 
     if existing:
         # Update existing
@@ -976,6 +1034,15 @@ async def list_messages(
     account = await session.get(EmailAccount, account_id)
     if not account:
         raise HTTPException(status_code=404, detail="Email account not found")
+
+    if account.provider == MICROSOFT_PROVIDER:
+        provider = await provider_courrier_microsoft(account, session)
+        dossier = label_ids.split(",", 1)[0].strip() if label_ids else None
+        messages, suite = await provider.list_messages(dossier, max_results, page_token, query)
+        return {
+            "messages": [_resume_message_dto(dto) for dto in messages],
+            "nextPageToken": suite,
+        }
 
     # Route based on provider
     if account.provider == "imap":
@@ -1158,25 +1225,10 @@ async def _list_messages_imap(
             detail=message_pour_ecran(e, ou="avec le serveur IMAP"),
         )
 
-    # Convert DTOs to same format as Gmail endpoint
-    enriched = []
-    for msg in messages:
-        enriched.append({
-            'id': msg.id,
-            'threadId': msg.thread_id or msg.id,
-            'snippet': msg.snippet or '',
-            'subject': msg.subject or '(Pas de sujet)',
-            'from': f"{msg.from_name or ''} <{msg.from_email}>".strip(),
-            'date': msg.date.isoformat() if msg.date else '',
-            'labelIds': msg.labels or [],
-            'is_read': msg.is_read,
-            'is_starred': msg.is_starred,
-        })
-
     return {
-        'messages': enriched,
+        'messages': [_resume_message_dto(message) for message in messages],
         'nextPageToken': next_token,
-        'resultSizeEstimate': len(enriched),
+        'resultSizeEstimate': len(messages),
     }
 
 
@@ -1266,6 +1318,20 @@ async def get_message(
     if not account:
         raise HTTPException(status_code=404, detail="Email account not found")
 
+    if account.provider == MICROSOFT_PROVIDER:
+        provider = await provider_courrier_microsoft(account, session)
+        dto = await provider.get_message(message_id)
+        nouveau = _message_cache_depuis_dto(dto, account_id)
+        message = cached or await inserer_message_par_compte(session, nouveau)
+        for champ in (
+            "thread_id", "subject", "snippet", "from_email", "from_name", "reply_to_emails", "to_emails",
+            "cc_emails", "bcc_emails", "date", "internal_date", "body_plain", "body_html", "is_read",
+            "is_starred", "is_important", "is_draft", "labels", "has_attachments", "attachment_count",
+        ):
+            setattr(message, champ, getattr(nouveau, champ))
+        await session.commit()
+        return _email_message_response(message)
+
     if account.provider == "imap":
         provider = _provider_imap(account)
         try:
@@ -1282,7 +1348,7 @@ async def get_message(
         nouveau = _message_cache_depuis_dto(dto, account_id)
         cache_imap = cached if dto.id == message_id else await lire_message_cache(session, account_id, dto.id)
         if cache_imap is None:
-            cache_imap = await inserer_message_imap(session, nouveau)
+            cache_imap = await inserer_message_par_compte(session, nouveau)
         for champ in ('subject', 'snippet', 'from_email', 'from_name', 'reply_to_emails', 'to_emails', 'cc_emails',
                       'bcc_emails', 'date', 'internal_date', 'body_plain', 'body_html',
                       'is_read', 'is_starred', 'labels', 'has_attachments', 'attachment_count'):
@@ -1336,6 +1402,8 @@ async def _provider_pieces_recues(account_id: str, session: AsyncSession) -> Ema
     compte = await _compte_email(account_id, session)
     if compte.provider == "imap":
         return _provider_imap(compte)
+    if compte.provider == MICROSOFT_PROVIDER:
+        return await provider_courrier_microsoft(compte, session)
     return get_email_provider("gmail", access_token=await ensure_valid_access_token(compte, session))
 
 
@@ -1352,14 +1420,16 @@ async def lister_pieces_recues(
     provider = await _provider_pieces_recues(account_id, session)
     try:
         # IMAP fournit déjà les métadonnées. Gmail les extrait si l’option est activée.
-        if provider.provider_name == "gmail":
-            message = await provider.get_message(message_id, include_attachments=True)
+        if isinstance(provider, MicrosoftEmailProvider):
+            pieces = await provider.list_attachments(message_id)
+        elif provider.provider_name == "gmail":
+            pieces = (await provider.get_message(message_id, include_attachments=True)).attachments
         else:
-            message = await provider.get_message(message_id)
+            pieces = (await provider.get_message(message_id)).attachments
         return [
             {"id": piece.attachment_id, "filename": _nom_piece_recue(piece.filename),
              "content_type": piece.content_type, "size": piece.size}
-            for piece in message.attachments if piece.attachment_id is not None
+            for piece in pieces if piece.attachment_id is not None
         ]
     except HTTPException:
         raise
@@ -1430,6 +1500,14 @@ async def send_email(
             body = f"<p>{safe_body}</p><br>" + account.signature_html
             is_html = True
 
+    if account.provider == MICROSOFT_PROVIDER:
+        provider_ms = await provider_courrier_microsoft(account, session)
+        identifiant = await provider_ms.send_message(ProviderSendRequest(
+            to=request.to, subject=request.subject, body=body, cc=request.cc or [], bcc=request.bcc or [],
+            is_html=is_html, attachments=pieces, ai_provenance=marque_ia,
+        ))
+        return {"id": identifiant, "labelIds": ["SENT"]}
+
     if account.provider == "imap":
         provider = get_email_provider(
             provider_type="imap",
@@ -1441,7 +1519,6 @@ async def send_email(
             smtp_port=account.smtp_port,
             smtp_use_tls=account.smtp_use_tls,
         )
-        from app.services.email.base_provider import SendEmailRequest as ProviderSendRequest
         send_req = ProviderSendRequest(
             to=request.to,
             subject=request.subject,
@@ -1496,8 +1573,10 @@ async def lire_pieces_du_brouillon(
         raise HTTPException(404, "Brouillon supprimé ou déjà envoyé.")
 
     try:
-        if account.provider == "imap":
-            message = await _provider_imap(account).get_message(message_id, include_attachments=True)
+        if account.provider in ("imap", MICROSOFT_PROVIDER):
+            provider = (_provider_imap(account) if account.provider == "imap"
+                        else await provider_courrier_microsoft(account, session))
+            message = await provider.get_message(message_id, include_attachments=True)
             pieces = [
                 EmailAttachment(filename=piece.filename, content_type=piece.content_type,
                                 content_base64=b64encode(piece.content).decode("ascii"))
@@ -1563,7 +1642,7 @@ async def create_draft(
             raise HTTPException(404, 'Brouillon local supprimé ou déjà envoyé.')
         if draft_id:
             raise HTTPException(422, 'Choisis une seule référence de brouillon.')
-        if account.provider == 'imap':
+        if account.provider in ('imap', MICROSOFT_PROVIDER):
             draft_id = source_message_id
         if not request.ai_generation_id:
             request.ai_generation_id = source.ai_generation_id
@@ -1571,9 +1650,19 @@ async def create_draft(
     from app.services.provenance_store import provenance_mail
     marque_ia = await provenance_mail(session, request.ai_generation_id, account_id)
 
+    if account.provider == MICROSOFT_PROVIDER:
+        provider_ms = await provider_courrier_microsoft(account, session)
+        demande_ms = ProviderSendRequest(
+            to=request.to, subject=request.subject, body=request.body, cc=request.cc or [], bcc=request.bcc or [],
+            is_html=request.html, attachments=pieces, ai_provenance=marque_ia,
+        )
+        identifiant_ms = (await provider_ms.update_draft(draft_id, demande_ms) if draft_id
+                          else await provider_ms.create_draft(demande_ms))
+        await actualiser_cache(session, account, request, identifiant_ms, source_message_id, generation_attendue=generation)
+        return {"id": identifiant_ms, "labelIds": ["DRAFT"]}
+
     if account.provider == "imap":
         provider = _provider_imap(account)
-        from app.services.email.base_provider import SendEmailRequest as ProviderSendRequest
 
         demande = ProviderSendRequest(
             to=request.to,
@@ -1651,6 +1740,17 @@ async def modify_message(
     """
     account = await _compte_email(account_id, session)
 
+    if account.provider == MICROSOFT_PROVIDER:
+        provider_ms = await provider_courrier_microsoft(account, session)
+        dto_ms = await provider_ms.modify_message(message_id, request.add_label_ids, request.remove_label_ids)
+        message = await lire_message_cache(session, account_id, message_id)
+        if message:
+            message.labels = json.dumps(dto_ms.labels)
+            message.is_read = dto_ms.is_read
+            message.is_starred = dto_ms.is_starred
+            await session.commit()
+        return {"id": dto_ms.id, "labelIds": dto_ms.labels}
+
     if account.provider == "imap":
         # B-172 : un compte IMAP n'a pas de jeton OAuth. Les étiquettes que
         # le serveur sait porter sont les DEUX drapeaux \\Seen et \\Flagged ;
@@ -1726,7 +1826,10 @@ async def delete_message(
     """
     account = await _compte_email(account_id, session)
 
-    if account.provider == "imap":
+    if account.provider == MICROSOFT_PROVIDER:
+        provider_ms = await provider_courrier_microsoft(account, session)
+        await provider_ms.delete_message(message_id, permanent=permanent)
+    elif account.provider == "imap":
         # B-172 : le provider IMAP distingue déjà la corbeille (déplacement)
         # de la suppression définitive.
         provider = _provider_imap(account)
@@ -1773,6 +1876,10 @@ async def list_labels(
     account = await session.get(EmailAccount, account_id)
     if not account:
         raise HTTPException(status_code=404, detail="Email account not found")
+
+    if account.provider == MICROSOFT_PROVIDER:
+        provider_ms = await provider_courrier_microsoft(account, session)
+        return [_dossier_microsoft_reponse(dossier) for dossier in await provider_ms.list_folders()]
 
     if account.provider == "imap":
         provider = get_email_provider(
@@ -1843,6 +1950,10 @@ async def create_label(
     """
     account = await _compte_email(account_id, session)
 
+    if account.provider == MICROSOFT_PROVIDER:
+        provider_ms = await provider_courrier_microsoft(account, session)
+        return _dossier_microsoft_reponse(await provider_ms.create_folder(request.name))
+
     if account.provider == "imap":
         # B-172 : un « label » IMAP est un dossier. Même forme de réponse que
         # `list_labels`, sinon l'écran qui vient de créer le dossier ne sait
@@ -1883,6 +1994,10 @@ async def update_label(
     """
     account = await _compte_email(account_id, session)
 
+    if account.provider == MICROSOFT_PROVIDER:
+        provider_ms = await provider_courrier_microsoft(account, session)
+        return _dossier_microsoft_reponse(await provider_ms.rename_folder(label_id, request.name))
+
     if account.provider == "imap":
         # B-172 : le provider IMAP ne sait pas renommer un dossier (il crée et
         # supprime). Le refus le dit, plutôt que de réclamer un jeton Google
@@ -1912,6 +2027,11 @@ async def delete_label(
     US-EMAIL-05: Labels
     """
     account = await _compte_email(account_id, session)
+
+    if account.provider == MICROSOFT_PROVIDER:
+        provider_ms = await provider_courrier_microsoft(account, session)
+        await provider_ms.delete_folder(label_id)
+        return {"deleted": True, "label_id": label_id}
 
     if account.provider == "imap":
         # B-172 : supprimer le dossier, pas réclamer un jeton Google.
@@ -1961,7 +2081,11 @@ async def classify_email(
         # lire un message : c'est une branche, pas une fonctionnalite.
         account = await _compte_email(account_id, session)
 
-        if account.provider == "imap":
+        if account.provider == MICROSOFT_PROVIDER:
+            provider_ms = await provider_courrier_microsoft(account, session)
+            dto_ms = await provider_ms.get_message(message_id)
+            message = await inserer_message_par_compte(session, _message_cache_depuis_dto(dto_ms, account_id))
+        elif account.provider == "imap":
             provider = _provider_imap(account)
             try:
                 dto = await provider.get_message(message_id)
@@ -1971,7 +2095,7 @@ async def classify_email(
                     status_code=502,
                     detail=message_pour_ecran(e, ou="avec le serveur IMAP"),
                 )
-            message = await inserer_message_imap(session, _message_cache_depuis_dto(dto, account_id))
+            message = await inserer_message_par_compte(session, _message_cache_depuis_dto(dto, account_id))
         else:
             gmail = await get_gmail_service_for_account(account_id, session)
             gmail_msg = await gmail.get_message(message_id)

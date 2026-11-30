@@ -54,7 +54,7 @@ export interface CalendarErrorAction {
  */
 export function classifyCalendarError(
   message: string | null | undefined,
-  opts: { fallback: string; hasCache?: boolean },
+  opts: { fallback: string; hasCache?: boolean; microsoft?: boolean },
 ): CalendarErrorAction {
   const msg = message || '';
   // R4-5 : conseil rédigé par le backend pour CalDAV (aucun OAuth requis).
@@ -63,6 +63,19 @@ export function classifyCalendarError(
     return opts.hasCache
       ? { error: null, staleWarning: msg, needsReauth: false }
       : { error: msg, needsReauth: false };
+  }
+  if (opts.microsoft) {
+    if (/^(Reconnecte ton compte Microsoft|La session Microsoft a expiré|Erreur 401)/i.test(msg)) {
+      return {
+        error: msg === 'Erreur 401' ? 'La session Microsoft a expiré. Reconnecte ton compte.' : msg,
+        needsReauth: true,
+      };
+    }
+    const lisible = /^(Microsoft |Agenda Microsoft |Compte de l’agenda Microsoft |Ton organisation bloque cet accès Microsoft|Vérifie l’identifiant d’application)/.test(msg)
+      ? msg : opts.fallback;
+    return opts.hasCache
+      ? { error: null, staleWarning: lisible, needsReauth: false }
+      : { error: lisible, needsReauth: false };
   }
   if (isGoogleAuthError(msg)) {
     return { error: 'Connexion Google expirée.', needsReauth: true };

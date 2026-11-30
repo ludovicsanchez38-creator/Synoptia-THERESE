@@ -11,11 +11,12 @@ from typing import Literal
 from app.services.email.base_provider import EmailProvider
 from app.services.email.gmail_provider import GmailProvider
 from app.services.email.imap_smtp_provider import ImapSmtpProvider
+from app.services.email.microsoft_provider import MicrosoftEmailProvider
 
 logger = logging.getLogger(__name__)
 
 
-EmailProviderType = Literal["gmail", "imap"]
+EmailProviderType = Literal["gmail", "imap", "microsoft"]
 
 
 def get_email_provider(
@@ -32,15 +33,17 @@ def get_email_provider(
     use_ssl: bool = True,
     smtp_use_tls: bool = True,
     allow_insecure_tls: bool = False,
+    account_id: str | None = None,
 ) -> EmailProvider:
     """
     Create an email provider based on configuration.
 
     Args:
-        provider_type: Type of provider ('gmail' or 'imap')
+        provider_type: Type of provider ('gmail', 'imap' or 'microsoft')
 
-        For Gmail:
+        For Gmail and Microsoft:
             access_token: OAuth2 access token
+            account_id: Identifiant du compte Microsoft pour la pagination
 
         For IMAP/SMTP:
             email_address: Login email
@@ -62,6 +65,11 @@ def get_email_provider(
         if not access_token:
             raise ValueError("Gmail provider requires access_token")
         return GmailProvider(access_token=access_token)
+
+    elif provider_type == "microsoft":
+        if not access_token or not account_id:
+            raise ValueError("Le fournisseur Microsoft requiert un jeton et un compte.")
+        return MicrosoftEmailProvider(access_token, account_id)
 
     elif provider_type == "imap":
         if not email_address or not password or not imap_host:
@@ -101,7 +109,7 @@ COMMON_PROVIDERS = {
         "smtp_port": 587,
         "use_ssl": True,
         "smtp_use_tls": True,
-        "note": "Works with Microsoft 365 accounts",
+        "note": "Utilise la connexion Microsoft pour Microsoft 365 et Outlook.com.",
     },
     "yahoo": {
         "imap_host": "imap.mail.yahoo.com",
