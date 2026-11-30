@@ -11,7 +11,7 @@ vi.mock('./core', async () => {
   };
 });
 
-import { createDraft, getEmailMessage, getEmailSignature, modifyEmailMessage, updateEmailSignature } from './email';
+import { createDraft, getEmailMessage, getEmailSignature, modifyEmailMessage, setupSmtpAccount, updateEmailSignature } from './email';
 
 describe('Signature email API (quick win testeur)', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -130,5 +130,17 @@ describe('Signature email API (quick win testeur)', () => {
         }),
       }),
     );
+  });
+
+  it('transmet la consigne du moteur quand le trousseau ne répond pas à la configuration IMAP', async () => {
+    mockApiFetch.mockResolvedValueOnce(Response.json({
+      code: 'HTTP_ERROR', message: 'Autorise l’accès au trousseau et réessaie.',
+    }, { status: 503 }));
+
+    await expect(setupSmtpAccount({
+      email: 'boite@example.test', password: 'mot-de-passe-de-recette',
+      imap_host: 'imap.example.test', imap_port: 993, smtp_host: 'smtp.example.test',
+      smtp_port: 587, smtp_use_tls: true,
+    })).rejects.toThrow('Autorise l’accès au trousseau et réessaie.');
   });
 });

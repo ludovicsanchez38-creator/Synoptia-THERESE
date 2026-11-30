@@ -64,7 +64,14 @@ from app.services.email_cache import (
     lire_message_cache,
     lire_reference_cache,
 )
-from app.services.encryption import decrypt_value, encrypt_value, is_value_encrypted
+from app.services.encryption import (
+    CleMaitresseIntrouvableError,
+    DelaiTrousseauDepasseError,
+    decrypt_value,
+    encrypt_value,
+    get_encryption_service,
+    is_value_encrypted,
+)
 from app.services.error_handler import message_pour_ecran
 from app.services.gmail_service import GmailService, format_message_for_storage
 from app.services.http_client import get_http_client
@@ -940,13 +947,19 @@ async def setup_imap_account(
     if existing and existing.provider == MICROSOFT_PROVIDER:
         raise HTTPException(409, "Cette adresse est déjà connectée avec Microsoft.")
 
+    try:
+        await get_encryption_service().preparer()
+    except (DelaiTrousseauDepasseError, CleMaitresseIntrouvableError) as exc:
+        raise HTTPException(503, str(exc)) from exc
+    mot_de_passe_chiffre = encrypt_value(request.password)
+
     if existing:
         # Update existing
         existing.provider = "imap"
         existing.imap_host = request.imap_host
         existing.imap_port = request.imap_port
         existing.imap_username = request.email
-        existing.imap_password = encrypt_value(request.password)
+        existing.imap_password = mot_de_passe_chiffre
         existing.smtp_host = request.smtp_host
         existing.smtp_port = request.smtp_port
         existing.smtp_use_tls = request.smtp_use_tls
@@ -962,7 +975,7 @@ async def setup_imap_account(
             imap_host=request.imap_host,
             imap_port=request.imap_port,
             imap_username=request.email,
-            imap_password=encrypt_value(request.password),
+            imap_password=mot_de_passe_chiffre,
             smtp_host=request.smtp_host,
             smtp_port=request.smtp_port,
             smtp_use_tls=request.smtp_use_tls,

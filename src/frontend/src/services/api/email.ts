@@ -199,7 +199,7 @@ export async function setupSmtpAccount(request: SmtpSetupRequest): Promise<Email
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.detail || 'Échec de la configuration SMTP');
+    throw new Error(data.detail || data.message || 'Échec de la configuration SMTP');
   }
   return response.json();
 }

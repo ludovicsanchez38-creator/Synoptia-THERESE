@@ -68,7 +68,12 @@ from app.services.audit import (
     log_activity,
 )
 from app.services.crm_utils import etiquettes_ecartees, etiquettes_lues
-from app.services.encryption import decrypt_backup_archive, encrypt_backup_archive
+from app.services.encryption import (
+    DelaiTrousseauDepasseError,
+    decrypt_backup_archive,
+    encrypt_backup_archive,
+    get_encryption_service,
+)
 from app.services.error_handler import message_pour_ecran
 from app.services.maintenance import maintenance_mode
 from app.services.preference_security import est_cle_secrete_de_preference
@@ -2214,6 +2219,9 @@ async def restore_backup(
 
     try:
         await maintenance_mode.begin()
+        if get_encryption_service().preparation_en_cours():
+            maintenance_mode.end()
+            raise DelaiTrousseauDepasseError()
     except BaseException as exc:
         # B-1269 : annulée pendant l'attente de begin() (B-1263), la
         # restauration laissait l'archive déchiffrée en clair (US-003).
