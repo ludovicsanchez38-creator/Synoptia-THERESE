@@ -568,6 +568,9 @@ class CalendarEvent(SQLModel, table=True):
     location: str | None = None
     start_datetime: datetime | None = None  # Pour events avec heure
     end_datetime: datetime | None = None
+    # Instants des miroirs horaires Outlook, stockés sans décalage en UTC.
+    start_datetime_utc: datetime | None = None
+    end_datetime_utc: datetime | None = None
     start_date: str | None = None  # Pour all-day events (format YYYY-MM-DD)
     end_date: str | None = None
     all_day: bool = False

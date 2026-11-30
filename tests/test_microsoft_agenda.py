@@ -33,7 +33,7 @@ async def api_avec_agenda(api_locale):
     return client, sessions
 
 
-@pytest_asyncio.fixture
+@pytest_asyncio.fixture(name="agenda_api")
 async def agenda_api(api_avec_agenda):
     client, sessions = api_avec_agenda
     async with sessions() as session:

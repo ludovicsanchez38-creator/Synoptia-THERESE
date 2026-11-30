@@ -14,7 +14,7 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from typing import Any, TypeVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -49,6 +49,7 @@ from app.services.calendar.provider_factory import (
     test_caldav_connection,
 )
 from app.services.calendar_service import CalendarService
+from app.services.civil_time import PARIS
 from app.services.civil_time import instant_pour_ecran as _instant_pour_ecran
 from app.services.encryption import decrypt_value, encrypt_value, is_value_encrypted
 from app.services.error_handler import message_pour_ecran
@@ -930,6 +931,12 @@ def _id_calendrier_fournisseur(calendar: Calendar) -> str:
     return str(calendar.id)
 
 
+def _instant_utc_en_base(valeur: date | datetime | None) -> datetime | None:
+    if not isinstance(valeur, datetime) or valeur.tzinfo is None:
+        return None
+    return valeur.astimezone(UTC).replace(tzinfo=None)
+
+
 def _actualiser_copie_distante(copie: CalendarEvent, evt: CalendarEventDTO, calendar: Calendar) -> None:
     """Actualise le miroir sans toucher au blocage, qui reste local."""
     copie.summary, copie.description, copie.location = evt.summary, evt.description, evt.location
@@ -938,6 +945,10 @@ def _actualiser_copie_distante(copie: CalendarEvent, evt: CalendarEventDTO, cale
     copie.end_date = evt.end.isoformat() if evt.all_day and evt.end else None
     copie.start_datetime = _heure_murale_paris(evt.start.isoformat(), calendar.timezone) if isinstance(evt.start, datetime) and not evt.all_day else None
     copie.end_datetime = _heure_murale_paris(evt.end.isoformat(), calendar.timezone) if isinstance(evt.end, datetime) and not evt.all_day else None
+    if calendar.provider == MICROSOFT_PROVIDER:
+        # Un rendez-vous horaire peut devenir une journée entière chez Outlook.
+        copie.start_datetime_utc = _instant_utc_en_base(evt.start) if not evt.all_day else None
+        copie.end_datetime_utc = _instant_utc_en_base(evt.end) if not evt.all_day else None
     copie.attendees = json.dumps(evt.attendees or [])
     copie.recurrence = json.dumps(evt.recurrence or [])
     copie.synced_at = datetime.now(UTC)
@@ -964,6 +975,51 @@ async def _memoriser_evenement_distant(
     _actualiser_copie_distante(copie, evenement, calendrier)
     session.add(copie)
     return copie
+
+
+def _heure_ancienne_outlook_dans_fenetre(heure: datetime, debut: datetime, fin: datetime) -> bool:
+    instants: set[datetime] = set()
+    for occurrence in (0, 1):
+        instant = heure.replace(tzinfo=PARIS, fold=occurrence).astimezone(UTC)
+        if instant.astimezone(PARIS).replace(tzinfo=None) == heure:
+            instants.add(instant)
+    # Une copie ancienne à l'heure répétée peut désigner les deux instants.
+    # Au printemps, une heure sautée n'en désigne aucun.
+    return bool(instants) and all(debut <= instant < fin for instant in instants)
+
+
+async def _copies_outlook_dans_fenetre(
+    session: AsyncSession, calendrier_id: str, debut: datetime, fin: datetime,
+) -> list[CalendarEvent]:
+    debut_utc, fin_utc = debut.astimezone(UTC), fin.astimezone(UTC)
+    if debut_utc >= fin_utc:
+        return []
+    premier_jour = debut.astimezone(PARIS).date()
+    dernier_jour = fin.astimezone(PARIS).date()
+    premier_jour_iso, dernier_jour_iso = premier_jour.isoformat(), dernier_jour.isoformat()
+    heures_utc = (
+        (col(CalendarEvent.start_datetime_utc) >= debut_utc.replace(tzinfo=None))
+        & (col(CalendarEvent.start_datetime_utc) < fin_utc.replace(tzinfo=None))
+    )
+    heures_anciennes = (
+        col(CalendarEvent.start_datetime_utc).is_(None)
+        # Les heures murales des deux bornes peuvent être dans l'ordre inverse.
+        & (col(CalendarEvent.start_datetime) >= datetime.combine(premier_jour, time.min))
+        & (col(CalendarEvent.start_datetime) <= datetime.combine(dernier_jour, time.max))
+    )
+    journees = (
+        (col(CalendarEvent.start_date) >= premier_jour_iso)
+        & (col(CalendarEvent.start_date) < dernier_jour_iso)
+    )
+    copies = await session.scalars(select(CalendarEvent).where(
+        CalendarEvent.calendar_id == calendrier_id, heures_utc | heures_anciennes | journees,
+    ))
+    return [
+        copie for copie in copies
+        if copie.start_datetime_utc is not None
+        or (copie.start_date is not None and premier_jour_iso <= copie.start_date < dernier_jour_iso)
+        or (copie.start_datetime is not None and _heure_ancienne_outlook_dans_fenetre(copie.start_datetime, debut_utc, fin_utc))
+    ]
 
 
 async def _list_events_provider(
@@ -1040,14 +1096,17 @@ async def _list_events_provider(
         # Cache local cloisonné par calendrier, même quand les ID distants se recouvrent.
         # synced_at n'est posé qu'après une vraie lecture d'événements.
         if dt_min is not None and dt_max is not None:
-            debut_cache = _heure_murale_paris(dt_min.isoformat(), calendar.timezone)
-            fin_cache = _heure_murale_paris(dt_max.isoformat(), calendar.timezone)
+            if calendar.provider == MICROSOFT_PROVIDER:
+                anciennes = await _copies_outlook_dans_fenetre(session, calendar.id, dt_min, dt_max)
+            else:
+                debut_cache = _heure_murale_paris(dt_min.isoformat(), calendar.timezone)
+                fin_cache = _heure_murale_paris(dt_max.isoformat(), calendar.timezone)
+                anciennes = list(await session.scalars(select(CalendarEvent).where(
+                    CalendarEvent.calendar_id == calendar.id,
+                    ((CalendarEvent.start_datetime >= debut_cache) & (CalendarEvent.start_datetime < fin_cache))
+                    | ((CalendarEvent.start_date >= debut_cache.date().isoformat()) & (CalendarEvent.start_date < fin_cache.date().isoformat())),
+                )))
             presents = {_id_evenement_importe(calendar.id, evt.id) for evt in events_dto}
-            anciennes = (await session.execute(select(CalendarEvent).where(
-                CalendarEvent.calendar_id == calendar.id,
-                ((CalendarEvent.start_datetime >= debut_cache) & (CalendarEvent.start_datetime < fin_cache))
-                | ((CalendarEvent.start_date >= debut_cache.date().isoformat()) & (CalendarEvent.start_date < fin_cache.date().isoformat())),
-            ))).scalars().all()
             for ancienne in anciennes:
                 if ancienne.id not in presents:
                     await session.delete(ancienne)
