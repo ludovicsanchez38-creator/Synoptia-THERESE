@@ -310,8 +310,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
     // #124 : garder l'erreur de liste. La reconnexion Microsoft a son propre bandeau.
     if (!erreurDesAgendasRef.current || (microsoft && requiertReconnexion)) setError(null);
     const currentCal = calendars.find((cal) => cal.id === currentCalendarId);
-    const agendaGoogle = compteGoogle && currentCal?.provider === 'google';
+    const agendaGoogle = currentCal?.provider === 'google';
     const agendaMicrosoft = microsoft && currentCal?.provider === 'microsoft';
+    const agendaDuCompteCourant = currentCal?.account_id === currentAccountId;
 
     try {
       // B-1429 : la plage couvre exactement ce que la vue affiche (le dernier
@@ -337,8 +338,8 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
 
       // BUG-162 : même désarmement que dans loadCalendars, sur le chemin le
       // plus fréquent (changer de mois recharge les événements).
-      if (agendaMicrosoft || (currentCal?.provider === 'google' && !microsoft)) {
-        if (agendaGoogle || agendaMicrosoft) actualiserReconnexion(false);
+      if (agendaMicrosoft || (agendaGoogle && !microsoft)) {
+        if (agendaDuCompteCourant) actualiserReconnexion(false);
         // Revue Grok 0.70.0 (P2) : un succès DEPUIS GOOGLE rend faux le message
         // posé par loadCalendars (403, expiration) ; il tombe avec le geste.
         if (erreurDesAgendasRef.current) {
@@ -358,7 +359,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       });
       if (action.error !== null) setError(action.error);
       if (action.staleWarning) setStaleWarning(action.staleWarning);
-      if (agendaGoogle || agendaMicrosoft) {
+      if (agendaDuCompteCourant && (agendaGoogle || agendaMicrosoft)) {
         actualiserReconnexion(action.needsReauth, action.error);
       }
     }
