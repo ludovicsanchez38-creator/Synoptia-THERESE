@@ -23,6 +23,9 @@ export interface ActivityResponse {
   description: string | null;
   extra_data: string | null;
   created_at: string;
+  date_metier?: string | null;
+  prochaines_etapes?: string[] | null;
+  avec_illustration?: boolean;
   /** en_vigueur | annulee. Une trace retirée par son auteur reste lisible. */
   statut?: string;
   /** La trace qui la remplace, quand elle a été annulée. */

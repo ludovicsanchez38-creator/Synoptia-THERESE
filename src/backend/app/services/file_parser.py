@@ -7,7 +7,7 @@ Extracts text content from various file types for indexing.
 import logging
 import mimetypes
 from pathlib import Path
-from typing import Generator
+from typing import BinaryIO, Generator
 
 logger = logging.getLogger(__name__)
 
@@ -237,7 +237,7 @@ def _extract_pdf(file_path: Path) -> str:
     return result
 
 
-def _extract_docx(file_path: Path) -> str:
+def _extract_docx(file_path: Path | BinaryIO) -> str:
     """Extract text from Word documents using python-docx."""
     try:
         from docx import Document
@@ -245,7 +245,7 @@ def _extract_docx(file_path: Path) -> str:
         logger.warning("python-docx not installed, cannot extract DOCX")
         return "[DOCX extraction unavailable - install python-docx]"
 
-    doc = Document(file_path)
+    doc = Document(str(file_path) if isinstance(file_path, Path) else file_path)
     from docx.oxml.ns import qn
     from docx.oxml.xmlchemy import BaseOxmlElement
     from docx.table import Table, _Cell

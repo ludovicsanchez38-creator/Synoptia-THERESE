@@ -14,6 +14,7 @@ import { Button } from '../ui/Button';
 import { EtatVide } from '../ui/EtatVide';
 import { useDemoMask } from '../../hooks';
 import { Squelette } from '../ui/Squelette';
+import { IllustrationNoteCrm } from './IllustrationNoteCrm';
 
 interface ActivityTimelineProps {
   contactId: string;
@@ -38,6 +39,7 @@ const ACTIVITY_COLORS = {
   stage_change: 'text-agent-cyan',
   score_change: 'text-agent-magenta',
 };
+const jourDeLaNote = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'UTC' });
 
 // B-566 puis B-1353 : `extra_data` (JSON brut), « Score: » et « Raison: »
 // ne s'affichent jamais ; `presenterActivite` en fait des phrases.
@@ -47,7 +49,7 @@ export function ActivityTimeline({ contactId, compacte = false }: ActivityTimeli
   const [loading, setLoading] = useState(true);
   const [erreurActivites, setErreurActivites] = useState(false);
   // B-1414 : une note de séance porte des noms ; en démonstration, masqués.
-  const { maskText } = useDemoMask();
+  const { enabled: modeDemo, maskText } = useDemoMask();
 
   useEffect(() => {
     loadActivities();
@@ -146,7 +148,9 @@ export function ActivityTimeline({ contactId, compacte = false }: ActivityTimeli
                     {titre}
                   </h4>
                   <span className={compacte ? 'text-xs text-text-muted' : 'text-xs text-text-muted whitespace-nowrap ml-2'}>
-                    {formatDate(activity.created_at)}
+                    {activity.date_metier
+                      ? <time dateTime={activity.date_metier}>{jourDeLaNote.format(new Date(activity.date_metier))}</time>
+                      : formatDate(activity.created_at)}
                   </span>
                 </div>
 
@@ -159,10 +163,21 @@ export function ActivityTimeline({ contactId, compacte = false }: ActivityTimeli
                 )}
 
                 {description && (
-                  <p className={`text-sm text-text-muted${annulee ? ' line-through opacity-60' : ''}`}>
+                  <p className={`whitespace-pre-wrap break-words text-sm text-text-muted${annulee ? ' line-through opacity-60' : ''}`}>
                     {description}
                   </p>
                 )}
+                {!!activity.prochaines_etapes?.length && (
+                  <div className={`mt-2 text-sm text-text-muted${annulee ? ' line-through opacity-60' : ''}`}>
+                    <p className="font-semibold">Prochaines étapes</p>
+                    <ul className="ml-4 list-disc break-words">
+                      {activity.prochaines_etapes.map((etape, position) => (
+                        <li key={position}>{maskText(etape)}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {activity.avec_illustration && !modeDemo && <IllustrationNoteCrm activiteId={activity.id} />}
               </div>
             </div>
           </motion.div>

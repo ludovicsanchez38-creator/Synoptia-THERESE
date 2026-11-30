@@ -11,6 +11,7 @@ import { X, UserPlus, Upload, Mail, Phone, FileText, Users, AlertCircle } from '
 import { PipelineView } from './PipelineView';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
 import { ActivityTimeline } from './ActivityTimeline';
+import { NoteRendezVousDialog, TITRE_NOTE_RENDEZ_VOUS } from './NoteRendezVousDialog';
 import { ListeDesPrestations } from './ListeDesPrestations';
 import { ExplicationDuScore } from './ExplicationDuScore';
 import { useCRMStore } from '../../stores/crmStore';
@@ -70,6 +71,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
   const [error, setError] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showAddActivity, setShowAddActivity] = useState(false);
+  const [ficheDeLaNote, setFicheDeLaNote] = useState<string | null>(null);
   const [activityRefreshKey, setActivityRefreshKey] = useState(0);
   const vcfInputRef = useRef<HTMLInputElement>(null);
   const panneauActivitesRef = useRef<HTMLDivElement>(null);
@@ -151,6 +153,10 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
   const displaySelectedContact = selectedContact
     ? (demoEnabled ? maskContact(selectedContact) : selectedContact)
     : null;
+  const nomFiche = displaySelectedContact
+    ? [displaySelectedContact.first_name, displaySelectedContact.last_name].filter(Boolean).join(' ')
+      || displaySelectedContact.company || 'Sans nom'
+    : '';
 
   const tabs = [
     { id: 'pipeline' as const, label: 'Pipeline' },
@@ -294,8 +300,8 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
             >
               <Carte>
                 <CarteTete
-                  titre={`${displaySelectedContact.first_name} ${displaySelectedContact.last_name}`}
-                  meta={displaySelectedContact.company || undefined}
+                  titre={nomFiche}
+                  meta={displaySelectedContact.company === nomFiche ? undefined : displaySelectedContact.company || undefined}
                   actions={
                     <>
                       <Button
@@ -312,13 +318,18 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
                       <Button variant="primary" size="md" onClick={() => setShowAddActivity(true)}>
                         Ajouter une activité
                       </Button>
+                      <Button variant="secondary" size="md" onClick={() => {
+                        if (!gesteBloqueEnDemo()) setFicheDeLaNote(displaySelectedContact.id);
+                      }}>
+                        {TITRE_NOTE_RENDEZ_VOUS}
+                      </Button>
                     </>
                   }
                 />
                 {/* P-144 (Nathalie, cycle 13) : « Ouvrir la fiche » n'ouvrait ni
                     coordonnées, ni étape, ni score. */}
                 <section
-                  aria-label={`Fiche de ${displaySelectedContact.first_name} ${displaySelectedContact.last_name}`}
+                  aria-label={`Fiche de ${nomFiche}`}
                   tabIndex={-1}
                   ref={(element) => {
                     const demande = focusFicheDemande.current;
@@ -390,6 +401,19 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
                 contactId={displaySelectedContact.id}
                 key={`${displaySelectedContact.stage}-${activityRefreshKey}`}
               />
+
+              {ficheDeLaNote === displaySelectedContact.id && (
+                <NoteRendezVousDialog
+                  key={ficheDeLaNote}
+                  ficheId={ficheDeLaNote}
+                  nomFiche={nomFiche}
+                  onClose={() => setFicheDeLaNote(null)}
+                  onSaved={() => {
+                    setFicheDeLaNote(null);
+                    setActivityRefreshKey(prev => prev + 1);
+                  }}
+                />
+              )}
 
               {showAddActivity && selectedContact && (
                 <AddActivityModal

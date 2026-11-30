@@ -1444,6 +1444,9 @@ class ActivityResponse(BaseModel):
     statut: str = "en_vigueur"
     remplace_id: str | None = None
     event_deleted: bool = False
+    date_metier: date | None = None
+    prochaines_etapes: list[str] | None = None
+    avec_illustration: bool = False
 
 
 class EtatContactApresActivite(BaseModel):

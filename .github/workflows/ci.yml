@@ -423,7 +423,8 @@ jobs:
           # 921 = 922 après annotation du retour de _sync_list dans le
           # fournisseur IMAP (cycle 60, n-B-069), mesuré à froid sous Linux.
           # 918 après typage des métadonnées Gmail (cycle 65, n-B-074).
-          MYPY_BASELINE: "918"
+          # 917 après conversion du chemin DOCX en chaîne (j-notes-002).
+          MYPY_BASELINE: "917"
         run: |
           # `--no-sync` est indispensable : sans lui, `uv run` resynchronise
           # le projet complet et réintroduit les dépendances CUDA évitées à

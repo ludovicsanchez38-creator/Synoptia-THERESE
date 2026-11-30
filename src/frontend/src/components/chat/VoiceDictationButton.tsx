@@ -14,6 +14,8 @@ interface VoiceDictationButtonProps {
   className?: string;
   testId?: string;
   localOnly?: boolean;
+  transcribe?: (audio: Blob, filename: string, signal?: AbortSignal) => Promise<string>;
+  idleLabel?: string;
   onBusyChange?: (busy: boolean) => void;
 }
 
@@ -34,6 +36,8 @@ export function VoiceDictationButton({
   className,
   testId = 'chat-voice-btn',
   localOnly = false,
+  transcribe,
+  idleLabel,
   onBusyChange,
 }: VoiceDictationButtonProps) {
   const handleError = useCallback((error: string) => {
@@ -51,7 +55,7 @@ export function VoiceDictationButton({
   } = useVoiceRecorder({
     onTranscript,
     onError: handleError,
-    ...(localOnly ? { transcribe: transcribeLocalAudio } : {}),
+    transcribe: localOnly ? transcribeLocalAudio : transcribe,
   });
 
   useEffect(() => {
@@ -62,12 +66,12 @@ export function VoiceDictationButton({
 
   const handleMicClick = useCallback(async () => {
     // L'arrêt d'un enregistrement en cours ne doit jamais être bloqué.
-    if (!localOnly && !isRecording && !isProcessing && (await needsVoiceCloudConsent())) {
+    if (!localOnly && !transcribe && !isRecording && !isProcessing && (await needsVoiceCloudConsent())) {
       setConsentAsk(true);
       return;
     }
     void toggleRecording();
-  }, [isRecording, isProcessing, localOnly, toggleRecording]);
+  }, [isRecording, isProcessing, localOnly, transcribe, toggleRecording]);
 
   const confirmVoiceConsent = useCallback(() => {
     grantCloudConsent('voice', VOICE_CLOUD_PROVIDER, ['audio de la dictée']);
@@ -81,7 +85,7 @@ export function VoiceDictationButton({
       ? 'Transcription en cours...'
       : isRecording
         ? "Arrêter l'enregistrement"
-        : localOnly ? 'Dicter la consigne' : 'Message vocal';
+        : idleLabel ?? (localOnly ? 'Dicter la consigne' : 'Message vocal');
 
   const elapsedLabel = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:${String(elapsedSeconds % 60).padStart(2, '0')}`;
 
@@ -150,6 +154,7 @@ export function VoiceDictationButton({
         </div>
       )}
       <Button
+      type="button"
       variant={isRecording ? 'primary' : 'ghost'}
       size="icon"
       data-testid={testId}
