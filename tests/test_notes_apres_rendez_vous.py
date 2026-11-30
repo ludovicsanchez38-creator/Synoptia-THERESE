@@ -8,7 +8,6 @@ from app.models.entities import Task
 from docx import Document
 from sqlmodel import select
 
-
 VTT = (
     '\ufeffWEBVTT\r\nKind: captions\r\n\r\n'
     'NOTE annotation masquée\r\n\r\n'
