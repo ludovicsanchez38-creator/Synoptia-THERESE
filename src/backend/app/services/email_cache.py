@@ -12,6 +12,10 @@ _PREFIXE_IMAP = "imap-cache:"
 _SUFFIXE_IMAP = "!"
 
 
+class ReferenceCacheAmbigue(ValueError):
+    """Une référence distante désigne plusieurs boîtes."""
+
+
 def _prefixe_imap(account_id: str) -> str:
     return f"{_PREFIXE_IMAP}{account_id}:"
 
@@ -45,13 +49,18 @@ async def lire_message_cache(
 async def lire_reference_cache(session: AsyncSession, reference: str) -> EmailMessage | None:
     """Accepte la clé locale ou, pour une ancienne URL, un ID distant unique."""
     message = await session.get(EmailMessage, reference)
-    if message is not None:
+    if message is not None and identifiant_fournisseur(message) != reference:
         return message
 
     cle = literal(_PREFIXE_IMAP) + col(EmailMessage.account_id) + literal(f":{reference}{_SUFFIXE_IMAP}")
-    resultat = await session.execute(select(EmailMessage).where(col(EmailMessage.id) == cle).limit(2))
+    requete = select(EmailMessage).where(col(EmailMessage.id) == cle)
+    if message is not None:
+        requete = requete.where(col(EmailMessage.account_id) != message.account_id)
+    resultat = await session.execute(requete.limit(2))
     lignes: Sequence[EmailMessage] = resultat.scalars().all()
-    return lignes[0] if len(lignes) == 1 else None
+    if len(lignes) > 1 or (message is not None and lignes):
+        raise ReferenceCacheAmbigue("Plusieurs boîtes ont ce message. Choisis la boîte avant de le modifier.")
+    return message if message is not None else next(iter(lignes), None)
 
 
 async def brouillons_par_identifiant_distant(session: AsyncSession, message_id: str) -> Sequence[EmailMessage]:

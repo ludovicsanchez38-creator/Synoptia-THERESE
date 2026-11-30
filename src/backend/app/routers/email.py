@@ -53,6 +53,7 @@ from app.services.email.provider_factory import (
     list_common_providers,
 )
 from app.services.email_cache import (
+    ReferenceCacheAmbigue,
     cle_cache_par_compte,
     identifiant_fournisseur,
     inserer_message_par_compte,
@@ -2415,8 +2416,14 @@ async def link_message_to_contact(
     """
     from app.models.entities import Contact
 
-    message = (await lire_message_cache(session, account_id, message_id)
-               if account_id is not None else await lire_reference_cache(session, message_id))
+    try:
+        message = (
+            await lire_message_cache(session, account_id, message_id)
+            if account_id is not None
+            else await lire_reference_cache(session, message_id)
+        )
+    except ReferenceCacheAmbigue as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
 
