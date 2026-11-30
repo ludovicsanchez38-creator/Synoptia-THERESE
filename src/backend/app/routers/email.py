@@ -38,6 +38,7 @@ from app.models.schemas_email import (
     UpdatePriorityRequest,
     UpdateSignatureRequest,
 )
+from app.routers.microsoft import router as microsoft_router
 from app.services.email.base_provider import EmailProvider, LimiteTailleCourriel
 from app.services.email.imap_smtp_provider import PREFIXE_DOSSIER_IMAP, ImapSmtpProvider
 from app.services.email.provider_factory import (
@@ -56,6 +57,7 @@ from app.services.error_handler import message_pour_ecran
 from app.services.gmail_service import GmailService, format_message_for_storage
 from app.services.http_client import get_http_client
 from app.services.marquage_ia import parametres_mime
+from app.services.microsoft_auth import MICROSOFT_PROVIDER
 from app.services.oauth import (
     GOOGLE_ALL_SCOPES,
     GOOGLE_AUTH_URL,
@@ -181,6 +183,7 @@ _MARGE_RAFRAICHISSEMENT = timedelta(seconds=120)
 
 
 router = APIRouter()
+router.include_router(microsoft_router)
 
 
 # ============================================================
@@ -279,6 +282,9 @@ async def ensure_valid_access_token(
     Returns:
         Valid (decrypted) access token.
     """
+    if account.provider == MICROSOFT_PROVIDER:
+        raise HTTPException(409, "Utilise la connexion Microsoft pour ce compte.")
+
     access_token = (
         decrypt_value(account.access_token)
         if account.access_token and is_value_encrypted(account.access_token)
@@ -477,6 +483,8 @@ async def handle_oauth_callback(
     statement = select(EmailAccount).where(EmailAccount.email == email_address)
     result = await session.execute(statement)
     existing = result.scalar_one_or_none()
+    if existing and existing.provider == MICROSOFT_PROVIDER:
+        raise HTTPException(409, "Cette adresse est déjà connectée avec Microsoft.")
 
     if existing:
         # Update existing account
@@ -596,6 +604,11 @@ async def handle_oauth_redirect(
         statement = select(EmailAccount).where(EmailAccount.email == email_address)
         result = await session.execute(statement)
         existing = result.scalar_one_or_none()
+        if existing and existing.provider == MICROSOFT_PROVIDER:
+            return HTMLResponse(
+                "<p>Cette adresse est déjà connectée avec Microsoft dans THÉRÈSE.</p>",
+                status_code=409,
+            )
 
         if existing:
             existing.access_token = encrypt_value(tokens['access_token'])
@@ -657,7 +670,7 @@ async def reauthorize_account(
     Falls back to MCP Google Workspace credentials if needed.
     """
     account = await session.get(EmailAccount, account_id)
-    if not account:
+    if not account or account.provider == MICROSOFT_PROVIDER:
         raise HTTPException(status_code=404, detail="Account not found")
 
     client_id = None
@@ -713,7 +726,7 @@ async def get_auth_status(
 
     US-EMAIL-01: OAuth Gmail
     """
-    statement = select(EmailAccount)
+    statement = select(EmailAccount).where(EmailAccount.provider != MICROSOFT_PROVIDER)
     result = await session.execute(statement)
     accounts = result.scalars().all()
 
@@ -742,7 +755,7 @@ async def update_oauth_credentials(
     Enregistre les identifiants OAuth, puis renouvelle le jeton si nécessaire.
     """
     account = await session.get(EmailAccount, account_id)
-    if not account:
+    if not account or account.provider == MICROSOFT_PROVIDER:
         raise HTTPException(status_code=404, detail="Compte introuvable")
 
     # Store credentials
@@ -869,6 +882,8 @@ async def setup_imap_account(
     statement = select(EmailAccount).where(EmailAccount.email == request.email)
     result = await session.execute(statement)
     existing = result.scalar_one_or_none()
+    if existing and existing.provider == MICROSOFT_PROVIDER:
+        raise HTTPException(409, "Cette adresse est déjà connectée avec Microsoft.")
 
     if existing:
         # Update existing

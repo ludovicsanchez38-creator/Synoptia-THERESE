@@ -593,3 +593,40 @@ export async function getEmailStats(accountId: string): Promise<{
   if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || d.message || `Erreur ${response.status}`); }
   return response.json();
 }
+
+export interface CompteMicrosoft {
+  id: string;
+  email: string;
+}
+
+export type StatutConnexionMicrosoft =
+  | { status: 'pending' }
+  | { status: 'connected'; email: string }
+  | { status: 'failed'; message: string };
+
+export function connecterMicrosoft(clientId: string): Promise<OAuthFlowData> {
+  return request('/api/email/microsoft/connect', {
+    method: 'POST',
+    body: JSON.stringify({ client_id: clientId }),
+  });
+}
+
+export function reconnecterMicrosoft(id: string): Promise<OAuthFlowData> {
+  return request(`/api/email/microsoft/accounts/${encodeURIComponent(id)}/reconnect`, { method: 'POST' });
+}
+
+export function voirStatutMicrosoft(state: string, signal: AbortSignal): Promise<StatutConnexionMicrosoft> {
+  return request('/api/email/microsoft/flow-status', {
+    method: 'POST',
+    body: JSON.stringify({ state }),
+    signal,
+  });
+}
+
+export function listerComptesMicrosoft(signal: AbortSignal): Promise<CompteMicrosoft[]> {
+  return request('/api/email/microsoft/accounts', { signal });
+}
+
+export function verifierCompteMicrosoft(id: string): Promise<{ email: string }> {
+  return request(`/api/email/microsoft/accounts/${encodeURIComponent(id)}/check`, { method: 'POST' });
+}

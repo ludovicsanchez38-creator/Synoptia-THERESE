@@ -1,11 +1,11 @@
 /**
  * THÉRÈSE v2 - EmailSetupWizard - Étape 1
  *
- * Choix du type de connexion (Gmail OAuth vs SMTP).
+ * Choix de la connexion email.
  */
 
 import { motion } from 'framer-motion';
-import { Mail, Server, ShieldCheck, Zap } from 'lucide-react';
+import { Mail, PanelsTopLeft, Server, ShieldCheck, Zap } from 'lucide-react';
 import type { EmailProvider } from './EmailSetupWizard';
 import type { GoogleCredentials } from '../../../services/api';
 import { Carte } from '../../ui/Carte';
@@ -115,7 +115,7 @@ export function ChoiceStep({ onSelect, mcpCredentials }: ChoiceStepProps) {
             </div>
             <div className="flex items-center gap-2 text-sm text-text-muted">
               <ShieldCheck className="w-4 h-4 text-success" />
-              <span>Compatible tous providers</span>
+              <span>Pour les fournisseurs compatibles IMAP/SMTP</span>
             </div>
             <div className="flex items-center gap-2 text-sm text-text-muted">
               <ShieldCheck className="w-4 h-4 text-success" />
@@ -124,6 +124,20 @@ export function ChoiceStep({ onSelect, mcpCredentials }: ChoiceStepProps) {
           </div>
         </motion.button>
       </div>
+
+      <button
+        type="button"
+        onClick={() => onSelect('microsoft')}
+        className="flex w-full items-center gap-4 rounded-md border border-border bg-surface p-4 text-left transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-tint">
+          <PanelsTopLeft className="h-5 w-5 text-accent-cyan-ink" aria-hidden="true" />
+        </span>
+        <span>
+          <span className="block font-semibold text-text">Microsoft 365 et Outlook.com</span>
+          <span className="block text-sm text-text-muted">Compte professionnel ou personnel</span>
+        </span>
+      </button>
 
       {/* US-012 : le chemin Gmail SANS créer de projet Google Cloud doit être
           visible - c'était l'impasse n°1 des testeurs alpha */}

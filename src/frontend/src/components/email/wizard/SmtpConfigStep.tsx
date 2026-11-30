@@ -27,6 +27,7 @@ import { Select } from '../../ui/Select';
 interface SmtpConfigStepProps {
   onBack: () => void;
   onSuccess: () => void;
+  onMicrosoft?: () => void;
 }
 
 interface SmtpFormState {
@@ -73,7 +74,7 @@ function smtpSecurityMismatch(port: number, useTls: boolean): string | null {
   return null;
 }
 
-export function SmtpConfigStep({ onBack, onSuccess }: SmtpConfigStepProps) {
+export function SmtpConfigStep({ onBack, onSuccess, onMicrosoft = onBack }: SmtpConfigStepProps) {
   const [form, setForm] = useState<SmtpFormState>(DEFAULT_FORM);
   const [providers, setProviders] = useState<api.EmailProviderConfig[]>([]);
   const [selectedProvider, setSelectedProvider] = useState<string>('');
@@ -103,7 +104,7 @@ export function SmtpConfigStep({ onBack, onSuccess }: SmtpConfigStepProps) {
     setTestResult(null);
     setError(null);
 
-    if (providerName === 'custom') {
+    if (providerName === 'custom' || providerName === 'outlook') {
       setForm((prev) => ({
         ...prev,
         imap_host: '',
@@ -142,8 +143,9 @@ export function SmtpConfigStep({ onBack, onSuccess }: SmtpConfigStepProps) {
   const hasServerConfig = trimmedImapHost.length > 0 && trimmedSmtpHost.length > 0;
   const hasValidPorts = form.imap_port > 0 && form.smtp_port > 0;
   const hasCompleteConfiguration = hasCredentials && hasServerConfig && hasValidPorts;
-  const canSave = hasCompleteConfiguration;
-  const canTest = hasCompleteConfiguration;
+  const outlook = selectedProvider === 'outlook';
+  const canSave = hasCompleteConfiguration && !outlook;
+  const canTest = hasCompleteConfiguration && !outlook;
 
   async function handleTest() {
     if (!hasCompleteConfiguration) {
@@ -194,6 +196,37 @@ export function SmtpConfigStep({ onBack, onSuccess }: SmtpConfigStepProps) {
     }
   }
 
+  const selecteurFournisseur = providers.length > 0 && (
+    <FormField label="Fournisseur email" htmlFor="smtp-provider">
+      <Select
+        id="smtp-provider"
+        value={selectedProvider}
+        onChange={(e) => handleProviderSelect(e.target.value)}
+        placeholder="Sélectionner un fournisseur..."
+        options={[
+          ...providers.map((provider) => ({ value: provider.name, label: provider.name })),
+          { value: 'custom', label: 'Autre (configuration manuelle)' },
+        ]}
+      />
+    </FormField>
+  );
+
+  if (outlook) {
+    return (
+      <div className="space-y-3">
+        <h3 className="text-lg font-semibold text-text">Configuration SMTP/IMAP</h3>
+        {selecteurFournisseur}
+        <p role="status" className="text-sm text-text-muted">
+          Microsoft 365 refuse le mot de passe IMAP. Pour un compte Microsoft 365 ou Outlook.com, autorise la connexion Microsoft.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="ghost" onClick={onBack}>Retour</Button>
+          <Button type="button" onClick={onMicrosoft}>Utiliser la connexion Microsoft</Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <motion.div
       initial={{ opacity: 0, x: 50 }}
@@ -211,21 +244,7 @@ export function SmtpConfigStep({ onBack, onSuccess }: SmtpConfigStepProps) {
         </p>
       </div>
 
-      {/* Provider selector */}
-      {providers.length > 0 && (
-        <FormField label="Fournisseur email" htmlFor="smtp-provider">
-          <Select
-            id="smtp-provider"
-            value={selectedProvider}
-            onChange={(e) => handleProviderSelect(e.target.value)}
-            placeholder="Sélectionner un fournisseur..."
-            options={[
-              ...providers.map((provider) => ({ value: provider.name, label: provider.name })),
-              { value: 'custom', label: 'Autre (configuration manuelle)' },
-            ]}
-          />
-        </FormField>
-      )}
+      {selecteurFournisseur}
 
       {/* Email + Password */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

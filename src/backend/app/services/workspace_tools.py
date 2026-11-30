@@ -1030,11 +1030,12 @@ async def _resoudre_compte_email(
     mieux qu'un envoi chez le mauvais destinataire interne.
     """
     from app.models.entities import EmailAccount
+    from app.services.microsoft_auth import MICROSOFT_PROVIDER
 
     cible = account_id
     if cible:
         account = await session.get(EmailAccount, cible)
-        if account is None:
+        if account is None or account.provider == MICROSOFT_PROVIDER:
             return None, (
                 "Compte e-mail introuvable. Vérifie le compte sélectionné "
                 "dans le panneau Courrier."
@@ -1042,7 +1043,9 @@ async def _resoudre_compte_email(
         return account, None
 
     result = await session.execute(
-        select(EmailAccount).order_by(EmailAccount.created_at, EmailAccount.id)
+        select(EmailAccount)
+        .where(EmailAccount.provider != MICROSOFT_PROVIDER)
+        .order_by(EmailAccount.created_at, EmailAccount.id)
     )
     comptes = list(result.scalars().all())
     if not comptes:
@@ -1834,8 +1837,13 @@ async def outils_workspace_disponibles(
 ) -> list[dict[str, Any]]:
     """R1-11 : annoncer les accès configurés, sans ouvrir de connexion réseau."""
     from app.models.entities import EmailAccount
+    from app.services.microsoft_auth import MICROSOFT_PROVIDER
 
-    requete = select(EmailAccount).order_by(EmailAccount.created_at, EmailAccount.id)
+    requete = (
+        select(EmailAccount)
+        .where(EmailAccount.provider != MICROSOFT_PROVIDER)
+        .order_by(EmailAccount.created_at, EmailAccount.id)
+    )
     compte_id = _compte_ecran.get()
     if compte_id:
         requete = requete.where(EmailAccount.id == compte_id)
