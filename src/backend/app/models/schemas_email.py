@@ -221,6 +221,7 @@ class CreateFollowUpRequest(BaseModel):
     """Create follow-up request."""
 
     email_message_id: str
+    account_id: str | None = None
     contact_id: str | None = None
     due_date: str  # jour civil Europe/Paris, normalisé (B-062)
     note: str | None = None

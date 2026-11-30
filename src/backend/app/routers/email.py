@@ -44,6 +44,12 @@ from app.services.email.provider_factory import (
     get_email_provider,
     list_common_providers,
 )
+from app.services.email_cache import (
+    cle_cache_imap,
+    identifiant_fournisseur,
+    inserer_message_imap,
+    lire_message_cache,
+)
 from app.services.encryption import decrypt_value, encrypt_value, is_value_encrypted
 from app.services.error_handler import message_pour_ecran
 from app.services.gmail_service import GmailService, format_message_for_storage
@@ -129,7 +135,7 @@ def _message_cache_depuis_dto(dto: Any, account_id: str) -> EmailMessage:
     if horodatage.tzinfo is not None:
         horodatage = horodatage.astimezone(timezone.utc).replace(tzinfo=None)
     return EmailMessage(
-        id=dto.id,
+        id=cle_cache_imap(account_id, dto.id),
         thread_id=dto.thread_id or dto.id,
         account_id=account_id,
         subject=dto.subject,
@@ -194,7 +200,7 @@ def _email_message_response(message: EmailMessage) -> dict[str, Any]:
             return []
 
     return {
-        "id": message.id,
+        "id": identifiant_fournisseur(message),
         "account_id": message.account_id,
         "thread_id": message.thread_id,
         "subject": message.subject,
@@ -1246,8 +1252,8 @@ async def get_message(
     US-EMAIL-02: Lire emails
     """
     # Check local cache first (BUG-081 : seulement si le body est présent)
-    cached = await session.get(EmailMessage, message_id)
-    if cached and cached.account_id == account_id and (cached.body_plain or cached.body_html) and cached.reply_to_emails is not None:
+    cached = await lire_message_cache(session, account_id, message_id)
+    if cached and (cached.body_plain or cached.body_html) and cached.reply_to_emails is not None:
         return _email_message_response(cached)
 
     # BUG-123 : router sur le bon provider. Forcer Gmail pour un compte IMAP
@@ -1260,16 +1266,7 @@ async def get_message(
         raise HTTPException(status_code=404, detail="Email account not found")
 
     if account.provider == "imap":
-        provider = get_email_provider(
-            provider_type="imap",
-            email_address=account.email,
-            password=decrypt_value(account.imap_password),
-            imap_host=account.imap_host,
-            imap_port=account.imap_port,
-            smtp_host=account.smtp_host,
-            smtp_port=account.smtp_port,
-            smtp_use_tls=account.smtp_use_tls,
-        )
+        provider = _provider_imap(account)
         try:
             dto = await provider.get_message(message_id)
         except Exception as e:
@@ -1281,16 +1278,14 @@ async def get_message(
         # B-836 : le message lu est mis en cache comme côté Gmail ; sans cela,
         # generate-response, PATCH /priority et link-contact (qui lisent la base)
         # répondaient 404 sur tout compte IMAP.
-        cache_imap = await session.get(EmailMessage, dto.id)
         nouveau = _message_cache_depuis_dto(dto, account_id)
-        if cache_imap is not None and cache_imap.account_id == account_id:
-            for champ in ('subject', 'snippet', 'from_email', 'from_name', 'reply_to_emails', 'to_emails', 'cc_emails',
-                          'bcc_emails', 'date', 'internal_date', 'body_plain', 'body_html',
-                          'is_read', 'is_starred', 'labels', 'has_attachments', 'attachment_count'):
-                if hasattr(nouveau, champ):
-                    setattr(cache_imap, champ, getattr(nouveau, champ))
-        elif cache_imap is None:
-            session.add(nouveau)
+        cache_imap = cached if dto.id == message_id else await lire_message_cache(session, account_id, dto.id)
+        if cache_imap is None:
+            cache_imap = await inserer_message_imap(session, nouveau)
+        for champ in ('subject', 'snippet', 'from_email', 'from_name', 'reply_to_emails', 'to_emails', 'cc_emails',
+                      'bcc_emails', 'date', 'internal_date', 'body_plain', 'body_html',
+                      'is_read', 'is_starred', 'labels', 'has_attachments', 'attachment_count'):
+            setattr(cache_imap, champ, getattr(nouveau, champ))
         await session.commit()
         # body_html est déjà assaini au niveau du provider IMAP (_imap_to_dto).
         return {
@@ -1320,7 +1315,7 @@ async def get_message(
     formatted = format_message_for_storage(message)
     formatted['account_id'] = account_id
 
-    if cached is not None and cached.account_id == account_id:
+    if cached is not None:
         # B-429 (05/09/2026) : la ligne en cache sans corps (BUG-081) est
         # COMPLÉTÉE ; en insérer une seconde de même clé rendait un 500
         # IntegrityError UNIQUE email_messages.id.
@@ -1495,8 +1490,8 @@ async def lire_pieces_du_brouillon(
     message_id: str, account_id: str = Query(...), session: AsyncSession = Depends(get_session),
 ) -> list[EmailAttachment]:
     account = await _compte_email(account_id, session)
-    brouillon = await session.get(EmailMessage, message_id)
-    if brouillon is None or brouillon.account_id != account_id or not brouillon.is_draft:
+    brouillon = await lire_message_cache(session, account_id, message_id)
+    if brouillon is None or not brouillon.is_draft:
         raise HTTPException(404, "Brouillon supprimé ou déjà envoyé.")
 
     try:
@@ -1562,8 +1557,8 @@ async def create_draft(
     pieces = _pieces_jointes(request.attachments)
     from app.services.local_drafts import actualiser_cache, identifiant_du_brouillon
     if source_message_id:
-        source = await session.get(EmailMessage, source_message_id)
-        if source is None or source.account_id != account_id or not source.is_draft:
+        source = await lire_message_cache(session, account_id, source_message_id)
+        if source is None or not source.is_draft:
             raise HTTPException(404, 'Brouillon local supprimé ou déjà envoyé.')
         if draft_id:
             raise HTTPException(422, 'Choisis une seule référence de brouillon.')
@@ -1700,7 +1695,7 @@ async def modify_message(
         )
 
     # Update cache
-    cached = await session.get(EmailMessage, message_id)
+    cached = await lire_message_cache(session, account_id, message_id)
     if cached:
         labels = json.loads(cached.labels)
         if request.add_label_ids:
@@ -1751,7 +1746,7 @@ async def delete_message(
             await gmail.trash_message(message_id)
 
     # Remove from cache
-    cached = await session.get(EmailMessage, message_id)
+    cached = await lire_message_cache(session, account_id, message_id)
     if cached:
         await session.delete(cached)
         await session.commit()
@@ -1955,8 +1950,8 @@ async def classify_email(
     """
     from app.services.email_classifier_v2 import EmailClassifierV2, classement_obsolete
 
-    # Get message from DB or fetch from Gmail
-    message = await session.get(EmailMessage, message_id)
+    # Lire le cache du compte, ou demander le message au fournisseur.
+    message = await lire_message_cache(session, account_id, message_id)
 
     if not message:
         # B-259 : sixieme route de la famille B-172. Cette branche reclamait un
@@ -1975,7 +1970,7 @@ async def classify_email(
                     status_code=502,
                     detail=message_pour_ecran(e, ou="avec le serveur IMAP"),
                 )
-            message = _message_cache_depuis_dto(dto, account_id)
+            message = await inserer_message_imap(session, _message_cache_depuis_dto(dto, account_id))
         else:
             gmail = await get_gmail_service_for_account(account_id, session)
             gmail_msg = await gmail.get_message(message_id)
@@ -1988,9 +1983,6 @@ async def classify_email(
         session.add(message)
         await session.commit()
         await session.refresh(message)
-
-    if message.account_id != account_id:
-        raise HTTPException(status_code=404, detail="Message not found")
 
     # Réévaluer à la prochaine classification les anciens signaux automatiques erronés.
     if (
@@ -2084,8 +2076,8 @@ async def generate_email_response(
 )
 
     # Get message from DB
-    message = await session.get(EmailMessage, message_id)
-    if not account_id or not message or not message.account_id or message.account_id != account_id:
+    message = await lire_message_cache(session, account_id, message_id)
+    if not account_id or not message:
         raise HTTPException(status_code=404, detail="Message introuvable")
 
     # Get CRM contact context if exists (lookup SQL par email - source de
@@ -2113,7 +2105,7 @@ async def generate_email_response(
             EmailMessage.thread_id == message.thread_id,
             EmailMessage.thread_id != "",
             EmailMessage.account_id == message.account_id,
-            EmailMessage.id != message_id,
+            EmailMessage.id != message.id,
         ).order_by(EmailMessage.date.desc()).limit(3)
         result = await session.execute(statement)
         thread_messages = result.scalars().all()
@@ -2182,8 +2174,8 @@ async def update_message_priority(
         raise HTTPException(status_code=400, detail="Invalid priority. Must be 'high', 'medium', or 'low'.")
 
     # Get message from DB
-    message = await session.get(EmailMessage, message_id)
-    if not message or message.account_id != account_id:
+    message = await lire_message_cache(session, account_id, message_id)
+    if not message:
         raise HTTPException(status_code=404, detail="Message not found")
 
     # Update priority
@@ -2271,13 +2263,15 @@ async def link_message_to_contact(
     message_id: str,
     request: LinkContactRequest,
     session: AsyncSession = Depends(get_session),
+    account_id: str | None = Query(None),
 ) -> dict:
     """
     Associe manuellement un email à un contact CRM.
     """
     from app.models.entities import Contact
 
-    message = await session.get(EmailMessage, message_id)
+    message = (await lire_message_cache(session, account_id, message_id)
+               if account_id else await session.get(EmailMessage, message_id))
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
 

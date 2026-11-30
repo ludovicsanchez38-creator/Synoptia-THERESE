@@ -3,7 +3,8 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from app.models.entities import EmailMessage
+from app.models.entities import EmailAccount, EmailMessage
+from app.services.email_cache import cle_cache_imap, lire_message_cache
 from fastapi import HTTPException
 
 
@@ -39,7 +40,6 @@ async def actualiser_cache(session: Any, account: Any, request: Any, message_id:
             if generation != generation_des_donnees():
                 return '{}'
             # Le compte peut avoir été effacé pendant l'attente du service.
-            from app.models.entities import EmailAccount
             if await courte.get(EmailAccount, account.id) is None:
                 return '{}'
             await _actualiser(courte, account, request, message_id, source_message_id, thread_id)
@@ -47,19 +47,20 @@ async def actualiser_cache(session: Any, account: Any, request: Any, message_id:
     await _proteger_le_geste(geste())
 
 
-async def _actualiser(session: Any, account: Any, request: Any, message_id: str,
+async def _actualiser(session: Any, account: EmailAccount, request: Any, message_id: str,
                       source_message_id: str | None, thread_id: str | None) -> None:
-    source = await session.get(EmailMessage, source_message_id) if source_message_id else None
+    source = await lire_message_cache(session, account.id, source_message_id) if source_message_id else None
     if source_message_id and (source is None or not source.is_draft):
         return
-    message = await session.get(EmailMessage, message_id)
+    message = await lire_message_cache(session, account.id, message_id)
     contact_id = source.contact_id if source else None
-    if source is not None and source.id != message_id:
+    if source is not None and source is not message:
         await session.delete(source)
         await session.flush()
     now = datetime.now(UTC)
     if message is None:
-        message = EmailMessage(id=message_id, thread_id=thread_id or message_id,
+        cle = cle_cache_imap(account.id, message_id) if account.provider == 'imap' else message_id
+        message = EmailMessage(id=cle, thread_id=thread_id or message_id,
             account_id=account.id, from_email=account.email, to_emails='[]', labels='["DRAFT"]',
             date=now, internal_date=now, is_draft=True, contact_id=contact_id)
     message.ai_generation_id = getattr(request, 'ai_generation_id', None)
