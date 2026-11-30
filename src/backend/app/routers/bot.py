@@ -1,10 +1,11 @@
 """Pont local du Bot et gestion du jeton depuis l’application de bureau."""
 
 import unicodedata
+from datetime import datetime, time
 from typing import Annotated, Any
 
 from app.models.database import get_session
-from app.models.entities import Contact
+from app.models.entities import Contact, Task
 from app.services.integration_bot import (
     GESTION_BOT,
     PREFIXE_BOT,
@@ -20,10 +21,19 @@ from app.services.integration_bot import (
 )
 from app.services.memory_tools import CONSIGNE_DE_LECTURE, _fold, fiche_selon_le_contrat
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 from sqlmodel.sql.expression import SelectOfScalar
+
+from ..services.ecritures_bot import (
+    DateCivile,
+    EcritureContact,
+    RecuEcriture,
+    TitreBot,
+    ecrire_avec_recu,
+    verifier_multiligne,
+)
 
 router = APIRouter(prefix=PREFIXE_BOT, tags=["THÉRÈSE Bot"])
 gestion = APIRouter(prefix=GESTION_BOT, tags=["Intégration Bot"])
@@ -32,7 +42,7 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 
 class DemandeIntegration(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    portees: list[PorteeBot] = Field(min_length=1, max_length=1)
+    portees: list[PorteeBot] = Field(min_length=1, max_length=2)
 
 
 class EtatIntegration(BaseModel):
@@ -157,13 +167,44 @@ async def rechercher_contacts(
 async def lire_contact(id: str, session: Session, _autorisation: LectureContacts) -> FicheContact:
     if not identifiant_valide(id):
         raise ErreurBot(422, "CHAMPS_INVALIDES", "La demande contient des champs invalides.")
-    resultat = await session.execute(_carnet_general().where(col(Contact.id) == id))
-    contact = resultat.scalar_one_or_none()
-    if contact is None:
-        raise ErreurBot(404, "CONTACT_INTROUVABLE", "Le contact est introuvable.")
+    contact = await _contact_autorise(session, id)
     fiche = await fiche_selon_le_contrat(contact, session, carnet_general=True)
     return FicheContact(
         **_identite(contact).model_dump(), etat_courant=fiche["etat_courant"],
         traces=[{k: v for k, v in trace.items() if k != "remplacee_par"} for trace in fiche["traces"]],
         consigne=CONSIGNE_DE_LECTURE,
+    )
+
+
+async def _contact_autorise(session: AsyncSession, id: str) -> Contact:
+    resultat = await session.execute(_carnet_general().where(col(Contact.id) == id))
+    contact = resultat.scalar_one_or_none()
+    if contact is None:
+        raise ErreurBot(404, "CONTACT_INTROUVABLE", "Le contact est introuvable.")
+    return contact
+
+
+class DemandeTache(EcritureContact):
+    titre: TitreBot
+    description: Annotated[str, Field(max_length=1200), AfterValidator(verifier_multiligne)] | None = None
+    echeance: DateCivile | None = None
+
+
+@router.post("/taches", status_code=201)
+async def creer_tache(
+    demande: DemandeTache, request: Request, reponse: Response, session: Session,
+) -> RecuEcriture:
+    async def muter(transaction: AsyncSession) -> tuple[str, datetime]:
+        await _contact_autorise(transaction, demande.contact_id)
+        tache = Task(
+            title=demande.titre,
+            description=demande.description,
+            contact_id=demande.contact_id,
+            due_date=datetime.combine(demande.echeance, time.min) if demande.echeance else None,
+        )
+        transaction.add(tache)
+        return tache.id, tache.created_at
+
+    return await ecrire_avec_recu(
+        request, reponse, session, "taches:creer", demande, "Création de tâche par THÉRÈSE Bot", muter,
     )

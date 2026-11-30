@@ -749,7 +749,7 @@ def apply_adhoc_migrations(db_path) -> None:
 # Le test tests/test_alembic_stamp.py vérifie que cette constante suit la
 # vraie tête de src/backend/alembic/versions (épinglée en dur pour que
 # l'app PACKAGÉE puisse estampiller sans embarquer le dossier alembic/).
-ALEMBIC_HEAD_REVISION = "t4memoire03"
+ALEMBIC_HEAD_REVISION = "jbot01recus"
 
 
 def tables_de_synchronisation() -> tuple[str, ...]:
@@ -890,7 +890,10 @@ def ensure_alembic_stamp(db_path) -> None:
                 and all(
                     name in _SQLModel.metadata.tables
                     and set(_SQLModel.metadata.tables[name].columns.keys()) <= _colonnes(name)
-                    for name in ("memory_cards", "memory_card_uses", "activities", "cloud_consents", "ai_generations")
+                    for name in (
+                        "memory_cards", "memory_card_uses", "activities", "cloud_consents", "ai_generations",
+                        "bot_receipts",
+                    )
                 )
                 # Une table de mails existante doit aussi porter le lien
                 # ajouté par t4marque02 avant de sauter cette migration.
@@ -1185,6 +1188,7 @@ async def init_db() -> None:
     sync_engine = create_engine(
         get_database_url(async_mode=False),
         echo=settings.debug,
+        hide_parameters=True,
         connect_args={"check_same_thread": False},
         **engine_kwargs,
     )
@@ -1207,6 +1211,7 @@ async def init_db() -> None:
     async_engine = create_async_engine(
         get_database_url(async_mode=True),
         echo=settings.debug,
+        hide_parameters=True,
         pool_size=5,
         max_overflow=10,
         pool_pre_ping=True,

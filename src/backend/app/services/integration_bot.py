@@ -21,7 +21,8 @@ from starlette.responses import JSONResponse
 PREFIXE_BOT = "/api/bot/v1"
 GESTION_BOT = "/api/config/integration-bot"
 ENTETE_JETON = "X-Therese-Token"
-PorteeBot = Literal["contacts:lire"]
+PorteeBot = Literal["contacts:lire", "taches:creer"]
+FICHIER_INTEGRATION = "integration-bot.json"
 _ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 
 
@@ -83,7 +84,7 @@ def _chemin_integration() -> Path:
         raise ErreurBot(503, "BOT_INDISPONIBLE", "Le stockage du pont Bot est indisponible.")
     # Les archives de sauvegarde ont une liste fermée. Restaurer une ancienne
     # base ne rétablit donc jamais une empreinte qui a été révoquée ou renouvelée.
-    return Path(dossier) / "integration-bot.json"
+    return Path(dossier) / FICHIER_INTEGRATION
 
 
 def lire_integration(profil_id: str | None) -> IntegrationBot | None:
@@ -98,8 +99,7 @@ def lire_integration(profil_id: str | None) -> IntegrationBot | None:
     return integration if integration.profil_id == profil_id else None
 
 
-def enregistrer_integration(integration: IntegrationBot) -> None:
-    chemin = _chemin_integration()
+def _enregistrer_integration(chemin: Path, integration: IntegrationBot) -> None:
     try:
         with NamedTemporaryFile(dir=chemin.parent, prefix=".integration-bot-", delete=False) as fichier:
             fichier.write(integration.model_dump_json().encode("utf-8"))
@@ -108,6 +108,19 @@ def enregistrer_integration(integration: IntegrationBot) -> None:
         os.replace(fichier.name, chemin)
     except OSError:
         raise ErreurBot(503, "BOT_INDISPONIBLE", "Le stockage du pont Bot est indisponible.") from None
+
+
+def enregistrer_integration(integration: IntegrationBot) -> None:
+    _enregistrer_integration(_chemin_integration(), integration)
+
+
+def invalider_integration_apres_perte_des_recus(dossier: Path) -> None:
+    """Empêcher un rejeu quand une restauration peut remonter avant son reçu."""
+    chemin = dossier / FICHIER_INTEGRATION
+    if chemin.exists():
+        _enregistrer_integration(chemin, IntegrationBot(
+            id=str(uuid4()), profil_id="", empreinte=None, portees=[],
+        ))
 
 
 def delivrer_jeton(

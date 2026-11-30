@@ -928,6 +928,17 @@ class Activity(SQLModel, table=True):
     contact: Optional["Contact"] = Relationship(back_populates="activities")
 
 
+class RecuBot(SQLModel, table=True):
+    """Reçu durable, indépendant de la suppression de l’objet et de sa trace."""
+
+    __tablename__ = "bot_receipts"
+
+    id: str = Field(primary_key=True)
+    empreinte_charge: str
+    objet_id: str
+    cree_le: datetime
+
+
 class Deliverable(SQLModel, table=True):
     """Livrables par projet (granularité)."""
 

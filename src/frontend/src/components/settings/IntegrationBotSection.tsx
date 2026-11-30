@@ -3,6 +3,12 @@ import { Button } from '../ui/Button';
 import { request } from '../../services/api/core';
 
 const chemin = '/api/config/integration-bot';
+const porteesDisponibles = [
+  { valeur: 'contacts:lire', libelle: 'Consulter les fiches du carnet général' },
+  { valeur: 'taches:creer', libelle: 'Créer des tâches' },
+] as const;
+type Portee = (typeof porteesDisponibles)[number]['valeur'];
+type EtatAcces = { actif: boolean; portees: Portee[] };
 
 export function IntegrationBotSection() {
   const [ouvert, setOuvert] = useState(false);
@@ -11,7 +17,7 @@ export function IntegrationBotSection() {
     <section aria-labelledby="integration-bot" className="space-y-3 rounded-md border border-border/50 p-4">
       <h4 id="integration-bot" className="text-sm font-semibold text-text">THÉRÈSE Bot</h4>
       <p className="text-sm text-text-muted">
-        Un jeton donne au Bot accès en lecture aux fiches de ton carnet général sur cet ordinateur.
+        Choisis les accès du Bot sur cet ordinateur. Chaque création de tâche demande ton accord dans le Bot.
       </p>
       <Button type="button" variant="ghost" size="sm" aria-expanded={ouvert} onClick={() => setOuvert(!ouvert)}>
         Gérer l’accès du Bot
@@ -22,15 +28,16 @@ export function IntegrationBotSection() {
 }
 
 function AccesBot() {
-  const [actif, setActif] = useState<boolean | null>(null);
+  const [etat, setEtat] = useState<EtatAcces | null>(null);
+  const [selection, setSelection] = useState<Portee[]>(['contacts:lire']);
   const [operation, setOperation] = useState(false);
   const [jeton, setJeton] = useState<string | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
 
   useEffect(() => {
     let ouvert = true;
-    request<{ actif: boolean }>(chemin)
-      .then((etat) => { if (ouvert) setActif(etat.actif); })
+    request<EtatAcces>(chemin)
+      .then((resultat) => { if (ouvert) setEtat(resultat); })
       .catch(() => { if (ouvert) setErreur('Le statut du pont Bot est indisponible.'); });
     return () => { ouvert = false; };
   }, []);
@@ -41,24 +48,24 @@ function AccesBot() {
     setJeton(null);
     try {
       if (geste === 'revoquer') {
-        await request<void>(chemin, { method: 'DELETE' });
-        setActif(false);
+        setEtat(await request<EtatAcces>(chemin, { method: 'DELETE' }));
+        setSelection(['contacts:lire']);
       } else {
-        const resultat = await request<{ jeton: string }>(
+        const resultat = await request<EtatAcces & { jeton: string }>(
           geste === 'creer' ? chemin : chemin + '/renouveler',
           geste === 'creer'
-            ? { method: 'POST', body: JSON.stringify({ portees: ['contacts:lire'] }) }
+            ? { method: 'POST', body: JSON.stringify({ portees: selection }) }
             : { method: 'POST' },
         );
         setJeton(resultat.jeton);
-        setActif(true);
+        setEtat(resultat);
       }
     } catch (cause) {
       setErreur(cause instanceof Error ? cause.message : 'Le réglage du pont Bot a échoué.');
       try {
-        setActif((await request<{ actif: boolean }>(chemin)).actif);
+        setEtat(await request<EtatAcces>(chemin));
       } catch {
-        setActif(null);
+        setEtat(null);
       }
     } finally {
       setOperation(false);
@@ -67,22 +74,49 @@ function AccesBot() {
 
   return (
     <div className="space-y-3">
-      {actif !== null && <p role="status" className="text-sm text-text">{actif ? 'Accès actif' : 'Accès désactivé'}</p>}
+      {etat && <p role="status" className="text-sm text-text">{etat.actif ? 'Accès actif' : 'Accès désactivé'}</p>}
       {erreur && <p role="alert" className="text-sm text-error">{erreur}</p>}
-      {actif === false && (
-        <Button type="button" variant="ghost" size="sm" disabled={operation} onClick={() => void gerer('creer')}>
-          Autoriser la lecture des contacts
-        </Button>
+      {etat?.actif === false && (
+        <>
+          <fieldset className="space-y-2 text-sm text-text" disabled={operation}>
+            <legend className="sr-only">Accès du Bot</legend>
+            {porteesDisponibles.map(({ valeur, libelle }) => (
+              <label className="flex items-center gap-2" key={valeur}>
+                <input
+                  type="checkbox"
+                  checked={selection.includes(valeur)}
+                  onChange={({ currentTarget }) => {
+                    const cochee = currentTarget.checked;
+                    setSelection((portees) => cochee ? [...portees, valeur] : portees.filter((p) => p !== valeur));
+                  }}
+                />
+                {libelle}
+              </label>
+            ))}
+          </fieldset>
+          <Button type="button" variant="ghost" size="sm" disabled={operation || selection.length === 0}
+            onClick={() => void gerer('creer')}>
+            {selection.length === 1 && selection.includes('contacts:lire')
+              ? 'Autoriser la lecture des contacts' : 'Autoriser les accès sélectionnés'}
+          </Button>
+        </>
       )}
-      {actif === true && (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="ghost" size="sm" disabled={operation} onClick={() => void gerer('renouveler')}>
-            Renouveler le jeton
-          </Button>
-          <Button type="button" variant="ghost" size="sm" disabled={operation} onClick={() => void gerer('revoquer')}>
-            Révoquer l’accès
-          </Button>
-        </div>
+      {etat?.actif === true && (
+        <>
+          <ul aria-label="Accès autorisés" className="text-sm text-text">
+            {porteesDisponibles.filter(({ valeur }) => etat.portees.includes(valeur)).map(({ valeur, libelle }) => (
+              <li key={valeur}>{libelle}</li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="ghost" size="sm" disabled={operation} onClick={() => void gerer('renouveler')}>
+              Renouveler le jeton
+            </Button>
+            <Button type="button" variant="ghost" size="sm" disabled={operation} onClick={() => void gerer('revoquer')}>
+              Révoquer l’accès
+            </Button>
+          </div>
+        </>
       )}
       {jeton && (
         <div className="space-y-2">

@@ -51,6 +51,7 @@ from app.models.entities import (
     Prestation,
     Project,
     PromptTemplate,
+    RecuBot,
     Task,
     TaskAllocation,
     TaskDependency,
@@ -1097,6 +1098,7 @@ async def _supprimer_toutes_les_donnees(session: AsyncSession) -> dict[str, Any]
     await session.execute(delete(TaskSchedule))
     await session.execute(delete(PlanningSnapshot))
     await session.execute(delete(Task))
+    await session.execute(delete(RecuBot))
     # Une prestation contient montant et financeur : la laisser derrière une
     # fiche effacée violerait précisément la promesse « toutes mes données ».
     await session.execute(delete(Prestation))
@@ -2262,6 +2264,9 @@ async def restore_backup(
             ) from exc
 
         # Restore (US-011 : archive complète ; .db legacy = DB seule)
+        from app.services.integration_bot import invalider_integration_apres_perte_des_recus
+
+        invalider_integration_apres_perte_des_recus(data_dir)
         try:
             if archive.exists():
                 if not _checkpoint_db():

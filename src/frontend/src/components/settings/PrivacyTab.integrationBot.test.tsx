@@ -12,10 +12,10 @@ vi.mock('../../services/api/core', () => ({ request: vi.fn() }));
 
 it('permet d’accorder, renouveler et révoquer l’accès local depuis Confidentialité', async () => {
   vi.mocked(request)
-    .mockResolvedValueOnce({ actif: false })
-    .mockResolvedValueOnce({ jeton: 'jeton-fictif-numero-un' })
-    .mockResolvedValueOnce({ jeton: 'jeton-fictif-numero-deux' })
-    .mockResolvedValueOnce({ actif: false });
+    .mockResolvedValueOnce({ actif: false, portees: [] })
+    .mockResolvedValueOnce({ actif: true, portees: ['contacts:lire'], jeton: 'jeton-fictif-numero-un' })
+    .mockResolvedValueOnce({ actif: true, portees: ['contacts:lire'], jeton: 'jeton-fictif-numero-deux' })
+    .mockResolvedValueOnce({ actif: false, portees: [] });
   render(<PrivacyTab />);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Gérer l’accès du Bot' }));
@@ -32,4 +32,22 @@ it('permet d’accorder, renouveler et révoquer l’accès local depuis Confide
   fireEvent.click(screen.getByRole('button', { name: 'Révoquer l’accès' }));
   expect(await screen.findByText('Accès désactivé')).toBeInTheDocument();
   expect(screen.queryByLabelText('Jeton affiché une seule fois')).not.toBeInTheDocument();
+});
+
+it('demande un accord distinct pour la création de tâches', async () => {
+  vi.mocked(request)
+    .mockResolvedValueOnce({ actif: false, portees: [] })
+    .mockResolvedValueOnce({ actif: true, portees: ['contacts:lire', 'taches:creer'], jeton: 'jeton-fictif' });
+  render(<PrivacyTab />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Gérer l’accès du Bot' }));
+  const consentement = await screen.findByRole('checkbox', { name: 'Créer des tâches' });
+  expect(consentement).not.toBeChecked();
+  fireEvent.click(consentement);
+  fireEvent.click(screen.getByRole('button', { name: 'Autoriser les accès sélectionnés' }));
+  expect(await screen.findByLabelText('Jeton affiché une seule fois')).toHaveValue('jeton-fictif');
+  expect(request).toHaveBeenLastCalledWith('/api/config/integration-bot', {
+    method: 'POST', body: JSON.stringify({ portees: ['contacts:lire', 'taches:creer'] }),
+  });
+  expect(screen.getByText('Créer des tâches')).toBeVisible();
 });

@@ -1,6 +1,7 @@
 """Contrat HTTP du pont Bot sur un profil et des contacts fictifs."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from app.config import settings
@@ -9,9 +10,12 @@ from app.models import database
 from app.models.entities import Activity, Contact, Preference
 from app.services.user_profile import PROFILE_CATEGORY, PROFILE_KEY
 from fastapi.testclient import TestClient
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 
 GESTION = "/api/config/integration-bot"
 CONTACTS = "/api/bot/v1/contacts"
+TACHES = "/api/bot/v1/taches"
 BUREAU = {"X-Therese-Token": "session-fictive-bureau"}
 ACCORD = {"portees": ["contacts:lire"]}
 
@@ -42,8 +46,8 @@ def bot(client, monkeypatch, tmp_path):
                       raise_server_exceptions=False)
 
 
-def ouvrir_acces(bot):
-    reponse = bot.post(GESTION, headers=BUREAU, json=ACCORD)
+def ouvrir_acces(bot, portees=("contacts:lire",)):
+    reponse = bot.post(GESTION, headers=BUREAU, json={"portees": list(portees)})
     assert reponse.status_code == 201
     assert reponse.headers["Cache-Control"] == "no-store"
     return {"X-Therese-Token": reponse.json()["jeton"]}
@@ -129,3 +133,99 @@ def test_recherche_refusee_sans_refleter_la_saisie(bot, params):
     reponse = bot.get(CONTACTS, headers=ouvrir_acces(bot), params=params)
     assert reponse.status_code == 422
     assert reponse.json() == {"code": "CHAMPS_INVALIDES", "message": "La demande contient des champs invalides."}
+
+
+TACHE = {"contact_id": "c-01", "titre": "Proposer un créneau", "echeance": "2026-12-03"}
+CLE = {"Idempotency-Key": "geste-fictif-123456"}
+
+
+def test_tache_recue_une_fois_apres_rotation_et_visible_dans_le_journal(bot):
+    jeton = ouvrir_acces(bot, ("contacts:lire", "taches:creer"))
+    premier = bot.post(TACHES, headers={**jeton, **CLE}, json=TACHE)
+    assert premier.status_code == 201
+    recu = premier.json()
+    assert set(recu) == {"id", "cree_le"}
+    assert recu["cree_le"].endswith("Z")
+
+    rotation = bot.post(f"{GESTION}/renouveler", headers=BUREAU)
+    renouvele = {"X-Therese-Token": rotation.json()["jeton"], **CLE}
+    rejoue = bot.post(TACHES, headers=renouvele, json={"description": None, **TACHE})
+    assert rejoue.status_code == 200
+    assert rejoue.json() == recu
+    conflit = bot.post(TACHES, headers=renouvele, json={**TACHE, "titre": "Autre titre"})
+    assert conflit.status_code == 409
+    assert conflit.json() == {"code": "CLE_REUTILISEE", "message": "Cette clé désigne déjà un autre geste."}
+
+    (tache,) = bot.get("/api/tasks/", headers=BUREAU).json()
+    assert tache["id"] == recu["id"]
+    assert tache["contact_id"] == "c-01"
+    assert tache["due_date"].startswith("2026-12-03T00:00:00")
+    assert (tache["status"], tache["priority"]) == ("todo", "medium")
+    (trace,) = bot.get(
+        "/api/crm/activities", headers=BUREAU, params={"type": "agent_action", "contact_id": "c-01"},
+    ).json()
+    assert trace["title"] == "Création de tâche par THÉRÈSE Bot"
+    assert trace["description"] is None
+    assert TACHE["titre"] not in str(trace)
+    assert CLE["Idempotency-Key"] not in str(trace)
+
+
+def test_tache_exige_une_portee_distincte(bot):
+    jeton = ouvrir_acces(bot)
+    assert bot.post(TACHES, headers={**BUREAU, **CLE}, json=TACHE).status_code == 401
+    assert bot.post(TACHES, headers={**jeton, **CLE}, json=TACHE).status_code == 403
+    assert bot.get("/api/tasks/", headers=BUREAU).json() == []
+
+
+@pytest.mark.parametrize(("changement", "cle", "statut"), [
+    ({}, {}, 422),
+    ({}, {"Idempotency-Key": "trop-court"}, 422),
+    ({"titre": "ligne\nsuivante"}, CLE, 422),
+    ({"titre": "    "}, CLE, 422),
+    ({"description": "texte\x00fictif"}, CLE, 422),
+    ({"echeance": "2026-12-03T00:00:00Z"}, CLE, 422),
+    ({"contact_id": ".."}, CLE, 422),
+    ({"contact_id": "c-03"}, CLE, 404),
+    ({"contact_id": "inconnu"}, CLE, 404),
+    ({"project_id": "dossier"}, CLE, 422),
+])
+def test_tache_refuse_avant_mutation(bot, changement, cle, statut):
+    jeton = ouvrir_acces(bot, ("taches:creer",))
+    reponse = bot.post(TACHES, headers={**jeton, **cle}, json={**TACHE, **changement})
+    assert reponse.status_code == statut
+    assert set(reponse.json()) == {"code", "message"}
+    assert bot.get("/api/tasks/", headers=BUREAU).json() == []
+    assert bot.get("/api/crm/activities", headers=BUREAU, params={"type": "agent_action"}).json() == []
+
+
+def test_deux_appels_simultanes_creent_une_seule_tache(bot):
+    jeton = ouvrir_acces(bot, ("taches:creer",))
+
+    def appeler():
+        return bot.post(TACHES, headers={**jeton, **CLE}, json=TACHE)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        premier, second = [essai.result() for essai in (pool.submit(appeler), pool.submit(appeler))]
+    assert sorted([premier.status_code, second.status_code]) == [200, 201]
+    assert premier.json() == second.json()
+    assert len(bot.get("/api/tasks/", headers=BUREAU).json()) == 1
+
+
+def test_un_recu_non_persistable_annule_la_tache_et_la_trace(bot):
+    jeton = ouvrir_acces(bot, ("taches:creer",))
+    moteur = database.async_engine.sync_engine
+
+    def refuser_le_recu(_conn, _curseur, sql, _params, _contexte, _lot):
+        if sql.startswith("INSERT INTO bot_receipts"):
+            raise OperationalError(None, None, OSError("Panne synthétique"))
+
+    event.listen(moteur, "before_cursor_execute", refuser_le_recu)
+    try:
+        echec = bot.post(TACHES, headers={**jeton, **CLE}, json=TACHE)
+    finally:
+        event.remove(moteur, "before_cursor_execute", refuser_le_recu)
+    assert echec.status_code == 503
+    assert echec.json()["code"] == "BOT_INDISPONIBLE"
+    assert bot.get("/api/tasks/", headers=BUREAU).json() == []
+    assert bot.get("/api/crm/activities", headers=BUREAU, params={"type": "agent_action"}).json() == []
+    assert bot.post(TACHES, headers={**jeton, **CLE}, json=TACHE).status_code == 201
