@@ -198,6 +198,8 @@ async def test_ouvrir_et_remplacer_les_brouillons_de_deux_comptes(client):
         items = {i["title"]: i for i in liste["items"]}
         assert set(items) == set(adresses)
         assert items[adresses[0]]["id"] != items[adresses[1]]["id"]
+        ambigu = await client.get(f"/api/memory/drafts/email/{uid}")
+        assert ambigu.status_code == 404
         for adresse in adresses:
             message = await client.get(f"/api/memory/drafts/email/{items[adresse]['id']}")
             assert (message.json()["id"], message.json()["account_id"]) == (uid, comptes[adresse])

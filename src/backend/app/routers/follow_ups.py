@@ -16,7 +16,11 @@ from app.models.schemas_email import (
     UpdateFollowUpRequest,
 )
 from app.services.civil_time import date_civile_paris
-from app.services.email_cache import identifiant_fournisseur, lire_message_cache
+from app.services.email_cache import (
+    identifiant_fournisseur,
+    lire_message_cache,
+    lire_reference_cache,
+)
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,7 +63,7 @@ async def create_follow_up(
     message = (
         await lire_message_cache(session, request.account_id, request.email_message_id)
         if request.account_id is not None
-        else await session.get(EmailMessage, request.email_message_id)
+        else await lire_reference_cache(session, request.email_message_id)
     )
     if not message:
         raise HTTPException(status_code=404, detail="Email message not found")
