@@ -24,6 +24,7 @@ import { Button } from '../../ui/Button';
 interface EmailSetupWizardProps {
   onComplete: () => void;
   onCancel: () => void;
+  ouvrirMicrosoft?: boolean;
 }
 
 export type EmailProvider = 'gmail' | 'microsoft' | 'smtp';
@@ -36,10 +37,10 @@ export interface WizardState {
   useMcpCredentials: boolean;
 }
 
-export function EmailSetupWizard({ onComplete, onCancel }: EmailSetupWizardProps) {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+export function EmailSetupWizard({ onComplete, onCancel, ouvrirMicrosoft = false }: EmailSetupWizardProps) {
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(ouvrirMicrosoft ? 2 : 1);
   const [wizardState, setWizardState] = useState<WizardState>({
-    provider: null,
+    provider: ouvrirMicrosoft ? 'microsoft' : null,
     hasProject: null,
     clientId: '',
     clientSecret: '',

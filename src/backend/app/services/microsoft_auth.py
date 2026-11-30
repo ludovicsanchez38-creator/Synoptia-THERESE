@@ -29,10 +29,12 @@ MICROSOFT_REDIRECT_URI = f"http://localhost:17293{MICROSOFT_CALLBACK_PATH}"
 # Microsoft Learn : authorization code PKCE et permissions déléguées de GET /me.
 _LOGIN = "https://login.microsoftonline.com/common/oauth2/v2.0"
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
-_SCOPES = ("User.Read", "offline_access")
+PORTEES_COURRIER = frozenset({"mail.readwrite", "mail.send"})
+_SCOPES = ("User.Read", "offline_access", "Mail.ReadWrite", "Mail.Send")
 _DUREE_FLUX = 600
 _MARGE_JETON = timedelta(seconds=120)
 _RECONNECTER = "La session Microsoft a expiré. Reconnecte ton compte dans Configuration Email."
+RECONNECTER_COURRIER = "Reconnecte ton compte Microsoft pour autoriser l’accès au courrier."
 _INDISPONIBLE = "Microsoft ne répond pas pour le moment. Réessaie dans un instant."
 _ETAT_INVALIDE = "Cette tentative Microsoft a expiré ou a déjà été traitée. Recommence dans THÉRÈSE."
 _COMPTE_EN_CONFLIT = (
@@ -97,7 +99,7 @@ async def _echanger(donnees: dict[str, str]) -> _Jetons:
     acces = corps.get("access_token")
     renouvellement = corps.get("refresh_token")
     duree = corps.get("expires_in")
-    portees = corps.get("scope", " ".join(_SCOPES))
+    portees = corps.get("scope", donnees.get("scope", ""))
     if not isinstance(acces, str) or not acces or type(duree) is not int or not 0 < duree <= 86400:
         raise HTTPException(503, _INDISPONIBLE)
     if renouvellement is not None and (not isinstance(renouvellement, str) or not renouvellement):
@@ -105,6 +107,22 @@ async def _echanger(donnees: dict[str, str]) -> _Jetons:
     if not isinstance(portees, str):
         raise HTTPException(503, _INDISPONIBLE)
     return _Jetons(acces, renouvellement, duree, portees.split())
+
+
+def _normaliser_portees_graph(portees: list[str]) -> set[str]:
+    return {portee.lower().removeprefix("https://graph.microsoft.com/") for portee in portees}
+
+
+def a_les_portees_microsoft(account: EmailAccount, exigees: frozenset[str]) -> bool:
+    try:
+        portees = json.loads(account.scopes or "[]")
+    except ValueError:
+        return False
+    return (
+        isinstance(portees, list)
+        and all(isinstance(portee, str) for portee in portees)
+        and exigees <= _normaliser_portees_graph(portees)
+    )
 
 
 async def lire_profil_microsoft(jeton: str) -> tuple[str, str]:
@@ -190,12 +208,16 @@ async def _enregistrer_compte(
     return adresse
 
 
-async def ensure_microsoft_access_token(account: EmailAccount, session: AsyncSession) -> str:
+async def ensure_microsoft_access_token(
+    account: EmailAccount, session: AsyncSession, *, portees: frozenset[str] = frozenset(),
+) -> str:
     """Lit le jeton chiffré et enregistre sa rotation sans écraser une reconnexion."""
     if account.provider != MICROSOFT_PROVIDER:
         raise HTTPException(404, "Compte Microsoft introuvable.")
 
     for _ in range(2):
+        if portees and not a_les_portees_microsoft(account, portees):
+            raise HTTPException(401, RECONNECTER_COURRIER)
         ancien_acces = account.access_token
         if ancien_acces and account.token_expiry and _maintenant() < account.token_expiry - _MARGE_JETON:
             jeton: str = decrypt_value(ancien_acces)
@@ -203,11 +225,15 @@ async def ensure_microsoft_access_token(account: EmailAccount, session: AsyncSes
 
         if not account.refresh_token or not account.client_id:
             raise HTTPException(401, _RECONNECTER)
+        courrier = a_les_portees_microsoft(account, PORTEES_COURRIER)
         jetons = await _echanger({
             "client_id": decrypt_value(account.client_id),
             "grant_type": "refresh_token",
             "refresh_token": decrypt_value(account.refresh_token),
+            **({"scope": " ".join(_SCOPES)} if courrier else {}),
         })
+        if courrier and not _normaliser_portees_graph(jetons.portees) >= PORTEES_COURRIER:
+            raise HTTPException(401, RECONNECTER_COURRIER)
         valeurs = {
             "access_token": encrypt_value(jetons.acces),
             "token_expiry": _maintenant() + timedelta(seconds=jetons.duree),
@@ -315,7 +341,10 @@ class ConnexionMicrosoft:
                 "code": code,
                 "redirect_uri": MICROSOFT_REDIRECT_URI,
                 "code_verifier": verifier,
+                "scope": " ".join(_SCOPES),
             })
+            if not _normaliser_portees_graph(jetons.portees) >= PORTEES_COURRIER:
+                raise HTTPException(403, "Microsoft n’a pas accordé les autorisations du courrier. Vérifie l’inscription Entra.")
             adresse = await _enregistrer_compte(session, flux.client_id, jetons, flux.compte_attendu)
             flux.email = adresse
             flux.status = "connected"

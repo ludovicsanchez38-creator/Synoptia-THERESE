@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 from app.main import app
 from app.models.database import get_session
-from app.models.entities import EmailAccount
+from app.models.entities import EmailAccount, EmailMessage
 from app.services.encryption import decrypt_value, encrypt_value
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlmodel import select
@@ -23,11 +23,12 @@ AUTORITE = "https://login.microsoftonline.com/common/oauth2/v2.0"
 GRAPH = "https://graph.microsoft.com/v1.0/me"
 
 
-@pytest_asyncio.fixture
+@pytest_asyncio.fixture(name="api_locale")
 async def api_locale(monkeypatch):
     moteur = create_async_engine("sqlite+aiosqlite://")
     async with moteur.begin() as connexion:
         await connexion.run_sync(EmailAccount.__table__.create)
+        await connexion.run_sync(EmailMessage.__table__.create)
     sessions = async_sessionmaker(moteur, expire_on_commit=False)
 
     async def session_api():
@@ -63,7 +64,7 @@ def microsoft(monkeypatch):
                 })
             return httpx.Response(200, json={
                 "access_token": "acces-initial", "refresh_token": "renouvellement-initial",
-                "expires_in": 3600, "scope": "User.Read",
+                "expires_in": 3600, "scope": "User.Read Mail.ReadWrite Mail.Send",
             })
         assert url == GRAPH, f"Appel sortant inattendu : {requete.method} {url}"
         assert requete.headers["Authorization"] in ("Bearer acces-initial", "Bearer acces-renouvele")
@@ -110,7 +111,7 @@ async def test_connexion_pkce_stockage_chiffre_et_retour_unique(api_locale, micr
     assert query["response_type"] == ["code"]
     assert query["response_mode"] == ["form_post"]
     assert query["code_challenge_method"] == ["S256"]
-    assert set(query["scope"][0].split()) == {"User.Read", "offline_access"}
+    assert set(query["scope"][0].split()) == {"User.Read", "offline_access", "Mail.ReadWrite", "Mail.Send"}
     assert (await suivre(client, flux["state"])).json() == {"status": "pending"}
     assert (await client.post(f"{BASE}/flow-status", json={"state": flux["state"]})).status_code == 401
 
@@ -284,3 +285,20 @@ async def test_reconnexion_ne_change_pas_d_identite(api_locale, microsoft):
         compte = (await session.execute(select(EmailAccount))).scalar_one()
         assert compte.id == compte_id
         assert compte.access_token == jeton_initial
+
+
+@pytest.mark.asyncio
+async def test_consentement_partiel_ne_cree_pas_de_boite_inutilisable(api_locale, microsoft):
+    client, sessions = api_locale
+    _, appels, resultats = microsoft
+    resultats["authorization_code"] = (200, {
+        "access_token": "acces-initial", "refresh_token": "renouvellement-initial",
+        "expires_in": 3600, "scope": "User.Read https://graph.microsoft.com/Mail.ReadWrite",
+    })
+    flux = await ouvrir(client)
+    retour = await client.post(f"{BASE}/callback", data={"state": flux["state"], "code": "code-synthetique"})
+    assert retour.status_code == 403
+    assert "autorisations du courrier" in retour.text
+    assert len(appels) == 1
+    async with sessions() as session:
+        assert (await session.execute(select(EmailAccount))).first() is None

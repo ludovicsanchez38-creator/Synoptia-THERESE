@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.entities import EmailAccount, EmailMessage
-from app.services.email_cache import cle_cache_imap, lire_message_cache
+from app.services.email_cache import cle_cache_par_compte, lire_message_cache
 from fastapi import HTTPException
 
 
@@ -59,7 +59,7 @@ async def _actualiser(session: Any, account: EmailAccount, request: Any, message
         await session.flush()
     now = datetime.now(UTC)
     if message is None:
-        cle = cle_cache_imap(account.id, message_id) if account.provider == 'imap' else message_id
+        cle = cle_cache_par_compte(account.id, message_id) if account.provider in ('imap', 'microsoft') else message_id
         message = EmailMessage(id=cle, thread_id=thread_id or message_id,
             account_id=account.id, from_email=account.email, to_emails='[]', labels='["DRAFT"]',
             date=now, internal_date=now, is_draft=True, contact_id=contact_id)

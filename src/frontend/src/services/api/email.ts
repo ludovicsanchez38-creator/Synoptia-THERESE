@@ -309,7 +309,7 @@ export async function listEmailMessages(
   const response = await apiFetch(`${API_BASE}/api/email/messages?${searchParams}`);
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.detail || data.message || `Erreur ${response.status}`);
+    throw new ApiError(response.status, response.statusText, data.detail || data.message || `Erreur ${response.status}`);
   }
   return response.json();
 }
@@ -469,14 +469,16 @@ export async function deleteEmailMessage(
   );
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.detail || data.message || `Erreur ${response.status}`);
+    throw new ApiError(response.status, response.statusText, data.detail || data.message || `Erreur ${response.status}`);
   }
 }
 
 // Labels
 export async function listEmailLabels(accountId: string): Promise<EmailLabel[]> {
   const response = await apiFetch(`${API_BASE}/api/email/labels?account_id=${accountId}`);
-  if (!response.ok) throw new Error('Impossible de lire les dossiers');
+  if (!response.ok) {
+    throw new ApiError(response.status, response.statusText, 'Impossible de lire les dossiers');
+  }
   return response.json();
 }
 
