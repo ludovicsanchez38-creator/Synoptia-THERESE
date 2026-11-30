@@ -278,6 +278,10 @@ describe('lot 8 (4) : un seul « Réessayer » à l’écran', () => {
   });
 
   it('reconnexion : aucun « Réessayer », le geste reste « Reconnecter »', async () => {
+    useEmailStore.setState({
+      accounts: [{ id: 'compte-google', email: 'agenda@example.test', provider: 'gmail' }] as never,
+      currentAccountId: 'compte-google',
+    });
     api.listCalendars.mockRejectedValue(new Error('OAuth credentials not found. Please reconnect your account.'));
     const { container } = await monter();
     expect(boutonsNommes(container, 'Réessayer')).toHaveLength(0);

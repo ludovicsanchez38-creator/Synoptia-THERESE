@@ -58,6 +58,33 @@ describe('B-057 — la reconnexion exige un agenda Google réellement rendu', ()
     vi.useRealTimers();
   });
 
+  it('BUG-162 : un agenda local reste accessible avec un compte IMAP et un ancien état de reconnexion', async () => {
+    agenda.reponseCourante = [{ id: 'loc', provider: 'local', summary: 'Mon calendrier' }];
+    useEmailStore.setState({
+      accounts: [{ id: 'a1', email: 'agenda@example.test', provider: 'imap' }] as never,
+    });
+
+    render(<CalendarPanel standalone />);
+    await act(async () => { await Promise.resolve(); });
+
+    expect(screen.getByRole('combobox', { name: 'Agenda affiché' })).toHaveValue('loc');
+    expect(banniere()).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reconnecter/ })).not.toBeInTheDocument();
+  });
+
+  it('BUG-162 : un refus 401 sur un agenda CalDAV affiche l’erreur de lecture', async () => {
+    agenda.reponseCourante = [{ id: 'caldav', provider: 'caldav', summary: 'Agenda CalDAV' }];
+    useEmailStore.setState({ accounts: [], currentAccountId: null, needsReauth: false });
+    vi.mocked(api.listEvents).mockRejectedValueOnce(new Error('Unauthorized (401)'));
+
+    render(<CalendarPanel standalone />);
+    await act(async () => { await Promise.resolve(); });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Impossible de charger les événements');
+    expect(banniere()).toBeNull();
+    expect(useEmailStore.getState().needsReauth).toBe(false);
+  });
+
   it('ni une liste vide ni un agenda local n’éteignent la bannière ; un agenda Google l’éteint et arrête le sondage', async () => {
     render(<CalendarPanel standalone />);
     await act(async () => { await Promise.resolve(); });

@@ -54,15 +54,17 @@ export interface CalendarErrorAction {
  */
 export function classifyCalendarError(
   message: string | null | undefined,
-  opts: { fallback: string; hasCache?: boolean; microsoft?: boolean },
+  opts: { fallback: string; hasCache?: boolean; google?: boolean; microsoft?: boolean },
 ): CalendarErrorAction {
   const msg = message || '';
+  const google = opts.google ?? true;
+  const reconnexionInutile = google ? { needsReauth: false } : {};
   // R4-5 : conseil rédigé par le backend pour CalDAV (aucun OAuth requis).
   // Le garde explicite évite de recopier une exception technique quelconque.
   if (msg.startsWith('Synchronisation CalDAV impossible.')) {
     return opts.hasCache
-      ? { error: null, staleWarning: msg, needsReauth: false }
-      : { error: msg, needsReauth: false };
+      ? { error: null, staleWarning: msg, ...reconnexionInutile }
+      : { error: msg, ...reconnexionInutile };
   }
   if (opts.microsoft) {
     if (/^(Reconnecte ton compte Microsoft|La session Microsoft a expiré|Erreur 401)/i.test(msg)) {
@@ -77,11 +79,11 @@ export function classifyCalendarError(
       ? { error: null, staleWarning: lisible, needsReauth: false }
       : { error: lisible, needsReauth: false };
   }
-  if (isGoogleAuthError(msg)) {
+  if (google && isGoogleAuthError(msg)) {
     return { error: 'Connexion Google expirée.', needsReauth: true };
   }
   if (msg.includes('Google Calendar')) {
-    return { error: msg, needsReauth: false };
+    return { error: msg, ...reconnexionInutile };
   }
   // B-271 : avec du cache affiché, l'échec n'est plus avalé : pas de bandeau
   // d'erreur qui cacherait les données, mais un marqueur discret à afficher.
