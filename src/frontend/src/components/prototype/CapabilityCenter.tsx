@@ -48,6 +48,8 @@ import { Input } from '../ui/Input';
 import { cn } from '../../lib/utils';
 import { CLASSES_GROUPE_CAPACITE, EXPLICATION_DU_TYPE, classesTypeCapacite, typeCapacite } from './typeCapacite';
 import { replierPourRecherche } from '../../lib/replierPourRecherche';
+import { capaciteVisible } from '../../lib/modulesInterface';
+import { usePersonalisationStore } from '../../stores/personalisationStore';
 
 export type CapabilityGroupId = 'organize' | 'business' | 'create' | 'decide' | 'automate' | 'control';
 export type PrototypeScenario = 'today' | 'memory' | 'email' | 'meeting' | 'invoice' | 'board' | 'atelier';
@@ -322,11 +324,6 @@ export const capabilities: CapabilityItem[] = [
 
 export const featuredCapabilities = ['daily-brief', 'email', 'contacts-memory', 'billing', 'decision-board', 'agents', 'document-workshop', 'web-research'];
 
-function countForGroup(groupId: CapabilityGroupId) {
-  return capabilities.filter((item) => item.group === groupId).length;
-}
-
-
 export function CapabilityCenter({
   onClose,
   onChoose,
@@ -336,6 +333,12 @@ export function CapabilityCenter({
 }) {
   const [selectedGroup, setSelectedGroup] = useState<CapabilityGroupId>('organize');
   const [query, setQuery] = useState('');
+  const [afficherLesModulesMasques, setAfficherLesModulesMasques] = useState(false);
+  const modulesMasques = usePersonalisationStore((etat) => etat.modulesMasques);
+  const catalogue = useMemo(() => afficherLesModulesMasques
+    ? capabilities
+    : capabilities.filter((item) => capaciteVisible(item.id, modulesMasques)),
+  [afficherLesModulesMasques, modulesMasques]);
   const dialogRef = useRef<HTMLElement>(null);
   const isPresent = useIsPresent();
   useDialogFocusTrap(dialogRef, { active: isPresent, onEscape: onClose, isolateBackground: true });
@@ -345,11 +348,11 @@ export function CapabilityCenter({
     // P-114 / P-129 : accents et casse repliés des deux côtés (« echeance »
     // trouve « échéance »), et des mots-clés qui disent les mots des gens.
     const normalized = replierPourRecherche(query.trim());
-    if (!normalized) return capabilities.filter((item) => item.group === selectedGroup);
-    return capabilities.filter((item) =>
+    if (!normalized) return catalogue.filter((item) => item.group === selectedGroup);
+    return catalogue.filter((item) =>
       replierPourRecherche([item.title, item.description, ...item.features, ...item.keywords].join(' ')).includes(normalized),
     );
-  }, [query, selectedGroup]);
+  }, [query, selectedGroup, catalogue]);
 
   return (
     <motion.div
@@ -376,7 +379,7 @@ export function CapabilityCenter({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 id="capability-center-title" tabIndex={-1} className="outline-none">Capacités</h2>
-              <span className="text-sm font-semibold text-text-muted">{capabilities.length} capacité{capabilities.length > 1 ? 's' : ''}</span>
+              <span className="text-sm font-semibold text-text-muted">{catalogue.length} capacité{catalogue.length > 1 ? 's' : ''}</span>
             </div>
           </div>
           <Button variant="ghost" size="icon" type="button" onClick={onClose} aria-label="Fermer les capacités">
@@ -389,7 +392,7 @@ export function CapabilityCenter({
             {capabilityGroups.map((group, index) => {
               const Icon = group.icon;
               const selected = selectedGroup === group.id && !query;
-              const n = countForGroup(group.id);
+              const n = catalogue.filter((item) => item.group === group.id).length;
               return (
                 <button
                   key={group.id}
@@ -438,13 +441,26 @@ export function CapabilityCenter({
                 placeholder="Chercher une capacité, un résultat ou un outil…"
                 className="bg-surface-2"
               />
+              {modulesMasques.length > 0 && (
+                <label className="mt-2 flex min-h-8 cursor-pointer items-center gap-2 text-sm text-text">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 shrink-0 accent-accent"
+                    checked={afficherLesModulesMasques}
+                    onChange={(event) => setAfficherLesModulesMasques(event.target.checked)}
+                  />
+                  Afficher les modules masqués
+                </label>
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto bg-bg p-3 sm:p-5">
               <div className="sr-only" role="status" aria-live="polite">{visibleCapabilities.length} capacité{visibleCapabilities.length > 1 ? 's' : ''} affichée{visibleCapabilities.length > 1 ? 's' : ''}</div>
               {visibleCapabilities.length === 0 ? (
                 <EtatVide titre="Aucune capacité trouvée">
-                  Essaie avec le résultat souhaité, par exemple « devis » ou « analyser ».
+                  {modulesMasques.length > 0 && !afficherLesModulesMasques
+                    ? 'Tu peux inclure les modules masqués dans ce catalogue.'
+                    : 'Essaie avec le résultat souhaité, par exemple « devis » ou « analyser ».'}
                 </EtatVide>
               ) : (
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">

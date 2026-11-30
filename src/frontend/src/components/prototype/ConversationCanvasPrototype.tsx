@@ -140,6 +140,7 @@ import { estCoteACote, usePanneauCouvrant } from '../../hooks/usePanneauCouvrant
 import { VoilePanneau } from './VoilePanneau';
 import { ACTIONS_ETABLI, ICONES_ETABLI, PLACEHOLDER_COMPOSEUR, TITRES_ETABLI } from '../../lib/etabli';
 import { actionsDeLEtabli } from '../../lib/etabliDePremierLancement';
+import { MODULE_PAR_PARCOURS, capaciteVisible, commandeVisible } from '../../lib/modulesInterface';
 import { actionsAuRepos, sansLesDestinationsDesCapacites } from '../../lib/paletteAuRepos';
 import { fetchSetupStatus, type SetupStatus } from '../../services/api/dashboard';
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
@@ -462,6 +463,11 @@ function CommandPalette({
   onDonnee: (resultat: ResultatDeDonnee) => void;
 }) {
   const [query, setQuery] = useState('');
+  const modulesMasques = usePersonalisationStore((etat) => etat.modulesMasques);
+  const parcoursVisibles = useMemo(
+    () => ACTIONS_ETABLI.filter(({ id }) => !modulesMasques.includes(MODULE_PAR_PARCOURS[id])),
+    [modulesMasques],
+  );
   // P-016 : la palette cherche aussi dans les contacts, les projets et les
   // conversations déjà lus (recherche locale, rien n'est envoyé).
   const contactsConnus = useContactsStoreDirect((s) => s.contacts);
@@ -504,10 +510,11 @@ function CommandPalette({
       // pour une seule destination font douter qu'elles soient identiques.
       // Le cas préexistait pour Email, Contacts et Devis et factures ; la
       // puce « Décider » en aurait ajouté un quatrième.
-      const dejaEnParcours = new Set<string>(ACTIONS_ETABLI.map((a) => a.id));
+      const dejaEnParcours = new Set<string>(parcoursVisibles.map((a) => a.id));
       return featuredCapabilities
         .map((id) => capabilities.find((item) => item.id === id))
         .filter((item): item is CapabilityItem => Boolean(item))
+        .filter((item) => capaciteVisible(item.id, modulesMasques))
         .filter((item) => !item.scenario || !dejaEnParcours.has(item.scenario));
     }
     // B-637 (Nadia, c4) : les deux listes se filtraient par simple `includes`,
@@ -517,7 +524,7 @@ function CommandPalette({
       capabilities.map((item) => ({ ...item, name: item.title, keywords: [...item.keywords, ...item.features] })),
       query,
     ).slice(0, 8);
-  }, [query]);
+  }, [query, modulesMasques, parcoursVisibles]);
   const visibleActions = useMemo(() => {
     const normalized = replierPourRecherche(query.trim());
     if (!normalized) {
@@ -526,8 +533,8 @@ function CommandPalette({
       // maintenant celles qu'aucune autre section n'annonce déjà — les
       // parcours et les capacités sont listés juste au-dessus.
       return actionsAuRepos(
-        getActions(),
-        ACTIONS_ETABLI.map((a) => a.id),
+        getActions().filter((action) => commandeVisible(action.id, modulesMasques)),
+        parcoursVisibles.map((a) => a.id),
         visibleCapabilities.map((c) => c.id),
       );
     }
@@ -538,8 +545,8 @@ function CommandPalette({
       sansLesDestinationsDesCapacites(getActions(), visibleCapabilities).map((action) => ({ ...action, name: action.label })),
       query,
     ).slice(0, 6);
-  }, [query, visibleCapabilities]);
-  const scenarioCount = query ? 0 : ACTIONS_ETABLI.length;
+  }, [query, visibleCapabilities, modulesMasques, parcoursVisibles]);
+  const scenarioCount = query ? 0 : parcoursVisibles.length;
   const optionCount = scenarioCount + nbDonnees + visibleCapabilities.length + visibleActions.length;
   const isMac = isMacPlatform();
 
@@ -639,10 +646,10 @@ function CommandPalette({
         </div>
         <div id="prototype-command-results" role="listbox" aria-label="Résultats" className="max-h-[440px] overflow-y-auto p-2">
           <div className="sr-only" role="status" aria-live="polite">{optionCount} résultat{optionCount > 1 ? 's' : ''}</div>
-          {!query && (
+          {scenarioCount > 0 && (
             <>
               <SectionLabel>Parcours</SectionLabel>
-              {ACTIONS_ETABLI.map((action, optionIndex) => (
+              {parcoursVisibles.map((action, optionIndex) => (
                 <button
                   key={action.id}
                   id={`prototype-command-option-${optionIndex}`}
@@ -894,6 +901,7 @@ function heureCourante(): string {
 export function ConversationCanvasPrototype() {
   const theme = useAccessibilityStore((state) => state.theme);
   const highContrast = useAccessibilityStore((state) => state.highContrast);
+  const modulesMasques = usePersonalisationStore((etat) => etat.modulesMasques);
   const initialScenario = useMemo<Scenario>(() => {
     const value = new URLSearchParams(window.location.search).get('scenario');
     return value === 'memory' || value === 'email' || value === 'meeting' || value === 'invoice' || value === 'board' || value === 'atelier' ? value : 'today';
@@ -902,19 +910,18 @@ export function ConversationCanvasPrototype() {
   // B1 (0.48) : la coque charge le SetupStatus (l'état vide honnête du brief).
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   /**
-   * Tant que `setupStatus` n'est pas lu, on ne masque RIEN : un accueil qui
-   * retire un verbe le temps d'une requête clignote, et un verbe qui clignote
-   * est plus déroutant qu'un verbe de trop.
+   * La préférence est immédiate. Le filtre de premier lancement attend la
+   * lecture de `setupStatus` pour ne pas faire clignoter un verbe.
    */
   const actionsVisibles = useMemo(
     () =>
-      setupStatus === null
+      (setupStatus === null
         ? ACTIONS_ETABLI
         : actionsDeLEtabli({
             auMoinsUneFacture: setupStatus.has_invoices,
             infosSocieteCompletes: setupStatus.billing_complete,
-          }),
-    [setupStatus],
+          })).filter(({ id }) => !modulesMasques.includes(MODULE_PAR_PARCOURS[id])),
+    [setupStatus, modulesMasques],
   );
   // B-1348 : lu une seule fois au montage, l'état restait celui d'avant les
   // Paramètres (« Compléter le profil de facturation » après l'avoir fait).
@@ -2137,7 +2144,9 @@ export function ConversationCanvasPrototype() {
                 fichiers ou les contacts, contrairement à ce que la loupe
                 laissait croire. Le mot reste à la palette, qui indexe tout. */}
             <IconButton label="Conversations" onClick={() => (usePanelStoreDirect.getState().showConversationSidebar ? closeConversationDrawer() : openConversationDrawer('search'))}><History className="h-[18px] w-[18px]" /></IconButton>
-            <IconButton label="Projets" active={embeddedView === 'projects'} onClick={() => openEmbeddedView('projects')}><Folder className="h-[18px] w-[18px]" /></IconButton>
+            {!modulesMasques.includes('projects') && (
+              <IconButton label="Projets" active={embeddedView === 'projects'} onClick={() => openEmbeddedView('projects')}><Folder className="h-[18px] w-[18px]" /></IconButton>
+            )}
             {/* BUG-159 : accès permanent aux Paramètres, au-dessus de l'aide
                 (demande Dr_logic) - ils n'étaient joignables que par la palette
                 ou par le bouton Profil, dont la fonction n'était pas lisible. */}
@@ -2504,26 +2513,27 @@ export function ConversationCanvasPrototype() {
                   <div data-testid="composeur-carte" className="rounded-md border border-border bg-surface p-2 shadow-lg focus-within:border-accent focus-within:ring-[3px] focus-within:ring-ring/30">
                     {/* DA lot 1 : l'établi (cinq verbes) vit au bord du composeur,
                         toujours visible, jamais recouvert (B-320). Le libellé
-                        reste « Par où commencer » ; `actionsVisibles` et
-                        `aria-pressed` sont inchangés. */}
-                    <div data-testid="etabli-composeur" className="mb-2 flex flex-wrap items-center gap-1.5 px-1 pt-1">
-                      <span className="mr-1 text-sm text-text-muted">Par où commencer</span>
-                      {actionsVisibles.map((action) => (
-                        <button
-                          key={action.id}
-                          type="button"
-                          onClick={() => chooseScenario(action.id)}
-                          aria-pressed={scenario === action.id}
-                          className={`rounded-full border px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors ${
-                            scenario === action.id
-                              ? 'border-accent bg-accent-tint text-accent'
-                              : 'border-border bg-surface text-text hover:border-accent hover:text-accent'
-                          }`}
-                        >
-                          {action.label}
-                        </button>
-                      ))}
-                    </div>
+                        reste « Par où commencer » quand un parcours est affiché. */}
+                    {actionsVisibles.length > 0 && (
+                      <div data-testid="etabli-composeur" className="mb-2 flex flex-wrap items-center gap-1.5 px-1 pt-1">
+                        <span className="mr-1 text-sm text-text-muted">Par où commencer</span>
+                        {actionsVisibles.map((action) => (
+                          <button
+                            key={action.id}
+                            type="button"
+                            onClick={() => chooseScenario(action.id)}
+                            aria-pressed={scenario === action.id}
+                            className={`rounded-full border px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors ${
+                              scenario === action.id
+                                ? 'border-accent bg-accent-tint text-accent'
+                                : 'border-border bg-surface text-text hover:border-accent hover:text-accent'
+                            }`}
+                          >
+                            {action.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {selectedCapability && SelectedCapabilityIcon && (
                       <div className="mx-1 mt-1 flex items-center gap-2 rounded-md border border-domaine-prospects/30 bg-domaine-prospects-tint px-2.5 py-2 text-xs text-domaine-prospects">
                         <span className="grid h-6 w-6 place-items-center rounded-sm bg-domaine-prospects-tint text-domaine-prospects">

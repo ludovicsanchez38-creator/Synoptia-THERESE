@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { fetchSemaineDashboard, type ElementDeLaSemaine, type SemaineDashboard } from '../../services/api/dashboard';
 import { useDemoMask } from '../../hooks/useDemoMask';
+import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { PIPELINE_ETAPES } from '../crm/pipelineEtapes';
 
 function jourDe(element: ElementDeLaSemaine): string {
@@ -50,6 +51,7 @@ export function CetteSemaine({
   const [semaine, setSemaine] = useState<SemaineDashboard | null>(null);
   const [illisible, setIllisible] = useState(false);
   const { maskText } = useDemoMask();
+  const modulesMasques = usePersonalisationStore((etat) => etat.modulesMasques);
 
   useEffect(() => {
     let vivant = true;
@@ -77,6 +79,8 @@ export function CetteSemaine({
   // n'aurait pas de libellé.
   const etapes = PIPELINE_ETAPES.filter((etape) => (semaine.prospects_par_etape[etape.id] ?? 0) > 0);
   const totalProspects = etapes.reduce((total, etape) => total + (semaine.prospects_par_etape[etape.id] ?? 0), 0);
+  const montrerEncaisse = !modulesMasques.includes('billing');
+  const montrerPipeline = !modulesMasques.includes('crm');
 
   return (
     <section aria-label="Cette semaine" className="mt-4 rounded-md border border-border bg-surface px-4 py-3">
@@ -110,34 +114,40 @@ export function CetteSemaine({
         </ul>
       )}
 
-      <dl className="mt-3 grid gap-2 border-t border-border pt-3 text-sm sm:grid-cols-2">
-        <div>
-          <dt className="font-medium text-text">Encaissé en {nomDuMois(semaine.mois)}</dt>
-          <dd className="text-text-muted">
-            {pannes.has('encaisse')
-              ? 'L’encaissé n’a pas pu être lu.'
-              : devises.length === 0
-                ? 'Aucune facture payée ce mois-ci.'
-                : devises.map(([devise, valeur]) => montant(valeur, devise)).join(' · ')}
-            {!pannes.has('encaisse') && devises.length > 0 && (
-              <span className="block">Source : factures payées ce mois-ci, avoirs non déduits.</span>
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt className="font-medium text-text">Prospects en cours : {pannes.has('pipeline') ? '?' : totalProspects}</dt>
-          <dd className="text-text-muted">
-            {pannes.has('pipeline')
-              ? 'Le pipeline n’a pas pu être lu.'
-              : totalProspects === 0
-                ? 'Aucune fiche aux étapes de prospect.'
-                : etapes.map((etape) => `${etape.label} ${semaine.prospects_par_etape[etape.id]}`).join(', ')}
-            {!pannes.has('pipeline') && totalProspects > 0 && (
-              <span className="block">Source : fiches du pipeline, avant l’étape Livraison.</span>
-            )}
-          </dd>
-        </div>
-      </dl>
+      {(montrerEncaisse || montrerPipeline) && (
+        <dl className="mt-3 grid gap-2 border-t border-border pt-3 text-sm sm:grid-cols-2">
+          {montrerEncaisse && (
+            <div>
+              <dt className="font-medium text-text">Encaissé en {nomDuMois(semaine.mois)}</dt>
+              <dd className="text-text-muted">
+                {pannes.has('encaisse')
+                  ? 'L’encaissé n’a pas pu être lu.'
+                  : devises.length === 0
+                    ? 'Aucune facture payée ce mois-ci.'
+                    : devises.map(([devise, valeur]) => montant(valeur, devise)).join(' · ')}
+                {!pannes.has('encaisse') && devises.length > 0 && (
+                  <span className="block">Source : factures payées ce mois-ci, avoirs non déduits.</span>
+                )}
+              </dd>
+            </div>
+          )}
+          {montrerPipeline && (
+            <div>
+              <dt className="font-medium text-text">Prospects en cours : {pannes.has('pipeline') ? '?' : totalProspects}</dt>
+              <dd className="text-text-muted">
+                {pannes.has('pipeline')
+                  ? 'Le pipeline n’a pas pu être lu.'
+                  : totalProspects === 0
+                    ? 'Aucune fiche aux étapes de prospect.'
+                    : etapes.map((etape) => `${etape.label} ${semaine.prospects_par_etape[etape.id]}`).join(', ')}
+                {!pannes.has('pipeline') && totalProspects > 0 && (
+                  <span className="block">Source : fiches du pipeline, avant l’étape Livraison.</span>
+                )}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
     </section>
   );
 }

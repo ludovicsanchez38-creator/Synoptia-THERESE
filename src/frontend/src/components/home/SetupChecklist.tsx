@@ -6,10 +6,12 @@ import { Calendar, Mail, FileSignature, KeyRound, ArrowRight, AlertCircle } from
 import type { SetupStatus } from '../../services/api/dashboard';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';
+import { usePersonalisationStore } from '../../stores/personalisationStore';
 
 export function SetupChecklist({ status, niveau = 'h2' }: { status: SetupStatus; niveau?: 'h2' | 'h3' }) {
   // Lot 2 DA : monté dans la carte du brief, qui porte déjà le h2.
   const Titre = niveau;
+  const modulesMasques = usePersonalisationStore((etat) => etat.modulesMasques);
   // Une vérification qui a échoué ne dit RIEN de l'état réel : la présenter
   // comme « à faire » enverrait l'utilisateur reconfigurer un service qui
   // marche. On l'écarte de la liste, et on le dit.
@@ -26,21 +28,21 @@ export function SetupChecklist({ status, niveau = 'h2' }: { status: SetupStatus;
       action: () => usePanelStore.getState().openSettings('ai'),
     },
     {
-      done: status.has_calendar,
+      done: status.has_calendar || modulesMasques.includes('calendar'),
       cle: 'calendrier',
       label: 'Connecter ton agenda',
       icon: Calendar,
       action: () => useNavigationStore.getState().setView('calendar'),
     },
     {
-      done: status.has_email,
+      done: status.has_email || modulesMasques.includes('email'),
       cle: 'email',
       label: 'Connecter ta messagerie',
       icon: Mail,
       action: () => useNavigationStore.getState().setView('email'),
     },
     {
-      done: status.billing_complete,
+      done: status.billing_complete || modulesMasques.includes('billing'),
       cle: 'facturation',
       label: 'Compléter le profil de facturation',
       icon: FileSignature,
