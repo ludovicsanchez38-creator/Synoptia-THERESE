@@ -12,6 +12,7 @@ import { PipelineView } from './PipelineView';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
 import { ActivityTimeline } from './ActivityTimeline';
 import { NoteRendezVousDialog, TITRE_NOTE_RENDEZ_VOUS } from './NoteRendezVousDialog';
+import { PreparationRendezVousDialog, TITRE_PREPARATION_RENDEZ_VOUS } from './PreparationRendezVousDialog';
 import { ListeDesPrestations } from './ListeDesPrestations';
 import { ExplicationDuScore } from './ExplicationDuScore';
 import { useCRMStore } from '../../stores/crmStore';
@@ -72,6 +73,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showAddActivity, setShowAddActivity] = useState(false);
   const [ficheDeLaNote, setFicheDeLaNote] = useState<string | null>(null);
+  const [fichePreparation, setFichePreparation] = useState<string | null>(null);
   const [activityRefreshKey, setActivityRefreshKey] = useState(0);
   const vcfInputRef = useRef<HTMLInputElement>(null);
   const panneauActivitesRef = useRef<HTMLDivElement>(null);
@@ -319,6 +321,11 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
                         Ajouter une activité
                       </Button>
                       <Button variant="secondary" size="md" onClick={() => {
+                        if (!gesteBloqueEnDemo()) setFichePreparation(displaySelectedContact.id);
+                      }}>
+                        {TITRE_PREPARATION_RENDEZ_VOUS}
+                      </Button>
+                      <Button variant="secondary" size="md" onClick={() => {
                         if (!gesteBloqueEnDemo()) setFicheDeLaNote(displaySelectedContact.id);
                       }}>
                         {TITRE_NOTE_RENDEZ_VOUS}
@@ -401,6 +408,14 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
                 contactId={displaySelectedContact.id}
                 key={`${displaySelectedContact.stage}-${activityRefreshKey}`}
               />
+
+              {!demoEnabled && fichePreparation === displaySelectedContact.id && (
+                <PreparationRendezVousDialog
+                  key={fichePreparation}
+                  ficheId={fichePreparation}
+                  onClose={() => setFichePreparation(null)}
+                />
+              )}
 
               {ficheDeLaNote === displaySelectedContact.id && (
                 <NoteRendezVousDialog

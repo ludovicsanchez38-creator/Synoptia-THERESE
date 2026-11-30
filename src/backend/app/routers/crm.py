@@ -77,6 +77,7 @@ from app.services.oauth import (
     OAuthConfig,
     get_oauth_service,
 )
+from app.services.preparation_rendez_vous import PreparationRendezVous, lire_preparation_rendez_vous
 from app.services.scoring import calculate_base_score, update_contact_score
 from app.services.syntheses_rendez_vous import (
     DemandeSyntheseRendezVous,
@@ -819,6 +820,16 @@ async def get_crm_contact(
     from app.routers.memory import _contact_to_response
 
     return _contact_to_response(contact)
+
+
+@router.get("/contacts/{contact_id}/preparation-rendez-vous", response_model=PreparationRendezVous)
+async def lire_preparation_de_la_fiche(
+    contact_id: str,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> PreparationRendezVous:
+    response.headers["Cache-Control"] = "no-store"
+    return await lire_preparation_rendez_vous(session, contact_id)
 
 
 # =============================================================================
