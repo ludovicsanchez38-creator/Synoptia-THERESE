@@ -15,10 +15,11 @@ def cle_cache_imap(account_id: str, message_id: str) -> str:
 
 
 def identifiant_fournisseur(message: EmailMessage) -> str:
-    distant = message.id.removeprefix(_prefixe_imap(message.account_id))
-    if distant != message.id and distant.endswith("!"):
+    identifiant: str = message.id
+    distant = identifiant.removeprefix(_prefixe_imap(message.account_id))
+    if distant != identifiant and distant.endswith("!"):
         return distant[:-1]
-    return message.id
+    return identifiant
 
 
 async def lire_message_cache(
