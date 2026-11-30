@@ -9,6 +9,7 @@ Phase 1 - Core Native Email (Gmail)
 
 import base64
 import logging
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -51,7 +52,7 @@ def parse_email_body(payload: dict) -> tuple[str | None, str | None]:
 
     def decode_part(data: str) -> str:
         """Decode base64url data."""
-        return base64.urlsafe_b64decode(data).decode('utf-8', errors='ignore')
+        return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode('utf-8', errors='ignore')
 
     def extract_from_parts(parts: list[dict]):
         """Recursively extract body from parts."""
@@ -63,13 +64,15 @@ def parse_email_body(payload: dict) -> tuple[str | None, str | None]:
             if 'parts' in part:
                 # Multipart, recurse
                 extract_from_parts(part['parts'])
+            elif part.get('filename'):
+                continue
             elif mime_type == 'text/plain' and 'data' in part.get('body', {}):
                 body_plain = decode_part(part['body']['data'])
             elif mime_type == 'text/html' and 'data' in part.get('body', {}):
                 body_html = decode_part(part['body']['data'])
 
     # Handle single part message
-    if 'body' in payload and 'data' in payload['body']:
+    if not payload.get('filename') and 'data' in payload.get('body', {}):
         mime_type = payload.get('mimeType', '')
         if mime_type == 'text/plain':
             body_plain = decode_part(payload['body']['data'])
@@ -497,16 +500,15 @@ class GmailService:
 # ============================================================
 
 
-def _compter_pieces_jointes(payload: dict[str, Any]) -> int:
-    """Compte les parts porteuses d'un nom de fichier, à toute profondeur
-    (même descente que GmailProvider._extract_attachments)."""
-    total = 0
-    for part in payload.get('parts', []) or []:
-        if part.get('parts'):
-            total += _compter_pieces_jointes(part)
-        elif part.get('filename'):
-            total += 1
-    return total
+def iterer_pieces_jointes(payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Parcourt les pièces nommées, y compris un message avec une seule part."""
+    parts = payload.get('parts') or []
+    corps = payload.get('body', {})
+    if payload.get('filename') and (not parts or corps.get('attachmentId') or corps.get('data')):
+        yield payload
+    else:
+        for part in parts:
+            yield from iterer_pieces_jointes(part)
 
 
 def format_message_for_storage(gmail_message: dict) -> dict:
@@ -551,6 +553,7 @@ def format_message_for_storage(gmail_message: dict) -> dict:
 
     import json
 
+    nombre_pieces = sum(1 for _ in iterer_pieces_jointes(gmail_message.get('payload', {})))
     return {
         'id': gmail_message['id'],
         'thread_id': gmail_message['threadId'],
@@ -573,8 +576,8 @@ def format_message_for_storage(gmail_message: dict) -> dict:
         # des parts imbriquées (message/rfc822 > multipart/mixed) ; le
         # comptage de premier niveau disait « sans pièce jointe » quand le
         # détail en montrait une.
-        'has_attachments': _compter_pieces_jointes(gmail_message.get('payload', {})) > 0,
-        'attachment_count': _compter_pieces_jointes(gmail_message.get('payload', {})),
+        'has_attachments': nombre_pieces > 0,
+        'attachment_count': nombre_pieces,
         'body_plain': body_plain,
         'body_html': body_html,
         'size_bytes': gmail_message.get('sizeEstimate', 0),

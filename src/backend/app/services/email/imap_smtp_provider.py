@@ -930,7 +930,7 @@ class ImapSmtpProvider(EmailProvider):
             with self._connect_mailbox(initial_folder=dossier, timeout=IMAP_CONNECT_TIMEOUT) as mailbox:
                 for msg in mailbox.fetch(AND(uid=uid), mark_seen=False):
                     for idx, att in enumerate(msg.attachments):
-                        if str(idx) == attachment_id or att.filename == attachment_id:
+                        if str(idx) == attachment_id:
                             return EmailAttachmentDTO(
                                 filename=att.filename,
                                 content_type=att.content_type,

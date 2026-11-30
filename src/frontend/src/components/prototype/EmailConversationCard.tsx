@@ -24,6 +24,7 @@ import type {
 } from './usePrototypeEmailData';
 import type { ReadResource } from './usePrototypeReadData';
 import { Spinner } from '../ui/Spinner';
+import { PiecesRecues } from '../email/PiecesRecues';
 
 function EmailStateShell({ children }: { children: ReactNode }) {
   return <div className="flex min-h-44 items-center justify-center px-5 py-8">{children}</div>;
@@ -425,6 +426,10 @@ export function EmailMessageCanvas({
             <div className="mt-4 max-h-52 overflow-y-auto whitespace-pre-wrap border-t border-border pt-4 text-sm leading-6 text-text">
               {resource.data.body_plain || resource.data.snippet || 'Aucun contenu texte disponible.'}
             </div>
+            {resource.data.has_attachments && resource.data.account_id && (
+              <PiecesRecues key={JSON.stringify([resource.data.account_id, resource.data.id])}
+                accountId={resource.data.account_id} messageId={resource.data.id} />
+            )}
           </article>
           )}
 

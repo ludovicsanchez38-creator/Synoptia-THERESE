@@ -7,7 +7,10 @@ Wraps the existing GmailService.
 
 import json
 import logging
+from base64 import b64decode
+from binascii import Error as ErreurBase64
 from typing import Any
+from urllib.parse import quote
 
 from app.services.email.base_provider import (
     EmailAttachmentDTO,
@@ -17,8 +20,10 @@ from app.services.email.base_provider import (
     SendEmailRequest,
 )
 from app.services.gmail_service import (
+    GMAIL_API_BASE,
     GmailService,
     format_message_for_storage,
+    iterer_pieces_jointes,
 )
 from app.services.marquage_ia import parametres_mime
 
@@ -109,7 +114,10 @@ class GmailProvider(EmailProvider):
         if include_attachments and dto.has_attachments:
             # Fetch attachment details (not content yet)
             payload = gmail_msg.get("payload", {})
-            dto.attachments = self._extract_attachments(payload, message_id)
+            dto.attachments = [
+                self._piece_jointe(part, index)
+                for index, part in enumerate(iterer_pieces_jointes(payload))
+            ]
 
         return dto
 
@@ -265,33 +273,31 @@ class GmailProvider(EmailProvider):
         attachment_id: str,
     ) -> EmailAttachmentDTO:
         """Get attachment content from Gmail."""
-        import base64
-
         from app.services.http_client import get_http_client
 
         message = await self._service.get_message(message_id, format="full")
-        pieces = self._extract_attachments(message.get("payload", {}), message_id)
-        piece = next((item for item in pieces if item.attachment_id == attachment_id), None)
-        if piece is None:
-            raise ValueError("Pièce jointe introuvable dans ce message.")
-
-        url = f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}/attachments/{attachment_id}"
-        headers = {"Authorization": f"Bearer {self._access_token}"}
-
-        client = await get_http_client()
-        response = await client.get(url, headers=headers, timeout=30.0)
-        response.raise_for_status()
-        data = response.json()
-
-        content = base64.urlsafe_b64decode(data.get("data", ""))
-
-        return EmailAttachmentDTO(
-            filename=piece.filename,
-            content_type=piece.content_type,
-            size=len(content),
-            content=content,
-            attachment_id=attachment_id,
-        )
+        for index, part in enumerate(iterer_pieces_jointes(message.get("payload", {}))):
+            piece = self._piece_jointe(part, index)
+            if piece.attachment_id != attachment_id:
+                continue
+            corps = part.get("body", {})
+            if corps.get("attachmentId"):
+                url = (f"{GMAIL_API_BASE}/users/me/messages/{quote(message_id, safe='')}"
+                       f"/attachments/{quote(attachment_id, safe='')}")
+                client = await get_http_client()
+                réponse = await client.get(
+                    url, headers={"Authorization": f"Bearer {self._access_token}"}, timeout=30.0,
+                )
+                réponse.raise_for_status()
+                corps = réponse.json()
+            données = corps["data"] if piece.size else corps.get("data", "")
+            try:
+                piece.content = b64decode(données + "=" * (-len(données) % 4), altchars=b"-_", validate=True)
+            except ErreurBase64 as exc:
+                raise RuntimeError("Le contenu de la pièce Gmail est illisible.") from exc
+            piece.size = len(piece.content)
+            return piece
+        raise ValueError("Pièce jointe introuvable dans ce message.")
 
     # ============================================================
     # Account Operations
@@ -348,23 +354,12 @@ class GmailProvider(EmailProvider):
             color=label.get("color", {}).get("backgroundColor"),
         )
 
-    def _extract_attachments(self, payload: dict, message_id: str) -> list[EmailAttachmentDTO]:
-        """Extract attachment metadata from Gmail payload."""
-        attachments = []
-
-        def process_parts(parts: list[dict]):
-            for part in parts:
-                if "parts" in part:
-                    process_parts(part["parts"])
-                elif part.get("filename"):
-                    attachments.append(EmailAttachmentDTO(
-                        filename=part["filename"],
-                        content_type=part.get("mimeType", "application/octet-stream"),
-                        size=part.get("body", {}).get("size", 0),
-                        attachment_id=part.get("body", {}).get("attachmentId"),
-                    ))
-
-        if "parts" in payload:
-            process_parts(payload["parts"])
-
-        return attachments
+    @staticmethod
+    def _piece_jointe(part: dict[str, Any], index: int) -> EmailAttachmentDTO:
+        corps = part.get("body", {})
+        return EmailAttachmentDTO(
+            filename=part["filename"],
+            content_type=part.get("mimeType") or "application/octet-stream",
+            size=corps.get("size", 0),
+            attachment_id=corps.get("attachmentId") or f"part:{index}",
+        )

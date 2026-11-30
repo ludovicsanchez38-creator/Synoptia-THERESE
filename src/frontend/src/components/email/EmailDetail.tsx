@@ -31,6 +31,7 @@ import { Alerte } from '../ui/Alerte';
 import { EtatVide } from '../ui/EtatVide';
 import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
+import { PiecesRecues } from './PiecesRecues';
 
 interface EmailDetailProps {
   accountId: string;
@@ -92,6 +93,7 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
           snippet: full.snippet ?? message.snippet,
           reply_to_emails: full.reply_to_emails ?? [],
           cc_emails: full.cc_emails ?? message.cc_emails,
+          has_attachments: full.has_attachments ?? message.has_attachments,
         });
       })
       .catch((err) => {
@@ -390,6 +392,9 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
             )}
             <p className="italic">{message.snippet || 'Aucun contenu à afficher.'}</p>
           </div>
+        )}
+        {message.has_attachments && (
+          <PiecesRecues key={JSON.stringify([accountId, messageId])} accountId={accountId} messageId={messageId} />
         )}
       </div>
 

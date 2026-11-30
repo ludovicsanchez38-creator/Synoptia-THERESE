@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
 from typing import Any
+from urllib.parse import quote
 
 from app.models.database import get_session
 from app.models.entities import Contact, EmailAccount, EmailMessage
@@ -57,7 +58,7 @@ from app.services.oauth import (
     get_oauth_service,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -194,6 +195,7 @@ def _email_message_response(message: EmailMessage) -> dict[str, Any]:
 
     return {
         "id": message.id,
+        "account_id": message.account_id,
         "thread_id": message.thread_id,
         "subject": message.subject,
         "from_email": message.from_email,
@@ -1284,7 +1286,7 @@ async def get_message(
         if cache_imap is not None and cache_imap.account_id == account_id:
             for champ in ('subject', 'snippet', 'from_email', 'from_name', 'reply_to_emails', 'to_emails', 'cc_emails',
                           'bcc_emails', 'date', 'internal_date', 'body_plain', 'body_html',
-                          'is_read', 'is_starred', 'labels'):
+                          'is_read', 'is_starred', 'labels', 'has_attachments', 'attachment_count'):
                 if hasattr(nouveau, champ):
                     setattr(cache_imap, champ, getattr(nouveau, champ))
         elif cache_imap is None:
@@ -1293,6 +1295,7 @@ async def get_message(
         # body_html est déjà assaini au niveau du provider IMAP (_imap_to_dto).
         return {
             'id': dto.id,
+            'account_id': account_id,
             'thread_id': dto.thread_id or dto.id,
             'subject': dto.subject,
             'from_email': dto.from_email,
@@ -1304,6 +1307,7 @@ async def get_message(
             'labels': dto.labels,
             'is_read': dto.is_read,
             'is_starred': dto.is_starred,
+            'has_attachments': dto.has_attachments,
             'body_plain': dto.body_plain,
             'body_html': dto.body_html,
         }
@@ -1330,6 +1334,71 @@ async def get_message(
     await session.refresh(db_message)
 
     return _email_message_response(db_message)
+
+
+async def _provider_pieces_recues(account_id: str, session: AsyncSession) -> EmailProvider:
+    compte = await _compte_email(account_id, session)
+    if compte.provider == "imap":
+        return _provider_imap(compte)
+    return get_email_provider("gmail", access_token=await ensure_valid_access_token(compte, session))
+
+
+def _nom_piece_recue(nom: str) -> str:
+    fichier = re.split(r"[/\\]", nom)[-1]
+    fichier = re.sub(r'[<>:"|?*\x00-\x1f\x7f]', "_", fichier).strip(" .")
+    return fichier or "pièce jointe"
+
+
+@router.get("/attachments")
+async def lister_pieces_recues(
+    message_id: str, account_id: str = Query(...), session: AsyncSession = Depends(get_session),
+) -> list[dict[str, str | int]]:
+    provider = await _provider_pieces_recues(account_id, session)
+    try:
+        # IMAP fournit déjà les métadonnées. Gmail les extrait si l’option est activée.
+        if provider.provider_name == "gmail":
+            message = await provider.get_message(message_id, include_attachments=True)
+        else:
+            message = await provider.get_message(message_id)
+        return [
+            {"id": piece.attachment_id, "filename": _nom_piece_recue(piece.filename),
+             "content_type": piece.content_type, "size": piece.size}
+            for piece in message.attachments if piece.attachment_id is not None
+        ]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Liste des pièces reçues indisponible (%s)", type(exc).__name__)
+        raise HTTPException(502, "Impossible de lister les pièces jointes. Réessaie.") from None
+
+
+@router.get("/attachments/content", response_class=Response)
+async def telecharger_piece_recue(
+    message_id: str, attachment_id: str, account_id: str = Query(...),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    provider = await _provider_pieces_recues(account_id, session)
+    try:
+        piece = await provider.get_attachment(message_id, attachment_id)
+    except ValueError:
+        raise HTTPException(404, "Cette pièce jointe est introuvable.") from None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Téléchargement d’une pièce reçue impossible (%s)", type(exc).__name__)
+        raise HTTPException(502, "Impossible de télécharger cette pièce jointe. Réessaie.") from None
+    if piece.content is None:
+        raise HTTPException(502, "Le serveur de messagerie n’a pas fourni le fichier.")
+    nom = quote(_nom_piece_recue(piece.filename), safe="")
+    return Response(
+        piece.content,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{nom}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("/messages")

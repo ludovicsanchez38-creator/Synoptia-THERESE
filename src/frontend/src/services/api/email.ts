@@ -18,6 +18,7 @@ export interface EmailAccount {
 
 export interface EmailMessage {
   ai_generation_id?: string | null;
+  account_id?: string;
   id: string;
   thread_id: string;
   subject: string | null;
@@ -83,6 +84,13 @@ export interface EmailAttachment {
   filename: string;
   content_type: string;
   content_base64: string;
+}
+
+export interface PieceRecue {
+  id: string;
+  filename: string;
+  content_type: string;
+  size: number;
 }
 
 export interface SendEmailRequest {
@@ -310,6 +318,45 @@ export async function getEmailMessage(accountId: string, messageId: string): Pro
   const response = await apiFetch(`${API_BASE}/api/email/messages/${encodeURIComponent(messageId)}?account_id=${accountId}`);
   if (!response.ok) throw new Error('Impossible de lire le message');
   return response.json();
+}
+
+export function listerPiecesRecues(accountId: string, messageId: string, signal: AbortSignal): Promise<PieceRecue[]> {
+  const paramètres = new URLSearchParams({ account_id: accountId, message_id: messageId });
+  return request<PieceRecue[]>(`/api/email/attachments?${paramètres}`, { signal });
+}
+
+export async function enregistrerPieceRecue(
+  accountId: string, messageId: string, piece: PieceRecue, signal: AbortSignal,
+): Promise<boolean> {
+  const paramètres = new URLSearchParams({ account_id: accountId, message_id: messageId, attachment_id: piece.id });
+  const réponse = await apiFetch(`${API_BASE}/api/email/attachments/content?${paramètres}`, { signal });
+  if (!réponse.ok) {
+    throw new ApiError(réponse.status, réponse.statusText, 'Impossible de télécharger cette pièce jointe.');
+  }
+  const fichier = await réponse.blob();
+  if (signal.aborted) return false;
+  if ('__TAURI__' in window || '__TAURI_INTERNALS__' in window) {
+    const [{ save }, { writeFile }] = await Promise.all([
+      import('@tauri-apps/plugin-dialog'),
+      import('@tauri-apps/plugin-fs'),
+    ]);
+    if (signal.aborted) return false;
+    const destination = await save({ defaultPath: piece.filename });
+    if (!destination) return false;
+    const octets = new Uint8Array(await fichier.arrayBuffer());
+    if (signal.aborted) return false;
+    await writeFile(destination, octets);
+  } else {
+    const url = URL.createObjectURL(fichier);
+    const lien = document.createElement('a');
+    lien.href = url;
+    lien.download = piece.filename;
+    document.body.appendChild(lien);
+    lien.click();
+    lien.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return true;
 }
 
 export async function sendEmail(

@@ -159,7 +159,9 @@ class TestCliquetMypy:
         # est aussi annoté : 922 à froid sous Linux, sans cache.
         # 30/11/2026 (cycle 60, n-B-069) : l’annotation de _sync_list retire
         # un diagnostic. Le banc Linux mesure 921 à froid.
-        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "921"
+        # 30/11/2026 (cycle 65, n-B-074) : le typage des métadonnées Gmail
+        # retire trois diagnostics. Le banc Linux mesure 918 à froid.
+        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "918"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")
