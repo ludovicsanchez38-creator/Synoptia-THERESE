@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { listActivities, type ContactResponse } from '../../services/api';
-import { importerTranscriptionRendezVous, saisirNoteDatee } from '../../services/api/meetingNotes';
+import {
+  importerTranscriptionRendezVous, lireDestinationSynthese, proposerSyntheseRendezVous, saisirNoteDatee,
+} from '../../services/api/meetingNotes';
 import { useContactsStore } from '../../stores/contactsStore';
 import { useCRMStore } from '../../stores/crmStore';
 import { CRMPanel } from './CRMPanel';
@@ -25,6 +27,8 @@ vi.mock('../../services/api/prestations', async (importOriginal) => ({
 vi.mock('../../services/api/meetingNotes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/api/meetingNotes')>()),
   importerTranscriptionRendezVous: vi.fn().mockResolvedValue('Débit de 20 m³/h, essai jeudi.'),
+  lireDestinationSynthese: vi.fn(),
+  proposerSyntheseRendezVous: vi.fn(),
   saisirNoteDatee: vi.fn(),
 }));
 vi.mock('../../services/api/voice', async (importOriginal) => ({
@@ -130,4 +134,50 @@ it('nomme Groq avant de demander l’accord et attend le geste d’envoi de l’
   } finally {
     vi.mocked(resolveUseLocalForTranscription).mockResolvedValue(true);
   }
+});
+
+it('demande confirmation pour la synthèse cloud et joint le croquis uniquement avec la note relue', async () => {
+  vi.mocked(lireDestinationSynthese).mockResolvedValue({ destination: 'destination', fournisseur: 'openai', libelle: null });
+  vi.mocked(proposerSyntheseRendezVous).mockResolvedValue({
+    resume: 'Refaire l’essai jeudi.', technique: 'Débit de 20 m³/h.', prochaines_etapes: ['Réserver le banc.'],
+  });
+  vi.mocked(saisirNoteDatee).mockImplementationOnce(async (id, note) => ({
+    id, contact_id: fiche.id, type: 'note', title: note.titre, description: note.texte, extra_data: null,
+    created_at: '2026-12-01T10:00:00Z', avec_illustration: true,
+  }));
+  const dialogue = await ouvrirLaSaisie();
+  const confirmation = () => dialogue.getByRole('alertdialog', { name: 'Envoyer la transcription à OpenAI ?' });
+  await dialogue.findByText('Transcription sur cet ordinateur.');
+  fireEvent.change(dialogue.getByLabelText('Importer une transcription Teams (.vtt, .docx)'), {
+    target: { files: [new File(['WEBVTT'], 'atelier.vtt', { type: 'text/vtt' })] },
+  });
+  const proposer = await dialogue.findByRole('button', { name: 'Proposer une synthèse' });
+  fireEvent.click(proposer);
+  await dialogue.findByRole('alertdialog');
+  expect(proposerSyntheseRendezVous).not.toHaveBeenCalled();
+  fireEvent.click(within(confirmation()).getByRole('button', { name: 'Annuler' }));
+  expect(proposerSyntheseRendezVous).not.toHaveBeenCalled();
+  fireEvent.click(dialogue.getByRole('button', { name: 'Proposer une synthèse' }));
+  await dialogue.findByRole('alertdialog');
+  fireEvent.click(within(confirmation()).getByRole('button', { name: 'Autoriser et envoyer' }));
+  const proposition = await dialogue.findByRole('region', { name: 'Proposition de synthèse' });
+  expect(proposerSyntheseRendezVous).toHaveBeenCalledWith(
+    'Débit de 20 m³/h, essai jeudi.', 'destination', expect.any(AbortSignal),
+  );
+  expect(dialogue.getByLabelText('Résumé')).toHaveValue('');
+  expect(saisirNoteDatee).not.toHaveBeenCalled();
+  fireEvent.click(within(proposition).getByRole('button', { name: 'Reprendre la proposition' }));
+  expect(dialogue.getByLabelText('Informations techniques')).toHaveValue('Débit de 20 m³/h.');
+  expect(dialogue.getByLabelText('Prochaines étapes')).toHaveValue('Réserver le banc.');
+  expect(dialogue.getByRole('checkbox', { name: 'Créer aussi une tâche de rappel' })).not.toBeChecked();
+  fireEvent.change(dialogue.getByLabelText('Résumé'), { target: { value: 'Refaire l’essai vendredi.' } });
+  fireEvent.change(dialogue.getByLabelText('Titre'), { target: { value: 'Visite atelier' } });
+  const croquis = new File(['image'], 'croquis.png', { type: 'image/png' });
+  fireEvent.change(dialogue.getByLabelText('Joindre une photo ou un croquis'), { target: { files: [croquis] } });
+  fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer la note' }));
+  await waitFor(() => expect(saisirNoteDatee).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ texte: 'Refaire l’essai vendredi.\n\nInformations techniques\nDébit de 20 m³/h.' }),
+    croquis,
+  ));
 });

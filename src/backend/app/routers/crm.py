@@ -7,6 +7,7 @@ Phase 5 - CRM Features + Local First Export/Import
 
 import json
 import logging
+from base64 import b64decode, b64encode
 from datetime import UTC, date, datetime, time
 from hashlib import sha256
 from pathlib import Path
@@ -56,6 +57,11 @@ from app.services.crm_utils import (
     upsert_task,
 )
 from app.services.error_handler import message_pour_ecran
+from app.services.illustrations_notes import (
+    CLE_ILLUSTRATION,
+    TAILLE_MAX_SOURCE,
+    preparer_illustration,
+)
 from app.services.meeting_notes import liens
 from app.services.notes_crm import (
     SaisieNoteRendezVous,
@@ -71,10 +77,17 @@ from app.services.oauth import (
     get_oauth_service,
 )
 from app.services.scoring import calculate_base_score, update_contact_score
+from app.services.syntheses_rendez_vous import (
+    DemandeSyntheseRendezVous,
+    DestinationSyntheseRendezVous,
+    SyntheseRendezVous,
+    destination_synthese_rendez_vous,
+    proposer_synthese_rendez_vous,
+)
 from app.services.transcriptions_rendez_vous import TAILLE_MAX_TRANSCRIPTION, lire_transcription
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import UUID4, BaseModel
+from pydantic import UUID4, BaseModel, ValidationError
 from sqlalchemy import case
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, func, select
@@ -104,9 +117,15 @@ router = APIRouter(tags=["crm"])
 # =============================================================================
 
 
-def _activity_to_response(activity: Activity) -> ActivityResponse:
+def _activity_to_response(activity: Activity, extra: dict[str, Any] | None = None) -> ActivityResponse:
     """Convertit Activity entity en ActivityResponse schema."""
-    note = metadonnees_note_datee(liens(activity.extra_data)) if activity.type == 'note' else {}
+    if extra is None:
+        extra = liens(activity.extra_data)
+    note = metadonnees_note_datee(extra) if activity.type == 'note' else {}
+    avec_illustration = activity.type == 'note' and isinstance(extra.get(CLE_ILLUSTRATION), str)
+    extra_public = activity.extra_data
+    if CLE_ILLUSTRATION in extra:
+        extra_public = json.dumps({cle: valeur for cle, valeur in extra.items() if cle != CLE_ILLUSTRATION}, ensure_ascii=False)
     return ActivityResponse(
         id=activity.id,
         contact_id=activity.contact_id,
@@ -116,11 +135,12 @@ def _activity_to_response(activity: Activity) -> ActivityResponse:
         type=activity.type,
         title=activity.title,
         description=activity.description,
-        extra_data=activity.extra_data,
+        extra_data=extra_public,
         statut=activity.statut,
         remplace_id=activity.remplace_id,
         date_metier=date.fromisoformat(note['date_metier']) if note else None,
         prochaines_etapes=note.get('prochaines_etapes'),
+        avec_illustration=avec_illustration,
         # B-206 : passer le datetime, pas sa forme naïve. Le sérialiseur
         # `HorodatageUTC` lui rattache son fuseau (cf. schemas.py).
         created_at=activity.created_at,
@@ -170,8 +190,8 @@ async def list_activities(
 
     resultat = []
     for activity in activities:
-        reponse = _activity_to_response(activity)
         extra = liens(activity.extra_data)
+        reponse = _activity_to_response(activity, extra)
         if activity.type == 'note' and extra.get('calendar_event_id') and extra.get('calendar_id'):
             event = await session.get(CalendarEvent, extra['calendar_event_id'])
             reponse.event_deleted = event is None or event.calendar_id != extra['calendar_id']
@@ -212,6 +232,8 @@ async def _creer_activite(request: CreateActivityRequest, session: AsyncSession)
         raise HTTPException(422, 'Le reçu d’une action est produit uniquement par son exécution.')
     from app.services.meeting_notes import verifier_evenement
     extra = liens(request.extra_data)
+    if CLE_ILLUSTRATION in extra:
+        raise HTTPException(422, 'Joins l’illustration depuis le formulaire de note datée.')
     projet_id = request.project_id
     if request.type == 'note' and ('calendar_event_id' in extra or 'calendar_id' in extra):
         event = await verifier_evenement(session, extra)
@@ -263,19 +285,53 @@ def _metadonnees_de_correction(extra_data: str | None) -> str | None:
         conservees = {k: extra[k] for k in ('calendar_event_id', 'calendar_id', 'meeting_note_v') if k in extra}
     if datee := metadonnees_note_datee(extra):
         conservees['note_datee'] = datee
+        if isinstance(extra.get(CLE_ILLUSTRATION), str):
+            conservees[CLE_ILLUSTRATION] = extra[CLE_ILLUSTRATION]
     return json.dumps(conservees, ensure_ascii=False) if conservees else None
 
 
 @router.put('/notes-datees/{saisie_id}', response_model=ActivityResponse)
 async def saisir_note_datee(saisie_id: UUID4, demande: SaisieNoteRendezVous) -> ActivityResponse:
+    return await _saisir_note_datee(saisie_id, demande)
+
+
+@router.put('/notes-datees/{saisie_id}/avec-image', response_model=ActivityResponse)
+async def saisir_note_datee_illustree(
+    saisie_id: UUID4, saisie: str = Form(...), image: UploadFile = File(...),
+) -> ActivityResponse:
+    from app.services.memory_tools import generation_des_donnees
+
+    generation = generation_des_donnees()
+    try:
+        demande = SaisieNoteRendezVous.model_validate_json(saisie)
+    except ValidationError:
+        raise HTTPException(422, 'Vérifie les champs de la note et du rappel.') from None
+    source = await image.read(TAILLE_MAX_SOURCE + 1)
+    if len(source) > TAILLE_MAX_SOURCE:
+        raise HTTPException(413, 'La photo ou le croquis dépasse 10 Mo.')
+    try:
+        illustration = await run_in_threadpool(preparer_illustration, source)
+    except (OSError, ValueError):
+        raise HTTPException(415, 'Choisis une image JPEG, PNG ou WebP fixe de 25 mégapixels au plus.') from None
+    return await _saisir_note_datee(saisie_id, demande, illustration, generation_attendue=generation)
+
+
+async def _saisir_note_datee(
+    saisie_id: UUID4, demande: SaisieNoteRendezVous, illustration: bytes | None = None,
+    *, generation_attendue: int | None = None,
+) -> ActivityResponse:
     from app.models.database import get_session_context
     from app.services.action_journal import verifier_texte
     from app.services.memory_tools import _proteger_le_geste, generation_des_donnees
     from sqlalchemy import text
 
     note_id = str(saisie_id)
-    empreinte = sha256(demande.model_dump_json().encode()).hexdigest()
-    generation = generation_des_donnees()
+    empreinte_saisie = sha256(demande.model_dump_json().encode())
+    if illustration is not None:
+        empreinte_saisie.update(b'\x00')
+        empreinte_saisie.update(illustration)
+    empreinte = empreinte_saisie.hexdigest()
+    generation = generation_des_donnees() if generation_attendue is None else generation_attendue
 
     async def geste() -> str:
         async with get_session_context() as session:
@@ -291,6 +347,8 @@ async def saisir_note_datee(saisie_id: UUID4, demande: SaisieNoteRendezVous) -> 
             activite = await enregistrer_note_datee(session, demande, activite_id=note_id)
             extra = liens(activite.extra_data)
             extra['empreinte_saisie'] = empreinte
+            if illustration is not None:
+                extra[CLE_ILLUSTRATION] = b64encode(illustration).decode('ascii')
             activite.extra_data = json.dumps(extra, ensure_ascii=False)
             if demande.rappel:
                 verifier_texte(demande.rappel.titre, None, None)
@@ -305,6 +363,33 @@ async def saisir_note_datee(saisie_id: UUID4, demande: SaisieNoteRendezVous) -> 
     if 'id' not in resultat:
         raise HTTPException(409, 'Une opération sur tes données est en cours. Réessaie ensuite.')
     return ActivityResponse.model_validate(resultat)
+
+
+@router.get('/activities/{activity_id}/illustration')
+async def lire_illustration_note(activity_id: str, session: AsyncSession = Depends(get_session)) -> Response:
+    activite = await session.get(Activity, activity_id)
+    if activite is None or activite.type != 'note':
+        raise HTTPException(404, 'Illustration introuvable.')
+    illustration = liens(activite.extra_data).get(CLE_ILLUSTRATION)
+    if not isinstance(illustration, str):
+        raise HTTPException(404, 'Illustration introuvable.')
+    try:
+        contenu = b64decode(illustration, validate=True)
+    except ValueError:
+        raise HTTPException(404, 'Illustration illisible.') from None
+    return Response(contenu, media_type='image/webp', headers={
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    })
+
+
+@router.get('/syntheses-rendez-vous/destination', response_model=DestinationSyntheseRendezVous)
+async def annoncer_destination_synthese() -> DestinationSyntheseRendezVous:
+    return cast(DestinationSyntheseRendezVous, destination_synthese_rendez_vous())
+
+
+@router.post('/syntheses-rendez-vous', response_model=SyntheseRendezVous)
+async def proposer_synthese(demande: DemandeSyntheseRendezVous) -> SyntheseRendezVous:
+    return cast(SyntheseRendezVous, await proposer_synthese_rendez_vous(demande))
 
 
 @router.post('/transcriptions-rendez-vous')

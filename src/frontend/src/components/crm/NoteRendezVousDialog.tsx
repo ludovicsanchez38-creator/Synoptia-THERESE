@@ -17,9 +17,12 @@ import { Button } from '../ui/Button';
 import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
+import { PropositionSyntheseRendezVous } from './PropositionSyntheseRendezVous';
 
 export const TITRE_NOTE_RENDEZ_VOUS = 'Note après rendez-vous ou appel';
 const LIMITE_NOTE = 1200;
+const LIMITE_IMAGE = 10 * 1024 * 1024;
+const CLASSE_ENTREE_FICHIER = 'block w-full text-sm text-text-muted file:mr-2 file:rounded-md file:border file:border-border file:bg-surface-2 file:px-2 file:py-1 file:text-text';
 
 interface NoteRendezVousDialogProps {
   ficheId: string;
@@ -30,6 +33,7 @@ interface NoteRendezVousDialogProps {
 
 export function NoteRendezVousDialog({ ficheId, nomFiche, onClose, onSaved }: NoteRendezVousDialogProps) {
   const dialogue = useRef<HTMLDivElement>(null);
+  const entreeImage = useRef<HTMLInputElement>(null);
   const enregistrement = useRef(false);
   const saisieId = useRef<string | null>(null);
   const [jour, setJour] = useState(() => localDateKey(new Date()));
@@ -41,6 +45,8 @@ export function NoteRendezVousDialog({ ficheId, nomFiche, onClose, onSaved }: No
   const [titreRappel, setTitreRappel] = useState('');
   const [jourRappel, setJourRappel] = useState('');
   const [transcription, setTranscription] = useState('');
+  const [illustration, setIllustration] = useState<File | null>(null);
+  const [erreurImage, setErreurImage] = useState('');
   const [sourceOccupee, setSourceOccupee] = useState(false);
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState('');
@@ -70,10 +76,12 @@ export function NoteRendezVousDialog({ ficheId, nomFiche, onClose, onSaved }: No
     enregistrement.current = true;
     try {
       saisieId.current ??= crypto.randomUUID();
-      await saisirNoteDatee(saisieId.current, {
+      const note = {
         fiche_id: ficheId, date: jour, titre: titre.trim(), texte, prochaines_etapes: prochainesEtapes,
         ...(rappel ? { rappel: { titre: titreRappel.trim(), date: jourRappel } } : {}),
-      });
+      };
+      if (illustration) await saisirNoteDatee(saisieId.current, note, illustration);
+      else await saisirNoteDatee(saisieId.current, note);
       onSaved();
     } catch (error) {
       setErreur(error instanceof Error ? error.message : 'La note n’a pas pu être enregistrée.');
@@ -124,6 +132,16 @@ export function NoteRendezVousDialog({ ficheId, nomFiche, onClose, onSaved }: No
                     Reprendre le texte dans le résumé
                   </Button>
                 )}
+                <PropositionSyntheseRendezVous
+                  key={transcription}
+                  transcription={transcription}
+                  saisieRemplie={!!(resume.trim() || technique.trim() || etapes.trim())}
+                  onApply={(synthese) => {
+                    setResume(synthese.resume);
+                    setTechnique(synthese.technique);
+                    setEtapes(synthese.prochaines_etapes.join('\n'));
+                  }}
+                />
               </div>
             )}
             <FormField label="Résumé" htmlFor="note-rdv-resume">
@@ -134,6 +152,32 @@ export function NoteRendezVousDialog({ ficheId, nomFiche, onClose, onSaved }: No
             </FormField>
             <FormField label="Prochaines étapes" htmlFor="note-rdv-etapes" description="Une étape par ligne.">
               <Textarea id="note-rdv-etapes" rows={2} value={etapes} onChange={(e) => setEtapes(e.target.value)} />
+            </FormField>
+            <FormField label="Joindre une photo ou un croquis" htmlFor="note-rdv-image" description="JPEG, PNG ou WebP, jusqu’à 10 Mo.">
+              <input
+                id="note-rdv-image" type="file" accept="image/jpeg,image/png,image/webp"
+                className={CLASSE_ENTREE_FICHIER} ref={entreeImage}
+                onChange={(event) => {
+                  const fichier = event.target.files?.[0] ?? null;
+                  if (fichier && fichier.size > LIMITE_IMAGE) {
+                    event.target.value = '';
+                    setIllustration(null);
+                    setErreurImage('La photo ou le croquis dépasse 10 Mo.');
+                    return;
+                  }
+                  setIllustration(fichier);
+                  setErreurImage('');
+                }}
+              />
+              {illustration && (
+                <Button type="button" variant="ghost" size="sm" onClick={() => {
+                  setIllustration(null);
+                  if (entreeImage.current) entreeImage.current.value = '';
+                }}>
+                  Retirer l’illustration
+                </Button>
+              )}
+              {erreurImage && <Alerte>{erreurImage}</Alerte>}
             </FormField>
             <label className="flex items-center gap-2 text-sm text-text">
               <input
@@ -231,7 +275,6 @@ function SourcesNoteRendezVous({ setTranscription, setOccupee }: SourcesNoteRend
     }
   }
 
-  const entreeFichier = 'block w-full text-sm text-text-muted file:mr-2 file:rounded-md file:border file:border-border file:bg-surface-2 file:px-2 file:py-1 file:text-text';
   const voixDisponible = locale === true || (locale === false && accord);
   return (
     <section className="space-y-3 rounded-md border border-border p-3" aria-label="Sources du compte rendu">
@@ -258,7 +301,7 @@ function SourcesNoteRendezVous({ setTranscription, setOccupee }: SourcesNoteRend
       </div>
       <FormField label="Importer mon compte rendu audio" htmlFor="note-rdv-audio">
         <input
-          id="note-rdv-audio" type="file" accept="audio/*,.m4a,.webm,.ogg" className={entreeFichier} ref={audioInput}
+          id="note-rdv-audio" type="file" accept="audio/*,.m4a,.webm,.ogg" className={CLASSE_ENTREE_FICHIER} ref={audioInput}
           disabled={lecture || dictee} onChange={(e) => setAudio(e.target.files?.[0] ?? null)}
         />
       </FormField>
@@ -277,7 +320,7 @@ function SourcesNoteRendezVous({ setTranscription, setOccupee }: SourcesNoteRend
       )}
       <FormField label="Importer une transcription Teams (.vtt, .docx)" htmlFor="note-rdv-teams">
         <input
-          id="note-rdv-teams" type="file" accept=".vtt,.docx" className={entreeFichier}
+          id="note-rdv-teams" type="file" accept=".vtt,.docx" className={CLASSE_ENTREE_FICHIER}
           disabled={lecture || dictee}
           onChange={(e) => {
             const fichier = e.target.files?.[0];

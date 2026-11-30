@@ -1446,6 +1446,7 @@ class ActivityResponse(BaseModel):
     event_deleted: bool = False
     date_metier: date | None = None
     prochaines_etapes: list[str] | None = None
+    avec_illustration: bool = False
 
 
 class EtatContactApresActivite(BaseModel):

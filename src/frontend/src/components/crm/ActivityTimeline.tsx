@@ -14,6 +14,7 @@ import { Button } from '../ui/Button';
 import { EtatVide } from '../ui/EtatVide';
 import { useDemoMask } from '../../hooks';
 import { Squelette } from '../ui/Squelette';
+import { IllustrationNoteCrm } from './IllustrationNoteCrm';
 
 interface ActivityTimelineProps {
   contactId: string;
@@ -48,7 +49,7 @@ export function ActivityTimeline({ contactId, compacte = false }: ActivityTimeli
   const [loading, setLoading] = useState(true);
   const [erreurActivites, setErreurActivites] = useState(false);
   // B-1414 : une note de séance porte des noms ; en démonstration, masqués.
-  const { maskText } = useDemoMask();
+  const { enabled: modeDemo, maskText } = useDemoMask();
 
   useEffect(() => {
     loadActivities();
@@ -176,6 +177,7 @@ export function ActivityTimeline({ contactId, compacte = false }: ActivityTimeli
                     </ul>
                   </div>
                 )}
+                {activity.avec_illustration && !modeDemo && <IllustrationNoteCrm activiteId={activity.id} />}
               </div>
             </div>
           </motion.div>
