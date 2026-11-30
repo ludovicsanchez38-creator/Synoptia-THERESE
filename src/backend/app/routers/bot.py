@@ -1,0 +1,169 @@
+"""Pont local du Bot et gestion du jeton depuis l’application de bureau."""
+
+import unicodedata
+from typing import Annotated, Any
+
+from app.models.database import get_session
+from app.models.entities import Contact
+from app.services.integration_bot import (
+    GESTION_BOT,
+    PREFIXE_BOT,
+    ErreurBot,
+    IntegrationBot,
+    PorteeBot,
+    authentifier_bot,
+    delivrer_jeton,
+    enregistrer_integration,
+    identifiant_valide,
+    lire_identifiant_profil,
+    lire_integration,
+)
+from app.services.memory_tools import CONSIGNE_DE_LECTURE, _fold, fiche_selon_le_contrat
+from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+from sqlmodel.sql.expression import SelectOfScalar
+
+router = APIRouter(prefix=PREFIXE_BOT, tags=["THÉRÈSE Bot"])
+gestion = APIRouter(prefix=GESTION_BOT, tags=["Intégration Bot"])
+Session = Annotated[AsyncSession, Depends(get_session)]
+
+
+class DemandeIntegration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    portees: list[PorteeBot] = Field(min_length=1, max_length=1)
+
+
+class EtatIntegration(BaseModel):
+    id: str | None = None
+    actif: bool = False
+    portees: list[PorteeBot] = Field(default_factory=list)
+
+
+class NouvelleIntegration(EtatIntegration):
+    jeton: str
+
+
+@gestion.get("")
+async def etat_integration(session: Session) -> EtatIntegration:
+    integration = lire_integration(await lire_identifiant_profil(session))
+    if integration is None:
+        return EtatIntegration()
+    return EtatIntegration(id=integration.id, actif=bool(integration.empreinte), portees=integration.portees)
+
+
+async def _profil_requis(session: AsyncSession) -> str:
+    profil_id: str | None = await lire_identifiant_profil(session)
+    if profil_id is None:
+        raise ErreurBot(409, "PROFIL_REQUIS", "Enregistre ton profil avant de créer un accès pour le Bot.")
+    return profil_id
+
+
+@gestion.post("", status_code=201)
+async def creer_integration(
+    demande: DemandeIntegration, reponse: Response, session: Session,
+) -> NouvelleIntegration:
+    profil_id = await _profil_requis(session)
+    actuelle = lire_integration(profil_id)
+    if actuelle and actuelle.empreinte:
+        raise ErreurBot(409, "INTEGRATION_ACTIVE", "Un accès est déjà actif. Renouvelle ou révoque son jeton.")
+    integration, jeton = delivrer_jeton(profil_id, actuelle, demande.portees)
+    reponse.headers["Cache-Control"] = "no-store"
+    return NouvelleIntegration(id=integration.id, actif=True, portees=integration.portees, jeton=jeton)
+
+
+@gestion.post("/renouveler")
+async def renouveler_integration(reponse: Response, session: Session) -> NouvelleIntegration:
+    profil_id = await _profil_requis(session)
+    actuelle = lire_integration(profil_id)
+    if actuelle is None or actuelle.empreinte is None:
+        raise ErreurBot(404, "INTEGRATION_INACTIVE", "Aucun accès actif à renouveler.")
+    integration, jeton = delivrer_jeton(profil_id, actuelle, actuelle.portees)
+    reponse.headers["Cache-Control"] = "no-store"
+    return NouvelleIntegration(id=integration.id, actif=True, portees=integration.portees, jeton=jeton)
+
+
+@gestion.delete("")
+async def revoquer_integration(session: Session) -> EtatIntegration:
+    actuelle = lire_integration(await lire_identifiant_profil(session))
+    if actuelle and actuelle.empreinte:
+        enregistrer_integration(actuelle.model_copy(update={"empreinte": None}))
+    return EtatIntegration(id=actuelle.id if actuelle else None)
+
+
+class IdentiteContact(BaseModel):
+    id: str
+    nom: str
+    societe: str | None
+    email: str | None
+
+
+class ResultatContacts(BaseModel):
+    contacts: list[IdentiteContact]
+    tronque: bool
+
+
+class FicheContact(IdentiteContact):
+    etat_courant: dict[str, Any] | None
+    traces: list[dict[str, Any]]
+    consigne: str
+
+
+async def _lecture_contacts(request: Request, session: Session) -> IntegrationBot:
+    return await authentifier_bot(request, session, "contacts:lire")
+
+
+LectureContacts = Annotated[IntegrationBot, Depends(_lecture_contacts)]
+
+
+def _carnet_general() -> SelectOfScalar[Contact]:
+    return select(Contact).where(col(Contact.scope) == "global", col(Contact.scope_id).is_(None))
+
+
+def _identite(contact: Contact) -> IdentiteContact:
+    return IdentiteContact(id=contact.id, nom=contact.display_name, societe=contact.company, email=contact.email)
+
+
+@router.get("/contacts")
+async def rechercher_contacts(
+    session: Session,
+    _autorisation: LectureContacts,
+    q: Annotated[str, Query(min_length=2, max_length=120)],
+    limit: Annotated[int, Query(ge=1, le=10)] = 5,
+) -> ResultatContacts:
+    terme = _fold(q.strip().casefold())
+    if len(terme) < 2 or any(unicodedata.category(caractere) == "Cc" for caractere in q):
+        raise ErreurBot(422, "CHAMPS_INVALIDES", "La demande contient des champs invalides.")
+
+    resultat = await session.stream(_carnet_general().order_by(col(Contact.id)).execution_options(yield_per=100))
+    contacts = []
+    try:
+        async for contact in resultat.scalars():
+            if not identifiant_valide(contact.id):
+                continue
+            nom = " ".join(partie for partie in (contact.first_name, contact.last_name) if partie)
+            champs = (nom, contact.company, contact.email)
+            if any(terme in _fold(champ.casefold()) for champ in champs if champ):
+                contacts.append(_identite(contact))
+                if len(contacts) > limit:
+                    break
+    finally:
+        await resultat.close()
+    return ResultatContacts(contacts=contacts[:limit], tronque=len(contacts) > limit)
+
+
+@router.get("/contacts/{id}")
+async def lire_contact(id: str, session: Session, _autorisation: LectureContacts) -> FicheContact:
+    if not identifiant_valide(id):
+        raise ErreurBot(422, "CHAMPS_INVALIDES", "La demande contient des champs invalides.")
+    resultat = await session.execute(_carnet_general().where(col(Contact.id) == id))
+    contact = resultat.scalar_one_or_none()
+    if contact is None:
+        raise ErreurBot(404, "CONTACT_INTROUVABLE", "Le contact est introuvable.")
+    fiche = await fiche_selon_le_contrat(contact, session, carnet_general=True)
+    return FicheContact(
+        **_identite(contact).model_dump(), etat_courant=fiche["etat_courant"],
+        traces=[{k: v for k, v in trace.items() if k != "remplacee_par"} for trace in fiche["traces"]],
+        consigne=CONSIGNE_DE_LECTURE,
+    )

@@ -38,7 +38,7 @@ from app.services.notes_crm import metadonnees_note_datee
 from app.services.qdrant import get_qdrant_service
 from sqlalchemy import case, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import col, select
 
 logger = logging.getLogger(__name__)
 
@@ -903,7 +903,7 @@ def _close_matches(folded_query: str, contacts: list[Contact]) -> list[str]:
 
 
 async def fiche_selon_le_contrat(
-    contact: Contact, session: AsyncSession
+    contact: Contact, session: AsyncSession, *, carnet_general: bool = False,
 ) -> dict[str, Any]:
     """Le contrat de lecture d'une fiche, a UN SEUL endroit.
 
@@ -914,30 +914,31 @@ async def fiche_selon_le_contrat(
     """
     # Les traces EN VIGUEUR d'abord : sinon quelques annulees remplissent la
     # fenetre de cinq et chassent la correction qui compte.
+    traces_de_fiche = select(Activity).where(Activity.contact_id == contact.id)
+    if carnet_general:
+        traces_de_fiche = traces_de_fiche.where(
+            col(Activity.project_id).is_(None), col(Activity.conversation_id).is_(None),
+        )
     en_vigueur = await session.execute(
-        select(Activity)
-        .where(Activity.contact_id == contact.id, Activity.statut == "en_vigueur")
+        traces_de_fiche.where(Activity.statut == "en_vigueur")
         .order_by(Activity.created_at.desc())
         .limit(5)
     )
     activites = list(en_vigueur.scalars().all())
     if len(activites) < 5:
         annulees = await session.execute(
-            select(Activity)
-            .where(Activity.contact_id == contact.id, Activity.statut == "annulee")
+            traces_de_fiche.where(Activity.statut == "annulee")
             .order_by(Activity.created_at.desc())
             .limit(5 - len(activites))
         )
         activites.extend(annulees.scalars().all())
 
-    ouvertes = await session.execute(
-        select(Prestation)
-        .where(
-            Prestation.contact_id == contact.id,
-            Prestation.phase.in_(PHASES_OUVERTES),
-        )
-        .order_by(Prestation.updated_at.desc())
-    )
+    prestations = select(Prestation).where(
+        Prestation.contact_id == contact.id, col(Prestation.phase).in_(PHASES_OUVERTES),
+    ).order_by(col(Prestation.updated_at).desc())
+    if carnet_general:
+        prestations = prestations.limit(5)
+    ouvertes = await session.execute(prestations)
 
     return {
         "contact_id": contact.id,

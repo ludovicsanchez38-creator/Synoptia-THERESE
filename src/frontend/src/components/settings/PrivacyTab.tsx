@@ -25,6 +25,7 @@ import {
   restoreBackup,
   type BackupMetadata,
 } from '../../services/api/data';
+import { IntegrationBotSection } from './IntegrationBotSection';
 import { VoiceLocalSection } from './VoiceLocalSection';
 import {
   grantCloudConsent,
@@ -558,6 +559,8 @@ export function PrivacyTab() {
           </div>
         )}
       </section>
+
+      <IntegrationBotSection />
 
       {/* Section : Voix locale souveraine (activation un clic) */}
       <VoiceLocalSection />
