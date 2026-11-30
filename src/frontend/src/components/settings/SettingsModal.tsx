@@ -926,7 +926,7 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
             initial="initial"
             animate="animate"
             exit="exit"
-            className={`fixed left-1/2 top-1/2 flex max-h-[calc(100vh-1rem)] w-[calc(100%-1rem)] max-w-6xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-md border border-border bg-surface shadow-lg sm:max-h-[85vh] ${Z_LAYER.MODAL}`}
+            className={`fixed left-1/2 top-1/2 flex h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-6xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-md border border-border bg-surface shadow-lg sm:h-[85dvh] ${Z_LAYER.MODAL}`}
           >
             {/* En-tête */}
             <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-4 py-3 sm:px-6 sm:py-4">
@@ -940,16 +940,13 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
             </div>
 
             {/* Corps : sidebar + contenu */}
-            {/* La césure passe de 640 à 1024 px : entre les deux, la nav est une
-                grille de trois colonnes AU-DESSUS du panneau (maquette
-                `.reglages{grid-template-columns:1fr}` sous 1024 px). Avec la
-                bascule en ligne dès 640 px, elle occupait toute une rangée flex
-                et le panneau tombait à zéro entre 640 et 1023 px. */}
+            {/* Sous 1024 px, la grille des rubriques passe au-dessus du panneau.
+                Elle peut défiler sur une fenêtre courte pour laisser de la place au contenu. */}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden min-[1024px]:flex-row">
               {/* Sidebar navigation */}
-              <nav role="tablist" aria-label="Rubriques des paramètres" className="w-full shrink-0 gap-1 border-b border-border/30 bg-background/30 p-2 max-[1023px]:grid max-[1023px]:grid-cols-3 min-[1024px]:block min-[1024px]:w-60 min-[1024px]:overflow-y-auto min-[1024px]:border-b-0 min-[1024px]:border-r min-[1024px]:py-2">
+              <nav role="tablist" aria-label="Rubriques des paramètres" className="grid max-h-[45%] w-full shrink-0 grid-cols-2 gap-1 overflow-y-auto border-b border-border/30 bg-background/30 p-2 min-[480px]:grid-cols-3 min-[1024px]:block min-[1024px]:max-h-none min-[1024px]:w-60 min-[1024px]:border-b-0 min-[1024px]:border-r">
                 {/* Toggle Mode Contributeur */}
-                <div className="mb-0 shrink-0 border-border/30 px-2 py-2 max-[1023px]:col-span-3 min-[1024px]:mb-2 min-[1024px]:border-b min-[1024px]:px-4 min-[1024px]:py-3">
+                <div className="col-span-full shrink-0 border-border/30 px-2 py-2 min-[1024px]:mb-2 min-[1024px]:border-b min-[1024px]:px-4 min-[1024px]:py-3">
                   <label className="flex items-center gap-2 cursor-pointer group">
                     <div className="relative">
                       <input
@@ -996,14 +993,14 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
                       data-testid={`settings-tab-${tab.id}`}
                       onClick={() => selectTab(tab.id)}
                       onKeyDown={(event) => handleTabKeyDown(event, index)}
-                      className={`flex min-h-9 shrink-0 items-center gap-2.5 rounded-sm px-3 py-2 text-left text-sm transition-colors min-[1024px]:w-full ${
+                      className={`flex min-h-9 min-w-0 items-center gap-2.5 rounded-sm px-3 py-2 text-left text-sm font-medium transition-colors min-[1024px]:w-full ${
                         isActive
-                          ? 'bg-accent-tint text-accent font-semibold'
+                          ? 'bg-accent-tint text-accent'
                           : 'text-text-muted hover:bg-surface-2 hover:text-text'
                       }`}
                     >
                       <Icon className="h-[18px] w-[18px] shrink-0" />
-                      <span>{tab.label}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{tab.label}</span>
                     </button>
                   );
                 })}

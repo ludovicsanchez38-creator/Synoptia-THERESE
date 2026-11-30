@@ -20,6 +20,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 
 import { ouvrirLApplication, ouvrirLaSurface } from './helpers/surfaces';
 
@@ -107,6 +108,48 @@ test.describe('Parcours 05 - Settings', () => {
       ONGLETS_STANDARD.length + ONGLETS_CONTRIBUTEUR.length,
     );
   });
+
+  for (const { width, height } of [{ width: 1440, height: 900 }, { width: 375, height: 667 }]) {
+    test(`n-B-077 : le menu des paramètres garde sa taille à ${width} px`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height });
+      const menu = page.getByRole('tablist', { name: 'Rubriques des paramètres' });
+      const panneau = page.getByRole('tabpanel');
+
+      for (const mode of ['standard', 'contributeur']) {
+        if (mode === 'contributeur') await passerEnModeContributeur(page);
+        const onglets = mode === 'standard'
+          ? ONGLETS_STANDARD
+          : [...ONGLETS_STANDARD, ...ONGLETS_CONTRIBUTEUR];
+        const mesures = [];
+        for (const { id } of onglets) {
+          await ouvrirLOnglet(page, id);
+          const dimensions = await menu.evaluate((element) => [element.offsetWidth, element.offsetHeight]);
+          const panneauVisible = await panneau.evaluate((element) => element.clientHeight > 0);
+          const libellesEntiers = await menu.getByRole('tab').evaluateAll((boutons) =>
+            boutons.every((bouton) => {
+              const texte = bouton.querySelector('span');
+              return texte && texte.offsetLeft + texte.offsetWidth <= bouton.offsetLeft + bouton.offsetWidth
+                && texte.scrollWidth <= texte.clientWidth
+                && texte.scrollHeight <= texte.clientHeight;
+            }),
+          );
+          mesures.push({ id, dimensions, panneauVisible, libellesEntiers });
+
+          if (mode === 'standard' && (id === 'profile' || id === 'about')) {
+            await page.screenshot({ path: testInfo.outputPath(`${id}.png`), animations: 'disabled' });
+          }
+        }
+        const fichier = testInfo.outputPath(`mesures-${width}-${mode}.json`);
+        await writeFile(fichier, JSON.stringify(mesures, null, 2));
+        await testInfo.attach(`mesures-${width}-${mode}`, { path: fichier, contentType: 'application/json' });
+        for (const mesure of mesures) {
+          expect.soft(mesure.dimensions, `${mode} : dimensions du menu en ${mesure.id}`).toEqual(mesures[0].dimensions);
+          expect.soft(mesure.panneauVisible, `${mode} : panneau visible en ${mesure.id}`).toBe(true);
+          expect.soft(mesure.libellesEntiers, `${mode} : libellés lisibles en ${mesure.id}`).toBe(true);
+        }
+      }
+    });
+  }
 
   test("US-601.HP : l'onglet Profil est le premier onglet visible", async ({ page }) => {
     const profileTab = page.getByTestId('settings-tab-profile');

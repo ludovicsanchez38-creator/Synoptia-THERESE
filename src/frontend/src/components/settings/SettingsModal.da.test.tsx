@@ -119,23 +119,24 @@ describe('lot 9, garde 1 : la coque bascule à 1024 px, plus à 640', () => {
     expect(src).toContain('bg-accent-tint');
   });
 
-  it('les quatre groupes `sm:` hors périmètre ne sont pas démontés', () => {
-    // Cadre, tête, pied, tabpanel : le lot ne les touche pas, et la garde ne
-    // doit pas pousser à les démonter.
+  it('le cadre garde une hauteur stable et les espacements restent adaptés à la fenêtre', () => {
     const src = source('SettingsModal.tsx');
-    expect(src).toContain('sm:max-h-[85vh]');
+    expect(src).toContain('h-[calc(100dvh-1rem)]');
+    expect(src).toContain('sm:h-[85dvh]');
     expect(src).toContain('sm:px-6');
     expect(src).toContain('sm:py-4');
     expect(src).toContain('sm:p-6');
   });
 
-  it('la césure passe en 1024 px : corps en ligne, nav en grille de trois colonnes', () => {
+  it('la grille passe de deux à trois colonnes à 480 px, puis en barre latérale à 1024 px', () => {
     const src = source('SettingsModal.tsx');
     expect(src).toContain('min-[1024px]:flex-row');
-    expect(src).toContain('max-[1023px]:grid-cols-3');
-    expect(src).toContain('min-[1024px]:block');
-    expect(src).toContain('min-[1024px]:w-60');
-    expect(src).toContain('max-[1023px]:col-span-3');
+    const classesNavigation = src.match(/<nav role="tablist"[^>]*className="([^"]+)"/)?.[1].split(' ');
+    expect(classesNavigation).toEqual(expect.arrayContaining([
+      'grid', 'grid-cols-2', 'min-[480px]:grid-cols-3', 'min-[1024px]:block',
+      'min-[1024px]:w-60', 'max-h-[45%]', 'min-[1024px]:max-h-none', 'overflow-y-auto',
+    ]));
+    expect(src).toContain('className="col-span-full ');
   });
 
   it('les neuf rubriques gardent leurs ids et prennent les libellés de la maquette', async () => {
