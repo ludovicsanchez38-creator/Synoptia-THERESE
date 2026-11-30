@@ -5,7 +5,7 @@ from datetime import datetime, time
 from typing import Annotated, Any
 
 from app.models.database import get_session
-from app.models.entities import Contact, Task
+from app.models.entities import Calendar, Contact, Task
 from app.services.integration_bot import (
     GESTION_BOT,
     PREFIXE_BOT,
@@ -26,12 +26,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
+from ..services.agenda_bot import ResultatAgenda, identifiant_calendrier_bot, lire_agenda_accorde
 from ..services.ecritures_bot import (
     DateCivile,
     EcritureContact,
     RecuEcriture,
     TitreBot,
     ecrire_avec_recu,
+    verifier_ligne,
     verifier_multiligne,
 )
 
@@ -42,13 +44,17 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 
 class DemandeIntegration(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    portees: list[PorteeBot] = Field(min_length=1, max_length=2)
+    portees: list[PorteeBot] = Field(min_length=1, max_length=3)
+    calendriers: list[Annotated[str, Field(min_length=1, max_length=512), AfterValidator(verifier_ligne)]] = Field(
+        default_factory=list, max_length=50,
+    )
 
 
 class EtatIntegration(BaseModel):
     id: str | None = None
     actif: bool = False
     portees: list[PorteeBot] = Field(default_factory=list)
+    calendriers: list[str] = Field(default_factory=list)
 
 
 class NouvelleIntegration(EtatIntegration):
@@ -60,7 +66,10 @@ async def etat_integration(session: Session) -> EtatIntegration:
     integration = lire_integration(await lire_identifiant_profil(session))
     if integration is None:
         return EtatIntegration()
-    return EtatIntegration(id=integration.id, actif=bool(integration.empreinte), portees=integration.portees)
+    return EtatIntegration(
+        id=integration.id, actif=bool(integration.empreinte),
+        portees=integration.portees, calendriers=integration.calendriers,
+    )
 
 
 async def _profil_requis(session: AsyncSession) -> str:
@@ -78,9 +87,18 @@ async def creer_integration(
     actuelle = lire_integration(profil_id)
     if actuelle and actuelle.empreinte:
         raise ErreurBot(409, "INTEGRATION_ACTIVE", "Un accès est déjà actif. Renouvelle ou révoque son jeton.")
-    integration, jeton = delivrer_jeton(profil_id, actuelle, demande.portees)
+    if ("agenda:lire" in demande.portees) != bool(demande.calendriers):
+        raise ErreurBot(422, "CHAMPS_INVALIDES", "Choisis les calendriers à partager avec le Bot.")
+    if demande.calendriers:
+        ids = await session.scalars(select(col(Calendar.id)).where(col(Calendar.id).in_(demande.calendriers)))
+        if set(ids) != set(demande.calendriers):
+            raise ErreurBot(404, "CALENDRIER_INTROUVABLE", "Un calendrier sélectionné est introuvable.")
+    calendriers = tuple(identifiant_calendrier_bot(id) for id in demande.calendriers)
+    integration, jeton = delivrer_jeton(profil_id, actuelle, demande.portees, calendriers)
     reponse.headers["Cache-Control"] = "no-store"
-    return NouvelleIntegration(id=integration.id, actif=True, portees=integration.portees, jeton=jeton)
+    return NouvelleIntegration(
+        id=integration.id, actif=True, portees=integration.portees, calendriers=integration.calendriers, jeton=jeton,
+    )
 
 
 @gestion.post("/renouveler")
@@ -89,9 +107,11 @@ async def renouveler_integration(reponse: Response, session: Session) -> Nouvell
     actuelle = lire_integration(profil_id)
     if actuelle is None or actuelle.empreinte is None:
         raise ErreurBot(404, "INTEGRATION_INACTIVE", "Aucun accès actif à renouveler.")
-    integration, jeton = delivrer_jeton(profil_id, actuelle, actuelle.portees)
+    integration, jeton = delivrer_jeton(profil_id, actuelle, actuelle.portees, tuple(actuelle.calendriers))
     reponse.headers["Cache-Control"] = "no-store"
-    return NouvelleIntegration(id=integration.id, actif=True, portees=integration.portees, jeton=jeton)
+    return NouvelleIntegration(
+        id=integration.id, actif=True, portees=integration.portees, calendriers=integration.calendriers, jeton=jeton,
+    )
 
 
 @gestion.delete("")
@@ -125,6 +145,20 @@ async def _lecture_contacts(request: Request, session: Session) -> IntegrationBo
 
 
 LectureContacts = Annotated[IntegrationBot, Depends(_lecture_contacts)]
+
+
+async def _lecture_agenda(request: Request, session: Session) -> IntegrationBot:
+    return await authentifier_bot(request, session, "agenda:lire")
+
+
+@router.get("/agenda")
+async def lire_agenda(
+    debut: DateCivile, fin: DateCivile, session: Session,
+    autorisation: Annotated[IntegrationBot, Depends(_lecture_agenda)],
+) -> ResultatAgenda:
+    if not 1 <= (fin - debut).days <= 7:
+        raise ErreurBot(422, "CHAMPS_INVALIDES", "Choisis une période d’un à sept jours.")
+    return await lire_agenda_accorde(session, autorisation.calendriers, debut, fin)
 
 
 def _carnet_general() -> SelectOfScalar[Contact]:

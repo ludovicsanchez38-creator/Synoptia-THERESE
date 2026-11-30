@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { request } from '../../services/api/core';
+import { listCalendars } from '../../services/api/calendar';
 import { PrivacyTab } from './PrivacyTab';
 
 vi.mock('./VoiceLocalSection', () => ({ VoiceLocalSection: () => null }));
@@ -9,6 +10,7 @@ vi.mock('../../services/api/rgpd', () => ({
 }));
 vi.mock('../../services/api/data', () => ({ listBackups: vi.fn().mockResolvedValue([]) }));
 vi.mock('../../services/api/core', () => ({ request: vi.fn() }));
+vi.mock('../../services/api/calendar', () => ({ listCalendars: vi.fn() }));
 
 it('permet d’accorder, renouveler et révoquer l’accès local depuis Confidentialité', async () => {
   vi.mocked(request)
@@ -50,4 +52,31 @@ it('demande un accord distinct pour la création de tâches', async () => {
     method: 'POST', body: JSON.stringify({ portees: ['contacts:lire', 'taches:creer'] }),
   });
   expect(screen.getByText('Créer des tâches')).toBeVisible();
+});
+
+it('autorise uniquement le calendrier sélectionné depuis Confidentialité', async () => {
+  vi.mocked(request)
+    .mockResolvedValueOnce({ actif: false, portees: [] })
+    .mockResolvedValueOnce({ actif: true, portees: ['agenda:lire'], calendriers: ['equipe'], jeton: 'jeton-fictif' });
+  vi.mocked(listCalendars).mockResolvedValue([
+    { id: 'equipe', summary: 'Agenda équipe', provider: 'local', primary: true, timezone: 'Europe/Paris', account_id: null, description: null, synced_at: null },
+    { id: 'perso', summary: 'Agenda personnel', provider: 'local', primary: false, timezone: 'Europe/Paris', account_id: null, description: null, synced_at: null },
+  ]);
+  render(<PrivacyTab />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Gérer l’accès du Bot' }));
+  const agenda = await screen.findByRole('checkbox', { name: 'Consulter l’agenda en cache' });
+  expect(agenda).not.toBeChecked();
+  fireEvent.click(agenda);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Consulter les fiches du carnet général' }));
+  const autoriser = screen.getByRole('button', { name: 'Autoriser les accès sélectionnés' });
+  expect(autoriser).toBeDisabled();
+  expect(await screen.findByRole('checkbox', { name: 'Agenda personnel' })).not.toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Agenda équipe' }));
+  fireEvent.click(autoriser);
+  expect(await screen.findByLabelText('Jeton affiché une seule fois')).toHaveValue('jeton-fictif');
+  expect(listCalendars).toHaveBeenCalledWith(undefined, { createDefault: false });
+  expect(request).toHaveBeenLastCalledWith('/api/config/integration-bot', {
+    method: 'POST', body: JSON.stringify({ portees: ['agenda:lire'], calendriers: ['equipe'] }),
+  });
 });

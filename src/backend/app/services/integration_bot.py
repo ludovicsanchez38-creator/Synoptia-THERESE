@@ -13,7 +13,7 @@ from app.config import settings
 from app.models.entities import Preference
 from app.services.user_profile import PROFILE_CATEGORY, PROFILE_KEY
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 from starlette.responses import JSONResponse
@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse
 PREFIXE_BOT = "/api/bot/v1"
 GESTION_BOT = "/api/config/integration-bot"
 ENTETE_JETON = "X-Therese-Token"
-PorteeBot = Literal["contacts:lire", "taches:creer"]
+PorteeBot = Literal["contacts:lire", "taches:creer", "agenda:lire"]
 FICHIER_INTEGRATION = "integration-bot.json"
 _ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 
@@ -65,6 +65,7 @@ class IntegrationBot(BaseModel):
     id: str
     profil_id: str
     portees: list[PorteeBot]
+    calendriers: list[str] = Field(default_factory=list)
     empreinte: str | None
 
 
@@ -125,12 +126,14 @@ def invalider_integration_apres_perte_des_recus(dossier: Path) -> None:
 
 def delivrer_jeton(
     profil_id: str, existante: IntegrationBot | None, portees: list[PorteeBot],
+    calendriers: tuple[str, ...] = (),
 ) -> tuple[IntegrationBot, str]:
     jeton = secrets.token_urlsafe(32)
     integration = IntegrationBot(
         id=existante.id if existante else str(uuid4()),
         profil_id=profil_id,
         portees=list(dict.fromkeys(portees)),
+        calendriers=list(dict.fromkeys(calendriers)),
         empreinte=sha256(jeton.encode("ascii")).hexdigest(),
     )
     enregistrer_integration(integration)

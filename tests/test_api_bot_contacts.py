@@ -20,8 +20,8 @@ BUREAU = {"X-Therese-Token": "session-fictive-bureau"}
 ACCORD = {"portees": ["contacts:lire"]}
 
 
-@pytest.fixture
-def bot(client, monkeypatch, tmp_path):
+@pytest.fixture(name="bot")
+def client_bot(client, monkeypatch, tmp_path):
     async def peupler():
         async with database.get_session_context() as session:
             session.add_all([
