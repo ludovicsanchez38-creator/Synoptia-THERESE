@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BoutonOuvrirLaVue } from './BoutonOuvrirLaVue';
 import {
   AlertCircle,
@@ -25,6 +25,7 @@ import type {
 import type { ReadResource } from './usePrototypeReadData';
 import { Spinner } from '../ui/Spinner';
 import { PiecesRecues } from '../email/PiecesRecues';
+import { EmailReplyIntent } from '../email/EmailReplyIntent';
 
 function EmailStateShell({ children }: { children: ReactNode }) {
   return <div className="flex min-h-44 items-center justify-center px-5 py-8">{children}</div>;
@@ -197,13 +198,15 @@ export function EmailMessageCanvas({
    */
   nouvelleRedaction?: boolean;
   onRetry: () => void;
-  onGenerateDraft: (messageId: string, tone: EmailTone, length: EmailLength) => Promise<string | { draft: string; ai_generation_id: string }>;
+  onGenerateDraft: (messageId: string, tone: EmailTone, length: EmailLength, intent?: string) => Promise<string | { draft: string; ai_generation_id: string }>;
   onSaveDraft: (request: SendEmailRequest, draftId?: string | null) => Promise<{ id: string }>;
   onOpenClassic: () => void;
 }) {
   const messageId = resource?.status === 'ready' ? resource.data.id : null;
   const [tone, setTone] = useState<EmailTone>('formal');
   const [length, setLength] = useState<EmailLength>('medium');
+  const [intention, setIntention] = useState('');
+  const [dictéeEnCours, setDictéeEnCours] = useState(false);
   const [recipient, setRecipient] = useState('');
   const [subject, setSubject] = useState('');
   const [draft, setDraft] = useState('');
@@ -235,8 +238,14 @@ export function EmailMessageCanvas({
   const [brouillonAJour, setBrouillonAJour] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [previousDraft, setPreviousDraft] = useState<string | null>(null);
+  const génération = useRef(0);
+  const contexte = useRef({ resource, nouvelleRedaction });
+  contexte.current = { resource, nouvelleRedaction };
 
   useEffect(() => {
+    setIntention('');
+    setDictéeEnCours(false);
+    setGenerating(false);
     // B-061 : en rédaction libre, aucun message d'origine ne prête ses champs.
     // Ne PAS se contenter de sauter le préremplissage : le composant n'est pas
     // remonté quand le verbe « Écrire » bascule `nouvelleRedaction` (même
@@ -268,6 +277,7 @@ export function EmailMessageCanvas({
     setErrorField(null);
     setSavedDraftId(null);
     setBrouillonAJour(false);
+    return () => { génération.current += 1; };
   }, [messageId, resource, nouvelleRedaction]);
 
   function markDraftDirty() {
@@ -279,18 +289,25 @@ export function EmailMessageCanvas({
   }
 
   async function generateDraft(replacing: boolean) {
-    if (resource?.status !== 'ready') return;
+    if (resource?.status !== 'ready' || generating || dictéeEnCours) return;
+    const tentative = ++génération.current;
+    const estCourante = () => tentative === génération.current
+      && contexte.current.resource === resource && !contexte.current.nouvelleRedaction;
     setGenerating(true);
     setError(null);
     setErrorField(null);
     markDraftDirty();
     try {
-      const generated = await onGenerateDraft(resource.data.id, tone, length);
+      const consigne = intention.trim();
+      const argumentsOptionnels: [string?] = consigne ? [consigne] : [];
+      const generated = await onGenerateDraft(resource.data.id, tone, length, ...argumentsOptionnels);
+      if (!estCourante()) return;
       if (replacing) { setPreviousDraft(draft); setPreviousGenerationId(generationId); }
       setDraft(typeof generated === 'string' ? generated : generated.draft);
       setGenerationId(typeof generated === 'string' ? undefined : generated.ai_generation_id);
       setConfirmReplace(false);
     } catch (reason) {
+      if (!estCourante()) return;
       // BUG-171. Ce bloc remplaçait TOUTE erreur par un message unique, qui ne
       // disait ni ce qui s'était passé, ni quoi faire. Le testeur l'a résumé :
       // « c'est amusant de préciser tu peux écrire la réponse manuellement,
@@ -308,7 +325,7 @@ export function EmailMessageCanvas({
           : "La rédaction assistée n'a pas abouti. Réessaie, ou vérifie ton modèle dans Réglages, rubrique IA.",
       );
     } finally {
-      setGenerating(false);
+      if (estCourante()) setGenerating(false);
     }
   }
 
@@ -466,6 +483,18 @@ export function EmailMessageCanvas({
               </div>}
             </div>
 
+            {!nouvelleRedaction && resource?.status === 'ready' && (
+              <div className="mt-4">
+                <EmailReplyIntent
+                  key={JSON.stringify([resource.data.id, resource.data.account_id])}
+                  value={intention}
+                  onChange={setIntention}
+                  onDictationBusy={setDictéeEnCours}
+                  disabled={generating}
+                />
+              </div>
+            )}
+
             <div className="mt-4 grid gap-2">
               <label className="grid grid-cols-[72px_1fr] items-center gap-2 text-xs text-text-muted">
                 À
@@ -513,7 +542,7 @@ export function EmailMessageCanvas({
             {confirmReplace && (
               <div role="alert" className="mt-3 rounded-md border border-warning/40 bg-[var(--color-warning-tint)] p-3 text-sm text-warning">
                 <p><strong>Remplacer le brouillon actuel par une proposition IA ?</strong> Ton texte restera disponible avec Annuler le remplacement.</p>
-                <div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => setConfirmReplace(false)} className="rounded-sm border border-border bg-surface px-3 py-2 font-semibold text-text">Conserver mon texte</button><button type="button" onClick={() => void generateDraft(true)} className="rounded-sm bg-warning-fill px-3 py-2 font-semibold text-warning-ink">Remplacer</button></div>
+                <div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => setConfirmReplace(false)} className="rounded-sm border border-border bg-surface px-3 py-2 font-semibold text-text">Conserver mon texte</button><button type="button" onClick={() => void generateDraft(true)} disabled={generating || dictéeEnCours} className="rounded-sm bg-warning-fill px-3 py-2 font-semibold text-warning-ink disabled:opacity-60">Remplacer</button></div>
               </div>
             )}
             {previousDraft !== null && (
@@ -561,7 +590,7 @@ export function EmailMessageCanvas({
               <button
                 type="button"
                 onClick={() => void handleGenerate()}
-                disabled={generating}
+                disabled={generating || dictéeEnCours}
                 className="inline-flex items-center gap-1.5 rounded-md border border-domaine-prospects bg-surface px-3 py-2 text-sm font-semibold text-domaine-prospects disabled:opacity-60"
               >
                 {generating ? <Spinner taille="ligne" /> : <Sparkles className="h-3.5 w-3.5" />}

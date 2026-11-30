@@ -1,7 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Mic, MicOff } from 'lucide-react';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
-import { needsVoiceCloudConsent, VOICE_CLOUD_PROVIDER } from '../../services/api/voice';
+import { needsVoiceCloudConsent, transcribeLocalAudio, VOICE_CLOUD_PROVIDER } from '../../services/api/voice';
 import { grantCloudConsent } from '../../lib/consent';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/Button';
@@ -13,6 +13,8 @@ interface VoiceDictationButtonProps {
   disabled?: boolean;
   className?: string;
   testId?: string;
+  localOnly?: boolean;
+  onBusyChange?: (busy: boolean) => void;
 }
 
 /**
@@ -31,6 +33,8 @@ export function VoiceDictationButton({
   disabled = false,
   className,
   testId = 'chat-voice-btn',
+  localOnly = false,
+  onBusyChange,
 }: VoiceDictationButtonProps) {
   const handleError = useCallback((error: string) => {
     console.error('Voice recording error:', error);
@@ -47,18 +51,23 @@ export function VoiceDictationButton({
   } = useVoiceRecorder({
     onTranscript,
     onError: handleError,
+    ...(localOnly ? { transcribe: transcribeLocalAudio } : {}),
   });
+
+  useEffect(() => {
+    onBusyChange?.(isRecording || isProcessing);
+  }, [isRecording, isProcessing, onBusyChange]);
 
   const [consentAsk, setConsentAsk] = useState(false);
 
   const handleMicClick = useCallback(async () => {
     // L'arrêt d'un enregistrement en cours ne doit jamais être bloqué.
-    if (!isRecording && !isProcessing && (await needsVoiceCloudConsent())) {
+    if (!localOnly && !isRecording && !isProcessing && (await needsVoiceCloudConsent())) {
       setConsentAsk(true);
       return;
     }
     void toggleRecording();
-  }, [isRecording, isProcessing, toggleRecording]);
+  }, [isRecording, isProcessing, localOnly, toggleRecording]);
 
   const confirmVoiceConsent = useCallback(() => {
     grantCloudConsent('voice', VOICE_CLOUD_PROVIDER, ['audio de la dictée']);
@@ -72,7 +81,7 @@ export function VoiceDictationButton({
       ? 'Transcription en cours...'
       : isRecording
         ? "Arrêter l'enregistrement"
-        : 'Message vocal';
+        : localOnly ? 'Dicter la consigne' : 'Message vocal';
 
   const elapsedLabel = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:${String(elapsedSeconds % 60).padStart(2, '0')}`;
 

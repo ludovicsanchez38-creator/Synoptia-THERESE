@@ -4,6 +4,9 @@ import { ResponseGeneratorModal } from './ResponseGeneratorModal';
 import * as api from '../../services/api';
 vi.mock('../../services/api', () => ({ generateEmailResponse: vi.fn() }));
 const generation = vi.mocked(api.generateEmailResponse);
+function lancerGeneration() {
+    fireEvent.click(screen.getByRole('button', { name: 'Générer' }));
+}
 function attente() { let resolve!: (x: {
     draft: string;
 }) => void; let reject!: (x: Error) => void; const promise = new Promise<{
@@ -19,8 +22,10 @@ describe('Relecture c16 : les réponses et erreurs obsolètes ne pilotent pas la
         generation.mockReturnValueOnce(a.promise as never).mockReturnValueOnce(b.promise as never);
         const h = props();
         const vue = render(<ResponseGeneratorModal {...h}/>);
+        lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(1));
         vue.rerender(<ResponseGeneratorModal {...h} messageId="B"/>);
+        lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(2));
         await act(async () => { a.reject(new Error('Erreur privée appartenant au message A')); try {
             await a.promise;
@@ -41,8 +46,10 @@ describe('Relecture c16 : les réponses et erreurs obsolètes ne pilotent pas la
         generation.mockReturnValueOnce(a.promise as never).mockReturnValueOnce(b.promise as never);
         const h = props();
         const vue = render(<ResponseGeneratorModal {...h}/>);
+        lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(1));
         vue.rerender(<ResponseGeneratorModal {...h} accountId="compte-2"/>);
+        lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(2));
         expect(generation.mock.calls[1]).toEqual(['A', 'compte-2', 'formal', 'medium']);
         await act(async () => { b.resolve({ draft: 'Réponse compte-2' }); await b.promise; });

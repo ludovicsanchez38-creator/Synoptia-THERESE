@@ -162,14 +162,25 @@ export async function transcribeAudio(
     }
   }
 
-  const endpoint = useLocal
-    ? `${API_BASE}/api/voice/local/transcribe`
-    : `${API_BASE}/api/voice/transcribe`;
+  if (useLocal) return transcribeLocalAudio(audioBlob, filename, signal);
 
+  return requestTranscription('/api/voice/transcribe', audioBlob, filename, signal);
+}
+
+export function transcribeLocalAudio(audioBlob: Blob, filename: string, signal?: AbortSignal): Promise<string> {
+  return requestTranscription('/api/voice/local/transcribe', audioBlob, filename, signal);
+}
+
+async function requestTranscription(
+  path: string,
+  audioBlob: Blob,
+  filename: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const formData = new FormData();
   formData.append('audio', audioBlob, filename);
 
-  const response = await apiFetch(endpoint, {
+  const response = await apiFetch(`${API_BASE}${path}`, {
     method: 'POST',
     body: formData,
     signal,

@@ -7,7 +7,6 @@
 
 import React, { useState, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import { X, Sparkles, RefreshCw, Check } from 'lucide-react';
 import * as api from '../../services/api';
 import { Z_LAYER } from '../../styles/z-layers';
@@ -19,6 +18,7 @@ import { Carte } from '../ui/Carte';
 import { FormField } from '../ui/FormField';
 import { Segments } from '../ui/Segments';
 import { Textarea } from '../ui/Textarea';
+import { EmailReplyIntent } from './EmailReplyIntent';
 
 interface ResponseGeneratorModalProps {
   isOpen: boolean;
@@ -52,6 +52,8 @@ export function ResponseGeneratorModal({
 }: ResponseGeneratorModalProps) {
   const [tone, setTone] = useState<Tone>('formal');
   const [length, setLength] = useState<Length>('medium');
+  const [intention, setIntention] = useState('');
+  const [dictéeEnCours, setDictéeEnCours] = useState(false);
   const [draft, setDraft] = useState<string>('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [hasGenerated, setHasGenerated] = useState(false);
@@ -75,7 +77,8 @@ export function ResponseGeneratorModal({
   const handleEscape = useCallback(() => onCloseRef.current(), []);
   useDialogFocusTrap(dialogRef, { active: isOpen, onEscape: handleEscape });
 
-  const generateResponse = async (requestedTone: Tone = tone, requestedLength: Length = length) => {
+  const generateResponse = async () => {
+    if (isGenerating || dictéeEnCours) return;
     const generation = ++generationRef.current;
     const estCourante = () => generation === generationRef.current
       && contexteRef.current.isOpen
@@ -84,7 +87,9 @@ export function ResponseGeneratorModal({
     setIsGenerating(true);
     setErreur(null);
     try {
-      const response = await api.generateEmailResponse(messageId, accountId, requestedTone, requestedLength);
+      const consigne = intention.trim();
+      const argumentsOptionnels: [string?] = consigne ? [consigne] : [];
+      const response = await api.generateEmailResponse(messageId, accountId, tone, length, ...argumentsOptionnels);
       if (!estCourante()) return;
       resultatRef.current = { messageId, accountId, generationId: response.ai_generation_id || undefined };
       setDraft(response.draft);
@@ -104,10 +109,6 @@ export function ResponseGeneratorModal({
     } finally {
       if (estCourante()) setIsGenerating(false);
     }
-  };
-
-  const handleRegenerate = () => {
-    generateResponse();
   };
 
   const handleUse = (e: React.MouseEvent) => {
@@ -138,156 +139,132 @@ export function ResponseGeneratorModal({
     setErreur(null);
     setTone('formal');
     setLength('medium');
-    if (isOpen) void generateResponse('formal', 'medium');
+    setIntention('');
+    setDictéeEnCours(false);
     return () => { generationRef.current += 1; };
   }, [isOpen, messageId, accountId]);
 
-  // Portal vers document.body pour éviter les problèmes de stacking context
-  // (transform Framer Motion sur les ancêtres + overflow-hidden qui cassent position:fixed)
+  if (!isOpen) return null;
+
+  // Le portail garde la fenêtre au-dessus du lecteur de courrier.
   return createPortal(
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className={`fixed inset-0 bg-black/60 backdrop-blur-sm ${Z_LAYER.MODAL_NESTED}`}
+    <>
+      <div
+        aria-hidden="true"
+        className={`fixed inset-0 bg-black/60 backdrop-blur-sm ${Z_LAYER.MODAL_NESTED}`}
+        onClick={onClose}
+      />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Génération de réponse email"
+        className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 ${Z_LAYER.MODAL_NESTED} w-[calc(100%-1rem)] max-w-3xl max-h-[calc(100dvh-1rem)] overflow-y-auto`}
+      >
+      <Carte className="p-4 sm:p-6">
+        {/* Header */}
+        <div className="flex items-start justify-between mb-6">
+          <div className="flex items-center gap-3">
+            <div className="rounded-full bg-accent-tint p-2">
+              <Sparkles className="h-5 w-5 text-accent" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold text-text">
+                Génération de réponse
+              </h2>
+            </div>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={onClose}
-          />
-
-          {/* Modal */}
-          <motion.div
-            ref={dialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Génération de réponse email"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 20 }}
-            className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 ${Z_LAYER.MODAL_NESTED} w-full max-w-3xl`}
+            aria-label="Fermer la génération de réponse"
           >
-            <Carte className="p-6">
-              {/* Header */}
-              <div className="flex items-start justify-between mb-6">
-                <div className="flex items-center gap-3">
-                  <div className="rounded-full bg-accent-tint p-2">
-                    <Sparkles className="h-5 w-5 text-accent" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-semibold text-text">
-                      Génération de réponse
-                    </h2>
-                    <p className="text-sm text-text-muted">
-                      Brouillon intelligent par THÉRÈSE
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={onClose}
-                  aria-label="Fermer la génération de réponse"
-                >
-                  <X className="w-5 h-5" />
-                </Button>
-              </div>
+            <X className="w-5 h-5" />
+          </Button>
+        </div>
 
-              {/* Options */}
-              <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {/* Tone */}
-                <div className="space-y-2">
-                  <p className="text-sm font-semibold text-text">Ton</p>
-                  <Segments
-                    label="Ton de la réponse"
-                    options={TONE_OPTIONS.map((option) => ({ id: option.value, label: option.label }))}
-                    valeur={tone}
-                    onChange={(value) => setTone(value as Tone)}
-                    className="flex-wrap"
-                  />
-                  <p className="text-sm text-text-muted">{TONE_OPTIONS.find((option) => option.value === tone)?.description}</p>
-                </div>
+        <EmailReplyIntent
+          key={JSON.stringify([messageId, accountId])}
+          value={intention}
+          onChange={setIntention}
+          onDictationBusy={setDictéeEnCours}
+          disabled={isGenerating}
+        />
 
-                {/* Length */}
-                <div className="space-y-2">
-                  <p className="text-sm font-semibold text-text">Longueur</p>
-                  <Segments
-                    label="Longueur de la réponse"
-                    options={LENGTH_OPTIONS.map((option) => ({ id: option.value, label: option.label }))}
-                    valeur={length}
-                    onChange={(value) => setLength(value as Length)}
-                    className="flex-wrap"
-                  />
-                  <p className="text-sm text-text-muted">{LENGTH_OPTIONS.find((option) => option.value === length)?.description}</p>
-                </div>
-              </div>
+        {/* Options */}
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {/* Tone */}
+          <div className="space-y-2">
+            <p className="text-sm font-semibold text-text">Ton</p>
+            <Segments
+              label="Ton de la réponse"
+              options={TONE_OPTIONS.map((option) => ({ id: option.value, label: option.label }))}
+              valeur={tone}
+              onChange={(value) => setTone(value as Tone)}
+              className="flex-wrap"
+            />
+            <p className="text-sm text-text-muted">{TONE_OPTIONS.find((option) => option.value === tone)?.description}</p>
+          </div>
 
-              {/* BUG-171 : la cause de l'échec, à sa place — et un bouton
-                  pour réessayer sans fermer la fenêtre. */}
-              {erreur && (
-                <Alerte
-                  className="mb-4"
-                  action={<Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void generateResponse()}
-                    disabled={isGenerating}
-                  >
-                    Réessayer
-                  </Button>}
-                >{erreur}</Alerte>
-              )}
+          {/* Length */}
+          <div className="space-y-2">
+            <p className="text-sm font-semibold text-text">Longueur</p>
+            <Segments
+              label="Longueur de la réponse"
+              options={LENGTH_OPTIONS.map((option) => ({ id: option.value, label: option.label }))}
+              valeur={length}
+              onChange={(value) => setLength(value as Length)}
+              className="flex-wrap"
+            />
+            <p className="text-sm text-text-muted">{LENGTH_OPTIONS.find((option) => option.value === length)?.description}</p>
+          </div>
+        </div>
 
-              {/* Draft */}
-              <FormField label="Brouillon" htmlFor="email-response-draft" className="mb-6">
-                <Textarea id="email-response-draft" aria-label="Brouillon de réponse"
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  disabled={isGenerating}
-                  placeholder="Génération en cours..."
-                  className="h-64 resize-none font-mono"
-                />
-              </FormField>
+        {erreur && <Alerte className="mb-4">{erreur}</Alerte>}
 
-              {/* Actions */}
-              <div className="flex flex-wrap items-center justify-end gap-3 max-[840px]:justify-start">
-                <Button
-                  variant="ghost"
-                  onClick={onClose}
-                >
-                  Annuler
-                </Button>
+        {/* Draft */}
+        {(hasGenerated || isGenerating) && <FormField label="Brouillon" htmlFor="email-response-draft" className="mb-6">
+          <Textarea id="email-response-draft" aria-label="Brouillon de réponse"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            disabled={isGenerating}
+            placeholder="Génération en cours..."
+            className="h-40 resize-y"
+          />
+        </FormField>}
 
-                {hasGenerated && (
-                  <Button
-                    variant="secondary"
-                    onClick={handleRegenerate}
-                    disabled={isGenerating}
-                  >
-                    {isGenerating ? (
-                      <Spinner taille="bouton" />
-                    ) : (
-                      <RefreshCw className="w-4 h-4" />
-                    )}
-                    Régénérer
-                  </Button>
-                )}
+        {/* Actions */}
+        <div className="flex flex-wrap items-center justify-end gap-3 max-[840px]:justify-start">
+          <Button
+            variant="ghost"
+            onClick={onClose}
+          >
+            Annuler
+          </Button>
 
-                <Button
-                  variant="primary"
-                  onClick={handleUse}
-                  disabled={!hasGenerated || isGenerating}
-                >
-                  <Check className="w-4 h-4" />
-                  Utiliser
-                </Button>
-              </div>
-            </Carte>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>,
+          <Button
+            variant={hasGenerated ? 'secondary' : 'primary'}
+            onClick={() => void generateResponse()}
+            disabled={isGenerating || dictéeEnCours}
+          >
+            {isGenerating ? <Spinner taille="bouton" /> : hasGenerated
+              ? <RefreshCw className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+            {isGenerating ? 'Génération…' : erreur ? 'Réessayer' : hasGenerated ? 'Régénérer' : 'Générer'}
+          </Button>
+
+          <Button
+            variant="primary"
+            onClick={handleUse}
+            disabled={!hasGenerated || isGenerating}
+          >
+            <Check className="w-4 h-4" />
+            Utiliser
+          </Button>
+        </div>
+      </Carte>
+      </div>
+    </>,
     document.body
   );
 }

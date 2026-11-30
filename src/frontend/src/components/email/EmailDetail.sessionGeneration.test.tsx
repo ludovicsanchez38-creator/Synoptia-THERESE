@@ -5,6 +5,9 @@ import { useEmailStore } from '../../stores/emailStore';
 import * as api from '../../services/api';
 vi.mock('../../services/api', () => ({ generateEmailResponse: vi.fn(), getEmailMessage: vi.fn(), modifyEmailMessage: vi.fn(), deleteEmailMessage: vi.fn(), createFollowUp: vi.fn() }));
 const generation = vi.mocked(api.generateEmailResponse);
+function lancerGeneration() {
+    fireEvent.click(screen.getByRole('button', { name: 'Générer' }));
+}
 function attente() { let resolve!: (x: {
     draft: string;
 }) => void; const promise = new Promise<{
@@ -20,10 +23,12 @@ describe('c16 : intégration EmailDetail réelle sans aucune transmission', () =
         generation.mockReturnValueOnce(a.promise as never).mockReturnValueOnce(b.promise as never);
         const vue = render(<EmailDetail accountId="compte-synthetique" messageId="A"/>);
         fireEvent.click(screen.getByRole('button', { name: 'Générer une réponse' }));
+        lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(1));
         fireEvent.click(screen.getByRole('button', { name: 'Fermer la génération de réponse' }));
         vue.rerender(<EmailDetail accountId="compte-synthetique" messageId="B"/>);
         fireEvent.click(screen.getByRole('button', { name: 'Générer une réponse' }));
+        lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(2));
         await act(async () => { a.resolve({ draft: 'Contenu réservé au destinataire A' }); await a.promise; });
         fireEvent.click(screen.getByRole('button', { name: 'Utiliser' }));

@@ -53,6 +53,7 @@ export function microphoneErrorMessage(err: unknown): string {
 interface UseVoiceRecorderOptions {
   onTranscript?: (text: string) => void;
   onError?: (error: string) => void;
+  transcribe?: (audio: Blob, filename: string, signal: AbortSignal) => Promise<string>;
 }
 
 interface UseVoiceRecorderReturn {
@@ -116,7 +117,7 @@ async function effacerLEnregistrement(chemin: string): Promise<void> {
 }
 
 export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoiceRecorderReturn {
-  const { onTranscript, onError } = options;
+  const { onTranscript, onError, transcribe } = options;
 
   const [state, setState] = useState<RecordingState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +143,8 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const transcriptionControllerRef = useRef<AbortController | null>(null);
+  const sessionRef = useRef<AbortController | null>(null);
+  const microTauriOuvert = useRef(false);
 
   useEffect(() => {
     if (state !== 'recording') return undefined;
@@ -158,18 +161,28 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
       throw new Error('Plugin micro non disponible');
     }
 
+    const session = sessionRef.current?.signal;
     console.log('[VoiceRecorder] Starting Tauri recording...');
     await tauriMicRecorder.startRecording();
+    if (session?.aborted) {
+      await effacerLEnregistrement(await tauriMicRecorder.stopRecording());
+      return;
+    }
+    microTauriOuvert.current = true;
     setState('recording');
   }, []);
 
   const stopRecordingTauri = useCallback(async () => {
-    if (!tauriMicRecorder) {
-      return;
-    }
+    if (!tauriMicRecorder || !microTauriOuvert.current) return;
 
+    const session = sessionRef.current?.signal;
+    microTauriOuvert.current = false;
     console.log('[VoiceRecorder] Stopping Tauri recording...');
     const savePath = await tauriMicRecorder.stopRecording();
+    if (session?.aborted) {
+      await effacerLEnregistrement(savePath);
+      return;
+    }
     console.log('[VoiceRecorder] Recording saved at:', savePath);
     setState('processing');
     const controller = new AbortController();
@@ -189,10 +202,8 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
 
       // Send to backend for transcription
       if (controller.signal.aborted) return;
-      const transcript = await api.transcribeAudio(audioBlob, 'recording.wav', controller.signal);
-      console.log('[VoiceRecorder] Transcript received:', transcript?.substring(0, 50));
-
-      if (transcript && onTranscript) {
+      const transcript = await (transcribe ?? api.transcribeAudio)(audioBlob, 'recording.wav', controller.signal);
+      if (!controller.signal.aborted && transcript && onTranscript) {
         onTranscript(transcript);
       }
     } catch (err) {
@@ -208,7 +219,7 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
       }
       setState('idle');
     }
-  }, [onTranscript, onError]);
+  }, [onTranscript, onError, transcribe]);
 
   const startRecordingWeb = useCallback(async () => {
     // Check if getUserMedia is supported
@@ -223,6 +234,7 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
 
     // Request microphone access
     console.log('[VoiceRecorder] Requesting microphone access...');
+    const session = sessionRef.current?.signal;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
@@ -231,6 +243,10 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
         noiseSuppression: true,
       },
     });
+    if (session?.aborted) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
 
     streamRef.current = stream;
     chunksRef.current = [];
@@ -270,6 +286,7 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
     const actualMimeType = mediaRecorder.mimeType || selectedMimeType || 'audio/webm';
 
     mediaRecorder.onstop = async () => {
+      if (session?.aborted) return;
       setState('processing');
       const controller = new AbortController();
       transcriptionControllerRef.current = controller;
@@ -284,10 +301,8 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
         }
 
         if (controller.signal.aborted) return;
-        const transcript = await api.transcribeAudio(audioBlob, 'recording.webm', controller.signal);
-        console.log('[VoiceRecorder] Transcript received:', transcript?.substring(0, 50));
-
-        if (transcript && onTranscript) {
+        const transcript = await (transcribe ?? api.transcribeAudio)(audioBlob, 'recording.webm', controller.signal);
+        if (!controller.signal.aborted && transcript && onTranscript) {
           onTranscript(transcript);
         }
       } catch (err) {
@@ -308,7 +323,7 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
     mediaRecorder.start(100);
     setState('recording');
     console.log('[VoiceRecorder] Recording started');
-  }, [onTranscript, onError]);
+  }, [onTranscript, onError, transcribe]);
 
   const stopRecordingWeb = useCallback(async () => {
     if (mediaRecorderRef.current && state === 'recording') {
@@ -364,12 +379,23 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions = {}): UseVoic
     setState('idle');
   }, []);
 
-  useEffect(() => () => {
-    transcriptionControllerRef.current?.abort();
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
+  useEffect(() => {
+    const session = new AbortController();
+    sessionRef.current = session;
+    return () => {
+      session.abort();
+      transcriptionControllerRef.current?.abort();
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      if (microTauriOuvert.current && tauriMicRecorder) {
+        microTauriOuvert.current = false;
+        void tauriMicRecorder.stopRecording()
+          .then(effacerLEnregistrement)
+          .catch(() => { console.warn('[VoiceRecorder] Le micro n’a pas pu être arrêté.'); });
+      }
+    };
   }, []);
 
   return {

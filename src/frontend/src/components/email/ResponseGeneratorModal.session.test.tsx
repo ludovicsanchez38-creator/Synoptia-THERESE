@@ -4,6 +4,9 @@ import { ResponseGeneratorModal } from './ResponseGeneratorModal';
 import * as api from '../../services/api';
 vi.mock('../../services/api', () => ({ generateEmailResponse: vi.fn() }));
 const generation = vi.mocked(api.generateEmailResponse);
+function lancerGeneration() {
+    fireEvent.click(screen.getByRole('button', { name: 'Générer' }));
+}
 function attente() { let resolve!: (value: {
     draft: string;
 }) => void; const promise = new Promise<{
@@ -16,6 +19,7 @@ describe('Lecture indépendante c16 : génération de réponse, session et résu
     it('témoin sain : un résultat de la session courante devient utilisable', async () => {
         generation.mockResolvedValue({ draft: 'Réponse courante synthétique' } as never);
         render(<ResponseGeneratorModal {...props()}/>);
+        lancerGeneration();
         await waitFor(() => expect(screen.getByRole('textbox', { name: 'Brouillon de réponse' })).toHaveValue('Réponse courante synthétique'));
         expect(screen.getByRole('button', { name: 'Utiliser' })).toBeEnabled();
         expect(generation).toHaveBeenCalledTimes(1);
@@ -25,11 +29,13 @@ describe('Lecture indépendante c16 : génération de réponse, session et résu
         generation.mockReturnValueOnce(ancienne.promise as never);
         const courant = props();
         const vue = render(<ResponseGeneratorModal {...courant}/>);
+        lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(1));
         vue.rerender(<ResponseGeneratorModal {...courant} isOpen={false}/>);
         await act(async () => { ancienne.resolve({ draft: 'Brouillon tardif de la session fermée' }); await ancienne.promise; });
         generation.mockResolvedValueOnce({ draft: 'Réponse fraîche attendue' } as never);
         vue.rerender(<ResponseGeneratorModal {...courant}/>);
+        lancerGeneration();
         console.info('OBSERVÉ après réouverture', { appels: generation.mock.calls.length, brouillon: (screen.getByRole('textbox', { name: 'Brouillon de réponse' }) as HTMLTextAreaElement).value, utiliserDesactive: (screen.getByRole('button', { name: 'Utiliser' }) as HTMLButtonElement).disabled });
         expect(generation).toHaveBeenCalledTimes(2);
     });
@@ -39,9 +45,11 @@ describe('Lecture indépendante c16 : génération de réponse, session et résu
         generation.mockReturnValueOnce(a.promise as never).mockReturnValueOnce(b.promise as never);
         const courant = props();
         const vue = render(<ResponseGeneratorModal {...courant}/>);
+        lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(1));
         vue.rerender(<ResponseGeneratorModal {...courant} isOpen={false}/>);
         vue.rerender(<ResponseGeneratorModal {...courant} messageId="mail-B"/>);
+        lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(2));
         await act(async () => { a.resolve({ draft: 'Texte réservé au message A' }); await a.promise; });
         console.info('OBSERVÉ pendant B', { appelB: generation.mock.calls[1], brouillon: (screen.getByRole('textbox', { name: 'Brouillon de réponse' }) as HTMLTextAreaElement).value, utiliserDesactive: (screen.getByRole('button', { name: 'Utiliser' }) as HTMLButtonElement).disabled });
@@ -55,6 +63,7 @@ it('conserve la provenance après une retouche et la transmet à la composition'
     generation.mockResolvedValue({ draft: 'Texte IA initial', ai_generation_id: 'generation-test' } as never);
     const courant = props();
     render(<ResponseGeneratorModal {...courant}/>);
+    lancerGeneration();
     const champ = await screen.findByRole('textbox', { name: 'Brouillon de réponse' });
     await waitFor(() => expect(champ).toHaveValue('Texte IA initial'));
     fireEvent.change(champ, { target: { value: 'Texte IA retouché' } });

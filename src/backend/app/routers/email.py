@@ -2143,6 +2143,7 @@ async def generate_email_response(
             contact_context=contact_context,
             thread_context=thread_context,
             session=session,
+            intent=request.intent,
         )
     except GenerationImpossible as e:
         # 502 plutôt que 500 : la panne vient du fournisseur de modèle, pas de

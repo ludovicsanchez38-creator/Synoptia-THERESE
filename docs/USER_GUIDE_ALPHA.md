@@ -323,6 +323,8 @@ Ouvre les modules depuis **Espace de travail**. Utilise **Retour** pour retrouve
 
 Les données de ces modules sont sauvegardées sur cet ordinateur.
 
+Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce que je veux répondre**, puis lance la génération et relis le brouillon. La dictée est disponible quand la voix locale est active.
+
 **Générer un devis en PDF**. Ouvre **Devis et factures**, enregistre ton
 brouillon, puis repère le bouton **PDF** sur sa ligne. Les mentions manquantes
 s’affichent près du bouton. Complète celles de l’émetteur dans

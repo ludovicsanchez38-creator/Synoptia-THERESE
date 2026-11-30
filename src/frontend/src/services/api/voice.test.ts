@@ -24,6 +24,7 @@ import {
   setVoiceLocalPreferred,
   synthesizeSpeech,
   transcribeAudio,
+  transcribeLocalAudio,
 } from './voice';
 
 vi.mock('./core', async () => {
@@ -58,6 +59,15 @@ const AUDIO = new Blob(['audio'], { type: 'audio/webm' });
 function calledUrls(): string[] {
   return mockedFetch.mock.calls.map((c) => String(c[0]));
 }
+
+it('la dictée réservée au local ne bascule pas dans le cloud en cas d’erreur', async () => {
+  setVoiceLocalPreferred(false);
+  grantCloudConsent('voice', 'Groq', ['audio']);
+  mockedFetch.mockResolvedValueOnce(new Response('Le modèle local est indisponible.', { status: 503 }));
+
+  await expect(transcribeLocalAudio(AUDIO, 'dictée.webm')).rejects.toThrow('Le modèle local est indisponible.');
+  expect(calledUrls()).toEqual([expect.stringMatching(/\/api\/voice\/local\/transcribe$/)]);
+});
 
 // Le setup global (src/test/setup.ts) mocke localStorage en no-op : on donne
 // ici une vraie sémantique de stockage aux vi.fn(), indispensable pour tester

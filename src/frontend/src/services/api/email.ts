@@ -538,7 +538,8 @@ export async function generateEmailResponse(
   messageId: string,
   accountId: string,
   tone: 'formal' | 'friendly' | 'neutral' = 'formal',
-  length: 'short' | 'medium' | 'detailed' = 'medium'
+  length: 'short' | 'medium' | 'detailed' = 'medium',
+  intent?: string,
 ): Promise<{
   message_id: string;
   draft: string;
@@ -551,7 +552,7 @@ export async function generateEmailResponse(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tone, length }),
+      body: JSON.stringify({ tone, length, intent }),
       timeoutMs: null, // génération LLM de la réponse
     }
   );

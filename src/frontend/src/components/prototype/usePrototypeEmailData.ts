@@ -123,10 +123,11 @@ export function usePrototypeEmailData(enabled = true) {
     messageId: string,
     tone: EmailTone,
     length: EmailLength,
+    ...intention: [string?]
   ) => {
     const accountId = useEmailStore.getState().currentAccountId;
     if (!accountId) throw new Error('Aucun compte email actif.');
-    const result = await generateEmailResponse(messageId, accountId, tone, length);
+    const result = await generateEmailResponse(messageId, accountId, tone, length, ...intention);
     return result.ai_generation_id ? { draft: result.draft, ai_generation_id: result.ai_generation_id } : result.draft;
   }, []);
 

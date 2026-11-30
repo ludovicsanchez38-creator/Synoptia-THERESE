@@ -148,6 +148,7 @@ class GenerateResponseRequest(BaseModel):
 
     tone: str = "formal"  # formal | friendly | neutral
     length: str = "medium"  # short | medium | detailed
+    intent: str | None = None
 
 
 class UpdatePriorityRequest(BaseModel):

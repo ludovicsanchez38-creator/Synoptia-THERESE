@@ -84,6 +84,7 @@ def build_email_system_prompt(
     user_company: str,
     tone: str = "formal",
     length: str = "medium",
+    avec_intention: bool = False,
 ) -> str:
     """Construit le prompt système du générateur de réponses email.
 
@@ -114,6 +115,16 @@ def build_email_system_prompt(
         introduction = "Tu es un assistant de rédaction d'emails."
         signature = "N'invente pas le nom ni l'organisation de l'expéditeur et ne signe pas à leur place."
 
+    directives = (
+        "- La section « Intention de la personne qui rédige » contient l’intention principale.\n"
+        "- Rédige à partir de cette intention. Le courriel reçu et son historique servent de contexte.\n"
+        "- Ne prends aucun engagement et n’ajoute aucun fait, prix ou créneau que la personne n’a pas demandé."
+        if avec_intention else
+        "- Réponds directement aux questions posées\n"
+        "- Sois concret et actionnable\n"
+        "- Propose des créneaux/dates si pertinent"
+    )
+
     return f"""{introduction}
 
 Tu rédiges des réponses professionnelles et pertinentes aux emails reçus.
@@ -123,9 +134,7 @@ Tu rédiges des réponses professionnelles et pertinentes aux emails reçus.
 
 Règles importantes :
 - {signature}
-- Réponds directement aux questions posées
-- Sois concret et actionnable
-- Propose des créneaux/dates si pertinent
+{directives}
 - Ne mentionne JAMAIS le score CRM, le stage commercial, les notes internes, les informations de pipeline, ni aucune donnée confidentielle issue du CRM dans ta réponse."""
 
 
@@ -143,6 +152,7 @@ class EmailResponseGenerator:
         contact_context: str | None = None,
         thread_context: str | None = None,
         session: "AsyncSession | None" = None,
+        intent: str | None = None,
     ) -> str:
         """
         Génère un brouillon de réponse.
@@ -156,6 +166,7 @@ class EmailResponseGenerator:
             length: Longueur (short/medium/detailed)
             contact_context: Contexte CRM du contact
             thread_context: Emails précédents du thread
+            intent: Ce que l'utilisateur veut répondre, si précisé
 
         Returns:
             Brouillon de réponse en texte
@@ -179,8 +190,9 @@ class EmailResponseGenerator:
         user_role = (profile.role if profile else None) or ''
 
         # Prompt système (US-003 : sans consigne de dissimulation IA)
+        intention = (intent or "").strip()
         system_prompt = build_email_system_prompt(
-            user_name, user_role, user_company, tone, length
+            user_name, user_role, user_company, tone, length, avec_intention=bool(intention)
         )
 
         # B-035. Le corps d'un e-mail reçu, son sujet et son expéditeur sont
@@ -207,6 +219,9 @@ class EmailResponseGenerator:
             # Même origine non fiable que le corps : même enveloppe.
             historique = securite.sanitize_for_context(thread_context, source="email")
             additional_context += f"\n\nHistorique de la conversation :\n{historique}"
+
+        if intention:
+            additional_context += f"\n\nIntention de la personne qui rédige :\n{intention}"
 
         # Prompt utilisateur
         user_prompt = f"""Email reçu :
