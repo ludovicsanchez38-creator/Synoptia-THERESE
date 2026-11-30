@@ -96,8 +96,8 @@ def signature_conforme(metadata: dict, developer_id: bool, team: str | None) -> 
         return False
     if not developer_id:
         return bool(metadata["ad_hoc"])
-    return (not metadata["ad_hoc"] and bool(metadata.get("developer_id"))
-            and (not team or metadata.get("team") == team))
+    return (bool(team) and not metadata["ad_hoc"] and bool(metadata.get("developer_id"))
+            and metadata.get("team") == team)
 
 
 def main() -> int:

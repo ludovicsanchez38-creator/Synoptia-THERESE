@@ -329,6 +329,21 @@ class RecetteContractTests(unittest.TestCase):
         self.assertFalse(recette.signature_conforme(dict(signe, hardened_runtime=False), True, "FR8J9247F2"))
         self.assertFalse(recette.signature_conforme(dict(signe, entitlements={}), True, "FR8J9247F2"))
 
+    def test_recette_developer_id_refuse_une_equipe_attendue_absente(self):
+        recette = self._recette()
+        signature = {
+            "display_exit_code": 0,
+            "entitlements_exit_code": 0,
+            "hardened_runtime": True,
+            "entitlements": dict(recette.DROITS_ATTENDUS),
+            "ad_hoc": False,
+            "developer_id": True,
+            "team": "ABCDE12345",
+        }
+        for equipe in (None, ""):
+            with self.subTest(equipe=equipe):
+                self.assertFalse(recette.signature_conforme(signature, True, equipe))
+
 
 if __name__ == '__main__':
     unittest.main()
