@@ -11,6 +11,7 @@
  * injoignable, fin de l'assistant) sont rejoués ici pour vérifier qu'ils
  * n'ont pas bougé.
  */
+import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -125,6 +126,20 @@ describe('Démarrage : la synchronisation des accords ne bloque jamais la mise e
     await act(async () => { await Promise.resolve(); });
     expect(synchro).not.toHaveBeenCalled();
     expect(statut).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('canevas-double')).not.toBeInTheDocument();
+  });
+
+  it('en mode strict, le premier démarrage ne lit ni les accords ni le statut pendant le rechargement du profil', async () => {
+    // Le changement de profil écrit le nouveau marqueur avant la navigation.
+    // Une deuxième séquence engagée sur le document sortant lit alors « inchangé ».
+    isolation.mockReturnValueOnce('switched').mockReturnValue('unchanged');
+    render(<StrictMode><App /></StrictMode>);
+
+    await waitFor(() => expect(isolation).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(synchro).not.toHaveBeenCalled();
+    expect(statut).not.toHaveBeenCalled();
+    expect(isolation).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('canevas-double')).not.toBeInTheDocument();
   });
 

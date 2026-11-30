@@ -123,19 +123,25 @@ function ApplicationBootstrap() {
   useEffect(() => {
     if (!backendReady) return;
 
+    // Le mode strict remet l’effet en place au montage. La séquence périmée
+    // s’arrête avant de lire les accords pendant un changement de profil.
+    let actif = true;
+
     async function initAndCheckOnboarding() {
       // Retry loop : le backend peut mettre un instant à démarrer
       const maxRetries = 5;
-      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      for (let attempt = 1; actif && attempt <= maxRetries; attempt++) {
         try {
           // Récupérer le token de session
           await api.initializeAuth();
+          if (!actif) return;
 
           // B-311/B-312 : le webview Tauri partage son localStorage entre les
           // lancements, meme quand THERESE_DATA_DIR change. Identifier le
           // profil backend avant de monter l'interface ; si le dossier a
           // change, purger les caches metier puis recharger des stores vierges.
           const stats = await api.getStats();
+          if (!actif) return;
           // B-517 : cette exception est déterministe (dossier de données vide ou
           // illisible), un nouvel essai identique ne la résout pas, et démarrer
           // sans cloison mélangerait les données de deux profils. On s'arrête.
@@ -160,18 +166,23 @@ function ApplicationBootstrap() {
           // échouer la tentative entière, relancée cinq fois, puis la
           // vérification de mise en route était sautée.
           const { synchroniserConsentements } = await import('./lib/consentSync');
+          if (!actif) return;
           try {
             await synchroniserConsentements();
           } catch (err) {
-            console.warn('Synchronisation des accords reportée au prochain démarrage :', err);
+            if (actif) console.warn('Synchronisation des accords reportée au prochain démarrage :', err);
           }
+
+          if (!actif) return;
 
           // Vérifier le statut onboarding
           const status = await api.getOnboardingStatus();
+          if (!actif) return;
           setShowOnboarding(!status.completed);
           setCheckingOnboarding(false);
           return;
         } catch (err) {
+          if (!actif) return;
           if (err instanceof AuthentificationNavigateurImpossible) {
             setErreurDAuthentification(err.message);
             return;
@@ -186,12 +197,16 @@ function ApplicationBootstrap() {
 
       // Si toutes les tentatives echouent : NE PAS montrer l'onboarding
       // pour eviter d'ecraser une DB existante (BUG perte de donnees v0.6.2)
+      if (!actif) return;
       console.error('Impossible de verifier le statut onboarding apres 5 tentatives');
       setShowOnboarding(false);
       setCheckingOnboarding(false);
     }
 
-    initAndCheckOnboarding();
+    void initAndCheckOnboarding();
+    return () => {
+      actif = false;
+    };
   }, [backendReady]);
 
   useEffect(() => {
