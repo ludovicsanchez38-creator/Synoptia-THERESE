@@ -67,20 +67,26 @@ if (scenario === 'amorcage-refuse') {
   assert.deepEqual(jetons, ['jeton-initial-factice', 'jeton-renouvele-factice']);
 } else if (scenario === 'interface-arretee') {
   const app = readFileSync(racine + 'App.tsx', 'utf8');
-  const debut = app.indexOf('async function initAndCheckOnboarding()');
-  const fin = app.indexOf('\n    initAndCheckOnboarding();', debut);
-  assert.ok(debut >= 0 && fin > debut, 'Callback réel de démarrage introuvable');
-  const callback = transformer(app.slice(debut, fin));
+  const declaration = app.indexOf('async function initAndCheckOnboarding()');
+  const ouvertureEffet = '  useEffect(() => {\n';
+  const debut = app.lastIndexOf(ouvertureEffet, declaration);
+  const fin = app.indexOf('\n    void initAndCheckOnboarding();', declaration);
+  assert.ok(debut >= 0 && declaration > debut && fin > declaration, 'Callback réel de démarrage introuvable');
+  // Inclure l'état de l'effet qui entoure le rappel exécuté.
+  const callback = transformer(
+    'function testerAmorcage() {\n' + app.slice(debut + ouvertureEffet.length, fin) +
+    '\nreturn initAndCheckOnboarding();\n}',
+  );
   const Refus = core.AuthentificationNavigateurImpossible ?? class extends Error {};
   const erreur = new Refus('Le mode navigateur est indisponible. Ouvrez l’application desktop.');
   const evenements = [];
   const executer = new Function(
-    'api', 'AuthentificationNavigateurImpossible', 'setErreurDAuthentification',
+    'backendReady', 'api', 'AuthentificationNavigateurImpossible', 'setErreurDAuthentification',
     'setShowOnboarding', 'setCheckingOnboarding',
-    callback + '\nreturn initAndCheckOnboarding();',
+    callback + '\nreturn testerAmorcage();',
   );
   await executer(
-    { initializeAuth: async () => { throw erreur; } }, Refus,
+    true, { initializeAuth: async () => { throw erreur; } }, Refus,
     texte => evenements.push(['arret', texte]),
     () => evenements.push(['interface-ouverte']),
     () => evenements.push(['demarrage-termine']),
