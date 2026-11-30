@@ -1,12 +1,18 @@
 """Sépare les identifiants de message IMAP des clés du cache local."""
 
+from collections.abc import Sequence
+
 from app.models.entities import EmailMessage
+from sqlalchemy import literal, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col
+
+_PREFIXE_CACHE_COMPTE = "imap-cache:"
 
 
 def _prefixe_imap(account_id: str) -> str:
-    return f"imap-cache:{account_id}:"
+    return f"{_PREFIXE_CACHE_COMPTE}{account_id}:"
 
 
 def cle_cache_imap(account_id: str, message_id: str) -> str:
@@ -33,6 +39,14 @@ async def lire_message_cache(
     if ancien is not None and ancien.account_id == account_id:
         return ancien
     return None
+
+
+async def brouillons_par_identifiant_distant(session: AsyncSession, message_id: str) -> Sequence[EmailMessage]:
+    """La route Mémoire accepte encore l’identifiant distant quand il désigne un seul brouillon."""
+    cle = literal(_PREFIXE_CACHE_COMPTE) + col(EmailMessage.account_id) + literal(f":{message_id}!")
+    requete = select(EmailMessage).where(col(EmailMessage.id) == cle, col(EmailMessage.is_draft).is_(True)).limit(2)
+    resultat = await session.execute(requete)
+    return list(resultat.scalars())
 
 
 async def inserer_message_imap(session: AsyncSession, nouveau: EmailMessage) -> EmailMessage:

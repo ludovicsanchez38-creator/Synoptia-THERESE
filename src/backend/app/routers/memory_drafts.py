@@ -4,7 +4,7 @@ from typing import Any
 
 from app.models.database import get_session_context
 from app.models.entities import Document, EmailMessage, Invoice
-from app.services.email_cache import identifiant_fournisseur
+from app.services.email_cache import brouillons_par_identifiant_distant, identifiant_fournisseur
 from app.services.memory_cards import date_utc
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import Select, func, literal, select, union_all
@@ -36,6 +36,12 @@ async def brouillons(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, 
 async def mail_local(message_id: str) -> dict[str, Any]:
     async with get_session_context() as session:
         mail = await session.get(EmailMessage, message_id)
+        if mail is None:
+            correspondances = await brouillons_par_identifiant_distant(session, message_id)
+            if len(correspondances) > 1:
+                raise HTTPException(409, 'Plusieurs boîtes ont ce brouillon. Choisis-le dans la liste des brouillons.')
+            if correspondances:
+                mail = correspondances[0]
         if mail is None or not mail.is_draft:
             raise HTTPException(404, 'Brouillon supprimé ou déjà envoyé.')
         return {'id': identifiant_fournisseur(mail), 'account_id': mail.account_id, 'subject': mail.subject or '',
