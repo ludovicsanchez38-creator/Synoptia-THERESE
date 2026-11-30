@@ -2268,9 +2268,13 @@ async def restore_backup(
             ) from exc
 
         # Restore (US-011 : archive complète ; .db legacy = DB seule)
-        from app.services.integration_bot import invalider_integration_apres_perte_des_recus
+        from app.services.integration_bot import (
+            ErreurBot,
+            invalider_integration_apres_perte_des_recus,
+            retablir_integration_apres_retour,
+        )
 
-        invalider_integration_apres_perte_des_recus(data_dir)
+        integration_avant = invalider_integration_apres_perte_des_recus(data_dir)
         try:
             if archive.exists():
                 if not _checkpoint_db():
@@ -2306,8 +2310,15 @@ async def restore_backup(
             safety_finalized = True
             reouverture_reussie = await _rouvrir_la_base_apres_restauration()
             retour_confirme = fichiers_retablis and reouverture_reussie
+            avis_bot = ""
             if retour_confirme:
                 etat_du_retour = RETOUR_ARRIERE_REUSSI
+                if integration_avant is not None:
+                    try:
+                        retablir_integration_apres_retour(data_dir, integration_avant)
+                    except ErreurBot:
+                        logger.exception("Rétablissement de l’accès du Bot en échec")
+                        avis_bot = " Autorise à nouveau THÉRÈSE Bot dans les paramètres."
             elif fichiers_retablis:
                 etat_du_retour = ECHEC_REOUVERTURE_APRES_RETOUR_ARRIERE
             else:
@@ -2327,13 +2338,13 @@ async def restore_backup(
                     # réussir avant de pouvoir dire que l'état est intact.
                     if not retour_confirme:
                         exc.detail = f"{exc.detail.replace(DONNEES_INTACTES, '.')} {etat_du_retour}"
-                    exc.detail += copie + accords
+                    exc.detail += copie + accords + avis_bot
                 raise
             raise HTTPException(
                 status_code=500,
                 detail=(
                     f"{message_pour_ecran(exc, ou='pendant la restauration')} "
-                    f"{etat_du_retour}{copie}{accords}"
+                    f"{etat_du_retour}{copie}{accords}{avis_bot}"
                 ),
             ) from exc
     finally:

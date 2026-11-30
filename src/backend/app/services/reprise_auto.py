@@ -81,11 +81,19 @@ def restaurer_copie(profil: Path, base: Path, identifiant: str) -> Path:
         shutil.copy2(cle, preparation / '.encryption_key')
         os.chmod(preparation / '.encryption_key', 0o600)
     # Si la préparation manque de place ou est illisible, aucun original n'a bougé.
-    from app.services.integration_bot import invalider_integration_apres_perte_des_recus
+    from app.services.integration_bot import (
+        invalider_integration_apres_perte_des_recus,
+        retablir_integration_apres_retour,
+    )
 
-    invalider_integration_apres_perte_des_recus(profil)
-    (profil / TEMOIN).write_text(str(abri), encoding='utf-8')
-    os.chmod(profil / TEMOIN, 0o600)
+    integration_avant = invalider_integration_apres_perte_des_recus(profil)
+    try:
+        (profil / TEMOIN).write_text(str(abri), encoding='utf-8')
+        os.chmod(profil / TEMOIN, 0o600)
+    except OSError:
+        if integration_avant is not None:
+            retablir_integration_apres_retour(profil, integration_avant)
+        raise
     for chemin, nom in [
         (base, 'therese.db'),
         (Path(str(base) + '-wal'), 'therese.db-wal'),

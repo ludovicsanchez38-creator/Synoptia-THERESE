@@ -100,10 +100,10 @@ def lire_integration(profil_id: str | None) -> IntegrationBot | None:
     return integration if integration.profil_id == profil_id else None
 
 
-def _enregistrer_integration(chemin: Path, integration: IntegrationBot) -> None:
+def _ecrire_integration(chemin: Path, contenu: bytes) -> None:
     try:
         with NamedTemporaryFile(dir=chemin.parent, prefix=".integration-bot-", delete=False) as fichier:
-            fichier.write(integration.model_dump_json().encode("utf-8"))
+            fichier.write(contenu)
             fichier.flush()
             os.fsync(fichier.fileno())
         os.replace(fichier.name, chemin)
@@ -112,16 +112,26 @@ def _enregistrer_integration(chemin: Path, integration: IntegrationBot) -> None:
 
 
 def enregistrer_integration(integration: IntegrationBot) -> None:
-    _enregistrer_integration(_chemin_integration(), integration)
+    _ecrire_integration(_chemin_integration(), integration.model_dump_json().encode("utf-8"))
 
 
-def invalider_integration_apres_perte_des_recus(dossier: Path) -> None:
-    """Empêcher un rejeu quand une restauration peut remonter avant son reçu."""
+def invalider_integration_apres_perte_des_recus(dossier: Path) -> bytes | None:
+    """Révoque l’accès et garde son état pour un éventuel retour confirmé."""
     chemin = dossier / FICHIER_INTEGRATION
-    if chemin.exists():
-        _enregistrer_integration(chemin, IntegrationBot(
-            id=str(uuid4()), profil_id="", empreinte=None, portees=[],
-        ))
+    try:
+        etat = chemin.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise ErreurBot(503, "BOT_INDISPONIBLE", "Le stockage du pont Bot est indisponible.") from None
+    invalidee = IntegrationBot(id=str(uuid4()), profil_id="", empreinte=None, portees=[])
+    _ecrire_integration(chemin, invalidee.model_dump_json().encode("utf-8"))
+    return etat
+
+
+def retablir_integration_apres_retour(dossier: Path, etat: bytes) -> None:
+    """Remet l’accès avant de rouvrir les API après un retour confirmé."""
+    _ecrire_integration(dossier / FICHIER_INTEGRATION, etat)
 
 
 def delivrer_jeton(
