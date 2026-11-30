@@ -305,6 +305,8 @@ async def get_status():
 # ============================================================
 
 
+# Versions npm vérifiées sur le registre public le 30/11/2026.
+# Un préréglage npx n'entre ici que si son exécutable existe à la version indiquée.
 PRESET_SERVERS = [
     # ============================================================
     # Essentiels - Sans API Key
@@ -317,7 +319,7 @@ PRESET_SERVERS = [
         "risk_level": "medium",
         "risk_warning": "Peut lire et modifier tous les fichiers du dossier de travail",
         "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-filesystem", "{WORKING_DIRECTORY}"],
+        "args": ["-y", "@modelcontextprotocol/server-filesystem@2.4.1", "{WORKING_DIRECTORY}"],
     },
     {
         "id": "fetch",
@@ -341,37 +343,6 @@ PRESET_SERVERS = [
     # Productivite
     # ============================================================
     {
-        "id": "google-workspace",
-        "name": "Google Workspace",
-        "description": "Gmail, Drive, Calendar, Docs, Sheets",
-        "category": "productivite",
-        "url": "https://workspace.google.com",
-        "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-google-workspace"],
-        "env_required": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
-    },
-    {
-        "id": "notion",
-        "name": "Notion",
-        "description": "Bases de données, pages, knowledge management",
-        "category": "productivite",
-        "popular": True,
-        "url": "https://notion.so",
-        "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-notion"],
-        "env_required": ["NOTION_API_KEY"],
-    },
-    {
-        "id": "airtable",
-        "name": "Airtable",
-        "description": "Bases de données, CRM, gestion de projets",
-        "category": "productivite",
-        "url": "https://airtable.com",
-        "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-airtable"],
-        "env_required": ["AIRTABLE_API_KEY"],
-    },
-    {
         "id": "todoist",
         "name": "Todoist",
         "description": "Gestion de tâches, projets, deadlines",
@@ -379,7 +350,7 @@ PRESET_SERVERS = [
         "popular": True,
         "url": "https://todoist.com",
         "command": "npx",
-        "args": ["-y", "todoist-mcp-server"],
+        "args": ["-y", "todoist-mcp-server@1.0.7"],
         "env_required": ["TODOIST_API_KEY"],
     },
     {
@@ -389,7 +360,7 @@ PRESET_SERVERS = [
         "category": "productivite",
         "url": "https://trello.com",
         "command": "npx",
-        "args": ["-y", "trello-mcp-server"],
+        "args": ["-y", "trello-mcp-server@0.0.4"],
         "env_required": ["TRELLO_API_KEY", "TRELLO_TOKEN"],
     },
 
@@ -404,7 +375,7 @@ PRESET_SERVERS = [
         "popular": True,
         "url": "https://brave.com/search/api/",
         "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-brave-search"],
+        "args": ["-y", "@modelcontextprotocol/server-brave-search@0.6.2"],
         "env_required": ["BRAVE_API_KEY"],
     },
     {
@@ -414,23 +385,8 @@ PRESET_SERVERS = [
         "category": "recherche",
         "url": "https://perplexity.ai",
         "command": "npx",
-        "args": ["-y", "@jschuller/perplexity-mcp"],
+        "args": ["-y", "@jschuller/perplexity-mcp@3.0.0"],
         "env_required": ["PERPLEXITY_API_KEY"],
-    },
-
-    # ============================================================
-    # Marketing
-    # ============================================================
-    {
-        "id": "brevo",
-        "name": "Brevo",
-        "description": "Email marketing, campagnes, contacts (ex-Sendinblue)",
-        "category": "marketing",
-        "popular": True,
-        "url": "https://brevo.com",
-        "command": "npx",
-        "args": ["-y", "@richardbaxterseo/brevo-mcp-server"],
-        "env_required": ["BREVO_API_KEY"],
     },
 
     # ============================================================
@@ -444,7 +400,7 @@ PRESET_SERVERS = [
         "popular": True,
         "url": "https://hubspot.com",
         "command": "npx",
-        "args": ["-y", "@hubspot/mcp-server"],
+        "args": ["-y", "@hubspot/mcp-server@0.4.0"],
         "env_required": ["HUBSPOT_ACCESS_TOKEN"],
     },
     {
@@ -454,7 +410,7 @@ PRESET_SERVERS = [
         "category": "crm",
         "url": "https://pipedrive.com",
         "command": "npx",
-        "args": ["-y", "@iamsamuelfraga/mcp-pipedrive"],
+        "args": ["-y", "@iamsamuelfraga/mcp-pipedrive@2.3.0"],
         "env_required": ["PIPEDRIVE_API_TOKEN"],
     },
 
@@ -471,7 +427,7 @@ PRESET_SERVERS = [
         "risk_level": "high",
         "risk_warning": "Accès aux paiements et données financières. Peut créer des factures et des liens de paiement.",
         "command": "npx",
-        "args": ["-y", "@stripe/mcp", "--tools=all"],
+        "args": ["-y", "@stripe/mcp@0.3.4", "--tools=all"],
         "env_required": ["STRIPE_API_KEY"],
     },
 
@@ -487,7 +443,7 @@ PRESET_SERVERS = [
         "risk_level": "medium",
         "risk_warning": "Peut envoyer des messages WhatsApp en ton nom",
         "command": "npx",
-        "args": ["-y", "whatsapp-business-mcp-server"],
+        "args": ["-y", "whatsapp-business-mcp-server@1.1.0"],
         "env_required": ["WHATSAPP_API_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_BUSINESS_ACCOUNT_ID"],
     },
 
@@ -500,7 +456,7 @@ PRESET_SERVERS = [
         "description": "Raisonnement structuré, étape par étape",
         "category": "avance",
         "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"],
+        "args": ["-y", "@modelcontextprotocol/server-sequential-thinking@2.2.0"],
     },
     {
         "id": "slack",
@@ -508,7 +464,7 @@ PRESET_SERVERS = [
         "description": "Envoyer des messages, lire des channels",
         "category": "avance",
         "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-slack"],
+        "args": ["-y", "@modelcontextprotocol/server-slack@2025.4.25"],
         "env_required": ["SLACK_BOT_TOKEN"],
     },
     {
@@ -519,7 +475,7 @@ PRESET_SERVERS = [
         "risk_level": "high",
         "risk_warning": "Peut exécuter des actions dans un navigateur (cliquer, remplir des formulaires, télécharger)",
         "command": "npx",
-        "args": ["-y", "@playwright/mcp", "--headless"],
+        "args": ["-y", "@playwright/mcp@0.0.86", "--headless"],
     },
 ]
 
