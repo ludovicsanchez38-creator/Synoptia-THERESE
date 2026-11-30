@@ -76,10 +76,28 @@ def signature(path: Path, output: Path, name: str) -> dict:
         "entitlements_exit_code": entitlement.returncode,
         "hardened_runtime": bool(re.search(r"flags=.*\(.*runtime.*\)", flags.stdout + flags.stderr)),
         "ad_hoc": "Signature=adhoc" in flags.stdout + flags.stderr,
+        "developer_id": "Authority=Developer ID Application:" in flags.stdout + flags.stderr,
+        "team": (re.search(r"^TeamIdentifier=(\S+)$", flags.stdout + flags.stderr, re.M) or [None, None])[1],
         "entitlements": entitlements,
         "proofs": [{"path": str(p), "sha256": sha256(p)}
                    for p in (flags_path, plist_path, errors)],
     }
+
+
+def signature_conforme(metadata: dict, developer_id: bool, team: str | None) -> bool:
+    """Contrat de la signature effective d'un exécutable du bundle.
+
+    Sans secrets Apple : signature ad hoc. Avec Developer ID (MACOS_NOTARIZE=true) :
+    jamais ad hoc, autorité Developer ID Application et Team ID attendue (30/11/2026 :
+    la recette exigeait encore ad hoc et refusait le premier build signé SYNOPTIA).
+    """
+    if (metadata["display_exit_code"] != 0 or metadata["entitlements_exit_code"] != 0
+            or not metadata["hardened_runtime"] or metadata["entitlements"] != DROITS_ATTENDUS):
+        return False
+    if not developer_id:
+        return bool(metadata["ad_hoc"])
+    return (not metadata["ad_hoc"] and bool(metadata.get("developer_id"))
+            and (not team or metadata.get("team") == team))
 
 
 def main() -> int:
@@ -236,10 +254,11 @@ def main() -> int:
             for name in ("database", "qdrant"):
                 if services.get("services", {}).get(name, {}).get("available") is not True:
                     raise RuntimeError(f"service {name} indisponible")
+            developer_id = os.environ.get("MACOS_NOTARIZE") == "true"
+            team = (os.environ.get("MACOS_SIGNING_TEAM_ID") or "").strip() or None
+            receipt["signature_attendue"] = "developer-id" if developer_id else "ad-hoc"
             for metadata in receipt["signatures"]:
-                if (metadata["display_exit_code"] != 0 or metadata["entitlements_exit_code"] != 0
-                        or not metadata["hardened_runtime"] or not metadata["ad_hoc"]
-                        or metadata["entitlements"] != DROITS_ATTENDUS):
+                if not signature_conforme(metadata, developer_id, team):
                     raise RuntimeError(f"signature effective hors contrat : {metadata['path']}")
             receipt["checks"] = ["listener possédé", "version exacte", "DB disponible", "Qdrant disponible",
                                  "hardened runtime sidecar et GUI", "droits exacts : library-validation et micro"]
