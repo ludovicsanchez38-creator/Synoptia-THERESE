@@ -243,6 +243,9 @@ export function EventForm() {
           if (allDay) {
             request.start_date = startDate;
             request.end_date = endDate;
+            if (selectedCalendar?.provider === 'microsoft') {
+              request.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            }
           } else {
             request.start_datetime = `${startDate}T${startTime}:00`;
             request.end_datetime = `${endDate}T${endTime}:00`;
@@ -274,6 +277,9 @@ export function EventForm() {
           if (allDay) {
             request.start_date = startDate;
             request.end_date = endDate;
+            if (selectedCalendar?.provider === 'microsoft') {
+              request.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            }
           } else {
             request.start_datetime = `${startDate}T${startTime}:00`;
             request.end_datetime = `${endDate}T${endTime}:00`;

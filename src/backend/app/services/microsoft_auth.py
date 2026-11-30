@@ -30,10 +30,13 @@ MICROSOFT_REDIRECT_URI = f"http://localhost:17293{MICROSOFT_CALLBACK_PATH}"
 _LOGIN = "https://login.microsoftonline.com/common/oauth2/v2.0"
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 PORTEES_COURRIER = frozenset({"mail.readwrite", "mail.send"})
-_SCOPES = ("User.Read", "offline_access", "Mail.ReadWrite", "Mail.Send")
+PORTEES_AGENDA = frozenset({"calendars.readwrite"})
+_SCOPES_COURRIER = ("User.Read", "offline_access", "Mail.ReadWrite", "Mail.Send")
+_SCOPES = (*_SCOPES_COURRIER, "Calendars.ReadWrite")
 _DUREE_FLUX = 600
 _MARGE_JETON = timedelta(seconds=120)
 _RECONNECTER = "La session Microsoft a expiré. Reconnecte ton compte dans Configuration Email."
+RECONNECTER_AGENDA = "Reconnecte ton compte Microsoft pour autoriser l’accès à l’agenda."
 RECONNECTER_COURRIER = "Reconnecte ton compte Microsoft pour autoriser l’accès au courrier."
 _INDISPONIBLE = "Microsoft ne répond pas pour le moment. Réessaie dans un instant."
 _ETAT_INVALIDE = "Cette tentative Microsoft a expiré ou a déjà été traitée. Recommence dans THÉRÈSE."
@@ -215,9 +218,10 @@ async def ensure_microsoft_access_token(
     if account.provider != MICROSOFT_PROVIDER:
         raise HTTPException(404, "Compte Microsoft introuvable.")
 
+    reconnexion = RECONNECTER_AGENDA if portees == PORTEES_AGENDA else RECONNECTER_COURRIER
     for _ in range(2):
         if portees and not a_les_portees_microsoft(account, portees):
-            raise HTTPException(401, RECONNECTER_COURRIER)
+            raise HTTPException(401, reconnexion)
         ancien_acces = account.access_token
         if ancien_acces and account.token_expiry and _maintenant() < account.token_expiry - _MARGE_JETON:
             jeton: str = decrypt_value(ancien_acces)
@@ -226,16 +230,22 @@ async def ensure_microsoft_access_token(
         if not account.refresh_token or not account.client_id:
             raise HTTPException(401, _RECONNECTER)
         courrier = a_les_portees_microsoft(account, PORTEES_COURRIER)
+        agenda = a_les_portees_microsoft(account, PORTEES_AGENDA)
+        autorisees = _SCOPES if agenda else _SCOPES_COURRIER
         jetons = await _echanger({
             "client_id": decrypt_value(account.client_id),
             "grant_type": "refresh_token",
             "refresh_token": decrypt_value(account.refresh_token),
-            **({"scope": " ".join(_SCOPES)} if courrier else {}),
+            **({"scope": " ".join(autorisees)} if courrier or agenda else {}),
         })
-        if courrier and not _normaliser_portees_graph(jetons.portees) >= PORTEES_COURRIER:
+        obtenues = _normaliser_portees_graph(jetons.portees)
+        if courrier and not obtenues >= PORTEES_COURRIER:
             raise HTTPException(401, RECONNECTER_COURRIER)
+        if not portees <= obtenues:
+            raise HTTPException(401, reconnexion)
         valeurs = {
             "access_token": encrypt_value(jetons.acces),
+            "scopes": json.dumps(jetons.portees),
             "token_expiry": _maintenant() + timedelta(seconds=jetons.duree),
             "updated_at": _maintenant(),
         }

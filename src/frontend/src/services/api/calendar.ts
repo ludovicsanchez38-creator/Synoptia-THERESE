@@ -1,7 +1,7 @@
 /**
  * THÉRÈSE v2 - Calendar API Module
  *
- * Gestion Google Calendar - calendriers, événements et synchronisation.
+ * Agendas, événements et synchronisation.
  */
 
 import { API_BASE, apiFetch } from './core';
@@ -13,7 +13,7 @@ export interface Calendar {
   description: string | null;
   timezone: string;
   primary: boolean;
-  provider: 'local' | 'google' | 'caldav' | string;
+  provider: 'local' | 'google' | 'caldav' | 'microsoft' | string;
   synced_at: string | null;
 }
 

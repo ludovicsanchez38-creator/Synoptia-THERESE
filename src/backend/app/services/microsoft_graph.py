@@ -43,6 +43,8 @@ class MicrosoftGraph:
             raise HTTPException(403, "Microsoft refuse cet accès. Vérifie les autorisations du compte avec ton administrateur.")
         if statut == 404:
             raise HTTPException(404, "Cet élément est introuvable dans le compte Microsoft sélectionné.")
+        if statut == 412:
+            raise HTTPException(412, "Cet élément Microsoft a été modifié ailleurs.")
         if statut == 413:
             raise HTTPException(413, "Ce message dépasse la limite de taille de cette boîte Microsoft.")
         if statut == 429:
@@ -80,10 +82,16 @@ class MicrosoftGraph:
         corps: dict[str, Any] | None = None,
         page: str | None = None,
         envoi: bool = False,
+        preference: str | None = None,
+        version: str | None = None,
     ) -> httpx.Response:
         url = self.lien_de_page(page) if page else f"{GRAPH_BASE}{chemin}"
         client = await get_http_client()
         entetes = {"Authorization": f"Bearer {self._jeton}", "Prefer": 'IdType="ImmutableId"'}
+        if preference:
+            entetes["Prefer"] += f", {preference}"
+        if version:
+            entetes["If-Match"] = version
         try:
             resultat: httpx.Response = await client.request(
                 methode, url, headers=entetes, params=params, json=corps,

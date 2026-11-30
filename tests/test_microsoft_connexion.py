@@ -111,7 +111,9 @@ async def test_connexion_pkce_stockage_chiffre_et_retour_unique(api_locale, micr
     assert query["response_type"] == ["code"]
     assert query["response_mode"] == ["form_post"]
     assert query["code_challenge_method"] == ["S256"]
-    assert set(query["scope"][0].split()) == {"User.Read", "offline_access", "Mail.ReadWrite", "Mail.Send"}
+    assert set(query["scope"][0].split()) == {
+        "User.Read", "offline_access", "Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite",
+    }
     assert (await suivre(client, flux["state"])).json() == {"status": "pending"}
     assert (await client.post(f"{BASE}/flow-status", json={"state": flux["state"]})).status_code == 401
 

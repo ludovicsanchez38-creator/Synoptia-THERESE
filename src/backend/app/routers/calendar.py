@@ -34,6 +34,8 @@ from app.models.schemas_calendar import (
 )
 from app.routers.email import ensure_valid_access_token
 from app.services.calendar.base_provider import (
+    CalendarDTO,
+    CalendarEventDTO,
     ConflitDeVersion,
     allday_end_from_wire,
     allday_end_to_wire,
@@ -42,6 +44,7 @@ from app.services.calendar.base_provider import (
 from app.services.calendar.caldav_provider import fenetre_caldav_par_defaut
 from app.services.calendar.provider_factory import (
     get_calendar_provider,
+    get_microsoft_calendar_provider,
     list_caldav_presets,
     test_caldav_connection,
 )
@@ -49,8 +52,10 @@ from app.services.calendar_service import CalendarService
 from app.services.civil_time import instant_pour_ecran as _instant_pour_ecran
 from app.services.encryption import decrypt_value, encrypt_value, is_value_encrypted
 from app.services.error_handler import message_pour_ecran
+from app.services.microsoft_auth import MICROSOFT_PROVIDER
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -71,12 +76,13 @@ async def _collecter_pages_evenements(
     """Enchaîne les jetons jusqu'à épuisement, ou avoue le plafond."""
     collected: list[TPage] = []
     token: str | None = None
+    visites: set[str] = set()
     while True:
         items, next_token = await fetch_page(token)
         collected.extend(items)
-        if not next_token:
-            return collected
-        if len(collected) >= PLAFOND_EVENEMENTS_FENETRE:
+        if len(collected) > PLAFOND_EVENEMENTS_FENETRE or (
+            len(collected) == PLAFOND_EVENEMENTS_FENETRE and next_token
+        ):
             raise HTTPException(
                 status_code=409,
                 detail=(
@@ -84,6 +90,11 @@ async def _collecter_pages_evenements(
                     f"(plus de {PLAFOND_EVENEMENTS_FENETRE}). Affine la vue."
                 ),
             )
+        if not next_token:
+            return collected
+        if next_token in visites:
+            raise HTTPException(502, "La synchronisation a reçu la même page d’événements plusieurs fois.")
+        visites.add(next_token)
         token = next_token
 
 
@@ -178,6 +189,11 @@ async def _get_provider_for_calendar(
             provider_type="google",
             access_token=access_token,
         )
+    elif calendar.provider == MICROSOFT_PROVIDER:
+        account = await session.get(EmailAccount, calendar.account_id)
+        if account is None:
+            raise HTTPException(404, "Compte de l’agenda Microsoft introuvable.")
+        return await get_microsoft_calendar_provider(account, session)
     elif calendar.provider == "caldav":
         return get_calendar_provider(
             provider_type="caldav",
@@ -205,7 +221,7 @@ _CREATION_CALENDRIER_PAR_DEFAUT = asyncio.Lock()
 @router.get("/calendars")
 async def list_calendars(
     account_id: str | None = Query(None, description="Email account ID (optional for local calendars)"),
-    provider: str | None = Query(None, description="Filter by provider: local, google, caldav"),
+    provider: str | None = Query(None, description="Filter by provider: local, google, caldav, microsoft"),
     create_default: bool = Query(True, description="Create the default local calendar when none exists"),
     session: AsyncSession = Depends(get_session),
 ) -> list[CalendarResponse]:
@@ -225,6 +241,18 @@ async def list_calendars(
     if account_id:
         account = await session.get(EmailAccount, account_id)
         if account:
+            if account.provider == MICROSOFT_PROVIDER:
+                if provider not in (None, "local", "caldav", MICROSOFT_PROVIDER):
+                    return []
+                agendas = []
+                if provider in (None, MICROSOFT_PROVIDER):
+                    agendas = await _lister_agendas_microsoft(account, session)
+                if provider != MICROSOFT_PROVIDER:
+                    autres = select(Calendar).where(Calendar.provider.in_(("local", "caldav")))
+                    if provider:
+                        autres = autres.where(Calendar.provider == provider)
+                    agendas.extend((await session.execute(autres)).scalars().all())
+                return [_reponse_calendrier(calendrier) for calendrier in agendas]
             is_google = (
                 account.provider in ("gmail", "google")
                 or (account.access_token and account.refresh_token)
@@ -272,6 +300,8 @@ async def list_calendars(
         statement = statement.where(Calendar.provider == provider)
     # On ne filtre par account_id que pour un vrai compte Google : sinon on
     # exclurait les calendriers locaux (account_id NULL) du repli IMAP (BUG-120).
+    if non_google_account:
+        statement = statement.where(Calendar.provider != MICROSOFT_PROVIDER)
     if account_id and not non_google_account:
         statement = statement.where(Calendar.account_id == account_id)
 
@@ -431,6 +461,55 @@ async def _list_google_calendars(
         raise HTTPException(status_code=500, detail=message_pour_ecran(e))
 
 
+def _reponse_calendrier(calendrier: Calendar) -> CalendarResponse:
+    return CalendarResponse(
+        id=calendrier.id, account_id=calendrier.account_id, summary=calendrier.summary,
+        description=calendrier.description, timezone=calendrier.timezone,
+        primary=calendrier.primary, provider=calendrier.provider,
+        synced_at=calendrier.synced_at.isoformat() if calendrier.synced_at else None,
+    )
+
+
+_PREFIXE_AGENDA_MICROSOFT = "microsoft-"
+
+
+async def _memoriser_agendas_microsoft(
+    compte: str, agendas: list[CalendarDTO], session: AsyncSession,
+) -> list[Calendar]:
+    """La même identité Graph peut apparaître dans deux comptes locaux."""
+    copies = []
+    for agenda in agendas:
+        identifiant = uuid.uuid5(uuid.NAMESPACE_URL, f"agenda-microsoft/{compte}/{agenda.id}")
+        valeurs: dict[str, Any] = {
+            "id": f"{_PREFIXE_AGENDA_MICROSOFT}{identifiant}",
+            "account_id": compte, "provider": MICROSOFT_PROVIDER, "remote_id": agenda.id,
+            "summary": agenda.name, "primary": agenda.is_primary, "timezone": agenda.timezone,
+            "synced_at": datetime.now(UTC),
+        }
+        ajout = insert(Calendar).values(**valeurs)
+        await session.execute(ajout.on_conflict_do_update(index_elements=["id"], set_=valeurs))
+        copies.append(Calendar(**valeurs))
+    await session.commit()
+    return copies
+
+
+async def _lister_agendas_microsoft(account: EmailAccount, session: AsyncSession) -> list[Calendar]:
+    fournisseur = await get_microsoft_calendar_provider(account, session)
+    return await _memoriser_agendas_microsoft(account.id, await fournisseur.list_calendars(), session)
+
+
+def _agenda_microsoft_pour_evenements(
+    calendrier: Calendar | None, calendrier_id: str, compte_id: str | None,
+) -> Calendar | None:
+    if calendrier and calendrier.provider == MICROSOFT_PROVIDER:
+        if not compte_id or calendrier.account_id != compte_id:
+            raise HTTPException(404, "Agenda Microsoft introuvable pour ce compte.")
+        return calendrier
+    if calendrier is None and calendrier_id.startswith(_PREFIXE_AGENDA_MICROSOFT):
+        raise HTTPException(404, "Agenda Microsoft introuvable. Actualise la liste des agendas.")
+    return None
+
+
 @router.get("/calendars/{calendar_id}")
 async def get_calendar(
     calendar_id: str,
@@ -538,6 +617,15 @@ async def create_calendar(
             synced_at=datetime.now(UTC).isoformat(),
         )
 
+    elif type_fournisseur == MICROSOFT_PROVIDER:
+        compte_microsoft = await session.get(EmailAccount, compte) if compte else None
+        if compte_microsoft is None or compte_microsoft.provider != MICROSOFT_PROVIDER:
+            raise HTTPException(404, "Compte Microsoft introuvable.")
+        fournisseur = await get_microsoft_calendar_provider(compte_microsoft, session)
+        agenda = await fournisseur.create_calendar(nom)
+        copie, = await _memoriser_agendas_microsoft(compte_microsoft.id, [agenda], session)
+        return _reponse_calendrier(copie)
+
     elif type_fournisseur == "google":
         if not compte:
             raise HTTPException(status_code=400, detail="account_id requis pour Google Calendar")
@@ -607,6 +695,12 @@ async def delete_calendar(
     calendar = await session.get(Calendar, calendar_id)
     if not calendar or calendar.account_id != account_id:
         raise HTTPException(status_code=404, detail="Calendar not found")
+
+    if calendar.provider == MICROSOFT_PROVIDER:
+        if calendar.primary:
+            raise HTTPException(400, "L’agenda Outlook principal ne peut pas être supprimé.")
+        fournisseur = await _get_provider_for_calendar(calendar, session)
+        await fournisseur.delete_calendar(_id_calendrier_fournisseur(calendar))
 
     if calendar.provider != "google":
         # Un calendrier local vit dans cette base : la ligne EST le calendrier.
@@ -805,6 +899,9 @@ async def list_events(
     if calendar is None and calendar_id == "primary" and not account_id:
         calendar = await _agenda_principal_local(session)
 
+    outlook = _agenda_microsoft_pour_evenements(calendar, calendar_id, account_id)
+    if outlook:
+        return await _list_events_provider(outlook, session, time_min, time_max, max_results)
     if calendar and calendar.provider in ("local", "caldav"):
         return await _list_events_provider(calendar, session, time_min, time_max, max_results)
     else:
@@ -827,11 +924,13 @@ async def list_events(
 
 
 def _id_calendrier_fournisseur(calendar: Calendar) -> str:
-    """Le calendrier SQL garde son UUID, DAV reçoit son identifiant distant."""
-    return str((calendar.remote_id or calendar.id) if calendar.provider == "caldav" else calendar.id)
+    """Le fournisseur distant reçoit son identifiant, l’écran garde la clé SQL."""
+    if calendar.provider in ("caldav", MICROSOFT_PROVIDER):
+        return str(calendar.remote_id or calendar.id)
+    return str(calendar.id)
 
 
-def _actualiser_copie_caldav(copie: CalendarEvent, evt: Any, calendar: Calendar) -> None:
+def _actualiser_copie_distante(copie: CalendarEvent, evt: CalendarEventDTO, calendar: Calendar) -> None:
     """Actualise le miroir sans toucher au blocage, qui reste local."""
     copie.summary, copie.description, copie.location = evt.summary, evt.description, evt.location
     copie.all_day, copie.status = evt.all_day, evt.status
@@ -844,6 +943,29 @@ def _actualiser_copie_caldav(copie: CalendarEvent, evt: Any, calendar: Calendar)
     copie.synced_at = datetime.now(UTC)
 
 
+async def _memoriser_evenement_distant(
+    calendrier: Calendar, evenement: CalendarEventDTO, session: AsyncSession,
+) -> CalendarEvent:
+    identifiant = _id_evenement_importe(calendrier.id, evenement.id)
+    if calendrier.provider == MICROSOFT_PROVIDER:
+        copie = CalendarEvent(id=identifiant, calendar_id=calendrier.id, summary=evenement.summary)
+        _actualiser_copie_distante(copie, evenement, calendrier)
+        valeurs = copie.model_dump(exclude={"blocage", "project_id"})
+        ajout = insert(CalendarEvent).values(**valeurs)
+        requete = (
+            ajout.on_conflict_do_update(index_elements=["id"], set_=valeurs)
+            .returning(CalendarEvent)
+            .execution_options(populate_existing=True)
+        )
+        return (await session.execute(requete)).scalar_one()
+    copie = await session.get(CalendarEvent, identifiant)
+    if copie is None:
+        copie = CalendarEvent(id=identifiant, calendar_id=calendrier.id, summary=evenement.summary)
+    _actualiser_copie_distante(copie, evenement, calendrier)
+    session.add(copie)
+    return copie
+
+
 async def _list_events_provider(
     calendar: Calendar,
     session: AsyncSession,
@@ -851,7 +973,7 @@ async def _list_events_provider(
     time_max: str | None,
     max_results: int,
 ) -> list[CalendarEventResponse]:
-    """List events via abstract CalendarProvider (local or CalDAV)."""
+    """Liste les événements via CalendarProvider et actualise les miroirs distants."""
     provider = await _get_provider_for_calendar(calendar, session)
     # L'UUID SQL est une identité locale ; CalDAV cherche son id/URL distant.
     provider_calendar_id = _id_calendrier_fournisseur(calendar)
@@ -913,9 +1035,9 @@ async def _list_events_provider(
             await session.commit()
         raise
 
-    blocages_caldav: dict[str, str | None] = {}
-    if calendar.provider == "caldav":
-        # Cache local cloisonné par calendrier, sans collision entre UID DAV.
+    blocages_distants: dict[str, str | None] = {}
+    if calendar.provider in ("caldav", MICROSOFT_PROVIDER):
+        # Cache local cloisonné par calendrier, même quand les ID distants se recouvrent.
         # synced_at n'est posé qu'après une vraie lecture d'événements.
         if dt_min is not None and dt_max is not None:
             debut_cache = _heure_murale_paris(dt_min.isoformat(), calendar.timezone)
@@ -930,13 +1052,8 @@ async def _list_events_provider(
                 if ancienne.id not in presents:
                     await session.delete(ancienne)
         for evt in events_dto:
-            identifiant = _id_evenement_importe(calendar.id, evt.id)
-            copie = await session.get(CalendarEvent, identifiant)
-            if copie is None:
-                copie = CalendarEvent(id=identifiant, calendar_id=calendar.id, summary=evt.summary)
-            _actualiser_copie_caldav(copie, evt, calendar)
-            blocages_caldav[evt.id] = copie.blocage
-            session.add(copie)
+            copie = await _memoriser_evenement_distant(calendar, evt, session)
+            blocages_distants[evt.id] = copie.blocage
         calendar.sync_status, calendar.last_sync_error = "idle", None
         calendar.synced_at = datetime.now(UTC)
         session.add(calendar)
@@ -959,7 +1076,7 @@ async def _list_events_provider(
             recurrence=evt.recurrence,
             recurring_event_id=evt.recurring_event_id,
             status=evt.status,
-            blocage=blocages_caldav.get(evt.id) if calendar.provider == "caldav" else getattr(evt, "blocage", None),
+            blocage=blocages_distants.get(evt.id, getattr(evt, "blocage", None)),
             synced_at=datetime.now(UTC).isoformat(),
         )
         for evt in events_dto
@@ -1117,7 +1234,7 @@ async def _list_events_google(
 async def _evenement_en_cache(
     session: AsyncSession, event_id: str, calendar_id: str | None, account_id: str | None,
 ) -> CalendarEvent | None:
-    """Résout l'UID DAV dans le bon calendrier, sans croiser les comptes."""
+    """Résout l’identifiant distant dans le bon calendrier et le bon compte."""
     def autorise(calendrier: Calendar | None) -> bool:
         return bool(
             calendrier is not None
@@ -1129,7 +1246,7 @@ async def _evenement_en_cache(
         calendrier = await session.get(Calendar, calendar_id)
         if calendrier is None or not autorise(calendrier):
             return None
-        if calendrier.provider == "caldav":
+        if calendrier.provider in ("caldav", MICROSOFT_PROVIDER):
             copie = await session.get(CalendarEvent, _id_evenement_importe(calendar_id, event_id))
             if copie and copie.calendar_id == calendar_id:
                 return copie
@@ -1167,6 +1284,14 @@ async def get_event(
     n'importe quel événement, y compris celui d'un autre compte connecté. La
     route voisine `GET /calendars/{id}` refusait déjà ce croisement.
     """
+    calendrier = await session.get(Calendar, calendar_id)
+    outlook = _agenda_microsoft_pour_evenements(calendrier, calendar_id, account_id)
+    if outlook:
+        fournisseur = await _get_provider_for_calendar(outlook, session)
+        evt = await fournisseur.get_event(_id_calendrier_fournisseur(outlook), event_id)
+        copie = await _evenement_en_cache(session, event_id, outlook.id, account_id)
+        return _reponse_evenement_distant(outlook, evt, copie)
+
     event = await _evenement_en_cache(session, event_id, calendar_id, account_id)
     if not event:
         raise HTTPException(status_code=404, detail="Événement introuvable")
@@ -1246,6 +1371,9 @@ async def create_event(
         if calendar is not None:
             request.calendar_id = calendar.id
 
+    outlook = _agenda_microsoft_pour_evenements(calendar, request.calendar_id, account_id)
+    if outlook:
+        return await _create_event_provider(outlook, request, session)
     if calendar and calendar.provider in ("local", "caldav"):
         return await _create_event_provider(calendar, request, session)
     else:
@@ -1276,6 +1404,13 @@ async def _create_event_provider(
     if all_day:
         start = datetime.strptime(request.start_date, "%Y-%m-%d").date()
         end = datetime.strptime(request.end_date, "%Y-%m-%d").date()
+    elif calendar.provider == MICROSOFT_PROVIDER:
+        # Garde l’instant exact, y compris les deux occurrences d’une même
+        # heure murale lors du passage à l’heure d’hiver.
+        if not request.start_datetime or not request.end_datetime:
+            raise HTTPException(400, "Renseigne ensemble le début et la fin.")
+        start = datetime.fromisoformat(request.start_datetime)
+        end = datetime.fromisoformat(request.end_datetime)
     else:
         start = _heure_murale_paris(request.start_datetime, request.timezone) if request.start_datetime else datetime.now(UTC)
         end = _heure_murale_paris(request.end_datetime, request.timezone) if request.end_datetime else datetime.now(UTC)
@@ -1290,10 +1425,20 @@ async def _create_event_provider(
         all_day=all_day,
         attendees=request.attendees or [],
         recurrence=request.recurrence,
+        timezone=_validate_timezone(request.timezone) if calendar.provider == MICROSOFT_PROVIDER else "Europe/Paris",
     )
 
     evt = await provider.create_event(provider_req)
+    copie = None
+    if calendar.provider == MICROSOFT_PROVIDER:
+        copie = await _memoriser_evenement_distant(calendar, evt, session)
+        await session.commit()
+    return _reponse_evenement_distant(calendar, evt, copie)
 
+
+def _reponse_evenement_distant(
+    calendar: Calendar, evt: CalendarEventDTO, copie: CalendarEvent | None = None,
+) -> CalendarEventResponse:
     return CalendarEventResponse(
         id=evt.id,
         calendar_id=calendar.id,
@@ -1307,8 +1452,9 @@ async def _create_event_provider(
         all_day=evt.all_day,
         attendees=evt.attendees,
         recurrence=evt.recurrence,
+        recurring_event_id=evt.recurring_event_id,
         status=evt.status,
-        blocage=getattr(evt, "blocage", None),  # notion locale : un DTO de fournisseur ne la porte pas
+        blocage=copie.blocage if copie else getattr(evt, "blocage", None),  # notion locale : un DTO de fournisseur ne la porte pas
         synced_at=datetime.now(UTC).isoformat(),
     )
 
@@ -1440,10 +1586,13 @@ async def update_event(
         if calendar is not None:
             calendar_id = calendar.id
 
+    outlook = _agenda_microsoft_pour_evenements(calendar, calendar_id, account_id)
+    if outlook:
+        calendar = outlook
     if calendar is not None and (calendar.account_id or None) != (account_id or None):
         raise HTTPException(status_code=404, detail="Événement introuvable")
 
-    if calendar and calendar.provider in ("local", "caldav"):
+    if calendar and calendar.provider in ("local", "caldav", MICROSOFT_PROVIDER):
         from app.services.calendar.base_provider import UpdateEventRequest as ProviderUpdateRequest
 
         provider = await _get_provider_for_calendar(calendar, session)
@@ -1454,13 +1603,25 @@ async def update_event(
         all_day = None
 
         if request.start_datetime:
-            start = _heure_murale_paris(request.start_datetime, request.timezone)
+            try:
+                start = (
+                    datetime.fromisoformat(request.start_datetime) if outlook
+                    else _heure_murale_paris(request.start_datetime, request.timezone)
+                )
+            except ValueError as exc:
+                raise HTTPException(400, "Format de date ou d’heure invalide.") from exc
         elif request.start_date:
             start = datetime.strptime(request.start_date, "%Y-%m-%d").date()
             all_day = True
 
         if request.end_datetime:
-            end = _heure_murale_paris(request.end_datetime, request.timezone)
+            try:
+                end = (
+                    datetime.fromisoformat(request.end_datetime) if outlook
+                    else _heure_murale_paris(request.end_datetime, request.timezone)
+                )
+            except ValueError as exc:
+                raise HTTPException(400, "Format de date ou d’heure invalide.") from exc
         elif request.end_date:
             end = datetime.strptime(request.end_date, "%Y-%m-%d").date()
             all_day = True
@@ -1488,6 +1649,7 @@ async def update_event(
         if (
             isinstance(debut_effectif, datetime)
             and isinstance(fin_effective, datetime)
+            and not outlook
             and _instant(fin_effective) <= _instant(debut_effectif)
         ):
             raise HTTPException(status_code=400, detail="La fin de l'événement doit être après son début.")
@@ -1506,6 +1668,7 @@ async def update_event(
             recurrence=request.recurrence,
             status=request.status,
             reminders=request.reminders,
+            timezone=_validate_timezone(request.timezone) if outlook else None,
         )
 
         # B-260 : un conflit d'ecriture CalDAV est un CONFLIT, pas une panne.
@@ -1526,8 +1689,12 @@ async def update_event(
                 ),
             ) from e
 
+        if outlook:
+            copie = await _memoriser_evenement_distant(calendar, evt, session)
+            await session.commit()
+            return _reponse_evenement_distant(calendar, evt, copie)
         if calendar.provider == "caldav" and stocke is not None:
-            _actualiser_copie_caldav(stocke, evt, calendar)
+            _actualiser_copie_distante(stocke, evt, calendar)
             session.add(stocke)
             await session.commit()
 
@@ -1726,10 +1893,13 @@ async def delete_event(
     if calendar is None and calendar_id == "primary" and not account_id:
         calendar = await _agenda_principal_local(session)
 
+    outlook = _agenda_microsoft_pour_evenements(calendar, calendar_id, account_id)
+    if outlook:
+        calendar = outlook
     if calendar is not None and (calendar.account_id or None) != (account_id or None):
         raise HTTPException(status_code=404, detail="Événement introuvable")
 
-    if calendar and calendar.provider in ("local", "caldav"):
+    if calendar and calendar.provider in ("local", "caldav", MICROSOFT_PROVIDER):
         provider = await _get_provider_for_calendar(calendar, session)
         try:
             await provider.delete_event(_id_calendrier_fournisseur(calendar), event_id)
@@ -1738,7 +1908,7 @@ async def delete_event(
             # absent par ValueError ; sans ce filet, un second clic sur
             # « supprimer » rendait 500 là où la lecture rend déjà 404.
             raise HTTPException(status_code=404, detail="Événement introuvable") from absent
-        if calendar.provider == 'caldav':
+        if calendar.provider in ('caldav', MICROSOFT_PROVIDER):
             copie = await session.get(CalendarEvent, _id_evenement_importe(calendar.id, event_id))
             if copie:
                 await session.delete(copie)
@@ -1797,6 +1967,9 @@ async def quick_add_event(
     """
     # Garde-fou honnête : quick-add NL = Google uniquement.
     calendar = await session.get(Calendar, request.calendar_id)
+    compte = await session.get(EmailAccount, account_id) if account_id else None
+    if (calendar and calendar.provider == MICROSOFT_PROVIDER) or (compte and compte.provider == MICROSOFT_PROVIDER):
+        raise HTTPException(400, "Pour Outlook, crée l’événement avec le formulaire de l’Agenda.")
     is_local_target = calendar is not None and calendar.provider in ("local", "caldav")
     if account_id is None or is_local_target:
         raise HTTPException(
@@ -1808,11 +1981,10 @@ async def quick_add_event(
             ),
         )
 
-    account = await session.get(EmailAccount, account_id)
-    if not account:
+    if not compte:
         raise HTTPException(status_code=404, detail="Account not found")
 
-    access_token = await ensure_valid_access_token(account, session)
+    access_token = await ensure_valid_access_token(compte, session)
 
     try:
         calendar_service = CalendarService(access_token)
@@ -1908,12 +2080,13 @@ async def sync_calendar(
             # La lecture bornée collecte toutes les pages avant d'enregistrer
             # l'état de synchronisation et de renouveler le cache CalDAV.
             caldav = calendar.provider == "caldav"
+            outlook = calendar.provider == MICROSOFT_PROVIDER
             try:
                 events_result = await list_events(
                     calendar_id=calendar.id,
-                    account_id=account_id,
-                    time_min=debut.isoformat() if caldav else None,
-                    time_max=fin.isoformat() if caldav else None,
+                    account_id=calendar.account_id if outlook else account_id,
+                    time_min=debut.isoformat() if caldav or outlook else None,
+                    time_max=fin.isoformat() if caldav or outlook else None,
                     max_results=250,
                     session=session,
                 )
@@ -2035,6 +2208,8 @@ async def import_ics_file(
         cal = await session.get(Calendar, calendar_id)
         if not cal:
             raise HTTPException(status_code=404, detail="Calendrier non trouvé")
+        if cal.provider == MICROSOFT_PROVIDER:
+            raise HTTPException(400, "Importe le fichier .ics dans Outlook ou choisis un agenda local.")
     else:
         # Chercher le premier calendrier local
         result = await session.execute(

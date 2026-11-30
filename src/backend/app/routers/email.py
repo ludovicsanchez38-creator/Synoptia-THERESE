@@ -20,7 +20,7 @@ from typing import Any, cast
 from urllib.parse import quote
 
 from app.models.database import get_session
-from app.models.entities import Contact, EmailAccount, EmailMessage
+from app.models.entities import Calendar, CalendarEvent, Contact, EmailAccount, EmailMessage
 from app.models.schemas_email import (
     ClassifyEmailRequest,
     EmailAccountResponse,
@@ -80,7 +80,7 @@ from app.services.oauth import (
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import col, delete, select
 
 logger = logging.getLogger(__name__)
 LIMITE_PIECES_JOINTES = 25_000_000
@@ -866,6 +866,11 @@ async def disconnect_account(
     messages = result.scalars().all()
     for msg in messages:
         await session.delete(msg)
+
+    if account.provider == MICROSOFT_PROVIDER:
+        agendas = select(Calendar.id).where(Calendar.account_id == account_id, Calendar.provider == MICROSOFT_PROVIDER)
+        await session.execute(delete(CalendarEvent).where(col(CalendarEvent.calendar_id).in_(agendas)))
+        await session.execute(delete(Calendar).where(Calendar.account_id == account_id, Calendar.provider == MICROSOFT_PROVIDER))
 
     # Delete account
     await session.delete(account)

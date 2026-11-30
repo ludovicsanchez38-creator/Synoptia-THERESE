@@ -1129,7 +1129,10 @@ async def _provider_depuis_calendrier(
     """Construit le provider du calendrier visé. Erreur en str, jamais un 404."""
     from app.models.entities import EmailAccount
     from app.routers.email import ensure_valid_access_token
-    from app.services.calendar.provider_factory import get_calendar_provider
+    from app.services.calendar.provider_factory import (
+        get_calendar_provider,
+        get_microsoft_calendar_provider,
+    )
     from app.services.encryption import decrypt_value, is_value_encrypted
 
     if cal.provider == "local":
@@ -1143,6 +1146,17 @@ async def _provider_depuis_calendrier(
         access_token = await ensure_valid_access_token(account, session)
         api_id = cal.remote_id or cal.id
         return get_calendar_provider("google", access_token=access_token), api_id, None
+    if cal.provider == "microsoft":
+        from fastapi import HTTPException
+
+        account = await session.get(EmailAccount, cal.account_id)
+        if account is None:
+            return None, None, "Compte de l’agenda Microsoft introuvable."
+        try:
+            fournisseur = await get_microsoft_calendar_provider(account, session)
+        except HTTPException as exc:
+            return None, None, str(exc.detail)
+        return fournisseur, cal.remote_id or cal.id, None
     if cal.provider == "caldav":
         mot_de_passe = cal.caldav_password
         if mot_de_passe and is_value_encrypted(mot_de_passe):
@@ -1823,7 +1837,7 @@ async def _create_calendar_event(
             end=end,
             description=args.get("description"),
             location=args.get("location"),
-            attendees=attendees,
+            attendees=attendees or [],
             timezone=args.get("timezone") or "Europe/Paris",
         )
         event = await provider.create_event(request)

@@ -126,7 +126,7 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
     <section className="space-y-4">
       <div className="space-y-1">
         <h3 className="text-lg font-semibold text-text">Connexion Microsoft</h3>
-        <p className="text-sm text-text-muted">Microsoft 365 professionnel et Outlook.com personnel</p>
+        <p className="text-sm text-text-muted">Courrier et agenda Microsoft 365 ou Outlook.com</p>
       </div>
 
       {adresse ? (
