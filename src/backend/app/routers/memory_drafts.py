@@ -4,6 +4,7 @@ from typing import Any
 
 from app.models.database import get_session_context
 from app.models.entities import Document, EmailMessage, Invoice
+from app.services.email_cache import identifiant_fournisseur
 from app.services.memory_cards import date_utc
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import Select, func, literal, select, union_all
@@ -37,7 +38,7 @@ async def mail_local(message_id: str) -> dict[str, Any]:
         mail = await session.get(EmailMessage, message_id)
         if mail is None or not mail.is_draft:
             raise HTTPException(404, 'Brouillon supprimé ou déjà envoyé.')
-        return {'id': mail.id, 'account_id': mail.account_id, 'subject': mail.subject or '',
+        return {'id': identifiant_fournisseur(mail), 'account_id': mail.account_id, 'subject': mail.subject or '',
                 'to_emails': json.loads(mail.to_emails or '[]'),
                 'cc_emails': json.loads(mail.cc_emails or '[]'),
                 'bcc_emails': json.loads(mail.bcc_emails or '[]'),

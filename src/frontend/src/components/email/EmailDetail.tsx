@@ -229,6 +229,7 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
     try {
       await api.createFollowUp({
         email_message_id: messageId,
+        account_id: accountId,
         due_date: `${followUpDate}T09:00:00`,
         note: followUpNote.trim() || undefined,
       });

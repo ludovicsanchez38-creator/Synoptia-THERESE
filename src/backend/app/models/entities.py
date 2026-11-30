@@ -427,16 +427,11 @@ class EmailAccount(SQLModel, table=True):
 
 
 class EmailMessage(SQLModel, table=True):
-    """
-    Email message synced from Gmail.
-
-    Stores message metadata and body for offline access.
-    Phase 1 - Email (Gmail)
-    """
+    """Métadonnées et corps d’un courriel conservés pour la lecture locale."""
     __tablename__ = "email_messages"
 
-    # Gmail IDs
-    id: str = Field(primary_key=True)  # Gmail message ID
+    # Gmail et ancien cache IMAP : ID distant. Nouvelles lignes IMAP : clé par compte.
+    id: str = Field(primary_key=True)
     thread_id: str = Field(index=True)
     account_id: str = Field(foreign_key="email_accounts.id", index=True)
 

@@ -16,6 +16,7 @@ from app.models.schemas_email import (
     UpdateFollowUpRequest,
 )
 from app.services.civil_time import date_civile_paris
+from app.services.email_cache import identifiant_fournisseur, lire_message_cache
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,7 +35,7 @@ def _follow_up_to_response(
     """Convertit un EmailFollowUp en FollowUpResponse."""
     return FollowUpResponse(
         id=fu.id,
-        email_message_id=fu.email_message_id,
+        email_message_id=identifiant_fournisseur(message) if message else fu.email_message_id,
         contact_id=fu.contact_id,
         due_date=fu.due_date,
         note=fu.note,
@@ -55,7 +56,11 @@ async def create_follow_up(
     Crée un suivi métier lié à un email.
     """
     # Vérifier que le message existe
-    message = await session.get(EmailMessage, request.email_message_id)
+    message = (
+        await lire_message_cache(session, request.account_id, request.email_message_id)
+        if request.account_id is not None
+        else await session.get(EmailMessage, request.email_message_id)
+    )
     if not message:
         raise HTTPException(status_code=404, detail="Email message not found")
 
@@ -66,7 +71,7 @@ async def create_follow_up(
             raise HTTPException(status_code=404, detail="Contact not found")
 
     follow_up = EmailFollowUp(
-        email_message_id=request.email_message_id,
+        email_message_id=message.id,
         contact_id=request.contact_id,
         due_date=request.due_date,
         note=request.note,

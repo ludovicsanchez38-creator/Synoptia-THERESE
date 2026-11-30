@@ -24,6 +24,7 @@ from app.models.entities import (
     Task,
 )
 from app.services.civil_time import date_civile_paris, instant_pour_ecran
+from app.services.email_cache import identifiant_fournisseur
 from app.services.invoice_status import statut_effectif_facture
 from app.services.user_profile import get_cached_profile
 from fastapi import APIRouter, Depends
@@ -456,7 +457,7 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
                 # l'expéditeur, puis le jetait. Sans lui, un clic sur une
                 # relance ne peut ouvrir que la boîte entière, à charge pour
                 # l'utilisateur d'y retrouver sa ligne.
-                "email_message_id": follow_up.email_message_id,
+                "email_message_id": identifiant_fournisseur(message) if message else follow_up.email_message_id,
                 "email_subject": message.subject if message else None,
                 "email_from": (message.from_name or message.from_email) if message else None,
                 "contact_id": follow_up.contact_id,

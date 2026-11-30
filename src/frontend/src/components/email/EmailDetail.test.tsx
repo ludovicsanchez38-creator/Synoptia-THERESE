@@ -114,6 +114,7 @@ describe("BUG-102 - corps du mail chargé à l'ouverture", () => {
 
     await waitFor(() => expect(mockCreateFollowUp).toHaveBeenCalledWith({
       email_message_id: 'm1',
+      account_id: 'acc1',
       due_date: '2026-07-20T09:00:00',
       note: 'Rappeler Camille',
     }));

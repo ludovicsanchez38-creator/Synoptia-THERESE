@@ -17,6 +17,7 @@ export interface EmailFollowUp {
 
 export interface CreateFollowUpRequest {
   email_message_id: string;
+  account_id?: string;
   contact_id?: string;
   due_date: string;
   note?: string;
