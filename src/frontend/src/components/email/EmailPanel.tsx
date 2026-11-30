@@ -6,6 +6,7 @@
  */
 
 import { consommerLaDemandeDeConnexionEmail } from '../../lib/demandeDeConnexionEmail';
+import { citerPourReponse, destinatairesDeReponse } from '../../lib/reponseCourriel';
 import { useEffect, useState, useRef } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -35,6 +36,7 @@ import { EmailDetail } from './EmailDetail';
 import { EmailCompose } from './EmailCompose';
 import { EmailSetupWizard } from './wizard';
 import { SignatureEditorModal } from './SignatureEditorModal';
+import { TriMultiBoitesDialog } from './TriMultiBoitesDialog';
 import * as api from '../../services/api';
 import { ApiError } from '../../services/api/core';
 import { Z_LAYER } from '../../styles/z-layers';
@@ -56,6 +58,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     setCurrentAccount,
     isComposing,
     setIsComposing,
+    startComposing,
     currentMessageId,
     labels,
     setLabels,
@@ -80,6 +83,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const [reconnexionMicrosoft, setReconnexionMicrosoft] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showSignatureEditor, setShowSignatureEditor] = useState(false);
+  const [triMultiBoitesOuvert, setTriMultiBoitesOuvert] = useState(false);
   const [reauthing, setReauthing] = useState(false);
   // Contrôle l'affichage du wizard indépendamment de isConnected.
   // Mis à false quand l'utilisateur clique la croix du wizard.
@@ -285,6 +289,20 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
 
   const currentAccount = accounts.find((a) => a.id === currentAccountId);
   const isConnected = accounts.length > 0;
+  const boutonTri = accounts.length > 1 && !isComposing && (
+    <Button variant="ghost" size="sm" onClick={() => setTriMultiBoitesOuvert(true)}>Suggestions de tri</Button>
+  );
+  const dialogueTri = triMultiBoitesOuvert && accounts.length > 1 && !isComposing && (
+    <TriMultiBoitesDialog comptes={accounts} onClose={() => setTriMultiBoitesOuvert(false)}
+      onOuvrir={(compteId, message) => {
+        setCurrentAccount(compteId);
+        startComposing(
+          destinatairesDeReponse(message), `Re: ${message.subject || ''}`,
+          citerPourReponse(message), message.reply_to_emails ?? [],
+        );
+        setTriMultiBoitesOuvert(false);
+      }} />
+  );
 
   // Éditeur de signature (rendu via portail, partagé par les 2 modes de rendu)
   const signatureModal =
@@ -414,6 +432,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                   <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin text-accent-cyan-ink' : ''}`} />
                   {syncing && <span className="ml-1 text-sm text-accent-cyan-ink">Sync...</span>}
                 </Button>
+                {boutonTri}
               </>
             )}
           </div>
@@ -539,6 +558,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           )}
         </div>
         {signatureModal}
+        {dialogueTri}
       </div>
     );
   }
@@ -653,6 +673,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                   <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin text-accent-cyan-ink' : ''}`} />
                   {syncing && <span className="ml-1 text-sm text-accent-cyan-ink">Sync...</span>}
                 </Button>
+                {boutonTri}
               </>
             )}
             <Button
@@ -787,6 +808,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         </div>
       </motion.div>
       {signatureModal}
+      {dialogueTri}
     </div>
   );
 }
