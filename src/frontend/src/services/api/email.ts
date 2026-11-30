@@ -68,6 +68,7 @@ export interface EmailLabel {
   id: string;
   name: string;
   type: 'system' | 'user';
+  systemLabels?: string[];
   messagesTotal: number;
   messagesUnread: number;
 }

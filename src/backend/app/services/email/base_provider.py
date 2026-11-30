@@ -80,6 +80,7 @@ class EmailFolderDTO:
     # IMAP-specific
     path: str | None = None  # Full IMAP folder path
     delimiter: str | None = None  # IMAP hierarchy delimiter
+    system_labels: tuple[str, ...] = ()
 
 
 @dataclass

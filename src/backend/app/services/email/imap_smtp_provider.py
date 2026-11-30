@@ -11,6 +11,7 @@ import asyncio
 import logging
 import re
 import ssl
+from collections import Counter
 from datetime import UTC, datetime
 from email import encoders
 from email.mime.base import MIMEBase
@@ -30,6 +31,7 @@ from app.services.email.base_provider import (
 )
 from app.services.html_sanitizer import sanitize_html
 from imap_tools import AND, OR, MailBox, MailMessage, MailMessageFlags
+from imap_tools.folder import FolderInfo
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,7 @@ logger = logging.getLogger(__name__)
 # fetching many messages legitimately takes longer than a handshake.
 IMAP_CONNECT_TIMEOUT = 15
 IMAP_OPERATION_TIMEOUT = 30
+PREFIXE_DOSSIER_IMAP = "imap:"
 
 
 def _smtp_security_hint(port: int, use_starttls: bool) -> str | None:
@@ -380,41 +383,67 @@ class ImapSmtpProvider(EmailProvider):
             operation_name="IMAP list_messages",
         )
 
-    # BUG-122 : correspondance label Gmail-style -> dossier IMAP réel.
-    # (flag special-use RFC 6154, puis heuristique de nom multi-langue).
-    _SPECIAL_FOLDER_MATCH: dict[str, tuple[str, tuple[str, ...]]] = {
-        "SENT": ("\\Sent", ("sent", "envoy", "gesendet", "enviad")),
-        "DRAFTS": ("\\Drafts", ("draft", "brouillon")),
-        "DRAFT": ("\\Drafts", ("draft", "brouillon")),
-        "TRASH": ("\\Trash", ("trash", "deleted", "corbeille")),
-        "SPAM": ("\\Junk", ("junk", "spam", "pourriel", "indésirable")),
+    # BUG-122 : les rubriques utilisent le LIST IMAP, comme les écritures.
+    _DOSSIERS_SPECIAUX = {
+        "SENT": (r"\sent", (
+            "sent", "sent items", "sent mail", "sent messages", "envoyés",
+            "éléments envoyés", "messages envoyés", "gesendet", "gesendete elemente",
+            "enviados", "elementos enviados", "itens enviados", "mensagens enviadas",
+        )),
+        "DRAFT": (r"\drafts", ("draft", "drafts", "brouillon", "brouillons")),
+        "TRASH": (r"\trash", ("trash", "deleted items", "deleted messages", "corbeille")),
+        "SPAM": (r"\junk", ("junk", "junk email", "junk e-mail", "spam", "pourriel", "indésirable", "indésirables")),
     }
 
-    async def resolve_folder_for_label(self, label: str) -> str | None:
-        """Nom réel du dossier IMAP pour un label Gmail-style (SENT, DRAFTS...).
+    @staticmethod
+    def _segments_dossier(info: FolderInfo) -> list[str]:
+        delim = getattr(info, "delim", None)
+        return info.name.split(delim) if delim and delim.upper() != "NIL" else [info.name]
 
-        Priorité aux flags special-use RFC 6154 (\\Sent, \\Drafts...), repli sur
-        une heuristique de nom (multi-langue). None pour INBOX/label inconnu :
-        l'appelant garde alors l'INBOX. Corrige BUG-122 (onglet Envoyé montrait
-        l'INBOX car label_ids était ignoré côté IMAP)."""
-        match = self._SPECIAL_FOLDER_MATCH.get((label or "").upper())
-        if match is None:
+    @staticmethod
+    def _dossiers_selectionnables(mailbox: MailBox) -> dict[str, FolderInfo]:
+        dossiers: dict[str, FolderInfo] = {}
+        for info in mailbox.folder.list():
+            flags = {flag.casefold() for flag in getattr(info, "flags", ()) or ()}
+            if not flags.intersection({r"\noselect", r"\nonexistent"}):
+                cle = "INBOX" if info.name.upper() == "INBOX" else info.name
+                dossiers.setdefault(cle, info)
+        return dossiers
+
+    @classmethod
+    def _selection_dossier_special(cls, infos: dict[str, FolderInfo], rubrique: str) -> str | None:
+        flag, noms = cls._DOSSIERS_SPECIAUX[rubrique]
+        for info in infos.values():
+            if any(f.casefold() == flag for f in getattr(info, "flags", ()) or ()):
+                return info.name
+        # Sans attribut du serveur, les noms usuels valent à la racine ou
+        # sous les espaces INBOX d'OVH. Un homonyme chez un client reste personnel.
+        for info in infos.values():
+            *parents, nom = (segment.casefold() for segment in cls._segments_dossier(info))
+            if nom in noms and (
+                all(parent == "inbox" for parent in parents) or parents in (["[gmail]"], ["[google mail]"])
+            ):
+                return info.name
+        return None
+
+    async def resolve_folder_for_label(self, label: str) -> str | None:
+        """Résoudre une rubrique ou vérifier un chemin personnel issu du LIST IMAP."""
+        label = label or ""
+        chemin = label.removeprefix(PREFIXE_DOSSIER_IMAP)
+        rubrique = label.upper()
+        if rubrique == "DRAFTS":
+            rubrique = "DRAFT"
+        personnel = chemin != label
+        if not personnel and rubrique not in self._DOSSIERS_SPECIAUX:
             return None
-        wanted_flag, name_hints = match
 
         def _sync() -> str | None:
             with self._connect_mailbox(timeout=IMAP_CONNECT_TIMEOUT) as mailbox:
-                infos = list(mailbox.folder.list())
-                # 1. Flag special-use (fiable, indépendant de la langue).
-                for fi in infos:
-                    if any(f.lower() == wanted_flag.lower() for f in (fi.flags or ())):
-                        return fi.name
-                # 2. Heuristique de nom sur la feuille du chemin.
-                for fi in infos:
-                    leaf = fi.name.split(fi.delim)[-1] if fi.delim else fi.name
-                    if any(h in leaf.lower() for h in name_hints):
-                        return fi.name
-            return None
+                infos = self._dossiers_selectionnables(mailbox)
+                if personnel:
+                    info = infos.get(chemin)
+                    return info.name if info is not None else None
+                return self._selection_dossier_special(infos, rubrique)
 
         folder_name: str | None = await self._run_imap_operation(
             _sync,
@@ -600,31 +629,17 @@ class ImapSmtpProvider(EmailProvider):
     @staticmethod
     def _dossier_brouillons(mailbox: MailBox) -> str:
         """Nom du dossier Brouillons du serveur, « Drafts » à défaut."""
-        return ImapSmtpProvider._dossier_special(mailbox, "DRAFTS", "Drafts")
+        return ImapSmtpProvider._dossier_special(mailbox, "DRAFT", "Drafts")
 
     @staticmethod
     def _dossier_corbeille(mailbox: MailBox) -> str:
         """Nom du dossier Corbeille du serveur, « Trash » à défaut."""
         return ImapSmtpProvider._dossier_special(mailbox, "TRASH", "Trash")
 
-    @staticmethod
-    def _dossier_special(mailbox: MailBox, label: str, defaut: str) -> str:
-        """B-502 (05/09/2026) : sur une boîte en français, « Brouillons » et
-        « Corbeille » n'étaient pas reconnus (heuristique anglaise seule) et
-        le brouillon partait vers un Drafts inexistant. Même résolution que
-        resolve_folder_for_label : flag special-use RFC 6154, puis noms
-        multilingues, puis le défaut."""
-        wanted_flag, name_hints = ImapSmtpProvider._SPECIAL_FOLDER_MATCH[label]
-        infos = list(mailbox.folder.list())
-        for fi in infos:
-            if any(f.lower() == wanted_flag.lower() for f in (getattr(fi, "flags", None) or ())):
-                return fi.name
-        for fi in infos:
-            delim = getattr(fi, "delim", None)
-            leaf = fi.name.split(delim)[-1] if delim else fi.name
-            if any(h in leaf.lower() for h in name_hints):
-                return fi.name
-        return defaut
+    @classmethod
+    def _dossier_special(cls, mailbox: MailBox, label: str, defaut: str) -> str:
+        """B-502 : employer la même résolution que les rubriques en lecture."""
+        return cls._selection_dossier_special(cls._dossiers_selectionnables(mailbox), label) or defaut
 
     @staticmethod
     def _uid_appendu(resultat: object) -> str | None:
@@ -822,35 +837,38 @@ class ImapSmtpProvider(EmailProvider):
     async def list_folders(self) -> list[EmailFolderDTO]:
         """List all IMAP folders with timeout."""
 
-        def _sync_list():
+        def _sync_list() -> list[EmailFolderDTO]:
             folders = []
             with self._connect_mailbox(timeout=IMAP_CONNECT_TIMEOUT) as mailbox:
-                for folder_info in mailbox.folder.list():
-                    # Get folder status
+                infos = self._dossiers_selectionnables(mailbox)
+                systeme: dict[str, list[str]] = {}
+                if reception := infos.get("INBOX"):
+                    systeme[reception.name] = ["INBOX"]
+                for rubrique in self._DOSSIERS_SPECIAUX:
+                    if dossier := self._selection_dossier_special(infos, rubrique):
+                        systeme.setdefault(dossier, []).append(rubrique)
+                feuilles = {info.name: self._segments_dossier(info)[-1] for info in infos.values()}
+                frequences = Counter(nom.casefold() for nom in feuilles.values())
+                for info in infos.values():
+                    rubriques = systeme.get(info.name, [])
+                    nom = feuilles[info.name]
+                    if not rubriques and frequences[nom.casefold()] > 1:
+                        nom = info.name
                     try:
-                        mailbox.folder.set(folder_info.name)
-                        status = mailbox.folder.status(folder_info.name)
-
-                        folders.append(EmailFolderDTO(
-                            id=folder_info.name,
-                            name=folder_info.name.split(folder_info.delim)[-1] if folder_info.delim else folder_info.name,
-                            type="system" if folder_info.name.upper() in ["INBOX", "SENT", "DRAFTS", "TRASH", "SPAM", "JUNK"] else "user",
-                            message_count=status.get("MESSAGES", 0),
-                            unread_count=status.get("UNSEEN", 0),
-                            path=folder_info.name,
-                            delimiter=folder_info.delim,
-                        ))
+                        status = mailbox.folder.status(info.name)
                     except Exception as e:
-                        logger.debug("Dossier IMAP non selectionnable, fallback: %s", e)
-                        # Folder exists but can't be selected (e.g., parent folder)
-                        folders.append(EmailFolderDTO(
-                            id=folder_info.name,
-                            name=folder_info.name.split(folder_info.delim)[-1] if folder_info.delim else folder_info.name,
-                            type="user",
-                            path=folder_info.name,
-                            delimiter=folder_info.delim,
-                        ))
-
+                        logger.debug("Compteurs du dossier IMAP indisponibles : %s", e)
+                        status = {}
+                    folders.append(EmailFolderDTO(
+                        id=info.name,
+                        name=nom,
+                        type="system" if rubriques else "user",
+                        message_count=status.get("MESSAGES", 0),
+                        unread_count=status.get("UNSEEN", 0),
+                        path=info.name,
+                        delimiter=info.delim,
+                        system_labels=tuple(rubriques),
+                    ))
             return folders
 
         return await self._run_imap_operation(

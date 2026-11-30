@@ -157,7 +157,9 @@ class TestCliquetMypy:
         # 17/11/2026 (cycle 20, backend-donnees, passe 7) : les quatre erreurs
         # nouvelles du lot sont retirées ; le retour de purge_contact_vector
         # est aussi annoté : 922 à froid sous Linux, sans cache.
-        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "922"
+        # 30/11/2026 (cycle 60, n-B-069) : l’annotation de _sync_list retire
+        # un diagnostic. Le banc Linux mesure 921 à froid.
+        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "921"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")

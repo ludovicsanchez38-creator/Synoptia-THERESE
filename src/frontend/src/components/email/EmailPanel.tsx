@@ -21,6 +21,7 @@ import {
   UserPlus,
   ChevronDown,
   AlertTriangle,
+  ShieldAlert,
   ExternalLink,
   LogOut,
   FileText,
@@ -296,6 +297,13 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     { id: 'TRASH', name: 'Corbeille', icon: Trash2 },
   ];
 
+  const compteImap = currentAccount?.provider === 'imap';
+  if (compteImap && labels.some((label) => label.systemLabels?.includes('SPAM'))) {
+    systemLabels.push({ id: 'SPAM', name: 'Indésirables', icon: ShieldAlert });
+  }
+
+  const idDossierPersonnel = (id: string) => compteImap ? `imap:${id}` : id;
+
   // Mode standalone : pleine page sans modal.
   // flex-1 min-h-0 (PAS h-full) : le conteneur de vue contient aussi la
   // back-bar « Chat » ; h-full = 100 % du conteneur => le panneau débordait de
@@ -481,11 +489,12 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                       {labels
                         .filter((l) => l.type === 'user')
                         .map((label) => {
-                          const isActive = currentLabelId === label.id;
+                          const dossier = idDossierPersonnel(label.id);
+                          const isActive = currentLabelId === dossier;
                           return (
                             <button
                               key={label.id}
-                              onClick={() => setCurrentLabel(label.id)}
+                              onClick={() => setCurrentLabel(dossier)}
                               className={`flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                                 isActive
                                   ? 'bg-accent-tint text-accent-cyan-ink'
@@ -493,7 +502,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                               }`}
                             >
                               <Archive className="w-4 h-4 shrink-0" />
-                              <span className="text-sm flex-1 text-left">{label.name}</span>
+                              <span className="min-w-0 flex-1 break-words text-left text-sm">{label.name}</span>
                             </button>
                           );
                         })}
@@ -510,7 +519,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
               {currentMessageId && currentAccountId ? (
                 <EmailDetail accountId={currentAccountId} messageId={currentMessageId} />
               ) : (
-                <EtatVide className="hidden min-w-0 flex-1 self-center lg:block" titre="Sélectionne un message">Son contenu s'affiche ici. Les rubriques à gauche filtrent la boîte : réception, envoyés, brouillons, favoris et corbeille.</EtatVide>
+                <EtatVide className="hidden min-w-0 flex-1 self-center lg:block" titre="Sélectionne un message">Son contenu s'affiche ici. Les rubriques à gauche filtrent les messages.</EtatVide>
               )}
             </>
           )}
@@ -724,11 +733,12 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                       {labels
                         .filter((l) => l.type === 'user')
                         .map((label) => {
-                          const isActive = currentLabelId === label.id;
+                          const dossier = idDossierPersonnel(label.id);
+                          const isActive = currentLabelId === dossier;
                           return (
                             <button
                               key={label.id}
-                              onClick={() => setCurrentLabel(label.id)}
+                              onClick={() => setCurrentLabel(dossier)}
                               className={`flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                                 isActive
                                   ? 'bg-accent-tint text-accent-cyan-ink'
@@ -736,7 +746,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                               }`}
                             >
                               <Archive className="w-4 h-4 shrink-0" />
-                              <span className="text-sm flex-1 text-left">{label.name}</span>
+                              <span className="min-w-0 flex-1 break-words text-left text-sm">{label.name}</span>
                             </button>
                           );
                         })}

@@ -420,7 +420,9 @@ jobs:
           # ici. Aucun cache mypy n'est restauré dans ce job : la mesure est
           # fraîche par construction. (B-470 : ce commentaire disait encore
           # 1001 après quatre recalages successifs.)
-          MYPY_BASELINE: "922"
+          # 921 = 922 après annotation du retour de _sync_list dans le
+          # fournisseur IMAP (cycle 60, n-B-069), mesuré à froid sous Linux.
+          MYPY_BASELINE: "921"
         run: |
           # `--no-sync` est indispensable : sans lui, `uv run` resynchronise
           # le projet complet et réintroduit les dépendances CUDA évitées à

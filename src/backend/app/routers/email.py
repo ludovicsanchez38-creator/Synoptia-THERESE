@@ -38,7 +38,7 @@ from app.models.schemas_email import (
     UpdateSignatureRequest,
 )
 from app.services.email.base_provider import EmailProvider, LimiteTailleCourriel
-from app.services.email.imap_smtp_provider import ImapSmtpProvider
+from app.services.email.imap_smtp_provider import PREFIXE_DOSSIER_IMAP, ImapSmtpProvider
 from app.services.email.provider_factory import (
     get_email_provider,
     list_common_providers,
@@ -1088,7 +1088,9 @@ async def _list_messages_imap(
     folder: str | None = None
     flagged_only = False
     if label_ids:
-        first_label = label_ids.split(",")[0].strip().upper()
+        # Un chemin IMAP personnel conserve sa casse, ses espaces et ses virgules.
+        first_label = (label_ids if label_ids.startswith(PREFIXE_DOSSIER_IMAP)
+                       else label_ids.split(",")[0].strip().upper())
         if first_label == "STARRED":
             flagged_only = True
         elif first_label and first_label != "INBOX":
@@ -1111,7 +1113,7 @@ async def _list_messages_imap(
                     "DRAFTS": "Brouillons",
                     "TRASH": "Corbeille",
                     "SPAM": "Indésirables",
-                }.get(first_label, first_label)
+                }.get(first_label, first_label.removeprefix(PREFIXE_DOSSIER_IMAP))
                 return {
                     "messages": [],
                     "nextPageToken": None,
@@ -1751,6 +1753,7 @@ async def list_labels(
                 "id": f.id,
                 "name": f.name,
                 "type": f.type,
+                **({"systemLabels": f.system_labels} if f.system_labels else {}),
                 "messagesTotal": _get_folder_counter(f, "message_count", "messages_total"),
                 "messagesUnread": _get_folder_counter(f, "unread_count", "messages_unread"),
             }
