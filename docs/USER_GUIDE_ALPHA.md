@@ -138,6 +138,8 @@ THÉRÈSE retient tes contacts, tes projets et les informations importantes.
 - **Recherche intelligente** : la recherche combine recherche par sens (comprend le contexte, pas seulement les mots exacts) et recherche par mots-clés
 - **Périmètre**. Dans **Contacts**, les filtres **Tout**, **Global**, **Projet** et **Conversation** expliquent dans quelles conversations tu peux retrouver une fiche. Ouvre **Comprendre les périmètres** pour relire les règles.
 
+Sur la fiche CRM d’une personne ou d’une entreprise, ouvre **Note après rendez-vous ou appel** pour dicter ou importer un compte rendu audio ou Teams (VTT ou DOCX). Relis la synthèse, ajoute une photo ou un croquis si besoin, puis enregistre la note à la date de l’échange. Tu peux confirmer un rappel depuis le même formulaire.
+
 ---
 
 ### 3. Skills Office (génération de documents)
@@ -315,8 +317,8 @@ Ouvre les modules depuis **Espace de travail**. Utilise **Retour** pour retrouve
 
 | Panneau | Raccourci macOS | Raccourci Windows | Description |
 |---------|----------------|-------------------|-------------|
-| **Email** | `Cmd+E` | `Ctrl+E` | Intégration Gmail |
-| **Calendrier** | `Cmd+Shift+C` | `Ctrl+Shift+C` | Google Calendar |
+| **Email** | `Cmd+E` | `Ctrl+E` | Gmail, Microsoft 365, Outlook.com et IMAP/SMTP |
+| **Calendrier** | `Cmd+Shift+C` | `Ctrl+Shift+C` | Agenda local, Google Calendar, Microsoft 365, Outlook.com et CalDAV |
 | **Tâches** | `Cmd+T` | `Ctrl+T` | Kanban de tâches |
 | **Factures** | `Cmd+I` | `Ctrl+I` | Gestion de factures |
 | **CRM Pipeline** | `Cmd+P` | `Ctrl+P` | Vue pipeline CRM |
@@ -324,6 +326,10 @@ Ouvre les modules depuis **Espace de travail**. Utilise **Retour** pour retrouve
 Les données de ces modules sont sauvegardées sur cet ordinateur.
 
 Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce que je veux répondre**, puis lance la génération et relis le brouillon. La dictée est disponible quand la voix locale est active.
+
+Dans **Email**, ouvre **Configurer un compte** ou **Ajouter un compte**, choisis **Microsoft 365 et Outlook.com**, saisis l’ID d’application Entra et autorise ton compte Microsoft dans le navigateur. Sélectionne ensuite ton adresse pour lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
+
+Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous de ce compte.
 
 **Générer un devis en PDF**. Ouvre **Devis et factures**, enregistre ton
 brouillon, puis repère le bouton **PDF** sur sa ligne. Les mentions manquantes
@@ -413,7 +419,7 @@ Tu peux aussi ouvrir **Paramètres > À propos et mise à jour**, puis choisir *
 | Raccourci macOS | Raccourci Windows | Action |
 |----------------|-------------------|--------|
 | `Cmd+D` | `Ctrl+D` | Board de décision |
-| `Cmd+E` | `Ctrl+E` | Email (Gmail) |
+| `Cmd+E` | `Ctrl+E` | Email |
 | `Cmd+T` | `Ctrl+T` | Tâches (Kanban) |
 | `Cmd+I` | `Ctrl+I` | Factures |
 | `Cmd+P` | `Ctrl+P` | CRM Pipeline |
