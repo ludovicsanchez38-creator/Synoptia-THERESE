@@ -10,7 +10,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Project } from '../services/api';
 
-type Tab = 'pipeline' | 'activities';
+type Tab = 'pipeline' | 'activities' | 'odoo';
 
 interface CRMStore {
   // Projects

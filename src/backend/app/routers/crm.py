@@ -44,6 +44,7 @@ from app.models.schemas import (
     UpdateContactStageRequest,
     UpdateDeliverableRequest,
 )
+from app.routers.odoo import router as odoo_router
 from app.services.crm_export import CRMExportService, ExportFormat
 from app.services.crm_import import CRMImportService, _sanitize_field
 from app.services.crm_utils import (
@@ -112,6 +113,7 @@ def _signaler_ligne_invalide(stats: dict[str, Any], row: dict[str, Any], onglet:
 
 
 router = APIRouter(tags=["crm"])
+router.include_router(odoo_router)
 
 
 # =============================================================================

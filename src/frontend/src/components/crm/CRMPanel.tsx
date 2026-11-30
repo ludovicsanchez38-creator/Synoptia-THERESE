@@ -15,6 +15,7 @@ import { NoteRendezVousDialog, TITRE_NOTE_RENDEZ_VOUS } from './NoteRendezVousDi
 import { PreparationRendezVousDialog, TITRE_PREPARATION_RENDEZ_VOUS } from './PreparationRendezVousDialog';
 import { ListeDesPrestations } from './ListeDesPrestations';
 import { ExplicationDuScore } from './ExplicationDuScore';
+import { PontOdoo } from './PontOdoo';
 import { useCRMStore } from '../../stores/crmStore';
 import { useContactsStore } from '../../stores/contactsStore';
 import { listProjects, listActivities, type ContactResponse, type ActivityResponse } from '../../services/api';
@@ -163,6 +164,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
   const tabs = [
     { id: 'pipeline' as const, label: 'Pipeline' },
     { id: 'activities' as const, label: 'Activités' },
+    { id: 'odoo' as const, label: 'Pont Odoo' },
   ];
 
   if (!effectiveOpen) return null;
@@ -259,7 +261,11 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
       tabIndex={0}
       className="flex-1 overflow-auto p-6 outline-none"
     >
-      {loading ? (
+      {activeTab === 'odoo' ? (
+        demoEnabled
+          ? <p className="text-sm text-text-muted">Désactivé en mode démo. Le pont utilise la base Odoo que tu indiques.</p>
+          : <PontOdoo />
+      ) : loading ? (
         <div>
           <p role="status">Chargement du pipeline…</p>
           <div

@@ -40,7 +40,7 @@ describe("B-219 : les onglets du Pipeline s'annoncent comme des onglets", () => 
     expect(bandeau).toBeInTheDocument();
 
     const onglets = screen.getAllByRole('tab');
-    expect(onglets.map((o) => o.textContent?.trim())).toEqual(['Pipeline', 'Activités']);
+    expect(onglets.map((o) => o.textContent?.trim())).toEqual(['Pipeline', 'Activités', 'Pont Odoo']);
   });
 
   it("aria-selected suit l'onglet actif, dans les deux sens", async () => {
