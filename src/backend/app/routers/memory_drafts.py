@@ -1,20 +1,29 @@
-"""Vue des brouillons existants : lectures SQL uniquement, aucune sauvegarde."""
+"""Consultation des brouillons et édition des courriels stockés sur le poste."""
 import json
-from typing import Any
+from datetime import UTC, datetime
+from typing import Annotated, Any
 
-from app.models.database import get_session_context
-from app.models.entities import Document, EmailMessage, Invoice
+from app.models import database
+from app.models.database import get_session, get_session_context
+from app.models.entities import BrouillonCourrielLocal, Document, EmailMessage, Invoice
 from app.services.email_cache import brouillons_par_identifiant_distant, identifiant_fournisseur
 from app.services.memory_cards import date_utc
-from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import Select, func, literal, select, union_all
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import Field
+from sqlalchemy import Select, func, literal, select, union_all, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
+from ..services.brouillons_courriel_locaux import ContenuBrouillonCourrielLocal
+
 router = APIRouter(prefix='/drafts', tags=['mémoire'])
+Session = Annotated[AsyncSession, Depends(get_session)]
 
 
 @router.get('')
-async def brouillons(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)) -> dict[str, Any]:
+async def brouillons(
+    reponse: Response, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+) -> dict[str, Any]:
     factures: Select[Any] = select(col(Invoice.id).label('id'), col(Invoice.document_type).label('kind'),
         col(Invoice.invoice_number).label('title'), col(Invoice.status).label('status'),
         col(Invoice.updated_at).label('updated_at'), literal(None).label('account_id')).where(col(Invoice.status) == 'draft')
@@ -24,11 +33,17 @@ async def brouillons(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, 
     mails: Select[Any] = select(col(EmailMessage.id).label('id'), literal('email').label('kind'),
         func.coalesce(col(EmailMessage.subject), 'Mail sans objet').label('title'), literal('draft').label('status'),
         col(EmailMessage.date).label('updated_at'), col(EmailMessage.account_id).label('account_id')).where(col(EmailMessage.is_draft).is_(True))
-    vue = union_all(factures, documents, mails).subquery()
+    courriels_locaux: Select[Any] = select(
+        col(BrouillonCourrielLocal.id).label('id'), literal('email_local').label('kind'),
+        col(BrouillonCourrielLocal.objet).label('title'), literal('draft').label('status'),
+        col(BrouillonCourrielLocal.updated_at).label('updated_at'), literal(None).label('account_id'),
+    )
+    vue = union_all(factures, documents, mails, courriels_locaux).subquery()
     async with get_session_context() as session:
         total = (await session.execute(select(func.count()).select_from(vue))).scalar_one()
         lignes = (await session.execute(select(vue).order_by(vue.c.updated_at.desc(), vue.c.kind, vue.c.id)
             .offset(offset).limit(limit))).mappings().all()
+        reponse.headers["Cache-Control"] = "no-store"
         return {'total': total, 'items': [dict(r) | {'updated_at': date_utc(r['updated_at']).isoformat()} for r in lignes]}
 
 
@@ -50,3 +65,42 @@ async def mail_local(message_id: str) -> dict[str, Any]:
                 'bcc_emails': json.loads(mail.bcc_emails or '[]'),
                 'ai_generation_id': mail.ai_generation_id, 'body_plain': mail.body_plain, 'body_html': mail.body_html,
                 'has_attachments': mail.has_attachments}
+
+
+class VersionBrouillon(ContenuBrouillonCourrielLocal):
+    revision: int = Field(strict=True, ge=1, le=2_147_483_647)
+
+
+@router.get('/email-local/{id}')
+async def lire_brouillon_local(id: str, reponse: Response, session: Session) -> VersionBrouillon:
+    brouillon = await session.get(BrouillonCourrielLocal, id)
+    if brouillon is None:
+        raise HTTPException(404, 'Ce brouillon local est introuvable.')
+    reponse.headers["Cache-Control"] = "no-store"
+    return VersionBrouillon(
+        destinataires=brouillon.destinataires, objet=brouillon.objet, texte=brouillon.texte, revision=brouillon.revision,
+    )
+
+
+@router.put('/email-local/{id}')
+async def modifier_brouillon_local(
+    id: str, saisie: VersionBrouillon, reponse: Response, session: Session,
+) -> VersionBrouillon:
+    if not database.chiffrement_base_actif():
+        raise HTTPException(503, 'Le stockage chiffré des brouillons est indisponible.')
+    revision = await session.scalar(
+        update(BrouillonCourrielLocal)
+        .where(col(BrouillonCourrielLocal.id) == id, col(BrouillonCourrielLocal.revision) == saisie.revision)
+        .values(
+            destinataires=saisie.destinataires, objet=saisie.objet, texte=saisie.texte,
+            revision=col(BrouillonCourrielLocal.revision) + 1, updated_at=datetime.now(UTC),
+        )
+        .returning(col(BrouillonCourrielLocal.revision))
+    )
+    if revision is None:
+        if await session.get(BrouillonCourrielLocal, id) is None:
+            raise HTTPException(404, 'Ce brouillon local est introuvable.')
+        raise HTTPException(409, 'Ce brouillon a changé ailleurs. Rouvre-le avant de le modifier.')
+    await session.commit()
+    reponse.headers["Cache-Control"] = "no-store"
+    return saisie.model_copy(update={"revision": revision})

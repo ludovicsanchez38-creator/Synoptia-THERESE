@@ -2,10 +2,11 @@
 
 import unicodedata
 from datetime import datetime, time
-from typing import Annotated, Any
+from typing import Annotated, Any, get_args
 
+from app.models import database
 from app.models.database import get_session
-from app.models.entities import Calendar, Contact, Task
+from app.models.entities import BrouillonCourrielLocal, Calendar, Contact, Task
 from app.services.integration_bot import (
     GESTION_BOT,
     PREFIXE_BOT,
@@ -27,6 +28,7 @@ from sqlmodel import col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
 from ..services.agenda_bot import ResultatAgenda, identifiant_calendrier_bot, lire_agenda_accorde
+from ..services.brouillons_courriel_locaux import ContenuBrouillonCourrielLocal
 from ..services.ecritures_bot import (
     DateCivile,
     EcritureContact,
@@ -44,7 +46,7 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 
 class DemandeIntegration(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    portees: list[PorteeBot] = Field(min_length=1, max_length=3)
+    portees: list[PorteeBot] = Field(min_length=1, max_length=len(get_args(PorteeBot)))
     calendriers: list[Annotated[str, Field(min_length=1, max_length=512), AfterValidator(verifier_ligne)]] = Field(
         default_factory=list, max_length=50,
     )
@@ -241,4 +243,28 @@ async def creer_tache(
 
     return await ecrire_avec_recu(
         request, reponse, session, "taches:creer", demande, "Création de tâche par THÉRÈSE Bot", muter,
+    )
+
+
+class DemandeBrouillon(EcritureContact, ContenuBrouillonCourrielLocal):
+    pass
+
+
+@router.post("/brouillons", status_code=201)
+async def creer_brouillon(
+    demande: DemandeBrouillon, request: Request, reponse: Response, session: Session,
+) -> RecuEcriture:
+    async def muter(transaction: AsyncSession) -> tuple[str, datetime]:
+        await _contact_autorise(transaction, demande.contact_id)
+        if not database.chiffrement_base_actif():
+            raise ErreurBot(503, "BOT_INDISPONIBLE", "Le stockage chiffré des brouillons est indisponible.")
+        brouillon = BrouillonCourrielLocal(
+            contact_id=demande.contact_id, destinataires=demande.destinataires, objet=demande.objet, texte=demande.texte,
+        )
+        transaction.add(brouillon)
+        await transaction.flush()
+        return brouillon.id, brouillon.created_at
+
+    return await ecrire_avec_recu(
+        request, reponse, session, "brouillons:creer", demande, "Création de brouillon par THÉRÈSE Bot", muter,
     )

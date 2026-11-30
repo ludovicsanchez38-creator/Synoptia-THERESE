@@ -749,7 +749,7 @@ def apply_adhoc_migrations(db_path) -> None:
 # Le test tests/test_alembic_stamp.py vérifie que cette constante suit la
 # vraie tête de src/backend/alembic/versions (épinglée en dur pour que
 # l'app PACKAGÉE puisse estampiller sans embarquer le dossier alembic/).
-ALEMBIC_HEAD_REVISION = "jbot01recus"
+ALEMBIC_HEAD_REVISION = "jbot02brouillons"
 
 
 def tables_de_synchronisation() -> tuple[str, ...]:
@@ -892,7 +892,7 @@ def ensure_alembic_stamp(db_path) -> None:
                     and set(_SQLModel.metadata.tables[name].columns.keys()) <= _colonnes(name)
                     for name in (
                         "memory_cards", "memory_card_uses", "activities", "cloud_consents", "ai_generations",
-                        "bot_receipts",
+                        "bot_receipts", "email_local_drafts",
                     )
                 )
                 # Une table de mails existante doit aussi porter le lien
@@ -937,6 +937,11 @@ def ensure_alembic_stamp(db_path) -> None:
 # Échappatoire : THERESE_DB_PLAINTEXT=1 (debug / trousseau indisponible).
 
 _db_cipher_active = False  # positionné par init_db, lu par les listeners
+
+
+def chiffrement_base_actif() -> bool:
+    """Le moteur ouvert utilise le chiffrement au repos."""
+    return async_engine is not None and _db_cipher_active
 
 
 def db_encryption_enabled() -> bool:

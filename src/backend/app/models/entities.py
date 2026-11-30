@@ -9,7 +9,7 @@ from typing import Optional, get_args
 from uuid import uuid4
 
 from app.models.schemas import EtapePipeline
-from sqlalchemy import CheckConstraint, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, Column, UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -483,6 +483,21 @@ class EmailMessage(SQLModel, table=True):
 
     # Relationships
     account: EmailAccount | None = Relationship(back_populates="messages")
+
+
+class BrouillonCourrielLocal(SQLModel, table=True):
+    """Un message à relire sur le poste, indépendant d’une boîte distante."""
+
+    __tablename__ = "email_local_drafts"
+
+    id: str = Field(default_factory=generate_uuid, primary_key=True)
+    contact_id: str = Field(foreign_key="contacts.id", ondelete="CASCADE", index=True)
+    destinataires: list[str] = Field(sa_column=Column(JSON, nullable=False))
+    objet: str
+    texte: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    revision: int = 1
 
 
 class EmailLabel(SQLModel, table=True):

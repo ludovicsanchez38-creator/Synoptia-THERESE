@@ -46,6 +46,12 @@ def verifier_multiligne(valeur: str) -> str:
     return _verifier_caracteres(valeur, "\n\t")
 
 
+def verifier_corps(valeur: str) -> str:
+    if not valeur.strip():
+        raise ValueError("Texte vide.")
+    return verifier_multiligne(valeur)
+
+
 DateCivile = Annotated[date, BeforeValidator(lire_date_civile)]
 TitreBot = Annotated[str, Field(min_length=1, max_length=160), AfterValidator(verifier_ligne)]
 

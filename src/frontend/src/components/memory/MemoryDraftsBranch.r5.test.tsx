@@ -4,7 +4,9 @@ import { MemoryDraftsBranch } from './MemoryDraftsBranch';
 import * as api from '../../services/api/memoryDrafts';
 import { useEmailStore } from '../../stores/emailStore';
 import { useDemoStore } from '../../stores/demoStore';
-vi.mock('../../services/api/memoryDrafts', () => ({ listMemoryDrafts: vi.fn(), getLocalEmailDraft: vi.fn() }));
+vi.mock('../../services/api/memoryDrafts', () => ({
+  listMemoryDrafts: vi.fn(), getLocalEmailDraft: vi.fn(), lireBrouillonLocal: vi.fn(), modifierBrouillonLocal: vi.fn(),
+}));
 vi.mock('../../services/api/invoices', () => ({ getInvoice: vi.fn().mockResolvedValue({ id: 'facture', status: 'draft' }) }));
 vi.mock('../invoices/InvoiceForm', () => ({ InvoiceForm: ({ invoice }: { invoice: { id: string } }) => <p>Éditeur facture {invoice.id}</p> }));
 vi.mock('../documents/DocumentWorkspace', () => ({ DocumentWorkspace: ({ documentId }: { documentId: string }) => <p>Éditeur document {documentId}</p> }));
@@ -41,4 +43,25 @@ it('masque tous les titres en démonstration', async () => {
   useDemoStore.setState({ enabled: true }); render(<MemoryDraftsBranch />);
   await waitFor(() => expect(api.listMemoryDrafts).toHaveBeenCalled());
   expect(screen.queryByText('Mail fictif')).not.toBeInTheDocument();
+});
+
+it('ouvre et modifie un brouillon du Bot sans ouvrir un compte de messagerie', async () => {
+  vi.mocked(api.listMemoryDrafts).mockResolvedValue({ total: 1, items: [
+    { id: 'local', kind: 'email_local', title: 'Créneau fictif', status: 'draft' },
+  ] });
+  const brouillon = { destinataires: ['fictif@example.invalid'], objet: 'Créneau fictif', texte: 'Bonjour.', revision: 1 };
+  vi.mocked(api.lireBrouillonLocal).mockResolvedValue(brouillon);
+  vi.mocked(api.modifierBrouillonLocal).mockResolvedValue({ ...brouillon, texte: 'Message relu.', revision: 2 });
+  render(<MemoryDraftsBranch />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Créneau fictif' }));
+  expect(await screen.findByLabelText('Destinataires')).toHaveValue('fictif@example.invalid');
+  const message = screen.getByLabelText('Message');
+  expect(message).toHaveValue('Bonjour.');
+  fireEvent.change(message, { target: { value: 'Message relu.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le brouillon' }));
+  await waitFor(() => expect(api.modifierBrouillonLocal).toHaveBeenCalledWith('local', { ...brouillon, texte: 'Message relu.' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Brouillon enregistré.');
+  expect(api.getLocalEmailDraft).not.toHaveBeenCalled();
+  expect(useEmailStore.getState().isComposing).toBe(false);
 });

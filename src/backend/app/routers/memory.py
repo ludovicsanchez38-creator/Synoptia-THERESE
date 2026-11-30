@@ -1258,12 +1258,15 @@ async def delete_contact(
     )
 
     # Les copies locales des brouillons suivent la fiche, sans envoi distant.
-    from app.models.entities import EmailMessage
+    from app.models.entities import BrouillonCourrielLocal, EmailMessage
     from sqlalchemy import delete
     retires = (await session.execute(delete(EmailMessage).where(
         col(EmailMessage.contact_id) == contact_id, col(EmailMessage.is_draft).is_(True)
     ).returning(col(EmailMessage.id)))).scalars().all()
-    cascade_deleted['email_drafts'] = len(retires)
+    locaux_retires = (await session.execute(delete(BrouillonCourrielLocal).where(
+        col(BrouillonCourrielLocal.contact_id) == contact_id,
+    ).returning(col(BrouillonCourrielLocal.id)))).scalars().all()
+    cascade_deleted['email_drafts'] = len(retires) + len(locaux_retires)
 
     contact_name = contact.display_name
     await session.delete(contact)

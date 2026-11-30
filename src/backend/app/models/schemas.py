@@ -502,6 +502,7 @@ class RGPDExportResponse(BaseModel):
     # B-590 : ce que l'anonymisation efface doit d'abord pouvoir être emporté.
     prestations: list[dict] = []
     email_messages: list[dict] = []
+    email_local_drafts: list[dict[str, Any]] = []
     memory_cards: list[dict[str, Any]] = []
 
 

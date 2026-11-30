@@ -8,6 +8,7 @@ const porteesDisponibles = [
   { valeur: 'contacts:lire', libelle: 'Consulter les fiches du carnet général' },
   { valeur: 'taches:creer', libelle: 'Créer des tâches' },
   { valeur: 'agenda:lire', libelle: 'Consulter l’agenda en cache' },
+  { valeur: 'brouillons:creer', libelle: 'Préparer des brouillons de mail locaux' },
 ] as const;
 type Portee = (typeof porteesDisponibles)[number]['valeur'];
 type EtatAcces = { actif: boolean; portees: Portee[]; calendriers?: string[] };
@@ -19,7 +20,7 @@ export function IntegrationBotSection() {
     <section aria-labelledby="integration-bot" className="space-y-3 rounded-md border border-border/50 p-4">
       <h4 id="integration-bot" className="text-sm font-semibold text-text">THÉRÈSE Bot</h4>
       <p className="text-sm text-text-muted">
-        Choisis les accès du Bot sur cet ordinateur. Chaque création de tâche demande ton accord dans le Bot.
+        Choisis les accès du Bot sur cet ordinateur. Chaque création demande ton accord dans le Bot.
       </p>
       <Button type="button" variant="ghost" size="sm" aria-expanded={ouvert} onClick={() => setOuvert(!ouvert)}>
         Gérer l’accès du Bot

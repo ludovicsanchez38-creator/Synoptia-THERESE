@@ -92,6 +92,7 @@ async def anonymiser_la_personne(session: Any, contact: Contact, maintenant: dat
     e-mails. Rend les identifiants des dossiers supprimés, dont le dépôt
     disque se purge APRÈS le commit (B-445). Ne commite pas."""
     from app.models.entities import (
+        BrouillonCourrielLocal,
         EmailMessage,
         Invoice,
         Notification,
@@ -101,7 +102,8 @@ async def anonymiser_la_personne(session: Any, contact: Contact, maintenant: dat
     )
     from app.routers.memory import _nettoyer_et_supprimer_projet
     from app.services.action_journal import clause_du_contact as clause_activites_du_contact
-    from sqlmodel import select
+    from sqlalchemy import delete
+    from sqlmodel import col, select
 
     contact_id = contact.id
     # B-1685 : avant la première écriture de la session.
@@ -165,5 +167,8 @@ async def anonymiser_la_personne(session: Any, contact: Contact, maintenant: dat
         await session.execute(select(EmailMessage).where(EmailMessage.contact_id == contact_id))
     ).scalars().all():
         await session.delete(email_msg)
+    await session.execute(
+        delete(BrouillonCourrielLocal).where(col(BrouillonCourrielLocal.contact_id) == contact_id)
+    )
 
     return dossiers

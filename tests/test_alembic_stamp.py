@@ -105,6 +105,7 @@ def _creer_tables_planning_reelles(db_path: Path) -> None:
                         "cloud_consents",
                         "ai_generations",
                         "bot_receipts",
+                        "email_local_drafts",
                     )
                 ],
             )
@@ -294,11 +295,12 @@ def test_realignement_refuse_sans_la_date_d_envoi(tmp_path):
     assert _read_stamp(db) != ALEMBIC_HEAD_REVISION
 
 
-def test_realignement_refuse_sans_table_des_recus_bot(tmp_path):
+@pytest.mark.parametrize("table", ["bot_receipts", "email_local_drafts"])
+def test_realignement_refuse_sans_une_table_des_ecritures_bot(tmp_path, table):
     db = tmp_path / "therese.db"
     _make_patched_tracked_db(db)
     with closing(sqlite3.connect(db)) as conn:
-        conn.execute("DROP TABLE bot_receipts")
+        conn.execute(f"DROP TABLE {table}")
 
     ensure_alembic_stamp(db)
     assert _read_stamp(db) == "c3d4e5f6a7b8"

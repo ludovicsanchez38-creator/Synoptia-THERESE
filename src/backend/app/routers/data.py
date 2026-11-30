@@ -25,6 +25,7 @@ from app.models.entities import (
     Activity,
     AIGeneration,
     BoardDecisionDB,
+    BrouillonCourrielLocal,
     Calendar,
     CalendarEvent,
     CloudConsent,
@@ -603,6 +604,7 @@ def _assembler_export_rgpd() -> dict[str, Any]:
         prompt_templates = (session.execute(select(PromptTemplate))).scalars().all()
         email_accounts = (session.execute(select(EmailAccount))).scalars().all()
         email_messages = (session.execute(select(EmailMessage))).scalars().all()
+        email_local_drafts = (session.execute(select(BrouillonCourrielLocal))).scalars().all()
         email_labels = (session.execute(select(EmailLabel))).scalars().all()
         email_follow_ups = (session.execute(select(EmailFollowUp))).scalars().all()
         calendars = (session.execute(select(Calendar))).scalars().all()
@@ -716,6 +718,7 @@ def _assembler_export_rgpd() -> dict[str, Any]:
                 for item in email_messages
             ],
             "email_labels": [_export_row(item) for item in email_labels],
+            "email_local_drafts": [_export_row(item) for item in email_local_drafts],
             "email_follow_ups": [_export_row(item) for item in email_follow_ups],
             "calendars": [
                 _export_row(item, exclude={"caldav_username", "caldav_password"}) for item in calendars
@@ -1089,6 +1092,7 @@ async def _supprimer_toutes_les_donnees(session: AsyncSession) -> dict[str, Any]
     await session.execute(delete(EmailFollowUp))
     await session.execute(delete(EmailLabel))
     await session.execute(delete(EmailMessage))
+    await session.execute(delete(BrouillonCourrielLocal))
     await session.execute(delete(EmailAccount))
     # Revue COCO 0.67 : les suppressions SQL directes ne déclenchent pas les
     # cascades ORM ; les cinq tables du socle PERT partent explicitement,

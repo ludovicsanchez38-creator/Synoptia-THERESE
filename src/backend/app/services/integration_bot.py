@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse
 PREFIXE_BOT = "/api/bot/v1"
 GESTION_BOT = "/api/config/integration-bot"
 ENTETE_JETON = "X-Therese-Token"
-PorteeBot = Literal["contacts:lire", "taches:creer", "agenda:lire"]
+PorteeBot = Literal["contacts:lire", "taches:creer", "agenda:lire", "brouillons:creer"]
 FICHIER_INTEGRATION = "integration-bot.json"
 _ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 
