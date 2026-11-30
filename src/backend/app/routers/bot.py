@@ -21,7 +21,7 @@ from app.services.integration_bot import (
     lire_integration,
 )
 from app.services.memory_tools import CONSIGNE_DE_LECTURE, _fold, fiche_selon_le_contrat
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -264,13 +264,20 @@ async def creer_note(
 ) -> RecuEcriture:
     async def muter(transaction: AsyncSession) -> tuple[str, datetime]:
         await _contact_autorise(transaction, demande.contact_id)
-        note = await enregistrer_note_datee(transaction, NoteDatee(
-            fiche_id=demande.contact_id,
-            date=demande.date,
-            titre=demande.titre,
-            texte=demande.texte,
-            prochaines_etapes=demande.prochaines_etapes,
-        ))
+        try:
+            note = await enregistrer_note_datee(transaction, NoteDatee(
+                fiche_id=demande.contact_id,
+                date=demande.date,
+                titre=demande.titre,
+                texte=demande.texte,
+                prochaines_etapes=demande.prochaines_etapes,
+            ))
+        except HTTPException as erreur:
+            if erreur.status_code != 422:
+                raise
+            raise ErreurBot(
+                422, "CHAMPS_INVALIDES", "La note contient une donnée qui ne peut pas être enregistrée.",
+            ) from None
         return note.id, note.created_at
 
     return await ecrire_avec_recu(

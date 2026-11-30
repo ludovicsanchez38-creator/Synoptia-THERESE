@@ -97,6 +97,20 @@ def test_note_refusee_avant_ecriture(bot, champs, statut):
     assert not activites(bot, "agent_action", None)
 
 
+def test_note_sensible_renvoie_un_code_bot_et_la_cle_reste_disponible(bot):
+    jeton = ouvrir_acces(bot, ("notes:creer",))
+    entetes = {**jeton, **CLE}
+    nombre_notes = len(activites(bot, "note"))
+    reponse = bot.post(NOTES, headers=entetes, json={**NOTE, "texte": "Mention fictive de diabète."})
+
+    assert reponse.status_code == 422
+    assert reponse.json()["code"] == "CHAMPS_INVALIDES"
+    assert "diabète" not in reponse.text
+    assert len(activites(bot, "note")) == nombre_notes
+    assert not activites(bot, "agent_action")
+    assert bot.post(NOTES, headers=entetes, json=NOTE).status_code == 201
+
+
 def test_portee_note_distincte_de_la_creation_de_taches(bot):
     jeton = ouvrir_acces(bot, ("taches:creer",))
     assert bot.post(NOTES, headers={**jeton, **CLE}, json=NOTE).status_code == 403
