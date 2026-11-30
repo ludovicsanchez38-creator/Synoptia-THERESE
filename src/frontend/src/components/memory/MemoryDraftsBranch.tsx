@@ -44,7 +44,7 @@ export function MemoryDraftsBranch() {
       if (item.kind === 'document') setDocumentId(item.id);
       else if (item.kind === 'email') {
         if (temporary) return;
-        const d = await getLocalEmailDraft(item.id);
+        const d = await getLocalEmailDraft(item.id, item.account_id);
         const pieces = d.has_attachments ? (await getDraftAttachments(d.account_id, d.id)).map(fichierDuBrouillon) : undefined;
         if (gesteBloqueEnDemo()) return;
         const store = useEmailStore.getState();

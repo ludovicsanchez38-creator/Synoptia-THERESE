@@ -3,11 +3,13 @@
 import asyncio
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import quote
 
 import pytest
 from app.models import database
 from app.models.entities import EmailMessage
 from app.services.email.base_provider import EmailMessageDTO
+from app.services.email_cache import cle_cache_par_compte
 from sqlmodel import select
 
 
@@ -205,6 +207,9 @@ async def test_ouvrir_et_remplacer_les_brouillons_de_deux_comptes(client):
             assert (message.json()["id"], message.json()["account_id"]) == (uid, comptes[adresse])
             assert message.json()["body_plain"] == adresse
 
+        ambigu = await client.get(f"/api/memory/drafts/email/{uid}")
+        assert ambigu.status_code == 409, ambigu.text
+
         atelier = adresses[0]
         remplacement = await client.post(route, params={
             "account_id": comptes[atelier], "source_message_id": uid,
@@ -216,3 +221,33 @@ async def test_ouvrir_et_remplacer_les_brouillons_de_deux_comptes(client):
         assert autres.json()["body_plain"] == adresses[1]
         ancien = await client.get(f"/api/memory/drafts/email/{items[atelier]['id']}")
         assert ancien.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_un_brouillon_historique_ambigu_reste_accessible_depuis_la_liste(client):
+    uid = "[Mail]/Brouillons_100%::42"
+    ancien = await _compte(client, "ancien@example.invalid")
+    recent = await _compte(client, "recent@example.invalid")
+    date = datetime(2026, 11, 30)
+    async with database.get_session_context() as session:
+        for compte, identifiant in ((ancien, uid), (recent, cle_cache_par_compte(recent, uid))):
+            session.add(EmailMessage(
+                id=identifiant, thread_id=uid, account_id=compte, subject=compte,
+                from_email="fictif@example.invalid", to_emails="[]", date=date,
+                internal_date=date, labels='["DRAFT"]', is_draft=True,
+            ))
+        await session.commit()
+
+    route = "/api/memory/drafts/email/"
+    ambigu = await client.get(route + quote(uid, safe=""))
+    assert ambigu.status_code == 409, ambigu.text
+
+    liste = (await client.get("/api/memory/drafts")).json()["items"]
+    assert {item["account_id"] for item in liste} == {ancien, recent}
+    for item in liste:
+        reponse = await client.get(route + quote(item["id"], safe=""), params={"account_id": item["account_id"]})
+        assert reponse.status_code == 200, reponse.text
+        assert reponse.json()["account_id"] == item["account_id"]
+
+    autre_compte = await client.get(route + quote(cle_cache_par_compte(recent, uid), safe=""), params={"account_id": ancien})
+    assert autre_compte.status_code == 404, autre_compte.text

@@ -26,6 +26,7 @@ it.each(['Facture fictive', 'Devis fictif', 'Document fictif', 'Mail fictif'])('
   fireEvent.click(await screen.findByRole('button', { name: title }));
   expect(await screen.findByText(/Éditeur/)).toBeVisible();
   expect(api.listMemoryDrafts).toHaveBeenCalledTimes(1);
+  if (title === 'Mail fictif') expect(api.getLocalEmailDraft).toHaveBeenCalledWith('mail', 'compte');
 });
 it('sépare la saisie temporaire et ne l’écrase pas en ouvrant un mail sauvegardé', async () => {
   useEmailStore.getState().startComposing([], 'Saisie temporaire', 'Ne pas perdre');

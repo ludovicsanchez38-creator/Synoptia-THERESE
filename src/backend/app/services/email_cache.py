@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from app.models.entities import EmailMessage
-from sqlalchemy import literal
+from sqlalchemy import literal, or_
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -55,11 +55,19 @@ async def lire_reference_cache(session: AsyncSession, reference: str) -> EmailMe
 
 
 async def brouillons_par_identifiant_distant(session: AsyncSession, message_id: str) -> Sequence[EmailMessage]:
-    """La route Mémoire accepte encore l’identifiant distant quand il désigne un seul brouillon."""
+    """Trouve les brouillons dont la clé historique ou qualifiée désigne ce message."""
+    identifiant = col(EmailMessage.id)
     cle = literal(_PREFIXE_IMAP) + col(EmailMessage.account_id) + literal(f":{message_id}{_SUFFIXE_IMAP}")
-    requete = select(EmailMessage).where(col(EmailMessage.id) == cle, col(EmailMessage.is_draft).is_(True)).limit(2)
+    requete = (
+        select(EmailMessage)
+        .where(or_(identifiant == message_id, identifiant == cle), col(EmailMessage.is_draft).is_(True))
+        .order_by(identifiant != message_id)
+        .limit(3)
+    )
     resultat = await session.execute(requete)
-    return list(resultat.scalars())
+    # Une ancienne ligne au plus et une clé qualifiée par compte.
+    # L’ordre laisse la ligne qualifiée remplacer l’ancienne du même compte.
+    return list({brouillon.account_id: brouillon for brouillon in resultat.scalars()}.values())
 
 
 async def inserer_message_par_compte(session: AsyncSession, nouveau: EmailMessage) -> EmailMessage:

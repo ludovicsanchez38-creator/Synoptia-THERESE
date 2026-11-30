@@ -4,7 +4,11 @@ from typing import Any
 
 from app.models.database import get_session_context
 from app.models.entities import Document, EmailMessage, Invoice
-from app.services.email_cache import brouillons_par_identifiant_distant, identifiant_fournisseur
+from app.services.email_cache import (
+    brouillons_par_identifiant_distant,
+    identifiant_fournisseur,
+    lire_message_cache,
+)
 from app.services.memory_cards import date_utc
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import Select, func, literal, select, union_all
@@ -33,16 +37,18 @@ async def brouillons(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, 
 
 
 @router.get('/email/{message_id:path}')
-async def mail_local(message_id: str) -> dict[str, Any]:
+async def mail_local(message_id: str, account_id: str | None = None) -> dict[str, Any]:
     async with get_session_context() as session:
         mail = await session.get(EmailMessage, message_id)
-        if mail is None:
-            correspondances = await brouillons_par_identifiant_distant(session, message_id)
-            if len(correspondances) > 1:
-                raise HTTPException(409, 'Plusieurs boîtes ont ce brouillon. Choisis-le dans la liste des brouillons.')
-            if correspondances:
-                mail = correspondances[0]
-        if mail is None or not mail.is_draft:
+        if mail is None or identifiant_fournisseur(mail) == message_id:
+            if account_id is not None:
+                mail = await lire_message_cache(session, account_id, message_id)
+            else:
+                correspondances = await brouillons_par_identifiant_distant(session, message_id)
+                if len(correspondances) > 1:
+                    raise HTTPException(409, 'Plusieurs boîtes ont ce brouillon. Choisis-le dans la liste des brouillons.')
+                mail = correspondances[0] if correspondances else None
+        if mail is None or not mail.is_draft or (account_id is not None and mail.account_id != account_id):
             raise HTTPException(404, 'Brouillon supprimé ou déjà envoyé.')
         return {'id': identifiant_fournisseur(mail), 'account_id': mail.account_id, 'subject': mail.subject or '',
                 'to_emails': json.loads(mail.to_emails or '[]'),
