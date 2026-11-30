@@ -46,7 +46,11 @@ from app.services.email.base_provider import (
     LimiteTailleCourriel,
 )
 from app.services.email.base_provider import SendEmailRequest as ProviderSendRequest
-from app.services.email.imap_smtp_provider import PREFIXE_DOSSIER_IMAP, ImapSmtpProvider
+from app.services.email.imap_smtp_provider import (
+    DATE_IMAP_INCONNUE,
+    PREFIXE_DOSSIER_IMAP,
+    ImapSmtpProvider,
+)
 from app.services.email.microsoft_provider import MicrosoftEmailProvider
 from app.services.email.provider_factory import (
     get_email_provider,
@@ -233,7 +237,7 @@ router.include_router(microsoft_router)
 # ============================================================
 
 
-def _email_message_response(message: EmailMessage) -> dict[str, Any]:
+def _email_message_response(message: EmailMessage, *, date_imap: bool = False) -> dict[str, Any]:
     """Normalise un message SQL dans le contrat consommé par les deux interfaces."""
 
     def _json_list(value: str | None) -> list[str]:
@@ -244,6 +248,10 @@ def _email_message_response(message: EmailMessage) -> dict[str, Any]:
             return parsed if isinstance(parsed, list) else []
         except (TypeError, json.JSONDecodeError):
             return []
+
+    date = message.date
+    if date_imap and date and date.tzinfo is None and date != DATE_IMAP_INCONNUE:
+        date = date.replace(tzinfo=timezone.utc)
 
     return {
         "id": identifiant_fournisseur(message),
@@ -256,7 +264,7 @@ def _email_message_response(message: EmailMessage) -> dict[str, Any]:
         "to_emails": _json_list(message.to_emails),
         "cc_emails": _json_list(message.cc_emails),
         "bcc_emails": _json_list(message.bcc_emails),
-        "date": message.date.isoformat() if message.date else "",
+        "date": date.isoformat() if date else "",
         "labels": _json_list(message.labels),
         "is_read": message.is_read,
         "is_starred": message.is_starred,
@@ -1308,17 +1316,24 @@ async def get_message(
 
     US-EMAIL-02: Lire emails
     """
-    # Check local cache first (BUG-081 : seulement si le body est présent)
+    # BUG-081 : seul le cache avec le corps complet sert directement à la lecture.
     cached = await lire_message_cache(session, account_id, message_id)
-    if cached and (cached.body_plain or cached.body_html) and cached.reply_to_emails is not None:
-        return _email_message_response(cached)
+    complet = (
+        cached
+        if cached and (cached.body_plain or cached.body_html) and cached.reply_to_emails is not None
+        else None
+    )
+    account = await session.get(EmailAccount, account_id)
+    imap = account is not None and account.provider == "imap"
+    # Un ancien cache IMAP daté de 1900 est relu pour récupérer INTERNALDATE.
+    if complet is not None and (not imap or complet.date != DATE_IMAP_INCONNUE):
+        return _email_message_response(complet, date_imap=imap)
 
     # BUG-123 : router sur le bon provider. Forcer Gmail pour un compte IMAP
     # envoyait un token OAuth vide (`Authorization: Bearer `), l'API Gmail
     # répondait « Illegal header value b'Bearer ' » (500) et l'UI retombait sur
     # l'aperçu tronqué. On branche comme le font déjà /messages et /messages
     # (envoi).
-    account = await session.get(EmailAccount, account_id)
     if not account:
         raise HTTPException(status_code=404, detail="Email account not found")
 
@@ -1337,11 +1352,12 @@ async def get_message(
         return _email_message_response(message)
 
     if account.provider == "imap":
-        provider = _provider_imap(account)
         try:
-            dto = await provider.get_message(message_id)
+            dto = await _provider_imap(account).get_message(message_id)
         except Exception as e:
             logger.error(f"IMAP get_message failed for {account.email}: {e}")
+            if complet is not None:
+                return _email_message_response(complet, date_imap=True)
             raise HTTPException(
                 status_code=502,
                 detail=message_pour_ecran(e, ou="avec le serveur IMAP"),

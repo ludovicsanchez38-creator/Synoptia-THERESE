@@ -12,12 +12,14 @@ import logging
 import re
 import ssl
 from collections import Counter
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from email import encoders
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.utils import formatdate, make_msgid
+from email.utils import formatdate, make_msgid, parsedate_to_datetime
+from functools import cached_property
 from typing import Any
 
 import aiosmtplib
@@ -41,6 +43,45 @@ logger = logging.getLogger(__name__)
 IMAP_CONNECT_TIMEOUT = 15
 IMAP_OPERATION_TIMEOUT = 30
 PREFIXE_DOSSIER_IMAP = "imap:"
+# Valeur renvoyée par imap-tools quand la date du message est inconnue.
+DATE_IMAP_INCONNUE = datetime(1900, 1, 1)
+_DATE_INTERNE = re.compile(
+    rb'(?:^|[ (])INTERNALDATE "([ 0-9]?[0-9]-[a-z]{3}-[0-9]{4} '
+    rb'[0-9]{2}:[0-9]{2}:[0-9]{2} [+-][0-9]{4})"',
+    re.IGNORECASE,
+)
+
+
+class _CourrielAvecDateInterne(MailMessage):
+    @cached_property
+    def date(self) -> datetime:
+        if not self.date_str.strip():
+            # imap-tools conserve les attributs FETCH avant et après le littéral BODY.
+            for attributs in self._raw_flag_data:
+                correspondance = _DATE_INTERNE.search(attributs)
+                if correspondance:
+                    try:
+                        date = parsedate_to_datetime(correspondance[1].decode("ascii"))
+                    except ValueError:
+                        continue
+                    return date if date.tzinfo is not None else date.replace(tzinfo=UTC)
+        return super().date
+
+
+class _BoiteAvecDateInterne(MailBox):
+    email_message_class = _CourrielAvecDateInterne
+
+    # imap-tools fixe les attributs dans fetch(). On complète la requête au
+    # point où la bibliothèque l'envoie, en gardant sa pagination et BODY.PEEK.
+    def _fetch_by_one(
+        self, uid_list: Sequence[str], message_parts: str,
+    ) -> Iterator[list[bytes | tuple[bytes, bytes]]]:
+        return super()._fetch_by_one(uid_list, message_parts.removesuffix(")") + " INTERNALDATE)")
+
+    def _fetch_in_bulk(
+        self, uid_list: Sequence[str], message_parts: str, reverse: bool, bulk: int,
+    ) -> Iterator[list[bytes | tuple[bytes, bytes]]]:
+        return super()._fetch_in_bulk(uid_list, message_parts.removesuffix(")") + " INTERNALDATE)", reverse, bulk)
 
 
 def _smtp_security_hint(port: int, use_starttls: bool) -> str | None:
@@ -199,7 +240,7 @@ class ImapSmtpProvider(EmailProvider):
         Uses the system SSL context first; falls back to a permissive
         context for private providers with certificate issues.
         """
-        return MailBox(
+        return _BoiteAvecDateInterne(
             self._imap_host,
             self._imap_port,
             timeout=timeout,
@@ -209,7 +250,7 @@ class ImapSmtpProvider(EmailProvider):
         """
         Create a MailBox with permissive SSL for servers with cert issues.
         """
-        return MailBox(
+        return _BoiteAvecDateInterne(
             self._imap_host,
             self._imap_port,
             timeout=timeout,
@@ -358,7 +399,7 @@ class ImapSmtpProvider(EmailProvider):
                 # imap_tools fait UID SEARCH puis inverse les UID côté client.
                 # La tranche est appliquée AVANT FETCH : aucune relecture des
                 # pages précédentes. Un seul FETCH groupé, uniquement les
-                # en-têtes, UID, FLAGS et RFC822.SIZE (jamais corps/pièces).
+                # en-têtes, UID, FLAGS, RFC822.SIZE et INTERNALDATE (jamais corps/pièces).
                 all_msgs = list(mailbox.fetch(
                     criteria, reverse=True,
                     limit=slice(offset, offset + max_results + 1),
