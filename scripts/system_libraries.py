@@ -331,21 +331,33 @@ class UbuntuRedirectHandler(urllib.request.HTTPRedirectHandler):
     http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
+# 30/11/2026 : archive.ubuntu.com répond 403 à l'agent par défaut d'urllib
+# (« Python-urllib/3.x ») et 200 à un agent nommé. L'assembleur s'annonce.
+AGENT_SOURCES = 'THERESE-sources/1 (+https://github.com/ludovicsanchez38-creator/Synoptia-THERESE)'
+
+
+def ouvreur_ubuntu(hosts: set[str]):
+    opener = urllib.request.build_opener(UbuntuRedirectHandler(hosts))
+    opener.addheaders = [('User-Agent', AGENT_SOURCES)]
+    return opener
+
+
 def download_ubuntu_source(item: dict) -> bytes:
     url, permanent = ubuntu_download_urls(item)
     launchpad_hosts = {'launchpad.net', 'launchpadlibrarian.net'}
     hosts = {'archive.ubuntu.com'} if permanent is not None else launchpad_hosts
-    opener = urllib.request.build_opener(UbuntuRedirectHandler(hosts))
+    opener = ouvreur_ubuntu(hosts)
     try:
         with opener.open(url, timeout=60) as response:
             return response.read()
     except urllib.error.HTTPError as exc:
-        if exc.code != 404 or permanent is None:
+        # 404 : fichier retiré du miroir ; 403 : miroir qui refuse le client.
+        if exc.code not in (403, 404) or permanent is None:
             raise
         exc.close()
     # Un seul repli : les erreurs Launchpad, délais et autres codes HTTP
     # remontent au CLI. L'assembleur contrôle SHA-256 ET taille avant écriture.
-    opener = urllib.request.build_opener(UbuntuRedirectHandler(launchpad_hosts))
+    opener = ouvreur_ubuntu(launchpad_hosts)
     with opener.open(permanent, timeout=60) as response:
         return response.read()
 

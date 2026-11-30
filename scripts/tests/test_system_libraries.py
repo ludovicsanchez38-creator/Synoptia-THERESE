@@ -172,9 +172,11 @@ class SourceResponseHandler(urllib.request.BaseHandler):
     def __init__(self, routes):
         self.routes = routes
         self.requests = []
+        self.agents = []
 
     def default_open(self, request):
         self.requests.append(request.full_url)
+        self.agents.append(request.get_header('User-agent'))
         if request.full_url not in self.routes:
             raise AssertionError('Requête imprévue : ' + request.full_url)
         result = self.routes[request.full_url]
@@ -229,6 +231,7 @@ class UbuntuSourceDownloadTests(unittest.TestCase):
         # son propre ouvreur. Dans les deux cas, seul le transport est simulé.
         with (patch.object(self.m.urllib.request, 'build_opener', side_effect=simulated_opener),
               patch.object(self.m.urllib.request, '_opener', None)):
+            self.transport = transport
             yield transport.requests
 
     def fallback_routes(self, target):
@@ -255,6 +258,16 @@ class UbuntuSourceDownloadTests(unittest.TestCase):
                 self.assertEqual(self.assemble([source], name), (1, len(self.raw)))
                 self.assertEqual(requests, [source['url'], expected])
                 self.assertEqual((self.folder / name / 'sources' / source['filename']).read_bytes(), self.raw)
+
+    def test_mirror_403_falls_back_and_announces_a_named_agent(self):
+        # Run 46473610683 (30/11/2026) : archive.ubuntu.com refusait en 403
+        # l'agent par défaut d'urllib ; l'assemblage des sources s'arrêtait.
+        with self.responses({self.source['url']: self.http_error(self.source['url'], 403),
+                             self.launchpad: (200, {}, self.raw)}) as requests:
+            self.assertEqual(self.assemble(name='assembled-403'), (1, len(self.raw)))
+            self.assertEqual(requests, [self.source['url'], self.launchpad])
+            self.assertEqual(self.transport.agents, [self.m.AGENT_SOURCES] * 2)
+            self.assertNotIn('Python-urllib', self.m.AGENT_SOURCES)
 
     def test_launchpad_fallback_rejects_same_size_wrong_hash(self):
         wrong = b'x' * len(self.raw)
