@@ -34,6 +34,7 @@ export interface SlashCommand {
   description: string;
   icon: React.ReactNode;
   prefix: string;
+  aliases?: readonly string[];
   /** BUG-139 (suite) : navigation exécutée DIRECTEMENT à la sélection
    * (runNavigationAction), sans insérer de message-action à envoyer. */
   actionId?: string;
@@ -53,6 +54,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   {
     id: 'ouvrir-crm',
     name: 'ouvrir pipeline',
+    aliases: ['crm'],
     description: 'Ouvrir le Pipeline (action locale, sans IA)',
     icon: <UserPlus className="w-4 h-4" />,
     prefix: '{action: ouvrir pipeline}',
@@ -273,6 +275,7 @@ export function SlashCommandsMenu({
     return allCommands.filter(
       (cmd) =>
         cmd.name.toLowerCase().startsWith(searchTerm) ||
+        cmd.aliases?.some((alias) => alias.startsWith(searchTerm)) ||
         cmd.description.toLowerCase().includes(searchTerm)
     );
   }, [query, allCommands]);
