@@ -18,7 +18,7 @@ it('le PDF 0.83 ne fait plus partie des ressources du guide embarqué', () => {
 it('le guide embarqué référence quatre captures présentes dans sa source', () => {
   const racine = '../../docs/';
   const source = readFileSync(`${racine}USER_GUIDE_ALPHA.md`, 'utf8');
-  expect(source).toMatch(/^# Guide des testeurs de THÉRÈSE 0\.85$/m);
+  expect(source).toMatch(/^# Guide des testeurs de THÉRÈSE$/m);
   const captures = [...source.matchAll(/!\[[^\]]+\]\((guide-0\.85\/[^)]+)\)/g)];
   expect(captures).toHaveLength(4);
   for (const [, capture] of captures) {

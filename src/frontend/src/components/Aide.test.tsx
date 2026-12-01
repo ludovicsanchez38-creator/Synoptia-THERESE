@@ -6,15 +6,18 @@ import { LIEN_SECURITE } from './onboarding/SecurityStep';
 
 beforeEach(() => vi.clearAllMocks());
 
-it('ouvre le guide embarqué 0.85 et la page sécurité depuis l’aide', () => {
+it('ouvre le guide embarqué et la page sécurité depuis l’aide', () => {
   render(<Aide />);
   fireEvent.click(screen.getByRole('button', { name: 'Aide' }));
   fireEvent.click(screen.getByRole('button', { name: 'Ouvrir le guide' }));
 
   const guide = screen.getByRole('article', { name: 'Guide des testeurs' });
-  expect(within(guide).getByRole('heading', { name: 'Guide des testeurs de THÉRÈSE 0.85' })).toBeVisible();
+  expect(within(guide).getByRole('heading', { name: 'Guide des testeurs de THÉRÈSE' })).toBeVisible();
   expect(within(guide).getByText(/les PDF de devis et de factures peuvent échouer/)).toBeVisible();
-  expect(within(guide).getByText(/est masquée dans le composeur/)).toBeVisible();
+  const joindre = within(guide).getByText('Joindre des fichiers', { exact: true });
+  expect(joindre).toBeVisible();
+  expect(joindre.closest('p')).toHaveTextContent('25 Mo');
+  expect(within(guide).queryByText(/est masquée dans le composeur/)).not.toBeInTheDocument();
   expect(within(guide).getByRole('link', { name: 'Politique de confidentialité de Synthetic' }))
     .toHaveAttribute('href', 'https://synthetic.new/policies/privacy');
   expect(within(guide).getAllByRole('img')).toHaveLength(4);

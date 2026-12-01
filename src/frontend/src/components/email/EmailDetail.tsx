@@ -5,7 +5,7 @@
  * Phase 1 Frontend - Email
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type Ref } from 'react';
 import {
   Reply,
   ReplyAll,
@@ -39,10 +39,12 @@ import { ExporterMessage } from './ExporterMessage';
 interface EmailDetailProps {
   accountId: string;
   messageId: string;
+  boutonRetourRef?: Ref<HTMLButtonElement>;
+  onRetourListe?: () => void;
 }
 
 
-export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
+export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourListe }: EmailDetailProps) {
   const requestExternalAction = useExternalActionConfirmation();
   const { messages, accounts = [], setCurrentMessage, updateMessage, removeMessage, startComposing, setNeedsReauth } = useEmailStore();
   const [_loading, _setLoading] = useState(false);
@@ -244,9 +246,22 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
     }
   }
 
+  const boutonRetour = (
+    <Button
+      variant="ghost"
+      size="icon"
+      ref={boutonRetourRef}
+      onClick={onRetourListe ?? (() => setCurrentMessage(null))}
+      aria-label="Revenir à la liste des messages"
+    >
+      <ChevronLeft className="w-5 h-5 text-text-muted" />
+    </Button>
+  );
+
   if (_loading) {
     return (
-      <div className="flex-1 min-w-0 overflow-hidden flex items-center justify-center">
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2">
+        {boutonRetour}
         <Spinner taille="zone" className="text-accent-cyan-ink" />
       </div>
     );
@@ -254,26 +269,20 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
 
   if (!message) {
     return (
-      <div className="flex-1 min-w-0 overflow-hidden flex items-center justify-center">
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2">
+        {boutonRetour}
         <EtatVide titre="Message introuvable">Sélectionne un autre message dans la liste.</EtatVide>
       </div>
     );
   }
 
   return (
-    <div className="flex-1 min-w-0 overflow-hidden flex flex-col bg-background/20">
+    <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-background/20 @min-[60rem]:overflow-hidden">
 
       {/* Header */}
-      <div className="px-6 py-4 border-b border-border/30">
+      <div className="border-b border-border/30 px-4 py-4 @max-[60rem]:shrink-0 @min-[60rem]:px-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setCurrentMessage(null)}
-            aria-label="Revenir à la liste des messages"
-          >
-            <ChevronLeft className="w-5 h-5 text-text-muted" />
-          </Button>
+          {boutonRetour}
 
           <div className="flex flex-wrap items-center gap-2 max-[840px]:basis-full">
             <Button
@@ -344,7 +353,7 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto px-6 py-6">
+      <div className="px-4 py-6 @max-[60rem]:shrink-0 @min-[60rem]:flex-1 @min-[60rem]:overflow-y-auto @min-[60rem]:px-6">
         {bodyLoading ? (
           <div className="flex items-center justify-center gap-2 py-10 text-sm text-text-muted">
             <Spinner taille="zone" className="text-accent-cyan-ink" /> Chargement du message…
@@ -377,7 +386,7 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
             );
           })()
         ) : message.body_plain ? (
-          <pre className="whitespace-pre-wrap text-sm text-text font-sans">{message.body_plain}</pre>
+          <pre className="whitespace-pre-wrap text-sm text-text font-sans [overflow-wrap:anywhere]">{message.body_plain}</pre>
         ) : (
           <div className="text-sm text-text-muted">
             {bodyError && (
@@ -408,7 +417,7 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
           hors du cadre par le corps du mail (sinon « Générer une réponse » se
           retrouve coupé en bas). flex-wrap : sur un volet étroit, les boutons
           passent à la ligne au lieu d'être rognés (BUG-105). */}
-      <div className="px-6 py-4 border-t border-border/30 flex flex-wrap items-center gap-2 shrink-0">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/30 px-4 py-4 @min-[60rem]:px-6">
         <Button variant="primary" size="sm" onClick={() => setShowResponseModal(true)}>
           <Sparkles className="w-4 h-4 mr-2" />
           Générer une réponse

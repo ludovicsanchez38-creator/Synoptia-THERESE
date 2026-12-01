@@ -1090,11 +1090,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         }
 
         // B-1395 : une coupure du flux ne montre plus le texte brut du navigateur.
-        const errorMessage = dossier && error instanceof ApiError && error.status === 409
-          ? error.message
-          : isConversationGhost
-            ? "La conversation n'existait plus sur le serveur. Un nouveau chat a été créé automatiquement. Tu peux renvoyer ton message."
-            : messageDErreurDuFlux(error);
+        let errorMessage = messageDErreurDuFlux(error);
+        if (isConversationGhost) {
+          errorMessage = "La conversation n'existait plus sur le serveur. Un nouveau chat a été créé automatiquement. Tu peux renvoyer ton message.";
+        } else if (dossier && error instanceof ApiError) {
+          if (error.status === 409) errorMessage = error.message;
+          else if (error.status >= 500) errorMessage = 'L’analyse du dossier est indisponible. Réessaie dans un instant.';
+        }
 
         // Update the placeholder message with error
         if (assistantMessageId) updateMessage(assistantMessageId, errorMessage);

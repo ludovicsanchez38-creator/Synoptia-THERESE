@@ -5,7 +5,7 @@
  * Phase 1 Frontend - Email
  */
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, type Ref } from 'react';
 import { Star, Paperclip, Search, Trash2 } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import * as api from '../../services/api';
@@ -21,9 +21,11 @@ import { Input } from '../ui/Input';
 
 interface EmailListProps {
   accountId: string;
+  onOuvrirMessage?: (id: string, bouton: HTMLButtonElement) => void;
+  rechercheRef?: Ref<HTMLInputElement>;
 }
 
-export function EmailList({ accountId }: EmailListProps) {
+export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailListProps) {
   const requestExternalAction = useExternalActionConfirmation();
   const {
     accounts = [],
@@ -334,10 +336,10 @@ export function EmailList({ accountId }: EmailListProps) {
   }
 
   return (
-    <div className="w-96 shrink-0 min-w-0 border-r border-border/30 flex flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col @min-[60rem]:w-96 @min-[60rem]:flex-none @min-[60rem]:border-r @min-[60rem]:border-border/30">
       {/* Search */}
       <div className="p-4 border-b border-border/30">
-        <Input aria-label="Rechercher dans les messages"
+        <Input ref={rechercheRef} aria-label="Rechercher dans les messages"
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -394,7 +396,10 @@ export function EmailList({ accountId }: EmailListProps) {
                   }`}
                 >
                 <button
-                  onClick={() => setCurrentMessage(message.id)}
+                  onClick={(event) => {
+                    if (onOuvrirMessage) onOuvrirMessage(message.id, event.currentTarget);
+                    else setCurrentMessage(message.id);
+                  }}
                   className="min-h-9 w-full px-4 py-3 text-left text-sm transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <div className="flex items-start justify-between gap-2 mb-1">
