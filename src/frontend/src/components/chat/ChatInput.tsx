@@ -703,7 +703,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           // B-1515 : ils partent avec chaque message, dans le prompt système.
           'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
           ...(attachedFiles.length > 0 || commandeDeFichier
-            ? ['contenu intégral des documents joints ou lus par /fichier et /analyse']
+            ? ['texte des documents joints ou lus par /fichier et /analyse, éventuellement tronqué']
             : []),
           ...(attachedFiles.length > 0
             ? ['ces documents peuvent être renvoyés aux tours suivants tant que ton accord documents reste actif pour ce fournisseur']
@@ -918,7 +918,9 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             dataCategories: [...responseDataCategories(),
               'tes fiches mémoire utiles avec chaque échange où la mémoire est activée',
               'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
-              ...(chunk.purpose === 'documents' ? ['contenu intégral des documents joints ou relus à chaque message'] : []),
+              ...(chunk.purpose === 'documents'
+                ? ['texte des documents joints ou relus à chaque message, éventuellement tronqué']
+                : []),
               MEMORY_CARDS_CATEGORY] });
           removeMessage(assistantMessageId);
         } else if (chunk.type === 'notice' && chunk.content) {

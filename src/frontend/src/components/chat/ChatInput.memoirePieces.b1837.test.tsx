@@ -100,6 +100,8 @@ describe('B-1837 : l’accord mémoire garde les pièces jointes', () => {
     expect(apiMocks.streamMessage.mock.calls[0][0]).toMatchObject({ file_paths: [cheminPiece] });
     await waitFor(() => expect(input).toHaveValue('Analyse cette preuve'));
     expect(screen.getByLabelText('Pièces jointes')).toHaveTextContent('Prêt');
+    const carte = screen.getByTestId('chat-cloud-consent');
+    expect(carte).toHaveTextContent('texte des documents joints ou relus à chaque message, éventuellement tronqué');
 
     fireEvent.click(screen.getByRole('button', { name: 'Autoriser et envoyer' }));
     await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(2));
