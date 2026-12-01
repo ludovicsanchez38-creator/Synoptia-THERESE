@@ -140,6 +140,10 @@ THÉRÈSE retient tes contacts, tes projets et les informations importantes.
 
 Sur la fiche CRM d’une personne ou d’une entreprise, ouvre **Note après rendez-vous ou appel** pour dicter ou importer un compte rendu audio ou Teams (VTT ou DOCX). Relis la synthèse, ajoute une photo ou un croquis si besoin, puis enregistre la note à la date de l’échange. Tu peux confirmer un rappel depuis le même formulaire.
 
+Les exports Teams VTT et DOCX sont lus sur ton poste. L’audio est transcrit sur cet ordinateur quand la voix locale est active. Si tu utilises Groq, THÉRÈSE te demande l’autorisation quand elle manque. Pour un fichier importé, clique ensuite sur **Envoyer à Groq et transcrire**. Chaque synthèse qui utilise un modèle distant demande une confirmation avant d’envoyer la transcription au fournisseur indiqué.
+
+L’historique de la fiche classe les notes datées au jour de l’échange. Sur la même fiche, choisis **Préparer un rendez-vous** pour réunir les coordonnées, les derniers échanges et les documents rattachés, puis copie la page si tu veux la garder.
+
 ---
 
 ### 3. Skills Office (génération de documents)
