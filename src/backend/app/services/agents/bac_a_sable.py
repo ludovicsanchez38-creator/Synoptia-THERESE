@@ -138,6 +138,9 @@ def environnement_confine(tmp: Path) -> dict[str, str]:
         for cle, valeur in os.environ.items()
         if cle in _ENV_CONSERVE or cle.startswith(_ENV_PREFIXES_CONSERVES)
     }
+    # Sous Windows, l'import d'asyncio dans un enfant a besoin de Winsock.
+    if sys.platform == "win32" and (racine_windows := os.environ.get("SYSTEMROOT")):
+        env["SYSTEMROOT"] = racine_windows
     dossier = str(tmp)
     env.update(
         {

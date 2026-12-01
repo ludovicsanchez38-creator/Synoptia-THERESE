@@ -1170,8 +1170,11 @@ def servir_processus_office() -> int:
         demande["code"], str(Path.cwd() / f'document.{demande["format"]}'),
         demande["titre"], demande["format"], demande["nb_slides"], resultat,
     )
-    statut, _ = resultat.get_nowait()
-    return 0 if statut == "ok" else 1
+    statut, detail = resultat.get_nowait()
+    if statut == "ok":
+        return 0
+    print(detail, file=sys.stderr)
+    return 1
 
 
 def _commande_processus_office() -> list[str]:
