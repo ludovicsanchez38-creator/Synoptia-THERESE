@@ -292,6 +292,12 @@ def test_archive_echoue_si_le_fallback_wal_est_incomplet(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_restore_ferme_les_engines_avant_extraction(tmp_path, monkeypatch):
+    from app.services import task_registry
+
+    # La route est appelée avec une base fictive, sans cycle de vie HTTP.
+    # Isoler son registre des traitements laissés par les autres essais.
+    monkeypatch.setattr(task_registry, "_adaptateurs", {})
+
     backup_dir = tmp_path / "backups"
     backup_dir.mkdir()
     db_path = tmp_path / "therese.db"
