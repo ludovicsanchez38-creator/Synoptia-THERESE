@@ -239,7 +239,7 @@ async def test_le_sous_processus_n_herite_pas_de_la_memoire_du_backend(
     processus = None
     sortie = tmp_path / "isolement.xlsx"
     # Le témoin utilise une demande fictive. Capturer stderr uniquement ici.
-    with (tmp_path / "processus-office.stderr").open("w+b") as stderr:
+    with (tmp_path / "processus-office.stderr").open(mode="w+b") as stderr:
         async def lancer(*args, **kwargs):
             nonlocal processus
             kwargs["stderr"] = stderr
