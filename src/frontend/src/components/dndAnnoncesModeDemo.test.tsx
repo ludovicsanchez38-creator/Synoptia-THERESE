@@ -10,7 +10,7 @@
  * dnd-kit : elle couvre donc la sortie effectivement servie aux technologies
  * d'assistance, pas seulement l'utilitaire de formatage isolé.
  */
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Task } from '../services/api';
@@ -30,6 +30,7 @@ const TACHE = {
 type CasAnnonce = {
   tableau: string;
   monter: () => void;
+  poignee?: string;
 };
 
 const CAS: CasAnnonce[] = [
@@ -81,6 +82,7 @@ const CAS: CasAnnonce[] = [
   },
   {
     tableau: 'OutlineTree',
+    poignee: 'Déplacer Synthèse Moreau',
     monter: () => {
       render(
         <OutlineTree
@@ -122,14 +124,14 @@ afterEach(() => {
 });
 
 describe('B-754 - les annonces dnd-kit respectent le mode démo', () => {
-  it.each(CAS)('$tableau ne prononce que le libellé masqué pendant le glisser', async ({ monter }) => {
+  it.each(CAS)('$tableau ne prononce que le libellé masqué pendant le glisser', async ({ monter, poignee }) => {
     useDemoStore.setState({
       enabled: true,
       replacementMap: new Map([['Ruiz', 'Moreau']]),
     });
     monter();
 
-    const carte = premiereCarteSortable();
+    const carte = poignee ? screen.getByRole('button', { name: poignee }) : premiereCarteSortable();
     fireEvent.focus(carte);
     fireEvent.keyDown(carte, { key: 'Enter', code: 'Enter' });
 

@@ -13,7 +13,7 @@
  * @dnd-kit sert vraiment), et les annonces elles-mêmes, qui doivent nommer
  * l'objet et sa cible.
  */
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Task } from '../services/api';
@@ -36,13 +36,12 @@ const TACHE = {
 } as unknown as Task;
 
 /** Le texte que @dnd-kit sert aux technologies d'assistance. */
-function instructionsRendues(): string {
-  // P-107 : le groupe Projets décrit aussi la navigation entre commandes.
-  // Les consignes de glisser sont portées par le contrôle sortable lui-même.
-  const carte = document.querySelector('[aria-roledescription="sortable"][aria-describedby]');
+function instructionsRendues(carte: Element | null): string {
   if (!carte) throw new Error('aucune carte déplaçable rendue');
   // aria-describedby accepte plusieurs références : lire toutes les aides.
-  const ids = carte.getAttribute('aria-describedby')!.trim().split(/\s+/);
+  const description = carte.getAttribute('aria-describedby');
+  if (!description?.trim()) throw new Error('contrôle de déplacement sans instructions');
+  const ids = description.trim().split(/\s+/);
   return ids.map((id) => {
     const element = document.getElementById(id);
     if (!element) throw new Error(`élément ${id} introuvable`);
@@ -50,7 +49,7 @@ function instructionsRendues(): string {
   }).join(' ');
 }
 
-const TABLEAUX: [string, () => void][] = [
+const TABLEAUX: [string, () => void, string?][] = [
   ['Tâches', () => {
     useTaskStore.setState({ tasks: [TACHE], searchQuery: '', currentTaskId: null, isTaskFormOpen: false });
     render(<TaskKanban />);
@@ -99,14 +98,19 @@ const TABLEAUX: [string, () => void][] = [
         onGenerateOutline={vi.fn()}
       />,
     );
-  }],
+  }, 'Déplacer Introduction'],
 ];
 
 describe('B-217 - les tableaux glisser-déposer parlent français', () => {
-  it.each(TABLEAUX)('%s : les instructions rendues sont en français', (_nom, monter) => {
+  it.each(TABLEAUX)('%s : les instructions rendues sont en français', (_nom, monter, poignee) => {
     monter();
 
-    const texte = instructionsRendues();
+    // P-107 : le groupe Projets décrit aussi la navigation entre commandes.
+    // Lire les consignes du contrôle qui déclenche le déplacement.
+    const controle = poignee
+      ? screen.getByRole('button', { name: poignee })
+      : document.querySelector('[aria-roledescription="sortable"][aria-describedby]');
+    const texte = instructionsRendues(controle);
     expect(texte).toMatch(/barre d’espace|barre d'espace/);
     expect(texte).not.toMatch(/press the space bar/i);
   });
