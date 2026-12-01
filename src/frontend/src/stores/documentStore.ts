@@ -229,7 +229,7 @@ export const useDocumentStore = create<DocumentStore>((set, get) => ({
     try {
       // Confirmation API AVANT toute mutation locale (pas de faux succès).
       const created = await apiCreateDocument(payload);
-      set((s) => ({ documents: [created, ...s.documents] }));
+      set((s) => ({ documents: [created, ...s.documents.filter(({ id }) => id !== created.id)] }));
       return created;
     } catch (e: any) {
       set({ error: e?.message || 'Impossible de créer le document.' });

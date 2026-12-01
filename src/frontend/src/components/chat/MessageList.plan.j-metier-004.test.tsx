@@ -1,7 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useImperativeHandle } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getConversationMessages } from '../../services/api';
+import { createDocument } from '../../services/api/documents';
+import { EVENEMENT_OUVRIR_TRAVAIL } from '../../lib/destinationDuTravail';
 import { useChatStore, type Conversation, type Message } from '../../stores/chatStore';
 import { useDemoStore } from '../../stores/demoStore';
 import { MessageList } from './MessageList';
@@ -9,6 +11,11 @@ import { MessageList } from './MessageList';
 vi.mock('../../services/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../services/api')>(),
   getConversationMessages: vi.fn(),
+}));
+
+vi.mock('../../services/api/documents', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../services/api/documents')>(),
+  createDocument: vi.fn(),
 }));
 
 const scrollToIndex = vi.hoisted(() => vi.fn());
@@ -24,6 +31,11 @@ vi.mock('react-virtuoso', () => ({
 }));
 
 const date = new Date('2026-11-30T12:00:00Z');
+const doc = {
+  id: 'plan-exporté', title: 'Plan · atelier', brief: '', status: 'en_cours' as const,
+  project_id: null, contact_id: null, sections_total: 6, sections_validees: 0,
+  created_at: date.toISOString(), updated_at: date.toISOString(),
+};
 
 function fil(id: string, nombre: number): Conversation {
   return {
@@ -51,6 +63,7 @@ describe('Plan des longues conversations', () => {
   beforeEach(() => {
     scrollToIndex.mockClear();
     vi.mocked(getConversationMessages).mockReset();
+    vi.mocked(createDocument).mockReset();
     useDemoStore.setState({ enabled: false, replacementMap: new Map() });
     useChatStore.setState({ conversations: [fil('atelier', 12)], currentConversationId: 'atelier', isStreaming: false });
   });
@@ -122,5 +135,109 @@ describe('Plan des longues conversations', () => {
     expect(plan.getByRole('button', { name: /Visite de Client Exemple à 10 h/ })).toBeVisible();
     expect(plan.queryByRole('button', { name: /Brasserie Véritable/ })).not.toBeInTheDocument();
     expect(plan.getByRole('button', { name: /Fichier joint/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Exporter dans Documents' })).not.toBeInTheDocument();
+  });
+
+  it('crée un document à partir des repères et laisse choisir quand l’ouvrir', async () => {
+    const conversation = { ...fil('atelier', 12), projectId: 'projet-pompes' };
+    conversation.messages[0].content = 'Bilan de pression\n   au démarrage';
+    conversation.messages[2] = { ...conversation.messages[2], content: '', hasAttachments: true };
+    useChatStore.setState({ conversations: [conversation] });
+    vi.mocked(createDocument).mockResolvedValueOnce(doc);
+    const ouvrir = vi.fn();
+    window.addEventListener(EVENEMENT_OUVRIR_TRAVAIL, ouvrir, { once: true });
+    render(<MessageList />);
+
+    ouvrirPlan();
+    const bouton = screen.getByRole('button', { name: 'Exporter dans Documents' });
+    fireEvent.click(bouton);
+    fireEvent.click(bouton);
+    const ouverture = await screen.findByRole('button', { name: 'Ouvrir dans Documents' });
+    expect(createDocument).toHaveBeenCalledTimes(1);
+    expect(createDocument).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Plan · atelier',
+      project_id: 'projet-pompes',
+      plan_initial: {
+        export_id: expect.any(String),
+        titres: [
+          'Bilan de pression au démarrage', 'Fichier joint', 'Bilan atelier 5',
+          'Bilan atelier 7', 'Bilan atelier 9', 'Bilan atelier 11',
+        ],
+      },
+    }));
+    expect(getConversationMessages).not.toHaveBeenCalled();
+    expect(useChatStore.getState().currentConversation()).toBe(conversation);
+    expect(ouvrir).not.toHaveBeenCalled();
+    fireEvent.click(ouverture);
+    expect(ouvrir.mock.calls[0][0].detail).toEqual({ kind: 'document', id: doc.id });
+  });
+
+  it('reconstruit le fil entier autour d’un ancien message sans changer la fenêtre du chat', async () => {
+    const historique = fil('atelier', 120);
+    const conversation = { ...historique, messageCount: 120, anciensNonCharges: 0, messages: historique.messages.slice(0, 12) };
+    useChatStore.setState({ conversations: [conversation] });
+    const messages = historique.messages.map((message) => ({
+      id: message.id, role: message.role, content: message.content, conversation_id: 'atelier',
+      created_at: date.toISOString(), tokens_in: null, tokens_out: null, model: null,
+    }));
+    vi.mocked(getConversationMessages).mockResolvedValueOnce(messages.slice(-100)).mockResolvedValueOnce(messages.slice(0, 21));
+    vi.mocked(createDocument).mockResolvedValueOnce(doc);
+    render(<MessageList />);
+
+    ouvrirPlan();
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter dans Documents' }));
+    await screen.findByRole('button', { name: 'Ouvrir dans Documents' });
+    expect(getConversationMessages).toHaveBeenNthCalledWith(1, 'atelier', 100);
+    expect(getConversationMessages).toHaveBeenNthCalledWith(2, 'atelier', 101, 'atelier-21');
+    expect(vi.mocked(createDocument).mock.calls[0][0]).toMatchObject({
+      plan_initial: { titres: historique.messages.filter((m) => m.role === 'user').map((m) => m.content) },
+    });
+    expect(useChatStore.getState().currentConversation()).toBe(conversation);
+  });
+
+  it('signale un historique inaccessible sans enregistrer un plan partiel', async () => {
+    useChatStore.setState({ conversations: [{ ...fil('atelier', 12), messageCount: 120 }] });
+    vi.mocked(getConversationMessages).mockRejectedValueOnce(new Error('NetworkError'));
+    render(<MessageList />);
+
+    ouvrirPlan();
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter dans Documents' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Impossible de lire tout le fil');
+    expect(createDocument).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Exporter dans Documents' })).toBeEnabled();
+  });
+
+  it('garde le dernier tour affiché une seule fois après la lecture des messages anciens', async () => {
+    const historique = fil('atelier', 14);
+    const affiches = historique.messages.slice(2);
+    affiches[10] = { ...affiches[10], id: 'demande-locale' };
+    useChatStore.setState({ conversations: [{ ...historique, messageCount: 14, messages: affiches }] });
+    vi.mocked(getConversationMessages).mockResolvedValueOnce(historique.messages.slice(0, 3).map((message) => ({
+      id: message.id, role: message.role, content: message.content, conversation_id: 'atelier',
+      created_at: date.toISOString(), tokens_in: null, tokens_out: null, model: null,
+    })));
+    vi.mocked(createDocument).mockResolvedValueOnce(doc);
+    render(<MessageList />);
+
+    ouvrirPlan();
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter dans Documents' }));
+    await screen.findByRole('button', { name: 'Ouvrir dans Documents' });
+    expect(getConversationMessages).toHaveBeenCalledExactlyOnceWith('atelier', 101, 'atelier-3');
+    expect(vi.mocked(createDocument).mock.calls[0][0]).toMatchObject({
+      plan_initial: { titres: historique.messages.filter((m) => m.role === 'user').map((m) => m.content) },
+    });
+  });
+
+  it('réutilise la même demande après un échec d’enregistrement', async () => {
+    vi.mocked(createDocument).mockRejectedValueOnce(new Error('NetworkError')).mockResolvedValueOnce(doc);
+    render(<MessageList />);
+
+    ouvrirPlan();
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter dans Documents' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Impossible d’enregistrer le plan');
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter dans Documents' }));
+    await waitFor(() => expect(createDocument).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(createDocument).mock.calls[1][0]).toEqual(vi.mocked(createDocument).mock.calls[0][0]);
+    expect(await screen.findByRole('button', { name: 'Ouvrir dans Documents' })).toBeEnabled();
   });
 });
