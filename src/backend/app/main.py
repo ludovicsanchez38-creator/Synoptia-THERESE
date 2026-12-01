@@ -209,15 +209,8 @@ async def lifespan(app: FastAPI):
     try:
         from app.services.reprise_auto import TEMOIN, verifier_base
 
-        profil = FilePath(settings.data_dir)
-        temoin = profil / TEMOIN
-        archive_interrompue = None
-        if temoin.exists():
-            from app.routers.data import reprendre_restauration_interrompue
-
-            archive_interrompue = await asyncio.to_thread(
-                reprendre_restauration_interrompue, profil, temoin,
-            )
+        if (FilePath(settings.data_dir) / TEMOIN).exists():
+            raise RuntimeError("Une restauration de données a été interrompue.")
         if not os.environ.get("THERESE_DB_KEY") and (
             db_encryption_enabled() or db_is_encrypted(settings.db_path)
         ):
@@ -234,13 +227,6 @@ async def lifespan(app: FastAPI):
         await init_db()
         from app.models.database import apply_adhoc_migrations
         apply_adhoc_migrations(settings.db_path)
-        if archive_interrompue is not None:
-            from app.services.consentements import terminer_restauration
-
-            terminer_restauration()
-            temoin.unlink()
-            archive_interrompue.unlink(missing_ok=True)
-            logger.info("Profil précédent rétabli après une restauration interrompue")
     except Exception as exc:
         logger.exception("Démarrage des données impossible, mode de récupération")
         await close_db()

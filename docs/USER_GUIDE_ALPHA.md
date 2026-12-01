@@ -516,7 +516,6 @@ Dans un champ de saisie, ouvre **Raccourcis clavier** pour voir la liste des rac
   ne réinstalle pas une version plus ancienne après ce premier lancement. Tes
   sauvegardes (**Paramètres > Avancé > Stockage des données** en mode Contributeur) contiennent tout ce qu'il faut pour restaurer,
   y compris la clé de chiffrement - protège ces fichiers comme la base elle-même.
-  Après un arrêt du moteur pendant une restauration, THÉRÈSE remet au démarrage le profil précédent si la copie de sécurité est disponible.
 - **Pas de notifications push** : les notifications ne sont pas encore implémentées.
 - **La compilation nécessite Xcode CLI tools (macOS)** : installe-les avec `xcode-select --install` avant de compiler. Sur Windows, il faut Visual Studio Build Tools.
 

@@ -146,8 +146,6 @@ def isolated_path(cancel_at=None, error=None, kept=True, archive_created=True,
     end_mock = Mock(side_effect=end)
     unlink_mock = Mock(side_effect=unlink)
     ns = {
-        "asyncio": asyncio,
-        "temoin": SimpleNamespace(exists=lambda: archive_created),
         "simuler_restauration": restore,
         "data_dir": object(),
         "invalider_integration_apres_perte_des_recus": Mock(return_value=None),
