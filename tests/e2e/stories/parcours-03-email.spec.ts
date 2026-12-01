@@ -139,3 +139,63 @@ test('n-B-060 : rédiger un e-mail et vérifier le poids des pièces jointes', a
   await panneau.getByRole('button', { name: 'Retirer annexe.txt' }).click();
   await expect(panneau.getByRole('status', { name: 'Poids total des pièces jointes' })).toHaveText(/5 o/);
 });
+
+for (const fournisseur of ['microsoft', 'imap']) {
+  test(`j-microsoft-004 : lire l’objet entier à 900 px sur ${fournisseur}`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width: 900, height: 900 });
+    const sujet = fournisseur === 'microsoft'
+      ? 'Rendez-vous bibliothèque'
+      : 'Dossier POMPECIRCULATION20261201SUIVIMONTAGE';
+    const adresse = 'camille.suivi.rendezvous@example.test';
+    const corps = 'Le rendez-vous est confirmé.';
+    const date = '2026-11-30T18:00:00Z';
+    await page.route('**/api/email/auth/status', route => route.fulfill({ json: {
+      connected: true,
+      accounts: [{ id: 'compte-factice', email: 'boite@example.test', provider: fournisseur }],
+    } }));
+    await page.route('**/api/email/labels?**', route => route.fulfill({ json: [] }));
+    await page.route('**/api/email/messages?**', route => route.fulfill({ json: {
+      messages: [{ id: 'message-factice', subject: sujet, from: `Camille <${adresse}>`, date, is_read: true }],
+    } }));
+    await page.route('**/api/email/messages/message-factice?**', route => route.fulfill({ json: {
+      id: 'message-factice', subject: sujet, from_email: adresse, date, body_plain: corps, reply_to_emails: [],
+    } }));
+    await page.route('**/api/email/messages/message-factice/classify?**', route => route.fulfill({ json: {
+      priority: 'medium', score: 60,
+    } }));
+
+    await ouvrirLApplication(page, request);
+    await ouvrirLaSurface(page, 'email.open');
+    const panneau = page.getByTestId('email-panel');
+    const ligne = panneau.getByRole('button').filter({ hasText: sujet });
+    await expect(ligne).toContainText('Important');
+    await ligne.click();
+    await expect(panneau.getByText(corps)).toBeVisible();
+    const titre = panneau.getByRole('heading', { name: sujet, exact: true });
+    await expect(titre.locator('..').getByText('Important', { exact: true })).toBeVisible();
+    await panneau.screenshot({ path: info.outputPath('volet-lecture.png'), animations: 'disabled' });
+
+    for (const [libelle, texte] of [['Objet', titre], ['Adresse', panneau.getByText(adresse, { exact: true })]] as const) {
+      await expect(texte).toBeVisible();
+      const mesure = await texte.evaluate(element => {
+        const contenu = document.createRange();
+        contenu.selectNodeContents(element);
+        const lignes = Array.from(contenu.getClientRects());
+        let gauche = 0;
+        let droite = document.documentElement.clientWidth;
+        for (let cadre: Element | null = element; cadre; cadre = cadre.parentElement) {
+          if (getComputedStyle(cadre).overflowX === 'visible') continue;
+          const interieur = cadre.getBoundingClientRect().left + cadre.clientLeft;
+          gauche = Math.max(gauche, interieur);
+          droite = Math.min(droite, interieur + cadre.clientWidth);
+        }
+        return { lignes: lignes.length, coupe: Math.max(0, ...lignes.flatMap(rect => [gauche - rect.left, rect.right - droite])) };
+      });
+      expect(mesure.lignes, libelle).toBeGreaterThan(0);
+      expect.soft(mesure.coupe, `${libelle} coupé en pixels`).toBeLessThanOrEqual(1);
+    }
+    await panneau.getByRole('button', { name: 'Revenir à la liste des messages' }).click();
+    await expect(titre).toHaveCount(0);
+    await expect(ligne).toBeVisible();
+  });
+}

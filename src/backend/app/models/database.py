@@ -418,6 +418,16 @@ def apply_adhoc_migrations(db_path) -> None:
                 "Migration auto : colonne 'reminders' ajoutee a calendar_events"
             )
 
+        # j-microsoft-005 : une heure murale historique peut désigner deux instants.
+        # La prochaine lecture Graph renseigne les colonnes, laissées à NULL ici.
+        colonnes_outlook_manquantes = [
+            nom for nom in ("start_datetime_utc", "end_datetime_utc") if nom not in cal_columns
+        ]
+        if cal_columns and colonnes_outlook_manquantes:
+            for nom in colonnes_outlook_manquantes:
+                conn.execute(f"ALTER TABLE calendar_events ADD COLUMN {nom} DATETIME")
+            conn.commit()
+
         # P0-IA-3 : provider LLM par message (badge local/cloud)
         cursor = conn.execute("PRAGMA table_info(messages)")
         msg_columns = [row[1] for row in cursor.fetchall()]

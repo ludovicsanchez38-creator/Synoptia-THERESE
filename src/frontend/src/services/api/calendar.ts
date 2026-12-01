@@ -119,11 +119,12 @@ export async function setupCaldavCalendars(
 // Calendars
 export async function listCalendars(
   accountId?: string,
-  options?: { createDefault?: boolean },
+  options?: { createDefault?: boolean; provider?: 'local' | 'caldav' },
 ): Promise<Calendar[]> {
   const params = new URLSearchParams();
   if (accountId) params.set('account_id', accountId);
   if (options?.createDefault === false) params.set('create_default', 'false');
+  if (options?.provider) params.set('provider', options.provider);
   const query = params.size > 0 ? `?${params}` : '';
   const response = await apiFetch(`${API_BASE}/api/calendar/calendars${query}`);
   if (!response.ok) {

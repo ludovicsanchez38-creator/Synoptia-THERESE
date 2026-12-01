@@ -33,7 +33,7 @@ async def api_avec_agenda(api_locale):
     return client, sessions
 
 
-@pytest_asyncio.fixture
+@pytest_asyncio.fixture(name="agenda_api")
 async def agenda_api(api_avec_agenda):
     client, sessions = api_avec_agenda
     async with sessions() as session:
@@ -65,6 +65,12 @@ async def test_compte_courrier_sans_consentement_agenda_demande_reconnexion(api_
     client, sessions = api_avec_agenda
     async with sessions() as session:
         compte = await ajouter_compte(session, "pro")
+        autre = await ajouter_compte(session, "perso", portees=PORTEES)
+        session.add_all([
+            Calendar(id="copie-perso", account_id=autre, summary="Agenda personnel", provider="microsoft"),
+            Calendar(id="caldav", summary="Agenda partagé", provider="caldav"),
+        ])
+        await session.commit()
 
     appels = []
 
@@ -76,6 +82,15 @@ async def test_compte_courrier_sans_consentement_agenda_demande_reconnexion(api_
     reponse = await client.get(f"{BASE}/calendars", headers=JETON_SESSION, params={"account_id": compte})
     assert reponse.status_code == 401
     assert "autoriser l’accès à l’agenda" in reponse.json()["message"]
+
+    local = await client.get(f"{BASE}/calendars", headers=JETON_SESSION, params={"provider": "local"})
+    assert local.status_code == 200
+    agenda_local, = local.json()
+    assert agenda_local["provider"] == "local"
+    assert agenda_local["account_id"] is None
+    caldav = await client.get(f"{BASE}/calendars", headers=JETON_SESSION, params={"provider": "caldav"})
+    assert caldav.status_code == 200
+    assert [agenda["id"] for agenda in caldav.json()] == ["caldav"]
     assert appels == []
 
 

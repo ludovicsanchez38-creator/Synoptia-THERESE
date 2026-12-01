@@ -34,6 +34,7 @@ _CHAMPS_LISTE = (
 )
 _META_PIECE = {"$select": "id,name,size,contentType,isInline"}
 _CLE_PAGE = secrets.token_bytes(32)
+_MAX_PAGES_RECHERCHE_FILTREE = 5
 _VERROUS_BROUILLON: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 _LIMITE_POST = 3_000_000
 _FRAGMENT = 2 * 1024 * 1024
@@ -161,13 +162,27 @@ class MicrosoftEmailProvider(EmailProvider):
                 signature, self._signature_page(page, folder, query, unread_only)
             ):
                 raise HTTPException(422, "La page Microsoft demandée est invalide. Relance la recherche.")
-        donnees = await self._graph.objet("GET", chemin, params=None if page else params, page=page)
-        messages = [_message(distant, etiquette if not favori else None) for distant in self._graph.elements(donnees)]
-        if query:
+        filtrer_la_recherche = bool(query and (unread_only or favori))
+        pages_vues = {page} if page else set()
+        for _ in range(_MAX_PAGES_RECHERCHE_FILTREE):
+            donnees = await self._graph.objet("GET", chemin, params=None if page else params, page=page)
+            messages = [
+                _message(distant, etiquette if not favori else None) for distant in self._graph.elements(donnees)
+            ]
+            suite = donnees.get("@odata.nextLink")
+            if not filtrer_la_recherche:
+                break
             messages = [
                 m for m in messages if (not unread_only or not m.is_read) and (not favori or m.is_starred)
             ]
-        suite = donnees.get("@odata.nextLink")
+            if messages or not suite:
+                break
+            # Ne saute aucune page qui contient des résultats. Après le plafond,
+            # le jeton permet de continuer à partir de la prochaine page brute.
+            if suite in pages_vues:
+                raise HTTPException(502, "Microsoft Graph a renvoyé la même page plusieurs fois.")
+            pages_vues.add(suite)
+            page = suite
         if suite:
             self._graph.lien_de_page(suite)
             suite = f"{self._signature_page(suite, folder, query, unread_only)}:{suite}"

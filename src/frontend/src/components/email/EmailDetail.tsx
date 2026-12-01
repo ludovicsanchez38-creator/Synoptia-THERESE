@@ -314,24 +314,27 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
         </div>
 
         {/* Subject */}
-        <div className="flex items-center gap-3 mb-3">
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
           {message.priority && (
             <EmailPriorityBadge
               priority={message.priority}
               score={message.priority_score || undefined}
+              className="shrink-0"
               showText
             />
           )}
-          <h3 className="text-xl font-semibold text-text flex-1">{message.subject || '(Sans objet)'}</h3>
+          <h3 className="min-w-0 grow basis-48 text-xl font-semibold text-text [overflow-wrap:anywhere]">
+            {message.subject || '(Sans objet)'}
+          </h3>
         </div>
 
         {/* From/To */}
-        <div className="space-y-2">
+        <div className="space-y-2 [overflow-wrap:anywhere]">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-full bg-accent-tint border border-border flex items-center justify-center shrink-0">
               <Mail className="w-5 h-5 text-accent-cyan-ink" />
             </div>
-            <div className="flex-1">
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-text">
                 {message.from_name || message.from_email}
               </p>
