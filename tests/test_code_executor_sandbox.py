@@ -5,8 +5,11 @@ Deux protections :
    restreint : ().__class__.__bases__[0].__subclasses__()).
 2. Exécution dans un interpréteur neuf sous confinement système.
 """
+import json
+import locale
 import os
 import queue
+from io import StringIO
 from unittest.mock import AsyncMock
 
 import pytest
@@ -115,6 +118,27 @@ def test_worker_signale_erreur_sur_code_qui_leve(tmp_path):
     assert "boum" in detail
 
 
+def test_le_point_d_entree_office_diagnostique_un_echec(monkeypatch, tmp_path, capsys):
+    demande = {"code": "raise ValueError('boum')", "titre": "T", "format": "xlsx", "nb_slides": 10}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(demande)))
+
+    assert code_executor.servir_processus_office() == 1
+    assert "ValueError: boum" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("plateforme", "racine_attendue"), [("win32", "C:\\Windows"), ("linux", None)])
+def test_le_lanceur_conserve_la_racine_windows_sans_les_secrets(monkeypatch, tmp_path, plateforme, racine_attendue):
+    monkeypatch.setattr(bac_a_sable.sys, "platform", plateforme)
+    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
+    monkeypatch.setenv("THERESE_DB_KEY", "temoin-parent")
+
+    environnement = bac_a_sable.environnement_confine(tmp_path)
+
+    assert environnement.get("SYSTEMROOT") == racine_attendue
+    assert "THERESE_DB_KEY" not in environnement
+
+
 @pytest.mark.asyncio
 async def test_execute_sandboxed_rejette_evasion_dunder(tmp_path):
     code = "wb = Workbook()\nx = ().__class__.__bases__\nwb.save(output_path)"
@@ -125,7 +149,6 @@ async def test_execute_sandboxed_rejette_evasion_dunder(tmp_path):
 @pytest.mark.asyncio
 async def test_execute_sandboxed_passe_par_le_lanceur_confine(monkeypatch, tmp_path):
     """Le sous-processus reçoit seulement une demande, dans un espace dédié."""
-    import json
     import signal
 
     sonde = AsyncMock(return_value=None)
@@ -212,8 +235,27 @@ async def test_le_sous_processus_n_herite_pas_de_la_memoire_du_backend(
     # vérifie le protocole et la séparation de la mémoire sur chaque OS.
     monkeypatch.setattr(bac_a_sable, "argv_confine", lambda parts, *args: parts)
 
+    creer_processus = ce.asyncio.create_subprocess_exec
+    processus = None
     sortie = tmp_path / "isolement.xlsx"
-    await execute_sandboxed(XLSX_OK, str(sortie), "TITRE-ATTENDU", "xlsx")
+    # Le témoin utilise une demande fictive. Capturer stderr uniquement ici.
+    with (tmp_path / "processus-office.stderr").open("w+b") as stderr:
+        async def lancer(*args, **kwargs):
+            nonlocal processus
+            kwargs["stderr"] = stderr
+            processus = await creer_processus(*args, **kwargs)
+            return processus
+
+        monkeypatch.setattr(ce.asyncio, "create_subprocess_exec", lancer)
+        try:
+            await execute_sandboxed(XLSX_OK, str(sortie), "TITRE-ATTENDU", "xlsx")
+        except CodeExecutionError as exc:
+            stderr.seek(0)
+            diagnostic = stderr.read().decode(locale.getpreferredencoding(False), errors="replace").strip()
+            code_retour = processus.returncode if processus is not None else "non lancé"
+            raise AssertionError(
+                f"{exc}\nCode de sortie : {code_retour}\nSortie d’erreur : {diagnostic or 'vide'}"
+            ) from exc
 
     assert sortie.exists(), "le sous-processus n'a rien produit"
     valeur = load_workbook(str(sortie)).active["A1"].value
