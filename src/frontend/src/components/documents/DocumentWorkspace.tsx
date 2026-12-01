@@ -159,7 +159,7 @@ export function DocumentWorkspace({ documentId, onBack }: DocumentWorkspaceProps
   }, [titreCharge, documentId]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-bg" data-testid="document-workspace">
+    <div className="flex-1 min-h-0 min-w-0 flex flex-col bg-bg" data-testid="document-workspace">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-border shrink-0" data-testid="atelier-entete">
         <div className="flex flex-wrap items-center gap-3 min-w-0">
           <Button variant="ghost" size="sm" onClick={handleBack}>
@@ -220,9 +220,9 @@ export function DocumentWorkspace({ documentId, onBack }: DocumentWorkspaceProps
           )}
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex overflow-hidden">
+        <div className="flex-1 min-h-0 flex overflow-hidden max-[720px]:flex-col max-[720px]:overflow-y-auto">
           {/* B-1396 : 224 px sous 1 280 px, pour laisser la place d'écrire. */}
-          <div className="w-56 xl:w-72 shrink-0 border-r border-border/40 overflow-y-auto">
+          <div className="w-56 xl:w-72 shrink-0 border-r border-border/40 overflow-y-auto max-[720px]:h-44 max-[720px]:w-full max-[720px]:border-r-0 max-[720px]:border-b">
             <OutlineTree
               sections={doc.sections}
               activeSectionId={sectionActive}
