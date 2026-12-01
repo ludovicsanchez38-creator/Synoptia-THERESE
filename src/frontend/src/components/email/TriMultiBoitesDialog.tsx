@@ -102,7 +102,7 @@ export function TriMultiBoitesDialog({ comptes, onClose, onOuvrir }: TriMultiBoi
 
   return (
     <DialogShell open onClose={onClose} ariaLabel={TITRE}
-      className="mx-4 max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-lg border border-border bg-surface p-5 text-text shadow-2xl">
+      className="mx-4 max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-md border border-border bg-surface p-5 text-text shadow-2xl">
       <header className="mb-4 flex items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">{TITRE}</h2>
         <Button type="button" variant="ghost" size="icon" aria-label="Fermer les suggestions" onClick={onClose}>
