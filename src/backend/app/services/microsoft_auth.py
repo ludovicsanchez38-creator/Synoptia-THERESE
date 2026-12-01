@@ -24,7 +24,7 @@ from sqlmodel import select, update
 
 MICROSOFT_PROVIDER = "microsoft"
 MICROSOFT_CALLBACK_PATH = "/api/email/microsoft/callback"
-MICROSOFT_REDIRECT_URI = f"http://localhost:17293{MICROSOFT_CALLBACK_PATH}"
+MICROSOFT_REDIRECT_URI = f"http://127.0.0.1:17293{MICROSOFT_CALLBACK_PATH}"
 
 # Microsoft Learn : authorization code PKCE et permissions déléguées de GET /me.
 _LOGIN = "https://login.microsoftonline.com/common/oauth2/v2.0"

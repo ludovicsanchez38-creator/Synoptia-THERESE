@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { SetupStatus, TodayDashboard } from '../../services/api/dashboard';
 import type { AppView } from '../../stores/navigationStore';
+import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { buildTodayAttentionItems, nombreNonAffiche, nommerLesSources, sourcesPresentes, todayBriefTitle, type AttentionKind, type TodayAttentionItem } from './prototypeReadModels';
 import type { ReadResource } from './usePrototypeReadData';
 import { Alerte } from '../ui/Alerte';
@@ -107,6 +108,7 @@ export function TodayDashboardCard({
 }) {
   // Le masque du mode démo : l'écran par défaut ne laisse aucun vrai nom.
   const { maskText } = useDemoMask();
+  const modulesMasques = usePersonalisationStore((etat) => etat.modulesMasques);
   // B-1417 : une relecture (retour de focus, B-317) garde les données
   // affichées (B-426) ; les lignes restent donc à l'écran. Les remplacer par
   // des squelettes démontait le bouton appuyé : le clic était perdu.
@@ -160,7 +162,7 @@ export function TodayDashboardCard({
 
   // Corps, par priorité (inchangée) : la liste gagne dès qu'elle n'est pas
   // vide ; sinon la messagerie absente ; sinon la panne ; sinon le vide.
-  const sansMessagerie = items.length === 0 && setup !== null && setup.has_email === false;
+  const sansMessagerie = items.length === 0 && setup?.has_email === false && !modulesMasques.includes('email');
   const videNonConstate = items.length === 0 && !sansMessagerie && sourcesEnPanne.length > 0;
   const nbRetards = items.filter((item) => item.urgent).length;
   const nonAffiches = donnees ? nombreNonAffiche(donnees) : 0;
@@ -198,7 +200,9 @@ export function TodayDashboardCard({
         meta={meta}
         actions={
           <>
-            <BoutonOuvrirLaVue vue="calendar" onOuvrir={() => onOpenView('calendar')} className={CLASSE_BOUTON_VUE} />
+            {!modulesMasques.includes('calendar') && (
+              <BoutonOuvrirLaVue vue="calendar" onOuvrir={() => onOpenView('calendar')} className={CLASSE_BOUTON_VUE} />
+            )}
             {lu && items.length > 0 && (
               <Button
                 variant="primary"

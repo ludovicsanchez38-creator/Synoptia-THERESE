@@ -19,6 +19,8 @@ export interface ChatRequest {
   conversation_id?: string;
   include_memory?: boolean;
   resume_message_id?: string;
+  dossier_apercu_id?: string;
+  dossier_confirme?: boolean;
   rfc_source_ids?: string[];
   memory_card_grants?: string[];
   memory_card_purpose?: "llm" | "documents";
@@ -38,6 +40,7 @@ export interface ChatResponse {
   tokens_in?: number;
   tokens_out?: number;
   model?: string;
+  references_dossier?: string[] | null;
   confirmations?: Array<{
     confirmation_id: string;
     tool_name: string;
@@ -80,6 +83,7 @@ export interface StreamChunk {
   receipt?: { id: string; version: number; operation: string };
   purpose?: "llm" | "documents";
   memory_used?: string[];
+  references_dossier?: string[];
   /** RFC : réponses référencées puis supprimées, ignorées par le moteur. */
   rfc_sources_absentes?: string[];
   tool_name?: string;
@@ -151,6 +155,32 @@ export interface MessageResponse {
   created_at: string;
 }
 
+export interface FichierDossierProjet {
+  chemin: string;
+  format: string;
+  octets: number | null;
+  motif?: string | null;
+}
+
+export interface ApercuDossierProjet {
+  id: string;
+  lus: FichierDossierProjet[];
+  ignores: FichierDossierProjet[];
+  octets_lus: number;
+  fournisseur: string;
+  modele: string;
+  adresse: string | null;
+  destination: string | null;
+  inventaire_partiel: boolean;
+}
+
+export function previsualiserDossierProjet(conversationId: string): Promise<ApercuDossierProjet> {
+  return request(`/api/chat/conversations/${encodeURIComponent(conversationId)}/dossier/apercu`, {
+    method: 'POST',
+    timeoutMs: 120_000,
+  });
+}
+
 // Chat - Non-streaming
 export async function sendMessage(req: ChatRequest): Promise<ChatResponse> {
   return request<ChatResponse>('/api/chat/send', {
@@ -175,6 +205,10 @@ export async function* streamMessage(
   });
 
   if (!response.ok) {
+    if (req.dossier_apercu_id && response.status === 409) {
+      const erreur = await response.json().catch(() => null);
+      throw new ApiError(409, response.statusText, erreur?.detail);
+    }
     const errorText = await response.text().catch(() => null);
     throw new ApiError(response.status, response.statusText, errorText || undefined);
   }

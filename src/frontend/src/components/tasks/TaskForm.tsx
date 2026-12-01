@@ -118,13 +118,27 @@ export function TaskForm() {
   const [erreurTitre, setErreurTitre] = useState<string | null>(null);
 
   const isEditing = !!currentTaskId;
-  const task = tasks.find((t) => t.id === currentTaskId);
+  const tacheDansLaListe = tasks.find((t) => t.id === currentTaskId);
+  const [idTacheChargee, setIdTacheChargee] = useState<string | null>(null);
+  const [lectureHorsListe, setLectureHorsListe] = useState<{ id: string; tache: api.Task | null } | null>(null);
+  const idHorsListe = tacheDansLaListe || idTacheChargee === currentTaskId ? null : currentTaskId;
+  useEffect(() => {
+    if (!idHorsListe) return;
+    let vivante = true;
+    api.getTask(idHorsListe).then(
+      (tache) => { if (vivante) setLectureHorsListe({ id: idHorsListe, tache }); },
+      () => { if (vivante) setLectureHorsListe({ id: idHorsListe, tache: null }); },
+    );
+    return () => { vivante = false; };
+  }, [idHorsListe]);
+  const lectureCourante = lectureHorsListe?.id === currentTaskId ? lectureHorsListe : null;
+  const task = tacheDansLaListe ?? lectureCourante?.tache;
+  const tacheIndisponible = isEditing && idTacheChargee !== currentTaskId;
 
   // Load task data for editing.
   // #189 : une fois par tâche ouverte, pas à chaque nouvelle instance de
   // l'objet (un rafraîchissement de la liste pendant la saisie réécrivait
   // les six champs avec les valeurs du serveur).
-  const tacheChargeeRef = useRef<string | null>(null);
   const echeanceChargee = useRef<string | null>(null);
   // B-974 : état de référence de la saisie ; null tant que la fiche à
   // modifier n'est pas chargée (la question reste alors posée).
@@ -132,8 +146,8 @@ export function TaskForm() {
     currentTaskId ? null : JSON.stringify(['', '', 'todo', 'medium', '', '', '', '']),
   );
   useEffect(() => {
-    if (isEditing && task && tacheChargeeRef.current !== task.id) {
-      tacheChargeeRef.current = task.id;
+    if (isEditing && task && idTacheChargee !== task.id) {
+      setIdTacheChargee(task.id);
       echeanceChargee.current = task.due_date;
       const jour = task.due_date?.split('T')[0] ?? '';
       setTitle(task.title);
@@ -151,13 +165,13 @@ export function TaskForm() {
         jour, task.project_id || '',
         task.tags ? task.tags.join(', ') : '', task.contact_id || '',
       ]));
-    } else if (!isEditing && tacheChargeeRef.current !== NOUVELLE_TACHE) {
+    } else if (!isEditing && idTacheChargee !== NOUVELLE_TACHE) {
       // B-989 : « Nouvelle tâche » pendant une modification gardait les champs
       // de la tâche ouverte, et l'enregistrement créait une copie. Le passage
       // à une création repart d'un formulaire vierge (la première ouverture
       // l'est déjà).
-      const dejaOuvert = tacheChargeeRef.current !== null;
-      tacheChargeeRef.current = NOUVELLE_TACHE;
+      const dejaOuvert = idTacheChargee !== null;
+      setIdTacheChargee(NOUVELLE_TACHE);
       echeanceChargee.current = null;
       if (dejaOuvert) {
         setTitle(''); setDescription(''); setStatus('todo'); setPriority('medium');
@@ -167,7 +181,7 @@ export function TaskForm() {
         setReference(JSON.stringify(['', '', 'todo', 'medium', '', '', '', '']));
       }
     }
-  }, [isEditing, task]);
+  }, [idTacheChargee, isEditing, task]);
 
   async function handleSave() {
     if (saving) return;
@@ -181,7 +195,7 @@ export function TaskForm() {
 
     // B-998 : une tâche jamais chargée ne s'enregistre pas, ses valeurs par
     // défaut écraseraient la vraie tâche.
-    if (isEditing && tacheChargeeRef.current !== currentTaskId) {
+    if (tacheIndisponible) {
       setError('La tâche n’est pas encore chargée : réessaie dans un instant.');
       return;
     }
@@ -265,9 +279,10 @@ export function TaskForm() {
     setIsTaskFormOpen(false);
     setCurrentTask(null);
   }
-  const modifie =
+  const modifie = !tacheIndisponible && (
     reference === null ||
-    JSON.stringify([title, description, status, priority, dueDate, projectId, tagsInput, contactId]) !== reference;
+    JSON.stringify([title, description, status, priority, dueDate, projectId, tagsInput, contactId]) !== reference
+  );
   const { abandonDemande, demanderAbandon: handleCancel, continuerSaisie, racineSaisie, questionRef } = useAbandonDeSaisie({
     modifie,
     abandonner,
@@ -277,8 +292,8 @@ export function TaskForm() {
   // le focus restait sur « Nouvelle tâche ». Un effet, pas `autoFocus` :
   // le déclencheur doit être mémorisé avant (B-996, retour à l'abandon).
   useEffect(() => {
-    document.getElementById('taskform-titre')?.focus();
-  }, []);
+    if (!tacheIndisponible) document.getElementById('taskform-titre')?.focus();
+  }, [tacheIndisponible]);
 
   return (
     <motion.div
@@ -288,7 +303,7 @@ export function TaskForm() {
       exit={{ opacity: 0, x: 20 }}
       className="h-full flex flex-col"
       // B-1365 : Entrée dans un champ texte valide la tâche.
-      onKeyDown={entreeValide(() => void handleSave(), saving)}
+      onKeyDown={entreeValide(() => void handleSave(), saving || tacheIndisponible)}
     >
       {/* Header */}
       <div className="flex flex-wrap items-center gap-3 px-4 pt-4 pb-2">
@@ -306,7 +321,7 @@ export function TaskForm() {
           </div>
         )}
 
-        <Button variant="primary" size="md" className="ml-auto" onClick={handleSave} disabled={saving}>
+        <Button variant="primary" size="md" className="ml-auto" onClick={handleSave} disabled={saving || tacheIndisponible}>
           {saving ? (
             <>
               <Spinner taille="bouton" className="mr-2" />
@@ -321,8 +336,13 @@ export function TaskForm() {
         </Button>
       </div>
 
+      {tacheIndisponible && (
+        <p role="status" className="px-4 pt-3 text-sm text-text-muted">
+          {lectureCourante ? 'La tâche n’a pas pu être chargée.' : 'Chargement de la tâche…'}
+        </p>
+      )}
       {/* Form */}
-      <fieldset disabled={saving} className="m-0 min-w-0 flex-1 overflow-y-auto border-0 px-4 py-4 space-y-4">
+      <fieldset disabled={saving || tacheIndisponible} className="m-0 min-w-0 flex-1 overflow-y-auto border-0 px-4 py-4 space-y-4">
         {/* Réservée aux échecs de sauvegarde : un titre manquant se dit sous
             son champ, pas dans un bandeau. */}
         {error && (

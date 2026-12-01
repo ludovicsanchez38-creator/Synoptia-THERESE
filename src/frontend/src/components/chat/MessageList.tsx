@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useCallback, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { List } from 'lucide-react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useChatStore } from '../../stores/chatStore';
 import {
@@ -10,6 +11,7 @@ import { useAccessibilityStore } from '../../stores/accessibilityStore';
 import { announceToScreenReader } from '../../lib/accessibility';
 import { MessageBubble } from './MessageBubble';
 import { TypingIndicator } from './TypingIndicator';
+import { Button } from '../ui/Button';
 import { HomeCommands } from '../home';
 import { EntitySuggestion } from './EntitySuggestion';
 import { useDemoMask } from '../../hooks';
@@ -23,6 +25,12 @@ interface MessageListProps {
   onPromptSelect?: (prompt: string, skillId?: string) => void;
   onSaveAsCommand?: (userPrompt: string, assistantContent: string) => void;
   onGuidedPanelChange?: (active: boolean) => void;
+}
+
+function aperçuDuRepère(message: Message) {
+  const texte = message.content.trim().slice(0, 400).replace(/\s+/g, ' ');
+  if (!texte) return message.hasAttachments ? 'Fichier joint' : 'Message sans texte';
+  return texte.length > 90 ? `${texte.slice(0, 90)}…` : texte;
 }
 
 // Revue adversariale US-010 : Header/Footer au niveau MODULE. Définis inline,
@@ -128,6 +136,8 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
   const hauteurCalqueConfirmation = useToolConfirmationStore((state) => state.hauteurCalque);
   const announceMessages = useAccessibilityStore((s) => s.announceMessages);
   const dernierMessageVu = useRef<string | undefined>(undefined);
+  const [planOuvert, setPlanOuvert] = useState(false);
+  const idPlan = useId();
 
   // Compute current conversation from subscribed state
   const conversation = conversations.find((c) => c.id === currentConversationId) || null;
@@ -175,6 +185,9 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
     }));
   }, [demoEnabled, conversation, maskText]);
 
+  const demandes = displayMessages.length >= 12 ? displayMessages.filter((message) => message.role === 'user') : [];
+  const proposerPlan = demandes.length >= 2;
+
   // Une bulle mémorisée garde son action. Au clic, elle doit lire la fenêtre
   // affichée à cet instant, qui peut inclure des messages chargés depuis.
   const fenêtreAffichée = useRef(displayMessages);
@@ -217,6 +230,13 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
     window.addEventListener('therese:scroll-chat-bottom', onScrollBottom);
     return () => window.removeEventListener('therese:scroll-chat-bottom', onScrollBottom);
   }, []);
+
+  function allerAuMessage(id: string) {
+    // L'identifiant reste stable après un ajout en tête. Virtuoso attend un indice
+    // dans les données courantes, indépendamment de firstItemIndex.
+    const index = fenêtreAffichée.current.findIndex((message) => message.id === id);
+    if (index >= 0) virtuosoRef.current?.scrollToIndex({ index, align: 'center', behavior: 'auto' });
+  }
 
   // Virtuoso requiert un indice positif qui diminue à chaque ajout en tête.
   const firstItemIndex = 1_000_000_000 - ajoutsEnTête;
@@ -277,31 +297,78 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
     // -> le lecteur d'écran les annoncerait comme nouveaux). Les nouveaux
     // messages sont annoncés via announceToScreenReader (canal dédié).
     <div
-      className="flex h-full flex-col"
+      className="@container flex h-full flex-col"
       aria-label="Messages de la conversation"
       data-testid="chat-message-list"
     >
-      <ChargementHistorique key={conversation.id} conversation={conversation} />
-      <div className="min-h-0 flex-1">
-        {/* US-010 : virtualisation - seuls les messages visibles sont montés,
-            les longues conversations restent fluides.
-            key={conversation.id} : changer de conversation REMONTE la liste,
-            donc initialTopMostItemIndex repositionne en bas (sinon on héritait
-            d'un offset en pixels arbitraire de la conversation précédente). */}
-        <Virtuoso
-          ref={virtuosoRef}
-          key={conversation.id}
-          style={{ height: '100%' }}
-          data={displayMessages}
-          firstItemIndex={firstItemIndex}
-          computeItemKey={(index, message) => message.id || String(index)}
-          itemContent={itemContent}
-          followOutput={followOutput}
-          atBottomThreshold={120}
-          initialTopMostItemIndex={Math.max(0, displayMessages.length - 1)}
-          increaseViewportBy={{ top: 400, bottom: 400 }}
-          components={{ Header: ListHeader, Footer: ListFooter }}
-        />
+      <div className="flex shrink-0 items-center">
+        <ChargementHistorique key={conversation.id} conversation={conversation} />
+        {proposerPlan && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="my-1 mr-3 ml-auto shrink-0 gap-2"
+            aria-label="Plan de la conversation"
+            aria-expanded={planOuvert}
+            aria-controls={idPlan}
+            onClick={() => setPlanOuvert((ouvert) => !ouvert)}
+          >
+            <List aria-hidden="true" className="h-4 w-4" />
+            Plan
+          </Button>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col @[44rem]:flex-row">
+        {proposerPlan && (
+          <nav
+            id={idPlan}
+            aria-label="Plan de la conversation"
+            hidden={!planOuvert}
+            className="max-h-40 shrink-0 overflow-y-auto border-y border-border bg-surface px-2 py-2 @[44rem]:order-last @[44rem]:max-h-none @[44rem]:w-56 @[44rem]:border-y-0 @[44rem]:border-l"
+          >
+            {planOuvert && (
+              <ol className="space-y-1">
+                {demandes.map((message, index) => {
+                  const aperçu = aperçuDuRepère(message);
+                  return (
+                    <li key={message.id}>
+                      <button
+                        type="button"
+                        aria-label={`Demande ${index + 1} · ${aperçu}`}
+                        onClick={() => allerAuMessage(message.id)}
+                        className="block w-full wrap-anywhere rounded-sm px-2 py-2 text-left text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        {aperçu}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </nav>
+        )}
+        <div className="min-h-0 min-w-0 flex-1">
+          {/* US-010 : virtualisation - seuls les messages visibles sont montés,
+              les longues conversations restent fluides.
+              key={conversation.id} : changer de conversation REMONTE la liste,
+              donc initialTopMostItemIndex repositionne en bas (sinon on héritait
+              d'un offset en pixels arbitraire de la conversation précédente). */}
+          <Virtuoso
+            ref={virtuosoRef}
+            key={conversation.id}
+            style={{ height: '100%' }}
+            data={displayMessages}
+            firstItemIndex={firstItemIndex}
+            computeItemKey={(index, message) => message.id || String(index)}
+            itemContent={itemContent}
+            followOutput={followOutput}
+            atBottomThreshold={120}
+            initialTopMostItemIndex={Math.max(0, displayMessages.length - 1)}
+            increaseViewportBy={{ top: 400, bottom: 400 }}
+            components={{ Header: ListHeader, Footer: ListFooter }}
+          />
+        </div>
       </div>
       {/* Réserve d'espace, pas un déplacement : la carte doit rester visible
           quand un canevas remplace le contenu principal. La borne est haute par

@@ -32,6 +32,7 @@ from app.models.schemas_calendar import (
     CalDAVSetupRequest,
     CalDAVTestRequest,
 )
+from app.routers.calendar_echeances import router as routeur_echeances
 from app.routers.email import ensure_valid_access_token
 from app.services.calendar.base_provider import (
     CalendarDTO,
@@ -61,6 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 router = APIRouter()
+router.include_router(routeur_echeances)
 logger = logging.getLogger(__name__)
 
 # Lot F : un mois d'agence (10 RDV/jour) dépasse 250. Ce n'est pas un plafond

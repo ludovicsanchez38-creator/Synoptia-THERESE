@@ -1,0 +1,495 @@
+"""Contrat HTTP du dossier joint à une conversation de projet (j-metier-006)."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+import pytest_asyncio
+from httpx import AsyncClient
+
+RAPPORT_BUREAU = "BUREAU-POMPE-731 : diamètre nominal 50 mm."
+RAPPORT_TERRAIN = "TERRAIN-POMPE-842 : pression mesurée 4 bar."
+CONTENU_IGNORE = b"BIN-IGNORE-953"
+REPONSE_MODELE = "Voici les mesures relevées."
+
+
+@pytest.fixture
+def fournisseur_fictif(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    from app.services import llm
+    from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent
+
+    prompts = []
+
+    async def flux(self, contexte, *args, **kwargs):
+        prompts.append("\n".join([
+            contexte.system_prompt or "",
+            *(message.content for message in contexte.messages),
+        ]))
+        yield StreamEvent(type="text", content=REPONSE_MODELE)
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    service = llm.LLMService(
+        LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"),
+    )
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(llm.LLMService, "stream_response_with_tools", flux)
+    monkeypatch.setattr(llm.LLMService, "actualiser_fenetre_locale", AsyncMock())
+    return prompts
+
+
+@pytest.fixture
+def racine(tmp_path: Path) -> Path:
+    dossier = tmp_path / "projet-pompes"
+    for sous_dossier, contenu in (
+        ("bureau", RAPPORT_BUREAU),
+        ("terrain", RAPPORT_TERRAIN),
+    ):
+        (dossier / sous_dossier).mkdir(parents=True)
+        (dossier / sous_dossier / "rapport.txt").write_text(contenu, encoding="utf-8")
+    (dossier / "export.zzz").write_bytes(CONTENU_IGNORE)
+    return dossier
+
+
+@pytest_asyncio.fixture
+async def conversation(client: AsyncClient, racine: Path) -> str:
+    projet = await client.post("/api/memory/projects", json={"name": "Projet pompes"})
+    assert projet.status_code == 200, projet.text
+    projet_id = projet.json()["id"]
+
+    rattachement = await client.put(
+        f"/api/projects/{projet_id}/sync/racine",
+        json={"chemin": str(racine)},
+    )
+    assert rattachement.status_code == 200, rattachement.text
+
+    creation = await client.post("/api/chat/conversations", json={"title": "Bilan"})
+    assert creation.status_code == 200, creation.text
+    conversation_id = creation.json()["id"]
+
+    liaison = await client.patch(
+        f"/api/chat/conversations/{conversation_id}/project",
+        json={"project_id": projet_id},
+    )
+    assert liaison.status_code == 200, liaison.text
+    return conversation_id
+
+
+async def demander_apercu(client: AsyncClient, conversation: str) -> dict:
+    reponse = await client.post(f"/api/chat/conversations/{conversation}/dossier/apercu")
+    assert reponse.status_code == 200, f"Aperçu HTTP {reponse.status_code} : {reponse.text}"
+    return reponse.json()
+
+
+def demande(conversation: str, stream: bool, **dossier) -> dict:
+    return {
+        "conversation_id": conversation,
+        "message": "Résume les mesures du dossier.",
+        "include_memory": False,
+        "disable_tools": True,
+        "stream": stream,
+        **dossier,
+    }
+
+
+@pytest.mark.asyncio
+async def test_apercu_decrit_les_fichiers_sans_appeler_le_modele(
+    client, conversation, racine, fournisseur_fictif
+):
+    apercu = await demander_apercu(client, conversation)
+
+    assert apercu["id"]
+    assert {
+        (fichier["chemin"], fichier["format"], fichier["octets"])
+        for fichier in apercu["lus"]
+    } == {
+        ("bureau/rapport.txt", "txt", len(RAPPORT_BUREAU.encode())),
+        ("terrain/rapport.txt", "txt", len(RAPPORT_TERRAIN.encode())),
+    }
+    assert apercu["octets_lus"] == len((RAPPORT_BUREAU + RAPPORT_TERRAIN).encode())
+    assert [
+        (fichier["chemin"], fichier["format"], fichier["octets"])
+        for fichier in apercu["ignores"]
+    ] == [("export.zzz", "zzz", len(CONTENU_IGNORE))]
+    assert apercu["ignores"][0]["motif"]
+    assert str(racine) not in json.dumps(apercu)
+    assert "BUREAU-POMPE-731" not in json.dumps(apercu)
+    assert fournisseur_fictif == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("accord", [{}, {"dossier_confirme": False}])
+async def test_envoi_sans_accord_explicite_refuse_avant_appel(
+    client, conversation, fournisseur_fictif, stream, accord
+):
+    apercu = await demander_apercu(client, conversation)
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, stream, dossier_apercu_id=apercu["id"], **accord),
+    )
+
+    assert fournisseur_fictif == []
+    assert reponse.status_code == 409, reponse.text
+    messages = await client.get(f"/api/chat/conversations/{conversation}/messages")
+    assert messages.status_code == 200, messages.text
+    assert messages.json() == []
+
+
+@pytest.mark.asyncio
+async def test_envoi_sans_apercu_valide_refuse_avant_appel(
+    client, conversation, fournisseur_fictif
+):
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(
+            conversation, False, dossier_apercu_id="apercu-inconnu", dossier_confirme=True
+        ),
+    )
+
+    assert reponse.status_code == 409, f"Accord sans aperçu : HTTP {reponse.status_code}"
+    assert fournisseur_fictif == []
+
+
+@pytest.mark.asyncio
+async def test_fichier_change_apres_apercu_impose_une_nouvelle_validation(
+    client, conversation, racine, fournisseur_fictif
+):
+    apercu = await demander_apercu(client, conversation)
+    fichier = racine / "terrain" / "rapport.txt"
+    fichier.write_text(RAPPORT_TERRAIN.replace("4 bar", "5 bar"), encoding="utf-8")
+
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, False, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert fournisseur_fictif == []
+
+
+@pytest.mark.asyncio
+async def test_racine_detachee_apres_apercu_refuse_envoi(
+    client, conversation, fournisseur_fictif
+):
+    apercu = await demander_apercu(client, conversation)
+    fiche = await client.get(f"/api/chat/conversations/{conversation}")
+    assert fiche.status_code == 200, fiche.text
+    projet_id = fiche.json()["project_id"]
+    assert projet_id
+    detachement = await client.delete(f"/api/projects/{projet_id}/sync/racine")
+    assert detachement.status_code == 200, detachement.text
+
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, False, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert fournisseur_fictif == []
+    messages = await client.get(f"/api/chat/conversations/{conversation}/messages")
+    assert messages.status_code == 200, messages.text
+    assert messages.json() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_apercu_refuse_dans_une_autre_conversation_du_meme_projet(
+    client, conversation, fournisseur_fictif, stream
+):
+    apercu = await demander_apercu(client, conversation)
+    fiche = await client.get(f"/api/chat/conversations/{conversation}")
+    assert fiche.status_code == 200, fiche.text
+    projet_id = fiche.json()["project_id"]
+    assert projet_id
+    creation = await client.post("/api/chat/conversations", json={"title": "Autre bilan"})
+    assert creation.status_code == 200, creation.text
+    autre = creation.json()["id"]
+    liaison = await client.patch(
+        f"/api/chat/conversations/{autre}/project", json={"project_id": projet_id},
+    )
+    assert liaison.status_code == 200, liaison.text
+
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(autre, stream, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert fournisseur_fictif == []
+    for identifiant in (conversation, autre):
+        messages = await client.get(f"/api/chat/conversations/{identifiant}/messages")
+        assert messages.status_code == 200, messages.text
+        assert messages.json() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("destination", [
+    {"model": "gemma4:12b"},
+    {"base_url": "http://127.0.0.1:18509"},
+], ids=["autre-modele", "autre-adresse"])
+async def test_apercu_refuse_si_la_destination_change(
+    client, conversation, fournisseur_fictif, monkeypatch, stream, destination
+):
+    from app.services.llm import get_llm_service
+
+    apercu = await demander_apercu(client, conversation)
+    service = get_llm_service()
+    monkeypatch.setattr(service, "config", replace(service.config, **destination))
+
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, stream, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert fournisseur_fictif == []
+    messages = await client.get(f"/api/chat/conversations/{conversation}/messages")
+    assert messages.status_code == 200, messages.text
+    assert messages.json() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_envoi_confirme_limite_le_contexte_et_conserve_les_references(
+    client, conversation, racine, fournisseur_fictif, stream
+):
+    apercu = await demander_apercu(client, conversation)
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, stream, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    if stream:
+        evenements = [
+            json.loads(ligne.removeprefix("data: "))
+            for ligne in reponse.text.splitlines()
+            if ligne.startswith("data: ")
+        ]
+        assert [e["content"] for e in evenements if e["type"] == "text"] == [REPONSE_MODELE]
+        assert evenements[-1]["type"] == "done"
+    else:
+        assert reponse.json()["content"] == REPONSE_MODELE
+    assert len(fournisseur_fictif) == 1
+    prompt = fournisseur_fictif[0]
+    assert RAPPORT_BUREAU in prompt
+    assert RAPPORT_TERRAIN in prompt
+    assert "bureau/rapport.txt" in prompt
+    assert "terrain/rapport.txt" in prompt
+    assert CONTENU_IGNORE.decode() not in prompt
+    assert str(racine) not in prompt
+
+    messages = await client.get(f"/api/chat/conversations/{conversation}/messages")
+    assert messages.status_code == 200, messages.text
+    assert [message["role"] for message in messages.json()] == ["user", "assistant"]
+    donnees = json.loads(messages.json()[-1]["extra_data"])
+    assert sorted(donnees["references_dossier"]) == ["bureau/rapport.txt", "terrain/rapport.txt"]
+
+
+@pytest.mark.asyncio
+async def test_apercu_deja_confirme_ne_peut_pas_resservir(client, conversation, fournisseur_fictif):
+    apercu = await demander_apercu(client, conversation)
+    requete = demande(conversation, False, dossier_apercu_id=apercu["id"], dossier_confirme=True)
+    premier_envoi = await client.post("/api/chat/send", json=requete)
+    assert premier_envoi.status_code == 200, premier_envoi.text
+    assert len(fournisseur_fictif) == 1
+
+    second_envoi = await client.post("/api/chat/send", json=requete)
+
+    assert second_envoi.status_code == 409, second_envoi.text
+    assert len(fournisseur_fictif) == 1
+    messages = await client.get(f"/api/chat/conversations/{conversation}/messages")
+    assert messages.status_code == 200, messages.text
+    assert [message["role"] for message in messages.json()] == ["user", "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_tour_suivant_garde_les_references_sans_renvoyer_le_dossier(
+    client, conversation, fournisseur_fictif
+):
+    apercu = await demander_apercu(client, conversation)
+    premiere_reponse = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, False, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+    assert premiere_reponse.status_code == 200, premiere_reponse.text
+    assert len(fournisseur_fictif) == 1
+    assert RAPPORT_BUREAU in fournisseur_fictif[0]
+    assert RAPPORT_TERRAIN in fournisseur_fictif[0]
+
+    relance = "Merci. Donne-moi une liste de prochaines étapes."
+    seconde_reponse = await client.post(
+        "/api/chat/send", json=demande(conversation, False, message=relance)
+    )
+    assert seconde_reponse.status_code == 200, seconde_reponse.text
+    assert len(fournisseur_fictif) == 2
+    prompt = fournisseur_fictif[1]
+    assert relance in prompt
+    assert "BUREAU-POMPE-731" not in prompt
+    assert "TERRAIN-POMPE-842" not in prompt
+
+    historique = await client.get(f"/api/chat/conversations/{conversation}/messages")
+    assert historique.status_code == 200, historique.text
+    messages = historique.json()
+    assert [message["role"] for message in messages] == ["user", "assistant", "user", "assistant"]
+    assert messages[1]["content"] == REPONSE_MODELE
+    premier_tour = json.loads(messages[1]["extra_data"])
+    second_tour = json.loads(messages[3]["extra_data"] or "{}")
+    assert sorted(premier_tour["references_dossier"]) == ["bureau/rapport.txt", "terrain/rapport.txt"]
+    assert not second_tour.get("references_dossier")
+
+
+@pytest.mark.asyncio
+async def test_apercu_ecarte_les_fichiers_masques_et_vides(
+    client, conversation, racine, fournisseur_fictif
+):
+    (racine / ".prive.txt").write_text("CONTENU-MASQUE", encoding="utf-8")
+    (racine / "vide.txt").write_text("  \n", encoding="utf-8")
+    (racine / ".archives").mkdir()
+    (racine / ".archives" / "ancien.txt").write_text("ARCHIVE-MASQUEE", encoding="utf-8")
+
+    apercu = await demander_apercu(client, conversation)
+
+    ignores = {fichier["chemin"]: fichier["motif"] for fichier in apercu["ignores"]}
+    assert ignores[".prive.txt"] == "Fichier masqué"
+    assert ignores[".archives/"] == "Dossier masqué, technique ou lié"
+    assert ignores["vide.txt"] == "Aucun texte exploitable"
+    assert all(fichier["chemin"].endswith("/rapport.txt") for fichier in apercu["lus"])
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, False, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+    assert reponse.status_code == 200, reponse.text
+    assert len(fournisseur_fictif) == 1
+    assert "CONTENU-MASQUE" not in fournisseur_fictif[0]
+    assert "ARCHIVE-MASQUEE" not in fournisseur_fictif[0]
+
+
+@pytest.mark.asyncio
+async def test_modele_distant_garde_le_consentement_documents(
+    client, conversation, fournisseur_fictif, monkeypatch
+):
+    from app.services.consentements import accord_valide
+    from app.services.llm import get_llm_service
+
+    service = get_llm_service()
+    monkeypatch.setattr(service, "config", replace(service.config, base_url="http://127.0.0.2:18509"))
+    assert not accord_valide("documents", "ollama-cloud")
+    apercu = await demander_apercu(client, conversation)
+    assert apercu["fournisseur"] == "ollama-cloud"
+    assert apercu["adresse"] == "http://127.0.0.2:18509"
+
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, True, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert "Autorise les documents" in reponse.text
+    assert fournisseur_fictif == []
+
+
+@pytest.mark.asyncio
+async def test_transport_du_dossier_garde_le_modele_approuve(
+    client, conversation, monkeypatch
+):
+    from app.services import llm
+    from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
+
+    config = LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:18509")
+    service = llm.LLMService(config)
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+    replis = []
+    transports = []
+
+    def repli():
+        replis.append(True)
+        return replace(config, model="autre-modele")
+
+    class Simulateur:
+        async def stream(self, system, messages, tools):
+            assert RAPPORT_BUREAU in system
+            assert not tools
+            yield StreamEvent(type="text", content=REPONSE_MODELE)
+            yield StreamEvent(
+                type="tool_call", tool_call=ToolCall(id="imprevu", name="read_emails", arguments={}),
+            )
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def construire(destination):
+        transports.append((destination.provider, destination.model, destination.base_url))
+        return Simulateur()
+
+    monkeypatch.setattr(service, "_resolve_with_circuit_breaker", repli)
+    monkeypatch.setattr(service, "_provider_pour", construire)
+    appel_outil = AsyncMock(side_effect=AssertionError("Un outil a été appelé"))
+    monkeypatch.setattr(service, "continue_with_tool_results", appel_outil)
+    apercu = await demander_apercu(client, conversation)
+
+    reponse = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, True, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    evenements = [
+        json.loads(ligne.removeprefix("data: "))
+        for ligne in reponse.text.splitlines()
+        if ligne.startswith("data: ")
+    ]
+    assert [e["content"] for e in evenements if e["type"] == "text"] == [REPONSE_MODELE]
+    assert evenements[-1]["references_dossier"] == ["bureau/rapport.txt", "terrain/rapport.txt"]
+    assert replis == []
+    assert transports == [(config.provider, config.model, config.base_url)]
+    assert not appel_outil.called
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_dossier_dimensionne_et_attribue_sur_la_destination_approuvee(
+    client, conversation, monkeypatch, stream
+):
+    from app.services import llm
+    from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent
+
+    config = LLMConfig(
+        LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:18509",
+        context_window=32768,
+    )
+    service = llm.LLMService(config)
+    monkeypatch.setattr(llm, "_llm_service", service)
+    fenetres = []
+
+    async def actualiser(destination=None):
+        (destination or service.config).context_window = 8192
+
+    class Simulateur:
+        async def stream(self, system, messages, tools):
+            # Un autre échange a fini pendant que celui-ci attendait le modèle.
+            service.fournisseur_effectif = "openai"
+            service.modele_effectif = "modele-autre-echange"
+            yield StreamEvent(type="text", content=REPONSE_MODELE)
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    async def construire(destination):
+        fenetres.append(destination.context_window)
+        return Simulateur()
+
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", actualiser)
+    monkeypatch.setattr(service, "_provider_pour", construire)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post(
+        "/api/chat/send",
+        json=demande(conversation, stream, dossier_apercu_id=apercu["id"], dossier_confirme=True),
+    )
+    assert envoi.status_code == 200, envoi.text
+    historique = await client.get(f"/api/chat/conversations/{conversation}/messages")
+    assert historique.status_code == 200, historique.text
+    reponse = historique.json()[-1]
+    observe = (fenetres, reponse["provider"], reponse["model"])
+    attendu = ([8192], "ollama", "gemma4:4b")
+    assert observe == attendu

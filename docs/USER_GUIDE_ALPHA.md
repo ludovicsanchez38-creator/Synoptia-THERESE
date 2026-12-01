@@ -103,6 +103,10 @@ Pour utiliser Claude, choisis **Anthropic**, copie le code d’accès de ton com
 
 Dans le chat, saisis **/crm** et valide la suggestion pour ouvrir le Pipeline sans appel à l’IA. Dans un chat rattaché à un projet, demande « Liste les documents indexés de ce projet » pour connaître le total et voir un aperçu de ses fichiers. Un fichier joint à un échange peut être transmis au modèle sous forme d’extrait.
 
+Dans une longue conversation, ouvre **Plan** pour revenir à une demande. **Charger les messages plus anciens** ajoute les repères précédents.
+
+Dans une conversation liée à un projet doté d’un dossier local, choisis **Analyser le dossier du projet**. Relis la liste des fichiers lus et ignorés ainsi que le modèle destinataire, puis confirme l’envoi. La réponse peut citer les fichiers utilisés.
+
 Si ton modèle Ollama local ne prend pas en charge les outils, le chat répond en texte. Choisis un modèle compatible pour lancer des actions depuis le chat.
 
 #### Configurer Synthetic
@@ -348,17 +352,23 @@ Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce qu
 
 Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer.
 
+Dans **Email**, ouvre **Suggestions de tri** et choisis les boîtes à comparer. Relis le motif et le compte d’envoi avant de valider la priorité ou de préparer une réponse.
+
 Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Mémoire > Brouillons en cours** et choisis la ligne de la bonne boîte. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
 
 Quand tu reviens de la vue Email à la carte **Messages reçus**, la carte affiche la boîte que tu as sélectionnée.
 
 Dans **Email**, ouvre **Configurer un compte** ou **Ajouter un compte**, choisis **Microsoft 365 et Outlook.com**, saisis l’ID d’application Entra et autorise ton compte Microsoft dans le navigateur. Sélectionne ensuite ton adresse pour lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
 
+Dans le manifeste Microsoft Graph de ton application Entra, ajoute l’URI affichée par THÉRÈSE dans `publicClient.redirectUris`. Utilise ensuite l’ID d’application (client) pour connecter ou reconnecter Outlook.
+
 Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette commande pour parcourir les résultats suivants. En volet étroit, l’objet et les adresses continuent sur plusieurs lignes dans Outlook et IMAP.
 
 Si une mise à la corbeille est refusée, le message reste dans la boîte. Pour un compte Gmail expiré, **Email** propose de reconnecter le compte concerné. Si THÉRÈSE attend l’accès au trousseau, autorise-le dans ton système, puis relance le moteur local ou réessaie l’ajout de ton compte IMAP.
 
 Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous de ce compte.
+
+Dans **Agenda**, active **Échéances et relances** pour les voir avec tes rendez-vous. Ouvre une entrée pour retrouver sa tâche, sa relance ou sa fiche d’origine.
 
 Si Outlook demande une reconnexion, le sélecteur d’Agenda te donne toujours accès aux calendriers locaux et CalDAV.
 
@@ -382,6 +392,8 @@ s’affichent près du bouton. Complète celles de l’émetteur dans
 - **Conversations récentes** : reprends une discussion là où tu l'avais laissée.
 - **Agenda du jour** : tes rendez-vous de la journée, avec un raccourci vers le calendrier.
 - **À traiter** : factures en retard à relancer, prospects sans nouvelles et tâches urgentes. Chaque ligne ouvre directement la vue concernée.
+
+Dans **Paramètres > Accessibilité et affichage > Modules affichés**, choisis les modules de l’accueil ou le préréglage **Technico-commercial**. **Rechercher** ouvre aussi les modules masqués.
 
 **Comment tester** : ouvre la palette de commandes (`Cmd+K` / `Ctrl+K`) et choisis **Accueil**. Vérifie que tes rendez-vous du jour et tes tâches urgentes remontent bien.
 

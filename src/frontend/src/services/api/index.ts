@@ -33,6 +33,7 @@ export {
   sendMessage,
   streamMessage,
   streamDeepResearch,
+  previsualiserDossierProjet,
   listConversations,
   getConversation,
   createConversation,

@@ -4,7 +4,7 @@
  * avec un createdAt en chaîne, et une table de raccourcis enregistrée une fois
  * restait figée. B-337 : cette table est retirée.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { usePersonalisationStore } from './personalisationStore';
 
@@ -16,9 +16,26 @@ describe('personalisationStore : persistance', () => {
   it('ne persiste que les données, jamais les fonctions ni les raccourcis', () => {
     const options = usePersonalisationStore.persist.getOptions();
     const partiel = options.partialize!(usePersonalisationStore.getState()) as unknown as Record<string, unknown>;
-    expect(Object.keys(partiel).sort()).toEqual(['llmBehavior', 'promptTemplates', 'skipDashboard', 'uxMode']);
+    expect(Object.keys(partiel).sort()).toEqual(['llmBehavior', 'modulesMasques', 'promptTemplates', 'skipDashboard', 'uxMode']);
     expect(Object.values(partiel).some((v) => typeof v === 'function')).toBe(false);
     expect(options.version).toBe(1);
+  });
+
+  it('conserve les modules masqués et laisse un ancien profil en affichage complet', async () => {
+    const { persist, setState, getInitialState } = usePersonalisationStore;
+    setState(getInitialState());
+    vi.mocked(localStorage.getItem).mockReturnValueOnce(JSON.stringify({ state: { uxMode: 'contributeur' }, version: 1 }));
+    await persist.rehydrate();
+    expect(usePersonalisationStore.getState().modulesMasques).toEqual([]);
+    expect(usePersonalisationStore.getState().uxMode).toBe('contributeur');
+
+    usePersonalisationStore.getState().basculerModule('projects');
+    const dernierEnregistrement = vi.mocked(localStorage.setItem).mock.calls.at(-1)?.[1];
+    expect(dernierEnregistrement).toBeDefined();
+    setState(getInitialState());
+    vi.mocked(localStorage.getItem).mockReturnValueOnce(dernierEnregistrement!);
+    await persist.rehydrate();
+    expect(usePersonalisationStore.getState().modulesMasques).toEqual(['projects']);
   });
 
   it('la migration rend son type Date à createdAt et oublie les raccourcis enregistrés', () => {

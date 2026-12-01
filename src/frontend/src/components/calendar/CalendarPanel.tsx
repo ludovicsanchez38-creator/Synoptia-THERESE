@@ -18,12 +18,14 @@ import {
   ChevronRight,
   AlertCircle,
   AlertTriangle,
+  CalendarClock,
   ExternalLink,
   Download,
 } from 'lucide-react';
 import { useCalendarStore } from '../../stores/calendarStore';
 import { useEmailStore } from '../../stores/emailStore';
 import { CalendarView } from './CalendarView';
+import { useCalqueEcheances, type OuvrirOrigineEcheance } from './CalqueEcheances';
 import { EventForm } from './EventForm';
 import { EventDetail } from './EventDetail';
 import { plageAffichee } from './plageAffichee';
@@ -74,9 +76,10 @@ interface CalendarPanelProps {
   isOpen?: boolean;
   onClose?: () => void;
   standalone?: boolean;
+  onOuvrirOrigine?: OuvrirOrigineEcheance;
 }
 
-export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarPanelProps) {
+export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOrigine }: CalendarPanelProps) {
   const {
     calendars,
     currentCalendarId,
@@ -84,6 +87,8 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
     viewMode,
     selectedDate,
     isEventFormOpen,
+    afficherLesEcheances,
+    basculerLesEcheances,
     setCalendars,
     setCurrentCalendar,
     setEvents,
@@ -137,6 +142,11 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   }
 
   const effectiveOpen = standalone || isOpen;
+  const calque = useCalqueEcheances(
+    Boolean(effectiveOpen && onOuvrirOrigine && afficherLesEcheances),
+    selectedDate,
+    viewMode,
+  );
 
   // En standalone, charger les comptes email si pas encore disponibles
   useEffect(() => {
@@ -366,6 +376,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   }
 
   async function handleSync() {
+    if (afficherLesEcheances) calque.relire();
     setSyncing(true);
     setError(null);
 
@@ -691,6 +702,14 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
         />
       </div>
 
+      {onOuvrirOrigine && (
+        <Button variant={afficherLesEcheances ? 'secondary' : 'ghost'} size="md"
+          aria-pressed={afficherLesEcheances} onClick={basculerLesEcheances}>
+          <CalendarClock className="mr-2 h-4 w-4" aria-hidden="true" />
+          Échéances et relances
+        </Button>
+      )}
+
       {/* L'icône de synchronisation reste rendue dans TOUS les états, y compris
           sous un bandeau qui porte « Réessayer » : c'est le geste permanent de
           la barre d'outils, l'autre est la reprise contextuelle d'un échec. */}
@@ -873,7 +892,14 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
           // Conteneur PROPRE à la branche « grille » : le formulaire, la fiche
           // et le chargement gardent leurs paddings et n'en héritent pas un second.
           <div className="h-full flex flex-col gap-2 p-4">
-            <CalendarView />
+            {calque.chargement && <p role="status" className="text-xs text-text-muted">Chargement des échéances et relances…</p>}
+            {calque.erreur && (
+              <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
+                <span>Échéances et relances indisponibles.</span>
+                <Button variant="secondary" size="sm" onClick={calque.relire}>Réessayer les échéances et relances</Button>
+              </div>
+            )}
+            <CalendarView echeances={calque.echeances} onOuvrirOrigine={onOuvrirOrigine} />
             {piedDeGrille}
           </div>
         )}

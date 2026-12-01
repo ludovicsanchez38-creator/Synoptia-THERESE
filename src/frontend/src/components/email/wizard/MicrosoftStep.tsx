@@ -15,8 +15,8 @@ import { Button } from '../../ui/Button';
 import { FormField } from '../../ui/FormField';
 import { Input } from '../../ui/Input';
 
-const URI_MICROSOFT = 'http://localhost:17293/api/email/microsoft/callback';
-const GUIDE_ENTRA = 'https://learn.microsoft.com/fr-fr/entra/identity-platform/quickstart-register-app';
+const URI_MICROSOFT = 'http://127.0.0.1:17293/api/email/microsoft/callback';
+const GUIDE_ENTRA = 'https://learn.microsoft.com/fr-fr/entra/identity-platform/reference-microsoft-graph-app-manifest#publicclient-attribute';
 const ID_APPLICATION = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 function messageErreur(erreur: unknown): string {
@@ -179,7 +179,7 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
               <Input id="microsoft-client-id" value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" />
             </FormField>
             <p className="text-sm text-text-muted">
-              Inscris THÉRÈSE dans Microsoft Entra comme application de bureau publique et ajoute cette URI de retour.
+              Dans le manifeste Microsoft Graph de ton application Entra, ajoute cette URI de retour à publicClient.redirectUris.
               <code className="mt-1 block break-all text-text">{URI_MICROSOFT}</code>
             </p>
             <Button type="button" variant="ghost" size="sm" onClick={() => void ouvrirNavigateur(GUIDE_ENTRA)}>Ouvrir le guide Microsoft Entra</Button>

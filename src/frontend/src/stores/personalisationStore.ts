@@ -7,6 +7,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { MODULES_MASQUES_TERRAIN, type ModuleInterface } from '../lib/modulesInterface';
 
 
 // ============================================================
@@ -135,6 +136,10 @@ interface PersonalisationState {
   setFeatureVisibility: (visibility: Partial<FeatureVisibility>) => void;
   resetFeatureVisibility: () => void;
 
+  modulesMasques: ModuleInterface[];
+  basculerModule: (module: ModuleInterface) => void;
+  afficherLesModules: (mode: 'complet' | 'technico-commercial') => void;
+
   // Comportement au lancement
   skipDashboard: boolean;
   setSkipDashboard: (skip: boolean) => void;
@@ -213,6 +218,16 @@ export const usePersonalisationStore = create<PersonalisationState>()(
 
         resetFeatureVisibility: () => set({ featureVisibility: DEFAULT_FEATURE_VISIBILITY }),
 
+        modulesMasques: [],
+        basculerModule: (module) => set(({ modulesMasques }) => ({
+          modulesMasques: modulesMasques.includes(module)
+            ? modulesMasques.filter((id) => id !== module)
+            : [...modulesMasques, module],
+        })),
+        afficherLesModules: (mode) => set({
+          modulesMasques: mode === 'complet' ? [] : MODULES_MASQUES_TERRAIN,
+        }),
+
         // ============================================================
         // Comportement au lancement
         // ============================================================
@@ -232,6 +247,7 @@ export const usePersonalisationStore = create<PersonalisationState>()(
         skipDashboard: state.skipDashboard,
         promptTemplates: state.promptTemplates,
         llmBehavior: state.llmBehavior,
+        modulesMasques: state.modulesMasques,
       }),
       migrate: (persisted) => {
         const { shortcuts: _oublie, ...brut } = (persisted ?? {}) as Partial<PersonalisationState> & { shortcuts?: unknown };
@@ -243,7 +259,9 @@ export const usePersonalisationStore = create<PersonalisationState>()(
           createdAt: t.createdAt instanceof Date ? t.createdAt : new Date(t.createdAt as unknown as string),
         }));
         // Les champs absents d'un ancien stockage sont complétés par l'état courant au merge.
-        return { ...brut, promptTemplates } as unknown as Pick<PersonalisationState, 'uxMode' | 'skipDashboard' | 'promptTemplates' | 'llmBehavior'>;
+        return { ...brut, promptTemplates } as Pick<
+          PersonalisationState, 'uxMode' | 'skipDashboard' | 'promptTemplates' | 'llmBehavior' | 'modulesMasques'
+        >;
       },
     }
   )

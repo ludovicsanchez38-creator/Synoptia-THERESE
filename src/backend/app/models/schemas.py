@@ -109,6 +109,8 @@ class ChatRequest(BaseModel):
     message: str
     conversation_id: str | None = None
     resume_message_id: str | None = None
+    dossier_apercu_id: str | None = Field(default=None, max_length=64)
+    dossier_confirme: bool = Field(default=False, strict=True)
     rfc_source_ids: list[str] | None = None
     include_memory: bool = True
     memory_card_grants: list[str] = []
@@ -163,6 +165,7 @@ class ChatResponse(BaseModel):
     contexte: ContexteTransmis | None = None
     # Tour 11 : avis système, jamais concaténés à `content`.
     avis: list[str] | None = None
+    references_dossier: list[str] | None = None
     created_at: HorodatageUTC
 
 

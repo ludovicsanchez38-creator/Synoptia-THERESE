@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import type { AppView } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
+import type { OuvrirOrigineEcheance } from '../calendar/CalqueEcheances';
 
 const CRMPanel = lazy(() => import('../crm').then((module) => ({ default: module.CRMPanel })));
 const EmailPanel = lazy(() => import('../email').then((module) => ({ default: module.EmailPanel })));
@@ -43,9 +44,11 @@ function estAffiche(element: HTMLElement, racine: HTMLElement | null): boolean {
 export function PrototypeUnifiedViewCanvas({
   view,
   onClose,
+  onOuvrirOrigineEcheance,
 }: {
   view: Exclude<AppView, 'chat'>;
   onClose: () => void;
+  onOuvrirOrigineEcheance?: OuvrirOrigineEcheance;
 }) {
   const openNewContact = usePanelStore((state) => state.openNewContact);
   const openEditContact = usePanelStore((state) => state.openEditContact);
@@ -92,7 +95,7 @@ export function PrototypeUnifiedViewCanvas({
           {view === 'agent_memory' && <AgentMemoryPanel />}
           {view === 'crm' && <CRMPanel standalone />}
           {view === 'email' && <EmailPanel standalone />}
-          {view === 'calendar' && <CalendarPanel standalone />}
+          {view === 'calendar' && <CalendarPanel standalone onOuvrirOrigine={onOuvrirOrigineEcheance} />}
           {view === 'tasks' && <TasksPanel standalone />}
           {view === 'invoices' && <InvoicesPanel standalone />}
           {view === 'memory' && <MemoryPanel standalone onNewContact={openNewContact} onEditContact={openEditContact} />}

@@ -50,6 +50,9 @@ interface CalendarStore {
   setDraftAttendees: (attendees: string[]) => void;
   clearDraft: () => void;
 
+  afficherLesEcheances: boolean;
+  basculerLesEcheances: () => void;
+
   // Filters
   showCancelled: boolean;
   searchQuery: string;
@@ -152,6 +155,9 @@ export const useCalendarStore = create<CalendarStore>()(
         })),
       clearDraft: () => set({ draftEvent: {} }),
 
+      afficherLesEcheances: false,
+      basculerLesEcheances: () => set((state) => ({ afficherLesEcheances: !state.afficherLesEcheances })),
+
       // Filters
       showCancelled: false,
       searchQuery: '',
@@ -170,6 +176,7 @@ export const useCalendarStore = create<CalendarStore>()(
         events: state.events,
         viewMode: state.viewMode,
         showCancelled: state.showCancelled,
+        afficherLesEcheances: state.afficherLesEcheances,
         lastSyncAt: state.lastSyncAt,
       }),
     }

@@ -8,7 +8,7 @@ Sprint 2 - PERF-2.1: Extracted from monolithic llm.py
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.providers.base import Message
+from app.services.providers.base import LLMConfig, Message
 
 
 @dataclass
@@ -22,6 +22,7 @@ class ContextWindow:
     # (bascule du disjoncteur comprise). Les continuations après outils la
     # reprennent, pour ne pas changer de fournisseur au milieu du tour.
     config_effective: Any = None
+    config_dossier: LLMConfig | None = None
     accord_board: bool = False
     contient_documents: bool = False
     # Tour 7 : distingue un document avéré (pièce jointe, extrait indexé,

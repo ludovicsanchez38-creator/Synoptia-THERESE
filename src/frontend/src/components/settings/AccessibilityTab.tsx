@@ -5,6 +5,7 @@ import { Accessibility, Sun, Moon } from 'lucide-react';
 import { useAccessibilityStore } from '../../stores/accessibilityStore';
 import { handleRovingFocus } from '../../lib/rovingFocus';
 import { RACCOURCIS_PENDANT_LA_SAISIE, descriptionDuRaccourci } from '../../lib/raccourcisAnnonces';
+import { ModulesAffiches } from './ModulesAffiches';
 
 export function AccessibilityTab() {
   const mod = navigator.platform.toUpperCase().indexOf('MAC') >= 0 ? '⌘' : 'Ctrl';
@@ -35,6 +36,8 @@ export function AccessibilityTab() {
           </p>
         </div>
       </div>
+
+      <ModulesAffiches />
 
       {/* Thème clair / sombre (Refonte DA) */}
       <div className="space-y-2">

@@ -28,6 +28,7 @@ import { sanitizeEmailHtml } from '../../lib/sanitizeEmailHtml';
 import { useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
 import { Spinner } from '../ui/Spinner';
 import { texteDuCorps } from '../../lib/texteDuCorpsEmail';
+import { citerPourReponse, destinatairesDeReponse, formatDateCourriel as formatDate } from '../../lib/reponseCourriel';
 import { Alerte } from '../ui/Alerte';
 import { EtatVide } from '../ui/EtatVide';
 import { FormField } from '../ui/FormField';
@@ -191,18 +192,11 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
   // BUG-102 : construit une réponse citant le message d'origine (comme un vrai
   // client mail), au lieu d'un corps vide.
   function buildQuotedReply(): string {
-    if (!message) return '';
-    const original = texteDuCorps(message);
-    if (!original.trim()) return '';
-    const quoted = original
-      .split('\n')
-      .map((line) => `> ${line}`)
-      .join('\n');
-    return `\n\n\nLe ${formatDate(message.date)}, ${message.from_name || message.from_email} a écrit :\n${quoted}`;
+    return message ? citerPourReponse(message) : '';
   }
 
   function adressesDeReponse() {
-    return message?.reply_to_emails?.length ? message.reply_to_emails : message ? [message.from_email] : [];
+    return message ? destinatairesDeReponse(message) : [];
   }
 
   function handleReply() {
@@ -248,17 +242,6 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
     } finally {
       setFollowUpSaving(false);
     }
-  }
-
-  function formatDate(dateStr: string): string {
-    const date = new Date(dateStr);
-    return date.toLocaleString('fr-FR', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
   }
 
   if (_loading) {

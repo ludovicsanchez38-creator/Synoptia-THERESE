@@ -16,6 +16,7 @@ from base64 import b64decode, b64encode, urlsafe_b64decode
 from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
+from email.utils import parseaddr, parsedate_to_datetime
 from typing import Any, cast
 from urllib.parse import quote
 
@@ -2104,6 +2105,50 @@ async def delete_label(
 # ============================================================
 # Smart Email Features Endpoints
 # ============================================================
+
+
+def _date_du_resume_courriel(valeur: str) -> datetime | None:
+    for parser in (datetime.fromisoformat, parsedate_to_datetime):
+        try:
+            return parser(valeur)
+        except ValueError:
+            pass
+    return None
+
+
+@router.get("/tri-multi-boites")
+async def suggerer_tri_multi_boites(
+    response: Response,
+    account_id: list[str] = Query(..., min_length=1),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Propose des priorités à partir des résumés reçus, sans appliquer de tri."""
+    from app.services.email_classifier_v2 import EmailClassifierV2
+
+    boites = []
+    for identifiant in dict.fromkeys(account_id):
+        compte = await _compte_email(identifiant, session)
+        page = await list_messages(
+            account_id=identifiant, max_results=20, page_token=None, query=None, label_ids="INBOX", session=session,
+        )
+        compte_envoi = {"account_id": compte.id, "email": compte.email}
+        suggestions = []
+        for message in page["messages"]:
+            if message.get("error"):
+                continue
+            nom, adresse = parseaddr(message.get("from") or "")
+            sujet = message.get("subject") or "Sans objet"
+            classement = EmailClassifierV2.classify(
+                subject=sujet, from_email=adresse, from_name=nom, snippet=message.get("snippet") or "",
+                labels=message.get("labelIds") or [], date=_date_du_resume_courriel(message.get("date") or ""),
+            )
+            suggestions.append({
+                "message_id": message["id"], "sujet": sujet, "compte_envoi": compte_envoi,
+                "priorite": classement.priority, "raison": classement.reason,
+            })
+        boites.append({"account_id": compte.id, "email": compte.email, "suggestions": suggestions})
+    response.headers["Cache-Control"] = "no-store"
+    return {"boites": boites}
 
 
 @router.post("/messages/{message_id}/classify")

@@ -682,7 +682,14 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
 
         return LLMConfig(LLMProvider.OLLAMA, fallback_model, base_url=settings.ollama_base_url, context_window=32000)
 
-    async def actualiser_fenetre_locale(self) -> None:
+    async def actualiser_fenetre_locale(self, configuration: LLMConfig | None = None) -> None:
+        if configuration is not None:
+            if configuration.provider == LLMProvider.OLLAMA and not configuration.ollama_show_lu:
+                from app.services.http_client import get_http_client
+                from app.services.ollama_budget import actualiser_fenetre
+
+                await actualiser_fenetre(configuration, await get_http_client())
+            return
         if self.config.provider != LLMProvider.OLLAMA:
             return
         await self._ensure_provider()
@@ -995,7 +1002,14 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         # démarré entre les deux lisait la config de repli. La config effective
         # et son fournisseur sont LOCAUX à l'appel ; `config` permet une
         # variante (max_tokens) sans écrire dans l'état partagé.
-        effective_config = config or self._resolve_with_circuit_breaker()
+        # Le dossier a été approuvé pour une seule destination. Aucun repli
+        # ni grounding ne peut en transmettre une copie ailleurs.
+        config_dossier = getattr(context, "config_dossier", None)
+        if isinstance(config_dossier, LLMConfig):
+            effective_config = config_dossier
+            enable_grounding = False
+        else:
+            effective_config = config or self._resolve_with_circuit_breaker()
         from app.services.consentements import verifier_envoi_llm
         verifier_envoi_llm(effective_config, context)
         if isinstance(getattr(context, "memory_request", None), dict):
@@ -1015,6 +1029,14 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
             from app.services.memory_card_context import borner_payload
             context.system_prompt = self._avec_consigne_de_langue(context.system_prompt)
             borner_payload(context, [], effective_config, tools)
+        if isinstance(config_dossier, LLMConfig) and effective_config.provider != LLMProvider.OLLAMA:
+            from app.services.error_handler import ErreurPourEcran
+            from app.services.memory_card_context import compter_payload
+
+            if compter_payload(context, effective_config, None) > (
+                effective_config.context_window - effective_config.max_tokens
+            ):
+                raise ErreurPourEcran("Le dossier dépasse la fenêtre de ce modèle. Choisis un modèle plus grand et refais l’aperçu.")
         if getattr(context, 'ollama_outils_reduits', False) is True:
             yield self._avis(context, (
                 "La fenêtre du modèle local limite les outils disponibles pour cet échange. "
