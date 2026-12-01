@@ -326,15 +326,22 @@ export function listerPiecesRecues(accountId: string, messageId: string, signal:
   return request<PieceRecue[]>(`/api/email/attachments?${paramètres}`, { signal });
 }
 
-export async function enregistrerPieceRecue(
+export async function lirePieceRecue(
   accountId: string, messageId: string, piece: PieceRecue, signal: AbortSignal,
-): Promise<boolean> {
+): Promise<Blob> {
   const paramètres = new URLSearchParams({ account_id: accountId, message_id: messageId, attachment_id: piece.id });
   const réponse = await apiFetch(`${API_BASE}/api/email/attachments/content?${paramètres}`, { signal });
   if (!réponse.ok) {
     throw new ApiError(réponse.status, réponse.statusText, 'Impossible de télécharger cette pièce jointe.');
   }
-  const resultat = await enregistrerFichierEmail(await réponse.blob(), piece.filename, signal);
+  return réponse.blob();
+}
+
+export async function enregistrerPieceRecue(
+  accountId: string, messageId: string, piece: PieceRecue, signal: AbortSignal,
+): Promise<boolean> {
+  const fichier = await lirePieceRecue(accountId, messageId, piece, signal);
+  const resultat = await enregistrerFichierEmail(fichier, piece.filename, signal);
   return resultat !== 'annule';
 }
 

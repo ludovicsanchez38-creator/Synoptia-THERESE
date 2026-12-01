@@ -5,6 +5,7 @@ Parse et importe des fichiers .ics (calendrier) et .vcf (contacts).
 """
 
 import logging
+from datetime import timedelta
 from typing import Any
 
 import vobject
@@ -16,7 +17,11 @@ from icalendar import Calendar
 logger = logging.getLogger(__name__)
 
 
-def parse_ics(content: bytes) -> list[dict]:
+class InvitationICSInvalide(ValueError):
+    """Un fichier iCalendar lisible qui ne correspond pas à une invitation importable."""
+
+
+def parse_ics(content: bytes, *, invitation: bool = False) -> list[dict]:
     """
     Parse un fichier .ics et retourne une liste d'événements.
 
@@ -25,12 +30,20 @@ def parse_ics(content: bytes) -> list[dict]:
         start, end, all_day, attendees, recurrence, status
     """
     cal = Calendar.from_ical(content)
+    composants = cal.walk("VEVENT")
+    if invitation:
+        if str(cal.get("method", "")).upper() not in ("", "REQUEST", "PUBLISH"):
+            raise InvitationICSInvalide("Ce message iCal n’est pas une invitation à ajouter.")
+        if len(composants) != 1 or composants[0].get("recurrence-id"):
+            raise InvitationICSInvalide("Ce fichier doit décrire un rendez-vous ou une série entière.")
+        evenement = composants[0]
+        if str(evenement.get("status", "")).upper() == "CANCELLED":
+            raise InvitationICSInvalide("Ce rendez-vous a été annulé.")
+        if not str(evenement.get("uid", "")).strip() or not evenement.get("dtstart"):
+            raise InvitationICSInvalide("Cette invitation ne contient pas d’identifiant ou de date de début.")
     events = []
 
-    for component in cal.walk():
-        if component.name != "VEVENT":
-            continue
-
+    for component in composants:
         dtstart = component.get("dtstart")
         dtend = component.get("dtend")
 
@@ -38,17 +51,28 @@ def parse_ics(content: bytes) -> list[dict]:
             continue
 
         start_dt = dtstart.dt
-        end_dt = dtend.dt if dtend else start_dt
-
-        # Détecter all-day (date vs datetime)
+        duree = component.decoded("duration", None)
+        end_dt = start_dt
+        if dtend:
+            end_dt = dtend.dt
+        elif duree is not None:
+            end_dt = start_dt + duree
         all_day = not hasattr(start_dt, "hour")
+        if invitation and (
+            (dtend and duree is not None)
+            or (duree is not None and (duree <= timedelta(0) or (all_day and duree.seconds)))
+            or (hasattr(end_dt, "hour") == all_day)
+            or (end_dt < start_dt)
+            or (dtend and end_dt == start_dt)
+        ):
+            raise InvitationICSInvalide("Les dates de cette invitation sont incohérentes.")
 
         # Convertir en datetime si c'est une date
         if all_day:
             # BUG-144 (F4 revue) : DTEND est EXCLUSIF dans ICS (RFC 5545),
             # l'app stocke une fin INCLUSIVE. Sans DTEND, l'événement dure
             # un seul jour (end_dt retombe déjà sur start_dt).
-            if dtend is not None:
+            if dtend is not None or duree is not None:
                 end_dt = allday_end_from_wire(start_dt, end_dt)
             start_str = start_dt.isoformat()
             end_str = end_dt.isoformat()
@@ -77,9 +101,13 @@ def parse_ics(content: bytes) -> list[dict]:
 
         # Récurrence
         rrule = component.get("rrule")
-        recurrence = None
-        if rrule:
-            recurrence = [f"RRULE:{rrule.to_ical().decode()}"]
+        recurrence = [f"RRULE:{rrule.to_ical().decode()}"] if rrule else []
+        for nom in ("RDATE", "EXDATE"):
+            proprietes = component.get(nom, [])
+            for propriete in proprietes if isinstance(proprietes, list) else [proprietes]:
+                parametres = propriete.params.to_ical().decode()
+                entete = f"{nom};{parametres}" if parametres else nom
+                recurrence.append(f"{entete}:{propriete.to_ical().decode()}")
 
         events.append({
             "summary": str(component.get("summary", "Sans titre")),
@@ -89,7 +117,7 @@ def parse_ics(content: bytes) -> list[dict]:
             "end": end_str,
             "all_day": all_day,
             "attendees": attendees_list,
-            "recurrence": recurrence,
+            "recurrence": recurrence or None,
             "status": str(component.get("status", "confirmed")).lower(),
             "uid": str(component.get("uid", "")),
         })

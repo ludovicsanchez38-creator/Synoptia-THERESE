@@ -500,15 +500,27 @@ class GmailService:
 # ============================================================
 
 
-def iterer_pieces_jointes(payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    """Parcourt les pièces nommées, y compris un message avec une seule part."""
+def _iterer_pieces_nommees(payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
     parts = payload.get('parts') or []
     corps = payload.get('body', {})
     if payload.get('filename') and (not parts or corps.get('attachmentId') or corps.get('data')):
         yield payload
     else:
         for part in parts:
-            yield from iterer_pieces_jointes(part)
+            yield from _iterer_pieces_nommees(part)
+
+
+def _iterer_invitations_sans_nom(payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    if not payload.get('filename') and payload.get('mimeType', '').split(';', 1)[0].lower() == 'text/calendar':
+        yield {**payload, 'filename': 'invitation.ics'}
+    for part in payload.get('parts') or []:
+        yield from _iterer_invitations_sans_nom(part)
+
+
+def iterer_pieces_jointes(payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Les invitations intégrées suivent les pièces nommées pour préserver leurs identifiants."""
+    yield from _iterer_pieces_nommees(payload)
+    yield from _iterer_invitations_sans_nom(payload)
 
 
 def format_message_for_storage(gmail_message: dict) -> dict:
