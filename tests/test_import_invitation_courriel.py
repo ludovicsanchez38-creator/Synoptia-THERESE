@@ -87,3 +87,75 @@ async def test_une_invitation_inexploitable_ne_peut_pas_etre_importee(client, co
         assert reponse.status_code == 400, reponse.text
         assert reponse.json()["message"] == message
     assert (await client.get("/api/calendar/calendars?create_default=false")).json() == []
+
+
+def _avec_horaires(debut: str, fin: str, regle: str = "") -> str:
+    bloc = f"{debut}\r\n{fin}"
+    if regle:
+        bloc += f"\r\n{regle}"
+    return ICS.replace("DTSTART:20261202T090000Z\r\nDURATION:PT45M", bloc)
+
+
+@pytest.mark.parametrize(("debut", "duree", "heures"), [
+    ("20260329T023000", "PT1H", ("2026-03-29T03:30:00", "2026-03-29T04:30:00")),
+    ("20260329T013000", "PT2H", ("2026-03-29T01:30:00", "2026-03-29T04:30:00")),
+    ("20260328T120000", "P1D", ("2026-03-28T12:00:00", "2026-03-29T12:00:00")),
+], ids=["heure-inexistante", "heures-ecoulees", "jour-civil"])
+async def test_invitation_au_saut_de_mars(client, debut, duree, heures):
+    contenu = _avec_horaires(f"DTSTART;TZID=Europe/Paris:{debut}", f"DURATION:{duree}")
+    apercu = await client.post("/api/calendar/import-ics/preview", files=_fichier(contenu))
+    assert apercu.status_code == 200, apercu.text
+    assert (apercu.json()["start"], apercu.json()["end"]) == heures
+    assert (await client.get("/api/calendar/calendars?create_default=false")).json() == []
+
+    ajout = await client.post("/api/calendar/import-ics?invitation=true", files=_fichier(contenu))
+    assert ajout.status_code == 200, ajout.text
+    agenda = ajout.json()["calendar_id"]
+    relecture = await client.get(f"/api/calendar/events?calendar_id={agenda}")
+    assert relecture.status_code == 200, relecture.text
+    evenement, = relecture.json()
+    assert tuple(evenement[cle][:19] for cle in ("start_datetime", "end_datetime")) == heures
+
+
+@pytest.mark.parametrize(("debut", "fin", "regle", "message"), [
+    ("DTSTART:20261025T004500Z", "DTEND:20261025T011500Z", "", "seconde occurrence"),
+    ("DTSTART;TZID=Exemple/Inconnu:20260304T090000", "DURATION:PT1H", "", "fuseau horaire inconnu"),
+    (
+        "DTSTART;TZID=America/New_York:20260304T090000", "DURATION:PT1H", "RRULE:FREQ=WEEKLY;COUNT=4",
+        "conserver les horaires de cette série",
+    ),
+    (
+        "DTSTART:20260318T140000Z", "DURATION:PT1H", "RRULE:FREQ=WEEKLY;COUNT=4",
+        "conserver les horaires de cette série",
+    ),
+    (
+        "DTSTART;TZID=Europe/Paris:20260329T023000", "DURATION:PT1H", "RRULE:FREQ=WEEKLY;COUNT=2",
+        "conserver les horaires de cette série",
+    ),
+    (
+        "DTSTART;TZID=Europe/Paris:20260329T013000", "DURATION:PT2H", "RRULE:FREQ=WEEKLY;COUNT=2",
+        "conserver les horaires de cette série",
+    ),
+], ids=["heure-repetee", "fuseau-inconnu", "serie-new-york", "serie-utc", "serie-saut", "serie-duree"])
+async def test_invitation_refuse_un_horaire_que_l_agenda_ne_peut_pas_conserver(client, debut, fin, regle, message):
+    fichier = _fichier(_avec_horaires(debut, fin, regle))
+    for route in ("/api/calendar/import-ics/preview", "/api/calendar/import-ics?invitation=true"):
+        reponse = await client.post(route, files=fichier)
+        assert reponse.status_code == 400, reponse.text
+        assert message in reponse.json()["message"]
+    assert (await client.get("/api/calendar/calendars?create_default=false")).json() == []
+
+
+async def test_la_serie_parisienne_outlook_garde_son_heure(client):
+    contenu = _avec_horaires(
+        "DTSTART;TZID=Romance Standard Time:20260325T090000", "DURATION:PT1H", "RRULE:FREQ=WEEKLY;COUNT=2",
+    )
+    ajout = await client.post("/api/calendar/import-ics?invitation=true", files=_fichier(contenu))
+    assert ajout.status_code == 200, ajout.text
+    relecture = await client.get("/api/calendar/events", params={
+        "calendar_id": ajout.json()["calendar_id"], "time_min": "2026-03-24", "time_max": "2026-04-04",
+    })
+    assert relecture.status_code == 200, relecture.text
+    assert [ligne["start_datetime"] for ligne in relecture.json()] == [
+        "2026-03-25T09:00:00+01:00", "2026-04-01T09:00:00+02:00",
+    ]

@@ -5,7 +5,7 @@ Parse et importe des fichiers .ics (calendrier) et .vcf (contacts).
 """
 
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import vobject
@@ -15,6 +15,7 @@ from app.services.crm_import import _sanitize_field
 from icalendar import Calendar
 
 logger = logging.getLogger(__name__)
+_HORAIRES_SERIE_INCOMPATIBLES = "L’agenda local ne peut pas conserver les horaires de cette série."
 
 
 class InvitationICSInvalide(ValueError):
@@ -23,6 +24,18 @@ class InvitationICSInvalide(ValueError):
     def __init__(self, message_pour_ecran: str) -> None:
         super().__init__(message_pour_ecran)
         self.message_pour_ecran = message_pour_ecran
+
+
+def _heure_murale_ics(valeur: datetime, *, invitation: bool) -> datetime:
+    if valeur.tzinfo is None:
+        return valeur
+    # Le passage par UTC normalise aussi une heure située dans le saut de mars à Paris.
+    mural = valeur.astimezone(UTC).astimezone(PARIS)
+    if invitation and mural.fold:
+        raise InvitationICSInvalide(
+            "L’agenda local ne peut pas conserver la seconde occurrence de cette heure d’hiver."
+        )
+    return mural.replace(tzinfo=None)
 
 
 def parse_ics(content: bytes, *, invitation: bool = False) -> list[dict]:
@@ -54,13 +67,29 @@ def parse_ics(content: bytes, *, invitation: bool = False) -> list[dict]:
         if not dtstart:
             continue
 
+        if invitation and any(
+            propriete is not None and propriete.params.get("TZID")
+            and isinstance(propriete.dt, datetime) and propriete.dt.tzinfo is None
+            for propriete in (dtstart, dtend)
+        ):
+            raise InvitationICSInvalide("Cette invitation indique un fuseau horaire inconnu.")
+
         start_dt = dtstart.dt
+        rrule = component.get("rrule")
+        if invitation and rrule and isinstance(start_dt, datetime) and start_dt.tzinfo not in (None, PARIS):
+            # Le développement des RRULE locales se fait à l'heure civile de Paris.
+            raise InvitationICSInvalide(_HORAIRES_SERIE_INCOMPATIBLES)
         duree = component.decoded("duration", None)
         end_dt = start_dt
         if dtend:
             end_dt = dtend.dt
         elif duree is not None:
-            end_dt = start_dt + duree
+            if invitation and isinstance(start_dt, datetime) and start_dt.tzinfo is not None:
+                # Les jours sont civils. Les heures et minutes écoulées se calculent sur l'instant.
+                jours = timedelta(days=duree.days)
+                end_dt = (start_dt + jours).astimezone(UTC) + (duree - jours)
+            else:
+                end_dt = start_dt + duree
         all_day = not hasattr(start_dt, "hour")
         if invitation and (
             (dtend and duree is not None)
@@ -85,12 +114,15 @@ def parse_ics(content: bytes, *, invitation: bool = False) -> list[dict]:
             # fuseau (B-275), et SQLite jette le décalage. Un instant daté
             # (Z ou TZID) est donc ramené à Paris ; une heure flottante
             # (RFC 5545 : l'heure du lieu) reste telle quelle.
-            if start_dt.tzinfo is not None:
-                start_dt = start_dt.astimezone(PARIS).replace(tzinfo=None)
-            if end_dt.tzinfo is not None:
-                end_dt = end_dt.astimezone(PARIS).replace(tzinfo=None)
-            start_str = start_dt.isoformat()
-            end_str = end_dt.isoformat()
+            debut_mural = _heure_murale_ics(start_dt, invitation=invitation)
+            fin_murale = _heure_murale_ics(end_dt, invitation=invitation)
+            if invitation and rrule and start_dt.tzinfo is not None:
+                # Une exception au saut d’heure ne doit pas décaler toute la série locale.
+                duree_serie = duree if duree is not None else end_dt.astimezone(UTC) - start_dt.astimezone(UTC)
+                if debut_mural != start_dt.replace(tzinfo=None) or fin_murale - debut_mural != duree_serie:
+                    raise InvitationICSInvalide(_HORAIRES_SERIE_INCOMPATIBLES)
+            start_str = debut_mural.isoformat()
+            end_str = fin_murale.isoformat()
 
         # Participants
         attendees_list = []
@@ -104,7 +136,6 @@ def parse_ics(content: bytes, *, invitation: bool = False) -> list[dict]:
                     attendees_list.append(email)
 
         # Récurrence
-        rrule = component.get("rrule")
         recurrence = [f"RRULE:{rrule.to_ical().decode()}"] if rrule else []
         for nom in ("RDATE", "EXDATE"):
             proprietes = component.get(nom, [])
