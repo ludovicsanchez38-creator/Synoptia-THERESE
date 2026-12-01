@@ -95,7 +95,7 @@ describe('MessageList - messages plus anciens', () => {
     const enregistrer = vi.fn();
     render(<MessageList onSaveAsCommand={enregistrer} />);
     fireEvent.click(commande());
-    expect(await screen.findByText('question')).toBeVisible();
+    await waitFor(() => expect(screen.getByText('question')).toBeVisible());
     fireEvent.click(screen.getByRole('button', { name: 'Enregistrer comme commande' }));
     expect(enregistrer).toHaveBeenCalledWith('question', 'dernier');
   });
@@ -104,7 +104,7 @@ describe('MessageList - messages plus anciens', () => {
     vi.mocked(getConversationMessages).mockResolvedValueOnce(['ancien-1', 'ancien-2', 'm1'].map(enregistré));
     render(<MessageList />);
     fireEvent.click(commande());
-    expect(await screen.findByText('ancien-2')).toBeVisible();
+    await waitFor(() => expect(screen.getByText('ancien-2')).toBeVisible());
     expect(suivi.courant(true)).toBe(false);
 
     act(() => { useChatStore.getState().addMessage({ id: 'nouveau', role: 'user', content: 'En cours' }); });

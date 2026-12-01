@@ -95,6 +95,8 @@ it.each(['confirmation', 'fiche plus récente', 'fiche retirée'] as const)(
     const initial = { ...contact, updated_at: '2026-11-29T10:00:01.000001+00:00', next_follow_up: '2026-12-01' };
     useContactsStore.setState({ contacts: [initial], searchResults: [initial] });
     render(<CRMPanel standalone />);
+    const fiche = await screen.findByRole('region', { name: 'Fiche de Mina Rivage' });
+    await waitFor(() => expect(fiche).toBeVisible());
     fireEvent.click(await screen.findByRole('button', { name: 'Ajouter une activité' }));
     const dialogue = within(screen.getByRole('dialog', { name: 'Nouvelle activité CRM' }));
     fireEvent.click(dialogue.getByRole('button', { name: 'Appel' }));

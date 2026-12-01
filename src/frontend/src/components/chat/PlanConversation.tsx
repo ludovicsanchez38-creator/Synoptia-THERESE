@@ -107,7 +107,9 @@ export function PlanConversation({ id, ouvert, conversation, demandes, allerAuMe
                   {exportEnCours ? 'Export du plan…' : 'Exporter dans Documents'}
                 </Button>
               )}
-              <span role="status" className="sr-only">{documentId ? 'Plan enregistré dans Documents.' : ''}</span>
+              <span aria-live="polite" aria-atomic="true" className="sr-only">
+                {documentId ? 'Plan enregistré dans Documents.' : ''}
+              </span>
               {erreur && <p role="alert" className="px-2 pt-1 text-sm text-error">{erreur}</p>}
             </div>
           )}

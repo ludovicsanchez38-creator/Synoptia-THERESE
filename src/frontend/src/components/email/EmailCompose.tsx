@@ -5,7 +5,8 @@
  * Phase 1 Frontend - Email
  */
 
-import { useState, useEffect, useRef, useContext } from 'react';
+import { useState, useEffect, useRef, useContext, useId } from 'react';
+import { createPortal } from 'react-dom';
 import { Send, X, ChevronDown, ChevronUp, Paperclip } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
@@ -14,6 +15,7 @@ import { Select } from '../ui/Select';
 import { texteDuCorps } from '../../lib/texteDuCorpsEmail';
 import { Textarea } from '../ui/Textarea';
 import { FormField } from '../ui/FormField';
+import { DialogShell } from '../ui/DialogShell';
 import { Alerte } from '../ui/Alerte';
 import { PrototypeExternalActionConfirmationProvider } from '../app/ExternalActionConfirmation';
 import { ExternalActionConfirmationContext, useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
@@ -25,6 +27,7 @@ import { LIMITE_PIECES_JOINTES, lirePiecesJointes, poidsLisible } from './pieces
 import { contientVariablesContact, resoudreVariablesContact } from './variablesContact';
 
 const TAILLE_PAGE_CONTACTS = 50;
+const TITRE_ABANDON = 'Abandonner ce brouillon ?';
 const MODELES_DE_REPONSE = [
   {
     value: 'devis', label: 'Demande de devis',
@@ -96,6 +99,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
   const sending = sauvegardeEnCours || envoiBrouillon?.etat === 'en cours';
   const envoiIncertain = envoiBrouillon?.etat === 'incertain';
   const [error, setError] = useState<string | null>(null);
+  const idErreur = useId();
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [fichiers, setFichiers] = useState(piecesInitiales ?? []);
   const [panneauVariables, setPanneauVariables] = useState<'inactif' | 'ouvert' | 'replié'>('inactif');
@@ -548,25 +552,20 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
         )}
       </div>
 
-      {/* Confirmation d'abandon */}
-      {showCancelConfirm && (
-        <div className="flex flex-wrap items-center gap-3 border-t border-warning/30 bg-[var(--color-warning-tint)] px-6 py-3">
-          <p className="min-w-0 flex-1 text-sm text-text">Abandonner ce brouillon ?</p>
-          <Button
-            variant="danger"
-            size="sm"
-            onClick={confirmCancel}
-          >
-            Oui, abandonner
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setShowCancelConfirm(false)}
-          >
-            Non, continuer
-          </Button>
-        </div>
+      {showCancelConfirm && createPortal(
+        <DialogShell open onClose={() => setShowCancelConfirm(false)} ariaLabel={TITRE_ABANDON}
+          className="mx-3 w-full max-w-md space-y-4 rounded-md border border-border bg-surface p-4 text-text shadow-xl">
+          <h3 className="text-lg font-semibold">{TITRE_ABANDON}</h3>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setShowCancelConfirm(false)}>
+              Non, continuer
+            </Button>
+            <Button type="button" variant="danger" onClick={confirmCancel}>
+              Oui, abandonner
+            </Button>
+          </div>
+        </DialogShell>,
+        document.body,
       )}
 
       {/* Actions */}
@@ -579,14 +578,20 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
           </Alerte>
         )}
         {(limiteDepassee || error) && (
-          <Alerte className="mb-3">
+          <Alerte id={idErreur} className="mb-3">
             {limiteDepassee ? 'Le poids total dépasse la limite de 25 Mo. Retire une pièce jointe pour continuer.' : error}
           </Alerte>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 max-[840px]:items-stretch">
           <div className="flex flex-wrap items-center gap-2 max-[840px]:basis-full">
-            <Button variant="primary" size="sm" onClick={handleSend} disabled={sending || limiteDepassee || envoiIncertain}>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleSend}
+              disabled={sending || limiteDepassee || envoiIncertain}
+              aria-describedby={error && !limiteDepassee ? idErreur : undefined}
+            >
               {sending ? (
                 <>
                   <Spinner taille="bouton" className="mr-2" />

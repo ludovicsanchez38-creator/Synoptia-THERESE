@@ -150,9 +150,13 @@ describe('Plan des longues conversations', () => {
 
     ouvrirPlan();
     const bouton = screen.getByRole('button', { name: 'Exporter dans Documents' });
+    const annonce = bouton.parentElement?.querySelector('[aria-live="polite"]');
+    expect(annonce).toHaveAttribute('aria-atomic', 'true');
+    expect(annonce).toBeEmptyDOMElement();
     fireEvent.click(bouton);
     fireEvent.click(bouton);
     const ouverture = await screen.findByRole('button', { name: 'Ouvrir dans Documents' });
+    expect(annonce).toHaveTextContent('Plan enregistré dans Documents.');
     expect(createDocument).toHaveBeenCalledTimes(1);
     expect(createDocument).toHaveBeenCalledWith(expect.objectContaining({
       title: 'Plan · atelier',

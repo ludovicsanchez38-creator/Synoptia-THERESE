@@ -103,6 +103,22 @@ describe('Pont Odoo depuis le Pipeline', () => {
     expect(onglet).toHaveFocus();
   });
 
+  it('annonce un refus de recherche sans reprendre le focus déplacé pendant l’attente', async () => {
+    const panneau = await ouvrirRecherche();
+    const rechercher = panneau.getByRole('button', { name: 'Rechercher dans Odoo' });
+    const onglet = screen.getByRole('tab', { name: 'Pont Odoo' });
+    const message = 'Odoo a refusé la recherche.';
+    request.mockRejectedValueOnce(new ApiError(403, 'Forbidden', message));
+    rechercher.focus();
+    fireEvent.click(rechercher);
+    expect(rechercher).toBeDisabled();
+    onglet.focus();
+
+    expect(await panneau.findByRole('alert')).toHaveTextContent(message);
+    expect(rechercher).toBeEnabled();
+    expect(onglet).toHaveFocus();
+  });
+
   it('affiche la fiche Odoo sélectionnée sans préparer d’écriture', async () => {
     const panneau = await choisirClient();
     expect(panneau.queryByText(fiche.ref)).toBeNull();
@@ -163,8 +179,11 @@ describe('Pont Odoo depuis le Pipeline', () => {
 
   it('annule l’aperçu sans transmettre la note', async () => {
     const panneau = await rechercherEtPreparer();
+    const annonce = screen.getByRole('tabpanel', { name: 'Pont Odoo' }).querySelector('[aria-live="polite"]');
+    expect(annonce).toHaveAttribute('aria-atomic', 'true');
     fireEvent.click(panneau.getByRole('button', { name: 'Annuler l’envoi' }));
     await panneau.findByRole('textbox', { name: 'Texte de la note' });
+    expect(annonce).toHaveTextContent('Envoi annulé.');
     expect(panneau.queryByRole('button', { name: 'Confirmer l’envoi à Odoo' })).toBeNull();
     expect(request.mock.calls.some(([route]) => route === racine + '/confirmations')).toBe(false);
   });

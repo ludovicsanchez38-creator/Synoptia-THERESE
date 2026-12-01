@@ -55,7 +55,10 @@ export function PontOdoo() {
   }, [fiche]);
 
   useEffect(() => {
-    if (resultat || erreur) statut.current?.focus();
+    if (!resultat && !erreur) return;
+    // L’alerte de recherche se lit sans reprendre le focus déplacé au clavier.
+    if (erreur && origineRecherche.current && document.activeElement !== document.body) return;
+    statut.current?.focus();
   }, [resultat, erreur]);
 
   useEffect(() => {
@@ -164,7 +167,7 @@ export function PontOdoo() {
       </p>
       <div ref={statut} tabIndex={-1}>
         {erreur && <Alerte>{erreur}</Alerte>}
-        <div role="status" aria-atomic="true" className="text-sm text-text">
+        <div aria-live="polite" aria-atomic="true" className="text-sm text-text">
           {phase ? messagesAttente[phase] : resultat}
         </div>
       </div>
