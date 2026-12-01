@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { formatMessageFromResponse } from '../../hooks/useConversationSync';
+import { ApiError } from '../../services/api/core';
 import { useChatStore } from '../../stores/chatStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useStatusStore } from '../../stores/statusStore';
@@ -15,9 +16,9 @@ const api = vi.hoisted(() => ({
   streamMessage: vi.fn(),
 }));
 
-vi.mock('../../services/api', () => ({
+vi.mock('../../services/api', async () => ({
   ...api,
-  ApiError: class ApiError extends Error { status = 500; },
+  ApiError: (await import('../../services/api/core')).ApiError,
 }));
 vi.mock('../../hooks/useAutosave', () => ({
   useAutosave: () => ({
@@ -116,6 +117,23 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
       const reponse = useChatStore.getState().currentConversation()?.messages.at(-1);
       expect(reponse?.referencesDossier).toEqual(['atelier/mesures.txt']);
     });
+  });
+
+  it('explique une panne serveur sans afficher sa réponse brute et restitue le brouillon', async () => {
+    useStatusStore.setState({ notifications: [] });
+    api.streamMessage.mockImplementationOnce(async function* () {
+      yield await Promise.reject(new ApiError(502, 'Bad Gateway', 'TRACE-FOURNISSEUR-FICTIF'));
+    });
+    const { champ, dialogue } = await afficherApercu();
+    fireEvent.click(within(dialogue).getByRole('button', { name: 'Confirmer et envoyer' }));
+
+    await waitFor(() => {
+      expect(useStatusStore.getState().notifications.at(-1)?.message).toBe(
+        'L’analyse du dossier est indisponible. Réessaie dans un instant.',
+      );
+      expect(champ).toHaveValue('Résume les mesures du dossier.');
+    });
+    expect(api.streamMessage).toHaveBeenCalledTimes(1);
   });
 
   it('affiche les chemins relatifs des sources en rouvrant la réponse', () => {
