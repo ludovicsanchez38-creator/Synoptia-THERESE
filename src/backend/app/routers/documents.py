@@ -208,7 +208,15 @@ async def create_document(
     )
     plan = payload.plan_initial
     if plan is not None:
-        document.id = f"plan-{plan.export_id}"
+        identifiant = plan.export_id
+        if plan.conversation_id is not None:
+            # La même trame garde son identité après une réponse perdue ou un
+            # retour au fil. Un autre fil ou de nouveaux repères ont leur plan.
+            source = json.dumps([
+                plan.conversation_id, payload.title, payload.project_id, payload.contact_id, plan.titres,
+            ])
+            identifiant = uuid.uuid5(uuid.NAMESPACE_URL, f"therese:plan-conversation:{source}")
+        document.id = f"plan-{identifiant}"
         # Le document et ses sections deviennent visibles au même commit. Le
         # même identifiant rend un nouvel essai sans effet sur la trame existante.
         resultat = await session.execute(

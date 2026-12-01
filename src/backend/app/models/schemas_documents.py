@@ -5,18 +5,25 @@ Request/Response models pour l'atelier documentaire.
 """
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import UUID4, BaseModel, Field, StringConstraints
+from pydantic import UUID4, BaseModel, Field, StringConstraints, model_validator
 
 TitreDeRepere = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
 class PlanInitial(BaseModel):
-    """Repères ordonnés et identifiant conservé lors d'un nouvel essai."""
+    """Repères ordonnés, rattachés au fil ou à l’identifiant d’un ancien client."""
 
-    export_id: UUID4
+    export_id: UUID4 | None = None
+    conversation_id: Annotated[str, StringConstraints(min_length=1, max_length=128)] | None = None
     titres: list[TitreDeRepere] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def verifier_origine(self) -> Self:
+        if (self.export_id is None) == (self.conversation_id is None):
+            raise ValueError("Le plan doit désigner un fil ou un identifiant d’export.")
+        return self
 
 
 class DocumentCreate(BaseModel):

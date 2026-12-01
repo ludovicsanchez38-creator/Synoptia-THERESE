@@ -158,7 +158,7 @@ describe('Plan des longues conversations', () => {
       title: 'Plan · atelier',
       project_id: 'projet-pompes',
       plan_initial: {
-        export_id: expect.any(String),
+        conversation_id: conversation.id,
         titres: [
           'Bilan de pression au démarrage', 'Fichier joint', 'Bilan atelier 5',
           'Bilan atelier 7', 'Bilan atelier 9', 'Bilan atelier 11',
