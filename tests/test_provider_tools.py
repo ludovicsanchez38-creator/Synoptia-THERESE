@@ -10,6 +10,7 @@ pour Ollama, functionDeclarations/functionCall/functionResponse pour Gemini).
 """
 import json
 
+import httpx
 import pytest
 from app.services.providers.base import LLMConfig, LLMProvider, ToolCall, ToolResult
 from app.services.providers.gemini import GeminiProvider
@@ -261,6 +262,37 @@ def _reset_ollama_capability_cache():
     ollama_module._MODELS_WITHOUT_TOOLS.clear()
     yield
     ollama_module._MODELS_WITHOUT_TOOLS.clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("modele", ["gemma3:1b", "gemma3:1b-instruct-q4_0"])
+async def test_ollama_gemma3_historique_repond_des_la_premiere_requete(modele):
+    appels = []
+
+    def ollama(requete):
+        assert requete.url.path == "/api/chat"
+        corps = json.loads(requete.content)
+        appels.append(corps)
+        if "tools" in corps:
+            return httpx.Response(400, json={"error": f"{modele} does not support tools"})
+        return httpx.Response(200, json={"message": {"content": "Bonjour !"}, "done": True})
+
+    messages = [{"role": "user", "content": "Bonjour"}]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(ollama)) as client:
+        provider = OllamaProvider(LLMConfig(LLMProvider.OLLAMA, modele), client)
+        texte_seul = await _collect(provider.stream(None, messages))
+        premier = await _collect(provider.stream(None, messages, tools=OPENAI_TOOLS))
+        suivant = await _collect(provider.stream(None, messages, tools=OPENAI_TOOLS))
+
+    assert ["tools" in appel for appel in appels] == [False, False, False]
+    assert [appel["model"] for appel in appels] == [modele, modele, modele]
+    assert [e.content for e in texte_seul if e.type == "text"] == ["Bonjour !"]
+    premier_texte = [e.content for e in premier if e.type == "text"]
+    assert len(premier_texte) == 2
+    assert "ne gère pas les outils" in premier_texte[0]
+    assert premier_texte[1] == "Bonjour !"
+    assert [e.content for e in suivant if e.type == "text"] == ["Bonjour !"]
+    assert all(e.type != "error" for e in texte_seul + premier + suivant)
 
 
 @pytest.mark.asyncio
