@@ -337,7 +337,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
                         type="button"
                         aria-label={`Demande ${index + 1} · ${aperçu}`}
                         onClick={() => allerAuMessage(message.id)}
-                        className="block w-full wrap-anywhere rounded-sm px-2 py-2 text-left text-xs text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-ring"
+                        className="block w-full wrap-anywhere rounded-sm px-2 py-2 text-left text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         {aperçu}
                       </button>
