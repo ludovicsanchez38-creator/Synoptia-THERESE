@@ -79,6 +79,25 @@ describe('EmailCompose - confirmation 0.40', () => {
     expect(screen.getByRole('button', { name: 'Joindre des fichiers' })).toBeEnabled();
   });
 
+  it('fait lire le refus d’envoi depuis le bouton de reprise et efface sa description au nouvel essai', async () => {
+    const refus = 'L’envoi du message a échoué';
+    sendEmailMock.mockRejectedValueOnce(new Error(refus));
+    render(
+      <PrototypeExternalActionConfirmationProvider>
+        <EmailCompose />
+      </PrototypeExternalActionConfirmationProvider>,
+    );
+
+    const envoyer = screen.getByRole('button', { name: 'Envoyer' });
+    expect(envoyer).not.toHaveAccessibleDescription();
+    fireEvent.click(envoyer);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer et envoyer' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(refus);
+    expect(envoyer).toHaveAccessibleDescription(refus);
+    fireEvent.click(envoyer);
+    expect(envoyer).not.toHaveAccessibleDescription();
+  });
+
   it('place le clavier sur la confirmation d’abandon et rend le focus en revenant au brouillon', () => {
     render(<EmailCompose />);
     const fermer = screen.getByRole('button', { name: 'Fermer la composition' });

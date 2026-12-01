@@ -5,7 +5,7 @@
  * Phase 1 Frontend - Email
  */
 
-import { useState, useEffect, useRef, useContext } from 'react';
+import { useState, useEffect, useRef, useContext, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { Send, X, ChevronDown, ChevronUp, Paperclip } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
@@ -99,6 +99,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
   const sending = sauvegardeEnCours || envoiBrouillon?.etat === 'en cours';
   const envoiIncertain = envoiBrouillon?.etat === 'incertain';
   const [error, setError] = useState<string | null>(null);
+  const idErreur = useId();
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [fichiers, setFichiers] = useState(piecesInitiales ?? []);
   const [panneauVariables, setPanneauVariables] = useState<'inactif' | 'ouvert' | 'replié'>('inactif');
@@ -576,14 +577,20 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
           </Alerte>
         )}
         {(limiteDepassee || error) && (
-          <Alerte className="mb-3">
+          <Alerte id={idErreur} className="mb-3">
             {limiteDepassee ? 'Le poids total dépasse la limite de 25 Mo. Retire une pièce jointe pour continuer.' : error}
           </Alerte>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 max-[840px]:items-stretch">
           <div className="flex flex-wrap items-center gap-2 max-[840px]:basis-full">
-            <Button variant="primary" size="sm" onClick={handleSend} disabled={sending || limiteDepassee || envoiIncertain}>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleSend}
+              disabled={sending || limiteDepassee || envoiIncertain}
+              aria-describedby={error && !limiteDepassee ? idErreur : undefined}
+            >
               {sending ? (
                 <>
                   <Spinner taille="bouton" className="mr-2" />
