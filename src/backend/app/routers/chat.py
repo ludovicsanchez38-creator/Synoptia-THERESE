@@ -1577,6 +1577,66 @@ def _usage_du_tour(
     )
 
 
+_FIN_TEXTE_COMPLETE = {"stop", "end_turn"}
+_TABLEAU_MARKDOWN = re.compile(
+    r"(?m)^(?:## [^\n]+\n(?:[ \t]*\r?\n)*)?[ \t]*\|[^\n]+\|[ \t]*\r?\n"
+    r"[ \t]*\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*\r?\n"
+    r"(?:[ \t]*\|[^\n]+\|[ \t]*(?:\r?\n|$))+"
+)
+
+
+async def _repli_tableur(
+    llm_service: LLMService,
+    contexte: ContextWindow,
+    usage: dict[str, Any],
+    avis: list[str],
+) -> str:
+    """Un seul appel de rédaction, sans outils, avec le fournisseur du premier."""
+    consigne = (
+        "\n\nPour préparer le classeur de cette demande, rédige directement les "
+        "données en tableaux Markdown avec en-têtes et lignes. N’écris aucun "
+        "script. Si des données nécessaires manquent, demande-les sans les inventer."
+    )
+    contexte.system_prompt = (contexte.system_prompt or "") + consigne
+    if contexte.memory_base_system is not None:
+        contexte.memory_base_system += consigne
+    verdict = _controle_du_prompt(llm_service, contexte)
+    if not verdict["allowed"]:
+        return ""
+    options = (
+        {"enable_grounding": False, "config": contexte.config_effective}
+        if isinstance(llm_service, LLMService) else {}
+    )
+    morceaux: list[str] = []
+    complet = False
+    erreur = False
+    async for evenement in llm_service.stream_response_with_tools(contexte, **options):
+        if evenement.type == "text" and evenement.content:
+            morceaux.append(evenement.content)
+        elif evenement.type == "notice" and evenement.content:
+            avis.append(evenement.content)
+        elif evenement.type == "done":
+            _noter_usage_d_appel(usage, evenement)
+            complet = evenement.stop_reason in _FIN_TEXTE_COMPLETE
+        elif evenement.type == "error":
+            erreur = True
+    return "".join(morceaux) if complet and not erreur else ""
+
+
+def _markdown_de_tableur(texte: str) -> str:
+    from app.services.skills.code_executor import extract_python_code, retirer_code_python
+
+    # Un modèle peut encadrer le tableau de balises Markdown. Les blocs de
+    # code restent exclus, de même que le texte et les lignes hors tableau.
+    texte = re.sub(r"(?ms)^```(?:markdown|md)[ \t]*\r?\n(.*?)^```[ \t]*\r?$", r"\1", texte)
+    tableaux = [
+        bloc if bloc.startswith("## ") else f"## Tableau {index}\n{bloc}"
+        for index, bloc in enumerate(_TABLEAU_MARKDOWN.findall(retirer_code_python(texte)), 1)
+    ]
+    markdown = "\n\n".join(tableaux)
+    return "" if extract_python_code(markdown) else markdown
+
+
 def bilan_depuis_fenetre(messages_passes: int, contexte: Any) -> dict[str, int]:
     """Lit la fenêtre réellement rendue par prepare_context.
 
@@ -2935,6 +2995,7 @@ async def _do_stream_response(
     # variable ne peut ni forcer {{action:}} ni déclencher un mot-clé. Le
     # tag éventuel est ensuite retiré du texte LLM résolu.
     from app.services.skills.intent_detector import (
+        demande_explicite_de_tableur,
         parse_action_syntax,
         resolve_skill_from_message,
     )
@@ -3215,6 +3276,15 @@ async def _do_stream_response(
         context.system_prompt += capacites_outils(tool_names)
 
     noms_offerts = {t.get("function", {}).get("name", "") for t in tools}
+    tableur_demande = (
+        not skill_id and "generate_document" in noms_offerts
+        and demande_explicite_de_tableur(detection_source)
+    )
+    if tableur_demande:
+        context.system_prompt += (
+            "\nPour ce classeur, fournis les données en tableaux Markdown dans "
+            "generate_document. Si tu ne peux pas appeler l’outil, réponds avec ces tableaux."
+        )
     if not noms_offerts.intersection({"read_emails", "search_emails", "summarize_emails", "send_email"}):
         context.system_prompt = (context.system_prompt or "") + (
             "\n## Messagerie disponible pour ce tour\n"
@@ -3279,6 +3349,7 @@ async def _do_stream_response(
     # quand un modèle faible enchaîne des outils sans jamais produire de texte :
     # on remonte alors le résultat plutôt qu'une réponse vide et muette.
     tool_outcomes: list[tuple[str, str, bool]] = []
+    reponse_complete = False
 
     # B-482 / B-486 : les plafonds s'appliquent AVANT l'appel au modèle.
     # La taille du message et le coût du prompt préparé sont deux mesures.
@@ -3320,6 +3391,7 @@ async def _do_stream_response(
 
             elif event.type == "done":
                 _noter_usage_d_appel(usage_totals, event)
+                reponse_complete = event.stop_reason in _FIN_TEXTE_COMPLETE
 
                 # Une coupe ou un refus n'est pas une réponse terminée.
                 # L'annonce part dans le même texte que le client affiche
@@ -3522,6 +3594,41 @@ async def _do_stream_response(
             logger.warning(f"Impossible de persister le message d'erreur: {db_err}")
         return
 
+    tableur_a_confirmer = ""
+    if (tableur_demande and reponse_complete and not tool_calls_collected
+            and not _annulation_observee()):
+        from app.services.skills.code_executor import extract_python_code, retirer_code_python
+
+        tableur_a_confirmer = _markdown_de_tableur(contenu_modele)
+        complement = ""
+        if not tableur_a_confirmer and extract_python_code(contenu_modele):
+            reponse_repli = ""
+            avis_repli: list[str] = []
+            try:
+                reponse_repli = await _repli_tableur(
+                    llm_service, context, usage_totals, avis_repli,
+                )
+            except Exception as exc:
+                logger.info("Le repli de rédaction du tableur a échoué (%s)", type(exc).__name__)
+            if avis_repli:
+                avis_tour.extend(avis_repli)
+                for avis_recu in avis_repli:
+                    yield f"data: {json.dumps(StreamChunk(type='notice', content=avis_recu, conversation_id=conversation_id).model_dump())}\n\n"
+            tableur_a_confirmer = _markdown_de_tableur(reponse_repli)
+            if tableur_a_confirmer:
+                complement = tableur_a_confirmer
+            else:
+                demande_precisions = retirer_code_python(reponse_repli) or (
+                    "Précise les colonnes et les données attendues, puis relance la demande."
+                )
+                complement = f"Aucun classeur n’a été créé. {demande_precisions}"
+        if tableur_a_confirmer:
+            complement = (complement + "\n\n" if complement else "") + "Confirme la création du classeur Excel."
+        if complement:
+            complement = "\n\n" + complement
+            full_content += complement
+            yield f"data: {json.dumps(StreamChunk(type='text', content=complement, conversation_id=conversation_id).model_dump())}\n\n"
+
     if not any(nom == "list_calendar_events" for nom, _, _ in tool_outcomes):
         mention = _mention_agenda_sans_lecture(user_message, contenu_modele)
         if mention:
@@ -3621,6 +3728,27 @@ async def _do_stream_response(
     # B-1494 : conversation supprimée pendant la réponse, aucun effet de plus.
     if not await _ecrire_reponse(session, assistant_message):
         return
+    if tableur_a_confirmer and not _annulation_observee():
+        from app.services.marquage_ia import provenance_ia
+        from app.services.provenance_documents import origine_contexte
+
+        config_effective = context.config_effective or llm_service.config
+        arguments = {
+            "format": "xlsx",
+            "content": tableur_a_confirmer,
+            "_ai_provenance": provenance_ia(config_effective.provider.value, config_effective.model),
+            "_provenance_documents": origine_contexte(context),
+        }
+        confirmation_id = register_pending("generate_document", arguments, conversation_id)
+        confirmation_tableur = StreamChunk(
+            type="confirmation_required", conversation_id=conversation_id, tool_name="generate_document",
+            confirmation={
+                "confirmation_id": confirmation_id,
+                "tool_name": "generate_document",
+                "arguments": arguments,
+            },
+        )
+        yield f"data: {json.dumps(confirmation_tableur.model_dump())}\n\n"
 
     # Finish performance tracking (US-PERF-01)
     perf_monitor.finish_stream(conversation_id)
