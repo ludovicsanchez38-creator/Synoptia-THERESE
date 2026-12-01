@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -99,13 +99,33 @@ describe('Atelier 0.40 conversationnel', () => {
     const onOpenTask = vi.fn();
     render(<AtelierHistoryCard
       resource={{ status: 'ready', data: workspace, error: null }} run={idleRun}
-      onRetry={vi.fn()} onOpenTask={onOpenTask} onNewMission={vi.fn()}
+      onRetry={vi.fn()} onOpenTask={onOpenTask} onCloseTask={vi.fn()} onNewMission={vi.fn()}
       onOpenCurrent={vi.fn()} onOpenClassic={vi.fn()}
     />);
 
     fireEvent.click(screen.getByText(task.title));
     expect(onOpenTask).toHaveBeenCalledWith(task.id);
     expect(screen.queryByText(/12 tests|0,18/)).not.toBeInTheDocument();
+  });
+
+  it('propose de terminer une mission à valider depuis sa ligne', async () => {
+    const onCloseTask = vi.fn().mockResolvedValue(undefined);
+    const autreMission = { ...task, id: 'autre-mission', title: 'Analyse enregistrée', status: 'done' };
+    render(<AtelierHistoryCard
+      resource={{ status: 'ready', data: { ...workspace, tasks: [task, autreMission] }, error: null }}
+      run={idleRun} onRetry={vi.fn()} onOpenTask={vi.fn()} onCloseTask={onCloseTask}
+      onNewMission={vi.fn()} onOpenCurrent={vi.fn()} onOpenClassic={vi.fn()}
+    />);
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: /Analyse enregistrée/ }));
+    expect(screen.queryByRole('button', { name: 'Terminer la mission' })).not.toBeInTheDocument();
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: /^Simplifier l’onboarding/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Terminer la mission' }));
+    expect(screen.getByText(/branche.*diff.*consultables/i)).toBeInTheDocument();
+    expect(onCloseTask).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Confirmer la clôture' })));
+    expect(onCloseTask).toHaveBeenCalledExactlyOnceWith(task.id);
   });
 
   it('montre le périmètre puis exige une confirmation avant le lancement', () => {

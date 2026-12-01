@@ -8,11 +8,13 @@ US-SEC-01: Chiffrement des cles API
 Sprint 2 - PERF-2.10: Keychain support pour la cle de chiffrement
 """
 
+import asyncio
 import base64
 import logging
 import os
 import tempfile
 import threading
+from concurrent.futures import Future
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
@@ -43,6 +45,7 @@ SALT_FILE = THERESE_DIR / ".encryption_salt"
 
 # Keychain identifiers
 KEYCHAIN_SERVICE = "therese-app"
+DELAI_TROUSSEAU = 15.0
 
 
 def _compte_trousseau(data_dir: Path | None = None) -> str:
@@ -104,6 +107,11 @@ class CleMaitresseIntrouvableError(RuntimeError):
     est peut-être encore au trousseau (lecture refusée, trousseau verrouillé),
     et l'écrire par-dessus l'effacerait.
     """
+
+
+class DelaiTrousseauDepasseError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("Autorise l’accès au trousseau de ton ordinateur, puis réessaie.")
 
 
 _MESSAGE_CLE_INTROUVABLE = (
@@ -174,6 +182,8 @@ class EncryptionService:
     _master_key: bytes | None = None
     _using_keychain: bool = False
     _lock: threading.Lock = threading.Lock()
+    _preparation: Future[None] | None = None
+    _verrou_preparation = threading.Lock()
 
     def __new__(cls) -> "EncryptionService":
         """Singleton pattern (thread-safe via double-checked locking).
@@ -421,6 +431,43 @@ class EncryptionService:
             with self._lock:
                 if self._fernet is None:
                     self._initialize()
+
+    async def preparer(self) -> None:
+        """Attend la clé hors de la boucle HTTP, avec une seule demande au système."""
+        if self._fernet is not None:
+            return
+        with self._verrou_preparation:
+            preparation = self._preparation
+            if preparation is None or preparation.done():
+                preparation = Future()
+                self._preparation = preparation
+                # L'annulation d'un appel HTTP ne doit pas annuler l'attente
+                # commune. Le trousseau peut répondre après le délai HTTP.
+                preparation.set_running_or_notify_cancel()
+                try:
+                    threading.Thread(
+                        target=self._preparer_dans_un_fil, args=(preparation,),
+                        name="therese-trousseau", daemon=True,
+                    ).start()
+                except RuntimeError as exc:
+                    preparation.set_exception(exc)
+        try:
+            await asyncio.wait_for(asyncio.wrap_future(preparation), DELAI_TROUSSEAU)
+        except TimeoutError as exc:
+            raise DelaiTrousseauDepasseError() from exc
+
+    def _preparer_dans_un_fil(self, preparation: Future[None]) -> None:
+        try:
+            self._ensure_initialized()
+        except Exception as exc:
+            preparation.set_exception(exc)
+        else:
+            preparation.set_result(None)
+
+    def preparation_en_cours(self) -> bool:
+        """La restauration doit attendre la fin d'une éventuelle écriture du secours."""
+        preparation = self._preparation
+        return preparation is not None and not preparation.done()
 
     def encrypt(self, plaintext: str) -> str:
         """

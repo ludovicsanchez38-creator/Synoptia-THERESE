@@ -231,14 +231,18 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         devenaient des lignes du premier (Soso finding 1). Sans aucun
         tableau, on ne fabrique plus A/B/C.
         """
-        try:
-            json_match = re.search(r'\{[\s\S]*"headers"[\s\S]*\}', content)
-            if json_match:
-                payload = json.loads(json_match.group())
-                if payload.get("headers"):
-                    return [payload]
-        except json.JSONDecodeError:
-            pass
+        debut = content.lstrip()
+        if debut.startswith("## "):
+            debut = debut.partition("\n")[2].lstrip()
+        if not debut.startswith("|"):
+            try:
+                json_match = re.search(r'\{[\s\S]*"headers"[\s\S]*\}', content)
+                if json_match:
+                    payload = json.loads(json_match.group())
+                    if payload.get("headers"):
+                        return [payload]
+            except json.JSONDecodeError:
+                pass
 
         tables: list[dict[str, Any]] = []
         titre = "Données"

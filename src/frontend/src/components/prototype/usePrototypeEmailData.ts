@@ -25,10 +25,10 @@ export interface EmailInboxData {
 export type EmailTone = 'formal' | 'friendly' | 'neutral';
 export type EmailLength = 'short' | 'medium' | 'detailed';
 
+const boiteEnChargement = { status: 'loading', data: null, error: null } as const;
+
 export function usePrototypeEmailData(enabled = true) {
-  const [inboxResource, setInboxResource] = useState<ReadResource<EmailInboxData>>({
-    status: 'loading', data: null, error: null,
-  });
+  const [inboxResource, setInboxResource] = useState<ReadResource<EmailInboxData>>(boiteEnChargement);
   const [messageResource, setMessageResource] = useState<ReadResource<EmailMessage> | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const inboxRequestId = useRef(0);
@@ -36,7 +36,7 @@ export function usePrototypeEmailData(enabled = true) {
 
   const refreshInbox = useCallback(async () => {
     const requestId = ++inboxRequestId.current;
-    setInboxResource({ status: 'loading', data: null, error: null });
+    setInboxResource(boiteEnChargement);
     let comptesVerifies = false;
     try {
       const status = await getEmailAuthStatus();
@@ -142,7 +142,11 @@ export function usePrototypeEmailData(enabled = true) {
   }, []);
 
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      // Une vue complète peut changer la boîte active pendant que la carte est masquée.
+      setInboxResource(boiteEnChargement);
+      return undefined;
+    }
     void refreshInbox();
     return () => {
       inboxRequestId.current += 1;

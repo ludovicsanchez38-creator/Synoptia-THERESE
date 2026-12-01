@@ -1,0 +1,191 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { useBackendStore } from '../../hooks/useBackend';
+import { checkHealth } from '../../services/api';
+import { installLocalStorageStub } from '../../test/localStorage-stub';
+import { FournisseurMiseAJour } from '../ui/FournisseurMiseAJour';
+import { UpdateBanner } from '../ui/UpdateBanner';
+import { AboutTab } from './AboutTab';
+
+const doubles = vi.hoisted(() => ({
+  check: vi.fn(),
+  getBundleType: vi.fn(),
+  invoke: vi.fn(),
+  installer: vi.fn(),
+}));
+vi.mock('@tauri-apps/api/app', () => ({ getBundleType: doubles.getBundleType }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: doubles.invoke }));
+vi.mock('@tauri-apps/plugin-updater', () => ({ check: doubles.check }));
+vi.mock('../../services/api', () => ({ checkHealth: vi.fn() }));
+vi.mock('../../services/api/core', () => ({ API_BASE: 'http://moteur-invalide.test' }));
+
+const clePreference = 'therese-auto-update-check';
+
+function miseAJour(version: string) {
+  return { available: true, version, downloadAndInstall: doubles.installer };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  installLocalStorageStub();
+  vi.useFakeTimers();
+  vi.stubGlobal('__TAURI__', {});
+  localStorage.setItem(clePreference, 'true');
+  useBackendStore.setState({ version: '0.86.0', status: 'connected', error: null, lastCheck: null });
+  doubles.getBundleType.mockResolvedValue('nsis');
+  doubles.invoke.mockResolvedValue({ os: 'windows' });
+  doubles.check.mockResolvedValue(miseAJour('0.86.1'));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (!url.startsWith('https://api.github.com/')) throw new TypeError('Moteur simulé arrêté');
+    return {
+      ok: true,
+      json: async () => [{
+        tag_name: 'v0.86.2-beta', name: 'Livraison publique', html_url: 'https://exemple.test/versions',
+        published_at: '2026-11-30T00:00:00Z', body: '',
+        assets: [{
+          name: 'therese-0.86.2.exe',
+          browser_download_url: 'https://exemple.test/therese-0.86.2.exe',
+          size: 1024,
+        }],
+      }],
+    };
+  }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+function afficher() {
+  render(
+    <FournisseurMiseAJour>
+      <UpdateBanner />
+      <section aria-label="À propos"><AboutTab /></section>
+    </FournisseurMiseAJour>,
+  );
+  return within(screen.getByRole('region', { name: 'À propos' }));
+}
+
+async function verifier() {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Vérifier les mises à jour' }));
+    await vi.dynamicImportSettled();
+  });
+}
+
+it.each(['nsis', 'msi'])('annonce dans À propos la même version que dans le bandeau pour %s', async (paquet) => {
+  doubles.getBundleType.mockResolvedValue(paquet);
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  const aPropos = afficher();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.dynamicImportSettled();
+  });
+  const bandeau = within(screen.getByTestId('update-banner'));
+  expect(bandeau.getByRole('button', { name: 'Installer maintenant' })).toBeVisible();
+  expect(screen.getByTestId('update-banner')).toHaveTextContent(/0\.86\.1/);
+
+  await verifier();
+  expect(aPropos.getByText(/^Nouvelle version disponible/)).toHaveTextContent(/0\.86\.1/);
+  expect(aPropos.queryByRole('button', { name: /Télécharger therese/ })).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+
+  const installerBandeau = bandeau.getByRole('button', { name: 'Installer maintenant' });
+  const installerParametres = aPropos.getByRole('button', { name: 'Installer maintenant' });
+  await act(async () => {
+    fireEvent.click(installerParametres);
+    fireEvent.click(installerBandeau);
+    await vi.dynamicImportSettled();
+  });
+  expect(doubles.installer).toHaveBeenCalledTimes(1);
+  expect(doubles.invoke.mock.calls.filter(([commande]) => commande === 'prepare_backend_shutdown')).toHaveLength(1);
+  expect(bandeau.getByText('Installation de la v0.86.1…')).toBeVisible();
+  expect(aPropos.getByText('Installation de la v0.86.1…')).toBeVisible();
+  expect(aPropos.queryByRole('button', { name: 'Redémarrer THÉRÈSE' })).not.toBeInTheDocument();
+});
+
+it('vérifie à la demande même si les contrôles automatiques sont désactivés', async () => {
+  localStorage.setItem(clePreference, 'false');
+  doubles.check.mockResolvedValue(null);
+  const aPropos = afficher();
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(doubles.check).not.toHaveBeenCalled();
+  await verifier();
+  expect(doubles.check).toHaveBeenCalledTimes(1);
+  expect(aPropos.getByRole('status')).toHaveTextContent('THÉRÈSE est à jour');
+  expect(screen.queryByTestId('update-banner')).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('partage la requête quand le clic arrive pendant la vérification automatique', async () => {
+  let repondre!: (valeur: ReturnType<typeof miseAJour>) => void;
+  doubles.check.mockReturnValue(new Promise((resolve) => { repondre = resolve; }));
+  const aPropos = afficher();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.dynamicImportSettled();
+  });
+  expect(doubles.check).toHaveBeenCalledTimes(1);
+  await verifier();
+  expect(aPropos.getByRole('button', { name: 'Vérification...' })).toBeDisabled();
+  expect(doubles.check).toHaveBeenCalledTimes(1);
+  await act(async () => { repondre(miseAJour('0.86.1')); });
+  expect(screen.getByTestId('update-banner')).toHaveTextContent('0.86.1');
+  expect(aPropos.getByRole('status')).toHaveTextContent('0.86.1');
+});
+
+it('indique un échec du service natif et propose la page officielle', async () => {
+  doubles.check.mockRejectedValue(new Error('Manifeste indisponible'));
+  const aPropos = afficher();
+  await verifier();
+  expect(aPropos.getByRole('alert')).toHaveTextContent('Manifeste indisponible');
+  expect(aPropos.getByRole('link', { name: /Télécharger THÉRÈSE manuellement/ }))
+    .toHaveAttribute('href', 'https://synoptia.fr/therese/beta/');
+  expect(aPropos.queryByRole('button', { name: 'Installer maintenant' })).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('conserve la consultation des releases pour un paquet sans mise à jour native', async () => {
+  doubles.getBundleType.mockResolvedValue('appimage');
+  const aPropos = afficher();
+  await verifier();
+  expect(aPropos.getByText('Nouvelle version disponible : v0.86.2-beta')).toBeVisible();
+  expect(doubles.check).not.toHaveBeenCalled();
+});
+
+it('demande un nouveau clic si la version proposée change avant l’installation', async () => {
+  doubles.check.mockResolvedValueOnce(miseAJour('0.86.1')).mockResolvedValue(miseAJour('0.86.3'));
+  const aPropos = afficher();
+  await verifier();
+  async function installer() {
+    await act(async () => {
+      fireEvent.click(aPropos.getByRole('button', { name: 'Installer maintenant' }));
+      await vi.dynamicImportSettled();
+    });
+  }
+
+  await installer();
+  expect(aPropos.getByText(/^Nouvelle version disponible/)).toHaveTextContent('0.86.3');
+  expect(doubles.installer).not.toHaveBeenCalled();
+  expect(doubles.invoke).not.toHaveBeenCalledWith('prepare_backend_shutdown');
+  await installer();
+  expect(doubles.installer).toHaveBeenCalledTimes(1);
+  expect(aPropos.getByText('Installation de la v0.86.3…')).toBeVisible();
+});
+
+it('annonce le résultat natif même si la lecture du moteur échoue plus tard', async () => {
+  useBackendStore.getState().reset();
+  let echouer!: (raison: Error) => void;
+  vi.mocked(checkHealth).mockReturnValue(new Promise((_resolve, reject) => { echouer = reject; }));
+  const aPropos = afficher();
+  await verifier();
+  expect(aPropos.getByText(/^Nouvelle version disponible/)).toHaveTextContent('0.86.1');
+  await act(async () => { echouer(new Error('Moteur arrêté')); });
+  expect(aPropos.queryByRole('alert')).not.toBeInTheDocument();
+  expect(aPropos.getByRole('button', { name: 'Installer maintenant' })).toBeVisible();
+});

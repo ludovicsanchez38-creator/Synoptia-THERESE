@@ -101,6 +101,10 @@ Si tu avais enregistré GPT-6 Sol, le chat conserve ce choix. Avec GPT-6.2 Sol o
 
 Pour utiliser Claude, choisis **Anthropic**, copie le code d’accès de ton compte Anthropic et renseigne-le dans la mise en route ou dans **Paramètres > Service d’IA**. Tu peux ensuite vérifier la clé et choisir Claude Opus 5.5 ou un autre modèle Claude.
 
+Dans le chat, saisis **/crm** et valide la suggestion pour ouvrir le Pipeline sans appel à l’IA. Dans un chat rattaché à un projet, demande « Liste les documents indexés de ce projet » pour connaître le total et voir un aperçu de ses fichiers. Un fichier joint à un échange peut être transmis au modèle sous forme d’extrait.
+
+Si ton modèle Ollama local ne prend pas en charge les outils, le chat répond en texte. Choisis un modèle compatible pour lancer des actions depuis le chat.
+
 #### Configurer Synthetic
 
 Dans la mise en route, sélectionne **Synthetic** parmi les services d’IA. Si THÉRÈSE est déjà configurée, ouvre **Paramètres > Service d’IA > Autres**, puis sélectionne **Synthetic**. Renseigne ton code d’accès. La présence de la clé dans le coffre et sa validation par le service sont deux états distincts. L’accord de transfert s’applique au service et à l’usage indiqués à l’écran.
@@ -144,6 +148,8 @@ Les exports Teams VTT et DOCX sont lus sur ton poste. L’audio est transcrit su
 
 L’historique de la fiche classe les notes datées au jour de l’échange. Sur la même fiche, choisis **Préparer un rendez-vous** pour réunir les coordonnées, les derniers échanges et les documents rattachés, puis copie la page si tu veux la garder.
 
+L’index local de recherche des fiches chiffre les coordonnées. Si la compaction est reportée, THÉRÈSE la retente au prochain lancement.
+
 #### THÉRÈSE Bot
 
 Dans **Paramètres > Sécurité et confidentialité > THÉRÈSE Bot**, ouvre **Gérer l’accès du Bot** pour autoriser la lecture du carnet général sur cet ordinateur et choisir les calendriers consultables. Tu peux aussi autoriser la création de tâches, notes ou brouillons locaux. Il signale quand l’agenda synchronisé ne couvre qu’une partie de la période demandée.
@@ -155,6 +161,8 @@ Retrouve les notes au jour de l’échange dans l’historique des fiches, les t
 ### 3. Skills Office (génération de documents)
 
 THÉRÈSE génère des fichiers Office professionnels directement depuis le chat.
+
+Quand le confinement système est disponible, THÉRÈSE peut exécuter le code de mise en forme des documents Office. Si le confinement manque, Word, Excel et PowerPoint passent par leurs gabarits. Les outils Python installés exigent le confinement.
 
 **Formats disponibles** :
 
@@ -169,6 +177,8 @@ THÉRÈSE génère des fichiers Office professionnels directement depuis le chat
 2. Choisis **Document Word**, **Présentation PPT** ou **Tableur Excel**
 3. Décris ce que tu veux dans le prompt (ex: "Crée une présentation de 10 slides sur les tendances IA 2026")
 4. Si la carte **Confirmer la création du document** apparaît, vérifie le format et le contenu puis confirme. Dans l’application installée, **Télécharger** ouvre la boîte de dialogue d’enregistrement du fichier généré.
+
+Après une réponse en script à une demande de classeur, écris « génère le fichier ». Si le modèle est indisponible et que tu as déjà le tableau, colle-le sous « Convertis ce tableau en Excel : » pour le convertir localement.
 
 **Note technique** : les modèles puissants (Claude, GPT) utilisent la génération par code Python (meilleure qualité). Les modèles plus légers (Ollama, Gemini Flash) utilisent un pipeline Markdown avec conversion automatique.
 
@@ -285,15 +295,14 @@ THÉRÈSE génère des images via deux providers :
 
 Les **connexions externes** (protocole MCP) permettent à THÉRÈSE de se connecter à des services tiers. L'IA peut utiliser ces services automatiquement pendant la conversation.
 
-**18 presets disponibles** organisés en 8 catégories :
+Les préréglages npm proposés dans le catalogue utilisent chacun une version précise. Le catalogue propose 14 préréglages dans 7 catégories.
 
-| Catégorie | Presets |
-|-----------|---------|
+| Catégorie | Préréglages |
+|-----------|-------------|
 | **Essentiels** | Filesystem, Fetch, Time |
-| **Productivité** | Google Workspace, Notion, Airtable, Todoist, Trello |
+| **Productivité** | Todoist, Trello |
 | **Recherche** | Brave Search, Perplexity |
-| **Marketing** | Brevo |
-| **CRM & Ventes** | HubSpot CRM, Pipedrive |
+| **CRM et ventes** | HubSpot CRM, Pipedrive |
 | **Finance** | Stripe |
 | **Communication** | WhatsApp Business |
 | **Avancé** | Sequential Thinking, Slack, Playwright |
@@ -341,13 +350,19 @@ Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP conte
 
 Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Mémoire > Brouillons en cours** et choisis la ligne de la bonne boîte. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
 
+Quand tu reviens de la vue Email à la carte **Messages reçus**, la carte affiche la boîte que tu as sélectionnée.
+
 Dans **Email**, ouvre **Configurer un compte** ou **Ajouter un compte**, choisis **Microsoft 365 et Outlook.com**, saisis l’ID d’application Entra et autorise ton compte Microsoft dans le navigateur. Sélectionne ensuite ton adresse pour lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
 
 Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette commande pour parcourir les résultats suivants. En volet étroit, l’objet et les adresses continuent sur plusieurs lignes dans Outlook et IMAP.
 
+Si une mise à la corbeille est refusée, le message reste dans la boîte. Pour un compte Gmail expiré, **Email** propose de reconnecter le compte concerné. Si THÉRÈSE attend l’accès au trousseau, autorise-le dans ton système, puis relance le moteur local ou réessaie l’ajout de ton compte IMAP.
+
 Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous de ce compte.
 
 Si Outlook demande une reconnexion, le sélecteur d’Agenda te donne toujours accès aux calendriers locaux et CalDAV.
+
+Si Google Calendar demande une reconnexion, suis la demande du compte concerné. Les erreurs des calendriers locaux, CalDAV et Outlook gardent leur propre message.
 
 Dans **Pipeline > Pont Odoo**, renseigne l’adresse HTTPS du serveur Odoo 19, la base si nécessaire et ta clé API. Recherche le client, choisis sa fiche et clique sur **Relire avant envoi**. Vérifie la destination et le contenu avant de cliquer sur **Confirmer l’envoi à Odoo**. Odoo peut notifier les abonnés internes de la fiche pour une note interne.
 
@@ -392,6 +407,8 @@ L'Atelier est un panneau coulissant où tu délègues des tâches à des agents 
 - **Catalogue d'agents métier** : Chercheur Web, Rédacteur, Analyste, Planificateur, Codeur, Créatif. Chacun est préconfiguré pour un type de mission.
 - **Missions et revue de code** : pour les profils techniques, l'Atelier propose aussi un suivi de mission étape par étape et un panneau de revue de code.
 
+Après avoir enregistré les réglages **Agents**, vérifie le dépôt et les modèles actualisés avant de confirmer ta mission Atelier. Dans l’historique d’**Améliorer THÉRÈSE**, choisis **Terminer la mission** dans les actions d’une mission à valider pour clôturer la revue et conserver les changements sur leur branche.
+
 **Comment tester** :
 1. Appuie sur `Cmd+Shift+A` / `Ctrl+Shift+A` pour ouvrir l'Atelier (ou `Cmd+Shift+K` pour lancer directement une tâche avec Katia)
 2. Décris une mission concrète (ex: "Prépare un plan de relance pour mes factures impayées")
@@ -408,6 +425,8 @@ THÉRÈSE vérifie discrètement si une nouvelle version est disponible (au lanc
 3. Quand c'est prêt, clique sur **Redémarrer** pour appliquer la mise à jour
 
 Tu peux aussi ouvrir **Paramètres > À propos et mise à jour**, puis choisir **Vérifier les mises à jour**. L’écran affiche le numéro **0.85.0** et la phase **Bêta** séparément. Le suffixe de bêta seul ne change pas le numéro du moteur. Un numéro supérieur est proposé en mise à jour. Si le redémarrage automatique échoue, redémarre THÉRÈSE manuellement. Pour une installation manuelle, ouvre la [page de téléchargement bêta](https://synoptia.fr/therese/beta/).
+
+Sur une installation compatible, l’écran À propos et le bandeau proposent la même version et la même action d’installation.
 
 ![À propos avec le numéro 0.85.0 et la phase Bêta](guide-0.85/a-propos.png)
 

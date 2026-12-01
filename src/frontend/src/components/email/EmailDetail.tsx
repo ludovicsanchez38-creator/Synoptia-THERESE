@@ -68,6 +68,7 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
   const [followUpFeedback, setFollowUpFeedback] = useState<string | null>(null);
 
   const message = messages.find((m) => m.id === messageId);
+  const fournisseur = accounts.find((compte) => compte.id === accountId)?.provider;
 
   // Mark as read when opened
   useEffect(() => {
@@ -162,10 +163,10 @@ export function EmailDetail({ accountId, messageId }: EmailDetailProps) {
       } catch (err: any) {
         console.error('Failed to trash message:', err);
         const msg = err?.message || '';
-        if ((err instanceof ApiError && err.status === 401)
-            || msg.includes('expired') || msg.includes('revoked') || msg.includes('401') || msg.includes('Token')) {
-          const microsoft = accounts.some((compte) => compte.id === accountId && compte.provider === 'microsoft');
-          setTrashError(microsoft
+        const sessionExpiree = (err instanceof ApiError && err.status === 401)
+          || msg.includes('expired') || msg.includes('revoked') || msg.includes('401') || msg.includes('Token');
+        if (sessionExpiree && (fournisseur === 'gmail' || fournisseur === 'microsoft')) {
+          setTrashError(fournisseur === 'microsoft'
             ? 'Reconnecte ton compte Microsoft via la bannière en haut.'
             : 'Connexion Gmail expirée. Reconnecte-toi via la bannière en haut.');
           setNeedsReauth(true);

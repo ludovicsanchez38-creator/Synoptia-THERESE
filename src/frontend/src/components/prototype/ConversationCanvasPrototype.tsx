@@ -940,6 +940,7 @@ export function ConversationCanvasPrototype() {
   }, [parametresOuverts]);
   const { resource: contactsResource, refresh: refreshContacts } = useContactsResource();
   const [scenario, setScenario] = useState<Scenario>(initialScenario);
+  const [embeddedView, setEmbeddedView] = useState<Exclude<AppView, 'chat'> | null>(null);
   // B-860 : même règle que `chooseScenario`, sinon `?scenario=email` laissait
   // le canevas fermé là où « Écrire » ouvre une rédaction libre.
   const [canvasOpen, setCanvasOpen] = useState(
@@ -967,7 +968,7 @@ export function ConversationCanvasPrototype() {
     retryMessage: retryEmailMessage,
     generateDraft: generateEmailDraft,
     saveDraft: saveEmailDraft,
-  } = usePrototypeEmailData(scenario === 'email');
+  } = usePrototypeEmailData(scenario === 'email' && embeddedView === null);
   const {
     resource: meetingResource,
     eventResource: meetingEventResource,
@@ -1010,8 +1011,15 @@ export function ConversationCanvasPrototype() {
     startMission: startAtelierMission,
     cancelMission: cancelAtelierMission,
     mutateTask: mutateAtelierTask,
+    closeSavedTask: closeAtelierTask,
     resetRun: resetAtelierRun,
   } = usePrototypeAtelierData(scenario === 'atelier');
+  useEffect(() => {
+    if (scenario !== 'atelier') return;
+    const relireAtelier = () => { void refreshAtelier(); };
+    window.addEventListener('therese:agents-config-updated', relireAtelier);
+    return () => window.removeEventListener('therese:agents-config-updated', relireAtelier);
+  }, [scenario, refreshAtelier]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   /* L'heure du contenu affiché, figée à son apparition : une horloge qui
      défile attirerait l'œil sans rien apprendre de plus.
@@ -1067,7 +1075,6 @@ export function ConversationCanvasPrototype() {
   const [profileState, setProfileState] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [chatOpen, setChatOpen] = useState(false);
   const [chatInitialPrompt, setChatInitialPrompt] = useState<string | null>(null);
-  const [embeddedView, setEmbeddedView] = useState<Exclude<AppView, 'chat'> | null>(null);
   // B-816 : au retour d'une vue embarquée, le focus revient au déclencheur
   // (comme pour les canevas, le panneau Travaux et les Paramètres).
   // L'accueil est démonté pendant la vue : on ne garde pas le nœud (il sera
@@ -2396,6 +2403,7 @@ export function ConversationCanvasPrototype() {
                         setCanvasOpen(true);
                         void openAtelierTask(taskId);
                       }}
+                      onCloseTask={closeAtelierTask}
                       onNewMission={() => {
                         resetAtelierRun();
                         setSelectedAtelierTarget('new-mission');

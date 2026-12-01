@@ -20,6 +20,7 @@ describe('EmailList - B-774, un 401 à la suppression demande la reconnexion', (
   beforeEach(() => {
     vi.clearAllMocks();
     useEmailStore.setState({
+      accounts: [{ id: 'account-1', provider: 'gmail', email: 'gmail@example.invalid', scopes: [], created_at: '', last_sync: null }],
       messages: [{
         id: 'message-1', thread_id: 'thread-1', subject: 'Contrat à valider', from_email: 'camille@example.fr',
         from_name: 'Camille Martin', to_emails: ['ludo@synoptia.fr'], date: '2026-07-15T08:00:00Z', labels: ['INBOX'],
@@ -40,5 +41,21 @@ describe('EmailList - B-774, un 401 à la suppression demande la reconnexion', (
     await waitFor(() => expect(deleteEmailMessageMock).toHaveBeenCalled());
     expect(await screen.findByText(/Connexion Gmail expirée/)).toBeInTheDocument();
     expect(useEmailStore.getState().needsReauth).toBe(true);
+  });
+
+  it('BUG-179 : garde le courrier IMAP sans inviter à reconnecter Gmail', async () => {
+    const [compteGmail] = useEmailStore.getState().accounts;
+    useEmailStore.setState({ accounts: [
+      { ...compteGmail, id: 'autre-compte' },
+      { ...compteGmail, provider: 'imap', email: 'imap@example.invalid' },
+    ] });
+    render(<EmailList accountId="account-1" />);
+    await screen.findByText('Contrat à valider');
+    fireEvent.click(screen.getByTitle('Supprimer'));
+
+    expect(await screen.findByText(/Le message est conservé/)).toBeInTheDocument();
+    expect(screen.getByText('Contrat à valider')).toBeInTheDocument();
+    expect(screen.queryByText(/Connexion Gmail expirée/)).not.toBeInTheDocument();
+    expect(useEmailStore.getState().needsReauth).toBe(false);
   });
 });

@@ -87,6 +87,21 @@ ACTION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Le repli Excel propose une confirmation. Il ne réactive pas la détection
+# générale par mots-clés, qui prenait les demandes de nommage pour des ordres.
+_DEMANDE_TABLEUR = re.compile(
+    r"^\s*(?:cr[ée]e|g[ée]n[èe]re|fais|produis)(?:[- ]moi)?\s+"
+    r"(?:un|le|mon|ce)\s+(?:tableur|classeur|(?:tableau|fichier)\s+(?:excel|xlsx))\b",
+    re.IGNORECASE,
+)
+
+
+def demande_explicite_de_tableur(message: str) -> bool:
+    return bool(_DEMANDE_TABLEUR.match(message)) and not re.search(
+        r"\b(?:pour plus tard|sans (?:le )?(?:cr[ée]er|g[ée]n[ée]rer))\b",
+        message, re.IGNORECASE,
+    )
+
 
 def parse_action_syntax(message: str) -> tuple[str | None, str]:
     """

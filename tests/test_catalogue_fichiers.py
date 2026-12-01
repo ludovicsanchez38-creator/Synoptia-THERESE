@@ -67,8 +67,10 @@ def _json_lu(brut: str) -> dict:
     return json.loads(brut)
 
 
-async def _chercher(db_session, query=None, **perimetre) -> dict:
+async def _chercher(db_session, query=None, *, project_only=False, **perimetre) -> dict:
     arguments = {"query": query} if query is not None else {}
+    if project_only:
+        arguments["project_only"] = True
     brut = await execute_memory_tool("search_files", arguments, db_session, **perimetre)
     return json.loads(brut)
 
@@ -100,6 +102,39 @@ class TestLaCloison:
         r = await _chercher(db_session, scope="project", scope_id="p-a")
 
         assert {d["nom"] for d in r["documents"]} == {"general.txt", "site.html"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("query", [None, "notice.pdf", "une notice pour le site"])
+    async def test_le_filtre_projet_exclut_memoire_et_pieces_jointes(self, db_session, query):
+        cible = await _fichier(db_session, nom="notice.pdf", scope="project", scope_id="p-a")
+        await _fichier(db_session, nom="notice.pdf")
+        await _fichier(
+            db_session, nom="notice.pdf", scope="project", scope_id="p-b",
+            chemin="/depot/projet-b/notice.pdf",
+        )
+        await _fichier(db_session, nom="notice.pdf", scope="conversation", scope_id="c-1")
+
+        r = await _chercher(
+            db_session, query, project_only=True,
+            scope="project", scope_id="p-a", conversation_id="c-1",
+        )
+
+        assert r["total"] == 1
+        assert r["affiches"] == 1
+        assert [d["id"] for d in r["documents"]] == [cible]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("scope", [None, "global", "all", "project"])
+    async def test_le_filtre_projet_demande_un_rattachement(self, db_session, scope):
+        await _fichier(db_session, nom="general.txt")
+        await _fichier(db_session, nom="site.html", scope="project", scope_id="p-a")
+
+        r = await _chercher(db_session, project_only=True, scope=scope)
+
+        assert r["found"] is False
+        assert r["total"] == 0
+        assert r["documents"] == []
+        assert "rattache" in r["error"].lower()
 
     @pytest.mark.asyncio
     async def test_une_piece_jointe_d_une_autre_conversation_reste_invisible(

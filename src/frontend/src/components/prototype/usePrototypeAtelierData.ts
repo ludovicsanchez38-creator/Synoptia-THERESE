@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   approveTask,
   cancelTask,
+  closeTask,
   getAgentConfig,
   getAgentStatus,
   getAgentTask,
@@ -54,7 +55,7 @@ export interface AtelierRunState {
   status: AtelierRunStatus;
   instruction: string;
   taskId: string | null;
-  phase: MissionPhase | 'cancelled' | 'error' | '';
+  phase: MissionPhase | 'closed' | 'cancelled' | 'error' | '';
   branch: string | null;
   filesChanged: string[];
   diffSummary: string;
@@ -120,9 +121,9 @@ export function usePrototypeAtelierData(enabled = true) {
   const actionLocked = useRef(false);
   const eventCounter = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (enArrierePlan = false) => {
     const activeRequest = ++historyRequestId.current;
-    setResource({ status: 'loading', data: null, error: null });
+    if (!enArrierePlan) setResource({ status: 'loading', data: null, error: null });
     try {
       const [taskList, config, status] = await Promise.all([
         listAgentTasks(30),
@@ -137,6 +138,7 @@ export function usePrototypeAtelierData(enabled = true) {
       });
     } catch {
       if (activeRequest !== historyRequestId.current) return;
+      if (enArrierePlan) return;
       setResource({
         status: 'error', data: null,
         error: 'Impossible de charger l’Atelier local pour le moment.',
@@ -144,15 +146,14 @@ export function usePrototypeAtelierData(enabled = true) {
     }
   }, []);
 
-  const loadTask = useCallback(async (taskId: string, activeRequest: number) => {
-    const task = await getAgentTask(taskId);
+  const displayTask = useCallback(async (task: AgentTaskResponse, activeRequest: number) => {
     if (activeRequest !== detailRequestId.current) return null;
     setTaskResource({ status: 'ready', data: task, error: null });
 
-    if (task.status === 'review' && task.branch_name) {
+    if ((task.status === 'review' || task.status === 'closed') && task.branch_name) {
       setDiffResource({ status: 'loading', data: null, error: null });
       try {
-        const diff = await getTaskDiff(taskId);
+        const diff = await getTaskDiff(task.id);
         if (activeRequest !== detailRequestId.current) return task;
         setDiffResource({ status: 'ready', data: diff, error: null });
       } catch {
@@ -167,6 +168,11 @@ export function usePrototypeAtelierData(enabled = true) {
     }
     return task;
   }, []);
+
+  const loadTask = useCallback(async (taskId: string, activeRequest: number) => {
+    const task = await getAgentTask(taskId);
+    return displayTask(task, activeRequest);
+  }, [displayTask]);
 
   const openTask = useCallback(async (taskId: string) => {
     selectedTaskId.current = taskId;
@@ -235,9 +241,9 @@ export function usePrototypeAtelierData(enabled = true) {
           error: 'La mission est enregistrée, mais sa revue Git est indisponible.',
         }));
       }
-    } else if (task.status === 'done' || task.status === 'merged' || task.status === 'rejected') {
+    } else if (['done', 'merged', 'rejected', 'closed'].includes(task.status)) {
       setDiffResource(null);
-      setRun((current) => ({ ...current, status: 'done', phase: 'done', error: null }));
+      setRun((current) => ({ ...current, status: 'done', phase: task.status === 'closed' ? 'closed' : 'done', error: null }));
     } else if (task.status === 'cancelled') {
       setDiffResource(null);
       setRun((current) => ({ ...current, status: 'cancelled', phase: 'cancelled', error: null }));
@@ -434,6 +440,29 @@ export function usePrototypeAtelierData(enabled = true) {
     }
   }, [refresh]);
 
+  const closeSavedTask = useCallback(async (taskId: string) => {
+    if (actionLocked.current) throw new Error('Une action Atelier est déjà en cours.');
+    actionLocked.current = true;
+    try {
+      await closeTask(taskId);
+      const task = await getAgentTask(taskId);
+      if (task.status !== 'closed') throw new Error('La clôture de la mission reste à confirmer.');
+      setResource((current) => current.status === 'ready' ? {
+        ...current,
+        data: { ...current.data, tasks: current.data.tasks.map((item) => item.id === taskId ? task : item) },
+      } : current);
+      setRun((current) => current.taskId === taskId
+        ? { ...current, status: 'done', phase: 'closed', error: null }
+        : current);
+      await Promise.all([
+        refresh(true),
+        selectedTaskId.current === taskId ? displayTask(task, ++detailRequestId.current) : null,
+      ]);
+    } finally {
+      actionLocked.current = false;
+    }
+  }, [displayTask, refresh]);
+
   const resetRun = useCallback(() => {
     if (running.current) return;
     setRun({ ...idleRun });
@@ -468,6 +497,7 @@ export function usePrototypeAtelierData(enabled = true) {
     startMission,
     cancelMission,
     mutateTask,
+    closeSavedTask,
     resetRun,
   };
 }

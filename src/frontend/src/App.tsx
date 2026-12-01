@@ -4,6 +4,7 @@ import { CommonToolConfirmationLayer } from './components/app/CommonToolConfirma
 import { PrototypeExternalActionConfirmationProvider } from './components/app/ExternalActionConfirmation';
 import { ActionPanel } from './components/actions';
 import { Notifications } from './components/ui/Notifications';
+import { FournisseurMiseAJour } from './components/ui/FournisseurMiseAJour';
 import { UpdateBanner } from './components/ui/UpdateBanner';
 import { SidecarStatusBanner } from './components/ui/SidecarStatusBanner';
 import { GlobalErrorBoundary } from './components/ui/GlobalErrorBoundary';
@@ -323,7 +324,11 @@ function ApplicationBootstrap() {
 }
 
 function App() {
-  return <ApplicationBootstrap />;
+  return (
+    <FournisseurMiseAJour>
+      <ApplicationBootstrap />
+    </FournisseurMiseAJour>
+  );
 }
 
 export default App;

@@ -36,7 +36,7 @@ except ImportError:
     from collections import defaultdict as _defaultdict
 # Configure structured logging (US-014)
 from app.core.logging_config import setup_logging
-from app.models.database import close_db, init_db
+from app.models.database import close_db, db_encryption_enabled, db_is_encrypted, init_db
 from app.routers import (
     actions_router,  # Action Agents multi-etapes
     agents_router,  # v0.5 - Agents IA Embarqués (Atelier)
@@ -77,6 +77,7 @@ from app.routers import (
 from app.routers.bot import gestion as gestion_bot_router
 from app.routers.bot import router as bot_router
 from app.routers.reprise import router as reprise_router
+from app.services.encryption import DelaiTrousseauDepasseError, get_encryption_service
 from app.services.maintenance import RequestAdmission, maintenance_mode
 from app.services.mcp_service import get_mcp_service, initialize_mcp_service
 from app.services.microsoft_auth import MICROSOFT_CALLBACK_PATH
@@ -210,6 +211,10 @@ async def lifespan(app: FastAPI):
 
         if (FilePath(settings.data_dir) / TEMOIN).exists():
             raise RuntimeError("Une restauration de données a été interrompue.")
+        if not os.environ.get("THERESE_DB_KEY") and (
+            db_encryption_enabled() or db_is_encrypted(settings.db_path)
+        ):
+            await get_encryption_service().preparer()
         if settings.db_path.is_file() and settings.db_path.stat().st_size:
             await asyncio.to_thread(verifier_base, settings.db_path)
         # Ne pas faire tourner la rétention avec une base illisible ou une
@@ -222,10 +227,10 @@ async def lifespan(app: FastAPI):
         await init_db()
         from app.models.database import apply_adhoc_migrations
         apply_adhoc_migrations(settings.db_path)
-    except Exception:
+    except Exception as exc:
         logger.exception("Démarrage des données impossible, mode de récupération")
         await close_db()
-        app.state.reprise_donnees = True
+        app.state.reprise_donnees = "trousseau" if isinstance(exc, DelaiTrousseauDepasseError) else True
         token = secrets.token_urlsafe(32)
         token_path = FilePath(settings.data_dir) / ".session_token"
         _ecrire_jeton_prive(token_path, token)
@@ -799,11 +804,17 @@ async def maintenance_middleware(
 async def reprise_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
-    if getattr(request.app.state, "reprise_donnees", None) and request.method != "OPTIONS":
-        if request.url.path not in {
-            "/health", "/api/auth/token", "/api/shutdown",
-            "/api/reprise/copies", "/api/reprise/restaurer",
-        }:
+    reprise = getattr(request.app.state, "reprise_donnees", None)
+    if reprise and request.method != "OPTIONS":
+        autorisees = {"/health", "/api/auth/token", "/api/shutdown"}
+        if reprise != "trousseau":
+            autorisees.update({"/api/reprise/copies", "/api/reprise/restaurer"})
+        if request.url.path not in autorisees:
+            if reprise == "trousseau":
+                return JSONResponse(status_code=503, content={
+                    "code": "KEYCHAIN_UNAVAILABLE",
+                    "message": "Autorise l’accès au trousseau, puis relance THÉRÈSE.",
+                })
             return JSONResponse(status_code=503, content={
                 "code": "DATA_RECOVERY_REQUIRED",
                 "message": "Les données doivent être récupérées avant de continuer.",
@@ -1217,8 +1228,10 @@ async def _check_qdrant_available() -> bool:
 @app.get("/health")
 async def health():
     """Health check endpoint for monitoring."""
-    if getattr(app.state, "reprise_donnees", None):
-        return {"status": "recovery", "version": settings.app_version}
+    reprise = getattr(app.state, "reprise_donnees", None)
+    if reprise:
+        etat = "keychain_unavailable" if reprise == "trousseau" else "recovery"
+        return {"status": etat, "version": settings.app_version}
     from app.services.error_handler import get_service_status
 
     status = get_service_status()

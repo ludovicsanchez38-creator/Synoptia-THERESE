@@ -157,7 +157,16 @@ export const useEmailStore = create<EmailStore>()(
           labels: get().labels.filter((l) => l.id !== labelId),
           currentLabelId: get().currentLabelId === labelId ? null : get().currentLabelId,
         }),
-      setCurrentLabel: (labelId) => set({ currentLabelId: labelId }),
+      setCurrentLabel: (labelId) => {
+        if (get().currentLabelId === labelId) return;
+        set({
+          currentLabelId: labelId,
+          messages: [],
+          currentMessageId: null,
+          pageToken: null,
+          hasMore: false,
+        });
+      },
 
       // UI State
       editingDraftId: null,

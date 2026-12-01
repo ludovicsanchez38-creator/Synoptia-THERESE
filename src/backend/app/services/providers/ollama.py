@@ -13,6 +13,7 @@ from typing import Any, AsyncGenerator
 import httpx
 from app.services.error_handler import ErreurPourEcran
 from app.services.ollama_budget import estimer_jetons, fenetre_ollama
+from app.services.ollama_capabilites import gere_les_outils
 
 from .base import (
     BaseProvider,
@@ -24,10 +25,8 @@ from .base import (
 
 logger = logging.getLogger(__name__)
 
-# US-009 (revue adversariale) : cache de capacité par modèle. Une fois qu'un
-# modèle a répondu « does not support tools », on n'envoie plus de tools pour
-# lui (évite un aller-retour 400 + retry à CHAQUE message). Process-local,
-# se vide au redémarrage (un modèle re-pullé peut gagner le support).
+# Modèles déjà signalés à l'écran, connus du catalogue ou refusés par Ollama.
+# Le cache évite de répéter l'avis et de retenter les outils après un refus.
 _MODELS_WITHOUT_TOOLS: set[str] = set()
 
 # Sentinelle interne : « ce modèle ne supporte pas les tools, rejouer sans »
@@ -91,18 +90,13 @@ class OllamaProvider(BaseProvider):
         messages: list[dict],
         tools: list[dict] | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
-        """Stream from local Ollama.
-
-        US-009 + revue adversariale : le chat fournit TOUJOURS des tools, mais
-        beaucoup de modèles Ollama (gemma3, deepseek-r1...) ne les supportent
-        pas et renvoient un 400 avant de streamer. Sans dégradation gracieuse,
-        le chat TEXTE devenait inutilisable sur ces modèles. Ici : 400
-        « does not support tools » -> on prévient une fois, on mémorise, et on
-        rejoue la requête SANS tools (le chat texte fonctionne).
-        """
+        """Répond en texte sur les modèles sans outils, avec un avis unique."""
         base_url = (self.config.base_url or "http://localhost:11434").rstrip("/")
         model = self.config.model
         request_body = self._build_request_body(system_prompt, messages, tools)
+        incompatibilite_connue = "tools" in request_body and not gere_les_outils(model)
+        if incompatibilite_connue:
+            request_body.pop("tools")
         # Dernier garde sur la charge effectivement convertie, continuations incluses.
         # On ne laisse jamais Ollama tronquer le système de sa propre initiative.
         charge: dict[str, Any] = {'messages': request_body['messages'], 'tools': request_body.get('tools', [])}
@@ -113,6 +107,9 @@ class OllamaProvider(BaseProvider):
                 "La fenêtre du modèle local ne suffit pas pour tes consignes et cet échange. "
                 "Aucun envoi tronqué n'a été fait. Réduis les pièces jointes ou choisis un modèle adapté."))
             return
+
+        if incompatibilite_connue:
+            yield self._signaler_modele_sans_outils(model)
 
         tools_rejected = False
         think_rejected = False
@@ -141,17 +138,8 @@ class OllamaProvider(BaseProvider):
             return
 
         # Dégradation gracieuse : prévenir (une fois) puis rejouer sans tools.
-        _MODELS_WITHOUT_TOOLS.add(model)
         request_body.pop("tools", None)
-        yield StreamEvent(
-            type="text",
-            content=(
-                f"*(Le modèle {model} ne gère pas les outils - création de "
-                "contacts, calendrier, documents. Je réponds en texte seulement ; "
-                "pour les actions, installe un modèle compatible comme qwen3, "
-                "llama3.1 ou mistral.)*\n\n"
-            ),
-        )
+        yield self._signaler_modele_sans_outils(model)
         async for event in self._stream_request(base_url, model, request_body):
             if event is _TOOLS_UNSUPPORTED:
                 # Sans tools dans la requête, ce signal n'a plus de sens
@@ -161,6 +149,19 @@ class OllamaProvider(BaseProvider):
                 )
                 return
             yield event
+
+    @staticmethod
+    def _signaler_modele_sans_outils(model: str) -> StreamEvent:
+        _MODELS_WITHOUT_TOOLS.add(model)
+        return StreamEvent(
+            type="text",
+            content=(
+                f"*(Le modèle {model} ne gère pas les outils - création de "
+                "contacts, calendrier, documents. Je réponds en texte seulement ; "
+                "pour les actions, installe un modèle compatible comme qwen3, "
+                "llama3.1 ou mistral.)*\n\n"
+            ),
+        )
 
     async def _stream_request(
         self,

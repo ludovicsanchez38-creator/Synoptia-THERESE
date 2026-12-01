@@ -27,9 +27,9 @@ export function useAutomaticUpdateChecks(): boolean {
 }
 
 /** Dernière garde après les imports et vérifications asynchrones. */
-export async function checkAutomaticUpdate() {
-  if (!automaticUpdateChecks()) return null;
+export async function checkNativeUpdate(automatique: boolean) {
+  if (automatique && !automaticUpdateChecks()) return undefined;
   const { check } = await import('@tauri-apps/plugin-updater');
-  if (!automaticUpdateChecks()) return null;
+  if (automatique && !automaticUpdateChecks()) return undefined;
   return check();
 }

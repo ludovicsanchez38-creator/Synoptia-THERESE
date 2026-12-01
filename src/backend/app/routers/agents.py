@@ -8,9 +8,11 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 import anyio
 from app.models.database import get_session
@@ -966,7 +968,37 @@ async def get_task_diff(
 # ============================================================
 
 
-@router.post("/tasks/{task_id}/approve")
+_verrous_revue: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+async def _serialiser_revue(task_id: str) -> AsyncIterator[None]:
+    # La décision de clôture et les actions Git se disputent le même statut.
+    verrou = _verrous_revue.get(task_id)
+    if verrou is None:
+        verrou = _verrous_revue[task_id] = asyncio.Lock()
+    async with verrou:
+        yield
+
+
+@router.post("/tasks/{task_id}/close", dependencies=[Depends(_serialiser_revue)])
+async def close_task(
+    task_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    """Clôture une mission en revue et conserve sa branche et son historique."""
+    task = await session.get(AgentTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Tâche introuvable")
+    if task.status == "review":
+        task.status = "closed"
+        task.updated_at = datetime.now(UTC)
+        await session.commit()
+    elif task.status != "closed":
+        raise HTTPException(status_code=409, detail="Seule une mission à valider peut être clôturée.")
+    return {"status": "closed", "task_id": task_id}
+
+
+@router.post("/tasks/{task_id}/approve", dependencies=[Depends(_serialiser_revue)])
 async def approve_task(
     task_id: str,
     session: AsyncSession = Depends(get_session),
@@ -1018,7 +1050,7 @@ async def approve_task(
     return {"status": "merged", "task_id": task_id}
 
 
-@router.post("/tasks/{task_id}/reject")
+@router.post("/tasks/{task_id}/reject", dependencies=[Depends(_serialiser_revue)])
 async def reject_task(
     task_id: str,
     session: AsyncSession = Depends(get_session),

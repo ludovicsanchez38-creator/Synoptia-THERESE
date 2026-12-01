@@ -76,7 +76,7 @@ describe('ChatInput - une commande de fichier est un envoi de document (B-1521)'
 
     const carte = await screen.findByTestId('chat-cloud-consent');
     expect(carte).toHaveTextContent('Autoriser le premier envoi de documents à OpenAI');
-    expect(carte).toHaveTextContent('contenu intégral des documents joints');
+    expect(carte).toHaveTextContent('texte des documents joints ou lus par /fichier et /analyse, éventuellement tronqué');
     expect(apiMocks.streamMessage).not.toHaveBeenCalled();
   });
 
@@ -93,7 +93,7 @@ describe('ChatInput - une commande de fichier est un envoi de document (B-1521)'
     await act(async () => { fireEvent.click(screen.getByTestId('chat-send-btn')); });
 
     const carte = await screen.findByTestId('chat-cloud-consent');
-    expect(carte).toHaveTextContent('contenu intégral des documents joints');
+    expect(carte).toHaveTextContent('texte des documents joints ou lus par /fichier et /analyse, éventuellement tronqué');
     expect(apiMocks.streamMessage).not.toHaveBeenCalled();
   });
   it('un ancien fichier ne redemande pas la finalité documents', async () => {
@@ -109,7 +109,7 @@ describe('ChatInput - une commande de fichier est un envoi de document (B-1521)'
     await act(async () => { fireEvent.click(screen.getByTestId('chat-send-btn')); });
     const carte = await screen.findByTestId('chat-cloud-consent');
     expect(carte).not.toHaveTextContent('Autoriser le premier envoi de documents');
-    expect(carte).not.toHaveTextContent('contenu intégral des documents joints');
+    expect(carte).not.toHaveTextContent('texte des documents joints ou lus par /fichier et /analyse, éventuellement tronqué');
   });
 
 });

@@ -16,7 +16,8 @@ class TestLeRetraitNeS_arretePasA1000:
     def _service_avec_client_factice(self, nombre_de_points: int):
         from app.services.qdrant import QdrantService
 
-        service = QdrantService.__new__(QdrantService)
+        # Le client factice doit rester propre à ce test.
+        service = object.__new__(QdrantService)
         client = MagicMock()
         client.count.return_value = MagicMock(count=nombre_de_points)
         # `client` est une propriété paresseuse : on pose l'attribut interne.

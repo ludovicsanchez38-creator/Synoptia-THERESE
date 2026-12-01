@@ -12,7 +12,8 @@ from app.routers import agents as agents_router
 from app.services.agents.git_service import GitService
 from app.services.agents.tools import AgentToolExecutor
 from app.services.mcp_therese_server import execute_tool
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from httpx import ASGITransport, AsyncClient
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -130,6 +131,91 @@ async def test_get_task_diff_reads_the_persisted_agent_branch(db_session) -> Non
     )
     assert response.total_additions == 1
     assert response.total_deletions == 1
+
+
+@pytest.mark.asyncio
+async def test_cloturer_une_mission_conserve_sa_branche_et_son_diff(db_session) -> None:
+    tache = AgentTask(
+        title="Mission à valider",
+        status="review",
+        source_path="/depot-fictif",
+        branch_name="agent/mission-123",
+        diff_patch="Diff enregistré",
+    )
+    en_cours = AgentTask(title="Mission en cours", status="in_progress")
+    db_session.add_all([tache, en_cours])
+    await db_session.commit()
+    application = FastAPI()
+    application.include_router(agents_router.router)
+
+    async with AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client:
+        route = f"/tasks/{tache.id}"
+        with patch("app.routers.agents.GitService") as git:
+            cloture = await client.post(f"{route}/close")
+            assert cloture.status_code == 200
+            assert cloture.json() == {"status": "closed", "task_id": tache.id}
+            assert (await client.post(f"{route}/close")).json() == cloture.json()
+            assert (await client.post(f"{route}/approve")).status_code == 400
+            assert (await client.post(f"{route}/reject")).status_code == 400
+            assert (await client.post(f"/tasks/{en_cours.id}/close")).status_code == 409
+            assert (await client.post("/tasks/introuvable/close")).status_code == 404
+            git.assert_not_called()
+
+        detail = (await client.get(route)).json()
+        assert detail["status"] == "closed"
+        assert detail["branch_name"] == tache.branch_name
+        assert (await client.get("/tasks", params={"status": "closed"})).json()["total"] == 1
+        with patch("app.routers.agents.GitService") as git:
+            git.return_value.diff_files = AsyncMock(return_value=[])
+            assert (await client.get(f"{route}/diff")).status_code == 200
+            git.return_value.diff_files.assert_awaited_once_with(base="main", head=tache.branch_name)
+
+    await db_session.refresh(tache)
+    assert tache.diff_patch == "Diff enregistré"
+    assert tache.merged_at is None
+
+
+@pytest.mark.asyncio
+async def test_cloture_et_application_concurrentes_respectent_la_premiere_decision(db_session) -> None:
+    tache = AgentTask(
+        title="Mission à valider",
+        status="review",
+        source_path="/depot-fictif",
+        branch_name="agent/mission-123",
+    )
+    db_session.add(tache)
+    await db_session.commit()
+    application = FastAPI()
+    application.include_router(agents_router.router)
+    debut_merge = asyncio.Event()
+    fin_merge = asyncio.Event()
+
+    async def fusionner(*_args, **_kwargs) -> bool:
+        debut_merge.set()
+        await fin_merge.wait()
+        return True
+
+    git = MagicMock()
+    git.current_branch = AsyncMock(return_value="main")
+    git.ensure_clean = AsyncMock(return_value=True)
+    git.merge = AsyncMock(side_effect=fusionner)
+    git.delete_branch = AsyncMock(return_value=True)
+    transport = ASGITransport(app=application)
+    with patch("app.routers.agents.GitService", return_value=git):
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            route = f"/tasks/{tache.id}"
+            application_git = asyncio.create_task(client.post(f"{route}/approve"))
+            try:
+                await asyncio.wait_for(debut_merge.wait(), timeout=3)
+                cloture = asyncio.create_task(client.post(f"{route}/close"))
+                termines, _ = await asyncio.wait([cloture], timeout=0.1)
+            finally:
+                fin_merge.set()
+                reponse_application = await application_git
+            assert reponse_application.status_code == 200
+            assert (await cloture).status_code == 409
+            assert not termines
+            assert (await client.get(route)).json()["status"] == "merged"
 
 
 @pytest.mark.asyncio

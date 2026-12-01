@@ -15,8 +15,10 @@ const mockUpdateMessage = vi.fn();
 const mockCreateFollowUp = vi.fn();
 const mockDeleteEmailMessage = vi.fn();
 const mockRemoveMessage = vi.fn();
+const mockSetNeedsReauth = vi.fn();
 
 let storeMessages: Array<Record<string, unknown>> = [];
+let storeAccounts: Array<{ id: string; provider: string }> = [];
 
 vi.mock('../../services/api', () => ({
   getEmailMessage: (...a: unknown[]) => mockGetEmailMessage(...a),
@@ -28,11 +30,12 @@ vi.mock('../../services/api', () => ({
 vi.mock('../../stores/emailStore', () => ({
   useEmailStore: () => ({
     messages: storeMessages,
+    accounts: storeAccounts,
     setCurrentMessage: vi.fn(),
     updateMessage: mockUpdateMessage,
     removeMessage: mockRemoveMessage,
     startComposing: vi.fn(),
-    setNeedsReauth: vi.fn(),
+    setNeedsReauth: mockSetNeedsReauth,
   }),
 }));
 
@@ -68,6 +71,7 @@ function makeMessage(overrides: Record<string, unknown> = {}) {
 describe("BUG-102 - corps du mail chargé à l'ouverture", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    storeAccounts = [];
     mockCreateFollowUp.mockResolvedValue({});
     mockDeleteEmailMessage.mockResolvedValue({});
   });
@@ -155,6 +159,27 @@ describe("BUG-102 - corps du mail chargé à l'ouverture", () => {
       expect(mockDeleteEmailMessage).toHaveBeenCalledWith('acc1', 'm1', false);
     });
     expect(screen.queryByTestId('external-action-confirmation')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['imap', /Le message est conservé/, false],
+    ['gmail', /Connexion Gmail expirée/, true],
+  ])('BUG-179 : explique l’échec de la suppression pour un compte %s', async (provider, erreur, reconnexion) => {
+    storeAccounts = [{ id: 'acc1', provider }, { id: 'autre-compte', provider: 'gmail' }];
+    storeMessages = [makeMessage({ body_plain: 'déjà chargé' })];
+    mockDeleteEmailMessage.mockRejectedValue(new Error('HTTP 401: Unauthorized'));
+    const { EmailDetail } = await import('./EmailDetail');
+    render(<EmailDetail accountId="acc1" messageId="m1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mettre à la corbeille' }));
+
+    expect(await screen.findByText(erreur)).toBeInTheDocument();
+    expect(mockRemoveMessage).not.toHaveBeenCalled();
+    if (reconnexion) {
+      expect(mockSetNeedsReauth).toHaveBeenCalledWith(true);
+    } else {
+      expect(mockSetNeedsReauth).not.toHaveBeenCalled();
+    }
   });
 });
 

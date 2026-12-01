@@ -26,8 +26,8 @@ interface EmailListProps {
 export function EmailList({ accountId }: EmailListProps) {
   const requestExternalAction = useExternalActionConfirmation();
   const {
+    accounts = [],
     messages,
-    accounts,
     setMessages,
     updateMessage,
     removeMessage,
@@ -43,7 +43,9 @@ export function EmailList({ accountId }: EmailListProps) {
     pageToken,
     setPageToken,
   } = useEmailStore();
-  const compteMicrosoft = accounts?.some((compte) => compte.id === accountId && compte.provider === 'microsoft');
+  const fournisseur = accounts.find((compte) => compte.id === accountId)?.provider;
+  const compteMicrosoft = fournisseur === 'microsoft';
+  const compteAvecOAuth = compteMicrosoft || fournisseur === 'gmail';
 
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -183,7 +185,7 @@ export function EmailList({ accountId }: EmailListProps) {
       }
 
       // Détecter expiration token OAuth (BUG-029)
-      if (isAuthError) {
+      if (compteAvecOAuth && isAuthError) {
         setError(compteMicrosoft ? errMsg : 'Connexion Gmail expirée - reconnecte-toi.');
         setNeedsReauth(true);
       } else if (isNetworkError) {
@@ -299,8 +301,9 @@ export function EmailList({ accountId }: EmailListProps) {
         console.error('Failed to trash message:', err);
         const msg = err?.message || '';
         // B-774 : le 401 vaut session expirée ici comme dans le détail (EmailDetail).
-        if ((err instanceof ApiError && err.status === 401)
-            || msg.includes('expired') || msg.includes('revoked') || msg.includes('401') || msg.includes('Token')) {
+        const sessionExpiree = (err instanceof ApiError && err.status === 401)
+          || msg.includes('expired') || msg.includes('revoked') || msg.includes('401') || msg.includes('Token');
+        if (compteAvecOAuth && sessionExpiree) {
           setError(compteMicrosoft ? 'Reconnecte ton compte Microsoft.' : 'Connexion Gmail expirée - reconnecte-toi.');
           setNeedsReauth(true);
           setTimeout(() => setError(null), 5000);

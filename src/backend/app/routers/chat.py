@@ -78,6 +78,7 @@ from app.services.providers.base import CacheAnthropic, LLMProvider, message_fou
 from app.services.qdrant import get_qdrant_service
 from app.services.skills.base import SkillExecuteRequest
 from app.services.slash_commands import (
+    SlashCommandOutcome,
     execute_slash_command_outcome,
     parse_inline_commands,
     parse_slash_command,
@@ -1577,6 +1578,145 @@ def _usage_du_tour(
     )
 
 
+_FIN_TEXTE_COMPLETE = {"stop", "end_turn"}
+_TABLEAU_MARKDOWN = re.compile(
+    r"(?m)^(?:## [^\n]+\n(?:[ \t]*\r?\n)*)?[ \t]*\|[^\n]+\|[ \t]*\r?\n"
+    r"[ \t]*\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*\r?\n"
+    r"(?:[ \t]*\|[^\n]+\|[ \t]*(?:\r?\n|$))+"
+)
+_CONVERSION_TABLEUR = re.compile(
+    r"(?:convertis|exporte) ce tableau (?:en|au format) (?:excel|xlsx)\s*:?",
+    re.IGNORECASE,
+)
+_CONVERSION_TABLEUR_PRECEDENT = re.compile(
+    r"(?:convertis|exporte) le tableau pr[ée]c[ée]dent (?:en|au format) (?:excel|xlsx)\s*[.!]?",
+    re.IGNORECASE,
+)
+_RELANCE_FICHIER = re.compile(r"g[ée]n[èe]re le fichier\s*[.!]?", re.IGNORECASE)
+_BLOC_CODE_MARKDOWN = re.compile(
+    r"(?ms)^ {0,3}(?P<barriere>(?P<marque>`|~)(?P=marque){2,})[^\n]*\n"
+    r".*?(?:^ {0,3}(?P=barriere)(?P=marque)*[ \t]*\r?$|\Z)"
+)
+
+
+async def _repli_tableur(
+    llm_service: LLMService,
+    contexte: ContextWindow,
+    usage: dict[str, Any],
+    avis: list[str],
+) -> str:
+    """Un seul appel de rédaction, sans outils, avec le fournisseur du premier."""
+    consigne = (
+        "\n\nPour préparer le classeur de cette demande, rédige directement les "
+        "données en tableaux Markdown avec en-têtes et lignes. N’écris aucun "
+        "script. Si des données nécessaires manquent, demande-les sans les inventer."
+    )
+    contexte.system_prompt = (contexte.system_prompt or "") + consigne
+    if contexte.memory_base_system is not None:
+        contexte.memory_base_system += consigne
+    verdict = _controle_du_prompt(llm_service, contexte)
+    if not verdict["allowed"]:
+        return ""
+    options = (
+        {"enable_grounding": False, "config": contexte.config_effective}
+        if isinstance(llm_service, LLMService) else {}
+    )
+    morceaux: list[str] = []
+    complet = False
+    erreur = False
+    async for evenement in llm_service.stream_response_with_tools(contexte, **options):
+        if evenement.type == "text" and evenement.content:
+            morceaux.append(evenement.content)
+        elif evenement.type == "notice" and evenement.content:
+            avis.append(evenement.content)
+        elif evenement.type == "done":
+            _noter_usage_d_appel(usage, evenement)
+            complet = evenement.stop_reason in _FIN_TEXTE_COMPLETE
+        elif evenement.type == "error":
+            erreur = True
+    return "".join(morceaux) if complet and not erreur else ""
+
+
+def _markdown_de_tableur(texte: str) -> str:
+    from app.services.skills.code_executor import extract_python_code, retirer_code_python
+
+    # Un modèle peut encadrer le tableau de balises Markdown. Les blocs de
+    # code restent exclus, de même que le texte et les lignes hors tableau.
+    texte = re.sub(r"(?ms)^```(?:markdown|md)[ \t]*\r?\n(.*?)^```[ \t]*\r?$", r"\1", texte)
+    tableaux = [
+        bloc if bloc.startswith("## ") else f"## Tableau {index}\n{bloc}"
+        for index, bloc in enumerate(_TABLEAU_MARKDOWN.findall(retirer_code_python(texte)), 1)
+    ]
+    markdown = "\n\n".join(tableaux)
+    return "" if extract_python_code(markdown) else markdown
+
+
+def _relance_de_tableur(message: str, historique: list[Message]) -> bool:
+    """Rattache « génère le fichier » à l’échange immédiatement précédent."""
+    if not _RELANCE_FICHIER.fullmatch(message.strip()) or len(historique) < 2:
+        return False
+    demande, reponse = historique[-2:]
+    if demande.role != "user" or reponse.role != "assistant":
+        return False
+
+    from app.services.skills.code_executor import extract_python_code
+    from app.services.skills.intent_detector import demande_explicite_de_tableur
+
+    return (
+        demande_explicite_de_tableur(demande.content)
+        and '"skill_files"' not in (reponse.extra_data or "")
+        and bool(extract_python_code(reponse.content))
+        and not _markdown_de_tableur(reponse.content)
+    )
+
+
+def _preparer_tableur_local(
+    message: str, conversation_id: str, dernier_message: Message | None,
+) -> SlashCommandOutcome | None:
+    """Reprend les données collées ou l’unique tableau de la réponse précédente."""
+    demande, _, donnees = message.strip().partition("\n")
+    reprend_tableau = bool(_CONVERSION_TABLEUR_PRECEDENT.fullmatch(message.strip()))
+    if not reprend_tableau and not _CONVERSION_TABLEUR.fullmatch(demande.strip()):
+        return None
+
+    from app.services.skills.code_executor import extract_python_code
+
+    tableau = donnees.strip()
+    if reprend_tableau and dernier_message is not None and dernier_message.role == "assistant":
+        texte = _BLOC_CODE_MARKDOWN.sub("\n", dernier_message.content)
+        tableaux = _TABLEAU_MARKDOWN.findall(texte)
+        if len(tableaux) == 1:
+            tableau = tableaux[0].strip()
+    lignes = tableau.splitlines()
+    if lignes and lignes[0].startswith("## "):
+        lignes = lignes[1:]
+    lignes = [ligne for ligne in lignes if ligne.strip()]
+    if (
+        not _TABLEAU_MARKDOWN.fullmatch(tableau)
+        or r"\|" in tableau
+        or any(ligne.count("|") != lignes[0].count("|") for ligne in lignes[1:])
+        or any(not ligne.strip("|:- \t") for ligne in [*lignes[:1], *lignes[2:]])
+        or extract_python_code(tableau)
+    ):
+        if reprend_tableau:
+            return SlashCommandOutcome(
+                "Écris « Convertis ce tableau en Excel : » sur une ligne, puis colle le tableau "
+                "Markdown à convertir, avec ses en-têtes et toutes ses lignes."
+            )
+        return SlashCommandOutcome(
+            "Colle un seul tableau Markdown avec des en-têtes et au moins une ligne de données. "
+            "Chaque ligne doit avoir le même nombre de colonnes."
+        )
+
+    arguments = {"format": "xlsx", "content": tableau}
+    confirmation_id = register_pending("generate_document", arguments, conversation_id)
+    return SlashCommandOutcome(
+        "Confirme la création du classeur Excel à partir du tableau précédent."
+        if reprend_tableau else "Confirme la création du classeur Excel à partir de ton tableau.",
+        {"confirmation_id": confirmation_id, "tool_name": "generate_document", "arguments": arguments},
+    )
+
+
 def bilan_depuis_fenetre(messages_passes: int, contexte: Any) -> dict[str, int]:
     """Lit la fenêtre réellement rendue par prepare_context.
 
@@ -1895,9 +2035,10 @@ async def send_message(
         )
 
     # Court-circuit déterministe : /contact et /projet s'exécutent sans LLM ;
-    # /rdv prépare une mutation qui reste bloquée derrière la confirmation.
+    # /rdv et la conversion Excel préparent une écriture soumise à confirmation.
     # Branche produire : aucun parseur ne retouche le message (tranche 0b).
     parsed_cmd = None if produce_prompt is not None else parse_slash_command(request.message)
+    command_outcome = None
     if parsed_cmd is not None:
         cmd_name, cmd_rest = parsed_cmd
         # Périmètre de la conversation : une entité créée par une commande
@@ -1911,6 +2052,11 @@ async def send_message(
             scope=_perim_cmd, scope_id=_perim_cmd_id,
             conversation_id=conversation.id,
         )
+    elif not (request.disable_tools or request.skill_id or request.file_paths or request.rfc_source_ids):
+        command_outcome = _preparer_tableur_local(
+            request.message, conversation.id, history_messages[-1] if history_messages else None,
+        )
+    if command_outcome is not None:
         confirmation = command_outcome.content
         _marquer_deterministe(user_message)
         assistant_message = Message(
@@ -2148,6 +2294,10 @@ async def send_message(
 
     # Handle streaming response
     if request.stream:
+        relance_tableur = (
+            produce_prompt is None and not source_contient_documents
+            and _relance_de_tableur(detection_message, history_messages)
+        )
         return StreamingResponse(
             _stream_response(
                 conversation.id, llm_user_message, session, history,
@@ -2168,6 +2318,7 @@ async def send_message(
                 historique_documents_averes=historique_documents_averes,
                 rfc_sources_absentes=rfc_absentes,
                 avis=avis_reponse,
+                relance_tableur=relance_tableur,
             ),
             media_type="text/event-stream",
             headers={
@@ -2473,6 +2624,7 @@ async def _stream_response(
     historique_documents_averes: bool = True,
     rfc_sources_absentes: list[str] | None = None,
     avis: list[str] | None = None,
+    relance_tableur: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Stream response chunks as Server-Sent Events with MCP tool support."""
 
@@ -2573,6 +2725,7 @@ async def _stream_response(
         rfc_sources_absentes=rfc_sources_absentes,
         avis=avis,
         morceaux_relayes=morceaux_relayes,
+        relance_tableur=relance_tableur,
     )
     # Déclarées hors de la boucle : le `finally` doit pouvoir les neutraliser
     # même quand c'est le CLIENT qui disparaît en pleine attente (fenêtre
@@ -2872,6 +3025,7 @@ async def _do_stream_response(
     rfc_sources_absentes: list[str] | None = None,
     avis: list[str] | None = None,
     morceaux_relayes: list[str] | None = None,
+    relance_tableur: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Internal streaming implementation."""
     # Finding 1-2 (30/08) : coller le compte / l'agenda de l'écran AVANT
@@ -2935,6 +3089,7 @@ async def _do_stream_response(
     # variable ne peut ni forcer {{action:}} ni déclencher un mot-clé. Le
     # tag éventuel est ensuite retiré du texte LLM résolu.
     from app.services.skills.intent_detector import (
+        demande_explicite_de_tableur,
         parse_action_syntax,
         resolve_skill_from_message,
     )
@@ -3145,11 +3300,17 @@ async def _do_stream_response(
     # Injecter le system prompt du skill si skill_id fourni (Phase 1 v0.2.4)
     if skill_id:
         try:
+            from app.services.agents import bac_a_sable
             from app.services.skills import get_skills_registry
+            from app.services.skills.code_executor import CodeGenSkill
+
             registry = get_skills_registry()
             skill = registry.get(skill_id)
             if skill:
-                skill_context = skill.get_system_prompt_addition()
+                if isinstance(skill, CodeGenSkill) and await bac_a_sable.confinement_indisponible():
+                    skill_context = skill.get_markdown_prompt_addition()
+                else:
+                    skill_context = skill.get_system_prompt_addition()
                 if skill_context:
                     context.system_prompt += f"\n\n{skill_context}"
                     logger.info(f"Injected skill system prompt for: {skill_id}")
@@ -3209,6 +3370,15 @@ async def _do_stream_response(
         context.system_prompt += capacites_outils(tool_names)
 
     noms_offerts = {t.get("function", {}).get("name", "") for t in tools}
+    tableur_demande = (
+        not skill_id and "generate_document" in noms_offerts
+        and (relance_tableur or demande_explicite_de_tableur(detection_source))
+    )
+    if tableur_demande:
+        context.system_prompt += (
+            "\nPour ce classeur, fournis les données en tableaux Markdown dans "
+            "generate_document. Si tu ne peux pas appeler l’outil, réponds avec ces tableaux."
+        )
     if not noms_offerts.intersection({"read_emails", "search_emails", "summarize_emails", "send_email"}):
         context.system_prompt = (context.system_prompt or "") + (
             "\n## Messagerie disponible pour ce tour\n"
@@ -3273,6 +3443,7 @@ async def _do_stream_response(
     # quand un modèle faible enchaîne des outils sans jamais produire de texte :
     # on remonte alors le résultat plutôt qu'une réponse vide et muette.
     tool_outcomes: list[tuple[str, str, bool]] = []
+    reponse_complete = False
 
     # B-482 / B-486 : les plafonds s'appliquent AVANT l'appel au modèle.
     # La taille du message et le coût du prompt préparé sont deux mesures.
@@ -3314,6 +3485,7 @@ async def _do_stream_response(
 
             elif event.type == "done":
                 _noter_usage_d_appel(usage_totals, event)
+                reponse_complete = event.stop_reason in _FIN_TEXTE_COMPLETE
 
                 # Une coupe ou un refus n'est pas une réponse terminée.
                 # L'annonce part dans le même texte que le client affiche
@@ -3430,9 +3602,16 @@ async def _do_stream_response(
                 for carte in cartes_outils:
                     yield carte
                 delai_relance = getattr(event, "retry_after_seconds", None)
-                if (delai_relance is not None and source_message_id and not full_content
-                        and not tool_outcomes and not tool_calls_collected and not fichiers_outils
-                        and not pending_confirmations):
+                aucun_resultat = (
+                    not full_content and not tool_outcomes and not tool_calls_collected
+                    and not fichiers_outils and not pending_confirmations
+                )
+                if tableur_demande and aucun_resultat:
+                    error_content += (
+                        "\n\nSi tu as déjà les données, écris « Convertis ce tableau en Excel : » "
+                        "sur une ligne puis colle ton tableau Markdown."
+                    )
+                if delai_relance is not None and source_message_id and aucun_resultat:
                     # La demande est déjà en base. Le composeur relance cette
                     # source et l'avis transitoire ne devient pas un tour du fil.
                     refus = StreamChunk(
@@ -3515,6 +3694,41 @@ async def _do_stream_response(
         except Exception as db_err:
             logger.warning(f"Impossible de persister le message d'erreur: {db_err}")
         return
+
+    tableur_a_confirmer = ""
+    if (tableur_demande and reponse_complete and not tool_calls_collected
+            and not _annulation_observee()):
+        from app.services.skills.code_executor import extract_python_code, retirer_code_python
+
+        tableur_a_confirmer = _markdown_de_tableur(contenu_modele)
+        complement = ""
+        if not tableur_a_confirmer and extract_python_code(contenu_modele):
+            reponse_repli = ""
+            avis_repli: list[str] = []
+            try:
+                reponse_repli = await _repli_tableur(
+                    llm_service, context, usage_totals, avis_repli,
+                )
+            except Exception as exc:
+                logger.info("Le repli de rédaction du tableur a échoué (%s)", type(exc).__name__)
+            if avis_repli:
+                avis_tour.extend(avis_repli)
+                for avis_recu in avis_repli:
+                    yield f"data: {json.dumps(StreamChunk(type='notice', content=avis_recu, conversation_id=conversation_id).model_dump())}\n\n"
+            tableur_a_confirmer = _markdown_de_tableur(reponse_repli)
+            if tableur_a_confirmer:
+                complement = tableur_a_confirmer
+            else:
+                demande_precisions = retirer_code_python(reponse_repli) or (
+                    "Précise les colonnes et les données attendues, puis relance la demande."
+                )
+                complement = f"Aucun classeur n’a été créé. {demande_precisions}"
+        if tableur_a_confirmer:
+            complement = (complement + "\n\n" if complement else "") + "Confirme la création du classeur Excel."
+        if complement:
+            complement = "\n\n" + complement
+            full_content += complement
+            yield f"data: {json.dumps(StreamChunk(type='text', content=complement, conversation_id=conversation_id).model_dump())}\n\n"
 
     if not any(nom == "list_calendar_events" for nom, _, _ in tool_outcomes):
         mention = _mention_agenda_sans_lecture(user_message, contenu_modele)
@@ -3615,6 +3829,27 @@ async def _do_stream_response(
     # B-1494 : conversation supprimée pendant la réponse, aucun effet de plus.
     if not await _ecrire_reponse(session, assistant_message):
         return
+    if tableur_a_confirmer and not _annulation_observee():
+        from app.services.marquage_ia import provenance_ia
+        from app.services.provenance_documents import origine_contexte
+
+        config_effective = context.config_effective or llm_service.config
+        arguments = {
+            "format": "xlsx",
+            "content": tableur_a_confirmer,
+            "_ai_provenance": provenance_ia(config_effective.provider.value, config_effective.model),
+            "_provenance_documents": origine_contexte(context),
+        }
+        confirmation_id = register_pending("generate_document", arguments, conversation_id)
+        confirmation_tableur = StreamChunk(
+            type="confirmation_required", conversation_id=conversation_id, tool_name="generate_document",
+            confirmation={
+                "confirmation_id": confirmation_id,
+                "tool_name": "generate_document",
+                "arguments": arguments,
+            },
+        )
+        yield f"data: {json.dumps(confirmation_tableur.model_dump())}\n\n"
 
     # Finish performance tracking (US-PERF-01)
     perf_monitor.finish_stream(conversation_id)

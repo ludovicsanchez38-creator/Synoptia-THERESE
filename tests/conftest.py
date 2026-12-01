@@ -15,6 +15,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
+from keyring import set_keyring
+from keyring.backends.fail import Keyring as TrousseauNeutralise
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import SQLModel
 
@@ -27,6 +29,9 @@ if _backend_dir not in sys.path:
 os.environ["THERESE_ENV"] = "test"
 os.environ["THERESE_SKIP_SERVICES"] = "1"
 os.environ["THERESE_SONDE_CATALOGUE"] = "off"  # A2 : pas de GET /models réels en tests
+# Neutraliser aussi un backend déjà chargé et les processus de recette enfants.
+os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.fail.Keyring"
+set_keyring(TrousseauNeutralise())
 # B-349 (05/09/2026) : un Ollama vivant sur le poste faisait répondre un
 # VRAI modèle à onze tests du chat (100 s au lieu de 0,3 s), et leur tolérance
 # « 200 ou 401 ou 503 » absorbait la différence. Fournisseur mort par défaut ;

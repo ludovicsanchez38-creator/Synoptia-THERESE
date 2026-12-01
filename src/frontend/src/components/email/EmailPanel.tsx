@@ -306,7 +306,9 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   ];
 
   const compteImap = currentAccount?.provider === 'imap';
-  if ((compteImap || currentAccount?.provider === 'microsoft') && labels.some((label) => label.systemLabels?.includes('SPAM'))) {
+  const compteMicrosoft = currentAccount?.provider === 'microsoft';
+  const afficherReconnexion = needsReauth && (currentAccount?.provider === 'gmail' || compteMicrosoft);
+  if ((compteImap || compteMicrosoft) && labels.some((label) => label.systemLabels?.includes('SPAM'))) {
     systemLabels.push({ id: 'SPAM', name: 'Indésirables', icon: ShieldAlert });
   }
 
@@ -418,7 +420,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         </div>
 
         {/* Bannière réautorisation */}
-        {needsReauth && (
+        {afficherReconnexion && (
           <Alerte
             ton="attention"
             className="rounded-sm border-x-0 border-t-0"
@@ -442,7 +444,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                 </>
               )}
             </Button>}
-          >{currentAccount?.provider === 'microsoft'
+          >{compteMicrosoft
             ? 'Reconnecte ton compte Microsoft pour accéder à ton courrier.'
             : 'Connexion Gmail expirée. Reconnecte-toi pour continuer.'}</Alerte>
         )}
@@ -665,7 +667,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         </div>
 
         {/* Bannière réautorisation */}
-        {needsReauth && (
+        {afficherReconnexion && (
           <Alerte
             ton="attention"
             className="rounded-sm border-x-0 border-t-0"
@@ -689,7 +691,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                 </>
               )}
             </Button>}
-          >{currentAccount?.provider === 'microsoft'
+          >{compteMicrosoft
             ? 'Reconnecte ton compte Microsoft pour accéder à ton courrier.'
             : 'Connexion Gmail expirée. Reconnecte-toi pour continuer.'}</Alerte>
         )}

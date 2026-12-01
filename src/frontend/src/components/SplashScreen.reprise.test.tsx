@@ -15,3 +15,15 @@ it('une réponse recovery ouvre immédiatement la reprise sans appeler onReady',
   expect(await screen.findByText(/Aucune copie automatique/)).toBeInTheDocument();
   expect(pret).not.toHaveBeenCalled();
 });
+
+it('un trousseau en attente propose de relancer le moteur sans ouvrir la restauration', async () => {
+  vi.mocked(fetch).mockResolvedValue({
+    ok: true, text: async () => JSON.stringify({ status: 'keychain_unavailable', version: '0.86' }),
+  } as Response);
+  const pret = vi.fn();
+  render(<SplashScreen onReady={pret} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/autorise.+trousseau/i);
+  expect(screen.getByRole('button', { name: 'Relancer le moteur local' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Récupérer tes données' })).toBeNull();
+  expect(pret).not.toHaveBeenCalled();
+});

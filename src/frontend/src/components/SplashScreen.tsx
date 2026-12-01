@@ -64,7 +64,9 @@ function createTimeoutSignal(ms: number): AbortSignal {
 }
 
 /** Teste si un backend THÉRÈSE répond sur une URL donnée */
-async function probeHealth(baseUrl: string): Promise<boolean | 'recovery'> {
+type EtatMoteur = boolean | 'recovery' | 'keychain_unavailable';
+
+async function probeHealth(baseUrl: string): Promise<EtatMoteur> {
   const url = `${baseUrl}/health`;
   try {
     console.log(`[probeHealth] GET ${url}`);
@@ -78,6 +80,7 @@ async function probeHealth(baseUrl: string): Promise<boolean | 'recovery'> {
     // Accepter "degraded" : le backend tourne mais un service non-critique
     // n'est pas prêt (ex: embeddings en cours de chargement sur Windows)
     if (data.status === 'recovery' && typeof data.version === 'string') return 'recovery';
+    if (data.status === 'keychain_unavailable' && typeof data.version === 'string') return 'keychain_unavailable';
     const valid = (data.status === 'healthy' || data.status === 'degraded')
       && typeof data.version === 'string';
     console.log(`[probeHealth] status=${data.status} version=${data.version} valid=${valid}`);
@@ -115,7 +118,7 @@ export function SplashScreen({ onReady }: SplashScreenProps) {
       .catch(() => {});
   }, []);
 
-  const checkHealth = useCallback(async (): Promise<boolean | 'recovery'> => {
+  const checkHealth = useCallback(async (): Promise<EtatMoteur> => {
     return probeHealth(getApiBase());
   }, []);
 
@@ -276,6 +279,11 @@ export function SplashScreen({ onReady }: SplashScreenProps) {
 
         // Check
         const healthy = await checkHealth();
+        if (healthy === 'keychain_unavailable' && !cancelled && !fatalSidecarError.current) {
+          setError('Autorise l’accès au trousseau de ton ordinateur, puis relance le moteur local.');
+          void setDockProgress(100);
+          return;
+        }
         if (healthy === 'recovery' && !cancelled && !fatalSidecarError.current) {
           setReprise(true);
           void setDockProgress(100);

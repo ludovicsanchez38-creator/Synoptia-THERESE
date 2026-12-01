@@ -3,14 +3,14 @@
 Deux protections :
 1. Blocage de l'introspection par dunders (évasion classique du namespace
    restreint : ().__class__.__bases__[0].__subclasses__()).
-2. Exécution dans un sous-process spawn isolé : l'interpréteur enfant n'hérite
-   pas de la mémoire du backend (token de session, clé Fernet), donc une
-   éventuelle évasion ne donne pas accès aux secrets du process principal.
+2. Exécution dans un interpréteur neuf sous confinement système.
 """
 import os
 import queue
+from unittest.mock import AsyncMock
 
 import pytest
+from app.services.agents import bac_a_sable
 from app.services.skills import code_executor
 from app.services.skills.code_executor import (
     CodeExecutionError,
@@ -123,76 +123,56 @@ async def test_execute_sandboxed_rejette_evasion_dunder(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_execute_sandboxed_passe_par_un_sous_process_spawn(monkeypatch, tmp_path):
-    """L'exécution doit transiter par un Process spawn isolé, pas par le thread
-    du backend (sinon une évasion accéderait aux secrets en mémoire).
+async def test_execute_sandboxed_passe_par_le_lanceur_confine(monkeypatch, tmp_path):
+    """Le sous-processus reçoit seulement une demande, dans un espace dédié."""
+    import json
+    import signal
 
-    B-048 : ce test ne comparait que le `__name__` de la cible capturée, et le
-    faux `Process` jetait `args` et `daemon`. Un leurre portant le même nom et
-    lisant les secrets satisfaisait l'assertion. On compare désormais
-    l'IDENTITÉ de la fonction, et on conserve les arguments et le drapeau
-    `daemon` pour les éprouver.
+    sonde = AsyncMock(return_value=None)
+    appel = {}
+    arrets = []
+    monkeypatch.setattr(bac_a_sable, "confinement_indisponible", sonde)
+    monkeypatch.setenv("THERESE_DB_KEY", "temoin-parent")
 
-    Il éprouve la FORME de l'appel, ce qui reste utile mais ne prouve aucun
-    isolement : la preuve d'isolement est le test qui suit, qui lance un vrai
-    sous-processus.
-    """
-    import multiprocessing as mp
+    def preparer(parts, dossier):
+        appel["commande"] = parts
+        appel["dossier"] = dossier
+        return bac_a_sable.Lancement(["confinement-temoin", *parts], bac_a_sable.environnement_confine(dossier))
 
-    captured: dict = {}
-    real_get_context = mp.get_context
+    class Processus:
+        pid = 12345
+        returncode = 0
 
-    class _Q:
-        def get(self, timeout=None):
-            return ("ok", "")
+        async def communicate(self, demande):
+            appel["demande"] = json.loads(demande)
+            (appel["dossier"] / "document.xlsx").write_bytes(b"document fictif")
 
-    class _P:
-        def __init__(self, target, args, daemon=False):
-            captured["target"] = target
-            captured["args"] = args
-            captured["daemon"] = daemon
+        async def wait(self):
+            return self.returncode
 
-        def start(self):
-            pass
+    lancer = AsyncMock(return_value=Processus())
+    monkeypatch.setattr(bac_a_sable, "preparer_lancement", preparer)
+    monkeypatch.setattr(code_executor.asyncio, "create_subprocess_exec", lancer)
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: arrets.append((pid, sig)), raising=False)
 
-        def is_alive(self):
-            return False
+    sortie = tmp_path / "x.xlsx"
+    await execute_sandboxed(XLSX_OK, str(sortie), "T", "xlsx", nb_slides=7)
 
-        def join(self, t=None):
-            pass
-
-        def terminate(self):
-            pass
-
-    class _Ctx:
-        def Queue(self):
-            return _Q()
-
-        def Process(self, target, args, daemon=False):
-            return _P(target, args, daemon)
-
-    monkeypatch.setattr(
-        mp, "get_context", lambda m: _Ctx() if m == "spawn" else real_get_context(m)
-    )
-
-    sortie = str(tmp_path / "x.xlsx")
-    await execute_sandboxed(XLSX_OK, sortie, "T", "xlsx", nb_slides=7)
-
-    assert captured["target"] is _run_generation_in_subprocess, (
-        "un leurre portant le même nom ne doit pas satisfaire ce test"
-    )
-    assert captured["daemon"] is True, (
-        "le sous-processus doit être daemon : sinon un backend qui s'arrête "
-        "attend un enfant échappé au lieu de le tuer"
-    )
-    code, chemin, titre, format_type, nb_slides, _queue = captured["args"]
-    assert (code, chemin, titre, format_type, nb_slides) == (
-        XLSX_OK,
-        sortie,
-        "T",
-        "xlsx",
-        7,
-    )
+    sonde.assert_awaited_once()
+    lancer.assert_awaited_once()
+    assert lancer.call_args.args == ("confinement-temoin", *appel["commande"])
+    assert "import servir_processus_office" in " ".join(appel["commande"])
+    assert lancer.call_args.kwargs["start_new_session"] is (os.name == "posix")
+    assert lancer.call_args.kwargs["close_fds"] is True
+    assert "THERESE_DB_KEY" not in lancer.call_args.kwargs["env"]
+    assert lancer.call_args.kwargs["cwd"] == appel["dossier"]
+    assert appel["dossier"] != sortie.parent
+    assert appel["demande"] == {"code": XLSX_OK, "titre": "T", "format": "xlsx", "nb_slides": 7}
+    assert str(sortie) not in str(lancer.call_args)
+    if os.name == "posix":
+        assert arrets == [(Processus.pid, signal.SIGKILL)]
+    assert not appel["dossier"].exists()
+    assert sortie.read_bytes() == b"document fictif"
 
 
 @pytest.mark.asyncio
@@ -227,6 +207,10 @@ async def test_le_sous_processus_n_herite_pas_de_la_memoire_du_backend(
         return namespace
 
     monkeypatch.setattr(ce, "_build_namespace", _build_namespace_temoin)
+    monkeypatch.setattr(bac_a_sable, "confinement_indisponible", AsyncMock(return_value=None))
+    # La sonde système a sa recette native. Ici, le vrai interpréteur
+    # vérifie le protocole et la séparation de la mémoire sur chaque OS.
+    monkeypatch.setattr(bac_a_sable, "argv_confine", lambda parts, *args: parts)
 
     sortie = tmp_path / "isolement.xlsx"
     await execute_sandboxed(XLSX_OK, str(sortie), "TITRE-ATTENDU", "xlsx")

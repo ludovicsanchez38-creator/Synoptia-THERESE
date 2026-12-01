@@ -7,6 +7,7 @@ vi.mock('../../services/api/agents', async (importOriginal) => {
     ...actual,
     approveTask: vi.fn(),
     cancelTask: vi.fn(),
+    closeTask: vi.fn(),
     getAgentConfig: vi.fn(),
     getAgentStatus: vi.fn(),
     getAgentTask: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock('../../services/api/agents', async (importOriginal) => {
 
 import {
   cancelTask,
+  closeTask,
   getAgentConfig,
   getAgentStatus,
   getAgentTask,
@@ -76,6 +78,25 @@ describe('usePrototypeAtelierData', () => {
     expect(result.current.resource.data?.tasks[0].id).toBe(task.id);
     expect(result.current.resource.data?.status.working_tree_clean).toBe(true);
     expect(streamAgentRequest).not.toHaveBeenCalled();
+  });
+
+  it('relit une mission terminée et laisse son diff consultable', async () => {
+    const terminee = { ...task, status: 'closed' };
+    vi.mocked(closeTask).mockImplementation(async () => {
+      vi.mocked(getAgentTask).mockResolvedValue(terminee);
+      vi.mocked(listAgentTasks).mockResolvedValue({ tasks: [terminee], total: 1 });
+      return { status: 'closed' };
+    });
+    const { result } = renderHook(() => usePrototypeAtelierData(true));
+    await waitFor(() => expect(result.current.resource.data?.tasks[0]).toEqual(task));
+    await act(async () => result.current.closeSavedTask(task.id));
+
+    expect(closeTask).toHaveBeenCalledExactlyOnceWith(task.id);
+    expect(result.current.resource.data?.tasks[0]).toEqual(terminee);
+    expect(result.current.taskResource).toBeNull();
+    await act(async () => result.current.openTask(task.id));
+    expect(result.current.taskResource?.data).toEqual(terminee);
+    expect(result.current.diffResource?.data).toEqual(diff);
   });
 
   it('reconstruit la mission avec le plan, les tests et le diff réels', async () => {

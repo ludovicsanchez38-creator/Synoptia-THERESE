@@ -121,16 +121,17 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   const icsInputRef = { current: null as HTMLInputElement | null };
 
   const currentAccount = accounts.find((acc) => acc.id === currentAccountId);
+  const compteGoogle = currentAccount?.provider === 'gmail' || currentAccount?.provider === 'google';
   const microsoft = currentAccount?.provider === 'microsoft';
   const requiertReconnexion = microsoft
     ? reconnexionMicrosoft?.compteId === currentAccountId
-    : needsReauth;
+    : compteGoogle && needsReauth;
 
   function actualiserReconnexion(valeur: boolean | undefined, message?: string | null) {
     if (valeur === undefined) return;
     if (microsoft) {
       setReconnexionMicrosoft(valeur ? { compteId: currentAccountId, message } : null);
-    } else {
+    } else if (compteGoogle) {
       setNeedsReauth(valeur);
     }
   }
@@ -226,7 +227,8 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       // Le garde-fou compte : seul un calendrier GOOGLE réellement rendu prouve
       // que le jeton fonctionne. Un succès sur un calendrier local n'apprend
       // rien sur Google et ne doit pas éteindre une vraie expiration.
-      if (cals.some((cal) => cal.provider === (microsoft ? 'microsoft' : 'google'))) {
+      if ((compteGoogle && cals.some((cal) => cal.provider === 'google'))
+        || (microsoft && cals.some((cal) => cal.provider === 'microsoft'))) {
         actualiserReconnexion(false);
       }
 
@@ -246,7 +248,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       if (!estCourante()) return;
       console.error('Failed to load calendars:', err);
       const msg = err?.message || '';
-      const action = classifyCalendarError(msg, { fallback: 'Impossible de charger les calendriers', microsoft });
+      const action = classifyCalendarError(msg, {
+        fallback: 'Impossible de charger les calendriers', google: compteGoogle, microsoft,
+      });
       if (action.error !== null) {
         setError(action.error);
         erreurDesAgendasRef.current = true;
@@ -306,6 +310,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
     // #124 : garder l'erreur de liste. La reconnexion Microsoft a son propre bandeau.
     if (!erreurDesAgendasRef.current || (microsoft && requiertReconnexion)) setError(null);
     const currentCal = calendars.find((cal) => cal.id === currentCalendarId);
+    const agendaGoogle = currentCal?.provider === 'google';
+    const agendaMicrosoft = microsoft && currentCal?.provider === 'microsoft';
+    const agendaDuCompteCourant = currentCal?.account_id === currentAccountId;
 
     try {
       // B-1429 : la plage couvre exactement ce que la vue affiche (le dernier
@@ -331,8 +338,8 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
 
       // BUG-162 : même désarmement que dans loadCalendars, sur le chemin le
       // plus fréquent (changer de mois recharge les événements).
-      if (currentCal?.provider === (microsoft ? 'microsoft' : 'google')) {
-        actualiserReconnexion(false);
+      if (agendaMicrosoft || (agendaGoogle && !microsoft)) {
+        if (agendaDuCompteCourant) actualiserReconnexion(false);
         // Revue Grok 0.70.0 (P2) : un succès DEPUIS GOOGLE rend faux le message
         // posé par loadCalendars (403, expiration) ; il tombe avec le geste.
         if (erreurDesAgendasRef.current) {
@@ -346,12 +353,13 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       const msg = err?.message || '';
       const action = classifyCalendarError(msg, {
         fallback: 'Impossible de charger les événements',
-        microsoft,
+        google: agendaGoogle,
+        microsoft: agendaMicrosoft,
         hasCache: useCalendarStore.getState().events.some((event) => event.calendar_id === currentCalendarId),
       });
       if (action.error !== null) setError(action.error);
       if (action.staleWarning) setStaleWarning(action.staleWarning);
-      if (!microsoft || currentCal?.provider === 'microsoft') {
+      if (agendaDuCompteCourant && (agendaGoogle || agendaMicrosoft)) {
         actualiserReconnexion(action.needsReauth, action.error);
       }
     }
@@ -373,7 +381,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       if (useEmailStore.getState().currentAccountId !== currentAccountId) return;
       console.error('Failed to sync calendar:', err);
       const msg = err?.message || '';
-      const action = classifyCalendarError(msg, { fallback: 'Échec de la synchronisation', microsoft });
+      const action = classifyCalendarError(msg, {
+        fallback: 'Échec de la synchronisation', google: compteGoogle, microsoft,
+      });
       if (action.error !== null) setError(action.error);
       actualiserReconnexion(action.needsReauth, action.error);
     } finally {

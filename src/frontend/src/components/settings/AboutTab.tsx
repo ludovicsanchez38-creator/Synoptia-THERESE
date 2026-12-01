@@ -1,12 +1,13 @@
 import { PAGE_TELECHARGEMENT, PHASE_APPLICATION } from '../../lib/phaseApplication';
 import { setAutomaticUpdateChecks, useAutomaticUpdateChecks } from '../../lib/updatePreference';
-// Onglet "À propos" - Version actuelle + Vérification des mises à jour
-// Vérifie les releases GitHub et propose le téléchargement si nouvelle version disponible
+import { isTauri } from '../../lib/utils';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw, Download, CheckCircle, ExternalLink, Info, MessageSquareWarning } from 'lucide-react';
 import { Alerte, Button, Carte, Etiquette } from '../ui';
+import { EtatMiseAJourNative } from '../ui/UpdateBanner';
 import { useBackendStore } from '../../hooks/useBackend';
+import { useMiseAJourNative } from '../../hooks/useMiseAJourNative';
 import { checkHealth } from '../../services/api';
 
 const GITHUB_REPO = 'ludovicsanchez38-creator/Synoptia-THERESE';
@@ -92,10 +93,13 @@ function getPlatformAsset(assets: ReleaseInfo['assets']): ReleaseInfo['assets'][
 
 export function AboutTab() {
   const automaticChecks = useAutomaticUpdateChecks();
+  const miseAJourNative = useMiseAJourNative();
   const version = useBackendStore((s) => s.version);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
+  const [resultatNatif, setResultatNatif] = useState(false);
   const [latestRelease, setLatestRelease] = useState<ReleaseInfo | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [versionIllisible, setVersionIllisible] = useState(false);
   const [lectureVersionEnCours, setLectureVersionEnCours] = useState(false);
   const lectureVersion = useRef<ReturnType<typeof checkHealth> | null>(null);
   const lireVersion = useCallback(() => {
@@ -120,9 +124,7 @@ export function AboutTab() {
         if (!annule) useBackendStore.getState().setConnected(health);
       })
       .catch(() => {
-        if (annule) return;
-        setErrorMsg(VERSION_INCONNUE);
-        setUpdateStatus('error');
+        if (!annule) setVersionIllisible(true);
       });
     return () => {
       annule = true;
@@ -133,8 +135,15 @@ export function AboutTab() {
     let versionInstallee = version || useBackendStore.getState().version;
     setUpdateStatus('checking');
     setErrorMsg(null);
+    setResultatNatif(false);
 
     try {
+      if (isTauri() && await miseAJourNative.verifier(false)) {
+        setResultatNatif(true);
+        setUpdateStatus('idle');
+        return;
+      }
+
       if (!versionInstallee) {
         const health = await lireVersion().catch(() => { throw new Error(VERSION_INCONNUE); });
         if (!health.version) throw new Error(VERSION_INCONNUE);
@@ -197,6 +206,12 @@ export function AboutTab() {
   }
 
   const platformAsset = latestRelease ? getPlatformAsset(latestRelease.assets) : null;
+  const installationEnCours = ['preparing', 'downloading', 'installing', 'ready', 'restart-required']
+    .includes(miseAJourNative.state.phase);
+  const afficherResultatNatif = resultatNatif || installationEnCours;
+  const erreurAffichee = errorMsg ?? (
+    !afficherResultatNatif && updateStatus === 'idle' && !version && versionIllisible ? VERSION_INCONNUE : null
+  );
 
   return (
     <div className="space-y-6">
@@ -266,7 +281,7 @@ export function AboutTab() {
           <Button
             variant="secondary"
             onClick={checkForUpdates}
-            disabled={updateStatus === 'checking'}
+            disabled={updateStatus === 'checking' || installationEnCours}
             className="w-full justify-center"
           >
             {updateStatus === 'checking' ? (
@@ -282,10 +297,12 @@ export function AboutTab() {
             )}
           </Button>
 
+          {afficherResultatNatif && <EtatMiseAJourNative controle={miseAJourNative} dansParametres />}
+
           {/* Région persistante : annonce l'attente puis son résultat. */}
-          <div role="status" aria-live="polite" aria-atomic="true"
+          <div role={afficherResultatNatif ? undefined : 'status'} aria-live="polite" aria-atomic="true"
             className={updateStatus === 'up-to-date' || updateStatus === 'update-available' ? undefined : 'sr-only'}>
-            {lectureVersionEnCours ? (
+            {!afficherResultatNatif && lectureVersionEnCours ? (
               <p className="sr-only">Lecture de la version installée en cours...</p>
             ) : updateStatus === 'checking' && (
               <p className="sr-only">Vérification des mises à jour en cours...</p>
@@ -345,9 +362,9 @@ export function AboutTab() {
           )}
 
           {/* Résultat : erreur */}
-          {errorMsg && (
+          {erreurAffichee && (
             <Alerte titre="Impossible de vérifier">
-              {errorMsg}
+              {erreurAffichee}
               {' '}
               <a href={PAGE_TELECHARGEMENT} target="_blank" rel="noopener noreferrer"
                 className="underline" onClick={(event) => { event.preventDefault(); openDownload(event.currentTarget.href); }}>
