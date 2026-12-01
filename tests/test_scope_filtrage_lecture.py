@@ -25,7 +25,7 @@ def service(monkeypatch):
 
     monkeypatch.setattr(module, "embed_text", lambda _t: [0.0] * 768)
 
-    service = module.QdrantService.__new__(module.QdrantService)
+    service = object.__new__(module.QdrantService)
     # `client` est une propriété en lecture seule qui instancie le vrai client :
     # on alimente l'attribut privé sur lequel elle s'appuie.
     faux_client = MagicMock()
