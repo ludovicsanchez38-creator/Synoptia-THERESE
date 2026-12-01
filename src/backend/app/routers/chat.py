@@ -1309,7 +1309,8 @@ async def deep_research_endpoint(
             raise
         finally:
             if recherche is not None:
-                with contextlib.suppress(Exception):
+                # Attendre l'état durable même si la portée du flux est annulée.
+                with anyio.move_on_after(5, shield=True), contextlib.suppress(Exception):
                     await recherche.terminer(
                         etat_recherche["etat"],
                         error=etat_recherche.get("erreur"),
