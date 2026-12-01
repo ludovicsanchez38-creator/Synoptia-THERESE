@@ -358,6 +358,8 @@ async def test_restore_ferme_les_engines_avant_extraction(tmp_path, monkeypatch)
     monkeypatch.setattr(data_router, "_safe_extractall", checked_extract)
     monkeypatch.setattr(data_router, "_verify_restored_db", lambda: None)
     monkeypatch.setattr(data_router, "_rouvrir_la_base_apres_restauration", reouvrir_base_fictive)
+    # La base fictive rend le réglage illisible et active le mode cabinet.
+    monkeypatch.setattr("app.services.cloisonnement._mode_cabinet_cache", None)
     # Cette base factice teste l’ordre des opérations, pas SQL. Le parcours
     # réel des accords est exercé par test_t4_2_restauration_accords.py.
     monkeypatch.setattr("app.services.consentements.preparer_restauration", lambda: events.append("accords"))
