@@ -331,9 +331,19 @@ Les données de ces modules sont sauvegardées sur cet ordinateur.
 
 Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce que je veux répondre**, puis lance la génération et relis le brouillon. La dictée est disponible quand la voix locale est active.
 
+Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier daté. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer.
+
+Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, choisis sa ligne dans la liste des brouillons de **Mémoire**. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
+
 Dans **Email**, ouvre **Configurer un compte** ou **Ajouter un compte**, choisis **Microsoft 365 et Outlook.com**, saisis l’ID d’application Entra et autorise ton compte Microsoft dans le navigateur. Sélectionne ensuite ton adresse pour lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
 
+Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette commande pour parcourir les résultats suivants. En volet étroit, l’objet et les adresses continuent sur plusieurs lignes.
+
 Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous de ce compte.
+
+Si Outlook demande une reconnexion, le sélecteur d’Agenda te donne toujours accès aux calendriers locaux et CalDAV.
+
+Dans **Pipeline > Pont Odoo**, renseigne le serveur Odoo 19 et ta clé API, recherche le client puis relis la note interne ou l’opportunité avant de confirmer l’écriture.
 
 **Générer un devis en PDF**. Ouvre **Devis et factures**, enregistre ton
 brouillon, puis repère le bouton **PDF** sur sa ligne. Les mentions manquantes
