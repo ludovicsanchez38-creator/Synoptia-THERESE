@@ -80,7 +80,9 @@ describe('P-132 : l’étape se change depuis la fiche', () => {
     });
 
     render(<CRMPanel standalone />);
-    const fiche = within(await screen.findByRole('region', { name: 'Fiche de Élodie Martin' }));
+    const regionFiche = await screen.findByRole('region', { name: 'Fiche de Élodie Martin' });
+    await waitFor(() => expect(regionFiche).toBeVisible());
+    const fiche = within(regionFiche);
     const bouton = fiche.getByRole('button', { name: 'Expliquer le score' });
     fireEvent.click(bouton);
     expect(await fiche.findByText(/95 → 105 · Motif : création de la fiche/)).toBeVisible();
