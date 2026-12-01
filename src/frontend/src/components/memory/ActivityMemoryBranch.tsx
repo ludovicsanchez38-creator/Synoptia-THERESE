@@ -10,6 +10,7 @@ import { getProject } from '../../services/api/memory';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 
 const classe = 'rounded-sm border border-border bg-surface px-3 py-2 text-sm text-text';
+const TAILLE_PAGE = 50;
 const ISSUES: Record<string, string> = { confirmee: 'Confirmée, issue non reçue', annulee: 'Annulée avant exécution',
   reussie: 'Réussie', echouee: 'Échouée', envoyee: 'Envoyée avec accusé', indeterminee: 'Issue indéterminée', annotation: 'Correction par toi' };
 function issue(trace: ActivityResponse) {
@@ -44,7 +45,7 @@ export function ActivityMemoryBranch({ notes = false }: { notes?: boolean }) {
   }), []);
   useEffect(() => {
     let actif = true; setLoading(true); setError('');
-    listActivities({ type: notes ? 'note' : 'agent_action', ...(notes ? { meeting_notes: true } : {}), skip: offset, limit: 50 })
+    listActivities({ type: notes ? 'note' : 'agent_action', ...(notes ? { meeting_notes: true } : {}), skip: offset, limit: TAILLE_PAGE + 1 })
       .then(data => { if (actif) setItems(data); })
       .catch(() => { if (actif) { setItems([]); setError('Impossible de lire tes traces. Réessaie.'); } })
       .finally(() => { if (actif) setLoading(false); });
@@ -61,7 +62,7 @@ export function ActivityMemoryBranch({ notes = false }: { notes?: boolean }) {
     <p>{notes ? 'Tes notes restent liées à leur rendez-vous.' : 'Les actions confirmées et leur issue sont conservées ici. Sans accusé, un envoi reste indéterminé.'}</p>
     {error && <p role="alert">{error} <button className={classe} onClick={() => setRevision(r => r + 1)}>Réessayer</button></p>}
     {loading ? <p role="status">Lecture de tes traces…</p> : !error && items.length === 0 ? <p>Rien de noté pour le moment.</p> : <ul className="space-y-3">
-      {items.map(t => <li key={t.id} className="space-y-2 rounded-md border border-border p-3">
+      {items.slice(0, TAILLE_PAGE).map(t => <li key={t.id} className="space-y-2 rounded-md border border-border p-3">
         <h3>{afficher(t.title)}</h3><p>{issue(t)}</p>
         <p className="text-sm text-text-muted">{new Date(t.created_at).toLocaleString('fr-FR')}</p>
         {t.conversation_id && <button className={classe} disabled={demo.enabled} onClick={() => {
@@ -86,7 +87,19 @@ export function ActivityMemoryBranch({ notes = false }: { notes?: boolean }) {
         </form>}
       </li>)}
     </ul>}
-    <div className="flex gap-2"><button className={classe} disabled={offset === 0} onClick={() => setOffset(o => Math.max(0, o - 50))}>Précédentes</button><button className={classe} disabled={items.length < 50} onClick={() => setOffset(o => o + 50)}>Suivantes</button></div>
+    <div className="flex gap-2">
+      <button className={classe} disabled={offset === 0} onClick={() => setOffset(o => Math.max(0, o - TAILLE_PAGE))}>
+        Précédentes
+      </button>
+      <button
+        className={classe}
+        disabled={items.length <= TAILLE_PAGE}
+        aria-disabled={loading || undefined}
+        onClick={() => { if (!loading) setOffset(o => o + TAILLE_PAGE); }}
+      >
+        Suivantes
+      </button>
+    </div>
     {confirmation && <Effacement onCancel={() => { setConfirmation(null); requestAnimationFrame(() => retour.current?.focus()); }} onConfirm={() => { if (!busy) void muter(() => deleteActivity(confirmation)); }} />}
   </section>;
 }
