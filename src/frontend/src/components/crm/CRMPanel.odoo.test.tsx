@@ -49,12 +49,17 @@ async function ouvrir() {
   return screen.findByRole('tabpanel', { name: 'Pont Odoo' });
 }
 
-async function choisirClient() {
+async function ouvrirRecherche() {
   const panneau = within(await ouvrir());
   fireEvent.change(panneau.getByRole('textbox', { name: 'Adresse du serveur Odoo' }), { target: { value: 'https://erp.example.test' } });
   fireEvent.change(panneau.getByLabelText('Base Odoo'), { target: { value: 'pompes' } });
   fireEvent.change(panneau.getByLabelText(/^Clé API Odoo/), { target: { value: 'cle-fictive' } });
   fireEvent.change(panneau.getByRole('textbox', { name: 'Nom ou adresse e-mail du client' }), { target: { value: 'Pompes' } });
+  return panneau;
+}
+
+async function choisirClient() {
+  const panneau = await ouvrirRecherche();
   fireEvent.click(panneau.getByRole('button', { name: 'Rechercher dans Odoo' }));
   fireEvent.click(await panneau.findByRole('button', { name: /Pompes Exemple/ }));
   expect(panneau.getByText('atelier@example.test', { exact: true, selector: 'dd' })).toBeVisible();
@@ -70,6 +75,34 @@ async function rechercherEtPreparer() {
 }
 
 describe('Pont Odoo depuis le Pipeline', () => {
+  it('rend le focus à la recherche si le navigateur l’a perdu pendant le chargement', async () => {
+    const panneau = await ouvrirRecherche();
+    const rechercher = panneau.getByRole('button', { name: 'Rechercher dans Odoo' });
+    rechercher.focus();
+    fireEvent.click(rechercher);
+    expect(rechercher).toBeDisabled();
+    // JSDOM garde le focus sur un bouton désactivé, contrairement à Chromium.
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
+    expect(document.body).toHaveFocus();
+
+    await panneau.findByRole('button', { name: /Pompes Exemple/ });
+    expect(rechercher).toHaveFocus();
+  });
+
+  it('laisse le focus à l’endroit choisi pendant la recherche', async () => {
+    const panneau = await ouvrirRecherche();
+    const rechercher = panneau.getByRole('button', { name: 'Rechercher dans Odoo' });
+    const onglet = screen.getByRole('tab', { name: 'Pont Odoo' });
+    rechercher.focus();
+    fireEvent.click(rechercher);
+    onglet.focus();
+
+    await panneau.findByRole('button', { name: /Pompes Exemple/ });
+    expect(onglet).toHaveFocus();
+  });
+
   it('affiche la fiche Odoo sélectionnée sans préparer d’écriture', async () => {
     const panneau = await choisirClient();
     expect(panneau.queryByText(fiche.ref)).toBeNull();

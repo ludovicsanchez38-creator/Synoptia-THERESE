@@ -56,6 +56,22 @@ it('répond à tous avec Reply-To, les copies et sans son propre compte', () => 
   expect(screen.getByLabelText('À')).toHaveValue('prospect@example.fr, copie@example.fr');
 });
 
+it('garde les destinataires directs relus dans le message complet pour une réponse à tous', async () => {
+  useEmailStore.getState().updateMessage('message', { body_plain: null, reply_to_emails: null, to_emails: [] });
+  getMessage.mockResolvedValue({
+    reply_to_emails: ['prospect@example.fr'],
+    to_emails: ['moi@example.fr', 'achats@example.fr'],
+    cc_emails: ['copie@example.fr'],
+    body_plain: 'Ma demande',
+  });
+  render(<Parcours />);
+
+  const repondreATous = screen.getByRole('button', { name: 'Répondre à tous' });
+  await waitFor(() => expect(repondreATous).toBeEnabled());
+  fireEvent.click(repondreATous);
+  expect(screen.getByLabelText('À')).toHaveValue('prospect@example.fr, achats@example.fr, copie@example.fr');
+});
+
 it('relit les en-têtes des anciens caches avant de permettre la réponse', async () => {
   useEmailStore.getState().updateMessage('message', { reply_to_emails: null });
   getMessage.mockResolvedValue({ reply_to_emails: ['prospect@example.fr'], body_plain: 'Ma demande' });
@@ -93,7 +109,10 @@ it('insère un modèle éditable et envoie uniquement depuis le compte explicite
   const modele = screen.getByRole('combobox', { name: 'Modèle de réponse' });
   fireEvent.change(modele, { target: { value: 'devis' } });
   expect(corps.value).not.toContain('Pour préparer votre devis');
-  fireEvent.click(screen.getByRole('button', { name: 'Insérer le modèle' }));
+  const inserer = screen.getByRole('button', { name: 'Insérer le modèle' });
+  inserer.focus();
+  fireEvent.click(inserer);
+  expect(corps).toHaveFocus();
   expect(corps.value).toContain('Pour préparer votre devis');
   expect(corps.value).toContain('Merci pour votre retour.');
   expect(corps.value).toContain('> Ma demande');

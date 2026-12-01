@@ -218,6 +218,7 @@ async def _get_provider_for_calendar(
 
 
 # B-976 : sérialise la création du calendrier local par défaut.
+# L'import ICS partage le verrou pour vérifier l'UID et écrire dans la même section.
 _CREATION_CALENDRIER_PAR_DEFAUT = asyncio.Lock()
 
 
@@ -2232,11 +2233,52 @@ def _id_evenement_importe(calendar_id: str, uid: str) -> str:
     return str(uuid.uuid5(_ESPACE_ICS, f"{calendar_id}\n{uid}"))
 
 
+async def _lire_fichier_ics(file: UploadFile, *, invitation: bool) -> list[dict[str, Any]]:
+    from app.services.import_service import InvitationICSInvalide, parse_ics
+
+    if not file.filename or not file.filename.lower().endswith(".ics"):
+        raise HTTPException(status_code=400, detail="Le fichier doit être au format .ics")
+
+    content = await file.read(1_000_001)
+    if len(content) > 1_000_000:  # 1 Mo max
+        raise HTTPException(status_code=400, detail="Fichier trop volumineux (max 1 Mo)")
+
+    try:
+        evenements: list[dict[str, Any]] = parse_ics(content, invitation=invitation)
+    except InvitationICSInvalide as e:
+        raise HTTPException(status_code=400, detail=e.message_pour_ecran) from e
+    except Exception as e:
+        logger.warning("Erreur de lecture iCalendar (%s)", type(e).__name__)
+        raise HTTPException(status_code=400, detail="Fichier ICS invalide, impossible de le lire.") from e
+    return evenements
+
+
+class ApercuInvitationICS(BaseModel):
+    summary: str
+    location: str | None
+    start: str
+    end: str
+    all_day: bool
+    recurring: bool
+
+
+@router.post("/import-ics/preview")
+async def apercu_invitation_ics(file: UploadFile = File(...)) -> ApercuInvitationICS:
+    """Lit l'invitation sans créer d'agenda ni d'événement."""
+    evenement, = await _lire_fichier_ics(file, invitation=True)
+    return ApercuInvitationICS(
+        summary=evenement["summary"][:200], location=evenement["location"],
+        start=evenement["start"], end=evenement["end"], all_day=evenement["all_day"],
+        recurring=bool(evenement["recurrence"]),
+    )
+
+
 @router.post("/import-ics")
 async def import_ics_file(
     file: UploadFile = File(..., description="Fichier .ics (calendrier)"),
     calendar_id: str | None = Query(None, description="ID du calendrier cible (auto-detect sinon)"),
     session: AsyncSession = Depends(get_session),
+    invitation: bool = Query(False, description="Import d'une invitation reçue par courriel"),
 ):
     """
     Importe des événements depuis un fichier .ics dans le calendrier local.
@@ -2244,44 +2286,37 @@ async def import_ics_file(
     Si aucun calendar_id n'est fourni, utilise le premier calendrier local
     ou en crée un ("Mon calendrier").
     """
-    from app.services.import_service import parse_ics
-
-    # Validation fichier
-    if not file.filename or not file.filename.lower().endswith(".ics"):
-        raise HTTPException(status_code=400, detail="Le fichier doit être au format .ics")
-
-    content = await file.read()
-    if len(content) > 1_000_000:  # 1 Mo max
-        raise HTTPException(status_code=400, detail="Fichier trop volumineux (max 1 Mo)")
-
-    # Parser le fichier
-    try:
-        events = parse_ics(content)
-    except Exception as e:
-        logger.error(f"Erreur parsing ICS: {e}")
-        raise HTTPException(status_code=400, detail="Fichier ICS invalide, impossible de le lire.") from e
-
+    events = await _lire_fichier_ics(file, invitation=invitation)
     if not events:
         return {"imported": 0, "message": "Aucun événement trouvé dans le fichier"}
+    async with _CREATION_CALENDRIER_PAR_DEFAUT:
+        return await _importer_evenements_ics(session, calendar_id, events, invitation=invitation)
 
+
+async def _importer_evenements_ics(
+    session: AsyncSession, calendar_id: str | None, events: list[dict[str, Any]], *, invitation: bool,
+) -> dict[str, int | str]:
     # Trouver ou créer le calendrier cible
     if calendar_id:
         cal = await session.get(Calendar, calendar_id)
         if not cal:
             raise HTTPException(status_code=404, detail="Calendrier non trouvé")
+        if invitation and cal.provider != "local":
+            raise HTTPException(400, "Choisis un agenda local pour cette invitation.")
         if cal.provider == MICROSOFT_PROVIDER:
             raise HTTPException(400, "Importe le fichier .ics dans Outlook ou choisis un agenda local.")
     else:
-        # Chercher le premier calendrier local
-        result = await session.execute(
-            select(Calendar).where(Calendar.provider == "local").limit(1)
-        )
+        nom_par_defaut = "Mon calendrier"
+        choix = select(Calendar).where(Calendar.provider == "local")
+        if invitation:
+            # Sans identifiant, l'accord porte sur le nom affiché dans l'aperçu.
+            choix = choix.where(Calendar.summary == nom_par_defaut)
+        result = await session.execute(choix.limit(1))
         cal = result.scalar_one_or_none()
         if not cal:
-            # Créer un calendrier local
             cal = Calendar(
                 id=generate_uuid(),
-                summary="Mon calendrier",
+                summary=nom_par_defaut,
                 provider="local",
                 timezone="Europe/Paris",
             )

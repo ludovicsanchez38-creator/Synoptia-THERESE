@@ -243,7 +243,7 @@ export function SectionEditor({
       // B-627 : sans section, inviter à « sélectionner une section » mentait
       // pendant la génération de la trame.
       return (
-        <div className="flex-1 min-h-0 flex items-center justify-center text-center px-6" data-testid="section-editor-empty">
+        <div className="flex-1 min-h-0 min-w-0 flex items-center justify-center text-center px-6 max-[720px]:min-h-40" data-testid="section-editor-empty">
           <div>
             <p role="status" className="text-sm text-text-muted">
               La trame est en cours de génération. Les sections à rédiger apparaîtront ici dès qu'elle sera prête.
@@ -267,7 +267,7 @@ export function SectionEditor({
     return (
       <EtatVide
         titre="Aucune section sélectionnée"
-        className="flex-1 min-h-0 flex flex-col items-center justify-center"
+        className="flex-1 min-h-0 min-w-0 flex flex-col items-center justify-center max-[720px]:min-h-40"
         data-testid="section-editor-empty"
       >
         Sélectionne une section dans la trame pour la rédiger.
@@ -328,7 +328,7 @@ export function SectionEditor({
 
   return (
     <div
-      className="flex-1 min-h-0 flex flex-col overflow-y-auto"
+      className="flex-1 min-h-0 min-w-0 flex flex-col overflow-y-auto max-[720px]:basis-auto max-[720px]:shrink-0 max-[720px]:overflow-visible"
       data-testid="section-editor"
       onFocus={(e) => {
         commandeFocalisee.current = e.target as HTMLElement;
@@ -382,7 +382,7 @@ export function SectionEditor({
       {/* Contenu : texte brut pendant le stream, markdown rendu sinon */}
       <div className="flex-1 px-5 py-4">
         <div
-          className="prose prose-invert prose-sm max-w-none"
+          className="prose prose-invert prose-sm max-w-none break-words"
           data-testid="section-content"
           ref={zoneContenuRef}
           tabIndex={-1}

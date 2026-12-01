@@ -117,7 +117,7 @@ export function PistesPanel({ pistes, onExplore, onIgnore }: PistesPanelProps) {
   if (collapsed) {
     return (
       <div
-        className="w-12 shrink-0 border-l border-border/40 flex flex-col items-center py-3"
+        className="w-12 shrink-0 border-l border-border/40 flex flex-col items-center py-3 max-[720px]:w-full max-[720px]:items-end max-[720px]:border-l-0 max-[720px]:border-t max-[720px]:px-3 max-[720px]:py-1"
         data-testid="pistes-panel-collapsed"
       >
         <Button
@@ -139,7 +139,7 @@ export function PistesPanel({ pistes, onExplore, onIgnore }: PistesPanelProps) {
   }
 
   return (
-    <div className="w-72 shrink-0 border-l border-border/40 flex flex-col overflow-y-auto" data-testid="pistes-panel">
+    <div className="w-72 shrink-0 border-l border-border/40 flex flex-col overflow-y-auto max-[720px]:w-full max-[720px]:border-l-0 max-[720px]:border-t" data-testid="pistes-panel">
       <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-border/40 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Lightbulb className="w-4 h-4 text-text-muted shrink-0" />

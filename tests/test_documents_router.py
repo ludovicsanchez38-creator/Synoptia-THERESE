@@ -114,6 +114,34 @@ class TestDocumentsCRUD:
         assert (await client.get("/api/documents")).json() == []
 
     @pytest.mark.asyncio
+    async def test_rejouer_le_plan_du_meme_fil_conserve_le_document_edite(self, client: AsyncClient):
+        async def exporter(fil: str, titres: list[str]) -> dict:
+            response = await client.post("/api/documents", json={
+                "title": "Plan · Atelier",
+                "brief": "Repères de la conversation.",
+                "plan_initial": {"conversation_id": fil, "titres": titres},
+            })
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        titres = ["Bilan de pression", "Comparaison des courbes"]
+        document = await exporter("fil-atelier", titres)
+        url = f"/api/documents/{document['id']}"
+        section = (await client.get(url)).json()["sections"][0]
+        edition = await client.patch(f"/api/documents/sections/{section['id']}", json={"title": "Bilan relu"})
+        assert edition.status_code == 200, edition.text
+
+        reprise = await exporter("fil-atelier", titres)
+        assert reprise["id"] == document["id"]
+        assert (await client.get(url)).json()["sections"][0]["title"] == "Bilan relu"
+        assert len((await client.get("/api/documents")).json()) == 1
+
+        autre_fil = await exporter("fil-voisin", titres)
+        nouvelles_demandes = await exporter("fil-atelier", [*titres, "Consigner les mesures"])
+        assert len({document["id"], autre_fil["id"], nouvelles_demandes["id"]}) == 3
+        assert nouvelles_demandes["sections_total"] == 3
+
+    @pytest.mark.asyncio
     async def test_list_documents_empty(self, client: AsyncClient):
         """GET /api/documents retourne une liste vide au départ."""
         response = await client.get("/api/documents")

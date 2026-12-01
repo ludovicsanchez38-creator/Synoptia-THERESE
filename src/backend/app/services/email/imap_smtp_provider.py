@@ -32,7 +32,7 @@ from app.services.email.base_provider import (
     SendEmailRequest,
 )
 from app.services.html_sanitizer import sanitize_html
-from imap_tools import AND, OR, MailBox, MailMessage, MailMessageFlags
+from imap_tools import AND, OR, MailAttachment, MailBox, MailMessage, MailMessageFlags
 from imap_tools.folder import FolderInfo
 
 logger = logging.getLogger(__name__)
@@ -82,6 +82,23 @@ class _BoiteAvecDateInterne(MailBox):
         self, uid_list: Sequence[str], message_parts: str, reverse: bool, bulk: int,
     ) -> Iterator[list[bytes | tuple[bytes, bytes]]]:
         return super()._fetch_in_bulk(uid_list, message_parts.removesuffix(")") + " INTERNALDATE)", reverse, bulk)
+
+
+def _pieces_du_courriel(msg: MailMessage) -> Iterator[MailAttachment]:
+    # Les identifiants IMAP sont des positions. Les invitations sans nom ni
+    # Content-ID viennent après les pièces que la bibliothèque indexe déjà.
+    yield from msg.attachments
+    courriel = getattr(msg, "obj", None)
+    if courriel is not None:
+        for part in courriel.walk():
+            if part.get_content_type() == "text/calendar" and not part.get_filename() and part.get("Content-ID") is None:
+                yield MailAttachment(part)
+
+
+def _nom_piece_imap(piece: MailAttachment) -> str:
+    if not piece.filename and piece.content_type == "text/calendar":
+        return "invitation.ics"
+    return piece.filename
 
 
 def _smtp_security_hint(port: int, use_starttls: bool) -> str | None:
@@ -970,10 +987,10 @@ class ImapSmtpProvider(EmailProvider):
         def _sync_fetch():
             with self._connect_mailbox(initial_folder=dossier, timeout=IMAP_CONNECT_TIMEOUT) as mailbox:
                 for msg in mailbox.fetch(AND(uid=uid), mark_seen=False):
-                    for idx, att in enumerate(msg.attachments):
+                    for idx, att in enumerate(_pieces_du_courriel(msg)):
                         if str(idx) == attachment_id:
                             return EmailAttachmentDTO(
-                                filename=att.filename,
+                                filename=_nom_piece_imap(att),
                                 content_type=att.content_type,
                                 size=len(att.payload),
                                 content=att.payload,
@@ -1090,24 +1107,16 @@ class ImapSmtpProvider(EmailProvider):
         if isinstance(valeurs, str):
             valeurs = [valeurs]
         reply_to = [adresse for _, adresse in getaddresses(valeurs) if adresse]
-        attachments = []
-        if include_attachments:
-            for idx, att in enumerate(msg.attachments):
-                attachments.append(EmailAttachmentDTO(
-                    filename=att.filename,
-                    content_type=att.content_type,
-                    size=len(att.payload),
-                    content=att.payload,
-                    attachment_id=str(idx),
-                ))
-        else:
-            for idx, att in enumerate(msg.attachments):
-                attachments.append(EmailAttachmentDTO(
-                    filename=att.filename,
-                    content_type=att.content_type,
-                    size=len(att.payload),
-                    attachment_id=str(idx),
-                ))
+        attachments = [
+            EmailAttachmentDTO(
+                filename=_nom_piece_imap(att),
+                content_type=att.content_type,
+                size=len(att.payload),
+                content=att.payload if include_attachments else None,
+                attachment_id=str(idx),
+            )
+            for idx, att in enumerate(_pieces_du_courriel(msg))
+        ]
 
         return EmailMessageDTO(
             id=self._identifiant(folder, msg.uid or ""),
@@ -1125,8 +1134,8 @@ class ImapSmtpProvider(EmailProvider):
             # Défense en profondeur : sanitisé aussi ici (cf gmail_service.py
             # format_message_for_storage, même politique nh3).
             body_html=sanitize_html(msg.html) if msg.html else msg.html,
-            has_attachments=len(msg.attachments) > 0,
-            attachment_count=len(msg.attachments),
+            has_attachments=bool(attachments),
+            attachment_count=len(attachments),
             attachments=attachments,
             labels=[],  # IMAP uses folders, not labels
             size_bytes=0,  # Not easily available in imap-tools

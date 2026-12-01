@@ -7,6 +7,7 @@ vi.mock('../../services/api', async original => ({ ...(await original<typeof imp
 it('remplace le brouillon sauvegardé seulement au geste de sauvegarde et ne persiste pas son corps', async () => {
   useEmailStore.getState().clearDraft();
   useEmailStore.setState({ currentAccountId: 'compte', editingDraftId: 'brouillon-source', isComposing: true,
+    accounts: [{ id: 'compte', email: 'commercial@example.test', provider: 'imap', scopes: [], created_at: '', last_sync: null }],
     draftRecipients: ['fictif@example.test'], draftSubject: 'Objet fictif', draftBody: 'SENTINELLE_R5_COMPOSEUR' });
   render(<EmailCompose />);
   expect(api.createDraft).not.toHaveBeenCalled();

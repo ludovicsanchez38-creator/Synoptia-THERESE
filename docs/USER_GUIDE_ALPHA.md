@@ -104,7 +104,9 @@ Dans le chat, saisis **/crm** et valide la suggestion pour ouvrir le Pipeline sa
 
 Dès que deux demandes ou plus sont chargées dans la conversation, ouvre **Plan** pour revenir à l’une d’elles. **Charger les messages plus anciens** ajoute les repères précédents.
 
-Dans **Plan**, choisis **Exporter dans Documents** pour créer une trame éditable comprenant aussi les demandes anciennes. **Ouvrir dans Documents** affiche le document créé.
+Dans une conversation enregistrée, ouvre **Plan**, puis choisis **Exporter dans Documents**. Le document contient une section par demande, dans l’ordre du fil, y compris pour les demandes anciennes. Le titre de chaque section reprend le début de la demande. Clique sur **Ouvrir dans Documents** pour modifier la trame.
+
+Si l’export ne se confirme pas, relance-le depuis le plan. THÉRÈSE retrouve le document déjà créé pour les mêmes repères du fil. Dans Documents, en fenêtre étroite, sélectionne une section dans la trame puis fais défiler vers l’éditeur et **Pistes**.
 
 En fenêtre étroite, le titre de la conversation s’affiche sur plusieurs lignes si nécessaire.
 
@@ -338,13 +340,13 @@ Dans le composeur, **Joindre des fichiers** accepte jusqu’à 25 Mo au total. L
 
 Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce que je veux répondre**, puis lance la génération et relis le brouillon. La dictée est disponible quand la voix locale est active.
 
-Dans une réponse, choisis le compte d’envoi parmi tes comptes connectés, insère un modèle si besoin, puis vérifie l’adresse et le message avant de confirmer l’envoi.
+Dans **Email**, ouvre un message et clique sur **Répondre**. Dans **Compte d’envoi**, choisis l’adresse du compte connecté qui doit répondre. Tu peux choisir un **Modèle de réponse**, puis cliquer sur **Insérer le modèle** et modifier aussitôt le texte dans le brouillon. Clique sur **Envoyer**, relis l’adresse d’envoi, les destinataires et le message, puis clique sur **Confirmer et envoyer**. Avec **Répondre à tous**, vérifie aussi les personnes en copie.
 
 Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer. En fenêtre étroite, le message s’ouvre sur toute la largeur. Revenir à la liste replace le focus du clavier sur le message que tu lisais, ou sur la recherche s’il a disparu.
 
 Dans **Email**, ouvre **Suggestions de tri** et choisis les boîtes à comparer. Relis le motif et le compte d’envoi avant de valider la priorité ou de préparer une réponse. Attends la confirmation de la priorité avant de fermer les suggestions.
 
-Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Mémoire > Brouillons en cours** et choisis la ligne de la bonne boîte. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
+Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Mémoire > Brouillons en cours** et choisis la ligne de la bonne boîte. Vérifie l’adresse du compte dans la confirmation avant d’envoyer. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
 
 Quand tu reviens de la vue Email à la carte **Messages reçus**, la carte affiche la boîte que tu as sélectionnée.
 
@@ -356,6 +358,8 @@ Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette c
 
 Si une mise à la corbeille est refusée, le message reste dans la boîte. Pour un compte Gmail expiré, **Email** propose de reconnecter le compte concerné. Si THÉRÈSE attend l’accès au trousseau, autorise-le dans ton système, puis relance le moteur local ou réessaie l’ajout de ton compte IMAP.
 
+Dans **Email**, ouvre un message contenant une invitation iCalendar (.ics). Dans **Pièces jointes**, clique sur **Voir l’invitation**. Vérifie le rendez-vous et ses horaires, choisis dans **Agenda local** si plusieurs agendas sont proposés, puis clique sur **Ajouter à l’agenda**. En l’absence d’agenda local, l’ajout crée **Mon calendrier**. THÉRÈSE affiche un message si l’agenda local ne peut pas conserver les horaires, par exemple pour une série horaire dans un autre fuseau que celui de Paris.
+
 Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous ponctuels. Pour modifier une série, ouvre Outlook.
 
 Dans **Agenda**, active **Échéances et relances** pour les voir avec tes rendez-vous. Ouvre une entrée pour retrouver sa tâche, sa relance ou sa fiche d’origine.
@@ -364,9 +368,11 @@ Si Outlook demande une reconnexion, le sélecteur d’Agenda te donne toujours a
 
 Si Google Calendar demande une reconnexion, suis la demande du compte concerné. Les erreurs des calendriers locaux, CalDAV et Outlook gardent leur propre message.
 
-Dans **Pipeline > Pont Odoo**, renseigne l’adresse HTTPS du serveur Odoo 19, la base si nécessaire et ta clé API. Recherche le client, choisis sa fiche et clique sur **Relire avant envoi**. Vérifie la destination et le contenu avant de cliquer sur **Confirmer l’envoi à Odoo**. Odoo peut notifier les abonnés internes de la fiche pour une note interne.
+Dans **Pipeline > Pont Odoo**, renseigne l’adresse HTTPS de ton serveur Odoo 19 avec accès à l’API externe, ta clé API et la base si nécessaire. Clique sur **Rechercher dans Odoo**, sélectionne le client, puis clique sur **Consulter la fiche Odoo**. La fiche est en lecture seule. Elle affiche les coordonnées et, si Odoo les a renseignés, l’entreprise, la fonction, la référence et l’adresse postale.
 
-Dans **Pont Odoo**, sélectionne un résultat de recherche puis choisis **Consulter la fiche Odoo** pour lire ses coordonnées et son adresse.
+Quand le bouton **Rechercher dans Odoo** a le focus, appuie sur **Tab** pour atteindre le premier résultat dès qu’il est affiché.
+
+Pour ajouter une note ou une opportunité, choisis le type dans **Écriture à préparer**, saisis le texte, puis clique sur **Relire avant envoi**. Vérifie le serveur, le client et le contenu avant de cliquer sur **Confirmer l’envoi à Odoo**. Odoo peut notifier les abonnés internes de la fiche quand tu ajoutes une note.
 
 **Générer un devis en PDF**. Ouvre **Devis et factures**, enregistre ton
 brouillon, puis repère le bouton **PDF** sur sa ligne. Les mentions manquantes

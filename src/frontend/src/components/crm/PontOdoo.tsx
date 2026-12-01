@@ -31,6 +31,7 @@ export function PontOdoo() {
   const titreApercu = useRef<HTMLHeadingElement>(null);
   const titreFiche = useRef<HTMLHeadingElement>(null);
   const statut = useRef<HTMLDivElement>(null);
+  const origineRecherche = useRef<HTMLElement | null>(null);
   const occupe = useRef(false);
   const [destination, setDestination] = useState<DestinationOdoo>({ serveur: '', base: '' });
   const [cle, setCle] = useState('');
@@ -56,6 +57,14 @@ export function PontOdoo() {
   useEffect(() => {
     if (resultat || erreur) statut.current?.focus();
   }, [resultat, erreur]);
+
+  useEffect(() => {
+    if (phase) return;
+    const origine = origineRecherche.current;
+    origineRecherche.current = null;
+    // Le fieldset désactivé peut renvoyer le focus au body pendant la requête.
+    if (clients && document.activeElement === document.body) origine?.focus();
+  }, [clients, phase]);
 
   const effacerRecherche = () => {
     setClients(null);
@@ -89,7 +98,10 @@ export function PontOdoo() {
 
   const rechercher = (event: FormEvent) => {
     event.preventDefault();
+    const formulaire = event.currentTarget;
     void executer('recherche', async () => {
+      const actif = document.activeElement;
+      origineRecherche.current = actif instanceof HTMLElement && formulaire.contains(actif) ? actif : null;
       setClient(null);
       setClients(null);
       setFiche(null);

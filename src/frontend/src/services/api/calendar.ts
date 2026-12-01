@@ -4,7 +4,7 @@
  * Agendas, événements et synchronisation.
  */
 
-import { API_BASE, apiFetch } from './core';
+import { API_BASE, ApiError, apiFetch } from './core';
 
 export interface Calendar {
   id: string;
@@ -264,16 +264,50 @@ export async function getCalendarSyncStatus(accountId: string): Promise<any> {
   return response.json();
 }
 
-export async function importICSFile(file: File, calendarId?: string): Promise<{ imported: number; skipped: number; message: string }> {
+interface ResultatImportICS {
+  imported: number;
+  skipped?: number;
+  calendar_name?: string;
+  message: string;
+}
+
+export interface ApercuInvitationICS {
+  summary: string;
+  location: string | null;
+  start: string;
+  end: string;
+  all_day: boolean;
+  recurring: boolean;
+}
+
+async function envoyerICS<T>(chemin: string, file: File, signal?: AbortSignal): Promise<T> {
   const formData = new FormData();
   formData.append('file', file);
-  const params = calendarId ? `?calendar_id=${encodeURIComponent(calendarId)}` : '';
-  const response = await apiFetch(`${API_BASE}/api/calendar/import-ics${params}`, {
+  const response = await apiFetch(`${API_BASE}/api/calendar/import-ics${chemin}`, {
     method: 'POST',
     body: formData,
+    signal,
   });
-  if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || d.message || `Erreur ${response.status}`); }
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new ApiError(response.status, response.statusText, data?.detail || data?.message || `Erreur ${response.status}`);
+  }
   return response.json();
+}
+
+export function importICSFile(file: File, calendarId?: string): Promise<ResultatImportICS> {
+  const params = calendarId ? `?calendar_id=${encodeURIComponent(calendarId)}` : '';
+  return envoyerICS(params, file);
+}
+
+export function apercuInvitationICS(file: File, signal: AbortSignal): Promise<ApercuInvitationICS> {
+  return envoyerICS('/preview', file, signal);
+}
+
+export function importerInvitationICS(file: File, calendarId?: string): Promise<ResultatImportICS> {
+  const params = new URLSearchParams({ invitation: 'true' });
+  if (calendarId) params.set('calendar_id', calendarId);
+  return envoyerICS(`?${params}`, file);
 }
 
 // Export ICS

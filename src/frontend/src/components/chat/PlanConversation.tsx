@@ -73,7 +73,7 @@ export function PlanConversation({ id, ouvert, conversation, demandes, allerAuMe
           title: `Plan · ${conversation.title}`,
           brief: 'Repères de la conversation, dans l’ordre des demandes.',
           project_id: conversation.projectId,
-          plan_initial: { export_id: crypto.randomUUID(), titres },
+          plan_initial: { conversation_id: conversation.id, titres },
         };
       }
       if (useDemoStore.getState().enabled) return;
