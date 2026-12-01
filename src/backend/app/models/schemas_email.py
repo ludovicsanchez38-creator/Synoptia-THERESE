@@ -105,6 +105,7 @@ class SendEmailRequest(BaseModel):
     """Send email request."""
 
     ai_generation_id: str | None = Field(default=None, max_length=64)
+    ai_generation_source_account_id: str | None = Field(default=None, max_length=64)
     to: list[str]
     subject: str
     body: str

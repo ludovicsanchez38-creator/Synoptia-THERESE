@@ -333,7 +333,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         setCurrentAccount(compteId);
         startComposing(
           destinatairesDeReponse(message), `Re: ${message.subject || ''}`,
-          citerPourReponse(message), message.reply_to_emails ?? [],
+          citerPourReponse(message), message.reply_to_emails ?? [], undefined, compteId,
         );
         setTriMultiBoitesOuvert(false);
       }} />

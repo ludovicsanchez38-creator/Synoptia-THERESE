@@ -5,8 +5,18 @@ Request/Response models pour l'atelier documentaire.
 """
 
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import UUID4, BaseModel, Field, StringConstraints
+
+TitreDeRepere = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+class PlanInitial(BaseModel):
+    """Repères ordonnés et identifiant conservé lors d'un nouvel essai."""
+
+    export_id: UUID4
+    titres: list[TitreDeRepere] = Field(min_length=1)
 
 
 class DocumentCreate(BaseModel):
@@ -16,6 +26,7 @@ class DocumentCreate(BaseModel):
     brief: str
     project_id: str | None = None
     contact_id: str | None = None
+    plan_initial: PlanInitial | None = None
 
 
 class DocumentResponse(BaseModel):

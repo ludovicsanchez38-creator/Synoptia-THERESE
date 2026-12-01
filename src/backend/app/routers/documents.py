@@ -56,8 +56,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import col, select
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -192,7 +193,7 @@ async def create_document(
     payload: DocumentCreate,
     session: AsyncSession = Depends(get_session),
 ) -> DocumentResponse:
-    """Crée un nouveau document, vide de toute section."""
+    """Crée un document, éventuellement avec ses sections initiales."""
     # B-561 (05/09/2026) : un document naissait rattaché à un projet ou un
     # contact inexistant. Les tâches vérifient déjà leur projet : même devoir.
     if payload.project_id and await session.get(Project, payload.project_id) is None:
@@ -205,6 +206,33 @@ async def create_document(
         project_id=payload.project_id,
         contact_id=payload.contact_id,
     )
+    plan = payload.plan_initial
+    if plan is not None:
+        document.id = f"plan-{plan.export_id}"
+        # Le document et ses sections deviennent visibles au même commit. Le
+        # même identifiant rend un nouvel essai sans effet sur la trame existante.
+        resultat = await session.execute(
+            insert(Document).values(**document.model_dump())
+            .on_conflict_do_nothing(index_elements=["id"])
+            .returning(col(Document.id))
+        )
+        if resultat.scalar_one_or_none() is None:
+            await session.rollback()
+            existant = await _get_document_or_404(session, document.id)
+            compte = await session.execute(
+                select(func.count(), func.count().filter(col(DocumentSection.status) == "validee"))
+                .select_from(DocumentSection)
+                .where(col(DocumentSection.document_id) == document.id)
+            )
+            total, validees = compte.one()
+            return _document_to_response(existant, total, validees)
+        session.add_all(
+            DocumentSection(document_id=document.id, title=titre, order=float(rang))
+            for rang, titre in enumerate(plan.titres)
+        )
+        await session.commit()
+        return _document_to_response(document, len(plan.titres), 0)
+
     session.add(document)
     await session.commit()
     await session.refresh(document)

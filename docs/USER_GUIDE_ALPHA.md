@@ -104,6 +104,8 @@ Dans le chat, saisis **/crm** et valide la suggestion pour ouvrir le Pipeline sa
 
 Dès que deux demandes ou plus sont chargées dans la conversation, ouvre **Plan** pour revenir à l’une d’elles. **Charger les messages plus anciens** ajoute les repères précédents.
 
+Dans **Plan**, choisis **Exporter dans Documents** pour créer une trame éditable comprenant aussi les demandes anciennes. **Ouvrir dans Documents** affiche le document créé.
+
 En fenêtre étroite, le titre de la conversation s’affiche sur plusieurs lignes si nécessaire.
 
 Dans une conversation liée à un projet doté d’un dossier local, choisis **Analyser le dossier du projet**. Relis la liste des fichiers lus et ignorés ainsi que le modèle destinataire, puis confirme l’envoi. La réponse peut citer les fichiers utilisés. Si tu annules l’aperçu au clavier, le focus revient à **Analyser le dossier du projet**. Si le service d’analyse est indisponible, ton brouillon reste dans le champ de saisie.
@@ -336,6 +338,8 @@ Dans le composeur, **Joindre des fichiers** accepte jusqu’à 25 Mo au total. L
 
 Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce que je veux répondre**, puis lance la génération et relis le brouillon. La dictée est disponible quand la voix locale est active.
 
+Dans une réponse, choisis le compte d’envoi parmi tes comptes connectés, insère un modèle si besoin, puis vérifie l’adresse et le message avant de confirmer l’envoi.
+
 Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer. En fenêtre étroite, le message s’ouvre sur toute la largeur. Revenir à la liste replace le focus du clavier sur le message que tu lisais, ou sur la recherche s’il a disparu.
 
 Dans **Email**, ouvre **Suggestions de tri** et choisis les boîtes à comparer. Relis le motif et le compte d’envoi avant de valider la priorité ou de préparer une réponse. Attends la confirmation de la priorité avant de fermer les suggestions.
@@ -361,6 +365,8 @@ Si Outlook demande une reconnexion, le sélecteur d’Agenda te donne toujours a
 Si Google Calendar demande une reconnexion, suis la demande du compte concerné. Les erreurs des calendriers locaux, CalDAV et Outlook gardent leur propre message.
 
 Dans **Pipeline > Pont Odoo**, renseigne l’adresse HTTPS du serveur Odoo 19, la base si nécessaire et ta clé API. Recherche le client, choisis sa fiche et clique sur **Relire avant envoi**. Vérifie la destination et le contenu avant de cliquer sur **Confirmer l’envoi à Odoo**. Odoo peut notifier les abonnés internes de la fiche pour une note interne.
+
+Dans **Pont Odoo**, sélectionne un résultat de recherche puis choisis **Consulter la fiche Odoo** pour lire ses coordonnées et son adresse.
 
 **Générer un devis en PDF**. Ouvre **Devis et factures**, enregistre ton
 brouillon, puis repère le bouton **PDF** sur sa ligne. Les mentions manquantes

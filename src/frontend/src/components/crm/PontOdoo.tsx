@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../../services/api/core';
 import {
-  annulerEcritureOdoo, chercherClientsOdoo, confirmerEcritureOdoo, preparerEcritureOdoo,
-  type ApercuOdoo, type ClientOdoo, type DestinationOdoo, type NatureEcritureOdoo,
+  annulerEcritureOdoo, chercherClientsOdoo, confirmerEcritureOdoo, consulterClientOdoo, preparerEcritureOdoo,
+  type ApercuOdoo, type ClientOdoo, type DestinationOdoo, type FicheClientOdoo, type NatureEcritureOdoo,
 } from '../../services/api/odoo';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
@@ -18,6 +18,7 @@ const natures: { value: NatureEcritureOdoo; label: string }[] = [
 
 const messagesAttente = {
   recherche: 'Recherche des clients dans Odoo…',
+  consultation: 'Lecture de la fiche dans Odoo…',
   apercu: 'Vérification de la fiche dans Odoo…',
   annulation: 'Annulation de l’aperçu…',
   envoi: 'Écriture dans Odoo…',
@@ -28,6 +29,7 @@ type Phase = keyof typeof messagesAttente;
 export function PontOdoo() {
   const id = useId();
   const titreApercu = useRef<HTMLHeadingElement>(null);
+  const titreFiche = useRef<HTMLHeadingElement>(null);
   const statut = useRef<HTMLDivElement>(null);
   const occupe = useRef(false);
   const [destination, setDestination] = useState<DestinationOdoo>({ serveur: '', base: '' });
@@ -35,6 +37,7 @@ export function PontOdoo() {
   const [recherche, setRecherche] = useState('');
   const [clients, setClients] = useState<ClientOdoo[] | null>(null);
   const [client, setClient] = useState<ClientOdoo | null>(null);
+  const [fiche, setFiche] = useState<FicheClientOdoo | null>(null);
   const [nature, setNature] = useState<NatureEcritureOdoo>('note');
   const [texte, setTexte] = useState('');
   const [apercu, setApercu] = useState<ApercuOdoo | null>(null);
@@ -47,12 +50,17 @@ export function PontOdoo() {
   }, [apercu]);
 
   useEffect(() => {
+    if (fiche) titreFiche.current?.focus();
+  }, [fiche]);
+
+  useEffect(() => {
     if (resultat || erreur) statut.current?.focus();
   }, [resultat, erreur]);
 
   const effacerRecherche = () => {
     setClients(null);
     setClient(null);
+    setFiche(null);
     setErreur('');
     setResultat('');
   };
@@ -84,7 +92,16 @@ export function PontOdoo() {
     void executer('recherche', async () => {
       setClient(null);
       setClients(null);
+      setFiche(null);
       setClients(await chercherClientsOdoo(destination, cle, recherche));
+    });
+  };
+
+  const consulter = () => {
+    if (!client) return;
+    void executer('consultation', async () => {
+      setFiche(null);
+      setFiche(await consulterClientOdoo(destination, cle, client.id));
     });
   };
 
@@ -119,6 +136,14 @@ export function PontOdoo() {
       setResultat('Envoi annulé.');
     });
   };
+
+  const coordonnees = fiche ?? client;
+  const details = fiche ? [
+    { libelle: 'Entreprise', valeur: fiche.commercial_company_name },
+    { libelle: 'Fonction', valeur: fiche.function },
+    { libelle: 'Référence client', valeur: fiche.ref },
+    { libelle: 'Adresse postale', valeur: fiche.contact_address },
+  ].filter(champ => champ.valeur?.trim()) : [];
 
   return (
     <div className="max-w-3xl space-y-4">
@@ -174,16 +199,17 @@ export function PontOdoo() {
             <legend className="mb-2 text-sm font-semibold">Choisir une fiche client</legend>
             {clients.length === 20 && <p className="mb-2 text-sm text-text-muted">20 résultats affichés. Affine ta recherche si besoin.</p>}
             <ul className="max-h-44 space-y-1 overflow-y-auto">
-              {clients.map(fiche => (
-                <li key={fiche.id}>
-                  <Button type="button" variant={client?.id === fiche.id ? 'primary' : 'secondary'}
+              {clients.map(resultatClient => (
+                <li key={resultatClient.id}>
+                  <Button type="button" variant={client?.id === resultatClient.id ? 'primary' : 'secondary'}
                     className="h-auto min-h-9 w-full justify-start py-1.5 text-left [overflow-wrap:anywhere]"
-                    aria-pressed={client?.id === fiche.id} onClick={() => {
-                      setClient(fiche);
+                    aria-pressed={client?.id === resultatClient.id} onClick={() => {
+                      setClient(resultatClient);
+                      setFiche(null);
                       setResultat('');
                       setErreur('');
                     }}>
-                    {fiche.name} (n°{fiche.id}){fiche.email && ` · ${fiche.email}`}
+                    {resultatClient.name} (n°{resultatClient.id}){resultatClient.email && ` · ${resultatClient.email}`}
                   </Button>
                 </li>
               ))}
@@ -191,14 +217,28 @@ export function PontOdoo() {
           </fieldset>
         )}
 
-        {client && !apercu && (
-          <section className="space-y-3 rounded-md border border-border p-3 [overflow-wrap:anywhere]">
-            <h3 className="font-semibold">{client.name} (n°{client.id})</h3>
-            <dl className="grid gap-2 text-sm sm:grid-cols-2">
-              <div><dt className="text-text-muted">Adresse e-mail</dt><dd>{client.email || 'Non renseignée'}</dd></div>
-              <div><dt className="text-text-muted">Téléphone</dt><dd>{client.phone || 'Non renseigné'}</dd></div>
-            </dl>
-            <form onSubmit={preparer}>
+        {coordonnees && !apercu && (
+          <div className="space-y-3 rounded-md border border-border p-3 [overflow-wrap:anywhere]">
+            <Button type="button" variant="secondary" disabled={!!phase} onClick={consulter}>
+              Consulter la fiche Odoo
+            </Button>
+            <section aria-labelledby={`${id}-fiche`} className="space-y-2">
+              <h3 id={`${id}-fiche`} ref={titreFiche} tabIndex={fiche ? -1 : undefined} className="font-semibold">
+                {fiche ? 'Fiche Odoo en lecture seule' : `${coordonnees.name} (n°${coordonnees.id})`}
+              </h3>
+              {fiche && <p className="text-sm">{fiche.name} (n°{fiche.id})</p>}
+              <dl className="grid gap-2 text-sm sm:grid-cols-2">
+                <div><dt className="text-text-muted">Adresse e-mail</dt><dd>{coordonnees.email || 'Non renseignée'}</dd></div>
+                <div><dt className="text-text-muted">Téléphone</dt><dd>{coordonnees.phone || 'Non renseigné'}</dd></div>
+                {details.map(({ libelle, valeur }) => (
+                  <div key={libelle}>
+                    <dt className="text-text-muted">{libelle}</dt>
+                    <dd className="whitespace-pre-line">{valeur}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+            <form onSubmit={preparer} className="border-t border-border pt-3">
               <fieldset disabled={!!phase} className="min-w-0 space-y-3">
                 <FormField htmlFor={`${id}-nature`} label="Écriture à préparer">
                   <Select id={`${id}-nature`} options={natures} value={nature} onChange={event => {
@@ -221,7 +261,7 @@ export function PontOdoo() {
                 <Button type="submit" disabled={!texte.trim()}>Relire avant envoi</Button>
               </fieldset>
             </form>
-          </section>
+          </div>
         )}
       </div>
 

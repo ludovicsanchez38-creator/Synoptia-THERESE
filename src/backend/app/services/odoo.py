@@ -1,7 +1,7 @@
 """Client du pont Odoo 19. Les seuls appels distants sont ceux du parcours CRM."""
 
 import asyncio
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 
 import httpx
 from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter, ValidationError
@@ -9,6 +9,7 @@ from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter, ValidationE
 NatureEcriture = Literal["note", "opportunite"]
 IdentifiantOdoo = Annotated[int, Field(strict=True, gt=0)]
 _champs_client = ["name", "email", "phone"]
+_champs_fiche = [*_champs_client, "commercial_company_name", "function", "ref", "contact_address"]
 _clients_odoo = TypeAdapter(list[dict[str, Any]])
 _identifiants_odoo = TypeAdapter(list[IdentifiantOdoo])
 
@@ -32,6 +33,16 @@ class ClientOdoo(BaseModel):
     phone: TexteFacultatif = None
 
 
+class FicheClientOdoo(ClientOdoo):
+    commercial_company_name: TexteFacultatif = None
+    function: TexteFacultatif = None
+    ref: TexteFacultatif = None
+    contact_address: TexteFacultatif = None
+
+
+_Client = TypeVar("_Client", bound=ClientOdoo)
+
+
 class ErreurOdoo(Exception):
     def __init__(self, statut: int, message: str) -> None:
         super().__init__(message)
@@ -47,22 +58,31 @@ class PontOdoo:
 
     async def chercher_clients(self, recherche: str) -> list[ClientOdoo]:
         return await self._lire_clients(
-            ["|", ["name", "ilike", recherche], ["email", "ilike", recherche]], limite=20,
+            ["|", ["name", "ilike", recherche], ["email", "ilike", recherche]],
+            ClientOdoo, _champs_client, limite=20,
         )
 
     async def lire_client(self, client_id: int) -> ClientOdoo:
-        fiches = await self._lire_clients([["id", "=", client_id]], limite=1)
+        return await self._lire_client(client_id, ClientOdoo, _champs_client)
+
+    async def consulter_client(self, client_id: int) -> FicheClientOdoo:
+        return await self._lire_client(client_id, FicheClientOdoo, _champs_fiche)
+
+    async def _lire_client(self, client_id: int, modele: type[_Client], champs: list[str]) -> _Client:
+        fiches = await self._lire_clients([["id", "=", client_id]], modele, champs, limite=1)
         if not fiches or fiches[0].id != client_id:
             raise ErreurOdoo(404, "Cette fiche client n’est plus disponible dans Odoo.")
         return fiches[0]
 
-    async def _lire_clients(self, domaine: list[Any], *, limite: int) -> list[ClientOdoo]:
+    async def _lire_clients(
+        self, domaine: list[Any], modele: type[_Client], champs: list[str], *, limite: int,
+    ) -> list[_Client]:
         resultat = await self._appeler("res.partner/search_read", {
-            "domain": domaine, "fields": _champs_client, "limit": limite, "order": "name, id",
+            "domain": domaine, "fields": champs, "limit": limite, "order": "name, id",
         })
         try:
             return [
-                ClientOdoo.model_validate({
+                modele.model_validate({
                     **fiche,
                     "name": fiche.get("name") or f"Contact Odoo n°{fiche.get('id')}",
                 })

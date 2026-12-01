@@ -67,6 +67,7 @@ export interface DocumentCreateRequest {
   brief: string;
   project_id?: string | null;
   contact_id?: string | null;
+  plan_initial?: { export_id: string; titres: string[] };
 }
 
 export interface SectionCreateRequest {

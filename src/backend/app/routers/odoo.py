@@ -1,4 +1,4 @@
-"""Recherche Odoo et confirmation à usage unique d’une écriture préparée."""
+"""Recherche et consultation Odoo, et confirmation à usage unique d’une écriture préparée."""
 
 import asyncio
 import hashlib
@@ -8,7 +8,14 @@ from secrets import compare_digest, token_urlsafe
 from typing import Annotated, Self
 
 import httpx
-from app.services.odoo import ClientOdoo, ErreurOdoo, IdentifiantOdoo, NatureEcriture, PontOdoo
+from app.services.odoo import (
+    ClientOdoo,
+    ErreurOdoo,
+    FicheClientOdoo,
+    IdentifiantOdoo,
+    NatureEcriture,
+    PontOdoo,
+)
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -40,8 +47,11 @@ class RechercheOdoo(DestinationOdoo):
     recherche: str = Field(min_length=2, max_length=120)
 
 
-class PreparationOdoo(DestinationOdoo):
+class ConsultationOdoo(DestinationOdoo):
     client_id: IdentifiantOdoo
+
+
+class PreparationOdoo(ConsultationOdoo):
     nature: NatureEcriture
     texte: str = Field(min_length=1, max_length=12000)
 
@@ -118,6 +128,17 @@ async def chercher_clients(
     except ErreurOdoo as erreur:
         raise HTTPException(erreur.statut, str(erreur)) from None
     return clients
+
+
+@router.post("/fiche")
+async def consulter_client(
+    demande: ConsultationOdoo, authorization: _entete_cle = None,
+) -> FicheClientOdoo:
+    pont = PontOdoo(demande.serveur, demande.base, _cle_odoo(authorization))
+    try:
+        return await pont.consulter_client(demande.client_id)
+    except ErreurOdoo as erreur:
+        raise HTTPException(erreur.statut, str(erreur)) from None
 
 
 @router.post("/apercus")

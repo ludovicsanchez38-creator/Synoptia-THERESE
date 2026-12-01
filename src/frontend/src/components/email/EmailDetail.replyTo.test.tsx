@@ -1,23 +1,27 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useEmailStore } from '../../stores/emailStore';
 import { EmailDetail } from './EmailDetail';
 import { EmailCompose } from './EmailCompose';
 import { PrototypeExternalActionConfirmationProvider } from '../app/ExternalActionConfirmation';
 
-const { send, getMessage } = vi.hoisted(() => ({ send: vi.fn(), getMessage: vi.fn() }));
-vi.mock('../../services/api', () => ({ sendEmail: send, getEmailMessage: getMessage }));
+const { send, getMessage, createDraft } = vi.hoisted(() => ({ send: vi.fn(), getMessage: vi.fn(), createDraft: vi.fn() }));
+vi.mock('../../services/api', () => ({ sendEmail: send, getEmailMessage: getMessage, createDraft }));
 vi.mock('./ResponseGeneratorModal', () => ({ ResponseGeneratorModal: () => null }));
 vi.mock('./EmailPriorityBadge', () => ({ EmailPriorityBadge: () => null }));
 
-function Parcours() {
+function Parcours({ confirmationCommune = true }: { confirmationCommune?: boolean }) {
   const compose = useEmailStore((s) => s.isComposing);
-  return <PrototypeExternalActionConfirmationProvider>{compose ? <EmailCompose /> : <EmailDetail accountId="compte" messageId="message" />}</PrototypeExternalActionConfirmationProvider>;
+  const contenu = compose ? <EmailCompose /> : <EmailDetail accountId="compte" messageId="message" />;
+  return confirmationCommune
+    ? <PrototypeExternalActionConfirmationProvider>{contenu}</PrototypeExternalActionConfirmationProvider>
+    : contenu;
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   send.mockResolvedValue({ success: true });
+  createDraft.mockResolvedValue({ id: 'brouillon-fictif' });
   useEmailStore.getState().clearDraft();
   useEmailStore.setState({
     currentAccountId: 'compte', accounts: [{ id: 'compte', email: 'moi@example.fr', provider: 'imap', scopes: [], created_at: '', last_sync: null }],
@@ -67,4 +71,75 @@ it('sans Reply-To utilise l’expéditeur', () => {
   render(<Parcours />);
   fireEvent.click(screen.getByRole('button', { name: /^Répondre$/ }));
   expect(screen.getByLabelText('À')).toHaveValue('robot@example.fr');
+});
+
+function ajouterCompteCommercial() {
+  useEmailStore.getState().addAccount({
+    id: 'commercial', email: 'commercial@example.fr', provider: 'microsoft', scopes: [], created_at: '', last_sync: null,
+  });
+}
+
+it('insère un modèle éditable et envoie uniquement depuis le compte explicite après confirmation', async () => {
+  ajouterCompteCommercial();
+  render(<Parcours confirmationCommune={false} />);
+  fireEvent.click(screen.getByRole('button', { name: /^Répondre$/ }));
+  const compte = screen.getByRole('combobox', { name: 'Compte d’envoi' });
+  expect(compte).toHaveValue('compte');
+  fireEvent.change(compte, { target: { value: 'commercial' } });
+  expect(useEmailStore.getState().currentAccountId).toBe('compte');
+
+  const corps = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Corps du message' });
+  fireEvent.change(corps, { target: { value: `Merci pour votre retour.${corps.value}` } });
+  const modele = screen.getByRole('combobox', { name: 'Modèle de réponse' });
+  fireEvent.change(modele, { target: { value: 'devis' } });
+  expect(corps.value).not.toContain('Pour préparer votre devis');
+  fireEvent.click(screen.getByRole('button', { name: 'Insérer le modèle' }));
+  expect(corps.value).toContain('Pour préparer votre devis');
+  expect(corps.value).toContain('Merci pour votre retour.');
+  expect(corps.value).toContain('> Ma demande');
+  fireEvent.change(corps, { target: { value: 'Merci, pouvez-vous préciser la quantité ?' } });
+
+  fireEvent.click(screen.getByRole('button', { name: /^Envoyer$/ }));
+  let apercu = within(screen.getByRole('dialog', { name: 'Confirmer l’envoi de l’email' }));
+  expect(apercu.getByText('Compte d’envoi').nextElementSibling).toHaveTextContent('commercial@example.fr');
+  expect(apercu.getByText('Message').nextElementSibling).toHaveTextContent('Merci, pouvez-vous préciser la quantité ?');
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(apercu.getByRole('button', { name: 'Annuler' }));
+  expect(send).not.toHaveBeenCalled();
+  expect(compte).toHaveValue('commercial');
+
+  fireEvent.click(screen.getByRole('button', { name: /^Envoyer$/ }));
+  apercu = within(screen.getByRole('dialog', { name: 'Confirmer l’envoi de l’email' }));
+  const confirmer = apercu.getByRole('button', { name: 'Confirmer et envoyer' });
+  fireEvent.click(confirmer);
+  fireEvent.click(confirmer);
+  await waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith('commercial', expect.objectContaining({
+    to: ['prospect@example.fr'], subject: 'Re: Formulaire', body: 'Merci, pouvez-vous préciser la quantité ?',
+  }), expect.any(AbortSignal)));
+});
+
+it('refuse la confirmation si le compte sélectionné a été déconnecté entre-temps', async () => {
+  ajouterCompteCommercial();
+  render(<Parcours />);
+  fireEvent.click(screen.getByRole('button', { name: /^Répondre$/ }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Compte d’envoi' }), { target: { value: 'commercial' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Envoyer$/ }));
+  act(() => useEmailStore.getState().removeAccount('commercial'));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmer et envoyer' }));
+  expect(await screen.findByText('Le compte d’envoi n’est plus connecté. Choisis un autre compte.')).toBeVisible();
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('À')).toHaveValue('prospect@example.fr');
+});
+
+it('sauvegarde dans le compte choisi et conserve le compte source de la rédaction assistée', async () => {
+  ajouterCompteCommercial();
+  render(<Parcours />);
+  fireEvent.click(screen.getByRole('button', { name: /^Répondre$/ }));
+  act(() => useEmailStore.setState({ draftGenerationId: 'generation-fictive' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Compte d’envoi' }), { target: { value: 'commercial' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sauvegarder brouillon' }));
+  await waitFor(() => expect(createDraft).toHaveBeenCalledExactlyOnceWith('commercial', expect.objectContaining({
+    ai_generation_id: 'generation-fictive', ai_generation_source_account_id: 'compte',
+  })));
+  expect(send).not.toHaveBeenCalled();
 });

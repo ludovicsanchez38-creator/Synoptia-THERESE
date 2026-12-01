@@ -123,6 +123,13 @@ export const PAGE_CONVERSATIONS = 50;
 export const PLAFOND_CONVERSATIONS = 500;
 export const PAGE_MESSAGES = 100;
 
+export async function lireMessagesAvant(conversationId: string, ancre: string): Promise<Message[]> {
+  // La route inclut le message demandé en dernière position.
+  const page = await getConversationMessages(conversationId, PAGE_MESSAGES + 1, ancre);
+  if (page.at(-1)?.id !== ancre) throw new Error('Ancre absente de la page');
+  return page.slice(0, -1).map(formatMessageFromResponse);
+}
+
 export async function chargerConversationsPaginees(
   lister: (limit: number, offset: number) => Promise<ConversationResponse[]>,
   pageSize = PAGE_CONVERSATIONS,
