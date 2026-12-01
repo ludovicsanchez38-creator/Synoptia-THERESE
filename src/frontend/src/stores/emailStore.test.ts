@@ -77,4 +77,14 @@ describe('emailStore — bascule de compte', () => {
     expect(useEmailStore.getState().messages).toHaveLength(1);
     expect(useEmailStore.getState().draftSubject).toBe('Brouillon A');
   });
+
+  it('rester sur la même rubrique conserve le message ouvert et sa pagination', () => {
+    useEmailStore.getState().setCurrentLabel('Label_xxx');
+    expect(useEmailStore.getState()).toMatchObject({
+      messages: [messageA],
+      currentMessageId: 'uid-1',
+      pageToken: 'page-a',
+      hasMore: true,
+    });
+  });
 });
