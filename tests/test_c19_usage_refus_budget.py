@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from app.routers import chat
@@ -16,8 +16,6 @@ async def test_usage_comptabilise_avant_erreur_de_budget(client, monkeypatch):
     service = _Service()
     monkeypatch.setattr(chat, "get_llm_service", lambda: service)
     traceur, limites, compteurs = _poser(0.02)
-    compter = Mock(wraps=traceur.record_usage)
-    monkeypatch.setattr(traceur, "record_usage", compter)
     flux_produit = chat._do_stream_response
     compte_au_refus: list[bool] = []
 
@@ -31,9 +29,12 @@ async def test_usage_comptabilise_avant_erreur_de_budget(client, monkeypatch):
 
     monkeypatch.setattr(chat, "_do_stream_response", observer_flux)
     try:
-        with patch(
-            "app.routers.chat.execute_workspace_tool",
-            AsyncMock(return_value="r" * (120_000 * 4)),
+        # Restaurer la méthode sur sa classe pour garder la liaison de Python.
+        with (
+            patch.object(type(traceur), "record_usage", autospec=True,
+                         side_effect=type(traceur).record_usage) as compter,
+            patch("app.routers.chat.execute_workspace_tool",
+                  AsyncMock(return_value="r" * (120_000 * 4))),
         ):
             reponse = await client.post(
                 "/api/chat/send", json={"message": "Bonjour", "stream": True},

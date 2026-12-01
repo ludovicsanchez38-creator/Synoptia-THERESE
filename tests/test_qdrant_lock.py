@@ -15,6 +15,12 @@ import pytest
 class TestQdrantLockRetry:
     """Tests de la logique de retry quand le lock Qdrant est stale."""
 
+    @pytest.fixture(autouse=True)
+    def singleton_isole(self, monkeypatch):
+        from app.services.qdrant import QdrantService
+
+        monkeypatch.setattr(QdrantService, "_instance", None)
+
     def test_init_client_retries_on_already_accessed(self):
         """Si QdrantClient lève 'already accessed', le service doit supprimer le .lock et réessayer."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -50,11 +56,6 @@ class TestQdrantLockRetry:
             ):
                 from app.services.qdrant import QdrantService
 
-                # Réinitialiser le singleton pour ce test
-                QdrantService._instance = None
-                QdrantService._client = None
-                QdrantService._initialized = False
-
                 service = QdrantService()
                 service._init_client()
 
@@ -83,10 +84,6 @@ class TestQdrantLockRetry:
             ):
                 from app.services.qdrant import QdrantService
 
-                QdrantService._instance = None
-                QdrantService._client = None
-                QdrantService._initialized = False
-
                 service = QdrantService()
                 with pytest.raises(RuntimeError, match="Corrupted storage index"):
                     service._init_client()
@@ -112,10 +109,6 @@ class TestQdrantLockRetry:
             ):
                 from app.services.qdrant import QdrantService
 
-                QdrantService._instance = None
-                QdrantService._client = None
-                QdrantService._initialized = False
-
                 service = QdrantService()
                 service._init_client()
 
@@ -125,8 +118,6 @@ class TestQdrantLockRetry:
     def test_singleton_pattern(self):
         """QdrantService doit être un singleton."""
         from app.services.qdrant import QdrantService
-
-        QdrantService._instance = None
 
         a = QdrantService()
         b = QdrantService()
