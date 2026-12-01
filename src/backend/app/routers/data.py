@@ -10,6 +10,7 @@ US-SEC-05: Logs d'activite
 import asyncio
 import json
 import logging
+import os
 import re
 from collections import Counter
 from collections.abc import Iterator
@@ -19,6 +20,7 @@ from tarfile import TarInfo
 from typing import Any, get_args
 from urllib.parse import unquote_plus
 
+import anyio
 from app.config import settings
 from app.models.database import close_db, get_session
 from app.models.entities import (
@@ -79,6 +81,7 @@ from app.services.encryption import (
 from app.services.error_handler import message_pour_ecran
 from app.services.maintenance import maintenance_mode
 from app.services.preference_security import est_cle_secrete_de_preference
+from app.services.reprise_auto import TEMOIN
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -2057,6 +2060,32 @@ def _ecarter_les_compagnons_de_la_base() -> None:
                 logger.warning("Compagnon %s de la base ni supprimé ni vidé", compagnon.name)
 
 
+def _restaurer_archive_de_securite(data_dir: Path, archive: Path) -> None:
+    import tarfile
+
+    with tarfile.open(archive, "r:gz") as tar:
+        _membres_a_extraire(tar, data_dir)
+        # La copie de sécurité représente tout le profil, y compris les
+        # fichiers absents avant la tentative de restauration.
+        couverts = set(NOMS_D_ARCHIVE) - {"therese.db", "therese.db-wal", "therese.db-shm"}
+        _vider_les_elements_couverts(data_dir, couverts)
+        _ecarter_les_compagnons_de_la_base()
+        _safe_extractall(tar, data_dir)
+    (data_dir / MANIFESTE_SAUVEGARDE).unlink(missing_ok=True)
+
+
+def reprendre_restauration_interrompue(data_dir: Path, temoin: Path) -> Path:
+    """Remet le profil d'avant une restauration manuelle, avant d'ouvrir SQLite."""
+    nom = temoin.read_text(encoding="utf-8")
+    if not re.fullmatch(r"pre_restore_[0-9]{8}_[0-9]{6}_[0-9]{6}\.tar\.gz", nom):
+        raise RuntimeError("Une restauration de données a été interrompue.")
+    archive = data_dir / "backups" / nom
+    if not archive.is_file() or archive.is_symlink():
+        raise RuntimeError("La copie du profil avant restauration est indisponible.")
+    _restaurer_archive_de_securite(data_dir, archive)
+    return archive
+
+
 async def _rouvrir_la_base_apres_restauration() -> bool:
     """B-1470 : rouvre la base si la restauration l'a fermée, puis invalide le
     service de modèles (sa configuration a pu être lue sans base)."""
@@ -2118,6 +2147,9 @@ async def restore_backup(
 
     backup_dir = _backups_dir()
     data_dir = Path(settings.data_dir)
+    temoin = data_dir / TEMOIN
+    if temoin.exists():
+        raise HTTPException(503, "Redémarre THÉRÈSE pour reprendre la restauration interrompue.")
 
     # Verify path is within backups directory
     backup_path = backup_dir / backup_name
@@ -2196,16 +2228,8 @@ async def restore_backup(
         # B-1179 : rend False si la remise en état a elle-même échoué, pour que
         # la réponse ne promette pas des données restaurées.
         try:
-            _wipe_volatile_dirs()
-            # B-1523 : les compagnons (-wal, -shm) extraits de l'archive fautive
-            # restaient à côté de la base remise, et SQLite les rejouait à
-            # l'ouverture. Ceux de l'état d'avant, s'il y en avait, sont dans
-            # l'archive de sécurité et reviennent avec elle.
-            _ecarter_les_compagnons_de_la_base()
-            with tarfile.open(safety_archive, "r:gz") as tar:
-                _vider_les_elements_couverts(data_dir, elements_couverts(tar))
-                _safe_extractall(tar, data_dir)
-            (data_dir / MANIFESTE_SAUVEGARDE).unlink(missing_ok=True)
+            _restaurer_archive_de_securite(data_dir, safety_archive)
+            temoin.unlink(missing_ok=True)
             return True
         except Exception:
             logger.exception("Rollback du restore en échec")
@@ -2269,6 +2293,7 @@ async def restore_backup(
 
         try:
             safety_included = _create_archive(safety_archive)
+            os.chmod(safety_archive, 0o600)
         except Exception as exc:
             raise HTTPException(
                 status_code=500,
@@ -2284,11 +2309,15 @@ async def restore_backup(
 
         integration_avant = invalider_integration_apres_perte_des_recus(data_dir)
         try:
+            if archive.exists() and not _checkpoint_db():
+                raise RuntimeError("Checkpoint WAL toujours occupé après fermeture des connexions")
+            # La base peut rester lisible après une interruption au milieu de
+            # l'extraction. Le démarrage doit alors retrouver la copie entière.
+            with temoin.open(mode="x", encoding="utf-8") as journal:
+                journal.write(safety_archive.name)
+                journal.flush()
+                os.fsync(journal.fileno())
             if archive.exists():
-                if not _checkpoint_db():
-                    raise RuntimeError(
-                        "Checkpoint WAL toujours occupé après fermeture des connexions"
-                    )
                 _wipe_volatile_dirs()
                 with tarfile.open(archive, "r:gz") as tar:
                     _vider_les_elements_couverts(data_dir, elements_couverts(tar))
@@ -2355,6 +2384,18 @@ async def restore_backup(
                     f"{etat_du_retour}{copie}{accords}{avis_bot}"
                 ),
             ) from exc
+        except asyncio.CancelledError:
+            if temoin.exists():
+                with anyio.CancelScope(shield=True):
+                    await close_db()
+                    if _rollback() and integration_avant is not None:
+                        try:
+                            retablir_integration_apres_retour(data_dir, integration_avant)
+                        except ErreurBot:
+                            logger.exception("Rétablissement de l’accès du Bot en échec")
+            raise
+        else:
+            temoin.unlink(missing_ok=True)
     finally:
         # B-1470 : la base fermée pour la restauration (ou son retour arrière)
         # n'était rouverte qu'au redémarrage : la lecture des préférences
