@@ -87,6 +87,7 @@ class TestSkillFileAvantDone:
         assert types.index("skill_file") < types.index("done")
         skill_event = next(e for e in events if e["type"] == "skill_file")
         assert skill_event["skill_file"]["file_name"].endswith(".docx")
+        assert skill_event["skill_file"]["gabarit_standard"] is True
         # Chemin local exposé pour « Afficher dans le dossier » côté desktop.
         assert skill_event["skill_file"].get("local_dir"), "local_dir manquant"
 

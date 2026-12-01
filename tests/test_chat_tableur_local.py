@@ -62,6 +62,7 @@ async def test_convertit_le_tableau_fourni_sans_fournisseur(
     resultat = await client.post("/api/chat/confirm-tool", json=decision)
     assert resultat.status_code == 200
     fichier, = resultat.json()["skill_files"]
+    assert fichier["gabarit_standard"] is True
     contenu = await client.get(fichier["download_url"])
     assert contenu.status_code == 200
     classeur = load_workbook(BytesIO(contenu.content), read_only=True)

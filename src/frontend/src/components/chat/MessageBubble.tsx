@@ -685,6 +685,11 @@ export const MessageBubble = memo(function MessageBubble({
               </span>
             </div>
             <p className="px-3 pt-1 text-sm text-text truncate">{file.file_name}</p>
+            {file.gabarit_standard && (
+              <p className="px-3 pt-1 text-sm text-text-muted">
+                Créé avec une mise en page standard. Certaines options avancées peuvent manquer.
+              </p>
+            )}
             <div className="flex items-center gap-1.5 px-2 py-2">
               <button
                 type="button"

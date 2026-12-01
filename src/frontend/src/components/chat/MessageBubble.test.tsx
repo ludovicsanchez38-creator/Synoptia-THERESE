@@ -51,6 +51,16 @@ describe('Fichiers générés visibles (suggestion Dr_logic, 10/07)', () => {
     expect(screen.getByText(/fichier généré/i)).toBeInTheDocument();
     expect(screen.getByText('scoring.xlsx')).toBeInTheDocument();
     expect(screen.getByText(/4,8 ?Ko/)).toBeInTheDocument();
+    expect(screen.queryByText(/mise en page standard/)).not.toBeInTheDocument();
+  });
+
+  it('annonce la mise en page standard pour le fichier concerné', () => {
+    render(
+      <MessageBubble message={makeMessage({
+        skillFiles: [skillFile, { ...skillFile, file_id: 'f2', gabarit_standard: true }],
+      })} />
+    );
+    expect(screen.getByText(/créé avec une mise en page standard/i)).toBeInTheDocument();
   });
 
   it('propose « Afficher dans le dossier » quand le chemin local est connu', () => {

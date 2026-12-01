@@ -32,6 +32,7 @@ export interface MessageSkillFile {
   file_name: string;
   file_size: number;
   format: string;
+  gabarit_standard?: boolean;
   /** Dossier local des sorties (~/.therese/outputs) - permet « Afficher dans
    * le dossier » côté desktop. Absent en contexte purement web. */
   local_dir?: string;

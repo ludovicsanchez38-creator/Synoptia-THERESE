@@ -3965,6 +3965,7 @@ async def _do_stream_response(
                         "file_size": result.file_size,
                         "download_url": result.download_url,
                         "format": skill.output_format.value,
+                        "gabarit_standard": result.gabarit_standard,
                         # Dossier local des sorties, pour « Afficher dans le
                         # dossier » côté desktop.
                         "local_dir": str(registry.output_dir),

@@ -960,21 +960,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           // BUG-131 : on attache le fichier au message (bouton de téléchargement
           // réel via downloadSkillFile) au lieu d'un lien markdown avec une URL
           // relative `/api/skills/download/...`, morte dans l'app desktop Tauri.
-          const sf = chunk.skill_file as {
-            skill_id: string;
-            file_id: string;
-            file_name: string;
-            file_size: number;
-            download_url: string;
-            format: string;
-            local_dir?: string;
-          };
+          const sf = chunk.skill_file;
           setMessageSkillFile(assistantMessageId, {
             skill_id: sf.skill_id,
             file_id: sf.file_id,
             file_name: sf.file_name,
             file_size: sf.file_size,
             format: sf.format,
+            gabarit_standard: sf.gabarit_standard,
             local_dir: sf.local_dir,
           });
         } else if (chunk.type === 'client_action') {

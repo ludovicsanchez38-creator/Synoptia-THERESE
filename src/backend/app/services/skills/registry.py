@@ -167,6 +167,7 @@ class SkillsRegistry:
                 file_size=result.file_size,
                 download_url=download_url,
                 preview=llm_content[:500] + "..." if len(llm_content) > 500 else llm_content,
+                gabarit_standard=result.gabarit_standard,
             )
 
         except Exception as e:
