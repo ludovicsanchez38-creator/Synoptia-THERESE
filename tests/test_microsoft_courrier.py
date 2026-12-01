@@ -8,10 +8,12 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from app.models import database
-from app.models.entities import EmailAccount
+from app.models.entities import AIGeneration, EmailAccount
 from app.routers import memory_drafts
 from app.services.email_cache import cle_cache_par_compte
 from app.services.encryption import encrypt_value
+from app.services.marquage_ia import provenance_ia
+from app.services.provenance_store import ajouter_generation, provenance_mail
 
 from tests.test_microsoft_connexion import JETON_SESSION
 from tests.test_microsoft_connexion import api_locale as _fixture_api_locale  # noqa: F401
@@ -386,6 +388,67 @@ async def test_brouillon_reouvert_et_remplace_sans_creer_de_doublon(api_locale, 
     assert ambigu.status_code == 409, ambigu.text
     local = await client.get(f"{uri_memoire}{cle}", headers=JETON_SESSION)
     assert local.status_code == 200 and local.json()["account_id"] == compte
+
+
+@pytest.mark.asyncio
+async def test_provenance_reponse_depuis_une_autre_boite_et_reprise_du_brouillon(api_locale, monkeypatch):
+    client, sessions = api_locale
+    operations = []
+
+    @asynccontextmanager
+    async def session_cache():
+        async with sessions() as session:
+            yield session
+
+    async def repondre(_transport, requete):
+        assert requete.url.host == "graph.microsoft.com"
+        assert requete.headers["Authorization"] == "Bearer perso-fictif"
+        assert requete.method == "POST"
+        operations.append(requete.url.path)
+        if requete.url.path == "/v1.0/me/messages":
+            corps = json.loads(requete.content)
+            assert corps["body"]["content"] == "Réponse révisée"
+            assert any("modele-fictif" in entete["value"] for entete in corps["internetMessageHeaders"])
+            return httpx.Response(201, json={"id": "reponse-fictive"})
+        assert requete.url.path == "/v1.0/me/messages/reponse-fictive/send"
+        return httpx.Response(202)
+
+    monkeypatch.setattr(database, "get_session_context", session_cache)
+    monkeypatch.setattr(memory_drafts, "get_session_context", session_cache)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", repondre)
+    champs = provenance_ia("ollama", "modele-fictif")
+    async with sessions() as session:
+        connexion = await session.connection()
+        await connexion.run_sync(AIGeneration.__table__.create)
+        reception = await ajouter_compte(session, "pro")
+        envoi = await ajouter_compte(session, "perso")
+        generation = ajouter_generation(session, "email", reception, champs)
+        await session.commit()
+
+    params = {"account_id": envoi}
+    demande = {"to": ["client@example.test"], "subject": "Re: Devis", "body": "Réponse révisée",
+               "ai_generation_id": generation}
+    for origine in ({}, {"ai_generation_source_account_id": envoi}):
+        refus = await client.post(f"{RACINE}/messages", params=params, headers=JETON_SESSION, json={**demande, **origine})
+        assert refus.status_code == 422 and not operations
+    source = {**demande, "ai_generation_source_account_id": reception}
+    envoi_direct = await client.post(f"{RACINE}/messages", params=params, headers=JETON_SESSION, json=source)
+    assert envoi_direct.status_code == 200, envoi_direct.text
+    brouillon = await client.post(f"{RACINE}/messages/draft", params=params, headers=JETON_SESSION, json=source)
+    assert brouillon.status_code == 200, brouillon.text
+    cle = cle_cache_par_compte(envoi, brouillon.json()["id"])
+    local = await client.get(f"/api/memory/drafts/email/{cle}", headers=JETON_SESSION)
+    assert local.status_code == 200, local.text
+    rattachee = local.json()["ai_generation_id"]
+    assert rattachee and rattachee != generation
+    async with sessions() as session:
+        assert await provenance_mail(session, rattachee, envoi) == champs
+        assert await provenance_mail(session, generation, reception) == champs
+    reprise = await client.post(f"{RACINE}/messages", params=params, headers=JETON_SESSION,
+                               json={**demande, "ai_generation_id": rattachee})
+    assert reprise.status_code == 200, reprise.text
+    assert operations == ["/v1.0/me/messages", "/v1.0/me/messages/reponse-fictive/send",
+                          "/v1.0/me/messages", "/v1.0/me/messages", "/v1.0/me/messages/reponse-fictive/send"]
 
 
 @pytest.mark.asyncio

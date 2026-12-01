@@ -1535,7 +1535,7 @@ async def send_email(
 
     pieces = _pieces_jointes(request.attachments)
     from app.services.provenance_store import provenance_mail
-    marque_ia = await provenance_mail(session, request.ai_generation_id, account_id)
+    marque_ia = await provenance_mail(session, request.ai_generation_id, request.ai_generation_source_account_id or account_id)
 
     # Injection de la signature HTML si le compte en a une
     body = request.body
@@ -1699,7 +1699,7 @@ async def create_draft(
             request.ai_generation_id = source.ai_generation_id
 
     from app.services.provenance_store import provenance_mail
-    marque_ia = await provenance_mail(session, request.ai_generation_id, account_id)
+    marque_ia = await provenance_mail(session, request.ai_generation_id, request.ai_generation_source_account_id or account_id)
 
     if account.provider == MICROSOFT_PROVIDER:
         provider_ms = await provider_courrier_microsoft(account, session)

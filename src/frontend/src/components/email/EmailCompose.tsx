@@ -5,7 +5,7 @@
  * Phase 1 Frontend - Email
  */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useContext } from 'react';
 import { Send, X, ChevronDown, ChevronUp, Paperclip } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
@@ -15,7 +15,8 @@ import { texteDuCorps } from '../../lib/texteDuCorpsEmail';
 import { Textarea } from '../ui/Textarea';
 import { FormField } from '../ui/FormField';
 import { Alerte } from '../ui/Alerte';
-import { useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
+import { PrototypeExternalActionConfirmationProvider } from '../app/ExternalActionConfirmation';
+import { ExternalActionConfirmationContext, useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
 import * as api from '../../services/api';
 import { ApiError } from '../../services/api/core';
 import { Spinner } from '../ui/Spinner';
@@ -24,6 +25,20 @@ import { LIMITE_PIECES_JOINTES, lirePiecesJointes, poidsLisible } from './pieces
 import { contientVariablesContact, resoudreVariablesContact } from './variablesContact';
 
 const TAILLE_PAGE_CONTACTS = 50;
+const MODELES_DE_REPONSE = [
+  {
+    value: 'devis', label: 'Demande de devis',
+    texte: 'Bonjour,\n\nPour préparer votre devis, pouvez-vous me préciser le besoin, les quantités et le délai souhaité ?\n\nCordialement,',
+  },
+  {
+    value: 'informations', label: 'Demande d’informations',
+    texte: 'Bonjour,\n\nMerci pour votre demande. Pouvez-vous me préciser les informations dont vous avez besoin ?\n\nCordialement,',
+  },
+  {
+    value: 'suivi', label: 'Suivi de dossier',
+    texte: 'Bonjour,\n\nPour retrouver votre dossier, pouvez-vous me communiquer sa référence ?\n\nCordialement,',
+  },
+];
 
 interface EmailComposeProps {
   draftId?: string;
@@ -31,11 +46,21 @@ interface EmailComposeProps {
   piecesInitiales?: File[];
 }
 
-export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: EmailComposeProps = {}) {
+export function EmailCompose(props: EmailComposeProps = {}) {
+  const reponse = useEmailStore((etat) => etat.draftReply !== null);
+  const confirmation = useContext(ExternalActionConfirmationContext);
+  const composeur = <ComposeurEmail {...props} />;
+  return reponse && !confirmation
+    ? <PrototypeExternalActionConfirmationProvider>{composeur}</PrototypeExternalActionConfirmationProvider>
+    : composeur;
+}
+
+function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComposeProps) {
   const requestExternalAction = useExternalActionConfirmation();
   const {
     accounts,
     currentAccountId,
+    draftReply,
     draftRecipients,
     draftReplyTo,
     draftCc,
@@ -48,9 +73,19 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
     envoiBrouillon,
     setDraftSubject,
     setDraftBody,
+    setCompteEnvoiReponse,
     clearDraft,
     setIsComposing,
   } = useEmailStore();
+  const compteEnvoiId = draftReply?.compteEnvoiId ?? currentAccountId;
+  const compteEnvoi = accounts.find((compte) => compte.id === compteEnvoiId);
+  const provenance = draftGenerationId ? {
+    ai_generation_id: draftGenerationId,
+    ...(draftReply && draftReply.compteReceptionId !== compteEnvoiId
+      ? { ai_generation_source_account_id: draftReply.compteReceptionId } : {}),
+  } : {};
+  const [modeleId, setModeleId] = useState('');
+  const modele = MODELES_DE_REPONSE.find((choix) => choix.value === modeleId);
 
   const [toInput, setToInput] = useState(draftRecipients.join(', '));
   const [ccInput, setCcInput] = useState(draftCc.join(', '));
@@ -113,12 +148,20 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
     return message;
   }
 
+  function compteEnvoiDisponible() {
+    if (!draftReply || useEmailStore.getState().accounts.some((compte) => compte.id === compteEnvoiId
+      && compte.email === compteEnvoi?.email)) return true;
+    setError('Le compte d’envoi n’est plus connecté. Choisis un autre compte.');
+    return false;
+  }
+
   function handleSend() {
     if (sending || limiteDepassee || envoiBrouillon) return;
-    if (!currentAccountId) {
+    if (!compteEnvoiId) {
       setError('Aucun compte email configuré. Ajoute un compte dans les paramètres.');
       return;
     }
+    if (!compteEnvoiDisponible()) return;
 
     const contenu = contenuDuMessage();
     if (!contenu) return;
@@ -150,17 +193,17 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
       bcc: bccList.length > 0 ? bccList : undefined,
       subject: contenu.sujet,
       body: contenu.corps,
-      ...(draftGenerationId ? { ai_generation_id: draftGenerationId } : {}),
+      ...provenance,
       html: draftIsHtml,
     };
 
     setError(null);
     requestExternalAction({
       title: 'Confirmer l’envoi de l’email',
-      description: 'Vérifie les destinataires et le contenu. L’envoi ne partira qu’après ta confirmation.',
+      description: 'Vérifie le compte d’envoi, les destinataires et le contenu avant de confirmer.',
       confirmLabel: 'Confirmer et envoyer',
       details: [
-        { label: 'Compte d’envoi', value: accounts.find((a) => a.id === currentAccountId)?.email || currentAccountId },
+        { label: 'Compte d’envoi', value: compteEnvoi?.email || compteEnvoiId },
         { label: 'À', value: recipients.join(', ') },
         { label: 'Adresse de réponse du message reçu (Reply-To)', value: draftReplyTo?.join(', ') || '' },
         { label: 'Cc', value: ccList.join(', ') },
@@ -175,7 +218,8 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
       ],
     }, async () => {
       const brouillon = useEmailStore.getState();
-      if (!brouillon.isComposing || brouillon.currentAccountId !== currentAccountId || brouillon.envoiBrouillon) return;
+      if (!brouillon.isComposing || brouillon.currentAccountId !== currentAccountId
+        || brouillon.draftReply !== draftReply || brouillon.envoiBrouillon || !compteEnvoiDisponible()) return;
 
       const tentative = { etat: 'en cours' } as const;
       const estLaTentativeCourante = () => useEmailStore.getState().envoiBrouillon === tentative;
@@ -187,7 +231,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
       let demandePartie = false;
       try {
         const charge = fichiers.length ? { ...email, attachments: await lirePiecesJointes(fichiers) } : email;
-        if (!estLaTentativeCourante()) return;
+        if (!estLaTentativeCourante() || !compteEnvoiDisponible()) return;
         demandePartie = true;
         // Le délai borne l’attente du navigateur. Le serveur peut finir la
         // remise SMTP après cette coupure (n-B-072).
@@ -197,7 +241,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
             abandon.abort(erreur);
             reject(erreur);
           }, 35_000);
-          void api.sendEmail(currentAccountId, charge, abandon.signal).then(
+          void api.sendEmail(compteEnvoiId, charge, abandon.signal).then(
             () => {
               if (delai !== undefined) clearTimeout(delai);
               resolve();
@@ -231,10 +275,11 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
 
   async function handleSaveDraft() {
     if (sending || limiteDepassee) return;
-    if (!currentAccountId) {
+    if (!compteEnvoiId) {
       setError('Aucun compte email configuré. Ajoute un compte dans les paramètres.');
       return;
     }
+    if (!compteEnvoiDisponible()) return;
 
     const contenu = contenuDuMessage();
     if (!contenu) return;
@@ -257,17 +302,21 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
         bcc: bccList.length > 0 ? bccList : undefined,
         subject: contenu.sujet,
         body: contenu.corps,
-        ...(draftGenerationId ? { ai_generation_id: draftGenerationId } : {}),
+        ...provenance,
         ...(fichiers.length ? { attachments: await lirePiecesJointes(fichiers) } : {}),
         html: draftIsHtml,
       };
-      if (useEmailStore.getState().currentAccountId !== currentAccountId) return;
+      const memeBrouillon = () => {
+        const courant = useEmailStore.getState();
+        return courant.currentAccountId === currentAccountId && courant.draftReply === draftReply;
+      };
+      if (!memeBrouillon() || !compteEnvoiDisponible()) return;
       const source = sourceMessageId || editingDraftId;
-      if (source) await api.createDraft(currentAccountId, demande, undefined, source);
-      else if (draftId) await api.createDraft(currentAccountId, demande, draftId);
-      else await api.createDraft(currentAccountId, demande);
+      if (source) await api.createDraft(compteEnvoiId, demande, undefined, source);
+      else if (draftId) await api.createDraft(compteEnvoiId, demande, draftId);
+      else await api.createDraft(compteEnvoiId, demande);
 
-      fermerBrouillon();
+      if (memeBrouillon()) fermerBrouillon();
     } catch (err) {
       console.error('Failed to save draft:', err);
       setError(err instanceof Error ? err.message : 'Échec de la sauvegarde');
@@ -300,7 +349,7 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
     <div className="flex-1 flex flex-col">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-4">
-        <h3 className="text-lg font-semibold text-text">Nouveau message</h3>
+        <h3 className="text-lg font-semibold text-text">{draftReply ? 'Répondre au message' : 'Nouveau message'}</h3>
         <Button
           variant="ghost"
           size="icon"
@@ -314,6 +363,33 @@ export function EmailCompose({ draftId, sourceMessageId, piecesInitiales }: Emai
 
       {/* Form */}
       <div className="flex-1 flex min-h-0 flex-col overflow-auto">
+        {draftReply && (
+          <div className="flex flex-wrap items-end gap-3 border-b border-border px-6 py-3">
+            <FormField label="Compte d’envoi" htmlFor="emailcompose-compte-envoi" className="min-w-0 flex-1 basis-52">
+              <Select id="emailcompose-compte-envoi" value={compteEnvoi ? compteEnvoi.id : ''}
+                placeholder="Choisis un compte connecté" disabled={sending || envoiIncertain}
+                options={accounts.map((compte) => ({ value: compte.id, label: compte.email }))}
+                onChange={(event) => {
+                  setCompteEnvoiReponse(event.target.value);
+                  setError(null);
+                }} />
+            </FormField>
+            <FormField label="Modèle de réponse" htmlFor="emailcompose-modele-reponse" className="min-w-0 flex-1 basis-44">
+              <Select id="emailcompose-modele-reponse" value={modeleId} disabled={sending}
+                options={[{ value: '', label: 'Choisis un type de demande' }, ...MODELES_DE_REPONSE]}
+                onChange={(event) => setModeleId(event.target.value)} />
+            </FormField>
+            <Button type="button" variant="ghost" size="sm" disabled={!modele || sending}
+              onClick={() => {
+                if (!modele) return;
+                const separateur = draftBody && !draftBody.startsWith('\n\n') ? '\n\n' : '';
+                setDraftBody(`${modele.texte}${separateur}${draftBody}`);
+                setModeleId('');
+              }}>
+              Insérer le modèle
+            </Button>
+          </div>
+        )}
         {/* Recipients */}
         <div className="border-b border-border px-6 py-3">
           <div className="flex flex-wrap items-end gap-3">
