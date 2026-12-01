@@ -112,6 +112,8 @@ En fenêtre étroite, le titre de la conversation s’affiche sur plusieurs lign
 
 Dans une conversation liée à un projet doté d’un dossier local, choisis **Analyser le dossier du projet**. Relis la liste des fichiers lus et ignorés ainsi que le modèle destinataire, puis confirme l’envoi. La réponse peut citer les fichiers utilisés. Si tu annules l’aperçu au clavier, le focus revient à **Analyser le dossier du projet**. Si le service d’analyse est indisponible, ton brouillon reste dans le champ de saisie.
 
+Après l’interruption d’une recherche approfondie, le texte reçu reste dans la conversation. Dans **Travaux**, la recherche s’affiche comme **Arrêté**.
+
 Si ton modèle Ollama local ne prend pas en charge les outils, le chat répond en texte. Choisis un modèle compatible pour lancer des actions depuis le chat.
 
 #### Configurer Synthetic
@@ -157,6 +159,8 @@ Les exports Teams VTT et DOCX sont lus sur ton poste. L’audio est transcrit su
 
 L’historique de la fiche classe les notes datées au jour de l’échange. Sur la même fiche, choisis **Préparer un rendez-vous** pour réunir les coordonnées, les derniers échanges et les documents rattachés, puis copie la page si tu veux la garder.
 
+Dans **Mémoire**, les notes de rendez-vous et le journal se parcourent par groupes de 50. Le bouton **Suivantes** est disponible tant qu’il reste des éléments à consulter.
+
 L’index local de recherche des fiches chiffre les coordonnées. Si la compaction est reportée, THÉRÈSE la retente au prochain lancement.
 
 #### THÉRÈSE Bot
@@ -172,6 +176,8 @@ Retrouve les notes au jour de l’échange dans l’historique des fiches, les t
 THÉRÈSE génère des fichiers Office professionnels directement depuis le chat.
 
 Quand le confinement système est disponible, THÉRÈSE peut exécuter le code de mise en forme des documents Office. Si le confinement manque, Word, Excel et PowerPoint passent par leurs gabarits. Les outils Python installés exigent le confinement.
+
+Quand la carte affiche **Créé avec une mise en page standard**, ouvre le fichier téléchargé et vérifie les éléments avancés demandés avant de l’utiliser.
 
 **Formats disponibles** :
 
