@@ -17,7 +17,7 @@ from sqlmodel import select
 
 BASE = "/api/email/microsoft"
 CLIENT_ID = "3a8dea93-645a-47cd-a3f0-4a28f620bd42"
-REDIRECT = "http://localhost:17293/api/email/microsoft/callback"
+REDIRECT = "http://127.0.0.1:17293/api/email/microsoft/callback"
 JETON_SESSION = {"X-Therese-Token": "session-synthetique"}
 AUTORITE = "https://login.microsoftonline.com/common/oauth2/v2.0"
 GRAPH = "https://graph.microsoft.com/v1.0/me"
@@ -107,6 +107,7 @@ async def test_connexion_pkce_stockage_chiffre_et_retour_unique(api_locale, micr
     assert f"{url.scheme}://{url.netloc}{url.path}" == f"{AUTORITE}/authorize"
     query = parse_qs(url.query)
     assert query["client_id"] == [CLIENT_ID]
+    assert query["redirect_uri"] == [REDIRECT]
     assert query["state"] == [flux["state"]]
     assert query["response_type"] == ["code"]
     assert query["response_mode"] == ["form_post"]
@@ -267,7 +268,7 @@ async def test_collision_protege_le_compte_imap_existant(api_locale, microsoft):
 @pytest.mark.asyncio
 async def test_reconnexion_ne_change_pas_d_identite(api_locale, microsoft):
     client, sessions = api_locale
-    profil, _, _ = microsoft
+    profil, appels, _ = microsoft
     flux = await ouvrir(client)
     retour = await client.post(f"{BASE}/callback", data={"state": flux["state"], "code": "premier-code"})
     assert retour.status_code == 200, retour.text
@@ -277,11 +278,16 @@ async def test_reconnexion_ne_change_pas_d_identite(api_locale, microsoft):
 
     reponse = await client.post(f"{BASE}/accounts/{compte_id}/reconnect", headers=JETON_SESSION)
     assert reponse.status_code == 200, reponse.text
-    etat = reponse.json()["state"]
+    reconnexion = reponse.json()
+    assert reconnexion["redirect_uri"] == REDIRECT
+    assert parse_qs(urlsplit(reconnexion["auth_url"]).query)["redirect_uri"] == [REDIRECT]
+    etat = reconnexion["state"]
     profil.update({"id": "perso-fictif", "mail": "perso@outlook.com"})
     retour = await client.post(f"{BASE}/callback", data={"state": etat, "code": "second-code"})
     assert retour.status_code == 409
     assert "même compte" in (await suivre(client, etat)).json()["message"]
+    _, formulaire_reconnexion = appels
+    assert formulaire_reconnexion["redirect_uri"] == [REDIRECT]
 
     async with sessions() as session:
         compte = (await session.execute(select(EmailAccount))).scalar_one()
