@@ -1592,6 +1592,7 @@ _CONVERSION_TABLEUR_PRECEDENT = re.compile(
     r"(?:convertis|exporte) le tableau pr[ée]c[ée]dent (?:en|au format) (?:excel|xlsx)\s*[.!]?",
     re.IGNORECASE,
 )
+_RELANCE_FICHIER = re.compile(r"g[ée]n[èe]re le fichier\s*[.!]?", re.IGNORECASE)
 _BLOC_CODE_MARKDOWN = re.compile(
     r"(?ms)^ {0,3}(?P<barriere>(?P<marque>`|~)(?P=marque){2,})[^\n]*\n"
     r".*?(?:^ {0,3}(?P=barriere)(?P=marque)*[ \t]*\r?$|\Z)"
@@ -1648,6 +1649,25 @@ def _markdown_de_tableur(texte: str) -> str:
     ]
     markdown = "\n\n".join(tableaux)
     return "" if extract_python_code(markdown) else markdown
+
+
+def _relance_de_tableur(message: str, historique: list[Message]) -> bool:
+    """Rattache « génère le fichier » à l’échange immédiatement précédent."""
+    if not _RELANCE_FICHIER.fullmatch(message.strip()) or len(historique) < 2:
+        return False
+    demande, reponse = historique[-2:]
+    if demande.role != "user" or reponse.role != "assistant":
+        return False
+
+    from app.services.skills.code_executor import extract_python_code
+    from app.services.skills.intent_detector import demande_explicite_de_tableur
+
+    return (
+        demande_explicite_de_tableur(demande.content)
+        and '"skill_files"' not in (reponse.extra_data or "")
+        and bool(extract_python_code(reponse.content))
+        and not _markdown_de_tableur(reponse.content)
+    )
 
 
 def _preparer_tableur_local(
@@ -2274,6 +2294,10 @@ async def send_message(
 
     # Handle streaming response
     if request.stream:
+        relance_tableur = (
+            produce_prompt is None and not source_contient_documents
+            and _relance_de_tableur(detection_message, history_messages)
+        )
         return StreamingResponse(
             _stream_response(
                 conversation.id, llm_user_message, session, history,
@@ -2294,6 +2318,7 @@ async def send_message(
                 historique_documents_averes=historique_documents_averes,
                 rfc_sources_absentes=rfc_absentes,
                 avis=avis_reponse,
+                relance_tableur=relance_tableur,
             ),
             media_type="text/event-stream",
             headers={
@@ -2599,6 +2624,7 @@ async def _stream_response(
     historique_documents_averes: bool = True,
     rfc_sources_absentes: list[str] | None = None,
     avis: list[str] | None = None,
+    relance_tableur: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Stream response chunks as Server-Sent Events with MCP tool support."""
 
@@ -2699,6 +2725,7 @@ async def _stream_response(
         rfc_sources_absentes=rfc_sources_absentes,
         avis=avis,
         morceaux_relayes=morceaux_relayes,
+        relance_tableur=relance_tableur,
     )
     # Déclarées hors de la boucle : le `finally` doit pouvoir les neutraliser
     # même quand c'est le CLIENT qui disparaît en pleine attente (fenêtre
@@ -2998,6 +3025,7 @@ async def _do_stream_response(
     rfc_sources_absentes: list[str] | None = None,
     avis: list[str] | None = None,
     morceaux_relayes: list[str] | None = None,
+    relance_tableur: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Internal streaming implementation."""
     # Finding 1-2 (30/08) : coller le compte / l'agenda de l'écran AVANT
@@ -3344,7 +3372,7 @@ async def _do_stream_response(
     noms_offerts = {t.get("function", {}).get("name", "") for t in tools}
     tableur_demande = (
         not skill_id and "generate_document" in noms_offerts
-        and demande_explicite_de_tableur(detection_source)
+        and (relance_tableur or demande_explicite_de_tableur(detection_source))
     )
     if tableur_demande:
         context.system_prompt += (
@@ -3574,16 +3602,18 @@ async def _do_stream_response(
                 for carte in cartes_outils:
                     yield carte
                 delai_relance = getattr(event, "retry_after_seconds", None)
-                if (delai_relance is not None and source_message_id and not full_content
-                        and not tool_outcomes and not tool_calls_collected and not fichiers_outils
-                        and not pending_confirmations):
+                aucun_resultat = (
+                    not full_content and not tool_outcomes and not tool_calls_collected
+                    and not fichiers_outils and not pending_confirmations
+                )
+                if tableur_demande and aucun_resultat:
+                    error_content += (
+                        "\n\nSi tu as déjà les données, écris « Convertis ce tableau en Excel : » "
+                        "sur une ligne puis colle ton tableau Markdown."
+                    )
+                if delai_relance is not None and source_message_id and aucun_resultat:
                     # La demande est déjà en base. Le composeur relance cette
                     # source et l'avis transitoire ne devient pas un tour du fil.
-                    if tableur_demande:
-                        error_content += (
-                            "\n\nSi tu as déjà les données, écris « Convertis ce tableau en Excel : » "
-                            "sur une ligne puis colle ton tableau Markdown."
-                        )
                     refus = StreamChunk(
                         type="error", content=error_content, conversation_id=conversation_id,
                         message_id=source_message_id,

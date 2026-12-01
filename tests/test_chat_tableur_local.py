@@ -11,7 +11,8 @@ from app.services.context import ContextWindow
 from app.services.providers.base import StreamEvent
 from openpyxl import load_workbook
 
-from tests.test_chat_repli_tableur import TABLEAU, envoyer
+from tests.test_chat_repli_tableur import DEMANDE as DEMANDE_SCORING
+from tests.test_chat_repli_tableur import SCRIPT, TABLEAU, envoyer
 from tests.test_chat_repli_tableur import sorties as repertoire_sorties
 
 sorties = repertoire_sorties
@@ -153,6 +154,131 @@ async def test_limite_fournisseur_indique_la_conversion_et_reste_relancable(clie
     assert erreur["message_id"]
     assert "Trop de requêtes" in erreur["content"]
     assert DEMANDE in erreur["content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("issue", ["limite", "panne", "tableau"])
+async def test_genere_le_fichier_reprend_le_classeur_apres_un_script(
+    client, monkeypatch, sorties, issue,
+):
+    avant = set(sorties.glob("*.xlsx"))
+    appels = []
+
+    class Modele:
+        config = SimpleNamespace(provider=SimpleNamespace(value="openrouter"), model="fictif")
+
+        def prepare_context(self, messages, memory_context=None):
+            return ContextWindow(messages=list(messages), system_prompt="")
+
+        async def stream_response_with_tools(self, context, tools=None):
+            appels.append((context.messages[-1].content, context.system_prompt, bool(tools)))
+            if len(appels) == 1:
+                yield StreamEvent(type="text", content=SCRIPT)
+                yield StreamEvent(type="done", stop_reason="end_turn")
+            elif len(appels) == 2 or issue == "limite":
+                yield StreamEvent(type="error", content="Trop de requêtes", retry_after_seconds=1)
+            elif issue == "panne":
+                yield StreamEvent(type="error", content="Service temporairement indisponible")
+            else:
+                yield StreamEvent(type="text", content=TABLEAU)
+                yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(chat, "get_llm_service", Modele)
+    premiere = await client.post("/api/chat/send", json={
+        "message": DEMANDE_SCORING, "include_memory": False,
+    })
+    assert premiere.status_code == 200
+    tour = evenements(premiere)
+    assert tour[-1]["type"] == "done"
+    assert any("Aucun classeur" in e["content"] for e in tour if e["type"] == "text")
+    assert not any(e["type"] in {"confirmation_required", "skill_file"} for e in tour)
+
+    relance = await client.post("/api/chat/send", json={
+        "conversation_id": tour[-1]["conversation_id"],
+        "message": "génère le fichier", "include_memory": False,
+    })
+
+    assert relance.status_code == 200
+    flux = evenements(relance)
+    assert [(message, outils) for message, _, outils in appels] == [
+        (DEMANDE_SCORING, True), (DEMANDE_SCORING, False), ("génère le fichier", True),
+    ]
+    assert set(sorties.glob("*.xlsx")) == avant
+    assert not any(e["type"] == "skill_file" for e in flux)
+    if issue != "tableau":
+        erreur = flux[-1]
+        assert erreur["type"] == "error"
+        assert DEMANDE in erreur["content"]
+        if issue == "limite":
+            assert erreur["retry_after_seconds"] == 1
+            assert erreur["message_id"]
+        else:
+            assert "Service temporairement indisponible" in erreur["content"]
+        assert not any(e["type"] == "confirmation_required" for e in flux)
+        return
+
+    confirmation, = [e["confirmation"] for e in flux if e["type"] == "confirmation_required"]
+    assert "fournis les données en tableaux Markdown" in appels[-1][1]
+    assert flux[-1]["type"] == "done"
+    decision = {"confirmation_id": confirmation["confirmation_id"], "approved": True}
+    resultat = await client.post("/api/chat/confirm-tool", json=decision)
+    assert resultat.status_code == 200
+    fichier, = resultat.json()["skill_files"]
+    contenu = await client.get(fichier["download_url"])
+    assert contenu.status_code == 200
+    classeur = load_workbook(BytesIO(contenu.content), read_only=True)
+    try:
+        assert list(classeur["Scores"].values)[2:5] == [
+            ("Modèle", "Qualité", "Coût", "Score"),
+            ("Modèle A", 8, 3, "=B4/C4"), ("Modèle B", 7, 2, "=B5/C5"),
+        ]
+    finally:
+        classeur.close()
+    doublon = await client.post("/api/chat/confirm-tool", json=decision)
+    assert doublon.status_code == 404
+    assert len(set(sorties.glob("*.xlsx")) - avant) == 1
+    assert len(appels) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("avec_echange_intercale", [False, True])
+async def test_genere_le_fichier_ne_suppose_pas_un_classeur_hors_contexte(
+    client, monkeypatch, avec_echange_intercale,
+):
+    if avec_echange_intercale:
+        tour, _ = await envoyer(client, monkeypatch, DEMANDE_SCORING, [
+            (SCRIPT, "end_turn"), ("Trop de requêtes", "error"),
+        ])
+        intercale = await client.post("/api/chat/send", json={
+            "conversation_id": tour[-1]["conversation_id"],
+            "message": "Convertis le tableau précédent en Excel.",
+        })
+        assert intercale.status_code == 200
+        assert DEMANDE in next(e["content"] for e in evenements(intercale) if e["type"] == "text")
+    else:
+        tour, _ = await envoyer(client, monkeypatch, "Montre un script Python.", [(SCRIPT, "end_turn")])
+
+    class Modele:
+        config = SimpleNamespace(provider=SimpleNamespace(value="openrouter"), model="fictif")
+
+        def prepare_context(self, messages, memory_context=None):
+            return ContextWindow(messages=list(messages), system_prompt="")
+
+        async def stream_response_with_tools(self, context, tools=None):
+            assert "fournis les données en tableaux Markdown" not in context.system_prompt
+            yield StreamEvent(type="error", content="Trop de requêtes", retry_after_seconds=1)
+
+    monkeypatch.setattr(chat, "get_llm_service", Modele)
+    relance = await client.post("/api/chat/send", json={
+        "conversation_id": tour[-1]["conversation_id"],
+        "message": "génère le fichier", "include_memory": False,
+    })
+
+    assert relance.status_code == 200
+    erreur = evenements(relance)[-1]
+    assert erreur["type"] == "error"
+    assert erreur["retry_after_seconds"] == 1
+    assert DEMANDE not in erreur["content"]
 
 
 DEMANDE_PRECEDENT = "Convertis le tableau précédent en Excel."
