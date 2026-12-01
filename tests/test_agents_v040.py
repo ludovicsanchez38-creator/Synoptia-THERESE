@@ -298,12 +298,15 @@ async def test_rollback_targets_a_merge_commit_with_main_parent() -> None:
 
 
 @pytest.mark.asyncio
-async def test_autonomous_profiles_are_exposed_read_only() -> None:
-    profiles = await agents_router.list_profiles()
+async def test_autonomous_profiles_are_exposed_read_only(client) -> None:
+    response = await client.get("/api/agents/profiles")
+    assert response.status_code == 200, response.text
+    profiles = response.json()
+    assert profiles
 
     for profile in profiles:
-        assert "write_file" not in profile.tools
-        assert "run_command" not in profile.tools
+        assert "write_file" not in profile["tools"]
+        assert "run_command" not in profile["tools"]
 
 
 @pytest.mark.asyncio
