@@ -1,6 +1,6 @@
-# Guide des testeurs de THÉRÈSE 0.85
+# Guide des testeurs de THÉRÈSE
 
-> **Édition bêta 0.85.0**, novembre 2026.
+> Les captures d’écran proviennent de la bêta 0.85.0.
 > **Éditeur** : Synoptïa (Ludovic Sanchez)
 > **Contact** : ludo@synoptia.fr
 
@@ -8,7 +8,7 @@
 
 ## Bienvenue dans la bêta
 
-**THÉRÈSE** est un assistant IA souverain conçu pour les solopreneurs et TPE français. Son ambition : te donner un copilote intelligent qui comprend ton métier, retient tes contacts et projets, et t'accompagne au quotidien - le tout en gardant tes données chez toi.
+**THÉRÈSE** est un assistant IA souverain conçu pour les solopreneurs et TPE français. Son ambition : te donner un copilote intelligent qui comprend ton métier, retient tes contacts et projets, et t'accompagne au quotidien - avec une mémoire stockée sur ton ordinateur. Les services en ligne reçoivent les données nécessaires aux fonctions que tu utilises.
 
 **"Ta mémoire, tes données, ton business."**
 
@@ -26,7 +26,7 @@ En revanche, le **service d'intelligence artificielle** qui fait tourner les ré
 
 Après un arrêt manuel d’une réponse, le coût du début de la réponse n’apparaît pas au compteur.
 
-Si tu veux un usage **100% gratuit et sans connexion internet**, tu peux utiliser **Ollama** : un logiciel qui fait tourner l'IA directement sur ton ordinateur, sans rien envoyer à l'extérieur. La qualité des réponses dépend alors de la puissance de ta machine.
+Avec **Ollama**, télécharge un modèle local pour utiliser le chat sans connexion internet. Les modèles marqués **Ollama Cloud, en ligne** transmettent les requêtes à Ollama. La qualité des réponses des modèles locaux dépend de la puissance de ton ordinateur.
 
 ### Comment remonter un problème
 
@@ -40,9 +40,8 @@ Tu as trois options (la première est recommandée) :
 
 1. Tu signales un bug sur Discord
 2. **Thérèse** (bot Discord) crée un thread et prépare une fiche
-3. Chaque nuit à 2h, **Zézette** (bot développeuse) lit les fiches, code les corrections, et push sur GitHub
-4. Le matin, une nouvelle build est disponible dans **#changelog**
-5. Tu peux vérifier que le bug est corrigé
+3. L’équipe examine la fiche et vérifie le correctif
+4. Suis **#changelog** pour savoir dans quelle version vérifier le correctif
 
 ---
 
@@ -54,11 +53,11 @@ Tu as trois options (la première est recommandée) :
    - **macOS** · fichier `.dmg`
    - **Windows** · fichier `.exe`
    - **Linux (Debian et Ubuntu)** · fichier `.deb`
-2. Ouvre l’installeur. Au démarrage de la 0.85.0, l’application affiche `v0.85.0-beta`.
+2. Ouvre l’installeur. Au démarrage, l’application affiche le numéro de la version installée et le suffixe de la bêta.
 
 ![Écran de démarrage avec v0.85.0-beta](guide-0.85/demarrage.png)
 
-> **macOS**. L’application attend encore sa signature Apple. Après un premier essai d’ouverture, si Gatekeeper bloque l’application téléchargée depuis la page bêta officielle, ouvre **Réglages Système > Confidentialité et sécurité**. Utilise **Ouvrir quand même** pour THÉRÈSE, puis confirme l’ouverture. [Marche à suivre officielle d’Apple](https://support.apple.com/fr-fr/102445)
+> **macOS**. Si Gatekeeper bloque l’ouverture, vérifie que le DMG vient de la page officielle et que sa version correspond à celle que tu veux essayer. Consulte la procédure d’Apple pour le message affiché. [Marche à suivre officielle d’Apple](https://support.apple.com/fr-fr/102445)
 
 > **Windows** : si SmartScreen affiche un avertissement, clique sur **"Plus d'infos"** puis **"Exécuter quand même"**.
 
@@ -72,7 +71,7 @@ Au premier lancement, un **assistant de configuration** te guide en 6 étapes :
 
 1. **Bienvenue**. Découvre un premier exemple, comme préparer une relance pour un devis.
 2. **Profil**. Renseigne ton nom, ton entreprise et ton rôle. Le choix **Importer un profil existant** donne accès à l’import d’un fichier `THÉRÈSE.md`.
-3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis parmi quinze services, dont Synthetic. Ollama peut arriver en tête si le service Ollama répond. Pour un service en ligne, renseigne ton code d’accès (clé API).
+3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Ollama peut arriver en tête si le service Ollama répond. Pour un service en ligne, renseigne ton code d’accès (clé API).
 4. **Confidentialité**. Lis les informations sur les connexions et les risques. Avec Claude, un exemple détaille le premier « Bonjour » envoyé avec un profil vierge. Si tu as rempli ton profil, il accompagne aussi ton message.
 5. **Dossier de travail**. Choisis un dossier dédié pour tes fichiers ou clique sur **Continuer sans dossier** pour poursuivre. Si THÉRÈSE y rencontre un refus de création de lien physique, elle te prévient que les PDF de devis et de factures peuvent échouer. Choisis alors un dossier dédié sur le disque interne, par exemple dans **Documents**. Tu peux changer ce choix dans **Paramètres > Avancé > Stockage des données**. Active le **Mode Contributeur** dans Paramètres si la rubrique Avancé est masquée.
 6. **Terminé** - Résumé de ta configuration
@@ -103,7 +102,7 @@ Pour utiliser Claude, choisis **Anthropic**, copie le code d’accès de ton com
 
 Dans le chat, saisis **/crm** et valide la suggestion pour ouvrir le Pipeline sans appel à l’IA. Dans un chat rattaché à un projet, demande « Liste les documents indexés de ce projet » pour connaître le total et voir un aperçu de ses fichiers. Un fichier joint à un échange peut être transmis au modèle sous forme d’extrait.
 
-Dans une longue conversation, ouvre **Plan** pour revenir à une demande. **Charger les messages plus anciens** ajoute les repères précédents.
+Dès que deux demandes ou plus sont chargées dans la conversation, ouvre **Plan** pour revenir à l’une d’elles. **Charger les messages plus anciens** ajoute les repères précédents.
 
 Dans une conversation liée à un projet doté d’un dossier local, choisis **Analyser le dossier du projet**. Relis la liste des fichiers lus et ignorés ainsi que le modèle destinataire, puis confirme l’envoi. La réponse peut citer les fichiers utilisés.
 
@@ -139,8 +138,8 @@ Selon Synthetic, les requêtes et réponses de son API sont supprimées après t
 THÉRÈSE retient tes contacts, tes projets et les informations importantes.
 
 **Ce que tu peux tester** :
-- **Ajouter un contact** : ouvre l'espace de travail (`Cmd+M` sur macOS / `Ctrl+M` sur Windows), onglet Contacts, bouton "+"
-- **Ajouter un projet** : onglet Projets, bouton "+"
+- **Ajouter un contact** : ouvre **Contacts** (`Cmd+M` sur macOS ou `Ctrl+M` sur Windows), puis clique sur "+"
+- **Ajouter un projet**. Ouvre **Projets** dans la barre latérale et utilise la commande de création.
 - **Extraction automatique d'entités** : parle d'une personne ou d'un projet dans le chat, THÉRÈSE détecte les entités et te propose de les sauvegarder (bandeau sous le message)
 - **Injection automatique du contexte** : quand tu poses une question sur un contact ou un projet connu, THÉRÈSE injecte les informations pertinentes dans sa réponse
 - **Recherche intelligente** : la recherche combine recherche par sens (comprend le contexte, pas seulement les mots exacts) et recherche par mots-clés
@@ -177,29 +176,18 @@ Quand le confinement système est disponible, THÉRÈSE peut exécuter le code d
 | **Tableur Excel** | `.xlsx` | Tableaux avec formules, multi-onglets |
 
 **Comment tester** :
-1. Sur l'écran d'accueil, clique sur **Produire**
-2. Choisis **Document Word**, **Présentation PPT** ou **Tableur Excel**
-3. Décris ce que tu veux dans le prompt (ex: "Crée une présentation de 10 slides sur les tendances IA 2026")
-4. Si la carte **Confirmer la création du document** apparaît, vérifie le format et le contenu puis confirme. Dans l’application installée, **Télécharger** ouvre la boîte de dialogue d’enregistrement du fichier généré.
+1. Ouvre **Plus d’outils > Créer et produire > Word, PowerPoint et Excel**. Tu peux aussi chercher **Produire un document** dans **Rechercher**.
+2. Décris le document et son format (Word, PowerPoint ou Excel), puis envoie la demande.
+3. Si la carte **Confirmer la création du document** apparaît, vérifie le format et le contenu puis confirme. Dans l’application installée, **Télécharger** ouvre la boîte de dialogue d’enregistrement du fichier généré.
 
 Après une réponse en script à une demande de classeur, écris « génère le fichier ». Si le modèle est indisponible et que tu as déjà le tableau, colle-le sous « Convertis ce tableau en Excel : » pour le convertir localement.
 
-**Note technique** : les modèles puissants (Claude, GPT) utilisent la génération par code Python (meilleure qualité). Les modèles plus légers (Ollama, Gemini Flash) utilisent un pipeline Markdown avec conversion automatique.
-
 ---
 
-### 4. Guided Prompts (écran d'accueil)
+### 4. Découvrir les outils de THÉRÈSE
 
-L'écran d'accueil propose 4 catégories d'actions guidées avec des prompts pré-remplis.
+Ouvre **Plus d’outils** dans la barre latérale pour afficher **Capacités**. Choisis une rubrique ou utilise la recherche. Par exemple, **Créer et produire** propose **Word, PowerPoint et Excel**, **Images** et **Voix et transcription**. Selon la capacité, THÉRÈSE ouvre l’écran correspondant ou prépare une demande dans le chat.
 
-| Catégorie | Icône | Options |
-|-----------|-------|---------|
-| **Produire** | Sparkles | Email pro, Post LinkedIn, Proposition commerciale, Document Word, Présentation PPT, Tableur Excel, Image IA GPT, Image IA Gemini |
-| **Comprendre** | Brain | Fichier Excel, Document PDF, Site web, Marché, Outil IA, Concept, Best practices |
-| **Organiser** | GitBranch | Réunion, Projet, Semaine, Objectifs, Workflow |
-| **Personnaliser** | Plus | Créer une commande, Créer une skill, Créer une automatisation |
-
-Clique sur une catégorie, puis choisis une sous-option. Le prompt se pré-remplit dans le champ de saisie - tu n'as plus qu'à compléter les `[placeholders]` et envoyer.
 
 ---
 
@@ -247,11 +235,7 @@ Chaque calculateur retourne le résultat chiffré et une **interprétation en fr
 
 ### 7. Recherche Web
 
-THÉRÈSE peut chercher des informations actuelles sur le web pour répondre à tes questions.
-
-**Comportement selon le provider** :
-- **Gemini** : utilise le Google Search Grounding nativement
-- **Autres providers** (Claude, GPT, Mistral, Grok) : utilisent un tool DuckDuckGo (gratuit, sans clé API)
+THÉRÈSE peut chercher des informations sur le web pour répondre à tes questions. Les modèles Gemini compatibles utilisent la recherche Google intégrée. Pour les autres services d’IA, l’outil de recherche utilise Brave Search si tu as renseigné sa clé, SearXNG si tu as configuré son adresse, ou DuckDuckGo par défaut.
 
 **Activation**. Ouvre **Paramètres > Services et connecteurs > Recherche Web**.
 
@@ -261,11 +245,9 @@ THÉRÈSE peut chercher des informations actuelles sur le web pour répondre à 
 
 ### 8. Transcription vocale (dictée)
 
-Dicte tes messages au lieu de les taper. THÉRÈSE utilise **Groq Whisper** (modèle whisper-large-v3-turbo) pour transcrire l'audio en texte français.
+Dicte tes messages au lieu de les taper. Pour transcrire sur ton ordinateur, ouvre **Paramètres > Sécurité et confidentialité > Voix locale souveraine**. Active la voix locale, puis active **Utiliser la voix locale pour le micro**.
 
-**Configuration requise** :
-- Code d'accès Groq (clé API, gratuite sur [console.groq.com](https://console.groq.com))
-- Configure le code dans **Paramètres > Services et connecteurs > Transcription vocale**. Il commence par `gsk_`.
+Pour utiliser plutôt Groq Whisper en ligne, renseigne ton code d’accès dans **Paramètres > Services et connecteurs > Transcription vocale**. [Console Groq](https://console.groq.com)
 
 **Comment tester** :
 1. Clique sur le bouton **micro** à droite du champ de saisie
@@ -273,7 +255,7 @@ Dicte tes messages au lieu de les taper. THÉRÈSE utilise **Groq Whisper** (mod
 3. Clique à nouveau pour arrêter
 4. Le texte transcrit apparaît dans le champ de saisie
 
-La dictée fonctionne dans l'**application desktop** comme en mode web (`http://localhost:1420` dans un navigateur). Au premier enregistrement, autorise l'accès au micro quand le système te le demande.
+Au premier enregistrement, autorise l’accès au micro quand le système ou le navigateur te le demande.
 
 ---
 
@@ -287,9 +269,9 @@ THÉRÈSE génère des images via deux providers :
 | **Nano Banana Pro** | gemini-3-pro-image-preview | 1K, 2K, 4K | Clé Gemini (séparée de celle du LLM) |
 
 **Comment tester** :
-1. Écran d'accueil -> **Produire** -> **Image IA (GPT)** ou **Image IA (Gemini)**
-2. Décris l'image souhaitée
-3. Télécharge le résultat
+1. Ouvre **Plus d’outils > Créer et produire > Images**.
+2. Choisis le service, décris l’image et confirme la génération.
+3. Télécharge le résultat.
 
 **Configuration**. Ouvre **Paramètres > Services et connecteurs > Génération d’images**. Les codes d’accès des images sont distincts de ceux du chat.
 
@@ -313,9 +295,9 @@ Les préréglages npm proposés dans le catalogue utilisent chacun une version p
 
 **Comment tester** :
 1. Ouvre **Paramètres**, active le **Mode Contributeur**, puis choisis **Outils > Presets**.
-2. Installe un service (ex: Filesystem pour la gestion de fichiers, aucun code d'accès requis)
-3. Démarre la connexion
-4. Dans le chat, l'IA peut maintenant utiliser ces services automatiquement
+2. Choisis un préréglage dans **Presets**, puis renseigne les paramètres demandés. Pour **Filesystem**, choisis les dossiers à rendre accessibles.
+3. Démarre la connexion.
+4. Dans le chat, le modèle peut utiliser les outils de la connexion. Confirme les actions pour lesquelles THÉRÈSE te demande un accord.
 
 **Sécurité** : les codes d'accès (clés API) des connexions externes sont protégés par un chiffrement avancé et stockés localement sur ta machine. Sur macOS, la protection est renforcée par le trousseau de sécurité macOS (Keychain).
 
@@ -341,16 +323,18 @@ Ouvre les modules depuis **Espace de travail**. Utilise **Retour** pour retrouve
 | Panneau | Raccourci macOS | Raccourci Windows | Description |
 |---------|----------------|-------------------|-------------|
 | **Email** | `Cmd+E` | `Ctrl+E` | Gmail, Microsoft 365, Outlook.com et IMAP/SMTP |
-| **Calendrier** | `Cmd+Shift+C` | `Ctrl+Shift+C` | Agenda local, Google Calendar, Microsoft 365, Outlook.com et CalDAV |
+| **Agenda** | `Cmd+Shift+C` | `Ctrl+Shift+C` | Agenda local, Google Calendar, Microsoft 365, Outlook.com et CalDAV |
 | **Tâches** | `Cmd+T` | `Ctrl+T` | Kanban de tâches |
 | **Factures** | `Cmd+I` | `Ctrl+I` | Gestion de factures |
 | **CRM Pipeline** | `Cmd+P` | `Ctrl+P` | Vue pipeline CRM |
 
 Les données de ces modules sont sauvegardées sur cet ordinateur.
 
+Dans le composeur, **Joindre des fichiers** accepte jusqu’à 25 Mo au total. Le composeur affiche le poids des pièces, que tu peux conserver dans un brouillon. Dans un message reçu pris en charge, **Enregistrer** permet de récupérer chaque fichier joint.
+
 Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce que je veux répondre**, puis lance la génération et relis le brouillon. La dictée est disponible quand la voix locale est active.
 
-Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer.
+Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer. Élargis la fenêtre si le volet du message coupe la commande d’export ou sa confirmation.
 
 Dans **Email**, ouvre **Suggestions de tri** et choisis les boîtes à comparer. Relis le motif et le compte d’envoi avant de valider la priorité ou de préparer une réponse.
 
@@ -366,7 +350,7 @@ Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette c
 
 Si une mise à la corbeille est refusée, le message reste dans la boîte. Pour un compte Gmail expiré, **Email** propose de reconnecter le compte concerné. Si THÉRÈSE attend l’accès au trousseau, autorise-le dans ton système, puis relance le moteur local ou réessaie l’ajout de ton compte IMAP.
 
-Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous de ce compte.
+Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous ponctuels. Pour modifier une série, ouvre Outlook.
 
 Dans **Agenda**, active **Échéances et relances** pour les voir avec tes rendez-vous. Ouvre une entrée pour retrouver sa tâche, sa relance ou sa fiche d’origine.
 
@@ -387,11 +371,9 @@ s’affichent près du bouton. Complète celles de l’émetteur dans
 
 À l'ouverture, THÉRÈSE affiche un tableau de bord qui rassemble l'essentiel de ta journée :
 
-- **Checklist de mise en route** : tant que tout n'est pas branché, une carte te rappelle les étapes restantes (configurer une clé IA ou Ollama, connecter ton agenda, connecter ta messagerie, compléter le profil de facturation). Chaque étape est cliquable et t'amène au bon endroit. La carte disparaît une fois tout configuré.
-- **Actions rapides** : nouvelle conversation, produire un document, ajouter un contact, factures.
-- **Conversations récentes** : reprends une discussion là où tu l'avais laissée.
-- **Agenda du jour** : tes rendez-vous de la journée, avec un raccourci vers le calendrier.
-- **À traiter** : factures en retard à relancer, prospects sans nouvelles et tâches urgentes. Chaque ligne ouvre directement la vue concernée.
+- **Ta journée** rassemble les rendez-vous et les éléments qui demandent ton attention, comme les factures en retard, les relances et les tâches urgentes. Clique sur une ligne pour ouvrir l’élément correspondant. Le raccourci **Agenda** ouvre le calendrier si ce module est affiché.
+- **Mise en route** affiche les étapes restantes. Si la messagerie reste à brancher, l’accueil peut proposer sa configuration séparément.
+- Utilise **Conversations** dans la barre latérale pour reprendre une discussion.
 
 Dans **Paramètres > Accessibilité et affichage > Modules affichés**, choisis les modules de l’accueil ou le préréglage **Technico-commercial**. **Rechercher** ouvre aussi les modules masqués.
 
@@ -405,7 +387,7 @@ Tes projets s'affichent en plein écran, en colonnes par statut (kanban).
 
 - Visualise l'avancement de tous tes projets d'un coup d'oeil
 - Clique sur une carte pour consulter ou modifier le projet
-- Ce sont les mêmes projets que dans la Mémoire (onglet Projets) : juste une autre vue sur les mêmes données
+- Ouvre aussi les projets depuis la barre latérale.
 
 **Comment tester** : palette de commandes (`Cmd+K` / `Ctrl+K`) -> **Ouvrir les Projets**.
 
@@ -430,13 +412,12 @@ Après avoir enregistré les réglages **Agents**, vérifie le dépôt et les mo
 
 ### 16. Mises à jour automatiques
 
-THÉRÈSE vérifie discrètement si une nouvelle version est disponible (au lancement, puis toutes les 6 heures). Quand c'est le cas, un **bandeau** apparaît en haut de l'application :
+Sur une installation compatible, si la vérification automatique est active, THÉRÈSE vérifie les mises à jour au lancement puis toutes les six heures. Un bandeau t’annonce la nouvelle version.
 
-1. Le bandeau t'annonce la nouvelle version
-2. Clique pour lancer le **téléchargement en arrière-plan** (la progression s'affiche)
-3. Quand c'est prêt, clique sur **Redémarrer** pour appliquer la mise à jour
+1. Clique sur **Installer maintenant**. THÉRÈSE affiche le téléchargement puis l’installation.
+2. Sous Windows, l’installateur prend en charge la relance. Si THÉRÈSE propose **Redémarrer THÉRÈSE**, clique sur ce bouton une fois l’installation prête.
 
-Tu peux aussi ouvrir **Paramètres > À propos et mise à jour**, puis choisir **Vérifier les mises à jour**. L’écran affiche le numéro **0.85.0** et la phase **Bêta** séparément. Le suffixe de bêta seul ne change pas le numéro du moteur. Un numéro supérieur est proposé en mise à jour. Si le redémarrage automatique échoue, redémarre THÉRÈSE manuellement. Pour une installation manuelle, ouvre la [page de téléchargement bêta](https://synoptia.fr/therese/beta/).
+Tu peux aussi ouvrir **Paramètres > À propos et mise à jour**, puis choisir **Vérifier les mises à jour**. L’écran affiche la version installée et la phase **Bêta** séparément. Le suffixe de bêta seul ne change pas le numéro du moteur. Un numéro supérieur est proposé en mise à jour. Si le redémarrage automatique échoue, redémarre THÉRÈSE manuellement. Pour une installation manuelle, ouvre la [page de téléchargement bêta](https://synoptia.fr/therese/beta/).
 
 Sur une installation compatible, l’écran À propos et le bandeau proposent la même version et la même action d’installation.
 
@@ -453,16 +434,16 @@ Sur une installation compatible, l’écran À propos et le bandeau proposent la
 | `Entrée` | `Entrée` | Envoyer le message |
 | `Shift+Entrée` | `Shift+Entrée` | Nouvelle ligne |
 | `Cmd+N` | `Ctrl+N` | Nouvelle conversation |
-| `Cmd+Suppr` | `Ctrl+Suppr` | Effacer la conversation |
 
 ### Navigation
 
 | Raccourci macOS | Raccourci Windows | Action |
 |----------------|-------------------|--------|
-| `Cmd+K` | `Ctrl+K` | Palette de commandes |
+| `Cmd+K` | `Ctrl+K` | Rechercher une commande, une capacité ou une donnée |
 | `Cmd+/` | `Ctrl+/` | Afficher les raccourcis clavier |
-| `Cmd+B` | `Ctrl+B` | Sidebar conversations |
-| `Cmd+M` | `Ctrl+M` | Espace de travail (mémoire) |
+| `Cmd+B` | `Ctrl+B` | Liste des conversations |
+| `Cmd+M` | `Ctrl+M` | Contacts |
+| `Cmd+,` | `Ctrl+,` | Paramètres |
 | `Échap` | `Échap` | Fermer le panneau actif |
 
 ### Fonctionnalités
@@ -472,24 +453,26 @@ Sur une installation compatible, l’écran À propos et le bandeau proposent la
 | `Cmd+D` | `Ctrl+D` | Board de décision |
 | `Cmd+E` | `Ctrl+E` | Email |
 | `Cmd+T` | `Ctrl+T` | Tâches (Kanban) |
-| `Cmd+I` | `Ctrl+I` | Factures |
-| `Cmd+P` | `Ctrl+P` | CRM Pipeline |
+| `Cmd+I` | `Ctrl+I` | Devis et factures |
+| `Cmd+P` | `Ctrl+P` | Pipeline |
 
 ### Outils
 
 | Raccourci macOS | Raccourci Windows | Action |
 |----------------|-------------------|--------|
-| `Cmd+Shift+C` | `Ctrl+Shift+C` | Calendrier (Google Calendar) |
-| `Cmd+Shift+P` | `Ctrl+Shift+P` | Nouveau projet |
-| `Cmd+Shift+F` | `Ctrl+Shift+F` | Rechercher en mémoire |
+| `Cmd+Shift+A` | `Ctrl+Shift+A` | Améliorer THÉRÈSE |
+| `Cmd+Shift+K` | `Ctrl+Shift+K` | Écrire à l’agent de l’Atelier |
+| `Cmd+Shift+C` | `Ctrl+Shift+C` | Agenda |
+| `Cmd+Shift+F` | `Ctrl+Shift+F` | Rechercher dans les Contacts |
+| `Cmd+Shift+D` | `Ctrl+Shift+D` | Mode démonstration |
 
 ### Fichiers
 
 | Raccourci macOS | Raccourci Windows | Action |
 |----------------|-------------------|--------|
-| `Cmd+O` | `Ctrl+O` | Ouvrir un fichier |
-| `Cmd+Shift+O` | `Ctrl+Shift+O` | Ouvrir un dossier |
-| `Cmd+S` | `Ctrl+S` | Sauvegarder |
+| `Cmd+O` | `Ctrl+O` | Ouvrir les Fichiers |
+
+Dans un champ de saisie, ouvre **Raccourcis clavier** pour voir la liste des raccourcis qui restent actifs.
 
 ---
 
@@ -503,18 +486,15 @@ Sur une installation compatible, l’écran À propos et le bandeau proposent la
   ne réinstalle pas une version plus ancienne après ce premier lancement. Tes
   sauvegardes (**Paramètres > Avancé > Stockage des données** en mode Contributeur) contiennent tout ce qu'il faut pour restaurer,
   y compris la clé de chiffrement - protège ces fichiers comme la base elle-même.
-- **Signature macOS**. L’application attend encore sa signature Apple. Suis la procédure de la section Installation pour autoriser l’ouverture du téléchargement officiel.
 - **Pas de notifications push** : les notifications ne sont pas encore implémentées.
 - **La compilation nécessite Xcode CLI tools (macOS)** : installe-les avec `xcode-select --install` avant de compiler. Sur Windows, il faut Visual Studio Build Tools.
 
 ### Fonctionnalités
 
-- **Pièces jointes aux e-mails** · Pour tes envois avec une pièce jointe, utilise ta messagerie. La commande **Joindre** est masquée dans le composeur de THÉRÈSE pendant la bêta.
 - **Email Gmail - deux approches** :
   1. **Simple (recommandée)** : « SMTP / IMAP classique » dans l'assistant email, preset
      Gmail, avec un **mot de passe d'application** Google (myaccount.google.com/apppasswords,
-     validation en 2 étapes requise sur le compte). Prêt en 2 minutes, aucun projet
-     Google Cloud à créer. Le mot de passe est chiffré localement.
+     validation en 2 étapes requise sur le compte). Cette connexion ne demande pas de projet Google Cloud. Le mot de passe est chiffré localement.
   2. **Avancée (OAuth)** : accès API Gmail complet, mais demande de créer ses propres
      identifiants OAuth dans Google Cloud Console. À réserver aux utilisateurs à
      l'aise avec la console Google. Points qui piègent (merci lcjp) :
@@ -612,7 +592,7 @@ Si possible, fais une capture d'écran de l'erreur (sur Mac : `Cmd+Shift+4`, sur
 R : Tout est local dans `~/.therese/` (base SQLite, embeddings Qdrant, images générées, backups).
 
 **Q : Mes conversations sont-elles envoyées quelque part ?**
-R : Uniquement au service IA (provider) que tu as choisi (Anthropic, OpenAI, etc.) pour obtenir les réponses. Avec un modèle local (Ollama), le contenu de tes conversations ne part chez aucun fournisseur de modèle ; la recherche web, la messagerie, l'agenda et les modèles Ollama Cloud passent toujours par leurs services.
+R · Pour répondre, le chat transmet le contexte nécessaire au service d’IA choisi. Un modèle Ollama local traite le texte sur ton ordinateur. Les modèles Ollama Cloud, la recherche web, la messagerie et l’agenda utilisent leurs services en ligne lorsqu’ils sont sollicités.
 
 **Q : Comment changer de service IA ?**
 R · Dans **Paramètres > Service d’IA**, sélectionne un autre service et renseigne ton code d’accès (clé API).
@@ -621,7 +601,7 @@ R · Dans **Paramètres > Service d’IA**, sélectionne un autre service et ren
 Dans **Paramètres > Sécurité et confidentialité**, choisis **Exporter toutes mes données** pour l’export RGPD. Pour une conversation seule, ouvre son menu dans le tiroir des conversations et utilise **Exporter**.
 
 **Q : Le board de décision utilise plusieurs LLMs en même temps ?**
-Oui. En mode cloud, chaque conseiller utilise le fournisseur indiqué dans le Board. Les cinq services doivent être disponibles pour lancer la délibération.
+En mode cloud, chaque conseiller interroge le fournisseur indiqué dans le Board et les cinq services doivent être disponibles. Le mode souverain utilise un modèle Ollama local.
 
 **Q : Comment mettre à jour THÉRÈSE ?**
 R · Lance la vérification dans **Paramètres > À propos et mise à jour** ou suis le bandeau de mise à jour. L’installeur reste disponible sur la [page de téléchargement bêta](https://synoptia.fr/therese/beta/).
