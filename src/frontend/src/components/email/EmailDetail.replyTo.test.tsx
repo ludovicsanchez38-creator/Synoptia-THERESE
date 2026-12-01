@@ -93,7 +93,10 @@ it('insère un modèle éditable et envoie uniquement depuis le compte explicite
   const modele = screen.getByRole('combobox', { name: 'Modèle de réponse' });
   fireEvent.change(modele, { target: { value: 'devis' } });
   expect(corps.value).not.toContain('Pour préparer votre devis');
-  fireEvent.click(screen.getByRole('button', { name: 'Insérer le modèle' }));
+  const inserer = screen.getByRole('button', { name: 'Insérer le modèle' });
+  inserer.focus();
+  fireEvent.click(inserer);
+  expect(corps).toHaveFocus();
   expect(corps.value).toContain('Pour préparer votre devis');
   expect(corps.value).toContain('Merci pour votre retour.');
   expect(corps.value).toContain('> Ma demande');

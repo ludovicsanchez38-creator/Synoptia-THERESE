@@ -110,6 +110,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
   const message = utiliseVariables
     ? resoudreVariablesContact(champs, contacts.find(fiche => fiche.id === idContact), draftIsHtml)
     : champs;
+  const corpsMessage = useRef<HTMLTextAreaElement>(null);
   const selectionFichiers = useRef<HTMLInputElement>(null);
   const poidsTotal = fichiers.reduce((total, fichier) => total + fichier.size, 0);
   const limiteDepassee = poidsTotal > LIMITE_PIECES_JOINTES;
@@ -385,6 +386,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
                 const separateur = draftBody && !draftBody.startsWith('\n\n') ? '\n\n' : '';
                 setDraftBody(`${modele.texte}${separateur}${draftBody}`);
                 setModeleId('');
+                corpsMessage.current?.focus();
               }}>
               Insérer le modèle
             </Button>
@@ -496,6 +498,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
         {/* Body */}
         <div className="flex-1 min-h-28 overflow-hidden">
           <Textarea
+            ref={corpsMessage}
             aria-label="Corps du message"
             value={draftBody}
             onChange={(e) => setDraftBody(e.target.value)}
