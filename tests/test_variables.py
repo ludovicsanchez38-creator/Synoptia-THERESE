@@ -238,7 +238,7 @@ def _creer_tables_sync_depuis_modeles(db_path):
             "sync_plans", "sync_operations",
             "task_schedules", "task_dependencies",
             "planning_resources", "task_allocations", "planning_snapshots", "memory_cards", "memory_card_uses", "activities",
-            "cloud_consents", "ai_generations",
+            "cloud_consents", "ai_generations", "bot_receipts", "email_local_drafts",
         )
     ])
     engine.dispose()

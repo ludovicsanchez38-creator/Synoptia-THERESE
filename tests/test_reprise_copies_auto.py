@@ -54,6 +54,48 @@ def test_chemin_refuse_sans_toucher_la_base(tmp_path, identifiant):
     assert (tmp_path / 'therese.db').read_bytes() == b'originale'
 
 
+def test_reprise_invalide_acces_bot_quand_la_copie_peut_ignorer_ses_recus(tmp_path, monkeypatch):
+    from app.config import settings
+    from app.services.integration_bot import delivrer_jeton, lire_integration
+    from app.services.reprise_auto import restaurer_copie
+
+    dossier = copie(tmp_path)
+    monkeypatch.setattr(settings, 'data_dir', tmp_path)
+    avant, _ = delivrer_jeton('profil-fictif', None, ['taches:creer'])
+    assert lire_integration('profil-fictif') == avant
+
+    restaurer_copie(tmp_path, tmp_path / 'therese.db', dossier.name)
+
+    assert lire_integration('profil-fictif') is None
+    apres, _ = delivrer_jeton('profil-fictif', lire_integration('profil-fictif'), ['taches:creer'])
+    assert apres.id != avant.id
+
+
+def test_reprise_avortee_avant_tout_deplacement_conserve_le_jeton(tmp_path, monkeypatch):
+    from app.config import settings
+    from app.services import reprise_auto
+    from app.services.integration_bot import delivrer_jeton, lire_integration
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    sauvegarde = copie(tmp_path)
+    base = tmp_path / "therese.db"
+    base.write_bytes(b"etat-original-fictif")
+    avant, _ = delivrer_jeton("profil-fictif", None, ["taches:creer"])
+    ecrire = Path.write_text
+
+    def refuser_le_temoin(chemin, *args, **kwargs):
+        if chemin == tmp_path / reprise_auto.TEMOIN:
+            raise OSError("Écriture simulée impossible.")
+        return ecrire(chemin, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", refuser_le_temoin)
+    with pytest.raises(OSError, match="Écriture simulée impossible"):
+        reprise_auto.restaurer_copie(tmp_path, base, sauvegarde.name)
+
+    assert base.read_bytes() == b"etat-original-fictif"
+    assert lire_integration("profil-fictif") == avant
+
+
 def test_copie_illisible_refusee_avant_mise_de_cote(tmp_path):
     from app.services.reprise_auto import restaurer_copie
     dossier = copie(tmp_path)

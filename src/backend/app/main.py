@@ -74,12 +74,16 @@ from app.routers import (
     variables_router,  # Chantier 4 - Variables V1
     voice_router,
 )
+from app.routers.bot import gestion as gestion_bot_router
+from app.routers.bot import router as bot_router
 from app.routers.reprise import router as reprise_router
 from app.services.maintenance import RequestAdmission, maintenance_mode
 from app.services.mcp_service import get_mcp_service, initialize_mcp_service
 from app.services.microsoft_auth import MICROSOFT_CALLBACK_PATH
 from app.services.qdrant import close_qdrant, init_qdrant
 from app.services.skills import close_skills, init_skills
+
+from .services.integration_bot import GESTION_BOT, ErreurBot, chemin_bot, exiger_boucle_locale
 
 setup_logging()
 
@@ -663,10 +667,17 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     )
 
 
+@app.exception_handler(ErreurBot)
+async def erreur_bot_handler(request: Request, exc: ErreurBot) -> JSONResponse:
+    return exc.reponse()
+
+
 # Handler validation Pydantic - erreurs 422 (ARCH-029)
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     """Retourne les erreurs de validation en 422 au lieu de 500."""
+    if chemin_bot(request.url.path) or request.url.path.startswith(GESTION_BOT):
+        return ErreurBot(422, "CHAMPS_INVALIDES", "La demande contient des champs invalides.").reponse()
     # Test global : hors debug, 'details' était [] -> le client ne savait pas quel
     # champ manquait. On expose un résumé exploitable (champ + message) sans fuiter
     # les valeurs d'entrée (on ne renvoie le détail Pydantic brut qu'en debug).
@@ -805,7 +816,9 @@ app.include_router(reprise_router)
 
 # Auth middleware (SEC-010)
 @app.middleware("http")
-async def auth_middleware(request: Request, call_next):
+async def auth_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
     """Verifie le token de session sur toutes les requetes (sauf health check et bootstrap)."""
     # Laisser passer les requêtes OPTIONS (CORS preflight)
     if request.method == "OPTIONS":
@@ -815,6 +828,25 @@ async def auth_middleware(request: Request, call_next):
     # échappe au jeton local, et le retour exige un état PKCE encore en attente.
     if request.method == "POST" and request.url.path == MICROSOFT_CALLBACK_PATH:
         return await call_next(request)
+
+    chemin = request.url.path
+    if chemin_bot(chemin) or chemin == GESTION_BOT or chemin.startswith(GESTION_BOT + "/"):
+        try:
+            exiger_boucle_locale(request)
+        except ErreurBot as erreur:
+            return erreur.reponse()
+        if chemin_bot(chemin):
+            if request.headers.get("origin") is not None:
+                return ErreurBot(403, "ORIGINE_NON_AUTORISEE", "Le pont Bot est réservé au client local.").reponse()
+            if chemin.endswith("/"):
+                return ErreurBot(404, "ROUTE_INTROUVABLE", "Cette route du pont Bot est introuvable.").reponse()
+            # Les routes Bot vérifient le jeton d’intégration et la portée métier.
+            reponse = await call_next(request)
+            reponse.headers["Cache-Control"] = "no-store"
+            return reponse
+        refus = _origine_refusee(request)
+        if refus is not None:
+            return refus
 
     # Endpoints exemptés
     # US-005 : /api/shutdown est appelé à la fermeture par Tauri (TcpStream brut,
@@ -1031,6 +1063,8 @@ app.include_router(
 )
 app.include_router(files_router, prefix="/api/files", tags=["Files"])
 app.include_router(config_router, prefix="/api/config", tags=["Config"])
+app.include_router(gestion_bot_router)
+app.include_router(bot_router)
 app.include_router(skills_router, prefix="/api/skills", tags=["Skills"])
 app.include_router(voice_router, prefix="/api/voice", tags=["Voice"])
 app.include_router(images_router, prefix="/api/images", tags=["Images"])

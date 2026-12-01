@@ -162,8 +162,9 @@ class TestCliquetMypy:
         # 30/11/2026 (cycle 65, n-B-074) : le typage des métadonnées Gmail
         # retire trois diagnostics. Le banc Linux mesure 918 à froid.
         # 30/11/2026 (j-notes-002) : le chemin DOCX passé en chaîne retire
-        # un diagnostic. Le banc Linux mesure 917 à froid.
-        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "917"
+        # un diagnostic. Le typage du middleware d’authentification en retire deux autres.
+        # Le banc Linux mesure 915 à froid sur l’arbre intégrant Notes et Bot.
+        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "915"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")

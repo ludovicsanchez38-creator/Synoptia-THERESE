@@ -34,6 +34,10 @@ MAIN = next(n for n in RESTORE.body if isinstance(n, ast.Try) and n.finalbody
                     for x in n.finalbody))
 INNER = next(n for n in MAIN.body if isinstance(n, ast.Try)
              and any(calls_named(h, "_rollback") for h in n.handlers))
+PREPARATION_BOT = [
+    n for n in MAIN.body[:MAIN.body.index(INNER)]
+    if calls_named(n, "invalider_integration_apres_perte_des_recus")
+]
 # Conserver les initialisations et l'ordre du produit, avant ou après le fix.
 INITIALIZATIONS = [
     n for n in RESTORE.body[:RESTORE.body.index(MAIN)]
@@ -68,7 +72,7 @@ simulated_restore = ast.Expr(value=ast.Await(value=ast.Call(
     func=ast.Name(id="simuler_restauration", ctx=ast.Load()), args=[], keywords=[])))
 inner = ast.Try(body=[simulated_restore, copy.deepcopy(INNER.body[-1])], handlers=copy.deepcopy(INNER.handlers),
                 orelse=[], finalbody=[])
-main = ast.Try(body=[inner], handlers=[], orelse=[],
+main = ast.Try(body=[*copy.deepcopy(PREPARATION_BOT), inner], handlers=[], orelse=[],
                finalbody=copy.deepcopy(MAIN.finalbody))
 function = ast.AsyncFunctionDef(
     name="chemin_finalisation_reel",
@@ -143,6 +147,8 @@ def isolated_path(cancel_at=None, error=None, kept=True, archive_created=True,
     unlink_mock = Mock(side_effect=unlink)
     ns = {
         "simuler_restauration": restore,
+        "data_dir": object(),
+        "invalider_integration_apres_perte_des_recus": Mock(return_value=None),
         "_rouvrir_la_base_apres_restauration": reopen,
         "close_db": AsyncMock(),
         "terminer_restauration": Mock(),

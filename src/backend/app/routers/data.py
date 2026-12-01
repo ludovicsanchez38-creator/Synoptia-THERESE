@@ -25,6 +25,7 @@ from app.models.entities import (
     Activity,
     AIGeneration,
     BoardDecisionDB,
+    BrouillonCourrielLocal,
     Calendar,
     CalendarEvent,
     CloudConsent,
@@ -51,6 +52,7 @@ from app.models.entities import (
     Prestation,
     Project,
     PromptTemplate,
+    RecuBot,
     Task,
     TaskAllocation,
     TaskDependency,
@@ -602,6 +604,7 @@ def _assembler_export_rgpd() -> dict[str, Any]:
         prompt_templates = (session.execute(select(PromptTemplate))).scalars().all()
         email_accounts = (session.execute(select(EmailAccount))).scalars().all()
         email_messages = (session.execute(select(EmailMessage))).scalars().all()
+        email_local_drafts = (session.execute(select(BrouillonCourrielLocal))).scalars().all()
         email_labels = (session.execute(select(EmailLabel))).scalars().all()
         email_follow_ups = (session.execute(select(EmailFollowUp))).scalars().all()
         calendars = (session.execute(select(Calendar))).scalars().all()
@@ -715,6 +718,7 @@ def _assembler_export_rgpd() -> dict[str, Any]:
                 for item in email_messages
             ],
             "email_labels": [_export_row(item) for item in email_labels],
+            "email_local_drafts": [_export_row(item) for item in email_local_drafts],
             "email_follow_ups": [_export_row(item) for item in email_follow_ups],
             "calendars": [
                 _export_row(item, exclude={"caldav_username", "caldav_password"}) for item in calendars
@@ -1088,6 +1092,7 @@ async def _supprimer_toutes_les_donnees(session: AsyncSession) -> dict[str, Any]
     await session.execute(delete(EmailFollowUp))
     await session.execute(delete(EmailLabel))
     await session.execute(delete(EmailMessage))
+    await session.execute(delete(BrouillonCourrielLocal))
     await session.execute(delete(EmailAccount))
     # Revue COCO 0.67 : les suppressions SQL directes ne déclenchent pas les
     # cascades ORM ; les cinq tables du socle PERT partent explicitement,
@@ -1097,6 +1102,7 @@ async def _supprimer_toutes_les_donnees(session: AsyncSession) -> dict[str, Any]
     await session.execute(delete(TaskSchedule))
     await session.execute(delete(PlanningSnapshot))
     await session.execute(delete(Task))
+    await session.execute(delete(RecuBot))
     # Une prestation contient montant et financeur : la laisser derrière une
     # fiche effacée violerait précisément la promesse « toutes mes données ».
     await session.execute(delete(Prestation))
@@ -2262,6 +2268,13 @@ async def restore_backup(
             ) from exc
 
         # Restore (US-011 : archive complète ; .db legacy = DB seule)
+        from app.services.integration_bot import (
+            ErreurBot,
+            invalider_integration_apres_perte_des_recus,
+            retablir_integration_apres_retour,
+        )
+
+        integration_avant = invalider_integration_apres_perte_des_recus(data_dir)
         try:
             if archive.exists():
                 if not _checkpoint_db():
@@ -2297,8 +2310,15 @@ async def restore_backup(
             safety_finalized = True
             reouverture_reussie = await _rouvrir_la_base_apres_restauration()
             retour_confirme = fichiers_retablis and reouverture_reussie
+            avis_bot = ""
             if retour_confirme:
                 etat_du_retour = RETOUR_ARRIERE_REUSSI
+                if integration_avant is not None:
+                    try:
+                        retablir_integration_apres_retour(data_dir, integration_avant)
+                    except ErreurBot:
+                        logger.exception("Rétablissement de l’accès du Bot en échec")
+                        avis_bot = " Autorise à nouveau THÉRÈSE Bot dans les paramètres."
             elif fichiers_retablis:
                 etat_du_retour = ECHEC_REOUVERTURE_APRES_RETOUR_ARRIERE
             else:
@@ -2318,13 +2338,13 @@ async def restore_backup(
                     # réussir avant de pouvoir dire que l'état est intact.
                     if not retour_confirme:
                         exc.detail = f"{exc.detail.replace(DONNEES_INTACTES, '.')} {etat_du_retour}"
-                    exc.detail += copie + accords
+                    exc.detail += copie + accords + avis_bot
                 raise
             raise HTTPException(
                 status_code=500,
                 detail=(
                     f"{message_pour_ecran(exc, ou='pendant la restauration')} "
-                    f"{etat_du_retour}{copie}{accords}"
+                    f"{etat_du_retour}{copie}{accords}{avis_bot}"
                 ),
             ) from exc
     finally:

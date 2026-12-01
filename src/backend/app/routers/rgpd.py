@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from app.models.database import get_session
 from app.models.entities import (
     Activity,
+    BrouillonCourrielLocal,
     Contact,
     EmailMessage,
     MemoryCard,
@@ -144,6 +145,9 @@ async def export_contact_data(
     emails = (
         await session.execute(select(EmailMessage).where(EmailMessage.contact_id == contact_id))
     ).scalars().all()
+    brouillons_locaux = (
+        await session.execute(select(BrouillonCourrielLocal).where(BrouillonCourrielLocal.contact_id == contact_id))
+    ).scalars().all()
     emails_data = [
         {
             "id": m.id,
@@ -167,6 +171,7 @@ async def export_contact_data(
         tasks=tasks_data,
         prestations=prestations_data,
         email_messages=emails_data,
+        email_local_drafts=[brouillon.model_dump(mode="json") for brouillon in brouillons_locaux],
         exported_at=datetime.now(UTC),
     )
 
