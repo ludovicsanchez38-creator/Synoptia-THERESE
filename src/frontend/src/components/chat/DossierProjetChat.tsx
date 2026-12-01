@@ -98,7 +98,7 @@ export function DossierProjetChat({
         open={Boolean(apercu)}
         onClose={fermer}
         ariaLabel="Fichiers du dossier à analyser"
-        className="mx-3 flex max-h-[85dvh] w-full max-w-xl flex-col rounded-lg border border-border bg-surface-elevated shadow-xl"
+        className="mx-3 flex max-h-[85dvh] w-full max-w-xl flex-col rounded-md border border-border bg-surface-elevated shadow-xl"
       >
         {apercu && (
           <>
