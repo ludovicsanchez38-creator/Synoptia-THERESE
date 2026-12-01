@@ -101,7 +101,10 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reauthing, setReauthing] = useState(false);
-  const [compteMicrosoftAReconnecter, setCompteMicrosoftAReconnecter] = useState<string | null>(null);
+  const [reconnexionMicrosoft, setReconnexionMicrosoft] = useState<{
+    compteId: string | null;
+    message?: string | null;
+  } | null>(null);
   const annulationReauthRef = useRef<AbortController | null>(null);
   // B-491 : le sondage de réautorisation meurt avec le panneau et DIT quand
   // il abandonne, au lieu de s'éteindre après cinq minutes sans un mot.
@@ -120,13 +123,13 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   const currentAccount = accounts.find((acc) => acc.id === currentAccountId);
   const microsoft = currentAccount?.provider === 'microsoft';
   const requiertReconnexion = microsoft
-    ? compteMicrosoftAReconnecter === currentAccountId
+    ? reconnexionMicrosoft?.compteId === currentAccountId
     : needsReauth;
 
-  function actualiserReconnexion(valeur: boolean | undefined) {
+  function actualiserReconnexion(valeur: boolean | undefined, message?: string | null) {
     if (valeur === undefined) return;
     if (microsoft) {
-      setCompteMicrosoftAReconnecter(valeur ? currentAccountId : null);
+      setReconnexionMicrosoft(valeur ? { compteId: currentAccountId, message } : null);
     } else {
       setNeedsReauth(valeur);
     }
@@ -248,7 +251,34 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
         setError(action.error);
         erreurDesAgendasRef.current = true;
       }
-      actualiserReconnexion(action.needsReauth);
+      actualiserReconnexion(action.needsReauth, action.error);
+      if (microsoft) {
+        // Ces listes dépendent de la base locale, même si Outlook a perdu son accès.
+        const fournisseurs = ['local', 'caldav'] as const;
+        const horsOutlook = await Promise.allSettled(
+          fournisseurs.map((provider) => api.listCalendars(undefined, { provider })),
+        );
+        if (!estCourante()) return;
+
+        const { calendars: agendasEnCache, currentCalendarId: agendaChoisi } = useCalendarStore.getState();
+        const disponibles = horsOutlook.flatMap((resultat, index) => resultat.status === 'fulfilled'
+          ? resultat.value
+          : agendasEnCache.filter((cal) => cal.provider === fournisseurs[index]));
+        if (disponibles.length > 0) {
+          const agendas = action.needsReauth ? disponibles : [
+            ...agendasEnCache.filter((cal) => cal.provider === 'microsoft' && cal.account_id === currentAccountId),
+            ...disponibles,
+          ];
+          setCalendars(agendas);
+          if (!agendas.some((cal) => cal.id === agendaChoisi)) {
+            setEvents([]);
+            setCurrentEvent(null);
+            setCurrentCalendar((agendas.find((cal) => cal.primary) ?? agendas[0]).id);
+          }
+          setCalendarsReady(true);
+          return;
+        }
+      }
       // Si on a du cache, laisser les events se charger quand même
       if (cacheDisponible) setCalendarsReady(true);
     } finally {
@@ -273,8 +303,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
         && useEmailStore.getState().currentAccountId === currentAccountId;
     }
 
-    // #124 : un succès sur l'agenda local n'efface pas l'explication d'un 403 Google.
-    if (!erreurDesAgendasRef.current) setError(null);
+    // #124 : garder l'erreur de liste. La reconnexion Microsoft a son propre bandeau.
+    if (!erreurDesAgendasRef.current || (microsoft && requiertReconnexion)) setError(null);
+    const currentCal = calendars.find((cal) => cal.id === currentCalendarId);
 
     try {
       // B-1429 : la plage couvre exactement ce que la vue affiche (le dernier
@@ -285,7 +316,6 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       // compte email « courant » qui peut être vide (ouverture de l'agenda à
       // froid) : un calendrier Google sans account_id renvoyait 400 (recette
       // Ludo 16/07). On dérive donc l'account du calendrier lui-même.
-      const currentCal = calendars.find((cal) => cal.id === currentCalendarId);
       if (currentCal?.provider === 'microsoft' && currentCal.account_id !== currentAccountId) return;
       const effectiveAccountId = currentCal ? currentCal.account_id || undefined : currentAccountId || undefined;
 
@@ -321,7 +351,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       });
       if (action.error !== null) setError(action.error);
       if (action.staleWarning) setStaleWarning(action.staleWarning);
-      actualiserReconnexion(action.needsReauth);
+      if (!microsoft || currentCal?.provider === 'microsoft') {
+        actualiserReconnexion(action.needsReauth, action.error);
+      }
     }
   }
 
@@ -343,7 +375,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       const msg = err?.message || '';
       const action = classifyCalendarError(msg, { fallback: 'Échec de la synchronisation', microsoft });
       if (action.error !== null) setError(action.error);
-      actualiserReconnexion(action.needsReauth);
+      actualiserReconnexion(action.needsReauth, action.error);
     } finally {
       setSyncing(false);
     }
@@ -419,7 +451,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
     sondageReauthRef.current = null;
     annulationReauthRef.current?.abort();
     setReauthing(false);
-    setCompteMicrosoftAReconnecter(null);
+    setReconnexionMicrosoft(null);
     setError(null);
     setStaleWarning(null);
     setLastSyncAt(null);
@@ -706,7 +738,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
       <AlertTriangle className="w-4 h-4 text-warning shrink-0" />
       <p className="text-sm text-warning flex-1">
         {microsoft
-          ? error || 'Connexion Microsoft expirée. Reconnecte-toi pour synchroniser le calendrier.'
+          ? reconnexionMicrosoft?.message || 'Connexion Microsoft expirée. Reconnecte-toi pour synchroniser le calendrier.'
           : 'Connexion Google expirée. Reconnecte-toi pour synchroniser le calendrier.'}
       </p>
       <Button
@@ -739,7 +771,8 @@ export function CalendarPanel({ isOpen, onClose, standalone = false }: CalendarP
   const horodatageDeSync = lastSyncAt
     ? ` (synchronisées le ${new Date(lastSyncAt).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })})`
     : '';
-  const erreurTotale = error && !requiertReconnexion ? error : null;
+  const erreurTotale = error && (!requiertReconnexion || (microsoft && error !== reconnexionMicrosoft?.message))
+    ? error : null;
   const reprise = (variante: 'ghost' | 'secondary') => (
     <Button variant={variante} size="md" onClick={handleSync} disabled={syncing}>
       Réessayer
