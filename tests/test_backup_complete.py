@@ -162,6 +162,31 @@ async def test_pre_restore_legacy_sans_passphrase_aucun_clair(client):
 
 
 @pytest.mark.asyncio
+async def test_restore_signale_sur_disque_le_remplacement_avant_l_extraction(client, monkeypatch):
+    from app.services.reprise_auto import TEMOIN
+
+    data_dir = Path(settings.data_dir)
+    temoin = data_dir / TEMOIN
+    sauvegarde = await client.post("/api/data/backup", json={"password": "Passphrase-Test-123"})
+    assert sauvegarde.status_code == 200
+    nom = sauvegarde.json()["backup_name"]
+    observation = []
+    extraire = data_router._safe_extractall
+
+    def examiner(archive, destination):
+        observation.append(temoin.is_file())
+        return extraire(archive, destination)
+
+    monkeypatch.setattr(data_router, "_safe_extractall", examiner)
+    reponse = await client.post(
+        f"/api/data/restore/{nom}?confirm=true", json={"password": "Passphrase-Test-123"},
+    )
+    assert reponse.status_code == 200, reponse.text
+    assert observation == [True]
+    assert not temoin.exists()
+
+
+@pytest.mark.asyncio
 async def test_echec_de_restauration_ne_laisse_aucun_clair(client):
     """Échec APRÈS création de l'archive de sécurité (DB restaurée illisible) :
     rollback, et aucun pre_restore_*.tar.gz en clair ne survit (revue 0.40.1,
@@ -333,6 +358,8 @@ async def test_restore_ferme_les_engines_avant_extraction(tmp_path, monkeypatch)
     monkeypatch.setattr(data_router, "_safe_extractall", checked_extract)
     monkeypatch.setattr(data_router, "_verify_restored_db", lambda: None)
     monkeypatch.setattr(data_router, "_rouvrir_la_base_apres_restauration", reouvrir_base_fictive)
+    # La base fictive rend le réglage illisible et active le mode cabinet.
+    monkeypatch.setattr("app.services.cloisonnement._mode_cabinet_cache", None)
     # Cette base factice teste l’ordre des opérations, pas SQL. Le parcours
     # réel des accords est exercé par test_t4_2_restauration_accords.py.
     monkeypatch.setattr("app.services.consentements.preparer_restauration", lambda: events.append("accords"))

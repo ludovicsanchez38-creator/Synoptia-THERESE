@@ -230,13 +230,16 @@ class TestVoiceLocalSetup:
 
     @pytest.mark.asyncio
     async def test_setup_lance_le_telechargement_en_fond(self, client: AsyncClient):
+        from app.services import voice_local
+
         calls = {}
 
         def fake_setup(model_size):
             calls["model"] = model_size
 
         with patch("app.services.voice_local.stt_available", return_value=True), \
-             patch("app.services.voice_local.run_voice_setup", side_effect=fake_setup):
+             patch("app.services.voice_local.run_voice_setup", side_effect=fake_setup), \
+             patch.dict(voice_local._setup_state):
             response = await client.post("/api/voice/local/setup", json={"model": "small"})
             assert response.status_code == 200
             assert response.json() == {"started": True, "model": "small"}

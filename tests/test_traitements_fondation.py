@@ -95,12 +95,15 @@ class TestLeCycleDeVie:
 
         handle = await _traitement(client)
         await handle.demarrer()
-        await traitements.demander_arret(handle.id)
+        try:
+            await traitements.demander_arret(handle.id)
 
-        espion = AdaptateurEspion()
-        await handle.lier_adaptateur(espion)
+            espion = AdaptateurEspion()
+            await handle.lier_adaptateur(espion)
 
-        assert espion.demandes == 1
+            assert espion.demandes == 1
+        finally:
+            await handle.terminer(EtatTache.CANCELLED)
 
     @pytest.mark.asyncio
     async def test_l_endpoint_ne_pose_jamais_cancelled_sur_une_running(self, client):
@@ -126,12 +129,15 @@ class TestLeCycleDeVie:
 
         handle = await _traitement(client)
         await handle.demarrer()
-        await handle.lier_adaptateur(AdaptateurEspion())
-        assert (await traitements.dto(handle.id))["can_cancel"] is True
+        try:
+            await handle.lier_adaptateur(AdaptateurEspion())
+            assert (await traitements.dto(handle.id))["can_cancel"] is True
 
-        await traitements.demander_arret(handle.id)
+            await traitements.demander_arret(handle.id)
 
-        assert (await traitements.dto(handle.id))["can_cancel"] is False
+            assert (await traitements.dto(handle.id))["can_cancel"] is False
+        finally:
+            await handle.terminer(EtatTache.CANCELLED)
 
 
 class TestLesRoutes:
@@ -303,15 +309,18 @@ class TestLesTransitionsSontDesCAS:
 
         handle = await _traitement(client)
         await handle.demarrer()
-        await traitements.demander_arret(handle.id)
-        traitements._demandes_en_attente.discard(handle.id)  # le set est perdu
+        try:
+            await traitements.demander_arret(handle.id)
+            traitements._demandes_en_attente.discard(handle.id)  # le set est perdu
 
-        espion = AdaptateurEspion()
-        await handle.lier_adaptateur(espion)
+            espion = AdaptateurEspion()
+            await handle.lier_adaptateur(espion)
 
-        assert espion.demandes == 1, (
-            "l'etat durable cancel_requested doit suffire au rejeu"
-        )
+            assert espion.demandes == 1, (
+                "l'etat durable cancel_requested doit suffire au rejeu"
+            )
+        finally:
+            await handle.terminer(EtatTache.CANCELLED)
 
     @pytest.mark.asyncio
     async def test_une_queued_est_annulable_depuis_le_panneau(self, client):

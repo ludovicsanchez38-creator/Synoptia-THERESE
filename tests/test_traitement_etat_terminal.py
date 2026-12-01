@@ -136,11 +136,14 @@ class TestUneEcritureQuiEchoueNeLaissePasDeFantome:
             traitements.TraitementHandle, "_ecrire_etat_terminal", ecriture_en_panne
         )
 
-        with pytest.raises(RuntimeError):
-            await handle.terminer(EtatTache.DONE)
+        try:
+            with pytest.raises(RuntimeError):
+                await handle.terminer(EtatTache.DONE)
 
-        assert traitements.task_registry.est_vivante(handle.id), (
-            "l'adaptateur a été retiré : la tâche est devenue inannulable"
-        )
-        ligne = await traitements.lire(handle.id)
-        assert ligne.state == EtatTache.RUNNING
+            assert traitements.task_registry.est_vivante(handle.id), (
+                "l'adaptateur a été retiré : la tâche est devenue inannulable"
+            )
+            ligne = await traitements.lire(handle.id)
+            assert ligne.state == EtatTache.RUNNING
+        finally:
+            traitements.task_registry.retirer(handle.id)

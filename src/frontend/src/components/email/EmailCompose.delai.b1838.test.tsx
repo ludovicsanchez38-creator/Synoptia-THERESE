@@ -112,6 +112,7 @@ describe('B-1838 : le délai coupe vraiment l’envoi', () => {
     ['abandon de lecture', new DOMException('Lecture interrompue', 'AbortError'), true],
     ['coupure réseau', new TypeError('Load failed'), true],
     ['réponse incomplète', new SyntaxError('Unexpected end of JSON input'), true],
+    ['tentative déjà enregistrée', new ApiError(409, 'Conflict'), true],
     ['erreur interne après la demande', new ApiError(500, 'Internal Server Error'), true],
     ['réponse SMTP inconnue', new ApiError(502, 'Bad Gateway'), true],
     ['proxy sans confirmation', new ApiError(504, 'Gateway Timeout'), true],

@@ -14,6 +14,7 @@ producteur DOIT recevoir l'interruption.
 """
 import asyncio
 import contextlib
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -26,6 +27,84 @@ def _offerts(appels):
 
 
 class TestAnnulationCoupeLeProducteur:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reponse_terminee", [False, True])
+    async def test_la_fermeture_du_flux_conserve_l_etat_reel(
+        self, db_session, monkeypatch, reponse_terminee,
+    ):
+        from app.routers import chat as chat_router
+        from app.services import task_registry, traitements
+
+        async def producteur(*args, **kwargs):
+            yield 'data: {"type": "done", "content": ""}\n\n'
+
+        monkeypatch.setattr(chat_router, "_do_stream_response", producteur)
+        conversation_id = "conv-fermeture-etat"
+        flux = chat_router._stream_response(conversation_id, "Question", db_session)
+        premier = json.loads((await anext(flux)).removeprefix("data: "))
+        assert premier["type"] == "generation"
+        identifiant = premier["generation_id"]
+        try:
+            if reponse_terminee:
+                fin = json.loads((await anext(flux)).removeprefix("data: "))
+                assert fin["type"] == "done"
+            await flux.aclose()
+
+            traitement = await traitements.lire(identifiant)
+            assert traitement.state == ("done" if reponse_terminee else "cancelled")
+            assert traitement.finished_at is not None
+            assert not task_registry.est_vivante(identifiant)
+            assert conversation_id not in chat_router._active_generations
+        finally:
+            task_registry.retirer(identifiant)
+            chat_router._unregister_generation(conversation_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("version_asgi", ["2.3", "2.4"])
+    async def test_la_deconnexion_pendant_le_premier_envoi_clot_le_traitement(
+        self, db_session, version_asgi,
+    ):
+        from app.models.schemas import ChatRequest
+        from app.routers import chat as chat_router
+        from app.services import task_registry, traitements
+        from starlette.requests import ClientDisconnect
+
+        reponse = await chat_router.send_message(
+            ChatRequest(message="Question d’essai", include_memory=False), db_session,
+        )
+        envoi_commence = asyncio.Event()
+        evenements = []
+
+        async def recevoir():
+            await envoi_commence.wait()
+            return {"type": "http.disconnect"}
+
+        async def envoyer(message):
+            if message["type"] == "http.response.body" and message["body"]:
+                evenements.append(json.loads(message["body"].removeprefix(b"data: ")))
+                envoi_commence.set()
+                if version_asgi == "2.4":
+                    raise OSError("Connexion fermée")
+                await asyncio.Event().wait()
+
+        scope = {"type": "http", "asgi": {"spec_version": version_asgi}}
+        try:
+            if version_asgi == "2.4":
+                with pytest.raises(ClientDisconnect):
+                    await reponse(scope, recevoir, envoyer)
+            else:
+                await reponse(scope, recevoir, envoyer)
+            premier, = evenements
+            assert premier["type"] == "generation"
+            traitement = await traitements.lire(premier["generation_id"])
+            assert traitement.state == "cancelled"
+            assert not task_registry.est_vivante(traitement.id)
+        finally:
+            await reponse.body_iterator.aclose()
+            for evenement in evenements:
+                task_registry.retirer(evenement["generation_id"])
+                chat_router._unregister_generation(evenement["conversation_id"])
+
     @pytest.mark.asyncio
     async def test_un_fournisseur_bloque_est_bien_interrompu(self, monkeypatch):
         from app.routers import chat as chat_router

@@ -118,7 +118,12 @@ class TraitementHandle:
             ligne = await _ligne(session, self.id)
         return ligne is not None and ligne.state == EtatTache.CANCEL_REQUESTED
 
-    async def _ecrire_etat_terminal(self, etat: str, *, error: str | None) -> None:
+    async def _ecrire_etat_terminal(
+        self, etat: str, *, error: str | None, entity_id: str | None = None,
+    ) -> None:
+        champs = {"state": etat, "error": error, "finished_at": datetime.now(UTC)}
+        if entity_id is not None:
+            champs["entity_id"] = entity_id
         async with get_session_context() as session:
             await session.execute(
                 update(ProcessingTask)
@@ -126,9 +131,7 @@ class TraitementHandle:
                     ProcessingTask.id == self.id,
                     ProcessingTask.state.not_in(tuple(EtatTache.terminaux())),
                 )
-                .values(
-                    state=etat, error=error, finished_at=datetime.now(UTC)
-                )
+                .values(**champs)
             )
             await session.commit()
             # Le retrait vit ICI, collé au commit, et c'est la seule place
@@ -142,7 +145,9 @@ class TraitementHandle:
             task_registry.retirer(self.id)
             _demandes_en_attente.discard(self.id)
 
-    async def terminer(self, etat: str, *, error: str | None = None) -> None:
+    async def terminer(
+        self, etat: str, *, error: str | None = None, entity_id: str | None = None,
+    ) -> None:
         """SEUL le producteur pose l'état terminal, après son nettoyage réel.
 
         L'ÉCRITURE D'ABORD, le retrait ensuite. L'ordre inverse paraissait
@@ -162,7 +167,8 @@ class TraitementHandle:
         # réponse »), l'écriture était elle-même interrompue par CancelledError
         # et la tâche restait « cancel_requested » pour toujours. Le shield
         # laisse l'écriture aboutir, quoi qu'il arrive à la tâche appelante.
-        await asyncio.shield(self._ecrire_etat_terminal(etat, error=error))
+        champs = {"entity_id": entity_id} if entity_id is not None else {}
+        await asyncio.shield(self._ecrire_etat_terminal(etat, error=error, **champs))
 
 
 async def creer_traitement(

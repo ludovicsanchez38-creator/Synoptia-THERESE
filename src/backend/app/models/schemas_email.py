@@ -5,6 +5,7 @@ Request/Response models pour les opérations email (OAuth, IMAP, messages, label
 """
 
 from datetime import datetime
+from uuid import UUID
 
 from app.services.civil_time import echeance_de_relance
 from pydantic import BaseModel, Field, field_validator
@@ -106,6 +107,7 @@ class SendEmailRequest(BaseModel):
 
     ai_generation_id: str | None = Field(default=None, max_length=64)
     ai_generation_source_account_id: str | None = Field(default=None, max_length=64)
+    tentative_id: UUID | None = None
     to: list[str]
     subject: str
     body: str

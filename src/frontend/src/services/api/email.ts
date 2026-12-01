@@ -396,7 +396,7 @@ export async function sendEmail(
   const response = await apiFetch(`${API_BASE}/api/email/messages?account_id=${accountId}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req),
+    body: JSON.stringify({ ...req, tentative_id: crypto.randomUUID() }),
     signal,
   });
   if (response.status === 413) {

@@ -265,7 +265,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
         console.error('Failed to send email:', err);
         const nomErreur = (err as { name?: string } | null)?.name;
         const confirmationManquante = err instanceof TypeError || err instanceof SyntaxError
-          || (err instanceof ApiError && err.status >= 500)
+          || (err instanceof ApiError && (err.status === 409 || err.status >= 500))
           || nomErreur === 'AbortError' || nomErreur === 'TimeoutError';
         if (demandePartie && confirmationManquante) {
           useEmailStore.setState({ envoiBrouillon: { etat: 'incertain' } });
@@ -575,6 +575,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
           <Alerte className="mb-3">
             Impossible de confirmer l’envoi. Ce message a peut-être déjà été envoyé.
             Sauvegarde ou ferme ce brouillon, puis vérifie le dossier Envoyés de cette boîte.
+            {compteEnvoi?.provider === 'imap' && ' Un envoi peut avoir abouti même si la copie manque.'}
           </Alerte>
         )}
         {(limiteDepassee || error) && (

@@ -55,7 +55,7 @@ def test_migration_des_vecteurs_sans_reencoder(monkeypatch):
     from app.services import qdrant
     from app.services.qdrant import QdrantService
     monkeypatch.setattr(qdrant, '_projets_des_contacts', lambda: {}, raising=False)
-    service = QdrantService()
+    service = object.__new__(QdrantService)
     client = MagicMock()
     service._client = client
     service.promouvoir_contacts_conversation()
@@ -105,7 +105,7 @@ def test_vecteurs_legacy_conservent_aussi_le_projet(monkeypatch):
     ])
     from app.services import qdrant
     monkeypatch.setattr(qdrant, '_projets_des_contacts', lambda: {'projet-a': ['c-projet']}, raising=False)
-    service = QdrantService()
+    service = object.__new__(QdrantService)
     service._client = client
     try:
         service.promouvoir_contacts_conversation()

@@ -47,15 +47,16 @@ def derniere_reponse():
 
 
 async def _docx(client, monkeypatch, message, **payload):
-    from app.services.skills.registry import get_skills_registry, init_skills
+    from app.services.skills import registry
     from docx import Document as Docx
 
-    await init_skills()
+    monkeypatch.setattr(registry, "_registry", None)
+    await registry.init_skills()
     r = await client.post("/api/chat/send", json={"message": message, "skill_id": "docx-pro", "stream": True} | payload)
     ev = evenements(r)
     fichier = next((e.get("skill_file") for e in ev if e.get("type") == "skill_file"), None)
     assert fichier, [e.get("type") for e in ev]
-    res = get_skills_registry()._file_cache.get(fichier["file_id"])
+    res = registry.get_skills_registry()._file_cache.get(fichier["file_id"])
     return ev, "\n".join(p.text for p in Docx(str(res.file_path)).paragraphs)
 
 

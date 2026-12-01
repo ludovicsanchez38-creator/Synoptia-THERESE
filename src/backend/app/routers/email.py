@@ -8,6 +8,7 @@ Phase 1 - Core Native Email (Gmail)
 Local First - IMAP/SMTP Provider
 """
 
+import asyncio
 import html
 import json
 import logging
@@ -19,9 +20,11 @@ from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 from typing import Any, cast
 from urllib.parse import quote
+from uuid import NAMESPACE_URL, uuid5
 
 from app.models.database import get_session
 from app.models.entities import Calendar, CalendarEvent, Contact, EmailAccount, EmailMessage
+from app.models.processing import EtatTache
 from app.models.schemas_email import (
     ClassifyEmailRequest,
     EmailAccountResponse,
@@ -40,6 +43,7 @@ from app.models.schemas_email import (
     UpdateSignatureRequest,
 )
 from app.routers.microsoft import router as microsoft_router
+from app.services import traitements
 from app.services.email.base_provider import (
     EmailFolderDTO,
     EmailMessageDTO,
@@ -92,6 +96,7 @@ from app.services.oauth import (
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, select
 
@@ -1531,7 +1536,40 @@ async def send_email(
     account = await session.get(EmailAccount, account_id)
     if not account:
         raise HTTPException(status_code=404, detail="Email account not found")
+    if request.tentative_id is None:
+        return await _envoyer_courriel(request, account, session)
 
+    # Un navigateur peut renvoyer le POST si la connexion tombe avant le reçu.
+    # Réserver la tentative sur disque avant de remettre le message au fournisseur.
+    tentative = str(uuid5(NAMESPACE_URL, f"therese:envoi-courrier:{account_id}:{request.tentative_id}"))
+    try:
+        traitement = await traitements.creer_traitement(
+            type="email_send", label="Envoi d’un courrier", id=tentative,
+        )
+    except (traitements.IdentifiantDejaPris, IntegrityError):
+        precedent = await traitements.lire(tentative)
+        if precedent is None:
+            raise
+        if precedent.state == EtatTache.DONE and precedent.entity_id:
+            return {"id": precedent.entity_id, "labelIds": ["SENT"]}
+        raise HTTPException(
+            409, "L’envoi a déjà été tenté. Vérifie le résultat avant de recommencer.",
+        ) from None
+
+    try:
+        await traitement.demarrer()
+        resultat = await _envoyer_courriel(request, account, session)
+    except (Exception, asyncio.CancelledError):
+        await traitement.terminer(EtatTache.FAILED, error="Le résultat de l’envoi n’a pas été confirmé.")
+        raise
+    await traitement.terminer(EtatTache.DONE, entity_id=resultat.get("id"))
+    return resultat
+
+
+async def _envoyer_courriel(
+    request: SendEmailRequest, account: EmailAccount, session: AsyncSession,
+) -> dict[str, Any]:
+    account_id = account.id
     pieces = _pieces_jointes(request.attachments)
     from app.services.provenance_store import provenance_mail
     marque_ia = await provenance_mail(session, request.ai_generation_id, request.ai_generation_source_account_id or account_id)
