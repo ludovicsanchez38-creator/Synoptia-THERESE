@@ -55,7 +55,10 @@ export function PontOdoo() {
   }, [fiche]);
 
   useEffect(() => {
-    if (resultat || erreur) statut.current?.focus();
+    if (!resultat && !erreur) return;
+    // L’alerte de recherche se lit sans reprendre le focus déplacé au clavier.
+    if (erreur && origineRecherche.current && document.activeElement !== document.body) return;
+    statut.current?.focus();
   }, [resultat, erreur]);
 
   useEffect(() => {

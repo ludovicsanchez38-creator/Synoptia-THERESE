@@ -103,6 +103,22 @@ describe('Pont Odoo depuis le Pipeline', () => {
     expect(onglet).toHaveFocus();
   });
 
+  it('annonce un refus de recherche sans reprendre le focus déplacé pendant l’attente', async () => {
+    const panneau = await ouvrirRecherche();
+    const rechercher = panneau.getByRole('button', { name: 'Rechercher dans Odoo' });
+    const onglet = screen.getByRole('tab', { name: 'Pont Odoo' });
+    const message = 'Odoo a refusé la recherche.';
+    request.mockRejectedValueOnce(new ApiError(403, 'Forbidden', message));
+    rechercher.focus();
+    fireEvent.click(rechercher);
+    expect(rechercher).toBeDisabled();
+    onglet.focus();
+
+    expect(await panneau.findByRole('alert')).toHaveTextContent(message);
+    expect(rechercher).toBeEnabled();
+    expect(onglet).toHaveFocus();
+  });
+
   it('affiche la fiche Odoo sélectionnée sans préparer d’écriture', async () => {
     const panneau = await choisirClient();
     expect(panneau.queryByText(fiche.ref)).toBeNull();
