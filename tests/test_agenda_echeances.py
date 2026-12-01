@@ -3,7 +3,15 @@
 from datetime import datetime
 
 import pytest
-from app.models.entities import Calendar, CalendarEvent, Contact, EmailAccount, EmailFollowUp, EmailMessage, Task
+from app.models.entities import (
+    Calendar,
+    CalendarEvent,
+    Contact,
+    EmailAccount,
+    EmailFollowUp,
+    EmailMessage,
+    Task,
+)
 from sqlmodel import select
 
 ROUTE = "/api/calendar/echeances"

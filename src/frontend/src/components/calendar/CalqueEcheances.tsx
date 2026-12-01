@@ -73,7 +73,7 @@ export function EcheancesDuJour({ calque, jour, limite }: {
         const texte = `${libelle} : ${calque.demonstration ? 'Donnée masquée' : titre}`;
         return (
           <li key={`${type}/${id}`}>
-            <button type="button" className="block w-full truncate rounded-sm border-l-2 border-accent bg-accent-tint px-1.5 py-0.5 text-left text-xs font-medium text-text hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            <button type="button" className="block w-full truncate rounded-sm border-l-2 border-accent bg-accent-tint px-1.5 py-0.5 text-left text-sm font-medium text-text hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
               title={texte} disabled={calque.demonstration} onClick={() => calque.ouvrirOrigine(type, id)}>
               {texte}
             </button>
@@ -82,7 +82,7 @@ export function EcheancesDuJour({ calque, jour, limite }: {
       })}
       {reste > 0 && (
         <li>
-          <button type="button" className="block w-full truncate rounded-sm px-1.5 py-0.5 text-left text-xs font-medium text-accent hover:bg-surface-2"
+          <button type="button" className="block w-full truncate rounded-sm px-1.5 py-0.5 text-left text-sm font-medium text-accent hover:bg-surface-2"
             onClick={() => calque.ouvrirJour(parseLocalDateKey(jour))}>
             +{reste} {reste === 1 ? 'autre échéance ou relance' : 'autres échéances ou relances'}
           </button>
