@@ -344,6 +344,8 @@ Dans **Email**, ouvre un message et clique sur **Répondre**. Dans **Compte d’
 
 Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer. En fenêtre étroite, le message s’ouvre sur toute la largeur. Revenir à la liste replace le focus du clavier sur le message que tu lisais, ou sur la recherche s’il a disparu.
 
+Dans **Pièces jointes**, si le nom du fichier est réservé sous Windows, THÉRÈSE ajoute un tiret bas au nom proposé à l’enregistrement.
+
 Dans **Email**, ouvre **Suggestions de tri** et choisis les boîtes à comparer. Relis le motif et le compte d’envoi avant de valider la priorité ou de préparer une réponse. Attends la confirmation de la priorité avant de fermer les suggestions.
 
 Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Mémoire > Brouillons en cours** et choisis la ligne de la bonne boîte. Vérifie l’adresse du compte dans la confirmation avant d’envoyer. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
