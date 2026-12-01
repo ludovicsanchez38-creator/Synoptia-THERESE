@@ -103,4 +103,23 @@ describe('BUG-122 : rubriques du panneau Courrier avec un compte IMAP', () => {
     expect(await screen.findByText('Devis transmis', { exact: true })).toBeVisible();
     expect(restesSousEnvoyes).toEqual({ recu: 0, detail: null, page: null, suite: false });
   });
+
+  it('rend le focus à la recherche si le message ouvert a disparu de la liste', async () => {
+    simulerMoteur();
+    render(<EmailPanel standalone />);
+    const ligne = await screen.findByRole('button', {
+      name: (nom) => nom.includes('Facture reçue') && !nom.startsWith('Supprimer'),
+    });
+    ligne.focus();
+    fireEvent.click(ligne);
+    expect(await screen.findByText('Détail de la facture')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Revenir à la liste des messages' })).toHaveFocus();
+
+    act(() => useEmailStore.getState().setMessages([]));
+    expect(screen.getByText('Message introuvable')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Revenir à la liste des messages' }));
+
+    expect(screen.getByRole('textbox', { name: 'Rechercher dans les messages' })).toHaveFocus();
+    expect(useEmailStore.getState().currentMessageId).toBeNull();
+  });
 });

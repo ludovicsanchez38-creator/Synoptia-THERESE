@@ -7,7 +7,7 @@
 
 import { consommerLaDemandeDeConnexionEmail } from '../../lib/demandeDeConnexionEmail';
 import { citerPourReponse, destinatairesDeReponse } from '../../lib/reponseCourriel';
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { motion } from 'framer-motion';
 import {
   Mail,
@@ -43,6 +43,7 @@ import { Z_LAYER } from '../../styles/z-layers';
 import { Spinner } from '../ui/Spinner';
 import { Alerte } from '../ui/Alerte';
 import { EtatVide } from '../ui/EtatVide';
+import { Select } from '../ui/Select';
 
 interface EmailPanelProps {
   standalone?: boolean;
@@ -60,6 +61,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     setIsComposing,
     startComposing,
     currentMessageId,
+    setCurrentMessage,
     labels,
     setLabels,
     currentLabelId,
@@ -103,6 +105,39 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     boutonConfigurerRef.current?.focus();
   }, [showSetupWizard]);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const boutonMessageRef = useRef<HTMLButtonElement>(null);
+  const boutonRetourRef = useRef<HTMLButtonElement>(null);
+  const rechercheRef = useRef<HTMLInputElement>(null);
+  const retourDemandeRef = useRef(false);
+  const lectureCourante = Boolean(currentAccountId && currentMessageId);
+
+  useLayoutEffect(() => {
+    const boutonMessage = boutonMessageRef.current;
+    if (lectureCourante) {
+      // En disposition compacte, le bouton d’origine vient d’être masqué.
+      if (boutonMessage?.isConnected && !boutonMessage.getClientRects().length) {
+        boutonRetourRef.current?.focus();
+      }
+    } else if (retourDemandeRef.current) {
+      retourDemandeRef.current = false;
+      if (boutonMessage?.isConnected) {
+        boutonMessage.focus();
+      } else {
+        rechercheRef.current?.focus();
+      }
+    }
+  }, [lectureCourante]);
+
+  function ouvrirMessage(messageId: string, bouton: HTMLButtonElement) {
+    boutonMessageRef.current = bouton;
+    setCurrentMessage(messageId);
+  }
+
+  function revenirALaListe() {
+    retourDemandeRef.current = true;
+    setCurrentMessage(null);
+  }
+
 
   // Load accounts on mount/open (standalone ou modal)
   useEffect(() => {
@@ -332,6 +367,90 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
 
   const idDossierPersonnel = (id: string) => compteImap ? `imap:${id}` : id;
 
+  const dossiersPersonnels = labels.filter((label) => label.type === 'user');
+  const rubriques = [
+    { value: '', label: 'Affichage par défaut' },
+    ...systemLabels.map(({ id, name }) => ({ value: id, label: name })),
+    ...dossiersPersonnels.map(({ id, name }) => ({ value: idDossierPersonnel(id), label: name })),
+  ];
+
+  const contenuBoite = (
+    <div className="flex min-h-0 min-w-0 flex-1">
+      {/* Les colonnes de 16 et 24 rem laissent au lecteur au moins 20 rem. */}
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col @min-[60rem]:flex-none @min-[60rem]:flex-row ${lectureCourante ? '@max-[60rem]:hidden' : ''}`}>
+        <div className="shrink-0 border-b border-border/30 p-3 @min-[60rem]:hidden">
+          <Select
+            aria-label="Rubrique"
+            value={currentLabelId ?? ''}
+            options={rubriques}
+            onChange={(event) => setCurrentLabel(event.currentTarget.value || null)}
+          />
+        </div>
+        <div className="hidden w-64 shrink-0 flex-col border-r border-border/30 @min-[60rem]:flex">
+          <div className="flex-1 overflow-y-auto p-4 space-y-1">
+            {systemLabels.map((label) => {
+              const LabelIcon = label.icon;
+              const isActive = currentLabelId === label.id;
+              return (
+                <button
+                  key={label.id}
+                  onClick={() => setCurrentLabel(label.id)}
+                  className={`flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    isActive
+                      ? 'bg-accent-tint text-accent-cyan-ink'
+                      : 'text-text-muted hover:bg-surface-2'
+                  }`}
+                >
+                  <LabelIcon className="w-4 h-4 shrink-0" />
+                  <span className="text-sm flex-1 text-left">{label.name}</span>
+                </button>
+              );
+            })}
+
+            {dossiersPersonnels.length > 0 && (
+              <>
+                <div className="h-px bg-border/30 my-3" />
+                {dossiersPersonnels.map((label) => {
+                  const dossier = idDossierPersonnel(label.id);
+                  const isActive = currentLabelId === dossier;
+                  return (
+                    <button
+                      key={label.id}
+                      onClick={() => setCurrentLabel(dossier)}
+                      className={`flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        isActive
+                          ? 'bg-accent-tint text-accent-cyan-ink'
+                          : 'text-text-muted hover:bg-surface-2'
+                      }`}
+                    >
+                      <Archive className="w-4 h-4 shrink-0" />
+                      <span className="min-w-0 flex-1 break-words text-left text-sm">{label.name}</span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </div>
+        {currentAccountId && (
+          <EmailList accountId={currentAccountId} onOuvrirMessage={ouvrirMessage} rechercheRef={rechercheRef} />
+        )}
+      </div>
+      {currentMessageId && currentAccountId ? (
+        <EmailDetail
+          accountId={currentAccountId}
+          messageId={currentMessageId}
+          boutonRetourRef={boutonRetourRef}
+          onRetourListe={revenirALaListe}
+        />
+      ) : (
+        <EtatVide className="hidden min-w-0 flex-1 self-center @min-[60rem]:block" titre="Sélectionne un message">
+          Son contenu s’affiche ici. Les rubriques à gauche filtrent les messages.
+        </EtatVide>
+      )}
+    </div>
+  );
+
   // Mode standalone : pleine page sans modal.
   // flex-1 min-h-0 (PAS h-full) : le conteneur de vue contient aussi la
   // back-bar « Chat » ; h-full = 100 % du conteneur => le panneau débordait de
@@ -469,7 +588,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         )}
 
         {/* Content */}
-        <div className="min-h-0 flex-1 flex overflow-hidden">
+        <div className="@container flex min-h-0 flex-1 overflow-hidden">
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
               <Spinner taille="zone" className="text-accent-cyan-ink" />
@@ -493,68 +612,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           ) : isComposing ? (
             <EmailCompose />
           ) : (
-            <>
-              {/* Sidebar - Labels */}
-              <div className="w-64 shrink-0 border-r border-border/30 flex flex-col">
-                <div className="flex-1 overflow-y-auto p-4 space-y-1">
-                  {systemLabels.map((label) => {
-                    const LabelIcon = label.icon;
-                    const isActive = currentLabelId === label.id;
-                    return (
-                      <button
-                        key={label.id}
-                        onClick={() => setCurrentLabel(label.id)}
-                        className={`flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                          isActive
-                            ? 'bg-accent-tint text-accent-cyan-ink'
-                            : 'text-text-muted hover:bg-surface-2'
-                        }`}
-                      >
-                        <LabelIcon className="w-4 h-4 shrink-0" />
-                        <span className="text-sm flex-1 text-left">{label.name}</span>
-                      </button>
-                    );
-                  })}
-
-                  {labels.filter((l) => l.type === 'user').length > 0 && (
-                    <>
-                      <div className="h-px bg-border/30 my-3" />
-                      {labels
-                        .filter((l) => l.type === 'user')
-                        .map((label) => {
-                          const dossier = idDossierPersonnel(label.id);
-                          const isActive = currentLabelId === dossier;
-                          return (
-                            <button
-                              key={label.id}
-                              onClick={() => setCurrentLabel(dossier)}
-                              className={`flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                                isActive
-                                  ? 'bg-accent-tint text-accent-cyan-ink'
-                                  : 'text-text-muted hover:bg-surface-2'
-                              }`}
-                            >
-                              <Archive className="w-4 h-4 shrink-0" />
-                              <span className="min-w-0 flex-1 break-words text-left text-sm">{label.name}</span>
-                            </button>
-                          );
-                        })}
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Messages List */}
-              {currentAccountId && <EmailList accountId={currentAccountId} />}
-
-              {/* Message Detail - état vide aligné sur la DA 0.40
-                  (harmonisation 17/07 : le volet droit restait un grand vide) */}
-              {currentMessageId && currentAccountId ? (
-                <EmailDetail accountId={currentAccountId} messageId={currentMessageId} />
-              ) : (
-                <EtatVide className="hidden min-w-0 flex-1 self-center lg:block" titre="Sélectionne un message">Son contenu s'affiche ici. Les rubriques à gauche filtrent les messages.</EtatVide>
-              )}
-            </>
+            contenuBoite
           )}
         </div>
         {signatureModal}
@@ -718,7 +776,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         )}
 
         {/* Content */}
-        <div className="min-h-0 flex-1 flex overflow-hidden">
+        <div className="@container flex min-h-0 flex-1 overflow-hidden">
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
               <Spinner taille="zone" className="text-accent-cyan-ink" />
@@ -741,69 +799,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           ) : isComposing ? (
             <EmailCompose />
           ) : (
-            <>
-              {/* Sidebar - Labels */}
-              <div className="w-64 shrink-0 border-r border-border/30 flex flex-col">
-                <div className="flex-1 overflow-y-auto p-4 space-y-1">
-                  {/* System labels */}
-                  {systemLabels.map((label) => {
-                    const LabelIcon = label.icon;
-                    const isActive = currentLabelId === label.id;
-                    return (
-                      <button
-                        key={label.id}
-                        onClick={() => setCurrentLabel(label.id)}
-                        className={`flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                          isActive
-                            ? 'bg-accent-tint text-accent-cyan-ink'
-                            : 'text-text-muted hover:bg-surface-2'
-                        }`}
-                      >
-                        <LabelIcon className="w-4 h-4 shrink-0" />
-                        <span className="text-sm flex-1 text-left">{label.name}</span>
-                      </button>
-                    );
-                  })}
-
-                  {/* Custom labels */}
-                  {labels.filter((l) => l.type === 'user').length > 0 && (
-                    <>
-                      <div className="h-px bg-border/30 my-3" />
-                      {labels
-                        .filter((l) => l.type === 'user')
-                        .map((label) => {
-                          const dossier = idDossierPersonnel(label.id);
-                          const isActive = currentLabelId === dossier;
-                          return (
-                            <button
-                              key={label.id}
-                              onClick={() => setCurrentLabel(dossier)}
-                              className={`flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                                isActive
-                                  ? 'bg-accent-tint text-accent-cyan-ink'
-                                  : 'text-text-muted hover:bg-surface-2'
-                              }`}
-                            >
-                              <Archive className="w-4 h-4 shrink-0" />
-                              <span className="min-w-0 flex-1 break-words text-left text-sm">{label.name}</span>
-                            </button>
-                          );
-                        })}
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Messages List */}
-              {currentAccountId && <EmailList accountId={currentAccountId} />}
-
-              {/* Message Detail */}
-              {currentMessageId && currentAccountId ? (
-                <EmailDetail accountId={currentAccountId} messageId={currentMessageId} />
-              ) : (
-                <EtatVide className="min-w-0 flex-1 self-center" titre="Sélectionne un message">Son contenu s'affiche ici.</EtatVide>
-              )}
-            </>
+            contenuBoite
           )}
         </div>
       </motion.div>
