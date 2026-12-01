@@ -1,12 +1,8 @@
 /**
  * B-755 - Entrée sur le bouton d'une section doit sélectionner, pas glisser.
  *
- * Le `KeyboardSensor` écoute le keydown sur l'enveloppe `useSortable`. La
- * frappe partie du bouton enfant y remonte : sans `setActivatorNodeRef` posé
- * sur cette enveloppe, la garde native de dnd-kit ne reconnaît pas la cible
- * comme une commande interne, saisit la ligne et appelle `preventDefault()`.
- * C'est le même contrat utilisateur que B-750 sur TaskKanban et
- * ProjectsKanban.
+ * La poignée reçoit les touches de glisser-déposer. Entrée sur le titre
+ * ouvre la section, suivant le même contrat que B-750 dans les kanbans.
  *
  * jsdom ne synthétise pas le clic produit par un navigateur après Entrée. Le
  * test le rejoue seulement si le keydown n'a pas été empêché, afin de mesurer
@@ -57,6 +53,15 @@ function boutonDeSection(): HTMLElement {
 }
 
 describe('B-755 - Entrée sur une section active son bouton, sans glisser', () => {
+  it('donne des noms distincts à l’ouverture et au déplacement de la section', () => {
+    monter();
+
+    const selection = screen.getByRole('button', { name: /^Introduction/ });
+    const poignee = screen.getByRole('button', { name: 'Déplacer Introduction' });
+    expect(selection.parentElement?.closest('[role="button"], button')).toBeNull();
+    expect(poignee).toBeVisible();
+  });
+
   it('sélectionne la section et ne monte aucun DragOverlay', async () => {
     const { onSelect } = monter();
     const bouton = boutonDeSection();

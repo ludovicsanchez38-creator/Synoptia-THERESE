@@ -64,16 +64,6 @@ function renderTree(overrides: Partial<OutlineTreeProps> = {}) {
   return { onSelect, onReorder, onCreateSection, onGenerateOutline };
 }
 
-/** Le wrapper sortable de la ligne (élément portant role + tabIndex posés par useSortable). */
-function getSortableWrapper(title: string): HTMLElement {
-  const label = screen.getByText(title);
-  const wrapper = label.closest('[aria-roledescription="sortable"]');
-  if (!(wrapper instanceof HTMLElement)) {
-    throw new Error(`Wrapper sortable introuvable pour ${title}`);
-  }
-  return wrapper;
-}
-
 describe('OutlineTree', () => {
   // NB : ce test passe AVANT les tests de drag - cf. gotcha en tête de fichier.
   it('un clic simple sur une ligne sélectionne la section (pas de drag parasite)', () => {
@@ -112,20 +102,21 @@ describe('OutlineTree', () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
 
-    it('démarre un drag au clavier depuis la ligne focusée (Entrée)', async () => {
+    it('démarre un drag au clavier depuis la poignée de la ligne (Entrée)', async () => {
       renderTree();
 
-      const wrapper = getSortableWrapper('Contexte');
-      wrapper.focus();
-      fireEvent.keyDown(wrapper, { code: 'Enter' });
+      const poignee = screen.getByRole('button', { name: 'Déplacer Contexte' });
+      poignee.focus();
+      fireEvent.keyDown(poignee, { code: 'Enter' });
 
       expect(screen.getAllByText('Contexte')).toHaveLength(2);
 
       // Le KeyboardSensor attache son listener keydown au document dans un
       // setTimeout(0) : il faut laisser passer un tick avant d'annuler.
       await new Promise((resolve) => setTimeout(resolve, 0));
-      fireEvent.keyDown(wrapper, { code: 'Escape' });
+      fireEvent.keyDown(poignee, { code: 'Escape' });
       await waitFor(() => expect(screen.getAllByText('Contexte')).toHaveLength(1));
+      expect(poignee).toHaveFocus();
     });
   });
 

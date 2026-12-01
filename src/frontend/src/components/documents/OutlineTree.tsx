@@ -7,14 +7,11 @@
  * découplage que `ProjectsKanban.tsx` (le parent, ici `DocumentWorkspace`,
  * fait le pont avec `documentStore`).
  *
- * Drag & drop @dnd-kit - pattern BUG-041 (PR #92, `ProjectsKanban.tsx`) :
- * les listeners couvrent TOUTE la ligne (pas une poignée), `onDragCancel`
- * est géré, `activationConstraint` (distance 8px) laisse le clic simple
- * (sélection de section) fonctionner sans déclencher de drag parasite. NE
- * PAS revenir au pattern poignée-seule (dette historique documentée dans
- * CLAUDE.md pour TaskKanban.tsx).
+ * Avec @dnd-kit, le pointeur saisit toute la ligne (BUG-041). La distance
+ * d’activation de 8 px distingue la sélection du glisser. Le clavier
+ * dispose d’une poignée nommée à côté du bouton qui ouvre la section.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { GripVertical, Plus, Sparkles } from 'lucide-react';
 import {
   DndContext,
@@ -251,7 +248,7 @@ export function OutlineTree({
 }
 
 // =============================================================================
-// LIGNE SORTABLE (wrapper avec listeners sur TOUT le corps - BUG-041)
+// LIGNE SORTABLE
 // =============================================================================
 
 interface SortableSectionRowProps {
@@ -270,6 +267,7 @@ function SortableSectionRow({ section, isActive, onSelect }: SortableSectionRowP
     transition,
     isDragging,
   } = useSortable({ id: section.id });
+  const { maskText } = useDemoMask();
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -277,19 +275,22 @@ function SortableSectionRow({ section, isActive, onSelect }: SortableSectionRowP
     opacity: isDragging ? 0.4 : 1,
   };
 
-  // BUG-041 : les listeners couvrent TOUT le wrapper (pas une poignée
-  // isolée) - attraper la ligne par son corps démarre le drag. Le clic
-  // simple (sélection) reste distingué du drag par l'activationConstraint
-  // (distance 8px) du PointerSensor, pas par une zone de listener réduite.
   return (
     <div
-      ref={(node) => { setNodeRef(node); setActivatorNodeRef(node); }}
+      ref={setNodeRef}
       style={style}
       className="cursor-grab active:cursor-grabbing"
-      {...attributes}
-      {...listeners}
+      onPointerDown={(event) => listeners?.onPointerDown?.(event)}
     >
-      <SectionRow section={section} isActive={isActive} onSelect={onSelect} />
+      <SectionRow section={section} isActive={isActive} onSelect={onSelect} poignee={
+        <button type="button" ref={setActivatorNodeRef} {...attributes}
+          aria-label={`Déplacer ${maskText(section.title) || 'la section'}`}
+          aria-roledescription="poignée de déplacement"
+          onKeyDown={(event) => listeners?.onKeyDown?.(event)}
+          className="grid min-h-9 w-8 shrink-0 cursor-grab place-items-center rounded-sm text-text-muted focus-visible:outline-2 focus-visible:outline-ring active:cursor-grabbing">
+          <GripVertical className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      } />
     </div>
   );
 }
@@ -303,13 +304,16 @@ interface SectionRowProps {
   isActive: boolean;
   isOverlay?: boolean;
   onSelect?: (sectionId: string) => void;
+  poignee?: ReactNode;
 }
 
-function SectionRow({ section, isActive, isOverlay, onSelect }: SectionRowProps) {
+function SectionRow({ section, isActive, isOverlay, onSelect, poignee }: SectionRowProps) {
   const { maskText } = useDemoMask();
+  const titre = maskText(section.title);
+  const Ligne = isOverlay ? 'div' : 'button';
   return (
     <div
-      className={`mx-2 my-0.5 rounded-md border transition-colors ${
+      className={`mx-2 my-0.5 flex items-center rounded-md border transition-colors ${
         isOverlay
           ? 'ring-2 ring-ring/30 bg-surface border-border'
           : isActive
@@ -317,13 +321,15 @@ function SectionRow({ section, isActive, isOverlay, onSelect }: SectionRowProps)
           : 'border-transparent hover:bg-surface/60 hover:border-border/40'
       }`}
       style={{ paddingLeft: section.depth * 16 }}
+      aria-hidden={isOverlay || undefined}
     >
-      <button type="button" onClick={() => onSelect?.(section.id)} className="w-full flex items-center gap-2 px-2.5 py-2 text-left">
-        <GripVertical className="w-3.5 h-3.5 text-text-muted shrink-0" />
+      {poignee ?? <GripVertical className="mx-2 h-3.5 w-3.5 shrink-0 text-text-muted" aria-hidden />}
+      <Ligne type={isOverlay ? undefined : 'button'} onClick={onSelect && (() => onSelect(section.id))}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-sm py-2 pr-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring">
         {/* P-063 : un titre tronqué reste lisible en entier (infobulle). */}
-        <span className="text-sm text-text truncate flex-1 min-w-0" title={maskText(section.title)}>{maskText(section.title)}</span>
+        <span className="text-sm text-text truncate flex-1 min-w-0" title={titre}>{titre}</span>
         <StatusTag status={section.status} />
-      </button>
+      </Ligne>
     </div>
   );
 }
