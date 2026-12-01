@@ -179,7 +179,10 @@ SEARCH_FILES_TOOL = {
             "chercher. Ne couvre NI les factures et devis (utilise "
             "search_invoices), NI les documents rediges dans l'atelier "
             "Documents. Donne le nom le PLUS COMPLET possible : la liste est "
-            "bornee, un nom entier classe le bon fichier en tete. Si le champ "
+            "bornee, un nom entier classe le bon fichier en tete. Pour un "
+            "inventaire, omets query et indique le total et le nombre affiche. "
+            "Pour une demande limitee au projet courant, utilise project_only. "
+            "Si le champ "
             "'hors_perimetre' est present, des fichiers existent dans des "
             "projets que cette conversation ne consulte pas : dis-le a "
             "l'utilisateur et invite-le a rattacher la conversation a son "
@@ -197,6 +200,13 @@ SEARCH_FILES_TOOL = {
                         "correspond, les mots sont rapproches des noms puis "
                         "cherches dans le contenu indexe. Omis : les fichiers "
                         "les plus recemment indexes."
+                    ),
+                },
+                "project_only": {
+                    "type": "boolean",
+                    "description": (
+                        "Limite les résultats au projet rattaché à la conversation, "
+                        "en excluant les fichiers généraux et les pièces jointes."
                     ),
                 },
             },
@@ -1345,6 +1355,8 @@ def _cloison_fichiers(
     scope: str | None,
     scope_id: str | None,
     conversation_id: str | None = None,
+    *,
+    project_only: bool = False,
 ) -> Any:
     """Restreint une requête fichiers au périmètre de la conversation.
 
@@ -1354,6 +1366,11 @@ def _cloison_fichiers(
     déverserait le dossier d'un client au premier appel. Toute branche pose un
     `WHERE`, aucune ne rend la requête nue.
     """
+    if project_only:
+        if scope == "project" and scope_id:
+            return requete.where(FileMetadata.scope == "project", FileMetadata.scope_id == scope_id)
+        return requete.where(False)
+
     generaux = or_(FileMetadata.scope == "global", FileMetadata.scope.is_(None))
     if conversation_id:
         # Les pièces jointes de CETTE conversation, jamais celles des autres.
@@ -1450,6 +1467,7 @@ async def _rapprocher_par_mots(
     scope_id: str | None,
     conversation_id: str | None,
     *,
+    project_only: bool,
     llm_config: Any,
     document_grants: list[str] | None,
 ) -> tuple[list[FileMetadata], int, dict[str, str], str | None]:
@@ -1473,6 +1491,7 @@ async def _rapprocher_par_mots(
         return _cloison_fichiers(
             select(colonnes).where(FileMetadata.chunk_count > 0),
             scope, scope_id, conversation_id,
+            project_only=project_only,
         )
 
     cle = _cle_sql_du_nom()
@@ -1546,12 +1565,22 @@ async def execute_search_files(
 ) -> str:
     """Le catalogue des fichiers indexés du périmètre courant."""
     query = (arguments.get("query") or "").strip()
+    project_only = arguments.get("project_only") is True
+    if project_only and (scope != "project" or not scope_id):
+        return json.dumps({
+            "found": False,
+            "total": 0,
+            "affiches": 0,
+            "documents": [],
+            "error": "Rattache la conversation au projet pour consulter ses fichiers indexés.",
+        }, ensure_ascii=False)
 
     base = _cloison_fichiers(
         select(FileMetadata).where(FileMetadata.chunk_count > 0),
         scope,
         scope_id,
         conversation_id,
+        project_only=project_only,
     )
 
     cle = _cle_sql_du_nom()
@@ -1583,6 +1612,7 @@ async def execute_search_files(
     if query and not fichiers:
         fichiers, total, rapproches, contenu_non_consulte = await _rapprocher_par_mots(
             session, query, scope, scope_id, conversation_id,
+            project_only=project_only,
             llm_config=llm_config, document_grants=document_grants,
         )
 
