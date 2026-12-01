@@ -1,0 +1,155 @@
+"""BUG-130 : un tableau fourni peut devenir un classeur sans fournisseur."""
+
+import json
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from app.routers import chat
+from app.services.context import ContextWindow
+from app.services.providers.base import StreamEvent
+from openpyxl import load_workbook
+
+from tests.test_chat_repli_tableur import TABLEAU, envoyer
+from tests.test_chat_repli_tableur import sorties as repertoire_sorties
+
+sorties = repertoire_sorties
+
+DEMANDE = "Convertis ce tableau en Excel :"
+CELLULES = [
+    ("Modèle", "Qualité", "Coût", "Score"),
+    ("Modèle A", 8, 3, "=B4/C4"),
+    ('Modèle B {"headers": ["Autre"]}', 7, 2, "=B5/C5"),
+]
+TABLEAU_LOCAL = TABLEAU.replace("Modèle B", CELLULES[-1][0])
+
+
+def evenements(reponse):
+    return [
+        json.loads(ligne.removeprefix("data: "))
+        for ligne in reponse.text.splitlines() if ligne.startswith("data: ")
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_convertit_le_tableau_fourni_sans_fournisseur(
+    client, monkeypatch, sorties, stream,
+):
+    service = Mock(side_effect=RuntimeError("Fournisseur indisponible"))
+    monkeypatch.setattr(chat, "get_llm_service", service)
+    avant = set(sorties.glob("*.xlsx"))
+
+    reponse = await client.post("/api/chat/send", json={
+        "message": f"{DEMANDE}\n\n{TABLEAU_LOCAL}", "stream": stream,
+    })
+    assert reponse.status_code == 200
+    if stream:
+        flux = evenements(reponse)
+        confirmations = [e["confirmation"] for e in flux if e["type"] == "confirmation_required"]
+        assert flux[-1]["type"] == "done", flux
+        assert not any(e["type"] in {"error", "skill_file"} for e in flux)
+    else:
+        confirmations = reponse.json()["confirmations"]
+    confirmation, = confirmations
+    assert confirmation["tool_name"] == "generate_document"
+    assert confirmation["arguments"]["content"] == TABLEAU_LOCAL.strip()
+    assert set(sorties.glob("*.xlsx")) == avant
+
+    decision = {"confirmation_id": confirmation["confirmation_id"], "approved": True}
+    resultat = await client.post("/api/chat/confirm-tool", json=decision)
+    assert resultat.status_code == 200
+    fichier, = resultat.json()["skill_files"]
+    contenu = await client.get(fichier["download_url"])
+    assert contenu.status_code == 200
+    classeur = load_workbook(BytesIO(contenu.content), read_only=True)
+    try:
+        assert classeur.sheetnames == ["Scores"]
+        assert list(classeur["Scores"].values)[2:5] == CELLULES
+    finally:
+        classeur.close()
+    doublon = await client.post("/api/chat/confirm-tool", json=decision)
+    assert doublon.status_code == 404
+    assert len(set(sorties.glob("*.xlsx")) - avant) == 1
+    service.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("donnees", [
+    "",
+    "| Année | Score |\n| --- | --- |\n| 2026 |",
+    "| Année | Score |\n| --- | --- |\n| - | - |",
+    f"{TABLEAU}\nTrie les données.",
+])
+async def test_demande_un_tableau_complet_si_la_saisie_ne_convient_pas(
+    client, monkeypatch, donnees,
+):
+    service = Mock(side_effect=RuntimeError("Fournisseur indisponible"))
+    monkeypatch.setattr(chat, "get_llm_service", service)
+    reponse = await client.post("/api/chat/send", json={"message": f"{DEMANDE}\n\n{donnees}"})
+    assert reponse.status_code == 200
+    flux = evenements(reponse)
+    assert flux[-1]["type"] == "done"
+    assert not any(e["type"] in {"confirmation_required", "error", "skill_file"} for e in flux)
+    assert "Colle un seul tableau Markdown" in next(e["content"] for e in flux if e["type"] == "text")
+    service.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_refuser_la_conversion_ne_cree_pas_de_fichier(client, monkeypatch, sorties):
+    service = Mock(side_effect=RuntimeError("Fournisseur indisponible"))
+    monkeypatch.setattr(chat, "get_llm_service", service)
+    avant = set(sorties.glob("*.xlsx"))
+    reponse = await client.post("/api/chat/send", json={"message": f"{DEMANDE}\n\n{TABLEAU}"})
+    confirmation, = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    resultat = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": confirmation["confirmation_id"], "approved": False,
+    })
+    assert resultat.status_code == 200
+    assert resultat.json()["status"] == "cancelled"
+    assert set(sorties.glob("*.xlsx")) == avant
+    service.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande", "disable_tools"), [
+    ("Convertis ce tableau en Excel et ajoute la colonne Total :", False),
+    (DEMANDE, True),
+])
+async def test_conversion_locale_ne_remplace_pas_une_autre_demande(
+    client, monkeypatch, demande, disable_tools,
+):
+    flux, appels = await envoyer(
+        client, monkeypatch, f"{demande}\n\n{TABLEAU}",
+        [("Je peux préparer les données.", "end_turn")], disable_tools=disable_tools,
+    )
+    assert len(appels) == 1
+    assert not any(e["type"] == "confirmation_required" for e in flux)
+
+
+@pytest.mark.asyncio
+async def test_limite_fournisseur_indique_la_conversion_et_reste_relancable(client, monkeypatch):
+    class Modele:
+        config = SimpleNamespace(provider=SimpleNamespace(value="openrouter"), model="fictif")
+
+        def prepare_context(self, messages, memory_context=None):
+            return ContextWindow(messages=list(messages), system_prompt="")
+
+        async def stream_response_with_tools(self, context, tools=None):
+            yield StreamEvent(type="error", content="Trop de requêtes", retry_after_seconds=1)
+
+    monkeypatch.setattr(chat, "get_llm_service", Modele)
+    reponse = await client.post("/api/chat/send", json={
+        "message": "Crée-moi un tableau Excel pour calculer un scoring des LLM",
+        "include_memory": False,
+    })
+    assert reponse.status_code == 200
+    flux = evenements(reponse)
+    assert not any(e["type"] in {"confirmation_required", "skill_file"} for e in flux)
+    erreur = flux[-1]
+    assert erreur["type"] == "error"
+    assert erreur["retry_after_seconds"] == 1
+    assert erreur["message_id"]
+    assert "Trop de requêtes" in erreur["content"]
+    assert DEMANDE in erreur["content"]

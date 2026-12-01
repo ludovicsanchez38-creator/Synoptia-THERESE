@@ -78,6 +78,7 @@ from app.services.providers.base import CacheAnthropic, LLMProvider, message_fou
 from app.services.qdrant import get_qdrant_service
 from app.services.skills.base import SkillExecuteRequest
 from app.services.slash_commands import (
+    SlashCommandOutcome,
     execute_slash_command_outcome,
     parse_inline_commands,
     parse_slash_command,
@@ -1583,6 +1584,10 @@ _TABLEAU_MARKDOWN = re.compile(
     r"[ \t]*\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*\r?\n"
     r"(?:[ \t]*\|[^\n]+\|[ \t]*(?:\r?\n|$))+"
 )
+_CONVERSION_TABLEUR = re.compile(
+    r"(?:convertis|exporte) ce tableau (?:en|au format) (?:excel|xlsx)\s*:?",
+    re.IGNORECASE,
+)
 
 
 async def _repli_tableur(
@@ -1635,6 +1640,39 @@ def _markdown_de_tableur(texte: str) -> str:
     ]
     markdown = "\n\n".join(tableaux)
     return "" if extract_python_code(markdown) else markdown
+
+
+def _preparer_tableur_local(message: str, conversation_id: str) -> SlashCommandOutcome | None:
+    """Convertit les seules données collées après une demande de conversion explicite."""
+    demande, _, donnees = message.strip().partition("\n")
+    if not _CONVERSION_TABLEUR.fullmatch(demande.strip()):
+        return None
+
+    from app.services.skills.code_executor import extract_python_code
+
+    tableau = donnees.strip()
+    lignes = tableau.splitlines()
+    if lignes and lignes[0].startswith("## "):
+        lignes = lignes[1:]
+    lignes = [ligne for ligne in lignes if ligne.strip()]
+    if (
+        not _TABLEAU_MARKDOWN.fullmatch(tableau)
+        or r"\|" in tableau
+        or any(ligne.count("|") != lignes[0].count("|") for ligne in lignes[1:])
+        or any(not ligne.strip("|:- \t") for ligne in [*lignes[:1], *lignes[2:]])
+        or extract_python_code(tableau)
+    ):
+        return SlashCommandOutcome(
+            "Colle un seul tableau Markdown avec des en-têtes et au moins une ligne de données. "
+            "Chaque ligne doit avoir le même nombre de colonnes."
+        )
+
+    arguments = {"format": "xlsx", "content": tableau}
+    confirmation_id = register_pending("generate_document", arguments, conversation_id)
+    return SlashCommandOutcome(
+        "Confirme la création du classeur Excel à partir de ton tableau.",
+        {"confirmation_id": confirmation_id, "tool_name": "generate_document", "arguments": arguments},
+    )
 
 
 def bilan_depuis_fenetre(messages_passes: int, contexte: Any) -> dict[str, int]:
@@ -1955,9 +1993,10 @@ async def send_message(
         )
 
     # Court-circuit déterministe : /contact et /projet s'exécutent sans LLM ;
-    # /rdv prépare une mutation qui reste bloquée derrière la confirmation.
+    # /rdv et la conversion Excel préparent une écriture soumise à confirmation.
     # Branche produire : aucun parseur ne retouche le message (tranche 0b).
     parsed_cmd = None if produce_prompt is not None else parse_slash_command(request.message)
+    command_outcome = None
     if parsed_cmd is not None:
         cmd_name, cmd_rest = parsed_cmd
         # Périmètre de la conversation : une entité créée par une commande
@@ -1971,6 +2010,9 @@ async def send_message(
             scope=_perim_cmd, scope_id=_perim_cmd_id,
             conversation_id=conversation.id,
         )
+    elif not (request.disable_tools or request.skill_id or request.file_paths or request.rfc_source_ids):
+        command_outcome = _preparer_tableur_local(request.message, conversation.id)
+    if command_outcome is not None:
         confirmation = command_outcome.content
         _marquer_deterministe(user_message)
         assistant_message = Message(
@@ -3513,6 +3555,11 @@ async def _do_stream_response(
                         and not pending_confirmations):
                     # La demande est déjà en base. Le composeur relance cette
                     # source et l'avis transitoire ne devient pas un tour du fil.
+                    if tableur_demande:
+                        error_content += (
+                            "\n\nSi tu as déjà les données, écris « Convertis ce tableau en Excel : » "
+                            "sur une ligne puis colle ton tableau Markdown."
+                        )
                     refus = StreamChunk(
                         type="error", content=error_content, conversation_id=conversation_id,
                         message_id=source_message_id,
