@@ -1010,6 +1010,7 @@ export function ConversationCanvasPrototype() {
     startMission: startAtelierMission,
     cancelMission: cancelAtelierMission,
     mutateTask: mutateAtelierTask,
+    closeSavedTask: closeAtelierTask,
     resetRun: resetAtelierRun,
   } = usePrototypeAtelierData(scenario === 'atelier');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -2396,6 +2397,7 @@ export function ConversationCanvasPrototype() {
                         setCanvasOpen(true);
                         void openAtelierTask(taskId);
                       }}
+                      onCloseTask={closeAtelierTask}
                       onNewMission={() => {
                         resetAtelierRun();
                         setSelectedAtelierTarget('new-mission');

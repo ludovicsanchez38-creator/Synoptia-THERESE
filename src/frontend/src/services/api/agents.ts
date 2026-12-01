@@ -240,6 +240,12 @@ export async function rejectTask(taskId: string): Promise<{ status: string }> {
   });
 }
 
+export async function closeTask(taskId: string): Promise<{ status: string }> {
+  return request<{ status: string }>(`/api/agents/tasks/${taskId}/close`, {
+    method: 'POST',
+  });
+}
+
 export async function cancelTask(taskId: string): Promise<{ status: string }> {
   return request<{ status: string }>(`/api/agents/tasks/${taskId}/cancel`, {
     method: 'POST',

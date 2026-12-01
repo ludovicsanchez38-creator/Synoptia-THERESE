@@ -18,7 +18,7 @@ class AgentTask(SQLModel, table=True):
     id: str = Field(default_factory=generate_uuid, primary_key=True)
     title: str
     description: str | None = None
-    status: str = Field(default="pending", index=True)  # pending, in_progress, review, approved, rejected, merged
+    status: str = Field(default="pending", index=True)  # review attend une décision, closed conserve la branche.
     branch_name: str | None = None
     source_path: str | None = None
     diff_summary: str | None = None

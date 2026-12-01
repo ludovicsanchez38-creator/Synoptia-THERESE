@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BoutonOuvrirLaVue } from './BoutonOuvrirLaVue';
 import {
   AlertCircle,
@@ -9,6 +9,7 @@ import {
   FileCode2,
   GitBranch,
   History,
+  MoreHorizontal,
   Play,
   Plus,
   RefreshCw,
@@ -48,7 +49,7 @@ function statusLabel(status: string): string {
     // Une mission d'analyse qui ne touche à aucun fichier est un résultat
     // normal, et c'est même l'étape attendue avant toute modification.
     done: 'Analyse terminée, aucun fichier modifié', merged: 'Appliquée', rejected: 'Refusée',
-    cancelled: 'Annulée', error: 'En erreur',
+    closed: 'Terminée', cancelled: 'Annulée', error: 'En erreur',
   };
   return labels[status] || status;
 }
@@ -61,11 +62,121 @@ function statusClasses(status: string): string {
   return 'bg-surface-2 text-text-muted';
 }
 
+function AtelierHistoryTask({
+  task,
+  onOpenTask,
+  onCloseTask,
+}: {
+  task: AgentTaskResponse;
+  onOpenTask: (taskId: string) => void;
+  onCloseTask: (taskId: string) => Promise<void>;
+}) {
+  const [etape, setEtape] = useState<'actions' | 'confirmation' | null>(null);
+  const [enCours, setEnCours] = useState(false);
+  const [erreur, setErreur] = useState<string | null>(null);
+  const ligne = useRef<HTMLButtonElement>(null);
+  const commande = useRef<HTMLButtonElement>(null);
+  const retour = useRef<HTMLButtonElement>(null);
+  const aValider = task.status === 'review';
+
+  useEffect(() => {
+    if (etape === 'actions') commande.current?.focus();
+    if (etape === 'confirmation') retour.current?.focus();
+  }, [etape]);
+
+  function masquerActions() {
+    setEtape(null);
+    setErreur(null);
+    ligne.current?.focus();
+  }
+
+  async function confirmerCloture() {
+    setEnCours(true);
+    setErreur(null);
+    try {
+      await onCloseTask(task.id);
+      masquerActions();
+    } catch (error) {
+      setErreur(error instanceof Error ? error.message : 'La mission n’a pas pu être clôturée.');
+    } finally {
+      setEnCours(false);
+    }
+  }
+
+  return (
+    <div
+      className="relative"
+      onBlur={(event) => {
+        if (etape === 'actions' && !event.currentTarget.contains(event.relatedTarget)) setEtape(null);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && etape && !enCours) {
+          event.stopPropagation();
+          masquerActions();
+        }
+      }}
+    >
+      <div className="flex items-center">
+        <button
+          ref={ligne}
+          type="button"
+          onClick={() => onOpenTask(task.id)}
+          onContextMenu={(event) => {
+            if (aValider && etape !== 'confirmation') {
+              event.preventDefault();
+              setEtape('actions');
+            }
+          }}
+          className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3.5 text-left hover:bg-surface-2"
+        >
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-domaine-prospects-tint text-domaine-prospects"><History className="h-4 w-4" /></span>
+          <span className="min-w-0 flex-1"><strong className="block truncate text-sm text-text">{task.title}</strong><span className="mt-1 block truncate text-xs text-text-muted">{formatDate(task.created_at)}{task.branch_name ? ` · ${task.branch_name}` : ''}</span></span>
+          <span className={`rounded-full px-2 py-1 text-xs font-semibold ${statusClasses(task.status)}`}>{statusLabel(task.status)}</span>
+          <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-text-muted" />
+        </button>
+        {aValider && (
+          <button
+            type="button"
+            aria-label={`Actions pour ${task.title}`}
+            aria-expanded={etape === 'actions'}
+            onClick={() => setEtape(etape === 'actions' ? null : 'actions')}
+            disabled={etape === 'confirmation'}
+            className="mr-3 shrink-0 rounded-sm p-2 text-text-muted hover:bg-surface-2"
+          >
+            <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      {aValider && etape === 'actions' && (
+        <button
+          ref={commande}
+          type="button"
+          onClick={() => setEtape('confirmation')}
+          className="absolute right-3 top-12 z-10 rounded-md border border-border bg-surface px-3 py-2 text-sm text-text shadow-lg hover:bg-surface-2"
+        >
+          Terminer la mission
+        </button>
+      )}
+      {aValider && etape === 'confirmation' && (
+        <div className="mx-4 mb-3 rounded-md border border-border bg-surface-2 p-3 text-sm text-text">
+          <p>{task.branch_name ? 'La branche et le diff restent consultables après la clôture.' : 'La mission restera consultable dans l’historique.'}</p>
+          {erreur && <p role="alert" className="mt-2 text-error">{erreur}</p>}
+          <div className="mt-3 flex justify-end gap-2">
+            <button ref={retour} type="button" disabled={enCours} onClick={masquerActions} className="rounded-sm border border-border px-3 py-2">Retour</button>
+            <button type="button" disabled={enCours} onClick={() => void confirmerCloture()} className="rounded-sm bg-accent-fill px-3 py-2 font-semibold text-accent-ink disabled:opacity-50">Confirmer la clôture</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AtelierHistoryCard({
   resource,
   run,
   onRetry,
   onOpenTask,
+  onCloseTask,
   onNewMission,
   onOpenCurrent,
   onOpenClassic,
@@ -74,6 +185,7 @@ export function AtelierHistoryCard({
   run: AtelierRunState;
   onRetry: () => void;
   onOpenTask: (taskId: string) => void;
+  onCloseTask: (taskId: string) => Promise<void>;
   onNewMission: () => void;
   onOpenCurrent: () => void;
   onOpenClassic: () => void;
@@ -82,7 +194,7 @@ export function AtelierHistoryCard({
   const hasCurrentRun = run.status !== 'idle';
 
   return (
-    <section aria-labelledby="atelier-history-title" className="overflow-hidden rounded-md border border-border bg-surface shadow-[0_12px_28px_-22px_rgba(16,28,54,0.45)]" data-testid="atelier-history-card">
+    <section aria-labelledby="atelier-history-title" className="rounded-md border border-border bg-surface shadow-[0_12px_28px_-22px_rgba(16,28,54,0.45)]" data-testid="atelier-history-card">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
         <div className="flex items-center gap-2.5">
           <CharacterPortrait index={2} className="h-9 w-9 rounded-md border border-text" />
@@ -100,7 +212,7 @@ export function AtelierHistoryCard({
       {hasCurrentRun && (
         <button type="button" onClick={onOpenCurrent} className="flex w-full items-center gap-3 border-b border-domaine-prospects/30 bg-domaine-prospects-tint px-4 py-3 text-left" data-testid="atelier-current-run">
           {run.status === 'running' ? <Spinner taille="bouton" className="text-domaine-prospects" /> : run.status === 'review' || run.status === 'done' ? <CheckCircle2 className="h-4 w-4 text-success" /> : <AlertCircle className="h-4 w-4 text-warning" />}
-          <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-text">{run.instruction || 'Mission Atelier'}</strong><span className="text-xs text-domaine-prospects">{run.phase || statusLabel(run.status)}</span></span>
+          <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-text">{run.instruction || 'Mission Atelier'}</strong><span className="text-xs text-domaine-prospects">{run.phase === 'closed' ? statusLabel('closed') : run.phase || statusLabel(run.status)}</span></span>
           <ChevronRight className="h-4 w-4 text-domaine-prospects" />
         </button>
       )}
@@ -114,12 +226,7 @@ export function AtelierHistoryCard({
       ) : (
         <div className="divide-y divide-border">
           {tasks.map((task) => (
-            <button key={task.id} type="button" onClick={() => onOpenTask(task.id)} className="flex w-full items-start gap-3 px-4 py-3.5 text-left hover:bg-surface-2">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-domaine-prospects-tint text-domaine-prospects"><History className="h-4 w-4" /></span>
-              <span className="min-w-0 flex-1"><strong className="block truncate text-sm text-text">{task.title}</strong><span className="mt-1 block text-xs text-text-muted">{formatDate(task.created_at)}{task.branch_name ? ` · ${task.branch_name}` : ''}</span></span>
-              <span className={`rounded-full px-2 py-1 text-xs font-semibold ${statusClasses(task.status)}`}>{statusLabel(task.status)}</span>
-              <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-text-muted" />
-            </button>
+            <AtelierHistoryTask key={task.id} task={task} onOpenTask={onOpenTask} onCloseTask={onCloseTask} />
           ))}
         </div>
       )}
@@ -316,7 +423,7 @@ function AtelierRunView({
       {run.explanation && <section className="rounded-md border border-domaine-prospects/30 bg-domaine-prospects-tint p-4"><h4 className="text-xs font-bold text-domaine-prospects">Explication de Katia</h4><p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-domaine-prospects">{run.explanation}</p></section>}
       {(run.status === 'error' || run.status === 'persistence_error') && <div className="rounded-md border border-error/40 bg-[var(--color-error-tint)] p-3 text-xs text-error" role="alert"><strong>Mission non validée.</strong><p className="mt-1">{run.error}</p></div>}
       {run.status === 'cancelled' && <div className="rounded-md border border-warning/40 bg-[var(--color-warning-tint)] p-3 text-xs text-warning">Mission annulée. Le worktree temporaire est nettoyé par le backend.</div>}
-      {taskResource?.status === 'ready' && (taskResource.data.status === 'review' || taskResource.data.status === 'merged') && <TaskDetail task={taskResource.data} diffResource={diffResource} actionPending={actionPending} onMutate={onMutate} />}
+      {taskResource?.status === 'ready' && ['review', 'merged', 'closed'].includes(taskResource.data.status) && <TaskDetail task={taskResource.data} diffResource={diffResource} actionPending={actionPending} onMutate={onMutate} />}
       {taskResource?.status === 'error' && <div className="rounded-md border border-error/40 bg-[var(--color-error-tint)] p-3 text-xs text-error">{taskResource.error}</div>}
       {run.status === 'running' && cancelConfirmationOpen ? <div className="rounded-md border border-error/40 bg-[var(--color-error-tint)] p-3 text-sm text-error" data-testid="atelier-cancel-confirmation"><strong>Annuler la mission engagée ?</strong><p className="mt-1">Le backend interrompra la mission et nettoiera le worktree. Tu peux aussi masquer ce panneau et laisser le travail continuer en arrière-plan.</p><div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => setCancelConfirmationOpen(false)} className="rounded-sm border border-border bg-surface px-3 py-2 font-semibold text-text">Continuer en arrière-plan</button><button type="button" onClick={() => { setCancelConfirmationOpen(false); void onCancel(); }} className="rounded-sm bg-error-fill px-3 py-2 font-semibold text-error-ink">Confirmer l’annulation</button></div></div> : <div className="flex justify-end">{run.status === 'running' ? <button type="button" onClick={() => setCancelConfirmationOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-error bg-surface px-3 py-2 text-sm font-semibold text-error"><Square className="h-3.5 w-3.5 fill-current" />Annuler la mission</button> : <button type="button" onClick={onReset} className="rounded-md bg-accent-fill px-3 py-2 text-sm font-semibold text-accent-ink">Nouvelle mission</button>}</div>}
     </div>
