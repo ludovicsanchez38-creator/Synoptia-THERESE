@@ -108,11 +108,15 @@ Dans une conversation enregistrée, ouvre **Plan**, puis choisis **Exporter dans
 
 Si l’export ne se confirme pas, relance-le depuis le plan. THÉRÈSE retrouve le document déjà créé pour les mêmes repères du fil. Dans Documents, en fenêtre étroite, sélectionne une section dans la trame puis fais défiler vers l’éditeur et **Pistes**.
 
+Dans la trame d’un document, **Tab** atteint la poignée **Déplacer** puis le titre de la section. **Entrée** ouvre la section depuis son titre.
+
 En fenêtre étroite, le titre de la conversation s’affiche sur plusieurs lignes si nécessaire.
 
 Dans une conversation liée à un projet doté d’un dossier local, choisis **Analyser le dossier du projet**. Relis la liste des fichiers lus et ignorés ainsi que le modèle destinataire, puis confirme l’envoi. La réponse peut citer les fichiers utilisés. Si tu annules l’aperçu au clavier, le focus revient à **Analyser le dossier du projet**. Si le service d’analyse est indisponible, ton brouillon reste dans le champ de saisie.
 
 Après l’interruption d’une recherche approfondie, le texte reçu reste dans la conversation. Dans **Travaux**, la recherche s’affiche comme **Arrêté**.
+
+Dans **Travaux**, une réponse du chat terminée garde son statut si tu fermes la fenêtre au moment où elle arrive. Si tu fermes la fenêtre pendant une réponse en cours, le traitement passe à l’état **Arrêté**.
 
 Si ton modèle Ollama local ne prend pas en charge les outils, le chat répond en texte. Choisis un modèle compatible pour lancer des actions depuis le chat.
 
@@ -348,6 +352,8 @@ Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce qu
 
 Dans **Email**, ouvre un message et clique sur **Répondre**. Dans **Compte d’envoi**, choisis l’adresse du compte connecté qui doit répondre. Tu peux choisir un **Modèle de réponse**, puis cliquer sur **Insérer le modèle** et modifier aussitôt le texte dans le brouillon. Clique sur **Envoyer**, relis l’adresse d’envoi, les destinataires et le message, puis clique sur **Confirmer et envoyer**. Avec **Répondre à tous**, vérifie aussi les personnes en copie.
 
+Si la connexion se coupe avant la confirmation d’un courriel, vérifie le dossier **Envoyés** et le résultat côté boîte avant de lancer un nouvel envoi. Un courriel peut avoir été remis même si sa copie IMAP dans **Envoyés** manque.
+
 Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer. En fenêtre étroite, le message s’ouvre sur toute la largeur. Revenir à la liste replace le focus du clavier sur le message que tu lisais, ou sur la recherche s’il a disparu.
 
 Dans **Pièces jointes**, si le nom du fichier est réservé sous Windows, THÉRÈSE ajoute un tiret bas au nom proposé à l’enregistrement.
@@ -510,6 +516,7 @@ Dans un champ de saisie, ouvre **Raccourcis clavier** pour voir la liste des rac
   ne réinstalle pas une version plus ancienne après ce premier lancement. Tes
   sauvegardes (**Paramètres > Avancé > Stockage des données** en mode Contributeur) contiennent tout ce qu'il faut pour restaurer,
   y compris la clé de chiffrement - protège ces fichiers comme la base elle-même.
+  Après un arrêt du moteur pendant une restauration, THÉRÈSE remet au démarrage le profil précédent si la copie de sécurité est disponible.
 - **Pas de notifications push** : les notifications ne sont pas encore implémentées.
 - **La compilation nécessite Xcode CLI tools (macOS)** : installe-les avec `xcode-select --install` avant de compiler. Sur Windows, il faut Visual Studio Build Tools.
 
