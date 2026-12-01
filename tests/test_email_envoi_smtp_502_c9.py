@@ -39,3 +39,31 @@ async def test_une_panne_smtp_rend_un_502_nomme_sans_recopier_l_exception(client
     assert TEMOIN not in reponse.text
     assert "SMTP" in reponse.json().get("message", ""), reponse.text[:200]
     assert TEMOIN in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recu_perdu", [False, True])
+async def test_rejouer_la_meme_confirmation_ne_remet_pas_le_message_deux_fois(client, recu_perdu):
+    compte = await _poser_compte_imap(client)
+    envoyer = AsyncMock(
+        side_effect=[RuntimeError("reçu SMTP perdu"), "Envoyés::43"] if recu_perdu else None,
+        return_value="Envoyés::42",
+    )
+    fournisseur = MagicMock(send_message=envoyer)
+    url = f"/api/email/messages?account_id={compte}"
+    message = {
+        "to": ["dest@example.invalid"], "subject": "objet", "body": "corps",
+        "tentative_id": "21a98dee-d754-4783-978f-ff83c2b91729",
+    }
+    with patch("app.routers.email.get_email_provider", return_value=fournisseur):
+        premier = await client.post(url, json=message)
+        rejeu = await client.post(url, json=message)
+
+    assert premier.status_code == (502 if recu_perdu else 200), premier.text
+    assert envoyer.await_count == 1
+    if recu_perdu:
+        assert rejeu.status_code == 409, rejeu.text
+        assert "vérifie" in rejeu.json()["message"].lower()
+    else:
+        assert rejeu.status_code == 200
+        assert rejeu.json()["id"] == premier.json()["id"]

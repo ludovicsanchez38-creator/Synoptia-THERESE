@@ -4,6 +4,7 @@ import json
 
 import httpx
 import pytest
+from app.services.circuit_breaker import CircuitBreakerManager
 from app.services.consentements import accord_valide, enregistrer_accord
 from app.services.context import ContextWindow
 from app.services.envoi_fournisseur import TransportAvecAccord
@@ -31,7 +32,8 @@ def texte_sse(texte):
 
 
 @pytest.mark.parametrize("code", [307, 308])
-async def test_redirection_http_refuse_apres_retrait(client, code):
+async def test_redirection_http_refuse_apres_retrait(client, code, monkeypatch):
+    monkeypatch.setattr(CircuitBreakerManager, "_instance", None)
     enregistrer_accord("llm", "openai", True, "3", [])
     envois = []
 

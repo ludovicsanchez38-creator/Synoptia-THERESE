@@ -43,6 +43,7 @@ interface EmailStore {
   envoiBrouillon: { etat: 'en cours' | 'incertain' } | null;
   /** Identifiant du brouillon sauvegardé en cours de correction, en mémoire vive uniquement. */
   editingDraftId: string | null;
+  draftReply: { compteReceptionId: string; compteEnvoiId: string } | null;
   draftRecipients: string[];
   draftReplyTo: string[];
   draftCc: string[];
@@ -59,8 +60,10 @@ interface EmailStore {
   setDraftSubject: (subject: string) => void;
   setDraftBody: (body: string) => void;
   setDraftIsHtml: (isHtml: boolean) => void;
+  setCompteEnvoiReponse: (accountId: string) => void;
   clearDraft: () => void;
-  startComposing: (recipients: string[], subject: string, body: string, replyTo?: string[], generationId?: string) => void;
+  startComposing: (recipients: string[], subject: string, body: string, replyTo?: string[], generationId?: string,
+    compteReceptionId?: string) => void;
 
   // Auth
   needsReauth: boolean;
@@ -116,12 +119,14 @@ export const useEmailStore = create<EmailStore>()(
           needsReauth: false,
           pageToken: null,
           hasMore: false,
+          draftReply: null,
           draftRecipients: [],
+          draftReplyTo: [],
           draftCc: [],
           draftBcc: [],
           draftSubject: '',
           draftBody: '',
-      draftGenerationId: undefined,
+          draftGenerationId: undefined,
           draftIsHtml: false,
           isComposing: false,
         });
@@ -173,13 +178,14 @@ export const useEmailStore = create<EmailStore>()(
       isEmailPanelOpen: false,
       isComposing: false,
       envoiBrouillon: null,
+      draftReply: null,
       draftRecipients: [],
       draftReplyTo: [],
       draftCc: [],
       draftBcc: [],
       draftSubject: '',
       draftBody: '',
-      draftGenerationId: undefined,
+          draftGenerationId: undefined,
       draftIsHtml: false,
       toggleEmailPanel: () => set({ isEmailPanelOpen: !get().isEmailPanelOpen }),
       setIsComposing: (isComposing) => set({ isComposing }),
@@ -189,10 +195,17 @@ export const useEmailStore = create<EmailStore>()(
       setDraftSubject: (subject) => set({ draftSubject: subject }),
       setDraftBody: (body) => set({ draftBody: body }),
       setDraftIsHtml: (isHtml) => set({ draftIsHtml: isHtml }),
+      setCompteEnvoiReponse: (compteEnvoiId) => {
+        const { draftReply, accounts } = get();
+        if (draftReply && accounts.some((compte) => compte.id === compteEnvoiId)) {
+          set({ draftReply: { ...draftReply, compteEnvoiId } });
+        }
+      },
       clearDraft: () =>
         set({
           envoiBrouillon: null,
           editingDraftId: null,
+          draftReply: null,
           draftRecipients: [],
           draftReplyTo: [],
           draftCc: [],
@@ -203,10 +216,11 @@ export const useEmailStore = create<EmailStore>()(
           draftIsHtml: false,
           isComposing: false,
         }),
-      startComposing: (recipients, subject, body, replyTo = [], generationId) =>
+      startComposing: (recipients, subject, body, replyTo = [], generationId, compteReceptionId) =>
         set({
           envoiBrouillon: null,
           editingDraftId: null,
+          draftReply: compteReceptionId ? { compteReceptionId, compteEnvoiId: compteReceptionId } : null,
           draftRecipients: recipients,
           draftReplyTo: replyTo,
           draftCc: [],

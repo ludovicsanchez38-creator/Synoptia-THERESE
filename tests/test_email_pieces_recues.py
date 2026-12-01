@@ -1,6 +1,7 @@
 """Lecture des pièces reçues par les routes publiques de la messagerie."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import unquote
 
 import pytest
 from app.models.database import get_session_context
@@ -90,3 +91,35 @@ async def test_gmail_lit_une_piece_incluse_dans_le_message(client, compte_pieces
         )
         assert réponse.status_code == 200, réponse.text
         assert réponse.content == b"OK"
+
+
+@pytest.mark.parametrize(("nom", "nom_attendu"), [
+    ("AUX.pdf", "_AUX.pdf"),
+    ("con", "_con"),
+    ("NUL.tar.gz", "_NUL.tar.gz"),
+    ("Lpt¹ .txt", "_Lpt¹ .txt"),
+    (r"dossier\pRn.docx", "_pRn.docx"),
+    ("CONIN$.txt", "_CONIN$.txt"),
+    ("COM10.txt", "COM10.txt"),
+    ("Devis été.pdf", "Devis été.pdf"),
+])
+async def test_nom_de_piece_enregistrable_sous_windows(client, compte_pieces, nom, nom_attendu):
+    contenu = EmailAttachmentDTO(nom, "application/pdf", len(CONTENU), CONTENU, "0")
+    transport = MagicMock()
+    transport.get_message = AsyncMock(return_value=EmailMessageDTO(id=MESSAGE, attachments=[contenu]))
+    transport.get_attachment = AsyncMock(return_value=contenu)
+    paramètres = {"message_id": MESSAGE, "account_id": "pieces-imap"}
+
+    with patch.object(email, "_provider_imap", return_value=transport):
+        liste = await client.get("/api/email/attachments", params=paramètres)
+        réponse = await client.get(
+            "/api/email/attachments/content", params={**paramètres, "attachment_id": "0"},
+        )
+
+    assert liste.status_code == 200, liste.text
+    assert réponse.status_code == 200, réponse.text
+    assert réponse.content == CONTENU
+    [piece] = liste.json()
+    assert (piece["filename"], unquote(réponse.headers["content-disposition"])) == (
+        nom_attendu, f"attachment; filename*=UTF-8''{nom_attendu}",
+    )

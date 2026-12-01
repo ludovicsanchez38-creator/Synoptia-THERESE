@@ -7,7 +7,7 @@ import { InvoiceForm } from '../invoices/InvoiceForm';
 import { DocumentWorkspace } from '../documents/DocumentWorkspace';
 import { EmailCompose } from '../email/EmailCompose';
 import { fichierDuBrouillon } from '../email/piecesJointes';
-import { getDraftAttachments } from '../../services/api/email';
+import { getDraftAttachments, getEmailAuthStatus } from '../../services/api/email';
 import { listenMemoryChanges } from '../../services/api/memoryCards';
 import { useEmailStore } from '../../stores/emailStore';
 import { useDemoMask } from '../../hooks/useDemoMask';
@@ -55,12 +55,21 @@ export function MemoryDraftsBranch() {
         if (!gesteBloqueEnDemo()) setBrouillonLocal({ id: item.id, contenu });
       } else if (item.kind === 'email') {
         if (temporary) return;
-        const d = await getLocalEmailDraft(item.id, item.account_id);
+        const [d, { accounts }] = await Promise.all([
+          getLocalEmailDraft(item.id, item.account_id),
+          getEmailAuthStatus(),
+        ]);
+        if (gesteBloqueEnDemo()) return;
+        if (!accounts.some(compte => compte.id === d.account_id && compte.email)) {
+          setError('Reconnecte le compte de ce brouillon pour l’ouvrir.');
+          return;
+        }
         const pieces = d.has_attachments ? (await getDraftAttachments(d.account_id, d.id)).map(fichierDuBrouillon) : undefined;
         if (gesteBloqueEnDemo()) return;
         const store = useEmailStore.getState();
         // Une saisie apparue pendant la lecture n'est jamais écrasée.
         if (store.isComposing || store.draftBody || store.draftSubject || store.draftRecipients.length) return;
+        store.setAccounts(accounts);
         store.setCurrentAccount(d.account_id);
         store.startComposing(d.to_emails, d.subject, d.body_plain || d.body_html || '', [], d.ai_generation_id || undefined);
         store.setDraftCc(d.cc_emails); store.setDraftBcc(d.bcc_emails); store.setDraftIsHtml(!d.body_plain && Boolean(d.body_html));

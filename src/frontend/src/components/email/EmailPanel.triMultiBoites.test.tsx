@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import * as api from '../../services/api';
 import type { EmailAccount, EmailMessage } from '../../services/api';
 import { request } from '../../services/api/core';
@@ -28,7 +28,8 @@ const atelier: EmailAccount = {
 const bureau = { ...atelier, id: 'bureau', email: 'bureau@example.test' };
 const messageId = 'INBOX::42';
 
-it('explique les suggestions et attend le geste explicite sur la boîte correspondante', async () => {
+beforeEach(() => {
+  vi.resetAllMocks();
   useEmailStore.setState(useEmailStore.getInitialState(), true);
   useEmailStore.setState({ accounts: [atelier, bureau], currentAccountId: atelier.id });
   vi.mocked(api.getEmailAuthStatus).mockResolvedValue({ connected: true, accounts: [atelier, bureau] });
@@ -44,10 +45,22 @@ it('explique les suggestions et attend le geste explicite sur la boîte correspo
       compte_envoi: { account_id: compte.id, email: compte.email },
     }],
   })) });
+});
 
+async function ouvrirLesSuggestions() {
   render(<EmailPanel standalone />);
   fireEvent.click(await screen.findByRole('button', { name: 'Suggestions de tri' }));
-  const dialogue = within(screen.getByRole('dialog', { name: 'Suggestions de tri' }));
+  return within(screen.getByRole('dialog', { name: 'Suggestions de tri' }));
+}
+
+async function afficherLaSuggestionBureau() {
+  const dialogue = await ouvrirLesSuggestions();
+  fireEvent.click(dialogue.getByRole('button', { name: 'Afficher les suggestions' }));
+  return within(await dialogue.findByRole('region', { name: bureau.email }));
+}
+
+it('explique les suggestions et attend le geste explicite sur la boîte correspondante', async () => {
+  const dialogue = await ouvrirLesSuggestions();
   expect(request).not.toHaveBeenCalled();
   fireEvent.click(dialogue.getByRole('button', { name: 'Afficher les suggestions' }));
   expect(await dialogue.findByText('Motif bureau')).toBeVisible();
@@ -69,4 +82,33 @@ it('explique les suggestions et attend le geste explicite sur la boîte correspo
   });
   expect(api.getEmailMessage).toHaveBeenNthCalledWith(2, bureau.id, messageId);
   expect(api.sendEmail).not.toHaveBeenCalled();
+});
+
+it('garde le dialogue ouvert pendant une validation et ne confirme qu’une fois', async () => {
+  let terminer!: (valeur: Awaited<ReturnType<typeof api.updateEmailPriority>>) => void;
+  vi.mocked(api.updateEmailPriority).mockReturnValue(new Promise((resolve) => { terminer = resolve; }));
+  const suggestions = await afficherLaSuggestionBureau();
+  const confirmer = suggestions.getByRole('button', { name: 'Valider la priorité' });
+  fireEvent.click(confirmer);
+  fireEvent.click(confirmer);
+  await waitFor(() => expect(api.updateEmailPriority).toHaveBeenCalledTimes(1));
+
+  fireEvent.keyDown(document, { key: 'Escape' });
+  const dialogue = screen.getByRole('dialog', { name: 'Suggestions de tri' });
+  expect(within(dialogue).getByRole('button', { name: 'Fermer les suggestions' })).toBeDisabled();
+  terminer({ message_id: messageId, priority: 'high', score: 75, reason: 'Validée' });
+  expect(await suggestions.findByText('Priorité validée.')).toBeVisible();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(dialogue).not.toBeInTheDocument();
+});
+
+it('explique une validation incertaine sans afficher l’exception réseau', async () => {
+  vi.mocked(api.updateEmailPriority).mockRejectedValue(new TypeError('Failed to fetch'));
+  const suggestions = await afficherLaSuggestionBureau();
+  fireEvent.click(suggestions.getByRole('button', { name: 'Valider la priorité' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Impossible de confirmer la priorité. Vérifie le message avant de réessayer.',
+  );
+  expect(suggestions.queryByText('Priorité validée.')).not.toBeInTheDocument();
 });

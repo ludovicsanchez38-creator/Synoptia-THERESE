@@ -328,19 +328,19 @@ class TestLeCablageEntreLeCollecteurEtLeTexte:
 
     @staticmethod
     def _registry_qui_reussit():
-        class _Resp:
-            success = True
-            error = None
-            file_id = "f-x"
-            file_name = "planning.xlsx"
-            file_size = 1024
-            download_url = "/api/skills/files/f-x"
+        from app.services.skills import SkillExecuteResponse
 
         class _Registry:
             output_dir = "/tmp"
 
             async def execute(self, *a, **k):
-                return _Resp()
+                return SkillExecuteResponse(
+                    success=True,
+                    file_id="f-x",
+                    file_name="planning.xlsx",
+                    file_size=1024,
+                    download_url="/api/skills/files/f-x",
+                )
 
         return _Registry()
 

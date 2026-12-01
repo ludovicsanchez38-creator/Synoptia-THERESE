@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import { getEmailAuthStatus, listEmailLabels, listEmailMessages, type EmailMessageListResponse } from '../../services/api/email';
@@ -15,6 +15,11 @@ vi.mock('../../services/api/email', async (importOriginal) => ({
   listEmailMessages: vi.fn(),
   classifyEmail: vi.fn().mockResolvedValue({ priority: 'low' }),
 }));
+
+beforeAll(async () => {
+  // Attendre le vrai module avant de mesurer le parcours de retour et de changement de boîte.
+  await import('../email');
+});
 
 it('recharge la carte de réception pour la boîte sélectionnée dans la vue Email', async () => {
   _clearEscapeHandlers();

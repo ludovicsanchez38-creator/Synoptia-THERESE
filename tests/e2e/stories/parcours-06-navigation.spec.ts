@@ -19,6 +19,7 @@
 
 import { expect, test } from '@playwright/test';
 
+import { BACKEND_URL } from './helpers/backend';
 import { fermerLaSurface, ouvrirLApplication, ouvrirLaSurface } from './helpers/surfaces';
 
 /** Le tiroir des conversations, ouvert. */
@@ -147,3 +148,56 @@ test.describe('Parcours 06 - Navigation', () => {
     await expect(page.getByTestId('chat-message-input')).toBeVisible();
   });
 });
+
+for (const largeur of [375, 540, 1280]) {
+  test(`j-defauts-023 : la marque et l’état du moteur restent lisibles à ${largeur} px`, async ({ page }, infos) => {
+    await page.setViewportSize({ width: largeur, height: 800 });
+    const reponses: Record<string, unknown> = {
+      '/health': { status: 'ok', version: 'recette' },
+      '/api/auth/token': { token: 'jeton-fictif-de-recette' },
+      '/api/config/stats': { data_dir: '/profil-fictif' },
+      '/api/config/onboarding-complete': { completed: true },
+      '/api/config/profile': { name: 'Louis Terrain', display_name: 'Louis' },
+      '/api/config/preferences': { preferences: {} },
+      '/api/processing-tasks': { traitements: [] },
+    };
+    await page.route(`${BACKEND_URL}/**`, async (route) => {
+      const { pathname } = new URL(route.request().url());
+      await route.fulfill({ json: reponses[pathname] ?? [], headers: { 'access-control-allow-origin': '*' } });
+    });
+    await page.goto('/?view=crm');
+    await expect(page.getByRole('heading', { name: 'Pipeline', exact: true })).toBeVisible({ timeout: 15000 });
+
+    const barre = page.getByRole('banner');
+    const marque = barre.getByText('THÉRÈSE', { exact: true });
+    const pastille = barre.getByTestId('etat-connexion-coque');
+    const etat = pastille.getByRole('status');
+    const recherche = barre.getByRole('button', { name: /^Rechercher/ });
+    await expect(marque).toBeVisible();
+    await expect(etat).toHaveText('Moteur actif');
+    await expect(etat).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+
+    if (largeur === 375) {
+      await infos.attach('barre-375', { body: await barre.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+    }
+
+    const boiteMarque = (await marque.boundingBox())!;
+    const boitePastille = (await pastille.boundingBox())!;
+    const espace = await etat.evaluate((element) => ({ visible: element.clientWidth, occupe: element.scrollWidth }));
+    await infos.attach('mesures', {
+      body: JSON.stringify({ marque: boiteMarque, pastille: boitePastille, espace }),
+      contentType: 'application/json',
+    });
+    expect(
+      boiteMarque.x + boiteMarque.width <= boitePastille.x || boiteMarque.y + boiteMarque.height <= boitePastille.y,
+      `Marque ${JSON.stringify(boiteMarque)} et pastille ${JSON.stringify(boitePastille)}`,
+    ).toBe(true);
+    expect(espace.occupe, 'Le libellé et l’icône du moteur tiennent dans la pastille').toBeLessThanOrEqual(espace.visible);
+    await expect(barre.getByRole('button', { name: 'Contrôle des données' })).toBeInViewport({ ratio: 1 });
+    await expect(barre.getByRole('button', { name: /^Travaux/ })).toBeInViewport({ ratio: 1 });
+    await expect(recherche).toBeInViewport({ ratio: 1 });
+    await recherche.click();
+    await expect(page.getByRole('dialog', { name: /recherch/i })).toBeVisible();
+  });
+}

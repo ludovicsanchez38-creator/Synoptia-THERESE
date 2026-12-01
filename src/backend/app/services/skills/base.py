@@ -64,6 +64,7 @@ class SkillResult(BaseModel):
     file_size: int = Field(..., description="Taille en octets")
     mime_type: str = Field(..., description="Type MIME du fichier")
     format: FileFormat = Field(..., description="Format du fichier")
+    gabarit_standard: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     class Config:
@@ -87,6 +88,7 @@ class SkillExecuteResponse(BaseModel):
     download_url: str = Field(..., description="URL de téléchargement")
     preview: str | None = Field(None, description="Aperçu textuel du contenu généré")
     error: str | None = None
+    gabarit_standard: bool = False
 
 
 class BaseSkill(ABC):

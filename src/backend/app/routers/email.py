@@ -8,6 +8,7 @@ Phase 1 - Core Native Email (Gmail)
 Local First - IMAP/SMTP Provider
 """
 
+import asyncio
 import html
 import json
 import logging
@@ -19,9 +20,11 @@ from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 from typing import Any, cast
 from urllib.parse import quote
+from uuid import NAMESPACE_URL, uuid5
 
 from app.models.database import get_session
 from app.models.entities import Calendar, CalendarEvent, Contact, EmailAccount, EmailMessage
+from app.models.processing import EtatTache
 from app.models.schemas_email import (
     ClassifyEmailRequest,
     EmailAccountResponse,
@@ -40,6 +43,7 @@ from app.models.schemas_email import (
     UpdateSignatureRequest,
 )
 from app.routers.microsoft import router as microsoft_router
+from app.services import traitements
 from app.services.email.base_provider import (
     EmailFolderDTO,
     EmailMessageDTO,
@@ -92,11 +96,11 @@ from app.services.oauth import (
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, select
 
-from ..services.email.archive_locale import nom_piece_recue as _nom_piece_recue
-from ..services.email.archive_locale import preparer_archive
+from ..services.email.archive_locale import nom_piece_a_enregistrer, preparer_archive
 
 logger = logging.getLogger(__name__)
 LIMITE_PIECES_JOINTES = 25_000_000
@@ -1455,7 +1459,7 @@ async def lister_pieces_recues(
         else:
             pieces = (await provider.get_message(message_id)).attachments
         return [
-            {"id": piece.attachment_id, "filename": _nom_piece_recue(piece.filename),
+            {"id": piece.attachment_id, "filename": nom_piece_a_enregistrer(piece.filename),
              "content_type": piece.content_type, "size": piece.size if piece.size is not None else 0}
             for piece in pieces if piece.attachment_id is not None
         ]
@@ -1483,7 +1487,7 @@ async def telecharger_piece_recue(
         raise HTTPException(502, "Impossible de télécharger cette pièce jointe. Réessaie.") from None
     if piece.content is None:
         raise HTTPException(502, "Le serveur de messagerie n’a pas fourni le fichier.")
-    nom = quote(_nom_piece_recue(piece.filename), safe="")
+    nom = quote(nom_piece_a_enregistrer(piece.filename), safe="")
     return Response(
         piece.content,
         media_type="application/octet-stream",
@@ -1532,10 +1536,43 @@ async def send_email(
     account = await session.get(EmailAccount, account_id)
     if not account:
         raise HTTPException(status_code=404, detail="Email account not found")
+    if request.tentative_id is None:
+        return await _envoyer_courriel(request, account, session)
 
+    # Un navigateur peut renvoyer le POST si la connexion tombe avant le reçu.
+    # Réserver la tentative sur disque avant de remettre le message au fournisseur.
+    tentative = str(uuid5(NAMESPACE_URL, f"therese:envoi-courrier:{account_id}:{request.tentative_id}"))
+    try:
+        traitement = await traitements.creer_traitement(
+            type="email_send", label="Envoi d’un courrier", id=tentative,
+        )
+    except (traitements.IdentifiantDejaPris, IntegrityError):
+        precedent = await traitements.lire(tentative)
+        if precedent is None:
+            raise
+        if precedent.state == EtatTache.DONE and precedent.entity_id:
+            return {"id": precedent.entity_id, "labelIds": ["SENT"]}
+        raise HTTPException(
+            409, "L’envoi a déjà été tenté. Vérifie le résultat avant de recommencer.",
+        ) from None
+
+    try:
+        await traitement.demarrer()
+        resultat = await _envoyer_courriel(request, account, session)
+    except (Exception, asyncio.CancelledError):
+        await traitement.terminer(EtatTache.FAILED, error="Le résultat de l’envoi n’a pas été confirmé.")
+        raise
+    await traitement.terminer(EtatTache.DONE, entity_id=resultat.get("id"))
+    return resultat
+
+
+async def _envoyer_courriel(
+    request: SendEmailRequest, account: EmailAccount, session: AsyncSession,
+) -> dict[str, Any]:
+    account_id = account.id
     pieces = _pieces_jointes(request.attachments)
     from app.services.provenance_store import provenance_mail
-    marque_ia = await provenance_mail(session, request.ai_generation_id, account_id)
+    marque_ia = await provenance_mail(session, request.ai_generation_id, request.ai_generation_source_account_id or account_id)
 
     # Injection de la signature HTML si le compte en a une
     body = request.body
@@ -1699,7 +1736,7 @@ async def create_draft(
             request.ai_generation_id = source.ai_generation_id
 
     from app.services.provenance_store import provenance_mail
-    marque_ia = await provenance_mail(session, request.ai_generation_id, account_id)
+    marque_ia = await provenance_mail(session, request.ai_generation_id, request.ai_generation_source_account_id or account_id)
 
     if account.provider == MICROSOFT_PROVIDER:
         provider_ms = await provider_courrier_microsoft(account, session)

@@ -24,6 +24,15 @@ def nom_piece_recue(nom: str) -> str:
     return fichier or "pièce jointe"
 
 
+def nom_piece_a_enregistrer(nom: str) -> str:
+    """Propose un nom de fichier utilisable aussi sous Windows."""
+    fichier = nom_piece_recue(nom)
+    radical = fichier.partition(".")[0].rstrip(" ").upper()
+    if re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]", radical):
+        return f"_{fichier}"
+    return fichier
+
+
 async def preparer_archive(provider: EmailProvider, message_id: str) -> tuple[str, bytes]:
     message = await provider.get_message(message_id, include_attachments=True)
     if len(message.attachments) < max(message.attachment_count, int(message.has_attachments)):

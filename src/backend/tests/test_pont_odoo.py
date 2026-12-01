@@ -31,7 +31,7 @@ def odoo(async_client, monkeypatch):
                     headers={"Location": "https://ailleurs.example.test/"},
                     json={"debug": "cle-fictive"},
                 )
-            return httpx.Response(200, json=[CLIENT])
+            return httpx.Response(200, json=etat.get("fiches", [CLIENT]))
 
         if etat["ecriture"] == "coupure":
             raise httpx.ReadTimeout("cle-fictive")
@@ -77,6 +77,48 @@ async def test_recherche_client(async_client, odoo):
         "limit": 20,
         "order": "name, id",
     }
+
+
+@pytest.mark.asyncio
+async def test_consulte_une_fiche_odoo_sans_ecriture(async_client, odoo):
+    odoo[1]["fiches"] = [{
+        **CLIENT, "commercial_company_name": "Exemple Industrie", "function": False,
+        "ref": "P-0042", "contact_address": "8 rue des Forges\n69000 Lyon",
+        "comment": "Champ interne non demandé",
+    }]
+    response = await async_client.post(
+        f"{PREFIXE}/fiche", headers=ENTETES, json={**CONNEXION, "client_id": 42},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        **CLIENT, "phone": None, "commercial_company_name": "Exemple Industrie", "function": None,
+        "ref": "P-0042", "contact_address": "8 rue des Forges\n69000 Lyon",
+    }
+    requete, = odoo[0]
+    assert requete.url.path == "/json/2/res.partner/search_read"
+    assert json.loads(requete.content) == {
+        "domain": [["id", "=", 42]],
+        "fields": ["name", "email", "phone", "commercial_company_name", "function", "ref", "contact_address"],
+        "limit": 1,
+        "order": "name, id",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("statut_odoo", "fiches", "statut_attendu"),
+    [(200, [], 404), (200, [dict(CLIENT, id=43)], 404), (403, [], 403)],
+)
+async def test_consulte_une_fiche_indisponible(async_client, odoo, statut_odoo, fiches, statut_attendu):
+    odoo[1].update(statut=statut_odoo, fiches=fiches)
+    response = await async_client.post(
+        f"{PREFIXE}/fiche", headers=ENTETES, json={**CONNEXION, "client_id": 42},
+    )
+    assert response.status_code == statut_attendu
+    assert "Odoo" in response.json()["message"]
+    assert "cle-fictive" not in response.text
+    assert [requete.url.path for requete in odoo[0]] == ["/json/2/res.partner/search_read"]
 
 
 @pytest.mark.asyncio
@@ -157,12 +199,15 @@ async def test_un_apercu_expire(async_client, odoo, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_la_cle_odoo_ne_remplace_pas_le_jeton_local(async_client, odoo, monkeypatch):
+@pytest.mark.parametrize(
+    ("route", "demande"), [("clients", {"recherche": "Pompes"}), ("fiche", {"client_id": 42})],
+)
+async def test_la_cle_odoo_ne_remplace_pas_le_jeton_local(async_client, odoo, monkeypatch, route, demande):
     from app.main import app
 
     monkeypatch.setattr(app.state, "session_token", "session-locale-fictive", raising=False)
-    url = f"{PREFIXE}/clients"
-    corps = {**CONNEXION, "recherche": "Pompes"}
+    url = f"{PREFIXE}/{route}"
+    corps = {**CONNEXION, **demande}
     refus = await async_client.post(url, json=corps, headers=ENTETES)
     assert refus.status_code == 401
     assert odoo[0] == []

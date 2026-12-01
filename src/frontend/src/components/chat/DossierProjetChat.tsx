@@ -65,6 +65,7 @@ export function DossierProjetChat({
   }, [projectId, indisponible]);
 
   async function ouvrirApercu() {
+    if (chargement) return;
     setChargement(true);
     setErreur('');
     try {
@@ -88,7 +89,9 @@ export function DossierProjetChat({
         type="button"
         variant="secondary"
         size="sm"
-        disabled={indisponible || !brouillon.trim() || chargement}
+        disabled={indisponible || !brouillon.trim()}
+        aria-disabled={chargement}
+        className="aria-disabled:cursor-wait aria-disabled:opacity-50"
         onClick={() => void ouvrirApercu()}
       >
         {chargement ? 'Lecture du dossier…' : 'Analyser le dossier du projet'}

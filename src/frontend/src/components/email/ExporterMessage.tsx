@@ -33,7 +33,14 @@ export function ExporterMessage({ accountId, messageId }: { accountId: string; m
 
   return (
     <div className="mt-3">
-      <Button type="button" variant="secondary" size="sm" className="gap-2" disabled={enCours} onClick={() => void exporter()}>
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        className="gap-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        aria-disabled={enCours || undefined}
+        onClick={() => void exporter()}
+      >
         <Archive className="h-4 w-4" aria-hidden="true" />
         Exporter le message
       </Button>

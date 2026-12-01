@@ -1407,11 +1407,12 @@ class TestQW_GenerateDocumentTool:
         import app.services.skills as skills_mod
         from app.services.workspace_tools import execute_workspace_tool
 
-        fake_resp = MagicMock(
+        fake_resp = skills_mod.SkillExecuteResponse(
             success=True,
+            file_id="ab12",
             file_name="rapport_ab12.docx",
+            file_size=42,
             download_url="/api/skills/download/ab12",
-            error=None,
         )
         fake_registry = MagicMock()
         fake_registry.execute = AsyncMock(return_value=fake_resp)

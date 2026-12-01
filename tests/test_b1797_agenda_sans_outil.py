@@ -654,8 +654,10 @@ async def test_skill_fichier_explicite_recoit_le_texte_du_modele(client, fournis
     registre = SimpleNamespace(
         get=lambda _id: SimpleNamespace(output_type=SimpleNamespace(value="file"),
                                         output_format=SimpleNamespace(value="docx")),
-        execute=AsyncMock(return_value=SimpleNamespace(success=True, file_id="fictif",
-                          file_name="fictif.docx", file_size=10, download_url="/fictif")),
+        execute=AsyncMock(return_value=skills.SkillExecuteResponse(
+            success=True, file_id="fictif", file_name="fictif.docx",
+            file_size=10, download_url="/fictif",
+        )),
         output_dir=".",
     )
     monkeypatch.setattr(skills, "get_skills_registry", lambda: registre)
@@ -761,8 +763,10 @@ async def test_lecture_puis_mail_preserve_le_flux_et_le_message_enregistre(
     registre = SimpleNamespace(
         get=lambda _id: SimpleNamespace(output_type=SimpleNamespace(value="file"),
                                         output_format=SimpleNamespace(value="docx")),
-        execute=AsyncMock(return_value=SimpleNamespace(success=True, file_id="fictif",
-                          file_name="fictif.docx", file_size=10, download_url="/fictif")),
+        execute=AsyncMock(return_value=skills.SkillExecuteResponse(
+            success=True, file_id="fictif", file_name="fictif.docx",
+            file_size=10, download_url="/fictif",
+        )),
         output_dir=".",
     )
     monkeypatch.setattr(skills, "get_skills_registry", lambda: registre)

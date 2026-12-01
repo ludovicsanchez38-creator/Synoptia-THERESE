@@ -104,7 +104,19 @@ Dans le chat, saisis **/crm** et valide la suggestion pour ouvrir le Pipeline sa
 
 Dès que deux demandes ou plus sont chargées dans la conversation, ouvre **Plan** pour revenir à l’une d’elles. **Charger les messages plus anciens** ajoute les repères précédents.
 
-Dans une conversation liée à un projet doté d’un dossier local, choisis **Analyser le dossier du projet**. Relis la liste des fichiers lus et ignorés ainsi que le modèle destinataire, puis confirme l’envoi. La réponse peut citer les fichiers utilisés.
+Dans une conversation enregistrée, ouvre **Plan**, puis choisis **Exporter dans Documents**. Le document contient une section par demande, dans l’ordre du fil, y compris pour les demandes anciennes. Le titre de chaque section reprend le début de la demande. Clique sur **Ouvrir dans Documents** pour modifier la trame.
+
+Si l’export ne se confirme pas, relance-le depuis le plan. THÉRÈSE retrouve le document déjà créé pour les mêmes repères du fil. Dans Documents, en fenêtre étroite, sélectionne une section dans la trame puis fais défiler vers l’éditeur et **Pistes**.
+
+Dans la trame d’un document, **Tab** atteint la poignée **Déplacer** puis le titre de la section. **Entrée** ouvre la section depuis son titre.
+
+En fenêtre étroite, le titre de la conversation s’affiche sur plusieurs lignes si nécessaire.
+
+Dans une conversation liée à un projet doté d’un dossier local, choisis **Analyser le dossier du projet**. Relis la liste des fichiers lus et ignorés ainsi que le modèle destinataire, puis confirme l’envoi. La réponse peut citer les fichiers utilisés. Si tu annules l’aperçu au clavier, le focus revient à **Analyser le dossier du projet**. Si le service d’analyse est indisponible, ton brouillon reste dans le champ de saisie.
+
+Après l’interruption d’une recherche approfondie, le texte reçu reste dans la conversation. Dans **Travaux**, la recherche s’affiche comme **Arrêté**.
+
+Dans **Travaux**, une réponse du chat terminée garde son statut si tu fermes la fenêtre au moment où elle arrive. Si tu fermes la fenêtre pendant une réponse en cours, le traitement passe à l’état **Arrêté**.
 
 Si ton modèle Ollama local ne prend pas en charge les outils, le chat répond en texte. Choisis un modèle compatible pour lancer des actions depuis le chat.
 
@@ -151,6 +163,8 @@ Les exports Teams VTT et DOCX sont lus sur ton poste. L’audio est transcrit su
 
 L’historique de la fiche classe les notes datées au jour de l’échange. Sur la même fiche, choisis **Préparer un rendez-vous** pour réunir les coordonnées, les derniers échanges et les documents rattachés, puis copie la page si tu veux la garder.
 
+Dans **Mémoire**, les notes de rendez-vous et le journal se parcourent par groupes de 50. Le bouton **Suivantes** est disponible tant qu’il reste des éléments à consulter.
+
 L’index local de recherche des fiches chiffre les coordonnées. Si la compaction est reportée, THÉRÈSE la retente au prochain lancement.
 
 #### THÉRÈSE Bot
@@ -166,6 +180,8 @@ Retrouve les notes au jour de l’échange dans l’historique des fiches, les t
 THÉRÈSE génère des fichiers Office professionnels directement depuis le chat.
 
 Quand le confinement système est disponible, THÉRÈSE peut exécuter le code de mise en forme des documents Office. Si le confinement manque, Word, Excel et PowerPoint passent par leurs gabarits. Les outils Python installés exigent le confinement.
+
+Quand la carte affiche **Créé avec une mise en page standard**, ouvre le fichier téléchargé et vérifie les éléments avancés demandés avant de l’utiliser.
 
 **Formats disponibles** :
 
@@ -334,11 +350,17 @@ Dans le composeur, **Joindre des fichiers** accepte jusqu’à 25 Mo au total. L
 
 Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce que je veux répondre**, puis lance la génération et relis le brouillon. La dictée est disponible quand la voix locale est active.
 
-Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer. Élargis la fenêtre si le volet du message coupe la commande d’export ou sa confirmation.
+Dans **Email**, ouvre un message et clique sur **Répondre**. Dans **Compte d’envoi**, choisis l’adresse du compte connecté qui doit répondre. Tu peux choisir un **Modèle de réponse**, puis cliquer sur **Insérer le modèle** et modifier aussitôt le texte dans le brouillon. Clique sur **Envoyer**, relis l’adresse d’envoi, les destinataires et le message, puis clique sur **Confirmer et envoyer**. Avec **Répondre à tous**, vérifie aussi les personnes en copie.
 
-Dans **Email**, ouvre **Suggestions de tri** et choisis les boîtes à comparer. Relis le motif et le compte d’envoi avant de valider la priorité ou de préparer une réponse.
+Si la connexion se coupe avant la confirmation d’un courriel, vérifie le dossier **Envoyés** et le résultat côté boîte avant de lancer un nouvel envoi. Un courriel peut avoir été remis même si sa copie IMAP dans **Envoyés** manque.
 
-Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Mémoire > Brouillons en cours** et choisis la ligne de la bonne boîte. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
+Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer. En fenêtre étroite, le message s’ouvre sur toute la largeur. Revenir à la liste replace le focus du clavier sur le message que tu lisais, ou sur la recherche s’il a disparu.
+
+Dans **Pièces jointes**, si le nom du fichier est réservé sous Windows, THÉRÈSE ajoute un tiret bas au nom proposé à l’enregistrement.
+
+Dans **Email**, ouvre **Suggestions de tri** et choisis les boîtes à comparer. Relis le motif et le compte d’envoi avant de valider la priorité ou de préparer une réponse. Attends la confirmation de la priorité avant de fermer les suggestions.
+
+Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Mémoire > Brouillons en cours** et choisis la ligne de la bonne boîte. Vérifie l’adresse du compte dans la confirmation avant d’envoyer. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
 
 Quand tu reviens de la vue Email à la carte **Messages reçus**, la carte affiche la boîte que tu as sélectionnée.
 
@@ -350,6 +372,8 @@ Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette c
 
 Si une mise à la corbeille est refusée, le message reste dans la boîte. Pour un compte Gmail expiré, **Email** propose de reconnecter le compte concerné. Si THÉRÈSE attend l’accès au trousseau, autorise-le dans ton système, puis relance le moteur local ou réessaie l’ajout de ton compte IMAP.
 
+Dans **Email**, ouvre un message contenant une invitation iCalendar (.ics). Dans **Pièces jointes**, clique sur **Voir l’invitation**. Vérifie le rendez-vous et ses horaires, choisis dans **Agenda local** si plusieurs agendas sont proposés, puis clique sur **Ajouter à l’agenda**. En l’absence d’agenda local, l’ajout crée **Mon calendrier**. THÉRÈSE affiche un message si l’agenda local ne peut pas conserver les horaires, par exemple pour une série horaire dans un autre fuseau que celui de Paris.
+
 Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous ponctuels. Pour modifier une série, ouvre Outlook.
 
 Dans **Agenda**, active **Échéances et relances** pour les voir avec tes rendez-vous. Ouvre une entrée pour retrouver sa tâche, sa relance ou sa fiche d’origine.
@@ -358,7 +382,11 @@ Si Outlook demande une reconnexion, le sélecteur d’Agenda te donne toujours a
 
 Si Google Calendar demande une reconnexion, suis la demande du compte concerné. Les erreurs des calendriers locaux, CalDAV et Outlook gardent leur propre message.
 
-Dans **Pipeline > Pont Odoo**, renseigne l’adresse HTTPS du serveur Odoo 19, la base si nécessaire et ta clé API. Recherche le client, choisis sa fiche et clique sur **Relire avant envoi**. Vérifie la destination et le contenu avant de cliquer sur **Confirmer l’envoi à Odoo**. Odoo peut notifier les abonnés internes de la fiche pour une note interne.
+Dans **Pipeline > Pont Odoo**, renseigne l’adresse HTTPS de ton serveur Odoo 19 avec accès à l’API externe, ta clé API et la base si nécessaire. Clique sur **Rechercher dans Odoo**, sélectionne le client, puis clique sur **Consulter la fiche Odoo**. La fiche est en lecture seule. Elle affiche les coordonnées et, si Odoo les a renseignés, l’entreprise, la fonction, la référence et l’adresse postale.
+
+Quand le bouton **Rechercher dans Odoo** a le focus, appuie sur **Tab** pour atteindre le premier résultat dès qu’il est affiché.
+
+Pour ajouter une note ou une opportunité, choisis le type dans **Écriture à préparer**, saisis le texte, puis clique sur **Relire avant envoi**. Vérifie le serveur, le client et le contenu avant de cliquer sur **Confirmer l’envoi à Odoo**. Odoo peut notifier les abonnés internes de la fiche quand tu ajoutes une note.
 
 **Générer un devis en PDF**. Ouvre **Devis et factures**, enregistre ton
 brouillon, puis repère le bouton **PDF** sur sa ligne. Les mentions manquantes
@@ -368,6 +396,8 @@ s’affichent près du bouton. Complète celles de l’émetteur dans
 ---
 
 ### 13. Vue Accueil (ta journée en un coup d'oeil)
+
+En fenêtre étroite, l’état du moteur local peut s’afficher sous le logo THÉRÈSE.
 
 À l'ouverture, THÉRÈSE affiche un tableau de bord qui rassemble l'essentiel de ta journée :
 
@@ -486,6 +516,7 @@ Dans un champ de saisie, ouvre **Raccourcis clavier** pour voir la liste des rac
   ne réinstalle pas une version plus ancienne après ce premier lancement. Tes
   sauvegardes (**Paramètres > Avancé > Stockage des données** en mode Contributeur) contiennent tout ce qu'il faut pour restaurer,
   y compris la clé de chiffrement - protège ces fichiers comme la base elle-même.
+  Après un arrêt du moteur pendant une restauration, THÉRÈSE remet au démarrage le profil précédent si la copie de sécurité est disponible.
 - **Pas de notifications push** : les notifications ne sont pas encore implémentées.
 - **La compilation nécessite Xcode CLI tools (macOS)** : installe-les avec `xcode-select --install` avant de compiler. Sur Windows, il faut Visual Studio Build Tools.
 

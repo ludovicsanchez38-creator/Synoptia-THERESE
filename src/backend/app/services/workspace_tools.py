@@ -946,6 +946,7 @@ async def _generate_document(
             "file_size": resp.file_size,
             "download_url": resp.download_url,
             "format": fmt,
+            "gabarit_standard": resp.gabarit_standard,
             "local_dir": str(registry.output_dir),
         })
         # BUG-173 : ne JAMAIS donner l'URL au modèle - il la recopiait en

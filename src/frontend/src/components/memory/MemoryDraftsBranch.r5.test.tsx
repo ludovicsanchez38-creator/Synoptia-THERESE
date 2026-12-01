@@ -2,18 +2,25 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { MemoryDraftsBranch } from './MemoryDraftsBranch';
 import * as api from '../../services/api/memoryDrafts';
+import { getEmailAuthStatus } from '../../services/api/email';
 import { useEmailStore } from '../../stores/emailStore';
 import { useDemoStore } from '../../stores/demoStore';
 vi.mock('../../services/api/memoryDrafts', () => ({
   listMemoryDrafts: vi.fn(), getLocalEmailDraft: vi.fn(), lireBrouillonLocal: vi.fn(), modifierBrouillonLocal: vi.fn(),
 }));
+vi.mock('../../services/api/email', () => ({ getEmailAuthStatus: vi.fn(), getDraftAttachments: vi.fn() }));
 vi.mock('../../services/api/invoices', () => ({ getInvoice: vi.fn().mockResolvedValue({ id: 'facture', status: 'draft' }) }));
 vi.mock('../invoices/InvoiceForm', () => ({ InvoiceForm: ({ invoice }: { invoice: { id: string } }) => <p>Éditeur facture {invoice.id}</p> }));
 vi.mock('../documents/DocumentWorkspace', () => ({ DocumentWorkspace: ({ documentId }: { documentId: string }) => <p>Éditeur document {documentId}</p> }));
 vi.mock('../email/EmailCompose', () => ({ EmailCompose: ({ sourceMessageId }: { sourceMessageId?: string }) => <p>Éditeur mail {sourceMessageId || 'temporaire'}</p> }));
+const compteDuBrouillon = {
+  id: 'compte', email: 'commercial@example.test', provider: 'imap', scopes: [], created_at: '', last_sync: null,
+};
 beforeEach(() => {
   vi.clearAllMocks(); useDemoStore.setState({ enabled: false });
-  useEmailStore.getState().clearDraft(); useEmailStore.setState({ isComposing: false });
+  useEmailStore.getState().clearDraft();
+  useEmailStore.setState({ accounts: [], currentAccountId: null });
+  vi.mocked(getEmailAuthStatus).mockResolvedValue({ connected: true, accounts: [compteDuBrouillon] });
   vi.mocked(api.listMemoryDrafts).mockResolvedValue({ total: 4, items: [
     { id: 'facture', kind: 'facture', title: 'Facture fictive', status: 'draft' },
     { id: 'devis', kind: 'devis', title: 'Devis fictif', status: 'draft' },
@@ -29,6 +36,24 @@ it.each(['Facture fictive', 'Devis fictif', 'Document fictif', 'Mail fictif'])('
   expect(await screen.findByText(/Éditeur/)).toBeVisible();
   expect(api.listMemoryDrafts).toHaveBeenCalledTimes(1);
   if (title === 'Mail fictif') expect(api.getLocalEmailDraft).toHaveBeenCalledWith('mail', 'compte');
+});
+it('charge l’adresse du compte du brouillon même si Courrier n’a pas été ouvert', async () => {
+  render(<MemoryDraftsBranch />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Mail fictif' }));
+  expect(await screen.findByText('Éditeur mail mail')).toBeVisible();
+  expect(useEmailStore.getState().accounts).toEqual([compteDuBrouillon]);
+  expect(useEmailStore.getState().currentAccountId).toBe(compteDuBrouillon.id);
+});
+it('garde le brouillon dans la liste si son compte a été déconnecté', async () => {
+  const autre = { ...compteDuBrouillon, id: 'autre', email: 'contact@example.test' };
+  vi.mocked(getEmailAuthStatus).mockResolvedValue({ connected: true, accounts: [autre] });
+  useEmailStore.setState({ accounts: [compteDuBrouillon, autre], currentAccountId: autre.id });
+  render(<MemoryDraftsBranch />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Mail fictif' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reconnecte le compte de ce brouillon pour l’ouvrir.');
+  expect(screen.getByRole('button', { name: 'Mail fictif' })).toBeVisible();
+  expect(useEmailStore.getState().isComposing).toBe(false);
+  expect(useEmailStore.getState().currentAccountId).toBe(autre.id);
 });
 it('sépare la saisie temporaire et ne l’écrase pas en ouvrant un mail sauvegardé', async () => {
   useEmailStore.getState().startComposing([], 'Saisie temporaire', 'Ne pas perdre');

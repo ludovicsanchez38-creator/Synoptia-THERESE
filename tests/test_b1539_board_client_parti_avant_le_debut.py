@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 
-async def _deliberer_puis_partir(depart_apres_s: float = 0.0) -> None:
+async def _deliberer_puis_partir(depart: asyncio.Event | None = None) -> None:
     from app.main import app
 
     corps = json.dumps({"question": "Faut-il embaucher un second salarié ?"}).encode()
@@ -28,9 +28,12 @@ async def _deliberer_puis_partir(depart_apres_s: float = 0.0) -> None:
         if messages:
             message = messages.pop(0)
             if message["type"] == "http.disconnect":
-                await asyncio.sleep(depart_apres_s)
+                if depart is None:
+                    await asyncio.sleep(0)
+                else:
+                    await depart.wait()
             return message
-        await asyncio.sleep(3600)
+        await asyncio.Future()
 
     async def envoyer(_message):
         return None
@@ -52,7 +55,6 @@ async def test_une_deliberation_quittee_avant_le_debut_ne_reste_pas_en_attente(c
     from app.models.processing import EtatTache
 
     await _deliberer_puis_partir()
-    await asyncio.sleep(0.2)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as meme_boucle:
@@ -76,14 +78,14 @@ async def test_la_deliberation_lancee_avant_le_depart_du_client_est_annulee(clie
     async def deliberation_longue(self, *args, **kwargs):
         commencee.set()
         try:
-            await asyncio.sleep(3600)
+            await asyncio.Future()
         finally:
             annulee.set()
         yield  # pragma: no cover
 
     monkeypatch.setattr(BoardService, "deliberate", deliberation_longue)
-    await _deliberer_puis_partir()
-    await asyncio.sleep(0.3)
+    await _deliberer_puis_partir(depart=commencee)
+    await asyncio.wait_for(annulee.wait(), timeout=3)
 
     assert commencee.is_set(), "la délibération n'a pas démarré : le test ne mesure rien"
     assert annulee.is_set(), "la délibération tourne encore sans client"
@@ -98,15 +100,15 @@ async def test_une_ligne_demarree_puis_abandonnee_avant_la_boucle_est_close(clie
     from app.models.processing import EtatTache
     from app.services.traitements import TraitementHandle
 
-    vraie_liaison = TraitementHandle.lier_adaptateur
+    liaison_entree = asyncio.Event()
 
-    async def liaison_lente(self, adaptateur):
-        await asyncio.sleep(0.5)  # le départ du client tombe ici, après demarrer()
-        return await vraie_liaison(self, adaptateur)
+    async def liaison_bloquee(self, adaptateur):
+        liaison_entree.set()
+        await asyncio.Future()
 
-    monkeypatch.setattr(TraitementHandle, "lier_adaptateur", liaison_lente)
-    await _deliberer_puis_partir(depart_apres_s=0.3)
-    await asyncio.sleep(0.2)
+    monkeypatch.setattr(TraitementHandle, "lier_adaptateur", liaison_bloquee)
+    await _deliberer_puis_partir(depart=liaison_entree)
+    assert liaison_entree.is_set(), "le client est parti avant l’entrée dans la liaison"
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as meme_boucle:

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('le guide 0.85 embarqué se lit sans appel à un lecteur externe', async ({ page }) => {
+test('le guide embarqué se lit sans appel à un lecteur externe', async ({ page }) => {
   await page.route(/^https?:\/\/(?!localhost:|127\.0\.0\.1:)/, route => route.abort());
   await page.goto('/tests/recette-c22a.html');
   await page.getByRole('button', { name: 'Aide', exact: true }).click();
@@ -8,7 +8,7 @@ test('le guide 0.85 embarqué se lit sans appel à un lecteur externe', async ({
   await expect(aide).toBeVisible();
   await aide.getByRole('button', { name: 'Ouvrir le guide' }).click();
   const guide = aide.getByRole('article', { name: 'Guide des testeurs' });
-  await expect(guide.getByRole('heading', { name: 'Guide des testeurs de THÉRÈSE 0.85' })).toBeVisible();
+  await expect(guide.getByRole('heading', { name: 'Guide des testeurs de THÉRÈSE', exact: true })).toBeVisible();
   const demarrage = guide.getByRole('img', { name: 'Écran de démarrage avec v0.85.0-beta' });
   await expect.poll(() => demarrage.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
 });

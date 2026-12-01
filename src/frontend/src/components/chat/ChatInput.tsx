@@ -960,21 +960,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           // BUG-131 : on attache le fichier au message (bouton de téléchargement
           // réel via downloadSkillFile) au lieu d'un lien markdown avec une URL
           // relative `/api/skills/download/...`, morte dans l'app desktop Tauri.
-          const sf = chunk.skill_file as {
-            skill_id: string;
-            file_id: string;
-            file_name: string;
-            file_size: number;
-            download_url: string;
-            format: string;
-            local_dir?: string;
-          };
+          const sf = chunk.skill_file;
           setMessageSkillFile(assistantMessageId, {
             skill_id: sf.skill_id,
             file_id: sf.file_id,
             file_name: sf.file_name,
             file_size: sf.file_size,
             format: sf.format,
+            gabarit_standard: sf.gabarit_standard,
             local_dir: sf.local_dir,
           });
         } else if (chunk.type === 'client_action') {
@@ -1090,11 +1083,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         }
 
         // B-1395 : une coupure du flux ne montre plus le texte brut du navigateur.
-        const errorMessage = dossier && error instanceof ApiError && error.status === 409
-          ? error.message
-          : isConversationGhost
-            ? "La conversation n'existait plus sur le serveur. Un nouveau chat a été créé automatiquement. Tu peux renvoyer ton message."
-            : messageDErreurDuFlux(error);
+        let errorMessage = messageDErreurDuFlux(error);
+        if (isConversationGhost) {
+          errorMessage = "La conversation n'existait plus sur le serveur. Un nouveau chat a été créé automatiquement. Tu peux renvoyer ton message.";
+        } else if (dossier && error instanceof ApiError) {
+          if (error.status === 409) errorMessage = error.message;
+          else if (error.status >= 500) errorMessage = 'L’analyse du dossier est indisponible. Réessaie dans un instant.';
+        }
 
         // Update the placeholder message with error
         if (assistantMessageId) updateMessage(assistantMessageId, errorMessage);

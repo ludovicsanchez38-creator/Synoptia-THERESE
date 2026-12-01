@@ -117,6 +117,7 @@ from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 
@@ -2345,29 +2346,41 @@ async def send_message(
             produce_prompt is None and not source_contient_documents
             and _relance_de_tableur(detection_message, history_messages)
         )
-        return StreamingResponse(
-            _stream_response(
-                conversation.id, llm_user_message, session, history,
-                skill_id=request.skill_id, file_paths=request.file_paths,
-                disable_tools=request.disable_tools,
-                preamble=inline_preamble, actions_context=actions_context,
-                pending_confirmations=inline_pending_confirmations,
-                allow_file_commands=produce_prompt is None and dossier is None,
-                dossier=dossier,
-                detection_message=detection_message,
-                email_account_id=request.email_account_id,
-                calendar_id=request.calendar_id,
-                include_memory=request.include_memory,
-                memory_card_grants=request.memory_card_grants,
-                memory_card_purpose=request.memory_card_purpose,
-                source_message_id=user_message.id,
-                source_contient_documents=source_contient_documents,
-                source_documents_averes=source_documents_averes,
-                historique_documents_averes=historique_documents_averes,
-                rfc_sources_absentes=rfc_absentes,
-                avis=avis_reponse,
-                relance_tableur=relance_tableur,
-            ),
+        flux = _stream_response(
+            conversation.id, llm_user_message, session, history,
+            skill_id=request.skill_id, file_paths=request.file_paths,
+            disable_tools=request.disable_tools,
+            preamble=inline_preamble, actions_context=actions_context,
+            pending_confirmations=inline_pending_confirmations,
+            allow_file_commands=produce_prompt is None and dossier is None,
+            dossier=dossier,
+            detection_message=detection_message,
+            email_account_id=request.email_account_id,
+            calendar_id=request.calendar_id,
+            include_memory=request.include_memory,
+            memory_card_grants=request.memory_card_grants,
+            memory_card_purpose=request.memory_card_purpose,
+            source_message_id=user_message.id,
+            source_contient_documents=source_contient_documents,
+            source_documents_averes=source_documents_averes,
+            historique_documents_averes=historique_documents_averes,
+            rfc_sources_absentes=rfc_absentes,
+            avis=avis_reponse,
+            relance_tableur=relance_tableur,
+        )
+
+        class ReponseConversation(StreamingResponse):
+            async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+                try:
+                    await super().__call__(scope, receive, send)
+                finally:
+                    # Une coupure pendant l'envoi ASGI laisse le générateur
+                    # suspendu sur son yield. Attendre sa fermeture ici.
+                    with anyio.CancelScope(shield=True):
+                        await flux.aclose()
+
+        return ReponseConversation(
+            flux,
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -2737,16 +2750,7 @@ async def _stream_response(
         yield f"data: {json.dumps({'type': 'cancelled', 'content': ''})}\n\n"
         return
     etat_generation: dict[str, Any] = {"etat": EtatTacheTraitement.DONE}
-    if generation is not None:
-        yield (
-            "data: "
-            + json.dumps({
-                "type": "generation",
-                "generation_id": generation.id,
-                "conversation_id": conversation_id,
-            })
-            + "\n\n"
-        )
+    reponse_terminee = False
 
     # J1b (31/07/2026) : l'annulation ne doit pas attendre le prochain chunk.
     #
@@ -2795,6 +2799,16 @@ async def _stream_response(
     # entre ses yields, sans les partager avec les autres conversations.
     contexte_flux = copy_context()
     try:
+        if generation is not None:
+            yield (
+                "data: "
+                + json.dumps({
+                    "type": "generation",
+                    "generation_id": generation.id,
+                    "conversation_id": conversation_id,
+                })
+                + "\n\n"
+            )
         while True:
             prochain = asyncio.create_task(producteur.__anext__(), context=contexte_flux)
             surveillance = asyncio.ensure_future(
@@ -2852,8 +2866,11 @@ async def _stream_response(
             # ce wrapper relaie peuvent être conservés en cas d'arrêt.
             try:
                 evenement = json.loads(chunk.removeprefix("data: ").strip())
-                if isinstance(evenement, dict) and evenement.get("type") == "text":
-                    morceaux_relayes.append(evenement.get("content") or "")
+                if isinstance(evenement, dict):
+                    if evenement.get("type") == "text":
+                        morceaux_relayes.append(evenement.get("content") or "")
+                    elif evenement.get("type") == "done":
+                        reponse_terminee = True
             except (ValueError, TypeError):
                 pass
             yield chunk
@@ -2868,7 +2885,8 @@ async def _stream_response(
         # B-1461 : le départ du client arrive aussi en `CancelledError`
         # (portée anyio annulée par Starlette) ; c'est un arrêt, pas un échec.
         if isinstance(sortie, (GeneratorExit, asyncio.CancelledError)) or contexte_execution.annulation_observee():
-            etat_generation["etat"] = EtatTacheTraitement.CANCELLED
+            if not reponse_terminee:
+                etat_generation["etat"] = EtatTacheTraitement.CANCELLED
         else:
             etat_generation["etat"] = EtatTacheTraitement.FAILED
             logger.error(
@@ -3966,6 +3984,7 @@ async def _do_stream_response(
                         "file_size": result.file_size,
                         "download_url": result.download_url,
                         "format": skill.output_format.value,
+                        "gabarit_standard": result.gabarit_standard,
                         # Dossier local des sorties, pour « Afficher dans le
                         # dossier » côté desktop.
                         "local_dir": str(registry.output_dir),

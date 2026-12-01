@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useDemoMask } from '../../hooks/useDemoMask';
 import { enregistrerPieceRecue, listerPiecesRecues, type PieceRecue } from '../../services/api/email';
 import { Button } from '../ui/Button';
+import { InvitationCalendrier } from './InvitationCalendrier';
 import { poidsLisible } from './piecesJointes';
 
 export function PiecesRecues({ accountId, messageId }: { accountId: string; messageId: string }) {
@@ -67,10 +68,15 @@ export function PiecesRecues({ accountId, messageId }: { accountId: string; mess
                 <p className="text-sm text-text">{maskText(piece.filename)}</p>
                 <p className="text-xs text-text-muted">{piece.content_type} · {poidsLisible(piece.size)}</p>
               </div>
-              <Button size="sm" variant="secondary" disabled={enCours !== null}
-                aria-label={`Enregistrer ${maskText(piece.filename)}`} onClick={() => void enregistrer(piece)}>
-                {enCours === piece.id ? 'Enregistrement…' : 'Enregistrer'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {(/\.ics$/i.test(piece.filename) || /^text\/calendar(?:\s*;|$)/i.test(piece.content_type)) && (
+                  <InvitationCalendrier accountId={accountId} messageId={messageId} piece={piece} />
+                )}
+                <Button size="sm" variant="secondary" disabled={enCours !== null}
+                  aria-label={`Enregistrer ${maskText(piece.filename)}`} onClick={() => void enregistrer(piece)}>
+                  {enCours === piece.id ? 'Enregistrement…' : 'Enregistrer'}
+                </Button>
+              </div>
             </li>
           ))}
         </ul>

@@ -17,20 +17,14 @@ import { EntitySuggestion } from './EntitySuggestion';
 import { useDemoMask } from '../../hooks';
 import { computeFollowOutput } from './followOutput';
 import { nombreMessagesManquants } from './conversationTronquee';
-import { formatMessageFromResponse, PAGE_MESSAGES } from '../../hooks/useConversationSync';
-import { getConversationMessages } from '../../services/api';
+import { lireMessagesAvant, PAGE_MESSAGES } from '../../hooks/useConversationSync';
 import type { Conversation, Message } from '../../stores/chatStore';
+import { PlanConversation } from './PlanConversation';
 
 interface MessageListProps {
   onPromptSelect?: (prompt: string, skillId?: string) => void;
   onSaveAsCommand?: (userPrompt: string, assistantContent: string) => void;
   onGuidedPanelChange?: (active: boolean) => void;
-}
-
-function aperçuDuRepère(message: Message) {
-  const texte = message.content.trim().slice(0, 400).replace(/\s+/g, ' ');
-  if (!texte) return message.hasAttachments ? 'Fichier joint' : 'Message sans texte';
-  return texte.length > 90 ? `${texte.slice(0, 90)}…` : texte;
 }
 
 // Revue adversariale US-010 : Header/Footer au niveau MODULE. Définis inline,
@@ -55,12 +49,8 @@ function ChargementHistorique({ conversation }: { conversation: Conversation }) 
     setEnCours(true);
     setErreur(false);
     try {
-      // La route existante inclut le message demandé en dernière position.
-      const page = await getConversationMessages(conversation.id, PAGE_MESSAGES + 1, ancre);
-      if (page.at(-1)?.id !== ancre) throw new Error('Ancre absente de la page');
-      useChatStore.getState().ajouterHistorique(
-        conversation.id, ancre, page.slice(0, -1).map(formatMessageFromResponse), page.length > PAGE_MESSAGES,
-      );
+      const page = await lireMessagesAvant(conversation.id, ancre);
+      useChatStore.getState().ajouterHistorique(conversation.id, ancre, page, page.length === PAGE_MESSAGES);
     } catch {
       setErreur(true);
     } finally {
@@ -69,7 +59,7 @@ function ChargementHistorique({ conversation }: { conversation: Conversation }) 
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-wrap items-center gap-x-3 px-4 pt-2 text-xs text-text-muted">
+    <div className="mx-auto flex min-w-0 max-w-3xl flex-1 flex-wrap items-center gap-x-3 px-4 pt-2 text-xs text-text-muted">
       <span role="status">
         {erreur ? 'Impossible de charger les messages plus anciens.' : restants === 1
           ? '1 message plus ancien non chargé'
@@ -321,32 +311,14 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
       </div>
       <div className="flex min-h-0 flex-1 flex-col @[44rem]:flex-row">
         {proposerPlan && (
-          <nav
+          <PlanConversation
+            key={conversation.id}
             id={idPlan}
-            aria-label="Plan de la conversation"
-            hidden={!planOuvert}
-            className="max-h-40 shrink-0 overflow-y-auto border-y border-border bg-surface px-2 py-2 @[44rem]:order-last @[44rem]:max-h-none @[44rem]:w-56 @[44rem]:border-y-0 @[44rem]:border-l"
-          >
-            {planOuvert && (
-              <ol className="space-y-1">
-                {demandes.map((message, index) => {
-                  const aperçu = aperçuDuRepère(message);
-                  return (
-                    <li key={message.id}>
-                      <button
-                        type="button"
-                        aria-label={`Demande ${index + 1} · ${aperçu}`}
-                        onClick={() => allerAuMessage(message.id)}
-                        className="block w-full wrap-anywhere rounded-sm px-2 py-2 text-left text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        {aperçu}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </nav>
+            ouvert={planOuvert}
+            conversation={conversation}
+            demandes={demandes}
+            allerAuMessage={allerAuMessage}
+          />
         )}
         <div className="min-h-0 min-w-0 flex-1">
           {/* US-010 : virtualisation - seuls les messages visibles sont montés,

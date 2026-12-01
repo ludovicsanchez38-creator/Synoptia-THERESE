@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrototypeExternalActionConfirmationProvider } from '../app/ExternalActionConfirmation';
 import { useEmailStore } from '../../stores/emailStore';
@@ -16,6 +16,7 @@ vi.mock('../../services/api', async () => {
 });
 
 function seedDraft() {
+  useEmailStore.getState().clearDraft();
   useEmailStore.setState({
     accounts: [
       { id: 'account-1', email: 'moi@cabinet.fr', provider: 'gmail', scopes: [], created_at: '', last_sync: null },
@@ -78,6 +79,40 @@ describe('EmailCompose - confirmation 0.40', () => {
     expect(screen.getByRole('button', { name: 'Joindre des fichiers' })).toBeEnabled();
   });
 
+  it('fait lire le refus d’envoi depuis le bouton de reprise et efface sa description au nouvel essai', async () => {
+    const refus = 'L’envoi du message a échoué';
+    sendEmailMock.mockRejectedValueOnce(new Error(refus));
+    render(
+      <PrototypeExternalActionConfirmationProvider>
+        <EmailCompose />
+      </PrototypeExternalActionConfirmationProvider>,
+    );
+
+    const envoyer = screen.getByRole('button', { name: 'Envoyer' });
+    expect(envoyer).not.toHaveAccessibleDescription();
+    fireEvent.click(envoyer);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer et envoyer' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(refus);
+    expect(envoyer).toHaveAccessibleDescription(refus);
+    fireEvent.click(envoyer);
+    expect(envoyer).not.toHaveAccessibleDescription();
+  });
+
+  it('place le clavier sur la confirmation d’abandon et rend le focus en revenant au brouillon', () => {
+    render(<EmailCompose />);
+    const fermer = screen.getByRole('button', { name: 'Fermer la composition' });
+    fermer.focus();
+    fireEvent.click(fermer);
+
+    const dialogue = screen.getByRole('dialog', { name: 'Abandonner ce brouillon ?' });
+    expect(screen.getByRole('button', { name: 'Non, continuer' })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(dialogue).not.toBeInTheDocument();
+    expect(fermer).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'Corps du message' })).toHaveValue('Bonjour, voici le point demandé.');
+  });
+
   const compositions: Array<[string, Partial<ReturnType<typeof useEmailStore.getState>>]> = [
     ['message vide', { draftRecipients: [], draftSubject: '', draftBody: '' }],
     ['deux destinataires', { draftRecipients: ['contact@example.fr', 'equipe@example.fr'] }],
@@ -112,5 +147,20 @@ describe('EmailCompose - confirmation 0.40', () => {
 
     await waitFor(() => expect(sendEmailMock).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('external-action-confirmation')).not.toBeInTheDocument();
+  });
+
+  it('demande aussi une confirmation pour un brouillon repris et refuse si son compte disparaît', async () => {
+    useEmailStore.setState({ editingDraftId: 'brouillon-test' });
+    render(<EmailCompose />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('moi@cabinet.fr');
+    expect(sendEmailMock).not.toHaveBeenCalled();
+
+    act(() => useEmailStore.getState().removeAccount('account-1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer et envoyer' }));
+    expect(await screen.findByText('Le compte de ce brouillon n’est plus connecté. Reconnecte-le avant de l’envoyer.')).toBeVisible();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Corps du message' })).toHaveValue('Bonjour, voici le point demandé.');
   });
 });

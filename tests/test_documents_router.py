@@ -61,6 +61,87 @@ class TestDocumentsCRUD:
         assert "updated_at" in doc
 
     @pytest.mark.asyncio
+    async def test_create_document_with_plan(self, client: AsyncClient):
+        """Les repères deviennent des sections éditables, dans leur ordre d'origine."""
+        payload = {
+            "title": "Plan · Suivi des essais",
+            "brief": "Repères de la conversation.",
+            "plan_initial": {
+                "export_id": "84b8e4ba-17f6-4f34-955d-172c78e0d6ed",
+                "titres": ["Bilan de pression", "Fichier joint", "Comparaison des courbes"],
+            },
+        }
+        response = await client.post("/api/documents", json=payload)
+        assert response.status_code == 200, response.text
+        doc = response.json()
+        assert doc["sections_total"] == 3
+        assert doc["sections_validees"] == 0
+
+        url = f"/api/documents/{doc['id']}"
+        detail = (await client.get(url)).json()
+        sections = detail["sections"]
+        assert [(s["title"], s["order"], s["depth"], s["status"]) for s in sections] == [
+            ("Bilan de pression", 0, 0, "vide"),
+            ("Fichier joint", 1, 0, "vide"),
+            ("Comparaison des courbes", 2, 0, "vide"),
+        ]
+        assert all(s["content"] == "" for s in sections)
+
+        # La réponse initiale a pu se perdre. Un rejeu ne crée pas une copie
+        # et ne remet pas les anciennes valeurs dans le document déjà édité.
+        edit = await client.patch(
+            f"/api/documents/sections/{sections[0]['id']}", json={"title": "Bilan corrigé"}
+        )
+        assert edit.status_code == 200, edit.text
+        replay = await client.post("/api/documents", json=payload)
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["id"] == doc["id"]
+        assert replay.json()["sections_total"] == 3
+        assert (await client.get(url)).json()["sections"][0]["title"] == "Bilan corrigé"
+        assert len((await client.get("/api/documents")).json()) == 1
+
+    @pytest.mark.asyncio
+    async def test_invalid_plan_does_not_create_document(self, client: AsyncClient):
+        response = await client.post("/api/documents", json={
+            "title": "Plan incomplet",
+            "brief": "Repères de la conversation.",
+            "plan_initial": {
+                "export_id": "84b8e4ba-17f6-4f34-955d-172c78e0d6ed",
+                "titres": ["Bilan de pression", "  "],
+            },
+        })
+        assert response.status_code == 422, response.text
+        assert (await client.get("/api/documents")).json() == []
+
+    @pytest.mark.asyncio
+    async def test_rejouer_le_plan_du_meme_fil_conserve_le_document_edite(self, client: AsyncClient):
+        async def exporter(fil: str, titres: list[str]) -> dict:
+            response = await client.post("/api/documents", json={
+                "title": "Plan · Atelier",
+                "brief": "Repères de la conversation.",
+                "plan_initial": {"conversation_id": fil, "titres": titres},
+            })
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        titres = ["Bilan de pression", "Comparaison des courbes"]
+        document = await exporter("fil-atelier", titres)
+        url = f"/api/documents/{document['id']}"
+        section = (await client.get(url)).json()["sections"][0]
+        edition = await client.patch(f"/api/documents/sections/{section['id']}", json={"title": "Bilan relu"})
+        assert edition.status_code == 200, edition.text
+
+        reprise = await exporter("fil-atelier", titres)
+        assert reprise["id"] == document["id"]
+        assert (await client.get(url)).json()["sections"][0]["title"] == "Bilan relu"
+        assert len((await client.get("/api/documents")).json()) == 1
+
+        autre_fil = await exporter("fil-voisin", titres)
+        nouvelles_demandes = await exporter("fil-atelier", [*titres, "Consigner les mesures"])
+        assert len({document["id"], autre_fil["id"], nouvelles_demandes["id"]}) == 3
+        assert nouvelles_demandes["sections_total"] == 3
+
+    @pytest.mark.asyncio
     async def test_list_documents_empty(self, client: AsyncClient):
         """GET /api/documents retourne une liste vide au départ."""
         response = await client.get("/api/documents")

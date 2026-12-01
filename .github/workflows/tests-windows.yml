@@ -113,8 +113,8 @@ jobs:
         shell: bash
         # --timeout par test relevé à 60 s : les runners Windows sont plus
         # lents que les Linux, un seuil calé sur Linux fabriquerait des flakes.
-        # JUnit XML obligatoire : la sortie console est tronquée par le
-        # os._exit du teardown, le résumé des échecs n'apparaît jamais.
+        # En cas d'arrêt forcé, le nom du cas et les phases déjà achevées
+        # restent disponibles même si Pytest ne termine pas le JUnit.
         # 01/09/2026 : src/backend/tests/ manquait ici alors que ci.yml et
         # pyproject.toml l avaient recupere. 166 tests — securite des services,
         # sauvegardes, escalade — ne tournaient donc JAMAIS sous Windows, la
@@ -125,7 +125,7 @@ jobs:
         # actives dans cette passe.
         env:
           FILTRE_DU_LOT: ${{ matrix.filtre }}
-        run: uv run pytest tests/ --ignore=tests/e2e -q --timeout=60 -p no:cacheprovider -k "not test_le_dossier_src_backend_tests_tient_seul and ($FILTRE_DU_LOT)" --junit-xml=junit-windows.xml
+        run: uv run python -m pytest tests/ --ignore=tests/e2e -vv --timeout=60 -p no:cacheprovider -p scripts.journal_pytest_windows --journal-phases=junit-windows-phases.jsonl -k "not test_le_dossier_src_backend_tests_tient_seul and ($FILTRE_DU_LOT)" --junit-xml=junit-windows.xml
         timeout-minutes: 38
 
       - name: Bilan des échecs de la suite principale
@@ -136,10 +136,15 @@ jobs:
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
-          rapport = Path("junit-windows.xml")
-          if not rapport.exists():
+          from scripts.journal_pytest_windows import choisir_rapport
+
+          normal = Path("junit-windows.xml")
+          rapport = choisir_rapport(normal, Path("junit-windows-phases.jsonl"), Path("junit-windows-partiel.xml"))
+          if rapport is None:
               print("::warning::rapport principal absent")
               raise SystemExit(0)
+          if rapport != normal:
+              print("::warning::rapport principal partiel, exécution interrompue")
           r = ET.parse(rapport).getroot()
           s = r.find("testsuite") if r.tag == "testsuites" else r
           print(f"{rapport}: tests={s.get('tests')} echecs={s.get('failures')} erreurs={s.get('errors')} skip={s.get('skipped')}")
@@ -149,7 +154,7 @@ jobs:
                   probleme = tc.find("error")
               if probleme is not None:
                   print(f"::error::ECHEC {tc.get('classname')}::{tc.get('name')}")
-                  print((probleme.text or "")[:800])
+                  print((probleme.text or probleme.get("message", ""))[:800])
           PYEOF
 
       - name: Publier le rapport JUnit principal
@@ -157,5 +162,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: junit-windows-main-${{ matrix.lot }}
-          path: junit-windows.xml
+          path: |
+            junit-windows.xml
+            junit-windows-partiel.xml
+            junit-windows-phases.jsonl
           retention-days: 14

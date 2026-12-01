@@ -554,7 +554,7 @@ class TestLeRagRetrouveLesSouvenirsDeSaConversation:
 
         # B-1184 : par monkeypatch, rétabli à la fin du test (règle B-597).
         monkeypatch.setattr(module, "embed_text", lambda _t: [0.0] * 768)
-        service = module.QdrantService.__new__(module.QdrantService)
+        service = object.__new__(module.QdrantService)
         faux_client = MagicMock()
         faux_client.query_points.return_value = MagicMock(points=[])
         service._client = faux_client
@@ -647,7 +647,7 @@ class TestLeModeTransversalNOuvrePasLesAutresConversations:
 
         # B-1184 : par monkeypatch, rétabli à la fin du test (règle B-597).
         monkeypatch.setattr(module, "embed_text", lambda _t: [0.0] * 768)
-        service = module.QdrantService.__new__(module.QdrantService)
+        service = object.__new__(module.QdrantService)
         faux = MagicMock()
         faux.query_points.return_value = MagicMock(points=[])
         service._client = faux

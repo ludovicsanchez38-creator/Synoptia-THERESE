@@ -27,6 +27,7 @@ import { authentifierAmorcageNavigateur, BACKEND_URL, lireJetonPriveBackend } fr
 export type ActionDeSurface =
   | 'home.open'
   | 'memory.open'
+  | 'agent_memory.open'
   | 'crm.open'
   | 'email.open'
   | 'calendar.open'

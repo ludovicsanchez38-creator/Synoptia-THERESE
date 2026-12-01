@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { formatMessageFromResponse } from '../../hooks/useConversationSync';
+import { ApiError } from '../../services/api/core';
 import { useChatStore } from '../../stores/chatStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useStatusStore } from '../../stores/statusStore';
@@ -15,9 +16,9 @@ const api = vi.hoisted(() => ({
   streamMessage: vi.fn(),
 }));
 
-vi.mock('../../services/api', () => ({
+vi.mock('../../services/api', async () => ({
   ...api,
-  ApiError: class ApiError extends Error { status = 500; },
+  ApiError: (await import('../../services/api/core')).ApiError,
 }));
 vi.mock('../../hooks/useAutosave', () => ({
   useAutosave: () => ({
@@ -49,6 +50,18 @@ async function afficherApercu() {
   return { champ, dialogue };
 }
 
+const apercuFictif = {
+  id: 'lot-pompes',
+  lus: [{ chemin: 'atelier/mesures.txt', format: 'txt', octets: 32 }],
+  ignores: [{ chemin: 'export.zzz', format: 'zzz', octets: 16, motif: 'Format non pris en charge' }],
+  octets_lus: 32,
+  fournisseur: 'ollama',
+  modele: 'gemma4-tia:latest',
+  adresse: 'http://127.0.0.1:18508',
+  destination: null,
+  inventaire_partiel: false,
+};
+
 describe('Analyse du dossier déjà rattaché à un projet', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -58,17 +71,7 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
     api.getLLMConfig.mockResolvedValue({
       provider: 'ollama', model: 'gemma4-tia:latest', available_models: [], available: true,
     });
-    api.previsualiserDossierProjet.mockResolvedValue({
-      id: 'lot-pompes',
-      lus: [{ chemin: 'atelier/mesures.txt', format: 'txt', octets: 32 }],
-      ignores: [{ chemin: 'export.zzz', format: 'zzz', octets: 16, motif: 'Format non pris en charge' }],
-      octets_lus: 32,
-      fournisseur: 'ollama',
-      modele: 'gemma4-tia:latest',
-      adresse: 'http://127.0.0.1:18508',
-      destination: null,
-      inventaire_partiel: false,
-    });
+    api.previsualiserDossierProjet.mockResolvedValue(apercuFictif);
     api.streamMessage.mockImplementation(reponseFictive);
     useStatusStore.setState({ connectionState: 'connected' });
     usePanelStore.setState({ showSettings: false, requestedSettingsTab: null });
@@ -99,6 +102,32 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
     expect(api.streamMessage).not.toHaveBeenCalled();
   });
 
+  it('garde la commande au clavier pendant la lecture et lui rend le focus après annulation', async () => {
+    let terminerLaLecture = () => {};
+    api.previsualiserDossierProjet.mockImplementationOnce(() => new Promise(resolve => {
+      terminerLaLecture = () => resolve(apercuFictif);
+    }));
+
+    render(<ChatInput />);
+    fireEvent.change(screen.getByTestId('chat-message-input'), { target: { value: 'Compare les rapports.' } });
+    const commande = await screen.findByRole('button', { name: 'Analyser le dossier du projet' });
+    commande.focus();
+    fireEvent.click(commande);
+
+    expect(commande).toHaveFocus();
+    expect(commande).toBeEnabled();
+    expect(commande).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(commande);
+    expect(api.previsualiserDossierProjet).toHaveBeenCalledTimes(1);
+
+    terminerLaLecture();
+    const dialogue = await screen.findByRole('dialog', { name: 'Fichiers du dossier à analyser' });
+    const annuler = within(dialogue).getByRole('button', { name: 'Annuler' });
+    expect(annuler).toHaveFocus();
+    fireEvent.click(annuler);
+    await waitFor(() => expect(commande).toHaveFocus());
+  });
+
   it('envoie une seule fois après confirmation, même avec un modèle local', async () => {
     const { dialogue } = await afficherApercu();
 
@@ -116,6 +145,23 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
       const reponse = useChatStore.getState().currentConversation()?.messages.at(-1);
       expect(reponse?.referencesDossier).toEqual(['atelier/mesures.txt']);
     });
+  });
+
+  it('explique une panne serveur sans afficher sa réponse brute et restitue le brouillon', async () => {
+    useStatusStore.setState({ notifications: [] });
+    api.streamMessage.mockImplementationOnce(async function* () {
+      yield await Promise.reject(new ApiError(502, 'Bad Gateway', 'TRACE-FOURNISSEUR-FICTIF'));
+    });
+    const { champ, dialogue } = await afficherApercu();
+    fireEvent.click(within(dialogue).getByRole('button', { name: 'Confirmer et envoyer' }));
+
+    await waitFor(() => {
+      expect(useStatusStore.getState().notifications.at(-1)?.message).toBe(
+        'L’analyse du dossier est indisponible. Réessaie dans un instant.',
+      );
+      expect(champ).toHaveValue('Résume les mesures du dossier.');
+    });
+    expect(api.streamMessage).toHaveBeenCalledTimes(1);
   });
 
   it('affiche les chemins relatifs des sources en rouvrant la réponse', () => {

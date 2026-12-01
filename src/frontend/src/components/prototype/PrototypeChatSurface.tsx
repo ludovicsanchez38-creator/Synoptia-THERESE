@@ -43,35 +43,36 @@ export function PrototypeChatSurface({
 
   return (
     <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-bg" data-testid="prototype-chat-surface">
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-surface px-4">
-        <span className="grid h-7 w-7 place-items-center rounded-sm bg-accent-tint text-accent">
-          <MessageSquare className="h-4 w-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold text-text">{conversation?.title || 'Nouvelle conversation'}</h2>
-          <p className="text-xs text-text-muted">Conversation réelle, historique et fichiers conservés</p>
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-4 py-1.5">
+        <div className="flex min-w-0 grow basis-56 items-center gap-3">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-sm bg-accent-tint text-accent">
+            <MessageSquare className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-text [overflow-wrap:anywhere]">{conversation?.title || 'Nouvelle conversation'}</h2>
+            <p className="text-xs text-text-muted">Conversation réelle, historique et fichiers conservés</p>
+          </div>
         </div>
-        {/* 0.43 : le rattachement à un projet commande le cloisonnement du
-            contexte documentaire. Il est ici, à côté du titre, parce qu'une
-            cloison invisible serait pire que pas de cloison : l'utilisateur
-            verrait le contexte changer sans savoir pourquoi. */}
-        {conversation && (
-          <ConversationProjectPicker
-            conversationId={conversation.id}
-            projectId={conversation.projectId ?? null}
-            memoryScope={conversation.memoryScope ?? 'global'}
-            /* L'identifiant vient du picker, jamais de la closure : une
-               conversation locale persistée pour être rattachée en change, et
-               écrire sur l'ancien laisserait l'en-tête annoncer « Documents
-               généraux » alors que le serveur cloisonne sur le projet. */
-            onProjectChange={(projectId, memoryScope, conversationId) =>
-              setConversationProjectId(conversationId, projectId, memoryScope)
-            }
-          />
-        )}
-        <button type="button" onClick={onClose} aria-label="Fermer la conversation" className="grid h-8 w-8 place-items-center rounded-md border border-border bg-surface text-text-muted hover:text-text">
-          <PanelRightClose className="h-4 w-4" />
-        </button>
+        <div className="ml-auto flex min-w-0 items-center gap-3">
+          {/* Le sélecteur indique le périmètre des documents accessibles depuis la conversation. */}
+          {conversation && (
+            <ConversationProjectPicker
+              conversationId={conversation.id}
+              projectId={conversation.projectId ?? null}
+              memoryScope={conversation.memoryScope ?? 'global'}
+              /* L'identifiant vient du picker, jamais de la closure : une
+                 conversation locale persistée pour être rattachée en change, et
+                 écrire sur l'ancien laisserait l'en-tête annoncer « Documents
+                 généraux » alors que le serveur cloisonne sur le projet. */
+              onProjectChange={(projectId, memoryScope, conversationId) =>
+                setConversationProjectId(conversationId, projectId, memoryScope)
+              }
+            />
+          )}
+          <button type="button" onClick={onClose} aria-label="Fermer la conversation" className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-border bg-surface text-text-muted hover:text-text">
+            <PanelRightClose className="h-4 w-4" />
+          </button>
+        </div>
       </header>
 
       <div className="min-h-0 flex-1 overflow-hidden">

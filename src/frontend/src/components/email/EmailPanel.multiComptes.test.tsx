@@ -101,4 +101,23 @@ describe('dossiers du compte mail sélectionné', () => {
 
     expect(await screen.findByText('Impossible de rafraîchir les dossiers. Vérifie la connexion du compte.')).toBeVisible();
   });
+
+  it('rend le focus au lecteur après avoir confirmé l’abandon d’une réponse', async () => {
+    vi.mocked(api.listEmailLabels).mockResolvedValue([]);
+    useEmailStore.setState({ currentMessageId: 'message-atelier' });
+    useEmailStore.getState().startComposing(
+      ['client@example.test'], 'Re : Devis atelier', 'Bonjour', [], undefined, atelier.id,
+    );
+    render(<EmailPanel standalone />);
+
+    const fermer = await screen.findByRole('button', { name: 'Fermer la composition' });
+    fermer.focus();
+    fireEvent.click(fermer);
+    fireEvent.click(screen.getByRole('button', { name: 'Oui, abandonner' }));
+
+    const retour = await screen.findByRole('button', { name: 'Revenir à la liste des messages' });
+    expect(retour).toHaveFocus();
+    expect(useEmailStore.getState().currentAccountId).toBe(atelier.id);
+    expect(useEmailStore.getState().currentMessageId).toBe('message-atelier');
+  });
 });

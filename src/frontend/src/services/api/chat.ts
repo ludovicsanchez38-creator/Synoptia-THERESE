@@ -7,6 +7,7 @@ import { notifyMemoryChange } from './memoryCards';
  */
 
 import { API_BASE, apiFetch, request, ApiError } from './core';
+import type { MessageSkillFile } from '../../stores/chatStore';
 
 // Types
 export interface ChatMessage {
@@ -87,14 +88,7 @@ export interface StreamChunk {
   /** RFC : réponses référencées puis supprimées, ignorées par le moteur. */
   rfc_sources_absentes?: string[];
   tool_name?: string;
-  skill_file?: {
-    skill_id: string;
-    file_id: string;
-    file_name: string;
-    file_size: number;
-    download_url: string;
-    format: string;
-  };
+  skill_file?: MessageSkillFile & { download_url: string };
   confirmation?: {
     confirmation_id: string;
     tool_name: string;
@@ -417,14 +411,7 @@ export interface ConfirmToolResponse {
   status: 'executed' | 'cancelled' | 'refused';
   tool_name: string;
   result?: string;
-  skill_files?: Array<{
-    skill_id: string;
-    file_id: string;
-    file_name: string;
-    file_size: number;
-    format: string;
-    local_dir?: string;
-  }>;
+  skill_files?: MessageSkillFile[];
 }
 
 // US-002 : valide (ou annule) une action sensible mise en attente (ex. send_email).

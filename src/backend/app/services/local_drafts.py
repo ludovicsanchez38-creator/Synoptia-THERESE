@@ -5,6 +5,7 @@ from typing import Any
 
 from app.models.entities import EmailAccount, EmailMessage
 from app.services.email_cache import cle_cache_par_compte, lire_message_cache
+from app.services.provenance_store import ajouter_generation, provenance_mail
 from fastapi import HTTPException
 
 
@@ -63,7 +64,14 @@ async def _actualiser(session: Any, account: EmailAccount, request: Any, message
         message = EmailMessage(id=cle, thread_id=thread_id or message_id,
             account_id=account.id, from_email=account.email, to_emails='[]', labels='["DRAFT"]',
             date=now, internal_date=now, is_draft=True, contact_id=contact_id)
-    message.ai_generation_id = getattr(request, 'ai_generation_id', None)
+    generation_id = getattr(request, 'ai_generation_id', None)
+    compte_source = getattr(request, 'ai_generation_source_account_id', None)
+    if generation_id and compte_source and compte_source != account.id:
+        # Le brouillon réouvert doit pouvoir vérifier sa provenance avec son propre compte.
+        provenance = await provenance_mail(session, generation_id, compte_source)
+        if provenance is not None:
+            generation_id = ajouter_generation(session, 'email', account.id, provenance)
+    message.ai_generation_id = generation_id
     message.subject = request.subject
     message.to_emails = json.dumps(request.to)
     message.cc_emails = json.dumps(request.cc or [])

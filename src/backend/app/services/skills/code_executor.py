@@ -1443,6 +1443,7 @@ class CodeGenSkill(BaseSkill):
             raise LivrableInexploitable(
                 "le document de repli n'est pas exploitable"
             )
+        result.gabarit_standard = True
         return result
 
     def get_markdown_prompt_addition(self) -> str:

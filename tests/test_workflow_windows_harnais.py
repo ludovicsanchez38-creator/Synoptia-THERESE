@@ -49,10 +49,33 @@ def test_les_deux_rapports_junit_sont_publies():
         if etape.get("uses") == "actions/upload-artifact@v4"
     ]
 
-    assert {publication["with"]["path"] for publication in publications} == {
+    assert {
+        chemin
+        for publication in publications
+        for chemin in publication["with"]["path"].splitlines()
+    } == {
         "junit-windows-backend.xml",
         "junit-windows.xml",
+        "junit-windows-partiel.xml",
+        "junit-windows-phases.jsonl",
     }
+
+
+def test_le_lot_principal_identifie_le_cas_interrompu_et_publie_ses_phases():
+    commande = _commandes_pytest()[1]
+    assert "pytest tests/ --ignore=tests/e2e -vv" in commande
+    assert "-p scripts.journal_pytest_windows" in commande
+    assert "--journal-phases=junit-windows-phases.jsonl" in commande
+
+    contenu = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    bilan = next(
+        etape
+        for etape in contenu["jobs"]["backend-tests-windows"]["steps"]
+        if etape.get("name") == "Bilan des échecs de la suite principale"
+    )
+    assert bilan["if"] == "always()"
+    assert "choisir_rapport" in bilan["run"]
+    assert "junit-windows-partiel.xml" in bilan["run"]
 
 
 def test_les_deux_racines_tournent_dans_des_jobs_paralleles_et_bornes():
