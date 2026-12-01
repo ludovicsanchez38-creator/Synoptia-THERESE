@@ -1588,6 +1588,14 @@ _CONVERSION_TABLEUR = re.compile(
     r"(?:convertis|exporte) ce tableau (?:en|au format) (?:excel|xlsx)\s*:?",
     re.IGNORECASE,
 )
+_CONVERSION_TABLEUR_PRECEDENT = re.compile(
+    r"(?:convertis|exporte) le tableau pr[ée]c[ée]dent (?:en|au format) (?:excel|xlsx)\s*[.!]?",
+    re.IGNORECASE,
+)
+_BLOC_CODE_MARKDOWN = re.compile(
+    r"(?ms)^ {0,3}(?P<barriere>(?P<marque>`|~)(?P=marque){2,})[^\n]*\n"
+    r".*?(?:^ {0,3}(?P=barriere)(?P=marque)*[ \t]*\r?$|\Z)"
+)
 
 
 async def _repli_tableur(
@@ -1642,15 +1650,23 @@ def _markdown_de_tableur(texte: str) -> str:
     return "" if extract_python_code(markdown) else markdown
 
 
-def _preparer_tableur_local(message: str, conversation_id: str) -> SlashCommandOutcome | None:
-    """Convertit les seules données collées après une demande de conversion explicite."""
+def _preparer_tableur_local(
+    message: str, conversation_id: str, dernier_message: Message | None,
+) -> SlashCommandOutcome | None:
+    """Reprend les données collées ou l’unique tableau de la réponse précédente."""
     demande, _, donnees = message.strip().partition("\n")
-    if not _CONVERSION_TABLEUR.fullmatch(demande.strip()):
+    reprend_tableau = bool(_CONVERSION_TABLEUR_PRECEDENT.fullmatch(message.strip()))
+    if not reprend_tableau and not _CONVERSION_TABLEUR.fullmatch(demande.strip()):
         return None
 
     from app.services.skills.code_executor import extract_python_code
 
     tableau = donnees.strip()
+    if reprend_tableau and dernier_message is not None and dernier_message.role == "assistant":
+        texte = _BLOC_CODE_MARKDOWN.sub("\n", dernier_message.content)
+        tableaux = _TABLEAU_MARKDOWN.findall(texte)
+        if len(tableaux) == 1:
+            tableau = tableaux[0].strip()
     lignes = tableau.splitlines()
     if lignes and lignes[0].startswith("## "):
         lignes = lignes[1:]
@@ -1662,6 +1678,11 @@ def _preparer_tableur_local(message: str, conversation_id: str) -> SlashCommandO
         or any(not ligne.strip("|:- \t") for ligne in [*lignes[:1], *lignes[2:]])
         or extract_python_code(tableau)
     ):
+        if reprend_tableau:
+            return SlashCommandOutcome(
+                "Écris « Convertis ce tableau en Excel : » sur une ligne, puis colle le tableau "
+                "Markdown à convertir, avec ses en-têtes et toutes ses lignes."
+            )
         return SlashCommandOutcome(
             "Colle un seul tableau Markdown avec des en-têtes et au moins une ligne de données. "
             "Chaque ligne doit avoir le même nombre de colonnes."
@@ -1670,7 +1691,8 @@ def _preparer_tableur_local(message: str, conversation_id: str) -> SlashCommandO
     arguments = {"format": "xlsx", "content": tableau}
     confirmation_id = register_pending("generate_document", arguments, conversation_id)
     return SlashCommandOutcome(
-        "Confirme la création du classeur Excel à partir de ton tableau.",
+        "Confirme la création du classeur Excel à partir du tableau précédent."
+        if reprend_tableau else "Confirme la création du classeur Excel à partir de ton tableau.",
         {"confirmation_id": confirmation_id, "tool_name": "generate_document", "arguments": arguments},
     )
 
@@ -2011,7 +2033,9 @@ async def send_message(
             conversation_id=conversation.id,
         )
     elif not (request.disable_tools or request.skill_id or request.file_paths or request.rfc_source_ids):
-        command_outcome = _preparer_tableur_local(request.message, conversation.id)
+        command_outcome = _preparer_tableur_local(
+            request.message, conversation.id, history_messages[-1] if history_messages else None,
+        )
     if command_outcome is not None:
         confirmation = command_outcome.content
         _marquer_deterministe(user_message)

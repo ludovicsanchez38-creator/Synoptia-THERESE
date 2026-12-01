@@ -153,3 +153,86 @@ async def test_limite_fournisseur_indique_la_conversion_et_reste_relancable(clie
     assert erreur["message_id"]
     assert "Trop de requêtes" in erreur["content"]
     assert DEMANDE in erreur["content"]
+
+
+DEMANDE_PRECEDENT = "Convertis le tableau précédent en Excel."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_convertit_le_tableau_de_la_derniere_reponse_sans_fournisseur(
+    client, monkeypatch, sorties, stream,
+):
+    historique, _ = await envoyer(
+        client, monkeypatch, "Présente les scores par modèle.",
+        [(f"Voici les scores.\n\n{TABLEAU_LOCAL}\nLe résultat dépend du coût.", "end_turn")],
+    )
+    conversation_id = historique[0]["conversation_id"]
+    service = Mock(side_effect=RuntimeError("Fournisseur indisponible"))
+    monkeypatch.setattr(chat, "get_llm_service", service)
+    avant = set(sorties.glob("*.xlsx"))
+
+    reponse = await client.post("/api/chat/send", json={
+        "message": DEMANDE_PRECEDENT, "conversation_id": conversation_id, "stream": stream,
+    })
+
+    assert reponse.status_code == 200
+    if stream:
+        flux = evenements(reponse)
+        assert flux[-1]["type"] == "done", flux
+        confirms = [e["confirmation"] for e in flux if e["type"] == "confirmation_required"]
+    else:
+        confirms = reponse.json()["confirmations"]
+    confirmation, = confirms
+    assert confirmation["arguments"] == {"format": "xlsx", "content": TABLEAU_LOCAL.strip()}
+    assert set(sorties.glob("*.xlsx")) == avant
+
+    decision = {"confirmation_id": confirmation["confirmation_id"], "approved": True}
+    resultat = await client.post("/api/chat/confirm-tool", json=decision)
+    assert resultat.status_code == 200
+    fichier, = resultat.json()["skill_files"]
+    contenu = await client.get(fichier["download_url"])
+    assert contenu.status_code == 200
+    classeur = load_workbook(BytesIO(contenu.content), read_only=True)
+    try:
+        assert classeur.sheetnames == ["Scores"]
+        assert list(classeur["Scores"].values)[2:5] == CELLULES
+    finally:
+        classeur.close()
+    doublon = await client.post("/api/chat/confirm-tool", json=decision)
+    assert doublon.status_code == 404
+    assert len(set(sorties.glob("*.xlsx")) - avant) == 1
+    service.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("reponse_precedente", "autre_conversation"), [
+    ("Aucun score disponible.", False),
+    (f"{TABLEAU}\n\n{TABLEAU.replace('Scores', 'Coûts')}", False),
+    (f"~~~txt\n{TABLEAU}~~~", False),
+    (f"Voici un brouillon :\n```txt\n{TABLEAU}", False),
+    (TABLEAU.replace("| 8 | 3 |", "| 8 |"), False),
+    (TABLEAU, True),
+])
+async def test_demande_de_coller_le_tableau_precedent_si_la_source_est_incertaine(
+    client, monkeypatch, sorties, reponse_precedente, autre_conversation,
+):
+    historique, _ = await envoyer(
+        client, monkeypatch, "Présente les scores par modèle.", [(reponse_precedente, "end_turn")],
+    )
+    service = Mock(side_effect=RuntimeError("Fournisseur indisponible"))
+    monkeypatch.setattr(chat, "get_llm_service", service)
+    avant = set(sorties.glob("*.xlsx"))
+    demande = {"message": DEMANDE_PRECEDENT}
+    if not autre_conversation:
+        demande["conversation_id"] = historique[0]["conversation_id"]
+
+    reponse = await client.post("/api/chat/send", json=demande)
+
+    assert reponse.status_code == 200
+    flux = evenements(reponse)
+    assert flux[-1]["type"] == "done", flux
+    assert not any(e["type"] in {"confirmation_required", "error", "skill_file"} for e in flux)
+    assert DEMANDE in next(e["content"] for e in flux if e["type"] == "text")
+    assert set(sorties.glob("*.xlsx")) == avant
+    service.assert_not_called()
