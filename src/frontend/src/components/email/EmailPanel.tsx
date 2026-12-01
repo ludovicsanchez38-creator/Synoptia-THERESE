@@ -109,6 +109,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const boutonRetourRef = useRef<HTMLButtonElement>(null);
   const rechercheRef = useRef<HTMLInputElement>(null);
   const retourDemandeRef = useRef(false);
+  const compositionPrecedente = useRef(isComposing);
   const lectureCourante = Boolean(currentAccountId && currentMessageId);
 
   useLayoutEffect(() => {
@@ -127,6 +128,15 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
       }
     }
   }, [lectureCourante]);
+
+
+  useLayoutEffect(() => {
+    const compositionFermee = compositionPrecedente.current && !isComposing;
+    compositionPrecedente.current = isComposing;
+    if (!compositionFermee || document.activeElement !== document.body) return;
+    const destination = lectureCourante ? boutonRetourRef.current : rechercheRef.current;
+    destination?.focus();
+  }, [isComposing, lectureCourante]);
 
   function ouvrirMessage(messageId: string, bouton: HTMLButtonElement) {
     boutonMessageRef.current = bouton;
