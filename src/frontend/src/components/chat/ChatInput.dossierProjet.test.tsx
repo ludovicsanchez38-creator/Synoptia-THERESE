@@ -49,6 +49,18 @@ async function afficherApercu() {
   return { champ, dialogue };
 }
 
+const apercuFictif = {
+  id: 'lot-pompes',
+  lus: [{ chemin: 'atelier/mesures.txt', format: 'txt', octets: 32 }],
+  ignores: [{ chemin: 'export.zzz', format: 'zzz', octets: 16, motif: 'Format non pris en charge' }],
+  octets_lus: 32,
+  fournisseur: 'ollama',
+  modele: 'gemma4-tia:latest',
+  adresse: 'http://127.0.0.1:18508',
+  destination: null,
+  inventaire_partiel: false,
+};
+
 describe('Analyse du dossier déjà rattaché à un projet', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -58,17 +70,7 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
     api.getLLMConfig.mockResolvedValue({
       provider: 'ollama', model: 'gemma4-tia:latest', available_models: [], available: true,
     });
-    api.previsualiserDossierProjet.mockResolvedValue({
-      id: 'lot-pompes',
-      lus: [{ chemin: 'atelier/mesures.txt', format: 'txt', octets: 32 }],
-      ignores: [{ chemin: 'export.zzz', format: 'zzz', octets: 16, motif: 'Format non pris en charge' }],
-      octets_lus: 32,
-      fournisseur: 'ollama',
-      modele: 'gemma4-tia:latest',
-      adresse: 'http://127.0.0.1:18508',
-      destination: null,
-      inventaire_partiel: false,
-    });
+    api.previsualiserDossierProjet.mockResolvedValue(apercuFictif);
     api.streamMessage.mockImplementation(reponseFictive);
     useStatusStore.setState({ connectionState: 'connected' });
     usePanelStore.setState({ showSettings: false, requestedSettingsTab: null });
@@ -97,6 +99,32 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
     await waitFor(() => expect(dialogue).not.toBeInTheDocument());
     expect(champ).toHaveValue('Résume les mesures du dossier.');
     expect(api.streamMessage).not.toHaveBeenCalled();
+  });
+
+  it('garde la commande au clavier pendant la lecture et lui rend le focus après annulation', async () => {
+    let terminerLaLecture = () => {};
+    api.previsualiserDossierProjet.mockImplementationOnce(() => new Promise(resolve => {
+      terminerLaLecture = () => resolve(apercuFictif);
+    }));
+
+    render(<ChatInput />);
+    fireEvent.change(screen.getByTestId('chat-message-input'), { target: { value: 'Compare les rapports.' } });
+    const commande = await screen.findByRole('button', { name: 'Analyser le dossier du projet' });
+    commande.focus();
+    fireEvent.click(commande);
+
+    expect(commande).toHaveFocus();
+    expect(commande).toBeEnabled();
+    expect(commande).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(commande);
+    expect(api.previsualiserDossierProjet).toHaveBeenCalledTimes(1);
+
+    terminerLaLecture();
+    const dialogue = await screen.findByRole('dialog', { name: 'Fichiers du dossier à analyser' });
+    const annuler = within(dialogue).getByRole('button', { name: 'Annuler' });
+    expect(annuler).toHaveFocus();
+    fireEvent.click(annuler);
+    await waitFor(() => expect(commande).toHaveFocus());
   });
 
   it('envoie une seule fois après confirmation, même avec un modèle local', async () => {
