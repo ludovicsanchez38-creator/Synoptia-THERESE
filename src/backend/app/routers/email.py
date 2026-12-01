@@ -95,8 +95,7 @@ from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, select
 
-from ..services.email.archive_locale import nom_piece_recue as _nom_piece_recue
-from ..services.email.archive_locale import preparer_archive
+from ..services.email.archive_locale import nom_piece_a_enregistrer, preparer_archive
 
 logger = logging.getLogger(__name__)
 LIMITE_PIECES_JOINTES = 25_000_000
@@ -1455,7 +1454,7 @@ async def lister_pieces_recues(
         else:
             pieces = (await provider.get_message(message_id)).attachments
         return [
-            {"id": piece.attachment_id, "filename": _nom_piece_recue(piece.filename),
+            {"id": piece.attachment_id, "filename": nom_piece_a_enregistrer(piece.filename),
              "content_type": piece.content_type, "size": piece.size if piece.size is not None else 0}
             for piece in pieces if piece.attachment_id is not None
         ]
@@ -1483,7 +1482,7 @@ async def telecharger_piece_recue(
         raise HTTPException(502, "Impossible de télécharger cette pièce jointe. Réessaie.") from None
     if piece.content is None:
         raise HTTPException(502, "Le serveur de messagerie n’a pas fourni le fichier.")
-    nom = quote(_nom_piece_recue(piece.filename), safe="")
+    nom = quote(nom_piece_a_enregistrer(piece.filename), safe="")
     return Response(
         piece.content,
         media_type="application/octet-stream",
