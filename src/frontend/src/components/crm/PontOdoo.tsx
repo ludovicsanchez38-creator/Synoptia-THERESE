@@ -167,7 +167,7 @@ export function PontOdoo() {
       </p>
       <div ref={statut} tabIndex={-1}>
         {erreur && <Alerte>{erreur}</Alerte>}
-        <div role="status" aria-atomic="true" className="text-sm text-text">
+        <div aria-live="polite" aria-atomic="true" className="text-sm text-text">
           {phase ? messagesAttente[phase] : resultat}
         </div>
       </div>

@@ -42,6 +42,9 @@ it('n’écrit qu’après avoir affiché le rendez-vous et obtenu la confirmati
   importer.mockResolvedValue({ imported: 1, skipped: 0, calendar_name: 'Terrain' });
   render(<EmailDetail accountId="compte-1" messageId="42" />);
   const ouvrir = await screen.findByRole('button', { name: 'Voir l’invitation' });
+  const annonce = ouvrir.parentElement?.querySelector('[aria-live="polite"]');
+  expect(annonce).toHaveAttribute('aria-atomic', 'true');
+  expect(annonce).toBeEmptyDOMElement();
   expect(lire).not.toHaveBeenCalled();
   fireEvent.click(ouvrir);
   const dialogue = within(await screen.findByRole('dialog', { name: 'Invitation à un rendez-vous' }));
@@ -63,6 +66,7 @@ it('n’écrit qu’après avoir affiché le rendez-vous et obtenu la confirmati
   fireEvent.click(ajouter);
   expect(importer).toHaveBeenCalledExactlyOnceWith(apercu.mock.calls[1][0], 'terrain');
   expect(await screen.findByText('Rendez-vous ajouté à « Terrain ».')).toBeVisible();
+  expect(annonce).toHaveTextContent('Rendez-vous ajouté à « Terrain ».');
 });
 
 it('abandonne un aperçu de la boîte quittée', async () => {

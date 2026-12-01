@@ -179,8 +179,11 @@ describe('Pont Odoo depuis le Pipeline', () => {
 
   it('annule l’aperçu sans transmettre la note', async () => {
     const panneau = await rechercherEtPreparer();
+    const annonce = screen.getByRole('tabpanel', { name: 'Pont Odoo' }).querySelector('[aria-live="polite"]');
+    expect(annonce).toHaveAttribute('aria-atomic', 'true');
     fireEvent.click(panneau.getByRole('button', { name: 'Annuler l’envoi' }));
     await panneau.findByRole('textbox', { name: 'Texte de la note' });
+    expect(annonce).toHaveTextContent('Envoi annulé.');
     expect(panneau.queryByRole('button', { name: 'Confirmer l’envoi à Odoo' })).toBeNull();
     expect(request.mock.calls.some(([route]) => route === racine + '/confirmations')).toBe(false);
   });

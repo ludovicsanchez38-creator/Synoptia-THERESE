@@ -115,7 +115,7 @@ export function InvitationCalendrier({ accountId, messageId, piece }: {
       <Button type="button" size="sm" variant="secondary" onClick={() => void ouvrir()}>
         Voir l’invitation
       </Button>
-      {confirmation && <p role="status" className="text-sm text-text-muted">{confirmation}</p>}
+      <p aria-live="polite" aria-atomic="true" className="text-sm text-text-muted empty:absolute">{confirmation}</p>
       {ouvert && createPortal(
         <DialogShell open onClose={fermer} ariaLabel={TITRE}
           className="mx-3 max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-md border border-border bg-surface p-4 text-text shadow-xl">
