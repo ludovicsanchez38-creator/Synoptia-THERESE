@@ -2109,18 +2109,19 @@ export function ConversationCanvasPrototype() {
       data-embedded-view={embeddedView ?? (chatOpen ? 'chat' : 'accueil')}
     >
       <div className="flex h-full flex-col">
-        <header data-dialog-allow onMouseDown={startWindowDrag} className="flex min-h-13 shrink-0 items-center gap-3 border-b border-border bg-surface px-3 select-none sm:px-4">
+        <header data-dialog-allow onMouseDown={startWindowDrag} className="flex min-h-13 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1 select-none sm:gap-3 sm:px-4">
           <WindowControls side="left" />
-          <div className="flex min-w-0 flex-1 items-center gap-4">
-            <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
+            <div className="flex shrink-0 items-center gap-2.5">
               <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent-fill" aria-hidden="true" />
               <span className="shrink-0 whitespace-nowrap text-sm font-bold tracking-[0.02em] text-text">THÉRÈSE</span>
             </div>
             {/* Finding 10 : l'état de connexion ne vivait que dans la surface
                 de chat. Un utilisateur dans CRM, Fichiers ou Factures ne voyait
                 plus rien quand le backend tombait — ses actions échouaient sans
-                explication. Ici, il couvre toutes les vues. */}
-            <div data-testid="etat-connexion-coque" className="min-w-0 overflow-hidden">
+                explication. Ici, il couvre toutes les vues et passe sous la
+                marque quand la barre manque de largeur. */}
+            <div data-testid="etat-connexion-coque" className="min-w-0 max-w-full overflow-hidden">
               <ConnectionStatus />
             </div>
           </div>
@@ -2158,7 +2159,7 @@ export function ConversationCanvasPrototype() {
               }}
               // B-1403 (Zoé, cycle 13) : `hidden md:flex` retirait la seule entrée
               // visible de la palette sous 768 px (200 % sur un écran de 1 440).
-              className="flex h-9 items-center gap-2 rounded-full border border-border bg-surface px-3 text-sm text-text-muted hover:bg-surface-2"
+              className="flex h-9 items-center gap-2 rounded-full border border-border bg-surface px-2 text-sm text-text-muted hover:bg-surface-2 sm:px-3"
             >
               <Search className="h-3.5 w-3.5" />
               {/* B-761 : sous 840 px le mot reste dans le nom accessible (sr-only),
