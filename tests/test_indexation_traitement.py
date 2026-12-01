@@ -442,7 +442,10 @@ class TestLeSecondPanel:
         self, client, fichier_texte, qdrant_factice, monkeypatch
     ):
         from app.routers import files as surface
-        from app.services import indexation, traitements
+        from app.services import indexation, task_registry, traitements
+
+        # La panne empêche le retrait normal de l'adaptateur.
+        monkeypatch.setattr(task_registry, "_adaptateurs", {})
 
         async def toujours_abandonnee() -> bool:
             return True
