@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileMetadata, Project } from '../../services/api';
 
@@ -20,6 +20,15 @@ const projet = (id: string) => ({ id, name: `Projet ${id}`, status: 'active' }) 
 const fichier = (id: string) => ({ id, name: `${id}.pdf`, extension: '.pdf', size: 123, path: `/tmp/${id}.pdf` }) as FileMetadata;
 const liste = (id: string) => ({ files: [fichier(id)], total: 1, truncated: false });
 const props = { isOpen: true, onClose: vi.fn() };
+
+function attendreTexteVisible(texte: string) {
+  // Le contenu peut être monté avant la première image visible du dialogue.
+  return waitFor(() => {
+    const element = screen.getByText(texte);
+    expect(element).toBeVisible();
+    return element;
+  });
+}
 
 describe('B-940 : les fichiers restent attachés au projet affiché', () => {
   beforeEach(() => { vi.clearAllMocks(); });
@@ -101,8 +110,7 @@ describe('n-B-030 : reprendre la lecture des fichiers d’un projet', () => {
     api.listProjectFiles.mockRejectedValueOnce(new Error('Panne de test')).mockReturnValueOnce(relecture.promise);
     render(<ProjectModal {...props} project={projet('A')} />);
 
-    const alerte = await screen.findByText('Impossible de charger les fichiers du projet.');
-    expect(alerte).toBeVisible();
+    const alerte = await attendreTexteVisible('Impossible de charger les fichiers du projet.');
     fireEvent.click(within(alerte.closest<HTMLElement>('[role="alert"]')!).getByRole('button', { name: 'Réessayer' }));
     expect(screen.getByText('Chargement des fichiers du projet…')).toBeVisible();
     expect(api.listProjectFiles.mock.calls).toEqual([['A'], ['A']]);
@@ -124,11 +132,10 @@ describe('n-B-030 : reprendre la lecture des fichiers d’un projet', () => {
       target: { files: [new File(['test'], 'pièce-importée.pdf')] },
     });
 
-    const alerte = await screen.findByText('Impossible de charger les fichiers du projet.');
-    expect(alerte).toBeVisible();
+    const alerte = await attendreTexteVisible('Impossible de charger les fichiers du projet.');
     expect(screen.getByText('pièce-connue.pdf')).toBeVisible();
     fireEvent.click(within(alerte.closest<HTMLElement>('[role="alert"]')!).getByRole('button', { name: 'Réessayer' }));
-    expect(await screen.findByText('pièce-importée.pdf')).toBeVisible();
+    await attendreTexteVisible('pièce-importée.pdf');
   });
 
   it('ignore un échec reçu après l’ouverture d’un autre projet', async () => {
@@ -137,7 +144,7 @@ describe('n-B-030 : reprendre la lecture des fichiers d’un projet', () => {
     api.listProjectFiles.mockReturnValueOnce(ancienne).mockResolvedValueOnce(liste('pièce-du-projet-B'));
     const { rerender } = render(<ProjectModal {...props} project={projet('A')} />);
     rerender(<ProjectModal {...props} project={projet('B')} />);
-    await screen.findByText('pièce-du-projet-B.pdf');
+    await attendreTexteVisible('pièce-du-projet-B.pdf');
 
     await act(async () => rejeter(new Error('Ancienne panne')));
     expect(screen.queryByText('Impossible de charger les fichiers du projet.')).toBeNull();
@@ -166,8 +173,8 @@ describe('n-B-031 : relire les fichiers après un import en échec', () => {
 
     fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: pièces } });
 
-    expect(await screen.findByText('La deuxième pièce est indisponible.')).toBeVisible();
-    expect(await screen.findByText('pièce-acceptée.pdf')).toBeVisible();
+    await attendreTexteVisible('La deuxième pièce est indisponible.');
+    await attendreTexteVisible('pièce-acceptée.pdf');
     expect(screen.getByText('pièce-connue.pdf')).toBeVisible();
     expect(screen.queryByText('pièce-refusée.pdf')).toBeNull();
     expect(api.uploadProjectFile.mock.calls).toEqual([[pièces[0], 'A'], [pièces[1], 'A']]);
@@ -185,8 +192,8 @@ describe('n-B-031 : relire les fichiers après un import en échec', () => {
       target: { files: [new File(['test'], 'pièce-enregistrée.pdf')] },
     });
 
-    expect(await screen.findByText('La réponse de l’import est indisponible.')).toBeVisible();
-    expect(await screen.findByText('pièce-enregistrée.pdf')).toBeVisible();
+    await attendreTexteVisible('La réponse de l’import est indisponible.');
+    await attendreTexteVisible('pièce-enregistrée.pdf');
     expect(api.uploadProjectFile).toHaveBeenCalledTimes(1);
   });
 });
