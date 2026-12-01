@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrototypeExternalActionConfirmationProvider } from '../app/ExternalActionConfirmation';
 import { useEmailStore } from '../../stores/emailStore';
@@ -16,6 +16,7 @@ vi.mock('../../services/api', async () => {
 });
 
 function seedDraft() {
+  useEmailStore.getState().clearDraft();
   useEmailStore.setState({
     accounts: [
       { id: 'account-1', email: 'moi@cabinet.fr', provider: 'gmail', scopes: [], created_at: '', last_sync: null },
@@ -112,5 +113,20 @@ describe('EmailCompose - confirmation 0.40', () => {
 
     await waitFor(() => expect(sendEmailMock).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('external-action-confirmation')).not.toBeInTheDocument();
+  });
+
+  it('demande aussi une confirmation pour un brouillon repris et refuse si son compte disparaît', async () => {
+    useEmailStore.setState({ editingDraftId: 'brouillon-test' });
+    render(<EmailCompose />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('moi@cabinet.fr');
+    expect(sendEmailMock).not.toHaveBeenCalled();
+
+    act(() => useEmailStore.getState().removeAccount('account-1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer et envoyer' }));
+    expect(await screen.findByText('Le compte de ce brouillon n’est plus connecté. Reconnecte-le avant de l’envoyer.')).toBeVisible();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Corps du message' })).toHaveValue('Bonjour, voici le point demandé.');
   });
 });

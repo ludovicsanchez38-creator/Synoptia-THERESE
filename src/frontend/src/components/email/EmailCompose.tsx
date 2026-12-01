@@ -47,10 +47,10 @@ interface EmailComposeProps {
 }
 
 export function EmailCompose(props: EmailComposeProps = {}) {
-  const reponse = useEmailStore((etat) => etat.draftReply !== null);
+  const compositionLiee = useEmailStore((etat) => etat.draftReply !== null || etat.editingDraftId !== null);
   const confirmation = useContext(ExternalActionConfirmationContext);
   const composeur = <ComposeurEmail {...props} />;
-  return reponse && !confirmation
+  return (compositionLiee || props.draftId || props.sourceMessageId) && !confirmation
     ? <PrototypeExternalActionConfirmationProvider>{composeur}</PrototypeExternalActionConfirmationProvider>
     : composeur;
 }
@@ -79,6 +79,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
   } = useEmailStore();
   const compteEnvoiId = draftReply?.compteEnvoiId ?? currentAccountId;
   const compteEnvoi = accounts.find((compte) => compte.id === compteEnvoiId);
+  const brouillonSauvegarde = Boolean(draftId || sourceMessageId || editingDraftId);
   const provenance = draftGenerationId ? {
     ai_generation_id: draftGenerationId,
     ...(draftReply && draftReply.compteReceptionId !== compteEnvoiId
@@ -149,19 +150,22 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
   }
 
   function compteEnvoiDisponible() {
-    if (!draftReply || useEmailStore.getState().accounts.some((compte) => compte.id === compteEnvoiId
-      && compte.email === compteEnvoi?.email)) return true;
-    setError('Le compte d’envoi n’est plus connecté. Choisis un autre compte.');
+    if (!draftReply && !brouillonSauvegarde) return true;
+    if (compteEnvoi?.email && useEmailStore.getState().accounts.some((compte) => compte.id === compteEnvoiId
+      && compte.email === compteEnvoi.email)) return true;
+    setError(draftReply
+      ? 'Le compte d’envoi n’est plus connecté. Choisis un autre compte.'
+      : 'Le compte de ce brouillon n’est plus connecté. Reconnecte-le avant de l’envoyer.');
     return false;
   }
 
   function handleSend() {
     if (sending || limiteDepassee || envoiBrouillon) return;
+    if (!compteEnvoiDisponible()) return;
     if (!compteEnvoiId) {
       setError('Aucun compte email configuré. Ajoute un compte dans les paramètres.');
       return;
     }
-    if (!compteEnvoiDisponible()) return;
 
     const contenu = contenuDuMessage();
     if (!contenu) return;
@@ -218,8 +222,9 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
       ],
     }, async () => {
       const brouillon = useEmailStore.getState();
-      if (!brouillon.isComposing || brouillon.currentAccountId !== currentAccountId
-        || brouillon.draftReply !== draftReply || brouillon.envoiBrouillon || !compteEnvoiDisponible()) return;
+      if (!brouillon.isComposing || brouillon.draftReply !== draftReply
+        || brouillon.editingDraftId !== editingDraftId || brouillon.envoiBrouillon
+        || !compteEnvoiDisponible() || brouillon.currentAccountId !== currentAccountId) return;
 
       const tentative = { etat: 'en cours' } as const;
       const estLaTentativeCourante = () => useEmailStore.getState().envoiBrouillon === tentative;
@@ -275,11 +280,11 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
 
   async function handleSaveDraft() {
     if (sending || limiteDepassee) return;
+    if (!compteEnvoiDisponible()) return;
     if (!compteEnvoiId) {
       setError('Aucun compte email configuré. Ajoute un compte dans les paramètres.');
       return;
     }
-    if (!compteEnvoiDisponible()) return;
 
     const contenu = contenuDuMessage();
     if (!contenu) return;
@@ -308,7 +313,8 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
       };
       const memeBrouillon = () => {
         const courant = useEmailStore.getState();
-        return courant.currentAccountId === currentAccountId && courant.draftReply === draftReply;
+        return courant.currentAccountId === currentAccountId && courant.draftReply === draftReply
+          && courant.editingDraftId === editingDraftId;
       };
       if (!memeBrouillon() || !compteEnvoiDisponible()) return;
       const source = sourceMessageId || editingDraftId;
