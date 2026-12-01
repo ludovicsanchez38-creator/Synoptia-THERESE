@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 class InvitationICSInvalide(ValueError):
     """Un fichier iCalendar lisible qui ne correspond pas à une invitation importable."""
 
+    def __init__(self, message_pour_ecran: str) -> None:
+        super().__init__(message_pour_ecran)
+        self.message_pour_ecran = message_pour_ecran
+
 
 def parse_ics(content: bytes, *, invitation: bool = False) -> list[dict]:
     """

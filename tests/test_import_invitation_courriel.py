@@ -66,14 +66,24 @@ async def test_agenda_annonce_et_journees_entieres(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("contenu", [
-    "invalide",
-    ICS.replace("METHOD:REQUEST", "METHOD:CANCEL"),
-    ICS.replace("SUMMARY:", "RECURRENCE-ID:20261202T090000Z\r\nSUMMARY:"),
-    ICS.replace("UID:rendez-vous@example.test\r\n", ""),
+@pytest.mark.parametrize("contenu, message", [
+    ("invalide", "Fichier ICS invalide, impossible de le lire."),
+    (
+        ICS.replace("METHOD:REQUEST", "METHOD:CANCEL"),
+        "Ce message iCal n’est pas une invitation à ajouter.",
+    ),
+    (
+        ICS.replace("SUMMARY:", "RECURRENCE-ID:20261202T090000Z\r\nSUMMARY:"),
+        "Ce fichier doit décrire un rendez-vous ou une série entière.",
+    ),
+    (
+        ICS.replace("UID:rendez-vous@example.test\r\n", ""),
+        "Cette invitation ne contient pas d’identifiant ou de date de début.",
+    ),
 ], ids=["texte", "annulation", "occurrence-seule", "uid-absent"])
-async def test_une_invitation_inexploitable_ne_peut_pas_etre_importee(client, contenu):
+async def test_une_invitation_inexploitable_ne_peut_pas_etre_importee(client, contenu, message):
     for route in ("/api/calendar/import-ics/preview", "/api/calendar/import-ics?invitation=true"):
         reponse = await client.post(route, files=_fichier(contenu))
         assert reponse.status_code == 400, reponse.text
+        assert reponse.json()["message"] == message
     assert (await client.get("/api/calendar/calendars?create_default=false")).json() == []

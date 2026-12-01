@@ -118,7 +118,7 @@ export function InvitationCalendrier({ accountId, messageId, piece }: {
       {confirmation && <p role="status" className="text-sm text-text-muted">{confirmation}</p>}
       {ouvert && createPortal(
         <DialogShell open onClose={fermer} ariaLabel={TITRE}
-          className="mx-3 max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-lg border border-border bg-surface p-4 text-text shadow-xl">
+          className="mx-3 max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-md border border-border bg-surface p-4 text-text shadow-xl">
           <h2 className="text-lg font-semibold">{TITRE}</h2>
           {!evenement && !erreur && <p role="status" className="text-sm text-text-muted">Lecture de l’invitation…</p>}
           {evenement && (

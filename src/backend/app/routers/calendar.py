@@ -2246,7 +2246,7 @@ async def _lire_fichier_ics(file: UploadFile, *, invitation: bool) -> list[dict[
     try:
         evenements: list[dict[str, Any]] = parse_ics(content, invitation=invitation)
     except InvitationICSInvalide as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+        raise HTTPException(status_code=400, detail=e.message_pour_ecran) from e
     except Exception as e:
         logger.warning("Erreur de lecture iCalendar (%s)", type(e).__name__)
         raise HTTPException(status_code=400, detail="Fichier ICS invalide, impossible de le lire.") from e
