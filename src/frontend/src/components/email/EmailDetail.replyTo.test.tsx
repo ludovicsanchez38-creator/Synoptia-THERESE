@@ -56,6 +56,22 @@ it('répond à tous avec Reply-To, les copies et sans son propre compte', () => 
   expect(screen.getByLabelText('À')).toHaveValue('prospect@example.fr, copie@example.fr');
 });
 
+it('garde les destinataires directs relus dans le message complet pour une réponse à tous', async () => {
+  useEmailStore.getState().updateMessage('message', { body_plain: null, reply_to_emails: null, to_emails: [] });
+  getMessage.mockResolvedValue({
+    reply_to_emails: ['prospect@example.fr'],
+    to_emails: ['moi@example.fr', 'achats@example.fr'],
+    cc_emails: ['copie@example.fr'],
+    body_plain: 'Ma demande',
+  });
+  render(<Parcours />);
+
+  const repondreATous = screen.getByRole('button', { name: 'Répondre à tous' });
+  await waitFor(() => expect(repondreATous).toBeEnabled());
+  fireEvent.click(repondreATous);
+  expect(screen.getByLabelText('À')).toHaveValue('prospect@example.fr, achats@example.fr, copie@example.fr');
+});
+
 it('relit les en-têtes des anciens caches avant de permettre la réponse', async () => {
   useEmailStore.getState().updateMessage('message', { reply_to_emails: null });
   getMessage.mockResolvedValue({ reply_to_emails: ['prospect@example.fr'], body_plain: 'Ma demande' });

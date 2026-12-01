@@ -98,6 +98,7 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
           body_plain: full.body_plain,
           snippet: full.snippet ?? message.snippet,
           reply_to_emails: full.reply_to_emails ?? [],
+          to_emails: full.to_emails ?? message.to_emails,
           cc_emails: full.cc_emails ?? message.cc_emails,
           has_attachments: full.has_attachments ?? message.has_attachments,
         });
