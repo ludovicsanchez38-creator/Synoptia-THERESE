@@ -66,7 +66,7 @@ if (scenario === 'amorcage-refuse') {
   assert.deepEqual(await core.request('/api/dashboard/today'), { ok: true });
   assert.deepEqual(jetons, ['jeton-initial-factice', 'jeton-renouvele-factice']);
 } else if (scenario === 'interface-arretee') {
-  const app = readFileSync(racine + 'App.tsx', 'utf8');
+  const app = readFileSync(racine + 'App.tsx', 'utf8').replaceAll('\r\n', '\n');
   const declaration = app.indexOf('async function initAndCheckOnboarding()');
   const ouvertureEffet = '  useEffect(() => {\n';
   const debut = app.lastIndexOf(ouvertureEffet, declaration);
