@@ -14,6 +14,13 @@ export interface ClientOdoo {
   phone: string | null;
 }
 
+export interface FicheClientOdoo extends ClientOdoo {
+  commercial_company_name: string | null;
+  function: string | null;
+  ref: string | null;
+  contact_address: string | null;
+}
+
 export interface ApercuOdoo extends DestinationOdoo {
   jeton: string;
   client: ClientOdoo;
@@ -32,6 +39,10 @@ function appelerOdoo<T>(chemin: string, cle: string, donnees: object): Promise<T
 
 export function chercherClientsOdoo(destination: DestinationOdoo, cle: string, recherche: string) {
   return appelerOdoo<ClientOdoo[]>('clients', cle, { ...destination, recherche });
+}
+
+export function consulterClientOdoo(destination: DestinationOdoo, cle: string, client_id: number) {
+  return appelerOdoo<FicheClientOdoo>('fiche', cle, { ...destination, client_id });
 }
 
 export function preparerEcritureOdoo(
