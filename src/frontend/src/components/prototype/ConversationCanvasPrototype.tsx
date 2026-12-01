@@ -1014,6 +1014,12 @@ export function ConversationCanvasPrototype() {
     closeSavedTask: closeAtelierTask,
     resetRun: resetAtelierRun,
   } = usePrototypeAtelierData(scenario === 'atelier');
+  useEffect(() => {
+    if (scenario !== 'atelier') return;
+    const relireAtelier = () => { void refreshAtelier(); };
+    window.addEventListener('therese:agents-config-updated', relireAtelier);
+    return () => window.removeEventListener('therese:agents-config-updated', relireAtelier);
+  }, [scenario, refreshAtelier]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   /* L'heure du contenu affiché, figée à son apparition : une horloge qui
      défile attirerait l'œil sans rien apprendre de plus.

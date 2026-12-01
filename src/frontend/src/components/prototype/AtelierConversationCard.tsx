@@ -252,13 +252,16 @@ function RepositoryPreflight({ workspace }: { workspace: AtelierWorkspaceData })
 function NewMissionForm({
   workspace,
   run,
+  instruction,
+  onInstructionChange,
   onStart,
 }: {
   workspace: AtelierWorkspaceData;
   run: AtelierRunState;
+  instruction: string;
+  onInstructionChange: (instruction: string) => void;
   onStart: (instruction: string) => Promise<void>;
 }) {
-  const [instruction, setInstruction] = useState('');
   const [confirmationSnapshot, setConfirmationSnapshot] = useState<{
     instruction: string;
     repository: string;
@@ -314,7 +317,7 @@ function NewMissionForm({
       <RepositoryPreflight workspace={workspace} />
       <fieldset disabled={confirmationSnapshot !== null} onChangeCapture={() => setConfirmationSnapshot(null)} className="contents disabled:opacity-70" data-testid="atelier-form-fields">
       <section className="rounded-md border border-border bg-surface p-4">
-        <label className="block text-sm font-semibold text-text">Mission à confier<textarea id="atelier-instruction" aria-invalid={Boolean(error)} aria-describedby={error ? 'atelier-form-error' : undefined} value={instruction} onChange={(event) => { setInstruction(event.target.value); setError(null); }} placeholder="Décris précisément le résultat attendu et ce qui ne doit pas changer…" className="mt-2 h-32 w-full resize-y rounded-md border border-border p-3 text-sm font-normal leading-6 text-text outline-none focus:border-domaine-prospects" /></label>
+        <label className="block text-sm font-semibold text-text">Mission à confier<textarea id="atelier-instruction" aria-invalid={Boolean(error)} aria-describedby={error ? 'atelier-form-error' : undefined} value={instruction} onChange={(event) => { onInstructionChange(event.target.value); setError(null); }} placeholder="Décris précisément le résultat attendu et ce qui ne doit pas changer…" className="mt-2 h-32 w-full resize-y rounded-md border border-border p-3 text-sm font-normal leading-6 text-text outline-none focus:border-domaine-prospects" /></label>
       </section>
       </fieldset>
       <section className="rounded-md border border-accent-cyan/30 bg-accent-tint p-4 text-xs leading-5 text-accent">
@@ -459,10 +462,31 @@ export function AtelierWorkspaceCanvas({
   onMutate: (taskId: string, action: AtelierReviewAction) => Promise<AgentTaskResponse | undefined>;
   onOpenClassic: () => void;
 }) {
-  const showRun = run.status !== 'idle' && (target === 'current' || target === 'new-mission');
+  const missionCourante = target === 'current' || target === 'new-mission';
+  const showRun = run.status !== 'idle' && missionCourante;
+  const [instruction, setInstruction] = useState('');
+  useEffect(() => {
+    if (!missionCourante || showRun) setInstruction('');
+  }, [missionCourante, showRun]);
+  // Après une modification des réglages, le texte saisi reste disponible et la
+  // confirmation est reconstruite avec le dépôt et les modèles à jour.
+  const cleConfiguration = resource.status === 'ready' ? JSON.stringify([
+    resource.data.status.repo_path || resource.data.config.source_path,
+    resource.data.config.katia_model,
+    resource.data.config.zezette_model,
+  ]) : undefined;
   return (
     <div className="flex h-full flex-col"><div className="border-b border-border px-5 py-4 pr-16"><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-text-muted"><Code2 className="h-3.5 w-3.5" />Atelier réel</div><h2 className="mt-2 text-xl font-bold tracking-[-0.02em] text-text">{target === 'new-mission' || target === 'current' ? 'Mission de changement' : 'Mission enregistrée'}</h2><p className="mt-1 text-sm text-text-muted">Cadrage, worktree isolé, progression réelle, diff Git et validation séparée.</p></div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">{resource.status === 'loading' ? <StateShell><div className="flex items-center gap-2 text-sm text-text-muted"><Spinner taille="bouton" />Chargement de l’Atelier…</div></StateShell> : resource.status === 'error' ? <StateShell><div className="text-center"><AlertCircle className="mx-auto h-5 w-5 text-warning" /><p className="mt-2 text-sm font-semibold text-text">{resource.error}</p><button type="button" onClick={onRetry} className="mt-4 rounded-md bg-accent-fill px-3 py-2 text-sm font-semibold text-accent-ink">Réessayer</button></div></StateShell> : showRun ? <AtelierRunView run={run} taskResource={taskResource} diffResource={diffResource} actionPending={actionPending} onCancel={onCancel} onReset={onReset} onMutate={onMutate} /> : target === 'new-mission' || target === 'current' ? <NewMissionForm workspace={resource.data} run={run} onStart={onStart} /> : !taskResource || taskResource.status === 'loading' ? <StateShell><div className="flex items-center gap-2 text-sm text-text-muted"><Spinner taille="bouton" />Chargement de la mission…</div></StateShell> : taskResource.status === 'error' ? <StateShell><div className="text-center"><AlertCircle className="mx-auto h-5 w-5 text-warning" /><p className="mt-2 text-sm font-semibold text-text">{taskResource.error}</p><button type="button" onClick={onRetryTask} className="mt-4 rounded-md bg-accent-fill px-3 py-2 text-sm font-semibold text-accent-ink">Réessayer</button></div></StateShell> : <TaskDetail task={taskResource.data} diffResource={diffResource} actionPending={actionPending} onMutate={onMutate} />}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-5">{resource.status === 'loading' ? <StateShell><div className="flex items-center gap-2 text-sm text-text-muted"><Spinner taille="bouton" />Chargement de l’Atelier…</div></StateShell> : resource.status === 'error' ? <StateShell><div className="text-center"><AlertCircle className="mx-auto h-5 w-5 text-warning" /><p className="mt-2 text-sm font-semibold text-text">{resource.error}</p><button type="button" onClick={onRetry} className="mt-4 rounded-md bg-accent-fill px-3 py-2 text-sm font-semibold text-accent-ink">Réessayer</button></div></StateShell> : showRun ? <AtelierRunView run={run} taskResource={taskResource} diffResource={diffResource} actionPending={actionPending} onCancel={onCancel} onReset={onReset} onMutate={onMutate} /> : missionCourante ? (
+        <NewMissionForm
+          key={cleConfiguration}
+          workspace={resource.data}
+          run={run}
+          instruction={instruction}
+          onInstructionChange={setInstruction}
+          onStart={onStart}
+        />
+      ) : !taskResource || taskResource.status === 'loading' ? <StateShell><div className="flex items-center gap-2 text-sm text-text-muted"><Spinner taille="bouton" />Chargement de la mission…</div></StateShell> : taskResource.status === 'error' ? <StateShell><div className="text-center"><AlertCircle className="mx-auto h-5 w-5 text-warning" /><p className="mt-2 text-sm font-semibold text-text">{taskResource.error}</p><button type="button" onClick={onRetryTask} className="mt-4 rounded-md bg-accent-fill px-3 py-2 text-sm font-semibold text-accent-ink">Réessayer</button></div></StateShell> : <TaskDetail task={taskResource.data} diffResource={diffResource} actionPending={actionPending} onMutate={onMutate} />}</div>
       <div className="border-t border-border bg-surface p-4"><BoutonOuvrirLaVue vue="atelier" onOuvrir={onOpenClassic} /></div></div>
   );
 }

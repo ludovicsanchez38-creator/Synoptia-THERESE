@@ -202,6 +202,7 @@ export function AgentsTab() {
       });
       setConfig(updated);
       if (sourcePath.trim()) setSourcePath(sourcePath.trim());
+      window.dispatchEvent(new Event('therese:agents-config-updated'));
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
       try {
