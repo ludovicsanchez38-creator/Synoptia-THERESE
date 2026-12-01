@@ -6,6 +6,7 @@
  */
 
 import { useState, useEffect, useRef, useContext } from 'react';
+import { createPortal } from 'react-dom';
 import { Send, X, ChevronDown, ChevronUp, Paperclip } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
@@ -14,6 +15,7 @@ import { Select } from '../ui/Select';
 import { texteDuCorps } from '../../lib/texteDuCorpsEmail';
 import { Textarea } from '../ui/Textarea';
 import { FormField } from '../ui/FormField';
+import { DialogShell } from '../ui/DialogShell';
 import { Alerte } from '../ui/Alerte';
 import { PrototypeExternalActionConfirmationProvider } from '../app/ExternalActionConfirmation';
 import { ExternalActionConfirmationContext, useExternalActionConfirmation } from '../app/useExternalActionConfirmation';
@@ -25,6 +27,7 @@ import { LIMITE_PIECES_JOINTES, lirePiecesJointes, poidsLisible } from './pieces
 import { contientVariablesContact, resoudreVariablesContact } from './variablesContact';
 
 const TAILLE_PAGE_CONTACTS = 50;
+const TITRE_ABANDON = 'Abandonner ce brouillon ?';
 const MODELES_DE_REPONSE = [
   {
     value: 'devis', label: 'Demande de devis',
@@ -548,25 +551,20 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
         )}
       </div>
 
-      {/* Confirmation d'abandon */}
-      {showCancelConfirm && (
-        <div className="flex flex-wrap items-center gap-3 border-t border-warning/30 bg-[var(--color-warning-tint)] px-6 py-3">
-          <p className="min-w-0 flex-1 text-sm text-text">Abandonner ce brouillon ?</p>
-          <Button
-            variant="danger"
-            size="sm"
-            onClick={confirmCancel}
-          >
-            Oui, abandonner
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setShowCancelConfirm(false)}
-          >
-            Non, continuer
-          </Button>
-        </div>
+      {showCancelConfirm && createPortal(
+        <DialogShell open onClose={() => setShowCancelConfirm(false)} ariaLabel={TITRE_ABANDON}
+          className="mx-3 w-full max-w-md space-y-4 rounded-md border border-border bg-surface p-4 text-text shadow-xl">
+          <h3 className="text-lg font-semibold">{TITRE_ABANDON}</h3>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setShowCancelConfirm(false)}>
+              Non, continuer
+            </Button>
+            <Button type="button" variant="danger" onClick={confirmCancel}>
+              Oui, abandonner
+            </Button>
+          </div>
+        </DialogShell>,
+        document.body,
       )}
 
       {/* Actions */}
