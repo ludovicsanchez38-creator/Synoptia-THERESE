@@ -61,6 +61,8 @@ import {
   type CloudPurpose,
 } from '../../lib/consent';
 import { VoiceDictationButton } from './VoiceDictationButton';
+import { announceToScreenReader } from '../../lib/accessibility';
+import { TOUCHES_DICTEE_CHAT } from '../../lib/raccourcisAnnonces';
 import { useAccessibilityStore } from '../../stores/accessibilityStore';
 import { Spinner } from '../ui/Spinner';
 import { DossierProjetChat, type AccordDossier } from './DossierProjetChat';
@@ -480,6 +482,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     });
     // Focus textarea
     textareaRef.current?.focus();
+    announceToScreenReader('Dictée ajoutée au message.');
     setVoiceError(null);
   }, []);
 
@@ -1818,6 +1821,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
 
         {/* Voice button */}
         <VoiceDictationButton
+          key={currentConversationId}
+          raccourciLocal
           onTranscript={handleTranscript}
           onError={handleVoiceError}
           disabled={isDisabled}
@@ -1904,7 +1909,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       )}
 
       {/* Hints + indicateur sauvegarde */}
-      <div className="flex items-center justify-center gap-4 mt-2">
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
         {showKeyboardHints && <p className="text-xs text-text-muted">
           <kbd className="px-1 rounded-sm bg-surface-elevated">⇧</kbd>+
           <kbd className="px-1 rounded-sm bg-surface-elevated">↵</kbd> nouvelle ligne
@@ -1912,6 +1917,9 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         {showKeyboardHints && <p className="text-xs text-text-muted">
           <kbd className="px-1 rounded-sm bg-surface-elevated">{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'}</kbd>+
           <kbd className="px-1 rounded-sm bg-surface-elevated">K</kbd> rechercher
+        </p>}
+        {showKeyboardHints && <p className="text-xs text-text-muted">
+          <kbd className="rounded-sm bg-surface-elevated px-1">{TOUCHES_DICTEE_CHAT}</kbd> dicter
         </p>}
         {lastSavedAt && (
           <SavedIndicator savedAt={lastSavedAt} />

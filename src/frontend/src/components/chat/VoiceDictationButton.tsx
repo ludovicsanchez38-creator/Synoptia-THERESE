@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic, MicOff } from 'lucide-react';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
-import { needsVoiceCloudConsent, transcribeLocalAudio, VOICE_CLOUD_PROVIDER } from '../../services/api/voice';
+import {
+  getVoiceLocalStatus, needsVoiceCloudConsent, transcribeAudio, transcribeLocalAudio, VOICE_CLOUD_PROVIDER,
+} from '../../services/api/voice';
 import { grantCloudConsent } from '../../lib/consent';
+import { TOUCHES_DICTEE_CHAT, TOUCHES_DICTEE_CHAT_ARIA } from '../../lib/raccourcisAnnonces';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/Button';
 import { Spinner } from '../ui/Spinner';
@@ -14,6 +17,7 @@ interface VoiceDictationButtonProps {
   className?: string;
   testId?: string;
   localOnly?: boolean;
+  raccourciLocal?: boolean;
   transcribe?: (audio: Blob, filename: string, signal?: AbortSignal) => Promise<string>;
   idleLabel?: string;
   onBusyChange?: (busy: boolean) => void;
@@ -36,14 +40,22 @@ export function VoiceDictationButton({
   className,
   testId = 'chat-voice-btn',
   localOnly = false,
+  raccourciLocal = false,
   transcribe,
   idleLabel,
   onBusyChange,
 }: VoiceDictationButtonProps) {
+  const transcriptionLocaleAuClavier = useRef(false);
+  const commandeEnCours = useRef<AbortController | null>(null);
   const handleError = useCallback((error: string) => {
     console.error('Voice recording error:', error);
     onError(error);
   }, [onError]);
+
+  const transcrireDansLeChat = useCallback((audio: Blob, nom: string, signal: AbortSignal) => {
+    const moteur = transcriptionLocaleAuClavier.current ? transcribeLocalAudio : transcribe ?? transcribeAudio;
+    return moteur(audio, nom, signal);
+  }, [transcribe]);
 
   const {
     isRecording,
@@ -55,7 +67,7 @@ export function VoiceDictationButton({
   } = useVoiceRecorder({
     onTranscript,
     onError: handleError,
-    transcribe: localOnly ? transcribeLocalAudio : transcribe,
+    transcribe: localOnly ? transcribeLocalAudio : raccourciLocal ? transcrireDansLeChat : transcribe,
   });
 
   useEffect(() => {
@@ -64,20 +76,62 @@ export function VoiceDictationButton({
 
   const [consentAsk, setConsentAsk] = useState(false);
 
-  const handleMicClick = useCallback(async () => {
-    // L'arrêt d'un enregistrement en cours ne doit jamais être bloqué.
-    if (!localOnly && !transcribe && !isRecording && !isProcessing && (await needsVoiceCloudConsent())) {
-      setConsentAsk(true);
-      return;
+  useEffect(() => () => commandeEnCours.current?.abort(), []);
+
+  const basculerLaDictee = useCallback(async (commandePar: 'bouton' | 'clavier' | 'accord' = 'bouton') => {
+    if (commandeEnCours.current || isProcessing || !pluginReady || (disabled && !isRecording)) return;
+    const commande = new AbortController();
+    commandeEnCours.current = commande;
+    try {
+      if (!isRecording) {
+        if (commandePar === 'clavier') {
+          setConsentAsk(false);
+          const statut = await getVoiceLocalStatus(commande.signal);
+          if (commande.signal.aborted) return;
+          if (statut.setup?.state === 'running') {
+            onError('Installation de la voix locale en cours. Réessaie quand elle sera prête.');
+            return;
+          }
+          if (!statut.ready) {
+            onError('Pour dicter, active la Voix locale dans Paramètres > Confidentialité.');
+            return;
+          }
+        } else if (commandePar === 'bouton' && !localOnly && !transcribe && await needsVoiceCloudConsent()) {
+          if (!commande.signal.aborted) setConsentAsk(true);
+          return;
+        }
+        transcriptionLocaleAuClavier.current = commandePar === 'clavier';
+      } else if (commandePar === 'clavier') {
+        // Même si la prise a commencé au bouton, le raccourci indique
+        // explicitement une transcription locale.
+        transcriptionLocaleAuClavier.current = true;
+      }
+      if (!commande.signal.aborted) await toggleRecording();
+    } catch {
+      if (!commande.signal.aborted) onError('La dictée est indisponible. Réessaie dans un instant.');
+    } finally {
+      if (commandeEnCours.current === commande) commandeEnCours.current = null;
     }
-    void toggleRecording();
-  }, [isRecording, isProcessing, localOnly, transcribe, toggleRecording]);
+  }, [disabled, isRecording, isProcessing, localOnly, onError, pluginReady, transcribe, toggleRecording]);
+
+  useEffect(() => {
+    if (!raccourciLocal) return;
+    function auClavier(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.key !== 'F8'
+        || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey
+        || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      event.preventDefault();
+      if (!event.repeat) void basculerLaDictee('clavier');
+    }
+    window.addEventListener('keydown', auClavier);
+    return () => window.removeEventListener('keydown', auClavier);
+  }, [basculerLaDictee, raccourciLocal]);
 
   const confirmVoiceConsent = useCallback(() => {
     grantCloudConsent('voice', VOICE_CLOUD_PROVIDER, ['audio de la dictée']);
     setConsentAsk(false);
-    void toggleRecording();
-  }, [toggleRecording]);
+    void basculerLaDictee('accord');
+  }, [basculerLaDictee]);
 
   const label = !pluginReady
     ? 'Chargement du micro...'
@@ -121,52 +175,54 @@ export function VoiceDictationButton({
           </div>
         </div>
       )}
-      {(isRecording || isProcessing) && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="absolute bottom-full right-0 z-30 mb-2 min-w-52 rounded-md border border-border bg-surface px-3 py-2 text-xs text-text shadow-lg"
-          data-testid={`${testId}-status`}
-        >
-          {isRecording ? (
-            <div>
-              <div className="flex items-center gap-2 font-semibold text-error">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-error" />
-                Écoute {elapsedLabel}
-              </div>
-              {/* D67 : les barres sont une décoration, pas une mesure du micro ;
-                  l'écran ne promet plus un « aperçu en direct ». */}
-              <div className="mt-1 flex items-end gap-0.5">
-                <span aria-hidden="true" data-decoratif className="flex items-end gap-0.5">
-                  {[2, 4, 3, 5, 2].map((height, index) => (
-                    <span key={`${height}-${index}`} className="w-1 animate-pulse rounded-full bg-accent-cyan" style={{ height: `${height * 2}px` }} />
-                  ))}
-                </span>
-                <span className="ml-1 text-xs text-text-muted">Enregistrement en cours</span>
-              </div>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid={`${testId}-status`}
+        className={isRecording || isProcessing
+          ? 'absolute bottom-full right-0 z-30 mb-2 min-w-52 rounded-md border border-border bg-surface px-3 py-2 text-xs text-text shadow-lg'
+          : 'sr-only'}
+      >
+        {isRecording && (
+          <div>
+            <div aria-hidden="true" className="flex items-center gap-2 font-semibold text-error">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-error" />
+              Écoute {elapsedLabel}
             </div>
-          ) : (
-            <div className="flex items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-2 font-semibold"><Spinner taille="ligne" />Transcription en cours</span>
-              <button type="button" onClick={cancelProcessing} className="rounded-sm border border-error px-2 py-1 font-semibold text-error">Annuler</button>
+            {/* D67 : les barres sont une décoration, pas une mesure du micro. */}
+            <div className="mt-1 flex items-end gap-0.5">
+              <span aria-hidden="true" data-decoratif className="flex items-end gap-0.5">
+                {[2, 4, 3, 5, 2].map((height, index) => (
+                  <span key={`${height}-${index}`} className="w-1 animate-pulse rounded-full bg-accent-cyan" style={{ height: `${height * 2}px` }} />
+                ))}
+              </span>
+              <span className="ml-1 text-xs text-text-muted">Enregistrement en cours</span>
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+        {isProcessing && (
+          <div className="flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2 font-semibold"><Spinner taille="ligne" />Transcription en cours</span>
+            <button type="button" onClick={cancelProcessing} className="rounded-sm border border-error px-2 py-1 font-semibold text-error">Annuler</button>
+          </div>
+        )}
+      </div>
       <Button
-      type="button"
-      variant={isRecording ? 'primary' : 'ghost'}
-      size="icon"
-      data-testid={testId}
-      className={cn(
-        'h-11 w-11 flex-shrink-0 transition-all',
-        isRecording && 'bg-error-fill text-error-ink hover:bg-error-fill/90 animate-pulse',
-        className,
-      )}
-      disabled={disabled || isProcessing || !pluginReady}
-      onClick={() => void handleMicClick()}
-      title={label}
-      aria-label={label}
+        type="button"
+        variant={isRecording ? 'primary' : 'ghost'}
+        size="icon"
+        data-testid={testId}
+        className={cn(
+          'h-11 w-11 flex-shrink-0 transition-all',
+          isRecording && 'bg-error-fill text-error-ink hover:bg-error-fill/90 animate-pulse',
+          className,
+        )}
+        disabled={(disabled && !isRecording) || isProcessing || !pluginReady}
+        onClick={() => void basculerLaDictee()}
+        title={raccourciLocal ? `${label} · Dictée locale au clavier (${TOUCHES_DICTEE_CHAT})` : label}
+        aria-label={label}
+        aria-keyshortcuts={raccourciLocal ? TOUCHES_DICTEE_CHAT_ARIA : undefined}
       >
         {isProcessing ? (
           <Spinner taille="zone" />

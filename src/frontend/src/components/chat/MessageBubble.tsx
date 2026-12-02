@@ -1,4 +1,5 @@
 import { MemoryReceipt } from '../memory/MemoryReceipt';
+import { BoutonEcouterReponse } from './LectureDesReponses';
 import { useAgentMemoryStore } from '../../stores/agentMemoryStore';
 import { CharacterPortrait } from '../prototype/DecisionMissionPrototype';
 import { memo, useRef, useState, useCallback, useMemo, useEffect } from 'react';
@@ -149,7 +150,7 @@ function CodeBlock({
   }, [children]);
 
   return (
-    <div className="relative group/code my-3">
+    <div className="relative group/code my-3" data-bloc-code>
       {/* Language badge + Copy button */}
       <div className="absolute top-0 right-0 left-0 flex items-center justify-between px-3 py-1 bg-[#1e1e1e] rounded-t-md border-b border-gray-700">
         <span className="text-xs text-[#B6C7DA] font-mono">{language}</span>
@@ -339,6 +340,7 @@ export const MessageBubble = memo(function MessageBubble({
 
   const sourceId = useAgentMemoryStore(s => s.sourceMessageId);
   const sourceRef = useRef<HTMLDivElement>(null);
+  const contenuReponse = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (sourceId === message.id) {
       sourceRef.current?.scrollIntoView?.({ block: 'center' });
@@ -454,7 +456,7 @@ export const MessageBubble = memo(function MessageBubble({
           </div>
         )}
         {/* Markdown content - texte brut pendant le streaming pour éviter les sauts */}
-        <div className="prose prose-sm max-w-none text-text">
+        <div ref={contenuReponse} className="prose prose-sm max-w-none text-text">
           {message.isStreaming ? (
             <div className="whitespace-pre-wrap break-words leading-relaxed text-text">
               {message.content}
@@ -630,6 +632,9 @@ export const MessageBubble = memo(function MessageBubble({
           </ReactMarkdown>
           )}
         </div>
+        {message.role === 'assistant' && !message.isStreaming && displayContent.trim() && (
+          <BoutonEcouterReponse messageId={message.id} contenu={contenuReponse} />
+        )}
 
         {message.memoryReceipts?.map(r => <div key={`${r.id}:${r.version}`} className="mt-2"><MemoryReceipt id={r.id} /></div>)}
         {message.memoryUsed?.filter(id => !message.memoryReceipts?.some(r => r.id === id)).map(id => <div key={id} className="mt-2"><MemoryReceipt id={id} used /></div>)}

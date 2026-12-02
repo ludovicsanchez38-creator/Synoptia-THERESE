@@ -21,6 +21,9 @@ export interface ShortcutGroup {
   shortcuts: Raccourci[];
 }
 
+export const TOUCHES_DICTEE_CHAT = 'Ctrl + Maj + F8';
+export const TOUCHES_DICTEE_CHAT_ARIA = 'Control+Shift+F8';
+
 /** Exporté pour que le test de véracité puisse confronter chaque raccourci
  *  annoncé au gestionnaire de clavier. Une fiche d'aide qui ment est pire que
  *  pas de fiche : l'utilisateur essaie, rien ne se passe, il conclut que
@@ -32,6 +35,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: '↵', description: 'Envoyer le message' },
       { keys: '⇧ + ↵', description: 'Nouvelle ligne' },
       { keys: '⌘ + N', description: 'Nouvelle conversation', pendantLaSaisie: true },
+      { keys: TOUCHES_DICTEE_CHAT, description: 'Démarrer ou arrêter la dictée locale dans le chat' },
     ],
   },
   {

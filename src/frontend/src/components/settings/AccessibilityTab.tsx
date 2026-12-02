@@ -4,7 +4,7 @@
 import { Accessibility, Sun, Moon } from 'lucide-react';
 import { useAccessibilityStore } from '../../stores/accessibilityStore';
 import { handleRovingFocus } from '../../lib/rovingFocus';
-import { RACCOURCIS_PENDANT_LA_SAISIE, descriptionDuRaccourci } from '../../lib/raccourcisAnnonces';
+import { RACCOURCIS_PENDANT_LA_SAISIE, descriptionDuRaccourci, TOUCHES_DICTEE_CHAT } from '../../lib/raccourcisAnnonces';
 import { ModulesAffiches } from './ModulesAffiches';
 
 export function AccessibilityTab() {
@@ -197,6 +197,7 @@ export function AccessibilityTab() {
               {(['⌘ + N', '⌘ + K', '⌘ + B', '⌘ + M', '⌘ + D'] as const).map((keys) => (
                 <li key={keys}>{mod}+{keys.slice(-1)} : {descriptionDuRaccourci(keys)}</li>
               ))}
+              <li>{TOUCHES_DICTEE_CHAT} · {descriptionDuRaccourci(TOUCHES_DICTEE_CHAT)}</li>
               <li>Tab / Shift+Tab : Navigation</li>
             </ul>
             <p className="mt-1 text-xs text-accent-cyan-ink">

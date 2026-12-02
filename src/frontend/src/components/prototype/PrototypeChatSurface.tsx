@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MessageSquare, PanelRightClose } from 'lucide-react';
 import { MessageList } from '../chat/MessageList';
+import { LectureDesReponses } from '../chat/LectureDesReponses';
 import { ConversationProjectPicker } from '../chat/ConversationProjectPicker';
 import { ChatInput } from '../chat/ChatInput';
 import { ConversationMemoryChip } from '../chat/ConversationMemoryChip';
@@ -75,16 +76,18 @@ export function PrototypeChatSurface({
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-hidden">
-        <MessageList
-          onPromptSelect={(prompt, skillId) => {
-            setGuidedPrompt(prompt);
-            setGuidedSkillId(skillId);
-          }}
-          onSaveAsCommand={openSaveCommand}
-          onGuidedPanelChange={setGuidedPanelActive}
-        />
-      </div>
+      <LectureDesReponses conversationId={currentConversationId}>
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <MessageList
+            onPromptSelect={(prompt, skillId) => {
+              setGuidedPrompt(prompt);
+              setGuidedSkillId(skillId);
+            }}
+            onSaveAsCommand={openSaveCommand}
+            onGuidedPanelChange={setGuidedPanelActive}
+          />
+        </div>
+      </LectureDesReponses>
       {!guidedPanelActive && (
         <>
           <ConversationMemoryChip />

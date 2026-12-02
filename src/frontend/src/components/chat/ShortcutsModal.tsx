@@ -3,7 +3,7 @@ import { X, Keyboard } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { DialogShell } from '../ui/DialogShell';
 import { Button, Carte } from '../ui';
-import { RACCOURCIS_PENDANT_LA_SAISIE, SHORTCUT_GROUPS } from '../../lib/raccourcisAnnonces';
+import { RACCOURCIS_PENDANT_LA_SAISIE, SHORTCUT_GROUPS, TOUCHES_DICTEE_CHAT } from '../../lib/raccourcisAnnonces';
 
 interface ShortcutsModalProps {
   isOpen: boolean;
@@ -104,6 +104,10 @@ export function ShortcutsModal({ isOpen, onClose }: ShortcutsModalProps) {
               <p className="mt-6 text-sm text-text-muted">
                 En écrivant dans un champ, seuls ces raccourcis restent actifs :{' '}
                 {RACCOURCIS_PENDANT_LA_SAISIE.map(adaptKey).join(' · ')}.
+              </p>
+              <p className="mt-1 text-sm text-text-muted">
+                Dans le champ de message du chat, {TOUCHES_DICTEE_CHAT} fonctionne aussi
+                {isMac ? ' (appuie aussi sur Fn si F8 commande le multimédia)' : ''}.
               </p>
             </div>
 
