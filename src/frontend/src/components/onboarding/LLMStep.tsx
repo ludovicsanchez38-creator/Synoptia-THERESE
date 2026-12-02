@@ -571,6 +571,29 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
         })}
       </div>
 
+      {/* BUG-166. Le bouton de revérification ci-dessous n'apparaissait qu'en
+          cas d'ERREUR. Or un Ollama simplement pas encore lancé ne produit
+          aucune erreur : il répond proprement « indisponible ». Le testeur
+          voyait donc Ollama grisé, sans aucun moyen de revérifier après l'avoir
+          démarré — il fallait relancer tout l'assistant. On propose la
+          revérification dès qu'Ollama est absent, erreur ou pas. */}
+      {!loadError && ollamaStatus && !ollamaStatus.available && (
+        <section aria-label="Disponibilité d’Ollama" className="mb-6 rounded-md border border-border bg-surface px-3 py-3">
+          <p className="text-sm text-text-muted">
+            Ollama est indisponible. Pour utiliser Ollama, démarre-le puis revérifie sa disponibilité.
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void loadState()}
+            disabled={reverificationDesactivee}
+            className="mt-3"
+          >
+            Revérifier la disponibilité
+          </Button>
+        </section>
+      )}
+
       {/* API Key Input (not for Ollama) */}
       {needsApiKey && selectedProvider && (
         <div className="space-y-3 mb-6 pt-4 border-t border-border/30">
@@ -738,30 +761,6 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
               />
             </div>
           )}
-        </div>
-      )}
-
-      {/* BUG-166. Le bouton de revérification ci-dessous n'apparaissait qu'en
-          cas d'ERREUR. Or un Ollama simplement pas encore lancé ne produit
-          aucune erreur : il répond proprement « indisponible ». Le testeur
-          voyait donc Ollama grisé, sans aucun moyen de revérifier après l'avoir
-          démarré — il fallait relancer tout l'assistant. On propose la
-          revérification dès qu'Ollama est absent, erreur ou pas. */}
-      {!loadError && ollamaStatus && !ollamaStatus.available && (
-        <div className="mb-6 rounded-md border border-border bg-surface px-3 py-3">
-          <p className="text-sm text-text-muted">
-            Ollama n'a pas répondu. S'il n'était pas encore lancé, démarre-le
-            puis revérifie : inutile de recommencer l'installation.
-          </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void loadState()}
-            disabled={reverificationDesactivee}
-            className="mt-3"
-          >
-            Revérifier la disponibilité
-          </Button>
         </div>
       )}
 
