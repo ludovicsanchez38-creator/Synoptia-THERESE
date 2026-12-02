@@ -208,6 +208,7 @@ Après une réponse en script à une demande de classeur, écris « génère le 
 
 Ouvre **Plus d’outils** dans la barre latérale pour afficher **Capacités**. Choisis une rubrique ou utilise la recherche. Par exemple, **Créer et produire** propose **Word, PowerPoint et Excel**, **Images** et **Voix et transcription**. Selon la capacité, THÉRÈSE ouvre l’écran correspondant ou prépare une demande dans le chat.
 
+Dans **Capacités** ou **Rechercher** (`Ctrl+K` ou `⌘K`), tape **Outlook**, **Microsoft 365**, **Odoo**, **Gmail** ou **agenda** pour ouvrir la configuration correspondante.
 
 ---
 
@@ -374,7 +375,7 @@ Quand tu reviens de la vue Email à la carte **Messages reçus**, la carte affic
 
 Dans **Email**, ouvre **Configurer un compte** ou **Ajouter un compte**, choisis **Microsoft 365 et Outlook.com**, saisis l’ID d’application Entra et autorise ton compte Microsoft dans le navigateur. Sélectionne ensuite ton adresse pour lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
 
-Dans le manifeste Microsoft Graph de ton application Entra, ajoute l’URI affichée par THÉRÈSE dans `publicClient.redirectUris`. Utilise ensuite l’ID d’application (client) pour connecter ou reconnecter Outlook.
+Dans le manifeste Microsoft Graph de ton application Entra, ajoute l’URI affichée par THÉRÈSE dans `publicClient.redirectUris`. Utilise ensuite l’ID d’application (client) pour connecter ou reconnecter Outlook. Si le compte Microsoft 365 de ton entreprise est géré par une autre personne, demande-lui cet identifiant.
 
 Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette commande pour parcourir les résultats suivants. En volet étroit, l’objet et les adresses continuent sur plusieurs lignes dans Outlook et IMAP.
 

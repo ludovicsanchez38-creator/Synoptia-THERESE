@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { Z_LAYER } from '../../styles/z-layers';
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
+import { useCRMStore } from '../../stores/crmStore';
 import { BoutonFermerLePanneau } from './BoutonFermerLePanneau';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import {
@@ -1852,6 +1853,10 @@ export function ConversationCanvasPrototype() {
     if (blockStreamingNavigation()) return;
     setCapabilityCenterOpen(false);
     setCommandOpen(false);
+    if (capability.destination?.kind === 'connexion') {
+      ouvrirDestination(capability.destination);
+      return;
+    }
     setSelectedCapability(capability);
     fermerLeChat();
     // B-1386 : une carte qui ne mène pas à une vue (panneau, demande à relire,
@@ -1933,6 +1938,17 @@ export function ConversationCanvasPrototype() {
    */
   function ouvrirDestination(destination: NonNullable<CapabilityItem['destination']>) {
     if (destination.kind === 'pending') return;
+    if (destination.kind === 'connexion') {
+      const { service } = destination;
+      if (service === 'agenda') {
+        openSettings('services', 'agendas');
+      } else if (service === 'odoo') {
+        if (openEmbeddedView('crm')) useCRMStore.getState().setActiveTab('odoo');
+      } else if (openEmbeddedView('email')) {
+        demanderLaConnexionEmail(service);
+      }
+      return;
+    }
     if (destination.kind === 'calculator') { setCalculatorOpen(true); setCanvasOpen(true); return; }
     if (destination.kind === 'deliverables') { setDeliverablesOpen(true); setCanvasOpen(true); return; }
     if (destination.kind === 'images') { setImagesOpen(true); setCanvasOpen(true); return; }
@@ -2352,8 +2368,7 @@ export function ConversationCanvasPrototype() {
                       setup={setupStatus}
                       onSetupEmail={() => {
                         // B-1436 : geste explicite, l'assistant s'ouvre.
-                        demanderLaConnexionEmail();
-                        openEmbeddedView('email');
+                        if (openEmbeddedView('email')) demanderLaConnexionEmail();
                       }}
                     />
                     {/* P-135 : ce qui vient sur sept jours, et deux chiffres sourcés. */}

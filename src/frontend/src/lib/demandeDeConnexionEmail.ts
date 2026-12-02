@@ -1,17 +1,10 @@
-/**
- * B-1436 (recette P-146, lot 1 ; décision du 25/09) : l'écran Email intégré
- * n'ouvre l'assistant de connexion que sur demande explicite (« Brancher mes
- * mails » à l'Accueil). La demande se consomme une fois : revenir sur l'écran
- * plus tard montre « Configurer un compte », sans assistant par-dessus.
- */
-let demande = false;
+import { create } from 'zustand';
 
-export function demanderLaConnexionEmail(): void {
-  demande = true;
-}
+/** Une demande explicite attend l'écran Email, déjà affiché ou chargé à la demande. */
+export type ConnexionEmail = 'choix' | 'gmail' | 'microsoft';
 
-export function consommerLaDemandeDeConnexionEmail(): boolean {
-  const presente = demande;
-  demande = false;
-  return presente;
+export const useDemandeDeConnexionEmail = create<{ demande: ConnexionEmail | null }>(() => ({ demande: null }));
+
+export function demanderLaConnexionEmail(demande: ConnexionEmail = 'choix'): void {
+  useDemandeDeConnexionEmail.setState({ demande });
 }

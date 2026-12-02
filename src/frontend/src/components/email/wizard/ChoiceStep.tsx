@@ -49,7 +49,7 @@ export function ChoiceStep({ onSelect, mcpCredentials }: ChoiceStepProps) {
         </Carte>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Gmail OAuth */}
         <motion.button
           onClick={() => onSelect('gmail')}
@@ -88,6 +88,19 @@ export function ChoiceStep({ onSelect, mcpCredentials }: ChoiceStepProps) {
           </div>
         </motion.button>
 
+        <button
+          type="button"
+          onClick={() => onSelect('microsoft')}
+          className="relative min-h-9 rounded-md border border-border bg-surface p-6 text-left text-sm transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-accent-tint">
+            <PanelsTopLeft className="h-6 w-6 text-accent-cyan-ink" aria-hidden="true" />
+          </span>
+          <h4 className="mb-2 text-base font-semibold text-text">Microsoft 365 et Outlook.com</h4>
+          <p className="mb-4 text-sm text-text-muted">Courrier et agenda, avec un compte professionnel ou personnel.</p>
+          <p className="text-sm text-text-muted">Identifiant d’application Microsoft Entra requis.</p>
+        </button>
+
         {/* SMTP Classique */}
         <motion.button
           onClick={() => onSelect('smtp')}
@@ -124,20 +137,6 @@ export function ChoiceStep({ onSelect, mcpCredentials }: ChoiceStepProps) {
           </div>
         </motion.button>
       </div>
-
-      <button
-        type="button"
-        onClick={() => onSelect('microsoft')}
-        className="flex w-full items-center gap-4 rounded-md border border-border bg-surface p-4 text-left transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-tint">
-          <PanelsTopLeft className="h-5 w-5 text-accent-cyan-ink" aria-hidden="true" />
-        </span>
-        <span>
-          <span className="block font-semibold text-text">Microsoft 365 et Outlook.com</span>
-          <span className="block text-sm text-text-muted">Compte professionnel ou personnel</span>
-        </span>
-      </button>
 
       {/* US-012 : le chemin Gmail SANS créer de projet Google Cloud doit être
           visible - c'était l'impasse n°1 des testeurs alpha */}

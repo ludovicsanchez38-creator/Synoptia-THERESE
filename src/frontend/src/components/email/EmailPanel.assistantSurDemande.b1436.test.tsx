@@ -5,7 +5,7 @@
  * Dans l'écran intégré, l'assistant ne s'ouvre plus que sur demande
  * (« Brancher mes mails ») ; sinon l'écran propose « Configurer un compte ».
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
@@ -22,7 +22,11 @@ vi.mock('../../stores/emailStore', () => ({
     needsReauth: false, setNeedsReauth: vi.fn(), triggerRefresh: vi.fn(),
   }),
 }));
-vi.mock('./wizard', () => ({ EmailSetupWizard: () => <div data-testid="email-setup-wizard" /> }));
+vi.mock('./wizard', () => ({
+  EmailSetupWizard: ({ fournisseurInitial }: { fournisseurInitial?: string }) => (
+    <div data-testid="email-setup-wizard" data-fournisseur={fournisseurInitial} />
+  ),
+}));
 vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
 vi.mock('./EmailList', () => ({ EmailList: () => <div>EmailList</div> }));
 vi.mock('./EmailDetail', () => ({ EmailDetail: () => <div>EmailDetail</div> }));
@@ -46,5 +50,12 @@ describe('B-1436 : l’assistant e-mail ne s’ouvre que sur demande', () => {
     unmount();
     render(<EmailPanel standalone />);
     expect(await screen.findByText('Configurer un compte')).toBeInTheDocument();
+  });
+
+  it('ouvre directement Microsoft quand l’écran Email est déjà affiché', async () => {
+    render(<EmailPanel standalone />);
+    await screen.findByText('Configurer un compte');
+    act(() => demanderLaConnexionEmail('microsoft'));
+    expect(await screen.findByTestId('email-setup-wizard')).toHaveAttribute('data-fournisseur', 'microsoft');
   });
 });

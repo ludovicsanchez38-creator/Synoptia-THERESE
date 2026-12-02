@@ -71,6 +71,13 @@ export function commandeVisible(id: string, modulesMasques: readonly ModuleInter
   return module === undefined || !modulesMasques.includes(module);
 }
 
+const MODULE_PAR_CONNEXION: Partial<Record<string, ModuleInterface>> = {
+  'connecter-outlook': 'email',
+  'connecter-gmail': 'email',
+  'connecter-agenda': 'calendar',
+  'connecter-odoo': 'crm',
+};
+
 export function capaciteVisible(id: string, modulesMasques: readonly ModuleInterface[]): boolean {
-  return !modulesMasques.some((module) => module === id);
+  return !modulesMasques.some((module) => module === (MODULE_PAR_CONNEXION[id] ?? id));
 }

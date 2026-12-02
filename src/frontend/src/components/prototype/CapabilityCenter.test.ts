@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { capabilities, capabilityGroups } from './CapabilityCenter';
 
-describe('catalogue des capacités après R2', () => {
-  it('conserve les 30 capacités du prototype et ajoute la Mémoire', () => {
-    expect(capabilities).toHaveLength(31);
+describe('catalogue des capacités', () => {
+  it('conserve les 31 capacités précédentes et ajoute quatre accès aux connexions', () => {
+    expect(capabilities).toHaveLength(35);
   });
 
   it('utilise un identifiant unique pour chaque capacité', () => {
@@ -11,7 +11,7 @@ describe('catalogue des capacités après R2', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('préserve explicitement chaque capacité du périmètre 0.40', () => {
+  it('préserve chaque capacité du catalogue et les nouveaux accès de la 0.88', () => {
     expect(capabilities.map((capability) => capability.id).sort()).toEqual([
       'actions',
       'agent-memory',
@@ -20,6 +20,10 @@ describe('catalogue des capacités après R2', () => {
       'billing',
       'calculators',
       'calendar',
+      'connecter-agenda',
+      'connecter-gmail',
+      'connecter-odoo',
+      'connecter-outlook',
       'contacts-memory',
       'crm',
       'daily-brief',
@@ -85,7 +89,7 @@ describe('catalogue des capacités après R2', () => {
     expect(capabilities.find((capability) => capability.id === 'personalization')?.destination).toEqual({ kind: 'action', action: 'settings.open', settingsTab: 'advanced' });
   });
 
-  it('préserve la répartition fonctionnelle du prototype', () => {
+  it('range les accès de connexion dans leurs groupes fonctionnels', () => {
     const counts = Object.fromEntries(
       capabilityGroups.map((group) => [
         group.id,
@@ -94,8 +98,8 @@ describe('catalogue des capacités après R2', () => {
     );
 
     expect(counts).toEqual({
-      organize: 6,
-      business: 5,
+      organize: 9,
+      business: 6,
       create: 5,
       decide: 5,
       automate: 4,
