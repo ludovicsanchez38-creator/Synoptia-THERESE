@@ -175,8 +175,13 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
             </ul>
           )}
           <form className="space-y-3" onSubmit={lancerConnexion}>
-            <FormField label="ID d’application (client)" htmlFor="microsoft-client-id" required>
-              <Input id="microsoft-client-id" value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" />
+            <FormField
+              label="ID d’application (client)"
+              htmlFor="microsoft-client-id"
+              description="Microsoft Entra affiche cet identifiant dans Vue d’ensemble, sur la fiche de l’application inscrite pour THÉRÈSE. Pour un compte professionnel, demande-le à ton administrateur Microsoft 365. Pour Outlook.com, il faut une inscription qui accepte les comptes Microsoft personnels."
+              required
+            >
+              <Input id="microsoft-client-id" data-dialog-autofocus value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" />
             </FormField>
             <p className="text-sm text-text-muted">
               Dans le manifeste Microsoft Graph de ton application Entra, ajoute cette URI de retour à publicClient.redirectUris.

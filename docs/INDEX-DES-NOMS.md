@@ -53,6 +53,9 @@ ouvre les surfaces ci-dessus, il ne les documente pas.
 | Brief du jour | `daily-brief` |
 | Écrire un e-mail | `email` |
 | Préparer un rendez-vous | `calendar` |
+| Brancher un agenda | `connecter-agenda` |
+| Connecter Outlook | `connecter-outlook` |
+| Connecter Gmail | `connecter-gmail` |
 | Tâches | `tasks` |
 | Relances et alertes | `attention` |
 
@@ -62,6 +65,7 @@ ouvre les surfaces ci-dessus, il ne les documente pas.
 |---|---|
 | Contacts | `contacts-memory` |
 | Pipeline | `crm` |
+| Connecter Odoo | `connecter-odoo` |
 | Projets | `projects` |
 | Facturer un client | `billing` |
 | Livrables et suivi client | `deliverables` |

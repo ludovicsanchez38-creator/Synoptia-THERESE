@@ -24,7 +24,7 @@ import { Button } from '../../ui/Button';
 interface EmailSetupWizardProps {
   onComplete: () => void;
   onCancel: () => void;
-  ouvrirMicrosoft?: boolean;
+  fournisseurInitial?: 'gmail' | 'microsoft';
 }
 
 export type EmailProvider = 'gmail' | 'microsoft' | 'smtp';
@@ -37,10 +37,10 @@ export interface WizardState {
   useMcpCredentials: boolean;
 }
 
-export function EmailSetupWizard({ onComplete, onCancel, ouvrirMicrosoft = false }: EmailSetupWizardProps) {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(ouvrirMicrosoft ? 2 : 1);
+export function EmailSetupWizard({ onComplete, onCancel, fournisseurInitial }: EmailSetupWizardProps) {
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(fournisseurInitial ? 2 : 1);
   const [wizardState, setWizardState] = useState<WizardState>({
-    provider: ouvrirMicrosoft ? 'microsoft' : null,
+    provider: fournisseurInitial ?? null,
     hasProject: null,
     clientId: '',
     clientSecret: '',
@@ -188,6 +188,18 @@ export function EmailSetupWizard({ onComplete, onCancel, ouvrirMicrosoft = false
             )}
 
             {/* Gmail flow : step 2 = guide */}
+            {step === 2 && wizardState.provider === 'gmail' && wizardState.useMcpCredentials && (
+              <div key="gmail-identifiants-detectes" className="space-y-3">
+                <h3 className="text-lg font-semibold text-text">Connecter Gmail</h3>
+                <p className="text-sm text-text-muted">
+                  THÉRÈSE a trouvé tes identifiants Google. Tu peux les utiliser pour ouvrir la connexion dans ton navigateur.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="ghost" onClick={prevStep}>Retour</Button>
+                  <Button onClick={() => setStep(4)}>Utiliser les identifiants détectés</Button>
+                </div>
+              </div>
+            )}
             {step === 2 && wizardState.provider === 'gmail' && !wizardState.useMcpCredentials && (
               <GuideStep
                 key="guide"

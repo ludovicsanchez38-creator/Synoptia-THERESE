@@ -3,8 +3,8 @@
  *
  * Le manifeste référence des cartes par id (`binding: {registre: 'tiroir',
  * carte}`) ; ce test garantit que toute carte référencée existe, et que
- * chacune des 30 cartes du Centre a une destination résoluble — vue connue,
- * action du registre, scénario connu ou destination spécialisée assumée.
+ * chaque carte du Centre a une destination résoluble (vue connue, action du
+ * registre, scénario connu, connexion connue ou destination spécialisée).
  */
 import { describe, expect, it } from 'vitest';
 
@@ -14,6 +14,7 @@ import { CARTES, carteIds } from './cartes';
 import { POINTS_ENTREE } from './manifeste';
 
 const SCENARIOS_CONNUS = ['today', 'memory', 'email', 'meeting', 'invoice', 'board', 'atelier'];
+const SERVICES_CONNEXION_CONNUS = ['microsoft', 'gmail', 'agenda', 'odoo'];
 const KINDS_SPECIALISES = [
   'prompt', 'calculator', 'deliverables', 'images', 'follow-ups', 'voice',
 ];
@@ -40,6 +41,7 @@ describe('Le registre canonique des cartes', () => {
       const destinationOk = d !== undefined && (
         (d.kind === 'view' && (APP_VIEWS as readonly string[]).includes(d.view))
         || (d.kind === 'action' && actionIds.includes(d.action))
+        || (d.kind === 'connexion' && SERVICES_CONNEXION_CONNUS.includes(d.service))
         || KINDS_SPECIALISES.includes(d.kind)
         || (d.kind === 'pending' && d.reason.length > 0)
       );

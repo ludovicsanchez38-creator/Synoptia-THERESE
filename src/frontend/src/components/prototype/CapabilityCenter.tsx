@@ -55,6 +55,7 @@ export type CapabilityGroupId = 'organize' | 'business' | 'create' | 'decide' | 
 export type PrototypeScenario = 'today' | 'memory' | 'email' | 'meeting' | 'invoice' | 'board' | 'atelier';
 export type CapabilityDestination =
   | { kind: 'view'; view: AppView }
+  | { kind: 'connexion'; service: 'microsoft' | 'gmail' | 'agenda' | 'odoo' }
   | { kind: 'action'; action: DeepLinkAction; settingsTab?: SettingsTab }
   | { kind: 'prompt' }
   | { kind: 'calculator' }
@@ -150,6 +151,24 @@ export const capabilities: CapabilityItem[] = [
     prompt: 'Prépare mon prochain rendez-vous et rassemble le contexte utile.',
   },
   {
+    id: 'connecter-agenda', group: 'organize', title: 'Brancher un agenda', icon: Calendar,
+    description: 'Choisis le service qui héberge ton calendrier en ligne.',
+    features: ['Google Agenda', 'CalDAV'], keywords: ['agenda', 'calendrier', 'google calendar', 'icloud', 'nextcloud'],
+    prompt: '', destination: { kind: 'connexion', service: 'agenda' },
+  },
+  {
+    id: 'connecter-outlook', group: 'organize', title: 'Connecter Outlook', icon: Mail,
+    description: 'Branche le courrier et le calendrier de ton compte Microsoft professionnel ou personnel.',
+    features: ['Microsoft 365', 'Outlook.com'], keywords: ['outlook', 'microsoft 365', 'outlook.com', 'office 365', 'hotmail'],
+    prompt: '', destination: { kind: 'connexion', service: 'microsoft' },
+  },
+  {
+    id: 'connecter-gmail', group: 'organize', title: 'Connecter Gmail', icon: Mail,
+    description: 'Ouvre la configuration OAuth de ton compte Google.',
+    features: ['Gmail OAuth'], keywords: ['gmail', 'google workspace'],
+    prompt: '', destination: { kind: 'connexion', service: 'gmail' },
+  },
+  {
     id: 'tasks', group: 'organize', title: 'Tâches', icon: ListTodo,
     description: 'Créer, prioriser et terminer les actions issues des conversations.',
     features: ['Création', 'Priorités', 'Complétion'], keywords: ['todo', 'action', 'liste'],
@@ -173,6 +192,12 @@ export const capabilities: CapabilityItem[] = [
     description: 'Suivre prospects, activités et étapes commerciales depuis la conversation.',
     features: ['Scoring', 'Pipeline', 'Activités'], keywords: ['crm', 'prospect', 'opportunité', 'importer', 'import', 'vcf', 'csv', 'excel'],
     prompt: 'Analyse mon pipeline et indique les opportunités à faire avancer.', destination: { kind: 'view', view: 'crm' },
+  },
+  {
+    id: 'connecter-odoo', group: 'business', title: 'Connecter Odoo', icon: Plug,
+    description: 'Ouvre le Pont Odoo pour saisir l’adresse et la clé de ton serveur.',
+    features: ['Fiche client Odoo'], keywords: ['odoo', 'pont odoo', 'erp'],
+    prompt: '', destination: { kind: 'connexion', service: 'odoo' },
   },
   {
     id: 'projects', group: 'business', title: 'Projets', icon: Briefcase,

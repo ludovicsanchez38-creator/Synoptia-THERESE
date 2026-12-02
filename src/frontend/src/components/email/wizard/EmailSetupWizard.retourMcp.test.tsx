@@ -22,9 +22,18 @@ vi.mock('../../../services/api', async () => {
 });
 
 import { EmailSetupWizard } from './EmailSetupWizard';
+import { initiateEmailOAuth } from '../../../services/api';
 
 describe('EmailSetupWizard : retour arrière avec identifiants détectés (B-329)', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('attend un clic avant de lancer OAuth quand la recherche ouvre directement Gmail', async () => {
+    render(<EmailSetupWizard fournisseurInitial="gmail" onComplete={() => {}} onCancel={() => {}} />);
+    const continuer = await screen.findByRole('button', { name: 'Utiliser les identifiants détectés' });
+    expect(initiateEmailOAuth).not.toHaveBeenCalled();
+    fireEvent.click(continuer);
+    await waitFor(() => expect(initiateEmailOAuth).toHaveBeenCalledWith('mcp-id', 'mcp-secret'));
+  });
 
   it('deux retours depuis la vérification ramènent au choix du mode, jamais à un écran vide', async () => {
     render(<EmailSetupWizard onComplete={() => {}} onCancel={() => {}} />);

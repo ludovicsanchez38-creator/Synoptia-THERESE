@@ -5,7 +5,7 @@
  * Phase 1 Frontend - Email
  */
 
-import { consommerLaDemandeDeConnexionEmail } from '../../lib/demandeDeConnexionEmail';
+import { useDemandeDeConnexionEmail, type ConnexionEmail } from '../../lib/demandeDeConnexionEmail';
 import { citerPourReponse, destinatairesDeReponse } from '../../lib/reponseCourriel';
 import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { motion } from 'framer-motion';
@@ -86,7 +86,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [showAddAccount, setShowAddAccount] = useState(false);
-  const [reconnexionMicrosoft, setReconnexionMicrosoft] = useState(false);
+  const [fournisseurInitial, setFournisseurInitial] = useState<Exclude<ConnexionEmail, 'choix'>>();
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showSignatureEditor, setShowSignatureEditor] = useState(false);
   const [triMultiBoitesOuvert, setTriMultiBoitesOuvert] = useState(false);
@@ -102,9 +102,14 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   // « Configurer un compte » est remonté neuf et le focus tombait sur la page.
   const boutonConfigurerRef = useRef<HTMLButtonElement>(null);
   const rendreLeFocusAuBoutonRef = useRef(false);
-  const [showSetupWizard, setShowSetupWizard] = useState(
-    () => !standalone || consommerLaDemandeDeConnexionEmail(),
-  );
+  const [showSetupWizard, setShowSetupWizard] = useState(!standalone);
+  const demandeConnexion = useDemandeDeConnexionEmail((etat) => etat.demande);
+  useEffect(() => {
+    if (!standalone || !demandeConnexion) return;
+    useDemandeDeConnexionEmail.setState({ demande: null });
+    setFournisseurInitial(demandeConnexion === 'choix' ? undefined : demandeConnexion);
+    setShowAddAccount(true);
+  }, [standalone, demandeConnexion]);
   useEffect(() => {
     if (showSetupWizard || !rendreLeFocusAuBoutonRef.current) return;
     rendreLeFocusAuBoutonRef.current = false;
@@ -260,7 +265,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
 
   function handleAddAccountComplete() {
     setShowAddAccount(false);
-    setReconnexionMicrosoft(false);
+    setFournisseurInitial(undefined);
     setShowSetupWizard(true);
     loadAccounts();
   }
@@ -286,7 +291,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   async function handleReauthorize() {
     if (!currentAccountId || reauthing) return;
     if (accounts.find((compte) => compte.id === currentAccountId)?.provider === 'microsoft') {
-      setReconnexionMicrosoft(true);
+      setFournisseurInitial('microsoft');
       setShowAddAccount(true);
       return;
     }
@@ -640,11 +645,12 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           ) : (!isConnected && showSetupWizard) || showAddAccount ? (
             <div className="flex-1">
               <EmailSetupWizard
-                ouvrirMicrosoft={reconnexionMicrosoft}
+                key={fournisseurInitial}
+                fournisseurInitial={fournisseurInitial}
                 onComplete={handleAddAccountComplete}
                 onCancel={() => {
                   setShowAddAccount(false);
-                  setReconnexionMicrosoft(false);
+                  setFournisseurInitial(undefined);
                   setShowSetupWizard(false);
                 }}
               />
@@ -830,11 +836,12 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           ) : (!isConnected && showSetupWizard) || showAddAccount ? (
             <div className="flex-1">
               <EmailSetupWizard
-                ouvrirMicrosoft={reconnexionMicrosoft}
+                key={fournisseurInitial}
+                fournisseurInitial={fournisseurInitial}
                 onComplete={handleAddAccountComplete}
                 onCancel={() => {
                   setShowAddAccount(false);
-                  setReconnexionMicrosoft(false);
+                  setFournisseurInitial(undefined);
                   setShowSetupWizard(false);
                   if (!showAddAccount) toggleEmailPanel();
                 }}

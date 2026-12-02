@@ -81,7 +81,7 @@ export function CalDAVSection() {
           <CalendarCheck className="w-5 h-5 text-accent" />
         </div>
         <div className="flex-1">
-          <h3 className="font-medium text-text">Calendrier CalDAV</h3>
+          <h4 className="font-medium text-text">Calendrier CalDAV</h4>
           <p className="text-xs text-text-muted">
             Nextcloud, iCloud, Fastmail, cal.com, Radicale, Baikal, Synology…
           </p>

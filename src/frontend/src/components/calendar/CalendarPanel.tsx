@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useCalendarStore } from '../../stores/calendarStore';
 import { useEmailStore } from '../../stores/emailStore';
+import { usePanelStore } from '../../stores/panelStore';
 import { CalendarView } from './CalendarView';
 import { useCalqueEcheances, type OuvrirOrigineEcheance } from './CalqueEcheances';
 import { EventForm } from './EventForm';
@@ -709,6 +710,9 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
           Échéances et relances
         </Button>
       )}
+      <Button variant="ghost" size="md" onClick={() => usePanelStore.getState().openSettings('services', 'agendas')}>
+        Brancher un agenda
+      </Button>
 
       {/* L'icône de synchronisation reste rendue dans TOUS les états, y compris
           sous un bandeau qui porte « Réessayer » : c'est le geste permanent de

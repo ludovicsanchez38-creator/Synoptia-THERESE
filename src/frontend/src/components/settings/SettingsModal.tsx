@@ -207,13 +207,22 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
       sectionAmeneeRef.current = false;
       return;
     }
-    if (loading || sectionAmeneeRef.current || requestedSection !== 'facturation' || activeTab !== 'profile') return;
+    if (loading || sectionAmeneeRef.current) return;
+    const facturation = requestedSection === 'facturation' && activeTab === 'profile';
+    const agendas = requestedSection === 'agendas' && activeTab === 'services';
+    if (!facturation && !agendas) return;
     const cadre = requestAnimationFrame(() => {
-      const section = document.getElementById('settings-emetteur-title')?.closest('section');
-      if (!section) return;
+      const titre = document.getElementById(facturation ? 'settings-emetteur-title' : 'settings-agendas-title');
+      if (!titre) return;
       sectionAmeneeRef.current = true;
-      section.scrollIntoView?.({ block: 'start' });
-      section.querySelector<HTMLElement>('input, textarea, select')?.focus();
+      if (facturation) {
+        const section = titre.closest('section');
+        section?.scrollIntoView?.({ block: 'start' });
+        section?.querySelector<HTMLElement>('input, textarea, select')?.focus();
+      } else {
+        titre.scrollIntoView?.({ block: 'start' });
+        titre.focus({ preventScroll: true });
+      }
     });
     return () => cancelAnimationFrame(cadre);
   }, [isOpen, loading, requestedSection, activeTab]);
