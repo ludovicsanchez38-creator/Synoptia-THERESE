@@ -394,7 +394,7 @@ def decoder_requete(line: str) -> dict[str, Any] | None:
         logger.warning("JSON invalide reçu par le pont MCP")
         return None
     if not isinstance(request, dict):
-        logger.warning("Requête JSON-RPC ignorée (pas un objet): %s", line[:200])
+        logger.warning("Requête JSON-RPC ignorée (pas un objet)")
         return None
     return request
 
