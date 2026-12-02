@@ -16,7 +16,7 @@
 
 Cette bêta te permet d’essayer les fonctionnalités en cours de finition et de signaler les problèmes rencontrés.
 
-En 0.87, tu peux choisir l’adresse qui répond à un courriel, ajouter une invitation reçue à ton agenda local, transformer le plan d’une conversation en document et consulter une fiche Odoo. Les gestes sont détaillés dans les sections **Chat IA** et **Espace de travail**.
+En 0.88, recherche Outlook ou Odoo par son nom pour ouvrir la connexion, retrouve les courriels à suivre dans **En attente**, et utilise le clavier pour dicter ou écouter dans le chat. Les sections **Chat IA** et **Espace de travail** détaillent ces gestes.
 
 ---
 
@@ -178,6 +178,8 @@ Dans **Paramètres > Sécurité et confidentialité > THÉRÈSE Bot**, ouvre **G
 Pour brancher Hermes, sélectionne les droits nécessaires et coche **Séparer les jetons de lecture et d’écriture pour Hermes**. Dans le README du dépôt, la notice **Brancher son agent** décrit un premier essai sur une fiche fictive. Le guichet enregistre la note après ton accord dans la salle.
 
 Dans **Paramètres > Sécurité et confidentialité > Réglages par Hermes**, relis le modèle du chat ou le moteur d’images proposé, applique-le une fois ou autorise Hermes à reprendre ce choix. Le même panneau permet d’annuler un changement et de révoquer la délégation. Si une clé est requise, saisis-la dans THÉRÈSE. Le Studio Images déjà ouvert reprend le moteur par défaut après la fermeture d’une confirmation en cours et conserve ton choix manuel tant qu’il reste disponible.
+
+Le relais de réglages exige un système Unix sur le poste qui exécute THÉRÈSE et Hermes. Le pilote a été essayé sous Linux. Sur Windows, effectue ces changements directement dans les Paramètres de THÉRÈSE.
 
 Retrouve les notes au jour de l’échange dans l’historique des fiches, les tâches dans **Tâches** et les brouillons modifiables dans **Mémoire > Brouillons en cours**. Le journal de Mémoire trace les créations. Le même panneau permet de renouveler les jetons ou de révoquer l’accès. Après une restauration réussie, autorise le Bot à nouveau.
 
