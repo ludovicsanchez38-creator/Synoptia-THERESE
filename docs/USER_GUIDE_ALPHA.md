@@ -104,6 +104,8 @@ Pour utiliser Claude, choisis **Anthropic**, copie le code d’accès de ton com
 
 Dans le chat, saisis **/crm** et valide la suggestion pour ouvrir le Pipeline sans appel à l’IA. Dans un chat rattaché à un projet, demande « Liste les documents indexés de ce projet » pour connaître le total et voir un aperçu de ses fichiers. Un fichier joint à un échange peut être transmis au modèle sous forme d’extrait.
 
+Quand tu demandes de créer un contact puis une tâche liée, confirme le contact, puis relis et confirme la tâche.
+
 Dès que deux demandes ou plus sont chargées dans la conversation, ouvre **Plan** pour revenir à l’une d’elles. **Charger les messages plus anciens** ajoute les repères précédents.
 
 Dans une conversation enregistrée, ouvre **Plan**, puis choisis **Exporter dans Documents**. Le document contient une section par demande, dans l’ordre du fil, y compris pour les demandes anciennes. Le titre de chaque section reprend le début de la demande. Clique sur **Ouvrir dans Documents** pour modifier la trame.
