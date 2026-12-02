@@ -11,8 +11,8 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-router = APIRouter(prefix=f"{PREFIXE_BOT}/reglages", tags=["Réglages par un agent"])
-gestion = APIRouter(prefix=f"{GESTION_BOT}/reglages", tags=["Réglages par un agent"])
+router = APIRouter(prefix=f"{PREFIXE_BOT}/reglages", tags=["Paramètres par un agent"])
+gestion = APIRouter(prefix=f"{GESTION_BOT}/reglages", tags=["Paramètres par un agent"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 
