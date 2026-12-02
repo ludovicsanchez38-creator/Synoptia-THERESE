@@ -106,6 +106,7 @@ def test_rotation_et_revocation_du_jeton(bot, tmp_path):
     acces_persistes = (tmp_path / "integration-bot.json").read_text(encoding="utf-8")
     assert premier["X-Therese-Token"] not in acces_persistes
     assert second["X-Therese-Token"] not in acces_persistes
+    assert "empreinte_lecture" not in acces_persistes
     assert "jeton" not in bot.get(GESTION, headers=BUREAU).json()
     assert bot.delete(GESTION, headers=BUREAU).status_code == 200
     assert bot.get(f"{CONTACTS}/c-01", headers=second).status_code == 401
@@ -138,6 +139,59 @@ def test_recherche_refusee_sans_refleter_la_saisie(bot, params):
 
 TACHE = {"contact_id": "c-01", "titre": "Proposer un créneau", "echeance": "2026-12-03"}
 CLE = {"Idempotency-Key": "geste-fictif-123456"}
+
+
+def test_hermes_separe_lecture_et_ecriture_et_conserve_le_recu(bot, tmp_path):
+    demande = {"portees": ["contacts:lire", "taches:creer"], "separer_jetons": True}
+    reponse = bot.post(GESTION, headers=BUREAU, json=demande)
+    assert reponse.status_code == 201
+    assert reponse.headers["Cache-Control"] == "no-store"
+    acces = reponse.json()
+    lecture = {"X-Therese-Token": acces["jeton_lecture"]}
+    ecriture = {"X-Therese-Token": acces["jeton"]}
+    assert lecture != ecriture
+    assert bot.get(f"{CONTACTS}/c-01", headers=lecture).status_code == 200
+    assert bot.get(f"{CONTACTS}/c-01", headers=ecriture).status_code == 403
+    assert bot.post(TACHES, headers={**lecture, **CLE}, json=TACHE).status_code == 403
+    for jeton in (lecture, ecriture):
+        assert bot.get(GESTION, headers=jeton).status_code == 401
+        assert bot.get("/api/config/llm", headers=jeton).status_code == 401
+
+    creation = bot.post(TACHES, headers={**ecriture, **CLE}, json=TACHE)
+    assert creation.status_code == 201
+    etat = bot.get(GESTION, headers=BUREAU).json()
+    assert etat["jetons_separes"] is True
+    assert "jeton_lecture" not in etat and "jeton" not in etat
+    stockage = (tmp_path / "integration-bot.json").read_text(encoding="utf-8")
+    assert not any(jeton["X-Therese-Token"] in stockage for jeton in (lecture, ecriture))
+
+    rotation = bot.post(f"{GESTION}/renouveler", headers=BUREAU)
+    assert rotation.status_code == 200
+    assert rotation.headers["Cache-Control"] == "no-store"
+    nouveaux = rotation.json()
+    assert nouveaux["id"] == acces["id"]
+    assert bot.get(f"{CONTACTS}/c-01", headers=lecture).status_code == 401
+    assert bot.post(TACHES, headers={**ecriture, **CLE}, json=TACHE).status_code == 401
+
+    lecture = {"X-Therese-Token": nouveaux["jeton_lecture"]}
+    ecriture = {"X-Therese-Token": nouveaux["jeton"]}
+    assert bot.get(f"{CONTACTS}/c-01", headers=lecture).status_code == 200
+    rejoue = bot.post(TACHES, headers={**ecriture, **CLE}, json=TACHE)
+    assert rejoue.status_code == 200
+    assert rejoue.json() == creation.json()
+    assert len(bot.get("/api/tasks/", headers=BUREAU).json()) == 1
+    assert bot.delete(GESTION, headers=BUREAU).status_code == 200
+    assert bot.get(f"{CONTACTS}/c-01", headers=lecture).status_code == 401
+    assert bot.post(TACHES, headers={**ecriture, **CLE}, json=TACHE).status_code == 401
+
+
+@pytest.mark.parametrize("portees", [["contacts:lire"], ["taches:creer"]])
+def test_hermes_exige_les_deux_familles_pour_separer_les_jetons(bot, portees):
+    demande = {"portees": portees, "separer_jetons": True}
+    reponse = bot.post(GESTION, headers=BUREAU, json=demande)
+    assert reponse.status_code == 422
+    assert reponse.json()["message"] == "Choisis au moins un accès de lecture et un accès d’écriture."
+    assert bot.get(GESTION, headers=BUREAU).json()["actif"] is False
 
 
 def test_tache_recue_une_fois_apres_rotation_et_visible_dans_le_journal(bot):

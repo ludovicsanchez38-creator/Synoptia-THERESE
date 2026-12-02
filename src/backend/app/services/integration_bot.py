@@ -22,6 +22,7 @@ PREFIXE_BOT = "/api/bot/v1"
 GESTION_BOT = "/api/config/integration-bot"
 ENTETE_JETON = "X-Therese-Token"
 PorteeBot = Literal["contacts:lire", "taches:creer", "agenda:lire", "brouillons:creer", "notes:creer"]
+PORTEES_LECTURE: frozenset[PorteeBot] = frozenset({"contacts:lire", "agenda:lire"})
 FICHIER_INTEGRATION = "integration-bot.json"
 _ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 
@@ -67,6 +68,7 @@ class IntegrationBot(BaseModel):
     portees: list[PorteeBot]
     calendriers: list[str] = Field(default_factory=list)
     empreinte: str | None
+    empreinte_lecture: str | None = None
 
 
 async def lire_identifiant_profil(session: AsyncSession) -> str | None:
@@ -112,7 +114,8 @@ def _ecrire_integration(chemin: Path, contenu: bytes) -> None:
 
 
 def enregistrer_integration(integration: IntegrationBot) -> None:
-    _ecrire_integration(_chemin_integration(), integration.model_dump_json().encode("utf-8"))
+    champs_omis = {"empreinte_lecture"} if integration.empreinte_lecture is None else None
+    _ecrire_integration(_chemin_integration(), integration.model_dump_json(exclude=champs_omis).encode("utf-8"))
 
 
 def invalider_integration_apres_perte_des_recus(dossier: Path) -> bytes | None:
@@ -125,7 +128,7 @@ def invalider_integration_apres_perte_des_recus(dossier: Path) -> bytes | None:
     except OSError:
         raise ErreurBot(503, "BOT_INDISPONIBLE", "Le stockage du pont Bot est indisponible.") from None
     invalidee = IntegrationBot(id=str(uuid4()), profil_id="", empreinte=None, portees=[])
-    _ecrire_integration(chemin, invalidee.model_dump_json().encode("utf-8"))
+    _ecrire_integration(chemin, invalidee.model_dump_json(exclude={"empreinte_lecture"}).encode("utf-8"))
     return etat
 
 
@@ -137,6 +140,7 @@ def retablir_integration_apres_retour(dossier: Path, etat: bytes) -> None:
 def delivrer_jeton(
     profil_id: str, existante: IntegrationBot | None, portees: list[PorteeBot],
     calendriers: tuple[str, ...] = (),
+    *, jeton_lecture: str | None = None,
 ) -> tuple[IntegrationBot, str]:
     jeton = secrets.token_urlsafe(32)
     integration = IntegrationBot(
@@ -145,6 +149,7 @@ def delivrer_jeton(
         portees=list(dict.fromkeys(portees)),
         calendriers=list(dict.fromkeys(calendriers)),
         empreinte=sha256(jeton.encode("ascii")).hexdigest(),
+        empreinte_lecture=sha256(jeton_lecture.encode("ascii")).hexdigest() if jeton_lecture else None,
     )
     enregistrer_integration(integration)
     return integration, jeton
@@ -157,11 +162,16 @@ async def authentifier_bot(
     integration = None
     if len(jetons) == 1 and re.fullmatch(r"[a-zA-Z0-9_-]{43}", jetons[0]):
         integration = lire_integration(await lire_identifiant_profil(session))
-        if integration and integration.empreinte and secrets.compare_digest(
-            integration.empreinte, sha256(jetons[0].encode("ascii")).hexdigest(),
-        ):
-            if portee not in integration.portees:
-                raise ErreurBot(403, "PORTEE_MANQUANTE", "Ce geste ne fait pas partie des accès du jeton.")
-            return integration
+        if integration and integration.empreinte:
+            empreinte = sha256(jetons[0].encode("ascii")).hexdigest()
+            est_jeton_principal = secrets.compare_digest(integration.empreinte, empreinte)
+            est_jeton_lecture = bool(
+                integration.empreinte_lecture and secrets.compare_digest(integration.empreinte_lecture, empreinte)
+            )
+            if est_jeton_principal or est_jeton_lecture:
+                meme_famille = est_jeton_lecture == (portee in PORTEES_LECTURE)
+                if portee not in integration.portees or (integration.empreinte_lecture and not meme_famille):
+                    raise ErreurBot(403, "PORTEE_MANQUANTE", "Ce geste ne fait pas partie des accès du jeton.")
+                return integration
 
     raise ErreurBot(401, "JETON_INVALIDE", "Le jeton d’intégration est absent, invalide ou révoqué.")

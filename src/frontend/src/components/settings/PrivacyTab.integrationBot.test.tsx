@@ -54,6 +54,32 @@ it('demande un accord distinct pour la création de tâches', async () => {
   expect(screen.getByText('Créer des tâches')).toBeVisible();
 });
 
+it('remet les deux jetons Hermes dans des champs distincts et les masque ensemble', async () => {
+  const acces = { actif: true, portees: ['contacts:lire', 'notes:creer'], jetons_separes: true };
+  vi.mocked(request)
+    .mockResolvedValueOnce({ actif: false, portees: [] })
+    .mockResolvedValueOnce({ ...acces, jeton: 'ecriture-fictive', jeton_lecture: 'lecture-fictive' })
+    .mockResolvedValueOnce({ ...acces, jeton: 'nouvelle-ecriture', jeton_lecture: 'nouvelle-lecture' });
+  render(<PrivacyTab />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Gérer l’accès du Bot' }));
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Créer des notes datées sur les fiches' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Séparer les jetons de lecture et d’écriture pour Hermes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Autoriser les accès sélectionnés' }));
+  expect(request).toHaveBeenLastCalledWith('/api/config/integration-bot', {
+    method: 'POST', body: JSON.stringify({ portees: ['contacts:lire', 'notes:creer'], separer_jetons: true }),
+  });
+  expect(await screen.findByLabelText('Jeton de lecture')).toHaveValue('lecture-fictive');
+  expect(screen.getByLabelText('Jeton d’écriture')).toHaveValue('ecriture-fictive');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Masquer les jetons' }));
+  expect(screen.queryByLabelText('Jeton de lecture')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Jeton d’écriture')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Renouveler les jetons' }));
+  expect(await screen.findByLabelText('Jeton de lecture')).toHaveValue('nouvelle-lecture');
+  expect(screen.getByLabelText('Jeton d’écriture')).toHaveValue('nouvelle-ecriture');
+});
+
 it('autorise uniquement le calendrier sélectionné depuis Confidentialité', async () => {
   vi.mocked(request)
     .mockResolvedValueOnce({ actif: false, portees: [] })
