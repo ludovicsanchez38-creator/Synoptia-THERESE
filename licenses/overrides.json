@@ -1678,6 +1678,16 @@
     ],
     "reason": "Texte absent de l’archive verrouillée ; notice du dépôt amont, contenu vérifié par SHA256."
   },
+  "npm:@humanfs/types@0.15.0": {
+    "license": "Apache-2.0",
+    "notices": [
+      {
+        "integrity": "sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "url": "https://raw.githubusercontent.com/humanwhocodes/humanfs/85069f193cbacc371c3beb649ce746f8c5a493be/packages/core/LICENSE"
+      }
+    ],
+    "reason": "Le tarball de types ne contient pas la licence Apache-2.0 annoncée. Texte du monorepo au commit gitHead publié pour ce paquet, identique à la licence de l’archive @humanfs/core@0.19.2."
+  },
   "npm:@rollup/rollup-android-arm-eabi@4.55.3": {
     "license": "MIT",
     "notices": [
