@@ -48,6 +48,12 @@ def capacites_outils(tool_names: list[str]) -> str:
         capabilities += "- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda.\n"
     if "create_task" in tool_names:
         capabilities += "- **create_task** : Préparer une tâche à confirmer ; ne pas la remplacer par un rendez-vous.\n"
+        if "create_contact" in tool_names:
+            capabilities += (
+                "  Si l’utilisateur demande aussi une tâche liée au contact à créer, prépare les deux outils. "
+                "Pour create_task, passe lier_au_contact_en_attente=true et omets contact_id. "
+                "L’application présentera la tâche après l’accord sur le contact.\n"
+            )
     if "create_invoice" in tool_names:
         capabilities += "- **create_invoice** : Préparer un brouillon de facture ou de devis dans le module Devis et factures, à confirmer. Aucune émission ni envoi.\n"
     if "search_invoices" in tool_names:

@@ -4,12 +4,28 @@ Aucun transport HTTP : même validation, calculs et transactions que les modules
 Les mutations sont appelées uniquement par le portillon de confirmation du chat.
 """
 import json
+from datetime import datetime
 from typing import Any
 
 from app.models.schemas import CreateInvoiceRequest, CreateTaskRequest
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+CHAMPS_TACHE = {'title', 'description', 'priority', 'due_date', 'contact_id'}
+
+
+def arguments_tache_apres_contact(arguments: dict[str, Any]) -> dict[str, Any] | None:
+    """Prépare un brouillon dont le rattachement viendra du reçu du contact."""
+    if arguments.get('lier_au_contact_en_attente') is not True or arguments.get('contact_id') is not None:
+        return None
+    try:
+        demande = CreateTaskRequest.model_validate({k: v for k, v in arguments.items() if k in CHAMPS_TACHE})
+        if demande.due_date:
+            datetime.fromisoformat(demande.due_date.replace('Z', ''))
+    except ValueError:
+        return None
+    return dict(demande.model_dump(include=CHAMPS_TACHE, exclude_unset=True, exclude_none=True))
 
 
 def _outil(nom: str, description: str, proprietes: dict[str, Any], requis: list[str]) -> dict[str, Any]:
@@ -29,6 +45,10 @@ OUTILS_METIER = [
         'due_date': {'type': 'string', 'description': 'Échéance ISO 8601 si demandée.'},
         'priority': {'type': 'string', 'enum': ['low', 'medium', 'high', 'urgent']},
         'contact_id': {'type': 'string'},
+        'lier_au_contact_en_attente': {'type': 'boolean', 'description': (
+            'Vrai uniquement si la tâche demandée concerne le contact en cours de création dans ce tour. '
+            'Dans ce cas, omets contact_id : la carte de la tâche suivra l’accord sur le contact.'
+        )},
     }, ['title']),
     _outil('create_invoice', 'Préparer un BROUILLON de facture ou de devis dans Devis et factures, jamais un document Word/Excel. Demander le client ou les montants manquants. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
         'contact_id': {'type': 'string', 'description': 'Identifiant obtenu avec read_contact.'},
@@ -62,7 +82,7 @@ async def executer_outil_metier(
             return json.dumps({'tasks': [t.model_dump() for t in lignes], 'limit': 200}, ensure_ascii=False)
         if nom == 'create_task':
             demande = CreateTaskRequest.model_validate({
-                **{k: v for k, v in arguments.items() if k in {'title', 'description', 'priority', 'due_date', 'contact_id'}},
+                **{k: v for k, v in arguments.items() if k in CHAMPS_TACHE},
                 'project_id': project_id,
             })
             tache = await tasks.create_task(demande, session)

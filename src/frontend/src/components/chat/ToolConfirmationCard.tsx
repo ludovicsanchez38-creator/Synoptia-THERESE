@@ -125,6 +125,7 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   due_date: 'Échéance',
   priority: 'Priorité',
   contact_id: 'Client',
+  contact_name: 'Contact',
   document_type: 'Type de document',
   currency: 'Devise',
   tva_applicable: 'TVA applicable',
@@ -221,6 +222,7 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
     try {
       const response = await confirmTool(confirmation.confirmation_id, approved);
       if (approved) {
+        if (response.confirmation) useToolConfirmationStore.getState().add(response.confirmation);
         if (toolName === 'create_contact') {
           void useContactsStore.getState().fetchContacts().catch(() => undefined);
         }

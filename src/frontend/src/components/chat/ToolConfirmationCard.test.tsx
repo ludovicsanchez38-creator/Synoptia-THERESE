@@ -88,6 +88,33 @@ describe('ToolConfirmationCard (US-002)', () => {
     await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('rdv-1', true));
   });
 
+  it('demande un second accord pour la tâche proposée après le contact', async () => {
+    vi.mocked(confirmTool)
+      .mockResolvedValueOnce({
+        status: 'executed', tool_name: 'create_contact', result: 'Contact créé.',
+        confirmation: {
+          confirmation_id: 'tache-1', tool_name: 'create_task',
+          arguments: { title: 'Rappeler Jeanne', contact_name: 'Jeanne Martin' },
+        },
+      })
+      .mockResolvedValueOnce({ status: 'executed', tool_name: 'create_task', result: 'Tâche créée.' });
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'contact-1', tool_name: 'create_contact', arguments: { first_name: 'Jeanne' },
+    });
+    render(<ToolConfirmationCard />);
+
+    expect(screen.queryByText('Confirmer la création de la tâche')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer' }));
+    expect(await screen.findByText('Confirmer la création de la tâche')).toBeVisible();
+    expect(screen.getByText(/^Contact\s*:/)).toBeVisible();
+    expect(screen.getByText('Jeanne Martin')).toBeVisible();
+    expect(confirmTool).toHaveBeenCalledExactlyOnceWith('contact-1', true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer' }));
+    await waitFor(() => expect(screen.queryByTestId('tool-confirmation')).toBeNull());
+    expect(confirmTool).toHaveBeenNthCalledWith(2, 'tache-1', true);
+  });
+
   it("n'emprunte pas le titre d'un e-mail pour un outil sortant quelconque", () => {
     // Passe 4 : web_search, create_contact, MCP. La carte ne connaissait
     // que deux formes ; tout le reste s'affichait « Confirmer l'envoi de

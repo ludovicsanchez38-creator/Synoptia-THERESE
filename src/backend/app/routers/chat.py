@@ -65,6 +65,7 @@ from app.services.llm import (
 )
 from app.services.mcp_service import get_mcp_service
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
+from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
 from app.services.provenance_documents import (
@@ -73,6 +74,7 @@ from app.services.provenance_documents import (
     filtrer_historique,
     marque_reponse,
     memoriser_provenance,
+    origine_contexte,
     reprendre_messages_differes,
 )
 from app.services.providers.base import (
@@ -99,6 +101,7 @@ from app.services.tool_confirmations import (
     register_pending,
     requires_confirmation,
 )
+from app.services.tool_selection import domaines_demandes
 from app.services.web_search import (
     execute_browser_action,
     execute_web_search,
@@ -3912,7 +3915,6 @@ async def _do_stream_response(
         return
     if tableur_a_confirmer and not _annulation_observee():
         from app.services.marquage_ia import provenance_ia
-        from app.services.provenance_documents import origine_contexte
 
         config_effective = context.config_effective or llm_service.config
         arguments = {
@@ -4125,6 +4127,9 @@ def _mention_agenda_sans_lecture(message: str, reponse: str) -> str:
     return "\n\nJe n'ai pas consulté ton agenda pour cette réponse : ces rendez-vous ne viennent pas de lui."
 
 
+_ATTENTE_CONFIRMATION = "en attente de confirmation utilisateur"
+
+
 def _fallback_from_tool_outcomes(
     tool_outcomes: list[tuple[str, str, bool]],
 ) -> str | None:
@@ -4147,6 +4152,12 @@ def _fallback_from_tool_outcomes(
             f"trouvé en consultant tes données :\n\n{text}"
         )
 
+    if tool_outcomes and all(
+        not erreur and _ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes
+    ):
+        if len(tool_outcomes) == 1:
+            return "Une action attend ta confirmation. Consulte la carte pour décider."
+        return "Des actions attendent ta confirmation. Consulte les cartes pour décider."
     if tool_outcomes:
         return (
             "Je n'ai pas réussi à formuler de réponse à partir des outils "
@@ -4312,6 +4323,29 @@ async def _execute_tools_and_continue(
     noms_offerts = {
         t.get("function", {}).get("name") for t in (tools or []) if t.get("type") == "function"
     }
+    peut_preparer_tache = (
+        {"create_contact", "create_task"} <= noms_offerts
+        and tool_names.count("create_contact") == 1
+        and set(tool_names) <= {"create_contact", "create_task"}
+        and origine_contexte(context) == "sans_document"
+        and ("create_task" in tool_names or "taches" in domaines_demandes(context.messages[-1:]))
+    )
+    contact_differe: dict[str, Any] | None = None
+    appels_tache_liee: list[ToolCall] = []
+
+    def evenement_confirmation(
+        nom: str, arguments: dict[str, Any], *, arguments_publics: dict[str, Any] | None = None,
+        tache: dict[str, Any] | None = None,
+    ) -> str:
+        identifiant = register_pending(
+            nom, arguments, conversation_id, public_arguments=arguments_publics, tache_apres_contact=tache,
+        )
+        carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
+                            confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": arguments})
+        return f"data: {json.dumps(carte.model_dump())}\n\n"
+
+    def annulation_observee() -> bool:
+        return contexte.annulation_observee() if contexte is not None else _is_cancelled(conversation_id)
 
     result: _ResultatOutil
     for tc in allowed_calls:
@@ -4329,11 +4363,7 @@ async def _execute_tools_and_continue(
         #
         # La garde est en TÊTE de boucle : un seul endroit couvre tous les
         # chemins d'exécution (web, navigateur, mémoire, workspace, MCP).
-        if (
-            contexte.annulation_observee()
-            if contexte is not None
-            else _is_cancelled(conversation_id)
-        ):
+        if annulation_observee():
             logger.info("Annulation demandée : les outils restants ne sont pas exécutés")
             return
 
@@ -4345,6 +4375,17 @@ async def _execute_tools_and_continue(
                 is_error=True,
             ))
             exec_records.append((tc.name, "outil non proposé pour ce tour", True))
+            continue
+
+        if tc.name == "create_task" and tc.arguments.get("lier_au_contact_en_attente") is True:
+            valide = peut_preparer_tache and arguments_tache_apres_contact(tc.arguments) is not None
+            if valide:
+                appels_tache_liee.append(tc)
+            tool_results.append(ToolResult(
+                tool_call_id=tc.id, is_error=not valide,
+                result=("La tâche pourra être proposée après l’accord sur le contact. Elle n’a pas été créée."
+                        if valide else "Impossible de rattacher cette tâche à un contact en attente dans ce tour."),
+            ))
             continue
 
         # US-002 : les outils sensibles (envoi de mail) ne s'exécutent jamais
@@ -4365,12 +4406,13 @@ async def _execute_tools_and_continue(
                 arguments_publics = canoniser_pour_connecteur(tc.name, dict(tc.arguments), schema_outil)
             pending_arguments = (dict(arguments_publics) if arguments_publics is not None
                                  else canoniser_arguments(tc.name, dict(tc.arguments)))
+            if tc.name == "create_contact":
+                pending_arguments.pop("_tache_apres_contact", None)
             # Les arguments générés peuvent eux-mêmes citer le contexte.
             # La confirmation d'un outil n'accorde aucune finalité IA.
             # Tour 7 : trois niveaux. « inconnue » (ancien message, ancienne
             # fiche) se distingue d'un document avéré ; un contexte illisible
             # compte comme documentaire.
-            from app.services.provenance_documents import origine_contexte
             messages_differes = getattr(context, 'messages', None)
             pending_arguments['_provenance_documents'] = origine_contexte(context)
             outil_base = tc.name.split("__", 1)[-1]
@@ -4423,9 +4465,7 @@ async def _execute_tools_and_continue(
                     ),
                     is_error=False,
                 ))
-                exec_records.append(
-                    (tc.name, "déjà en attente de confirmation utilisateur", False)
-                )
+                exec_records.append((tc.name, f"déjà {_ATTENTE_CONFIRMATION}", False))
                 continue
             if empreinte is not None:
                 empreintes_en_attente.add(empreinte)
@@ -4436,30 +4476,27 @@ async def _execute_tools_and_continue(
                 pending_arguments["_web_messages"] = copier_messages_differes(
                     messages_differes if isinstance(messages_differes, list) else []
                 )
-            confirmation_id = register_pending(
-                tc.name, pending_arguments, conversation_id=conversation_id,
-                public_arguments=arguments_publics,
-            )
-            confirm_chunk = StreamChunk(
-                type="confirmation_required",
-                conversation_id=conversation_id,
-                tool_name=tc.name,
-                confirmation={
-                    "confirmation_id": confirmation_id,
-                    "tool_name": tc.name,
-                    "arguments": pending_arguments,
-                },
-            )
-            yield f"data: {json.dumps(confirm_chunk.model_dump())}\n\n"
+            consigne_tache = ""
+            if tc.name == "create_contact" and peut_preparer_tache:
+                # La carte ne devient validable qu'une fois le brouillon de la suite connu.
+                contact_differe = pending_arguments
+                if not any(a.name == "create_task" for a in allowed_calls):
+                    consigne_tache = (
+                        " Si l’utilisateur a demandé une tâche liée à ce contact, prépare maintenant create_task "
+                        "avec lier_au_contact_en_attente=true et sans contact_id. "
+                        "Ne demande pas à nouveau la création du contact."
+                    )
+            else:
+                yield evenement_confirmation(tc.name, pending_arguments, arguments_publics=arguments_publics)
             tool_results.append(ToolResult(
                 tool_call_id=tc.id,
                 result=(
                     "Action préparée et en attente de validation de l'utilisateur. "
-                    "NE PAS la considérer comme exécutée : l'utilisateur doit confirmer."
+                    "NE PAS la considérer comme exécutée : l'utilisateur doit confirmer." + consigne_tache
                 ),
                 is_error=False,
             ))
-            exec_records.append((tc.name, "en attente de confirmation utilisateur", False))
+            exec_records.append((tc.name, _ATTENTE_CONFIRMATION, False))
             continue
 
         logger.info(
@@ -4528,7 +4565,6 @@ async def _execute_tools_and_continue(
             from types import SimpleNamespace
 
             from app.services.memory_card_tools import executer_outil, texte_resultat
-            from app.services.provenance_documents import origine_contexte
             perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
             # Tour 10 : trois niveaux ; une fiche écrite pendant un tour
             # seulement incertain reste « inconnue », donc attestable.
@@ -4718,11 +4754,7 @@ async def _execute_tools_and_continue(
     # 0.46 : la garde POST-outils. Celle en tête de boucle couvre chaque
     # outil suivant ; celle-ci empêche de relancer un TOUR DE MODÈLE entier
     # alors que l'utilisateur vient d'arrêter pendant le dernier outil.
-    if (
-        contexte.annulation_observee()
-        if contexte is not None
-        else _is_cancelled(conversation_id)
-    ):
+    if annulation_observee():
         logger.info("Annulation demandée : pas de nouveau tour après les outils")
         return
 
@@ -4767,6 +4799,8 @@ async def _execute_tools_and_continue(
         ),
     )
     if not verdict_suite["allowed"]:
+        if contact_differe is not None:
+            yield evenement_confirmation("create_contact", contact_differe)
         if echec_suite is not None:
             echec_suite["refus"] = True
         yield (
@@ -4820,6 +4854,17 @@ async def _execute_tools_and_continue(
                 new_assistant_brut = event.assistant_content_brut
 
         elif event.type == "done":
+            if contact_differe is not None:
+                if annulation_observee():
+                    return
+                if not appels_tache_liee and event.stop_reason in ("tool_calls", "tool_use"):
+                    appels_tache_liee = [a for a in new_tool_calls if a.name == "create_task"
+                                         and a.arguments.get("lier_au_contact_en_attente") is True]
+                tache = None
+                if len(appels_tache_liee) == 1 and origine_contexte(context) == "sans_document":
+                    tache = arguments_tache_apres_contact(appels_tache_liee[0].arguments)
+                yield evenement_confirmation("create_contact", contact_differe, tache=tache)
+                contact_differe = None
             if texte_en_attente:
                 continued_content += texte_en_attente
                 data = StreamChunk(type="text", content=texte_en_attente, conversation_id=conversation_id)
@@ -4909,6 +4954,9 @@ async def _execute_tools_and_continue(
                     )
 
         elif event.type == "error":
+            if contact_differe is not None and not annulation_observee():
+                yield evenement_confirmation("create_contact", contact_differe)
+                contact_differe = None
             # B-1181 : même traduction qu'au premier tour (B-1155).
             error_data = StreamChunk(
                 type="error",
@@ -4918,6 +4966,9 @@ async def _execute_tools_and_continue(
                 conversation_id=conversation_id,
             )
             yield f"data: {json.dumps(error_data.model_dump())}\n\n"
+
+    if contact_differe is not None and not annulation_observee():
+        yield evenement_confirmation("create_contact", contact_differe)
 
 
 # ============================================================
@@ -5008,6 +5059,27 @@ class ConfirmToolRequest(BaseModel):
 
     confirmation_id: str
     approved: bool
+
+
+def _confirmation_tache_apres_contact(
+    tache: dict[str, Any], resultat: str, conversation_id: str | None,
+) -> dict[str, Any] | None:
+    try:
+        recu = json.loads(resultat)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(recu, dict) or recu.get("success") is not True or recu.get("error"):
+        return None
+    contact_id = recu.get("contact_id")
+    nom = recu.get("display_name")
+    if not isinstance(contact_id, str) or not contact_id or not isinstance(nom, str) or not nom:
+        return None
+    arguments = {**tache, "contact_id": contact_id, "_provenance_documents": "sans_document"}
+    return {
+        "confirmation_id": register_pending("create_task", arguments, conversation_id),
+        "tool_name": "create_task",
+        "arguments": {**tache, "contact_name": nom},
+    }
 
 
 @router.post("/confirm-tool")
@@ -5161,14 +5233,17 @@ async def _executer_action_confirmee(
         result = texte_du_document_pour_l_ecran(result)
     from app.services.tool_confirmations import resultat_pour_l_ecran
 
-    result = resultat_pour_l_ecran(tool_name, result)
     payload: dict[str, Any] = {
         "status": "executed",
         "tool_name": tool_name,
-        "result": result,
+        "result": resultat_pour_l_ecran(tool_name, result),
     }
     if fichiers:
         payload["skill_files"] = fichiers
+    if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):
+        suite = _confirmation_tache_apres_contact(tache, result, conversation_id)
+        if suite is not None:
+            payload["confirmation"] = suite
     return payload
 
 

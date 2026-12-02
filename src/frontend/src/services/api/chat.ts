@@ -8,6 +8,7 @@ import { notifyMemoryChange } from './memoryCards';
 
 import { API_BASE, apiFetch, request, ApiError } from './core';
 import type { MessageSkillFile } from '../../stores/chatStore';
+import type { PendingConfirmation } from '../../stores/toolConfirmationStore';
 
 // Types
 export interface ChatMessage {
@@ -412,6 +413,7 @@ export interface ConfirmToolResponse {
   tool_name: string;
   result?: string;
   skill_files?: MessageSkillFile[];
+  confirmation?: PendingConfirmation;
 }
 
 // US-002 : valide (ou annule) une action sensible mise en attente (ex. send_email).

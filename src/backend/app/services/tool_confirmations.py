@@ -101,6 +101,7 @@ class ArgumentsConfirmes(dict[str, Any]):
 def register_pending(
     tool_name: str, arguments: dict[str, Any], conversation_id: str | None = None,
     *, public_arguments: dict[str, Any] | None = None,
+    tache_apres_contact: dict[str, Any] | None = None,
 ) -> str:
     """Enregistre une action en attente et renvoie son identifiant.
 
@@ -113,6 +114,10 @@ def register_pending(
     confirmation_id = uuid.uuid4().hex
     copie = (ArgumentsConfirmes(arguments, public_arguments)
              if public_arguments is not None else deepcopy(arguments))
+    if tool_name == "create_contact":
+        copie.pop("_tache_apres_contact", None)
+        if tache_apres_contact is not None:
+            copie["_tache_apres_contact"] = deepcopy(tache_apres_contact)
     _pending[confirmation_id] = (tool_name, copie, conversation_id)
     return confirmation_id
 
