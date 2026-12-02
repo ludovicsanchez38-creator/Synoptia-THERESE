@@ -1251,6 +1251,10 @@ def generation_des_donnees() -> int:
     return _GENERATION_DONNEES
 
 
+def ecritures_de_fond_suspendues() -> bool:
+    return _CREATIONS_SUSPENDUES > 0
+
+
 @contextlib.asynccontextmanager
 async def creations_du_chat_suspendues() -> AsyncIterator[None]:
     """B-1276 : pendant « Effacer toutes mes données », le chat ne crée plus

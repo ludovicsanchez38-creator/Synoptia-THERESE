@@ -11,7 +11,7 @@ export interface AppNotification {
   title: string;
   message: string;
   type: "info" | "warning" | "action" | "reminder";
-  source: "crm" | "invoice" | "calendar" | "task" | "agent" | "system";
+  source: "crm" | "invoice" | "calendar" | "task" | "agent" | "system" | "courrier_attente";
   action_url: string | null;
   action_label: string | null;
   is_read: boolean;

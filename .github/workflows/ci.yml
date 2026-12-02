@@ -425,7 +425,8 @@ jobs:
           # 918 après typage des métadonnées Gmail (cycle 65, n-B-074).
           # 917 après conversion du chemin DOCX en chaîne (j-notes-002).
           # 915 après typage du middleware d’authentification raccordé au Bot (j-bot-001).
-          MYPY_BASELINE: "915"
+          # 913 après typage de la boucle du rappel courrier (j-metier-022).
+          MYPY_BASELINE: "913"
         run: |
           # `--no-sync` est indispensable : sans lui, `uv run` resynchronise
           # le projet complet et réintroduit les dépendances CUDA évitées à

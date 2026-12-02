@@ -9,6 +9,7 @@ import { useState, useEffect, useRef, useContext, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { Send, X, ChevronDown, ChevronUp, Paperclip } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
+import { PREFIXE_BROUILLON_RELANCE } from '../../services/api/courrierEnAttente';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
@@ -196,6 +197,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
       return;
     }
 
+    const reference = sourceMessageId || editingDraftId;
     const email = {
       to: recipients,
       cc: ccList.length > 0 ? ccList : undefined,
@@ -203,6 +205,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
       subject: contenu.sujet,
       body: contenu.corps,
       ...provenance,
+      ...(reference?.startsWith(PREFIXE_BROUILLON_RELANCE) ? { brouillon_relance_id: reference } : {}),
       html: draftIsHtml,
     };
 

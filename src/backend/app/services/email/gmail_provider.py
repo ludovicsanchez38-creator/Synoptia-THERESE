@@ -5,10 +5,13 @@ Gmail OAuth implementation of EmailProvider.
 Wraps the existing GmailService.
 """
 
+import asyncio
 import json
 import logging
 from base64 import b64decode
 from binascii import Error as ErreurBase64
+from datetime import UTC, datetime
+from email.utils import getaddresses
 from typing import Any
 from urllib.parse import quote
 
@@ -66,6 +69,38 @@ class GmailProvider(EmailProvider):
     # ============================================================
     # Message Operations
     # ============================================================
+
+    async def lire_en_tetes_suivi(
+        self, limite: int, depuis: datetime,
+    ) -> tuple[list[EmailMessageDTO], list[EmailMessageDTO], bool]:
+        borne = f"after:{int(depuis.timestamp())}"
+        recus = await self._service.list_messages(limite, query=f"{borne} -in:sent -in:drafts")
+        envoyes = await self._service.list_messages(limite, query=borne, label_ids=["SENT"])
+
+        async def lire(message_id: str) -> EmailMessageDTO:
+            message = await self._service.get_message(message_id, format="metadata")
+            entetes = {h["name"].lower(): h["value"] for h in message.get("payload", {}).get("headers", [])}
+            expediteurs = getaddresses([entetes.get("from", "")])
+            dto = EmailMessageDTO(
+                id=message_id, thread_id=message.get("threadId"), subject=entetes.get("subject"),
+                from_email=expediteurs[0][1] if expediteurs else "",
+                to_emails=[adresse for _, adresse in getaddresses([entetes.get("to", "")]) if adresse],
+                cc_emails=[adresse for _, adresse in getaddresses([entetes.get("cc", "")]) if adresse],
+                reply_to_emails=[adresse for _, adresse in getaddresses([entetes.get("reply-to", "")]) if adresse],
+                date=datetime.fromtimestamp(int(message["internalDate"]) / 1000, UTC),
+                is_draft="DRAFT" in message.get("labelIds", []),
+            )
+            dto.ajouter_entetes_de_suivi(entetes)
+            return dto
+
+        async def page(resultat: dict[str, Any]) -> list[EmailMessageDTO]:
+            refs = resultat.get("messages", [])[:limite]
+            messages: list[EmailMessageDTO] = []
+            for position in range(0, len(refs), 4):
+                messages.extend(await asyncio.gather(*(lire(ref["id"]) for ref in refs[position:position + 4])))
+            return messages
+
+        return await page(recus), await page(envoyes), bool(recus.get("nextPageToken") or envoyes.get("nextPageToken"))
 
     async def list_messages(
         self,

@@ -15,12 +15,17 @@ import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const chargementCanevas = vi.hoisted(() => ({ attente: null as Promise<void> | null }));
+
 vi.mock('./components/onboarding', () => ({
   OnboardingWizard: ({ isOpen, onComplete }: { isOpen: boolean; onComplete: () => void }) =>
     isOpen ? <button type="button" onClick={onComplete}>Terminer la configuration</button> : null,
 }));
 vi.mock('./components/prototype/ConversationCanvasPrototype', () => ({
-  ConversationCanvasPrototype: () => <main data-testid="canevas-double" id="main-content" />,
+  ConversationCanvasPrototype: () => {
+    if (chargementCanevas.attente) throw chargementCanevas.attente;
+    return <main data-testid="canevas-double" id="main-content" />;
+  },
 }));
 vi.mock('./components/actions', () => ({ ActionPanel: () => null }));
 vi.mock('./components/app/CommonToolConfirmationLayer', () => ({ CommonToolConfirmationLayer: () => null }));
@@ -37,6 +42,7 @@ vi.mock('./lib/capacites/generation', () => ({
 vi.mock('./lib/profileStorageIsolation', () => ({
   isolateDataProfilePersistence: vi.fn(),
 }));
+vi.mock('./services/api/courrierEnAttente', () => ({ lireRappelCourrier: vi.fn().mockResolvedValue(null) }));
 vi.mock('./lib/consentSync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/consentSync')>()),
   synchroniserConsentements: vi.fn(),
@@ -52,6 +58,7 @@ import App from './App';
 import * as api from './services/api';
 import { synchroniserConsentements } from './lib/consentSync';
 import { isolateDataProfilePersistence } from './lib/profileStorageIsolation';
+import { lireRappelCourrier } from './services/api/courrierEnAttente';
 
 const synchro = vi.mocked(synchroniserConsentements);
 const statut = vi.mocked(api.getOnboardingStatus);
@@ -72,6 +79,7 @@ describe('Démarrage : la synchronisation des accords ne bloque jamais la mise e
 
   afterEach(() => {
     avertissements.mockRestore();
+    chargementCanevas.attente = null;
   });
 
   it('accords synchronisés : la mise en route est vérifiée une fois et l’assistant s’ouvre si elle manque', async () => {
@@ -105,6 +113,23 @@ describe('Démarrage : la synchronisation des accords ne bloque jamais la mise e
     expect(screen.getByRole('link', { name: 'Aller au contenu principal' })).toHaveAttribute('href', '#main-content');
     expect(synchro).toHaveBeenCalledTimes(1);
     expect(statut).toHaveBeenCalledTimes(1);
+  });
+
+  it('attend que la coque puisse ouvrir le Courrier avant de proposer le rappel du matin', async () => {
+    let rendreLeCanevas!: () => void;
+    chargementCanevas.attente = new Promise((resolve) => { rendreLeCanevas = resolve; });
+    render(<App />);
+
+    expect(await screen.findByRole('link', { name: 'Aller au contenu principal' })).toBeVisible();
+    expect(screen.queryByTestId('canevas-double')).not.toBeInTheDocument();
+    expect(lireRappelCourrier).not.toHaveBeenCalled();
+
+    await act(async () => {
+      chargementCanevas.attente = null;
+      rendreLeCanevas();
+    });
+    expect(await screen.findByTestId('canevas-double')).toBeVisible();
+    expect(lireRappelCourrier).toHaveBeenCalledOnce();
   });
 
   it('fin de l’assistant : il se ferme et la mise en route est mémorisée', async () => {

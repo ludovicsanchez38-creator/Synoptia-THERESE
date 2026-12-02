@@ -9,6 +9,7 @@ import { UpdateBanner } from './components/ui/UpdateBanner';
 import { SidecarStatusBanner } from './components/ui/SidecarStatusBanner';
 import { GlobalErrorBoundary } from './components/ui/GlobalErrorBoundary';
 import { useHealthCheck } from './hooks/useHealthCheck';
+import { useRappelCourrier } from './hooks/useRappelCourrier';
 import { useFontSize, useAccessibilityStore } from './stores/accessibilityStore';
 import { prefersReducedMotion, onReducedMotionChange } from './lib/accessibility';
 import * as api from './services/api';
@@ -26,6 +27,11 @@ const ConversationCanvasPrototype = lazy(() =>
 
 // Mode production Tauri (sidecar actif) : on attend que le backend soit prêt
 const IS_TAURI_PRODUCTION = '__TAURI__' in window && !import.meta.env.DEV;
+
+function RappelCourrier({ actif }: { actif: boolean }) {
+  useRappelCourrier(actif);
+  return null;
+}
 
 // Phase 1 (revue produit) : plus de fenêtres-panels détachées. Email/Agenda/Tâches/
 // Factures/CRM/Mémoire sont des vues/panneaux de la fenêtre principale (content-swap).
@@ -300,6 +306,8 @@ function ApplicationBootstrap() {
         <Suspense fallback={<div className="h-screen w-screen bg-bg" />}>
           <PrototypeExternalActionConfirmationProvider>
             <ConversationCanvasPrototype />
+            {/* La navigation doit être montée avant que le rappel soit cliquable. */}
+            <RappelCourrier actif={!showOnboarding} />
           </PrototypeExternalActionConfirmationProvider>
         </Suspense>
 

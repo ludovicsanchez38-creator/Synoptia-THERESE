@@ -14,7 +14,7 @@ import json
 import logging
 import re
 from base64 import b64decode, b64encode, urlsafe_b64decode
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
@@ -23,7 +23,14 @@ from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
 
 from app.models.database import get_session
-from app.models.entities import Calendar, CalendarEvent, Contact, EmailAccount, EmailMessage
+from app.models.entities import (
+    Calendar,
+    CalendarEvent,
+    Contact,
+    EmailAccount,
+    EmailMessage,
+    Notification,
+)
 from app.models.processing import EtatTache
 from app.models.schemas_email import (
     ClassifyEmailRequest,
@@ -81,6 +88,7 @@ from app.services.error_handler import message_pour_ecran
 from app.services.gmail_service import GmailService, format_message_for_storage
 from app.services.http_client import get_http_client
 from app.services.marquage_ia import parametres_mime
+from app.services.memory_tools import generation_des_donnees
 from app.services.microsoft_auth import (
     MICROSOFT_PROVIDER,
     PORTEES_COURRIER,
@@ -96,10 +104,13 @@ from app.services.oauth import (
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, select
 
+from ..services import courrier_en_attente
 from ..services.email.archive_locale import nom_piece_a_enregistrer, preparer_archive
 
 logger = logging.getLogger(__name__)
@@ -1445,6 +1456,100 @@ async def _provider_pieces_recues(account_id: str, session: AsyncSession) -> Ema
     return get_email_provider("gmail", access_token=await ensure_valid_access_token(compte, session))
 
 
+class DemandeCourrierEnAttente(BaseModel):
+    id: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+@router.get('/en-attente/reglages')
+async def reglages_courrier_en_attente(
+    session: AsyncSession = Depends(get_session),
+) -> courrier_en_attente.ReglagesCourrierEnAttente:
+    return await courrier_en_attente.lire_reglages(session)
+
+
+@router.put('/en-attente/reglages')
+async def regler_courrier_en_attente(
+    reglages: courrier_en_attente.ReglagesCourrierEnAttente, session: AsyncSession = Depends(get_session),
+) -> courrier_en_attente.ReglagesCourrierEnAttente:
+    generation = generation_des_donnees()
+    await session.execute(text('BEGIN IMMEDIATE'))
+    courrier_en_attente.autoriser_les_ecritures(generation)
+    await courrier_en_attente.enregistrer_reglages(session, reglages)
+    await session.commit()
+    return reglages
+
+
+@router.get('/en-attente')
+async def lister_courrier_en_attente(reponse: Response, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    reponse.headers['Cache-Control'] = 'no-store'
+    releve = await courrier_en_attente.relever(session, _provider_pieces_recues, generation_des_donnees())
+    return releve.resume()
+
+
+@router.post('/en-attente/traiter')
+async def traiter_courrier_en_attente(
+    demande: DemandeCourrierEnAttente, session: AsyncSession = Depends(get_session),
+) -> dict[str, bool]:
+    generation = generation_des_donnees()
+    await session.execute(text('BEGIN IMMEDIATE'))
+    courrier_en_attente.autoriser_les_ecritures(generation)
+    if not (await courrier_en_attente.lire_reglages(session)).actif:
+        raise HTTPException(409, 'Active le rendez-vous courrier pour traiter ce message.')
+    await courrier_en_attente.traiter(session, demande.id)
+    await session.commit()
+    return {'traite': True}
+
+
+@router.post('/en-attente/brouillon')
+async def brouillon_courrier_en_attente(
+    demande: DemandeCourrierEnAttente, reponse: Response, session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    reponse.headers['Cache-Control'] = 'no-store'
+    generation = generation_des_donnees()
+    releve = await courrier_en_attente.relever(session, _provider_pieces_recues, generation)
+    courrier = next((ligne for ligne in (*releve.envoyes, *releve.recus) if ligne.id == demande.id), None)
+    if courrier is None:
+        raise HTTPException(409, 'Ce message n’est plus dans la liste. Actualise les mails en attente.')
+    await session.rollback()
+    await session.execute(text('BEGIN IMMEDIATE'))
+    courrier_en_attente.autoriser_les_ecritures(generation)
+    if not (await courrier_en_attente.lire_reglages(session)).actif:
+        raise HTTPException(409, 'Le rendez-vous courrier est désactivé.')
+    if await session.get(EmailAccount, courrier.compte_id) is None:
+        raise HTTPException(409, 'Le compte de ce message n’est plus connecté.')
+    contact = await get_crm_contact_by_email(session, next(iter(courrier.correspondants))) if len(courrier.correspondants) == 1 else None
+    brouillon = await courrier_en_attente.preparer_brouillon(session, courrier, contact.id if contact else None)
+    await session.commit()
+    return courrier_en_attente.resume_brouillon(brouillon)
+
+
+@router.get('/en-attente/brouillons')
+async def brouillons_de_relance(reponse: Response, session: AsyncSession = Depends(get_session)) -> list[dict[str, Any]]:
+    reponse.headers['Cache-Control'] = 'no-store'
+    messages = (await session.execute(select(EmailMessage).where(
+        col(EmailMessage.id).startswith(courrier_en_attente.PREFIXE_BROUILLON), col(EmailMessage.is_draft).is_(True),
+    ).order_by(col(EmailMessage.date).desc()))).scalars()
+    return [courrier_en_attente.resume_brouillon(message) for message in messages]
+
+
+@router.get('/en-attente/rappel')
+async def rappel_courrier_en_attente(reponse: Response, session: AsyncSession = Depends(get_session)) -> dict[str, str] | None:
+    from app.services.notification_service import identifiant_rendez_vous_courrier
+
+    reponse.headers['Cache-Control'] = 'no-store'
+    reglages = await courrier_en_attente.lire_reglages(session)
+    instant = datetime.now().astimezone()
+    if not reglages.actif or instant.strftime('%H:%M') < reglages.heure:
+        return None
+    if await session.scalar(select(col(EmailAccount.id)).limit(1)) is None:
+        return None
+    identifiant = identifiant_rendez_vous_courrier(instant)
+    notification = await session.get(Notification, identifiant)
+    if notification is None or notification.is_read:
+        return None
+    return {'id': notification.id, 'title': notification.title, 'message': notification.message}
+
+
 @router.get("/attachments")
 async def lister_pieces_recues(
     message_id: str, account_id: str = Query(...), session: AsyncSession = Depends(get_session),
@@ -1537,7 +1642,7 @@ async def send_email(
     if not account:
         raise HTTPException(status_code=404, detail="Email account not found")
     if request.tentative_id is None:
-        return await _envoyer_courriel(request, account, session)
+        return await _envoyer_et_ranger_relance(request, account, session)
 
     # Un navigateur peut renvoyer le POST si la connexion tombe avant le reçu.
     # Réserver la tentative sur disque avant de remettre le message au fournisseur.
@@ -1558,12 +1663,29 @@ async def send_email(
 
     try:
         await traitement.demarrer()
-        resultat = await _envoyer_courriel(request, account, session)
+        resultat = await _envoyer_et_ranger_relance(request, account, session)
     except (Exception, asyncio.CancelledError):
         await traitement.terminer(EtatTache.FAILED, error="Le résultat de l’envoi n’a pas été confirmé.")
         raise
     await traitement.terminer(EtatTache.DONE, entity_id=resultat.get("id"))
     return resultat
+
+
+async def _envoyer_et_ranger_relance(
+    request: SendEmailRequest, account: EmailAccount, session: AsyncSession,
+) -> dict[str, Any]:
+    identifiant = request.brouillon_relance_id
+    if not identifiant:
+        return await _envoyer_courriel(request, account, session)
+    async with courrier_en_attente.verrou_brouillon(identifiant):
+        brouillon = await session.get(EmailMessage, identifiant)
+        if brouillon is None or not brouillon.is_draft or brouillon.account_id != account.id:
+            raise HTTPException(404, 'Ce brouillon de relance n’est plus disponible pour ce compte.')
+        resultat = await _envoyer_courriel(request, account, session)
+        await session.delete(brouillon)
+        await courrier_en_attente.traiter(session, identifiant.removeprefix(courrier_en_attente.PREFIXE_BROUILLON))
+        await session.commit()
+        return resultat
 
 
 async def _envoyer_courriel(
@@ -1722,6 +1844,26 @@ async def create_draft(
     from app.services.memory_tools import generation_des_donnees
     generation = generation_des_donnees()
     account = await _compte_email(account_id, session)
+    if source_message_id and source_message_id.startswith(courrier_en_attente.PREFIXE_BROUILLON):
+        from app.models.database import chiffrement_base_actif
+
+        if draft_id or request.attachments:
+            raise HTTPException(422, 'Un brouillon de relance local ne conserve pas les pièces jointes.')
+        if not chiffrement_base_actif():
+            raise HTTPException(503, 'Le stockage chiffré des brouillons est indisponible.')
+        courrier_en_attente.autoriser_les_ecritures(generation)
+        brouillon = await session.get(EmailMessage, source_message_id)
+        if brouillon is None or not brouillon.is_draft or brouillon.account_id != account_id:
+            raise HTTPException(404, 'Ce brouillon de relance n’est plus disponible pour ce compte.')
+        brouillon.to_emails = json.dumps(request.to)
+        brouillon.cc_emails = json.dumps(request.cc or [])
+        brouillon.bcc_emails = json.dumps(request.bcc or [])
+        brouillon.subject = request.subject
+        brouillon.body_plain = None if request.html else request.body
+        brouillon.body_html = request.body if request.html else None
+        brouillon.date = datetime.now(UTC)
+        await session.commit()
+        return {'id': brouillon.id, 'labelIds': ['DRAFT']}
     pieces = _pieces_jointes(request.attachments)
     from app.services.local_drafts import actualiser_cache, identifiant_du_brouillon
     if source_message_id:

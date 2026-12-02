@@ -37,6 +37,9 @@ import { EmailCompose } from './EmailCompose';
 import { EmailSetupWizard } from './wizard';
 import { SignatureEditorModal } from './SignatureEditorModal';
 import { TriMultiBoitesDialog } from './TriMultiBoitesDialog';
+import { EnAttenteDialog } from './EnAttenteDialog';
+import type { BrouillonRelance } from '../../services/api/courrierEnAttente';
+import { useDemoStore } from '../../stores/demoStore';
 import * as api from '../../services/api';
 import { ApiError } from '../../services/api/core';
 import { Z_LAYER } from '../../styles/z-layers';
@@ -52,6 +55,7 @@ interface EmailPanelProps {
 export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const {
     isEmailPanelOpen,
+    enAttenteDemandee,
     toggleEmailPanel,
     accounts,
     currentAccountId,
@@ -86,6 +90,8 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showSignatureEditor, setShowSignatureEditor] = useState(false);
   const [triMultiBoitesOuvert, setTriMultiBoitesOuvert] = useState(false);
+  const [enAttenteOuvert, setEnAttenteOuvert] = useState(false);
+  const demonstration = useDemoStore((etat) => etat.enabled);
   const [reauthing, setReauthing] = useState(false);
   // Contrôle l'affichage du wizard indépendamment de isConnected.
   // Mis à false quand l'utilisateur clique la croix du wizard.
@@ -111,6 +117,12 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const retourDemandeRef = useRef(false);
   const compositionPrecedente = useRef(isComposing);
   const lectureCourante = Boolean(currentAccountId && currentMessageId);
+
+  useEffect(() => {
+    if (!enAttenteDemandee || (!standalone && !isEmailPanelOpen) || isComposing || loading) return;
+    useEmailStore.setState({ enAttenteDemandee: false });
+    if (accounts.length && !demonstration) setEnAttenteOuvert(true);
+  }, [enAttenteDemandee, standalone, isEmailPanelOpen, isComposing, loading, accounts.length, demonstration]);
 
   useLayoutEffect(() => {
     const boutonMessage = boutonMessageRef.current;
@@ -337,6 +349,25 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const boutonTri = accounts.length > 1 && !isComposing && (
     <Button variant="ghost" size="sm" onClick={() => setTriMultiBoitesOuvert(true)}>Suggestions de tri</Button>
   );
+  const boutonEnAttente = !isComposing && !demonstration && (
+    <Button variant="ghost" size="sm" onClick={() => setEnAttenteOuvert(true)}>En attente</Button>
+  );
+  function ouvrirBrouillonRelance(brouillon: BrouillonRelance): boolean {
+    const courant = useEmailStore.getState();
+    if (courant.isComposing || courant.draftSubject || courant.draftBody || courant.draftRecipients.length
+        || !courant.accounts.some((compte) => compte.id === brouillon.account_id)) return false;
+    switchAccount(brouillon.account_id);
+    startComposing(brouillon.to_emails, brouillon.subject, brouillon.body_plain ?? brouillon.body_html ?? '');
+    useEmailStore.setState({
+      editingDraftId: brouillon.id, draftCc: brouillon.cc_emails, draftBcc: brouillon.bcc_emails,
+      draftIsHtml: !brouillon.body_plain && Boolean(brouillon.body_html),
+    });
+    setEnAttenteOuvert(false);
+    return true;
+  }
+  const dialogueEnAttente = enAttenteOuvert && isConnected && !isComposing && !demonstration && (
+    <EnAttenteDialog onClose={() => setEnAttenteOuvert(false)} onOuvrirBrouillon={ouvrirBrouillonRelance} />
+  );
   const dialogueTri = triMultiBoitesOuvert && accounts.length > 1 && !isComposing && (
     <TriMultiBoitesDialog comptes={accounts} onClose={() => setTriMultiBoitesOuvert(false)}
       onOuvrir={(compteId, message) => {
@@ -562,6 +593,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                   {syncing && <span className="ml-1 text-sm text-accent-cyan-ink">Sync...</span>}
                 </Button>
                 {boutonTri}
+                {boutonEnAttente}
               </>
             )}
           </div>
@@ -627,6 +659,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
         </div>
         {signatureModal}
         {dialogueTri}
+        {dialogueEnAttente}
       </div>
     );
   }
@@ -742,6 +775,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                   {syncing && <span className="ml-1 text-sm text-accent-cyan-ink">Sync...</span>}
                 </Button>
                 {boutonTri}
+                {boutonEnAttente}
               </>
             )}
             <Button
@@ -815,6 +849,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
       </motion.div>
       {signatureModal}
       {dialogueTri}
+      {dialogueEnAttente}
     </div>
   );
 }

@@ -164,7 +164,9 @@ class TestCliquetMypy:
         # 30/11/2026 (j-notes-002) : le chemin DOCX passé en chaîne retire
         # un diagnostic. Le typage du middleware d’authentification en retire deux autres.
         # Le banc Linux mesure 915 à froid sur l’arbre intégrant Notes et Bot.
-        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "915"
+        # 02/12/2026 (j-metier-022) : la boucle typée du rappel courrier
+        # retire les deux diagnostics de l’ancien ordonnanceur. Total : 913.
+        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "913"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")

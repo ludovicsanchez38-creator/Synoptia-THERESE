@@ -7,6 +7,7 @@ Part of the "Local First" architecture.
 
 import logging
 from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
@@ -65,6 +66,20 @@ class EmailMessageDTO:
 
     # Size
     size_bytes: int = 0
+    message_id: str | None = None
+    in_reply_to: str | None = None
+    references: str | None = None
+    automatique: bool = False
+
+    def ajouter_entetes_de_suivi(self, entetes: Mapping[str, str | Sequence[str]]) -> None:
+        def lire(nom: str) -> str:
+            valeurs = entetes.get(nom, "")
+            return valeurs if isinstance(valeurs, str) else " ".join(valeurs)
+
+        self.message_id = lire("message-id") or None
+        self.in_reply_to = lire("in-reply-to") or None
+        self.references = lire("references") or None
+        self.automatique = bool(lire("list-id")) or lire("auto-submitted").split(";", 1)[0].strip().lower() not in ("", "no")
 
 
 @dataclass
@@ -130,6 +145,12 @@ class EmailProvider(ABC):
     def supports_search(self) -> bool:
         """Whether the provider supports server-side search."""
         return True
+
+    async def lire_en_tetes_suivi(
+        self, limite: int, depuis: datetime,
+    ) -> tuple[list[EmailMessageDTO], list[EmailMessageDTO], bool]:
+        """Lire les en-têtes reçus et envoyés, sans toucher à la boîte distante."""
+        raise NotImplementedError
 
     # ============================================================
     # Message Operations
