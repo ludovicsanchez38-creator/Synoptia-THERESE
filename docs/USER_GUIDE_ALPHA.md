@@ -16,6 +16,8 @@
 
 Cette bêta te permet d’essayer les fonctionnalités en cours de finition et de signaler les problèmes rencontrés.
 
+En 0.87, tu peux choisir l’adresse qui répond à un courriel, ajouter une invitation reçue à ton agenda local, transformer le plan d’une conversation en document et consulter une fiche Odoo. Les gestes sont détaillés dans les sections **Chat IA** et **Espace de travail**.
+
 ---
 
 ## Combien ça coûte ?
@@ -108,7 +110,7 @@ Dans une conversation enregistrée, ouvre **Plan**, puis choisis **Exporter dans
 
 Si l’export ne se confirme pas, relance-le depuis le plan. THÉRÈSE retrouve le document déjà créé pour les mêmes repères du fil. Dans Documents, en fenêtre étroite, sélectionne une section dans la trame puis fais défiler vers l’éditeur et **Pistes**.
 
-Dans la trame d’un document, **Tab** atteint la poignée **Déplacer** puis le titre de la section. **Entrée** ouvre la section depuis son titre.
+Dans la trame d’un document, **Tab** atteint la poignée **Déplacer**, puis le titre de la section. Sur la poignée, appuie sur **Espace**, utilise les flèches pour déplacer la section, puis appuie de nouveau sur **Espace** pour la déposer. **Échap** annule le déplacement. Depuis le titre, **Entrée** ouvre la section dans l’éditeur.
 
 En fenêtre étroite, le titre de la conversation s’affiche sur plusieurs lignes si nécessaire.
 
@@ -350,7 +352,7 @@ Dans le composeur, **Joindre des fichiers** accepte jusqu’à 25 Mo au total. L
 
 Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce que je veux répondre**, puis lance la génération et relis le brouillon. La dictée est disponible quand la voix locale est active.
 
-Dans **Email**, ouvre un message et clique sur **Répondre**. Dans **Compte d’envoi**, choisis l’adresse du compte connecté qui doit répondre. Tu peux choisir un **Modèle de réponse**, puis cliquer sur **Insérer le modèle** et modifier aussitôt le texte dans le brouillon. Clique sur **Envoyer**, relis l’adresse d’envoi, les destinataires et le message, puis clique sur **Confirmer et envoyer**. Avec **Répondre à tous**, vérifie aussi les personnes en copie.
+Dans **Email**, ouvre un message et clique sur **Répondre**. Dans **Compte d’envoi**, choisis l’adresse du compte connecté qui doit répondre. Tu peux choisir un **Modèle de réponse** pour un devis, une demande d’informations ou un suivi de dossier. Clique sur **Insérer le modèle**, puis adapte le texte dans le brouillon. Clique sur **Envoyer**, relis l’adresse d’envoi, les destinataires et le message, puis clique sur **Confirmer et envoyer**. Avec **Répondre à tous**, vérifie aussi les personnes en copie.
 
 Si la connexion se coupe avant la confirmation d’un courriel, vérifie le dossier **Envoyés** et le résultat côté boîte avant de lancer un nouvel envoi. Un courriel peut avoir été remis même si sa copie IMAP dans **Envoyés** manque.
 
@@ -372,7 +374,7 @@ Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette c
 
 Si une mise à la corbeille est refusée, le message reste dans la boîte. Pour un compte Gmail expiré, **Email** propose de reconnecter le compte concerné. Si THÉRÈSE attend l’accès au trousseau, autorise-le dans ton système, puis relance le moteur local ou réessaie l’ajout de ton compte IMAP.
 
-Dans **Email**, ouvre un message contenant une invitation iCalendar (.ics). Dans **Pièces jointes**, clique sur **Voir l’invitation**. Vérifie le rendez-vous et ses horaires, choisis dans **Agenda local** si plusieurs agendas sont proposés, puis clique sur **Ajouter à l’agenda**. En l’absence d’agenda local, l’ajout crée **Mon calendrier**. THÉRÈSE affiche un message si l’agenda local ne peut pas conserver les horaires, par exemple pour une série horaire dans un autre fuseau que celui de Paris.
+Dans **Email**, ouvre un message contenant une invitation iCalendar (.ics). Dans **Pièces jointes**, clique sur **Voir l’invitation**. Vérifie le rendez-vous et ses horaires, choisis dans **Agenda local** si plusieurs agendas sont proposés, puis clique sur **Ajouter à l’agenda**. En l’absence d’agenda local, l’ajout crée **Mon calendrier**. Si tu ajoutes de nouveau la même invitation au même agenda, THÉRÈSE te signale que le rendez-vous y figure déjà. Elle affiche un message si l’agenda local ne peut pas conserver les horaires, par exemple pour une série horaire dans un autre fuseau que celui de Paris.
 
 Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous ponctuels. Pour modifier une série, ouvre Outlook.
 
