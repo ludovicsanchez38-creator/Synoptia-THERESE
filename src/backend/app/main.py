@@ -395,26 +395,9 @@ async def lifespan(app: FastAPI):
         from app.services.oauth import cleanup_expired_flows_periodically
         oauth_cleanup_task = asyncio.create_task(cleanup_expired_flows_periodically())
 
-        # US-004 - Notification scheduler (generation auto toutes les heures)
-        from app.services.notification_service import generate_automatic_notifications
+        from app.services.notification_service import planifier_notifications
 
-        async def _notification_scheduler():
-            """Genere les notifications automatiques au demarrage puis toutes les heures."""
-            # Generation initiale au demarrage
-            try:
-                await generate_automatic_notifications()
-                logger.info("Notifications initiales generees")
-            except Exception as e:
-                logger.error(f"Erreur generation notifications initiale: {e}")
-            # Boucle horaire
-            while True:
-                await asyncio.sleep(3600)
-                try:
-                    await generate_automatic_notifications()
-                except Exception as e:
-                    logger.error(f"Notification scheduler error: {e}")
-
-        notification_task = asyncio.create_task(_notification_scheduler())
+        notification_task = asyncio.create_task(planifier_notifications())
 
         # US-017 - Purge RGPD automatique (une fois par jour)
         from app.services.rgpd_auto import auto_purge_expired_contacts

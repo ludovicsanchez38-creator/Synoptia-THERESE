@@ -6,20 +6,25 @@ Un solo oublie. Pas de notifications = pas de relances,
 factures impayees oubliees, RDV rates.
 """
 
+import asyncio
 import logging
+import time
 from datetime import UTC, datetime, timedelta
+from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
 from app.models.database import get_session_context
 from app.models.entities import (
     CalendarEvent,
+    EmailAccount,
     Invoice,
     Notification,
     Task,
 )
 from app.services.civil_time import date_civile_paris
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import func, select
+from sqlmodel import col, func, select
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +48,7 @@ async def create_notification(
     source: str = "system",
     action_url: str | None = None,
     action_label: str | None = None,
+    identifiant: str | None = None,
 ) -> Notification:
     """Cree une nouvelle notification."""
     notif = Notification(
@@ -53,6 +59,8 @@ async def create_notification(
         action_url=action_url,
         action_label=action_label,
     )
+    if identifiant is not None:
+        notif.id = identifiant
     session.add(notif)
     await session.flush()
     logger.info(f"Notification creee: [{type}] {title}")
@@ -273,8 +281,6 @@ async def _check_upcoming_events(session: AsyncSession) -> int:
         )
     )
     souches = result.scalars().all()
-    import asyncio
-
     from app.services.calendar.local_provider import LocalCalendarProvider, _occurrences_locales
     provider = LocalCalendarProvider(session)
     events = []
@@ -344,3 +350,69 @@ async def generate_automatic_notifications() -> dict[str, int]:
         logger.error(f"Erreur generation notifications: {e}")
 
     return results
+
+
+SOURCE_COURRIER_EN_ATTENTE = 'courrier_attente'
+
+
+def identifiant_rendez_vous_courrier(instant_local: datetime) -> str:
+    return str(uuid5(NAMESPACE_URL, f'therese:courrier-en-attente:{instant_local.date().isoformat()}'))
+
+
+async def verifier_rendez_vous_courrier(instant_local: datetime | None = None) -> int:
+    from app.services.courrier_en_attente import lire_reglages
+    from app.services.maintenance import RequestAdmission, maintenance_mode
+    from app.services.memory_tools import ecritures_de_fond_suspendues, generation_des_donnees
+
+    instant = instant_local or datetime.now().astimezone()
+    admission = maintenance_mode.admit('POST', '/api/email/en-attente/rappel')
+    if admission is RequestAdmission.REJECTED:
+        return 0
+    generation = generation_des_donnees()
+    try:
+        if ecritures_de_fond_suspendues():
+            return 0
+        async with get_session_context() as session:
+            reglages = await lire_reglages(session)
+            if not reglages.actif or instant.strftime('%H:%M') < reglages.heure:
+                return 0
+            identifiant = identifiant_rendez_vous_courrier(instant)
+            if await session.get(Notification, identifiant) is not None:
+                return 0
+            # Allocation atomique du rappel. Relire le réglage sous le verrou
+            # d’écriture pour respecter une désactivation entre les deux lectures.
+            await session.rollback()
+            await session.execute(text('BEGIN IMMEDIATE'))
+            if generation != generation_des_donnees() or ecritures_de_fond_suspendues():
+                return 0
+            reglages = await lire_reglages(session)
+            if (not reglages.actif or instant.strftime('%H:%M') < reglages.heure
+                    or await session.get(Notification, identifiant) is not None
+                    or await session.scalar(select(col(EmailAccount.id)).limit(1)) is None):
+                return 0
+            await create_notification(
+                session, identifiant=identifiant, title='Rendez-vous courrier', type='reminder',
+                source=SOURCE_COURRIER_EN_ATTENTE, message='Fais le point sur les mails restés sans réponse.',
+                action_url='/email/en-attente', action_label='Voir les mails en attente',
+            )
+            return 1
+    finally:
+        maintenance_mode.release(admission)
+
+
+async def planifier_notifications() -> None:
+    """Une seule boucle, avec les rappels quotidiens à la minute choisie."""
+    horloge = asyncio.get_running_loop().time
+    prochaine_generation = horloge()
+    while True:
+        try:
+            await verifier_rendez_vous_courrier()
+        except Exception as exc:
+            logger.warning('Rendez-vous courrier indisponible (%s)', type(exc).__name__)
+        if horloge() >= prochaine_generation:
+            try:
+                await generate_automatic_notifications()
+            except Exception as exc:
+                logger.error('Erreur du planificateur de notifications : %s', type(exc).__name__)
+            prochaine_generation = horloge() + 3600
+        await asyncio.sleep(min(60 - time.time() % 60, max(0, prochaine_generation - horloge())))

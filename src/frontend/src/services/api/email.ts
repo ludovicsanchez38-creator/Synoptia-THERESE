@@ -94,6 +94,7 @@ export interface PieceRecue {
 }
 
 export interface SendEmailRequest {
+  brouillon_relance_id?: string;
   ai_generation_id?: string;
   ai_generation_source_account_id?: string;
   to: string[];

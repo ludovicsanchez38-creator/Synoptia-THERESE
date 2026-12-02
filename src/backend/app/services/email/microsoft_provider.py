@@ -32,6 +32,10 @@ _CHAMPS_LISTE = (
     "id,conversationId,subject,bodyPreview,from,sender,replyTo,toRecipients,ccRecipients,bccRecipients,"
     "receivedDateTime,sentDateTime,lastModifiedDateTime,isRead,flag,importance,isDraft,hasAttachments,parentFolderId"
 )
+_CHAMPS_SUIVI = (
+    "id,conversationId,subject,from,sender,replyTo,toRecipients,ccRecipients,"
+    "receivedDateTime,sentDateTime,isDraft,internetMessageId,internetMessageHeaders"
+)
 _META_PIECE = {"$select": "id,name,size,contentType,isInline"}
 _CLE_PAGE = secrets.token_bytes(32)
 _MAX_PAGES_RECHERCHE_FILTREE = 5
@@ -123,6 +127,39 @@ class MicrosoftEmailProvider(EmailProvider):
     def _signature_page(self, url: str, dossier: str | None, query: str | None, non_lus: bool) -> str:
         contexte = repr((self._compte, dossier, query, non_lus, url))
         return hmac.digest(_CLE_PAGE, contexte.encode(), "sha256").hex()
+
+    async def lire_en_tetes_suivi(
+        self, limite: int, depuis: datetime,
+    ) -> tuple[list[EmailMessageDTO], list[EmailMessageDTO], bool]:
+        async def lire(dossier: str, champ_date: str) -> list[EmailMessageDTO]:
+            chemin = f"/me/mailFolders/{dossier}/messages"
+            parametres = {
+                "$select": _CHAMPS_SUIVI, "$top": str(limite + 1), "$orderby": f"{champ_date} desc",
+                "$filter": f"{champ_date} ge {depuis.isoformat()}",
+            }
+            messages = []
+            async for distant in self._graph.collection(chemin, parametres):
+                dto = _message(distant)
+                entetes = {h["name"].lower(): h["value"] for h in distant.get("internetMessageHeaders") or []}
+                dto.ajouter_entetes_de_suivi(entetes)
+                dto.message_id = distant.get("internetMessageId") or dto.message_id
+                if distant.get(champ_date):
+                    dto.date = datetime.fromisoformat(distant[champ_date])
+                messages.append(dto)
+                if len(messages) > limite:
+                    break
+            return messages
+
+        reception = await lire("inbox", "receivedDateTime")
+        envoyes = await lire("sentitems", "sentDateTime")
+        try:
+            archives = await lire("archive", "receivedDateTime")
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            archives = []
+        partiel = any(len(dossier) > limite for dossier in (reception, envoyes, archives))
+        return reception[:limite] + archives[:limite], envoyes[:limite], partiel
 
     async def list_messages(
         self, folder: str | None = None, max_results: int = 50, page_token: str | None = None,

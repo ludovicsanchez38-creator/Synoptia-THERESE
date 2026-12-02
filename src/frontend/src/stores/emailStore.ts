@@ -38,6 +38,7 @@ interface EmailStore {
 
   // UI State
   isEmailPanelOpen: boolean;
+  enAttenteDemandee: boolean;
   isComposing: boolean;
   /** État de l’envoi du brouillon courant, conservé si le panneau est remonté. */
   envoiBrouillon: { etat: 'en cours' | 'incertain' } | null;
@@ -176,6 +177,7 @@ export const useEmailStore = create<EmailStore>()(
       // UI State
       editingDraftId: null,
       isEmailPanelOpen: false,
+      enAttenteDemandee: false,
       isComposing: false,
       envoiBrouillon: null,
       draftReply: null,

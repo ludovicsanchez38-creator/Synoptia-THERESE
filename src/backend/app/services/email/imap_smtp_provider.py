@@ -311,7 +311,7 @@ class ImapSmtpProvider(EmailProvider):
 
     def _connect_mailbox(
         self,
-        initial_folder: str = "INBOX",
+        initial_folder: str | None = "INBOX",
         timeout: int = IMAP_CONNECT_TIMEOUT,
     ) -> MailBox:
         """
@@ -382,6 +382,37 @@ class ImapSmtpProvider(EmailProvider):
     # Message Operations
     # ============================================================
 
+    async def lire_en_tetes_suivi(
+        self, limite: int, depuis: datetime,
+    ) -> tuple[list[EmailMessageDTO], list[EmailMessageDTO], bool]:
+        def lire() -> tuple[list[EmailMessageDTO], list[EmailMessageDTO], bool]:
+            with self._connect_mailbox(initial_folder=None) as boite:
+                dossiers = self._dossiers_selectionnables(boite)
+                dossier_envoyes = self._selection_dossier_special(dossiers, "SENT")
+                dossier_archives = self._selection_dossier_special(dossiers, "ARCHIVE")
+                recus: list[EmailMessageDTO] = []
+                envoyes: list[EmailMessageDTO] = []
+                incomplet = dossier_envoyes is None
+                for nom, destination in (("INBOX", recus), (dossier_archives, recus), (dossier_envoyes, envoyes)):
+                    if nom is None:
+                        continue
+                    boite.folder.set(nom, readonly=True)
+                    messages = list(boite.fetch(
+                        AND(date_gte=depuis.date()), reverse=True, limit=limite + 1,
+                        mark_seen=False, headers_only=True, bulk=True,
+                    ))
+                    incomplet = incomplet or len(messages) > limite
+                    for message in messages[:limite]:
+                        dto = self._imap_to_dto(message, folder=nom)
+                        dto.ajouter_entetes_de_suivi(message.headers)
+                        destination.append(dto)
+                return recus, envoyes, incomplet
+
+        resultat: tuple[list[EmailMessageDTO], list[EmailMessageDTO], bool] = await self._run_imap_operation(
+            lire, operation_name="IMAP lire le courrier en attente",
+        )
+        return resultat
+
     async def list_messages(
         self,
         folder: str | None = None,
@@ -442,6 +473,7 @@ class ImapSmtpProvider(EmailProvider):
         )
 
     # BUG-122 : les rubriques utilisent le LIST IMAP, comme les écritures.
+    _ARCHIVES = (r"\archive", ("archive", "archives", "archivados", "archiv", "archivio"))
     _DOSSIERS_SPECIAUX = {
         "SENT": (r"\sent", (
             "sent", "sent items", "sent mail", "sent messages", "envoyés",
@@ -470,7 +502,7 @@ class ImapSmtpProvider(EmailProvider):
 
     @classmethod
     def _selection_dossier_special(cls, infos: dict[str, FolderInfo], rubrique: str) -> str | None:
-        flag, noms = cls._DOSSIERS_SPECIAUX[rubrique]
+        flag, noms = cls._ARCHIVES if rubrique == "ARCHIVE" else cls._DOSSIERS_SPECIAUX[rubrique]
         for info in infos.values():
             if any(f.casefold() == flag for f in getattr(info, "flags", ()) or ()):
                 return info.name
