@@ -25,6 +25,7 @@ from app.services.integration_bot import (
 from app.services.memory_tools import CONSIGNE_DE_LECTURE, _fold, fiche_selon_le_contrat
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -106,6 +107,7 @@ def _delivrer_acces(
 async def creer_integration(
     demande: DemandeIntegration, reponse: Response, session: Session,
 ) -> NouvelleIntegration:
+    await session.execute(text("BEGIN IMMEDIATE"))
     profil_id = await _profil_requis(session)
     actuelle = lire_integration(profil_id)
     if actuelle and actuelle.empreinte:
@@ -128,6 +130,7 @@ async def creer_integration(
 
 @gestion.post("/renouveler", response_model_exclude_none=True)
 async def renouveler_integration(reponse: Response, session: Session) -> NouvelleIntegration:
+    await session.execute(text("BEGIN IMMEDIATE"))
     profil_id = await _profil_requis(session)
     actuelle = lire_integration(profil_id)
     if actuelle is None or actuelle.empreinte is None:
@@ -140,6 +143,7 @@ async def renouveler_integration(reponse: Response, session: Session) -> Nouvell
 
 @gestion.delete("")
 async def revoquer_integration(session: Session) -> EtatIntegration:
+    await session.execute(text("BEGIN IMMEDIATE"))
     actuelle = lire_integration(await lire_identifiant_profil(session))
     if actuelle and actuelle.empreinte:
         enregistrer_integration(actuelle.model_copy(update={"empreinte": None, "empreinte_lecture": None}))

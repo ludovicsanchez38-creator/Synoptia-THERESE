@@ -37,6 +37,7 @@ from app.services.encryption import decrypt_value, encrypt_value, is_value_encry
 from app.services.http_client import get_http_client
 from app.services.preference_security import est_cle_secrete_de_preference
 from app.services.providers.base import LLMProvider
+from app.services.reglages_bot import CLE_ETAT as CLE_DELEGATION_REGLAGES_BOT
 from app.services.system_resources import OLLAMA_CONTEXT_MARGIN_BYTES, detect_system_memory
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -562,7 +563,7 @@ async def get_preferences(
         }
         for pref in preferences
         # B-1564 : les jetons OAuth et secrets clients restent côté serveur.
-        if not est_cle_secrete_de_preference(pref.key)
+        if pref.key != CLE_DELEGATION_REGLAGES_BOT and not est_cle_secrete_de_preference(pref.key)
     }
 
 
@@ -633,6 +634,9 @@ async def set_preference(
     `str` accepte en mode permissif les octets bruts d'un corps de formulaire,
     et la route rendait 200 en enregistrant « value=coucou » comme valeur.
     """
+    if key.lower() == CLE_DELEGATION_REGLAGES_BOT:
+        raise HTTPException(status_code=400, detail="Gère cet accès dans les réglages du Bot.")
+
     # Prevent setting API keys through this endpoint
     if "api_key" in key.lower():
         raise HTTPException(
@@ -890,6 +894,8 @@ async def delete_preference(
     session: AsyncSession = Depends(get_session),
 ):
     """Delete a preference."""
+    if key.lower() == CLE_DELEGATION_REGLAGES_BOT:
+        raise HTTPException(status_code=400, detail="Gère cet accès dans les réglages du Bot.")
     # B-053 : le garde posé sur set_preference avait un jumeau resté ouvert.
     # Effacer la clé ici coupait le cloisonnement d'un cabinet sans comptage,
     # sans confirmation et sans trace, et laissait la base en désaccord avec

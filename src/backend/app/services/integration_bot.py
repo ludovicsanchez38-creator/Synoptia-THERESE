@@ -60,6 +60,13 @@ def identifiant_valide(identifiant: str) -> bool:
     return identifiant not in {".", ".."} and _ID.fullmatch(identifiant) is not None
 
 
+class AccesReglagesBot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    empreinte: str
+
+
 class IntegrationBot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -69,6 +76,7 @@ class IntegrationBot(BaseModel):
     calendriers: list[str] = Field(default_factory=list)
     empreinte: str | None
     empreinte_lecture: str | None = None
+    reglages: AccesReglagesBot | None = None
 
 
 async def lire_identifiant_profil(session: AsyncSession) -> str | None:
@@ -114,7 +122,7 @@ def _ecrire_integration(chemin: Path, contenu: bytes) -> None:
 
 
 def enregistrer_integration(integration: IntegrationBot) -> None:
-    champs_omis = {"empreinte_lecture"} if integration.empreinte_lecture is None else None
+    champs_omis = {champ for champ in ("empreinte_lecture", "reglages") if getattr(integration, champ) is None}
     _ecrire_integration(_chemin_integration(), integration.model_dump_json(exclude=champs_omis).encode("utf-8"))
 
 
@@ -150,6 +158,7 @@ def delivrer_jeton(
         calendriers=list(dict.fromkeys(calendriers)),
         empreinte=sha256(jeton.encode("ascii")).hexdigest(),
         empreinte_lecture=sha256(jeton_lecture.encode("ascii")).hexdigest() if jeton_lecture else None,
+        reglages=existante.reglages if existante else None,
     )
     enregistrer_integration(integration)
     return integration, jeton

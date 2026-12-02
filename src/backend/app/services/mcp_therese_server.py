@@ -21,9 +21,12 @@ import codecs
 import json
 import logging
 import os
+import re
+import stat
 import sys
 from typing import Any
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 
@@ -31,6 +34,81 @@ logger = logging.getLogger(__name__)
 
 THERESE_API_URL = os.environ.get("THERESE_API_URL", "http://127.0.0.1:17293")
 THERESE_TOKEN = os.environ.get("THERESE_MCP_TOKEN", "")
+FICHIER_JETON_REGLAGES = os.environ.get("THERESE_MCP_REGLAGES_JETON_FICHIER", "")
+
+FAMILLES_REGLAGES = {"regler_modele_chat": "chat", "regler_moteur_images": "images"}
+OUTILS_REGLAGES = [
+    {
+        "name": outil,
+        "description": (
+            "Demande le choix d’un fournisseur et d’un modèle du catalogue pour le chat dans THÉRÈSE."
+            if famille == "chat" else "Demande le choix du moteur par défaut dans le Studio Images de THÉRÈSE."
+        ) + " THÉRÈSE indique si un accord manque. Pour une clé manquante, oriente vers les réglages de THÉRÈSE.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fournisseur": {"type": "string", "minLength": 1, "maxLength": 50},
+                **({"modele": {"type": "string", "minLength": 1, "maxLength": 160}} if famille == "chat" else {}),
+            },
+            "required": ["fournisseur", "modele"] if famille == "chat" else ["fournisseur"],
+            "additionalProperties": False,
+        },
+    }
+    for outil, famille in FAMILLES_REGLAGES.items()
+]
+
+
+def _jeton_reglages() -> str:
+    fd = os.open(FICHIER_JETON_REGLAGES, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as fichier:
+        info = os.fstat(fichier.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid():
+            return ""
+        valeur = fichier.read(46).decode("ascii").rstrip("\r\n")
+    return valeur if re.fullmatch(r"[a-zA-Z0-9_-]{43}", valeur) else ""
+
+
+async def _executer_reglage(outil: str, arguments: Any) -> dict[str, Any]:
+    famille = FAMILLES_REGLAGES.get(outil) if isinstance(outil, str) else None
+    champs = {"fournisseur", "modele"} if famille == "chat" else {"fournisseur"}
+    if not famille or not isinstance(arguments, dict) or set(arguments) != champs or any(
+        not isinstance(valeur, str) or not 1 <= len(valeur) <= (50 if cle == "fournisseur" else 160)
+        for cle, valeur in arguments.items()
+    ):
+        return {"error": "Choisis un outil de réglage et ses arguments du catalogue."}
+    if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", THERESE_API_URL):
+        return {"error": "Les réglages demandent une adresse HTTP directe sur 127.0.0.1."}
+    try:
+        jeton = _jeton_reglages()
+        if not jeton:
+            return {"error": "Le fichier privé du jeton de réglages est invalide."}
+        async with httpx.AsyncClient(timeout=20, trust_env=False, follow_redirects=False) as client:
+            reponse = await client.post(
+                f"{THERESE_API_URL}/api/bot/v1/reglages",
+                headers={"X-Therese-Token": jeton},
+                json={"famille": famille, **arguments},
+            )
+        if not reponse.is_success:
+            erreurs = {
+                401: "L’accès aux réglages est invalide ou révoqué.",
+                409: "Vérifie les demandes et les réglages en attente dans THÉRÈSE.",
+                422: "Choisis un modèle ou un moteur du catalogue.",
+            }
+            return {"error": erreurs.get(reponse.status_code, "THÉRÈSE a refusé la demande de réglage.")}
+        charge = reponse.json()
+        etat = charge["etat"]
+        if etat not in ("accord_requis", "applique", "deja_applique", "cle_requise", "accord_cloud_requis"):
+            return {"error": "La réponse de THÉRÈSE est invalide."}
+        resultat = {
+            "etat": etat,
+            "cle_disponible": charge.get("cle_disponible") is True,
+            "accord_cloud": charge.get("accord_cloud") is True,
+        }
+        if etat == "accord_requis":
+            resultat["id"] = str(UUID(charge["id"]))
+        return resultat
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, httpx.HTTPError):
+        return {"error": "Le pont local des réglages n’a pas rendu de réponse utilisable."}
 
 # ============================================================
 # Tools registry
@@ -313,7 +391,7 @@ def decoder_requete(line: str) -> dict[str, Any] | None:
     try:
         request = json.loads(line)
     except json.JSONDecodeError:
-        logger.warning("JSON invalide: %s", line[:200])
+        logger.warning("JSON invalide reçu par le pont MCP")
         return None
     if not isinstance(request, dict):
         logger.warning("Requête JSON-RPC ignorée (pas un objet): %s", line[:200])
@@ -428,6 +506,16 @@ async def handle_request(request: dict[str, Any]) -> dict[str, Any]:
     req_id = request.get("id")
     # B-837 : `"params": null` est un JSON-RPC valide ; None doit valoir « aucun paramètre ».
     params = request.get("params") or {}
+    if FICHIER_JETON_REGLAGES and (
+        method not in ("initialize", "notifications/initialized", "tools/list", "tools/call")
+        or not isinstance(params, dict)
+        or type(req_id) not in (int, str, type(None))
+    ):
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Requête de réglage invalide."},
+        }
 
     if method == "initialize":
         return {
@@ -451,7 +539,7 @@ async def handle_request(request: dict[str, Any]) -> dict[str, Any]:
         return {
             "jsonrpc": "2.0",
             "id": req_id,
-            "result": {"tools": TOOLS},
+            "result": {"tools": OUTILS_REGLAGES if FICHIER_JETON_REGLAGES else TOOLS},
         }
 
     if method == "tools/call":
@@ -459,7 +547,10 @@ async def handle_request(request: dict[str, Any]) -> dict[str, Any]:
         arguments = params.get("arguments", {})
 
         try:
-            result = await execute_tool(tool_name, arguments)
+            if FICHIER_JETON_REGLAGES:
+                result = await _executer_reglage(tool_name, arguments)
+            else:
+                result = await execute_tool(tool_name, arguments)
             resultat_mcp: dict[str, Any] = {
                 "content": [
                     {
@@ -477,7 +568,12 @@ async def handle_request(request: dict[str, Any]) -> dict[str, Any]:
                 "result": resultat_mcp,
             }
         except Exception as e:
-            logger.error("Erreur execute_tool %s: %s", tool_name, e)
+            if FICHIER_JETON_REGLAGES:
+                logger.error("Erreur interne du pont des réglages")
+                message = "L’outil de réglage est indisponible."
+            else:
+                logger.error("Erreur execute_tool %s: %s", tool_name, e)
+                message = str(e)
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -485,7 +581,7 @@ async def handle_request(request: dict[str, Any]) -> dict[str, Any]:
                     "content": [
                         {
                             "type": "text",
-                            "text": json.dumps({"error": str(e)}, ensure_ascii=False),
+                            "text": json.dumps({"error": message}, ensure_ascii=False),
                         }
                     ],
                     "isError": True,
@@ -536,7 +632,10 @@ async def run_stdio_server() -> None:
                     sys.stdout.flush()
 
         except Exception as e:
-            logger.error("Erreur serveur MCP: %s", e)
+            if FICHIER_JETON_REGLAGES:
+                logger.error("Erreur de lecture du pont des réglages")
+            else:
+                logger.error("Erreur serveur MCP: %s", e)
             break
 
     logger.info("MCP THÉRÈSE Bridge arrêté")

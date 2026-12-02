@@ -68,3 +68,51 @@ OPENAI_BASE_URL=http://127.0.0.1:8080/v1 /chemin/vers/hermes/bin/hermes chat \
 4. Pour essayer l’agenda en cache, la préparation d’un brouillon ou les tâches, ajoute les portées correspondantes depuis le panneau. Le choix de l’agenda demande de sélectionner les calendriers à partager. Les brouillons préparés se relisent dans Mémoire et leur envoi se fait dans l’application après ta validation.
 
 Si THÉRÈSE est fermée, rouvre-la avant de reprendre une proposition. Si le guichet annonce un reçu incertain, cherche le geste sur la fiche dans THÉRÈSE avant de formuler une nouvelle demande. En cas de perte d’un jeton, **Renouveler les jetons** remplace les deux valeurs et conserve l’identité de l’accès pour reconnaître les gestes déjà reçus. **Révoquer l’accès** coupe les deux. Après restauration d’une sauvegarde, recrée un accès si THÉRÈSE le demande. Avant un retour à une version à jeton unique, révoque la paire depuis la 0.88.
+
+## Déléguer des réglages à Hermes
+
+Dans **Paramètres > Sécurité et confidentialité > Réglages par Hermes**, clique sur **Gérer les réglages par Hermes**, puis sur **Appairer Hermes pour les réglages**. Ce bouton remet un jeton distinct des accès métier. Range-le dans un fichier privé du compte qui lance le relais MCP. Réserve à ce relais la lecture du fichier. Garde le profil de l’agent limité aux outils dont tu as besoin et isole son accès aux fichiers du compte de confiance.
+
+Pour enregistrer le jeton sans l’afficher dans le terminal, utilise le chemin `~/.config/therese-bot/pont-reglages.cle` avec cette commande sous Linux. **Masquer le jeton de réglages** ferme ensuite le champ dans THÉRÈSE.
+
+```bash
+python3 - <<'PY'
+from getpass import getpass
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+dossier = Path.home() / ".config" / "therese-bot"
+dossier.mkdir(mode=0o700, parents=True, exist_ok=True)
+with NamedTemporaryFile(dir=dossier, prefix=".reglages-", delete=False,
+                        mode="w", encoding="ascii") as fichier:
+    fichier.write(getpass("Jeton de réglages : ").strip() + "\n")
+Path(fichier.name).replace(dossier / "pont-reglages.cle")
+PY
+```
+
+Dans la configuration du profil Hermes dédié, ajoute le serveur `therese_reglages` sous la rubrique `mcp_servers`. Indique le chemin absolu de l’interpréteur Python du moteur THÉRÈSE et des sources de la même version. Indique aussi le chemin absolu du fichier de jeton. L’interpréteur doit avoir les dépendances du moteur installées. Garde THÉRÈSE et Hermes ouverts sur ce même ordinateur.
+
+```yaml
+mcp_servers:
+  therese_reglages:
+    command: /chemin/vers/therese/.venv/bin/python
+    args: ["-m", "app.services.mcp_therese_server"]
+    env:
+      PYTHONPATH: /chemin/vers/therese/src/backend
+      THERESE_MCP_REGLAGES_JETON_FICHIER: /chemin/vers/.config/therese-bot/pont-reglages.cle
+```
+
+Relance le profil Hermes et vérifie que le jeu d’outils `mcp-therese_reglages` propose `regler_modele_chat` et `regler_moteur_images`. Pour le premier essai, demande « Choisis Claude Sonnet 5.5 pour le chat dans THÉRÈSE ». Relis la notification dans THÉRÈSE. L’aperçu indique le choix précédent, le nouveau, Hermes et le fournisseur qui recevra les données à l’utilisation.
+
+- Si la clé manque, le champ resté dans THÉRÈSE l’enregistre dans le coffre chiffré. L’accord cloud du fournisseur se donne séparément.
+- **Appliquer une fois** applique ce seul changement. **Autoriser ce choix pour Hermes** permet ensuite à Hermes de reprendre exactement ce choix, dans les plafonds affichés pour le chat. Les autres choix du catalogue reviennent dans la liste des demandes. Une demande reste disponible dix minutes.
+- **Révoquer l’accès aux réglages** coupe la délégation. **Derniers changements** conserve le journal. **Annuler ce changement** restaure le choix précédent tant qu’aucune autre modification locale n’est intervenue dans la même famille.
+- Le pilote Telegram fourni avec le Bot reçoit des vocaux privés. La saisie de clé par Telegram et les autres canaux de messagerie attendent un récepteur de confiance qualifié. Utilise le champ dans THÉRÈSE. Une clé se révoque dans le compte créé chez son fournisseur.
+
+### Contrat du relais de réglages
+
+Le serveur MCP stdio démarre en mode réglages quand `THERESE_MCP_REGLAGES_JETON_FICHIER` est renseigné. Il attend un fichier ordinaire privé du compte de confiance (mode `600`), et un backend à une adresse HTTP directe sur `127.0.0.1`. Le pilote utilise la valeur de `THERESE_API_URL` du moteur, ou son adresse locale par défaut.
+
+- `regler_modele_chat` reçoit le fournisseur et le modèle exact du catalogue. Ce parcours prend en charge les fournisseurs cloud aux adresses par défaut. `regler_moteur_images` reçoit `gpt-image-2`, `nanobanan-pro` ou `fal-flux-pro`. La sélection configure le moteur par défaut du Studio Images.
+- Le relais appelle `POST /api/bot/v1/reglages` avec le jeton dédié dans `X-Therese-Token` et une charge JSON `famille`, `fournisseur` et, pour le chat, `modele`. Un accord en attente retourne 202 avec `etat: accord_requis` et un identifiant. Le relais peut répéter le même choix pendant l’attente.
+- Les retours 200 indiquent `applique`, `deja_applique`, `cle_requise` ou `accord_cloud_requis`. Deux indicateurs booléens résument la disponibilité de la clé et de l’accord cloud. La révocation répond 401. Une demande concurrente pour un autre choix dans la même famille répond 409. Le relais remonte des états et des erreurs génériques.
