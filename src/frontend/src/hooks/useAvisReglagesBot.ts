@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { lireDemandesReglagesBot } from '../services/api/reglagesBot';
+import { EVENEMENT_MOTEUR_IMAGES, lireDemandesReglagesBot } from '../services/api/reglagesBot';
 import { useDemoStore } from '../stores/demoStore';
 import { usePanelStore } from '../stores/panelStore';
 import { useStatusStore } from '../stores/statusStore';
@@ -8,6 +8,7 @@ export function useAvisReglagesBot(actif: boolean) {
   const demonstration = useDemoStore((etat) => etat.enabled);
   const annoncees = useRef<string[]>([]);
   const revisionChat = useRef<number | null>(null);
+  const revisionImages = useRef<number | null>(null);
 
   useEffect(() => {
     if (!actif || demonstration) return;
@@ -25,6 +26,10 @@ export function useAvisReglagesBot(actif: boolean) {
           window.dispatchEvent(new Event('therese:llm-config-changed'));
         }
         revisionChat.current = etat.revision_chat;
+        if (typeof etat.revision_images === 'number' && etat.revision_images !== revisionImages.current) {
+          window.dispatchEvent(new Event(EVENEMENT_MOTEUR_IMAGES));
+        }
+        revisionImages.current = etat.revision_images ?? null;
         if (ids.some((id) => !annoncees.current.includes(id))) {
           useStatusStore.getState().addNotification({
             type: 'info',

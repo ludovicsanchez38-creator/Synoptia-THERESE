@@ -31,6 +31,7 @@ class NouveauJeton(BaseModel):
 class VeilleBureau(BaseModel):
     demandes: list[str] = Field(default_factory=list)
     revision_chat: int | None = None
+    revision_images: int | None = None
 
 
 class Decision(BaseModel):
@@ -61,13 +62,15 @@ async def etat_bureau(session: Session, reponse: Response) -> EtatBureau:
 async def demandes_en_attente(session: Session, reponse: Response) -> VeilleBureau:
     reponse.headers["Cache-Control"] = "no-store"
     integration = await reglages.integration_courante(session)
-    if not integration or integration.reglages is None:
+    if integration is None:
         return VeilleBureau()
     _, etat = await reglages.lire_etat(session, integration.reglages)
     maintenant = datetime.now(UTC)
+    revisions = await reglages.lire_revisions(session)
     return VeilleBureau(
         demandes=[demande.id for demande in etat.demandes.values() if demande.expire_le > maintenant],
-        revision_chat=await reglages.derniere_revision_chat(session),
+        revision_chat=revisions.get("chat"),
+        revision_images=revisions.get("images"),
     )
 
 

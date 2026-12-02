@@ -5,7 +5,9 @@ import { usePanelStore } from '../stores/panelStore';
 import { useStatusStore } from '../stores/statusStore';
 import { useAvisReglagesBot } from './useAvisReglagesBot';
 
-vi.mock('../services/api/reglagesBot', () => ({ lireDemandesReglagesBot: vi.fn() }));
+vi.mock('../services/api/reglagesBot', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../services/api/reglagesBot')>(), lireDemandesReglagesBot: vi.fn(),
+}));
 
 afterEach(() => {
   usePanelStore.getState().closeSettings();
@@ -16,8 +18,8 @@ afterEach(() => {
 it('ouvre l’accord de bureau et actualise le chat après un changement délégué', async () => {
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   vi.mocked(lireDemandesReglagesBot)
-    .mockResolvedValueOnce({ demandes: ['demande-fictive'], revision_chat: null })
-    .mockResolvedValueOnce({ demandes: ['demande-fictive'], revision_chat: 1 });
+    .mockResolvedValueOnce({ demandes: ['demande-fictive'], revision_chat: null, revision_images: null })
+    .mockResolvedValueOnce({ demandes: ['demande-fictive'], revision_chat: 1, revision_images: null });
   const actualiser = vi.fn();
   window.addEventListener('therese:llm-config-changed', actualiser);
   try {
@@ -32,5 +34,34 @@ it('ouvre l’accord de bureau et actualise le chat après un changement délég
     expect(useStatusStore.getState().notifications).toHaveLength(1);
   } finally {
     window.removeEventListener('therese:llm-config-changed', actualiser);
+  }
+});
+
+it('signale seulement les nouvelles révisions du Studio Images', async () => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const surveiller = vi.mocked(lireDemandesReglagesBot);
+  surveiller.mockClear();
+  surveiller
+    .mockResolvedValueOnce({ demandes: [], revision_chat: null, revision_images: null })
+    .mockResolvedValueOnce({ demandes: [], revision_chat: null, revision_images: 2 })
+    .mockResolvedValueOnce({ demandes: [], revision_chat: null, revision_images: 2 })
+    .mockResolvedValueOnce({ demandes: [], revision_chat: null, revision_images: 3 });
+  const images = vi.fn();
+  const chat = vi.fn();
+  window.addEventListener('therese:images-config-changed', images);
+  window.addEventListener('therese:llm-config-changed', chat);
+  try {
+    await act(async () => { renderHook(() => useAvisReglagesBot(true)); });
+    expect(images).not.toHaveBeenCalled();
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(images).toHaveBeenCalledOnce();
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(images).toHaveBeenCalledOnce();
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(images).toHaveBeenCalledTimes(2);
+    expect(chat).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('therese:images-config-changed', images);
+    window.removeEventListener('therese:llm-config-changed', chat);
   }
 });

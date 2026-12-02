@@ -2,7 +2,7 @@
  * B-766 (cycle 9) : « Actualiser l’historique » reposait le moteur depuis le
  * statut serveur et écrasait le moteur choisi à la main.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImagesWorkspaceCanvas } from './ImagesWorkspaceCanvas';
 import { getImageStatus, listGeneratedImages } from '../../services/api/images';
@@ -35,6 +35,20 @@ describe('ImagesWorkspaceCanvas - B-766, actualiser ne change pas le moteur choi
     fireEvent.click(screen.getByRole('button', { name: 'Actualiser l’historique' }));
     await waitFor(() => expect(getImageStatus).toHaveBeenCalledTimes(2));
 
+    expect(screen.getByRole('radio', { name: /Nano Banana/ })).toBeChecked();
+  });
+
+  it('préserve le choix manuel visible lors d’un réglage Hermes', async () => {
+    render(<ImagesWorkspaceCanvas onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Nano Banana/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole('radio', { name: /Nano Banana/ }));
+
+    vi.mocked(getImageStatus).mockResolvedValue({
+      openai_available: true, gemini_available: true, fal_available: true, active_provider: 'fal-flux-pro',
+    });
+    await act(async () => window.dispatchEvent(new Event('therese:images-config-changed')));
+
+    expect(screen.getByRole('radio', { name: /Fal Flux Pro/ })).toBeEnabled();
     expect(screen.getByRole('radio', { name: /Nano Banana/ })).toBeChecked();
   });
 });

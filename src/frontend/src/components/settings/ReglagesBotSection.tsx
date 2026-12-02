@@ -4,7 +4,7 @@ import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import { setApiKey } from '../../services/api/config';
 import { request, viderLesAccords } from '../../services/api/core';
 import {
-  REGLAGES_BOT, type DecisionReglage, type DemandeBot, type EtatReglagesBot,
+  EVENEMENT_MOTEUR_IMAGES, REGLAGES_BOT, type ChoixBot, type DecisionReglage, type DemandeBot, type EtatReglagesBot,
 } from '../../services/api/reglagesBot';
 import { Button } from '../ui/Button';
 
@@ -18,6 +18,10 @@ function libelleChoix(choix: { fournisseur?: string; modele?: string }) {
   if (!choix.fournisseur) return 'Choix automatique';
   if (choix.fournisseur === 'autre') return 'Fournisseur configuré dans THÉRÈSE';
   return choix.modele ?? libelleDuFournisseur(choix.fournisseur);
+}
+
+function annoncerChangementReglage(famille: ChoixBot['famille']) {
+  window.dispatchEvent(new Event(famille === 'chat' ? 'therese:llm-config-changed' : EVENEMENT_MOTEUR_IMAGES));
 }
 
 export function ReglagesBotSection({ ouvrir = false }: { ouvrir?: boolean }) {
@@ -82,9 +86,7 @@ function PanneauReglages() {
       await request(REGLAGES_BOT + '/demandes/' + demande.id, {
         method: 'POST', body: JSON.stringify({ decision }),
       });
-      if (decision !== 'refuser' && demande.apres.famille === 'chat') {
-        window.dispatchEvent(new Event('therese:llm-config-changed'));
-      }
+      if (decision !== 'refuser') annoncerChangementReglage(demande.apres.famille);
     });
   }
 
@@ -156,7 +158,7 @@ function PanneauReglages() {
                   <Button size="sm" variant="secondary" disabled={operation} type="button"
                     onClick={() => void executer(async () => {
                       await request(REGLAGES_BOT + '/journal/' + trace.id + '/annuler', { method: 'POST' });
-                      if (trace.famille === 'chat') window.dispatchEvent(new Event('therese:llm-config-changed'));
+                      annoncerChangementReglage(trace.famille);
                     })}>Annuler ce changement</Button>
                 )}
               </li>

@@ -133,6 +133,35 @@ def test_images_apercu_puis_choix_reel_du_studio(bot):
     assert bot.get("/api/images/status", headers=BUREAU).json()["active_provider"] == IMAGES["fournisseur"]
 
 
+def test_veille_images_suit_les_changements_et_le_retour_apres_revocation(bot):
+    jeton = appairer(bot)
+    veille = f"{GESTION}/attente"
+    assert bot.post("/api/config/api-key", headers=BUREAU, json={
+        "provider": "fal", "api_key": CLE_FICTIVE,
+    }).status_code == 200
+    accorder_cloud("images", IMAGES["fournisseur"])
+
+    demande = demander(bot, jeton, IMAGES)
+    assert demande.status_code == 202
+    assert bot.get(veille, headers=BUREAU).json() == {
+        "demandes": [demande.json()["id"]], "revision_chat": None, "revision_images": None,
+    }
+    assert gerer_demande(bot, demande.json()["id"]).status_code == 200
+    trace = etat_bureau(bot)["journal"][0]["id"]
+    assert bot.get(veille, headers=BUREAU).json()["revision_images"] == trace
+    assert demander(bot, jeton, IMAGES).json()["etat"] == "deja_applique"
+    assert bot.get(veille, headers=BUREAU).json()["revision_images"] == trace
+
+    assert bot.delete(GESTION, headers=BUREAU).status_code == 200
+    assert bot.get(veille, headers=BUREAU).json()["revision_images"] == trace
+    assert bot.post(f"{GESTION}/journal/{trace}/annuler", headers=BUREAU).status_code == 200
+    derniere = etat_bureau(bot)["journal"][0]["id"]
+    assert derniere > trace
+    assert bot.get(veille, headers=BUREAU).json() == {
+        "demandes": [], "revision_chat": None, "revision_images": derniere,
+    }
+
+
 def test_un_aperçu_perime_si_le_reglage_bureau_change(bot):
     jeton = appairer(bot)
     demande = demander(bot, jeton, CHAT)

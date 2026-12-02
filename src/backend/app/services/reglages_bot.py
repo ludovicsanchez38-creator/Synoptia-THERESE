@@ -30,7 +30,7 @@ from app.services.token_tracker import TokenLimits
 from cryptography.fernet import InvalidToken
 from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -370,9 +370,13 @@ async def _derniere_trace(session: AsyncSession, famille: Famille) -> ActivityLo
     )
 
 
-async def derniere_revision_chat(session: AsyncSession) -> int | None:
-    trace = await _derniere_trace(session, "chat")
-    return trace.id if trace is not None else None
+async def lire_revisions(session: AsyncSession) -> dict[str, int]:
+    resultat = await session.execute(
+        select(col(ActivityLog.resource_id), func.max(col(ActivityLog.id)))
+        .where(col(ActivityLog.resource_type) == RESSOURCE_JOURNAL)
+        .group_by(col(ActivityLog.resource_id)),
+    )
+    return {famille: identifiant for famille, identifiant in resultat if famille is not None and identifiant is not None}
 
 
 def _cible_annulation(trace: ActivityLog | None, revision_actuelle: str) -> int | None:

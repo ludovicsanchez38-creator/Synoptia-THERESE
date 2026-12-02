@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImagesWorkspaceCanvas } from './ImagesWorkspaceCanvas';
 import {
@@ -83,6 +83,27 @@ describe('ImagesWorkspaceCanvas', () => {
       }));
     });
     expect((await screen.findAllByText('Portrait éditorial de Thérèse')).length).toBeGreaterThan(0);
+  });
+
+  it('suit le moteur d’Hermes sans modifier une génération déjà présentée à la confirmation', async () => {
+    render(<ImagesWorkspaceCanvas onClose={vi.fn()} />);
+    await screen.findAllByText('Un atelier lumineux');
+    fireEvent.change(screen.getByLabelText('Description du visuel'), {
+      target: { value: 'Portrait éditorial de Thérèse' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Préparer la génération' }));
+
+    vi.mocked(getImageStatus).mockResolvedValue({
+      openai_available: true, gemini_available: true, fal_available: false, active_provider: 'nanobanan-pro',
+    });
+    await act(async () => window.dispatchEvent(new Event('therese:images-config-changed')));
+    expect(screen.getByRole('radio', { name: /GPT Image 2/ })).toBeChecked();
+    expect(listGeneratedImages).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('image-generation-confirmation')).toHaveTextContent('GPT Image 2');
+    expect(generateImage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer et générer' }));
+    await waitFor(() => expect(generateImage).toHaveBeenCalledWith(expect.objectContaining({ provider: 'gpt-image-2' })));
+    expect(screen.getByRole('radio', { name: /Nano Banana/ })).toBeChecked();
   });
 
   it('conserve l’image et propose de réessayer si son enregistrement échoue', async () => {

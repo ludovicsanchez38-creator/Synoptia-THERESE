@@ -1,6 +1,7 @@
 import { request } from './core';
 
 export const REGLAGES_BOT = '/api/config/integration-bot/reglages';
+export const EVENEMENT_MOTEUR_IMAGES = 'therese:images-config-changed';
 
 type Destination = { fournisseur?: string; modele?: string };
 
@@ -42,5 +43,9 @@ export type EtatReglagesBot = {
 export type DecisionReglage = 'appliquer' | 'autoriser' | 'refuser';
 
 export function lireDemandesReglagesBot(signal: AbortSignal) {
-  return request<{ demandes: string[]; revision_chat: number | null }>(REGLAGES_BOT + '/attente', { signal });
+  return request<{
+    demandes: string[];
+    revision_chat: number | null;
+    revision_images: number | null;
+  }>(REGLAGES_BOT + '/attente', { signal });
 }
