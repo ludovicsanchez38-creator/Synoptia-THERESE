@@ -558,6 +558,7 @@ function phrasesDeLEtat(etat: EtatDeConfiance): string[] {
   } else {
     const service = llm.provider === 'ollama' ? 'Ollama Cloud' : libelleDuFournisseur(llm.provider);
     phrases.push(`Ton assistante répond avec ${service} (${llm.model}), un service en ligne : tes messages lui sont envoyés.`);
+    phrases.push('Le contexte utile à la réponse peut aussi lui être envoyé, par exemple des éléments de ta mémoire, de tes mails, de ton agenda ou de tes documents, selon tes réglages et tes accords.');
   }
   if (rechercheWeb === true) phrases.push('La recherche web est active : tes recherches partent vers le moteur de recherche.');
   if (rechercheWeb === false) phrases.push('La recherche web est coupée.');
@@ -633,7 +634,7 @@ export function TrustCenter({
           {phrasesDeLEtat(etat).map((phrase) => <p key={phrase}>{phrase}</p>)}
         </div>
         <div className="p-2">
-          <TrustRow icon={<Database className="h-3.5 w-3.5" />} title="Données" value="Tes contacts, projets et conversations sont conservés sur ta machine ; tes clés d’accès sont rangées dans le trousseau de ton ordinateur." />
+          <TrustRow icon={<Database className="h-3.5 w-3.5" />} title="Données" value="Tes contacts, projets et conversations sont conservés sur ta machine. Les clés que tu enregistres dans THÉRÈSE sont chiffrées sur cet ordinateur." />
           <TrustRow icon={<SlidersHorizontal className="h-3.5 w-3.5" />} title="Modèles" value="Le service d’IA et le modèle se choisissent dans Paramètres ; un modèle local est possible avec Ollama." />
           <TrustRow icon={<Globe className="h-3.5 w-3.5" />} title="Ce qui sort de ta machine" value="Dans la conversation, THÉRÈSE demande ta confirmation avant d’agir (envoyer un e-mail, poser un rendez-vous, chercher sur le web, créer un contact ou un document, utiliser un connecteur). Décision, la recherche approfondie et Améliorer THÉRÈSE cherchent encore sur le web sans demander ; l’interrupteur de Paramètres > Services les coupe." />
           <TrustRow icon={<Gauge className="h-3.5 w-3.5" />} title="Coûts et limites" value="Seules les consommations réellement mesurées sont présentées comme telles." />
