@@ -1,6 +1,6 @@
 THÉRÈSE — Licences des composants tiers
 Sources correspondantes : pièce jointe THERESE-sources-copyleft.tar.gz de la release de la même version, https://github.com/ludovicsanchez38-creator/Synoptia-THERESE/releases. Disponibilité : pendant toute la distribution des binaires, au minimum trois ans après leur dernière distribution et aussi longtemps qu'un support ou des pièces de rechange sont proposés pour cette version (engagement conservateur GPL-3.0, §6b ; fourniture par téléchargement simultané selon §6d).
-Empreinte des verrous : 4f3b2ff74b21c3a748fe379feeed40d562ef60a1c3eed66ae4112b03d2f672d1
+Empreinte des verrous : 14f8562b874f2ec568d7d1f5761194780bec57de1e361fe214937e46d852bd74
 Inventaire conservateur : dépendances de production, de build, de test et variantes de plateformes verrouillées.
 La présence dans ce document ne signifie pas que le composant est embarqué.
 Les notices des roues natives sélectionnées complètent celles des sources.
@@ -6871,12 +6871,6 @@ Licence déclarée : MIT
 Archive : https://registry.npmjs.org/pretty-format/-/pretty-format-27.5.1.tgz
 Intégrité : sha512-Qb1gy5OrP5+zDf2Bvnzdl3jsTf1qXVMazbvCoKhtKqVs4/YK4ozX4gKQJJVyNe+cajNPn0KoC0MC3FUmaHWEmQ==
 Notice : package/LICENSE — texte SHA256 a80c79b8f80e824c8ea0612b7abadb9c92c48673cf0adc20b2a7f43e2b19faa0
-
-npm:prismjs@1.27.0
-Licence déclarée : MIT
-Archive : https://registry.npmjs.org/prismjs/-/prismjs-1.27.0.tgz
-Intégrité : sha512-t13BGPUlFDR7wRB5kQDG4jjl7XeuH6jbJGt11JHPL96qwsEHNX2+68tFXqc1/k+/jALsbSWJKUOT/hcYAZ5LkA==
-Notice : package/LICENSE — texte SHA256 06c72c0dd56ae23738676814f482d78cb57dec4cb8b912fcd9e2e3b6b35e29cc
 
 npm:prismjs@1.30.0
 Licence déclarée : MIT
