@@ -1,5 +1,6 @@
 """Pont local du Bot et gestion du jeton depuis l’application de bureau."""
 
+import secrets
 import unicodedata
 from datetime import datetime, time
 from typing import Annotated, Any, get_args
@@ -9,6 +10,7 @@ from app.models.database import get_session
 from app.models.entities import BrouillonCourrielLocal, Calendar, Contact, Task
 from app.services.integration_bot import (
     GESTION_BOT,
+    PORTEES_LECTURE,
     PREFIXE_BOT,
     ErreurBot,
     IntegrationBot,
@@ -52,6 +54,7 @@ class DemandeIntegration(BaseModel):
     calendriers: list[Annotated[str, Field(min_length=1, max_length=512), AfterValidator(verifier_ligne)]] = Field(
         default_factory=list, max_length=50,
     )
+    separer_jetons: bool = False
 
 
 class EtatIntegration(BaseModel):
@@ -59,10 +62,12 @@ class EtatIntegration(BaseModel):
     actif: bool = False
     portees: list[PorteeBot] = Field(default_factory=list)
     calendriers: list[str] = Field(default_factory=list)
+    jetons_separes: bool = False
 
 
 class NouvelleIntegration(EtatIntegration):
     jeton: str
+    jeton_lecture: str | None = None
 
 
 @gestion.get("")
@@ -73,6 +78,7 @@ async def etat_integration(session: Session) -> EtatIntegration:
     return EtatIntegration(
         id=integration.id, actif=bool(integration.empreinte),
         portees=integration.portees, calendriers=integration.calendriers,
+        jetons_separes=bool(integration.empreinte_lecture),
     )
 
 
@@ -83,7 +89,20 @@ async def _profil_requis(session: AsyncSession) -> str:
     return profil_id
 
 
-@gestion.post("", status_code=201)
+def _delivrer_acces(
+    reponse: Response, profil_id: str, actuelle: IntegrationBot | None,
+    portees: list[PorteeBot], calendriers: tuple[str, ...], *, separer_jetons: bool,
+) -> NouvelleIntegration:
+    jeton_lecture = secrets.token_urlsafe(32) if separer_jetons else None
+    integration, jeton = delivrer_jeton(profil_id, actuelle, portees, calendriers, jeton_lecture=jeton_lecture)
+    reponse.headers["Cache-Control"] = "no-store"
+    return NouvelleIntegration(
+        id=integration.id, actif=True, portees=integration.portees, calendriers=integration.calendriers,
+        jetons_separes=separer_jetons, jeton=jeton, jeton_lecture=jeton_lecture,
+    )
+
+
+@gestion.post("", status_code=201, response_model_exclude_none=True)
 async def creer_integration(
     demande: DemandeIntegration, reponse: Response, session: Session,
 ) -> NouvelleIntegration:
@@ -91,6 +110,10 @@ async def creer_integration(
     actuelle = lire_integration(profil_id)
     if actuelle and actuelle.empreinte:
         raise ErreurBot(409, "INTEGRATION_ACTIVE", "Un accès est déjà actif. Renouvelle ou révoque son jeton.")
+    if demande.separer_jetons:
+        portees = set(demande.portees)
+        if not (portees & PORTEES_LECTURE and portees - PORTEES_LECTURE):
+            raise ErreurBot(422, "CHAMPS_INVALIDES", "Choisis au moins un accès de lecture et un accès d’écriture.")
     if ("agenda:lire" in demande.portees) != bool(demande.calendriers):
         raise ErreurBot(422, "CHAMPS_INVALIDES", "Choisis les calendriers à partager avec le Bot.")
     if demande.calendriers:
@@ -98,23 +121,20 @@ async def creer_integration(
         if set(ids) != set(demande.calendriers):
             raise ErreurBot(404, "CALENDRIER_INTROUVABLE", "Un calendrier sélectionné est introuvable.")
     calendriers = tuple(identifiant_calendrier_bot(id) for id in demande.calendriers)
-    integration, jeton = delivrer_jeton(profil_id, actuelle, demande.portees, calendriers)
-    reponse.headers["Cache-Control"] = "no-store"
-    return NouvelleIntegration(
-        id=integration.id, actif=True, portees=integration.portees, calendriers=integration.calendriers, jeton=jeton,
+    return _delivrer_acces(
+        reponse, profil_id, actuelle, demande.portees, calendriers, separer_jetons=demande.separer_jetons,
     )
 
 
-@gestion.post("/renouveler")
+@gestion.post("/renouveler", response_model_exclude_none=True)
 async def renouveler_integration(reponse: Response, session: Session) -> NouvelleIntegration:
     profil_id = await _profil_requis(session)
     actuelle = lire_integration(profil_id)
     if actuelle is None or actuelle.empreinte is None:
         raise ErreurBot(404, "INTEGRATION_INACTIVE", "Aucun accès actif à renouveler.")
-    integration, jeton = delivrer_jeton(profil_id, actuelle, actuelle.portees, tuple(actuelle.calendriers))
-    reponse.headers["Cache-Control"] = "no-store"
-    return NouvelleIntegration(
-        id=integration.id, actif=True, portees=integration.portees, calendriers=integration.calendriers, jeton=jeton,
+    return _delivrer_acces(
+        reponse, profil_id, actuelle, actuelle.portees, tuple(actuelle.calendriers),
+        separer_jetons=bool(actuelle.empreinte_lecture),
     )
 
 
@@ -122,7 +142,7 @@ async def renouveler_integration(reponse: Response, session: Session) -> Nouvell
 async def revoquer_integration(session: Session) -> EtatIntegration:
     actuelle = lire_integration(await lire_identifiant_profil(session))
     if actuelle and actuelle.empreinte:
-        enregistrer_integration(actuelle.model_copy(update={"empreinte": None}))
+        enregistrer_integration(actuelle.model_copy(update={"empreinte": None, "empreinte_lecture": None}))
     return EtatIntegration(id=actuelle.id if actuelle else None)
 
 

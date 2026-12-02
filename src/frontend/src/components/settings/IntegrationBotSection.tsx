@@ -12,7 +12,8 @@ const porteesDisponibles = [
   { valeur: 'notes:creer', libelle: 'Créer des notes datées sur les fiches' },
 ] as const;
 type Portee = (typeof porteesDisponibles)[number]['valeur'];
-type EtatAcces = { actif: boolean; portees: Portee[]; calendriers?: string[] };
+type EtatAcces = { actif: boolean; portees: Portee[]; calendriers?: string[]; jetons_separes?: boolean };
+type JetonsAcces = { principal: string; lecture?: string };
 
 export function IntegrationBotSection() {
   const [ouvert, setOuvert] = useState(false);
@@ -35,12 +36,15 @@ function AccesBot() {
   const [etat, setEtat] = useState<EtatAcces | null>(null);
   const [selection, setSelection] = useState<Portee[]>(['contacts:lire']);
   const [operation, setOperation] = useState(false);
-  const [jeton, setJeton] = useState<string | null>(null);
+  const [separerJetons, setSeparerJetons] = useState(false);
+  const [jetons, setJetons] = useState<JetonsAcces | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [disponibles, setDisponibles] = useState<Calendar[] | null>(null);
   const [calendriers, setCalendriers] = useState<string[]>([]);
   const [erreurAgenda, setErreurAgenda] = useState(false);
   const agendaDemande = selection.includes('agenda:lire');
+  const accesMixtes = selection.some((portee) => portee.endsWith(':lire'))
+    && selection.some((portee) => portee.endsWith(':creer'));
 
   useEffect(() => {
     let ouvert = true;
@@ -62,23 +66,25 @@ function AccesBot() {
   async function gerer(geste: 'creer' | 'renouveler' | 'revoquer') {
     setOperation(true);
     setErreur(null);
-    setJeton(null);
+    setJetons(null);
     try {
       if (geste === 'revoquer') {
         setEtat(await request<EtatAcces>(chemin, { method: 'DELETE' }));
         setSelection(['contacts:lire']);
+        setSeparerJetons(false);
         setCalendriers([]);
       } else {
-        const resultat = await request<EtatAcces & { jeton: string }>(
+        const { jeton, jeton_lecture, ...etatAcces } = await request<EtatAcces & { jeton: string; jeton_lecture?: string }>(
           geste === 'creer' ? chemin : chemin + '/renouveler',
           geste === 'creer'
             ? { method: 'POST', body: JSON.stringify({
               portees: selection, ...(agendaDemande ? { calendriers } : {}),
+              ...(accesMixtes && separerJetons ? { separer_jetons: true } : {}),
             }) }
             : { method: 'POST' },
         );
-        setJeton(resultat.jeton);
-        setEtat(resultat);
+        setJetons({ principal: jeton, lecture: jeton_lecture });
+        setEtat(etatAcces);
       }
     } catch (cause) {
       setErreur(cause instanceof Error ? cause.message : 'Le réglage du pont Bot a échoué.');
@@ -119,6 +125,13 @@ function AccesBot() {
               </label>
             ))}
           </fieldset>
+          {accesMixtes && (
+            <label className="flex items-center gap-2 text-sm text-text">
+              <input type="checkbox" checked={separerJetons} disabled={operation}
+                onChange={(event) => setSeparerJetons(event.currentTarget.checked)} />
+              Séparer les jetons de lecture et d’écriture pour Hermes
+            </label>
+          )}
           {agendaDemande && (
             <fieldset className="space-y-2 pl-4 text-sm text-text" disabled={operation}>
               <legend>Calendriers à partager</legend>
@@ -163,7 +176,7 @@ function AccesBot() {
           </ul>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="ghost" size="sm" disabled={operation} onClick={() => void gerer('renouveler')}>
-              Renouveler le jeton
+              {etat.jetons_separes ? 'Renouveler les jetons' : 'Renouveler le jeton'}
             </Button>
             <Button type="button" variant="ghost" size="sm" disabled={operation} onClick={() => void gerer('revoquer')}>
               Révoquer l’accès
@@ -171,19 +184,35 @@ function AccesBot() {
           </div>
         </>
       )}
-      {jeton && (
+      {jetons && (
         <div className="space-y-2">
-          <label htmlFor="jeton-bot" className="block text-sm text-text">Jeton affiché une seule fois</label>
-          <input
-            className="w-full rounded-md border border-border bg-surface px-2 py-1 text-sm text-text"
-            id="jeton-bot"
-            value={jeton}
-            autoComplete="off"
-            spellCheck={false}
-            readOnly
-            onFocus={(event) => event.currentTarget.select()}
-          />
-          <Button type="button" variant="ghost" size="sm" onClick={() => setJeton(null)}>Masquer le jeton</Button>
+          {jetons.lecture && (
+            <p className="text-sm text-text-muted">
+              Ces jetons sont affichés une seule fois. Remets le jeton d’écriture au guichet du Bot.
+            </p>
+          )}
+          {(jetons.lecture ? [
+            { id: 'jeton-bot-lecture', libelle: 'Jeton de lecture', valeur: jetons.lecture },
+            { id: 'jeton-bot-ecriture', libelle: 'Jeton d’écriture', valeur: jetons.principal },
+          ] : [
+            { id: 'jeton-bot', libelle: 'Jeton affiché une seule fois', valeur: jetons.principal },
+          ]).map(({ id, libelle, valeur }) => (
+            <div key={id} className="space-y-1">
+              <label htmlFor={id} className="block text-sm text-text">{libelle}</label>
+              <input
+                className="w-full rounded-md border border-border bg-surface px-2 py-1 text-sm text-text"
+                id={id}
+                value={valeur}
+                autoComplete="off"
+                spellCheck={false}
+                readOnly
+                onFocus={(event) => event.currentTarget.select()}
+              />
+            </div>
+          ))}
+          <Button type="button" variant="ghost" size="sm" onClick={() => setJetons(null)}>
+            {jetons.lecture ? 'Masquer les jetons' : 'Masquer le jeton'}
+          </Button>
         </div>
       )}
     </div>

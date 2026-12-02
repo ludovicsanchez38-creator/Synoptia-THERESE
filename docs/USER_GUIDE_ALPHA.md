@@ -173,7 +173,9 @@ L’index local de recherche des fiches chiffre les coordonnées. Si la compacti
 
 Dans **Paramètres > Sécurité et confidentialité > THÉRÈSE Bot**, ouvre **Gérer l’accès du Bot** pour autoriser la lecture du carnet général sur cet ordinateur et choisir les calendriers consultables. Tu peux aussi autoriser la création de tâches, notes ou brouillons locaux. Il signale quand l’agenda synchronisé ne couvre qu’une partie de la période demandée.
 
-Retrouve les notes au jour de l’échange dans l’historique des fiches, les tâches dans **Tâches** et les brouillons modifiables dans **Mémoire > Brouillons en cours**. Le journal de Mémoire trace les créations. Le même panneau permet de renouveler le jeton ou de révoquer l’accès. Après une restauration réussie, autorise le Bot à nouveau.
+Pour brancher Hermes, sélectionne les droits nécessaires et coche **Séparer les jetons de lecture et d’écriture pour Hermes**. La notice [Brancher son agent](BRANCHER-SON-AGENT.md) décrit un premier essai sur une fiche fictive. Le guichet enregistre la note après ton accord dans la salle.
+
+Retrouve les notes au jour de l’échange dans l’historique des fiches, les tâches dans **Tâches** et les brouillons modifiables dans **Mémoire > Brouillons en cours**. Le journal de Mémoire trace les créations. Le même panneau permet de renouveler les jetons ou de révoquer l’accès. Après une restauration réussie, autorise le Bot à nouveau.
 
 ---
 
