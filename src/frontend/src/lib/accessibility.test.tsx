@@ -4,9 +4,10 @@
  * Tests for US-A11Y-01 to US-A11Y-05.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import React from 'react';
+import { announceToScreenReader } from './accessibility';
 
 // Test component for accessibility checks
 const AccessibleButton: React.FC<{ onClick: () => void; label: string }> = ({
@@ -127,6 +128,57 @@ describe('Accessibility', () => {
 
       const button = screen.getByRole('button');
       expect(button.className).toContain('focus:ring-ring');
+    });
+  });
+
+  describe('Annonces au lecteur d’écran', () => {
+    beforeEach(() => vi.useFakeTimers());
+
+    afterEach(() => {
+      vi.useRealTimers();
+      screen.queryByRole('status')?.remove();
+    });
+
+    it('insère le texte après 100 ms et retire l’annonce au terme du délai', () => {
+      announceToScreenReader('Nouveau message de Thérèse');
+      const annonce = screen.getByRole('status');
+      expect(annonce).toHaveAttribute('aria-live', 'polite');
+      expect(annonce).toHaveAttribute('aria-atomic', 'true');
+      vi.advanceTimersByTime(99);
+      expect(annonce).toBeEmptyDOMElement();
+      vi.advanceTimersByTime(1);
+      expect(annonce).toHaveTextContent('Nouveau message de Thérèse');
+      vi.advanceTimersByTime(899);
+      expect(annonce).toBeInTheDocument();
+      vi.advanceTimersByTime(1);
+      expect(annonce).not.toBeInTheDocument();
+    });
+
+    it('retire l’annonce même si le document global a disparu', () => {
+      announceToScreenReader('Nouveau message de Thérèse');
+      const annonce = screen.getByRole('status');
+      vi.advanceTimersByTime(100);
+
+      vi.stubGlobal('document', undefined);
+      try {
+        vi.advanceTimersByTime(900);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      expect(annonce).not.toBeInTheDocument();
+    });
+
+    it('tolère une annonce détachée avant son nettoyage', () => {
+      announceToScreenReader('Erreur', { assertive: true, timeout: 500 });
+      const annonce = screen.getByRole('status');
+      expect(annonce).toHaveAttribute('aria-live', 'assertive');
+      vi.advanceTimersByTime(100);
+      expect(annonce).toHaveTextContent('Erreur');
+      annonce.remove();
+
+      expect(() => vi.advanceTimersByTime(400)).not.toThrow();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
     });
   });
 

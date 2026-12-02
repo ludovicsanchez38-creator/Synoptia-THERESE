@@ -280,7 +280,7 @@ export function announceToScreenReader(
 
   // Clean up
   setTimeout(() => {
-    document.body.removeChild(announcer);
+    announcer.remove();
   }, timeout);
 }
 
