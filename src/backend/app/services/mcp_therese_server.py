@@ -604,6 +604,12 @@ async def run_stdio_server() -> None:
 
     Lit les requêtes JSON-RPC sur stdin, envoie les réponses sur stdout.
     """
+    if FICHIER_JETON_REGLAGES and (
+        os.name != "posix" or not all(hasattr(os, nom) for nom in ("O_NOFOLLOW", "O_NONBLOCK", "getuid"))
+    ):
+        logger.error("Le relais MCP des paramètres requiert Unix et ses primitives de lecture privée.")
+        raise SystemExit(1)
+
     logger.info("MCP THÉRÈSE Bridge démarré (stdio)")
 
     reader = asyncio.StreamReader()

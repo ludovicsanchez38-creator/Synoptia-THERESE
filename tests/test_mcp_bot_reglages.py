@@ -1,6 +1,7 @@
 """Contrat MCP d'Hermes pour les choix de réglages et ses refus non sensibles."""
 
 import json
+import os
 
 import httpx
 import pytest
@@ -12,14 +13,13 @@ def lire_resultat(resultat):
 
 
 @pytest.mark.asyncio
-async def test_mcp_reglages_dedie_ne_garde_que_les_champs_publics(monkeypatch, tmp_path, caplog):
+async def test_mcp_reglages_dedie_ne_garde_que_les_champs_publics(monkeypatch, caplog):
     sentinelle = "valeur-fictive-confidentielle-passe-18"
     jeton = "x" * 43
-    fichier = tmp_path / "jeton-mcp-test"
-    fichier.touch(mode=0o600)
-    fichier.write_text(jeton + "\n", encoding="ascii")
     monkeypatch.setattr(mcp, "THERESE_API_URL", "http://127.0.0.1:18400")
-    monkeypatch.setattr(mcp, "FICHIER_JETON_REGLAGES", str(fichier), raising=False)
+    monkeypatch.setattr(mcp, "FICHIER_JETON_REGLAGES", "chemin-fictif")
+    monkeypatch.setattr(mcp, "_jeton_reglages", lambda: jeton)
+    monkeypatch.delattr(os, "O_NONBLOCK", raising=False)
     appels = []
 
     def serveur(request):
@@ -65,3 +65,60 @@ async def test_mcp_reglages_dedie_ne_garde_que_les_champs_publics(monkeypatch, t
     del params["arguments"]["cle"]
     assert (await mcp.handle_request(requete))["result"]["isError"]
     assert len(appels) == 1
+
+
+@pytest.mark.asyncio
+async def test_le_relais_reglages_refuse_de_demarrer_sans_lecture_privee_unix(monkeypatch, caplog):
+    monkeypatch.setattr(mcp, "FICHIER_JETON_REGLAGES", "chemin-fictif")
+    monkeypatch.delattr(os, "O_NONBLOCK", raising=False)
+
+    def lecture_inattendue():
+        pytest.fail("Le relais doit refuser avant d’ouvrir son entrée standard.")
+
+    monkeypatch.setattr(mcp.asyncio, "StreamReader", lecture_inattendue)
+    with pytest.raises(SystemExit) as refus:
+        await mcp.run_stdio_server()
+
+    assert refus.value.code == 1
+    assert "Unix" in caplog.text
+    assert "chemin-fictif" not in caplog.text
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Lecture privée du jeton réservée à Unix")
+@pytest.mark.parametrize("mode, mauvais_proprietaire, attendu", [
+    (0o600, False, True),
+    (0o640, False, False),
+    (0o604, False, False),
+    (0o600, True, False),
+])
+def test_le_relais_lit_seulement_un_jeton_prive_du_bon_proprietaire(
+    tmp_path, monkeypatch, mode, mauvais_proprietaire, attendu,
+):
+    jeton = "x" * 43
+    fichier = tmp_path / "jeton-mcp-test"
+    fichier.touch(mode=0o600)
+    fichier.write_text(jeton + "\n", encoding="ascii")
+    fichier.chmod(mode)
+    monkeypatch.setattr(mcp, "FICHIER_JETON_REGLAGES", str(fichier))
+    if mauvais_proprietaire:
+        autre_uid = fichier.stat().st_uid + 1
+        monkeypatch.setattr(os, "getuid", lambda: autre_uid)
+
+    assert mcp._jeton_reglages() == (jeton if attendu else "")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Lecture privée du jeton réservée à Unix")
+def test_le_relais_refuse_les_liens_symboliques_et_les_tubes(tmp_path, monkeypatch):
+    fichier = tmp_path / "jeton-mcp-test"
+    fichier.touch(mode=0o600)
+    fichier.write_text("x" * 43 + "\n", encoding="ascii")
+    lien = tmp_path / "lien"
+    lien.symlink_to(fichier)
+    monkeypatch.setattr(mcp, "FICHIER_JETON_REGLAGES", str(lien))
+    with pytest.raises(OSError):
+        mcp._jeton_reglages()
+
+    tube = tmp_path / "tube"
+    os.mkfifo(tube, mode=0o600)
+    monkeypatch.setattr(mcp, "FICHIER_JETON_REGLAGES", str(tube))
+    assert mcp._jeton_reglages() == ""

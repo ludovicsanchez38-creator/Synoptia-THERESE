@@ -111,7 +111,7 @@ Relance le profil Hermes et vérifie que le jeu d’outils `mcp-therese_reglages
 
 ### Contrat du relais de réglages
 
-Le serveur MCP stdio démarre en mode réglages quand `THERESE_MCP_REGLAGES_JETON_FICHIER` est renseigné. Il attend un fichier ordinaire privé du compte de confiance (mode `600`), et un backend à une adresse HTTP directe sur `127.0.0.1`. Le pilote utilise la valeur de `THERESE_API_URL` du moteur, ou son adresse locale par défaut.
+Le serveur MCP stdio démarre en mode réglages quand `THERESE_MCP_REGLAGES_JETON_FICHIER` est renseigné. Ce mode requiert Unix et le pilote a été essayé sous Linux. Sur Windows, le relais affiche ce prérequis puis s’arrête au démarrage. Il attend un fichier ordinaire privé du compte de confiance (mode `600`) et un backend à une adresse HTTP directe sur `127.0.0.1`. Le pilote utilise la valeur de `THERESE_API_URL` du moteur, ou son adresse locale par défaut.
 
 - `regler_modele_chat` reçoit le fournisseur et le modèle exact du catalogue. Ce parcours prend en charge les fournisseurs cloud aux adresses par défaut. `regler_moteur_images` reçoit `gpt-image-2`, `nanobanan-pro` ou `fal-flux-pro`. La sélection configure le moteur par défaut du Studio Images.
 - Le relais appelle `POST /api/bot/v1/reglages` avec le jeton dédié dans `X-Therese-Token` et une charge JSON `famille`, `fournisseur` et, pour le chat, `modele`. Un accord en attente retourne 202 avec `etat: accord_requis` et un identifiant. Le relais peut répéter le même choix pendant l’attente.
