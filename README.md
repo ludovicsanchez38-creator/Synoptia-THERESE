@@ -140,6 +140,7 @@ Synoptia-THERESE/
 | Document | Description |
 |----------|-------------|
 | [Guide des testeurs](docs/USER_GUIDE_ALPHA.md) | Guide complet pour les testeurs |
+| [Brancher son agent](docs/BRANCHER-SON-AGENT.md) | Relier THÉRÈSE Bot à Hermes et vérifier le parcours sur une fiche fictive |
 | [Installation](docs/GETTING_STARTED.md) | Installation depuis les sources |
 | [Contribuer](docs/CONTRIBUTING.md) | Guide de contribution |
 | [API](docs/API.md) | Documentation de l'API backend |
