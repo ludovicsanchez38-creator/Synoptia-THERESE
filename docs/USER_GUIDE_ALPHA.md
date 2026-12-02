@@ -73,7 +73,7 @@ Au premier lancement, un **assistant de configuration** te guide en 6 étapes :
 
 1. **Bienvenue**. Découvre un premier exemple, comme préparer une relance pour un devis.
 2. **Profil**. Renseigne ton nom, ton entreprise et ton rôle. Le choix **Importer un profil existant** donne accès à l’import d’un fichier `THÉRÈSE.md`.
-3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Ollama peut arriver en tête si le service Ollama répond. Pour un service en ligne, renseigne ton code d’accès (clé API).
+3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Ollama peut arriver en tête si le service Ollama répond. Pour un service en ligne, renseigne ton code d’accès (clé API). Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
 4. **Confidentialité**. Lis les informations sur les connexions et les risques. Avec Claude, un exemple détaille le premier « Bonjour » envoyé avec un profil vierge. Si tu as rempli ton profil, il accompagne aussi ton message.
 5. **Dossier de travail**. Choisis un dossier dédié pour tes fichiers ou clique sur **Continuer sans dossier** pour poursuivre. Si THÉRÈSE y rencontre un refus de création de lien physique, elle te prévient que les PDF de devis et de factures peuvent échouer. Choisis alors un dossier dédié sur le disque interne, par exemple dans **Documents**. Tu peux changer ce choix dans **Paramètres > Avancé > Stockage des données**. Active le **Mode Contributeur** dans Paramètres si la rubrique Avancé est masquée.
 6. **Terminé** - Résumé de ta configuration
@@ -108,7 +108,7 @@ Dès que deux demandes ou plus sont chargées dans la conversation, ouvre **Plan
 
 Dans une conversation enregistrée, ouvre **Plan**, puis choisis **Exporter dans Documents**. Le document contient une section par demande, dans l’ordre du fil, y compris pour les demandes anciennes. Le titre de chaque section reprend le début de la demande. Clique sur **Ouvrir dans Documents** pour modifier la trame.
 
-Si l’export ne se confirme pas, relance-le depuis le plan. THÉRÈSE retrouve le document déjà créé pour les mêmes repères du fil. Dans Documents, en fenêtre étroite, sélectionne une section dans la trame puis fais défiler vers l’éditeur et **Pistes**.
+Si l’export ne se confirme pas, relance-le depuis le plan. THÉRÈSE retrouve le document déjà créé pour les mêmes repères du fil. Dans Documents, en fenêtre étroite, sélectionne une section dans la trame puis fais défiler vers l’éditeur et **Pistes**. La trame affiche les titres des sections sur plusieurs lignes.
 
 Dans la trame d’un document, **Tab** atteint la poignée **Déplacer**, puis le titre de la section. Sur la poignée, appuie sur **Espace**, utilise les flèches pour déplacer la section, puis appuie de nouveau sur **Espace** pour la déposer. **Échap** annule le déplacement. Depuis le titre, **Entrée** ouvre la section dans l’éditeur.
 
@@ -174,6 +174,8 @@ L’index local de recherche des fiches chiffre les coordonnées. Si la compacti
 Dans **Paramètres > Sécurité et confidentialité > THÉRÈSE Bot**, ouvre **Gérer l’accès du Bot** pour autoriser la lecture du carnet général sur cet ordinateur et choisir les calendriers consultables. Tu peux aussi autoriser la création de tâches, notes ou brouillons locaux. Il signale quand l’agenda synchronisé ne couvre qu’une partie de la période demandée.
 
 Pour brancher Hermes, sélectionne les droits nécessaires et coche **Séparer les jetons de lecture et d’écriture pour Hermes**. Dans le README du dépôt, la notice **Brancher son agent** décrit un premier essai sur une fiche fictive. Le guichet enregistre la note après ton accord dans la salle.
+
+Dans **Paramètres > Sécurité et confidentialité > Réglages par Hermes**, relis le modèle du chat ou le moteur d’images proposé, applique-le une fois ou autorise Hermes à reprendre ce choix. Le même panneau permet d’annuler un changement et de révoquer la délégation. Si une clé est requise, saisis-la dans THÉRÈSE. Le Studio Images déjà ouvert reprend le moteur par défaut après la fermeture d’une confirmation en cours et conserve ton choix manuel tant qu’il reste disponible.
 
 Retrouve les notes au jour de l’échange dans l’historique des fiches, les tâches dans **Tâches** et les brouillons modifiables dans **Mémoire > Brouillons en cours**. Le journal de Mémoire trace les créations. Le même panneau permet de renouveler les jetons ou de révoquer l’accès. Après une restauration réussie, autorise le Bot à nouveau.
 
@@ -632,7 +634,7 @@ Si possible, fais une capture d'écran de l'erreur (sur Mac : `Cmd+Shift+4`, sur
 R : Tout est local dans `~/.therese/` (base SQLite, embeddings Qdrant, images générées, backups).
 
 **Q : Mes conversations sont-elles envoyées quelque part ?**
-R · Pour répondre, le chat transmet le contexte nécessaire au service d’IA choisi. Un modèle Ollama local traite le texte sur ton ordinateur. Les modèles Ollama Cloud, la recherche web, la messagerie et l’agenda utilisent leurs services en ligne lorsqu’ils sont sollicités.
+R · Pour répondre, le chat transmet le contexte nécessaire au service d’IA choisi. Ouvre **Contrôle des données** pour voir quel service répond et quels éléments peuvent accompagner ta demande. Un modèle Ollama local traite le texte sur ton ordinateur. Les modèles Ollama Cloud, la recherche web, la messagerie et l’agenda utilisent leurs services en ligne lorsqu’ils sont sollicités.
 
 **Q : Comment changer de service IA ?**
 R · Dans **Paramètres > Service d’IA**, sélectionne un autre service et renseigne ton code d’accès (clé API).

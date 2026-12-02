@@ -15,7 +15,7 @@ describe('TrustCenter', () => {
     );
 
     expect(screen.getByText(/conservés sur ta machine/)).toBeInTheDocument();
-    expect(screen.getByText(/trousseau de ton ordinateur/)).toBeInTheDocument();
+    expect(screen.getByText(/Les clés que tu enregistres dans THÉRÈSE sont chiffrées sur cet ordinateur\./)).toBeInTheDocument();
     expect(screen.queryByText('Stockage local chiffré. Sources affichées dans chaque résultat.')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Confidentialité' }));

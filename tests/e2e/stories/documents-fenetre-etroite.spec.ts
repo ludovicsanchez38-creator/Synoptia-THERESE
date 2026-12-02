@@ -1,21 +1,21 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import { BACKEND_URL } from './helpers/backend';
 import { ouvrirLaSurface } from './helpers/surfaces';
 
-test('la trame, l’éditeur et les pistes restent accessibles à 375 px (j-metier-013)', async ({ page, baseURL }, info) => {
+async function ouvrirPlan(page: Page, baseURL: string | undefined, profil: string, titres: string[]) {
   if (!baseURL) throw new Error('URL du frontend de recette manquante');
   const origineFrontend = new URL(baseURL).origin;
-  const profil = info.outputPath('profil-fictif');
   const date = '2026-12-01T08:00:00Z';
-  const section = {
-    id: 'pression', document_id: 'suivi-pompes', title: 'Mesurer la pression', brief: '', content: '', summary: '',
-    order: 0, depth: 0, status: 'vide', orphan: false, created_at: date, updated_at: date,
-  };
   const document = {
-    id: section.document_id, title: 'Plan · Suivi des essais de pompes', status: 'en_cours', brief: '',
-    project_id: null, contact_id: null, created_at: date, updated_at: date, sections_total: 1, sections_validees: 0,
+    id: 'suivi-pompes', title: 'Plan · Suivi des essais de pompes', status: 'en_cours', brief: '',
+    project_id: null, contact_id: null, created_at: date, updated_at: date,
+    sections_total: titres.length, sections_validees: 0,
   };
+  const sections = titres.map((title, order) => ({
+    id: `pression-${order + 1}`, document_id: document.id, title, brief: '', content: '', summary: '',
+    order, depth: 0, status: 'vide', orphan: false, created_at: date, updated_at: date,
+  }));
   const lectures: Record<string, unknown> = {
     '/health': { status: 'ok', version: 'recette' },
     '/api/auth/token': { token: 'jeton-fictif' },
@@ -30,10 +30,9 @@ test('la trame, l’éditeur et les pistes restent accessibles à 375 px (j-meti
     '/api/processing-tasks': { traitements: [] },
     '/api/consents': { grants: [] },
     '/api/documents': [document],
-    [`/api/documents/${document.id}`]: { ...document, sections: [section], pistes: [] },
+    [`/api/documents/${document.id}`]: { ...document, sections, pistes: [] },
   };
 
-  await page.setViewportSize({ width: 375, height: 800 });
   await page.addInitScript((dossier) => localStorage.setItem('therese:data-profile', dossier), profil);
   await page.route('**/*', (route) => {
     const { origin, pathname } = new URL(route.request().url());
@@ -50,9 +49,15 @@ test('la trame, l’éditeur et les pistes restent accessibles à 375 px (j-meti
   await page.goto('/');
   await ouvrirLaSurface(page, 'documents.open');
   await page.getByTestId('document-card').filter({ hasText: document.title }).press('Enter');
-  const atelier = page.getByTestId('document-workspace');
+  return page.getByTestId('document-workspace');
+}
+
+test('la trame, l’éditeur et les pistes restent accessibles à 375 px (j-metier-013)', async ({ page, baseURL }, info) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const titre = 'Mesurer la pression';
+  const atelier = await ouvrirPlan(page, baseURL, info.outputPath('profil-fictif'), [titre]);
   const trame = atelier.getByTestId('outline-tree');
-  await trame.locator('button').filter({ hasText: section.title }).press('Enter');
+  await trame.locator('button').filter({ hasText: titre }).press('Enter');
 
   for (const commande of [
     atelier.getByRole('textbox', { name: 'Titre de la section', exact: true }),
@@ -70,3 +75,45 @@ test('la trame, l’éditeur et les pistes restent accessibles à 375 px (j-meti
   await expect(replier).toBeInViewport({ ratio: 1 });
   await expect(replier).toBeFocused();
 });
+
+for (const largeur of [375, 720]) {
+  test(`les titres des sections restent lisibles au clavier à ${largeur} px (j-defauts-049)`, async ({ page, baseURL }, info) => {
+    const titres = [
+      ...[1, 2, 3, 4, 5].map((visite) => `Projet Pompes Cyprès. Prochaine action pour la visite ${visite}.`),
+      'Projet Pompes Cyprès. Réf. POMPECYPRES20261202POSTEHAUTEPRESSIONVANNEREFOULEMENT.',
+    ];
+    await page.setViewportSize({ width: largeur, height: 600 });
+    const atelier = await ouvrirPlan(page, baseURL, info.outputPath('profil-fictif'), titres);
+    const trame = atelier.getByTestId('outline-tree');
+    const boutonSection = (titre: string) => trame.getByRole('button', { name: `${titre} Vide`, exact: true });
+    await expect(boutonSection(titres[0])).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: info.outputPath('trame.png'), animations: 'disabled' });
+
+    for (const titre of titres) {
+      const mesure = await boutonSection(titre).getByText(titre, { exact: true }).evaluate((libelle) => {
+        const zone = libelle.getBoundingClientRect();
+        const texte = document.createRange();
+        texte.selectNodeContents(libelle);
+        const lignes = Array.from(texte.getClientRects());
+        return {
+          lignes: lignes.length,
+          deborde: lignes.some(({ right, bottom }) => right > zone.right + 1 || bottom > zone.bottom + 1),
+        };
+      });
+      expect.soft(mesure.deborde, titre).toBe(false);
+      expect.soft(mesure.lignes, titre).toBeGreaterThan(1);
+    }
+
+    await boutonSection(titres[3]).focus();
+    await page.keyboard.press('Tab');
+    await expect(trame.getByRole('button', { name: `Déplacer ${titres[4]}`, exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(boutonSection(titres[4])).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(atelier.getByRole('textbox', { name: 'Titre de la section', exact: true })).toHaveValue(titres[4]);
+    const debordement = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(debordement).toBe(0);
+    await page.screenshot({ path: info.outputPath('visite-5.png'), animations: 'disabled' });
+  });
+}

@@ -871,7 +871,7 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
       case 'agents':
         return <AgentsTab />;
       case 'privacy':
-        return <PrivacyTab />;
+        return <PrivacyTab ouvrirReglagesBot={requestedSection === 'reglagesBot'} />;
       case 'about':
         return <AboutTab />;
     }

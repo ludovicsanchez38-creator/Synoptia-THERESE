@@ -41,6 +41,7 @@ describe('P-118 : le Centre de confiance dit ce qui se passe maintenant', () => 
     expect(etat).toHaveTextContent('Ton assistante répond en local avec gemma4-tia:latest');
     expect(etat).toHaveTextContent('Tes messages ne quittent pas ta machine');
     expect(etat).toHaveTextContent('La recherche web est coupée');
+    expect(etat).not.toHaveTextContent('contexte utile');
   });
 
   it('service en ligne, recherche web active : les deux sorties sont dites', async () => {
@@ -51,6 +52,16 @@ describe('P-118 : le Centre de confiance dit ce qui se passe maintenant', () => 
     expect(etat).toHaveTextContent('Ton assistante répond avec Anthropic (claude-sonnet-5), un service en ligne');
     expect(etat).toHaveTextContent('tes messages lui sont envoyés');
     expect(etat).toHaveTextContent('La recherche web est active');
+    expect(etat).toHaveTextContent(/contexte utile.*mémoire.*mails.*documents.*réglages et tes accords/i);
+  });
+
+  it('limite la mention du chiffrement aux clés enregistrées dans THÉRÈSE', async () => {
+    apiMocks.getLLMConfig.mockResolvedValue({ provider: 'synthetic', model: 'syn:large:text', available: true, available_models: [] });
+    apiMocks.getWebSearchStatus.mockResolvedValue(web(false));
+    ouvrir();
+    const panneau = await screen.findByRole('dialog', { name: 'Centre de confiance' });
+    expect(panneau).toHaveTextContent('Les clés que tu enregistres dans THÉRÈSE sont chiffrées sur cet ordinateur.');
+    expect(panneau).not.toHaveTextContent('tes clés d’accès sont rangées dans le trousseau');
   });
 
   it('un modèle Ollama Cloud n’est pas local', async () => {

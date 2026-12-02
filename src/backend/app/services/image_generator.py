@@ -70,6 +70,9 @@ def _get_api_key_from_db(provider: str) -> str | None:
     return None
 
 
+PREFERENCE_FOURNISSEUR_IMAGE = "fournisseur_images_par_defaut"
+
+
 class ImageProvider(str, Enum):
     """Supported image generation providers."""
 

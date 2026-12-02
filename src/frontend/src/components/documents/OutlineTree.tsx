@@ -53,7 +53,7 @@ const STATUS_META: Record<DocumentSection['status'], { label: string; ton: 'neut
 function StatusTag({ status }: { status: DocumentSection['status'] }) {
   const meta = STATUS_META[status];
   return (
-    <Etiquette ton={meta.ton}>
+    <Etiquette ton={meta.ton} className="shrink-0">
       {meta.label}
     </Etiquette>
   );
@@ -326,8 +326,7 @@ function SectionRow({ section, isActive, isOverlay, onSelect, poignee }: Section
       {poignee ?? <GripVertical className="mx-2 h-3.5 w-3.5 shrink-0 text-text-muted" aria-hidden />}
       <Ligne type={isOverlay ? undefined : 'button'} onClick={onSelect && (() => onSelect(section.id))}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-sm py-2 pr-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring">
-        {/* P-063 : un titre tronqué reste lisible en entier (infobulle). */}
-        <span className="text-sm text-text truncate flex-1 min-w-0" title={titre}>{titre}</span>
+        <span className="min-w-0 flex-1 whitespace-normal text-sm text-text [overflow-wrap:anywhere]" title={titre}>{titre}</span>
         <StatusTag status={section.status} />
       </Ligne>
     </div>

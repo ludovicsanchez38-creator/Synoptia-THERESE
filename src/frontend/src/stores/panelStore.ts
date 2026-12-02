@@ -10,7 +10,7 @@ import * as api from '../services/api';
 import type { SettingsTab } from '../lib/deepLinks';
 
 /** Sections d'une rubrique des Paramètres qu'un lien peut viser. */
-export type SettingsSection = 'facturation' | 'agendas';
+export type SettingsSection = 'facturation' | 'agendas' | 'reglagesBot';
 
 // ============================================================
 // Types

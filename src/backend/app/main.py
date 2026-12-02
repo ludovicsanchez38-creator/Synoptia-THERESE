@@ -76,6 +76,8 @@ from app.routers import (
 )
 from app.routers.bot import gestion as gestion_bot_router
 from app.routers.bot import router as bot_router
+from app.routers.reglages_bot import gestion as gestion_reglages_bot_router
+from app.routers.reglages_bot import router as reglages_bot_router
 from app.routers.reprise import router as reprise_router
 from app.services.encryption import DelaiTrousseauDepasseError, get_encryption_service
 from app.services.maintenance import RequestAdmission, maintenance_mode
@@ -1059,6 +1061,8 @@ app.include_router(files_router, prefix="/api/files", tags=["Files"])
 app.include_router(config_router, prefix="/api/config", tags=["Config"])
 app.include_router(gestion_bot_router)
 app.include_router(bot_router)
+app.include_router(gestion_reglages_bot_router)
+app.include_router(reglages_bot_router)
 app.include_router(skills_router, prefix="/api/skills", tags=["Skills"])
 app.include_router(voice_router, prefix="/api/voice", tags=["Voice"])
 app.include_router(images_router, prefix="/api/images", tags=["Images"])

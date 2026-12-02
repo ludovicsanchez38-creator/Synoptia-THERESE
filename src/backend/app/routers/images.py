@@ -6,8 +6,10 @@ API endpoints for image generation with GPT Image 2 and Nano Banana 2.
 
 import logging
 import os
-from typing import Literal
+from typing import Annotated, Literal
 
+from app.models.database import get_session
+from app.models.entities import Preference
 from app.models.schemas_images import (
     ImageGenerateRequest,
     ImageListResponse,
@@ -16,12 +18,15 @@ from app.models.schemas_images import (
 )
 from app.services.error_handler import TheresError, message_pour_ecran
 from app.services.image_generator import (
+    PREFERENCE_FOURNISSEUR_IMAGE,
     ImageConfig,
     ImageProvider,
     get_image_service,
 )
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import select
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +47,7 @@ router = APIRouter()
 
 
 @router.get("/status")
-async def get_image_status() -> ImageProviderStatus:
+async def get_image_status(session: Annotated[AsyncSession, Depends(get_session)]) -> ImageProviderStatus:
     """Check status of image generation providers."""
     from app.services.image_generator import _get_api_key_from_db
 
@@ -61,13 +66,15 @@ async def get_image_status() -> ImageProviderStatus:
     )
     fal_key = os.getenv("FAL_API_KEY") or _get_api_key_from_db("fal")
 
-    active = None
-    if openai_key:
-        active = "gpt-image-2"
-    elif gemini_key:
-        active = "nanobanan-pro"
-    elif fal_key:
-        active = "fal-flux-pro"
+    disponibles = {
+        ImageProvider.OPENAI.value: bool(openai_key),
+        ImageProvider.GEMINI.value: bool(gemini_key),
+        ImageProvider.FAL.value: bool(fal_key),
+    }
+    prefere = await session.scalar(select(Preference.value).where(Preference.key == PREFERENCE_FOURNISSEUR_IMAGE))
+    active = prefere if prefere and disponibles.get(prefere) else next(
+        (fournisseur for fournisseur, disponible in disponibles.items() if disponible), None,
+    )
 
     return ImageProviderStatus(
         openai_available=bool(openai_key),

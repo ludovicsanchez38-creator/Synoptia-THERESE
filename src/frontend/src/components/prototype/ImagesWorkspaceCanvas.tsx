@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePanelStore } from '../../stores/panelStore';
 import {
   AlertCircle,
@@ -20,6 +20,7 @@ import {
   type ImageProviderStatus,
   type ImageResponse,
 } from '../../services/api/images';
+import { EVENEMENT_MOTEUR_IMAGES } from '../../services/api/reglagesBot';
 import { grantCloudConsent, hasCloudConsent } from '../../lib/consent';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { usePanneauCouvrant } from '../../hooks/usePanneauCouvrant';
@@ -60,7 +61,8 @@ export function ImagesWorkspaceCanvas({ onClose }: { onClose: () => void }) {
   const [providerStatus, setProviderStatus] = useState<ImageProviderStatus | null>(null);
   const [images, setImages] = useState<ImageResponse[]>([]);
   const [provider, setProvider] = useState<ImageProvider>('gpt-image-2');
-  const moteurInitialise = useRef(false);
+  const moteurManuel = useRef<ImageProvider | null>(null);
+  const lectureStatut = useRef(0);
   const [prompt, setPrompt] = useState('');
   const [size, setSize] = useState<'1024x1024' | '1536x1024' | '1024x1536'>('1024x1024');
   const [quality, setQuality] = useState<'low' | 'medium' | 'high'>('medium');
@@ -99,37 +101,50 @@ export function ImagesWorkspaceCanvas({ onClose }: { onClose: () => void }) {
   const preparerRef = useRef<HTMLButtonElement>(null);
   useRendreLeFocusALaFermeture(confirmationSnapshot !== null, preparerRef);
 
-  async function refresh() {
+  const actualiserStatut = useCallback(async () => {
+    const lecture = ++lectureStatut.current;
+    const statut = await getImageStatus();
+    if (lecture !== lectureStatut.current) return;
+    setProviderStatus(statut);
+    const disponible = (item: typeof PROVIDERS[number]) => statut[item.availability];
+    // B-766 : un moteur choisi dans le Studio reste prioritaire tant qu’il est disponible.
+    if (PROVIDERS.some((item) => item.id === moteurManuel.current && disponible(item))) return;
+    moteurManuel.current = null;
+    const actif = PROVIDERS.find((item) => item.id === statut.active_provider && disponible(item));
+    const moteur = actif ?? PROVIDERS.find(disponible);
+    if (moteur) setProvider(moteur.id);
+  }, []);
+
+  const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     setErrorField(null);
     setErrorContext(null);
     try {
-      const [status, history] = await Promise.all([getImageStatus(), listGeneratedImages(50)]);
-      setProviderStatus(status);
+      const [history] = await Promise.all([listGeneratedImages(50), actualiserStatut()]);
       setImages(history.images);
       setSelected((current) => current ?? history.images[0] ?? null);
-      const active = PROVIDERS.find((item) => item.id === status.active_provider && status[item.availability]);
-      const firstAvailable = PROVIDERS.find((item) => status[item.availability]);
-      // B-766 : au premier chargement, le moteur suit le statut serveur ; ensuite,
-      // « Actualiser » garde le moteur choisi à la main tant qu'il reste disponible.
-      setProvider((courant) => {
-        const courantDisponible = moteurInitialise.current && PROVIDERS.some((item) => item.id === courant && status[item.availability]);
-        if (courantDisponible) return courant;
-        return (active || firstAvailable)?.id ?? courant;
-      });
-      moteurInitialise.current = true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Impossible de charger le studio Images.');
       setErrorContext('load');
     } finally {
       setLoading(false);
     }
-  }
+  }, [actualiserStatut]);
 
   useEffect(() => {
     void refresh();
-  }, []);
+    function suivreReglage() {
+      void actualiserStatut().catch(() => {
+        // « Actualiser l’historique » permet de réessayer et affiche une erreur si le moteur ne répond toujours pas.
+      });
+    }
+    window.addEventListener(EVENEMENT_MOTEUR_IMAGES, suivreReglage);
+    return () => {
+      lectureStatut.current += 1;
+      window.removeEventListener(EVENEMENT_MOTEUR_IMAGES, suivreReglage);
+    };
+  }, [actualiserStatut, refresh]);
 
   // B-756 : `/api/images/download/:id` est protégé par X-Therese-Token.
   // Un `src` nu ne peut pas porter cet en-tête et toutes les vignettes de la
@@ -197,6 +212,14 @@ export function ImagesWorkspaceCanvas({ onClose }: { onClose: () => void }) {
     () => PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0],
     [provider],
   );
+  const moteurAffiche = confirmationSnapshot?.request.provider ?? provider;
+
+  function choisirMoteur(moteur: ImageProvider) {
+    moteurManuel.current = moteur;
+    setProvider(moteur);
+    setErrorField(null);
+    setError(null);
+  }
 
   function requestGeneration() {
     if (prompt.trim().length < 8) {
@@ -343,7 +366,19 @@ export function ImagesWorkspaceCanvas({ onClose }: { onClose: () => void }) {
             <div className="mt-2 grid gap-2">
               {PROVIDERS.map((item) => {
                 const available = Boolean(providerStatus?.[item.availability]);
-                return <label key={item.id} className={`flex min-h-9 items-center gap-2 rounded-md border px-3 py-2 text-sm ${provider === item.id ? 'border-accent bg-accent-tint text-accent' : 'border-border bg-surface text-text-muted'} ${available ? '' : 'opacity-50'}`}><input id={`image-provider-${item.id}`} type="radio" name="image-provider" value={item.id} checked={provider === item.id} disabled={!available} aria-invalid={errorField === 'provider' && provider === item.id} aria-describedby={errorField === 'provider' && provider === item.id ? 'image-generation-error' : undefined} onChange={() => { setProvider(item.id); setErrorField(null); setError(null); }} /><span className="font-semibold">{item.label}</span><span className="ml-auto text-sm">{available ? 'disponible' : 'non configuré'}</span></label>;
+                const selectionne = moteurAffiche === item.id;
+                const couleurs = selectionne ? 'border-accent bg-accent-tint text-accent' : 'border-border bg-surface text-text-muted';
+                const erreurMoteur = errorField === 'provider' && selectionne;
+                return (
+                  <label key={item.id} className={`flex min-h-9 items-center gap-2 rounded-md border px-3 py-2 text-sm ${couleurs} ${available ? '' : 'opacity-50'}`}>
+                    <input id={`image-provider-${item.id}`} type="radio" name="image-provider" value={item.id}
+                      checked={selectionne} disabled={!available} aria-invalid={erreurMoteur}
+                      aria-describedby={erreurMoteur ? 'image-generation-error' : undefined}
+                      onChange={() => choisirMoteur(item.id)} />
+                    <span className="font-semibold">{item.label}</span>
+                    <span className="ml-auto text-sm">{available ? 'disponible' : 'non configuré'}</span>
+                  </label>
+                );
               })}
             </div>
           </fieldset>

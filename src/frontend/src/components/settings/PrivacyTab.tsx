@@ -26,6 +26,7 @@ import {
   type BackupMetadata,
 } from '../../services/api/data';
 import { IntegrationBotSection } from './IntegrationBotSection';
+import { ReglagesBotSection } from './ReglagesBotSection';
 import { VoiceLocalSection } from './VoiceLocalSection';
 import {
   grantCloudConsent,
@@ -74,7 +75,7 @@ type BackupList =
   | { status: 'error'; message: string }
   | { status: 'ready'; items: BackupMetadata[] };
 
-export function PrivacyTab() {
+export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: boolean }) {
   const [purgeEnabled, setPurgeEnabled] = useState(true);
   const [purgeMonths, setPurgeMonths] = useState(36);
   // B-453 : les valeurs par défaut s'affichaient comme si elles venaient du serveur.
@@ -561,6 +562,7 @@ export function PrivacyTab() {
       </section>
 
       <IntegrationBotSection />
+      <ReglagesBotSection ouvrir={ouvrirReglagesBot} />
 
       {/* Section : Voix locale souveraine (activation un clic) */}
       <VoiceLocalSection />
