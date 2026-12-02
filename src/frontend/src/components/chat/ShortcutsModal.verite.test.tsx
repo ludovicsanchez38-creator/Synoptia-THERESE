@@ -19,7 +19,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { SHORTCUT_GROUPS } from '../../lib/raccourcisAnnonces';
+import { SHORTCUT_GROUPS, TOUCHES_DICTEE_CHAT, TOUCHES_DICTEE_CHAT_ARIA } from '../../lib/raccourcisAnnonces';
 
 const ici = dirname(fileURLToPath(import.meta.url));
 const sourceDuHook = readFileSync(
@@ -34,7 +34,7 @@ const sourceDeLaCoque = readFileSync(
 );
 
 /** Touches gérées ailleurs que dans le hook (composeur, navigateur). */
-const HORS_HOOK = new Set(['↵', '⇧ + ↵']);
+const HORS_HOOK = new Set(['↵', '⇧ + ↵', TOUCHES_DICTEE_CHAT]);
 
 /** Traduit « ⌘ + ⇧ + C » en la condition qu'on doit trouver dans le hook. */
 function toucheDe(raccourci: string): string | null {
@@ -108,5 +108,13 @@ describe('la fiche des raccourcis dit la vérité', () => {
     // inatteignable.
     expect(touches).toContain('⌘ + ⇧ + D');
     expect(touches).toContain('⌘ + ,');
+  });
+
+  it('annonce la dictée locale et l’active dans le composeur', () => {
+    const sourceDuComposeur = readFileSync(resolve(ici, 'ChatInput.tsx'), 'utf-8');
+    expect(annonces.find(({ keys }) => keys === TOUCHES_DICTEE_CHAT)?.groupe).toBe('Chat');
+    expect(TOUCHES_DICTEE_CHAT).toBe('Ctrl + Maj + F8');
+    expect(TOUCHES_DICTEE_CHAT_ARIA).toBe('Control+Shift+F8');
+    expect(sourceDuComposeur).toMatch(/<VoiceDictationButton[\s\S]*?\braccourciLocal\b/);
   });
 });

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
-import { needsVoiceCloudConsent } from '../../services/api/voice';
+import { getVoiceLocalStatus, needsVoiceCloudConsent, transcribeLocalAudio, type VoiceLocalStatus } from '../../services/api/voice';
 import { hasCloudConsent } from '../../lib/consent';
 import { VoiceDictationButton } from './VoiceDictationButton';
 
@@ -12,7 +12,9 @@ vi.mock('../../hooks/useVoiceRecorder', () => ({
 // Revue 0.40 : le bouton pré-vérifie le consentement Groq avant une dictée
 // cloud. Mock du service pour ne jamais toucher le réseau dans ces tests.
 vi.mock('../../services/api/voice', () => ({
+  getVoiceLocalStatus: vi.fn(),
   needsVoiceCloudConsent: vi.fn().mockResolvedValue(false),
+  transcribeLocalAudio: vi.fn(),
   VOICE_CLOUD_PROVIDER: 'Groq',
 }));
 
@@ -81,6 +83,62 @@ describe('VoiceDictationButton', () => {
     render(<VoiceDictationButton onTranscript={vi.fn()} onError={vi.fn()} />);
 
     expect(screen.getByRole('button', { name: 'Chargement du micro...' })).toBeDisabled();
+  });
+});
+
+describe('dictée locale au clavier dans le chat', () => {
+  const frapper = (options?: KeyboardEventInit) => {
+    fireEvent.keyDown(window, { key: 'F8', ctrlKey: true, shiftKey: true, ...options });
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockVoiceState();
+    vi.mocked(getVoiceLocalStatus).mockResolvedValue({ ready: true } as VoiceLocalStatus);
+  });
+
+  it('emploie le moteur local sans demander le consentement Groq', async () => {
+    render(<VoiceDictationButton raccourciLocal onTranscript={vi.fn()} onError={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Message vocal' })).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+F8');
+    frapper();
+    await waitFor(() => expect(toggleRecording).toHaveBeenCalledTimes(1));
+    const audio = new Blob(['wav']);
+    const signal = new AbortController().signal;
+    await vi.mocked(useVoiceRecorder).mock.lastCall?.[0]?.transcribe?.(audio, 'recording.wav', signal);
+    expect(transcribeLocalAudio).toHaveBeenCalledWith(audio, 'recording.wav', signal);
+    expect(needsVoiceCloudConsent).not.toHaveBeenCalled();
+  });
+
+  it('explique comment installer la voix avant de demander le microphone', async () => {
+    vi.mocked(getVoiceLocalStatus).mockResolvedValue({ ready: false } as VoiceLocalStatus);
+    const onError = vi.fn();
+    render(<VoiceDictationButton raccourciLocal onTranscript={vi.fn()} onError={onError} />);
+    frapper();
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining('Confidentialité')));
+    expect(toggleRecording).not.toHaveBeenCalled();
+  });
+
+  it('force le local quand le raccourci arrête une prise commencée au bouton', async () => {
+    mockVoiceState({ state: 'recording', isRecording: true });
+    render(<VoiceDictationButton raccourciLocal onTranscript={vi.fn()} onError={vi.fn()} />);
+    frapper();
+    await waitFor(() => expect(toggleRecording).toHaveBeenCalledTimes(1));
+    const audio = new Blob(['wav']);
+    const signal = new AbortController().signal;
+    await vi.mocked(useVoiceRecorder).mock.lastCall?.[0]?.transcribe?.(audio, 'recording.wav', signal);
+    expect(transcribeLocalAudio).toHaveBeenCalledWith(audio, 'recording.wav', signal);
+    expect(needsVoiceCloudConsent).not.toHaveBeenCalled();
+  });
+
+  it('ignore la répétition, la touche seule et les frappes derrière une fenêtre modale', () => {
+    const bouton = <VoiceDictationButton raccourciLocal onTranscript={vi.fn()} onError={vi.fn()} />;
+    const { rerender } = render(bouton);
+    frapper({ repeat: true });
+    frapper({ ctrlKey: false, shiftKey: false });
+    rerender(<>{bouton}<div role="dialog" aria-modal="true" /></>);
+    frapper();
+    expect(getVoiceLocalStatus).not.toHaveBeenCalled();
+    expect(toggleRecording).not.toHaveBeenCalled();
   });
 });
 

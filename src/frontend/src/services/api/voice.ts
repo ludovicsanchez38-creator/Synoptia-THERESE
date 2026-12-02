@@ -61,8 +61,8 @@ export interface VoiceLocalStatus {
   setup: VoiceLocalSetupState;
 }
 
-export async function getVoiceLocalStatus(): Promise<VoiceLocalStatus> {
-  const response = await apiFetch(`${API_BASE}/api/voice/local/status`);
+export async function getVoiceLocalStatus(signal?: AbortSignal): Promise<VoiceLocalStatus> {
+  const response = await apiFetch(`${API_BASE}/api/voice/local/status`, { signal });
   if (!response.ok) {
     throw new ApiError(response.status, response.statusText);
   }
@@ -209,11 +209,12 @@ async function requestTranscription(
 }
 
 /** Génère un WAV avec Piper. Cette route est exclusivement locale. */
-export async function synthesizeSpeech(text: string, voice = 'fr'): Promise<Blob> {
+export async function synthesizeSpeech(text: string, voice = 'fr', signal?: AbortSignal): Promise<Blob> {
   const response = await apiFetch(`${API_BASE}/api/voice/tts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, voice }),
+    signal,
     timeoutMs: null, // synthèse locale Piper : dépend de la longueur du texte
   });
   if (!response.ok) {

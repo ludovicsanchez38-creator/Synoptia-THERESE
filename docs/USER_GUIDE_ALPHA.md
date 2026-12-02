@@ -277,6 +277,8 @@ Pour utiliser plutôt Groq Whisper en ligne, renseigne ton code d’accès dans 
 
 Au premier enregistrement, autorise l’accès au micro quand le système ou le navigateur te le demande.
 
+Dans le chat, **Ctrl + Maj + F8** démarre ou arrête la dictée locale. Relis le texte dans le champ du message avant de l’envoyer. Sous une réponse terminée, choisis **Écouter**, puis **Arrêter** pour interrompre la lecture. Changer de conversation arrête aussi le son. Si la voix manque, active-la dans **Paramètres > Sécurité et confidentialité > Voix locale souveraine**.
+
 ---
 
 ### 9. Génération d'images
@@ -470,6 +472,7 @@ Sur une installation compatible, l’écran À propos et le bandeau proposent la
 | `Entrée` | `Entrée` | Envoyer le message |
 | `Shift+Entrée` | `Shift+Entrée` | Nouvelle ligne |
 | `Cmd+N` | `Ctrl+N` | Nouvelle conversation |
+| `Ctrl+Maj+F8` | `Ctrl+Maj+F8` | Démarrer ou arrêter la dictée locale |
 
 ### Navigation
 
