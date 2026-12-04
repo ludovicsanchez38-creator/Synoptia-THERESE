@@ -197,6 +197,32 @@ it('indique un échec du service natif et propose la page officielle', async () 
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('garde le parcours clavier de la vérification à la reprise après un refus', async () => {
+  localStorage.setItem(clePreference, 'false');
+  let refuser!: (raison: Error) => void;
+  doubles.check.mockReturnValueOnce(new Promise((_resolve, reject) => { refuser = reject; }));
+  const aPropos = afficher();
+  const bouton = aPropos.getByRole('button', { name: 'Vérifier les mises à jour' });
+  bouton.focus();
+
+  await act(async () => {
+    fireEvent.click(bouton, { detail: 0 });
+    await vi.dynamicImportSettled();
+  });
+
+  expect(bouton).toBeDisabled();
+  expect(aPropos.getByRole('heading', { name: 'Mises à jour' })).toHaveFocus();
+  expect(aPropos.getByRole('status')).toHaveTextContent('Vérification des mises à jour en cours');
+
+  await act(async () => { refuser(new Error('Manifeste indisponible')); });
+  expect(aPropos.getByRole('alert')).toHaveTextContent('Manifeste indisponible');
+  expect(bouton).toHaveFocus();
+
+  await verifier();
+  expect(doubles.check).toHaveBeenCalledTimes(2);
+  expect(aPropos.getByRole('button', { name: 'Installer maintenant' })).toBeVisible();
+});
+
 it('indique comment reprendre une vérification qui échoue avec une chaîne Tauri', async () => {
   localStorage.setItem(clePreference, 'false');
   const detailNatif = 'error sending request to https://manifeste.exemple.test/?temoin=fictif';
