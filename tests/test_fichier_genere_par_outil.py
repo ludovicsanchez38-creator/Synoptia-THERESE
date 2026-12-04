@@ -118,7 +118,7 @@ async def _confirmer_generation(db_session, evenements, faux_outil):
     cid = confirms[0]["confirmation"]["confirmation_id"]
     with patch("app.routers.chat.execute_workspace_tool", faux_outil):
         return await confirm_tool(
-            ConfirmToolRequest(confirmation_id=cid, approved=True),
+            ConfirmToolRequest(confirmation_id=cid, approved=True, conversation_id=confirms[0]["conversation_id"]),
             session=db_session,
         )
 

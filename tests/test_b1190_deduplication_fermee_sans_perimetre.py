@@ -48,7 +48,9 @@ async def test_create_contact_confirme_apres_suppression_ne_revele_pas_l_homonym
     _, id_homonyme = await _dossier_avec_homonymes(client)
     conv = await _conversation_supprimee(client)
     carte = register_pending("create_contact", {"_provenance_documents": "sans_document", "first_name": "Jean", "last_name": "Dupont"}, conversation_id=conv)
-    reponse = await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte, "approved": True})
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte, "approved": True, "conversation_id": conv,
+    })
     assert reponse.status_code == 200, reponse.text
     resultat = reponse.json()["result"]
     assert id_homonyme not in resultat and "already_existed" not in resultat, (
@@ -66,7 +68,9 @@ async def test_create_project_confirme_apres_suppression_ne_revele_pas_les_homon
     await _dossier_avec_homonymes(client)
     conv = await _conversation_supprimee(client)
     carte = register_pending("create_project", {"_provenance_documents": "sans_document", "name": "Chantier confidentiel"}, conversation_id=conv)
-    reponse = await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte, "approved": True})
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte, "approved": True, "conversation_id": conv,
+    })
     resultat = reponse.json()["result"]
     assert "Plusieurs projets" not in resultat, f"create_project rend {resultat}"
     projets = (await client.get("/api/memory/projects")).json()
@@ -81,7 +85,9 @@ async def test_temoin_conversation_libre_ferme(client):
     _, id_homonyme = await _dossier_avec_homonymes(client)
     conv = (await client.post("/api/chat/conversations", json={"title": "x"})).json()["id"]
     carte = register_pending("create_contact", {"_provenance_documents": "sans_document", "first_name": "Jean", "last_name": "Dupont"}, conversation_id=conv)
-    reponse = await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte, "approved": True})
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte, "approved": True, "conversation_id": conv,
+    })
     resultat = reponse.json()["result"]
     assert id_homonyme not in resultat, resultat
     assert "créé" in resultat, resultat

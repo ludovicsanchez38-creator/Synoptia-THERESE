@@ -41,7 +41,7 @@ describe('ToolConfirmationCard (US-002)', () => {
 
     fireEvent.click(screen.getByText('Envoyer'));
 
-    await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('a', true));
+    await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('a', true, { conversation_id: 'fil-test' }));
     await waitFor(() =>
       expect(useToolConfirmationStore.getState().pending).toHaveLength(0)
     );
@@ -57,7 +57,7 @@ describe('ToolConfirmationCard (US-002)', () => {
 
     fireEvent.click(screen.getByText('Annuler'));
 
-    await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('b', false));
+    await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('b', false, { conversation_id: 'fil-test' }));
     await waitFor(() =>
       expect(useToolConfirmationStore.getState().pending).toHaveLength(0)
     );
@@ -86,7 +86,7 @@ describe('ToolConfirmationCard (US-002)', () => {
     expect(screen.getByText('client@example.com')).toBeTruthy();
     fireEvent.click(screen.getByText('Créer'));
 
-    await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('rdv-1', true));
+    await waitFor(() => expect(confirmTool).toHaveBeenCalledWith('rdv-1', true, { conversation_id: 'fil-test' }));
   });
 
   it('demande un second accord pour la tâche proposée après le contact', async () => {
@@ -109,11 +109,11 @@ describe('ToolConfirmationCard (US-002)', () => {
     expect(await screen.findByText('Confirmer la création de la tâche')).toBeVisible();
     expect(screen.getByText(/^Contact\s*:/)).toBeVisible();
     expect(screen.getByText('Jeanne Martin')).toBeVisible();
-    expect(confirmTool).toHaveBeenCalledExactlyOnceWith('contact-1', true);
+    expect(confirmTool).toHaveBeenCalledExactlyOnceWith('contact-1', true, { conversation_id: 'fil-test' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirmer' }));
     await waitFor(() => expect(screen.queryByTestId('tool-confirmation')).toBeNull());
-    expect(confirmTool).toHaveBeenNthCalledWith(2, 'tache-1', true);
+    expect(confirmTool).toHaveBeenNthCalledWith(2, 'tache-1', true, { conversation_id: 'fil-test' });
   });
 
   it('rattache le résultat et la seconde carte au fil initial après une navigation', async () => {
@@ -141,6 +141,7 @@ describe('ToolConfirmationCard (US-002)', () => {
     act(() => chat.loadConversation(autre));
     await act(async () => terminer(resultat));
 
+    expect(confirmTool).toHaveBeenCalledExactlyOnceWith('contact-iris', true, { conversation_id: origine });
     expect(screen.queryByText('Confirmer la création de la tâche')).toBeNull();
     const conversations = useChatStore.getState().conversations;
     expect(conversations.find(c => c.id === autre)?.messages).toEqual([]);

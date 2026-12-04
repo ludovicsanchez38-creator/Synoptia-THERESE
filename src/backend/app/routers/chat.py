@@ -5203,8 +5203,8 @@ async def confirm_tool(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Exécute (ou annule) une action sensible (ex. send_email) après validation
-    explicite de l'utilisateur. L'action a été mise en attente par la boucle
-    d'outils, qui ne l'exécute jamais automatiquement (US-002)."""
+    explicite de l'utilisateur dans le fil d'origine. La boucle d'outils met
+    l'action en attente avant toute exécution (US-002)."""
     action = pop_pending(request.confirmation_id, fil=request.conversation_id)
     if action is None:
         raise HTTPException(

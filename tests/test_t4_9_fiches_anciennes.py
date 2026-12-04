@@ -61,10 +61,12 @@ async def test_tache_dans_une_conversation_neuve(client, monkeypatch, fiche):
             kind, prov = fiche.split("_", 1)
             ancienne_fiche(kind, prov)
         r = await client.post("/api/chat/send", json={"message": "Crée une tâche : appeler Paul demain.", "stream": True})
-        cartes = [e["confirmation"] for e in evenements(r) if e.get("type") == "confirmation_required"]
+        cartes = [e for e in evenements(r) if e.get("type") == "confirmation_required"]
         assert cartes, r.text[-500:]
-        conf = await client.post("/api/chat/confirm-tool", json={"confirmation_id": cartes[0]["confirmation_id"],
-                                                                  "approved": True})
+        conf = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": cartes[0]["confirmation"]["confirmation_id"], "approved": True,
+            "conversation_id": cartes[0]["conversation_id"],
+        })
         assert conf.json().get("status") == "executed", conf.json()
 
 
@@ -113,10 +115,13 @@ async def test_fiche_concernee_avec_accord_part_et_ferme_les_ecritures(client, m
         ancienne_fiche(title="Relances Paul", content="Appeler Paul avant chaque devis")
         r = await client.post("/api/chat/send", json={"message": "Crée une tâche : appeler Paul demain.", "stream": True})
         assert "Appeler Paul avant chaque devis" in envois[0]
-        carte = next(e["confirmation"] for e in evenements(r) if e.get("type") == "confirmation_required")
+        proposition = next(e for e in evenements(r) if e.get("type") == "confirmation_required")
+        carte = proposition["confirmation"]
         assert carte["arguments"]["_provenance_documents"] == "inconnue"
-        conf = await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte["confirmation_id"],
-                                                                  "approved": True})
+        conf = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": carte["confirmation_id"], "approved": True,
+            "conversation_id": proposition["conversation_id"],
+        })
         assert conf.json()["status"] == "refused"
         assert "Mémoire" in conf.json()["result"]
         with get_sync_session() as s:

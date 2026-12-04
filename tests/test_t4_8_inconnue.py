@@ -74,8 +74,9 @@ async def test_inconnue_ne_se_blanchit_pas_par_une_tache(client, monkeypatch, or
         cartes = [e["confirmation"] for e in evenements(r) if e.get("type") == "confirmation_required"]
         assert cartes, r.text[-600:]
         assert cartes[0]["arguments"].get("_provenance_documents") == "inconnue"
-        conf = await client.post("/api/chat/confirm-tool", json={"confirmation_id": cartes[0]["confirmation_id"],
-                                                                  "approved": True})
+        conf = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": cartes[0]["confirmation_id"], "approved": True, "conversation_id": cid,
+        })
         # Rien n'est écrit : la copie survivrait au retrait de l'accord.
         assert conf.json().get("status") == "refused", conf.json()
         resultat = conf.json()["result"]
@@ -106,8 +107,9 @@ async def test_ancienne_conversation_sans_accord_documents_cree_la_tache(client,
         assert EXTRAIT not in envois[0] and "Résume le contrat" not in envois[0]
         carte = next(e["confirmation"] for e in evenements(r) if e.get("type") == "confirmation_required")
         assert carte["arguments"].get("_provenance_documents") == "sans_document"
-        conf = await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte["confirmation_id"],
-                                                                  "approved": True})
+        conf = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": carte["confirmation_id"], "approved": True, "conversation_id": cid,
+        })
         assert conf.json().get("status") == "executed", conf.json()
 
 

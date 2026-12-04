@@ -77,5 +77,5 @@ async def test_la_question_est_figee_avec_la_confirmation(monkeypatch):
     )]
     import json
     carte = next(json.loads(c[6:])['confirmation'] for c in chunks if 'confirmation_required' in c)
-    action = pop_pending(carte['confirmation_id'])
+    action = pop_pending(carte['confirmation_id'], fil='conv')
     assert action[1]['_web_messages'][-1]['content'] == 'Quelle aide pour mon apprenti ?'

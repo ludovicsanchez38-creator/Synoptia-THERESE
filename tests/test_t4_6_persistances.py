@@ -156,11 +156,13 @@ async def test_d08_reprendre_le_rendez_vous_dans_un_nouveau_fil(client, db_sessi
         assert evenement["conversation_id"] == fil.id
         return evenement["confirmation"]["confirmation_id"]
 
-    async def confirmer(carte):
-        return await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte, "approved": True})
+    async def confirmer(carte, fil):
+        return await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": carte, "approved": True, "conversation_id": fil.id,
+        })
 
     carte_refusee = await proposer(premier_fil, documentaire=True)
-    refus = await confirmer(carte_refusee)
+    refus = await confirmer(carte_refusee, premier_fil)
     assert refus.status_code == 200
     assert refus.json()["status"] == "refused"
     assert not (await db_session.execute(select(CalendarEvent))).scalars().all()
@@ -175,11 +177,11 @@ async def test_d08_reprendre_le_rendez_vous_dans_un_nouveau_fil(client, db_sessi
     carte_reprise = await proposer(nouveau_fil, documentaire=False)
     assert carte_reprise != carte_refusee
     assert not (await db_session.execute(select(CalendarEvent))).scalars().all()
-    assert (await confirmer(carte_refusee)).status_code == 404
-    reprise = await confirmer(carte_reprise)
+    assert (await confirmer(carte_refusee, premier_fil)).status_code == 404
+    reprise = await confirmer(carte_reprise, nouveau_fil)
     assert reprise.status_code == 200
     assert reprise.json()["status"] == "executed"
-    assert (await confirmer(carte_reprise)).status_code == 404
+    assert (await confirmer(carte_reprise, nouveau_fil)).status_code == 404
     evenement, = (await db_session.execute(select(CalendarEvent))).scalars().all()
     assert evenement.summary == "Visite Vitrail"
     assert evenement.start_datetime.isoformat() == "2026-12-09T14:00:00"

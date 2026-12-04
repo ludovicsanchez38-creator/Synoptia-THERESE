@@ -242,11 +242,10 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
         dossierChoisi = selection;
         retirerLaCarte = true;
       }
-      const response = gesteLocal
-        ? await confirmTool(confirmation.confirmation_id, approved, {
-          conversation_id: confirmation.conversationId, dossier_choisi: dossierChoisi,
-        })
-        : await confirmTool(confirmation.confirmation_id, approved);
+      const response = await confirmTool(confirmation.confirmation_id, approved, {
+        conversation_id: confirmation.conversationId,
+        dossier_choisi: dossierChoisi,
+      });
       if (approved) {
         if (response.confirmation) {
           useToolConfirmationStore.getState().add({

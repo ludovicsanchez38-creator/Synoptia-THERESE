@@ -128,7 +128,7 @@ async def test_carte_confirmation_et_heure_enregistree_identiques(
     # L'heure courante peut changer entre préparation et accord humain.
     horloge("2026-11-01T12:00:00+01:00", fuseau)
     reponse = await client.post("/api/chat/confirm-tool", json={
-        "confirmation_id": carte["confirmation_id"], "approved": True,
+        "confirmation_id": carte["confirmation_id"], "approved": True, "conversation_id": conv.id,
     })
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["status"] == "executed"

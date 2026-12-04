@@ -44,7 +44,7 @@ async def test_carte_puis_creation_dans_le_module(client, db_session, nom, args,
     pending = next(c['confirmation'] for c in chunks if c['type'] == 'confirmation_required')
     assert (await client.get(collection)).json() == []
     reponse = await client.post('/api/chat/confirm-tool', json={
-        'confirmation_id': pending['confirmation_id'], 'approved': True,
+        'confirmation_id': pending['confirmation_id'], 'approved': True, 'conversation_id': conv.id,
     })
     assert reponse.status_code == 200, reponse.text
     lignes = (await client.get(collection)).json()
@@ -57,7 +57,7 @@ async def test_carte_puis_creation_dans_le_module(client, db_session, nom, args,
         assert lignes[0]['document_type'] == args['document_type']
         assert lignes[0]['status'] == 'draft'
     seconde = await client.post('/api/chat/confirm-tool', json={
-        'confirmation_id': pending['confirmation_id'], 'approved': True,
+        'confirmation_id': pending['confirmation_id'], 'approved': True, 'conversation_id': conv.id,
     })
     assert seconde.status_code == 404
 

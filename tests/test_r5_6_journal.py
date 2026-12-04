@@ -25,7 +25,8 @@ async def test_confirmation_journalise_issue_avant_traduction(client, db_session
     db_session.add(conv)
     await db_session.commit()
     cid = register_pending('send_email', {'body': 'CORPS_NON_RECOPIE', 'subject': 'OBJET_NON_RECOPIE'}, conv.id)
-    rep = await client.post('/api/chat/confirm-tool', json={'confirmation_id': cid, 'approved': True})
+    decision = {'confirmation_id': cid, 'approved': True, 'conversation_id': conv.id}
+    rep = await client.post('/api/chat/confirm-tool', json=decision)
     assert rep.status_code == 200
     lignes = (await client.get('/api/crm/activities?type=agent_action')).json()
     assert len(lignes) == 1
@@ -33,7 +34,7 @@ async def test_confirmation_journalise_issue_avant_traduction(client, db_session
     assert trace['conversation_id'] == conv.id and trace['execution_id'] == cid
     assert json.loads(trace['extra_data'])['outcome'] == issue
     assert 'NON_RECOPIE' not in json.dumps(trace)
-    assert (await client.post('/api/chat/confirm-tool', json={'confirmation_id': cid, 'approved': True})).status_code == 404
+    assert (await client.post('/api/chat/confirm-tool', json=decision)).status_code == 404
     assert len((await client.get('/api/crm/activities?type=agent_action')).json()) == 1
 
 
@@ -106,7 +107,9 @@ async def test_journal_export_effacement_et_chiffrement(client, db_session, monk
         return json.dumps({'success': True, 'message_id': 'recu-factice'})
     monkeypatch.setattr(chat, 'execute_workspace_tool', executer)
     cid = register_pending('send_email', {'contact_id': personne.id}, conv.id)
-    await client.post('/api/chat/confirm-tool', json={'confirmation_id': cid, 'approved': True})
+    await client.post('/api/chat/confirm-tool', json={
+        'confirmation_id': cid, 'approved': True, 'conversation_id': conv.id,
+    })
     trace = (await client.get('/api/crm/activities?type=agent_action')).json()[0]
     assert trace['project_id'] == projet.id
     assert trace['id'] in {a['id'] for a in (await client.get('/api/data/export')).json()['activities']}

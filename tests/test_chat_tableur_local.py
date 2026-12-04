@@ -51,14 +51,17 @@ async def test_convertit_le_tableau_fourni_sans_fournisseur(
         confirmations = [e["confirmation"] for e in flux if e["type"] == "confirmation_required"]
         assert flux[-1]["type"] == "done", flux
         assert not any(e["type"] in {"error", "skill_file"} for e in flux)
+        fil = flux[-1]["conversation_id"]
     else:
-        confirmations = reponse.json()["confirmations"]
+        donnees = reponse.json()
+        confirmations = donnees["confirmations"]
+        fil = donnees["conversation_id"]
     confirmation, = confirmations
     assert confirmation["tool_name"] == "generate_document"
     assert confirmation["arguments"]["content"] == TABLEAU_LOCAL.strip()
     assert set(sorties.glob("*.xlsx")) == avant
 
-    decision = {"confirmation_id": confirmation["confirmation_id"], "approved": True}
+    decision = {"confirmation_id": confirmation["confirmation_id"], "approved": True, "conversation_id": fil}
     resultat = await client.post("/api/chat/confirm-tool", json=decision)
     assert resultat.status_code == 200
     fichier, = resultat.json()["skill_files"]
@@ -104,9 +107,10 @@ async def test_refuser_la_conversion_ne_cree_pas_de_fichier(client, monkeypatch,
     monkeypatch.setattr(chat, "get_llm_service", service)
     avant = set(sorties.glob("*.xlsx"))
     reponse = await client.post("/api/chat/send", json={"message": f"{DEMANDE}\n\n{TABLEAU}"})
-    confirmation, = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    proposition, = [e for e in evenements(reponse) if e["type"] == "confirmation_required"]
     resultat = await client.post("/api/chat/confirm-tool", json={
-        "confirmation_id": confirmation["confirmation_id"], "approved": False,
+        "confirmation_id": proposition["confirmation"]["confirmation_id"], "approved": False,
+        "conversation_id": proposition["conversation_id"],
     })
     assert resultat.status_code == 200
     assert resultat.json()["status"] == "cancelled"
@@ -221,7 +225,10 @@ async def test_genere_le_fichier_reprend_le_classeur_apres_un_script(
     confirmation, = [e["confirmation"] for e in flux if e["type"] == "confirmation_required"]
     assert "fournis les données en tableaux Markdown" in appels[-1][1]
     assert flux[-1]["type"] == "done"
-    decision = {"confirmation_id": confirmation["confirmation_id"], "approved": True}
+    decision = {
+        "confirmation_id": confirmation["confirmation_id"], "approved": True,
+        "conversation_id": flux[-1]["conversation_id"],
+    }
     resultat = await client.post("/api/chat/confirm-tool", json=decision)
     assert resultat.status_code == 200
     fichier, = resultat.json()["skill_files"]
@@ -314,7 +321,9 @@ async def test_convertit_le_tableau_de_la_derniere_reponse_sans_fournisseur(
     assert confirmation["arguments"] == {"format": "xlsx", "content": TABLEAU_LOCAL.strip()}
     assert set(sorties.glob("*.xlsx")) == avant
 
-    decision = {"confirmation_id": confirmation["confirmation_id"], "approved": True}
+    decision = {
+        "confirmation_id": confirmation["confirmation_id"], "approved": True, "conversation_id": conversation_id,
+    }
     resultat = await client.post("/api/chat/confirm-tool", json=decision)
     assert resultat.status_code == 200
     fichier, = resultat.json()["skill_files"]

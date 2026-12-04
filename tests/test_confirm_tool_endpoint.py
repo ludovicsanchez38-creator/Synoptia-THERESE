@@ -3,7 +3,7 @@
 POST /api/chat/confirm-tool exécute (ou annule) une action send_email mise en
 attente par la boucle d'outils, après validation explicite de l'utilisateur.
 """
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import app.routers.chat as chat_mod
 import pytest
@@ -61,6 +61,27 @@ async def test_confirm_tool_id_inconnu_renvoie_404(client):
         "/api/chat/confirm-tool", json={"confirmation_id": "inconnu", "approved": True}
     )
     assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approved", [True, False], ids=["accord", "annulation"])
+@pytest.mark.parametrize("fil_recu", [{"conversation_id": "autre-fil"}, {}], ids=["autre-fil", "sans-fil"])
+async def test_decision_reservee_au_fil_de_la_carte(client, monkeypatch, approved, fil_recu):
+    executer = AsyncMock(return_value={"status": "executed"})
+    monkeypatch.setattr(chat_mod, "_executer_action_confirmee", executer)
+    identifiant = register_pending("create_calendar_event", {"summary": "Point fictif"}, "fil-agenda")
+    decision = {"confirmation_id": identifiant, "approved": approved}
+
+    refus = await client.post("/api/chat/confirm-tool", json={**decision, **fil_recu})
+    assert refus.status_code == 404
+    executer.assert_not_awaited()
+
+    decision["conversation_id"] = "fil-agenda"
+    reponse = await client.post("/api/chat/confirm-tool", json=decision)
+    assert reponse.status_code == 200
+    assert reponse.json()["status"] == ("executed" if approved else "cancelled")
+    assert executer.await_count == int(approved)
+    assert (await client.post("/api/chat/confirm-tool", json=decision)).status_code == 404
 
 
 @pytest.mark.asyncio

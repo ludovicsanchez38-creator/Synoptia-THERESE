@@ -25,7 +25,7 @@ CREER_DOSSIER = "creer_dossier_local"
 OUTILS_DOSSIER_LOCAL = frozenset({AUTORISER_DOSSIER, CREER_DOSSIER})
 
 
-# confirmation_id -> (tool_name, arguments)
+# confirmation_id -> (tool_name, arguments, conversation_id)
 _pending: dict[str, tuple[str, dict[str, Any], str | None]] = {}
 
 
@@ -130,9 +130,11 @@ def register_pending(
 def pop_pending(
     confirmation_id: str, *, fil: str | None = None,
 ) -> tuple[str, dict[str, Any], str | None] | None:
-    """Consomme une carte connue, liée au fil pour les opérations locales de dossier."""
+    """Consomme une carte si le fil correspond. Sinon, elle reste en attente."""
     action = _pending.get(confirmation_id)
-    if action and action[0] in OUTILS_DOSSIER_LOCAL and (fil is None or fil != action[2]):
+    if action is None or fil != action[2]:
+        return None
+    if fil is None and action[0] in OUTILS_DOSSIER_LOCAL:
         return None
     return _pending.pop(confirmation_id, None)
 

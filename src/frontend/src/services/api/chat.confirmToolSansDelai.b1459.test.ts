@@ -18,7 +18,10 @@ import { confirmTool } from './chat';
 describe('B-1459 : une action confirmée n’a pas de délai client', () => {
   it('confirmTool passe timeoutMs: null', async () => {
     request.mockResolvedValue({ status: 'executed', tool_name: 'create_contact', result: 'ok' });
-    await confirmTool('c-1', true);
-    expect(request).toHaveBeenCalledWith('/api/chat/confirm-tool', expect.objectContaining({ timeoutMs: null }));
+    await confirmTool('c-1', true, { conversation_id: 'fil-1' });
+    expect(request).toHaveBeenCalledWith('/api/chat/confirm-tool', expect.objectContaining({
+      body: JSON.stringify({ confirmation_id: 'c-1', approved: true, conversation_id: 'fil-1' }),
+      timeoutMs: null,
+    }));
   });
 });
