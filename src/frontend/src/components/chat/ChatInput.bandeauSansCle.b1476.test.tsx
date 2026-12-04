@@ -73,5 +73,16 @@ describe('B-1476 : le bandeau nomme le service choisi et sa cause', () => {
     render(<ChatInput />);
     const bandeau = await screen.findByTestId('chat-model-unavailable');
     expect(bandeau).toHaveTextContent(/Ollama/);
+    expect(bandeau).toHaveTextContent('Vérifie qu’Ollama fonctionne et qu’un modèle y est installé.');
+    expect(bandeau).not.toHaveTextContent(/clé cloud/);
+  });
+
+  it('une vérification échouée donne une piste même si le service est inconnu', async () => {
+    apiMocks.getLLMConfig.mockRejectedValue(new Error('Moteur indisponible'));
+    render(<ChatInput />);
+    const bandeau = await screen.findByTestId('chat-model-unavailable');
+    expect(bandeau).toHaveTextContent('Impossible de vérifier le modèle');
+    expect(bandeau).toHaveTextContent('Vérifie le service choisi dans les réglages IA.');
+    expect(bandeau).not.toHaveTextContent(/Ollama/);
   });
 });

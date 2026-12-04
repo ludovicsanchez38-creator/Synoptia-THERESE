@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileDown, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { motion, useIsPresent } from 'framer-motion';
 import { useChatStore, type Conversation } from '../../stores/chatStore';
-import { aUnBrouillonLocal } from '../../hooks/useAutosave';
+import { useReducedMotion } from '../../stores/accessibilityStore';
+import { aUnBrouillonLocal } from '../../lib/chatPersistence';
 import { useDemoMask } from '../../hooks/useDemoMask';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
@@ -19,6 +20,7 @@ function compteMessages(conversation: { messages: unknown[]; messageCount?: numb
   return `${nombre} message${nombre > 1 ? 's' : ''}`;
 }
 import {
+  chercherDansLesMessages,
   deleteConversation as deleteConversationRemote,
   exportConversation,
   renameConversation as renameConversationRemote,
@@ -102,6 +104,7 @@ export function PrototypeConversationDrawer({
   navigationLocked = false,
   surface = 'history',
 }: PrototypeConversationDrawerProps) {
+  const animationsReduites = useReducedMotion();
   const [query, setQuery] = useState('');
   const [menuId, setMenuId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -113,6 +116,11 @@ export function PrototypeConversationDrawer({
   // sans inventer de nom (même règle que B-1367).
   const [nomsDesProjets, setNomsDesProjets] = useState<Map<string, string>>(new Map());
   const [filtreProjet, setFiltreProjet] = useState('');
+  const [rechercheMessages, setRechercheMessages] = useState<{
+    phrase: string;
+    filtreProjet: string;
+    ids: Set<string> | null;
+  } | null>(null);
   // B-1738 : l’attribut title ne s’affiche pas au clavier. Le titre coupé
   // s’écrit en entier tant que le bouton a le focus.
   const [titreReveleId, setTitreReveleId] = useState<string | null>(null);
@@ -186,12 +194,36 @@ export function PrototypeConversationDrawer({
 
   // B-1352 : le titre est la demande coupée à 50 caractères ; un nom écrit
   // après restait introuvable, alors que l'aperçu l'affichait. La recherche
-  // lit aussi les messages chargés, accents et casse repliés. Le texte replié
-  // n'est calculé que pendant une recherche (le store change à chaque morceau
-  // de flux).
+  // garde les titres, noms de projet et messages locaux disponibles pendant
+  // que le moteur cherche dans le contenu enregistré.
   const rechercheRepliee = replierPourRecherche(query.trim());
+  const rechercheActive = Boolean(rechercheRepliee);
+  useEffect(() => {
+    if (!rechercheRepliee) return;
+    const controle = new AbortController();
+    const temporisation = window.setTimeout(async () => {
+      try {
+        const projet = filtreProjet === SANS_PROJET ? '' : filtreProjet || undefined;
+        const ids = await chercherDansLesMessages(rechercheRepliee, projet, controle.signal);
+        if (!controle.signal.aborted) {
+          setRechercheMessages({ phrase: rechercheRepliee, filtreProjet, ids: new Set(ids) });
+        }
+      } catch {
+        if (!controle.signal.aborted) {
+          setRechercheMessages({ phrase: rechercheRepliee, filtreProjet, ids: null });
+        }
+      }
+    }, 180);
+    return () => {
+      window.clearTimeout(temporisation);
+      controle.abort();
+    };
+  }, [rechercheRepliee, filtreProjet]);
+  // Une ancienne réponse ne doit pas s’afficher sous une nouvelle saisie.
+  const reponseMessages = rechercheMessages?.phrase === rechercheRepliee
+    && rechercheMessages.filtreProjet === filtreProjet ? rechercheMessages : null;
   const texteReplie = useMemo(() => {
-    if (!rechercheRepliee) return null;
+    if (!rechercheActive) return null;
     return new Map(conversations.map((conversation) => [
       conversation.id,
       replierPourRecherche([
@@ -201,7 +233,7 @@ export function PrototypeConversationDrawer({
         ...(conversation.messages ?? []).map((message) => message.content ?? ''),
       ].join('\n')),
     ]));
-  }, [conversations, rechercheRepliee, nomsDesProjets]);
+  }, [conversations, rechercheActive, nomsDesProjets]);
 
   const filtered = useMemo(() => {
     return [...conversations]
@@ -212,14 +244,15 @@ export function PrototypeConversationDrawer({
       // sinon ce brouillon devient injoignable.
       .filter((conversation) =>
         (conversation.messages.length || conversation.messageCount || 0) > 0 || aUnBrouillonLocal(conversation.id))
-      .filter((conversation) => !texteReplie || (texteReplie.get(conversation.id) ?? '').includes(rechercheRepliee))
+      .filter((conversation) => !texteReplie || reponseMessages?.ids?.has(conversation.id)
+        || (texteReplie.get(conversation.id) ?? '').includes(rechercheRepliee))
       .filter((conversation) => {
         if (!filtreProjet) return true;
         if (filtreProjet === SANS_PROJET) return !conversation.projectId;
         return conversation.projectId === filtreProjet;
       })
       .sort((left, right) => new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime());
-  }, [conversations, texteReplie, rechercheRepliee, filtreProjet]);
+  }, [conversations, texteReplie, rechercheRepliee, filtreProjet, reponseMessages]);
   // Seuls les projets qui ont au moins une conversation sont proposés.
   const projetsDesConversations = useMemo(() => {
     const ids = new Set(conversations.map((conversation) => conversation.projectId).filter((id): id is string => Boolean(id)));
@@ -324,9 +357,9 @@ export function PrototypeConversationDrawer({
       // renommage ou la confirmation, avant le tiroir lui-même.
       data-overlay-interne={overlayInterne ? 'true' : undefined}
       tabIndex={-1}
-      initial={{ x: -24, opacity: 0 }}
+      initial={animationsReduites ? false : { x: -24, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
-      exit={{ x: -24, opacity: 0 }}
+      exit={animationsReduites ? undefined : { x: -24, opacity: 0 }}
       transition={{ duration: 0.18 }}
       // Au-dessus du seuil xl il devient un vrai voisin de la colonne (comme les
       // six panneaux : `xl:relative`), sinon retirer l'isolation laisserait des
@@ -378,7 +411,12 @@ export function PrototypeConversationDrawer({
         data-testid="prototype-conversation-list"
       >
         {error && <Alerte className="mb-2">{error}</Alerte>}
-        {filtered.length === 0 ? (
+        {reponseMessages?.ids === null && (
+          <Alerte className="mb-2">La recherche dans les messages enregistrés est indisponible.</Alerte>
+        )}
+        {filtered.length === 0 && rechercheActive && !reponseMessages ? (
+          <p role="status" className="px-2 py-4 text-sm text-text-muted">Recherche dans les conversations…</p>
+        ) : filtered.length === 0 && reponseMessages?.ids !== null ? (
           <EtatVide titre={query || filtreProjet ? 'Aucune conversation trouvée' : 'Aucune conversation'}>
             {query || filtreProjet ? null : 'Ta première demande à Thérèse apparaîtra ici, avec ce qu’elle a produit.'}
           </EtatVide>

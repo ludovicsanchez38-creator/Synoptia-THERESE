@@ -17,11 +17,11 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { ToolConfirmationCard } from './ToolConfirmationCard';
+import { useChatStore } from '../../stores/chatStore';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 
 const confirmation = {
-  confirmation_id: 'conf-1',
-  conversation_id: 'conv-1',
+  confirmation_id: 'conf-1', conversationId: 'conv-1',
   tool_name: 'create_calendar_event',
   arguments: {
     summary: 'Séance Martin',
@@ -33,7 +33,10 @@ const confirmation = {
 } as never;
 
 describe('La destination annoncée dit ce qu’elle partage', () => {
-  beforeEach(() => useToolConfirmationStore.setState({ pending: [] }));
+  beforeEach(() => {
+    useChatStore.setState({ currentConversationId: 'conv-1' });
+    useToolConfirmationStore.setState({ pending: [] });
+  });
 
   it('prévient que le calendrier est commun à tous les dossiers', () => {
     useToolConfirmationStore.setState({ pending: [confirmation] });
@@ -49,7 +52,7 @@ describe('La destination annoncée dit ce qu’elle partage', () => {
     useToolConfirmationStore.setState({
       pending: [
         {
-          confirmation_id: 'conf-2', conversation_id: 'conv-1',
+          confirmation_id: 'conf-2', conversationId: 'conv-1',
           tool_name: 'send_email',
           arguments: { to: 'a@b.c', subject: 'x', body: 'y' },
         } as never,

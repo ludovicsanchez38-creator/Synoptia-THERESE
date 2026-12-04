@@ -137,6 +137,11 @@ class PontOdoo:
             message = "L’API JSON-2 est introuvable. Vérifie l’adresse, la base et la version d’Odoo."
             if chemin == "crm.lead/create":
                 message = "La création d’opportunités est indisponible. Vérifie que le module CRM est installé dans Odoo."
+            elif not ecriture:
+                message = (
+                    "Impossible de lire les contacts dans Odoo. Vérifie l’adresse du serveur, le nom de la base "
+                    "et la version. Le connecteur requiert Odoo 19 avec accès à l’API externe."
+                )
             raise ErreurOdoo(502, message)
         if 400 <= statut < 500:
             raise ErreurOdoo(400, "Odoo a refusé la demande. Vérifie les droits et les réglages de la base.")

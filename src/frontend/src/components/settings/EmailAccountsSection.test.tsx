@@ -11,10 +11,11 @@
  * reste. Elle donne le chemin : voir ses comptes, et y aller en un clic.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 
 const apiMock = vi.hoisted(() => ({
   getEmailAuthStatus: vi.fn(),
+  listEmailLabels: vi.fn(),
 }));
 vi.mock('../../services/api/email', () => apiMock);
 
@@ -37,12 +38,30 @@ vi.mock('../../stores/navigationStore', () => ({
 }));
 
 import { EmailAccountsSection } from './EmailAccountsSection';
+import { ApiError } from '../../services/api/core';
 
 beforeEach(() => {
   vi.clearAllMocks();
 });
 
 describe('La section Comptes email des Réglages', () => {
+  it('distingue un compte Outlook enregistré d’un accès révoqué', async () => {
+    apiMock.getEmailAuthStatus.mockResolvedValue({
+      connected: true,
+      accounts: [{ id: 'microsoft-fictif', email: 'camille@example.invalid', provider: 'microsoft' }],
+    });
+    apiMock.listEmailLabels.mockRejectedValue(new ApiError(401, 'Unauthorized', 'Compte révoqué'));
+    render(<EmailAccountsSection />);
+
+    const outlook = within(screen.getByRole('region', { name: 'Outlook' }));
+    await outlook.findByText('camille@example.invalid');
+    expect(outlook.getByText('Accès à vérifier')).toBeInTheDocument();
+    expect(apiMock.listEmailLabels).not.toHaveBeenCalled();
+    fireEvent.click(outlook.getByRole('button', { name: 'Vérifier l’accès' }));
+    expect(await outlook.findByText('À reconnecter')).toBeInTheDocument();
+    expect(apiMock.listEmailLabels).toHaveBeenCalledExactlyOnceWith('microsoft-fictif');
+  });
+
   it('montre les comptes connectés', async () => {
     apiMock.getEmailAuthStatus.mockResolvedValue({
       connected: true,
@@ -62,7 +81,7 @@ describe('La section Comptes email des Réglages', () => {
     render(<EmailAccountsSection />);
 
     await waitFor(() => {
-      expect(screen.getByText(/aucun compte/i)).toBeInTheDocument();
+      expect(within(screen.getByRole('region', { name: 'Comptes email' })).getByText(/aucun compte/i)).toBeInTheDocument();
     });
   });
 

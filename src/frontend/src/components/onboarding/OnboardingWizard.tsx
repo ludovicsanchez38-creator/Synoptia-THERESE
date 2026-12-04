@@ -13,7 +13,6 @@ import { WelcomeStep } from './WelcomeStep';
 import { ProfileStep } from './ProfileStep';
 import { LLMStep } from './LLMStep';
 import { SecurityStep } from './SecurityStep';
-import { WorkingDirStep } from './WorkingDirStep';
 import { CompleteStep } from './CompleteStep';
 import type { LLMProvider } from '../../services/api';
 import { Z_LAYER } from '../../styles/z-layers';
@@ -32,7 +31,6 @@ const STEPS = [
   { id: 'profile', title: 'Profil' },
   { id: 'llm', title: 'Service d’IA' },
   { id: 'security', title: 'Sécurité' },
-  { id: 'workingDir', title: 'Dossier' },
   { id: 'complete', title: 'Terminé' },
 ];
 
@@ -294,8 +292,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
                   {currentStep === 1 && <div className="h-full" data-testid="onboarding-step-1"><ProfileStep onNext={goNext} onBack={goBack} /></div>}
                   {currentStep === 2 && <div className="h-full" data-testid="onboarding-step-2"><LLMStep onNext={completeLlmStep} onBack={goBack} choixPrecedent={configuredProvider} /></div>}
                   {currentStep === 3 && <div className="h-full" data-testid="onboarding-step-3"><SecurityStep provider={configuredProvider} onNext={goNext} onBack={goBack} /></div>}
-                  {currentStep === 4 && <div className="h-full" data-testid="onboarding-step-4"><WorkingDirStep onNext={goNext} onBack={goBack} /></div>}
-                  {currentStep === 5 && <div className="h-full" data-testid="onboarding-step-5"><CompleteStep onComplete={handleComplete} onBack={goBack} llmSkipped={llmSkipped} serviceIaConserve={serviceIaConserve} /></div>}
+                  {currentStep === 4 && <div className="h-full" data-testid="onboarding-step-4"><CompleteStep onComplete={handleComplete} onBack={goBack} llmSkipped={llmSkipped} serviceIaConserve={serviceIaConserve} /></div>}
                 </motion.div>
               </AnimatePresence>
             </div>

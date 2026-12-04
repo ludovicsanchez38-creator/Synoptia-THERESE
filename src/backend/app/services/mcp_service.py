@@ -479,16 +479,20 @@ class MCPService:
 
     async def _demarrer_serveur(self, server: MCPServer) -> bool:
         server_id = server.id
-        if server_id in self._arrets_demandes:
-            server.status = MCPServerStatus.STOPPED
-            server.error = None
-            return False
-
-        server.status = MCPServerStatus.STARTING
-        server.error = None
-        self._dernieres_erreurs[server_id] = deque(maxlen=20)
-
         try:
+            # Après une rupture de la liaison, fermer l'ancien transport
+            # avant de remplacer son processus et ses lecteurs.
+            if server_id in self._processes:
+                await self._arreter_processus(server_id)
+            if server_id in self._arrets_demandes:
+                server.status = MCPServerStatus.STOPPED
+                server.error = None
+                return False
+
+            server.status = MCPServerStatus.STARTING
+            server.error = None
+            self._dernieres_erreurs[server_id] = deque(maxlen=20)
+
             # Validate command and args (SEC-001)
             validate_mcp_command(server.command, server.args)
 
@@ -546,9 +550,6 @@ class MCPService:
                 await self._arreter_processus(server_id)
                 return False
 
-            server.status = MCPServerStatus.RUNNING
-            logger.info(f"Started MCP server: {server.name} (PID {process.pid})")
-
             # Start reader tasks (stdout and stderr)
             self._reader_tasks[server_id] = asyncio.create_task(
                 self._read_server_output(server_id)
@@ -564,6 +565,10 @@ class MCPService:
             # Get available tools
             await self._list_tools(server_id)
 
+            if server.status == MCPServerStatus.ERROR:
+                raise RuntimeError(server.error)
+            server.status = MCPServerStatus.RUNNING
+            logger.info(f"Started MCP server: {server.name} (PID {process.pid})")
             return True
 
         except asyncio.CancelledError:
@@ -663,13 +668,20 @@ class MCPService:
                 except json.JSONDecodeError:
                     logger.debug(f"Non-JSON output from {server_id}: {line.decode().strip()}")
 
+            erreur = "Le connecteur ne répond plus. Clique sur Démarrer pour rétablir l’accès."
         except asyncio.CancelledError:
-            pass
+            return
         except Exception as e:
             logger.error(f"Error reading from {server_id}: {e}")
-            if server_id in self.servers:
-                self.servers[server_id].status = MCPServerStatus.ERROR
-                self.servers[server_id].error = str(e)
+            erreur = str(e)
+
+        # Un arrêt demandé retire déjà ce processus. Son lecteur ne doit
+        # modifier ni l'état arrêté ni celui d'un transport plus récent.
+        serveur = self.servers.get(server_id)
+        if serveur is not None and self._processes.get(server_id) is process:
+            serveur.status = MCPServerStatus.ERROR
+            serveur.error = erreur
+            serveur.tools = []
 
     async def _read_server_stderr(self, server_id: str):
         """
@@ -939,12 +951,23 @@ class MCPService:
             }, timeout=120.0)
 
             execution_time = (time.time() - start_time) * 1000
+            erreur = None
+            if isinstance(result, dict) and result.get("isError") is True:
+                contenu = result.get("content")
+                textes = [
+                    bloc["text"].strip()
+                    for bloc in contenu
+                    if isinstance(bloc, dict) and bloc.get("type") == "text"
+                    and isinstance(bloc.get("text"), str) and bloc["text"].strip()
+                ] if isinstance(contenu, list) else []
+                erreur = "\n".join(textes) or "Le connecteur a signalé un échec."
 
             return ToolCallResult(
                 tool_name=tool_name,
                 server_id=server_id,
-                success=True,
+                success=erreur is None,
                 result=result,
+                error=erreur,
                 execution_time_ms=execution_time,
             )
 

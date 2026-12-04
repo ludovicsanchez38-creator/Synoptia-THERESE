@@ -29,7 +29,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  Terminal,
   UserCheck,
   Users,
   Variable,
@@ -60,6 +59,7 @@ export type CapabilityDestination =
   | { kind: 'prompt' }
   | { kind: 'calculator' }
   | { kind: 'deliverables' }
+  | { kind: 'competences' }
   | { kind: 'images' }
   | { kind: 'follow-ups' }
   | { kind: 'voice' }
@@ -296,16 +296,15 @@ export const capabilities: CapabilityItem[] = [
   },
   {
     id: 'mcp', group: 'automate', title: 'Connecteurs', icon: Plug,
-    description: 'Accéder à des outils et services externes sans multiplier les interfaces.',
-    features: ['Serveurs', 'Presets', 'Outils'], keywords: ['mcp', 'connecteur', 'notion', 'slack'],
+    description: 'Retrouver les outils reliés à Thérèse et vérifier leurs accès.',
+    features: ['Fichiers', 'Outlook', 'Agenda', 'Odoo'], keywords: ['mcp', 'connecteur', 'notion', 'slack'],
     prompt: 'Trouve le connecteur adapté à ce besoin et explique les permissions nécessaires.', destination: { kind: 'action', action: 'settings.open', settingsTab: 'tools' },
   },
   {
-    id: 'skills-commands', group: 'automate', title: 'Skills et commandes', icon: Terminal,
-    description: 'Enregistrer les processus récurrents pour les relancer en langage naturel.',
-    features: ['Skills', 'Commandes V3', 'Outils dynamiques'], keywords: ['skill', 'slash', 'workflow'],
-    // B-1479 : aucun outil ne crée de commande ; le modèle rédige la consigne, le bouton sous sa réponse l'enregistre.
-    prompt: 'Rédige une consigne réutilisable pour ce processus récurrent ; je l’enregistrerai avec « Enregistrer comme commande » sous ta réponse.', destination: { kind: 'prompt' },
+    id: 'skills-commands', group: 'automate', title: 'Compétences', icon: Sparkles,
+    description: 'Découvrir les compétences de Thérèse et les essayer sur des exemples.',
+    features: ['Préparer une relance', 'Mes commandes'], keywords: ['skill', 'slash', 'workflow'],
+    prompt: '', destination: { kind: 'competences' },
   },
 
   {
@@ -335,7 +334,7 @@ export const capabilities: CapabilityItem[] = [
   {
     id: 'profile', group: 'control', title: 'Profil et espace de travail', icon: Settings,
     description: 'Centraliser les infos de ta société, le dossier local et le contexte personnel.',
-    features: ['Profil/SIRET/NDA', 'Dossier de travail', 'THERESE.md'], keywords: ['profil', 'siret', 'contexte'],
+    features: ['Profil/SIRET/NDA', 'Dossier de travail', 'Consignes de Thérèse'], keywords: ['profil', 'siret', 'contexte'],
     prompt: 'Vérifie que mon profil et mon espace de travail sont correctement configurés.', destination: { kind: 'action', action: 'settings.open', settingsTab: 'profile' },
   },
   {

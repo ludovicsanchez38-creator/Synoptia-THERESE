@@ -116,7 +116,7 @@ async def test_le_prefixe_reste_identique_quand_la_minute_change(prompt_reel, av
             stable, variable = [bloc['text'] for bloc in blocs]
             for consigne in (service.LANGUE_BLOCK, service.SOVEREIGNTY_BLOCK,
                              service.LEGAL_GUARDRAIL_BLOCK, service.DATA_HONESTY_BLOCK,
-                             '## Style de réponse', '## Instructions THERESE.md:',
+                             '## Style de réponse', '## Consignes de Thérèse:',
                              'Consigne personnelle témoin : conserver les détails {utiles}.'):
                 assert consigne in stable
             if avec_profil:

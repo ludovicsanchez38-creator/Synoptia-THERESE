@@ -199,31 +199,30 @@ mkdir -p /tmp/therese-tests
 
 ---
 
-### Étape 9 : Working Dir (step 4) - garder défaut ~/.therese/
+### Étape 9 : Lire le récapitulatif sans avoir choisi de dossier
 
 **Priorité** : P1
 **URL** : http://localhost:1420
 
 **Actions Chrome MCP** :
 1. `find` -> `[data-testid="onboarding-step-4"]`
-2. `javascript_tool` -> vérifier que le chemin par défaut `~/.therese/` ou un équivalent est affiché
-3. `screenshot` -> `/tmp/therese-tests/A1-09_workingdir.png`
-4. `click` -> `[data-testid="onboarding-next-btn"]`
-5. `wait_for` -> `[data-testid="onboarding-step-5"]` visible (max 3s)
+2. Vérifier que le récapitulatif affiche le profil et le service d’IA.
+3. Vérifier qu’aucun chemin de dossier de travail n’est annoncé sur le profil neuf sans dossier choisi.
+4. `screenshot` -> `/tmp/therese-tests/A1-09_recapitulatif.png`
 
-**Résultat attendu** : Le répertoire de travail par défaut (`~/.therese/`) est pré-rempli. Sophie n'a pas besoin de le modifier. Le bouton Suivant est actif. Le bouton Skip est aussi disponible. Le clic sur Suivant mène à l'étape finale.
-**États testés** : filled (valeur par défaut)
-**Si FAIL** : Screenshot `/tmp/therese-tests/A1-09_workingdir.png`
+**Résultat attendu** : Après Sécurité, Sophie arrive au récapitulatif. Le choix du dossier attend le premier besoin dans la conversation (q7, carte `val-2026-12-03-09`).
+**États testés** : loaded, profil neuf
+**Si FAIL** : Screenshot `/tmp/therese-tests/A1-09_recapitulatif.png`
 
 ---
 
-### Étape 10 : Complete (step 5) - Terminer - redirect chat
+### Étape 10 : Complete (step 4) - Terminer - redirect chat
 
 **Priorité** : P0
 **URL** : http://localhost:1420
 
 **Actions Chrome MCP** :
-1. `find` -> `[data-testid="onboarding-step-5"]`
+1. `find` -> `[data-testid="onboarding-step-4"]`
 2. `find` -> `[data-testid="onboarding-complete-btn"]`
 3. `screenshot` -> `/tmp/therese-tests/A1-10_complete_step.png`
 4. `click` -> `[data-testid="onboarding-complete-btn"]`
@@ -1063,7 +1062,7 @@ mkdir -p /tmp/therese-tests
 ```
 app-main
 onboarding-wizard
-onboarding-step-0 .. onboarding-step-5
+onboarding-step-0 .. onboarding-step-4
 onboarding-next-btn
 onboarding-skip-btn
 onboarding-prev-btn

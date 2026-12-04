@@ -20,3 +20,32 @@ async def test_reprise_cache_ancien_et_rejeu_sans_perte(client, db_session):
     rep = await client.get('/api/chat/conversations/cache-local/messages')
     assert rep.status_code == 200, rep.text
     assert len(rep.json()) == 2
+
+@pytest.mark.asyncio
+async def test_le_premier_envoi_reutilise_le_fil_du_brouillon(client):
+    identifiant = "brouillon-vitrail"
+    brouillon = await client.post(
+        "/api/chat/cache-migration",
+        json={"conversations": [{"id": identifiant, "title": "Nom Vitrail", "messages": []}]},
+    )
+    assert brouillon.status_code == 200
+    for _ in range(2):
+        preparation = await client.post(
+            "/api/chat/conversations",
+            json={"id": identifiant, "title": "Nouvelle conversation"},
+        )
+        assert preparation.status_code == 200
+        assert preparation.json()["id"] == identifiant
+        assert preparation.json()["title"] == "Nom Vitrail"
+
+    message = await client.post(
+        "/api/chat/send",
+        json={
+            "conversation_id": identifiant,
+            "message": "Rappelle-moi à 10 h de relire la note Vitrail.",
+            "stream": False,
+        },
+    )
+    assert message.status_code == 200
+    conversations = (await client.get("/api/chat/conversations")).json()
+    assert [(fil["id"], fil["message_count"]) for fil in conversations] == [(identifiant, 2)]

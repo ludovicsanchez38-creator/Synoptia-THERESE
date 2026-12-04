@@ -97,7 +97,7 @@ ouvre les surfaces ci-dessus, il ne les documente pas.
 | Actions et relances | `actions` |
 | Améliorer THÉRÈSE | `agents` |
 | Connecteurs | `mcp` |
-| Skills et commandes | `skills-commands` |
+| Compétences | `skills-commands` |
 
 ### Maîtriser Thérèse
 

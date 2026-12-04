@@ -16,7 +16,7 @@ import { POINTS_ENTREE } from './manifeste';
 const SCENARIOS_CONNUS = ['today', 'memory', 'email', 'meeting', 'invoice', 'board', 'atelier'];
 const SERVICES_CONNEXION_CONNUS = ['microsoft', 'gmail', 'agenda', 'odoo'];
 const KINDS_SPECIALISES = [
-  'prompt', 'calculator', 'deliverables', 'images', 'follow-ups', 'voice',
+  'prompt', 'calculator', 'deliverables', 'images', 'follow-ups', 'voice', 'competences',
 ];
 
 describe('Le registre canonique des cartes', () => {

@@ -49,7 +49,7 @@ export function Notifications() {
 
   return (
     <div
-      className={`fixed bottom-4 right-4 ${Z_LAYER.TOAST} flex flex-col gap-2 max-w-sm`}
+      className={`fixed top-16 right-4 ${Z_LAYER.TOAST} flex max-h-[50dvh] w-[calc(100%_-_5rem)] max-w-sm flex-col gap-2 overflow-y-auto`}
       // B-308 : une modale isole ses frères DOM avec `inert`. Les toasts sont
       // rendus au niveau de la coque et doivent rester fermables au-dessus de
       // cette modale ; le focus trap reconnaît explicitement cet attribut.

@@ -7,6 +7,7 @@ SQLite database setup with SQLModel.
 import asyncio
 import logging
 import sqlite3
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 from typing import Any, AsyncGenerator
@@ -28,6 +29,14 @@ async_engine = None
 
 # Session factory
 AsyncSessionLocal = None
+
+
+def replier_texte_pour_recherche(texte: str) -> str:
+    """Aligne la recherche SQLite sur le repli de casse et d’accents du tiroir."""
+    return "".join(
+        caractere for caractere in unicodedata.normalize("NFD", texte)
+        if unicodedata.category(caractere) != "Mn"
+    ).lower()
 
 
 INVOICE_LEGACY_COLUMN_DEFINITIONS: dict[str, str] = {
@@ -1260,6 +1269,10 @@ async def init_db() -> None:
         cursor.execute("PRAGMA temp_store=MEMORY")
         cursor.execute("PRAGMA mmap_size=268435456")
         cursor.close()
+
+        dbapi_connection.create_function(
+            "replier_texte", 1, replier_texte_pour_recherche, deterministic=True
+        )
 
     # Create session factory
     AsyncSessionLocal = sessionmaker(

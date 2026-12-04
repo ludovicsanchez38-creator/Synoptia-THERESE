@@ -644,6 +644,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::greet,
             commands::ouvrir_pdf_facture,
+            commands::ouvrir_dossier_livrables,
             commands::get_system_info,
             commands::get_backend_port,
             commands::get_session_token,

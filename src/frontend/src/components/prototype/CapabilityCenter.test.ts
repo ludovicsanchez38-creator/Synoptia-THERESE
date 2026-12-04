@@ -81,7 +81,8 @@ describe('catalogue des capacités', () => {
 
     expect(capabilities.find(c => c.id === 'agent-memory')?.destination).toEqual({ kind: 'view', view: 'agent_memory' });
     expect(pending).toEqual([]);
-    expect(chatHandoffs).toEqual(['legal', 'skills-commands', 'web-research']);
+    expect(chatHandoffs).toEqual(['legal', 'web-research']);
+    expect(capabilities.find(c => c.id === 'skills-commands')?.destination).toEqual({ kind: 'competences' });
     expect(capabilities.find((capability) => capability.id === 'voice')?.destination?.kind).toBe('voice');
     expect(capabilities.find((capability) => capability.id === 'images')?.destination).toEqual({ kind: 'images' });
     expect(capabilities.find((capability) => capability.id === 'calculators')?.destination).toEqual({ kind: 'calculator' });

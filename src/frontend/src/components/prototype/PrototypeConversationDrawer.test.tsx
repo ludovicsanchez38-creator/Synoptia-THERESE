@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PrototypeConversationDrawer } from './PrototypeConversationDrawer';
 import { _clearEscapeHandlers, runTopEscapeHandler } from '../../lib/escapeStack';
+import { useAccessibilityStore } from '../../stores/accessibilityStore';
 import { useChatStore } from '../../stores/chatStore';
 
 vi.mock('../../hooks/useConversationSync', () => ({
@@ -15,6 +16,7 @@ const { renameRemote, deleteRemote, exportRemote } = vi.hoisted(() => ({
 }));
 
 vi.mock('../../services/api/chat', () => ({
+  chercherDansLesMessages: vi.fn().mockResolvedValue([]),
   renameConversation: renameRemote,
   deleteConversation: deleteRemote,
   exportConversation: exportRemote,
@@ -41,6 +43,19 @@ describe('PrototypeConversationDrawer', () => {
     });
   });
 
+  it('ouvre le tiroir sans décalage ni fondu lorsque les animations sont réduites', () => {
+    const réglageAvant = useAccessibilityStore.getState().reduceMotion;
+    useAccessibilityStore.getState().setReduceMotion(true);
+    try {
+      render(<PrototypeConversationDrawer onClose={vi.fn()} onOpenChat={vi.fn()} />);
+      const tiroir = screen.getByRole('region', { name: 'Conversations' });
+      expect(tiroir.style.opacity).toBe('1');
+      expect(tiroir.style.transform).toBe('none');
+    } finally {
+      act(() => useAccessibilityStore.getState().setReduceMotion(réglageAvant));
+    }
+  });
+
   it('affiche uniquement les conversations du store et ouvre la sélection', () => {
     const onClose = vi.fn();
     const onOpenChat = vi.fn();
@@ -56,7 +71,7 @@ describe('PrototypeConversationDrawer', () => {
     expect(onOpenChat).toHaveBeenCalledTimes(1);
   });
 
-  it('recherche et crée une vraie conversation locale', () => {
+  it('recherche et crée une vraie conversation locale', async () => {
     const onClose = vi.fn();
     const onOpenChat = vi.fn();
     render(<PrototypeConversationDrawer onClose={onClose} onOpenChat={onOpenChat} />);
@@ -65,7 +80,7 @@ describe('PrototypeConversationDrawer', () => {
     expect(screen.getAllByRole('button', { name: 'Nouvelle conversation' })).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText('Rechercher une conversation'), { target: { value: 'absente' } });
-    expect(screen.getByText('Aucune conversation trouvée')).toBeInTheDocument();
+    expect(await screen.findByText('Aucune conversation trouvée')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Rechercher une conversation'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Nouvelle conversation' }));

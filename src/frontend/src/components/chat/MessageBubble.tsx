@@ -1,3 +1,4 @@
+import { ouvrirDossierCree } from '../../services/api/chat';
 import { MemoryReceipt } from '../memory/MemoryReceipt';
 import { BoutonEcouterReponse } from './LectureDesReponses';
 import { useAgentMemoryStore } from '../../stores/agentMemoryStore';
@@ -288,20 +289,16 @@ export const MessageBubble = memo(function MessageBubble({
     }
   }, []);
 
-  // Fichiers générés visibles (10/07) : ouvrir le dossier local des sorties
-  // dans le Finder/Explorateur. Rendu seulement quand local_dir est connu
-  // (desktop) ; en contexte web l'ouverture échouerait -> notification.
-  const handleRevealInFolder = useCallback(async (localDir: string) => {
+  const handleRevealInFolder = useCallback(async () => {
     try {
-      const { open } = await import('@tauri-apps/plugin-shell');
-      await open(localDir);
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('ouvrir_dossier_livrables');
     } catch (err) {
       console.error('Reveal in folder failed:', err);
       useStatusStore.getState().addNotification({
-        type: 'info',
-        title: 'Dossier des fichiers générés',
-        message: localDir,
-        duration: 10000,
+        type: 'error',
+        title: 'Dossier inaccessible',
+        message: 'Utilise « Télécharger » pour enregistrer une copie du fichier.',
       });
     }
   }, []);
@@ -712,9 +709,8 @@ export const MessageBubble = memo(function MessageBubble({
               {file.local_dir && (
                 <button
                   type="button"
-                  onClick={() => handleRevealInFolder(file.local_dir!)}
+                  onClick={handleRevealInFolder}
                   className="flex-1 px-2.5 py-1.5 rounded-md text-sm font-medium text-text bg-surface-2 border border-border hover:border-accent-cyan/50 transition-all"
-                  title={file.local_dir}
                 >
                   Afficher dans le dossier
                 </button>
@@ -722,6 +718,24 @@ export const MessageBubble = memo(function MessageBubble({
             </div>
           </div>
         ))}
+
+        {message.dossierCree && (
+          <div className="mt-2 space-y-2">
+            <p className="text-sm text-text-muted [overflow-wrap:anywhere]">{message.dossierCree}</p>
+            <button
+              type="button"
+              onClick={() => void ouvrirDossierCree(message.id).catch(() =>
+                useStatusStore.getState().addNotification({
+                  type: 'error',
+                  title: 'Impossible d’ouvrir le dossier',
+                  message: 'Vérifie que le chemin indiqué dans le fil est toujours accessible.',
+                }))}
+              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-text hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Ouvrir le dossier
+            </button>
+          </div>
+        )}
 
         {/* Streaming cursor indicator */}
         {message.isStreaming && (

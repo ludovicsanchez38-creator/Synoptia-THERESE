@@ -1072,13 +1072,20 @@ async def execute_read_contact(
         )
 
     contacts_out = [await fiche_selon_le_contrat(c, session) for c in matches[:5]]
+    consigne = CONSIGNE_DE_LECTURE
+    if len(contacts_out) > 1:
+        consigne += (
+            " Présente chaque fiche séparément. Si la demande vise une seule personne, "
+            "distingue les fiches par leur entreprise ou une autre indication disponible, "
+            "puis demande laquelle choisir. Le même nom ne suffit pas pour suggérer une fusion."
+        )
 
     return json.dumps(
         {
             "found": True,
             "count": len(contacts_out),
             "contacts": contacts_out,
-            "consigne": CONSIGNE_DE_LECTURE,
+            "consigne": consigne,
         },
         ensure_ascii=False,
     )
@@ -1520,7 +1527,8 @@ async def _rapprocher_par_mots(
     if not documents_autorises(llm_config, document_grants):
         return fichiers, total_nom, rapproches, (
             "Le contenu des fichiers n'a pas été consulté : l'accord « documents » est absent "
-            "ou n'a pas pu être vérifié pour ce service."
+            "ou n'a pas pu être vérifié pour ce service. "
+            f"{_REPRISE_ACCORD_DOCUMENTS}"
         )
 
     try:
@@ -1683,6 +1691,10 @@ _REFUS_LECTURE = (
     "haut du chat, puis relance la recherche."
 )
 
+_REPRISE_ACCORD_DOCUMENTS = (
+    "Pour autoriser cet envoi, joins le fichier au chat et choisis « Autoriser et envoyer »."
+)
+
 _PLAFOND_LECTURE = 10_000
 # Au-delà, l'extraction coûte plus que ce qu'elle rapporte.
 _POIDS_MAXIMAL_LECTURE = 20 * 1024 * 1024
@@ -1703,7 +1715,10 @@ async def execute_read_file(
 
     if not documents_autorises(llm_config, document_grants):
         return json.dumps(
-            {"found": False, "message": "Lecture de document non autorisée pour ce service d’IA."},
+            {
+                "found": False,
+                "message": f"Lecture de document non autorisée pour ce service d’IA. {_REPRISE_ACCORD_DOCUMENTS}",
+            },
             ensure_ascii=False,
         )
     file_id = (arguments.get("file_id") or "").strip()

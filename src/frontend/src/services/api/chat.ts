@@ -19,6 +19,7 @@ export interface ChatMessage {
 export interface ChatRequest {
   message: string;
   conversation_id?: string;
+  locale_seulement?: boolean;
   include_memory?: boolean;
   resume_message_id?: string;
   dossier_apercu_id?: string;
@@ -315,14 +316,26 @@ export async function listConversations(
   );
 }
 
+export async function chercherDansLesMessages(
+  phrase: string,
+  projectId: string | undefined,
+  signal: AbortSignal,
+): Promise<string[]> {
+  return request<string[]>('/api/chat/conversations/search-messages', {
+    method: 'POST',
+    body: JSON.stringify({ phrase, project_id: projectId }),
+    signal,
+  });
+}
+
 export async function getConversation(id: string): Promise<ConversationResponse> {
   return request<ConversationResponse>(`/api/chat/conversations/${id}`);
 }
 
-export async function createConversation(title?: string): Promise<ConversationResponse> {
+export async function createConversation(title?: string, id?: string): Promise<ConversationResponse> {
   return request<ConversationResponse>('/api/chat/conversations', {
     method: 'POST',
-    body: JSON.stringify({ title: title || 'Nouvelle conversation' }),
+    body: JSON.stringify({ title: title || 'Nouvelle conversation', id }),
   });
 }
 
@@ -376,8 +389,8 @@ export interface ConversationExportResponse {
 }
 
 /**
- * Exporte une conversation en fichier (md/docx) puis déclenche le
- * téléchargement.
+ * Exporte une conversation en Markdown ou Word. Dans l'application de
+ * bureau, la boîte d'enregistrement s'ouvre dans Documents.
  *
  * `download_url` renvoyé par le backend est un chemin RELATIF - `apiFetch`
  * ne le préfixe jamais (revue finale du 07/07/2026, jumeau du finding
@@ -397,6 +410,19 @@ export async function exportConversation(
   if (!response.ok) {
     throw new ApiError(response.status, response.statusText, 'Téléchargement impossible');
   }
+  if (typeof window !== 'undefined' && ('__TAURI__' in window || '__TAURI_INTERNALS__' in window)) {
+    const [{ documentDir, join }, { save }, { writeFile }] = await Promise.all([
+      import('@tauri-apps/api/path'),
+      import('@tauri-apps/plugin-dialog'),
+      import('@tauri-apps/plugin-fs'),
+    ]);
+    const destination = await save({
+      defaultPath: await join(await documentDir(), exported.file_name),
+      filters: [{ name: format === 'md' ? 'Markdown' : 'Document Word', extensions: [format] }],
+    });
+    if (destination) await writeFile(destination, new Uint8Array(await response.arrayBuffer()));
+    return;
+  }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -413,17 +439,24 @@ export interface ConfirmToolResponse {
   tool_name: string;
   result?: string;
   skill_files?: MessageSkillFile[];
-  confirmation?: PendingConfirmation;
+  dossier_cree?: string;
+  message_id?: string;
+  confirmation?: Omit<PendingConfirmation, 'conversationId'>;
+}
+
+export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean }> {
+  return request('/api/chat/dossiers/' + encodeURIComponent(messageId) + '/ouvrir', { method: 'POST' });
 }
 
 // US-002 : valide (ou annule) une action sensible mise en attente (ex. send_email).
 export async function confirmTool(
   confirmationId: string,
-  approved: boolean
+  approved: boolean,
+  dossier?: { conversation_id: string; dossier_choisi?: string },
 ): Promise<ConfirmToolResponse> {
   const resultat = await request<ConfirmToolResponse>('/api/chat/confirm-tool', {
     method: 'POST',
-    body: JSON.stringify({ confirmation_id: confirmationId, approved }),
+    body: JSON.stringify({ confirmation_id: confirmationId, approved, ...dossier }),
     // B-1459 : l'action confirmée peut durer (document, indexation, envoi) ;
     // le délai de 30 s annonçait un échec pendant qu'elle aboutissait.
     timeoutMs: null,

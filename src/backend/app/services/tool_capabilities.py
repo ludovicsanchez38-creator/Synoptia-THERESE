@@ -31,7 +31,7 @@ def capacites_outils(tool_names: list[str]) -> str:
     if "list_calendar_events" in tool_names:
         capabilities += (
             "- **list_calendar_events** : Consulter les événements du calendrier. "
-            "Appelle cet outil avant toute réponse sur les rendez-vous réels. "
+            "Appelle cet outil quand l’utilisateur veut consulter ses rendez-vous. "
             "S'il renvoie des événements, présente-les avec leurs dates et heures : "
             "ce sont les données lues dans l'agenda, aucune validation supplémentaire "
             "n'est requise pour les afficher. L'enveloppe [Source: agenda] indique "
@@ -43,7 +43,12 @@ def capacites_outils(tool_names: list[str]) -> str:
             "ce problème. N'invente aucun événement.\n"
         )
     if "create_calendar_event" in tool_names:
-        capabilities += "- **create_calendar_event** : Creer un evenement dans le calendrier.\n"
+        capabilities += (
+            "- **create_calendar_event** : Préparer un nouveau rendez-vous à confirmer. "
+            "Pour un premier rendez-vous dans l’agenda local, appelle cet outil si les informations "
+            "sont fournies. Si aucun agenda n’existe, la confirmation peut créer « Mon calendrier » "
+            "en même temps que le rendez-vous.\n"
+        )
     if "list_tasks" in tool_names:
         capabilities += "- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda.\n"
     if "create_task" in tool_names:

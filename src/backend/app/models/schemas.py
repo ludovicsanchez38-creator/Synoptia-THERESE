@@ -115,6 +115,7 @@ class ChatRequest(BaseModel):
     include_memory: bool = True
     memory_card_grants: list[str] = []
     memory_card_purpose: Literal["llm", "documents"] = "llm"
+    locale_seulement: bool = Field(default=False, strict=True)
     stream: bool = True
     skill_id: str | None = None
     file_paths: list[str] | None = None
@@ -656,6 +657,7 @@ class ConversationCreate(BaseModel):
     """Create conversation request."""
 
     title: str | None = None
+    id: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9-]+$")
 
 
 class ConversationResponse(BaseModel):

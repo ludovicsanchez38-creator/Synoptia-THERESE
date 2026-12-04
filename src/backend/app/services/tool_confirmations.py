@@ -20,6 +20,11 @@ from typing import Any
 
 from app.services.contexte_execution import LECTURE_SEULE, classe_de
 
+AUTORISER_DOSSIER = "autoriser_dossier_local"
+CREER_DOSSIER = "creer_dossier_local"
+OUTILS_DOSSIER_LOCAL = frozenset({AUTORISER_DOSSIER, CREER_DOSSIER})
+
+
 # confirmation_id -> (tool_name, arguments)
 _pending: dict[str, tuple[str, dict[str, Any], str | None]] = {}
 
@@ -123,9 +128,12 @@ def register_pending(
 
 
 def pop_pending(
-    confirmation_id: str,
+    confirmation_id: str, *, fil: str | None = None,
 ) -> tuple[str, dict[str, Any], str | None] | None:
-    """Retourne et consomme l'action en attente (None si inconnue/déjà consommée)."""
+    """Consomme une carte connue, liée au fil pour les opérations locales de dossier."""
+    action = _pending.get(confirmation_id)
+    if action and action[0] in OUTILS_DOSSIER_LOCAL and (fil is None or fil != action[2]):
+        return None
     return _pending.pop(confirmation_id, None)
 
 
@@ -261,14 +269,20 @@ def canoniser_pour_connecteur(
     """Arguments publics d'un outil MCP : ceux que la carte montre et que le
     connecteur reçoit (relecture 6, réserve 7).
 
-    L'alias du corps n'est recopié dans `body` que si le connecteur déclare ce
-    champ, ou ne publie pas ses propriétés : un connecteur strict qui attend
-    `content` ne reçoit pas un champ qu'il refuserait.
+    Le corps recopié suit le schéma publié. Si le connecteur déclare `body`,
+    l’alias utilisé quitte l’enveloppe publique quand le schéma l’ignore.
     """
     canonises = canoniser_arguments(tool_name, dict(arguments))
     proprietes = schema.get("properties") if isinstance(schema, dict) else None
-    if "body" in canonises and "body" not in arguments and isinstance(proprietes, dict) and "body" not in proprietes:
-        canonises.pop("body")
+    if "body" in canonises and "body" not in arguments and isinstance(proprietes, dict):
+        if "body" not in proprietes:
+            canonises.pop("body")
+        else:
+            for alias in _ALIAS_CORPS[1:]:
+                if arguments.get(alias) == canonises["body"]:
+                    if alias not in proprietes:
+                        canonises.pop(alias)
+                    break
     return deepcopy(canonises)
 
 

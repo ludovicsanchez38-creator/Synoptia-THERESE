@@ -298,6 +298,22 @@ class TestMCPService:
         assert result.success is False
         assert result.error == "Server not running"
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("drapeau", [None, False, True])
+    async def test_call_tool_statut_du_resultat_mcp(self, mcp_service, mock_save_config, drapeau):
+        serveur = mcp_service.add_server("Filesystem", "npx")
+        serveur.status = MCPServerStatus.RUNNING
+        resultat = {"content": [{"type": "text", "text": "Dossier hors du périmètre autorisé."}]}
+        if drapeau is not None:
+            resultat["isError"] = drapeau
+
+        with patch.object(mcp_service, "_send_request", new=AsyncMock(return_value=resultat)):
+            reponse = await mcp_service.call_tool(serveur.id, "create_directory", {"path": "/exemple"})
+
+        assert reponse.result == resultat
+        assert reponse.success is (drapeau is not True)
+        assert reponse.error == ("Dossier hors du périmètre autorisé." if drapeau else None)
+
     def test_get_all_tools_empty(self, mcp_service):
         """get_all_tools() sans serveurs retourne liste vide."""
         tools = mcp_service.get_all_tools()

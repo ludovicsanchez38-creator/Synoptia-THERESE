@@ -3,10 +3,12 @@ import type { ContexteTransmis } from '../lib/contexteTransmis';
 import { texteDuContenu } from '../lib/texteDuContenu';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { generateId } from '../lib/utils';
-import { appliquerLectureChat, createChatStorage } from '../lib/chatPersistence';
+import { aUnBrouillonLocal, appliquerLectureChat, createChatStorage } from '../lib/chatPersistence';
 import { useNavigationStore } from './navigationStore';
 
 import type { DetectedEntities } from '../services/api';
+
+const TITRE_NOUVELLE_CONVERSATION = 'Nouvelle conversation';
 
 export interface MessageUsage {
   input_tokens: number;
@@ -41,6 +43,8 @@ export interface MessageSkillFile {
 export interface MemoryReceipt { id: string; version: number; operation: string }
 
 export interface Message {
+  dossierCree?: string;
+  gesteLocal?: boolean;
   memoryReceipts?: MemoryReceipt[];
   memoryUsed?: string[];
   id: string;
@@ -109,7 +113,7 @@ interface ChatStore {
   createConversation: (ephemeral?: boolean, options?: { naviguer?: boolean }) => string;
   loadConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
-  addMessage: (message: Omit<Message, 'id' | 'timestamp'> & { id?: string }) => string;
+  addMessage: (message: Omit<Message, 'id' | 'timestamp'> & { id?: string }, conversationId?: string) => string;
   removeMessage: (id: string) => void;
   updateMessage: (id: string, content: string, meta?: Partial<Message>) => void;
   setMessageEntities: (id: string, entities: DetectedEntities) => void;
@@ -164,7 +168,7 @@ export const useChatStore = create<ChatStore>()(
         const id = generateId();
         const newConversation: Conversation = {
           id,
-          title: ephemeral ? 'Conversation éphémère' : 'Nouvelle conversation',
+          title: ephemeral ? 'Conversation éphémère' : TITRE_NOUVELLE_CONVERSATION,
           messages: [],
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -206,7 +210,7 @@ export const useChatStore = create<ChatStore>()(
         });
       },
 
-      addMessage: (message) => {
+      addMessage: (message, conversationId) => {
         const messageId = message.id || generateId();
         const newMessage: Message = {
           ...message,
@@ -218,15 +222,16 @@ export const useChatStore = create<ChatStore>()(
         };
 
         set((state) => {
-          const { currentConversationId, conversations } = state;
+          const { conversations } = state;
+          const cible = conversationId ?? state.currentConversationId;
 
           // Create conversation if none exists
-          if (!currentConversationId) {
+          if (!cible) {
             const id = generateId();
             const title =
               message.role === 'user'
                 ? message.content.slice(0, 50) + (message.content.length > 50 ? '...' : '')
-                : 'Nouvelle conversation';
+                : TITRE_NOUVELLE_CONVERSATION;
             return {
               conversations: [
                 {
@@ -246,7 +251,7 @@ export const useChatStore = create<ChatStore>()(
           // Add to existing conversation
           return {
             conversations: conversations.map((c) =>
-              c.id === currentConversationId
+              c.id === cible
                 ? {
                     ...c,
                     messages: [...c.messages, newMessage],
@@ -530,7 +535,11 @@ export const useChatStore = create<ChatStore>()(
         // isStreaming (revue adversariale US-010 : un crash/fermeture pendant
         // le streaming persistait un curseur fantôme éternel)
         conversations: state.conversations
-          .filter((c) => !c.ephemeral)
+          // Un fil vierge devient durable au premier brouillon ou au premier envoi.
+          .filter((c) => !c.ephemeral && (
+            c.synced || c.messages.length > 0 || c.projectId || c.title !== TITRE_NOUVELLE_CONVERSATION
+            || aUnBrouillonLocal(c.id)
+          ))
           .map(({ messagesAjoutesAuDebut, ...conversation }) => {
             // Ces pages sont déjà en base. Les renvoyer grossirait chaque sauvegarde suivante.
             const messages = messagesAjoutesAuDebut

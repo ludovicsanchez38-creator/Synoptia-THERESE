@@ -41,7 +41,7 @@ describe('ImagesWorkspaceCanvas - B-814, le titre de l’alerte nomme ce qui man
 });
 
 describe('P-062 : le refus sans moteur dit où configurer', () => {
-  it('l’alerte « Moteur à configurer » porte un bouton vers Paramètres > Services et connecteurs', async () => {
+  it('l’alerte « Moteur à configurer » porte un bouton vers Paramètres > Services', async () => {
     const { usePanelStore } = await import('../../stores/panelStore');
     usePanelStore.setState({ showSettings: false, requestedSettingsTab: null } as never);
     render(<ImagesWorkspaceCanvas onClose={vi.fn()} />);

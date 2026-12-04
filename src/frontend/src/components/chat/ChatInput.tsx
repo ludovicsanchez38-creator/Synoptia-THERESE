@@ -16,6 +16,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from '../ui/Button';
 import { SlashCommandsMenu, detectSlashCommand, type SlashCommand } from './SlashCommandsMenu';
+import { demandeLocale } from '../../lib/premiersGestes';
 import { handleClientActionChunk, runNavigationAction } from '../../lib/clientActions';
 import { ActionChips } from './ActionChips';
 import { InlineDropZone, FileChip } from '../files/DropZone';
@@ -169,6 +170,10 @@ function titreEffortPuce(texte: string): string {
   return 'Effort de raisonnement envoyé à ce modèle';
 }
 
+function actualiserLaSauvegardeDuFil() {
+  useChatStore.setState((etat) => etat);
+}
+
 export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId, onInitialPromptConsumed, userCommands, demandeDeFocus = 0 }: ChatInputProps) {
   const [input, setInput] = useState('');
   const [includeMemory, setIncludeMemory] = useState(true);
@@ -240,7 +245,9 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const reglagesDejaOuverts = usePanelStore((state) => state.showSettings);
 
   // US-007 : Autosave brouillon
-  const { saveDraft, restoreDraft, clearDraft, retrySave, lastSavedAt, draftError } = useAutosave(currentConversationId);
+  const { saveDraft, restoreDraft, clearDraft, retrySave, lastSavedAt, draftError } = useAutosave(
+    currentConversationId, actualiserLaSauvegardeDuFil,
+  );
 
   const peutContacterLeMoteur = connectionState === 'connected' || (connectionState === 'slow' && Boolean(lastPing));
   const isOffline = !peutContacterLeMoteur;
@@ -277,7 +284,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const [failedModel, setFailedModel] = useState<string | null>(null);
   const modelChecking = modelAvailable === null;
   const modelUnavailable = modelAvailable === false;
-  const isDisabled = isOffline || hasQueuedPrompt || modelChecking || modelUnavailable;
+  const composeurBloque = isOffline || hasQueuedPrompt || modelChecking;
+  const isDisabled = composeurBloque || modelUnavailable;
+  const dernierMessage = currentConversation()?.messages.at(-1);
+  const dossierÀNommer = dernierMessage?.gesteLocal
+    && dernierMessage.content.endsWith('Quel nom veux-tu donner au dossier ?');
+  const envoiLocal = attachedFiles.length === 0 && !pendingSkillId && demandeLocale(input, dossierÀNommer);
+  const montrerAbsenceDeModele = modelUnavailable && !envoiLocal
+    && (Boolean(input.trim()) || !dernierMessage?.gesteLocal);
   // B-1174 : même règle que la bulle (B-1156) : Ollama Cloud part chez ollama.com.
   const ollamaCloud = currentProvider === 'ollama' && !!currentModel && estModeleOllamaCloud(currentModel);
   const traitementLocal = currentProvider === 'ollama' && destinationAccord === null;
@@ -613,7 +627,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       || dossier.conversationId !== useChatStore.getState().currentConversationId
       || (textareaRef.current?.value ?? input) !== dossier.brouillon
     )) return;
-    if (!trimmed || isOffline || modelAvailable !== true) return;
+    const envoyerLocalement = !dossier && envoiLocal;
+    if (!trimmed || isOffline || (!envoyerLocalement && modelAvailable !== true)) return;
     if (attachedFiles.some((file) => file.indexStatus !== 'ready')) return;
     if (repriseActive && Date.now() < repriseActive.disponibleÀ) return;
 
@@ -697,7 +712,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     // Cloud part chez ollama.com et le demande comme un fournisseur en ligne.
     const destinationMessage = destinationAccord;
     if (
-      destinationMessage
+      !envoyerLocalement && destinationMessage
       && cloudConsentGrantedRef.current !== `${finaliteCloud}:${destinationMessage}`
       && !hasCloudConsent(finaliteCloud, destinationMessage)
     ) {
@@ -710,14 +725,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         providerLabel: consentLabel || libelleDuFournisseur(destinationMessage),
         dataCategories: dossier ? [
           'ton message et les passages pertinents de cette conversation',
-          'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
+          'ton profil et tes consignes personnelles, s’ils sont renseignés',
           'le texte extrait des fichiers du dossier que tu as confirmés pour cet envoi',
         ] : [
           ...responseDataCategories(true),
           'tes fiches mémoire utiles, renvoyées avec chaque échange où la mémoire est activée',
           MEMORY_CARDS_CATEGORY,
           // B-1515 : ils partent avec chaque message, dans le prompt système.
-          'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
+          'ton profil et tes consignes personnelles, s’ils sont renseignés',
           ...(attachedFiles.length > 0 || commandeDeFichier
             ? ['texte des documents joints ou lus par /fichier et /analyse, éventuellement tronqué']
             : []),
@@ -732,7 +747,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     const repriseMemoire = repriseMemoireRef.current?.message === trimmed
       && repriseMemoireRef.current.conversationId === useChatStore.getState().currentConversationId
       ? repriseMemoireRef.current : null;
-    const reprise = dossier ? null : repriseMemoire ?? (repriseActive?.conversationId === useChatStore.getState().currentConversationId
+    const reprise = dossier || envoyerLocalement ? null : repriseMemoire ?? (repriseActive?.conversationId === useChatStore.getState().currentConversationId
       ? repriseActive : null);
     // Close slash menu if open
     setShowSlashMenu(false);
@@ -792,6 +807,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       role: 'assistant',
       content: '',
       isStreaming: true,
+      ...(envoyerLocalement && { gesteLocal: true }),
     });
 
     };
@@ -847,6 +863,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       if (conversation && !conversation.ephemeral && idCourant) {
         syncedConversationId = await assurerConversationPersistee(idCourant);
       }
+      let idDeLaCarte = syncedConversationId ?? idCourant;
 
       if (dossier && syncedConversationId !== dossier.conversationId) return;
 
@@ -863,6 +880,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         memory_card_purpose: finaliteCloud,
         ...(reprise ? { resume_message_id: reprise.id } : {}),
         stream: true,
+        ...(envoyerLocalement && { locale_seulement: true }),
         ...(!dossier && pendingSkillId && { skill_id: pendingSkillId }),
         ...(dossier && { dossier_apercu_id: dossier.id, dossier_confirme: true, disable_tools: true }),
         ...(filePaths && { file_paths: filePaths }),
@@ -890,6 +908,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             doitAdopterIdentiteServeur(idCourant, backendConversationId, dejaEnregistree)
           ) {
             updateConversationId(idCourant!, backendConversationId);
+            idDeLaCarte = backendConversationId;
           }
         }
 
@@ -936,7 +955,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             memoryOrigin: `${currentProvider}:${currentModel}`,
             dataCategories: [...responseDataCategories(),
               'tes fiches mémoire utiles avec chaque échange où la mémoire est activée',
-              'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
+              'ton profil et tes consignes personnelles, s’ils sont renseignés',
               ...(chunk.purpose === 'documents'
                 ? ['texte des documents joints ou relus à chaque message, éventuellement tronqué']
                 : []),
@@ -990,10 +1009,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             title: 'Fichier non généré',
             message: chunk.content || 'La génération du fichier a échoué.',
           });
-        } else if (chunk.type === 'confirmation_required' && chunk.confirmation) {
+        } else if (chunk.type === 'confirmation_required' && chunk.confirmation && idDeLaCarte) {
           // US-002 : action sensible (envoi d'email) en attente de validation.
           // On affiche une carte de confirmation ; rien n'est exécuté sans clic.
-          useToolConfirmationStore.getState().add(chunk.confirmation);
+          useToolConfirmationStore.getState().add({
+            ...chunk.confirmation,
+            conversationId: idDeLaCarte,
+          });
         } else if (chunk.type === 'done') {
           if (chunk.memory_used?.length || chunk.references_dossier?.length) {
             const courant = useChatStore.getState().currentConversation()?.messages.find(m => m.id === assistantMessageId);
@@ -1016,7 +1038,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           // B-482 : avertissement de plafond (modèle hors grille, budget proche).
           useStatusStore.getState().addNotification({
             type: 'warning',
-            title: 'Plafond de jetons',
+            title: 'Limite d’utilisation',
             message: chunk.content || 'Avertissement de plafond.',
           });
         } else if (chunk.type === 'error') {
@@ -1116,7 +1138,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     } finally {
       envoiEnPreparationRef.current = false;
     }
-  }, [destinationAccord, consentLabel, input, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
+  }, [destinationAccord, consentLabel, input, envoiLocal, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
 
   // Recherche approfondie
   const handleDeepResearch = useCallback(async () => {
@@ -1457,7 +1479,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       {/* Inline drop zone */}
       <InlineDropZone isDragging={isDragging} />
 
-      {modelUnavailable && (
+      {montrerAbsenceDeModele && (
         <div
           className="mb-3 flex items-start gap-3 rounded-md border border-warning/35 bg-[var(--color-warning-tint)] px-4 py-3"
           data-testid="chat-model-unavailable"
@@ -1473,10 +1495,15 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
                 <p className="text-sm font-semibold text-text">{libelleDuFournisseur(currentProvider)} n’a pas de clé</p>
                 <p className="mt-1 text-xs leading-5 text-text-muted">Le service choisi ne peut pas répondre sans sa clé. Pose-la dans les réglages IA, ou choisis un autre service.</p>
               </>
-            ) : (
+            ) : currentProvider === 'ollama' ? (
               <>
                 <p className="text-sm font-semibold text-text">Choisis d’abord un modèle</p>
-                <p className="mt-1 text-xs leading-5 text-text-muted">Aucun modèle actif ne peut répondre. Configure une clé cloud ou démarre Ollama avec un modèle local.</p>
+                <p className="mt-1 text-xs leading-5 text-text-muted">Aucun modèle ne peut répondre avec Ollama. Vérifie qu’Ollama fonctionne et qu’un modèle y est installé.</p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-semibold text-text">Impossible de vérifier le modèle</p>
+                <p className="mt-1 text-xs leading-5 text-text-muted">Vérifie le service choisi dans les réglages IA.</p>
               </>
             )}
           </div>
@@ -1487,12 +1514,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             <button
               type="button"
               onClick={() => { if (!reglagesDejaOuverts) openSettings('ai'); }}
+              aria-label="Ouvrir les réglages IA"
               aria-hidden={reglagesDejaOuverts || undefined}
               tabIndex={reglagesDejaOuverts ? -1 : undefined}
               className={`inline-flex items-center gap-1.5 rounded-md border border-text bg-surface px-3 py-2 text-sm font-semibold text-text ${reglagesDejaOuverts ? 'pointer-events-none absolute inset-0 opacity-0' : ''}`}
             >
               <Settings className="h-3.5 w-3.5" />
-              Ouvrir les réglages IA
+              Réglages IA
             </button>
             {reglagesDejaOuverts && (
               <p className="text-xs text-text-muted">Les réglages sont ouverts : choisis un modèle dans l’onglet IA.</p>
@@ -1803,12 +1831,12 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
                   : modelChecking
                     ? 'Vérification du modèle disponible...'
                     : modelUnavailable
-                      ? 'Choisis d’abord un modèle dans les réglages IA'
+                      ? 'Tu peux écrire une demande locale, par exemple « Rappelle-moi à 10 h »'
                       : isOffline
                         ? 'En attente de connexion...'
                         : PLACEHOLDER_COMPOSEUR
             }
-            disabled={isDisabled}
+            disabled={composeurBloque}
             rows={MIN_ROWS}
             className={cn(
               'w-full resize-none bg-transparent text-text placeholder:text-text-muted',
@@ -1860,7 +1888,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           data-testid="chat-send-btn"
           className="h-11 w-11 flex-shrink-0"
           onClick={() => void sendMessage()}
-          disabled={isDisabled || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
+          disabled={(isDisabled && !envoiLocal) || composeurBloque || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
           title={isStreaming ? 'Envoyer en file d\'attente' : 'Envoyer (↵)'}
           aria-label={isStreaming ? 'Mettre le message en file d’attente' : 'Envoyer le message'}
         >

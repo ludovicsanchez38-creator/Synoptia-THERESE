@@ -136,7 +136,7 @@ test.describe('Parcours 06 - Navigation', () => {
     await recherche.fill('test');
     await recherche.fill('');
 
-    await tiroir.getByRole('button', { name: /nouvelle conversation/i }).click();
+    await tiroir.getByRole('button', { name: 'Nouvelle conversation', exact: true }).click();
     await expect(page.getByTestId('chat-message-input')).toBeVisible({ timeout: 10000 });
 
     await ouvrirLaSurface(page, 'settings.open');

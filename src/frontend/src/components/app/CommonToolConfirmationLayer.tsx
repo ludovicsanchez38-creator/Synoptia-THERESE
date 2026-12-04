@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ToolConfirmationCard } from '../chat/ToolConfirmationCard';
-import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
+import { useConfirmationsDeLaConversation, useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { Z_LAYER } from '../../styles/z-layers';
 
 /**
@@ -15,7 +15,7 @@ import { Z_LAYER } from '../../styles/z-layers';
  * c'est le fil qui réserve la bande correspondante.
  */
 export function CommonToolConfirmationLayer() {
-  const pending = useToolConfirmationStore((state) => state.pending);
+  const pending = useConfirmationsDeLaConversation();
   const setHauteurCalque = useToolConfirmationStore((state) => state.setHauteurCalque);
   const carteRef = useRef<HTMLDivElement>(null);
 

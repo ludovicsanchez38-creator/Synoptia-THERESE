@@ -781,7 +781,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       {needsApiKey && !hasApiKey && (
         <div className="mb-4 flex items-center gap-2 rounded-md border border-warning/30 bg-[var(--color-warning-tint)] px-4 py-3">
           <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0 text-warning" />
-          <span className="text-sm text-text">Sans clé API, THÉRÈSE ne pourra pas fonctionner. Configure une clé ou utilise Ollama.</span>
+          <span className="text-sm text-text">Tu peux déjà utiliser Tâches. Pour obtenir des réponses de l’IA, configure une clé ou utilise Ollama.</span>
         </div>
       )}
 

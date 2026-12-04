@@ -9,6 +9,7 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolConfirmationCard } from './ToolConfirmationCard';
+import { useChatStore } from '../../stores/chatStore';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 
 vi.mock('../../services/api/chat', () => ({
@@ -17,7 +18,7 @@ vi.mock('../../services/api/chat', () => ({
 
 function poser(args: Record<string, unknown>) {
   useToolConfirmationStore.getState().add({
-    confirmation_id: 'cc-1',
+    confirmation_id: 'cc-1', conversationId: 'fil-test',
     tool_name: 'send_email',
     arguments: args,
   });
@@ -25,6 +26,7 @@ function poser(args: Record<string, unknown>) {
 
 describe('ToolConfirmationCard, copie visible (B-1293)', () => {
   beforeEach(() => {
+    useChatStore.setState({ currentConversationId: 'fil-test' });
     useToolConfirmationStore.setState({ pending: [] });
   });
 

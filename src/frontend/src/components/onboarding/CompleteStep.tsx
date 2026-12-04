@@ -118,15 +118,14 @@ export function CompleteStep({ onComplete, onBack, llmSkipped = false, serviceIa
       configured: !llmSkipped && !!summary.llmConfig?.available,
       unavailable: !llmSkipped && summaryUnavailable.includes('Service d’IA'),
     },
-    {
+    ...(summary.workingDir ? [{
       icon: FolderOpen,
       title: 'Dossier de travail',
-      // B-1935 : le chemin entier, comme le modèle (B-243). Les deux derniers
-      // segments se répétaient au survol, à la place du chemin réel.
-      value: summary.workingDir || 'Non configuré',
-      configured: !!summary.workingDir,
-      unavailable: summaryUnavailable.includes('Dossier de travail'),
-    },
+      // B-1935 : le chemin entier reste lisible pour un profil déjà configuré.
+      value: summary.workingDir,
+      configured: true,
+      unavailable: false,
+    }] : []),
   ];
 
   // Retry function

@@ -35,6 +35,40 @@ import { Z_LAYER } from '../../styles/z-layers';
 import { Spinner } from '../ui/Spinner';
 import { replierPourRecherche } from '../../lib/replierPourRecherche';
 
+function correspondAuCatalogue(serveur: api.MCPServer, entree: api.MCPPreset) {
+  return serveur.command === entree.command
+    && serveur.args.length === entree.args.length
+    && entree.args.every((argument, index) => argument === '{WORKING_DIRECTORY}'
+      ? Boolean(serveur.args[index])
+      : argument === serveur.args[index]);
+}
+
+function AccesFichiers({ serveur }: { serveur: api.MCPServer }) {
+  const [verification, setVerification] = useState<{ serveur: api.MCPServer; dossier: string } | null>(null);
+
+  useEffect(() => {
+    const controleur = new AbortController();
+    if (serveur.status === 'running') {
+      api.lireAccesFichiers(serveur.id, controleur.signal)
+        .then((reponse) => {
+          if (!controleur.signal.aborted && reponse.etat === 'verifie' && reponse.dossier) {
+            setVerification({ serveur, dossier: reponse.dossier });
+          }
+        })
+        .catch(() => { /* Le dossier reste à vérifier si le moteur ne répond pas. */ });
+    }
+    return () => controleur.abort();
+  }, [serveur]);
+
+  return <p className="text-xs text-text-muted [overflow-wrap:anywhere]">
+    {verification?.serveur === serveur
+      ? `Dossier autorisé par le connecteur · ${verification.dossier}`
+      : serveur.status === 'running' || serveur.status === 'starting'
+        ? 'Dossier à vérifier'
+        : 'Accès indisponible'}
+  </p>;
+}
+
 // ============================================================
 // PresetCategory - Groupe de presets avec header repliable
 // ============================================================
@@ -105,11 +139,10 @@ function PresetCategory({
           >
             <div className="grid grid-cols-2 gap-2">
               {presets.map((preset) => {
-                const runningServer = servers.find(
-                  (s) => s.name === preset.name && s.status === 'running'
-                );
-                const isInstalled = servers.some((s) => s.name === preset.name);
-                const isStarting = servers.some((s) => s.name === preset.name && s.status === 'starting');
+                const correspondants = servers.filter((s) => correspondAuCatalogue(s, preset));
+                const runningServer = correspondants.some((s) => s.status === 'running');
+                const isInstalled = correspondants.length > 0;
+                const isStarting = correspondants.some((s) => s.status === 'starting');
                 const statutInstalle = isStarting
                   ? 'Installé : démarrage en cours'
                   : 'Installé mais inactif : à démarrer depuis les connecteurs';
@@ -219,6 +252,8 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
   const [loading, setLoading] = useState(true);
   const [servers, setServers] = useState<api.MCPServer[]>([]);
   const [presets, setPresets] = useState<api.MCPPreset[]>([]);
+  const [serveursLisibles, setServeursLisibles] = useState(true);
+  const [catalogueLisible, setCatalogueLisible] = useState(true);
   const [status, setStatus] = useState<api.MCPStatus | null>(null);
   const [expandedServer, setExpandedServer] = useState<string | null>(null);
   const [showAddServer, setShowAddServer] = useState(false);
@@ -290,14 +325,16 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
   async function loadData() {
     setLoading(true);
     try {
-      const [serversData, presetsData, statusData] = await Promise.all([
+      const [serversData, presetsData, statusData] = await Promise.allSettled([
         api.listMCPServers(),
         api.listMCPPresets(),
         api.getMCPStatus(),
       ]);
-      setServers(serversData);
-      setPresets(presetsData);
-      setStatus(statusData);
+      setServeursLisibles(serversData.status === 'fulfilled');
+      setCatalogueLisible(presetsData.status === 'fulfilled');
+      setServers(serversData.status === 'fulfilled' ? serversData.value : []);
+      setPresets(presetsData.status === 'fulfilled' ? presetsData.value : []);
+      setStatus(statusData.status === 'fulfilled' ? statusData.value : null);
 
       // BUG-083 : vérifier les prérequis système en parallèle
       try {
@@ -306,9 +343,6 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
       } catch {
         // Silencieux si le check échoue (endpoint optionnel)
       }
-    } catch (err) {
-      console.error('Failed to load MCP data:', err);
-      onError('Erreur lors du chargement des serveurs MCP');
     } finally {
       setLoading(false);
     }
@@ -400,7 +434,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     if (!preset) return;
 
     // Check if already installed (éviter doublons)
-    const alreadyInstalled = servers.some((s) => s.name === preset.name);
+    const alreadyInstalled = servers.some((s) => correspondAuCatalogue(s, preset));
     if (alreadyInstalled) {
       onError(`${preset.name} est déjà installé`);
       return;
@@ -487,21 +521,6 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     }
   }
 
-  // getStatusColor is available for future use
-  function _getStatusColor(serverStatus: api.MCPServerStatus) {
-    switch (serverStatus) {
-      case 'running':
-        return 'text-success';
-      case 'starting':
-        return 'text-warning';
-      case 'error':
-        return 'text-error';
-      default:
-        return 'text-text-muted';
-    }
-  }
-  void _getStatusColor; // suppress unused warning
-
   function getStatusBadge(serverStatus: api.MCPServerStatus) {
     switch (serverStatus) {
       case 'running':
@@ -539,30 +558,36 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     );
   }
 
+  const installations = servers.map((serveur) => ({
+    serveur,
+    preset: presets.find((entree) => correspondAuCatalogue(serveur, entree)),
+  }));
+  const groupes = [
+    { id: 'fichiers', titre: 'Fichiers', installations: installations.filter(({ preset }) => preset?.id === 'filesystem') },
+    { id: 'catalogue', titre: 'Autres connecteurs installés', installations: installations.filter(({ preset }) => preset && preset.id !== 'filesystem') },
+    { id: 'personnalises', titre: 'Personnalisés', installations: installations.filter(({ preset }) => !preset) },
+  ];
+
   return (
-    <div className="space-y-6">
-      {/* Header + Status */}
-      <div className="flex items-center justify-between">
+    <div className="space-y-4">
+      {/* Catalogue et accès aux réglages manuels */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-sm bg-accent-tint border-[1.5px] border-[var(--btn-ink)] flex items-center justify-center">
             <Wrench className="w-5 h-5 text-accent" />
           </div>
           <div>
-            <h3 className="font-medium text-text">Connecteurs</h3>
-            <p className="text-xs text-text-muted">
-              {status?.running_servers || 0} actif(s) sur {status?.total_servers || 0} •{' '}
-              {status?.total_tools || 0} outil{status?.total_tools === 1 ? '' : 's'} disponible{status?.total_tools === 1 ? '' : 's'}
-            </p>
+            <h3 className="font-semibold text-text">Connecteurs supplémentaires</h3>
+            {status && <p className="text-xs text-text-muted">
+              {status.running_servers} actif(s) sur {status.total_servers} ·{' '}
+              {status.total_tools || 0} outil{status.total_tools === 1 ? '' : 's'} disponible{status.total_tools === 1 ? '' : 's'}
+            </p>}
           </div>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={() => setShowPresets(!showPresets)} aria-expanded={showPresets} aria-controls="mcp-presets-panel">
             <Download className="w-4 h-4 mr-2" />
-            Presets
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setShowAddServer(!showAddServer)} aria-expanded={showAddServer} aria-controls="mcp-add-server-panel">
-            <Plus className="w-4 h-4 mr-2" />
-            Ajouter
+            Catalogue des connecteurs
           </Button>
         </div>
       </div>
@@ -578,11 +603,14 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
             className="overflow-hidden"
           >
             <div className="p-4 bg-background/40 rounded-md border border-border/30 space-y-4">
+              {!catalogueLisible && (
+                <p role="status" className="text-sm text-text-muted">Le catalogue est indisponible pour le moment.</p>
+              )}
               <div className="flex items-center justify-between mb-1">
                 <div className="flex items-center gap-2">
                   <Zap className="w-4 h-4 text-accent-cyan-ink" />
                   <span className="text-sm font-medium text-text">
-                    Presets disponibles
+                    Connecteurs disponibles
                     <span className="text-text-muted font-normal ml-1">({presets.length})</span>
                   </span>
                 </div>
@@ -612,10 +640,10 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
               {/* Barre de recherche */}
               <input
                 type="text"
-                aria-label="Rechercher un preset MCP"
+                aria-label="Rechercher dans le catalogue"
                 value={presetFilter}
                 onChange={(e) => setPresetFilter(e.target.value)}
-                placeholder="Rechercher un preset..."
+                placeholder="Nom ou catégorie"
                 className="w-full px-3 py-1.5 bg-background/60 border border-border/50 rounded-md text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring/50"
               />
 
@@ -638,6 +666,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                 const filteredPresets = filter
                   ? presets.filter((p) =>
                       replierPourRecherche(p.name).includes(filter) ||
+                      (p.id === 'filesystem' && 'fichiers'.includes(filter)) ||
                       replierPourRecherche(p.description).includes(filter) ||
                       replierPourRecherche(p.category || '').includes(filter) ||
                       replierPourRecherche(CATEGORY_LABELS[p.category || ''] ?? '').includes(filter)
@@ -693,274 +722,292 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
         )}
       </AnimatePresence>
 
-      {/* Add Server Form */}
-      <AnimatePresence>
-        {showAddServer && (
-          <motion.div
-            id="mcp-add-server-panel"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden"
-          >
-            <div className="p-4 bg-background/40 rounded-md border border-border/30 space-y-3">
-              <div className="flex items-center gap-2 mb-3">
-                <Server className="w-4 h-4 text-accent-cyan-ink" />
-                <span className="text-sm font-medium text-text">Nouveau connecteur</span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="toolspanel-nom" className="text-xs text-text-muted mb-1 block">Nom</label>
-                  <input id="toolspanel-nom"
-                    type="text"
-                    value={newServer.name}
-                    onChange={(e) => setNewServer((prev) => ({ ...prev, name: e.target.value }))}
-                    placeholder="Mon serveur"
-                    className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring/50"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="toolspanel-commande" className="text-xs text-text-muted mb-1 block">Commande</label>
-                  <input id="toolspanel-commande"
-                    type="text"
-                    value={newServer.command}
-                    onChange={(e) => setNewServer((prev) => ({ ...prev, command: e.target.value }))}
-                    placeholder="npx"
-                    className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring/50"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="toolspanel-arguments-separes-par-espace" className="text-xs text-text-muted mb-1 block">Arguments (séparés par espaces)</label>
-                <input id="toolspanel-arguments-separes-par-espace"
-                  type="text"
-                  value={newServer.args}
-                  onChange={(e) => setNewServer((prev) => ({ ...prev, args: e.target.value }))}
-                  placeholder="-y @anthropic/mcp-server-filesystem ~"
-                  className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring/50"
-                />
-              </div>
-
-              <div className="flex items-center justify-between pt-2">
-                <label className="flex items-center gap-2 text-sm text-text">
-                  <input
-                    type="checkbox"
-                    checked={newServer.enabled}
-                    onChange={(e) => setNewServer((prev) => ({ ...prev, enabled: e.target.checked }))}
-                    className="rounded-sm border-border bg-background"
-                  />
-                  Démarrer automatiquement
-                </label>
-                <div className="flex items-center gap-2">
-                  <Button variant="ghost" size="sm" onClick={() => setShowAddServer(false)}>
-                    Annuler
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={handleAddServer}
-                    disabled={addingServer || !newServer.name.trim() || !newServer.command.trim()}
-                  >
-                    {addingServer ? <Spinner taille="bouton" /> : 'Ajouter'}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Servers List */}
-      {servers.length === 0 ? (
-        <div className="p-8 text-center bg-background/40 rounded-md border border-border/30">
-          <Server className="w-8 h-8 text-text-muted mx-auto mb-3" />
-          <p className="text-text-muted">Aucun connecteur configuré</p>
-          <p className="text-xs text-text-muted mt-1">
-            Clique sur "Presets" pour installer des serveurs prédéfinis
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {servers.map((server) => (
-            <div
-              key={server.id}
-              className="bg-background/40 rounded-md border border-border/30 overflow-hidden"
-            >
-              {/* Server Header */}
-              <div className="flex items-center justify-between p-3">
-                <button
-                  type="button"
-                  aria-expanded={expandedServer === server.id}
-                  aria-controls={`mcp-server-details-${server.id}`}
-                  className="flex items-center gap-3 flex-1 cursor-pointer text-left hover:opacity-80 transition-opacity"
-                  onClick={() => setExpandedServer(expandedServer === server.id ? null : server.id)}
-                >
-                  <div className={`w-2 h-2 rounded-full ${
-                    server.status === 'running' ? 'bg-success-fill animate-pulse' :
-                    server.status === 'starting' ? 'bg-warning-fill animate-pulse' :
-                    server.status === 'error' ? 'bg-error-fill' : 'bg-border'
-                  }`} />
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-text">{server.name}</span>
-                      {getStatusBadge(server.status)}
-                    </div>
-                    <p className="text-xs text-text-muted">
-                      {server.command} {server.args.join(' ')}
-                    </p>
-                    {/* Show error inline if present */}
-                    {server.error && (
-                      <p className="text-xs text-error mt-1 line-clamp-1" title={server.error}>
-                        {server.error}
-                      </p>
-                    )}
-                  </div>
-                </button>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-text-muted">
-                    {server.tools.length} outil{server.tools.length !== 1 ? 's' : ''}
-                  </span>
-                  {/* Quick delete button for error servers */}
-                  {server.status === 'error' && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteServer(server.id);
-                      }}
-                      className="p-1 rounded-sm hover:bg-[var(--color-error-tint)] transition-colors"
-                      title="Supprimer"
-                      aria-label={`Supprimer ${server.name}`}
-                    >
-                      <Trash2 className="w-3 h-3 text-error" />
-                    </button>
-                  )}
+      {groupes.map(({ id, titre, installations: groupe }) => {
+        if (id !== 'fichiers' && groupe.length === 0) return null;
+        return (
+          <section key={id} aria-labelledby={`connecteurs-${id}-titre`} className="space-y-2">
+            <h4 id={`connecteurs-${id}-titre`} className="font-medium text-text">{titre}</h4>
+            {groupe.length === 0 && (
+              <p className="text-sm text-text-muted">
+                {!serveursLisibles ? 'Impossible de vérifier les connecteurs installés.'
+                  : !catalogueLisible ? 'Impossible d’identifier Fichiers sans le catalogue.'
+                  : 'Aucun connecteur Fichiers identifié. Retrouve-le dans le catalogue.'}
+              </p>
+            )}
+            {groupe.map(({ serveur: server }) => (
+              <div
+                key={server.id}
+                className="bg-background/40 rounded-md border border-border/30 overflow-hidden"
+              >
+                {/* Server Header */}
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 p-3">
                   <button
                     type="button"
-                    aria-label={`${expandedServer === server.id ? 'Replier' : 'Déplier'} ${server.name}`}
                     aria-expanded={expandedServer === server.id}
                     aria-controls={`mcp-server-details-${server.id}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setExpandedServer(expandedServer === server.id ? null : server.id);
-                    }}
-                    className="p-1"
+                    className="flex min-w-0 cursor-pointer items-center gap-3 text-left transition-opacity hover:opacity-80"
+                    onClick={() => setExpandedServer(expandedServer === server.id ? null : server.id)}
                   >
-                    {expandedServer === server.id ? (
-                      <ChevronDown className="w-4 h-4 text-text-muted" />
-                    ) : (
-                      <ChevronRight className="w-4 h-4 text-text-muted" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Server Details (Expanded) */}
-              <AnimatePresence>
-                {expandedServer === server.id && (
-                  <motion.div
-                    id={`mcp-server-details-${server.id}`}
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    className="overflow-hidden border-t border-border/30"
-                  >
-                    <div className="p-3 space-y-3">
-                      {/* Error message */}
-                      {server.error && (
-                        <div className="flex items-center gap-2 px-3 py-2 bg-[var(--color-error-tint)] border border-error/40 rounded-md">
-                          <AlertCircle className="w-4 h-4 text-error shrink-0" />
-                          <span className="text-xs text-error">{server.error}</span>
-                        </div>
+                    <div className={`h-2 w-2 shrink-0 rounded-full ${
+                      server.status === 'running' ? 'bg-success-fill animate-pulse' :
+                      server.status === 'starting' ? 'bg-warning-fill animate-pulse' :
+                      server.status === 'error' ? 'bg-error-fill' : 'bg-border'
+                    }`} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="min-w-0 text-sm font-medium text-text [overflow-wrap:anywhere]">{server.name}</span>
+                        {getStatusBadge(server.status)}
+                      </div>
+                      {id === 'fichiers' ? <AccesFichiers serveur={server} /> : (
+                        <p className="text-xs text-text-muted">
+                          {server.status === 'running' ? 'Droits à vérifier dans le service d’origine' : 'Accès indisponible'}
+                        </p>
                       )}
+                    </div>
+                  </button>
 
-                      {/* Actions */}
-                      <div className="flex items-center gap-2">
-                        {server.status === 'running' ? (
-                          <>
+                  <div className="flex items-center gap-2">
+                    <span className="whitespace-nowrap text-xs text-text-muted">
+                      {server.tools.length} outil{server.tools.length !== 1 ? 's' : ''}
+                    </span>
+                    {/* Quick delete button for error servers */}
+                    {server.status === 'error' && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteServer(server.id);
+                        }}
+                        className="p-1 rounded-sm hover:bg-[var(--color-error-tint)] transition-colors"
+                        title="Supprimer"
+                        aria-label={`Supprimer ${server.name}`}
+                      >
+                        <Trash2 className="w-3 h-3 text-error" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`${expandedServer === server.id ? 'Replier' : 'Déplier'} ${server.name}`}
+                      aria-expanded={expandedServer === server.id}
+                      aria-controls={`mcp-server-details-${server.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedServer(expandedServer === server.id ? null : server.id);
+                      }}
+                      className="p-1"
+                    >
+                      {expandedServer === server.id ? (
+                        <ChevronDown className="w-4 h-4 text-text-muted" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-text-muted" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Server Details (Expanded) */}
+                <AnimatePresence>
+                  {expandedServer === server.id && (
+                    <motion.div
+                      id={`mcp-server-details-${server.id}`}
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      className="overflow-hidden border-t border-border/30"
+                    >
+                      <div className="p-3 space-y-3">
+                        {/* Error message */}
+                        {server.error && (
+                          <div className="flex items-center gap-2 px-3 py-2 bg-[var(--color-error-tint)] border border-error/40 rounded-md">
+                            <AlertCircle className="w-4 h-4 text-error shrink-0" />
+                            <span className="text-xs text-error">{server.error}</span>
+                          </div>
+                        )}
+
+                        {/* Actions */}
+                        <div className="flex items-center gap-2">
+                          {server.status === 'running' ? (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleStopServer(server.id)}
+                              >
+                                <Square className="w-4 h-4 mr-2" />
+                                Arrêter
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleRestartServer(server.id)}
+                              >
+                                <RefreshCw className="w-4 h-4 mr-2" />
+                                Redémarrer
+                              </Button>
+                            </>
+                          ) : (
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={() => handleStopServer(server.id)}
+                              onClick={() => handleStartServer(server.id)}
                             >
-                              <Square className="w-4 h-4 mr-2" />
-                              Arrêter
+                              <Play className="w-4 h-4 mr-2" />
+                              Démarrer
                             </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleRestartServer(server.id)}
-                            >
-                              <RefreshCw className="w-4 h-4 mr-2" />
-                              Redémarrer
-                            </Button>
-                          </>
-                        ) : (
+                          )}
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => handleStartServer(server.id)}
+                            onClick={() => handleDeleteServer(server.id)}
+                            className="text-error hover:text-error hover:bg-[var(--color-error-tint)]"
                           >
-                            <Play className="w-4 h-4 mr-2" />
-                            Démarrer
+                            <Trash2 className="w-4 h-4 mr-2" />
+                            Supprimer
                           </Button>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDeleteServer(server.id)}
-                          className="text-error hover:text-error hover:bg-[var(--color-error-tint)]"
-                        >
-                          <Trash2 className="w-4 h-4 mr-2" />
-                          Supprimer
-                        </Button>
-                      </div>
-
-                      {/* Tools list */}
-                      {server.tools.length > 0 && (
-                        <div>
-                          <p className="text-xs text-text-muted mb-2">Outils disponibles :</p>
-                          <div className="space-y-1">
-                            {server.tools.map((tool) => (
-                              <div
-                                key={tool.name}
-                                className="flex items-start gap-2 p-2 bg-background/60 rounded-md"
-                              >
-                                <Wrench className="w-3 h-3 text-accent-cyan-ink mt-0.5 shrink-0" />
-                                <div>
-                                  <p className="text-xs font-medium text-text">{tool.name}</p>
-                                  <p className="text-xs text-text-muted line-clamp-2">
-                                    {tool.description}
-                                  </p>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
                         </div>
-                      )}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          ))}
-        </div>
-      )}
 
-      {/* Help text */}
-      <p className="text-xs text-text-muted">
-        Les serveurs MCP permettent d'ajouter des outils externes à THÉRÈSE (filesystem, web, APIs...).{' '}
-        <a
-          href="https://modelcontextprotocol.io"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-accent-cyan-ink hover:underline"
-        >
-          En savoir plus
-        </a>
-      </p>
+                        <details className="space-y-2">
+                          <summary className="cursor-pointer text-xs font-medium text-text">Configuration avancée</summary>
+                          <p className="break-all font-mono text-xs text-text-muted">{server.command} {server.args.join(' ')}</p>
+                          {Object.keys(server.env).length > 0 && (
+                            <p className="break-words text-xs text-text-muted">
+                              Variables masquées · {Object.keys(server.env).join(', ')}
+                            </p>
+                          )}
+                        </details>
+
+                        {/* Tools list */}
+                        {server.tools.length > 0 && (
+                          <div>
+                            <p className="text-xs text-text-muted mb-2">Outils disponibles :</p>
+                            <div className="space-y-1">
+                              {server.tools.map((tool) => (
+                                <div
+                                  key={tool.name}
+                                  className="flex items-start gap-2 p-2 bg-background/60 rounded-md"
+                                >
+                                  <Wrench className="w-3 h-3 text-accent-cyan-ink mt-0.5 shrink-0" />
+                                  <div>
+                                    <p className="text-xs font-medium text-text">{tool.name}</p>
+                                    <p className="text-xs text-text-muted line-clamp-2">
+                                      {tool.description}
+                                    </p>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            ))}
+          </section>
+        );
+      })}
+
+      <details className="rounded-md border border-border/40 p-3">
+        <summary className="cursor-pointer text-sm font-medium text-text">Configuration avancée</summary>
+        <div className="mt-3 space-y-3">
+          <Button variant="ghost" size="sm" onClick={() => setShowAddServer(!showAddServer)} aria-expanded={showAddServer} aria-controls="mcp-add-server-panel">
+            <Plus className="w-4 h-4 mr-2" />
+            Ajouter manuellement
+          </Button>
+          {/* Add Server Form */}
+          <AnimatePresence>
+            {showAddServer && (
+              <motion.div
+                id="mcp-add-server-panel"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="overflow-hidden"
+              >
+                <div className="p-4 bg-background/40 rounded-md border border-border/30 space-y-3">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Server className="w-4 h-4 text-accent-cyan-ink" />
+                    <span className="text-sm font-medium text-text">Nouveau connecteur</span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="toolspanel-nom" className="text-xs text-text-muted mb-1 block">Nom</label>
+                      <input id="toolspanel-nom"
+                        type="text"
+                        value={newServer.name}
+                        onChange={(e) => setNewServer((prev) => ({ ...prev, name: e.target.value }))}
+                        placeholder="Mon serveur"
+                        className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring/50"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="toolspanel-commande" className="text-xs text-text-muted mb-1 block">Commande</label>
+                      <input id="toolspanel-commande"
+                        type="text"
+                        value={newServer.command}
+                        onChange={(e) => setNewServer((prev) => ({ ...prev, command: e.target.value }))}
+                        placeholder="npx"
+                        className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring/50"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="toolspanel-arguments-separes-par-espace" className="text-xs text-text-muted mb-1 block">Arguments (séparés par espaces)</label>
+                    <input id="toolspanel-arguments-separes-par-espace"
+                      type="text"
+                      value={newServer.args}
+                      onChange={(e) => setNewServer((prev) => ({ ...prev, args: e.target.value }))}
+                      placeholder="-y @anthropic/mcp-server-filesystem ~"
+                      className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring/50"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2">
+                    <label className="flex items-center gap-2 text-sm text-text">
+                      <input
+                        type="checkbox"
+                        checked={newServer.enabled}
+                        onChange={(e) => setNewServer((prev) => ({ ...prev, enabled: e.target.checked }))}
+                        className="rounded-sm border-border bg-background"
+                      />
+                      Démarrer automatiquement
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <Button variant="ghost" size="sm" onClick={() => setShowAddServer(false)}>
+                        Annuler
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={handleAddServer}
+                        disabled={addingServer || !newServer.name.trim() || !newServer.command.trim()}
+                      >
+                        {addingServer ? <Spinner taille="bouton" /> : 'Ajouter'}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Help text */}
+          <p className="text-xs text-text-muted">
+            Les serveurs MCP permettent d'ajouter des outils externes à THÉRÈSE (filesystem, web, APIs...).{' '}
+            <a
+              href="https://modelcontextprotocol.io"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-accent-cyan-ink hover:underline"
+            >
+              En savoir plus
+            </a>
+          </p>
+
+        </div>
+      </details>
 
       {/* P-106 : Annuler reçoit le focus ; Échap et Tab passent par le piège commun. */}
       {presetToConfirm && (

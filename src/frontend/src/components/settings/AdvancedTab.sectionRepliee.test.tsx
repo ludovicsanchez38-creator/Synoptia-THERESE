@@ -21,4 +21,10 @@ describe('AdvancedTab : aria-controls d’une section repliée (B-357)', () => {
     expect(bouton).toHaveAttribute('aria-expanded', 'true');
     expect(panneau).not.toHaveAttribute('hidden');
   });
+
+  it('indique la portée du réglage Dossier de travail quand Filesystem est déjà installé', () => {
+    render(<AdvancedTab stats={null} workingDir="/essai/Travail" onSelectWorkingDir={() => {}} />);
+    expect(screen.getByText('/essai/Travail')).toBeVisible();
+    expect(screen.getByText(/le connecteur Filesystem.*conserve les dossiers/i)).toBeVisible();
+  });
 });

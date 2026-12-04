@@ -53,6 +53,21 @@ describe('LLMStep', () => {
     expect(onNext).toHaveBeenCalledTimes(1);
   });
 
+  it('indique que Tâches est accessible quand le service d’IA a besoin d’une clé', async () => {
+    apiMocks.getApiKeysWithCorrupted.mockResolvedValue({ keys: {}, corrupted: [], sources: {} });
+    apiMocks.getOllamaStatus.mockResolvedValue({
+      available: false, base_url: '', models: [], error: null,
+    });
+    apiMocks.getSystemResources.mockResolvedValue(null);
+
+    render(<LLMStep onNext={vi.fn()} onBack={vi.fn()} />);
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+
+    expect(screen.getByText(/^Tu peux déjà utiliser Tâches\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continuer' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Configurer plus tard' })).toBeEnabled();
+  });
+
   it('affiche la faisabilité RAM du modèle Ollama sélectionné sans bloquer la suite', async () => {
     const gib = 1024 ** 3;
     apiMocks.getApiKeysWithCorrupted.mockResolvedValue({ keys: {}, corrupted: [], sources: {} });

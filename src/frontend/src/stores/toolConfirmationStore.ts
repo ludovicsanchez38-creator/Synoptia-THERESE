@@ -6,6 +6,8 @@
  * de confirmation affichée dans le chat.
  */
 import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
+import { useChatStore } from './chatStore';
 
 /**
  * B-248 : ancrage du calque de confirmation, `bottom-24` soit 96 px du bas de
@@ -18,6 +20,7 @@ export interface PendingConfirmation {
   confirmation_id: string;
   tool_name: string;
   arguments: Record<string, unknown>;
+  conversationId: string;
 }
 
 interface ToolConfirmationStore {
@@ -56,3 +59,10 @@ export const useToolConfirmationStore = create<ToolConfirmationStore>((set) => (
   setHauteurCalque: (hauteur) =>
     set((state) => (state.hauteurCalque === hauteur ? state : { hauteurCalque: hauteur })),
 }));
+
+export function useConfirmationsDeLaConversation() {
+  const active = useChatStore((state) => state.currentConversationId);
+  return useToolConfirmationStore(useShallow((state) =>
+    state.pending.filter((confirmation) =>
+      confirmation.conversationId === active)));
+}

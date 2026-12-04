@@ -10,6 +10,7 @@ import inspect
 import json
 import logging
 import re
+import subprocess
 import time
 import unicodedata
 from contextvars import copy_context
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any, AsyncGenerator, Protocol
 
 import anyio
-from app.models.database import get_session
+from app.models.database import get_session, replier_texte_pour_recherche
 from app.models.entities import Contact, Conversation, FileMetadata, Message, Project
 from app.models.processing import EtatTache as EtatTacheTraitement
 from app.models.schemas import (
@@ -31,7 +32,7 @@ from app.models.schemas import (
     MessageResponse,
     StreamChunk,
 )
-from app.services import dossier_projet
+from app.services import dossier_projet, dossiers_du_chat
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -68,6 +69,7 @@ from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_m
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
+from app.services.premiers_gestes import REPONSE_RAPPEL, demande_de_rappel_horaire
 from app.services.provenance_documents import (
     AVIS_HISTORIQUE,
     copier_messages_differes,
@@ -93,6 +95,7 @@ from app.services.slash_commands import (
 )
 from app.services.token_tracker import AppelModele, detect_uncertainty, get_token_tracker
 from app.services.tool_confirmations import (
+    OUTILS_DOSSIER_LOCAL,
     _base_tool_name,
     canoniser_arguments,
     canoniser_pour_connecteur,
@@ -117,6 +120,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 from starlette.concurrency import run_in_threadpool
@@ -1809,6 +1813,56 @@ async def previsualiser_dossier_projet(
         raise HTTPException(409, str(exc)) from exc
 
 
+async def _reponse_premier_geste(
+    session: AsyncSession, user_message: Message, contenu: str, stream: bool,
+    *, carte: dict[str, Any] | None = None, lieu_en_attente: str | None = None,
+) -> ChatResponse | StreamingResponse:
+    _marquer_deterministe(user_message)
+    assistant = Message(
+        conversation_id=user_message.conversation_id,
+        role="assistant", content=contenu, model="action-deterministe",
+        extra_data=json.dumps({"dossier_a_nommer": lieu_en_attente}) if lieu_en_attente else None,
+    )
+    session.add(assistant)
+    await session.commit()
+
+    fil = assistant.conversation_id
+    if not stream:
+        return ChatResponse(
+            id=assistant.id, conversation_id=fil, content=contenu, created_at=assistant.created_at,
+            confirmations=[carte] if carte else None,
+        )
+
+    async def flux() -> AsyncGenerator[str, None]:
+        if carte:
+            accord = StreamChunk(type="confirmation_required", conversation_id=fil, confirmation=carte)
+            yield f"data: {accord.model_dump_json()}\n\n"
+        for evenement in (
+            StreamChunk(type="text", content=contenu, conversation_id=fil),
+            StreamChunk(type="done", conversation_id=fil, message_id=assistant.id),
+        ):
+            yield f"data: {evenement.model_dump_json()}\n\n"
+
+    return StreamingResponse(
+        flux(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+def _dossier_a_nommer(historique: list[Message]) -> str | None:
+    if historique:
+        dernier = historique[-1]
+        if dernier.model == "action-deterministe" and dernier.extra_data:
+            try:
+                donnees = json.loads(dernier.extra_data)
+            except ValueError:
+                return None
+            if isinstance(donnees, dict):
+                lieu = donnees.get("dossier_a_nommer")
+                return lieu if isinstance(lieu, str) else None
+    return None
+
+
 @router.post("/send")
 async def send_message(
     request: ChatRequest,
@@ -1821,6 +1875,12 @@ async def send_message(
     Also handles /fichier and /analyse slash commands.
     """
     _verifier_message_non_vide(request.message, request.file_paths)
+
+    if request.locale_seulement and (
+        request.dossier_apercu_id is not None or request.dossier_confirme
+        or request.rfc_source_ids or request.file_paths or request.skill_id or request.resume_message_id
+    ):
+        raise HTTPException(422, "Envoie cette demande locale séparément des pièces et des reprises.")
 
     # Tour 7 : les tours RFC repris sont relus en base et rejoués comme des
     # tours de conversation, avec leur provenance propre. Ils ne sont JAMAIS
@@ -1948,6 +2008,20 @@ async def send_message(
     source_documents_averes = origine_source == "documents"
     session.add(user_message)
     await session.commit()
+
+    if not (dossier or request.rfc_source_ids or request.file_paths or request.skill_id or reprise):
+        if demande_de_rappel_horaire(request.message):
+            return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
+        demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
+        if demande:
+            lieu, nom = demande
+            contenu, carte = await dossiers_du_chat.preparer(session, lieu, nom, conversation.id)
+            return await _reponse_premier_geste(
+                session, user_message, contenu, request.stream,
+                carte=carte, lieu_en_attente=lieu if contenu.endswith(dossiers_du_chat.DEMANDE_NOM) else None,
+            )
+    if request.locale_seulement:
+        raise HTTPException(422, "Cette demande ne correspond pas à une action locale.")
 
     # Actions déterministes (tranche 1a, design 2026-07-10) : un message
     # composé UNIQUEMENT de `{action: ...}` s'exécute localement, ZÉRO appel
@@ -5059,6 +5133,8 @@ class ConfirmToolRequest(BaseModel):
 
     confirmation_id: str
     approved: bool
+    conversation_id: str | None = None
+    dossier_choisi: str | None = None
 
 
 def _confirmation_tache_apres_contact(
@@ -5082,6 +5158,25 @@ def _confirmation_tache_apres_contact(
     }
 
 
+@router.post("/dossiers/{message_id}/ouvrir")
+async def ouvrir_dossier_cree(message_id: str, session: AsyncSession = Depends(get_session)) -> dict[str, bool]:
+    message = await session.get(Message, message_id)
+    if not message or message.role != "assistant" or message.model != "action-deterministe" or not message.extra_data:
+        raise HTTPException(404, "Le reçu de création est introuvable.")
+    try:
+        donnees = json.loads(message.extra_data)
+    except ValueError as exc:
+        raise HTTPException(404, "Le reçu de création est introuvable.") from exc
+    chemin = donnees.get("dossier_cree") if isinstance(donnees, dict) else None
+    if not isinstance(chemin, str):
+        raise HTTPException(404, "Le reçu de création est introuvable.")
+    try:
+        await dossiers_du_chat.ouvrir_depuis_le_recu(session, chemin)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        raise HTTPException(409, "Le dossier ne s’est pas ouvert. Vérifie le chemin indiqué dans le fil.") from exc
+    return {"ouvert": True}
+
+
 @router.post("/confirm-tool")
 async def confirm_tool(
     request: ConfirmToolRequest,
@@ -5090,7 +5185,7 @@ async def confirm_tool(
     """Exécute (ou annule) une action sensible (ex. send_email) après validation
     explicite de l'utilisateur. L'action a été mise en attente par la boucle
     d'outils, qui ne l'exécute jamais automatiquement (US-002)."""
-    action = pop_pending(request.confirmation_id)
+    action = pop_pending(request.confirmation_id, fil=request.conversation_id)
     if action is None:
         raise HTTPException(
             status_code=404, detail="Action introuvable ou déjà traitée"
@@ -5109,7 +5204,21 @@ async def confirm_tool(
         if not request.approved:
             return json.dumps({"status": "cancelled", "tool_name": tool_name})
         try:
-            payload = await _executer_action_confirmee(tool_name, arguments, conversation_id, session, trace_id)
+            if tool_name in OUTILS_DOSSIER_LOCAL and conversation_id is not None:
+                payload = await dossiers_du_chat.executer(
+                    session, tool_name, arguments, conversation_id, request.dossier_choisi,
+                )
+                dossier_cree = payload.get("dossier_cree")
+                recu = Message(
+                    conversation_id=conversation_id, role="assistant", model="action-deterministe",
+                    content=payload["result"],
+                    extra_data=json.dumps({"dossier_cree": dossier_cree}) if dossier_cree else None,
+                )
+                if await _ecrire_reponse(session, recu, False):
+                    payload["message_id"] = recu.id
+                await terminer(trace_id, tool_name, json.dumps({"success": payload["status"] == "executed"}))
+            else:
+                payload = await _executer_action_confirmee(tool_name, arguments, conversation_id, session, trace_id)
         except HTTPException:
             await terminer(trace_id, tool_name, '{"success":false}')
             raise
@@ -5161,8 +5270,11 @@ async def _executer_action_confirmee(
                       "Mémoire les anciennes fiches qui viennent de toi ou en décochant « Utiliser les fiches mémoire ». "
                       "Confirmer une fiche ne rouvre pas cette conversation-ci.")
         else:
-            result = ("Cette écriture reprend un document de cette conversation, et sa destination ne conserve pas "
-                      "encore cette origine. Rien n’a été enregistré. Saisis ces informations directement dans leur formulaire.")
+            result = ("Rien n’a été enregistré. Un document a été utilisé dans cette conversation "
+                      "et le formulaire ne peut pas conserver son origine. "
+                      "Si toutes les informations viennent de toi, ouvre une nouvelle conversation, "
+                      "décoche « Utiliser les fiches mémoire » et retape ta demande sans joindre de document. "
+                      "Tu peux aussi saisir les informations directement dans le formulaire.")
         await terminer(trace_id, tool_name, '{"success":false}')
         return {"status": "refused", "tool_name": tool_name, "result": result}
 
@@ -5193,13 +5305,18 @@ async def _executer_action_confirmee(
         # tools. L'exécution confirmée doit suivre le service MCP.
         mcp_service = get_mcp_service()
         mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
-        resultat_journal = json.dumps(mcp_result.result) if mcp_result.success else '{"success":false}'
-
-        result = (
-            _texte_du_resultat_mcp(mcp_result.result)
-            if mcp_result.success
-            else f"Erreur lors de l'envoi : {mcp_result.error}"
-        )
+        if not mcp_result.success:
+            await terminer(trace_id, tool_name, '{"success":false}')
+            refus = "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
+            if conversation_id is not None:
+                # Ne rejouer que l'état établi par le moteur. Le texte brut du
+                # connecteur peut contenir des chemins, des données ou des consignes.
+                await _ecrire_reponse(session, Message(
+                    conversation_id=conversation_id, role="assistant", content=refus,
+                ), False)
+            return {"status": "refused", "tool_name": tool_name, "result": refus}
+        resultat_journal = json.dumps(mcp_result.result)
+        result = _texte_du_resultat_mcp(mcp_result.result)
     elif tool_name == "web_search":
         result = await execute_web_search(arguments)
     elif tool_name == "browser_navigate":
@@ -5336,6 +5453,11 @@ class ConversationRename(BaseModel):
     title: str
 
 
+class RechercheMessages(BaseModel):
+    phrase: str
+    project_id: str | None = None  # absent : tous les fils, vide : sans projet
+
+
 @router.get("/conversations", response_model=list[ConversationResponse])
 async def list_conversations(
     # B-166 (02/09/2026) : bornes alignees sur `/api/memory/contacts`. Sans
@@ -5390,6 +5512,18 @@ async def create_conversation(
     session: AsyncSession = Depends(get_session),
 ):
     """Create a new conversation."""
+    if request.id is not None:
+        # Le cache peut déjà avoir enregistré le fil d’un brouillon sous cet identifiant.
+        await session.execute(
+            sqlite_insert(Conversation)
+            .values(id=request.id, title=request.title)
+            .on_conflict_do_nothing(index_elements=["id"])
+        )
+        await session.commit()
+        existante = await get_conversation(request.id, session)
+        get_search_index().index_conversation(existante.id, existante.title)
+        return existante
+
     conversation = Conversation(title=request.title)
     session.add(conversation)
     await session.commit()
@@ -5409,6 +5543,30 @@ async def create_conversation(
         project_id=conversation.project_id,
         memory_scope=conversation.memory_scope,
     )
+
+
+@router.post("/conversations/search-messages", response_model=list[str])
+async def rechercher_dans_les_messages(
+    recherche: RechercheMessages,
+    session: AsyncSession = Depends(get_session),
+) -> list[str]:
+    """Retrouve les fils par une sous-chaîne littérale de leurs messages enregistrés."""
+    phrase = replier_texte_pour_recherche(recherche.phrase.strip())
+    if not phrase:
+        return []
+
+    correspondance = (
+        select(Message.id)
+        .where(
+            Message.conversation_id == Conversation.id,
+            func.instr(func.replier_texte(Message.content), phrase) > 0,
+        )
+        .exists()
+    )
+    stmt = select(Conversation.id).where(correspondance)
+    if recherche.project_id is not None:
+        stmt = stmt.where(col(Conversation.project_id) == (recherche.project_id or None))
+    return list((await session.scalars(stmt)).all())
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationResponse)

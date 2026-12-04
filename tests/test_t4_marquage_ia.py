@@ -62,6 +62,14 @@ def test_proprietes_du_document_reel(tmp_path, extension):
             for cle, valeur in champs.items():
                 assert cle in xml and valeur in xml
             assert "custom-properties" in archive.read("[Content_Types].xml").decode()
+            assert b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"' in archive.read(
+                "[Content_Types].xml"
+            )
+            assert b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"' in archive.read(
+                "_rels/.rels"
+            )
+        if extension == "docx":
+            assert Document(path).paragraphs[0].text == "Contenu visible inchangé"
 
 
 def test_image_sans_marque_recoit_xmp_sans_changer_les_pixels():

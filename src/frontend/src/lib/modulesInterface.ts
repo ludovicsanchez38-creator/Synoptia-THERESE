@@ -25,7 +25,7 @@ export const MODULES_INTERFACE = [
   { id: 'agents', label: 'Améliorer THÉRÈSE' },
   { id: 'mcp', label: 'Connecteurs' },
   { id: 'prompts-variables', label: 'Modèles et variables' },
-  { id: 'skills-commands', label: 'Skills et commandes' },
+  { id: 'skills-commands', label: 'Compétences' },
 ] as const;
 
 export type ModuleInterface = (typeof MODULES_INTERFACE)[number]['id'];

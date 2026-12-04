@@ -45,7 +45,7 @@ describe('B-1473 : sans uvx, l’écran dit d’installer uv', () => {
   it('le conseil de la commande manquante est affiché, pas celui de Node.js', async () => {
     const onError = vi.fn();
     render(<ToolsPanel onError={onError} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Presets/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     expect(await screen.findByText(CONSEIL_UV)).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Installer Time' }));

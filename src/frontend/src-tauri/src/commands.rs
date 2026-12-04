@@ -38,22 +38,46 @@ pub fn get_backend_port(state: tauri::State<'_, crate::BackendPort>) -> u16 {
     *state.0.lock().unwrap()
 }
 
+fn dossier_de_donnees() -> Result<std::path::PathBuf, String> {
+    match std::env::var_os("THERESE_DATA_DIR") {
+        Some(path) => Ok(std::path::PathBuf::from(path)),
+        None => dirs::home_dir()
+            .map(|home| home.join(".therese"))
+            .ok_or_else(|| "Dossier personnel introuvable.".to_string()),
+    }
+}
+
 /// Lit le jeton dans le fichier privé du compte courant, sans distribution HTTP.
 #[tauri::command]
 pub fn get_session_token() -> Result<String, String> {
-    let data_dir = match std::env::var_os("THERESE_DATA_DIR") {
-        Some(path) => std::path::PathBuf::from(path),
-        None => dirs::home_dir()
-            .ok_or_else(|| "Dossier personnel introuvable.".to_string())?
-            .join(".therese"),
-    };
-    let token = std::fs::read_to_string(data_dir.join(".session_token"))
+    let token = std::fs::read_to_string(dossier_de_donnees()?.join(".session_token"))
         .map_err(|_| "Jeton de session indisponible.".to_string())?;
     let token = token.trim();
     if token.is_empty() {
         return Err("Jeton de session indisponible.".to_string());
     }
     Ok(token.to_string())
+}
+
+/// Ouvre le dossier des livrables du profil courant dans le gestionnaire de fichiers.
+#[tauri::command]
+pub fn ouvrir_dossier_livrables(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let profil = dossier_de_donnees()?;
+    let dossier = profil.join("outputs");
+    let profil_reel = profil
+        .canonicalize()
+        .map_err(|_| "Le profil actif est introuvable.".to_string())?;
+    let dossier_reel = dossier
+        .canonicalize()
+        .map_err(|_| "Le dossier des fichiers générés est introuvable.".to_string())?;
+    if dossier_reel != profil_reel.join("outputs") || !dossier_reel.is_dir() {
+        return Err("Le dossier des fichiers générés est indisponible.".into());
+    }
+    app.opener()
+        .open_path(dossier.to_string_lossy(), None::<&str>)
+        .map_err(|_| "Le gestionnaire de fichiers n’a pas pu ouvrir ce dossier.".to_string())
 }
 
 /// Relance le moteur local à la demande (bouton « Relancer le moteur local »).

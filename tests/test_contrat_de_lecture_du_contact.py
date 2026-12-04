@@ -86,3 +86,22 @@ async def test_les_champs_reellement_poses_restent_des_faits(db_session: AsyncSe
 
     assert fiche["email"] == "nathalie@exemple.fr"
     assert fiche["company"] == "Esmieu Formation"
+
+
+@pytest.mark.asyncio
+async def test_la_lecture_guide_le_choix_entre_deux_homonymes(db_session: AsyncSession):
+    await _fiche(db_session, company="Atelier Azur", email="azur@example.invalid")
+    await _fiche(db_session, company="Atelier Sable", email="sable@example.invalid")
+
+    charge = await _lire(db_session, "Nathalie Esmieu")
+    assert charge["count"] == 2
+    assert {(fiche["company"], fiche["email"]) for fiche in charge["contacts"]} == {
+        ("Atelier Azur", "azur@example.invalid"),
+        ("Atelier Sable", "sable@example.invalid"),
+    }
+    assert "demande laquelle choisir" in charge["consigne"]
+
+    precise = await _lire(db_session, "azur@example.invalid")
+    assert precise["count"] == 1
+    assert precise["contacts"][0]["email"] == "azur@example.invalid"
+    assert "demande laquelle choisir" not in precise["consigne"]

@@ -28,6 +28,7 @@ import { ouvrirLApplication, ouvrirLaSurface } from './helpers/surfaces';
 const ONGLETS_STANDARD = [
   { id: 'profile', label: 'Profil' },
   { id: 'ai', label: 'IA' },
+  { id: 'tools', label: 'Connecteurs' },
   { id: 'services', label: 'Services' },
   { id: 'accessibility', label: 'Accessibilité' },
   { id: 'privacy', label: 'Confidentialité' },
@@ -36,7 +37,6 @@ const ONGLETS_STANDARD = [
 
 /** Les rubriques que le mode contributeur ajoute. */
 const ONGLETS_CONTRIBUTEUR = [
-  { id: 'tools', label: 'Outils' },
   { id: 'agents', label: 'Agents' },
   { id: 'advanced', label: 'Avancé' },
 ] as const;
@@ -79,7 +79,7 @@ test.describe('Parcours 05 - Settings', () => {
     await expect(page.getByTestId('settings-modal')).toBeVisible({ timeout: 8000 });
   });
 
-  test('US-600.HP : en mode standard la modale offre ses six rubriques, et seulement elles', async ({
+  test('US-600.HP : en mode standard la modale offre sept rubriques, dont Connecteurs', async ({
     page,
   }) => {
     const modale = page.getByTestId('settings-modal');
@@ -96,7 +96,7 @@ test.describe('Parcours 05 - Settings', () => {
     await expect(modale.getByRole('tab')).toHaveCount(ONGLETS_STANDARD.length);
   });
 
-  test('US-600.HP : le mode contributeur ajoute les trois rubriques reservees', async ({ page }) => {
+  test('US-600.HP : le mode contributeur ajoute les deux rubriques réservées', async ({ page }) => {
     const modale = page.getByTestId('settings-modal');
 
     await passerEnModeContributeur(page);
@@ -177,9 +177,11 @@ test.describe('Parcours 05 - Settings', () => {
     await ouvrirLOnglet(page, 'services');
   });
 
-  test("US-604.HP : cliquer sur l'onglet Outils affiche le contenu Outils", async ({ page }) => {
-    await passerEnModeContributeur(page);
+  test("US-604.HP : ouvrir Connecteurs en mode standard affiche les services regroupés", async ({ page }) => {
     await ouvrirLOnglet(page, 'tools');
+    for (const nom of ['Outlook', 'Agenda', 'Odoo', 'Fichiers']) {
+      await expect(page.getByRole('region', { name: nom, exact: true })).toBeVisible();
+    }
   });
 
   test("US-605.HP : cliquer sur l'onglet Agents affiche le contenu Agents", async ({ page }) => {

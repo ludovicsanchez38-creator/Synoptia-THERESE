@@ -11,6 +11,22 @@ let sauvegardeActive = false;
 let migration: Promise<void> | null = null;
 let lecturesEnCours = 0;
 
+export function getDraftKey(conversationId: string | null): string | null {
+  if (!conversationId) return null;
+  return `therese-draft-${conversationId}`;
+}
+
+/** Un brouillon sauvegardé doit permettre de retrouver son fil dans Conversations. */
+export function aUnBrouillonLocal(conversationId: string): boolean {
+  const key = getDraftKey(conversationId);
+  if (!key) return false;
+  try {
+    return (localStorage.getItem(key) ?? '').trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Une réponse du serveur actualise le store sans redevenir une écriture. */
 export function appliquerLectureChat<T>(lecture: () => T): T {
   lecturesEnCours += 1;

@@ -57,7 +57,7 @@ const PRESETS = [
 
 async function ouvrirPresets() {
   render(<ToolsPanel onError={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: /Presets/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
   await screen.findByRole('button', { name: 'Installer Filesystem' });
   // La catégorie « Avance » est repliée par défaut : on la déplie.
   fireEvent.click(document.querySelector('button[aria-controls="mcp-preset-category-avance"]') as HTMLElement);

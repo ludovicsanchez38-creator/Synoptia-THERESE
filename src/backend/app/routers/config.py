@@ -8,10 +8,12 @@ import errno
 import json
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from app.config import settings
@@ -46,6 +48,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
+
+from ..services.consignes import Consignes, ConsignesInaccessibles, verrou_consignes
 
 logger = logging.getLogger(__name__)
 
@@ -1187,38 +1191,78 @@ async def delete_profile(session: AsyncSession = Depends(get_session)):
     return {"deleted": deleted}
 
 
-@router.get("/therese-md")
-async def get_therese_md() -> dict[str, str | bool]:
-    """Lit le contenu de THERESE.md."""
-    from pathlib import Path
+def _consignes_du_profil() -> Consignes:
+    dossier = settings.data_dir
+    if dossier is None:
+        raise HTTPException(status_code=503, detail="Le dossier du profil est indisponible.")
+    try:
+        return Consignes.lire(dossier)
+    except ConsignesInaccessibles as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="Impossible de lire les consignes de ce profil.") from exc
 
-    md_path = Path(settings.data_dir) / "THERESE.md"
-    if not md_path.exists():
-        return {"content": "", "path": str(md_path), "exists": False}
-    # B-512 : un fichier mal encodé (édité ailleurs) rendait 500 ; les octets
-    # illisibles sont remplacés plutôt que de cacher tout le profil.
-    content = md_path.read_text(encoding="utf-8", errors="replace")
-    return {"content": content, "path": str(md_path), "exists": True}
+
+@router.get("/therese-md")
+async def get_therese_md() -> dict[str, str | bool | None]:
+    return _consignes_du_profil().vue()
 
 
 class ThereseMdRequest(BaseModel):
     """B-512 : le corps était un dict libre, sans type ni borne."""
 
     content: str = Field(max_length=200_000)
+    revision: str | None = Field(default=None, max_length=64)
+
+
+class AdoptionConsignesRequest(BaseModel):
+    revision: str = Field(max_length=64)
+    source: Literal["THERESE.md", "agent.md"]
+
+
+class RetourConsignesRequest(BaseModel):
+    revision: str = Field(max_length=64)
+    remplacer: bool = False
+
+
+@contextmanager
+def _erreurs_consignes() -> Iterator[None]:
+    try:
+        yield
+    except ConsignesInaccessibles as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="Impossible d’écrire les consignes. Vérifie le dossier du profil.") from exc
 
 
 @router.post("/therese-md")
-async def save_therese_md(request: ThereseMdRequest) -> dict[str, str | bool]:
-    """Sauvegarde le contenu de THERESE.md."""
-    from pathlib import Path
+async def save_therese_md(request: ThereseMdRequest) -> dict[str, str | bool | None]:
+    async with verrou_consignes:
+        with _erreurs_consignes():
+            consignes = _consignes_du_profil()
+            consignes.verifier_revision(request.revision)
+            consignes.enregistrer(request.content)
+            return {**_consignes_du_profil().vue(), "success": True}
 
-    md_path = Path(settings.data_dir) / "THERESE.md"
-    md_path.parent.mkdir(parents=True, exist_ok=True)
-    md_path.write_text(request.content, encoding="utf-8")
-    from app.services.llm import reload_therese_md
 
-    reload_therese_md()
-    return {"success": True, "path": str(md_path)}
+@router.post("/therese-md/adopter")
+async def adopter_consignes(request: AdoptionConsignesRequest) -> dict[str, str | bool | None]:
+    async with verrou_consignes:
+        with _erreurs_consignes():
+            consignes = _consignes_du_profil()
+            consignes.verifier_revision(request.revision)
+            consignes.adopter(request.source)
+            return _consignes_du_profil().vue()
+
+
+@router.post("/therese-md/retour-088")
+async def preparer_retour_consignes(request: RetourConsignesRequest) -> dict[str, str | bool | None]:
+    async with verrou_consignes:
+        with _erreurs_consignes():
+            consignes = _consignes_du_profil()
+            consignes.verifier_revision(request.revision)
+            consignes.preparer_retour(request.remplacer)
+            return _consignes_du_profil().vue()
 
 
 @router.post("/profile/import-claude-md", response_model=UserProfileResponse)

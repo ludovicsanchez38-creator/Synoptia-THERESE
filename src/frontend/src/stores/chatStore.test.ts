@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useChatStore } from './chatStore';
 
 describe('chatStore', () => {
@@ -32,6 +32,36 @@ describe('chatStore', () => {
       expect(state.conversations).toHaveLength(2);
       expect(state.conversations[0].id).toBe(id2);
       expect(state.conversations[1].id).toBe(id1);
+    });
+
+    it('sauvegarde le premier message sans importer le fil vierge avant son envoi', () => {
+      const ancienId = useChatStore.getState().createConversation();
+      useChatStore.getState().updateConversationId(ancienId, 'fil-déjà-enregistré');
+      const id = useChatStore.getState().createConversation();
+      const sauvegarder = useChatStore.persist.getOptions().partialize!;
+
+      expect(sauvegarder(useChatStore.getState())).toMatchObject({
+        conversations: [{ id: 'fil-déjà-enregistré' }],
+      });
+
+      useChatStore.getState().addMessage({ role: 'user', content: 'Bonjour, Thérèse.' });
+      expect(sauvegarder(useChatStore.getState())).toMatchObject({
+        conversations: [
+          { id, messages: [{ content: 'Bonjour, Thérèse.' }] },
+          { id: 'fil-déjà-enregistré' },
+        ],
+      });
+    });
+
+    it('sauvegarde le fil qui porte un brouillon local sans écrire son texte en base', () => {
+      const id = useChatStore.getState().createConversation();
+      const lireBrouillon = vi.mocked(localStorage.getItem);
+      lireBrouillon.mockReturnValueOnce('Un brouillon à relire');
+
+      const sauvegarder = useChatStore.persist.getOptions().partialize!;
+      expect(sauvegarder(useChatStore.getState())).toMatchObject({
+        conversations: [{ id, messages: [] }],
+      });
     });
   });
 

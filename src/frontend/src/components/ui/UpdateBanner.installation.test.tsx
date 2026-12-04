@@ -34,7 +34,7 @@ async function installer() {
 
 function suspendreInstallation() {
   let terminer!: () => void;
-  let refuser!: (erreur: Error) => void;
+  let refuser!: (erreur: Error | string) => void;
   const installation = new Promise<void>((resolve, reject) => {
     terminer = resolve;
     refuser = reject;
@@ -249,19 +249,21 @@ describe('installation des mises à jour', () => {
     expect(screen.getByTestId('update-restart-btn')).toBeInTheDocument();
   });
 
-  it('réarme le moteur après un refus de signature annoncé après le téléchargement', async () => {
-    doubles.getBundleType.mockResolvedValue('nsis');
-    doubles.invoke.mockResolvedValue({ os: 'windows' });
-    const installation = suspendreInstallation();
-    await demarrer();
-    await installer();
-    await installation.terminerTelechargement();
+  it.each([new Error('signature invalide'), 'The signature verification failed'])(
+    'réarme le moteur après un refus de signature annoncé après le téléchargement (%s)', async (erreur) => {
+      doubles.getBundleType.mockResolvedValue('nsis');
+      doubles.invoke.mockResolvedValue({ os: 'windows' });
+      const installation = suspendreInstallation();
+      await demarrer();
+      await installer();
+      await installation.terminerTelechargement();
 
-    await act(async () => { installation.refuser(new Error('signature invalide')); });
-    expect(screen.getByRole('status')).toHaveTextContent(/erreur de signature/i);
-    expect(screen.queryByTestId('update-restart-btn')).not.toBeInTheDocument();
-    expect(doubles.invoke).toHaveBeenCalledWith('restart_backend');
-  });
+      await act(async () => { installation.refuser(erreur); });
+      expect(screen.getByRole('status')).toHaveTextContent(/erreur de signature/i);
+      expect(screen.queryByTestId('update-restart-btn')).not.toBeInTheDocument();
+      expect(doubles.invoke).toHaveBeenCalledWith('restart_backend');
+    },
+  );
 
   it('revérifie au clic et conserve le moteur si le type devient inconnu', async () => {
     doubles.getBundleType.mockResolvedValueOnce('deb').mockResolvedValue(null);

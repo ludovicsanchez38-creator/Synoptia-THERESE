@@ -33,7 +33,7 @@ def _etat_courant(data_dir: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_un_rollback_en_echec_n_annonce_pas_des_donnees_restaurees(
-    client, monkeypatch, caplog
+    profil_restauration_isole, client, monkeypatch, caplog
 ):
     data_dir = Path(settings.data_dir)
     _etat_courant(data_dir)
@@ -109,7 +109,7 @@ async def test_temoin_un_rollback_reussi_remet_bien_l_etat(client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_un_rollback_illisible_distingue_la_copie_de_la_reouverture(
-    client, monkeypatch, journal_restauration_isole,
+    profil_restauration_isole, client, monkeypatch, journal_restauration_isole,
 ):
     """La présence des fichiers remis ne prouve pas que la base fonctionne."""
     from app.services import consentements
@@ -145,7 +145,9 @@ async def test_un_rollback_illisible_distingue_la_copie_de_la_reouverture(
 
 
 @pytest.mark.asyncio
-async def test_une_base_refusee_puis_un_rollback_en_echec_ne_dit_pas_intactes(client, monkeypatch):
+async def test_une_base_refusee_puis_un_rollback_en_echec_ne_dit_pas_intactes(
+    profil_restauration_isole, client, monkeypatch,
+):
     """B-1203 : régression de B-1179, la réponse disait à la fois « tes données
     actuelles sont intactes » (409 de la vérification) et « des données ont pu
     être perdues » (rollback en échec)."""

@@ -6,11 +6,12 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from app.models.entities import Conversation, Message
-from app.services import memory_cards
+from app.models.entities import Activity, CalendarEvent, Conversation, Message
+from app.services import memory_cards, workspace_tools
 from app.services.context import ContextWindow
 from app.services.providers.base import Message as LLMMessage
 from app.services.providers.base import ToolCall
+from sqlmodel import col, select
 
 from tests.test_chat_tool_confirmation import _FakeLLM, _parse_chunks
 
@@ -116,9 +117,73 @@ async def test_ecriture_ancienne_sans_provenance_ne_blanchit_pas_document(
         assert reponse.json()["status"] == "refused"
         assert "document" in reponse.json()["result"]
         executer.assert_not_called()
+        if documentaire is True:
+            assert "Utiliser les fiches mémoire" in reponse.json()["result"]
+            assert "sans joindre de document" in reponse.json()["result"]
     else:
         assert reponse.json()["status"] == "executed"
         executer.assert_awaited_once()
+
+
+async def test_d08_reprendre_le_rendez_vous_dans_un_nouveau_fil(client, db_session):
+    from app.routers import chat
+
+    premier_fil = Conversation(title="Avec fiches mémoire")
+    nouveau_fil = Conversation(title="Rendez-vous sans document")
+    db_session.add_all([premier_fil, nouveau_fil])
+    await db_session.commit()
+    demande = "Prends rendez-vous pour la visite Vitrail le 9 décembre à 14 h, pendant une heure."
+
+    async def proposer(fil, documentaire):
+        contexte = ContextWindow(
+            messages=[LLMMessage(role="user", content=demande)],
+            contient_documents=documentaire,
+        )
+        appel = ToolCall(
+            id=f"agenda-{fil.id}", name="create_calendar_event", arguments={
+                "summary": "Visite Vitrail",
+                "start": "2026-12-09T13:00:00Z",
+                "end": "2026-12-09T14:00:00Z",
+            },
+        )
+        chunks = _parse_chunks([
+            e async for e in chat._execute_tools_and_continue(
+                _FakeLLM(), None, contexte, "", [appel], [workspace_tools.CREATE_CALENDAR_EVENT_TOOL],
+                fil.id, 3, session=db_session,
+            )
+        ])
+        evenement, = [e for e in chunks if e["type"] == "confirmation_required"]
+        assert evenement["conversation_id"] == fil.id
+        return evenement["confirmation"]["confirmation_id"]
+
+    async def confirmer(carte):
+        return await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte, "approved": True})
+
+    carte_refusee = await proposer(premier_fil, documentaire=True)
+    refus = await confirmer(carte_refusee)
+    assert refus.status_code == 200
+    assert refus.json()["status"] == "refused"
+    assert not (await db_session.execute(select(CalendarEvent))).scalars().all()
+    trace = (await db_session.execute(
+        select(Activity).where(col(Activity.execution_id) == carte_refusee)
+    )).scalar_one()
+    assert trace.conversation_id == premier_fil.id
+    assert json.loads(trace.extra_data) == {"outcome": "echouee"}
+    assert "nouvelle conversation" in refus.json()["result"]
+    assert "Utiliser les fiches mémoire" in refus.json()["result"]
+
+    carte_reprise = await proposer(nouveau_fil, documentaire=False)
+    assert carte_reprise != carte_refusee
+    assert not (await db_session.execute(select(CalendarEvent))).scalars().all()
+    assert (await confirmer(carte_refusee)).status_code == 404
+    reprise = await confirmer(carte_reprise)
+    assert reprise.status_code == 200
+    assert reprise.json()["status"] == "executed"
+    assert (await confirmer(carte_reprise)).status_code == 404
+    evenement, = (await db_session.execute(select(CalendarEvent))).scalars().all()
+    assert evenement.summary == "Visite Vitrail"
+    assert evenement.start_datetime.isoformat() == "2026-12-09T14:00:00"
+    assert evenement.end_datetime.isoformat() == "2026-12-09T15:00:00"
 
 
 @pytest.mark.parametrize('destination', ['openai', 'mistral'])

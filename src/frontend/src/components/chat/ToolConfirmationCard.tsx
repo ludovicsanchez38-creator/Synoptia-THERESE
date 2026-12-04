@@ -1,7 +1,10 @@
 /** Confirmation humaine des mutations préparées par le chat. */
 import { useState, type ReactNode } from 'react';
-import { Calendar, Check, Mail, Send, Shield, X } from 'lucide-react';
+import { Calendar, Check, Folder, Mail, Send, Shield, X } from 'lucide-react';
+import { desktopDir, documentDir } from '@tauri-apps/api/path';
+import { open } from '@tauri-apps/plugin-dialog';
 import {
+  useConfirmationsDeLaConversation,
   useToolConfirmationStore,
   type PendingConfirmation,
 } from '../../stores/toolConfirmationStore';
@@ -12,7 +15,7 @@ import { Button } from '../ui/Button';
 import { Spinner } from '../ui/Spinner';
 
 export function ToolConfirmationCard() {
-  const pending = useToolConfirmationStore((state) => state.pending);
+  const pending = useConfirmationsDeLaConversation();
   if (pending.length === 0) return null;
   return <div className="space-y-2 px-4 py-2">{pending.map((confirmation) => <ConfirmationItem key={confirmation.confirmation_id} confirmation={confirmation} />)}</div>;
 }
@@ -207,6 +210,11 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
   const isCalendar = toolName === 'create_calendar_event';
   const isEmail = toolName === 'send_email';
   const isDocument = toolName === 'generate_document';
+  const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
+  const creerDossier = confirmation.tool_name === 'creer_dossier_local';
+  const gesteLocal = choisirDossier || creerDossier;
+  const libelleDossier = value(confirmation.arguments, 'libelle');
+  const titreDossier = choisirDossier ? 'Autoriser ce dossier' : 'Confirmer la création du dossier';
   const title = isCalendar
     ? 'Confirmer la création du rendez-vous'
     : isEmail
@@ -219,28 +227,53 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
 
   async function handle(approved: boolean) {
     setBusy(approved ? 'approve' : 'cancel');
+    let retirerLaCarte = !choisirDossier || !approved;
     try {
-      const response = await confirmTool(confirmation.confirmation_id, approved);
+      let dossierChoisi: string | undefined;
+      if (choisirDossier && approved) {
+        const dossierParDefaut = libelleDossier === 'Bureau' ? desktopDir : documentDir;
+        const defaultPath = await dossierParDefaut().catch(() => undefined);
+        const selection = await open({
+          directory: true, multiple: false, defaultPath,
+          title: libelleDossier === 'Bureau' ? 'Choisir le Bureau' : 'Choisir Documents',
+        });
+        if (typeof selection !== 'string'
+          || useChatStore.getState().currentConversationId !== confirmation.conversationId) return;
+        dossierChoisi = selection;
+        retirerLaCarte = true;
+      }
+      const response = gesteLocal
+        ? await confirmTool(confirmation.confirmation_id, approved, {
+          conversation_id: confirmation.conversationId, dossier_choisi: dossierChoisi,
+        })
+        : await confirmTool(confirmation.confirmation_id, approved);
       if (approved) {
-        if (response.confirmation) useToolConfirmationStore.getState().add(response.confirmation);
+        if (response.confirmation) {
+          useToolConfirmationStore.getState().add({
+            ...response.confirmation, conversationId: confirmation.conversationId,
+          });
+        }
         if (toolName === 'create_contact') {
           void useContactsStore.getState().fetchContacts().catch(() => undefined);
         }
         const fichiers = response.skill_files ?? [];
         addMessage({
+          id: response.message_id,
+          dossierCree: response.message_id ? response.dossier_cree : undefined,
+          gesteLocal,
           role: 'assistant',
           content: response.result || (isCalendar ? 'Rendez-vous créé.' : isEmail ? 'Email envoyé.' : 'Action exécutée.'),
           skillFile: fichiers[0],
           skillFiles: fichiers.length > 0 ? fichiers : undefined,
-        });
+        }, confirmation.conversationId);
       }
     } catch (error) {
       addMessage({
         role: 'assistant',
         content: `Erreur lors de l’action : ${error instanceof Error ? error.message : 'inconnue'}`,
-      });
+      }, confirmation.conversationId);
     } finally {
-      remove(confirmation.confirmation_id);
+      if (retirerLaCarte) remove(confirmation.confirmation_id);
       setBusy(null);
     }
   }
@@ -249,13 +282,17 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
     <div className="rounded-md border border-accent-cyan/30 bg-surface p-3" data-testid="tool-confirmation">
       <div className="mb-2 flex items-center gap-2 text-accent-cyan-ink">
         {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
-        <span className="text-sm font-medium text-text">{title}</span>
+        <span className="text-sm font-medium text-text">{gesteLocal ? titreDossier : title}</span>
       </div>
-      {isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : <GenericDetails confirmation={confirmation} />}
+      {gesteLocal ? (
+        <dl className="mb-3 text-sm [overflow-wrap:anywhere]">
+          <Detail label="Dossier">{choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}</Detail>
+        </dl>
+      ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : <GenericDetails confirmation={confirmation} />}
       <div className="flex gap-2">
         <Button variant="primary" size="sm" onClick={() => void handle(true)} disabled={busy !== null}>
-          {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
-          {isCalendar ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
+          {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
+          {choisirDossier ? 'Choisir le dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
         </Button>
         <Button variant="ghost" size="sm" onClick={() => void handle(false)} disabled={busy !== null}>
           <X className="mr-1 h-4 w-4" />

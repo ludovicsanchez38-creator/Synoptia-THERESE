@@ -69,14 +69,23 @@ Si tu souhaites compiler le projet toi-même, consulte le guide technique : [gui
 
 ### Configuration initiale
 
-Au premier lancement, un **assistant de configuration** te guide en 6 étapes :
+Si l’accueil tarde et affiche **Relancer THÉRÈSE**, clique sur le bouton ou utilise Tab puis Entrée.
+
+Au premier lancement, un **assistant de configuration** te guide en cinq étapes.
 
 1. **Bienvenue**. Découvre un premier exemple, comme préparer une relance pour un devis.
 2. **Profil**. Renseigne ton nom, ton entreprise et ton rôle. Le choix **Importer un profil existant** donne accès à l’import d’un fichier `THÉRÈSE.md`.
 3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Ollama peut arriver en tête si le service Ollama répond. Pour un service en ligne, renseigne ton code d’accès (clé API). Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
 4. **Confidentialité**. Lis les informations sur les connexions et les risques. Avec Claude, un exemple détaille le premier « Bonjour » envoyé avec un profil vierge. Si tu as rempli ton profil, il accompagne aussi ton message.
-5. **Dossier de travail**. Choisis un dossier dédié pour tes fichiers ou clique sur **Continuer sans dossier** pour poursuivre. Si THÉRÈSE y rencontre un refus de création de lien physique, elle te prévient que les PDF de devis et de factures peuvent échouer. Choisis alors un dossier dédié sur le disque interne, par exemple dans **Documents**. Tu peux changer ce choix dans **Paramètres > Avancé > Stockage des données**. Active le **Mode Contributeur** dans Paramètres si la rubrique Avancé est masquée.
-6. **Terminé** - Résumé de ta configuration
+5. **Terminé**. Relis le résumé de ta configuration.
+
+Tu peux utiliser Tâches dès la mise en route. Pour obtenir des réponses de l’IA, configure un service en ligne ou Ollama.
+
+Thérèse te propose de choisir un dossier dans la conversation au premier besoin. Tu peux aussi revoir le dossier de travail dans **Paramètres > Avancé > Stockage des données**. Le préréglage Fichiers conserve le périmètre défini lors de son installation.
+
+Si la vérification du stockage indique que le dossier ne permet pas de créer de liens physiques, les PDF de devis et de factures peuvent échouer. Choisis alors un dossier du disque interne, par exemple dans Documents.
+
+Dans **Paramètres > Profil**, ouvre **Consignes de Thérèse** pour modifier le texte utilisé dans tes conversations et le Conseil. **Détails du fichier** contient les options d’adoption du nouveau nom et de préparation du retour à la 0.88.
 
 ---
 
@@ -84,7 +93,19 @@ Au premier lancement, un **assistant de configuration** te guide en 6 étapes :
 
 ### 1. Chat IA (multi-service IA)
 
-Le cœur de THÉRÈSE : une conversation fluide avec un LLM de ton choix.
+Le cœur de THÉRÈSE est une conversation avec le service d’IA de ton choix.
+
+Dans le menu d’une conversation, choisis **Exporter en Markdown** ou **Exporter en Word**, puis l’emplacement du fichier. La boîte d’enregistrement s’ouvre dans Documents.
+
+Chaque confirmation reste dans sa conversation. Si un connecteur rend un refus, vérifie son accès avant de réessayer. Pour une demande de rappel horaire, Thérèse explique qu’elle ne sait pas encore sonner et te propose une tâche avec une échéance.
+
+Si le chat demande un accord pour lire une note, joins la note et choisis **Autoriser et envoyer**.
+
+Si THÉRÈSE bloque un enregistrement après avoir utilisé un document et que toutes les informations viennent de toi, ouvre une nouvelle conversation et décoche **Utiliser les fiches mémoire** avant de retaper la demande.
+
+Quand THÉRÈSE atteint sa limite quotidienne, elle bloque le message. Le compteur repart à zéro à minuit, heure de Paris. Les notifications s’affichent sous l’en-tête et laissent les boutons de navigation et le composeur accessibles.
+
+Si Thérèse ne peut pas répondre avec Ollama, ouvre **Réglages IA** et vérifie qu’Ollama fonctionne et qu’un modèle y est installé.
 
 **Exemples de services et de modèles proposés**
 
@@ -153,6 +174,8 @@ Selon Synthetic, les requêtes et réponses de son API sont supprimées après t
 
 THÉRÈSE retient tes contacts, tes projets et les informations importantes.
 
+Si plusieurs contacts portent le même nom, Thérèse te demande quelle fiche utiliser.
+
 **Ce que tu peux tester** :
 - **Ajouter un contact** : ouvre **Contacts** (`Cmd+M` sur macOS ou `Ctrl+M` sur Windows), puis clique sur "+"
 - **Ajouter un projet**. Ouvre **Projets** dans la barre latérale et utilise la commande de création.
@@ -187,7 +210,7 @@ Retrouve les notes au jour de l’échange dans l’historique des fiches, les t
 
 ### 3. Skills Office (génération de documents)
 
-THÉRÈSE génère des fichiers Office professionnels directement depuis le chat.
+THÉRÈSE génère des fichiers Office professionnels directement depuis le chat. Les documents Word générés s’ouvrent aussi dans LibreOffice Writer.
 
 Quand le confinement système est disponible, THÉRÈSE peut exécuter le code de mise en forme des documents Office. Si le confinement manque, Word, Excel et PowerPoint passent par leurs gabarits. Les outils Python installés exigent le confinement.
 
@@ -206,6 +229,8 @@ Quand la carte affiche **Créé avec une mise en page standard**, ouvre le fichi
 2. Décris le document et son format (Word, PowerPoint ou Excel), puis envoie la demande.
 3. Si la carte **Confirmer la création du document** apparaît, vérifie le format et le contenu puis confirme. Dans l’application installée, **Télécharger** ouvre la boîte de dialogue d’enregistrement du fichier généré.
 
+Sur la carte d’un livrable, **Afficher dans le dossier** ouvre le dossier des fichiers générés. Pour choisir où enregistrer une copie, clique sur **Télécharger**.
+
 Après une réponse en script à une demande de classeur, écris « génère le fichier ». Si le modèle est indisponible et que tu as déjà le tableau, colle-le sous « Convertis ce tableau en Excel : » pour le convertir localement.
 
 ---
@@ -213,6 +238,8 @@ Après une réponse en script à une demande de classeur, écris « génère le 
 ### 4. Découvrir les outils de THÉRÈSE
 
 Ouvre **Plus d’outils** dans la barre latérale pour afficher **Capacités**. Choisis une rubrique ou utilise la recherche. Par exemple, **Créer et produire** propose **Word, PowerPoint et Excel**, **Images** et **Voix et transcription**. Selon la capacité, THÉRÈSE ouvre l’écran correspondant ou prépare une demande dans le chat.
+
+Dans **Plus d’outils**, cherche **Compétences** pour essayer une relance fictive sans modèle ni messagerie, ou pour ouvrir **Mes commandes**.
 
 Dans **Capacités** ou **Rechercher** (`Ctrl+K` ou `⌘K`), tape **Outlook**, **Microsoft 365**, **Odoo**, **Gmail** ou **agenda** pour ouvrir la configuration correspondante.
 
@@ -264,7 +291,7 @@ Chaque calculateur retourne le résultat chiffré et une **interprétation en fr
 
 THÉRÈSE peut chercher des informations sur le web pour répondre à tes questions. Les modèles Gemini compatibles utilisent la recherche Google intégrée. Pour les autres services d’IA, l’outil de recherche utilise Brave Search si tu as renseigné sa clé, SearXNG si tu as configuré son adresse, ou DuckDuckGo par défaut.
 
-**Activation**. Ouvre **Paramètres > Services et connecteurs > Recherche Web**.
+**Activation**. Ouvre **Paramètres > Services > Recherche Web**.
 
 **Ce que tu peux tester** : pose une question d'actualité (ex: "Quelles sont les dernières annonces d'Apple ?") et observe THÉRÈSE chercher sur le web avant de répondre.
 
@@ -274,7 +301,7 @@ THÉRÈSE peut chercher des informations sur le web pour répondre à tes questi
 
 Dicte tes messages au lieu de les taper. Pour transcrire sur ton ordinateur, ouvre **Paramètres > Sécurité et confidentialité > Voix locale souveraine**. Active la voix locale, puis active **Utiliser la voix locale pour le micro**.
 
-Pour utiliser plutôt Groq Whisper en ligne, renseigne ton code d’accès dans **Paramètres > Services et connecteurs > Transcription vocale**. [Console Groq](https://console.groq.com)
+Pour utiliser plutôt Groq Whisper en ligne, renseigne ton code d’accès dans **Paramètres > Services > Transcription vocale**. [Console Groq](https://console.groq.com)
 
 **Comment tester** :
 1. Clique sur le bouton **micro** à droite du champ de saisie
@@ -302,13 +329,17 @@ THÉRÈSE génère des images via deux providers :
 2. Choisis le service, décris l’image et confirme la génération.
 3. Télécharge le résultat.
 
-**Configuration**. Ouvre **Paramètres > Services et connecteurs > Génération d’images**. Les codes d’accès des images sont distincts de ceux du chat.
+**Configuration**. Ouvre **Paramètres > Services > Génération d’images**. Les codes d’accès des images sont distincts de ceux du chat.
 
 ---
 
-### 10. Connexions externes (MCP)
+### 10. Connecteurs
 
-Les **connexions externes** (protocole MCP) permettent à THÉRÈSE de se connecter à des services tiers. L'IA peut utiliser ces services automatiquement pendant la conversation.
+Dans **Paramètres > Connecteurs**, retrouve **Fichiers**, **Outlook**, **Agenda** et **Odoo**. La fiche de chaque service indique son état et ouvre ses réglages. La fiche **Fichiers** indique le périmètre que Thérèse a vérifié auprès du processus actif. Le chemin reste lisible sur une fenêtre étroite.
+
+Si la fiche **Fichiers** indique **Accès indisponible**, ouvre ses détails et clique sur **Démarrer**. Le dossier autorisé réapparaît après vérification.
+
+Dans le **Catalogue des connecteurs**, retrouve aussi les préréglages MCP. La **Configuration avancée** donne accès aux détails et à l’ajout manuel.
 
 Les préréglages npm proposés dans le catalogue utilisent chacun une version précise. Le catalogue propose 14 préréglages dans 7 catégories.
 
@@ -323,8 +354,8 @@ Les préréglages npm proposés dans le catalogue utilisent chacun une version p
 | **Avancé** | Sequential Thinking, Slack, Playwright |
 
 **Comment tester** :
-1. Ouvre **Paramètres**, active le **Mode Contributeur**, puis choisis **Outils > Presets**.
-2. Choisis un préréglage dans **Presets**, puis renseigne les paramètres demandés. Pour **Filesystem**, choisis les dossiers à rendre accessibles.
+1. Ouvre **Paramètres > Connecteurs > Catalogue des connecteurs**.
+2. Choisis un préréglage et renseigne les paramètres demandés.
 3. Démarre la connexion.
 4. Dans le chat, le modèle peut utiliser les outils de la connexion. Confirme les actions pour lesquelles THÉRÈSE te demande un accord.
 
@@ -358,6 +389,8 @@ Ouvre les modules depuis **Espace de travail**. Utilise **Retour** pour retrouve
 | **CRM Pipeline** | `Cmd+P` | `Ctrl+P` | Vue pipeline CRM |
 
 Les données de ces modules sont sauvegardées sur cet ordinateur.
+
+Si une liste de **Tâches** est vide après un filtre, sélectionne **Réinitialiser** pour retrouver la liste complète. Dans le chat, la confirmation du premier rendez-vous local peut aussi créer **Mon calendrier** si aucun agenda n’existe.
 
 Dans le composeur, **Joindre des fichiers** accepte jusqu’à 25 Mo au total. Le composeur affiche le poids des pièces, que tu peux conserver dans un brouillon. Dans un message reçu pris en charge, **Enregistrer** permet de récupérer chaque fichier joint.
 
@@ -399,6 +432,8 @@ Si Google Calendar demande une reconnexion, suis la demande du compte concerné.
 
 Dans **Pipeline > Pont Odoo**, renseigne l’adresse HTTPS de ton serveur Odoo 19 avec accès à l’API externe, ta clé API et la base si nécessaire. Clique sur **Rechercher dans Odoo**, sélectionne le client, puis clique sur **Consulter la fiche Odoo**. La fiche est en lecture seule. Elle affiche les coordonnées et, si Odoo les a renseignés, l’entreprise, la fonction, la référence et l’adresse postale.
 
+Si la recherche échoue, vérifie l’adresse du serveur, le nom de la base et la version d’Odoo avec ton administrateur.
+
 Quand le bouton **Rechercher dans Odoo** a le focus, appuie sur **Tab** pour atteindre le premier résultat dès qu’il est affiché.
 
 Pour ajouter une note ou une opportunité, choisis le type dans **Écriture à préparer**, saisis le texte, puis clique sur **Relire avant envoi**. Vérifie le serveur, le client et le contenu avant de cliquer sur **Confirmer l’envoi à Odoo**. Odoo peut notifier les abonnés internes de la fiche quand tu ajoutes une note.
@@ -416,9 +451,11 @@ En fenêtre étroite, l’état du moteur local peut s’afficher sous le logo T
 
 À l'ouverture, THÉRÈSE affiche un tableau de bord qui rassemble l'essentiel de ta journée :
 
+- **Créer un dossier sur le Bureau** ouvre la conversation. Donne le nom, choisis le Bureau si Thérèse te le demande, puis confirme le chemin avant l’écriture. Thérèse montre le dossier après l’avoir vérifié.
 - **Ta journée** rassemble les rendez-vous et les éléments qui demandent ton attention, comme les factures en retard, les relances et les tâches urgentes. Clique sur une ligne pour ouvrir l’élément correspondant. Le raccourci **Agenda** ouvre le calendrier si ce module est affiché.
 - **Mise en route** affiche les étapes restantes. Si la messagerie reste à brancher, l’accueil peut proposer sa configuration séparément.
-- Utilise **Conversations** dans la barre latérale pour reprendre une discussion.
+- Dans **Conversations**, recherche un mot ou une phrase enregistrés, même si le fil est fermé. Un texte en cours se retrouve sous **Brouillon en attente**. Le premier envoi continue dans ce même fil.
+- Dans **Accessibilité et affichage**, active **Réduire les animations** pour ouvrir et fermer directement le tiroir Conversations.
 
 Dans **Paramètres > Accessibilité et affichage > Modules affichés**, choisis les modules de l’accueil ou le préréglage **Technico-commercial**. **Rechercher** ouvre aussi les modules masqués.
 
@@ -465,6 +502,8 @@ Sur une installation compatible, si la vérification automatique est active, TH�
 Tu peux aussi ouvrir **Paramètres > À propos et mise à jour**, puis choisir **Vérifier les mises à jour**. L’écran affiche la version installée et la phase **Bêta** séparément. Le suffixe de bêta seul ne change pas le numéro du moteur. Un numéro supérieur est proposé en mise à jour. Si le redémarrage automatique échoue, redémarre THÉRÈSE manuellement. Pour une installation manuelle, ouvre la [page de téléchargement bêta](https://synoptia.fr/therese/beta/).
 
 Sur une installation compatible, l’écran À propos et le bandeau proposent la même version et la même action d’installation.
+
+Si le téléchargement s’interrompt, ouvre **À propos et mise à jour**, clique sur **Vérifier les mises à jour** puis sur **Installer maintenant** quand la version est proposée.
 
 ![À propos avec le numéro 0.85.0 et la phase Bêta](guide-0.85/a-propos.png)
 
@@ -527,6 +566,8 @@ Dans un champ de saisie, ouvre **Raccourcis clavier** pour voir la liste des rac
 ## Limitations connues de la bêta
 
 ### Application desktop
+
+Après une restauration interrompue, THÉRÈSE essaie de remettre ensemble la base et les fichiers du profil précédent. Si la récupération demande de l’aide, l’écran indique le chemin de la sauvegarde chiffrée quand elle existe.
 
 - **Base chiffrée depuis la 0.23 - ne PAS revenir en arrière** : au premier lancement
   d'une version >= 0.23, ta base de données est chiffrée (SQLCipher). Une version

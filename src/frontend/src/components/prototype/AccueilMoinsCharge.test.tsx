@@ -9,7 +9,7 @@
  * « Brouillon confirmé, aucun envoi », « Écriture confirmée », « Worktree
  * isolé » disent chacune ce que le parcours en cours peut faire.
  */
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useChatStore } from '../../stores/chatStore';
@@ -63,5 +63,19 @@ describe('Entrée 4 : un seul bouton là où deux ouvraient le même tiroir', ()
     await act(async () => { await Promise.resolve(); });
 
     expect(screen.getByRole('button', { name: 'Conversations' })).toBeInTheDocument();
+  });
+});
+
+describe('Premier travail sur l’accueil', () => {
+  beforeEach(reinitialiser);
+
+  it('ouvre le chat avec la demande de création de dossier sur le Bureau', async () => {
+    render(<ConversationCanvasPrototype />);
+    const bouton = await screen.findByRole('button', { name: 'Créer un dossier sur le Bureau' });
+    const brief = screen.getByTestId('today-dashboard-card');
+    expect(bouton.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(bouton);
+    expect(await screen.findByRole('textbox', { name: 'Message à THÉRÈSE' }))
+      .toHaveValue('Crée un dossier sur mon bureau.');
   });
 });

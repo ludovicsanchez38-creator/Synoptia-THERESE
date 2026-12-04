@@ -37,3 +37,12 @@ it('garde les copies disponibles après un échec de restauration', async () => 
   expect(await screen.findByRole('alert')).toHaveTextContent('Copie illisible');
   expect(screen.getByRole('button', { name: /Restaurer cette copie/ })).toBeEnabled();
 });
+
+it('indique le chemin de la sauvegarde chiffrée après une restauration interrompue', async () => {
+  const archive = '/profil/backups/pre_restore_20261204_120000_000001.tar.gz.enc';
+  api.request.mockResolvedValue({ copies: [], restauration_interrompue: true, archive_avant_restauration: archive });
+  render(<RepriseDonnees onRestart={vi.fn()} />);
+  expect(await screen.findByText(archive)).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('La base et les fichiers doivent être récupérés ensemble.');
+  expect(screen.getByRole('button', { name: 'Réessayer le démarrage' })).toBeEnabled();
+});

@@ -1,11 +1,18 @@
 """Routes authentifiées de secours, sans session SQL."""
 import asyncio
 import logging
+from pathlib import Path
 
 from app.config import settings
-from app.services.reprise_auto import lister_copies, restaurer_copie
+from app.services.reprise_auto import (
+    TEMOIN_RESTAURATION,
+    archive_avant_restauration,
+    lister_copies,
+    restaurer_copie,
+)
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, StrictBool
+from typing_extensions import TypedDict
 
 router = APIRouter(prefix='/api/reprise', tags=['reprise'])
 logger = logging.getLogger(__name__)
@@ -17,10 +24,26 @@ def exiger_reprise(request: Request) -> None:
         raise HTTPException(409, 'La restauration automatique est réservée à un démarrage en échec.')
 
 
+class CopiesDisponibles(TypedDict, total=False):
+    copies: list[dict[str, str]]
+    restauration_interrompue: bool
+    archive_avant_restauration: str | None
+
+
+def _restauration_interrompue(profil: Path) -> bool:
+    temoin: Path = profil / TEMOIN_RESTAURATION
+    return temoin.exists() or temoin.is_symlink()
+
+
 @router.get('/copies')
-async def copies(request: Request) -> dict[str, list[dict[str, str]]]:
+async def copies(request: Request) -> CopiesDisponibles:
     exiger_reprise(request)
-    return {'copies': await asyncio.to_thread(lister_copies, settings.data_dir)}
+    profil = Path(str(settings.data_dir))
+    if _restauration_interrompue(profil):
+        archive = await asyncio.to_thread(archive_avant_restauration, profil, chiffree=True)
+        return {'copies': [], 'restauration_interrompue': True,
+                'archive_avant_restauration': str(archive) if archive else None}
+    return {'copies': await asyncio.to_thread(lister_copies, profil)}
 
 
 class Restauration(BaseModel):
@@ -31,6 +54,8 @@ class Restauration(BaseModel):
 @router.post('/restaurer')
 async def restaurer(demande: Restauration, request: Request) -> dict[str, bool | str]:
     exiger_reprise(request)
+    if _restauration_interrompue(Path(str(settings.data_dir))):
+        raise HTTPException(409, 'Cette restauration doit reprendre ensemble la base et les fichiers.')
     if not demande.confirmer:
         raise HTTPException(400, 'Confirme la restauration de cette copie.')
     if _verrou.locked() or getattr(request.app.state, 'reprise_terminee', False):

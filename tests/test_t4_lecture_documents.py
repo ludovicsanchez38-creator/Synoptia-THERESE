@@ -19,7 +19,13 @@ async def test_lecture_refusee_avant_la_base(provider, model, url, grants):
     config = SimpleNamespace(provider=SimpleNamespace(value=provider), model=model, base_url=url)
     resultat = await execute_memory_tool('read_file', {'file_id': 'document-prive'}, session,
                                         llm_config=config, document_grants=grants)
-    assert json.loads(resultat) == {'found': False, 'message': 'Lecture de document non autorisée pour ce service d’IA.'}
+    assert json.loads(resultat) == {
+        'found': False,
+        'message': (
+            'Lecture de document non autorisée pour ce service d’IA. '
+            'Pour autoriser cet envoi, joins le fichier au chat et choisis « Autoriser et envoyer ».'
+        ),
+    }
     session.execute.assert_not_called()
 
 

@@ -32,6 +32,39 @@ async function ouvrirLeChat(page: import('@playwright/test').Page) {
   await expect(page.getByTestId('chat-message-input')).toBeVisible({ timeout: 10000 });
 }
 
+test('B-320 : le bouton de relance reste lisible et utilisable sans React', async ({ page }) => {
+  await authentifierAmorcageNavigateur(page);
+  await page.clock.install();
+  await page.route('**/src/main.tsx', (route) => route.abort('failed'), { times: 1 });
+  await page.goto('/');
+  const ecran = page.locator('#therese-splash');
+  await expect(ecran.getByText('Démarrage…', { exact: true })).toBeVisible();
+  const relancer = ecran.getByRole('button', { name: 'Relancer THÉRÈSE' });
+  await expect(relancer).toHaveCount(0);
+
+  await page.clock.fastForward(30000);
+  await expect(relancer).toBeVisible();
+  const contraste = await relancer.evaluate((bouton) => {
+    function luminance(couleur: string) {
+      const canaux = couleur.match(/\d+/g)!.slice(0, 3).map((valeur) => Number(valeur) / 255);
+      const [rouge, vert, bleu] = canaux.map((canal) => canal <= 0.04045
+        ? canal / 12.92
+        : ((canal + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * rouge + 0.7152 * vert + 0.0722 * bleu;
+    }
+    const texte = luminance(getComputedStyle(bouton).color);
+    const fond = luminance(getComputedStyle(bouton.parentElement!).backgroundColor);
+    return (Math.max(texte, fond) + 0.05) / (Math.min(texte, fond) + 0.05);
+  });
+  expect(contraste).toBeGreaterThanOrEqual(4.5);
+
+  await page.keyboard.press('Tab');
+  await expect(relancer).toBeFocused();
+  await expect(relancer).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Enter');
+  await expect(ecran).toHaveCount(0);
+});
+
 test('Mise en route avec Claude déjà disponible, sans import ni dossier', async ({ page }) => {
   await authentifierAmorcageNavigateur(page);
   await page.route(`${BACKEND_URL}/api/config/onboarding-complete`, (route) =>
@@ -53,9 +86,11 @@ test('Mise en route avec Claude déjà disponible, sans import ni dossier', asyn
     if (route.request().method() !== 'POST') return route.continue();
     return json(route, route.request().postDataJSON());
   });
-  await page.route(`${BACKEND_URL}/api/config/working-directory`, (route) =>
-    json(route, { path: null, exists: false }),
-  );
+  let ecrituresDuDossier = 0;
+  await page.route(BACKEND_URL + '/api/config/working-directory', (route) => {
+    if (route.request().method() === 'POST') ecrituresDuDossier += 1;
+    return json(route, { path: null, exists: false });
+  });
 
   await page.goto('/');
   const accueil = page.getByTestId('onboarding-step-0');
@@ -81,11 +116,13 @@ test('Mise en route avec Claude déjà disponible, sans import ni dossier', asyn
   await accord.getByRole('checkbox').check();
   await accord.getByTestId('onboarding-next-btn').click();
 
-  const dossier = page.getByTestId('onboarding-step-4');
-  await expect(dossier.getByRole('button', { name: /^(Continuer|Passer)/ })).toHaveCount(1);
-  await dossier.getByRole('button', { name: 'Continuer sans dossier', exact: true }).click();
-  await page.getByTestId('onboarding-complete-btn').click();
+  // q7 de Ludo, 04/12 : le dossier se choisit dans la conversation, au besoin.
+  const termine = page.getByTestId('onboarding-step-4');
+  await expect(termine.getByTestId('onboarding-complete-btn')).toBeVisible();
+  await expect(termine.getByText('Dossier de travail', { exact: true })).toBeHidden();
+  await termine.getByTestId('onboarding-complete-btn').click();
   await expect(page.getByTestId('onboarding-wizard')).toBeHidden();
+  expect(ecrituresDuDossier).toBe(0);
 });
 
 test.describe('Parcours 01 - Premier lancement', () => {

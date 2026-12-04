@@ -10,7 +10,7 @@ from app.services import consentements
 
 @pytest.mark.asyncio
 async def test_restauration_signale_la_reouverture_impossible(
-    client, monkeypatch, journal_restauration_isole,
+    profil_restauration_isole, client, monkeypatch, journal_restauration_isole,
 ):
     phrase = "sauvegarde-fictive-pour-test"
     sauvegarde = await client.post("/api/data/backup", json={"password": phrase})
@@ -40,7 +40,7 @@ async def test_restauration_signale_la_reouverture_impossible(
 
 @pytest.mark.asyncio
 async def test_restauration_refuse_une_initialisation_qui_echoue_apres_creation_des_moteurs(
-    client, monkeypatch, journal_restauration_isole,
+    profil_restauration_isole, client, monkeypatch, journal_restauration_isole,
 ):
     phrase = "sauvegarde-fictive-pour-test"
     sauvegarde = await client.post("/api/data/backup", json={"password": phrase})

@@ -6,7 +6,7 @@ Request/Response models pour la gestion des serveurs et outils MCP.
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 class MCPServerCreate(BaseModel):
@@ -53,6 +53,11 @@ class MCPServerResponse(BaseModel):
     tools: list[dict]
     error: str | None
     created_at: str
+
+    @field_validator("env")
+    @classmethod
+    def masquer_les_valeurs(cls, variables: dict[str, str]) -> dict[str, str]:
+        return dict.fromkeys(variables, "••••")
 
 
 class MCPToolResponse(BaseModel):

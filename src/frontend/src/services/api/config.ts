@@ -381,14 +381,43 @@ export async function hasGroqKey(): Promise<boolean> {
   return config.has_groq_key;
 }
 
-// THERESE.md - Fichier de contexte personnel
-export async function getThereseMd(): Promise<{ content: string; path: string; exists: boolean }> {
+export type NomFichierConsignes = 'THERESE.md' | 'agent.md';
+
+export interface VueConsignes {
+  content: string;
+  path: string;
+  exists: boolean;
+  mode: 'neuf' | 'historique' | 'a_choisir' | 'nouveau';
+  revision: string;
+  invalide: boolean;
+  conflit: boolean;
+  historique_disponible: boolean;
+  agent_disponible: boolean;
+  apercu_agent: string | null;
+  cible_retour_modifiee: boolean;
+}
+
+export async function getThereseMd(): Promise<VueConsignes> {
   return request('/api/config/therese-md');
 }
 
-export async function saveThereseMd(content: string): Promise<{ success: boolean; path: string }> {
+export async function saveThereseMd(content: string, revision: string): Promise<VueConsignes> {
   return request('/api/config/therese-md', {
     method: 'POST',
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, revision }),
+  });
+}
+
+export async function adopterConsignes(revision: string, source: NomFichierConsignes): Promise<VueConsignes> {
+  return request('/api/config/therese-md/adopter', {
+    method: 'POST',
+    body: JSON.stringify({ revision, source }),
+  });
+}
+
+export async function preparerRetourConsignes(revision: string, remplacer: boolean): Promise<VueConsignes> {
+  return request('/api/config/therese-md/retour-088', {
+    method: 'POST',
+    body: JSON.stringify({ revision, remplacer }),
   });
 }
