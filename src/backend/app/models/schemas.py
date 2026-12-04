@@ -657,6 +657,7 @@ class ConversationCreate(BaseModel):
     """Create conversation request."""
 
     title: str | None = None
+    id: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9-]+$")
 
 
 class ConversationResponse(BaseModel):

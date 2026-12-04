@@ -53,7 +53,7 @@ describe('Rattacher un projet avant le premier message', () => {
 
     const identifiant = await rattacherAUnProjet('conv-locale', 'projet-a', 'project');
 
-    expect(api.createConversation).toHaveBeenCalledWith('Nouvelle conversation');
+    expect(api.createConversation).toHaveBeenCalledWith('Nouvelle conversation', 'conv-locale');
     expect(identifiant).toBe('conv-serveur');
     // Le rattachement porte sur l'identifiant que le serveur connaît.
     expect(api.setConversationProject).toHaveBeenCalledWith('conv-serveur', 'projet-a', 'project');

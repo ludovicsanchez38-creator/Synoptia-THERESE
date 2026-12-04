@@ -120,6 +120,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 from starlette.concurrency import run_in_threadpool
@@ -5503,6 +5504,18 @@ async def create_conversation(
     session: AsyncSession = Depends(get_session),
 ):
     """Create a new conversation."""
+    if request.id is not None:
+        # Le cache peut déjà avoir enregistré le fil d’un brouillon sous cet identifiant.
+        await session.execute(
+            sqlite_insert(Conversation)
+            .values(id=request.id, title=request.title)
+            .on_conflict_do_nothing(index_elements=["id"])
+        )
+        await session.commit()
+        existante = await get_conversation(request.id, session)
+        get_search_index().index_conversation(existante.id, existante.title)
+        return existante
+
     conversation = Conversation(title=request.title)
     session.add(conversation)
     await session.commit()

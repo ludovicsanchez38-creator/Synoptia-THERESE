@@ -3,10 +3,12 @@ import type { ContexteTransmis } from '../lib/contexteTransmis';
 import { texteDuContenu } from '../lib/texteDuContenu';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { generateId } from '../lib/utils';
-import { appliquerLectureChat, createChatStorage } from '../lib/chatPersistence';
+import { aUnBrouillonLocal, appliquerLectureChat, createChatStorage } from '../lib/chatPersistence';
 import { useNavigationStore } from './navigationStore';
 
 import type { DetectedEntities } from '../services/api';
+
+const TITRE_NOUVELLE_CONVERSATION = 'Nouvelle conversation';
 
 export interface MessageUsage {
   input_tokens: number;
@@ -166,7 +168,7 @@ export const useChatStore = create<ChatStore>()(
         const id = generateId();
         const newConversation: Conversation = {
           id,
-          title: ephemeral ? 'Conversation éphémère' : 'Nouvelle conversation',
+          title: ephemeral ? 'Conversation éphémère' : TITRE_NOUVELLE_CONVERSATION,
           messages: [],
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -229,7 +231,7 @@ export const useChatStore = create<ChatStore>()(
             const title =
               message.role === 'user'
                 ? message.content.slice(0, 50) + (message.content.length > 50 ? '...' : '')
-                : 'Nouvelle conversation';
+                : TITRE_NOUVELLE_CONVERSATION;
             return {
               conversations: [
                 {
@@ -533,7 +535,11 @@ export const useChatStore = create<ChatStore>()(
         // isStreaming (revue adversariale US-010 : un crash/fermeture pendant
         // le streaming persistait un curseur fantôme éternel)
         conversations: state.conversations
-          .filter((c) => !c.ephemeral)
+          // Un fil vierge devient durable au premier brouillon ou au premier envoi.
+          .filter((c) => !c.ephemeral && (
+            c.synced || c.messages.length > 0 || c.projectId || c.title !== TITRE_NOUVELLE_CONVERSATION
+            || aUnBrouillonLocal(c.id)
+          ))
           .map(({ messagesAjoutesAuDebut, ...conversation }) => {
             // Ces pages sont déjà en base. Les renvoyer grossirait chaque sauvegarde suivante.
             const messages = messagesAjoutesAuDebut

@@ -70,7 +70,7 @@ export async function assurerConversationPersistee(conversationId: string): Prom
   if (conversation.synced) return conversationId;
   if (conversation.ephemeral) throw new ConversationEphemereError();
 
-  const creation = createConversation(conversation.title);
+  const creation = createConversation(conversation.title, conversationId);
   persistanceEnVol = creation;
   try {
     const creee = await creation;

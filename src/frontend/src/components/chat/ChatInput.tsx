@@ -170,6 +170,10 @@ function titreEffortPuce(texte: string): string {
   return 'Effort de raisonnement envoyé à ce modèle';
 }
 
+function actualiserLaSauvegardeDuFil() {
+  useChatStore.setState((etat) => etat);
+}
+
 export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId, onInitialPromptConsumed, userCommands, demandeDeFocus = 0 }: ChatInputProps) {
   const [input, setInput] = useState('');
   const [includeMemory, setIncludeMemory] = useState(true);
@@ -241,7 +245,9 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const reglagesDejaOuverts = usePanelStore((state) => state.showSettings);
 
   // US-007 : Autosave brouillon
-  const { saveDraft, restoreDraft, clearDraft, retrySave, lastSavedAt, draftError } = useAutosave(currentConversationId);
+  const { saveDraft, restoreDraft, clearDraft, retrySave, lastSavedAt, draftError } = useAutosave(
+    currentConversationId, actualiserLaSauvegardeDuFil,
+  );
 
   const peutContacterLeMoteur = connectionState === 'connected' || (connectionState === 'slow' && Boolean(lastPing));
   const isOffline = !peutContacterLeMoteur;

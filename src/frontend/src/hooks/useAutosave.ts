@@ -1,33 +1,14 @@
 import { useEffect, useRef, useCallback, useState } from 'react';
+import { getDraftKey } from '../lib/chatPersistence';
 
 const AUTOSAVE_DELAY = 5000; // 5 secondes
-
-export function getDraftKey(conversationId: string | null): string | null {
-  if (!conversationId) return null;
-  return `therese-draft-${conversationId}`;
-}
-
-/**
- * Revue COCO 0.69.0 (finding 2) : une conversation sans message envoyé peut
- * porter un brouillon sauvegardé ici ; la cacher rendrait ce brouillon
- * inaccessible. Lecture défensive : un stockage absent ou en panne = pas de brouillon.
- */
-export function aUnBrouillonLocal(conversationId: string): boolean {
-  const key = getDraftKey(conversationId);
-  if (!key) return false;
-  try {
-    return (localStorage.getItem(key) ?? '').trim().length > 0;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Hook d'autosave pour les brouillons de messages.
  * Sauvegarde le contenu du textarea dans localStorage (debounced 5s).
  * Restaure le brouillon au chargement d'une conversation.
  */
-export function useAutosave(conversationId: string | null) {
+export function useAutosave(conversationId: string | null, actualiserLeFil?: () => void) {
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -40,6 +21,7 @@ export function useAutosave(conversationId: string | null) {
   const persistDraft = useCallback((key: string, content: string): boolean => {
     try {
       localStorage.setItem(key, content);
+      actualiserLeFil?.();
       lastSavedValueRef.current = content;
       setLastSavedAt(new Date());
       setDraftError(null);
@@ -50,7 +32,7 @@ export function useAutosave(conversationId: string | null) {
       setDraftError('Le brouillon reste dans le champ, mais sa copie locale n’a pas pu être enregistrée.');
       return false;
     }
-  }, []);
+  }, [actualiserLeFil]);
 
   // Sauvegarder un brouillon (debounced)
   const saveDraft = useCallback((content: string) => {
@@ -69,6 +51,7 @@ export function useAutosave(conversationId: string | null) {
       if (lastSavedValueRef.current) {
         try {
           localStorage.removeItem(key);
+          actualiserLeFil?.();
           setDraftError(null);
           failedOperationRef.current = null;
         } catch {
@@ -84,7 +67,7 @@ export function useAutosave(conversationId: string | null) {
     timerRef.current = setTimeout(() => {
       persistDraft(key, content);
     }, AUTOSAVE_DELAY);
-  }, [conversationId, persistDraft]);
+  }, [conversationId, persistDraft, actualiserLeFil]);
 
   const retrySave = useCallback(() => {
     const key = getDraftKey(conversationId);
@@ -92,6 +75,7 @@ export function useAutosave(conversationId: string | null) {
     if (failedOperationRef.current === 'remove') {
       try {
         localStorage.removeItem(key);
+        actualiserLeFil?.();
         lastSavedValueRef.current = '';
         latestValueRef.current = '';
         failedOperationRef.current = null;
@@ -112,7 +96,7 @@ export function useAutosave(conversationId: string | null) {
       return;
     }
     if (latestValueRef.current.trim()) persistDraft(key, latestValueRef.current);
-  }, [conversationId, persistDraft]);
+  }, [conversationId, persistDraft, actualiserLeFil]);
 
   // Restaurer le brouillon
   const restoreDraft = useCallback((): string => {
@@ -144,6 +128,7 @@ export function useAutosave(conversationId: string | null) {
     }
     try {
       localStorage.removeItem(key);
+      actualiserLeFil?.();
       lastSavedValueRef.current = '';
       latestValueRef.current = '';
       failedOperationRef.current = null;
@@ -156,7 +141,7 @@ export function useAutosave(conversationId: string | null) {
       failedOperationRef.current = 'remove';
       setDraftError('Le brouillon envoyé n’a pas pu être retiré du stockage local.');
     }
-  }, [conversationId]);
+  }, [conversationId, actualiserLeFil]);
 
   // Nettoyage du timer au démontage ET au changement de conversation.
   // #198 : un brouillon encore en attente est écrit avant de disparaître ;
@@ -175,12 +160,13 @@ export function useAutosave(conversationId: string | null) {
       if (key && contenu.trim() && contenu !== lastSavedValueRef.current) {
         try {
           localStorage.setItem(key, contenu);
+          actualiserLeFil?.();
         } catch {
           // Le champ a déjà disparu : il n'y a plus rien à annoncer.
         }
       }
     };
-  }, [conversationId]);
+  }, [conversationId, actualiserLeFil]);
 
   return { saveDraft, restoreDraft, clearDraft, retrySave, lastSavedAt, draftError };
 }

@@ -320,10 +320,10 @@ export async function getConversation(id: string): Promise<ConversationResponse>
   return request<ConversationResponse>(`/api/chat/conversations/${id}`);
 }
 
-export async function createConversation(title?: string): Promise<ConversationResponse> {
+export async function createConversation(title?: string, id?: string): Promise<ConversationResponse> {
   return request<ConversationResponse>('/api/chat/conversations', {
     method: 'POST',
-    body: JSON.stringify({ title: title || 'Nouvelle conversation' }),
+    body: JSON.stringify({ title: title || 'Nouvelle conversation', id }),
   });
 }
 

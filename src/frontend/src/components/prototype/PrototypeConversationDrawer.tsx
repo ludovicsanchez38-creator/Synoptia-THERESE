@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileDown, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { motion, useIsPresent } from 'framer-motion';
 import { useChatStore, type Conversation } from '../../stores/chatStore';
-import { aUnBrouillonLocal } from '../../hooks/useAutosave';
+import { aUnBrouillonLocal } from '../../lib/chatPersistence';
 import { useDemoMask } from '../../hooks/useDemoMask';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
