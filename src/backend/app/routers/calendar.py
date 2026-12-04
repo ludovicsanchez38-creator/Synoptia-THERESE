@@ -2159,10 +2159,10 @@ async def sync_calendar(
                     raise
                 logger.error("Synchronisation CalDAV échouée pour %s : %s", calendar.id, exc)
                 raise HTTPException(status_code=502, detail=(
-                    "Synchronisation CalDAV impossible. Ouvre Agenda > Calendriers, "
-                    "vérifie ta connexion, l'adresse du serveur et ton mot de passe d'application, "
-                    "puis relance la synchronisation. Si le calendrier a changé sur le serveur, "
-                    "ajoute-le à nouveau dans Calendriers."
+                    "Synchronisation CalDAV impossible. Vérifie ta connexion. "
+                    "Ouvre Agenda et clique sur « Brancher un agenda » pour vérifier "
+                    "l'adresse du serveur et ton mot de passe d'application. "
+                    "Enregistre si tu as modifié les réglages, puis relance la synchronisation."
                 )) from exc
             total_events += len(events_result)
 

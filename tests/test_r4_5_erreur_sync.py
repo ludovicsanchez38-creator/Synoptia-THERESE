@@ -13,6 +13,7 @@ async def test_erreur_caldav_explique_la_marche_a_suivre(client, db_session, ser
     detail = reponse.json().get('detail') or reponse.json()['message']
     assert detail.startswith('Synchronisation CalDAV impossible.')
     assert 'Ouvre Agenda' in detail
+    assert '« Brancher un agenda »' in detail
     assert "mot de passe d'application" in detail
     assert 'relance la synchronisation' in detail
     assert 'inattendue' not in detail
