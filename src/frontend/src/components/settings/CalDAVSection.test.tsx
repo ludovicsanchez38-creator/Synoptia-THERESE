@@ -8,7 +8,7 @@
  * d'erreur désignait une porte qui n'existait pas côté client, et personne ne
  * pouvait brancher un calendrier CalDAV depuis l'application.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CalDAVSection } from './CalDAVSection';
@@ -46,6 +46,46 @@ beforeEach(() => {
 });
 
 describe('B-129 : brancher un calendrier CalDAV depuis les Réglages', () => {
+  it.each(['test', 'import'] as const)('garde le clavier pendant l’opération CalDAV « %s »', async (operation) => {
+    let terminer!: () => void;
+    const attente = new Promise<void>((resolve) => { terminer = resolve; });
+    const demande = operation === 'test' ? apiMocks.testCaldavConnection : apiMocks.setupCaldavCalendars;
+    demande.mockImplementationOnce(async () => {
+      await attente;
+      if (operation === 'import') throw new Error('Connexion refusée.');
+      return { success: true, calendars: [{ id: 'atelier', name: 'Atelier' }] };
+    });
+
+    render(<CalDAVSection />);
+    remplirLeFormulaire();
+    const tester = screen.getByRole('button', { name: 'Tester la connexion' });
+    const enregistrer = screen.getByRole('button', { name: 'Enregistrer' });
+    const bouton = operation === 'test' ? tester : enregistrer;
+    bouton.focus();
+    fireEvent.click(bouton);
+
+    expect(bouton).toHaveFocus();
+    for (const action of [tester, enregistrer]) {
+      expect(action).not.toHaveAttribute('disabled');
+      expect(action).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(action);
+    }
+    expect(apiMocks.testCaldavConnection).toHaveBeenCalledTimes(operation === 'test' ? 1 : 0);
+    expect(apiMocks.setupCaldavCalendars).toHaveBeenCalledTimes(operation === 'import' ? 1 : 0);
+
+    await act(async () => { terminer(); });
+    expect(bouton).toHaveFocus();
+    expect(tester).toBeEnabled();
+    expect(enregistrer).toBeEnabled();
+    expect(tester).not.toHaveAttribute('aria-disabled', 'true');
+    expect(enregistrer).not.toHaveAttribute('aria-disabled', 'true');
+    if (operation === 'test') {
+      expect(screen.getByText('Atelier')).toBeInTheDocument();
+    } else {
+      expect(screen.getByRole('alert')).toHaveTextContent('Connexion refusée.');
+    }
+  });
+
   it('teste la connexion et annonce les calendriers trouvés', async () => {
     apiMocks.testCaldavConnection.mockResolvedValue({
       success: true,

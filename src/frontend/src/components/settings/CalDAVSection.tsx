@@ -34,6 +34,7 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
   const [importes, setImportes] = useState<number | null>(null);
 
   const identifiantsManquants = !url.trim() || !identifiant.trim() || !motDePasse;
+  const demandeEnCours = enCours !== null;
 
   const credentials = () => ({
     url: url.trim(),
@@ -42,6 +43,7 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
   });
 
   const tester = async () => {
+    if (demandeEnCours) return;
     setEnCours('test');
     setErreur(null);
     setTrouves(null);
@@ -61,6 +63,7 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
   };
 
   const enregistrer = async () => {
+    if (demandeEnCours) return;
     setEnCours('enregistrement');
     setErreur(null);
     setImportes(null);
@@ -131,14 +134,18 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
         <Button
           variant="ghost"
           onClick={() => void tester()}
-          disabled={identifiantsManquants || enCours !== null}
+          disabled={identifiantsManquants}
+          aria-disabled={demandeEnCours}
+          className="aria-disabled:opacity-50 aria-disabled:cursor-wait"
         >
           {enCours === 'test' ? <Spinner taille="bouton" /> : null}
           Tester la connexion
         </Button>
         <Button
           onClick={() => void enregistrer()}
-          disabled={identifiantsManquants || enCours !== null}
+          disabled={identifiantsManquants}
+          aria-disabled={demandeEnCours}
+          className="aria-disabled:opacity-50 aria-disabled:cursor-wait"
         >
           {enCours === 'enregistrement' ? <Spinner taille="bouton" /> : null}
           Enregistrer
