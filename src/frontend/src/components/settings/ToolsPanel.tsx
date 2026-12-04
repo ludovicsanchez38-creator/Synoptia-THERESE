@@ -93,7 +93,7 @@ interface PresetCategoryProps {
   presets: api.MCPPreset[];
   servers: api.MCPServer[];
   serveursLisibles: boolean;
-  installingPreset: string | null;
+  installationsEnCours: ReadonlySet<string>;
   onInstall: (presetId: string) => void;
   defaultCollapsed?: boolean;
 }
@@ -105,7 +105,7 @@ function PresetCategory({
   presets,
   servers,
   serveursLisibles,
-  installingPreset,
+  installationsEnCours,
   onInstall,
   defaultCollapsed = false,
 }: PresetCategoryProps) {
@@ -162,7 +162,10 @@ function PresetCategory({
                   ? 'Installé : état à vérifier'
                   : isStarting ? 'Installé : démarrage en cours'
                     : 'Installé mais inactif : à démarrer depuis les connecteurs';
-                const isInstalling = installingPreset === preset.id;
+                const isInstalling = installationsEnCours.has(preset.id);
+                const actionInstallation = isInstalled ? `${preset.name} est installé`
+                  : isInstalling ? `Installation en cours pour ${preset.name}`
+                    : `Installer ${preset.name}`;
                 // B-1193 : le risque se lit avant le clic qui installe et démarre.
                 const risqueSignale = (preset.risk_level === 'high' || preset.risk_level === 'medium') && Boolean(preset.risk_warning);
                 const idRisque = `mcp-risque-${preset.id}`;
@@ -182,10 +185,12 @@ function PresetCategory({
                   >
                     <button
                       type="button"
-                      aria-label={isInstalled ? `${preset.name} est installé` : `Installer ${preset.name}`}
+                      aria-label={actionInstallation}
                       aria-describedby={risqueSignale ? idRisque : undefined}
                       onClick={() => onInstall(preset.id)}
-                      disabled={isInstalled || isInstalling}
+                      disabled={isInstalled}
+                      aria-disabled={isInstalling || undefined}
+                      data-preset-installation={preset.id}
                       className="absolute inset-0 z-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     />
                     <div className="pointer-events-none relative z-10 flex items-center justify-between mb-1">
@@ -298,7 +303,8 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
       catalogueRef.current?.focus();
     }
   }, [serverToDelete]);
-  const [installingPreset, setInstallingPreset] = useState<string | null>(null);
+  const [installationsEnCours, setInstallationsEnCours] = useState<ReadonlySet<string>>(() => new Set());
+  const demandesInstallation = useRef(new Set<string>());
   const [presetToConfig, setPresetToConfig] = useState<api.MCPPreset | null>(null);
   const [presetToConfirm, setPresetToConfirm] = useState<api.MCPPreset | null>(null);
   const questionInstallationRef = useRef<HTMLDivElement>(null);
@@ -462,6 +468,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
   }
 
   async function handleInstallPreset(presetId: string) {
+    if (demandesInstallation.current.has(presetId)) return;
     const preset = presets.find((p) => p.id === presetId);
     if (!preset) return;
 
@@ -510,11 +517,17 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
   }
 
   async function doInstallPreset(presetId: string, envVars: Record<string, string>) {
-    setInstallingPreset(presetId);
+    if (demandesInstallation.current.has(presetId)) return;
+    demandesInstallation.current.add(presetId);
+    setInstallationsEnCours(new Set(demandesInstallation.current));
 
     try {
       // Install preset
       const installed = await api.installMCPPreset(presetId, envVars);
+      // Repartir du catalogue avant que la carte installée devienne inactive.
+      if (document.activeElement?.getAttribute('data-preset-installation') === presetId) {
+        catalogueRef.current?.focus();
+      }
       setServers((prev) => [...prev, installed]);
       setPresets((prev) =>
         prev.map((p) => (p.id === presetId ? { ...p, installed: true } : p))
@@ -536,7 +549,8 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     } catch (err) {
       onError(`Erreur: ${err instanceof Error ? err.message : 'Impossible d\'installer le preset'}`);
     } finally {
-      setInstallingPreset(null);
+      demandesInstallation.current.delete(presetId);
+      setInstallationsEnCours(new Set(demandesInstallation.current));
     }
   }
 
@@ -733,7 +747,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                     presets={grouped[cat]}
                     servers={servers}
                     serveursLisibles={serveursLisibles}
-                    installingPreset={installingPreset}
+                    installationsEnCours={installationsEnCours}
                     onInstall={handleInstallPreset}
                     defaultCollapsed={cat === 'avance' && !filter}
                   />

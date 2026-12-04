@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
-import type { MCPPreset } from '../../services/api';
+import type { MCPPreset, MCPServer } from '../../services/api';
 
 const api = vi.hoisted(() => ({
   listMCPServers: vi.fn(),
@@ -19,6 +19,22 @@ const preset: MCPPreset = {
   category: 'essentiels', command: 'npx', args: [], installed: false,
   risk_level: 'high', risk_warning: 'Peut remplir et envoyer des formulaires sur le web.',
 };
+
+const installation: MCPServer = {
+  id: 'srv-automate', name: 'Automate', status: 'running', tools: [],
+  command: 'npx', args: [], env: {}, enabled: true, error: null,
+  created_at: '2026-10-26T10:00:00Z',
+};
+
+function differerInstallation() {
+  let repondre!: (serveur: MCPServer) => void;
+  let refuser!: (erreur: Error) => void;
+  api.installMCPPreset.mockReturnValueOnce(new Promise<MCPServer>((resolve, reject) => {
+    repondre = resolve;
+    refuser = reject;
+  }));
+  return { repondre, refuser };
+}
 
 async function ouvrir(entree: MCPPreset = preset) {
   api.listMCPPresets.mockResolvedValue([entree]);
@@ -38,11 +54,7 @@ describe('P-106 : confirmer l’installation des connecteurs à risque élevé',
     api.listMCPServers.mockResolvedValue([]);
     api.getMCPStatus.mockResolvedValue({ total_servers: 0, running_servers: 0, total_tools: 0 });
     api.checkMCPPresetRequirements.mockResolvedValue({ all_satisfied: true, commands: {} });
-    api.installMCPPreset.mockResolvedValue({
-      id: 'srv-automate', name: 'Automate', status: 'running', tools: [],
-      command: 'npx', args: [], env: {}, enabled: true, error: null,
-      created_at: '2026-10-26T10:00:00Z',
-    });
+    api.installMCPPreset.mockResolvedValue(installation);
   });
 
   it('le premier clic décrit les capacités et place le focus sur Annuler, sans installer', async () => {
@@ -108,5 +120,78 @@ describe('P-106 : confirmer l’installation des connecteurs à risque élevé',
     fireEvent.click(within(saisie).getByRole('button', { name: 'Annuler' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.installMCPPreset).not.toHaveBeenCalled();
+  });
+
+  it('pendant la réponse, la carte garde le focus et ne relance pas une installation', async () => {
+    const demande = differerInstallation();
+    const carte = await ouvrir();
+    const dialogue = await screen.findByRole('dialog', { name: 'Installer Automate ?' });
+    fireEvent.click(within(dialogue).getByRole('button', { name: 'Installer' }));
+    expect(carte).toHaveFocus();
+    expect(carte).toHaveAccessibleName('Installation en cours pour Automate');
+    expect(carte).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(carte);
+    expect(api.installMCPPreset).toHaveBeenCalledExactlyOnceWith('automate', {});
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await act(async () => demande.refuser(new Error('Installation refusée')));
+    expect(carte).toHaveFocus();
+    expect(carte).toHaveAccessibleName('Installer Automate');
+    expect(carte).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('après la saisie des paramètres, le focus reprend sur la carte en cours d’installation', async () => {
+    const demande = differerInstallation();
+    const carte = await ouvrir({ ...preset, env_required: ['ESPACE_TEST'] });
+    const dialogue = await screen.findByRole('dialog', { name: 'Installer Automate ?' });
+    fireEvent.click(within(dialogue).getByRole('button', { name: 'Installer' }));
+    const saisie = await screen.findByRole('dialog', { name: 'Configuration Automate' });
+    fireEvent.change(within(saisie).getByLabelText('Valeur de ESPACE_TEST'), { target: { value: 'valeur-fictive' } });
+    fireEvent.click(within(saisie).getByRole('button', { name: 'Installer' }));
+
+    await waitFor(() => expect(carte).toHaveFocus());
+    expect(api.installMCPPreset).toHaveBeenCalledExactlyOnceWith('automate', { ESPACE_TEST: 'valeur-fictive' });
+    api.listMCPServers.mockResolvedValue([installation]);
+    await act(async () => demande.repondre(installation));
+    expect(screen.getByRole('button', { name: 'Catalogue des connecteurs' })).toHaveFocus();
+  });
+
+  it.each([true, false])('après succès, respecte un changement de focus déjà effectué (%s)', async (deplacer) => {
+    const demande = differerInstallation();
+    const carte = await ouvrir({ ...preset, risk_level: 'low' });
+    const recherche = screen.getByRole('textbox', { name: 'Rechercher dans le catalogue' });
+    if (deplacer) recherche.focus();
+
+    api.listMCPServers.mockResolvedValue([installation]);
+    await act(async () => demande.repondre(installation));
+
+    expect(carte).toHaveAccessibleName('Automate est installé');
+    expect(carte).toBeDisabled();
+    const destination = deplacer ? recherche : screen.getByRole('button', { name: 'Catalogue des connecteurs' });
+    expect(destination).toHaveFocus();
+  });
+
+  it('chaque carte garde son attente quand deux installations se chevauchent', async () => {
+    const horloge: MCPPreset = { ...preset, id: 'horloge', name: 'Horloge', command: 'horloge', risk_level: 'low' };
+    const premiere = differerInstallation();
+    const seconde = differerInstallation();
+    api.listMCPPresets.mockResolvedValue([{ ...preset, risk_level: 'low' }, horloge]);
+    render(<ToolsPanel onError={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Installer Automate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Installer Horloge' }));
+    expect(api.installMCPPreset.mock.calls).toEqual([['automate', {}], ['horloge', {}]]);
+
+    const carteHorloge = screen.getByRole('button', { name: 'Installation en cours pour Horloge' });
+    expect(screen.getByRole('button', { name: 'Installation en cours pour Automate' })).toHaveAttribute('aria-disabled', 'true');
+    api.listMCPServers.mockResolvedValue([installation]);
+    await act(async () => premiere.repondre(installation));
+    expect(carteHorloge).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(carteHorloge);
+    expect(api.installMCPPreset).toHaveBeenCalledTimes(2);
+
+    await act(async () => seconde.refuser(new Error('Installation refusée')));
+    expect(carteHorloge).toHaveAccessibleName('Installer Horloge');
+    expect(carteHorloge).not.toHaveAttribute('aria-disabled', 'true');
   });
 });
