@@ -1,6 +1,6 @@
 THÉRÈSE — Licences des composants tiers
 Sources correspondantes : pièce jointe THERESE-sources-copyleft.tar.gz de la release de la même version, https://github.com/ludovicsanchez38-creator/Synoptia-THERESE/releases. Disponibilité : pendant toute la distribution des binaires, au minimum trois ans après leur dernière distribution et aussi longtemps qu'un support ou des pièces de rechange sont proposés pour cette version (engagement conservateur GPL-3.0, §6b ; fourniture par téléchargement simultané selon §6d).
-Empreinte des verrous : aee1f5ffe58e39cd7e8e6c8f9bf77eb985e7d8b8a66446f969efe8b631265f77
+Empreinte des verrous : f934954ac7ccb0b992ea388de51037a105b013355b5d6b2bce229ffcb105a050
 Inventaire conservateur : dépendances de production, de build, de test et variantes de plateformes verrouillées.
 La présence dans ce document ne signifie pas que le composant est embarqué.
 Les notices des roues natives sélectionnées complètent celles des sources.
@@ -5793,10 +5793,10 @@ Archive : https://registry.npmjs.org/dom-accessibility-api/-/dom-accessibility-a
 Intégrité : sha512-7ZgogeTnjuHbo+ct10G9Ffp0mif17idi0IyWNVA/wcwcm7NPOD/WEHVP3n7n3MhXqxoIYm8d6MuZohYWIZ4T3w==
 Notice : package/LICENSE.md — texte SHA256 b434f29fc7487fd96a2fda0409c3a699f897904532444fe464e89c984d0e14c7
 
-npm:dompurify@3.4.17
+npm:dompurify@3.5.0
 Licence déclarée : (MPL-2.0 OR Apache-2.0)
-Archive : https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz
-Intégrité : sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==
+Archive : https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz
+Intégrité : sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==
 Notice : package/LICENSE — texte SHA256 283ea6cc2997a1a70da0049e09adf9317bb60ca1b51279b65196b83a69e1996b
 Notice : package/LICENSE-MPL — texte SHA256 c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30
 Notice : package/src/license_header — texte SHA256 8cd07c535061d09cec0ac643b8d5131d1755c74181970a3224a32089a0923383

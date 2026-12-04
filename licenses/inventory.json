@@ -1,5 +1,5 @@
 {
-  "locks": "aee1f5ffe58e39cd7e8e6c8f9bf77eb985e7d8b8a66446f969efe8b631265f77",
+  "locks": "f934954ac7ccb0b992ea388de51037a105b013355b5d6b2bce229ffcb105a050",
   "packages": [
     {
       "id": "cargo:adler2@2.0.1",
@@ -13302,9 +13302,9 @@
       ]
     },
     {
-      "id": "npm:dompurify@3.4.17",
-      "artifact": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz",
-      "integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==",
+      "id": "npm:dompurify@3.5.0",
+      "artifact": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz",
+      "integrity": "sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==",
       "license": "(MPL-2.0 OR Apache-2.0)",
       "notices": [
         {

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "inventory_sha256": "bea2be019a806a608016ef74b0c09d8762569223371e7a033389f281f45913fb",
+  "inventory_sha256": "df701fe90f3ffa95cb73d9010651a39b6370188fddee54787a0c4929cb9b80c3",
   "retention": "Sources correspondantes : pièce jointe THERESE-sources-copyleft.tar.gz de la release de la même version, https://github.com/ludovicsanchez38-creator/Synoptia-THERESE/releases. Disponibilité : pendant toute la distribution des binaires, au minimum trois ans après leur dernière distribution et aussi longtemps qu'un support ou des pièces de rechange sont proposés pour cette version (engagement conservateur GPL-3.0, §6b ; fourniture par téléchargement simultané selon §6d).",
   "components": [
     {
@@ -1545,23 +1545,23 @@
     },
     {
       "packages": [
-        "npm:dompurify@3.4.17"
+        "npm:dompurify@3.5.0"
       ],
       "basis": "alternative",
       "reason": "Choix explicite Apache-2.0 dans MPL-2.0 OR Apache-2.0 ; notices conservées.",
       "notices": [
         {
-          "package": "npm:dompurify@3.4.17",
+          "package": "npm:dompurify@3.5.0",
           "path": "package/LICENSE",
           "sha256": "283ea6cc2997a1a70da0049e09adf9317bb60ca1b51279b65196b83a69e1996b"
         },
         {
-          "package": "npm:dompurify@3.4.17",
+          "package": "npm:dompurify@3.5.0",
           "path": "package/LICENSE-MPL",
           "sha256": "c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30"
         },
         {
-          "package": "npm:dompurify@3.4.17",
+          "package": "npm:dompurify@3.5.0",
           "path": "package/src/license_header",
           "sha256": "8cd07c535061d09cec0ac643b8d5131d1755c74181970a3224a32089a0923383"
         }
