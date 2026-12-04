@@ -202,9 +202,10 @@ CREATE_CALENDAR_EVENT_TOOL = {
     "function": {
         "name": "create_calendar_event",
         "description": (
-            "Cree un evenement dans le calendrier de l'utilisateur. "
+            "Prépare un événement à confirmer dans le calendrier de l'utilisateur. "
             "Utilise cet outil quand l'utilisateur demande de planifier "
-            "un RDV, une reunion, ou un evenement. "
+            "un nouveau rendez-vous, une réunion ou un événement. "
+            "Sans agenda configuré, la confirmation peut créer le calendrier local. "
             "Écris chaque heure comme une heure murale du poste à la date du rendez-vous, sans décalage ni Z."
         ),
         "parameters": {
@@ -1228,10 +1229,7 @@ async def _resoudre_calendrier(
             f"({adresses}). Choisis un agenda dans le panneau Agenda."
         )
     if not auto_create_local:
-        return None, (
-            f"{AUCUN_AGENDA}. Connecte un compte Google, ou crée un "
-            "agenda local depuis l'écran Agenda."
-        )
+        return None, f"{AUCUN_AGENDA}."
     cal = Calendar(
         id=generate_uuid(),
         summary="Mon calendrier",
@@ -1645,9 +1643,16 @@ async def _list_calendar_events(
         aucun_agenda = error.startswith(AUCUN_AGENDA) or (
             erreur_resolution is not None and erreur_resolution.startswith(AUCUN_AGENDA)
         )
-        introduction = "AUCUN CALENDRIER synchronisé. " if aucun_agenda else ""
+        if aucun_agenda:
+            return (
+                f"AUCUN CALENDRIER synchronisé. {error} "
+                "Pour une demande de création dans l’agenda local, l’outil de création peut "
+                "préparer la confirmation du premier rendez-vous et de « Mon calendrier ». "
+                "Pour une consultation, indique qu’il n’y a pas d’agenda et propose d’ouvrir Agenda "
+                "pour configurer le calendrier. N'invente aucun événement, date ni rendez-vous."
+            )
         return (
-            f"{introduction}{error} "
+            f"{error} "
             "N'invente AUCUN événement, date ni rendez-vous. "
             "Indique cette raison à l'utilisateur."
         )
