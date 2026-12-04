@@ -15,6 +15,7 @@ function CompteConnecteur({ compte, fournisseur = false }: { compte: EmailAccoun
   const [verification, setVerification] = useState(false);
 
   async function verifier() {
+    if (verification) return;
     setEtat('Vérification…');
     setVerification(true);
     try {
@@ -44,7 +45,15 @@ function CompteConnecteur({ compte, fournisseur = false }: { compte: EmailAccoun
         {fournisseur && <span className="ml-2 text-xs text-text-muted">{libelleCompteEmail(compte.provider)}</span>}
       </p>
       <p role="status" className="text-xs text-text-muted">{etat}</p>
-      <Button variant="ghost" size="sm" onClick={verifier} disabled={verification}>Vérifier l’accès</Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-disabled={verification}
+        className="aria-disabled:opacity-50 aria-disabled:cursor-wait"
+        onClick={verifier}
+      >
+        Vérifier l’accès
+      </Button>
     </li>
   );
 }

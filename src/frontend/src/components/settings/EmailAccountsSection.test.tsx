@@ -62,6 +62,34 @@ describe('La section Comptes email des Réglages', () => {
     expect(apiMock.listEmailLabels).toHaveBeenCalledExactlyOnceWith('microsoft-fictif');
   });
 
+  it('garde le bouton de vérification au clavier et ignore les appuis pendant la lecture', async () => {
+    apiMock.getEmailAuthStatus.mockResolvedValue({
+      connected: true,
+      accounts: [{ id: 'microsoft-fictif', email: 'camille@example.invalid', provider: 'microsoft' }],
+    });
+    let refuser!: (raison: Error) => void;
+    const lecture = new Promise<never>((_resoudre, rejet) => { refuser = rejet; });
+    apiMock.listEmailLabels.mockReturnValueOnce(lecture);
+    render(<EmailAccountsSection />);
+
+    const outlook = within(screen.getByRole('region', { name: 'Outlook' }));
+    const bouton = await outlook.findByRole('button', { name: 'Vérifier l’accès' });
+    bouton.focus();
+    fireEvent.click(bouton);
+
+    expect(bouton).toHaveFocus();
+    expect(bouton).toBeEnabled();
+    expect(bouton).toHaveAttribute('aria-disabled', 'true');
+    expect(outlook.getByRole('status')).toHaveTextContent('Vérification…');
+    fireEvent.click(bouton);
+    expect(apiMock.listEmailLabels).toHaveBeenCalledExactlyOnceWith('microsoft-fictif');
+
+    refuser(new ApiError(401, 'Unauthorized', 'Compte révoqué'));
+    expect(await outlook.findByText('À reconnecter')).toBeInTheDocument();
+    expect(bouton).toHaveFocus();
+    expect(bouton).toHaveAttribute('aria-disabled', 'false');
+  });
+
   it('montre les comptes connectés', async () => {
     apiMock.getEmailAuthStatus.mockResolvedValue({
       connected: true,
