@@ -362,4 +362,39 @@ describe('T4 : choix de la vérification automatique', () => {
     expect(annonce).toHaveTextContent('Nouvelle version 0.89.1 disponible');
     expect(doubles.check).toHaveBeenCalledTimes(2);
   });
+
+  it.each(['Installer maintenant', 'Fermer le bandeau de mise à jour'])(
+    'garde le parcours au clavier quand le contrôle suivant retire l’offre sous « %s »', async (action) => {
+      doubles.check.mockResolvedValueOnce({ available: true, version: '0.89.0' });
+      render(<><UpdateBanner /><button>Ouvrir les réglages</button></>);
+      const annonce = screen.getByRole('status');
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      act(() => screen.getByRole('button', { name: action }).focus());
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000); });
+
+      expect(screen.getByRole('status')).toBe(annonce);
+      expect(annonce).toHaveTextContent('THÉRÈSE est à jour');
+      expect(screen.getByTestId('update-banner')).toHaveFocus();
+      expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument();
+      act(() => screen.getByRole('button', { name: 'Ouvrir les réglages' }).focus());
+      expect(screen.getByRole('button', { name: 'Ouvrir les réglages' })).toHaveFocus();
+      expect(annonce).toBeEmptyDOMElement();
+      expect(doubles.downloadAndInstall).not.toHaveBeenCalled();
+    },
+  );
+
+  it('retire l’offre sans déplacer le focus déjà dans le contenu', async () => {
+    doubles.check.mockResolvedValueOnce({ available: true, version: '0.89.0' });
+    render(<><UpdateBanner /><button>Ouvrir les réglages</button></>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    act(() => screen.getByRole('button', { name: 'Installer maintenant' }).focus());
+    const reglages = screen.getByRole('button', { name: 'Ouvrir les réglages' });
+    act(() => reglages.focus());
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000); });
+
+    expect(reglages).toHaveFocus();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
 });

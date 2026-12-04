@@ -1,6 +1,6 @@
 import { PAGE_TELECHARGEMENT } from '../../lib/phaseApplication';
 import { useAutomaticUpdateChecks } from '../../lib/updatePreference';
-import { useEffect, useRef, useState, type MouseEventHandler } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEventHandler } from 'react';
 import { CheckCircle, Download, RefreshCw, X } from 'lucide-react';
 import { useMiseAJourNative, type ControleMiseAJourNative } from '../../hooks/useMiseAJourNative';
 import { sanitizeErrorMessage } from '../../lib/sanitizeError';
@@ -64,14 +64,25 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
   const redemarrageEnCours = state.phase === 'restarting';
   const redemarrageRefuse = state.phase === 'restart-required';
   const afficherFermeture = Boolean(onFermer) && !estAJour && state.phase !== 'preparing' && state.phase !== 'downloading';
+
+  useLayoutEffect(() => {
+    // Une offre retirée peut faire disparaître le bouton qui avait le focus.
+    if (!dansParametres && estAJour && garderResultatAuClavier && document.activeElement === document.body) {
+      statut.current?.focus({ preventScroll: true });
+    }
+  }, [dansParametres, estAJour, garderResultatAuClavier]);
+
   if (state.phase === 'idle' || (estAJour && !dansParametres && !garderResultatAuClavier)) return null;
 
   return (
     <div
       ref={statut}
       tabIndex={-1}
+      onFocus={() => {
+        if (!dansParametres) setGarderResultatAuClavier(true);
+      }}
       onBlur={(event) => {
-        if (event.target === event.currentTarget) setGarderResultatAuClavier(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) setGarderResultatAuClavier(false);
       }}
       data-testid={dansParametres ? undefined : 'update-banner'}
       className={estAJour
