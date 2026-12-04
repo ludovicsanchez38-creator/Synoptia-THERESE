@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileDown, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { motion, useIsPresent } from 'framer-motion';
 import { useChatStore, type Conversation } from '../../stores/chatStore';
+import { useReducedMotion } from '../../stores/accessibilityStore';
 import { aUnBrouillonLocal } from '../../lib/chatPersistence';
 import { useDemoMask } from '../../hooks/useDemoMask';
 import { Alerte } from '../ui/Alerte';
@@ -102,6 +103,7 @@ export function PrototypeConversationDrawer({
   navigationLocked = false,
   surface = 'history',
 }: PrototypeConversationDrawerProps) {
+  const animationsReduites = useReducedMotion();
   const [query, setQuery] = useState('');
   const [menuId, setMenuId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -324,9 +326,9 @@ export function PrototypeConversationDrawer({
       // renommage ou la confirmation, avant le tiroir lui-même.
       data-overlay-interne={overlayInterne ? 'true' : undefined}
       tabIndex={-1}
-      initial={{ x: -24, opacity: 0 }}
+      initial={animationsReduites ? false : { x: -24, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
-      exit={{ x: -24, opacity: 0 }}
+      exit={animationsReduites ? undefined : { x: -24, opacity: 0 }}
       transition={{ duration: 0.18 }}
       // Au-dessus du seuil xl il devient un vrai voisin de la colonne (comme les
       // six panneaux : `xl:relative`), sinon retirer l'isolation laisserait des
