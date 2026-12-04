@@ -608,13 +608,15 @@ function CommandPalette({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
+      inert={!isPresent}
       className={`fixed inset-0 ${Z_LAYER.COMMAND_PALETTE} flex items-start justify-center bg-text/35 px-4 pt-[13vh] backdrop-blur-[3px]`}
       onClick={onClose}
     >
       <motion.div
         ref={dialogRef}
         role="dialog"
-        aria-modal="true"
+        // Dès la fermeture, le fondu ne doit plus réserver les raccourcis à la palette.
+        aria-modal={isPresent}
         // B-1375 : un nom pour ⌘K, qui dit ce qu'il parcourt.
         aria-label="Rechercher une commande, une capacité ou une donnée"
         tabIndex={-1}
