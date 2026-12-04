@@ -118,3 +118,54 @@ describe('ToolsPanel - B-875 et j89-connecteurs-005, suivi des serveurs', () => 
     expect(api.listMCPServers).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('ToolsPanel - j89-connecteurs-006, reprise de la vérification du dossier', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    const fichiers = { ...serveur('running'), name: 'Mes documents', args: ['serveur-fichiers', '/fictif/Documents'] };
+    api.listMCPServers.mockReset().mockImplementation(async () => [{ ...fichiers }]);
+    api.listMCPPresets.mockReset().mockResolvedValue([{
+      id: 'filesystem', name: 'Fichiers', command: 'npx',
+      args: ['serveur-fichiers', '{WORKING_DIRECTORY}'],
+    }]);
+    api.lireAccesFichiers.mockReset().mockResolvedValue({ etat: 'a_verifier', dossier: null });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each(['a_verifier', 'lecture interrompue'])('retrouve le dossier sur place après %s', async (premiereLecture) => {
+    if (premiereLecture === 'lecture interrompue') {
+      api.lireAccesFichiers.mockRejectedValueOnce(new Error('Coupure locale fictive'));
+    } else {
+      api.lireAccesFichiers.mockResolvedValueOnce({ etat: 'a_verifier', dossier: null });
+    }
+    api.lireAccesFichiers.mockResolvedValue({ etat: 'verifie', dossier: '/fictif/Documents' });
+
+    await act(async () => { render(<ToolsPanel onError={vi.fn()} />); });
+    expect(screen.getByText('Dossier à vérifier')).toBeInTheDocument();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.getByText('Actif', { exact: true })).toBeInTheDocument();
+    expect(screen.getByText('Dossier autorisé par le connecteur · /fictif/Documents')).toBeInTheDocument();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(api.lireAccesFichiers).toHaveBeenCalledTimes(2);
+  });
+
+  it('borne la reprise si le dossier reste invérifiable', async () => {
+    await act(async () => { render(<ToolsPanel onError={vi.fn()} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
+
+    expect(screen.getByText('Dossier à vérifier')).toBeInTheDocument();
+    expect(api.lireAccesFichiers).toHaveBeenCalledTimes(2);
+  });
+
+  it('annule la reprise si la fiche est fermée', async () => {
+    const rendu = render(<ToolsPanel onError={vi.fn()} />);
+    await act(async () => {});
+    expect(screen.getByText('Dossier à vérifier')).toBeInTheDocument();
+    rendu.unmount();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(api.lireAccesFichiers).toHaveBeenCalledTimes(1);
+  });
+});

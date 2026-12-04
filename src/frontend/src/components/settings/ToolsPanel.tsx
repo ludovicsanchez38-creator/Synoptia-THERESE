@@ -47,17 +47,30 @@ function AccesFichiers({ serveur }: { serveur: api.MCPServer }) {
   const [verification, setVerification] = useState<{ serveur: api.MCPServer; dossier: string } | null>(null);
 
   useEffect(() => {
+    if (serveur.status !== 'running') return;
     const controleur = new AbortController();
-    if (serveur.status === 'running') {
-      api.lireAccesFichiers(serveur.id, controleur.signal)
-        .then((reponse) => {
-          if (!controleur.signal.aborted && reponse.etat === 'verifie' && reponse.dossier) {
-            setVerification({ serveur, dossier: reponse.dossier });
-          }
-        })
-        .catch(() => { /* Le dossier reste à vérifier si le moteur ne répond pas. */ });
+    let reprise: ReturnType<typeof setTimeout> | undefined;
+
+    async function verifier() {
+      const reponse = await api.lireAccesFichiers(serveur.id, controleur.signal).catch(() => null);
+      if (controleur.signal.aborted) return false;
+      if (reponse?.etat === 'verifie' && reponse.dossier) {
+        setVerification({ serveur, dossier: reponse.dossier });
+      }
+      return reponse === null || reponse.etat === 'a_verifier';
     }
-    return () => controleur.abort();
+
+    // Une coupure brève ne demande pas de rouvrir la fiche. Une seule reprise
+    // évite de solliciter sans fin un connecteur dont le dossier reste invérifiable.
+    void verifier().then((aReprendre) => {
+      if (aReprendre && !controleur.signal.aborted) {
+        reprise = setTimeout(() => { void verifier(); }, 3000);
+      }
+    });
+    return () => {
+      controleur.abort();
+      clearTimeout(reprise);
+    };
   }, [serveur]);
 
   return <p className="text-xs text-text-muted [overflow-wrap:anywhere]">
