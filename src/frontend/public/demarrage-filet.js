@@ -11,8 +11,8 @@
     if (statut) statut.textContent = 'Le démarrage prend plus de temps que prévu.';
     var bouton = document.createElement('button');
     bouton.type = 'button';
+    bouton.className = 'therese-reload';
     bouton.textContent = 'Relancer THÉRÈSE';
-    bouton.setAttribute('style', 'margin-top:16px;min-height:36px;padding:0 16px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer;-webkit-app-region:no-drag;');
     bouton.addEventListener('click', function () { window.location.reload(); });
     splash.appendChild(bouton);
   }, 30000);
