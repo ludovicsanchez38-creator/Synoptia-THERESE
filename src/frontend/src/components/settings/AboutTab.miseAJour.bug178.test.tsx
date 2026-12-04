@@ -197,6 +197,32 @@ it('indique un échec du service natif et propose la page officielle', async () 
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('indique comment reprendre une vérification qui échoue avec une chaîne Tauri', async () => {
+  localStorage.setItem(clePreference, 'false');
+  const detailNatif = 'error sending request to https://manifeste.exemple.test/?temoin=fictif';
+  doubles.check.mockRejectedValueOnce(detailNatif);
+  const aPropos = afficher();
+
+  await verifier();
+
+  const alerte = aPropos.getByRole('alert');
+  expect(alerte).toHaveTextContent('Clique sur « Vérifier les mises à jour » pour réessayer.');
+  expect(alerte).not.toHaveTextContent(detailNatif);
+  expect(aPropos.getByRole('link', { name: 'Télécharger THÉRÈSE manuellement' })).toBeVisible();
+  expect(aPropos.queryByRole('button', { name: 'Installer maintenant' })).not.toBeInTheDocument();
+  expect(doubles.check).toHaveBeenCalledTimes(1);
+  expect(doubles.installer).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+
+  await verifier();
+
+  expect(doubles.check).toHaveBeenCalledTimes(2);
+  expect(aPropos.queryByRole('alert')).not.toBeInTheDocument();
+  expect(aPropos.getByRole('status')).toHaveTextContent('0.86.1');
+  expect(aPropos.getByRole('button', { name: 'Installer maintenant' })).toBeEnabled();
+  expect(doubles.installer).not.toHaveBeenCalled();
+});
+
 it('conserve la consultation des releases pour un paquet sans mise à jour native', async () => {
   doubles.getBundleType.mockResolvedValue('appimage');
   const aPropos = afficher();

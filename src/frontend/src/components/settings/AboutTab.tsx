@@ -179,7 +179,9 @@ export function AboutTab() {
         setUpdateStatus('up-to-date');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur inconnue');
+      // Tauri peut transmettre un détail technique sous forme de chaîne.
+      const reprise = 'Clique sur « Vérifier les mises à jour » pour réessayer.';
+      setErrorMsg(err instanceof Error && err.message ? err.message : reprise);
       setUpdateStatus('error');
     }
   }
