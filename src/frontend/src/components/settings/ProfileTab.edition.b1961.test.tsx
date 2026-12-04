@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ProfileTab, type ProfileFormData } from './ProfileTab';
 import { ConsignesDialog } from './ConsignesDialog';
@@ -33,7 +33,7 @@ it('B-1961 : le dialogue annonce la modification et sauvegarde le texte saisi', 
   expect(within(dialogue).getByText('Détails du fichier')).toBeVisible();
   fireEvent.change(champ, { target: { value: '# Profil modifié' } });
   fireEvent.click(within(dialogue).getByRole('button', { name: 'Enregistrer' }));
-  expect(await within(dialogue).findByRole('status')).toHaveTextContent('Consignes enregistrées.');
+  await waitFor(() => expect(within(dialogue).getByRole('status')).toHaveTextContent('Consignes enregistrées.'));
   expect(api.saveThereseMd).toHaveBeenCalledWith('# Profil modifié', 'active-1');
   fireEvent.click(within(dialogue).getByRole('button', { name: 'Fermer l’éditeur de consignes' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -58,7 +58,42 @@ it('garde le focus et ignore un second appui pendant l’enregistrement des cons
   expect(sauvegarder).toHaveBeenCalledExactlyOnceWith(reponse.content, 'active-1');
 
   terminer({ ...reponse, mode: 'historique' });
-  expect(await screen.findByRole('status')).toHaveTextContent('Consignes enregistrées.');
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Consignes enregistrées.'));
   expect(bouton).toHaveFocus();
   expect(bouton).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+it('annonce le refus puis la réussite dans les régions présentes à l’ouverture de l’éditeur', async () => {
+  const sauvegarder = vi.mocked(api.saveThereseMd);
+  const texte = '# Profil de reprise';
+  const refus = 'La consigne a changé. Vérifie le fichier avant de réessayer.';
+  sauvegarder.mockClear()
+    .mockRejectedValueOnce(new Error(refus))
+    .mockResolvedValueOnce({ ...vue, content: texte, revision: 'active-2', mode: 'historique' });
+  render(<ConsignesDialog onClose={vi.fn()} />);
+
+  const champ = await screen.findByRole('textbox', { name: 'Tes consignes' });
+  const statut = screen.queryByRole('status');
+  const alerte = screen.queryByRole('alert');
+  expect(statut).toBeEmptyDOMElement();
+  expect(alerte).toBeEmptyDOMElement();
+  expect(statut).toHaveAttribute('aria-atomic', 'true');
+  expect(alerte).toHaveAttribute('aria-atomic', 'true');
+
+  const bouton = screen.getByRole('button', { name: 'Enregistrer' });
+  fireEvent.change(champ, { target: { value: texte } });
+  bouton.focus();
+  fireEvent.click(bouton);
+  await waitFor(() => expect(alerte).toHaveTextContent(refus));
+  expect(screen.getByRole('alert')).toBe(alerte);
+  expect(statut).toBeEmptyDOMElement();
+  expect(champ).toHaveValue(texte);
+  expect(bouton).toHaveFocus();
+
+  fireEvent.click(bouton);
+  await waitFor(() => expect(statut).toHaveTextContent('Consignes enregistrées.'));
+  expect(screen.getByRole('status')).toBe(statut);
+  expect(alerte).toBeEmptyDOMElement();
+  expect(bouton).toHaveFocus();
+  expect(sauvegarder).toHaveBeenCalledTimes(2);
 });

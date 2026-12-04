@@ -85,14 +85,9 @@ export function ConsignesDialog({ onClose }: { onClose: () => void }) {
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        {!vue && !erreur && (
-          <div className="flex items-center gap-2 text-text-muted" role="status">
-            <Spinner taille="zone" /> Chargement…
-          </div>
-        )}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {vue && (
-          <>
+          <div className="space-y-3">
             <p className="text-sm text-text-muted">Ces consignes s’appliquent aux conversations et au Conseil de ce profil.</p>
             {vue.invalide && (
               <p className="text-sm text-error">Ce fichier est illisible. Ouvre les détails pour vérifier sa source.</p>
@@ -166,10 +161,18 @@ export function ConsignesDialog({ onClose }: { onClose: () => void }) {
                 </div>
               )}
             </details>
-          </>
+          </div>
         )}
-        {erreur && <p role="alert" className="text-sm text-error">{erreur}</p>}
-        {message && <p role="status" className="text-sm text-success">{message}</p>}
+        <p role="alert" aria-atomic="true" className={vue ? 'text-sm text-error not-empty:mt-3' : 'text-sm text-error'}>
+          {erreur}
+        </p>
+        <div role="status" aria-atomic="true" className={message ? 'mt-3 text-sm text-success' : undefined}>
+          {!vue && !erreur ? (
+            <div className="flex items-center gap-2 text-text-muted">
+              <Spinner taille="zone" /> Chargement…
+            </div>
+          ) : message}
+        </div>
       </div>
       <div className="flex flex-wrap justify-end gap-2 border-t border-border/50 px-4 py-3">
         <Button variant="ghost" size="md" onClick={fermer}>Fermer</Button>
