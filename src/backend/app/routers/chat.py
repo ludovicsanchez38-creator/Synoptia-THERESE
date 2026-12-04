@@ -5270,8 +5270,11 @@ async def _executer_action_confirmee(
                       "Mémoire les anciennes fiches qui viennent de toi ou en décochant « Utiliser les fiches mémoire ». "
                       "Confirmer une fiche ne rouvre pas cette conversation-ci.")
         else:
-            result = ("Cette écriture reprend un document de cette conversation, et sa destination ne conserve pas "
-                      "encore cette origine. Rien n’a été enregistré. Saisis ces informations directement dans leur formulaire.")
+            result = ("Rien n’a été enregistré. Un document a été utilisé dans cette conversation "
+                      "et le formulaire ne peut pas conserver son origine. "
+                      "Si toutes les informations viennent de toi, ouvre une nouvelle conversation, "
+                      "décoche « Utiliser les fiches mémoire » et retape ta demande sans joindre de document. "
+                      "Tu peux aussi saisir les informations directement dans le formulaire.")
         await terminer(trace_id, tool_name, '{"success":false}')
         return {"status": "refused", "tool_name": tool_name, "result": result}
 
