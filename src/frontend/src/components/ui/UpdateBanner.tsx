@@ -47,6 +47,7 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
   const { state, installer, redemarrer } = controle;
   const redemarrageEnCours = state.phase === 'restarting';
   const redemarrageRefuse = state.phase === 'restart-required';
+  const afficherFermeture = Boolean(onFermer) && state.phase !== 'preparing' && state.phase !== 'downloading';
   if (state.phase === 'idle') return null;
   if (state.phase === 'up-to-date') {
     return dansParametres ? (
@@ -62,7 +63,9 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
       role="status"
       aria-live="polite"
       data-testid={dansParametres ? undefined : 'update-banner'}
-      className={`relative flex items-center justify-center gap-3 px-4 py-2 text-sm${dansParametres ? ' flex-wrap rounded-md' : ''}`}
+      className={`relative flex items-center justify-center gap-3 py-2 text-sm ${
+        afficherFermeture ? 'pl-4 pr-12' : 'px-4'
+      }${afficherFermeture || dansParametres ? ' flex-wrap' : ''}${dansParametres ? ' rounded-md' : ''}`}
       style={{
         background: state.phase === 'error'
           ? 'rgba(225, 29, 141, 0.15)'
@@ -190,8 +193,7 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
         </>
       )}
 
-      {/* Bouton fermer (sauf pendant le telechargement) */}
-      {onFermer && state.phase !== 'preparing' && state.phase !== 'downloading' && (
+      {afficherFermeture && (
         <button
           onClick={onFermer}
           className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-sm text-text-muted hover:text-text transition-colors"
