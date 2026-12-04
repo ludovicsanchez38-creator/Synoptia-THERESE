@@ -79,6 +79,13 @@ from app.services.encryption import (
 from app.services.error_handler import message_pour_ecran
 from app.services.maintenance import maintenance_mode
 from app.services.preference_security import est_cle_secrete_de_preference
+from app.services.reprise_auto import (
+    TEMOIN_RESTAURATION,
+    archive_avant_restauration,
+    confirmer_restauration,
+    nettoyer_restauration_terminee,
+    noter_restauration,
+)
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1541,13 +1548,13 @@ def elements_couverts(tar: Any) -> set[str]:
     return {nom for nom in declares if nom in ELEMENTS_COUVERTS}
 
 
-def _vider_les_elements_couverts(data_dir: Path, couverts: set[str]) -> None:
+def _vider_les_elements_couverts(data_dir: Path, couverts: set[str], *, strict: bool = False) -> None:
     import shutil
 
     for nom in couverts:
         cible = data_dir / nom
         if cible.is_dir() and not cible.is_symlink():
-            shutil.rmtree(cible, ignore_errors=True)
+            shutil.rmtree(cible, ignore_errors=not strict)
         elif cible.exists() or cible.is_symlink():
             cible.unlink(missing_ok=True)
 
@@ -2057,6 +2064,28 @@ def _ecarter_les_compagnons_de_la_base() -> None:
                 logger.warning("Compagnon %s de la base ni supprimé ni vidé", compagnon.name)
 
 
+def reprendre_restauration_interrompue(profil: Path) -> None:
+    """Rétablir l'état d'avant la tentative, avant l'ouverture de la base."""
+    import tarfile
+
+    archive = archive_avant_restauration(profil)
+    if archive is None:
+        raise RuntimeError("La copie du profil avant restauration est indisponible pour la reprise automatique.")
+    if settings.db_path != profil / "therese.db" or settings.qdrant_path != profil / "qdrant":
+        raise RuntimeError("La reprise automatique exige le dossier de données d’origine.")
+    with tarfile.open(archive, "r:gz") as tar:
+        membres, _ = _membres_a_extraire(tar, profil)
+        if not any(membre.name == "therese.db" and membre.isfile() for membre in membres):
+            raise RuntimeError("La copie du profil avant restauration ne contient pas la base.")
+        # La copie de sécurité couvre également les fichiers qui étaient absents.
+        couverts = NOMS_D_ARCHIVE - {"therese.db", "therese.db-wal", "therese.db-shm"}
+        _vider_les_elements_couverts(profil, set(couverts), strict=True)
+        for suffixe in ("-wal", "-shm", "-journal"):
+            Path(f"{settings.db_path}{suffixe}").unlink(missing_ok=True)
+        _safe_extractall(tar, profil)
+    (profil / MANIFESTE_SAUVEGARDE).unlink(missing_ok=True)
+
+
 async def _rouvrir_la_base_apres_restauration() -> bool:
     """B-1470 : rouvre la base si la restauration l'a fermée, puis invalide le
     service de modèles (sa configuration a pu être lue sans base)."""
@@ -2118,6 +2147,9 @@ async def restore_backup(
 
     backup_dir = _backups_dir()
     data_dir = Path(settings.data_dir)
+    temoin = data_dir / TEMOIN_RESTAURATION
+    if temoin.exists() or temoin.is_symlink():
+        raise HTTPException(503, "Redémarre THÉRÈSE pour reprendre la restauration interrompue.")
 
     # Verify path is within backups directory
     backup_path = backup_dir / backup_name
@@ -2269,6 +2301,7 @@ async def restore_backup(
 
         try:
             safety_included = _create_archive(safety_archive)
+            noter_restauration(data_dir, safety_archive)
         except Exception as exc:
             raise HTTPException(
                 status_code=500,
@@ -2308,6 +2341,7 @@ async def restore_backup(
                     ),
                 )
             terminer_restauration()
+            confirmer_restauration(data_dir)
             accords_finalises = True
         except Exception as exc:
             await close_db()
@@ -2338,6 +2372,9 @@ async def restore_backup(
                 else ""
             )
             accords = ""
+            if retour_confirme:
+                # Les accords ont leur propre journal et restent fermés jusqu'à leur reprise.
+                temoin.unlink(missing_ok=True)
             if reouverture_reussie and not _reprendre_les_accords_apres_echec():
                 accords = " Les envois cloud restent suspendus jusqu'à la reprise des accords."
             if isinstance(exc, HTTPException):
@@ -2395,6 +2432,8 @@ async def restore_backup(
                 "Redémarre THÉRÈSE et vérifie tes sauvegardes avant de reprendre."
             ),
         )
+
+    nettoyer_restauration_terminee(data_dir)
 
     # B-023 : la restauration a remplacé la table `preferences` ENTIÈRE, clés
     # API comprises, sans passer par POST/DELETE /api-key - les deux seules

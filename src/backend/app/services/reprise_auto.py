@@ -6,15 +6,70 @@ empêche toute ouverture normale après une interruption entre deux déplacement
 """
 from __future__ import annotations
 
+import logging
 import os
+import re
 import shutil
 import sqlite3
+import tempfile
 from pathlib import Path
 from uuid import uuid4
 
 from app.services.copie_auto import _copies_existantes, dossier_copies
 
 TEMOIN = '.reprise-en-cours'
+TEMOIN_RESTAURATION = '.restauration-en-cours'
+TEMOIN_RESTAURATION_TERMINEE = '.restauration-terminee'
+logger = logging.getLogger(__name__)
+
+
+def noter_restauration(profil: Path, archive: Path) -> None:
+    """Publier la référence après fermeture de la copie, avant le premier remplacement."""
+    with archive.open('r+b') as fichier:
+        os.chmod(archive, 0o600)
+        os.fsync(fichier.fileno())
+    with tempfile.TemporaryDirectory(dir=profil, prefix='.restauration-') as dossier:
+        temporaire = Path(dossier) / 'journal'
+        with temporaire.open('x', encoding='utf-8') as journal:
+            journal.write(archive.name)
+            journal.flush()
+            os.fsync(journal.fileno())
+        temporaire.replace(profil / TEMOIN_RESTAURATION)
+
+
+def _archive_indiquee(temoin: Path, *, chiffree: bool = False) -> Path | None:
+    """Résoudre le seul artefact local nommé par un témoin de restauration manuelle."""
+    sauvegardes = temoin.parent / 'backups'
+    if temoin.is_symlink() or sauvegardes.is_symlink():
+        return None
+    try:
+        nom = temoin.read_text(encoding='ascii')
+    except (OSError, UnicodeError):
+        return None
+    if not re.fullmatch(r'pre_restore_\d{8}_\d{6}_\d{6}\.tar\.gz', nom):
+        return None
+    archive = sauvegardes / (f'{nom}.enc' if chiffree else nom)
+    return archive if archive.is_file() and not archive.is_symlink() else None
+
+
+def archive_avant_restauration(profil: Path, *, chiffree: bool = False) -> Path | None:
+    return _archive_indiquee(profil / TEMOIN_RESTAURATION, chiffree=chiffree)
+
+
+def confirmer_restauration(profil: Path) -> None:
+    (profil / TEMOIN_RESTAURATION).replace(profil / TEMOIN_RESTAURATION_TERMINEE)
+
+
+def nettoyer_restauration_terminee(profil: Path) -> None:
+    """Après le point de validation, ne reprendre que le nettoyage du clair."""
+    temoin = profil / TEMOIN_RESTAURATION_TERMINEE
+    archive = _archive_indiquee(temoin)
+    try:
+        if archive is not None:
+            archive.unlink(missing_ok=True)
+        temoin.unlink(missing_ok=True)
+    except OSError:
+        logger.exception('Nettoyage de la copie temporaire de restauration en échec')
 
 
 def lister_copies(profil: Path) -> list[dict[str, str]]:

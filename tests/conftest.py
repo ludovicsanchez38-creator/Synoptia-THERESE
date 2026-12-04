@@ -288,6 +288,18 @@ def journal_restauration_isole(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(consentements, "_journal_restauration", lambda: chemin)
 
 
+@pytest.fixture
+def profil_restauration_isole(tmp_path, monkeypatch) -> None:
+    """Les pannes irrécupérables laissent leur témoin sur un profil dédié."""
+    from app.config import settings
+    from app.services import mcp_service
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "db_path", tmp_path / "therese.db")
+    monkeypatch.setattr(settings, "qdrant_path", tmp_path / "qdrant")
+    monkeypatch.setattr(mcp_service, "_mcp_service", None)
+
+
 # ============================================================
 # Mock data fixtures
 # ============================================================

@@ -209,10 +209,24 @@ async def lifespan(app: FastAPI):
     app.state.reprise_donnees = None
     app.state.reprise_terminee = False
     try:
-        from app.services.reprise_auto import TEMOIN, verifier_base
+        from app.services.reprise_auto import (
+            TEMOIN,
+            TEMOIN_RESTAURATION,
+            confirmer_restauration,
+            nettoyer_restauration_terminee,
+            verifier_base,
+        )
 
-        if (FilePath(settings.data_dir) / TEMOIN).exists():
+        profil = FilePath(settings.data_dir)
+        nettoyer_restauration_terminee(profil)
+        if (profil / TEMOIN).exists():
             raise RuntimeError("Une restauration de données a été interrompue.")
+        temoin_restauration = profil / TEMOIN_RESTAURATION
+        restauration_interrompue = temoin_restauration.exists() or temoin_restauration.is_symlink()
+        if restauration_interrompue:
+            from app.routers.data import reprendre_restauration_interrompue
+
+            await asyncio.to_thread(reprendre_restauration_interrompue, profil)
         if not os.environ.get("THERESE_DB_KEY") and (
             db_encryption_enabled() or db_is_encrypted(settings.db_path)
         ):
@@ -229,6 +243,13 @@ async def lifespan(app: FastAPI):
         await init_db()
         from app.models.database import apply_adhoc_migrations
         apply_adhoc_migrations(settings.db_path)
+        if restauration_interrompue:
+            from app.services.consentements import terminer_restauration
+
+            terminer_restauration()
+            confirmer_restauration(profil)
+            nettoyer_restauration_terminee(profil)
+            logger.info("Profil précédent rétabli après une restauration interrompue")
     except Exception as exc:
         logger.exception("Démarrage des données impossible, mode de récupération")
         await close_db()
