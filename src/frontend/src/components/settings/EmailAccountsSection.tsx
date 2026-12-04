@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
 import { libelleCompteEmail } from '../../lib/libelleCompteEmail';
@@ -8,6 +8,7 @@ import { usePanelStore } from '../../stores/panelStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { Button } from '../ui/Button';
 import { FicheConnecteur } from './FicheConnecteur';
+import { useLectureProfil } from './useLectureProfil';
 
 function CompteConnecteur({ compte, fournisseur = false }: { compte: EmailAccount; fournisseur?: boolean }) {
   const [etat, setEtat] = useState('Accès à vérifier');
@@ -49,25 +50,8 @@ function CompteConnecteur({ compte, fournisseur = false }: { compte: EmailAccoun
 }
 
 export function EmailAccountsSection() {
-  const [comptes, setComptes] = useState<EmailAccount[] | null>(null);
-  const [illisible, setIllisible] = useState(false);
-
-  useEffect(() => {
-    let vivant = true;
-    getEmailAuthStatus()
-      .then((statut) => {
-        if (vivant) setComptes(statut.accounts ?? []);
-      })
-      .catch(() => {
-        if (vivant) {
-          setComptes([]);
-          setIllisible(true);
-        }
-      });
-    return () => {
-      vivant = false;
-    };
-  }, []);
+  const lecture = useLectureProfil(getEmailAuthStatus);
+  const comptes = lecture && lecture !== 'illisible' ? lecture.accounts ?? [] : null;
 
   function ouvrirConfiguration(outlook = false) {
     if (outlook) demanderLaConnexionEmail('microsoft');
@@ -79,11 +63,12 @@ export function EmailAccountsSection() {
   const autres = comptes?.filter((compte) => compte.provider !== 'microsoft');
 
   function afficherComptes(liste: EmailAccount[] | undefined, fournisseur = false) {
+    if (lecture === 'illisible') {
+      return <p className="text-sm text-text-muted">Impossible de lire les comptes pour le moment.</p>;
+    }
     if (!liste) return <p role="status" className="text-sm text-text-muted">Lecture des comptes…</p>;
     if (liste.length === 0) {
-      return <p className="text-sm text-text-muted">
-        {illisible ? 'Impossible de lire les comptes pour le moment.' : 'Aucun compte configuré.'}
-      </p>;
+      return <p className="text-sm text-text-muted">Aucun compte configuré.</p>;
     }
     return <ul className="space-y-2">
       {liste.map((compte) => <CompteConnecteur key={compte.id} compte={compte} fournisseur={fournisseur} />)}
