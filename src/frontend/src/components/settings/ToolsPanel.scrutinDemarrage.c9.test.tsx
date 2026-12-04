@@ -2,19 +2,23 @@
  * La fiche relit l'état individuel pendant le démarrage et le fonctionnement.
  * Elle doit retirer un accès devenu indisponible sur place.
  */
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
   listMCPServers: vi.fn(),
   listMCPPresets: vi.fn(),
   lireAccesFichiers: vi.fn(),
+  startMCPServer: vi.fn(),
+  stopMCPServer: vi.fn(),
 }));
 vi.mock('../../services/api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   listMCPServers: api.listMCPServers,
   listMCPPresets: api.listMCPPresets,
   lireAccesFichiers: api.lireAccesFichiers,
+  startMCPServer: api.startMCPServer,
+  stopMCPServer: api.stopMCPServer,
   getMCPStatus: vi.fn().mockResolvedValue({ total_servers: 1, running: 0, stopped: 0, error: 0 }),
   checkMCPPresetRequirements: vi.fn().mockResolvedValue({ all_satisfied: true, commands: {} }),
 }));
@@ -23,6 +27,25 @@ import { ToolsPanel } from './ToolsPanel';
 
 const serveur = (status: string) => ({
   id: 's1', name: 'filesystem', command: 'npx', args: [], status, env: {}, created_at: '2026-09-01T10:00:00Z', tools: [],
+});
+
+it.each([
+  { avant: 'running', action: 'Arrêter', apres: 'stopped', suite: 'Démarrer', appel: api.stopMCPServer },
+  { avant: 'stopped', action: 'Démarrer', apres: 'running', suite: 'Arrêter', appel: api.startMCPServer },
+])('garde le focus de « $action » à « $suite »', async ({ avant, action, apres, suite, appel }) => {
+  api.listMCPPresets.mockReset().mockResolvedValue([]);
+  api.listMCPServers.mockReset().mockResolvedValueOnce([serveur(avant)]).mockResolvedValue([serveur(apres)]);
+  appel.mockReset().mockResolvedValue(serveur(apres));
+
+  render(<ToolsPanel onError={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Déplier filesystem' }));
+  const bouton = screen.getByRole('button', { name: action });
+  bouton.focus();
+  fireEvent.click(bouton);
+
+  const boutonApres = await screen.findByRole('button', { name: suite });
+  expect(appel).toHaveBeenCalledExactlyOnceWith('s1');
+  expect(boutonApres).toHaveFocus();
 });
 
 describe('ToolsPanel - B-875 et j89-connecteurs-005, suivi des serveurs', () => {

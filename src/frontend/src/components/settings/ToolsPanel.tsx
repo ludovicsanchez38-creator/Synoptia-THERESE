@@ -837,34 +837,28 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
 
                         {/* Actions */}
                         <div className="flex flex-wrap items-center gap-2">
-                          {etat === 'running' && (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleStopServer(server.id)}
-                              >
-                                <Square className="w-4 h-4 mr-2" />
-                                Arrêter
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleRestartServer(server.id)}
-                              >
-                                <RefreshCw className="w-4 h-4 mr-2" />
-                                Redémarrer
-                              </Button>
-                            </>
+                          {etat !== null && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => etat === 'running'
+                                ? handleStopServer(server.id)
+                                : handleStartServer(server.id)}
+                            >
+                              {etat === 'running'
+                                ? <><Square className="w-4 h-4 mr-2" />Arrêter</>
+                                : <><Play className="w-4 h-4 mr-2" />Démarrer</>}
+                            </Button>
                           )}
-                          {etat !== null && etat !== 'running' && (
+                          {etat === 'running' && (
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={() => handleStartServer(server.id)}
+                              onClick={() => handleRestartServer(server.id)}
                             >
-                              <Play className="w-4 h-4 mr-2" />
-                              Démarrer
+                              <RefreshCw className="w-4 h-4 mr-2" />
+                              Redémarrer
                             </Button>
                           )}
                           <Button
