@@ -60,7 +60,7 @@ function AccesFichiers({ serveur }: { serveur: api.MCPServer }) {
     return () => controleur.abort();
   }, [serveur]);
 
-  return <p className="break-all text-xs text-text-muted">
+  return <p className="text-xs text-text-muted [overflow-wrap:anywhere]">
     {verification?.serveur === serveur
       ? `Dossier autorisé par le connecteur · ${verification.dossier}`
       : serveur.status === 'running' || serveur.status === 'starting'
