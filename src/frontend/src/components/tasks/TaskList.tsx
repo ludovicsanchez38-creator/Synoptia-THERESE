@@ -29,8 +29,10 @@ import { nomDeLaPersonneLiee } from './personneLiee';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
 
 export function TaskList() {
-  const { searchQuery, setCurrentTask, setIsTaskFormOpen, updateTask, removeTask } =
-    useTaskStore();
+  const {
+    searchQuery, filterStatus, filterPriority, filterProjectId, filterTag,
+    setCurrentTask, setIsTaskFormOpen, updateTask, removeTask,
+  } = useTaskStore();
   const tasks = useTachesFiltrees();
   const { maskText } = useDemoMask();
   const contacts = useContactsStore((s) => s.contacts);
@@ -103,12 +105,19 @@ export function TaskList() {
        c'est souvent la première fois qu'on l'ouvre. « Aucune tâche » seul au
        milieu constatait le vide sans proposer d'en sortir - le bouton de
        création existait, mais dans la barre du haut, loin du regard. */
-    const filtre = searchQuery.trim();
+    const recherche = searchQuery.trim();
+    const filtresActifs = Boolean(filterStatus || filterPriority || filterProjectId || filterTag);
+    let aide = 'Note ce que tu ne veux pas oublier : Thérèse le gardera avec le reste de ton contexte.';
+    if (filtresActifs) {
+      aide = 'Utilise « Réinitialiser » pour retirer les filtres de la liste.';
+    } else if (recherche) {
+      aide = `Rien ne correspond à « ${recherche} ». Essaie un autre mot, ou crée cette tâche.`;
+    }
     return (
       <EtatVide
         className="h-full flex flex-col items-center justify-center"
-        titre={filtre ? 'Aucune tâche ne correspond' : 'Aucune tâche pour l’instant'}
-        action={(
+        titre={recherche || filtresActifs ? 'Aucune tâche ne correspond' : 'Aucune tâche pour l’instant'}
+        action={!filtresActifs && (
           <Button
             variant="primary"
             size="md"
@@ -121,9 +130,7 @@ export function TaskList() {
           </Button>
         )}
       >
-        {filtre
-          ? `Rien ne correspond à « ${filtre} ». Essaie un autre mot, ou crée cette tâche.`
-          : 'Note ce que tu ne veux pas oublier : Thérèse le gardera avec le reste de ton contexte.'}
+        {aide}
       </EtatVide>
     );
   }
