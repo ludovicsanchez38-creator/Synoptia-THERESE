@@ -155,6 +155,27 @@ describe('ToolConfirmationCard (US-002)', () => {
     expect(confirmTool).toHaveBeenCalledTimes(1);
   });
 
+  it('garde au titre de la création la typographie des autres cartes (j89-opus-001)', () => {
+    // Le titre devenu h2 pour recevoir le focus (j89-bureau-006) prenait la police des titres
+    // de globals.css : dans la WebView Linux du Debian, « Confirmerlacréationdudossier » sans
+    // espaces, et la porte des premiers gestes ne lisait plus la carte (G01 à G07 sans mesure).
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'creation', conversationId: 'fil-test',
+      tool_name: 'creer_dossier_local', arguments: { chemin: '/essai/Bureau/TEST' },
+    });
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'rdv-typo', conversationId: 'fil-test',
+      tool_name: 'create_calendar_event',
+      arguments: { title: 'Point', start: '2026-12-05T10:00:00', end: '2026-12-05T11:00:00' },
+    });
+    render(<ToolConfirmationCard />);
+
+    const creation = screen.getByRole('heading', { level: 2, name: 'Confirmer la création du dossier' });
+    const agenda = screen.getByText('Confirmer la création du rendez-vous');
+    expect(creation).toHaveClass('[font-family:var(--font-family-sans)]', 'tracking-normal');
+    for (const classe of agenda.className.split(' ')) expect(creation).toHaveClass(classe);
+  });
+
   it('affiche la destination et confirme une création Agenda', async () => {
     useToolConfirmationStore.getState().add({
       confirmation_id: 'rdv-1', conversationId: 'fil-test',

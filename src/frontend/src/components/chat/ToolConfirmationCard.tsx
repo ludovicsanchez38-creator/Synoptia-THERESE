@@ -319,7 +319,9 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           id={creerDossier ? `titre-confirmation-${confirmation.confirmation_id}` : undefined}
           tabIndex={creerDossier ? -1 : undefined}
           aria-describedby={idChemin}
-          className="text-sm font-medium text-text"
+          // h2 pour le focus du second accord (j89-bureau-006), mais la police des titres de
+          // globals.css colle les mots dans la WebView Linux : le titre garde celle du texte (j89-opus-001).
+          className="text-sm font-medium text-text [font-family:var(--font-family-sans)] tracking-normal"
         >
           {gesteLocal ? titreDossier : title}
         </Titre>
