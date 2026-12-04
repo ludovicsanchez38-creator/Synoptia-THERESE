@@ -65,8 +65,8 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
   return (
     <div
       ref={statut}
-      role="status"
-      aria-live="polite"
+      role={dansParametres ? undefined : 'status'}
+      aria-live={dansParametres ? undefined : 'polite'}
       tabIndex={-1}
       onBlur={(event) => {
         if (event.target === event.currentTarget) setGarderResultatAuClavier(false);

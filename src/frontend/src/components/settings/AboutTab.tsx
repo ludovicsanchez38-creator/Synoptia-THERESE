@@ -234,6 +234,7 @@ export function AboutTab() {
   const erreurAffichee = errorMsg ?? (
     !afficherResultatNatif && updateStatus === 'idle' && !version && versionIllisible ? VERSION_INCONNUE : null
   );
+  const statutVisible = afficherResultatNatif || updateStatus === 'up-to-date' || updateStatus === 'update-available';
 
   return (
     <div className="space-y-6">
@@ -324,36 +325,38 @@ export function AboutTab() {
             )}
           </Button>
 
-          {afficherResultatNatif && <EtatMiseAJourNative controle={miseAJourNative} dansParametres />}
+          {/* Le résultat du greffon arrive dans la même région que le message d’attente. */}
+          <div role="status" aria-live="polite" aria-atomic="true" className={statutVisible ? undefined : 'sr-only'}>
+            {afficherResultatNatif ? (
+              <EtatMiseAJourNative controle={miseAJourNative} dansParametres />
+            ) : (
+              <>
+                {lectureVersionEnCours ? (
+                  <p className="sr-only">Lecture de la version installée en cours...</p>
+                ) : updateStatus === 'checking' && (
+                  <p className="sr-only">Vérification des mises à jour en cours...</p>
+                )}
+                {updateStatus === 'up-to-date' && (
+                  <div className="flex items-center gap-2 text-sm text-success bg-[var(--color-success-tint)] rounded-md px-3 py-2">
+                    <CheckCircle className="w-4 h-4" />
+                    THÉRÈSE est à jour (v{version})
+                  </div>
+                )}
 
-          {/* Région persistante : annonce l'attente puis son résultat. */}
-          <div role={afficherResultatNatif ? undefined : 'status'} aria-live="polite" aria-atomic="true"
-            className={updateStatus === 'up-to-date' || updateStatus === 'update-available' ? undefined : 'sr-only'}>
-            {!afficherResultatNatif && lectureVersionEnCours ? (
-              <p className="sr-only">Lecture de la version installée en cours...</p>
-            ) : updateStatus === 'checking' && (
-              <p className="sr-only">Vérification des mises à jour en cours...</p>
-            )}
-            {updateStatus === 'up-to-date' && (
-              <div className="flex items-center gap-2 text-sm text-success bg-[var(--color-success-tint)] rounded-md px-3 py-2">
-                <CheckCircle className="w-4 h-4" />
-                THÉRÈSE est à jour (v{version})
-              </div>
-            )}
-
-            {/* Résultat : mise à jour disponible */}
-            {updateStatus === 'update-available' && latestRelease && (
-              <div className="rounded-md border border-accent-cyan/30 bg-accent-tint p-3">
-                <p className="mb-1 text-sm font-medium text-accent">
-                  Nouvelle version disponible : {latestRelease.tag_name}
-                </p>
-                <p className="text-xs text-text-muted">
-                  {latestRelease.name || latestRelease.tag_name}
-                  {latestRelease.published_at && (
-                    <> - {new Date(latestRelease.published_at).toLocaleDateString('fr-FR')}</>
-                  )}
-                </p>
-              </div>
+                {updateStatus === 'update-available' && latestRelease && (
+                  <div className="rounded-md border border-accent-cyan/30 bg-accent-tint p-3">
+                    <p className="mb-1 text-sm font-medium text-accent">
+                      Nouvelle version disponible : {latestRelease.tag_name}
+                    </p>
+                    <p className="text-xs text-text-muted">
+                      {latestRelease.name || latestRelease.tag_name}
+                      {latestRelease.published_at && (
+                        <> - {new Date(latestRelease.published_at).toLocaleDateString('fr-FR')}</>
+                      )}
+                    </p>
+                  </div>
+                )}
+              </>
             )}
           </div>
 

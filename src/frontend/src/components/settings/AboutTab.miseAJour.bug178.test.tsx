@@ -169,6 +169,30 @@ it('vérifie à la demande même si les contrôles automatiques sont désactivé
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['à jour', null, 'THÉRÈSE est à jour'],
+  ['avec une offre', miseAJour('0.86.1'), 'Nouvelle version disponible : 0.86.1'],
+])('annonce le résultat natif %s dans la région déjà présente', async (_cas, resultat, annonce) => {
+  localStorage.setItem(clePreference, 'false');
+  let repondre!: (valeur: typeof resultat) => void;
+  doubles.check.mockReturnValue(new Promise((resolve) => { repondre = resolve; }));
+  const aPropos = afficher();
+  const statut = aPropos.getByRole('status');
+  expect(statut).toBeEmptyDOMElement();
+  expect(statut).toHaveAttribute('aria-live', 'polite');
+
+  await verifier();
+
+  expect(aPropos.getByRole('status')).toBe(statut);
+  expect(statut).toHaveTextContent('Vérification des mises à jour en cours');
+
+  await act(async () => { repondre(resultat); });
+
+  expect(aPropos.getByRole('status')).toBe(statut);
+  expect(statut).toHaveTextContent(annonce);
+  expect(statut).not.toHaveTextContent('Vérification des mises à jour en cours');
+});
+
 it('partage la requête quand le clic arrive pendant la vérification automatique', async () => {
   let repondre!: (valeur: ReturnType<typeof miseAJour>) => void;
   doubles.check.mockReturnValue(new Promise((resolve) => { repondre = resolve; }));
