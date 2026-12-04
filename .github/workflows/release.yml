@@ -443,7 +443,6 @@ jobs:
           echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> $GITHUB_ENV
           echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> $GITHUB_ENV
           echo "CARGO_BUILD_JOBS=1" >> $GITHUB_ENV
-          echo "NODE_OPTIONS=--max-old-space-size=3072" >> $GITHUB_ENV
 
       - name: Optimisations sccache (macOS/Windows)
         if: runner.os != 'Linux'
@@ -473,6 +472,7 @@ jobs:
       - name: Build THÉRÈSE (Tauri)
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
         env:
+          NODE_OPTIONS: ${{ runner.os == 'Linux' && '--max-old-space-size=3072' || '' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
