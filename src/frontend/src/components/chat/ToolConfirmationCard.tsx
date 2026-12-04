@@ -1,7 +1,7 @@
 /** Confirmation humaine des mutations préparées par le chat. */
 import { useState, type ReactNode } from 'react';
 import { Calendar, Check, Folder, Mail, Send, Shield, X } from 'lucide-react';
-import { desktopDir, documentDir } from '@tauri-apps/api/path';
+import { desktopDir, dirname, documentDir } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   useConfirmationsDeLaConversation,
@@ -234,7 +234,8 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
       let dossierChoisi: string | undefined;
       if (choisirDossier && approved) {
         const dossierParDefaut = libelleDossier === 'Bureau' ? desktopDir : documentDir;
-        const defaultPath = await dossierParDefaut().catch(() => undefined);
+        // En ouvrant le parent, le dossier demandé peut être sélectionné dans la liste.
+        const defaultPath = await dossierParDefaut().then(dirname).catch(() => undefined);
         const selection = await open({
           directory: true, multiple: false, defaultPath,
           title: libelleDossier === 'Bureau' ? 'Choisir le Bureau' : 'Choisir Documents',

@@ -1,5 +1,6 @@
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { dirname } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
 import { ToolConfirmationCard } from './ToolConfirmationCard';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
@@ -12,7 +13,11 @@ vi.mock('../../services/api/chat', () => ({
 }));
 import { confirmTool } from '../../services/api/chat';
 
-vi.mock('@tauri-apps/api/path', () => ({ desktopDir: async () => '/essai/Bureau' }));
+vi.mock('@tauri-apps/api/path', () => ({
+  desktopDir: async () => '/essai/Bureau',
+  documentDir: async () => 'D:\\Dossiers partagés\\Documents',
+  dirname: vi.fn(async (chemin: string) => chemin === '/essai/Bureau' ? '/essai' : 'D:\\Dossiers partagés'),
+}));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 
 describe('ToolConfirmationCard (US-002)', () => {
@@ -93,6 +98,28 @@ describe('ToolConfirmationCard (US-002)', () => {
     fireEvent.click(choisir);
     await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
     expect(confirmTool).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Bureau', '/essai/Bureau', '/essai', 'Choisir le Bureau'],
+    ['Documents', 'D:\\Dossiers partagés\\Documents', 'D:\\Dossiers partagés', 'Choisir Documents'],
+  ])('ouvre le sélecteur au niveau où %s peut être sélectionné', async (libelle, dossier, parent, titre) => {
+    vi.mocked(open).mockResolvedValueOnce(dossier);
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'choix', conversationId: 'fil-test',
+      tool_name: 'autoriser_dossier_local', arguments: { libelle },
+    });
+    render(<ToolConfirmationCard />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choisir le dossier' }));
+
+    await waitFor(() => expect(confirmTool).toHaveBeenCalledExactlyOnceWith('choix', true, {
+      conversation_id: 'fil-test', dossier_choisi: dossier,
+    }));
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      directory: true, multiple: false, defaultPath: parent, title: titre,
+    });
+    expect(dirname).toHaveBeenCalledExactlyOnceWith(dossier);
   });
 
   it('affiche la destination et confirme une création Agenda', async () => {
