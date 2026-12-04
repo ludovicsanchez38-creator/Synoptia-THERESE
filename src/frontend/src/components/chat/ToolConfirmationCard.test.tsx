@@ -122,6 +122,39 @@ describe('ToolConfirmationCard (US-002)', () => {
     expect(dirname).toHaveBeenCalledExactlyOnceWith(dossier);
   });
 
+  it.each([
+    ['sur le choix du dossier', false],
+    ['sur un autre bouton', true],
+  ])('respecte le focus %s quand le moteur propose la création', async (_position, focusDeplace) => {
+    const chemin = '/essai/Bureau/TEST';
+    let recevoir!: (reponse: Awaited<ReturnType<typeof confirmTool>>) => void;
+    vi.mocked(confirmTool).mockImplementationOnce(() => new Promise(resolve => { recevoir = resolve; }));
+    vi.mocked(open).mockResolvedValueOnce('/essai/Bureau');
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'choix', conversationId: 'fil-test',
+      tool_name: 'autoriser_dossier_local', arguments: { libelle: 'Bureau' },
+    });
+    render(<><button>Conversations</button><ToolConfirmationCard /></>);
+
+    const choisir = screen.getByRole('button', { name: 'Choisir le dossier' });
+    choisir.focus();
+    fireEvent.click(choisir);
+    await waitFor(() => expect(confirmTool).toHaveBeenCalledTimes(1));
+    const conversations = screen.getByRole('button', { name: 'Conversations' });
+    if (focusDeplace) conversations.focus();
+
+    await act(async () => recevoir({
+      status: 'executed', tool_name: 'autoriser_dossier_local', result: 'Accès vérifié.',
+      confirmation: { confirmation_id: 'creation', tool_name: 'creer_dossier_local', arguments: { chemin } },
+    }));
+
+    const titre = screen.getByText('Confirmer la création du dossier');
+    expect(focusDeplace ? conversations : titre).toHaveFocus();
+    expect(titre).toHaveAccessibleDescription(`Dossier : ${chemin}`);
+    expect(screen.getByRole('button', { name: 'Créer' })).not.toHaveFocus();
+    expect(confirmTool).toHaveBeenCalledTimes(1);
+  });
+
   it('affiche la destination et confirme une création Agenda', async () => {
     useToolConfirmationStore.getState().add({
       confirmation_id: 'rdv-1', conversationId: 'fil-test',
