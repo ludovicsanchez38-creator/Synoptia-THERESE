@@ -173,9 +173,12 @@ export function ConsignesDialog({ onClose }: { onClose: () => void }) {
       </div>
       <div className="flex flex-wrap justify-end gap-2 border-t border-border/50 px-4 py-3">
         <Button variant="ghost" size="md" onClick={fermer}>Fermer</Button>
-        <Button variant="primary" size="md" disabled={!vue || operation || vue.invalide || vue.mode === 'a_choisir'}
+        <Button variant="primary" size="md" disabled={!vue || vue.invalide || vue.mode === 'a_choisir'}
+          aria-disabled={operation || undefined}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           onClick={() => {
-            if (vue) void executer(() => api.saveThereseMd(brouillon, vue.revision), 'Consignes enregistrées.');
+            if (!vue || operation) return;
+            void executer(() => api.saveThereseMd(brouillon, vue.revision), 'Consignes enregistrées.');
           }}
         >
           Enregistrer

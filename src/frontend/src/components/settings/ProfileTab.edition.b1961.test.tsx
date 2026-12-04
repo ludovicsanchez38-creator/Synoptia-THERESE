@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ProfileTab, type ProfileFormData } from './ProfileTab';
+import { ConsignesDialog } from './ConsignesDialog';
 import * as api from '../../services/api';
 
 const vue = vi.hoisted(() => ({
@@ -36,4 +37,28 @@ it('B-1961 : le dialogue annonce la modification et sauvegarde le texte saisi', 
   expect(api.saveThereseMd).toHaveBeenCalledWith('# Profil modifié', 'active-1');
   fireEvent.click(within(dialogue).getByRole('button', { name: 'Fermer l’éditeur de consignes' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('garde le focus et ignore un second appui pendant l’enregistrement des consignes', async () => {
+  const sauvegarder = vi.mocked(api.saveThereseMd);
+  const reponse = { ...vue, content: 'Employer le vouvoiement.', revision: 'active-2' } as const;
+  let terminer!: (valeur: Awaited<ReturnType<typeof api.saveThereseMd>>) => void;
+  sauvegarder.mockClear().mockImplementationOnce(() => new Promise(resolve => { terminer = resolve; }));
+  render(<ConsignesDialog onClose={vi.fn()} />);
+  const champ = await screen.findByRole('textbox', { name: 'Tes consignes' });
+  fireEvent.change(champ, { target: { value: reponse.content } });
+
+  const bouton = screen.getByRole('button', { name: 'Enregistrer' });
+  bouton.focus();
+  fireEvent.click(bouton);
+  expect(bouton).toHaveAttribute('aria-disabled', 'true');
+  expect(bouton).toBeEnabled();
+  expect(bouton).toHaveFocus();
+  fireEvent.click(bouton);
+  expect(sauvegarder).toHaveBeenCalledExactlyOnceWith(reponse.content, 'active-1');
+
+  terminer({ ...reponse, mode: 'historique' });
+  expect(await screen.findByRole('status')).toHaveTextContent('Consignes enregistrées.');
+  expect(bouton).toHaveFocus();
+  expect(bouton).not.toHaveAttribute('aria-disabled', 'true');
 });
