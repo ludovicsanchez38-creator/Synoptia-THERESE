@@ -1,5 +1,6 @@
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { open } from '@tauri-apps/plugin-dialog';
 import { ToolConfirmationCard } from './ToolConfirmationCard';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { useChatStore } from '../../stores/chatStore';
@@ -10,6 +11,9 @@ vi.mock('../../services/api/chat', () => ({
     .mockResolvedValue({ status: 'executed', tool_name: 'send_email', result: 'Email envoyé' }),
 }));
 import { confirmTool } from '../../services/api/chat';
+
+vi.mock('@tauri-apps/api/path', () => ({ desktopDir: async () => '/essai/Bureau' }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 
 describe('ToolConfirmationCard (US-002)', () => {
   beforeEach(() => {
@@ -61,6 +65,34 @@ describe('ToolConfirmationCard (US-002)', () => {
     await waitFor(() =>
       expect(useToolConfirmationStore.getState().pending).toHaveLength(0)
     );
+  });
+
+  it('garde le bouton de choix focalisable pendant le sélecteur et reprend après annulation', async () => {
+    let annulerLeSelecteur!: (dossier: null) => void;
+    vi.mocked(open).mockImplementationOnce(() => new Promise(resolve => { annulerLeSelecteur = resolve; }));
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'choix-bureau', conversationId: 'fil-test',
+      tool_name: 'autoriser_dossier_local', arguments: { libelle: 'Bureau' },
+    });
+    render(<ToolConfirmationCard />);
+
+    const choisir = screen.getByRole('button', { name: 'Choisir le dossier' });
+    choisir.focus();
+    fireEvent.click(choisir);
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    expect(choisir).not.toBeDisabled();
+    expect(choisir).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(choisir);
+    expect(open).toHaveBeenCalledTimes(1);
+
+    await act(async () => annulerLeSelecteur(null));
+    expect(choisir).not.toHaveAttribute('aria-disabled');
+    expect(choisir).toHaveFocus();
+    expect(confirmTool).not.toHaveBeenCalled();
+    vi.mocked(open).mockResolvedValueOnce(null);
+    fireEvent.click(choisir);
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    expect(confirmTool).not.toHaveBeenCalled();
   });
 
   it('affiche la destination et confirme une création Agenda', async () => {
