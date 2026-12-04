@@ -20,10 +20,9 @@ async def test_sans_agenda_la_destination_annonce_mon_calendrier(db_session):
 
 @pytest.mark.asyncio
 async def test_la_lecture_sans_agenda_explique_la_creation_locale_possible(db_session):
-    from sqlalchemy import select
-
     from app.models.entities import Calendar
     from app.services.workspace_tools import execute_workspace_tool, poser_ecran
+    from sqlalchemy import select
 
     poser_ecran()
     resultat = await execute_workspace_tool("list_calendar_events", {}, db_session)
