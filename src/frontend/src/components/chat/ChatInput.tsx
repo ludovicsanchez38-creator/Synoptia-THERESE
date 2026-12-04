@@ -1016,7 +1016,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           // B-482 : avertissement de plafond (modèle hors grille, budget proche).
           useStatusStore.getState().addNotification({
             type: 'warning',
-            title: 'Plafond de jetons',
+            title: 'Limite d’utilisation',
             message: chunk.content || 'Avertissement de plafond.',
           });
         } else if (chunk.type === 'error') {

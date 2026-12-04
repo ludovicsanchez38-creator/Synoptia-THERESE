@@ -52,6 +52,27 @@ class TestCostEstimation:
 class TestTokenLimits:
     """Tests for US-ESC-03: Token limits."""
 
+    def test_la_limite_quotidienne_explique_le_seuil_et_l_heure_de_reprise(self):
+        from app.services.token_tracker import TokenLimits, TokenTracker
+
+        tracker = object.__new__(TokenTracker)
+        tracker._initialized = False
+        tracker.__init__()
+        tracker.set_limits(TokenLimits(daily_input_limit=1000))
+
+        sous_le_seuil = tracker.check_limits(799, model="claude-sonnet-4-6")
+        assert sous_le_seuil["allowed"] and not sous_le_seuil["warnings"]
+
+        avertissement = tracker.check_limits(800, model="claude-sonnet-4-6")
+        assert avertissement["allowed"]
+        assert avertissement["warnings"][0].startswith("THÉRÈSE estime")
+        assert "80 % de sa limite quotidienne" in avertissement["warnings"][0]
+
+        refus = tracker.check_limits(1000, model="claude-sonnet-4-6")
+        assert not refus["allowed"]
+        assert "limite quotidienne de THÉRÈSE" in refus["errors"][0]
+        assert "minuit, heure de Paris" in refus["errors"][0]
+
     @pytest.mark.asyncio
     async def test_get_limits_defaults(self, async_client: AsyncClient):
         """Test getting default token limits."""

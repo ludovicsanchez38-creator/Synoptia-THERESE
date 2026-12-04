@@ -43,7 +43,9 @@ test('un avertissement d’utilisation laisse le prochain envoi accessible', asy
   await envoyer.click();
   const notifications = page.getByRole('region', { name: 'Notifications' });
   const avis = notifications.getByText(avertissement);
+  const fermer = notifications.getByRole('button', { name: 'Fermer la notification : Limite d’utilisation' });
   await expect(avis).toBeVisible();
+  await expect(fermer).toBeVisible();
 
   await expect(envoyer).toBeVisible();
   await nouvelleConversation.click();
@@ -61,6 +63,6 @@ test('un avertissement d’utilisation laisse le prochain envoi accessible', asy
     .toEqual(['Décris le devis fictif.', 'Relis le montant fictif.']);
   expect(demandes[1].fil).not.toBe(demandes[0].fil);
 
-  await notifications.getByRole('button', { name: /Fermer la notification/ }).click();
+  await fermer.click();
   await expect(avis).toHaveCount(0);
 });

@@ -820,14 +820,14 @@ class TokenTracker:
 
         if daily_input_pct >= 100:
             result["errors"].append(
-                f"Limite quotidienne atteinte: {projected_daily_input:,} tokens "
-                f"(limite: {self._limits.daily_input_limit:,})"
+                "La limite quotidienne de THÉRÈSE bloque ce message. "
+                "Le compteur repart à zéro à minuit, heure de Paris."
             )
             result["allowed"] = False
         elif daily_input_pct >= self._limits.warn_at_percentage:
             result["warnings"].append(
-                f"Utilisation quotidienne: {daily_input_pct:.0f}% "
-                f"({projected_daily_input:,} / {self._limits.daily_input_limit:,} tokens)"
+                f"THÉRÈSE estime que ce message portera ton utilisation à {daily_input_pct:.0f} % "
+                "de sa limite quotidienne."
             )
 
         # Check monthly budget
