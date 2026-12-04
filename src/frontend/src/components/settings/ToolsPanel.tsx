@@ -307,18 +307,24 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
   const [addingServer, setAddingServer] = useState(false);
 
   const actualisation = useRef<AbortController | null>(null);
-  const refreshStatus = useCallback(async () => {
+  const refreshStatus = useCallback(async (relireCatalogue = false) => {
     actualisation.current?.abort();
     const controleur = new AbortController();
     actualisation.current = controleur;
-    const [liste, bilan] = await Promise.allSettled([
+    const [liste, bilan, catalogue] = await Promise.allSettled([
       api.listMCPServers(controleur.signal),
       api.getMCPStatus(controleur.signal),
+      relireCatalogue ? api.listMCPPresets(controleur.signal) : null,
     ]);
     if (controleur.signal.aborted) return;
     actualisation.current = null;
     setServeursLisibles(liste.status === 'fulfilled');
     setStatus(bilan.status === 'fulfilled' ? bilan.value : null);
+    if (relireCatalogue) {
+      const entrees = catalogue.status === 'fulfilled' ? catalogue.value : null;
+      setCatalogueLisible(entrees !== null);
+      setPresets(entrees ?? []);
+    }
     if (liste.status === 'fulfilled') {
       setServers((precedents) => {
         const parId = new Map(precedents.map((serveur) => [serveur.id, serveur]));
@@ -331,24 +337,20 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     }
   }, []);
 
-  const surveiller = !loading && servers.some((s) => s.status === 'starting' || s.status === 'running');
+  const surveiller = !loading && (!serveursLisibles || !catalogueLisible
+    || servers.some((s) => s.status === 'starting' || s.status === 'running'));
   useEffect(() => {
     if (!surveiller) return;
     const intervalle = setInterval(() => {
-      if (!actualisation.current) void refreshStatus();
+      if (!actualisation.current) void refreshStatus(!catalogueLisible);
     }, 3000);
     return () => clearInterval(intervalle);
-  }, [surveiller, refreshStatus]);
+  }, [surveiller, catalogueLisible, refreshStatus]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [presetsData] = await Promise.allSettled([
-        api.listMCPPresets(),
-        refreshStatus(),
-      ]);
-      setCatalogueLisible(presetsData.status === 'fulfilled');
-      setPresets(presetsData.status === 'fulfilled' ? presetsData.value : []);
+      await refreshStatus(true);
 
       // BUG-083 : vérifier les prérequis système en parallèle
       try {

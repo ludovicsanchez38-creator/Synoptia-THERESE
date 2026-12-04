@@ -159,8 +159,8 @@ export async function getMCPStatus(signal?: AbortSignal): Promise<MCPStatus> {
 }
 
 // MCP Presets
-export async function listMCPPresets(): Promise<MCPPreset[]> {
-  return request<MCPPreset[]>('/api/mcp/presets');
+export async function listMCPPresets(signal?: AbortSignal): Promise<MCPPreset[]> {
+  return request<MCPPreset[]>('/api/mcp/presets', { signal });
 }
 
 // BUG-083 : Verification des prerequis systeme (npx, python, etc.)

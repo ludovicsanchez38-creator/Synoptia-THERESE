@@ -2,7 +2,7 @@
  * La fiche relit l'état individuel pendant le démarrage et le fonctionnement.
  * Elle doit retirer un accès devenu indisponible sur place.
  */
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
@@ -167,5 +167,56 @@ describe('ToolsPanel - j89-connecteurs-006, reprise de la vérification du dossi
 
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(api.lireAccesFichiers).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ToolsPanel - j89-connecteurs-007, reprise de la lecture des installations', () => {
+  const fichiers = { ...serveur('running'), name: 'Mes documents', args: ['serveur-fichiers', '/fictif/Documents'] };
+  const préréglage = {
+    id: 'filesystem', name: 'Fichiers', command: 'npx',
+    args: ['serveur-fichiers', '{WORKING_DIRECTORY}'],
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    api.listMCPServers.mockReset();
+    api.listMCPPresets.mockReset();
+    api.lireAccesFichiers.mockReset().mockResolvedValue({ etat: 'verifie', dossier: '/fictif/Documents' });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('retrouve Fichiers et vérifie son accès après une ouverture pendant la coupure', async () => {
+    api.listMCPServers.mockRejectedValueOnce(new Error('Moteur indisponible')).mockResolvedValue([fichiers]);
+    api.listMCPPresets.mockRejectedValueOnce(new Error('Moteur indisponible')).mockResolvedValue([préréglage]);
+
+    await act(async () => { render(<ToolsPanel onError={vi.fn()} />); });
+    const fiche = within(screen.getByRole('region', { name: 'Fichiers' }));
+    expect(fiche.getByText('Impossible de vérifier les connecteurs installés.')).toBeInTheDocument();
+    expect(api.lireAccesFichiers).not.toHaveBeenCalled();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(fiche.getByText('Mes documents')).toBeInTheDocument();
+    expect(fiche.getByText('Actif', { exact: true })).toBeInTheDocument();
+    expect(fiche.getByText('Dossier autorisé par le connecteur · /fictif/Documents')).toBeInTheDocument();
+    expect(api.listMCPPresets).toHaveBeenCalledTimes(2);
+  });
+
+  it('retrouve le catalogue même si les installations déjà lues sont toutes arrêtées', async () => {
+    api.listMCPServers.mockResolvedValue([{ ...fichiers, status: 'stopped' }]);
+    api.listMCPPresets.mockRejectedValueOnce(new Error('Catalogue indisponible')).mockResolvedValue([préréglage]);
+
+    await act(async () => { render(<ToolsPanel onError={vi.fn()} />); });
+    const fiche = within(screen.getByRole('region', { name: 'Fichiers' }));
+    expect(fiche.getByText('Impossible d’identifier Fichiers sans le catalogue.')).toBeInTheDocument();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(fiche.getByText('Mes documents')).toBeInTheDocument();
+    expect(fiche.getByText('Arrêté')).toBeInTheDocument();
+    expect(fiche.getByText('Accès indisponible')).toBeInTheDocument();
+    expect(api.lireAccesFichiers).not.toHaveBeenCalled();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(api.listMCPPresets).toHaveBeenCalledTimes(2);
+    expect(api.listMCPServers).toHaveBeenCalledTimes(2);
   });
 });
