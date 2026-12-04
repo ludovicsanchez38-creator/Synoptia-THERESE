@@ -96,3 +96,50 @@ async def test_purge_garde_le_fichier_exterieur_mais_ecarte_durablement_son_text
     assert reload_therese_md() is None
     assert exterieur.read_text(encoding="utf-8") == "Consignes hors du profil"
     assert all(not (profil / nom).exists() for nom in (HISTORIQUE, NOUVEAU, ETAT))
+
+
+@pytest.mark.asyncio
+async def test_restauration_en_echec_ne_modifie_pas_le_choix_de_repli(profil, client, monkeypatch):
+    from app.services.consignes import SANS_REPLI
+
+    personnel = profil.parent / HISTORIQUE
+    personnel.write_bytes(b"Consignes du compte")
+    sauvegardes = profil / "backups"
+    sauvegardes.mkdir()
+    with tarfile.open(sauvegardes / "autre-profil.tar.gz", "w:gz") as archive:
+        manifeste = json.dumps({"version": 1, "repli_consignes_ferme": True}).encode()
+        membre = tarfile.TarInfo(data.MANIFESTE_SAUVEGARDE)
+        membre.size = len(manifeste)
+        archive.addfile(membre, io.BytesIO(manifeste))
+    assert load_therese_md() == "Consignes du compte"
+
+    def verification_impossible():
+        raise RuntimeError("Échec fictif après l’extraction")
+
+    monkeypatch.setattr(data, "_verify_restored_db", verification_impossible)
+    resultat = await client.post("/api/data/restore/autre-profil?confirm=true")
+    assert resultat.status_code == 500, resultat.text
+    assert "Données restaurées à l'état précédent" in resultat.text
+    assert not (profil / SANS_REPLI).exists()
+    assert not (profil / HISTORIQUE).exists()
+    personnel.write_bytes(b"Consignes personnelles retouchees")
+    assert load_therese_md() == "Consignes personnelles retouchees"
+
+
+@pytest.mark.asyncio
+async def test_archive_d_un_profil_purge_ferme_le_repli_apres_restauration_reussie(profil, client):
+    from app.services.consignes import SANS_REPLI
+
+    assert (await client.delete("/api/data/all?confirm=true")).status_code == 200
+    sauvegarde = await client.post("/api/data/backup", json={"password": PHRASE})
+    assert sauvegarde.status_code == 200, sauvegarde.text
+
+    # Simule l'installation destinataire de cette archive sur un autre compte.
+    (profil / SANS_REPLI).rename(profil.parent / "marqueur-profil-source")
+    (profil.parent / HISTORIQUE).write_bytes(b"Consignes du compte destinataire")
+    assert load_therese_md() == "Consignes du compte destinataire"
+    nom = sauvegarde.json()["backup_name"]
+    restauration = await client.post(f"/api/data/restore/{nom}?confirm=true", json={"password": PHRASE})
+    assert restauration.status_code == 200, restauration.text
+    assert (profil / SANS_REPLI).is_file()
+    assert load_therese_md() is None

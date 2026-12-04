@@ -79,6 +79,7 @@ from app.services.consignes import (
     ecrire_atomiquement,
     entrees_sauvegardees,
     purger_consignes,
+    repli_autorise,
     verrou_consignes,
 )
 from app.services.crm_utils import etiquettes_ecartees, etiquettes_lues
@@ -1527,6 +1528,7 @@ ROLES_IMPORTABLES = frozenset({"user", "assistant"})
 ELEMENTS_CONSIGNES = (*FICHIERS_CONSIGNES, DOSSIER_HISTORIQUE)
 ELEMENTS_COUVERTS = ("projects", "invoices", "commands", *ELEMENTS_CONSIGNES)
 MANIFESTE_SAUVEGARDE = ".manifeste-sauvegarde.json"
+REPLI_CONSIGNES_FERME = "repli_consignes_ferme"
 
 # B-1497 : les seules entrées de premier niveau qu'une sauvegarde écrit
 # (_create_archive, plus le manifeste et les compagnons WAL). Les anciennes
@@ -1534,21 +1536,25 @@ MANIFESTE_SAUVEGARDE = ".manifeste-sauvegarde.json"
 NOMS_D_ARCHIVE = frozenset({
     "therese.db", "therese.db-wal", "therese.db-shm", "qdrant", "images",
     "outputs", "mcp_servers.json", "export_profile.json", ".encryption_key",
-    ".encryption_salt", "projects", "invoices", "commands", *ELEMENTS_CONSIGNES, SANS_REPLI,
+    ".encryption_salt", "projects", "invoices", "commands", *ELEMENTS_CONSIGNES,
     MANIFESTE_SAUVEGARDE,
 })
 
 
-def elements_couverts(tar: Any) -> set[str]:
-    """Les éléments de ELEMENTS_COUVERTS que le manifeste de `tar` déclare."""
+def _lire_manifeste(tar: Any) -> dict[str, Any]:
     try:
         membre = tar.getmember(MANIFESTE_SAUVEGARDE)
         flux = tar.extractfile(membre)
         manifeste = json.loads(flux.read().decode("utf-8")) if flux else {}
     except (KeyError, ValueError, OSError):
-        return set()
-    declares = manifeste.get("couverts", []) if isinstance(manifeste, dict) else []
-    return {nom for nom in declares if nom in ELEMENTS_COUVERTS}
+        return {}
+    return manifeste if isinstance(manifeste, dict) else {}
+
+
+def elements_couverts(tar: Any) -> set[str]:
+    """Les éléments de ELEMENTS_COUVERTS que le manifeste de `tar` déclare."""
+    declares = _lire_manifeste(tar).get("couverts", [])
+    return {nom for nom in declares if nom in ELEMENTS_COUVERTS} if isinstance(declares, list) else set()
 
 
 def _vider_les_elements_couverts(data_dir: Path, couverts: set[str]) -> None:
@@ -1562,7 +1568,7 @@ def _vider_les_elements_couverts(data_dir: Path, couverts: set[str]) -> None:
             cible.unlink(missing_ok=True)
 
 
-def _create_archive(archive_path) -> list[str]:
+def _create_archive(archive_path, *, inclure_repli: bool = True) -> list[str]:
     """Crée une archive complète : DB, index, images et fichiers Office.
 
     Revue adversariale US-014 : sans .encryption_key, le backup n'était PLUS
@@ -1619,7 +1625,7 @@ def _create_archive(archive_path) -> list[str]:
                 if src and src.exists():
                     tar.add(str(src), arcname=arcname)
                     included.append(arcname)
-            for nom, contenu in entrees_sauvegardees(data_dir):
+            for nom, contenu in entrees_sauvegardees(data_dir, inclure_repli=inclure_repli):
                 info = tarfile.TarInfo(nom)
                 info.mode = 0o600
                 info.size = len(contenu)
@@ -1627,7 +1633,11 @@ def _create_archive(archive_path) -> list[str]:
                 entree = PurePosixPath(nom).parts[0]
                 if entree not in included:
                     included.append(entree)
-            manifeste = json.dumps({"version": 1, "couverts": list(ELEMENTS_COUVERTS)}).encode("utf-8")
+            manifeste = json.dumps({
+                "version": 1,
+                "couverts": list(ELEMENTS_COUVERTS),
+                REPLI_CONSIGNES_FERME: not repli_autorise(data_dir),
+            }).encode("utf-8")
             info = tarfile.TarInfo(MANIFESTE_SAUVEGARDE)
             info.size = len(manifeste)
             tar.addfile(info, io.BytesIO(manifeste))
@@ -1727,7 +1737,7 @@ def _chemin_d_archive_attendu(dest: str | Path, nom: str) -> bool:
 def _membre_attendu(dest: str | Path, member: Any) -> bool:
     """B-1497 : fichier ou dossier sous une entrée attendue, sans remontée."""
     chemin = PurePosixPath(member.name)
-    if chemin.parts and chemin.parts[0] in (*FICHIERS_CONSIGNES, SANS_REPLI):
+    if chemin.parts and chemin.parts[0] in FICHIERS_CONSIGNES:
         if len(chemin.parts) != 1 or not member.isfile():
             return False
     if chemin.parts and chemin.parts[0] == DOSSIER_HISTORIQUE:
@@ -1831,12 +1841,6 @@ def _safe_extractall(tar, dest) -> None:
     dans le même dossier. La reprise vérifie ensuite le contenu de la preuve.
     """
     membres, liens_ignores = _membres_a_extraire(tar, dest)
-    garde_repli = any(PurePosixPath(membre.name) == PurePosixPath(SANS_REPLI) for membre in membres)
-    if garde_repli:
-        # Garde locale monotone. Ne jamais extraire ce membre sur un fichier
-        # existant, qui pourrait avoir été remplacé par un lien dur.
-        membres = [m for m in membres if PurePosixPath(m.name) != PurePosixPath(SANS_REPLI)]
-        ecrire_atomiquement(Path(dest) / SANS_REPLI, b"")
     if liens_ignores:
         logger.warning("Restauration : %d lien(s) de la sauvegarde non restauré(s)", liens_ignores)
     try:
@@ -2298,7 +2302,7 @@ async def restore_backup(
         await close_qdrant()
 
         try:
-            safety_included = _create_archive(safety_archive)
+            safety_included = _create_archive(safety_archive, inclure_repli=False)
         except Exception as exc:
             raise HTTPException(
                 status_code=500,
@@ -2314,6 +2318,7 @@ async def restore_backup(
 
         integration_avant = invalider_integration_apres_perte_des_recus(data_dir)
         try:
+            repli_desactive_par_archive = False
             if archive.exists():
                 if not _checkpoint_db():
                     raise RuntimeError(
@@ -2327,6 +2332,7 @@ async def restore_backup(
                         for membre in tar.getmembers()
                         if membre.isfile() and PurePosixPath(membre.name).parts
                     }
+                    repli_desactive_par_archive = _lire_manifeste(tar).get(REPLI_CONSIGNES_FERME) is True
                     if HISTORIQUE in couverts | racines:
                         # Une sauvegarde de la 0.88 rétablit aussi la source active.
                         couverts.update(ELEMENTS_CONSIGNES)
@@ -2349,6 +2355,8 @@ async def restore_backup(
                     ),
                 )
             terminer_restauration()
+            if repli_desactive_par_archive:
+                ecrire_atomiquement(data_dir / SANS_REPLI, b"")
             accords_finalises = True
         except Exception as exc:
             await close_db()

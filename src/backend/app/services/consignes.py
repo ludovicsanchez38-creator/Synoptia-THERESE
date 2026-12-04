@@ -310,13 +310,16 @@ def dossier_historique_present(chemin: Path) -> bool:
     )
 
 
-def entrees_sauvegardees(dossier: Path) -> Iterator[tuple[str, bytes]]:
-    for nom in (*FICHIERS_CONSIGNES, SANS_REPLI):
+def entrees_sauvegardees(dossier: Path, *, inclure_repli: bool) -> Iterator[tuple[str, bytes]]:
+    for nom in FICHIERS_CONSIGNES:
         contenu = lire_octets(dossier / nom)
-        if nom == HISTORIQUE and contenu is None and chemins_consignes(dossier)[-1:] == [Path.home() / HISTORIQUE]:
+        if inclure_repli and nom == HISTORIQUE and contenu is None:
+            exterieur = Path.home() / HISTORIQUE
+            if chemins_consignes(dossier)[-1:] != [exterieur]:
+                continue
             # L'archive reprend les consignes utilisées par ce profil. Elle ne
             # modifie pas le fichier personnel qui a fourni le texte.
-            contenu = Version.lire(Path.home() / HISTORIQUE).octets
+            contenu = Version.lire(exterieur).octets
         if contenu is not None:
             yield nom, contenu
     historique = dossier / DOSSIER_HISTORIQUE
