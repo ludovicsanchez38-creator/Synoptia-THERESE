@@ -15,6 +15,31 @@ test.beforeEach(async ({ page, request }) => {
   await authentifierAmorcageNavigateur(page);
 });
 
+test('le bouton Fermer tient dans la palette de recherche et rend le focus', async ({ page }, testInfo) => {
+  await page.goto('/?prototype=conversation-canvas&scenario=today');
+  const recherche = page.getByRole('button', { name: /^Rechercher/ });
+  await recherche.click();
+  const palette = page.getByRole('dialog', { name: 'Rechercher une commande, une capacité ou une donnée' });
+  const champ = palette.getByRole('combobox');
+  const fermer = palette.getByRole('button', { name: 'Fermer', exact: true });
+  await expect(champ).toBeFocused();
+  await expect(palette.locator('..')).toHaveCSS('opacity', '1');
+  await page.screenshot({ path: testInfo.outputPath('palette-recherche.png') });
+
+  // Un bouton rogné par le dialogue peut rester visible au sens de Playwright.
+  const cadre = (await palette.boundingBox())!;
+  const bouton = (await fermer.boundingBox())!;
+  expect(bouton.x + bouton.width).toBeLessThan(cadre.x + cadre.width);
+
+  await champ.press('Tab');
+  await expect(fermer).toBeFocused();
+  await fermer.press('Enter');
+  await expect(recherche).toBeFocused();
+  await recherche.click();
+  await fermer.click();
+  await expect(recherche).toBeFocused();
+});
+
 test('q4 et q5 : registre livré et brouillon de relance modifiable hors ligne', async ({ page, baseURL }, testInfo) => {
   await page.goto('/?prototype=conversation-canvas&scenario=today');
   const catalogue = await ouvrirLesCompetences(page);
