@@ -1072,13 +1072,20 @@ async def execute_read_contact(
         )
 
     contacts_out = [await fiche_selon_le_contrat(c, session) for c in matches[:5]]
+    consigne = CONSIGNE_DE_LECTURE
+    if len(contacts_out) > 1:
+        consigne += (
+            " Présente chaque fiche séparément. Si la demande vise une seule personne, "
+            "distingue les fiches par leur entreprise ou une autre indication disponible, "
+            "puis demande laquelle choisir. Le même nom ne suffit pas pour suggérer une fusion."
+        )
 
     return json.dumps(
         {
             "found": True,
             "count": len(contacts_out),
             "contacts": contacts_out,
-            "consigne": CONSIGNE_DE_LECTURE,
+            "consigne": consigne,
         },
         ensure_ascii=False,
     )
