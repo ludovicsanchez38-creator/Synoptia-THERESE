@@ -208,6 +208,48 @@ it('guide la reprise après une coupure signalée par le plugin pendant le tél�
   expect(aPropos.getByRole('button', { name: 'Redémarrer THÉRÈSE' })).toBeVisible();
 });
 
+it('retrouve l’échec d’installation à la réouverture des réglages, même après avoir fermé le bandeau', async () => {
+  localStorage.setItem(clePreference, 'false');
+  doubles.installer.mockRejectedValueOnce('error decoding response body');
+
+  function ecran(afficherParametres: boolean) {
+    return (
+      <FournisseurMiseAJour>
+        <UpdateBanner />
+        {afficherParametres && <section aria-label="À propos"><AboutTab /></section>}
+      </FournisseurMiseAJour>
+    );
+  }
+
+  const { rerender } = render(ecran(true));
+  const aPropos = () => within(screen.getByRole('region', { name: 'À propos' }));
+  const message = 'Le téléchargement de la mise à jour a échoué.';
+  await verifier();
+  await act(async () => {
+    fireEvent.click(aPropos().getByRole('button', { name: 'Installer maintenant' }));
+    await vi.dynamicImportSettled();
+  });
+  expect(aPropos().getByRole('status')).toHaveTextContent(message);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Fermer le bandeau de mise à jour' }));
+  rerender(ecran(false));
+  rerender(ecran(true));
+
+  expect(screen.queryByTestId('update-banner')).not.toBeInTheDocument();
+  expect(aPropos().getByRole('status')).toHaveTextContent(message);
+  expect(aPropos().getByRole('button', { name: 'Vérifier les mises à jour' })).toBeEnabled();
+  expect(doubles.check).toHaveBeenCalledTimes(2);
+
+  doubles.check.mockRejectedValueOnce(new Error('Manifeste indisponible'));
+  await verifier();
+  expect(aPropos().getByRole('alert')).toHaveTextContent('Manifeste indisponible');
+  expect(aPropos().queryByText(message, { exact: false })).not.toBeInTheDocument();
+
+  await verifier();
+  expect(aPropos().getByRole('button', { name: 'Installer maintenant' })).toBeEnabled();
+  expect(doubles.installer).toHaveBeenCalledTimes(1);
+});
+
 it.each(['succès', 'échec'])('permet une nouvelle vérification après la commande de relance (%s)', async (issue) => {
   let terminerRelance!: () => void;
   const relance = new Promise<void>((resolve, reject) => {

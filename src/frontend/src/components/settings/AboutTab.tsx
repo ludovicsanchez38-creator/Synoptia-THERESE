@@ -208,7 +208,10 @@ export function AboutTab() {
   const platformAsset = latestRelease ? getPlatformAsset(latestRelease.assets) : null;
   const installationEnCours = ['preparing', 'downloading', 'installing', 'recovering', 'ready', 'restart-required']
     .includes(miseAJourNative.state.phase);
-  const afficherResultatNatif = resultatNatif || installationEnCours;
+  // Le fournisseur conserve l’échec quand on quitte les réglages. Une nouvelle
+  // vérification prend ensuite la priorité sur ce résultat.
+  const installationEchouee = miseAJourNative.state.phase === 'error' && updateStatus === 'idle';
+  const afficherResultatNatif = resultatNatif || installationEnCours || installationEchouee;
   const erreurAffichee = errorMsg ?? (
     !afficherResultatNatif && updateStatus === 'idle' && !version && versionIllisible ? VERSION_INCONNUE : null
   );
