@@ -15,6 +15,31 @@ test.beforeEach(async ({ page, request }) => {
   await authentifierAmorcageNavigateur(page);
 });
 
+test('le bouton Fermer tient dans la palette de recherche et rend le focus', async ({ page }, testInfo) => {
+  await page.goto('/?prototype=conversation-canvas&scenario=today');
+  const recherche = page.getByRole('button', { name: /^Rechercher/ });
+  await recherche.click();
+  const palette = page.getByRole('dialog', { name: 'Rechercher une commande, une capacité ou une donnée' });
+  const champ = palette.getByRole('combobox');
+  const fermer = palette.getByRole('button', { name: 'Fermer', exact: true });
+  await expect(champ).toBeFocused();
+  await expect(palette.locator('..')).toHaveCSS('opacity', '1');
+  await page.screenshot({ path: testInfo.outputPath('palette-recherche.png') });
+
+  // Un bouton rogné par le dialogue peut rester visible au sens de Playwright.
+  const cadre = (await palette.boundingBox())!;
+  const bouton = (await fermer.boundingBox())!;
+  expect(bouton.x + bouton.width).toBeLessThan(cadre.x + cadre.width);
+
+  await champ.press('Tab');
+  await expect(fermer).toBeFocused();
+  await fermer.press('Enter');
+  await expect(recherche).toBeFocused();
+  await recherche.click();
+  await fermer.click();
+  await expect(recherche).toBeFocused();
+});
+
 test('q4 et q5 : registre livré et brouillon de relance modifiable hors ligne', async ({ page, baseURL }, testInfo) => {
   await page.goto('/?prototype=conversation-canvas&scenario=today');
   const catalogue = await ouvrirLesCompetences(page);
@@ -99,3 +124,108 @@ test('q4 : une commande existante garde son nom, son texte et son raccourci', as
   const retrouvee = await request.get(adresse, { headers });
   expect(await retrouvee.json()).toMatchObject({ name, content, show_on_home: true });
 });
+
+test('réessayer au clavier permet de reprendre les exemples quand le registre répond', async ({ page }, testInfo) => {
+  let tentatives = 0;
+  let libererLaLecture!: () => void;
+  const lectureAutorisee = new Promise<void>((resolve) => { libererLaLecture = resolve; });
+  await page.route(`${BACKEND_URL}/api/skills/list`, async (route) => {
+    tentatives += 1;
+    if (tentatives === 3) {
+      await route.fallback();
+      return;
+    }
+    if (tentatives === 2) await lectureAutorisee;
+    await route.fulfill({ status: 503, json: { detail: 'Indisponibilité fictive du registre' } });
+  });
+
+  await page.goto('/?prototype=conversation-canvas&scenario=today');
+  const catalogue = await ouvrirLesCompetences(page);
+  const erreur = catalogue.getByRole('alert');
+  await expect(erreur).toHaveText('Les autres compétences sont indisponibles pour le moment.');
+  const reessayer = catalogue.getByRole('button', { name: 'Réessayer' });
+  await reessayer.focus();
+  await page.keyboard.press('Enter');
+  try {
+    await expect(catalogue.getByRole('status')).toHaveText('Chargement des autres compétences…');
+    await page.screenshot({ path: testInfo.outputPath('registre-en-cours.png') });
+    await expect(reessayer).toBeFocused();
+    await expect(reessayer).toBeDisabled();
+    await page.keyboard.press('Enter');
+  } finally {
+    libererLaLecture();
+  }
+  await expect(erreur).toHaveText('Les autres compétences sont indisponibles pour le moment.');
+  await expect(reessayer).toBeFocused();
+  await expect(reessayer).toBeEnabled();
+  await page.keyboard.press('Enter');
+  await expect(catalogue.getByRole('article')).toHaveCount(20);
+
+  const autres = catalogue.getByRole('group', { name: 'Autres compétences' });
+  await expect(autres).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(autres.getByRole('button', { name: 'Essayer sur un exemple' }).first()).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('registre-retrouve.png') });
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Situation fictive' })).toBeVisible();
+  expect(tentatives).toBe(3);
+});
+
+for (const profil of ['avec une commande', 'sans commande'] as const) {
+  test(`réessayer au clavier dans Mes commandes, ${profil}`, async ({ page }, testInfo) => {
+    const commande = {
+      name: 'bilan-atelier', content: 'Prépare le bilan fictif de l’atelier.', description: 'Bilan mensuel',
+    };
+    await page.goto('/?prototype=conversation-canvas&scenario=today');
+    const catalogue = await ouvrirLesCompetences(page);
+    await expect(catalogue.getByRole('article')).toHaveCount(20);
+
+    let tentatives = 0;
+    let terminerLaLecture!: () => void;
+    const lectureAutorisee = new Promise<void>((resolve) => { terminerLaLecture = resolve; });
+    await page.route(`${BACKEND_URL}/api/commands/user`, async (route) => {
+      tentatives += 1;
+      if (tentatives === 3) {
+        await route.fulfill({ json: profil === 'avec une commande' ? [commande] : [] });
+        return;
+      }
+      if (tentatives === 2) await lectureAutorisee;
+      await route.fulfill({ status: 503, json: { detail: 'Indisponibilité fictive des commandes' } });
+    });
+
+    await catalogue.getByRole('button', { name: 'Mes commandes' }).click();
+    const commandes = page.getByRole('dialog', { name: 'Mes commandes' });
+    const erreur = commandes.getByRole('alert');
+    const reessayer = commandes.getByRole('button', { name: 'Réessayer' });
+    await expect(erreur).toHaveText('Tes commandes sont indisponibles pour le moment.');
+    await reessayer.focus();
+    await page.keyboard.press('Enter');
+    try {
+      await expect(commandes.getByRole('status')).toHaveText('Chargement de tes commandes…');
+      await page.screenshot({ path: testInfo.outputPath('commandes-en-cours.png') });
+      await expect(reessayer).toBeFocused({ timeout: 2000 });
+      await expect(reessayer).toBeDisabled();
+      await page.keyboard.press('Enter');
+    } finally {
+      terminerLaLecture();
+    }
+
+    await expect(erreur).toHaveText('Tes commandes sont indisponibles pour le moment.');
+    await expect(reessayer).toBeFocused();
+    await expect(reessayer).toBeEnabled();
+    await page.keyboard.press('Enter');
+
+    const liste = commandes.getByRole('group', { name: 'Commandes enregistrées' });
+    await expect(liste).toBeFocused();
+    const suite = profil === 'avec une commande'
+      ? liste.getByRole('button', { name: /^bilan-atelier/ })
+      : commandes.getByRole('button', { name: 'Créer une commande' });
+    if (profil === 'sans commande') {
+      await expect(liste).toHaveText('Tu n’as encore enregistré aucune commande.');
+    }
+    await page.keyboard.press('Tab');
+    await expect(suite).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath('commandes-retrouvees.png') });
+    expect(tentatives).toBe(3);
+  });
+}

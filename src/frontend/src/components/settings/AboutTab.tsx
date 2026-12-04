@@ -2,7 +2,7 @@ import { PAGE_TELECHARGEMENT, PHASE_APPLICATION } from '../../lib/phaseApplicati
 import { setAutomaticUpdateChecks, useAutomaticUpdateChecks } from '../../lib/updatePreference';
 import { isTauri } from '../../lib/utils';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, type MouseEvent } from 'react';
 import { RefreshCw, Download, CheckCircle, ExternalLink, Info, MessageSquareWarning } from 'lucide-react';
 import { Alerte, Button, Carte, Etiquette } from '../ui';
 import { EtatMiseAJourNative } from '../ui/UpdateBanner';
@@ -101,6 +101,18 @@ export function AboutTab() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [versionIllisible, setVersionIllisible] = useState(false);
   const [lectureVersionEnCours, setLectureVersionEnCours] = useState(false);
+  const titreMisesAJour = useRef<HTMLHeadingElement>(null);
+  const boutonVerification = useRef<HTMLButtonElement>(null);
+  const reprendreFocus = useRef(false);
+
+  useEffect(() => {
+    if (updateStatus === 'checking' || !reprendreFocus.current) return;
+    reprendreFocus.current = false;
+    if (document.activeElement === titreMisesAJour.current) {
+      boutonVerification.current?.focus();
+    }
+  });
+
   const lectureVersion = useRef<ReturnType<typeof checkHealth> | null>(null);
   const lireVersion = useCallback(() => {
     // Le clic partage la lecture du montage ; une lecture terminée peut être retentée.
@@ -131,7 +143,12 @@ export function AboutTab() {
     };
   }, [version, lireVersion]);
 
-  async function checkForUpdates() {
+  async function checkForUpdates(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail === 0) {
+      // Le bouton devient inactif pendant la vérification.
+      titreMisesAJour.current?.focus();
+      reprendreFocus.current = true;
+    }
     let versionInstallee = version || useBackendStore.getState().version;
     setUpdateStatus('checking');
     setErrorMsg(null);
@@ -179,7 +196,9 @@ export function AboutTab() {
         setUpdateStatus('up-to-date');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur inconnue');
+      // Tauri peut transmettre un détail technique sous forme de chaîne.
+      const reprise = 'Clique sur « Vérifier les mises à jour » pour réessayer.';
+      setErrorMsg(err instanceof Error && err.message ? err.message : reprise);
       setUpdateStatus('error');
     }
   }
@@ -206,9 +225,12 @@ export function AboutTab() {
   }
 
   const platformAsset = latestRelease ? getPlatformAsset(latestRelease.assets) : null;
-  const installationEnCours = ['preparing', 'downloading', 'installing', 'ready', 'restart-required']
+  const installationEnCours = ['preparing', 'downloading', 'installing', 'recovering', 'ready', 'restarting', 'restart-required']
     .includes(miseAJourNative.state.phase);
-  const afficherResultatNatif = resultatNatif || installationEnCours;
+  // Le fournisseur conserve l’échec quand on quitte les réglages. Une nouvelle
+  // vérification prend ensuite la priorité sur ce résultat.
+  const installationEchouee = miseAJourNative.state.phase === 'error' && updateStatus === 'idle';
+  const afficherResultatNatif = resultatNatif || installationEnCours || installationEchouee;
   const erreurAffichee = errorMsg ?? (
     !afficherResultatNatif && updateStatus === 'idle' && !version && versionIllisible ? VERSION_INCONNUE : null
   );
@@ -272,13 +294,18 @@ export function AboutTab() {
 
       {/* Vérification des mises à jour */}
       <Carte as="section" className="p-5">
-        <h4 className="text-sm font-medium text-text mb-3 flex items-center gap-2">
+        <h4
+          ref={titreMisesAJour}
+          tabIndex={-1}
+          className="text-sm font-medium text-text mb-3 flex items-center gap-2 rounded-sm focus-visible:outline-ring"
+        >
           <RefreshCw className="w-4 h-4 text-accent" />
           Mises à jour
         </h4>
 
         <div className="space-y-3">
           <Button
+            ref={boutonVerification}
             variant="secondary"
             onClick={checkForUpdates}
             disabled={updateStatus === 'checking' || installationEnCours}

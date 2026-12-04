@@ -47,17 +47,30 @@ function AccesFichiers({ serveur }: { serveur: api.MCPServer }) {
   const [verification, setVerification] = useState<{ serveur: api.MCPServer; dossier: string } | null>(null);
 
   useEffect(() => {
+    if (serveur.status !== 'running') return;
     const controleur = new AbortController();
-    if (serveur.status === 'running') {
-      api.lireAccesFichiers(serveur.id, controleur.signal)
-        .then((reponse) => {
-          if (!controleur.signal.aborted && reponse.etat === 'verifie' && reponse.dossier) {
-            setVerification({ serveur, dossier: reponse.dossier });
-          }
-        })
-        .catch(() => { /* Le dossier reste à vérifier si le moteur ne répond pas. */ });
+    let reprise: ReturnType<typeof setTimeout> | undefined;
+
+    async function verifier() {
+      const reponse = await api.lireAccesFichiers(serveur.id, controleur.signal).catch(() => null);
+      if (controleur.signal.aborted) return false;
+      if (reponse?.etat === 'verifie' && reponse.dossier) {
+        setVerification({ serveur, dossier: reponse.dossier });
+      }
+      return reponse === null || reponse.etat === 'a_verifier';
     }
-    return () => controleur.abort();
+
+    // Une coupure brève ne demande pas de rouvrir la fiche. Une seule reprise
+    // évite de solliciter sans fin un connecteur dont le dossier reste invérifiable.
+    void verifier().then((aReprendre) => {
+      if (aReprendre && !controleur.signal.aborted) {
+        reprise = setTimeout(() => { void verifier(); }, 3000);
+      }
+    });
+    return () => {
+      controleur.abort();
+      clearTimeout(reprise);
+    };
   }, [serveur]);
 
   return <p className="text-xs text-text-muted [overflow-wrap:anywhere]">
@@ -79,6 +92,7 @@ interface PresetCategoryProps {
   icon: React.ReactNode;
   presets: api.MCPPreset[];
   servers: api.MCPServer[];
+  serveursLisibles: boolean;
   installingPreset: string | null;
   onInstall: (presetId: string) => void;
   defaultCollapsed?: boolean;
@@ -90,6 +104,7 @@ function PresetCategory({
   icon,
   presets,
   servers,
+  serveursLisibles,
   installingPreset,
   onInstall,
   defaultCollapsed = false,
@@ -140,12 +155,13 @@ function PresetCategory({
             <div className="grid grid-cols-2 gap-2">
               {presets.map((preset) => {
                 const correspondants = servers.filter((s) => correspondAuCatalogue(s, preset));
-                const runningServer = correspondants.some((s) => s.status === 'running');
+                const runningServer = serveursLisibles && correspondants.some((s) => s.status === 'running');
                 const isInstalled = correspondants.length > 0;
-                const isStarting = correspondants.some((s) => s.status === 'starting');
-                const statutInstalle = isStarting
-                  ? 'Installé : démarrage en cours'
-                  : 'Installé mais inactif : à démarrer depuis les connecteurs';
+                const isStarting = serveursLisibles && correspondants.some((s) => s.status === 'starting');
+                const statutInstalle = !serveursLisibles
+                  ? 'Installé : état à vérifier'
+                  : isStarting ? 'Installé : démarrage en cours'
+                    : 'Installé mais inactif : à démarrer depuis les connecteurs';
                 const isInstalling = installingPreset === preset.id;
                 // B-1193 : le risque se lit avant le clic qui installe et démarre.
                 const risqueSignale = (preset.risk_level === 'high' || preset.risk_level === 'medium') && Boolean(preset.risk_warning);
@@ -290,51 +306,51 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
   });
   const [addingServer, setAddingServer] = useState(false);
 
-  // Load data
-  const pollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const stopPolling = useCallback(() => {
-    if (pollingIntervalRef.current !== null) {
-      clearInterval(pollingIntervalRef.current);
-      pollingIntervalRef.current = null;
+  const actualisation = useRef<AbortController | null>(null);
+  const refreshStatus = useCallback(async (relireCatalogue = false) => {
+    actualisation.current?.abort();
+    const controleur = new AbortController();
+    actualisation.current = controleur;
+    const [liste, bilan, catalogue] = await Promise.allSettled([
+      api.listMCPServers(controleur.signal),
+      api.getMCPStatus(controleur.signal),
+      relireCatalogue ? api.listMCPPresets(controleur.signal) : null,
+    ]);
+    if (controleur.signal.aborted) return;
+    actualisation.current = null;
+    setServeursLisibles(liste.status === 'fulfilled');
+    setStatus(bilan.status === 'fulfilled' ? bilan.value : null);
+    if (relireCatalogue) {
+      const entrees = catalogue.status === 'fulfilled' ? catalogue.value : null;
+      setCatalogueLisible(entrees !== null);
+      setPresets(entrees ?? []);
+    }
+    if (liste.status === 'fulfilled') {
+      setServers((precedents) => {
+        const parId = new Map(precedents.map((serveur) => [serveur.id, serveur]));
+        // Garder les fiches identiques pour préserver leurs vérifications de dossier en cours.
+        return liste.value.map((serveur) => {
+          const precedent = parId.get(serveur.id);
+          return precedent && JSON.stringify(precedent) === JSON.stringify(serveur) ? precedent : serveur;
+        });
+      });
     }
   }, []);
 
-  // BUG-mcp-timeout : polling automatique quand un serveur est en état "starting"
-  // Arrêt automatique dès que tous les serveurs sont running/error/stopped.
+  const surveiller = !loading && (!serveursLisibles || !catalogueLisible
+    || servers.some((s) => s.status === 'starting' || s.status === 'running'));
   useEffect(() => {
-    const hasStarting = servers.some((s) => s.status === 'starting');
-    if (hasStarting) {
-      if (pollingIntervalRef.current === null) {
-        pollingIntervalRef.current = setInterval(() => {
-          refreshStatus();
-        }, 3000);
-      }
-    } else {
-      stopPolling();
-    }
-    return stopPolling;
-   
-  }, [servers, stopPolling]);
+    if (!surveiller) return;
+    const intervalle = setInterval(() => {
+      if (!actualisation.current) void refreshStatus(!catalogueLisible);
+    }, 3000);
+    return () => clearInterval(intervalle);
+  }, [surveiller, catalogueLisible, refreshStatus]);
 
-  useEffect(() => {
-    loadData();
-    return stopPolling; // Cleanup au démontage
-  }, [stopPolling]);
-
-  async function loadData() {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [serversData, presetsData, statusData] = await Promise.allSettled([
-        api.listMCPServers(),
-        api.listMCPPresets(),
-        api.getMCPStatus(),
-      ]);
-      setServeursLisibles(serversData.status === 'fulfilled');
-      setCatalogueLisible(presetsData.status === 'fulfilled');
-      setServers(serversData.status === 'fulfilled' ? serversData.value : []);
-      setPresets(presetsData.status === 'fulfilled' ? presetsData.value : []);
-      setStatus(statusData.status === 'fulfilled' ? statusData.value : null);
+      await refreshStatus(true);
 
       // BUG-083 : vérifier les prérequis système en parallèle
       try {
@@ -346,7 +362,12 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    void loadData();
+    return () => actualisation.current?.abort();
+  }, [loadData]);
 
   async function handleStartServer(serverId: string) {
     try {
@@ -508,20 +529,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     }
   }
 
-  async function refreshStatus() {
-    try {
-      // B-875 : le scrutin d'un serveur « starting » relit aussi la liste,
-      // sinon la condition d'arrêt ne devenait jamais fausse et la carte
-      // restait « démarrage » à vie.
-      const [statusData, serversData] = await Promise.all([api.getMCPStatus(), api.listMCPServers()]);
-      setStatus(statusData);
-      setServers(serversData);
-    } catch {
-      // Ignore
-    }
-  }
-
-  function getStatusBadge(serverStatus: api.MCPServerStatus) {
+  function getStatusBadge(serverStatus: api.MCPServerStatus | null) {
     switch (serverStatus) {
       case 'running':
         return (
@@ -541,10 +549,11 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
             Erreur
           </span>
         );
-      default:
+      case 'stopped':
+      case null:
         return (
           <span className="px-2 py-0.5 rounded-sm text-xs font-medium bg-border/50 text-text-muted">
-            Arrêté
+            {serverStatus === 'stopped' ? 'Arrêté' : 'État à vérifier'}
           </span>
         );
     }
@@ -560,6 +569,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
 
   const installations = servers.map((serveur) => ({
     serveur,
+    etat: serveursLisibles ? serveur.status : null,
     preset: presets.find((entree) => correspondAuCatalogue(serveur, entree)),
   }));
   const groupes = [
@@ -578,7 +588,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
           </div>
           <div>
             <h3 className="font-semibold text-text">Connecteurs supplémentaires</h3>
-            {status && <p className="text-xs text-text-muted">
+            {serveursLisibles && status && <p className="text-xs text-text-muted">
               {status.running_servers} actif(s) sur {status.total_servers} ·{' '}
               {status.total_tools || 0} outil{status.total_tools === 1 ? '' : 's'} disponible{status.total_tools === 1 ? '' : 's'}
             </p>}
@@ -711,6 +721,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                     icon={CATEGORY_ICONS[cat]}
                     presets={grouped[cat]}
                     servers={servers}
+                    serveursLisibles={serveursLisibles}
                     installingPreset={installingPreset}
                     onInstall={handleInstallPreset}
                     defaultCollapsed={cat === 'avance' && !filter}
@@ -734,7 +745,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                   : 'Aucun connecteur Fichiers identifié. Retrouve-le dans le catalogue.'}
               </p>
             )}
-            {groupe.map(({ serveur: server }) => (
+            {groupe.map(({ serveur: server, etat }) => (
               <div
                 key={server.id}
                 className="bg-background/40 rounded-md border border-border/30 overflow-hidden"
@@ -749,29 +760,30 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                     onClick={() => setExpandedServer(expandedServer === server.id ? null : server.id)}
                   >
                     <div className={`h-2 w-2 shrink-0 rounded-full ${
-                      server.status === 'running' ? 'bg-success-fill animate-pulse' :
-                      server.status === 'starting' ? 'bg-warning-fill animate-pulse' :
-                      server.status === 'error' ? 'bg-error-fill' : 'bg-border'
+                      etat === 'running' ? 'bg-success-fill animate-pulse' :
+                      etat === 'starting' ? 'bg-warning-fill animate-pulse' :
+                      etat === 'error' ? 'bg-error-fill' : 'bg-border'
                     }`} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="min-w-0 text-sm font-medium text-text [overflow-wrap:anywhere]">{server.name}</span>
-                        {getStatusBadge(server.status)}
+                        {getStatusBadge(etat)}
                       </div>
-                      {id === 'fichiers' ? <AccesFichiers serveur={server} /> : (
+                      {etat !== null && id === 'fichiers' ? <AccesFichiers serveur={server} /> : (
                         <p className="text-xs text-text-muted">
-                          {server.status === 'running' ? 'Droits à vérifier dans le service d’origine' : 'Accès indisponible'}
+                          {etat === null ? 'Accès à vérifier'
+                            : etat === 'running' ? 'Droits à vérifier dans le service d’origine' : 'Accès indisponible'}
                         </p>
                       )}
                     </div>
                   </button>
 
                   <div className="flex items-center gap-2">
-                    <span className="whitespace-nowrap text-xs text-text-muted">
+                    {etat !== null && <span className="whitespace-nowrap text-xs text-text-muted">
                       {server.tools.length} outil{server.tools.length !== 1 ? 's' : ''}
-                    </span>
+                    </span>}
                     {/* Quick delete button for error servers */}
-                    {server.status === 'error' && (
+                    {etat === 'error' && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -816,7 +828,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                     >
                       <div className="p-3 space-y-3">
                         {/* Error message */}
-                        {server.error && (
+                        {etat === 'error' && server.error && (
                           <div className="flex items-center gap-2 px-3 py-2 bg-[var(--color-error-tint)] border border-error/40 rounded-md">
                             <AlertCircle className="w-4 h-4 text-error shrink-0" />
                             <span className="text-xs text-error">{server.error}</span>
@@ -824,34 +836,29 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                         )}
 
                         {/* Actions */}
-                        <div className="flex items-center gap-2">
-                          {server.status === 'running' ? (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleStopServer(server.id)}
-                              >
-                                <Square className="w-4 h-4 mr-2" />
-                                Arrêter
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleRestartServer(server.id)}
-                              >
-                                <RefreshCw className="w-4 h-4 mr-2" />
-                                Redémarrer
-                              </Button>
-                            </>
-                          ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {etat !== null && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => etat === 'running'
+                                ? handleStopServer(server.id)
+                                : handleStartServer(server.id)}
+                            >
+                              {etat === 'running'
+                                ? <><Square className="w-4 h-4 mr-2" />Arrêter</>
+                                : <><Play className="w-4 h-4 mr-2" />Démarrer</>}
+                            </Button>
+                          )}
+                          {etat === 'running' && (
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={() => handleStartServer(server.id)}
+                              onClick={() => handleRestartServer(server.id)}
                             >
-                              <Play className="w-4 h-4 mr-2" />
-                              Démarrer
+                              <RefreshCw className="w-4 h-4 mr-2" />
+                              Redémarrer
                             </Button>
                           )}
                           <Button
@@ -876,7 +883,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                         </details>
 
                         {/* Tools list */}
-                        {server.tools.length > 0 && (
+                        {etat !== null && server.tools.length > 0 && (
                           <div>
                             <p className="text-xs text-text-muted mb-2">Outils disponibles :</p>
                             <div className="space-y-1">

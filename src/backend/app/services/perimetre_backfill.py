@@ -20,12 +20,13 @@ rattachement ne doit pas devenir visible dans tous les projets. Il reste
 consultable dans les recherches non cloisonnées, et récupérable — rien n'est
 détruit.
 """
+import asyncio
 import logging
 
 from app.models.entities import Contact, FileMetadata, Project
-from app.services.qdrant import get_qdrant_service
+from app.services.qdrant import SCOPE_BROUILLON, QdrantService, get_qdrant_service
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import col, select
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,37 @@ logger = logging.getLogger(__name__)
 #: Volontairement distinct de `global` : il exclut des recherches cloisonnées
 #: sans prétendre que le document appartient à tout le monde.
 SCOPE_INCLASSABLE = "legacy_unclassified"
+
+
+async def reclasser_pieces_provisoires(session: AsyncSession, qdrant: QdrantService) -> int:
+    """Reprend les brouillons qui avaient reçu une portée générale."""
+    from app.services.indexation import _verrou_de_chemin
+
+    resultat = await session.execute(select(col(FileMetadata.id), col(FileMetadata.path)).where(
+        FileMetadata.scope == "global", FileMetadata.scope_provisoire.is_(True),
+    ))
+    a_reclasser = resultat.all()
+    await session.commit()
+    reclasses = 0
+    for identifiant, chemin in a_reclasser:
+        # L’envoi ou une indexation volontaire peut avoir fixé le périmètre
+        # depuis cette première lecture. Vérifier sous leur verrou commun.
+        async with _verrou_de_chemin(chemin), session.begin():
+            fichier = await session.get(FileMetadata, identifiant, populate_existing=True)
+            if fichier is None or not fichier.scope_provisoire or fichier.scope != "global":
+                continue
+            try:
+                await asyncio.to_thread(
+                    qdrant.definir_perimetre_entite, identifiant, SCOPE_BROUILLON, None,
+                )
+            except Exception:
+                # La ligne reste exclue des recherches et sera reprise au démarrage suivant.
+                logger.warning("Reclassement d’une pièce provisoire différé", exc_info=True)
+                continue
+            fichier.scope = SCOPE_BROUILLON
+            fichier.scope_id = None
+            reclasses += 1
+    return reclasses
 
 
 async def reclasser_payloads_sans_perimetre(session: AsyncSession) -> int:

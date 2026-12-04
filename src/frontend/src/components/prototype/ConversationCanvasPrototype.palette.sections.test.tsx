@@ -99,4 +99,22 @@ describe('B-244 - un en-tête de section porte un nom, pas un compte', () => {
     expect(options.length, 'aucune option : la mesure serait vide').toBeGreaterThan(0);
     expect(annonce).toBe(`${options.length} résultat${options.length > 1 ? 's' : ''}`);
   });
+
+  it('rouvre la recherche au premier Ctrl+K après avoir quitté Compétences pendant le fondu de la palette', () => {
+    render(<ConversationCanvasPrototype />);
+    const rechercher = screen.getByRole('button', { name: /^Rechercher(Ctrl\+K|⌘K)$/ });
+    rechercher.focus();
+    fireEvent.keyDown(rechercher, { key: 'k', ctrlKey: true });
+    const palette = screen.getByRole('dialog', { name: 'Rechercher une commande, une capacité ou une donnée' });
+    const champ = within(palette).getByRole('combobox');
+    fireEvent.change(champ, { target: { value: 'compétences' } });
+    fireEvent.keyDown(champ, { key: 'Enter' });
+    const catalogue = screen.getByRole('dialog', { name: 'Compétences' });
+    expect(palette).toBeInTheDocument();
+
+    fireEvent.keyDown(catalogue, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Compétences' })).not.toBeInTheDocument();
+    fireEvent.keyDown(rechercher, { key: 'k', ctrlKey: true });
+    expect(screen.getByRole('combobox')).toHaveFocus();
+  });
 });

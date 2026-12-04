@@ -257,8 +257,8 @@ export async function handleEmailOAuthCallback(state: string, code: string): Pro
   return response.json();
 }
 
-export async function getEmailAuthStatus(): Promise<{ connected: boolean; accounts: EmailAccount[] }> {
-  const response = await apiFetch(`${API_BASE}/api/email/auth/status`);
+export async function getEmailAuthStatus(signal?: AbortSignal): Promise<{ connected: boolean; accounts: EmailAccount[] }> {
+  const response = await apiFetch(`${API_BASE}/api/email/auth/status`, { signal });
   if (!response.ok) throw new Error('Impossible de lire l’état de connexion des comptes');
   return response.json();
 }

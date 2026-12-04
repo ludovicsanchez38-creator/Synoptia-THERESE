@@ -7,6 +7,7 @@ import { disableStorageKey, persistenceIsDisabled, registerPendingDiscard } from
 import { request } from '../services/api/core';
 
 const CLE = 'therese-chat';
+const TAILLE_LOT_REPRISE = 500; // Limite par requête de /api/chat/cache-migration.
 let sauvegardeActive = false;
 let migration: Promise<void> | null = null;
 let lecturesEnCours = 0;
@@ -25,6 +26,20 @@ export function aUnBrouillonLocal(conversationId: string): boolean {
   } catch {
     return false;
   }
+}
+
+async function envoyerReprise(conversations: unknown[], signal?: AbortSignal): Promise<void> {
+  let debut = 0;
+  do {
+    if (persistenceIsDisabled() || signal?.aborted) {
+      throw new DOMException('Sauvegarde annulée.', 'AbortError');
+    }
+    const lot = conversations.slice(debut, debut + TAILLE_LOT_REPRISE);
+    await request('/api/chat/cache-migration', {
+      method: 'POST', signal, body: JSON.stringify({ conversations: lot }),
+    });
+    debut += TAILLE_LOT_REPRISE;
+  } while (debut < conversations.length);
 }
 
 /** Une réponse du serveur actualise le store sans redevenir une écriture. */
@@ -48,7 +63,7 @@ export function migrerCacheChat(): Promise<void> {
     const ancien = JSON.parse(brut);
     const conversations = ancien?.state?.conversations;
     if (!Array.isArray(conversations)) throw new Error('Cache du chat illisible ; il reste conservé.');
-    await request('/api/chat/cache-migration', { method: 'POST', body: JSON.stringify({ conversations }) });
+    await envoyerReprise(conversations);
     // Acquittement SQL obtenu. Aucune instance différée ne peut réécrire la clé.
     localStorage.removeItem(CLE);
   })().finally(() => { migration = null; });
@@ -67,7 +82,7 @@ export function createChatStorage(): Storage {
   });
   const flush = async () => {
     timer = null;
-    if (!pending || !sauvegardeActive || persistenceIsDisabled()) return;
+    if (!pending || !sauvegardeActive || persistenceIsDisabled() || controller) return;
     const valeur = pending;
     const state = JSON.parse(valeur).state;
     // Un flux vivant est déjà persisté par le serveur (texte partiel compris).
@@ -75,7 +90,7 @@ export function createChatStorage(): Storage {
     if (state.isStreaming) return;
     try {
       controller = new AbortController();
-      await request('/api/chat/cache-migration', { method: 'POST', signal: controller.signal, body: JSON.stringify({ conversations: state.conversations }) });
+      await envoyerReprise(state.conversations, controller.signal);
       if (pending === valeur) pending = null;
     } catch (erreur) {
       if (!persistenceIsDisabled() && typeof window !== 'undefined') window.dispatchEvent(
@@ -85,6 +100,7 @@ export function createChatStorage(): Storage {
       );
     } finally {
       controller = null;
+      if (pending && pending !== valeur && !timer) timer = setTimeout(() => { void flush(); }, 400);
     }
   };
   return {
@@ -101,7 +117,7 @@ export function createChatStorage(): Storage {
       // sauvegarde déjà en attente (y compris après un refus du serveur).
       if (lecturesEnCours > 0) return;
       if (modifie) pending = value;
-      if (pending && !timer) timer = setTimeout(() => { void flush(); }, 400);
+      if (pending && !timer && !controller) timer = setTimeout(() => { void flush(); }, 400);
     },
     removeItem: key => { pending = null; if (timer) clearTimeout(timer); timer = null; localStorage.removeItem(key); },
     clear: () => { pending = null; if (timer) clearTimeout(timer); timer = null; },

@@ -42,9 +42,10 @@ async def list_files(
     offset: int = Query(default=0, ge=0),
     session: AsyncSession = Depends(get_session),
 ):
-    """List all indexed files."""
+    """Liste les documents dont le périmètre a été confirmé."""
     result = await session.execute(
         select(FileMetadata)
+        .where(FileMetadata.scope_provisoire.is_(False))
         .order_by(FileMetadata.indexed_at.desc())
         .offset(offset)
         .limit(limit)
@@ -287,12 +288,10 @@ async def index_file(
     ce qui est le bon défaut pour l'explorateur de fichiers.
     """
     scope, scope_id = "global", None
-    # Le provisoire est demandé explicitement par l'appelant (le composeur du
-    # chat quand sa conversation n'existe pas encore côté backend). L'absence de
-    # conversation ne suffit pas : l'explorateur est dans ce cas et son
-    # périmètre est voulu.
+    # Le composeur demande un périmètre provisoire jusqu'à l'envoi. L'explorateur
+    # ne donne ni indicateur ni conversation : son périmètre général est voulu.
     perimetre_provisoire = request.perimetre_provisoire
-    if request.conversation_id:
+    if request.conversation_id and not perimetre_provisoire:
         from app.routers.chat import perimetre_de_piece_jointe
 
         async with get_session_context() as session:

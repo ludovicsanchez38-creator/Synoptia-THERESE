@@ -1,7 +1,5 @@
-import { useEffect, useState } from 'react';
-
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
-import { listCalendars, type Calendar } from '../../services/api/calendar';
+import { listCalendars } from '../../services/api/calendar';
 import { useCRMStore } from '../../stores/crmStore';
 import { useNavigationStore, type AppView } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';
@@ -9,28 +7,21 @@ import { Button } from '../ui/Button';
 import { CalDAVSection } from './CalDAVSection';
 import { EmailAccountsSection } from './EmailAccountsSection';
 import { FicheConnecteur } from './FicheConnecteur';
+import { useLectureProfil } from './useLectureProfil';
 
 function ouvrirService(vue: AppView) {
   usePanelStore.getState().closeSettings();
   useNavigationStore.getState().setView(vue);
 }
 
-export function ConnecteursServices({ ouvrirAgendas }: { ouvrirAgendas: boolean }) {
-  const [agendas, setAgendas] = useState<Calendar[] | null>(null);
-  const [illisible, setIllisible] = useState(false);
+async function lireAgendasExternes(signal: AbortSignal) {
+  // Lecture du profil uniquement. L’Agenda garde ses vérifications fournisseur.
+  const calendriers = await listCalendars(undefined, { createDefault: false, signal });
+  return calendriers.filter((calendrier) => calendrier.provider !== 'local');
+}
 
-  useEffect(() => {
-    let actif = true;
-    // Lecture du profil uniquement. L’Agenda garde ses vérifications fournisseur.
-    listCalendars(undefined, { createDefault: false })
-      .then((calendriers) => {
-        if (actif) setAgendas(calendriers.filter((calendrier) => calendrier.provider !== 'local'));
-      })
-      .catch(() => {
-        if (actif) setIllisible(true);
-      });
-    return () => { actif = false; };
-  }, []);
+export function ConnecteursServices({ ouvrirAgendas }: { ouvrirAgendas: boolean }) {
+  const agendas = useLectureProfil(lireAgendasExternes);
 
   function ouvrirConnexionAgenda(service: 'gmail' | 'microsoft') {
     demanderLaConnexionEmail(service);
@@ -47,7 +38,7 @@ export function ConnecteursServices({ ouvrirAgendas }: { ouvrirAgendas: boolean 
       <EmailAccountsSection />
       <FicheConnecteur nom="Agenda">
         <p className="text-sm text-text-muted">Consulter et gérer les rendez-vous de tes calendriers externes.</p>
-        {illisible ? <p className="text-xs text-text-muted">Impossible de lire les agendas enregistrés.</p>
+        {agendas === 'illisible' ? <p className="text-xs text-text-muted">Impossible de lire les agendas enregistrés.</p>
           : agendas === null ? <p role="status" className="text-xs text-text-muted">Lecture des agendas…</p>
           : agendas.length > 0 ? (
             <ul className="space-y-1 text-xs text-text-muted">

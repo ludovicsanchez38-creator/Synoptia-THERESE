@@ -73,8 +73,8 @@ export interface ToolCallResult {
 }
 
 // MCP Servers
-export async function listMCPServers(): Promise<MCPServer[]> {
-  return request<MCPServer[]>('/api/mcp/servers');
+export async function listMCPServers(signal?: AbortSignal): Promise<MCPServer[]> {
+  return request<MCPServer[]>('/api/mcp/servers', { signal });
 }
 
 export async function createMCPServer(server: MCPServerCreate): Promise<MCPServer> {
@@ -154,13 +154,13 @@ export async function callMCPTool(
 }
 
 // MCP Status
-export async function getMCPStatus(): Promise<MCPStatus> {
-  return request<MCPStatus>('/api/mcp/status');
+export async function getMCPStatus(signal?: AbortSignal): Promise<MCPStatus> {
+  return request<MCPStatus>('/api/mcp/status', { signal });
 }
 
 // MCP Presets
-export async function listMCPPresets(): Promise<MCPPreset[]> {
-  return request<MCPPreset[]>('/api/mcp/presets');
+export async function listMCPPresets(signal?: AbortSignal): Promise<MCPPreset[]> {
+  return request<MCPPreset[]>('/api/mcp/presets', { signal });
 }
 
 // BUG-083 : Verification des prerequis systeme (npx, python, etc.)

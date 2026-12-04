@@ -61,9 +61,11 @@ async def test_tache_apres_usage_d_une_fiche_sans_document(client, monkeypatch, 
         if meme_conversation:
             payload["conversation_id"] = conv
         ev = evenements(await client.post("/api/chat/send", json=payload))
-        carte_conf = next(e["confirmation"] for e in ev if e.get("type") == "confirmation_required")
-        conf = await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte_conf["confirmation_id"],
-                                                                  "approved": True})
+        carte_conf = next(e for e in ev if e.get("type") == "confirmation_required")
+        conf = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": carte_conf["confirmation"]["confirmation_id"], "approved": True,
+            "conversation_id": carte_conf["conversation_id"],
+        })
         assert conf.json().get("status") == "executed", conf.json()
 
 
@@ -122,8 +124,9 @@ async def _creer_tache(client, monkeypatch, http_transport, conversation_id, ret
         carte = next(e["confirmation"] for e in evenements(r) if e.get("type") == "confirmation_required")
         if retirer_avant_confirmation:
             enregistrer_accord("documents", "openai", False, "3", [])
-        conf = await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte["confirmation_id"],
-                                                                  "approved": True})
+        conf = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": carte["confirmation_id"], "approved": True, "conversation_id": conversation_id,
+        })
         return conf.json()
 
 

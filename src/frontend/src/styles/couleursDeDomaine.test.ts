@@ -241,7 +241,6 @@ describe('lot 5 : plus une seule couleur brute', () => {
     const DETTE_INLINE = [
       "components/ui/UpdateBanner.tsx : background: 'rgba(34, 211, 238, 0.2)'",
       "components/ui/UpdateBanner.tsx : background: 'rgba(34, 211, 238, 0.2)'",
-      "components/ui/UpdateBanner.tsx : background: 'rgba(34, 211, 238, 0.2)'",
       "components/ui/UpdateBanner.tsx : background: state.phase === 'error' ? 'rgba(225, 29, 141, 0.15)'",
       "components/ui/UpdateBanner.tsx : borderColor: state.phase === 'error' ? 'rgba(225, 29, 141, 0.3)'",
     ];

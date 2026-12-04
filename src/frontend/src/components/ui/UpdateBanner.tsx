@@ -1,6 +1,6 @@
 import { PAGE_TELECHARGEMENT } from '../../lib/phaseApplication';
 import { useAutomaticUpdateChecks } from '../../lib/updatePreference';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEventHandler } from 'react';
 import { CheckCircle, Download, RefreshCw, X } from 'lucide-react';
 import { useMiseAJourNative, type ControleMiseAJourNative } from '../../hooks/useMiseAJourNative';
 import { sanitizeErrorMessage } from '../../lib/sanitizeError';
@@ -10,7 +10,7 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const STARTUP_DELAY_MS = 5_000;
 
 /** Bandeau discret qui vérifie les mises à jour en arrière-plan. */
-export function UpdateBanner() {
+export function UpdateBanner({ surFermetureAuClavier }: { surFermetureAuClavier?: () => void }) {
   const controle = useMiseAJourNative();
   const { verifier } = controle;
   const [dismissed, setDismissed] = useState(false);
@@ -34,34 +34,50 @@ export function UpdateBanner() {
   }, [verifier, automatic]);
 
   if (dismissed) return null;
-  return <EtatMiseAJourNative controle={controle} onFermer={() => setDismissed(true)} />;
+  return (
+    <EtatMiseAJourNative
+      controle={controle}
+      onFermer={(event) => {
+        setDismissed(true);
+        // Une activation au clavier déclenche un clic sans compteur de clics.
+        if (event.detail === 0) surFermetureAuClavier?.();
+      }}
+    />
+  );
 }
 
 interface EtatMiseAJourNativeProps {
   controle: ControleMiseAJourNative;
   dansParametres?: boolean;
-  onFermer?: () => void;
+  onFermer?: MouseEventHandler<HTMLButtonElement>;
 }
 
 export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer }: EtatMiseAJourNativeProps) {
   const { state, installer, redemarrer } = controle;
-  if (state.phase === 'idle') return null;
-  if (state.phase === 'up-to-date') {
-    return dansParametres ? (
-      <div role="status" className="flex items-center gap-2 text-sm text-success bg-[var(--color-success-tint)] rounded-md px-3 py-2">
-        <CheckCircle className="w-4 h-4" />
-        THÉRÈSE est à jour
-      </div>
-    ) : null;
-  }
+  const statut = useRef<HTMLDivElement>(null);
+  const [garderResultatAuClavier, setGarderResultatAuClavier] = useState(false);
+  const estAJour = state.phase === 'up-to-date';
+  const redemarrageEnCours = state.phase === 'restarting';
+  const redemarrageRefuse = state.phase === 'restart-required';
+  const afficherFermeture = Boolean(onFermer) && !estAJour && state.phase !== 'preparing' && state.phase !== 'downloading';
+  if (state.phase === 'idle' || (estAJour && !dansParametres && !garderResultatAuClavier)) return null;
 
   return (
     <div
+      ref={statut}
       role="status"
       aria-live="polite"
+      tabIndex={-1}
+      onBlur={(event) => {
+        if (event.target === event.currentTarget) setGarderResultatAuClavier(false);
+      }}
       data-testid={dansParametres ? undefined : 'update-banner'}
-      className={`relative flex items-center justify-center gap-3 px-4 py-2 text-sm${dansParametres ? ' flex-wrap rounded-md' : ''}`}
-      style={{
+      className={estAJour
+        ? 'flex items-center gap-2 text-sm text-success bg-[var(--color-success-tint)] rounded-md px-3 py-2 focus-visible:-outline-offset-2'
+        : `relative flex items-center justify-center gap-3 py-2 text-sm focus-visible:-outline-offset-2 ${
+          afficherFermeture ? 'pl-4 pr-12' : 'px-4'
+        }${afficherFermeture || dansParametres ? ' flex-wrap' : ''}${dansParametres ? ' rounded-md' : ''}`}
+      style={estAJour ? undefined : {
         background: state.phase === 'error'
           ? 'rgba(225, 29, 141, 0.15)'
           : 'rgba(34, 211, 238, 0.1)',
@@ -72,6 +88,12 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
       }}
     >
       {/* Contenu selon la phase */}
+      {estAJour && (
+        <>
+          <CheckCircle className="w-4 h-4" />
+          THÉRÈSE est à jour
+        </>
+      )}
       {state.phase === 'manual' && (
         <>
           <span className="text-text">
@@ -102,7 +124,14 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
               : <>Nouvelle version <strong className="text-accent-cyan-ink">{state.version}</strong> disponible</>}
           </span>
           <button
-            onClick={() => installer(state.version)}
+            onClick={(event) => {
+              if (event.detail === 0) {
+                // Le bouton disparaît dès la préparation. Le statut reste en place.
+                statut.current?.focus({ preventScroll: true });
+                setGarderResultatAuClavier(true);
+              }
+              void installer(state.version);
+            }}
             data-testid={dansParametres ? undefined : 'update-install-btn'}
             className="ml-2 px-3 py-1 rounded-md text-sm font-medium transition-colors"
             style={{
@@ -145,44 +174,26 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
         </>
       )}
 
-      {state.phase === 'ready' && (
-        <>
-          <RefreshCw size={16} className="text-accent-cyan-ink shrink-0" />
-          <span className="text-text">
-            Mise à jour <strong className="text-accent-cyan-ink">v{state.version}</strong> prête
-          </span>
-          <button
-            onClick={() => redemarrer(state.version)}
-            data-testid={dansParametres ? undefined : 'update-restart-btn'}
-            className="ml-2 px-3 py-1 rounded-md text-sm font-medium transition-colors"
-            style={{
-              background: 'rgba(34, 211, 238, 0.2)',
-              color: 'var(--color-accent)',
-              border: '1px solid rgba(34, 211, 238, 0.3)',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'rgba(34, 211, 238, 0.3)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'rgba(34, 211, 238, 0.2)';
-            }}
-          >
-            Redémarrer THÉRÈSE
-          </button>
-        </>
+      {state.phase === 'recovering' && (
+        <span className="text-text">Mise à jour interrompue. Relance du moteur de THÉRÈSE…</span>
       )}
 
-      {state.phase === 'restart-required' && (
+      {(state.phase === 'ready' || redemarrageEnCours || redemarrageRefuse) && (
         <>
-          <RefreshCw size={16} className="text-accent-cyan-ink shrink-0" />
+          <RefreshCw size={16} className={`text-accent-cyan-ink shrink-0${redemarrageEnCours ? ' animate-spin' : ''}`} />
           <span className="text-text">
-            Mise à jour <strong className="text-accent-cyan-ink">v{state.version}</strong> installée.
-            {' '}Ferme et rouvre THÉRÈSE pour l'appliquer.
+            {redemarrageEnCours ? 'Redémarrage de THÉRÈSE…' : (
+              <>
+                Mise à jour <strong className="text-accent-cyan-ink">v{state.version}</strong>
+                {redemarrageRefuse ? ' installée. Ferme et rouvre THÉRÈSE pour l’appliquer.' : ' prête'}
+              </>
+            )}
           </span>
           <button
             onClick={() => redemarrer(state.version)}
-            data-testid={dansParametres ? undefined : 'update-restart-retry-btn'}
-            className="ml-2 px-3 py-1 rounded-md text-sm font-medium transition-colors"
+            aria-disabled={redemarrageEnCours || undefined}
+            data-testid={dansParametres ? undefined : redemarrageRefuse ? 'update-restart-retry-btn' : 'update-restart-btn'}
+            className="ml-2 px-3 py-1 rounded-md text-sm font-medium transition-colors aria-disabled:cursor-default aria-disabled:opacity-50"
             style={{
               background: 'rgba(34, 211, 238, 0.2)',
               color: 'var(--color-accent)',
@@ -195,7 +206,7 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
               e.currentTarget.style.background = 'rgba(34, 211, 238, 0.2)';
             }}
           >
-            Réessayer
+            {redemarrageRefuse ? 'Réessayer' : 'Redémarrer THÉRÈSE'}
           </button>
         </>
       )}
@@ -206,9 +217,9 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
         </>
       )}
 
-      {/* Bouton fermer (sauf pendant le telechargement) */}
-      {onFermer && state.phase !== 'preparing' && state.phase !== 'downloading' && (
+      {afficherFermeture && (
         <button
+          type="button"
           onClick={onFermer}
           className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-sm text-text-muted hover:text-text transition-colors"
           aria-label="Fermer le bandeau de mise à jour"

@@ -62,8 +62,11 @@ async def _tache(client, conv=None):
     if conv:
         payload["conversation_id"] = conv
     r = await client.post("/api/chat/send", json=payload)
-    carte = next(e["confirmation"] for e in evenements(r) if e.get("type") == "confirmation_required")
-    conf = await client.post("/api/chat/confirm-tool", json={"confirmation_id": carte["confirmation_id"], "approved": True})
+    proposition = next(e for e in evenements(r) if e.get("type") == "confirmation_required")
+    carte = proposition["confirmation"]
+    conf = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte["confirmation_id"], "approved": True, "conversation_id": proposition["conversation_id"],
+    })
     return carte["arguments"].get("_provenance_documents"), conf.json()
 
 

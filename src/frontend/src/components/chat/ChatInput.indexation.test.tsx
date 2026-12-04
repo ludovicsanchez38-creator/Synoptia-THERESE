@@ -104,15 +104,39 @@ describe('ChatInput - indexation des pièces jointes', () => {
     useChatStore.setState({ conversations: [], currentConversationId: null, isStreaming: false });
   });
 
-  it('transmet un signal d’annulation à l’indexation', async () => {
+  it('indexe la pièce du brouillon provisoirement avec un signal d’annulation', async () => {
     apiMocks.indexFile.mockImplementation(() => new Promise(() => {}));
     render(<ChatInput />);
     await joindreFichier();
 
     expect(apiMocks.indexFile).toHaveBeenCalledTimes(1);
+    expect(apiMocks.indexFile).toHaveBeenCalledWith(
+      FICHIER.path, expect.any(AbortSignal), undefined, true,
+    );
     const signal = apiMocks.indexFile.mock.calls[0][1] as AbortSignal | undefined;
     expect(signal).toBeInstanceOf(AbortSignal);
     expect(signal?.aborted).toBe(false);
+  });
+
+  it('D27 : une pièce prête puis retirée reste provisoire dans un fil enregistré', async () => {
+    const id = useChatStore.getState().createConversation();
+    useChatStore.setState((state) => ({
+      conversations: state.conversations.map((fil) => (
+        fil.id === id ? { ...fil, synced: true } : fil
+      )),
+    }));
+    apiMocks.indexFile.mockResolvedValue({ chunk_count: 1 });
+    render(<ChatInput />);
+    await joindreFichier();
+
+    expect(await screen.findByText('Prêt')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Retirer rapport.pdf'));
+
+    expect(screen.queryByText('Prêt')).not.toBeInTheDocument();
+    expect(apiMocks.indexFile).toHaveBeenCalledExactlyOnceWith(
+      FICHIER.path, expect.any(AbortSignal), undefined, true,
+    );
+    expect(apiMocks.streamMessage).not.toHaveBeenCalled();
   });
 
   it('retirer la pièce jointe interrompt réellement l’indexation en cours', async () => {

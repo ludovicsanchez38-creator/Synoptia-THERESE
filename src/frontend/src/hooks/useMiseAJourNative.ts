@@ -11,7 +11,9 @@ type UpdateState =
   | { phase: 'preparing' }
   | { phase: 'downloading'; version: string; progress: number }
   | { phase: 'installing'; version: string }
+  | { phase: 'recovering' }
   | { phase: 'ready'; version: string }
+  | { phase: 'restarting'; version: string }
   | { phase: 'restart-required'; version: string }
   | { phase: 'error'; message: string };
 
@@ -42,6 +44,7 @@ async function systemeInstallationAutomatique(): Promise<SystemeMiseAJour | null
 export function useControleMiseAJourNative() {
   const [state, setState] = useState<UpdateState>({ phase: 'idle' });
   const installationVerrouillee = useRef(false);
+  const redemarrageEnCours = useRef(false);
   const verificationNative = useRef<ReturnType<typeof checkNativeUpdate> | null>(null);
 
   const verifier = useCallback(async (automatique: boolean) => {
@@ -173,25 +176,29 @@ export function useControleMiseAJourNative() {
         probleme = 'L’installation de la mise à jour a échoué. Vérifie les droits d’accès au dossier d’installation.';
       }
 
-      setState({ phase: 'error', message: `${probleme} ${reprise}` });
-
       // Revue 0.40.1 (F8) : le backend a été arrêté volontairement avant
       // l'installation (prepare_backend_shutdown + /api/shutdown). Si la mise
       // à jour échoue ici, la session resterait SANS moteur et sans relance
       // automatique - on le relance explicitement (réarme aussi le watcher).
-      if (!arretDemande) return;
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('restart_backend');
-      } catch {
-        // Hors Tauri ou relance impossible : le bandeau moteur prendra le relais.
+      if (arretDemande) {
+        setState({ phase: 'recovering' });
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('restart_backend');
+        } catch {
+          // Hors Tauri ou relance impossible : le bandeau moteur prendra le relais.
+        }
       }
+      setState({ phase: 'error', message: `${probleme} ${reprise}` });
     } finally {
       if (!installationLancee) installationVerrouillee.current = false;
     }
   }, []);
 
   const redemarrer = useCallback(async (version: string) => {
+    if (redemarrageEnCours.current) return;
+    redemarrageEnCours.current = true;
+    setState({ phase: 'restarting', version });
     try {
       // Attendre un peu avant le redémarrage pour laisser le temps aux processus de finir
       await new Promise(resolve => setTimeout(resolve, 1000));
@@ -204,6 +211,7 @@ export function useControleMiseAJourNative() {
 
       // L’installation est confirmée. Proposer un redémarrage manuel
       // quand la relance par Tauri échoue.
+      redemarrageEnCours.current = false;
       setState({ phase: 'restart-required', version });
     }
   }, []);

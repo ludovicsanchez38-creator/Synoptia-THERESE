@@ -80,6 +80,41 @@ async def test_geste_dossier_choix_ecriture_puis_disque(client, profil_fictif, m
         assert not (base / "AUTRE").exists()
 
 
+async def test_nom_deja_pris_permet_de_repondre_dans_le_meme_fil(client, profil_fictif):
+    bureau = profil_fictif / "Desktop"
+    bureau.mkdir()
+    original = bureau / "TEST"
+    original.write_text("Fichier d’essai", encoding="utf-8")
+    assert (await client.post("/api/config/working-directory", json={"path": str(bureau)})).status_code == 200
+
+    async def envoyer(message, fil=None):
+        return await client.post("/api/chat/send", json={
+            "message": message, "conversation_id": fil, "stream": False, "locale_seulement": True,
+        })
+
+    premier = (await envoyer("Crée un dossier TEST sur mon bureau.")).json()
+    fil = premier["conversation_id"]
+    accord = premier["confirmations"][0]["confirmation_id"]
+    decision = {"confirmation_id": accord, "approved": True, "conversation_id": fil}
+    refus = (await client.post("/api/chat/confirm-tool", json=decision)).json()
+    assert refus["status"] == "refused"
+    assert "porte déjà ce nom" in refus["result"]
+    assert (await client.post("/api/chat/confirm-tool", json=decision)).status_code == 404
+
+    reponse = await envoyer("Ok dossier TEST-B", fil)
+    assert reponse.status_code == 200
+    carte = reponse.json()["confirmations"][0]
+    cible = bureau / "TEST-B"
+    assert carte["arguments"]["chemin"] == str(cible)
+    assert not cible.exists()
+    resultat = (await client.post("/api/chat/confirm-tool", json={
+        **decision, "confirmation_id": carte["confirmation_id"],
+    })).json()
+    assert resultat["dossier_cree"] == str(cible)
+    assert cible.is_dir()
+    assert original.read_text(encoding="utf-8") == "Fichier d’essai"
+
+
 @pytest.mark.parametrize("choix", ["autre", "domicile", "racine", "interdit-os"])
 async def test_choix_refuse_ne_donne_aucune_carte_d_ecriture(client, profil_fictif, monkeypatch, choix):
     from app.services import dossiers_du_chat

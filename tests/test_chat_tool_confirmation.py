@@ -87,7 +87,7 @@ async def test_send_email_demande_confirmation_sans_envoyer(monkeypatch):
 
     # 3. L'action est réellement en attente et consommable une fois.
     cid = payload["confirmation_id"]
-    nom, arguments, conversation_id = tool_confirmations.pop_pending(cid)
+    nom, arguments, conversation_id = tool_confirmations.pop_pending(cid, fil=confirms[0]["conversation_id"])
     assert arguments.pop('_ai_provenance')['fournisseur_modele'] == 'ollama/modele-local'
     assert (nom, arguments, conversation_id) == (
         "send_email",
@@ -299,7 +299,7 @@ async def test_send_email_mcp_namespace_non_execute_sans_confirmation(monkeypatc
     assert len(confirms) == 1
     cid = confirms[0]["confirmation"]["confirmation_id"]
     # L'action mise en attente conserve le nom MCP préfixé (routage à la confirmation).
-    assert tool_confirmations.pop_pending(cid) == (
+    assert tool_confirmations.pop_pending(cid, fil=confirms[0]["conversation_id"]) == (
         "therese__send_email",
         {"to": "x@y.fr", "subject": "S", "body": "B", "_provenance_documents": "sans_document"},
         # 0.56 : la conversation voyage avec l'action (cloison agenda).

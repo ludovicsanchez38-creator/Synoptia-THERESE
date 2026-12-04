@@ -1378,6 +1378,7 @@ def _cloison_fichiers(
     déverserait le dossier d'un client au premier appel. Toute branche pose un
     `WHERE`, aucune ne rend la requête nue.
     """
+    requete = requete.where(FileMetadata.scope_provisoire.is_(False))
     if project_only:
         if scope == "project" and scope_id:
             return requete.where(FileMetadata.scope == "project", FileMetadata.scope_id == scope_id)

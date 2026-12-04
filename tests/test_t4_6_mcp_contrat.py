@@ -97,7 +97,8 @@ async def test_refus_connecteur_confirme_reste_un_refus(client, monkeypatch, tmp
     conversation_id = fil.json()["conversation_id"]
     confirmation_id = register_pending("demo__create_directory", {"path": str(dossier)}, conversation_id)
     confirmation = await client.post(
-        "/api/chat/confirm-tool", json={"confirmation_id": confirmation_id, "approved": True},
+        "/api/chat/confirm-tool",
+        json={"confirmation_id": confirmation_id, "approved": True, "conversation_id": conversation_id},
     )
     assert confirmation.status_code == 200
     assert confirmation.json()["status"] == "refused"

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
+import { useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { CommonToolConfirmationLayer } from './components/app/CommonToolConfirmationLayer';
 import { PrototypeExternalActionConfirmationProvider } from './components/app/ExternalActionConfirmation';
@@ -50,6 +50,7 @@ function ApplicationBootstrap() {
   const [isReady, setIsReady] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [checkingOnboarding, setCheckingOnboarding] = useState(true);
+  const lienEvitement = useRef<HTMLAnchorElement>(null);
   // B-517 : un cloisonnement de profil impossible bloque le démarrage.
   const [erreurDeCloisonnement, setErreurDeCloisonnement] = useState<string | null>(null);
   const [erreurDAuthentification, setErreurDAuthentification] = useState<string | null>(null);
@@ -296,15 +297,16 @@ function ApplicationBootstrap() {
         data-theme={theme}
         data-high-contrast={highContrast ? 'true' : undefined}
       >
-        <UpdateBanner />
-        <SidecarStatusBanner />
-        {/* Skip link accessibilite (visible uniquement au focus clavier) */}
+        {/* Le lien d’évitement précède les actions des bandeaux au clavier. */}
         <a
+          ref={lienEvitement}
           href="#main-content"
           className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-3 focus:bg-accent-fill focus:text-accent-ink focus:rounded-sm"
         >
           Aller au contenu principal
         </a>
+        <UpdateBanner surFermetureAuClavier={() => lienEvitement.current?.focus({ preventScroll: true })} />
+        <SidecarStatusBanner />
         <Suspense fallback={<div className="h-screen w-screen bg-bg" />}>
           <PrototypeExternalActionConfirmationProvider>
             <ConversationCanvasPrototype />

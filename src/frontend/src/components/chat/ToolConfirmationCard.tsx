@@ -212,6 +212,7 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
   const isDocument = toolName === 'generate_document';
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
+  const choixEnCours = choisirDossier && busy === 'approve';
   const gesteLocal = choisirDossier || creerDossier;
   const libelleDossier = value(confirmation.arguments, 'libelle');
   const titreDossier = choisirDossier ? 'Autoriser ce dossier' : 'Confirmer la création du dossier';
@@ -226,6 +227,7 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
           : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`;
 
   async function handle(approved: boolean) {
+    if (busy !== null) return;
     setBusy(approved ? 'approve' : 'cancel');
     let retirerLaCarte = !choisirDossier || !approved;
     try {
@@ -242,11 +244,10 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
         dossierChoisi = selection;
         retirerLaCarte = true;
       }
-      const response = gesteLocal
-        ? await confirmTool(confirmation.confirmation_id, approved, {
-          conversation_id: confirmation.conversationId, dossier_choisi: dossierChoisi,
-        })
-        : await confirmTool(confirmation.confirmation_id, approved);
+      const response = await confirmTool(confirmation.confirmation_id, approved, {
+        conversation_id: confirmation.conversationId,
+        dossier_choisi: dossierChoisi,
+      });
       if (approved) {
         if (response.confirmation) {
           useToolConfirmationStore.getState().add({
@@ -290,7 +291,15 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
         </dl>
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : <GenericDetails confirmation={confirmation} />}
       <div className="flex gap-2">
-        <Button variant="primary" size="sm" onClick={() => void handle(true)} disabled={busy !== null}>
+        {/* Le déclencheur du sélecteur garde le focus si l’utilisateur annule. */}
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => void handle(true)}
+          disabled={busy !== null && !choixEnCours}
+          aria-disabled={choixEnCours || undefined}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        >
           {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
           {choisirDossier ? 'Choisir le dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
         </Button>

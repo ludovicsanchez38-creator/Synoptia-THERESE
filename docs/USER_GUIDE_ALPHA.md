@@ -87,6 +87,8 @@ Si la vérification du stockage indique que le dossier ne permet pas de créer d
 
 Dans **Paramètres > Profil**, ouvre **Consignes de Thérèse** pour modifier le texte utilisé dans tes conversations et le Conseil. **Détails du fichier** contient les options d’adoption du nouveau nom et de préparation du retour à la 0.88.
 
+À l’ouverture d’un ancien profil, THÉRÈSE conserve la copie locale de tes échanges jusqu’à ce que tout l’historique soit enregistré.
+
 ---
 
 ## Fonctionnalités testables
@@ -97,7 +99,9 @@ Le cœur de THÉRÈSE est une conversation avec le service d’IA de ton choix.
 
 Dans le menu d’une conversation, choisis **Exporter en Markdown** ou **Exporter en Word**, puis l’emplacement du fichier. La boîte d’enregistrement s’ouvre dans Documents.
 
-Chaque confirmation reste dans sa conversation. Si un connecteur rend un refus, vérifie son accès avant de réessayer. Pour une demande de rappel horaire, Thérèse explique qu’elle ne sait pas encore sonner et te propose une tâche avec une échéance.
+Pour confirmer ou annuler une action, retourne à la conversation qui l’a proposée. Si un connecteur rend un refus, vérifie son accès avant de réessayer. Pour une demande de rappel horaire, Thérèse explique qu’elle ne sait pas encore sonner et te propose une tâche avec une échéance.
+
+Une pièce jointe au chat reste dans son brouillon jusqu’à l’envoi. Pour la rendre retrouvable dans **Fichiers**, utilise **Indexer**.
 
 Si le chat demande un accord pour lire une note, joins la note et choisis **Autoriser et envoyer**.
 
@@ -105,7 +109,7 @@ Si THÉRÈSE bloque un enregistrement après avoir utilisé un document et que t
 
 Quand THÉRÈSE atteint sa limite quotidienne, elle bloque le message. Le compteur repart à zéro à minuit, heure de Paris. Les notifications s’affichent sous l’en-tête et laissent les boutons de navigation et le composeur accessibles.
 
-Si Thérèse ne peut pas répondre avec Ollama, ouvre **Réglages IA** et vérifie qu’Ollama fonctionne et qu’un modèle y est installé.
+Si le service d’IA choisi ne peut pas répondre, le bandeau du chat explique la cause et ouvre **Réglages IA**. Avec Ollama, vérifie qu’il fonctionne et qu’un modèle y est installé.
 
 **Exemples de services et de modèles proposés**
 
@@ -243,6 +247,8 @@ Dans **Plus d’outils**, cherche **Compétences** pour essayer une relance fict
 
 Dans **Capacités** ou **Rechercher** (`Ctrl+K` ou `⌘K`), tape **Outlook**, **Microsoft 365**, **Odoo**, **Gmail** ou **agenda** pour ouvrir la configuration correspondante.
 
+Pour quitter **Rechercher** ou **Compétences**, clique sur **Fermer** ou appuie sur Échap. Tu peux rouvrir **Rechercher** avec le même raccourci. Si une liste de **Compétences** ou de **Mes commandes** est indisponible, choisis **Réessayer**. Quand la liste revient, Tab mène au premier exemple, à la première commande ou à **Créer une commande**, selon l’écran.
+
 ---
 
 ### 5. Board de Décision (Cmd+D / Ctrl+D)
@@ -339,6 +345,10 @@ Dans **Paramètres > Connecteurs**, retrouve **Fichiers**, **Outlook**, **Agenda
 
 Si la fiche **Fichiers** indique **Accès indisponible**, ouvre ses détails et clique sur **Démarrer**. Le dossier autorisé réapparaît après vérification.
 
+Si **Dossier à vérifier** apparaît ou si le moteur local se coupe, laisse la fiche ouverte. THÉRÈSE réessaie et actualise les accès, les comptes et les agendas enregistrés quand le moteur répond de nouveau. Si le message persiste, rouvre **Connecteurs**. Dans la fiche Outlook, Tab mène de **Vérifier l’accès** à **Configurer Outlook** après un refus.
+
+Déplie la fiche d’un connecteur pour l’arrêter, le redémarrer ou demander sa suppression. Les boutons se répartissent sur plusieurs lignes dans une fenêtre étroite. Au clavier, après **Arrêter** ou **Démarrer**, continue avec Tab dans la même fiche.
+
 Dans le **Catalogue des connecteurs**, retrouve aussi les préréglages MCP. La **Configuration avancée** donne accès aux détails et à l’ajout manuel.
 
 Les préréglages npm proposés dans le catalogue utilisent chacun une version précise. Le catalogue propose 14 préréglages dans 7 catégories.
@@ -414,6 +424,8 @@ Quand tu reviens de la vue Email à la carte **Messages reçus**, la carte affic
 
 Dans **Email**, ouvre **Configurer un compte** ou **Ajouter un compte**, choisis **Microsoft 365 et Outlook.com**, saisis l’ID d’application Entra et autorise ton compte Microsoft dans le navigateur. Sélectionne ensuite ton adresse pour lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
 
+Pour une boîte IMAP, demande par exemple dans le chat « Lis les e-mails dont le sujet contient le mot moulin ». Si ton serveur refuse une recherche avec des accents, essaie un terme sans accent ou demande à afficher les messages récents.
+
 Dans le manifeste Microsoft Graph de ton application Entra, ajoute l’URI affichée par THÉRÈSE dans `publicClient.redirectUris`. Utilise ensuite l’ID d’application (client) pour connecter ou reconnecter Outlook. Si le compte Microsoft 365 de ton entreprise est géré par une autre personne, demande-lui cet identifiant.
 
 Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette commande pour parcourir les résultats suivants. En volet étroit, l’objet et les adresses continuent sur plusieurs lignes dans Outlook et IMAP.
@@ -452,6 +464,7 @@ En fenêtre étroite, l’état du moteur local peut s’afficher sous le logo T
 À l'ouverture, THÉRÈSE affiche un tableau de bord qui rassemble l'essentiel de ta journée :
 
 - **Créer un dossier sur le Bureau** ouvre la conversation. Donne le nom, choisis le Bureau si Thérèse te le demande, puis confirme le chemin avant l’écriture. Thérèse montre le dossier après l’avoir vérifié.
+- Si le nom existe déjà, donne un autre nom dans le même fil et vérifie le nouveau chemin avant de confirmer. Après avoir annulé le sélecteur au clavier, appuie de nouveau sur Entrée pour rouvrir **Choisir le dossier**.
 - **Ta journée** rassemble les rendez-vous et les éléments qui demandent ton attention, comme les factures en retard, les relances et les tâches urgentes. Clique sur une ligne pour ouvrir l’élément correspondant. Le raccourci **Agenda** ouvre le calendrier si ce module est affiché.
 - **Mise en route** affiche les étapes restantes. Si la messagerie reste à brancher, l’accueil peut proposer sa configuration séparément.
 - Dans **Conversations**, recherche un mot ou une phrase enregistrés, même si le fil est fermé. Un texte en cours se retrouve sous **Brouillon en attente**. Le premier envoi continue dans ce même fil.
@@ -503,7 +516,11 @@ Tu peux aussi ouvrir **Paramètres > À propos et mise à jour**, puis choisir *
 
 Sur une installation compatible, l’écran À propos et le bandeau proposent la même version et la même action d’installation.
 
-Si le téléchargement s’interrompt, ouvre **À propos et mise à jour**, clique sur **Vérifier les mises à jour** puis sur **Installer maintenant** quand la version est proposée.
+Si le téléchargement s’interrompt, tu peux retrouver le message dans **À propos et mise à jour**, même après avoir fermé le bandeau. Si le moteur relance la mise à jour, attends la fin de la relance. Clique ensuite sur **Vérifier les mises à jour** puis sur **Installer maintenant** quand la version est proposée. Si la vérification reste interrompue, tu peux aussi choisir le téléchargement manuel.
+
+Au clavier, Entrée sur **Vérifier les mises à jour** garde le focus dans la section puis le rend au bouton pour réessayer. Sur **Installer maintenant**, le focus suit le statut de mise à jour. Quand le redémarrage est proposé, Tab mène à **Redémarrer THÉRÈSE**. Active-le une fois et attends la réouverture. Si le redémarrage échoue, choisis **Réessayer** ou ferme et rouvre l’application.
+
+Depuis l’accueil, Tab puis Entrée mène directement au contenu principal. Dans le bandeau de mise à jour, Tab relie l’action proposée au bouton de fermeture. Après fermeture au clavier, Entrée mène au contenu principal.
 
 ![À propos avec le numéro 0.85.0 et la phase Bêta](guide-0.85/a-propos.png)
 

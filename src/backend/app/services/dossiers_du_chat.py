@@ -200,10 +200,10 @@ async def _dossier_de_travail(session: AsyncSession) -> Preference | None:
     return resultat.scalar_one_or_none()
 
 
-def _carte_ecriture(racine: Path, nom: str, fil: str) -> dict[str, Any]:
+def _carte_ecriture(racine: Path, nom: str, fil: str, *, lieu: str) -> dict[str, Any]:
     chemin = str(racine / nom)
     confirmation_id = register_pending(CREER_DOSSIER, {
-        "racine": str(racine), "nom": nom, "identite": identite_du_dossier(racine),
+        "racine": str(racine), "nom": nom, "identite": identite_du_dossier(racine), "lieu": lieu,
     }, fil)
     return {
         "confirmation_id": confirmation_id, "tool_name": CREER_DOSSIER,
@@ -233,7 +233,7 @@ async def preparer(
     try:
         nom = nom_de_dossier(texte_du_nom)
         if racine:
-            return f"Confirme la création du dossier « {nom} ».", _carte_ecriture(racine, nom, fil)
+            return f"Confirme la création du dossier « {nom} ».", _carte_ecriture(racine, nom, fil, lieu=lieu)
     except ValueError as exc:
         return f"{exc} {DEMANDE_NOM}", None
     except OSError:
@@ -266,7 +266,7 @@ async def executer(
                 "Ce dossier n’a pas pu être autorisé. Choisis le dossier demandé et vérifie les autorisations du système."
             )
         try:
-            carte = _carte_ecriture(racine, arguments["nom"], fil)
+            carte = _carte_ecriture(racine, arguments["nom"], fil, lieu=lieu)
         except OSError:
             return refus("Le dossier a changé. Redemande l’accès.")
         if pref:
@@ -287,7 +287,10 @@ async def executer(
             return refus("Le chemin a changé. Redemande sa création.")
         cible = await run_in_threadpool(creer_dossier, racine, arguments["nom"], arguments["identite"])
     except FileExistsError:
-        return refus("Un fichier ou un dossier porte déjà ce nom. Choisis un autre nom.")
+        return {
+            **refus(f"Un fichier ou un dossier porte déjà ce nom. {DEMANDE_NOM}"),
+            "_dossier_a_nommer": arguments["lieu"],
+        }
     except PermissionError:
         return refus("La création a été refusée. Vérifie que le dossier est toujours accessible en écriture.")
     except (OSError, RuntimeError, ValueError):

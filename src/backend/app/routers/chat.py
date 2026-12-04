@@ -286,9 +286,8 @@ async def _rattraper_perimetre(
     B). Le premier gagne, le second constate et ne touche à rien.
 
     L'INDEX D'ABORD, la base ensuite. L'ordre inverse annonçait un
-    périmètre que la recherche n'appliquait pas encore : en cas d'échec,
-    la base affirme le statu quo (document visible dans le périmètre
-    général), jamais une fuite nouvelle.
+    périmètre que la recherche n'appliquait pas encore. En cas d'échec,
+    la pièce reste provisoire et les recherches l’écartent.
     """
     from app.models.database import get_session_context as _ctx
     from app.services.indexation import _verrou_de_chemin
@@ -339,6 +338,8 @@ async def _get_file_context(
     scope: str = "global",
     scope_id: str | None = None,
     contexte: ContexteExecution | None = None,
+    *,
+    autoriser_indexation: bool = True,
 ) -> tuple[str | None, str | None]:
     """
     Get file content for context injection.
@@ -372,11 +373,14 @@ async def _get_file_context(
         if not text_content or not text_content.strip():
             return None, avis_sans_texte(path)
 
-        # Check if file is already indexed
-        result = await session.execute(
-            select(FileMetadata).where(FileMetadata.path == str(path))
-        )
-        existing = result.scalar_one_or_none()
+        # En cas de refus, la lecture locale permet d’expliquer l’erreur.
+        # Le brouillon garde son périmètre et aucun index n’est écrit.
+        existing = None
+        if autoriser_indexation:
+            result = await session.execute(
+                select(FileMetadata).where(FileMetadata.path == str(path))
+            )
+            existing = result.scalar_one_or_none()
 
         # BUG-165 : rattrapage du périmètre d'un fichier DÉJÀ indexé.
         #
@@ -386,15 +390,9 @@ async def _get_file_context(
         # pièce jointe déposée dans la conversation d'un client demeurait ainsi
         # globale, lisible depuis tous les autres dossiers.
         #
-        # Le rattrapage ne remonte JAMAIS un fichier : il ne touche qu'un
-        # document encore global, et seulement quand la conversation porte un
-        # périmètre. Un document indexé volontairement pour tous les dossiers
-        # depuis l'explorateur garde donc sa portée, et un document déjà
-        # rattaché à un projet ne peut pas être capté par un autre.
-        # Revue Soso : le rattrapage ne touche QUE les périmètres provisoires,
-        # ceux posés par défaut lors du pré-index parce que la conversation
-        # n'existait pas encore. Un document rendu général depuis l'explorateur,
-        # ou déjà rattaché à un projet, n'est jamais capté ni confisqué.
+        # Seul le brouillon provisoire rejoint le fil ou son projet.
+        # L’indexation explicite dans Fichiers et les rattachements existants
+        # gardent leur périmètre.
         if (
             existing and scope and scope != "global"
             and existing.scope_provisoire
@@ -416,7 +414,7 @@ async def _get_file_context(
             await session.refresh(existing)
 
         # Index if not already done
-        if not existing:
+        if autoriser_indexation and not existing:
             # 0.47 : le chemin de secours passe par le MÊME cœur que la
             # route et l'upload (verrou de chemin, invariant N1, périmètre
             # dans le payload) et par le MÊME signal - le token de SA
@@ -864,6 +862,18 @@ async def _get_memory_context(
             conversation_id=conversation_id,
         )
 
+        # Un ancien fragment peut garder une portée générale si son
+        # reclassement a été interrompu. La base fait foi sur les brouillons.
+        ids_fichiers = [
+            hit["entity_id"] for hit in results
+            if hit.get("type") == "file" and hit.get("entity_id")
+        ]
+        provisoires = set()
+        if inclure_fichiers and session is not None and ids_fichiers:
+            provisoires = set((await session.execute(select(FileMetadata.id).where(
+                col(FileMetadata.id).in_(ids_fichiers), FileMetadata.scope_provisoire.is_(True),
+            ))).scalars())
+
         # Format results into context string
         seen_files = set()  # Track seen files to avoid duplicates
         from app.services.prompt_security import get_prompt_security
@@ -883,7 +893,7 @@ async def _get_memory_context(
                 status = metadata.get("status", "")
                 bloc = f"**Projet** ({status}): {name}\n{text}"
             elif memory_type == "file":
-                if not inclure_fichiers:
+                if not inclure_fichiers or hit.get("entity_id") in provisoires:
                     continue
                 file_name = metadata.get("name", "fichier")
                 chunk_index = metadata.get("chunk_index", 0)
@@ -2523,6 +2533,8 @@ async def send_message(
         perimetre_fichiers, perimetre_fichiers_id = "conversation", conversation.id
 
 
+    accord_documents = documents_autorises(config_tour, None)
+
     # Check for file commands and add file context (0e : parité stream,
     # jamais sur un texte dérivé - le prompt produire n'est pas scanné)
     file_commands = (
@@ -2532,7 +2544,8 @@ async def send_message(
     file_errors = []
     for cmd, path in file_commands:
         file_ctx, error = await _get_file_context(
-            path, session, cmd, scope=perimetre_fichiers, scope_id=perimetre_fichiers_id
+            path, session, cmd, scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
+            autoriser_indexation=accord_documents,
         )
         if file_ctx:
             file_contexts.append(file_ctx)
@@ -2554,6 +2567,7 @@ async def send_message(
             file_ctx, error = await _get_file_context(
                 fp, session, "analyse",
                 scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
+                autoriser_indexation=accord_documents,
             )
             if file_ctx:
                 file_contexts.append(file_ctx)
@@ -2572,6 +2586,7 @@ async def send_message(
         file_ctx, error = await _get_file_context(
             fp, session, "analyse",
             scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
+            autoriser_indexation=accord_documents,
         )
         if file_ctx:
             file_contexts.append(file_ctx)
@@ -3319,6 +3334,8 @@ async def _do_stream_response(
         perimetre_fichiers, perimetre_fichiers_id = "conversation", conversation_id
 
 
+    accord_documents = documents_autorises(config_tour, None)
+
     # Check for file commands and add file context.
     # Tranche 0e Variables V4 (finding Codex 2 VÉRIFIÉ) : jamais de
     # redétection sur un texte dérivé (prompt produire) - le flag vient du
@@ -3331,6 +3348,7 @@ async def _do_stream_response(
         file_ctx, error = await _get_file_context(
             path, session, cmd, scope=perimetre_fichiers,
             scope_id=perimetre_fichiers_id, contexte=contexte,
+            autoriser_indexation=accord_documents,
         )
         if file_ctx:
             file_contexts.append(file_ctx)
@@ -3348,6 +3366,7 @@ async def _do_stream_response(
             file_ctx, error = await _get_file_context(
                 fp, session, "analyse",
                 scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
+                autoriser_indexation=accord_documents,
                 contexte=contexte,
             )
             if file_ctx:
@@ -3369,6 +3388,7 @@ async def _do_stream_response(
         file_ctx, error = await _get_file_context(
             fp, session, "analyse",
             scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
+            autoriser_indexation=accord_documents,
             contexte=contexte,
         )
         if file_ctx:
@@ -5183,8 +5203,8 @@ async def confirm_tool(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Exécute (ou annule) une action sensible (ex. send_email) après validation
-    explicite de l'utilisateur. L'action a été mise en attente par la boucle
-    d'outils, qui ne l'exécute jamais automatiquement (US-002)."""
+    explicite de l'utilisateur dans le fil d'origine. La boucle d'outils met
+    l'action en attente avant toute exécution (US-002)."""
     action = pop_pending(request.confirmation_id, fil=request.conversation_id)
     if action is None:
         raise HTTPException(
@@ -5208,11 +5228,15 @@ async def confirm_tool(
                 payload = await dossiers_du_chat.executer(
                     session, tool_name, arguments, conversation_id, request.dossier_choisi,
                 )
-                dossier_cree = payload.get("dossier_cree")
+                metadonnees = {}
+                if dossier_cree := payload.get("dossier_cree"):
+                    metadonnees["dossier_cree"] = dossier_cree
+                if lieu := payload.pop("_dossier_a_nommer", None):
+                    metadonnees["dossier_a_nommer"] = lieu
                 recu = Message(
                     conversation_id=conversation_id, role="assistant", model="action-deterministe",
                     content=payload["result"],
-                    extra_data=json.dumps({"dossier_cree": dossier_cree}) if dossier_cree else None,
+                    extra_data=json.dumps(metadonnees) if metadonnees else None,
                 )
                 if await _ecrire_reponse(session, recu, False):
                     payload["message_id"] = recu.id

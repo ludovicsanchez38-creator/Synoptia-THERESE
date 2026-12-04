@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
 import { libelleCompteEmail } from '../../lib/libelleCompteEmail';
@@ -8,12 +8,14 @@ import { usePanelStore } from '../../stores/panelStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { Button } from '../ui/Button';
 import { FicheConnecteur } from './FicheConnecteur';
+import { useLectureProfil } from './useLectureProfil';
 
 function CompteConnecteur({ compte, fournisseur = false }: { compte: EmailAccount; fournisseur?: boolean }) {
   const [etat, setEtat] = useState('Accès à vérifier');
   const [verification, setVerification] = useState(false);
 
   async function verifier() {
+    if (verification) return;
     setEtat('Vérification…');
     setVerification(true);
     try {
@@ -43,31 +45,22 @@ function CompteConnecteur({ compte, fournisseur = false }: { compte: EmailAccoun
         {fournisseur && <span className="ml-2 text-xs text-text-muted">{libelleCompteEmail(compte.provider)}</span>}
       </p>
       <p role="status" className="text-xs text-text-muted">{etat}</p>
-      <Button variant="ghost" size="sm" onClick={verifier} disabled={verification}>Vérifier l’accès</Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-disabled={verification}
+        className="aria-disabled:opacity-50 aria-disabled:cursor-wait"
+        onClick={verifier}
+      >
+        Vérifier l’accès
+      </Button>
     </li>
   );
 }
 
 export function EmailAccountsSection() {
-  const [comptes, setComptes] = useState<EmailAccount[] | null>(null);
-  const [illisible, setIllisible] = useState(false);
-
-  useEffect(() => {
-    let vivant = true;
-    getEmailAuthStatus()
-      .then((statut) => {
-        if (vivant) setComptes(statut.accounts ?? []);
-      })
-      .catch(() => {
-        if (vivant) {
-          setComptes([]);
-          setIllisible(true);
-        }
-      });
-    return () => {
-      vivant = false;
-    };
-  }, []);
+  const lecture = useLectureProfil(getEmailAuthStatus);
+  const comptes = lecture && lecture !== 'illisible' ? lecture.accounts ?? [] : null;
 
   function ouvrirConfiguration(outlook = false) {
     if (outlook) demanderLaConnexionEmail('microsoft');
@@ -79,11 +72,12 @@ export function EmailAccountsSection() {
   const autres = comptes?.filter((compte) => compte.provider !== 'microsoft');
 
   function afficherComptes(liste: EmailAccount[] | undefined, fournisseur = false) {
+    if (lecture === 'illisible') {
+      return <p className="text-sm text-text-muted">Impossible de lire les comptes pour le moment.</p>;
+    }
     if (!liste) return <p role="status" className="text-sm text-text-muted">Lecture des comptes…</p>;
     if (liste.length === 0) {
-      return <p className="text-sm text-text-muted">
-        {illisible ? 'Impossible de lire les comptes pour le moment.' : 'Aucun compte configuré.'}
-      </p>;
+      return <p className="text-sm text-text-muted">Aucun compte configuré.</p>;
     }
     return <ul className="space-y-2">
       {liste.map((compte) => <CompteConnecteur key={compte.id} compte={compte} fournisseur={fournisseur} />)}

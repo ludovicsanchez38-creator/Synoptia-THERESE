@@ -20,6 +20,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formatdate, make_msgid, parsedate_to_datetime
 from functools import cached_property
+from imaplib import IMAP4
 from typing import Any
 
 import aiosmtplib
@@ -31,8 +32,10 @@ from app.services.email.base_provider import (
     LimiteTailleCourriel,
     SendEmailRequest,
 )
+from app.services.error_handler import ErreurPourEcran
 from app.services.html_sanitizer import sanitize_html
 from imap_tools import AND, OR, MailAttachment, MailBox, MailMessage, MailMessageFlags
+from imap_tools.errors import MailboxUidsError
 from imap_tools.folder import FolderInfo
 
 logger = logging.getLogger(__name__)
@@ -304,9 +307,14 @@ class ImapSmtpProvider(EmailProvider):
         if flagged_only:
             conditions["flagged"] = True
         if query:
-            if conditions:
-                return AND(OR(subject=query, body=query), **conditions)
-            return AND(OR(subject=query, body=query))
+            champ, _, valeur = query.strip().partition(":")
+            if champ.casefold() == "subject":
+                sujet = valeur.strip()
+                if len(sujet) >= 2 and sujet[0] == sujet[-1] == '"':
+                    sujet = sujet[1:-1].strip()
+                if sujet:
+                    return AND(subject=sujet, **conditions)
+            return AND(OR(subject=query, body=query), **conditions)
         return AND(**conditions) if conditions else "ALL"
 
     def _connect_mailbox(
@@ -435,6 +443,7 @@ class ImapSmtpProvider(EmailProvider):
         if offset < 0 or max_results < 1:
             raise ValueError("Page IMAP invalide : utilise une taille positive et un décalage positif.")
         max_results = min(max_results, 250)
+        charset = "UTF-8" if query and not query.isascii() else "US-ASCII"
 
         def _sync_fetch():
             with self._connect_mailbox(
@@ -448,11 +457,19 @@ class ImapSmtpProvider(EmailProvider):
                 # La tranche est appliquée AVANT FETCH : aucune relecture des
                 # pages précédentes. Un seul FETCH groupé, uniquement les
                 # en-têtes, UID, FLAGS, RFC822.SIZE et INTERNALDATE (jamais corps/pièces).
-                all_msgs = list(mailbox.fetch(
-                    criteria, reverse=True,
-                    limit=slice(offset, offset + max_results + 1),
-                    mark_seen=False, headers_only=True, bulk=True,
-                ))
+                try:
+                    all_msgs = list(mailbox.fetch(
+                        criteria, charset=charset, reverse=True,
+                        limit=slice(offset, offset + max_results + 1),
+                        mark_seen=False, headers_only=True, bulk=True,
+                    ))
+                except (MailboxUidsError, IMAP4.error) as exc:
+                    if charset == "US-ASCII" or isinstance(exc, IMAP4.abort):
+                        raise
+                    raise ErreurPourEcran(
+                        "La recherche avec des accents a échoué sur ce serveur IMAP. "
+                        "Essaie un terme sans accent ou affiche les messages récents."
+                    ) from None
                 paginated = all_msgs[:max_results]
 
                 result = []

@@ -608,13 +608,15 @@ function CommandPalette({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
+      inert={!isPresent}
       className={`fixed inset-0 ${Z_LAYER.COMMAND_PALETTE} flex items-start justify-center bg-text/35 px-4 pt-[13vh] backdrop-blur-[3px]`}
       onClick={onClose}
     >
       <motion.div
         ref={dialogRef}
         role="dialog"
-        aria-modal="true"
+        // Dès la fermeture, le fondu ne doit plus réserver les raccourcis à la palette.
+        aria-modal={isPresent}
         // B-1375 : un nom pour ⌘K, qui dit ce qu'il parcourt.
         aria-label="Rechercher une commande, une capacité ou une donnée"
         tabIndex={-1}
@@ -624,8 +626,8 @@ function CommandPalette({
         onClick={(event) => event.stopPropagation()}
         className="w-full max-w-[570px] overflow-hidden rounded-md border border-border bg-surface shadow-lg"
       >
-        <div className="flex items-center gap-3 border-b border-border px-4 py-3.5">
-          <Search className="h-5 w-5 text-text-muted" />
+        <div className="flex items-center gap-2 border-b border-border px-3 py-3.5 sm:gap-3 sm:px-4">
+          <Search className="h-5 w-5 shrink-0 text-text-muted" />
           {/* B-278 : PAS d'`autoFocus` ici. React le pose pendant le commit,
               donc avant les effets passifs de `useDialogFocusTrap` : quand
               l'effet de capture s'exécute, le focus est déjà dans le dialogue,
@@ -646,10 +648,10 @@ function CommandPalette({
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleSearchKeyDown}
             placeholder="Chercher ou demander à Thérèse…"
-            className="flex-1 bg-transparent text-sm text-text outline-none placeholder:text-text-muted"
+            className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none placeholder:text-text-muted"
           />
-          <kbd className="rounded-sm border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text-muted">Échap</kbd>
-          <button type="button" onClick={onClose} className="rounded-sm border border-border px-2 py-1 text-sm font-semibold text-text-muted hover:text-text">Fermer</button>
+          <kbd className="hidden shrink-0 rounded-sm border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text-muted sm:inline">Échap</kbd>
+          <button type="button" onClick={onClose} className="shrink-0 rounded-sm border border-border px-2 py-1 text-sm font-semibold text-text-muted hover:text-text">Fermer</button>
         </div>
         <div id="prototype-command-results" role="listbox" aria-label="Résultats" className="max-h-[440px] overflow-y-auto p-2">
           <div className="sr-only" role="status" aria-live="polite">{optionCount} résultat{optionCount > 1 ? 's' : ''}</div>

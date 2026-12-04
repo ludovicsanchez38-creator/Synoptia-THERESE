@@ -452,11 +452,11 @@ export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean 
 export async function confirmTool(
   confirmationId: string,
   approved: boolean,
-  dossier?: { conversation_id: string; dossier_choisi?: string },
+  decision: { conversation_id: string; dossier_choisi?: string },
 ): Promise<ConfirmToolResponse> {
   const resultat = await request<ConfirmToolResponse>('/api/chat/confirm-tool', {
     method: 'POST',
-    body: JSON.stringify({ confirmation_id: confirmationId, approved, ...dossier }),
+    body: JSON.stringify({ confirmation_id: confirmationId, approved, ...decision }),
     // B-1459 : l'action confirmée peut durer (document, indexation, envoi) ;
     // le délai de 30 s annonçait un échec pendant qu'elle aboutissait.
     timeoutMs: null,

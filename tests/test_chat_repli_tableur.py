@@ -95,9 +95,14 @@ async def test_propose_le_tableur_puis_le_produit_localement(
     if premiere_reponse == SCRIPT:
         assert not appels[-1][1]
         assert "rédige directement les données en tableaux Markdown" in appels[-1][0]
+    decision = {
+        "confirmation_id": confirmation["confirmation_id"],
+        "approved": True,
+        "conversation_id": evenements[-1]["conversation_id"],
+    }
     reponse = await client.post(
         "/api/chat/confirm-tool",
-        json={"confirmation_id": confirmation["confirmation_id"], "approved": True},
+        json=decision,
     )
     assert reponse.status_code == 200
     carte, = reponse.json()["skill_files"]
@@ -116,7 +121,7 @@ async def test_propose_le_tableur_puis_le_produit_localement(
     assert len(set(sorties.glob("*.xlsx")) - avant) == 1
     deja_confirmee = await client.post(
         "/api/chat/confirm-tool",
-        json={"confirmation_id": confirmation["confirmation_id"], "approved": True},
+        json=decision,
     )
     assert deja_confirmee.status_code == 404
     assert len(set(sorties.glob("*.xlsx")) - avant) == 1

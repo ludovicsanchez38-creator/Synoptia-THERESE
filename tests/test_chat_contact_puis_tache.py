@@ -77,11 +77,15 @@ async def test_contact_puis_tache(client, monkeypatch, fournisseur, adaptateur, 
             "include_memory": False, "stream": True,
         })
         evenements = _parse_chunks(reponse.text.splitlines())
-        carte, = [e["confirmation"] for e in evenements if e["type"] == "confirmation_required"]
+        proposition, = [e for e in evenements if e["type"] == "confirmation_required"]
+        carte = proposition["confirmation"]
+        fil = proposition["conversation_id"]
         assert carte["tool_name"] == "create_contact"
         assert (await client.get("/api/memory/contacts")).json() == []
         assert (await client.get("/api/tasks/")).json() == []
-        confirmation = {"confirmation_id": carte["confirmation_id"], "approved": decision != "annuler"}
+        confirmation = {
+            "confirmation_id": carte["confirmation_id"], "approved": decision != "annuler", "conversation_id": fil,
+        }
         resultat = await client.post("/api/chat/confirm-tool", json=confirmation)
         assert resultat.status_code == 200, resultat.text
 
@@ -108,7 +112,7 @@ async def test_contact_puis_tache(client, monkeypatch, fournisseur, adaptateur, 
         assert suite["arguments"]["due_date"] == TACHE["due_date"]
         assert "lier_au_contact_en_attente" not in suite["arguments"]
         assert suite["confirmation_id"] != carte["confirmation_id"]
-        accord_tache = {"confirmation_id": suite["confirmation_id"], "approved": True}
+        accord_tache = {"confirmation_id": suite["confirmation_id"], "approved": True, "conversation_id": fil}
         assert (await client.post("/api/chat/confirm-tool", json=accord_tache)).status_code == 200
         tache, = (await client.get("/api/tasks/")).json()
         assert tache["title"] == TACHE["title"]

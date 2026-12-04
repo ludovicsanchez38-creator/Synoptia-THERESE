@@ -200,7 +200,7 @@ class TestLeCheminDeConfirmationEstCouvertAussi:
             {"summary": "Séance Martin"},
             conversation_id="conv-martin",
         )
-        action = pop_pending(identifiant)
+        action = pop_pending(identifiant, fil="conv-martin")
 
         assert action is not None
         nom, arguments, conversation_id = action

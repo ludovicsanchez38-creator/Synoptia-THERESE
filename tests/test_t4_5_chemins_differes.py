@@ -173,7 +173,7 @@ async def test_confirmation_filtre_documents_apres_retrait(
     avant = len(envois)
     dernier = await client.post(
         "/api/chat/confirm-tool",
-        json={"confirmation_id": carte["confirmation_id"], "approved": True},
+        json={"confirmation_id": carte["confirmation_id"], "approved": True, "conversation_id": conv},
     )
     assert dernier.status_code == 200
     if retrait:
