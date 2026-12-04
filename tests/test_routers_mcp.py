@@ -4,16 +4,20 @@ THERESE v2 - MCP Router Tests
 Tests for US-MCP-01 to US-MCP-10.
 """
 
+import asyncio
 import json
+import sys
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from app.routers import mcp
+from app.services import mcp_service
 from app.services.encryption import encrypt_value
 from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool, ToolCallResult
-from httpx import AsyncClient
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 
 def _unique_mcp_server(name_prefix: str = "test") -> dict:
@@ -299,6 +303,66 @@ async def test_acces_fichiers_repris_de_la_088(client, monkeypatch, tmp_path, ca
         appel.assert_not_awaited()
     else:
         appel.assert_awaited_once_with("ancien", "list_allowed_directories")
+
+
+async def test_le_repertoire_retire_l_acces_si_le_connecteur_quitte(monkeypatch, tmp_path):
+    dossier = tmp_path / "Documents"
+    dossier.mkdir()
+    temoin = tmp_path / "fichiers.py"
+    temoin.write_text(
+        """import json
+import sys
+
+for ligne in sys.stdin:
+    requete = json.loads(ligne)
+    if "id" not in requete:
+        continue
+    resultats = {
+        "initialize": {},
+        "tools/list": {"tools": [{"name": "list_allowed_directories"}]},
+        "tools/call": {"structuredContent": {"content": "Allowed directories:\\n" + sys.argv[1]}},
+    }
+    print(json.dumps({"jsonrpc": "2.0", "id": requete["id"], "result": resultats[requete["method"]]}), flush=True)
+""",
+        encoding="utf-8",
+    )
+    service = MCPService(config_path=tmp_path / "mcp_servers.json")
+    serveur = service.add_server(
+        name="Mes documents",
+        command="npx",
+        args=["-y", "@modelcontextprotocol/server-filesystem@2.4.1", str(dossier)],
+    )
+    lancer = asyncio.create_subprocess_exec
+
+    async def lancer_temoin(_commande, _option, _paquet, chemin, **options):
+        return await lancer(sys.executable, str(temoin), chemin, **options)
+
+    monkeypatch.setattr(mcp_service.asyncio, "create_subprocess_exec", lancer_temoin)
+    monkeypatch.setattr(mcp, "get_mcp_service", lambda: service)
+    app = FastAPI()
+    app.include_router(mcp.router, prefix="/api/mcp")
+    url = f"/api/mcp/servers/{serveur.id}"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        try:
+            assert (await client.post(f"{url}/start")).json()["status"] == "running"
+            assert (await client.get(f"{url}/access")).json() == {"etat": "verifie", "dossier": str(dossier.resolve())}
+
+            processus = service._processes[serveur.id]
+            processus.terminate()
+            await asyncio.wait_for(processus.wait(), timeout=5)
+            await asyncio.wait_for(service._reader_tasks[serveur.id], timeout=5)
+
+            fiche, = (await client.get("/api/mcp/servers")).json()
+            assert fiche["status"] == "error"
+            assert fiche["tools"] == []
+            assert (await client.get("/api/mcp/status")).json()["running_servers"] == 0
+            assert (await client.get(f"{url}/access")).json() == {"etat": "arrete", "dossier": None}
+
+            assert (await client.post(f"{url}/start")).json()["status"] == "running"
+            assert service._processes[serveur.id] is not processus
+            assert (await client.get(f"{url}/access")).json() == {"etat": "verifie", "dossier": str(dossier.resolve())}
+        finally:
+            await service.shutdown()
 
 
 async def test_le_repertoire_relit_un_profil_088_sans_le_reecrire(client, monkeypatch, tmp_path):
