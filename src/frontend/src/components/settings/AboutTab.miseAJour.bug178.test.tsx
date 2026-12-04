@@ -169,6 +169,37 @@ it('vérifie à la demande même si les contrôles automatiques sont désactivé
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it.each(['Installer maintenant', 'Vérifier les mises à jour'])(
+  'garde le parcours dans À propos si le contrôle périodique retire l’offre sous « %s »', async (action) => {
+    doubles.check.mockResolvedValue(null)
+      .mockResolvedValueOnce(miseAJour('0.86.1'))
+      .mockResolvedValueOnce(miseAJour('0.86.1'));
+    const aPropos = afficher();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.dynamicImportSettled();
+    });
+    await verifier();
+    const statut = aPropos.getByRole('status');
+    const bouton = aPropos.getByRole('button', { name: action });
+    act(() => bouton.focus());
+    expect(bouton).toHaveFocus();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+      await vi.dynamicImportSettled();
+    });
+
+    expect(aPropos.getByRole('status')).toBe(statut);
+    const resultat = aPropos.getByText('THÉRÈSE est à jour');
+    expect(action === 'Installer maintenant' ? resultat : bouton).toHaveFocus();
+    expect(aPropos.queryByRole('button', { name: 'Installer maintenant' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('update-banner')).not.toBeInTheDocument();
+    expect(doubles.check).toHaveBeenCalledTimes(3);
+    expect(doubles.installer).not.toHaveBeenCalled();
+  },
+);
+
 it.each([
   ['à jour', null, 'THÉRÈSE est à jour'],
   ['avec une offre', miseAJour('0.86.1'), 'Nouvelle version disponible : 0.86.1'],

@@ -67,10 +67,10 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
 
   useLayoutEffect(() => {
     // Une offre retirée peut faire disparaître le bouton qui avait le focus.
-    if (!dansParametres && estAJour && garderResultatAuClavier && document.activeElement === document.body) {
+    if (estAJour && garderResultatAuClavier && document.activeElement === document.body) {
       statut.current?.focus({ preventScroll: true });
     }
-  }, [dansParametres, estAJour, garderResultatAuClavier]);
+  }, [estAJour, garderResultatAuClavier]);
 
   if (state.phase === 'idle' || (estAJour && !dansParametres && !garderResultatAuClavier)) return null;
 
@@ -78,9 +78,7 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
     <div
       ref={statut}
       tabIndex={-1}
-      onFocus={() => {
-        if (!dansParametres) setGarderResultatAuClavier(true);
-      }}
+      onFocus={() => setGarderResultatAuClavier(true)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setGarderResultatAuClavier(false);
       }}
