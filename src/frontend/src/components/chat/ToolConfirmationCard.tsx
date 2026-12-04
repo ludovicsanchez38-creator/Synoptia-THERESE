@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import { Calendar, Check, Mail, Send, Shield, X } from 'lucide-react';
 import {
+  useConfirmationsDeLaConversation,
   useToolConfirmationStore,
   type PendingConfirmation,
 } from '../../stores/toolConfirmationStore';
@@ -12,7 +13,7 @@ import { Button } from '../ui/Button';
 import { Spinner } from '../ui/Spinner';
 
 export function ToolConfirmationCard() {
-  const pending = useToolConfirmationStore((state) => state.pending);
+  const pending = useConfirmationsDeLaConversation();
   if (pending.length === 0) return null;
   return <div className="space-y-2 px-4 py-2">{pending.map((confirmation) => <ConfirmationItem key={confirmation.confirmation_id} confirmation={confirmation} />)}</div>;
 }
@@ -222,7 +223,11 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
     try {
       const response = await confirmTool(confirmation.confirmation_id, approved);
       if (approved) {
-        if (response.confirmation) useToolConfirmationStore.getState().add(response.confirmation);
+        if (response.confirmation) {
+          useToolConfirmationStore.getState().add({
+            ...response.confirmation, conversationId: confirmation.conversationId,
+          });
+        }
         if (toolName === 'create_contact') {
           void useContactsStore.getState().fetchContacts().catch(() => undefined);
         }
@@ -232,13 +237,13 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
           content: response.result || (isCalendar ? 'Rendez-vous créé.' : isEmail ? 'Email envoyé.' : 'Action exécutée.'),
           skillFile: fichiers[0],
           skillFiles: fichiers.length > 0 ? fichiers : undefined,
-        });
+        }, confirmation.conversationId);
       }
     } catch (error) {
       addMessage({
         role: 'assistant',
         content: `Erreur lors de l’action : ${error instanceof Error ? error.message : 'inconnue'}`,
-      });
+      }, confirmation.conversationId);
     } finally {
       remove(confirmation.confirmation_id);
       setBusy(null);

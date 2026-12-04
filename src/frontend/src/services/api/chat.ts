@@ -413,7 +413,7 @@ export interface ConfirmToolResponse {
   tool_name: string;
   result?: string;
   skill_files?: MessageSkillFile[];
-  confirmation?: PendingConfirmation;
+  confirmation?: Omit<PendingConfirmation, 'conversationId'>;
 }
 
 // US-002 : valide (ou annule) une action sensible mise en attente (ex. send_email).

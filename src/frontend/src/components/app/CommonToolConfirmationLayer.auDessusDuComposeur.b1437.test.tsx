@@ -7,6 +7,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useChatStore } from '../../stores/chatStore';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { CommonToolConfirmationLayer } from './CommonToolConfirmationLayer';
 
@@ -15,6 +16,7 @@ vi.mock('../../services/api/chat', () => ({ confirmTool: vi.fn() }));
 describe('B-1437 : la carte ne recouvre pas le composeur', () => {
   let composeur: HTMLDivElement;
   beforeEach(() => {
+    useChatStore.setState({ currentConversationId: 'fil-test' });
     useToolConfirmationStore.setState({ pending: [], hauteurCalque: 0 });
     composeur = document.createElement('div');
     composeur.setAttribute('data-zone-composeur', '');
@@ -27,7 +29,7 @@ describe('B-1437 : la carte ne recouvre pas le composeur', () => {
   it('se pose 8 px au-dessus du bord haut du composeur', () => {
     render(<CommonToolConfirmationLayer />);
     act(() => {
-      useToolConfirmationStore.getState().add({ confirmation_id: 'c-1', tool_name: 'create_contact', arguments: { first_name: 'Julien' } });
+      useToolConfirmationStore.getState().add({ confirmation_id: 'c-1', conversationId: 'fil-test', tool_name: 'create_contact', arguments: { first_name: 'Julien' } });
     });
     const calque = screen.getByTestId('common-tool-confirmation-layer');
     expect(calque.style.bottom).toBe('208px');

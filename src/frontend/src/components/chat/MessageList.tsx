@@ -5,6 +5,7 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useChatStore } from '../../stores/chatStore';
 import {
   ANCRE_CALQUE_CONFIRMATION_PX,
+  useConfirmationsDeLaConversation,
   useToolConfirmationStore,
 } from '../../stores/toolConfirmationStore';
 import { useAccessibilityStore } from '../../stores/accessibilityStore';
@@ -122,7 +123,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
   // B-248 : le calque de confirmation est fixe, à la racine de l'application,
   // et recouvrait la fin du dernier message. Le fil réserve la bande qu'il
   // occupe tant qu'une action attend.
-  const confirmationsEnAttente = useToolConfirmationStore((state) => state.pending.length);
+  const confirmationsEnAttente = useConfirmationsDeLaConversation().length;
   const hauteurCalqueConfirmation = useToolConfirmationStore((state) => state.hauteurCalque);
   const announceMessages = useAccessibilityStore((s) => s.announceMessages);
   const dernierMessageVu = useRef<string | undefined>(undefined);

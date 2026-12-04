@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolConfirmationCard } from './ToolConfirmationCard';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
@@ -13,6 +13,7 @@ import { confirmTool } from '../../services/api/chat';
 
 describe('ToolConfirmationCard (US-002)', () => {
   beforeEach(() => {
+    useChatStore.setState({ currentConversationId: 'fil-test' });
     useToolConfirmationStore.setState({ pending: [] });
     vi.clearAllMocks();
   });
@@ -24,7 +25,7 @@ describe('ToolConfirmationCard (US-002)', () => {
 
   it('affiche le récap et envoie après clic sur Envoyer', async () => {
     useToolConfirmationStore.getState().add({
-      confirmation_id: 'a',
+      confirmation_id: 'a', conversationId: 'fil-test',
       tool_name: 'send_email',
       arguments: {
         to: 'x@y.fr',
@@ -48,7 +49,7 @@ describe('ToolConfirmationCard (US-002)', () => {
 
   it('annule sans exécuter quand on clique Annuler', async () => {
     useToolConfirmationStore.getState().add({
-      confirmation_id: 'b',
+      confirmation_id: 'b', conversationId: 'fil-test',
       tool_name: 'send_email',
       arguments: { to: 'z@y.fr', subject: 'S', body: 'B' },
     });
@@ -64,7 +65,7 @@ describe('ToolConfirmationCard (US-002)', () => {
 
   it('affiche la destination et confirme une création Agenda', async () => {
     useToolConfirmationStore.getState().add({
-      confirmation_id: 'rdv-1',
+      confirmation_id: 'rdv-1', conversationId: 'fil-test',
       tool_name: 'create_calendar_event',
       arguments: {
         summary: 'Point projet',
@@ -99,7 +100,7 @@ describe('ToolConfirmationCard (US-002)', () => {
       })
       .mockResolvedValueOnce({ status: 'executed', tool_name: 'create_task', result: 'Tâche créée.' });
     useToolConfirmationStore.getState().add({
-      confirmation_id: 'contact-1', tool_name: 'create_contact', arguments: { first_name: 'Jeanne' },
+      confirmation_id: 'contact-1', conversationId: 'fil-test', tool_name: 'create_contact', arguments: { first_name: 'Jeanne' },
     });
     render(<ToolConfirmationCard />);
 
@@ -115,12 +116,45 @@ describe('ToolConfirmationCard (US-002)', () => {
     expect(confirmTool).toHaveBeenNthCalledWith(2, 'tache-1', true);
   });
 
+  it('rattache le résultat et la seconde carte au fil initial après une navigation', async () => {
+    const chat = useChatStore.getState();
+    const origine = chat.createConversation();
+    const autre = chat.createConversation();
+    chat.loadConversation(origine);
+    const resultat: Awaited<ReturnType<typeof confirmTool>> = {
+      status: 'executed',
+      tool_name: 'create_contact',
+      result: 'Contact créé.',
+      confirmation: {
+        confirmation_id: 'suivi', tool_name: 'create_task', arguments: { title: 'Rappeler Iris' },
+      },
+    };
+    let terminer!: (valeur: typeof resultat) => void;
+    vi.mocked(confirmTool).mockImplementationOnce(() => new Promise(resolve => { terminer = resolve; }));
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'contact-iris', tool_name: 'create_contact', arguments: { first_name: 'Iris' },
+      conversationId: origine,
+    });
+
+    render(<ToolConfirmationCard />);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer' }));
+    act(() => chat.loadConversation(autre));
+    await act(async () => terminer(resultat));
+
+    expect(screen.queryByText('Confirmer la création de la tâche')).toBeNull();
+    const conversations = useChatStore.getState().conversations;
+    expect(conversations.find(c => c.id === autre)?.messages).toEqual([]);
+    expect(conversations.find(c => c.id === origine)?.messages.at(-1)?.content).toBe('Contact créé.');
+    act(() => chat.loadConversation(origine));
+    expect(screen.getByText('Confirmer la création de la tâche')).toBeVisible();
+  });
+
   it("n'emprunte pas le titre d'un e-mail pour un outil sortant quelconque", () => {
     // Passe 4 : web_search, create_contact, MCP. La carte ne connaissait
     // que deux formes ; tout le reste s'affichait « Confirmer l'envoi de
     // l'email » avec des champs vides. Confirmer à l'aveugle.
     useToolConfirmationStore.getState().add({
-      confirmation_id: 'web-1',
+      confirmation_id: 'web-1', conversationId: 'fil-test',
       tool_name: 'web_search',
       arguments: { query: 'adresses du dossier Martin' },
     });
@@ -134,7 +168,7 @@ describe('ToolConfirmationCard (US-002)', () => {
 
   it('montre le nom MCP et les arguments d’un outil installé', () => {
     useToolConfirmationStore.getState().add({
-      confirmation_id: 'slack-1',
+      confirmation_id: 'slack-1', conversationId: 'fil-test',
       tool_name: 'slack__post_message',
       arguments: { channel: '#general', text: 'facture client' },
     });
@@ -154,13 +188,13 @@ describe('ToolConfirmationCard (US-002)', () => {
     const ajout = vi.spyOn(useChatStore.getState(), 'addMessage');
     try {
       useToolConfirmationStore.getState().add({
-        confirmation_id: 'web-refuse', tool_name: 'web_search',
+        confirmation_id: 'web-refuse', conversationId: 'fil-test', tool_name: 'web_search',
         arguments: { query: 'Question publique' },
       });
       render(<ToolConfirmationCard />);
       fireEvent.click(screen.getByText('Confirmer'));
-      await waitFor(() => expect(ajout).toHaveBeenCalledWith(expect.objectContaining({ content: refus })));
-      expect(ajout).not.toHaveBeenCalledWith(expect.objectContaining({ content: 'Action exécutée.' }));
+      await waitFor(() => expect(ajout).toHaveBeenCalledWith(expect.objectContaining({ content: refus }), 'fil-test'));
+      expect(ajout).not.toHaveBeenCalledWith(expect.objectContaining({ content: 'Action exécutée.' }), 'fil-test');
       expect(useToolConfirmationStore.getState().pending).toHaveLength(0);
     } finally {
       ajout.mockRestore();

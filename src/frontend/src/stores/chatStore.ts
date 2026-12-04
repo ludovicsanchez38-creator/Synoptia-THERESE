@@ -109,7 +109,7 @@ interface ChatStore {
   createConversation: (ephemeral?: boolean, options?: { naviguer?: boolean }) => string;
   loadConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
-  addMessage: (message: Omit<Message, 'id' | 'timestamp'> & { id?: string }) => string;
+  addMessage: (message: Omit<Message, 'id' | 'timestamp'> & { id?: string }, conversationId?: string) => string;
   removeMessage: (id: string) => void;
   updateMessage: (id: string, content: string, meta?: Partial<Message>) => void;
   setMessageEntities: (id: string, entities: DetectedEntities) => void;
@@ -206,7 +206,7 @@ export const useChatStore = create<ChatStore>()(
         });
       },
 
-      addMessage: (message) => {
+      addMessage: (message, conversationId) => {
         const messageId = message.id || generateId();
         const newMessage: Message = {
           ...message,
@@ -218,10 +218,11 @@ export const useChatStore = create<ChatStore>()(
         };
 
         set((state) => {
-          const { currentConversationId, conversations } = state;
+          const { conversations } = state;
+          const cible = conversationId ?? state.currentConversationId;
 
           // Create conversation if none exists
-          if (!currentConversationId) {
+          if (!cible) {
             const id = generateId();
             const title =
               message.role === 'user'
@@ -246,7 +247,7 @@ export const useChatStore = create<ChatStore>()(
           // Add to existing conversation
           return {
             conversations: conversations.map((c) =>
-              c.id === currentConversationId
+              c.id === cible
                 ? {
                     ...c,
                     messages: [...c.messages, newMessage],

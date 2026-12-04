@@ -6,17 +6,21 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useChatStore } from '../../stores/chatStore';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { ToolConfirmationCard } from './ToolConfirmationCard';
 
 vi.mock('../../services/api/chat', () => ({ confirmTool: vi.fn() }));
 
 describe('B-1454 : la création d’un document se confirme en français', () => {
-  beforeEach(() => useToolConfirmationStore.setState({ pending: [] }));
+  beforeEach(() => {
+    useChatStore.setState({ currentConversationId: 'fil-test' });
+    useToolConfirmationStore.setState({ pending: [] });
+  });
 
   it('titre et détails lisibles, sans nom d’outil', () => {
     useToolConfirmationStore.getState().add({
-      confirmation_id: 'doc-1',
+      confirmation_id: 'doc-1', conversationId: 'fil-test',
       tool_name: 'generate_document',
       arguments: { format: 'pptx', content: "## Offre d'accompagnement\n- Agenda partagé" },
     });

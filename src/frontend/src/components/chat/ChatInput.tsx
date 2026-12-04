@@ -847,6 +847,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       if (conversation && !conversation.ephemeral && idCourant) {
         syncedConversationId = await assurerConversationPersistee(idCourant);
       }
+      let idDeLaCarte = syncedConversationId ?? idCourant;
 
       if (dossier && syncedConversationId !== dossier.conversationId) return;
 
@@ -890,6 +891,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             doitAdopterIdentiteServeur(idCourant, backendConversationId, dejaEnregistree)
           ) {
             updateConversationId(idCourant!, backendConversationId);
+            idDeLaCarte = backendConversationId;
           }
         }
 
@@ -990,10 +992,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             title: 'Fichier non généré',
             message: chunk.content || 'La génération du fichier a échoué.',
           });
-        } else if (chunk.type === 'confirmation_required' && chunk.confirmation) {
+        } else if (chunk.type === 'confirmation_required' && chunk.confirmation && idDeLaCarte) {
           // US-002 : action sensible (envoi d'email) en attente de validation.
           // On affiche une carte de confirmation ; rien n'est exécuté sans clic.
-          useToolConfirmationStore.getState().add(chunk.confirmation);
+          useToolConfirmationStore.getState().add({
+            ...chunk.confirmation,
+            conversationId: idDeLaCarte,
+          });
         } else if (chunk.type === 'done') {
           if (chunk.memory_used?.length || chunk.references_dossier?.length) {
             const courant = useChatStore.getState().currentConversation()?.messages.find(m => m.id === assistantMessageId);

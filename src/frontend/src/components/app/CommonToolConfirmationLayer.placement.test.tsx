@@ -25,7 +25,7 @@ import { CommonToolConfirmationLayer } from './CommonToolConfirmationLayer';
 vi.mock('../../hooks/useConversationSync', () => ({ useConversationSync: vi.fn() }));
 
 const confirmationEnAttente = {
-  confirmation_id: 'b248',
+  confirmation_id: 'b248', conversationId: 'conv-b248',
   tool_name: 'send_email',
   arguments: { to: 'client@example.fr', subject: 'Devis', body: 'Bonjour,' },
 };
