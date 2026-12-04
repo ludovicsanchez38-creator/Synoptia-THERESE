@@ -453,7 +453,10 @@ export const MessageBubble = memo(function MessageBubble({
           </div>
         )}
         {/* Markdown content - texte brut pendant le streaming pour éviter les sauts */}
-        <div ref={contenuReponse} className="prose prose-sm max-w-none text-text">
+        <div
+          ref={contenuReponse}
+          className={cn('prose prose-sm max-w-none text-text', message.gesteLocal && '[overflow-wrap:anywhere]')}
+        >
           {message.isStreaming ? (
             <div className="whitespace-pre-wrap break-words leading-relaxed text-text">
               {message.content}
