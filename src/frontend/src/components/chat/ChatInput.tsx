@@ -1317,13 +1317,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   // focus ici. Le tiroir et l'écran fermés rendent chacun le focus à leur
   // déclencheur pendant le même rendu ; cet effet passe après eux.
   // Le champ est désactivé le temps de vérifier le modèle au montage : la
-  // demande attend qu'il soit actif, et n'est servie qu'une fois.
+  // demande attend qu'il soit actif. Le champ accepte aussi les demandes locales.
   const focusServiRef = useRef(0);
   useEffect(() => {
-    if (demandeDeFocus <= focusServiRef.current || isDisabled) return;
+    if (demandeDeFocus <= focusServiRef.current || composeurBloque) return;
     focusServiRef.current = demandeDeFocus;
     textareaRef.current?.focus();
-  }, [demandeDeFocus, isDisabled]);
+  }, [demandeDeFocus, composeurBloque]);
 
   // B-1369 : le bandeau « Réponse en cours » de la coque propose cet arrêt.
   useEffect(() => inscrireArretDeLaReponse(stopStreaming), [stopStreaming]);

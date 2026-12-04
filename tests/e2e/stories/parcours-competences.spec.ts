@@ -120,10 +120,6 @@ test('q4 : une commande existante garde son nom, son texte et son raccourci', as
     expect(creation.status()).toBe(201);
   }
 
-  await page.route(`${BACKEND_URL}/api/config/llm`, async (route) => {
-    const reponse = await route.fetch();
-    await route.fulfill({ response: reponse, json: { ...await reponse.json(), available: true } });
-  });
   await page.goto('/?prototype=conversation-canvas&scenario=today');
   const catalogue = await ouvrirLesCompetences(page);
   await expect(catalogue.getByRole('button', { name: 'Créer une commande' })).toHaveCount(0);
@@ -135,9 +131,25 @@ test('q4 : une commande existante garde son nom, son texte et son raccourci', as
   await formulaire.getByRole('button', { name: 'Fermer la commande' }).click();
   await ouvrirLesCompetences(page);
   await catalogue.getByRole('button', { name: 'Mes commandes' }).click();
-  await commandes.getByRole('button', { name: /^suivi-atelier-089/ }).click();
+
+  let repondre!: () => void;
+  const reponseAutorisee = new Promise<void>((resolve) => { repondre = resolve; });
+  await page.route(`${BACKEND_URL}/api/config/llm`, async (route) => {
+    const reponse = await route.fetch();
+    await reponseAutorisee;
+    await route.fulfill({ response: reponse, json: { ...await reponse.json(), available: true } });
+  });
+  const commande = commandes.getByRole('button', { name: /^suivi-atelier-089/ });
   const message = page.getByTestId('chat-message-input');
-  await expect(message).toHaveValue(content);
+  try {
+    await commande.focus();
+    await page.keyboard.press('Enter');
+    await expect(message).toHaveValue(content);
+    await expect(message).toBeDisabled();
+  } finally {
+    repondre();
+  }
+  await expect(message).toBeFocused();
   await message.fill(`/${name}`);
   await page.getByRole('button', { name: new RegExp(name, 'i') }).click();
   await expect(message).toHaveValue(content);
