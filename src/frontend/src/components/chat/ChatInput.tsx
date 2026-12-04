@@ -1451,7 +1451,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
 
   return (
     // B-1437 : repère du bord haut du composeur, pour la carte de confirmation.
-    <div className="p-4 relative" data-zone-composeur="">
+    <div className="@container/composeur relative p-4" data-zone-composeur="">
       {/* Slash commands menu */}
       <SlashCommandsMenu
         isOpen={showSlashMenu}
@@ -1469,12 +1469,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
 
       {montrerAbsenceDeModele && (
         <div
-          className="mb-3 flex items-start gap-3 rounded-md border border-warning/35 bg-[var(--color-warning-tint)] px-4 py-3"
+          className="mb-3 grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-md
+                     border border-warning/35 bg-[var(--color-warning-tint)] px-4 py-3
+                     @min-[30rem]/composeur:grid-cols-[auto_minmax(0,1fr)_auto]"
           data-testid="chat-model-unavailable"
           role="alert"
         >
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
-          <div className="min-w-0 flex-1">
+          <AlertCircle className="mt-0.5 h-5 w-5 text-warning" />
+          <div className="min-w-0">
             {/* B-1476 : un service en ligne indisponible est un service sans
                 clé (config.py : `api_key and model`). Le nommer, dire la
                 cause, et ne conseiller Ollama que s'il est le service choisi. */}
@@ -1495,7 +1497,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
               </>
             )}
           </div>
-          <div className="relative shrink-0 self-center">
+          <div className="relative col-start-2 max-w-full justify-self-start
+                          @min-[30rem]/composeur:col-start-3 @min-[30rem]/composeur:max-w-56 @min-[30rem]/composeur:self-center">
             {/* B-1712 : conserver ce même noeud pendant la modale permet au
                 piège de focus d'y revenir après Échap. Il est seulement retiré
                 de la navigation et de l'affichage tant que les réglages sont ouverts. */}
