@@ -124,16 +124,16 @@ class TestLIndexEstRegenereQuelQueSoitLeDossierCourant:
         assert SORTIE_DU_GENERATEUR in index.read_text(encoding="utf-8")
         assert resultat.returncode == 0, resultat.stdout + resultat.stderr
         for chemin, avant in LOCKS.items():
-            assert (racine_jetable / chemin).read_text() == avant.replace("0.1.0", "9.9.9", 1)
+            assert (racine_jetable / chemin).read_text(encoding="utf-8") == avant.replace("0.1.0", "9.9.9", 1)
 
     def test_un_verrou_absent_echoue_avant_le_bump(self, racine_jetable: Path):
         (racine_jetable / "uv.lock").rename(racine_jetable / "uv.lock.absent")
         resultat = _lancer_depuis_ailleurs(racine_jetable)
         assert resultat.returncode != 0
         assert "uv.lock" in resultat.stderr
-        assert (racine_jetable / "pyproject.toml").read_text() == FICHIERS_DE_VERSION["pyproject.toml"]
+        assert (racine_jetable / "pyproject.toml").read_text(encoding="utf-8") == FICHIERS_DE_VERSION["pyproject.toml"]
         cargo = "src/frontend/src-tauri/Cargo.lock"
-        assert (racine_jetable / cargo).read_text() == LOCKS[cargo]
+        assert (racine_jetable / cargo).read_text(encoding="utf-8") == LOCKS[cargo]
 
     def test_un_generateur_absent_fait_echouer_bruyamment(self, racine_jetable: Path):
         """« S'exécute ou échoue bruyamment » : un saut silencieux est ce qui a
