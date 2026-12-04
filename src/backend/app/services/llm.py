@@ -254,9 +254,13 @@ def chemins_de_recherche_therese_md() -> list[Path]:
     une fuite d'isolation.
     """
     from app.config import settings
+    from app.services.consignes import HISTORIQUE, repli_autorise
 
-    base = settings.data_dir or (Path.home() / ".therese")
-    return [Path(base) / "THERESE.md", Path.home() / "THERESE.md"]
+    base = Path(settings.data_dir or (Path.home() / ".therese"))
+    chemins = [base / HISTORIQUE]
+    if repli_autorise(base):
+        chemins.append(Path.home() / HISTORIQUE)
+    return chemins
 
 
 def load_therese_md() -> str | None:

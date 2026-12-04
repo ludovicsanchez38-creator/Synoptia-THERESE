@@ -69,6 +69,14 @@ from app.services.audit import (
     AuditService,
     log_activity,
 )
+from app.services.consignes import (
+    FICHIERS_CONSIGNES,
+    HISTORIQUE,
+    SANS_REPLI,
+    TEMPORAIRE,
+    purger_consignes,
+    verrou_consignes,
+)
 from app.services.crm_utils import etiquettes_ecartees, etiquettes_lues
 from app.services.encryption import (
     DelaiTrousseauDepasseError,
@@ -974,7 +982,7 @@ async def delete_all_data(
     # les créations déjà en vol sont attendues jusqu'à la dernière.
     from app.services.memory_tools import creations_du_chat_suspendues
 
-    async with creations_du_chat_suspendues():
+    async with verrou_consignes, creations_du_chat_suspendues():
         return await _supprimer_toutes_les_donnees(session)
 
 
@@ -1226,7 +1234,7 @@ async def _supprimer_toutes_les_donnees(session: AsyncSession) -> dict[str, Any]
     # dans son cache, qui nourrit le prompt du chat et du Board (motif B-340).
     from app.services.llm import reload_therese_md
 
-    (data_dir / "THERESE.md").unlink(missing_ok=True)
+    purger_consignes(data_dir)
     reload_therese_md()
 
     # B-193 : les commandes utilisateur sont du texte écrit par l'utilisateur,
@@ -1515,7 +1523,7 @@ def _checkpoint_db() -> bool:
 # d'extraire. Une archive d'avant ce correctif n'a pas de manifeste : sa
 # restauration ne touche pas à ces éléments, qu'elle ne contient pas.
 ROLES_IMPORTABLES = frozenset({"user", "assistant"})
-ELEMENTS_COUVERTS = ("projects", "invoices", "commands", "THERESE.md")
+ELEMENTS_COUVERTS = ("projects", "invoices", "commands", *FICHIERS_CONSIGNES)
 MANIFESTE_SAUVEGARDE = ".manifeste-sauvegarde.json"
 
 # B-1497 : les seules entrées de premier niveau qu'une sauvegarde écrit
@@ -1524,7 +1532,7 @@ MANIFESTE_SAUVEGARDE = ".manifeste-sauvegarde.json"
 NOMS_D_ARCHIVE = frozenset({
     "therese.db", "therese.db-wal", "therese.db-shm", "qdrant", "images",
     "outputs", "mcp_servers.json", "export_profile.json", ".encryption_key",
-    ".encryption_salt", "projects", "invoices", "commands", "THERESE.md",
+    ".encryption_salt", "projects", "invoices", "commands", *FICHIERS_CONSIGNES, SANS_REPLI,
     MANIFESTE_SAUVEGARDE,
 })
 
@@ -1584,7 +1592,8 @@ def _create_archive(archive_path) -> list[str]:
         (data_dir / "projects", "projects"),
         (data_dir / "invoices", "invoices"),
         (data_dir / "commands", "commands"),
-        (data_dir / "THERESE.md", "THERESE.md"),
+        *((data_dir / nom, nom) for nom in (*FICHIERS_CONSIGNES, SANS_REPLI)
+          if (data_dir / nom).is_file() and not (data_dir / nom).is_symlink()),
     ]
 
     if not checkpoint_complete:
@@ -1834,10 +1843,6 @@ async def create_backup(
     """
     backup_dir = _backups_dir()
 
-    horodatage = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-    backup_name = nom_sauvegarde_libre(backup_dir, horodatage)
-    archive_path = backup_dir / f"{backup_name}.tar.gz"
-
     # US-003 : la passphrase est requise. L'archive embarque la clé de
     # chiffrement (pour rester restaurable après perte de la machine, US-014),
     # donc une sauvegarde en clair équivaudrait à une base en clair : on refuse.
@@ -1861,7 +1866,11 @@ async def create_backup(
         )
 
     try:
-        included = _create_archive(archive_path)
+        async with verrou_consignes:
+            horodatage = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+            backup_name = nom_sauvegarde_libre(backup_dir, horodatage)
+            archive_path = backup_dir / f"{backup_name}.tar.gz"
+            included = _create_archive(archive_path)
     except Exception as exc:
         logger.exception("Sauvegarde annulée : impossible de garantir la cohérence")
         raise HTTPException(
@@ -2291,7 +2300,14 @@ async def restore_backup(
                     )
                 _wipe_volatile_dirs()
                 with tarfile.open(archive, "r:gz") as tar:
-                    _vider_les_elements_couverts(data_dir, elements_couverts(tar))
+                    couverts = elements_couverts(tar)
+                    if HISTORIQUE in couverts or any(
+                        membre.isfile() and PurePosixPath(membre.name) == PurePosixPath(HISTORIQUE)
+                        for membre in tar.getmembers()
+                    ):
+                        # Une sauvegarde de la 0.88 rétablit aussi la source active.
+                        couverts.update(FICHIERS_CONSIGNES)
+                    _vider_les_elements_couverts(data_dir, couverts | {TEMPORAIRE})
                     _safe_extractall(tar, data_dir)
                 (data_dir / MANIFESTE_SAUVEGARDE).unlink(missing_ok=True)
                 # US-014 : vérifier que la DB restaurée s'ouvre AVANT de déclarer
@@ -2381,6 +2397,9 @@ async def restore_backup(
         finally:
             # B-1686 : une annulation à l'un des await doit remonter après
             # le nettoyage local, sans laisser le chat ou la maintenance bloqués.
+            from app.services.llm import reload_therese_md
+
+            reload_therese_md()
             reprendre_les_creations_du_chat()
             maintenance_mode.end()
             # US-003 : ne jamais laisser subsister l'archive déchiffrée en clair.
@@ -2414,14 +2433,10 @@ async def restore_backup(
     poser_autorisation_recherche(None)
     await charger_autorisation_depuis_la_base()
 
-    # B-1540 : jumeaux de B-1522. Le profil (prompt, PDF de facture), les
-    # consignes de THERESE.md et le mode cabinet d'avant restaient servis
+    # B-1540 : le profil (prompt, PDF de facture) et le mode cabinet d'avant restaient servis
     # jusqu'au redémarrage.
     from app.services.cloisonnement import charger_mode_cabinet_depuis_la_base
-    from app.services.llm import reload_therese_md
     from app.services.user_profile import recharger_le_profil_en_cache
-
-    reload_therese_md()
     # B-1655 : chacun sa garde ; un profil illisible n'empêche plus de relire
     # le mode cabinet, et un mode cabinet illisible cloisonne par précaution.
     try:
