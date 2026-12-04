@@ -161,6 +161,8 @@ async def test_sans_accord_documents_le_contenu_n_est_pas_fouille(db_session, in
     monkeypatch.setattr("app.services.consentements.accord_valide", lambda finalite, fournisseur: False)
     refuse = await _chercher(db_session, "irrigation", config=en_ligne)
     assert refuse["documents"] == [] and refuse["found"] is False
+    assert "joins le fichier au chat" in refuse["contenu_non_consulte"]
+    assert "« Autoriser et envoyer »" in refuse["contenu_non_consulte"]
     # Le nom, lui, reste un catalogue : il sortait déjà avant ce correctif.
     par_nom = await _chercher(db_session, "le fichier de veille", config=en_ligne)
     assert [d["id"] for d in par_nom["documents"]] == [identifiant]
