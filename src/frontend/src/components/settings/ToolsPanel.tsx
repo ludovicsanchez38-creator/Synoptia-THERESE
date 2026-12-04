@@ -740,22 +740,22 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                 className="bg-background/40 rounded-md border border-border/30 overflow-hidden"
               >
                 {/* Server Header */}
-                <div className="flex items-center justify-between p-3">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 p-3">
                   <button
                     type="button"
                     aria-expanded={expandedServer === server.id}
                     aria-controls={`mcp-server-details-${server.id}`}
-                    className="flex items-center gap-3 flex-1 cursor-pointer text-left hover:opacity-80 transition-opacity"
+                    className="flex min-w-0 cursor-pointer items-center gap-3 text-left transition-opacity hover:opacity-80"
                     onClick={() => setExpandedServer(expandedServer === server.id ? null : server.id)}
                   >
-                    <div className={`w-2 h-2 rounded-full ${
+                    <div className={`h-2 w-2 shrink-0 rounded-full ${
                       server.status === 'running' ? 'bg-success-fill animate-pulse' :
                       server.status === 'starting' ? 'bg-warning-fill animate-pulse' :
                       server.status === 'error' ? 'bg-error-fill' : 'bg-border'
                     }`} />
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-text">{server.name}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="min-w-0 text-sm font-medium text-text [overflow-wrap:anywhere]">{server.name}</span>
                         {getStatusBadge(server.status)}
                       </div>
                       {id === 'fichiers' ? <AccesFichiers serveur={server} /> : (
@@ -767,7 +767,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                   </button>
 
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-text-muted">
+                    <span className="whitespace-nowrap text-xs text-text-muted">
                       {server.tools.length} outil{server.tools.length !== 1 ? 's' : ''}
                     </span>
                     {/* Quick delete button for error servers */}
