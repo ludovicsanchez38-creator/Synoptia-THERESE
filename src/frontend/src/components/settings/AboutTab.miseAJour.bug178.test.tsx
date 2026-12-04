@@ -200,6 +200,42 @@ it.each(['Installer maintenant', 'Vérifier les mises à jour'])(
   },
 );
 
+it.each(['bandeau', 'réglages', 'bouton de vérification'])(
+  'garde le focus lors du passage au téléchargement manuel puis du retour à l’offre dans %s', async (trajet) => {
+    const aPropos = afficher();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await verifier();
+
+    const dansBandeau = trajet === 'bandeau';
+    const garderAction = trajet !== 'bouton de vérification';
+    const annonce = dansBandeau ? screen.getAllByRole('status')[0] : aPropos.getByRole('status');
+    const zone = within(annonce);
+    const offre = zone.getByRole('button', { name: 'Installer maintenant' });
+    const resultat = offre.parentElement;
+    const bouton = aPropos.getByRole('button', { name: 'Vérifier les mises à jour' });
+    act(() => (garderAction ? offre : bouton).focus());
+
+    doubles.getBundleType.mockRejectedValueOnce(new Error('Lecture du type indisponible'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000); });
+
+    const telechargement = zone.getByRole('link', { name: 'Télécharger THÉRÈSE' });
+    expect(annonce).toBeInTheDocument();
+    expect(telechargement.parentElement).toBe(resultat);
+    expect(offre).not.toBeInTheDocument();
+    expect(garderAction ? resultat : bouton).toHaveFocus();
+    if (garderAction) act(() => telechargement.focus());
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000); });
+
+    expect(zone.getByRole('button', { name: 'Installer maintenant' }).parentElement).toBe(resultat);
+    expect(telechargement).not.toBeInTheDocument();
+    expect(garderAction ? resultat : bouton).toHaveFocus();
+    expect(doubles.check).toHaveBeenCalledTimes(3);
+    expect(doubles.installer).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
 it.each([
   ['à jour', null, 'THÉRÈSE est à jour'],
   ['avec une offre', miseAJour('0.86.1'), 'Nouvelle version disponible : 0.86.1'],

@@ -58,19 +58,24 @@ interface EtatMiseAJourNativeProps {
 
 export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer }: EtatMiseAJourNativeProps) {
   const { state, installer, redemarrer } = controle;
+  const { phase } = state;
   const statut = useRef<HTMLDivElement>(null);
+  const phasePrecedente = useRef(phase);
   const [garderResultatAuClavier, setGarderResultatAuClavier] = useState(false);
-  const estAJour = state.phase === 'up-to-date';
+  const estAJour = phase === 'up-to-date';
   const redemarrageEnCours = state.phase === 'restarting';
   const redemarrageRefuse = state.phase === 'restart-required';
   const afficherFermeture = Boolean(onFermer) && !estAJour && state.phase !== 'preparing' && state.phase !== 'downloading';
 
   useLayoutEffect(() => {
-    // Une offre retirée peut faire disparaître le bouton qui avait le focus.
-    if (estAJour && garderResultatAuClavier && document.activeElement === document.body) {
+    const changementDeMode = (phasePrecedente.current === 'available' && phase === 'manual')
+      || (phasePrecedente.current === 'manual' && phase === 'available');
+    phasePrecedente.current = phase;
+    // Le contrôle peut retirer l’action ou la remplacer par un lien.
+    if ((estAJour || changementDeMode) && garderResultatAuClavier && document.activeElement === document.body) {
       statut.current?.focus({ preventScroll: true });
     }
-  }, [estAJour, garderResultatAuClavier]);
+  }, [phase, estAJour, garderResultatAuClavier]);
 
   if (state.phase === 'idle' || (estAJour && !dansParametres && !garderResultatAuClavier)) return null;
 
