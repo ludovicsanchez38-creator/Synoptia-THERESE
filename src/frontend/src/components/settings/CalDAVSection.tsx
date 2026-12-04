@@ -12,7 +12,7 @@
  * qu'il a trouvé, un enregistrement qui importe les calendriers découverts.
  * Un échec se voit — il n'est jamais converti en liste vide.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CalendarCheck } from 'lucide-react';
 
 import { setupCaldavCalendars, testCaldavConnection } from '../../services/api/calendar';
@@ -32,6 +32,7 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
   const [erreur, setErreur] = useState<string | null>(null);
   const [trouves, setTrouves] = useState<CalendrierTrouve[] | null>(null);
   const [importes, setImportes] = useState<number | null>(null);
+  const revisionParametres = useRef(0);
 
   const identifiantsManquants = !url.trim() || !identifiant.trim() || !motDePasse;
   const demandeEnCours = enCours !== null;
@@ -42,21 +43,32 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
     password: motDePasse,
   });
 
+  function modifierParametre(modifier: (valeur: string) => void, valeur: string) {
+    revisionParametres.current += 1;
+    modifier(valeur);
+    setTrouves(null);
+    setErreur(null);
+  }
+
   const tester = async () => {
     if (demandeEnCours) return;
+    const revisionTestee = revisionParametres.current;
     setEnCours('test');
     setErreur(null);
     setTrouves(null);
     setImportes(null);
     try {
       const resultat = await testCaldavConnection(credentials());
+      if (revisionTestee !== revisionParametres.current) return;
       if (!resultat.success) {
         setErreur(resultat.message || 'La connexion a échoué.');
         return;
       }
       setTrouves(resultat.calendars);
     } catch (e) {
-      setErreur(e instanceof Error ? e.message : 'La connexion a échoué.');
+      if (revisionTestee === revisionParametres.current) {
+        setErreur(e instanceof Error ? e.message : 'La connexion a échoué.');
+      }
     } finally {
       setEnCours(null);
     }
@@ -98,7 +110,7 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
           <input
             type="url"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => modifierParametre(setUrl, e.target.value)}
             placeholder="https://cloud.exemple.fr/remote.php/dav"
             autoComplete="off"
             className="mt-1 w-full rounded-sm border border-border bg-surface px-2 py-1.5 text-sm text-text"
@@ -110,7 +122,7 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
           <input
             type="text"
             value={identifiant}
-            onChange={(e) => setIdentifiant(e.target.value)}
+            onChange={(e) => modifierParametre(setIdentifiant, e.target.value)}
             autoComplete="off"
             className="mt-1 w-full rounded-sm border border-border bg-surface px-2 py-1.5 text-sm text-text"
           />
@@ -123,7 +135,7 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
           <input
             type="password"
             value={motDePasse}
-            onChange={(e) => setMotDePasse(e.target.value)}
+            onChange={(e) => modifierParametre(setMotDePasse, e.target.value)}
             autoComplete="off"
             className="mt-1 w-full rounded-sm border border-border bg-surface px-2 py-1.5 text-sm text-text"
           />

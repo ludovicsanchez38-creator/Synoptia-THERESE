@@ -111,6 +111,57 @@ describe('B-129 : brancher un calendrier CalDAV depuis les Réglages', () => {
     expect(screen.getByText('Professionnel')).toBeInTheDocument();
   });
 
+  it.each([
+    [/Adresse du serveur/i, 'https://autre.exemple.fr/dav'],
+    [/Identifiant/i, 'autre-compte'],
+    [/Mot de passe/i, 'autre-mot-de-passe-fictif'],
+  ] as const)('retire le résultat du test quand le champ %s change', async (libelle, valeur) => {
+    apiMocks.testCaldavConnection.mockResolvedValueOnce({
+      success: true,
+      calendars: [{ id: 'initial', name: 'Agenda initial' }],
+    });
+    render(<CalDAVSection />);
+    remplirLeFormulaire();
+    fireEvent.click(screen.getByRole('button', { name: /Tester/i }));
+    await screen.findByText('Agenda initial');
+
+    fireEvent.change(screen.getByLabelText(libelle), { target: { value: valeur } });
+
+    expect(screen.queryByText('Agenda initial')).not.toBeInTheDocument();
+    expect(apiMocks.testCaldavConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['succès', 'refus', 'exception'] as const)('écarte le %s d’un test dont l’adresse a changé', async (issue) => {
+    let terminer!: () => void;
+    const attente = new Promise<void>((resolve) => { terminer = resolve; });
+    apiMocks.testCaldavConnection.mockImplementationOnce(async () => {
+      await attente;
+      if (issue === 'exception') throw new Error('Délai du serveur initial dépassé.');
+      if (issue === 'refus') return { success: false, message: 'Refus du serveur initial.' };
+      return { success: true, calendars: [{ id: 'initial', name: 'Agenda initial' }] };
+    });
+    render(<CalDAVSection />);
+    remplirLeFormulaire();
+    const tester = screen.getByRole('button', { name: /Tester/i });
+    fireEvent.click(tester);
+    const adresse = screen.getByLabelText(/Adresse du serveur/i);
+    const nouvelleAdresse = 'https://autre.exemple.fr/dav';
+    fireEvent.change(adresse, { target: { value: nouvelleAdresse } });
+
+    await act(async () => { terminer(); });
+
+    expect(screen.queryByText('Agenda initial')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    apiMocks.testCaldavConnection.mockResolvedValueOnce({
+      success: true,
+      calendars: [{ id: 'autre', name: 'Nouvel agenda' }],
+    });
+    fireEvent.click(tester);
+    expect(await screen.findByText('Nouvel agenda')).toBeInTheDocument();
+    expect(apiMocks.testCaldavConnection).toHaveBeenCalledTimes(2);
+    expect(apiMocks.testCaldavConnection).toHaveBeenLastCalledWith(expect.objectContaining({ url: nouvelleAdresse }));
+  });
+
   it('un test qui échoue est dit, et rien n’est enregistré', async () => {
     apiMocks.testCaldavConnection.mockResolvedValue({
       success: false,
