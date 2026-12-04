@@ -170,38 +170,38 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
         </p>
       )}
 
-      {trouves && (
-        <div className="mt-2 text-xs text-text-muted">
-          {trouves.length === 0 ? (
-            <p>Connexion établie, mais ce serveur n’expose aucun calendrier.</p>
+      <div role="status" aria-atomic="true" className="text-xs text-text-muted">
+        {enCours === 'test' && <p className="mt-2">Vérification de la connexion…</p>}
+        {trouves && (
+          trouves.length === 0 ? (
+            <p className="mt-2">Connexion établie, mais ce serveur n’expose aucun calendrier.</p>
           ) : (
-            <>
-              <p className="mb-1">
-                Connexion établie. {trouves.length} calendrier
-                {trouves.length > 1 ? 's' : ''} trouvé{trouves.length > 1 ? 's' : ''} :
-              </p>
-              <ul className="list-disc pl-4">
-                {trouves.map((calendrier) => (
-                  <li key={calendrier.id} className="text-text">
-                    {calendrier.name}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
+            <p className="mt-2 mb-1">
+              Connexion établie. {trouves.length} calendrier
+              {trouves.length > 1 ? 's' : ''} trouvé{trouves.length > 1 ? 's' : ''}.
+            </p>
+          )
+        )}
+      </div>
+      {trouves && trouves.length > 0 && (
+        <ul className="list-disc pl-4 text-xs text-text">
+          {trouves.map((calendrier) => <li key={calendrier.id}>{calendrier.name}</li>)}
+        </ul>
       )}
 
-      {importes === 0 && (
-        <p className="mt-2 text-xs text-warning" role="status">
-          Connexion établie, mais aucun calendrier n’a été importé : ce serveur n’en expose aucun.
-        </p>
-      )}
-      {importes !== null && importes > 0 && (
-        <p className="mt-2 text-xs text-success">
-          {importes} calendrier{importes > 1 ? 's' : ''} importé{importes > 1 ? 's' : ''}.
-        </p>
-      )}
+      <div role="status" aria-atomic="true" className="text-xs">
+        {enCours === 'enregistrement' && <p className="mt-2 text-text-muted">Import des calendriers…</p>}
+        {importes === 0 && (
+          <p className="mt-2 text-warning">
+            Connexion établie, mais aucun calendrier n’a été importé : ce serveur n’en expose aucun.
+          </p>
+        )}
+        {importes !== null && importes > 0 && (
+          <p className="mt-2 text-success">
+            {importes} calendrier{importes > 1 ? 's' : ''} importé{importes > 1 ? 's' : ''}.
+          </p>
+        )}
+      </div>
     </div>
   );
 }

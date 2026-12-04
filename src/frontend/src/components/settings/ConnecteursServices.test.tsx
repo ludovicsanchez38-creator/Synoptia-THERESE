@@ -128,7 +128,7 @@ describe('Connecteurs, import CalDAV depuis la fiche Agenda', () => {
       signal: expect.any(AbortSignal),
     });
     expect(api.listCalendars).toHaveBeenCalledTimes(2);
-    expect(agenda.getByRole('status')).toHaveTextContent('Lecture des agendas');
+    expect(agenda.getByText('Lecture des agendas…', { exact: true })).toHaveAttribute('role', 'status');
     expect(agenda.queryByText('Aucun agenda externe enregistré dans le profil.')).not.toBeInTheDocument();
 
     await act(async () => { rendreCalendriers([agendaLocal, agendaImporte]); });

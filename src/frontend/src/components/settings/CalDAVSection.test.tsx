@@ -46,6 +46,59 @@ beforeEach(() => {
 });
 
 describe('B-129 : brancher un calendrier CalDAV depuis les Réglages', () => {
+  it.each([
+    {
+      action: 'Tester la connexion', attend: 'Vérification de la connexion…',
+      type: 'test', noms: ['Atelier'], resultat: '1 calendrier trouvé',
+    },
+    {
+      action: 'Tester la connexion', attend: 'Vérification de la connexion…',
+      type: 'test', noms: [], resultat: 'ce serveur n’expose aucun calendrier',
+    },
+    {
+      action: 'Enregistrer', attend: 'Import des calendriers…',
+      type: 'import', noms: ['Atelier', 'Réunions'], resultat: '2 calendriers importés',
+    },
+    {
+      action: 'Enregistrer', attend: 'Import des calendriers…',
+      type: 'import', noms: [], resultat: 'aucun calendrier n’a été importé',
+    },
+  ])('annonce « $resultat » dans le statut déjà présent', async ({ action, attend, type, noms, resultat }) => {
+    render(<CalDAVSection />);
+    const statuts = screen.getAllByRole('status');
+    expect(statuts).toHaveLength(2);
+    const statut = statuts[type === 'test' ? 0 : 1];
+    expect(statut).toBeEmptyDOMElement();
+    expect(statut).toHaveAttribute('aria-atomic', 'true');
+    remplirLeFormulaire();
+
+    let terminer!: () => void;
+    const attente = new Promise<void>((resolve) => { terminer = resolve; });
+    const calendriers = noms.map((nom) => ({ id: nom, name: nom, summary: nom }));
+    const demande = type === 'test' ? apiMocks.testCaldavConnection : apiMocks.setupCaldavCalendars;
+    demande.mockImplementationOnce(async () => {
+      await attente;
+      return type === 'test' ? { success: true, calendars: calendriers } : calendriers;
+    });
+
+    const bouton = screen.getByRole('button', { name: action });
+    bouton.focus();
+    fireEvent.click(bouton);
+    const annoncePendantAttente = statut.textContent;
+    await act(async () => { terminer(); });
+
+    expect(annoncePendantAttente).toBe(attend);
+    expect(screen.getAllByRole('status')).toEqual(statuts);
+    expect(statut).toHaveTextContent(resultat);
+    expect(bouton).toHaveFocus();
+    expect(demande).toHaveBeenCalledTimes(1);
+    if (type === 'test' && noms.length > 0) {
+      const liste = screen.getByRole('list');
+      expect(liste).toHaveTextContent(noms[0]);
+      expect(statut).not.toContainElement(liste);
+    }
+  });
+
   it.each(['test', 'import'] as const)('garde le clavier pendant l’opération CalDAV « %s »', async (operation) => {
     let terminer!: () => void;
     const attente = new Promise<void>((resolve) => { terminer = resolve; });
