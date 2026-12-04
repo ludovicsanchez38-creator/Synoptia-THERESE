@@ -15,18 +15,23 @@ vi.mock('./components/app/ExternalActionConfirmation', () => ({
 }));
 vi.mock('./components/ui/Notifications', () => ({ Notifications: () => null }));
 vi.mock('./components/ui/FournisseurMiseAJour', async () => {
+  const { useState } = await import('react');
   const { ContexteMiseAJourNative } = await import('./hooks/useMiseAJourNative');
+  type Phase = 'available' | 'preparing';
   return {
-    FournisseurMiseAJour: ({ children }: { children: React.ReactNode }) => (
-      <ContexteMiseAJourNative.Provider value={{
-        state: { phase: 'available', version: '0.89.0' },
-        verifier: vi.fn().mockResolvedValue(false),
-        installer: vi.fn(),
-        redemarrer: vi.fn(),
-      }}>
-        {children}
-      </ContexteMiseAJourNative.Provider>
-    ),
+    FournisseurMiseAJour: function FournisseurMiseAJour({ children }: { children: React.ReactNode }) {
+      const [phase, setPhase] = useState<Phase>('available');
+      return (
+        <ContexteMiseAJourNative.Provider value={{
+          state: phase === 'available' ? { phase, version: '0.89.0' } : { phase },
+          verifier: vi.fn().mockResolvedValue(false),
+          installer: async () => setPhase('preparing'),
+          redemarrer: vi.fn(),
+        }}>
+          {children}
+        </ContexteMiseAJourNative.Provider>
+      );
+    },
   };
 });
 vi.mock('./components/ui/SidecarStatusBanner', () => ({
@@ -75,6 +80,21 @@ it('laisse le lien d’évitement masqué après une fermeture à la souris', as
 
   expect(screen.queryByTestId('update-banner')).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Aller au contenu principal' })).not.toHaveFocus();
+});
+
+it.each([
+  [0, true],
+  [1, false],
+])('gère le focus quand l’installation retire le bouton (compteur de clics %i)', async (detail, avecRelais) => {
+  render(<App />);
+  const installer = await screen.findByRole('button', { name: 'Installer maintenant' });
+  const statut = screen.getByTestId('update-banner');
+  installer.focus();
+  fireEvent.click(installer, { detail });
+
+  expect(installer).not.toBeInTheDocument();
+  expect(statut).toHaveTextContent('Préparation de la mise à jour');
+  expect(document.activeElement === statut).toBe(avecRelais);
 });
 
 it('B-1915 : le lien focalisé est au-dessus du chrome avec le CSS produit par Tailwind', async () => {

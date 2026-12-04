@@ -1,6 +1,6 @@
 import { PAGE_TELECHARGEMENT } from '../../lib/phaseApplication';
 import { useAutomaticUpdateChecks } from '../../lib/updatePreference';
-import { useEffect, useState, type MouseEventHandler } from 'react';
+import { useEffect, useRef, useState, type MouseEventHandler } from 'react';
 import { CheckCircle, Download, RefreshCw, X } from 'lucide-react';
 import { useMiseAJourNative, type ControleMiseAJourNative } from '../../hooks/useMiseAJourNative';
 import { sanitizeErrorMessage } from '../../lib/sanitizeError';
@@ -54,28 +54,30 @@ interface EtatMiseAJourNativeProps {
 
 export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer }: EtatMiseAJourNativeProps) {
   const { state, installer, redemarrer } = controle;
+  const statut = useRef<HTMLDivElement>(null);
+  const [garderResultatAuClavier, setGarderResultatAuClavier] = useState(false);
+  const estAJour = state.phase === 'up-to-date';
   const redemarrageEnCours = state.phase === 'restarting';
   const redemarrageRefuse = state.phase === 'restart-required';
-  const afficherFermeture = Boolean(onFermer) && state.phase !== 'preparing' && state.phase !== 'downloading';
-  if (state.phase === 'idle') return null;
-  if (state.phase === 'up-to-date') {
-    return dansParametres ? (
-      <div role="status" className="flex items-center gap-2 text-sm text-success bg-[var(--color-success-tint)] rounded-md px-3 py-2">
-        <CheckCircle className="w-4 h-4" />
-        THÉRÈSE est à jour
-      </div>
-    ) : null;
-  }
+  const afficherFermeture = Boolean(onFermer) && !estAJour && state.phase !== 'preparing' && state.phase !== 'downloading';
+  if (state.phase === 'idle' || (estAJour && !dansParametres && !garderResultatAuClavier)) return null;
 
   return (
     <div
+      ref={statut}
       role="status"
       aria-live="polite"
+      tabIndex={-1}
+      onBlur={(event) => {
+        if (event.target === event.currentTarget) setGarderResultatAuClavier(false);
+      }}
       data-testid={dansParametres ? undefined : 'update-banner'}
-      className={`relative flex items-center justify-center gap-3 py-2 text-sm ${
-        afficherFermeture ? 'pl-4 pr-12' : 'px-4'
-      }${afficherFermeture || dansParametres ? ' flex-wrap' : ''}${dansParametres ? ' rounded-md' : ''}`}
-      style={{
+      className={estAJour
+        ? 'flex items-center gap-2 text-sm text-success bg-[var(--color-success-tint)] rounded-md px-3 py-2 focus-visible:-outline-offset-2'
+        : `relative flex items-center justify-center gap-3 py-2 text-sm focus-visible:-outline-offset-2 ${
+          afficherFermeture ? 'pl-4 pr-12' : 'px-4'
+        }${afficherFermeture || dansParametres ? ' flex-wrap' : ''}${dansParametres ? ' rounded-md' : ''}`}
+      style={estAJour ? undefined : {
         background: state.phase === 'error'
           ? 'rgba(225, 29, 141, 0.15)'
           : 'rgba(34, 211, 238, 0.1)',
@@ -86,6 +88,12 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
       }}
     >
       {/* Contenu selon la phase */}
+      {estAJour && (
+        <>
+          <CheckCircle className="w-4 h-4" />
+          THÉRÈSE est à jour
+        </>
+      )}
       {state.phase === 'manual' && (
         <>
           <span className="text-text">
@@ -116,7 +124,14 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
               : <>Nouvelle version <strong className="text-accent-cyan-ink">{state.version}</strong> disponible</>}
           </span>
           <button
-            onClick={() => installer(state.version)}
+            onClick={(event) => {
+              if (event.detail === 0) {
+                // Le bouton disparaît dès la préparation. Le statut reste en place.
+                statut.current?.focus({ preventScroll: true });
+                setGarderResultatAuClavier(true);
+              }
+              void installer(state.version);
+            }}
             data-testid={dansParametres ? undefined : 'update-install-btn'}
             className="ml-2 px-3 py-1 rounded-md text-sm font-medium transition-colors"
             style={{
