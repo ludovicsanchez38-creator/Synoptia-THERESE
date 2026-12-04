@@ -188,12 +188,17 @@ export function CompetencesDialog({ onClose, onChoisirCommande, onCreerCommande 
   const [brouillon, setBrouillon] = useState(exemples[RELANCE].resultat);
   const dialogRef = useRef<HTMLElement>(null);
   const titreRef = useRef<HTMLHeadingElement>(null);
+  const contenuRef = useRef<HTMLDivElement>(null);
   const declencheur = useRef<HTMLButtonElement>(null);
   useDialogFocusTrap(dialogRef, { active: true, onEscape: onClose, isolateBackground: true });
 
   useEffect(() => {
-    if (vue) titreRef.current?.focus();
-    else declencheur.current?.focus();
+    if (vue) {
+      if (contenuRef.current) contenuRef.current.scrollTop = 0;
+      titreRef.current?.focus();
+    } else {
+      declencheur.current?.focus();
+    }
   }, [vue]);
 
   function ouvrir(suivante: Vue, event: MouseEvent<HTMLButtonElement>) {
@@ -230,7 +235,7 @@ export function CompetencesDialog({ onClose, onChoisirCommande, onCreerCommande 
             <X className="size-5" aria-hidden="true" />
           </Button>
         </header>
-        <div className="min-h-0 overflow-y-auto p-4 sm:p-6">
+        <div ref={contenuRef} className="min-h-0 overflow-y-auto p-4 sm:p-6">
           <div hidden={vue !== null}>
             <div className="space-y-3">
               <Catalogue

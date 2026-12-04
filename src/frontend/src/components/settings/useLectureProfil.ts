@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
-export function useLectureProfil<T>(lire: (signal: AbortSignal) => Promise<T>) {
-  const [lecture, setLecture] = useState<T | 'illisible' | null>(null);
+export function useLectureProfil<T>(lire: (signal: AbortSignal) => Promise<T>, revision = 0) {
+  const [lecture, setLecture] = useState<{ revision: number; resultat: T | 'illisible' } | null>(null);
 
   useEffect(() => {
     const controleur = new AbortController();
@@ -11,10 +11,10 @@ export function useLectureProfil<T>(lire: (signal: AbortSignal) => Promise<T>) {
     async function charger(peutReprendre: boolean) {
       try {
         const resultat = await lire(signal);
-        if (!signal.aborted) setLecture(resultat);
+        if (!signal.aborted) setLecture({ revision, resultat });
       } catch {
         if (signal.aborted) return;
-        setLecture('illisible');
+        setLecture({ revision, resultat: 'illisible' });
         if (peutReprendre) reprise = setTimeout(() => { void charger(false); }, 3000);
       }
     }
@@ -24,7 +24,7 @@ export function useLectureProfil<T>(lire: (signal: AbortSignal) => Promise<T>) {
       controleur.abort();
       clearTimeout(reprise);
     };
-  }, [lire]);
+  }, [lire, revision]);
 
-  return lecture;
+  return lecture?.revision === revision ? lecture.resultat : null;
 }

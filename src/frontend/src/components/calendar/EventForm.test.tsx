@@ -163,6 +163,39 @@ describe('EventForm - confirmation 0.40', () => {
     expect(données).not.toHaveProperty('description');
     expect(données).not.toHaveProperty('attendees');
   });
+
+  it('renomme un rendez-vous local importé sans lui imposer une durée', async () => {
+    seedCalendar({
+      ...existingEvent,
+      end_datetime: existingEvent.start_datetime,
+      description: null,
+      location: null,
+      attendees: null,
+    }, 'local');
+    render(<PrototypeExternalActionConfirmationProvider><EventForm /></PrototypeExternalActionConfirmationProvider>);
+    fireEvent.change(await screen.findByDisplayValue('Rendez-vous existant'), { target: { value: 'Nouveau titre' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+
+    expect(screen.getByTestId('external-action-confirmation')).toHaveTextContent('Nouveau titre');
+    expect(updateEventMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer la modification' }));
+
+    await waitFor(() => expect(updateEventMock).toHaveBeenCalledOnce());
+    expect(JSON.parse(JSON.stringify(updateEventMock.mock.calls[0][1]))).toEqual({ summary: 'Nouveau titre' });
+  });
+
+  it('refuse de rendre identiques les horaires d’un rendez-vous local existant', () => {
+    seedCalendar(existingEvent, 'local');
+    const { container } = render(
+      <PrototypeExternalActionConfirmationProvider><EventForm /></PrototypeExternalActionConfirmationProvider>,
+    );
+    const [début, fin] = container.querySelectorAll<HTMLInputElement>('input[type="time"]');
+    fireEvent.change(fin, { target: { value: début.value } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+
+    expect(screen.getByText(/doivent être postérieures au début/)).toBeInTheDocument();
+    expect(updateEventMock).not.toHaveBeenCalled();
+  });
 });
 
 // BUG-144 : un événement « toute la journée » limité à une seule date doit être

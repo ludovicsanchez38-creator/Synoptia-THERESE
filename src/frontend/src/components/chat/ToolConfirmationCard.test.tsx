@@ -1,5 +1,6 @@
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { dirname } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
 import { ToolConfirmationCard } from './ToolConfirmationCard';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
@@ -12,7 +13,11 @@ vi.mock('../../services/api/chat', () => ({
 }));
 import { confirmTool } from '../../services/api/chat';
 
-vi.mock('@tauri-apps/api/path', () => ({ desktopDir: async () => '/essai/Bureau' }));
+vi.mock('@tauri-apps/api/path', () => ({
+  desktopDir: async () => '/essai/Bureau',
+  documentDir: async () => 'D:\\Dossiers partagés\\Documents',
+  dirname: vi.fn(async (chemin: string) => chemin === '/essai/Bureau' ? '/essai' : 'D:\\Dossiers partagés'),
+}));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 
 describe('ToolConfirmationCard (US-002)', () => {
@@ -93,6 +98,61 @@ describe('ToolConfirmationCard (US-002)', () => {
     fireEvent.click(choisir);
     await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
     expect(confirmTool).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Bureau', '/essai/Bureau', '/essai', 'Choisir le Bureau'],
+    ['Documents', 'D:\\Dossiers partagés\\Documents', 'D:\\Dossiers partagés', 'Choisir Documents'],
+  ])('ouvre le sélecteur au niveau où %s peut être sélectionné', async (libelle, dossier, parent, titre) => {
+    vi.mocked(open).mockResolvedValueOnce(dossier);
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'choix', conversationId: 'fil-test',
+      tool_name: 'autoriser_dossier_local', arguments: { libelle },
+    });
+    render(<ToolConfirmationCard />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choisir le dossier' }));
+
+    await waitFor(() => expect(confirmTool).toHaveBeenCalledExactlyOnceWith('choix', true, {
+      conversation_id: 'fil-test', dossier_choisi: dossier,
+    }));
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      directory: true, multiple: false, defaultPath: parent, title: titre,
+    });
+    expect(dirname).toHaveBeenCalledExactlyOnceWith(dossier);
+  });
+
+  it.each([
+    ['sur le choix du dossier', false],
+    ['sur un autre bouton', true],
+  ])('respecte le focus %s quand le moteur propose la création', async (_position, focusDeplace) => {
+    const chemin = '/essai/Bureau/TEST';
+    let recevoir!: (reponse: Awaited<ReturnType<typeof confirmTool>>) => void;
+    vi.mocked(confirmTool).mockImplementationOnce(() => new Promise(resolve => { recevoir = resolve; }));
+    vi.mocked(open).mockResolvedValueOnce('/essai/Bureau');
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'choix', conversationId: 'fil-test',
+      tool_name: 'autoriser_dossier_local', arguments: { libelle: 'Bureau' },
+    });
+    render(<><button>Conversations</button><ToolConfirmationCard /></>);
+
+    const choisir = screen.getByRole('button', { name: 'Choisir le dossier' });
+    choisir.focus();
+    fireEvent.click(choisir);
+    await waitFor(() => expect(confirmTool).toHaveBeenCalledTimes(1));
+    const conversations = screen.getByRole('button', { name: 'Conversations' });
+    if (focusDeplace) conversations.focus();
+
+    await act(async () => recevoir({
+      status: 'executed', tool_name: 'autoriser_dossier_local', result: 'Accès vérifié.',
+      confirmation: { confirmation_id: 'creation', tool_name: 'creer_dossier_local', arguments: { chemin } },
+    }));
+
+    const titre = screen.getByText('Confirmer la création du dossier');
+    expect(focusDeplace ? conversations : titre).toHaveFocus();
+    expect(titre).toHaveAccessibleDescription(`Dossier : ${chemin}`);
+    expect(screen.getByRole('button', { name: 'Créer' })).not.toHaveFocus();
+    expect(confirmTool).toHaveBeenCalledTimes(1);
   });
 
   it('affiche la destination et confirme une création Agenda', async () => {

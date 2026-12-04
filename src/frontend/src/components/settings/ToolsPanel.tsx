@@ -93,7 +93,7 @@ interface PresetCategoryProps {
   presets: api.MCPPreset[];
   servers: api.MCPServer[];
   serveursLisibles: boolean;
-  installingPreset: string | null;
+  installationsEnCours: ReadonlySet<string>;
   onInstall: (presetId: string) => void;
   defaultCollapsed?: boolean;
 }
@@ -105,7 +105,7 @@ function PresetCategory({
   presets,
   servers,
   serveursLisibles,
-  installingPreset,
+  installationsEnCours,
   onInstall,
   defaultCollapsed = false,
 }: PresetCategoryProps) {
@@ -162,7 +162,10 @@ function PresetCategory({
                   ? 'Installé : état à vérifier'
                   : isStarting ? 'Installé : démarrage en cours'
                     : 'Installé mais inactif : à démarrer depuis les connecteurs';
-                const isInstalling = installingPreset === preset.id;
+                const isInstalling = installationsEnCours.has(preset.id);
+                const actionInstallation = isInstalled ? `${preset.name} est installé`
+                  : isInstalling ? `Installation en cours pour ${preset.name}`
+                    : `Installer ${preset.name}`;
                 // B-1193 : le risque se lit avant le clic qui installe et démarre.
                 const risqueSignale = (preset.risk_level === 'high' || preset.risk_level === 'medium') && Boolean(preset.risk_warning);
                 const idRisque = `mcp-risque-${preset.id}`;
@@ -182,10 +185,12 @@ function PresetCategory({
                   >
                     <button
                       type="button"
-                      aria-label={isInstalled ? `${preset.name} est installé` : `Installer ${preset.name}`}
+                      aria-label={actionInstallation}
                       aria-describedby={risqueSignale ? idRisque : undefined}
                       onClick={() => onInstall(preset.id)}
-                      disabled={isInstalled || isInstalling}
+                      disabled={isInstalled}
+                      aria-disabled={isInstalling || undefined}
+                      data-preset-installation={preset.id}
                       className="absolute inset-0 z-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     />
                     <div className="pointer-events-none relative z-10 flex items-center justify-between mb-1">
@@ -275,16 +280,31 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
   const [showAddServer, setShowAddServer] = useState(false);
   const [showPresets, setShowPresets] = useState(false);
   const [serverToDelete, setServerToDelete] = useState<string | null>(null);
+  const [suppressionEnCours, setSuppressionEnCours] = useState(false);
+  const suppressionEnvoyee = useRef(false);
+  const focusCatalogueApresSuppression = useRef(false);
+  const catalogueRef = useRef<HTMLButtonElement>(null);
+
+  const annulerSuppression = useCallback(() => {
+    if (!suppressionEnvoyee.current) setServerToDelete(null);
+  }, []);
   // B-896 : Échap vaut « Annuler » sur la question de suppression.
   useEffect(() => {
     if (!serverToDelete) return;
-    return pushEscapeHandler(() => setServerToDelete(null));
-  }, [serverToDelete]);
+    return pushEscapeHandler(annulerSuppression);
+  }, [serverToDelete, annulerSuppression]);
   // B-921 : la question se déclarait modale sans y mettre le focus ni le
   // rendre au bouton d'origine. Échap reste à la pile ci-dessus.
   const questionSuppressionRef = useRef<HTMLDivElement>(null);
   useDialogFocusTrap(questionSuppressionRef, { active: Boolean(serverToDelete) });
-  const [installingPreset, setInstallingPreset] = useState<string | null>(null);
+  useEffect(() => {
+    if (!serverToDelete && focusCatalogueApresSuppression.current) {
+      focusCatalogueApresSuppression.current = false;
+      catalogueRef.current?.focus();
+    }
+  }, [serverToDelete]);
+  const [installationsEnCours, setInstallationsEnCours] = useState<ReadonlySet<string>>(() => new Set());
+  const demandesInstallation = useRef(new Set<string>());
   const [presetToConfig, setPresetToConfig] = useState<api.MCPPreset | null>(null);
   const [presetToConfirm, setPresetToConfirm] = useState<api.MCPPreset | null>(null);
   const questionInstallationRef = useRef<HTMLDivElement>(null);
@@ -399,28 +419,25 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     }
   }
 
-  async function handleDeleteServer(serverId: string) {
-    setServerToDelete(serverId);
-  }
-
   async function confirmDelete() {
-    if (!serverToDelete) return;
+    if (!serverToDelete || suppressionEnvoyee.current) return;
+    suppressionEnvoyee.current = true;
+    setSuppressionEnCours(true);
 
     try {
-      console.log('Deleting MCP server:', serverToDelete);
       await api.deleteMCPServer(serverToDelete);
-      console.log('Server deleted successfully');
-
-      // Reload all data from backend to ensure consistency
-      await loadData();
-
-      // Clear error if any
+      setServers((precedents) => precedents.filter((serveur) => serveur.id !== serverToDelete));
+      setExpandedServer((ouvert) => ouvert === serverToDelete ? null : ouvert);
+      setStatus(null);
+      focusCatalogueApresSuppression.current = true;
       onError(null);
+      void refreshStatus(true);
     } catch (err) {
-      console.error('Failed to delete MCP server:', err);
       const errorMsg = err instanceof Error ? err.message : 'Impossible de supprimer le serveur';
       onError(`Erreur suppression: ${errorMsg}`);
     } finally {
+      suppressionEnvoyee.current = false;
+      setSuppressionEnCours(false);
       setServerToDelete(null);
     }
   }
@@ -451,6 +468,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
   }
 
   async function handleInstallPreset(presetId: string) {
+    if (demandesInstallation.current.has(presetId)) return;
     const preset = presets.find((p) => p.id === presetId);
     if (!preset) return;
 
@@ -499,11 +517,17 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
   }
 
   async function doInstallPreset(presetId: string, envVars: Record<string, string>) {
-    setInstallingPreset(presetId);
+    if (demandesInstallation.current.has(presetId)) return;
+    demandesInstallation.current.add(presetId);
+    setInstallationsEnCours(new Set(demandesInstallation.current));
 
     try {
       // Install preset
       const installed = await api.installMCPPreset(presetId, envVars);
+      // Repartir du catalogue avant que la carte installée devienne inactive.
+      if (document.activeElement?.getAttribute('data-preset-installation') === presetId) {
+        catalogueRef.current?.focus();
+      }
       setServers((prev) => [...prev, installed]);
       setPresets((prev) =>
         prev.map((p) => (p.id === presetId ? { ...p, installed: true } : p))
@@ -525,7 +549,8 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     } catch (err) {
       onError(`Erreur: ${err instanceof Error ? err.message : 'Impossible d\'installer le preset'}`);
     } finally {
-      setInstallingPreset(null);
+      demandesInstallation.current.delete(presetId);
+      setInstallationsEnCours(new Set(demandesInstallation.current));
     }
   }
 
@@ -595,7 +620,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => setShowPresets(!showPresets)} aria-expanded={showPresets} aria-controls="mcp-presets-panel">
+          <Button ref={catalogueRef} variant="ghost" size="sm" onClick={() => setShowPresets(!showPresets)} aria-expanded={showPresets} aria-controls="mcp-presets-panel">
             <Download className="w-4 h-4 mr-2" />
             Catalogue des connecteurs
           </Button>
@@ -722,7 +747,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                     presets={grouped[cat]}
                     servers={servers}
                     serveursLisibles={serveursLisibles}
-                    installingPreset={installingPreset}
+                    installationsEnCours={installationsEnCours}
                     onInstall={handleInstallPreset}
                     defaultCollapsed={cat === 'avance' && !filter}
                   />
@@ -785,10 +810,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                     {/* Quick delete button for error servers */}
                     {etat === 'error' && (
                       <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteServer(server.id);
-                        }}
+                        onClick={() => setServerToDelete(server.id)}
                         className="p-1 rounded-sm hover:bg-[var(--color-error-tint)] transition-colors"
                         title="Supprimer"
                         aria-label={`Supprimer ${server.name}`}
@@ -864,7 +886,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => handleDeleteServer(server.id)}
+                            onClick={() => setServerToDelete(server.id)}
                             className="text-error hover:text-error hover:bg-[var(--color-error-tint)]"
                           >
                             <Trash2 className="w-4 h-4 mr-2" />
@@ -1072,7 +1094,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-              onClick={() => setServerToDelete(null)}
+              onClick={annulerSuppression}
             />
 
             {/* Modal */}
@@ -1097,15 +1119,25 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                 </div>
               </div>
 
+              <p role="status" className="text-sm text-text-muted">
+                {suppressionEnCours && 'Suppression en cours…'}
+              </p>
               <div className="flex items-center justify-end gap-3 mt-6">
-                <Button variant="ghost" size="sm" onClick={() => setServerToDelete(null)}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={annulerSuppression}
+                  aria-disabled={suppressionEnCours}
+                  className="aria-disabled:opacity-50 aria-disabled:cursor-wait"
+                >
                   Annuler
                 </Button>
                 <Button
                   variant="primary"
                   size="sm"
                   onClick={confirmDelete}
-                  className="bg-error-fill text-error-ink hover:opacity-90"
+                  aria-disabled={suppressionEnCours}
+                  className="bg-error-fill text-error-ink hover:opacity-90 aria-disabled:opacity-50 aria-disabled:cursor-wait"
                 >
                   Supprimer
                 </Button>

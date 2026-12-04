@@ -1,3 +1,6 @@
+import { ChevronRight } from 'lucide-react';
+import { useEffect, useState } from 'react';
+
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
 import { listCalendars } from '../../services/api/calendar';
 import { useCRMStore } from '../../stores/crmStore';
@@ -21,7 +24,13 @@ async function lireAgendasExternes(signal: AbortSignal) {
 }
 
 export function ConnecteursServices({ ouvrirAgendas }: { ouvrirAgendas: boolean }) {
-  const agendas = useLectureProfil(lireAgendasExternes);
+  const [configurationAgendaOuverte, setConfigurationAgendaOuverte] = useState(ouvrirAgendas);
+  const [revisionAgendas, setRevisionAgendas] = useState(0);
+  const agendas = useLectureProfil(lireAgendasExternes, revisionAgendas);
+
+  useEffect(() => {
+    if (ouvrirAgendas) setConfigurationAgendaOuverte(true);
+  }, [ouvrirAgendas]);
 
   function ouvrirConnexionAgenda(service: 'gmail' | 'microsoft') {
     demanderLaConnexionEmail(service);
@@ -46,21 +55,36 @@ export function ConnecteursServices({ ouvrirAgendas }: { ouvrirAgendas: boolean 
             </ul>
           ) : <p className="text-xs text-text-muted">Aucun agenda externe enregistré dans le profil.</p>}
         <Button variant="secondary" size="sm" onClick={() => ouvrirService('calendar')}>Ouvrir l’agenda</Button>
-        <details open={ouvrirAgendas || undefined}>
-          <summary className="cursor-pointer text-sm font-medium text-text" id="settings-agendas-title">
-            Configurer l’agenda
-          </summary>
-          <div className="mt-3 space-y-3">
-            <p className="text-sm text-text-muted">
-              Outlook et Google Agenda utilisent le même compte que le courrier. Pour iCloud ou Nextcloud, utilise CalDAV.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={() => ouvrirConnexionAgenda('microsoft')}>Connecter Outlook</Button>
-              <Button variant="secondary" size="sm" onClick={() => ouvrirConnexionAgenda('gmail')}>Connecter Google Agenda</Button>
-            </div>
-            <CalDAVSection />
+        {/* WebKitGTK laisse le rôle de summary indéterminé et s’arrête au focus d’un bouton natif avec aria-expanded (j89-essais-019). */}
+        <div
+          id="settings-agendas-title"
+          role="button"
+          tabIndex={0}
+          aria-expanded={configurationAgendaOuverte}
+          aria-controls="settings-agendas-config"
+          className="flex cursor-pointer items-center gap-1 rounded-sm text-sm font-medium text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          onClick={() => setConfigurationAgendaOuverte((ouverte) => !ouverte)}
+          onKeyDown={(event) => {
+            if (event.key === ' ') event.preventDefault();
+            if (event.key === 'Enter' && !event.repeat) event.currentTarget.click();
+          }}
+          onKeyUp={(event) => {
+            if (event.key === ' ') event.currentTarget.click();
+          }}
+        >
+          <ChevronRight className={`h-4 w-4 shrink-0 ${configurationAgendaOuverte ? 'rotate-90' : ''}`} aria-hidden="true" />
+          Configurer l’agenda
+        </div>
+        <div id="settings-agendas-config" hidden={!configurationAgendaOuverte} className="space-y-3">
+          <p className="text-sm text-text-muted">
+            Outlook et Google Agenda utilisent le même compte que le courrier. Pour iCloud ou Nextcloud, utilise CalDAV.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={() => ouvrirConnexionAgenda('microsoft')}>Connecter Outlook</Button>
+            <Button variant="secondary" size="sm" onClick={() => ouvrirConnexionAgenda('gmail')}>Connecter Google Agenda</Button>
           </div>
-        </details>
+          <CalDAVSection apresImport={() => setRevisionAgendas((revision) => revision + 1)} />
+        </div>
       </FicheConnecteur>
       <FicheConnecteur nom="Odoo">
         <p className="text-sm text-text-muted">Accéder aux fiches clients avec les droits de ton compte Odoo.</p>

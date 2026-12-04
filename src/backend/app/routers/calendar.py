@@ -69,6 +69,12 @@ logger = logging.getLogger(__name__)
 # métier, c'est une taille de page. Au-delà de ce filet, on refuse plutôt
 # que de blanchir la fin du mois.
 PLAFOND_EVENEMENTS_FENETRE = 2000
+CONSEIL_SYNCHRONISATION_CALDAV = (
+    "Synchronisation CalDAV impossible. Vérifie ta connexion. "
+    "Ouvre Agenda et clique sur « Brancher un agenda » pour vérifier "
+    "l'adresse du serveur et ton mot de passe d'application. "
+    "Enregistre si tu as modifié les réglages, puis relance la synchronisation."
+)
 
 TPage = TypeVar("TPage")
 
@@ -1086,13 +1092,17 @@ async def _list_events_provider(
                 max_results=max_results,
             )
 
-    except Exception:
-        if calendar.provider == "caldav":
-            calendar.sync_status = "error"
-            calendar.last_sync_error = "La dernière synchronisation a échoué. Ouvre Agenda et relance la synchronisation."
-            session.add(calendar)
-            await session.commit()
-        raise
+    except Exception as exc:
+        if calendar.provider != "caldav":
+            raise
+        calendar.sync_status = "error"
+        calendar.last_sync_error = "La dernière synchronisation a échoué. Ouvre Agenda et relance la synchronisation."
+        session.add(calendar)
+        await session.commit()
+        if isinstance(exc, HTTPException):
+            raise
+        logger.warning("Lecture CalDAV échouée pour %s (%s)", calendar.id, type(exc).__name__)
+        raise HTTPException(502, CONSEIL_SYNCHRONISATION_CALDAV) from exc
 
     blocages_distants: dict[str, str | None] = {}
     if calendar.provider in ("caldav", MICROSOFT_PROVIDER):
@@ -1712,9 +1722,12 @@ async def update_event(
             isinstance(debut_effectif, datetime)
             and isinstance(fin_effective, datetime)
             and not outlook
-            and _instant(fin_effective) <= _instant(debut_effectif)
         ):
-            raise HTTPException(status_code=400, detail="La fin de l'événement doit être après son début.")
+            debut_instant = _instant(debut_effectif)
+            fin_instant = _instant(fin_effective)
+            conserve_horaire_ponctuel = calendar.provider == "local" and start is None and end is None
+            if fin_instant < debut_instant or (fin_instant == debut_instant and not conserve_horaire_ponctuel):
+                raise HTTPException(status_code=400, detail="La fin de l'événement doit être après son début.")
         for participant in request.attendees or []:
             if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", (participant or "").strip()):
                 raise HTTPException(status_code=400, detail=f"Adresse de participant invalide : {participant}")
@@ -2154,16 +2167,12 @@ async def sync_calendar(
                 )
             except Exception as exc:
                 if not caldav or (
-                    isinstance(exc, HTTPException) and exc.status_code == 409
+                    isinstance(exc, HTTPException)
+                    and (exc.status_code == 409 or exc.detail == CONSEIL_SYNCHRONISATION_CALDAV)
                 ):
                     raise
-                logger.error("Synchronisation CalDAV échouée pour %s : %s", calendar.id, exc)
-                raise HTTPException(status_code=502, detail=(
-                    "Synchronisation CalDAV impossible. Ouvre Agenda > Calendriers, "
-                    "vérifie ta connexion, l'adresse du serveur et ton mot de passe d'application, "
-                    "puis relance la synchronisation. Si le calendrier a changé sur le serveur, "
-                    "ajoute-le à nouveau dans Calendriers."
-                )) from exc
+                logger.error("Synchronisation CalDAV échouée pour %s (%s)", calendar.id, type(exc).__name__)
+                raise HTTPException(502, CONSEIL_SYNCHRONISATION_CALDAV) from exc
             total_events += len(events_result)
 
         return CalendarSyncResponse(

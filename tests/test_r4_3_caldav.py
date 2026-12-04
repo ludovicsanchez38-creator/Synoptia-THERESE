@@ -57,6 +57,29 @@ async def test_setup_puis_sync_sans_compte_importe_les_evenements(client, db_ses
 
 
 @pytest.mark.asyncio
+async def test_premiere_lecture_caldav_refusee_indique_comment_reprendre(client, serveur_caldav):
+    identifiant = await setup(client)
+    _, etat = serveur_caldav
+    etat['erreur'] = True
+
+    refus = await client.get('/api/calendar/events', params={'calendar_id': identifiant})
+
+    assert refus.status_code == 502
+    conseil = refus.json()['message']
+    assert conseil.startswith('Synchronisation CalDAV impossible.')
+    assert '« Brancher un agenda »' in conseil
+    assert 'panne du serveur factice' not in refus.text
+    refus_sync = await client.post('/api/calendar/sync')
+    assert refus_sync.status_code == 502
+    assert refus_sync.json()['message'] == conseil
+
+    etat['erreur'] = False
+    retour = await client.get('/api/calendar/events', params={'calendar_id': identifiant})
+    assert retour.status_code == 200
+    assert [evenement['summary'] for evenement in retour.json()] == ['Atelier des maquettes']
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("nombre", [0, 1, 2, 32, 249, 250, 251, 252, 499, 501])
 async def test_sync_importe_aussi_la_derniere_page_caldav(client, db_session, monkeypatch, nombre):
     debut = datetime.now(UTC).replace(microsecond=0)

@@ -12,7 +12,7 @@
  * qu'il a trouvé, un enregistrement qui importe les calendriers découverts.
  * Un échec se voit — il n'est jamais converti en liste vide.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CalendarCheck } from 'lucide-react';
 
 import { setupCaldavCalendars, testCaldavConnection } from '../../services/api/calendar';
@@ -24,7 +24,7 @@ interface CalendrierTrouve {
   name: string;
 }
 
-export function CalDAVSection() {
+export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
   const [url, setUrl] = useState('');
   const [identifiant, setIdentifiant] = useState('');
   const [motDePasse, setMotDePasse] = useState('');
@@ -32,8 +32,10 @@ export function CalDAVSection() {
   const [erreur, setErreur] = useState<string | null>(null);
   const [trouves, setTrouves] = useState<CalendrierTrouve[] | null>(null);
   const [importes, setImportes] = useState<number | null>(null);
+  const revisionParametres = useRef(0);
 
   const identifiantsManquants = !url.trim() || !identifiant.trim() || !motDePasse;
+  const demandeEnCours = enCours !== null;
 
   const credentials = () => ({
     url: url.trim(),
@@ -41,32 +43,47 @@ export function CalDAVSection() {
     password: motDePasse,
   });
 
+  function modifierParametre(modifier: (valeur: string) => void, valeur: string) {
+    revisionParametres.current += 1;
+    modifier(valeur);
+    setTrouves(null);
+    setErreur(null);
+  }
+
   const tester = async () => {
+    if (demandeEnCours) return;
+    const revisionTestee = revisionParametres.current;
     setEnCours('test');
     setErreur(null);
     setTrouves(null);
     setImportes(null);
     try {
       const resultat = await testCaldavConnection(credentials());
+      if (revisionTestee !== revisionParametres.current) return;
       if (!resultat.success) {
         setErreur(resultat.message || 'La connexion a échoué.');
         return;
       }
       setTrouves(resultat.calendars);
     } catch (e) {
-      setErreur(e instanceof Error ? e.message : 'La connexion a échoué.');
+      if (revisionTestee === revisionParametres.current) {
+        setErreur(e instanceof Error ? e.message : 'La connexion a échoué.');
+      }
     } finally {
       setEnCours(null);
     }
   };
 
   const enregistrer = async () => {
+    if (demandeEnCours) return;
     setEnCours('enregistrement');
     setErreur(null);
+    setTrouves(null);
     setImportes(null);
     try {
       const calendriers = await setupCaldavCalendars(credentials());
       setImportes(calendriers.length);
+      if (calendriers.length > 0) apresImport?.();
     } catch (e) {
       setErreur(e instanceof Error ? e.message : "L'enregistrement a échoué.");
     } finally {
@@ -94,7 +111,7 @@ export function CalDAVSection() {
           <input
             type="url"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => modifierParametre(setUrl, e.target.value)}
             placeholder="https://cloud.exemple.fr/remote.php/dav"
             autoComplete="off"
             className="mt-1 w-full rounded-sm border border-border bg-surface px-2 py-1.5 text-sm text-text"
@@ -106,7 +123,7 @@ export function CalDAVSection() {
           <input
             type="text"
             value={identifiant}
-            onChange={(e) => setIdentifiant(e.target.value)}
+            onChange={(e) => modifierParametre(setIdentifiant, e.target.value)}
             autoComplete="off"
             className="mt-1 w-full rounded-sm border border-border bg-surface px-2 py-1.5 text-sm text-text"
           />
@@ -119,7 +136,7 @@ export function CalDAVSection() {
           <input
             type="password"
             value={motDePasse}
-            onChange={(e) => setMotDePasse(e.target.value)}
+            onChange={(e) => modifierParametre(setMotDePasse, e.target.value)}
             autoComplete="off"
             className="mt-1 w-full rounded-sm border border-border bg-surface px-2 py-1.5 text-sm text-text"
           />
@@ -130,14 +147,18 @@ export function CalDAVSection() {
         <Button
           variant="ghost"
           onClick={() => void tester()}
-          disabled={identifiantsManquants || enCours !== null}
+          disabled={identifiantsManquants}
+          aria-disabled={demandeEnCours}
+          className="aria-disabled:opacity-50 aria-disabled:cursor-wait"
         >
           {enCours === 'test' ? <Spinner taille="bouton" /> : null}
           Tester la connexion
         </Button>
         <Button
           onClick={() => void enregistrer()}
-          disabled={identifiantsManquants || enCours !== null}
+          disabled={identifiantsManquants}
+          aria-disabled={demandeEnCours}
+          className="aria-disabled:opacity-50 aria-disabled:cursor-wait"
         >
           {enCours === 'enregistrement' ? <Spinner taille="bouton" /> : null}
           Enregistrer
@@ -150,40 +171,38 @@ export function CalDAVSection() {
         </p>
       )}
 
-      {trouves && (
-        <div className="mt-2 text-xs text-text-muted">
-          {trouves.length === 0 ? (
-            <p>Connexion établie, mais ce serveur n’expose aucun calendrier.</p>
+      <div role="status" aria-atomic="true" className="text-xs text-text-muted">
+        {enCours === 'test' && <p className="mt-2">Vérification de la connexion…</p>}
+        {trouves && (
+          trouves.length === 0 ? (
+            <p className="mt-2">Connexion établie, mais ce serveur n’expose aucun calendrier.</p>
           ) : (
-            <>
-              <p className="mb-1">
-                Connexion établie. {trouves.length} calendrier
-                {trouves.length > 1 ? 's' : ''} trouvé{trouves.length > 1 ? 's' : ''} :
-              </p>
-              <ul className="list-disc pl-4">
-                {trouves.map((calendrier) => (
-                  <li key={calendrier.id} className="text-text">
-                    {calendrier.name}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
+            <p className="mt-2 mb-1">
+              Connexion établie. {trouves.length} calendrier
+              {trouves.length > 1 ? 's' : ''} trouvé{trouves.length > 1 ? 's' : ''}.
+            </p>
+          )
+        )}
+      </div>
+      {trouves && trouves.length > 0 && (
+        <ul className="list-disc pl-4 text-xs text-text">
+          {trouves.map((calendrier) => <li key={calendrier.id}>{calendrier.name}</li>)}
+        </ul>
       )}
 
-      {importes === 0 && (
-        <p className="mt-2 text-xs text-warning" role="status">
-          Connexion établie, mais aucun calendrier n’a été importé : ce serveur n’en expose aucun.
-        </p>
-      )}
-      {importes !== null && importes > 0 && (
-        <p className="mt-2 text-xs text-success">
-          {importes} calendrier{importes > 1 ? 's' : ''} importé{importes > 1 ? 's' : ''}.
-          {importes > 1 ? ' Ils apparaîtront' : ' Il apparaîtra'} à la prochaine
-          ouverture de l’Agenda.
-        </p>
-      )}
+      <div role="status" aria-atomic="true" className="text-xs">
+        {enCours === 'enregistrement' && <p className="mt-2 text-text-muted">Import des calendriers…</p>}
+        {importes === 0 && (
+          <p className="mt-2 text-warning">
+            Connexion établie, mais aucun calendrier n’a été importé : ce serveur n’en expose aucun.
+          </p>
+        )}
+        {importes !== null && importes > 0 && (
+          <p className="mt-2 text-success">
+            {importes} calendrier{importes > 1 ? 's' : ''} importé{importes > 1 ? 's' : ''}.
+          </p>
+        )}
+      </div>
     </div>
   );
 }

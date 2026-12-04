@@ -70,3 +70,27 @@ async def test_une_heure_flottante_ne_bouge_pas(client: AsyncClient):
         client, "b1486-flottante", "DTSTART:20260710T100000", "DTEND:20260710T110000"
     )
     assert evenement.start_datetime == datetime(2026, 7, 10, 10, 0)
+
+
+@pytest.mark.asyncio
+async def test_renommer_un_rendez_vous_importe_sans_fin(client: AsyncClient):
+    evenement = await _importer_et_relire(
+        client, "instant", "DTSTART:20260710T100000", ""
+    )
+    assert evenement.start_datetime == evenement.end_datetime == datetime(2026, 7, 10, 10, 0)
+    url = f"/api/calendar/events/{evenement.id}?calendar_id={evenement.calendar_id}"
+
+    horaires_invalides = await client.put(url, json={
+        "start_datetime": "2026-07-10T11:00:00",
+        "end_datetime": "2026-07-10T11:00:00",
+    })
+    assert horaires_invalides.status_code == 400
+
+    renommee = await client.put(url, json={"summary": "Point ambre"})
+    assert renommee.status_code == 200, renommee.text
+    relue = await client.get(url)
+    assert relue.status_code == 200, relue.text
+    assert relue.json()["summary"] == "Point ambre"
+    assert relue.json()["id"] == evenement.id
+    for borne in ("start_datetime", "end_datetime"):
+        assert datetime.fromisoformat(relue.json()[borne]) == datetime(2026, 7, 10, 10, 0)

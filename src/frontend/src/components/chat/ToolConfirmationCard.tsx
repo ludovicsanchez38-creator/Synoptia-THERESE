@@ -1,7 +1,7 @@
 /** Confirmation humaine des mutations préparées par le chat. */
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Calendar, Check, Folder, Mail, Send, Shield, X } from 'lucide-react';
-import { desktopDir, documentDir } from '@tauri-apps/api/path';
+import { desktopDir, dirname, documentDir } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   useConfirmationsDeLaConversation,
@@ -16,8 +16,29 @@ import { Spinner } from '../ui/Spinner';
 
 export function ToolConfirmationCard() {
   const pending = useConfirmationsDeLaConversation();
+  const relais = useRef<{ id: string; bouton: HTMLButtonElement } | null>(null);
+
+  useLayoutEffect(() => {
+    const demande = relais.current;
+    if (!demande) return;
+    relais.current = null;
+    if (document.activeElement === demande.bouton || document.activeElement === document.body) {
+      document.getElementById(`titre-confirmation-${demande.id}`)?.focus();
+    }
+  }, [pending]);
+
   if (pending.length === 0) return null;
-  return <div className="space-y-2 px-4 py-2">{pending.map((confirmation) => <ConfirmationItem key={confirmation.confirmation_id} confirmation={confirmation} />)}</div>;
+  return (
+    <div className="space-y-2 px-4 py-2">
+      {pending.map((confirmation) => (
+        <ConfirmationItem
+          key={confirmation.confirmation_id}
+          confirmation={confirmation}
+          passerAuSecondAccord={(id, bouton) => { relais.current = { id, bouton }; }}
+        />
+      ))}
+    </div>
+  );
 }
 
 function baseToolName(toolName: string): string {
@@ -202,7 +223,10 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
   );
 }
 
-function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation }) {
+function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
+  confirmation: PendingConfirmation;
+  passerAuSecondAccord: (id: string, bouton: HTMLButtonElement) => void;
+}) {
   const [busy, setBusy] = useState<'approve' | 'cancel' | null>(null);
   const remove = useToolConfirmationStore((state) => state.remove);
   const addMessage = useChatStore((state) => state.addMessage);
@@ -216,6 +240,8 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
   const gesteLocal = choisirDossier || creerDossier;
   const libelleDossier = value(confirmation.arguments, 'libelle');
   const titreDossier = choisirDossier ? 'Autoriser ce dossier' : 'Confirmer la création du dossier';
+  const Titre = creerDossier ? 'h2' : 'span';
+  const idChemin = creerDossier ? `chemin-confirmation-${confirmation.confirmation_id}` : undefined;
   const title = isCalendar
     ? 'Confirmer la création du rendez-vous'
     : isEmail
@@ -226,7 +252,7 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
           ? `Confirmer l’outil « ${toolName} » d’un connecteur`
           : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`;
 
-  async function handle(approved: boolean) {
+  async function handle(approved: boolean, bouton?: HTMLButtonElement) {
     if (busy !== null) return;
     setBusy(approved ? 'approve' : 'cancel');
     let retirerLaCarte = !choisirDossier || !approved;
@@ -234,7 +260,8 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
       let dossierChoisi: string | undefined;
       if (choisirDossier && approved) {
         const dossierParDefaut = libelleDossier === 'Bureau' ? desktopDir : documentDir;
-        const defaultPath = await dossierParDefaut().catch(() => undefined);
+        // En ouvrant le parent, le dossier demandé peut être sélectionné dans la liste.
+        const defaultPath = await dossierParDefaut().then(dirname).catch(() => undefined);
         const selection = await open({
           directory: true, multiple: false, defaultPath,
           title: libelleDossier === 'Bureau' ? 'Choisir le Bureau' : 'Choisir Documents',
@@ -250,6 +277,11 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
       });
       if (approved) {
         if (response.confirmation) {
+          if (choisirDossier && response.confirmation.tool_name === 'creer_dossier_local'
+            && bouton === document.activeElement
+            && useChatStore.getState().currentConversationId === confirmation.conversationId) {
+            passerAuSecondAccord(response.confirmation.confirmation_id, bouton);
+          }
           useToolConfirmationStore.getState().add({
             ...response.confirmation, conversationId: confirmation.conversationId,
           });
@@ -283,10 +315,17 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
     <div className="rounded-md border border-accent-cyan/30 bg-surface p-3" data-testid="tool-confirmation">
       <div className="mb-2 flex items-center gap-2 text-accent-cyan-ink">
         {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
-        <span className="text-sm font-medium text-text">{gesteLocal ? titreDossier : title}</span>
+        <Titre
+          id={creerDossier ? `titre-confirmation-${confirmation.confirmation_id}` : undefined}
+          tabIndex={creerDossier ? -1 : undefined}
+          aria-describedby={idChemin}
+          className="text-sm font-medium text-text"
+        >
+          {gesteLocal ? titreDossier : title}
+        </Titre>
       </div>
       {gesteLocal ? (
-        <dl className="mb-3 text-sm [overflow-wrap:anywhere]">
+        <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
           <Detail label="Dossier">{choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}</Detail>
         </dl>
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : <GenericDetails confirmation={confirmation} />}
@@ -295,7 +334,7 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
         <Button
           variant="primary"
           size="sm"
-          onClick={() => void handle(true)}
+          onClick={(event) => void handle(true, event.currentTarget)}
           disabled={busy !== null && !choixEnCours}
           aria-disabled={choixEnCours || undefined}
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"

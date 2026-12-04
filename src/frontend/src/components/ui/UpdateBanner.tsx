@@ -1,6 +1,6 @@
 import { PAGE_TELECHARGEMENT } from '../../lib/phaseApplication';
 import { useAutomaticUpdateChecks } from '../../lib/updatePreference';
-import { useEffect, useRef, useState, type MouseEventHandler } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEventHandler } from 'react';
 import { CheckCircle, Download, RefreshCw, X } from 'lucide-react';
 import { useMiseAJourNative, type ControleMiseAJourNative } from '../../hooks/useMiseAJourNative';
 import { sanitizeErrorMessage } from '../../lib/sanitizeError';
@@ -33,16 +33,20 @@ export function UpdateBanner({ surFermetureAuClavier }: { surFermetureAuClavier?
     };
   }, [verifier, automatic]);
 
-  if (dismissed) return null;
   return (
-    <EtatMiseAJourNative
-      controle={controle}
-      onFermer={(event) => {
-        setDismissed(true);
-        // Une activation au clavier déclenche un clic sans compteur de clics.
-        if (event.detail === 0) surFermetureAuClavier?.();
-      }}
-    />
+    // La région existe avant le résultat du contrôle et entre deux offres.
+    <div role="status" aria-live="polite">
+      {!dismissed && (
+        <EtatMiseAJourNative
+          controle={controle}
+          onFermer={(event) => {
+            setDismissed(true);
+            // Une activation au clavier déclenche un clic sans compteur de clics.
+            if (event.detail === 0) surFermetureAuClavier?.();
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -54,22 +58,34 @@ interface EtatMiseAJourNativeProps {
 
 export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer }: EtatMiseAJourNativeProps) {
   const { state, installer, redemarrer } = controle;
+  const { phase } = state;
   const statut = useRef<HTMLDivElement>(null);
+  const phasePrecedente = useRef(phase);
   const [garderResultatAuClavier, setGarderResultatAuClavier] = useState(false);
-  const estAJour = state.phase === 'up-to-date';
+  const estAJour = phase === 'up-to-date';
   const redemarrageEnCours = state.phase === 'restarting';
   const redemarrageRefuse = state.phase === 'restart-required';
   const afficherFermeture = Boolean(onFermer) && !estAJour && state.phase !== 'preparing' && state.phase !== 'downloading';
+
+  useLayoutEffect(() => {
+    const changementDeMode = (phasePrecedente.current === 'available' && phase === 'manual')
+      || (phasePrecedente.current === 'manual' && phase === 'available');
+    phasePrecedente.current = phase;
+    // Le contrôle peut retirer l’action ou la remplacer par un lien.
+    if ((estAJour || changementDeMode) && garderResultatAuClavier && document.activeElement === document.body) {
+      statut.current?.focus({ preventScroll: true });
+    }
+  }, [phase, estAJour, garderResultatAuClavier]);
+
   if (state.phase === 'idle' || (estAJour && !dansParametres && !garderResultatAuClavier)) return null;
 
   return (
     <div
       ref={statut}
-      role="status"
-      aria-live="polite"
       tabIndex={-1}
+      onFocus={() => setGarderResultatAuClavier(true)}
       onBlur={(event) => {
-        if (event.target === event.currentTarget) setGarderResultatAuClavier(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) setGarderResultatAuClavier(false);
       }}
       data-testid={dansParametres ? undefined : 'update-banner'}
       className={estAJour

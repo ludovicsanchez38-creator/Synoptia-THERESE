@@ -2868,6 +2868,7 @@ export function ConversationCanvasPrototype() {
             if (blockStreamingNavigation()) return;
             setCompetencesOuvertes(false);
             openChat(consigne);
+            setFocusDuComposeurDemande((n) => n + 1);
           }}
         />
       )}

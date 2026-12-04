@@ -264,6 +264,26 @@ describe('lot 8 (4) : un seul « Réessayer » à l’écran', () => {
     await waitFor(() => expect(api.syncCalendar).toHaveBeenCalledTimes(1));
   });
 
+  it('j89-connecteurs-021 : le refus CalDAV laisse visibles le conseil et le rendez-vous conservé', async () => {
+    const rendezVous = { ...(RENDEZ_VOUS as object), calendar_id: 'cal-2' } as never;
+    const conseil = 'Synchronisation CalDAV impossible. Ouvre « Brancher un agenda » pour vérifier les réglages.';
+    semer({ calendars: [AGENDA_CALDAV], currentCalendarId: 'cal-2', events: [rendezVous] });
+    api.listCalendars.mockResolvedValue([AGENDA_CALDAV]);
+    api.listEvents.mockRejectedValue(new Error(conseil));
+    await monter();
+
+    const bandeau = screen.getByRole('alert');
+    expect(bandeau).toHaveTextContent('Synchronisation CalDAV impossible. Vérifie la connexion dans « Brancher un agenda ».');
+    expect(bandeau).toHaveTextContent(/données conservées/i);
+    expect(screen.getByText('Séance 1 · Garage Benali')).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Réessayer' })).toHaveLength(1);
+
+    api.listEvents.mockResolvedValue([rendezVous]);
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    await waitFor(() => expect(bandeau).not.toBeInTheDocument());
+    expect(screen.getByText('Séance 1 · Garage Benali')).toBeVisible();
+  });
+
   it('403 agendas et péremption : un seul bandeau qui dit les deux, un seul « Réessayer »', async () => {
     api.listCalendars.mockRejectedValue(new Error(CAUSE_403));
     api.listEvents.mockRejectedValue(new Error('réseau injoignable'));

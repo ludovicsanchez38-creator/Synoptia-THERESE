@@ -30,7 +30,7 @@ import { useCalqueEcheances, type OuvrirOrigineEcheance } from './CalqueEcheance
 import { EventForm } from './EventForm';
 import { EventDetail } from './EventDetail';
 import { plageAffichee } from './plageAffichee';
-import { classifyCalendarError } from './calendarErrors';
+import { classifyCalendarError, estConseilCalDAV } from './calendarErrors';
 import { Button } from '../ui/Button';
 import { Alerte } from '../ui/Alerte';
 import { Segments } from '../ui/Segments';
@@ -813,29 +813,21 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
   );
 
   let bandeau: React.ReactNode = null;
-  if (erreurTotale && staleWarning) {
+  if (staleWarning) {
+    const motif = estConseilCalDAV(erreurTotale ?? staleWarning)
+      ? 'Synchronisation CalDAV impossible. Vérifie la connexion dans « Brancher un agenda ».'
+      : erreurTotale;
     bandeau = (
       <div className="px-4 pt-3">
         <Alerte
           data-testid="calendar-stale-warning"
-          titre={erreurTotale}
+          titre={motif ?? "L'agenda est affiché tel qu'il était."}
           icone={<AlertTriangle className="w-[18px] h-[18px]" />}
-          action={reprise('secondary')}
+          action={reprise(erreurTotale ? 'secondary' : 'ghost')}
         >
-          {`Données conservées${horodatageDeSync}.`}
-        </Alerte>
-      </div>
-    );
-  } else if (staleWarning) {
-    bandeau = (
-      <div className="px-4 pt-3">
-        <Alerte
-          data-testid="calendar-stale-warning"
-          titre="L'agenda est affiché tel qu'il était."
-          icone={<AlertTriangle className="w-[18px] h-[18px]" />}
-          action={reprise('ghost')}
-        >
-          {`Dernier rafraîchissement échoué : données conservées${horodatageDeSync}.`}
+          {motif
+            ? `Données conservées${horodatageDeSync}.`
+            : `Dernier rafraîchissement échoué : données conservées${horodatageDeSync}.`}
         </Alerte>
       </div>
     );

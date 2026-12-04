@@ -87,6 +87,8 @@ Si la vérification du stockage indique que le dossier ne permet pas de créer d
 
 Dans **Paramètres > Profil**, ouvre **Consignes de Thérèse** pour modifier le texte utilisé dans tes conversations et le Conseil. **Détails du fichier** contient les options d’adoption du nouveau nom et de préparation du retour à la 0.88.
 
+Au clavier, le focus reste sur **Enregistrer** jusqu’au résultat. Après un refus, ton brouillon reste dans l’éditeur pour réessayer.
+
 À l’ouverture d’un ancien profil, THÉRÈSE conserve la copie locale de tes échanges jusqu’à ce que tout l’historique soit enregistré.
 
 ---
@@ -249,6 +251,8 @@ Dans **Capacités** ou **Rechercher** (`Ctrl+K` ou `⌘K`), tape **Outlook**, **
 
 Pour quitter **Rechercher** ou **Compétences**, clique sur **Fermer** ou appuie sur Échap. Tu peux rouvrir **Rechercher** avec le même raccourci. Si une liste de **Compétences** ou de **Mes commandes** est indisponible, choisis **Réessayer**. Quand la liste revient, Tab mène au premier exemple, à la première commande ou à **Créer une commande**, selon l’écran.
 
+Chaque exemple s’ouvre sur sa situation fictive. Choisis **Retour aux compétences** pour retrouver la fiche.
+
 ---
 
 ### 5. Board de Décision (Cmd+D / Ctrl+D)
@@ -351,6 +355,8 @@ Déplie la fiche d’un connecteur pour l’arrêter, le redémarrer ou demander
 
 Dans le **Catalogue des connecteurs**, retrouve aussi les préréglages MCP. La **Configuration avancée** donne accès aux détails et à l’ajout manuel.
 
+Pendant l’installation au clavier, le focus reste sur la carte. Après une installation ou une suppression confirmée, le focus revient au catalogue si tu es resté sur l’action. Tu peux continuer avec Tab.
+
 Les préréglages npm proposés dans le catalogue utilisent chacun une version précise. Le catalogue propose 14 préréglages dans 7 catégories.
 
 | Catégorie | Préréglages |
@@ -442,6 +448,10 @@ Si Outlook demande une reconnexion, le sélecteur d’Agenda te donne toujours a
 
 Si Google Calendar demande une reconnexion, suis la demande du compte concerné. Les erreurs des calendriers locaux, CalDAV et Outlook gardent leur propre message.
 
+Dans la fiche **Agenda** de Connecteurs, **Tester la connexion** vérifie les paramètres CalDAV saisis. **Enregistrer** relance la découverte et indique combien de calendriers ont été importés ou le motif du refus. Pendant l’attente, tu peux continuer avec Tab. Les calendriers enregistrés apparaissent dans la fiche après la relecture du profil. Si l’Agenda ne peut pas lire ou synchroniser les rendez-vous CalDAV, choisis **Brancher un agenda** pour vérifier les réglages, puis **Réessayer**.
+
+Dans **Mon calendrier**, tu peux renommer un rendez-vous importé avec une seule heure. Vérifie le titre et l’horaire conservé dans l’aperçu, puis confirme.
+
 Dans **Pipeline > Pont Odoo**, renseigne l’adresse HTTPS de ton serveur Odoo 19 avec accès à l’API externe, ta clé API et la base si nécessaire. Clique sur **Rechercher dans Odoo**, sélectionne le client, puis clique sur **Consulter la fiche Odoo**. La fiche est en lecture seule. Elle affiche les coordonnées et, si Odoo les a renseignés, l’entreprise, la fonction, la référence et l’adresse postale.
 
 Si la recherche échoue, vérifie l’adresse du serveur, le nom de la base et la version d’Odoo avec ton administrateur.
@@ -521,6 +531,8 @@ Si le téléchargement s’interrompt, tu peux retrouver le message dans **À pr
 Au clavier, Entrée sur **Vérifier les mises à jour** garde le focus dans la section puis le rend au bouton pour réessayer. Sur **Installer maintenant**, le focus suit le statut de mise à jour. Quand le redémarrage est proposé, Tab mène à **Redémarrer THÉRÈSE**. Active-le une fois et attends la réouverture. Si le redémarrage échoue, choisis **Réessayer** ou ferme et rouvre l’application.
 
 Depuis l’accueil, Tab puis Entrée mène directement au contenu principal. Dans le bandeau de mise à jour, Tab relie l’action proposée au bouton de fermeture. Après fermeture au clavier, Entrée mène au contenu principal.
+
+Le lecteur d’écran peut annoncer l’offre automatique depuis l’accueil et le résultat d’une vérification dans **À propos et mise à jour**. Si un contrôle retire une offre pendant que tu la parcours au clavier, le focus suit **THÉRÈSE est à jour**. Tab permet de poursuivre dans le bandeau. Dans **À propos et mise à jour**, Maj+Tab revient à **Vérifier les mises à jour**. Si le résultat propose une nouvelle action, appuie sur Tab pour l’atteindre.
 
 ![À propos avec le numéro 0.85.0 et la phase Bêta](guide-0.85/a-propos.png)
 

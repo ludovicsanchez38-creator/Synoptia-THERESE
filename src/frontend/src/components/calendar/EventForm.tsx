@@ -76,9 +76,11 @@ export function EventForm() {
   // B-989 : passer d'une modification à « Nouveau rendez-vous » repart d'un
   // formulaire vierge (titre, lieu, description, participants compris).
   const ficheChargeeRef = useRef<string | null>(null);
+  const horairePonctuelCharge = useRef<string | null>(null);
   useEffect(() => {
     const cle = isEditing ? `evenement:${currentEventId}` : 'nouveau';
     if (ficheChargeeRef.current === cle) return;
+    horairePonctuelCharge.current = null;
     const nouveauCreneau = (): [string, string, string, string] => {
       const now = new Date();
       const fin = new Date(now.getTime() + 60 * 60 * 1000);
@@ -123,6 +125,9 @@ export function EventForm() {
         debutHeure = start.toTimeString().slice(0, 5);
         finDate = localDateKey(end);
         finHeure = end.toTimeString().slice(0, 5);
+        if (event.start_datetime && event.end_datetime && start.getTime() === end.getTime()) {
+          horairePonctuelCharge.current = `${debutDate}T${debutHeure}`;
+        }
       }
       const participants = event.attendees && event.attendees.length > 0 ? event.attendees.join(', ') : '';
       valeurs = [
@@ -179,9 +184,11 @@ export function EventForm() {
     const startKey = allDay ? startDate : `${startDate}T${startTime}`;
     const endKey = allDay ? endDate : `${endDate}T${endTime}`;
     // BUG-144 : en « toute la journée », début = fin est un événement d'un
-    // seul jour, valide (la fin est INCLUSIVE dans l'app). La règle reste
-    // stricte pour les événements horaires.
-    const endInvalid = allDay ? endKey < startKey : endKey <= startKey;
+    // seul jour, valide (la fin est INCLUSIVE dans l'app). Un rendez-vous
+    // local importé sans durée peut aussi garder son horaire d'origine.
+    const conserveHorairePonctuel = !allDay && selectedCalendar?.provider === 'local'
+      && startKey === endKey && startKey === horairePonctuelCharge.current;
+    const endInvalid = endKey < startKey || (!allDay && endKey === startKey && !conserveHorairePonctuel);
     if (endInvalid) {
       setFormError(
         allDay
@@ -246,7 +253,7 @@ export function EventForm() {
             if (selectedCalendar?.provider === 'microsoft') {
               request.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
             }
-          } else {
+          } else if (!conserveHorairePonctuel) {
             request.start_datetime = `${startDate}T${startTime}:00`;
             request.end_datetime = `${endDate}T${endTime}:00`;
             // Fuseau réel du poste : sans lui, le backend retombe sur Europe/Paris

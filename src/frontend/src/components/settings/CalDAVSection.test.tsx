@@ -8,7 +8,7 @@
  * d'erreur désignait une porte qui n'existait pas côté client, et personne ne
  * pouvait brancher un calendrier CalDAV depuis l'application.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CalDAVSection } from './CalDAVSection';
@@ -46,6 +46,99 @@ beforeEach(() => {
 });
 
 describe('B-129 : brancher un calendrier CalDAV depuis les Réglages', () => {
+  it.each([
+    {
+      action: 'Tester la connexion', attend: 'Vérification de la connexion…',
+      type: 'test', noms: ['Atelier'], resultat: '1 calendrier trouvé',
+    },
+    {
+      action: 'Tester la connexion', attend: 'Vérification de la connexion…',
+      type: 'test', noms: [], resultat: 'ce serveur n’expose aucun calendrier',
+    },
+    {
+      action: 'Enregistrer', attend: 'Import des calendriers…',
+      type: 'import', noms: ['Atelier', 'Réunions'], resultat: '2 calendriers importés',
+    },
+    {
+      action: 'Enregistrer', attend: 'Import des calendriers…',
+      type: 'import', noms: [], resultat: 'aucun calendrier n’a été importé',
+    },
+  ])('annonce « $resultat » dans le statut déjà présent', async ({ action, attend, type, noms, resultat }) => {
+    render(<CalDAVSection />);
+    const statuts = screen.getAllByRole('status');
+    expect(statuts).toHaveLength(2);
+    const statut = statuts[type === 'test' ? 0 : 1];
+    expect(statut).toBeEmptyDOMElement();
+    expect(statut).toHaveAttribute('aria-atomic', 'true');
+    remplirLeFormulaire();
+
+    let terminer!: () => void;
+    const attente = new Promise<void>((resolve) => { terminer = resolve; });
+    const calendriers = noms.map((nom) => ({ id: nom, name: nom, summary: nom }));
+    const demande = type === 'test' ? apiMocks.testCaldavConnection : apiMocks.setupCaldavCalendars;
+    demande.mockImplementationOnce(async () => {
+      await attente;
+      return type === 'test' ? { success: true, calendars: calendriers } : calendriers;
+    });
+
+    const bouton = screen.getByRole('button', { name: action });
+    bouton.focus();
+    fireEvent.click(bouton);
+    const annoncePendantAttente = statut.textContent;
+    await act(async () => { terminer(); });
+
+    expect(annoncePendantAttente).toBe(attend);
+    expect(screen.getAllByRole('status')).toEqual(statuts);
+    expect(statut).toHaveTextContent(resultat);
+    expect(bouton).toHaveFocus();
+    expect(demande).toHaveBeenCalledTimes(1);
+    if (type === 'test' && noms.length > 0) {
+      const liste = screen.getByRole('list');
+      expect(liste).toHaveTextContent(noms[0]);
+      expect(statut).not.toContainElement(liste);
+    }
+  });
+
+  it.each(['test', 'import'] as const)('garde le clavier pendant l’opération CalDAV « %s »', async (operation) => {
+    let terminer!: () => void;
+    const attente = new Promise<void>((resolve) => { terminer = resolve; });
+    const demande = operation === 'test' ? apiMocks.testCaldavConnection : apiMocks.setupCaldavCalendars;
+    demande.mockImplementationOnce(async () => {
+      await attente;
+      if (operation === 'import') throw new Error('Connexion refusée.');
+      return { success: true, calendars: [{ id: 'atelier', name: 'Atelier' }] };
+    });
+
+    render(<CalDAVSection />);
+    remplirLeFormulaire();
+    const tester = screen.getByRole('button', { name: 'Tester la connexion' });
+    const enregistrer = screen.getByRole('button', { name: 'Enregistrer' });
+    const bouton = operation === 'test' ? tester : enregistrer;
+    bouton.focus();
+    fireEvent.click(bouton);
+
+    expect(bouton).toHaveFocus();
+    for (const action of [tester, enregistrer]) {
+      expect(action).not.toHaveAttribute('disabled');
+      expect(action).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(action);
+    }
+    expect(apiMocks.testCaldavConnection).toHaveBeenCalledTimes(operation === 'test' ? 1 : 0);
+    expect(apiMocks.setupCaldavCalendars).toHaveBeenCalledTimes(operation === 'import' ? 1 : 0);
+
+    await act(async () => { terminer(); });
+    expect(bouton).toHaveFocus();
+    expect(tester).toBeEnabled();
+    expect(enregistrer).toBeEnabled();
+    expect(tester).not.toHaveAttribute('aria-disabled', 'true');
+    expect(enregistrer).not.toHaveAttribute('aria-disabled', 'true');
+    if (operation === 'test') {
+      expect(screen.getByText('Atelier')).toBeInTheDocument();
+    } else {
+      expect(screen.getByRole('alert')).toHaveTextContent('Connexion refusée.');
+    }
+  });
+
   it('teste la connexion et annonce les calendriers trouvés', async () => {
     apiMocks.testCaldavConnection.mockResolvedValue({
       success: true,
@@ -69,6 +162,57 @@ describe('B-129 : brancher un calendrier CalDAV depuis les Réglages', () => {
     });
     expect(await screen.findByText('Personnel')).toBeInTheDocument();
     expect(screen.getByText('Professionnel')).toBeInTheDocument();
+  });
+
+  it.each([
+    [/Adresse du serveur/i, 'https://autre.exemple.fr/dav'],
+    [/Identifiant/i, 'autre-compte'],
+    [/Mot de passe/i, 'autre-mot-de-passe-fictif'],
+  ] as const)('retire le résultat du test quand le champ %s change', async (libelle, valeur) => {
+    apiMocks.testCaldavConnection.mockResolvedValueOnce({
+      success: true,
+      calendars: [{ id: 'initial', name: 'Agenda initial' }],
+    });
+    render(<CalDAVSection />);
+    remplirLeFormulaire();
+    fireEvent.click(screen.getByRole('button', { name: /Tester/i }));
+    await screen.findByText('Agenda initial');
+
+    fireEvent.change(screen.getByLabelText(libelle), { target: { value: valeur } });
+
+    expect(screen.queryByText('Agenda initial')).not.toBeInTheDocument();
+    expect(apiMocks.testCaldavConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['succès', 'refus', 'exception'] as const)('écarte le %s d’un test dont l’adresse a changé', async (issue) => {
+    let terminer!: () => void;
+    const attente = new Promise<void>((resolve) => { terminer = resolve; });
+    apiMocks.testCaldavConnection.mockImplementationOnce(async () => {
+      await attente;
+      if (issue === 'exception') throw new Error('Délai du serveur initial dépassé.');
+      if (issue === 'refus') return { success: false, message: 'Refus du serveur initial.' };
+      return { success: true, calendars: [{ id: 'initial', name: 'Agenda initial' }] };
+    });
+    render(<CalDAVSection />);
+    remplirLeFormulaire();
+    const tester = screen.getByRole('button', { name: /Tester/i });
+    fireEvent.click(tester);
+    const adresse = screen.getByLabelText(/Adresse du serveur/i);
+    const nouvelleAdresse = 'https://autre.exemple.fr/dav';
+    fireEvent.change(adresse, { target: { value: nouvelleAdresse } });
+
+    await act(async () => { terminer(); });
+
+    expect(screen.queryByText('Agenda initial')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    apiMocks.testCaldavConnection.mockResolvedValueOnce({
+      success: true,
+      calendars: [{ id: 'autre', name: 'Nouvel agenda' }],
+    });
+    fireEvent.click(tester);
+    expect(await screen.findByText('Nouvel agenda')).toBeInTheDocument();
+    expect(apiMocks.testCaldavConnection).toHaveBeenCalledTimes(2);
+    expect(apiMocks.testCaldavConnection).toHaveBeenLastCalledWith(expect.objectContaining({ url: nouvelleAdresse }));
   });
 
   it('un test qui échoue est dit, et rien n’est enregistré', async () => {
@@ -103,6 +247,38 @@ describe('B-129 : brancher un calendrier CalDAV depuis les Réglages', () => {
       });
     });
     expect(await screen.findByText(/1 calendrier/i)).toBeInTheDocument();
+  });
+
+  it.each(['import', 'vide', 'refus'] as const)('remplace le résultat du test par le résultat de l’enregistrement (%s)', async (issue) => {
+    apiMocks.testCaldavConnection.mockResolvedValueOnce({
+      success: true,
+      calendars: [{ id: 'initial', name: 'Agenda du test' }],
+    });
+    let terminer!: () => void;
+    const attente = new Promise<void>((resolve) => { terminer = resolve; });
+    apiMocks.setupCaldavCalendars.mockImplementationOnce(async () => {
+      await attente;
+      if (issue === 'refus') throw new Error('Connexion refusée.');
+      return issue === 'vide' ? [] : [{ id: 'autre', summary: 'Agenda importé' }];
+    });
+    const apresImport = vi.fn();
+    render(<CalDAVSection apresImport={apresImport} />);
+    remplirLeFormulaire();
+    fireEvent.click(screen.getByRole('button', { name: 'Tester la connexion' }));
+    await screen.findByText('Agenda du test');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    const ancienResultatPendantImport = screen.queryByText('Agenda du test');
+    expect(screen.getByText('Import des calendriers…')).toBeInTheDocument();
+    await act(async () => { terminer(); });
+
+    expect(ancienResultatPendantImport).toBeNull();
+    expect(screen.queryByText('Agenda du test')).not.toBeInTheDocument();
+    expect(screen.queryByText(/1 calendrier trouvé/)).not.toBeInTheDocument();
+    const resultat = issue === 'import' ? '1 calendrier importé.'
+      : issue === 'vide' ? /aucun calendrier n’a été importé/ : 'Connexion refusée.';
+    expect(screen.getByText(resultat)).toBeInTheDocument();
+    expect(apresImport).toHaveBeenCalledTimes(issue === 'import' ? 1 : 0);
   });
 
   it('un enregistrement refusé par le serveur est dit', async () => {
