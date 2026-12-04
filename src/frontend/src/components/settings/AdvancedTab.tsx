@@ -94,6 +94,10 @@ export function AdvancedTab({
                 {workingDir || 'Non configuré'}
               </p>
             </div>
+            <p className="text-sm text-text-muted">
+              L’explorateur s’ouvre sur ce dossier. Le connecteur Filesystem, s’il est déjà installé,
+              conserve les dossiers auxquels tu lui as donné accès.
+            </p>
             {avertissementFacturation && <Alerte ton="attention">{avertissementFacturation}</Alerte>}
           </div>
 
