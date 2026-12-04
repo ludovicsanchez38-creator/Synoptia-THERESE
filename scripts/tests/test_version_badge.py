@@ -16,6 +16,7 @@ class TestVersionBadge(unittest.TestCase):
     def test_controle_et_bump_du_badge_independants_du_suffixe(self):
         fichiers = (
             "scripts/bump-version.sh",
+            "scripts/bump-lock-versions.py",
             "scripts/check-app-version-sync.py",
             "README.md",
             "pyproject.toml",

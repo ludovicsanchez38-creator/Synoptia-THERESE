@@ -46,6 +46,16 @@ FICHIERS_DE_VERSION = {
     "src/backend/app/config.py": '    app_version: str = "0.1.0"\n',
     "src/backend/app/__init__.py": '__version__ = "0.1.0"\n',
 }
+LOCKS = {
+    "src/frontend/src-tauri/Cargo.lock": (
+        'version = 4\n\n[[package]]\nname = "therese"\nversion = "0.1.0"\n'
+        'dependencies = ["autre"]\n\n[[package]]\nname = "autre"\nversion = "0.1.0"\n'
+    ),
+    "uv.lock": (
+        'version = 1\n\n[[package]]\nname = "therese-backend"\nversion = "0.1.0"\n'
+        'source = { editable = "." }\n\n[[package]]\nname = "autre"\nversion = "0.1.0"\n'
+    ),
+}
 
 # B-521 (cycle 4) : le script est portable (sed_inplace), la suite tourne aussi
 # sous GNU sed ; seul Windows reste hors périmètre (pas de bash natif).
@@ -59,7 +69,7 @@ pytestmark = pytest.mark.skipif(
 def racine_jetable(tmp_path: Path) -> Path:
     """Une racine de dépôt minimale, avec un générateur d'index et un node bidon."""
     racine = tmp_path / "depot"
-    for relatif, contenu in FICHIERS_DE_VERSION.items():
+    for relatif, contenu in (FICHIERS_DE_VERSION | LOCKS).items():
         cible = racine / relatif
         cible.parent.mkdir(parents=True, exist_ok=True)
         cible.write_text(contenu, encoding="utf-8")
@@ -67,6 +77,7 @@ def racine_jetable(tmp_path: Path) -> Path:
     (racine / "docs").mkdir()
     (racine / "scripts").mkdir(exist_ok=True)
     shutil.copy(SCRIPT, racine / "scripts" / SCRIPT.name)
+    shutil.copy(SCRIPT.with_name("bump-lock-versions.py"), racine / "scripts")
     (racine / "scripts" / "index-des-noms.mjs").write_text(
         "console.log('inutilise : node est bidon')\n", encoding="utf-8"
     )
@@ -90,6 +101,7 @@ def _lancer_depuis_ailleurs(racine: Path) -> subprocess.CompletedProcess:
     """
     environnement = dict(os.environ)
     environnement["PATH"] = f"{racine.parent / 'bin'}{os.pathsep}/usr/bin{os.pathsep}/bin"
+    environnement["PYTHON"] = sys.executable
     return subprocess.run(
         ["bash", str(racine / "scripts" / "bump-version.sh"), "9.9.9"],
         capture_output=True,
@@ -111,6 +123,17 @@ class TestLIndexEstRegenereQuelQueSoitLeDossierCourant:
         )
         assert SORTIE_DU_GENERATEUR in index.read_text(encoding="utf-8")
         assert resultat.returncode == 0, resultat.stdout + resultat.stderr
+        for chemin, avant in LOCKS.items():
+            assert (racine_jetable / chemin).read_text() == avant.replace("0.1.0", "9.9.9", 1)
+
+    def test_un_verrou_absent_echoue_avant_le_bump(self, racine_jetable: Path):
+        (racine_jetable / "uv.lock").rename(racine_jetable / "uv.lock.absent")
+        resultat = _lancer_depuis_ailleurs(racine_jetable)
+        assert resultat.returncode != 0
+        assert "uv.lock" in resultat.stderr
+        assert (racine_jetable / "pyproject.toml").read_text() == FICHIERS_DE_VERSION["pyproject.toml"]
+        cargo = "src/frontend/src-tauri/Cargo.lock"
+        assert (racine_jetable / cargo).read_text() == LOCKS[cargo]
 
     def test_un_generateur_absent_fait_echouer_bruyamment(self, racine_jetable: Path):
         """« S'exécute ou échoue bruyamment » : un saut silencieux est ce qui a

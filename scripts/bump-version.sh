@@ -30,6 +30,7 @@ if ! echo "$NEW" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$'; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PYTHON="${PYTHON:-python3}"
 
 FILES=(
     "$ROOT/pyproject.toml"
@@ -43,6 +44,9 @@ FILES=(
 
 echo "Bump version -> $NEW"
 echo ""
+
+# Vérifier les deux entrées locales avant de modifier les manifestes.
+"$PYTHON" "$ROOT/scripts/bump-lock-versions.py" "$NEW"
 
 ERRORS=0
 
@@ -103,23 +107,12 @@ fi
 
 echo ""
 
-# Regeneration des lockfiles (oublis des releases 0.23/0.24 : uv.lock et
-# package-lock.json partaient avec l'ancienne version).
-echo "Lockfiles:"
+# npm aligne le verrou de l’application frontend sur son manifeste.
+echo "Verrou npm :"
 if command -v npm >/dev/null 2>&1; then
     (cd "$ROOT/src/frontend" && npm install --package-lock-only --silent) && echo "  OK  src/frontend/package-lock.json"
 else
     echo "  ATTENTION  npm introuvable, package-lock.json non regenere"
-fi
-if command -v cargo >/dev/null 2>&1; then
-    (cd "$ROOT/src/frontend/src-tauri" && cargo update -p therese --quiet 2>/dev/null) && echo "  OK  src/frontend/src-tauri/Cargo.lock" || echo "  ATTENTION  Cargo.lock non regenere (verifier a la main)"
-else
-    echo "  ATTENTION  cargo introuvable, Cargo.lock non regenere"
-fi
-if command -v uv >/dev/null 2>&1; then
-    (cd "$ROOT" && uv lock --quiet) && echo "  OK  uv.lock"
-else
-    echo "  ATTENTION  uv introuvable, uv.lock non regenere"
 fi
 
 echo ""
