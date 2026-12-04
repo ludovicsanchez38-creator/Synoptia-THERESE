@@ -710,14 +710,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         providerLabel: consentLabel || libelleDuFournisseur(destinationMessage),
         dataCategories: dossier ? [
           'ton message et les passages pertinents de cette conversation',
-          'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
+          'ton profil et tes consignes personnelles, s’ils sont renseignés',
           'le texte extrait des fichiers du dossier que tu as confirmés pour cet envoi',
         ] : [
           ...responseDataCategories(true),
           'tes fiches mémoire utiles, renvoyées avec chaque échange où la mémoire est activée',
           MEMORY_CARDS_CATEGORY,
           // B-1515 : ils partent avec chaque message, dans le prompt système.
-          'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
+          'ton profil et tes consignes personnelles, s’ils sont renseignés',
           ...(attachedFiles.length > 0 || commandeDeFichier
             ? ['texte des documents joints ou lus par /fichier et /analyse, éventuellement tronqué']
             : []),
@@ -936,7 +936,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             memoryOrigin: `${currentProvider}:${currentModel}`,
             dataCategories: [...responseDataCategories(),
               'tes fiches mémoire utiles avec chaque échange où la mémoire est activée',
-              'ton profil et tes consignes personnelles (THERESE.md), s’ils sont renseignés',
+              'ton profil et tes consignes personnelles, s’ils sont renseignés',
               ...(chunk.purpose === 'documents'
                 ? ['texte des documents joints ou relus à chaque message, éventuellement tronqué']
                 : []),

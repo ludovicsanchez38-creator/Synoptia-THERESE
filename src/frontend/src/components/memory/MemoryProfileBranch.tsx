@@ -8,7 +8,7 @@ export function MemoryProfileBranch() {
   const [open, setOpen] = useState(false);
   const demo = useDemoMask();
   return <section aria-label="Ton profil et tes consignes" className="space-y-4">
-    <p>Ton identité professionnelle et tes consignes THERESE.md se modifient dans le même éditeur que les Paramètres.</p>
+    <p>Ouvre le profil pour modifier ton identité professionnelle ou les consignes de Thérèse.</p>
     {demo.enabled && <p>Contenu masqué en démonstration</p>}
     <Button type="button" variant="secondary" size="md" disabled={demo.enabled}
       onClick={() => { if (!gesteBloqueEnDemo()) setOpen(true); }}>Modifier mon profil et mes consignes</Button>

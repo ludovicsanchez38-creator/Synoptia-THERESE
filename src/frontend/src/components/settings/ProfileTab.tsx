@@ -1,8 +1,8 @@
 // Onglet Profil utilisateur - Paramètres THÉRÈSE
 // Extraction depuis SettingsModal.tsx pour modularité
 
-import { useState, useRef, useCallback } from 'react';
-import { User, Upload, Check, AlertCircle, Eye, FileText, X, Save } from 'lucide-react';
+import { useState } from 'react';
+import { User, Upload, Eye, FileText } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Carte, CarteTete } from '../ui/Carte';
 import { Etiquette } from '../ui/Etiquette';
@@ -12,9 +12,7 @@ import { Select } from '../ui/Select';
 import { Textarea } from '../ui/Textarea';
 import { useDemoStore } from '../../stores/demoStore';
 import * as api from '../../services/api';
-import { Z_LAYER } from '../../styles/z-layers';
-import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
-import { Spinner } from '../ui/Spinner';
+import { ConsignesDialog } from './ConsignesDialog';
 
 // Types des props du formulaire profil
 export interface ProfileFormData {
@@ -64,148 +62,12 @@ export function ProfileTab({
   void _saving;
   void _onSave;
 
-  // État modal THERESE.md
-  const [mdModalOpen, setMdModalOpen] = useState(false);
-  const [mdContent, setMdContent] = useState('');
-  const [mdPath, setMdPath] = useState('');
-  const [mdLoading, setMdLoading] = useState(false);
-  const [mdSaving, setMdSaving] = useState(false);
-  const [mdSaved, setMdSaved] = useState(false);
-  const [mdError, setMdError] = useState<string | null>(null);
-
-  // US-013 : la modale THERESE.md est en state local (invisible pour cascade Échap de la coque) :
-  // piège de focus + Échap gérés ici. closeMdModal stable (useCallback) pour ne pas
-  // réarmer le piège à chaque re-render de l'onglet (frappe dans le formulaire).
-  const mdDialogRef = useRef<HTMLDivElement>(null);
-  const closeMdModal = useCallback(() => setMdModalOpen(false), []);
-  useDialogFocusTrap(mdDialogRef, { active: mdModalOpen, onEscape: closeMdModal });
-
-  const openMdModal = async () => {
-    setMdModalOpen(true);
-    setMdLoading(true);
-    setMdError(null);
-    setMdSaved(false);
-    try {
-      const data = await api.getThereseMd();
-      setMdContent(data.content);
-      setMdPath(data.path);
-    } catch (_err) {
-      setMdError('Impossible de charger THERESE.md');
-    } finally {
-      setMdLoading(false);
-    }
-  };
-
-  const saveMdContent = async () => {
-    setMdSaving(true);
-    setMdError(null);
-    setMdSaved(false);
-    try {
-      await api.saveThereseMd(mdContent);
-      setMdSaved(true);
-    } catch (_err) {
-      setMdError('Erreur lors de la sauvegarde');
-    } finally {
-      setMdSaving(false);
-    }
-  };
+  const [consignesOuvertes, setConsignesOuvertes] = useState(false);
 
   return (
     <div className="space-y-4">
-      {/* Modal THERESE.md */}
-      {mdModalOpen && (
-        <div className={`fixed inset-0 ${Z_LAYER.MODAL} flex items-center justify-center bg-black/60`}>
-          <div
-            ref={mdDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Modifier THERESE.md"
-            className="w-full max-w-2xl mx-4 bg-surface border border-border rounded-md shadow-2xl flex flex-col max-h-[80vh]"
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-border/50">
-              <div>
-                <h3 className="font-medium text-text flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-accent-cyan-ink" />
-                  Modifier THERESE.md
-                </h3>
-                {mdPath && (
-                  <p className="text-xs text-text-muted mt-0.5">{mdPath}</p>
-                )}
-              </div>
-              <button
-                type="button"
-                aria-label="Fermer l’éditeur THERESE.md"
-                onClick={closeMdModal}
-                className="p-1 rounded-md hover:bg-border/30 text-text-muted hover:text-text transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {consignesOuvertes && <ConsignesDialog onClose={() => setConsignesOuvertes(false)} />}
 
-            {/* Corps */}
-            <div className="flex-1 overflow-y-auto p-5">
-              {mdLoading ? (
-                <div className="flex items-center justify-center py-12">
-                  <Spinner taille="zone" className="text-accent-cyan-ink" />
-                  <span className="ml-2 text-text-muted">Chargement...</span>
-                </div>
-              ) : (
-                <textarea aria-label="Contenu du profil THERESE.md"
-                  value={mdContent}
-                  onChange={(e) => {
-                    setMdContent(e.target.value);
-                    setMdSaved(false);
-                  }}
-                  className="w-full h-80 px-4 py-3 bg-background/80 border border-border/50 rounded-md text-sm text-text font-mono resize-y focus:outline-none focus:ring-2 focus:ring-ring"
-                  placeholder="# Mon contexte personnel&#10;&#10;Écris ici les informations que THÉRÈSE doit connaître sur toi..."
-                />
-              )}
-            </div>
-
-            {/* Footer */}
-            <div className="flex items-center justify-between px-5 py-3 border-t border-border/50">
-              <div className="flex items-center gap-2">
-                {mdError && (
-                  <span role="alert" className="text-sm text-error flex items-center gap-1">
-                    <AlertCircle className="w-3 h-3" />
-                    {mdError}
-                  </span>
-                )}
-                {mdSaved && (
-                  <span role="status" className="text-sm text-success flex items-center gap-1">
-                    <Check className="w-3 h-3" />
-                    Sauvegardé
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Button variant="ghost" size="md" onClick={closeMdModal}>
-                  Fermer
-                </Button>
-                <Button
-                  variant="primary"
-                  size="md"
-                  onClick={saveMdContent}
-                  disabled={mdSaving || mdLoading}
-                >
-                  {mdSaving ? (
-                    <Spinner taille="bouton" className="mr-2" />
-                  ) : (
-                    <Save className="w-4 h-4 mr-2" />
-                  )}
-                  Sauvegarder
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Carte identité. Le geste « Importer THERESE.md » est en tête, nommé :
-          la phrase « Tu peux aussi importer ton profil depuis un fichier
-          THERESE.md », posée en 12 px au pied de la rubrique, redisait ce que ce
-          bouton dit déjà, en plus petit et plus loin. Elle est retirée. */}
       <Carte as="section" aria-labelledby="settings-profil-title">
         <CarteTete
           idTitre="settings-profil-title"
@@ -214,13 +76,13 @@ export function ProfileTab({
           meta="Ce que Thérèse sait de toi pour te répondre juste. Modifiable à tout moment, exportable, effaçable."
           actions={(
             <>
-              <Button variant="ghost" size="md" onClick={openMdModal}>
+              <Button variant="ghost" size="md" onClick={() => setConsignesOuvertes(true)}>
                 <FileText className="mr-2 h-[18px] w-[18px]" />
-                Voir THERESE.md
+                Consignes de Thérèse
               </Button>
               <Button variant="secondary" size="md" onClick={onImport}>
                 <Upload className="mr-2 h-[18px] w-[18px]" />
-                Importer THERESE.md
+                Importer mon identité
               </Button>
             </>
           )}
