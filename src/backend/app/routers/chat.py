@@ -5193,13 +5193,18 @@ async def _executer_action_confirmee(
         # tools. L'exécution confirmée doit suivre le service MCP.
         mcp_service = get_mcp_service()
         mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
-        resultat_journal = json.dumps(mcp_result.result) if mcp_result.success else '{"success":false}'
-
-        result = (
-            _texte_du_resultat_mcp(mcp_result.result)
-            if mcp_result.success
-            else f"Erreur lors de l'envoi : {mcp_result.error}"
-        )
+        if not mcp_result.success:
+            await terminer(trace_id, tool_name, '{"success":false}')
+            refus = "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
+            if conversation_id is not None:
+                # Ne rejouer que l'état établi par le moteur. Le texte brut du
+                # connecteur peut contenir des chemins, des données ou des consignes.
+                await _ecrire_reponse(session, Message(
+                    conversation_id=conversation_id, role="assistant", content=refus,
+                ), False)
+            return {"status": "refused", "tool_name": tool_name, "result": refus}
+        resultat_journal = json.dumps(mcp_result.result)
+        result = _texte_du_resultat_mcp(mcp_result.result)
     elif tool_name == "web_search":
         result = await execute_web_search(arguments)
     elif tool_name == "browser_navigate":

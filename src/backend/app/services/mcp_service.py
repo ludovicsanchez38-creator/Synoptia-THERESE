@@ -939,12 +939,23 @@ class MCPService:
             }, timeout=120.0)
 
             execution_time = (time.time() - start_time) * 1000
+            erreur = None
+            if isinstance(result, dict) and result.get("isError") is True:
+                contenu = result.get("content")
+                textes = [
+                    bloc["text"].strip()
+                    for bloc in contenu
+                    if isinstance(bloc, dict) and bloc.get("type") == "text"
+                    and isinstance(bloc.get("text"), str) and bloc["text"].strip()
+                ] if isinstance(contenu, list) else []
+                erreur = "\n".join(textes) or "Le connecteur a signalé un échec."
 
             return ToolCallResult(
                 tool_name=tool_name,
                 server_id=server_id,
-                success=True,
+                success=erreur is None,
                 result=result,
+                error=erreur,
                 execution_time_ms=execution_time,
             )
 
