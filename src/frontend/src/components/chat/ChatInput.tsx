@@ -1473,10 +1473,15 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
                 <p className="text-sm font-semibold text-text">{libelleDuFournisseur(currentProvider)} n’a pas de clé</p>
                 <p className="mt-1 text-xs leading-5 text-text-muted">Le service choisi ne peut pas répondre sans sa clé. Pose-la dans les réglages IA, ou choisis un autre service.</p>
               </>
-            ) : (
+            ) : currentProvider === 'ollama' ? (
               <>
                 <p className="text-sm font-semibold text-text">Choisis d’abord un modèle</p>
-                <p className="mt-1 text-xs leading-5 text-text-muted">Aucun modèle actif ne peut répondre. Configure une clé cloud ou démarre Ollama avec un modèle local.</p>
+                <p className="mt-1 text-xs leading-5 text-text-muted">Aucun modèle ne peut répondre avec Ollama. Vérifie qu’Ollama fonctionne et qu’un modèle y est installé.</p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-semibold text-text">Impossible de vérifier le modèle</p>
+                <p className="mt-1 text-xs leading-5 text-text-muted">Vérifie le service choisi dans les réglages IA.</p>
               </>
             )}
           </div>
@@ -1487,12 +1492,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             <button
               type="button"
               onClick={() => { if (!reglagesDejaOuverts) openSettings('ai'); }}
+              aria-label="Ouvrir les réglages IA"
               aria-hidden={reglagesDejaOuverts || undefined}
               tabIndex={reglagesDejaOuverts ? -1 : undefined}
               className={`inline-flex items-center gap-1.5 rounded-md border border-text bg-surface px-3 py-2 text-sm font-semibold text-text ${reglagesDejaOuverts ? 'pointer-events-none absolute inset-0 opacity-0' : ''}`}
             >
               <Settings className="h-3.5 w-3.5" />
-              Ouvrir les réglages IA
+              Réglages IA
             </button>
             {reglagesDejaOuverts && (
               <p className="text-xs text-text-muted">Les réglages sont ouverts : choisis un modèle dans l’onglet IA.</p>
