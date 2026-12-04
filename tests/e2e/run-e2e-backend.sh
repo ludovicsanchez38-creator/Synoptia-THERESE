@@ -13,8 +13,12 @@ fi
 # de suite par le globalTeardown Playwright (le SIGKILL de Playwright sur ce
 # shell court-circuite le trap - le teardown Node, lui, s'exécute toujours).
 DATA_DIR="${TMPDIR:-/tmp}/therese-e2e-$PORT"
-rm -rf "$DATA_DIR"
-mkdir -p "$DATA_DIR"
+if [ -n "${THERESE_E2E_ARCHIVE_DIR:-}" ]; then
+  mkdir "$DATA_DIR"
+else
+  rm -rf "$DATA_DIR"
+  mkdir -p "$DATA_DIR"
+fi
 export THERESE_DATA_DIR="$DATA_DIR"
 
 # ------------------------------------------------------------------
@@ -67,7 +71,9 @@ cleanup() {
     kill "$UVICORN_PID" 2>/dev/null || true
     wait "$UVICORN_PID" 2>/dev/null || true
   fi
-  rm -rf "$DATA_DIR"
+  if [ -z "${THERESE_E2E_ARCHIVE_DIR:-}" ]; then
+    rm -rf "$DATA_DIR"
+  fi
 }
 # PAS de `exec` : le shell doit survivre à uvicorn pour exécuter ce trap.
 trap cleanup EXIT INT TERM

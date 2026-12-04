@@ -1,6 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
 import { E2E_BACKEND_PORT } from './tests/e2e/stories/helpers/backend';
 
+const e2eFrontendPort = process.env.THERESE_E2E_FRONTEND_PORT;
+const e2eFrontendUrl = e2eFrontendPort
+  ? `http://127.0.0.1:${e2eFrontendPort}`
+  : 'http://localhost:1420';
+
 /**
  * Revue 0.40 : les E2E ne touchent JAMAIS l'instance THÉRÈSE réelle (17293).
  * Deux serveurs dédiés sont lancés pour la suite :
@@ -31,7 +36,7 @@ export default defineConfig({
     },
   },
   use: {
-    baseURL: 'http://localhost:1420',
+    baseURL: e2eFrontendUrl,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
@@ -61,8 +66,10 @@ export default defineConfig({
       env: { THERESE_E2E_PORT: String(E2E_BACKEND_PORT) },
     },
     {
-      command: 'npm run dev',
-      url: 'http://localhost:1420',
+      command: e2eFrontendPort
+        ? `npm --prefix src/frontend run dev -- --host 127.0.0.1 --port ${Number(e2eFrontendPort)}`
+        : 'npm run dev',
+      url: e2eFrontendUrl,
       reuseExistingServer: false,
       timeout: 60000,
       env: { VITE_THERESE_BACKEND_PORT: String(E2E_BACKEND_PORT) },

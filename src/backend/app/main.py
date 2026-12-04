@@ -564,6 +564,10 @@ if settings.therese_env != "production":
         "http://127.0.0.1:1420",  # Prototype web local
         "http://127.0.0.1:5173",  # Vite local explicite
     ]
+if settings.therese_env == "test":
+    port_frontend_e2e = os.environ.get("THERESE_E2E_FRONTEND_PORT", "")
+    if port_frontend_e2e.isascii() and port_frontend_e2e.isdecimal() and 1024 <= int(port_frontend_e2e) <= 65535:
+        _cors_origins.append(f"http://127.0.0.1:{port_frontend_e2e}")
 
 
 def _origine_refusee(request: Request) -> JSONResponse | None:
