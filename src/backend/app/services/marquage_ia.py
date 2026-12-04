@@ -81,6 +81,11 @@ def marquer_document(path: Path, champs: dict[str, str] | None) -> None:
         return
     if path.suffix.lower() not in (".docx", ".xlsx", ".pptx"):
         return
+    from lxml import etree
+
+    # Writer attend les espaces de noms par défaut des deux manifestes OPC.
+    # lxml préserve les déclarations existantes quand les manifestes sont relus.
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
     custom = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
     vt = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
     rel = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -91,16 +96,16 @@ def marquer_document(path: Path, champs: dict[str, str] | None) -> None:
     with ZipFile(path) as archive:
         entries = {entry.filename: (entry, archive.read(entry)) for entry in archive.infolist()}
     root = (
-        ET.fromstring(entries["docProps/custom.xml"][1])
+        etree.fromstring(entries["docProps/custom.xml"][1], parser)
         if "docProps/custom.xml" in entries
-        else ET.Element(f"{{{custom}}}Properties")
+        else etree.Element(f"{{{custom}}}Properties", nsmap={None: custom, "vt": vt})
     )
     for prop in list(root):
         if prop.get("name") in {f"therese:{key}" for key in champs}:
             root.remove(prop)
     pid = max([int(p.get("pid", "1")) for p in root] or [1]) + 1
     for key, value in champs.items():
-        prop = ET.SubElement(
+        prop = etree.SubElement(
             root,
             f"{{{custom}}}property",
             {
@@ -109,11 +114,11 @@ def marquer_document(path: Path, champs: dict[str, str] | None) -> None:
                 "name": f"therese:{key}",
             },
         )
-        ET.SubElement(prop, f"{{{vt}}}lpwstr").text = value
+        etree.SubElement(prop, f"{{{vt}}}lpwstr").text = value
         pid += 1
-    types = ET.fromstring(entries["[Content_Types].xml"][1])
+    types = etree.fromstring(entries["[Content_Types].xml"][1], parser)
     if not any(p.get("PartName") == "/docProps/custom.xml" for p in types):
-        ET.SubElement(
+        etree.SubElement(
             types,
             f"{{{content}}}Override",
             {
@@ -121,12 +126,12 @@ def marquer_document(path: Path, champs: dict[str, str] | None) -> None:
                 "ContentType": "application/vnd.openxmlformats-officedocument.custom-properties+xml",
             },
         )
-    relations = ET.fromstring(entries["_rels/.rels"][1])
+    relations = etree.fromstring(entries["_rels/.rels"][1], parser)
     if not any(p.get("Type") == type_rel for p in relations):
         ident = "rIdThereseIA"
         while any(p.get("Id") == ident for p in relations):
             ident += "x"
-        ET.SubElement(
+        etree.SubElement(
             relations,
             f"{{{rel}}}Relationship",
             {"Id": ident, "Type": type_rel, "Target": "docProps/custom.xml"},
@@ -142,7 +147,7 @@ def marquer_document(path: Path, champs: dict[str, str] | None) -> None:
             if name not in replacements:
                 archive.writestr(entry, data)
         for name, xml in replacements.items():
-            archive.writestr(name, ET.tostring(xml, encoding="utf-8", xml_declaration=True))
+            archive.writestr(name, etree.tostring(xml, encoding="utf-8", xml_declaration=True))
     path.write_bytes(out.getvalue())
 
 
