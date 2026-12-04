@@ -24,7 +24,7 @@ interface CalendrierTrouve {
   name: string;
 }
 
-export function CalDAVSection() {
+export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
   const [url, setUrl] = useState('');
   const [identifiant, setIdentifiant] = useState('');
   const [motDePasse, setMotDePasse] = useState('');
@@ -67,6 +67,7 @@ export function CalDAVSection() {
     try {
       const calendriers = await setupCaldavCalendars(credentials());
       setImportes(calendriers.length);
+      if (calendriers.length > 0) apresImport?.();
     } catch (e) {
       setErreur(e instanceof Error ? e.message : "L'enregistrement a échoué.");
     } finally {
@@ -180,8 +181,6 @@ export function CalDAVSection() {
       {importes !== null && importes > 0 && (
         <p className="mt-2 text-xs text-success">
           {importes} calendrier{importes > 1 ? 's' : ''} importé{importes > 1 ? 's' : ''}.
-          {importes > 1 ? ' Ils apparaîtront' : ' Il apparaîtra'} à la prochaine
-          ouverture de l’Agenda.
         </p>
       )}
     </div>

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
 import { listCalendars } from '../../services/api/calendar';
 import { useCRMStore } from '../../stores/crmStore';
@@ -21,7 +23,8 @@ async function lireAgendasExternes(signal: AbortSignal) {
 }
 
 export function ConnecteursServices({ ouvrirAgendas }: { ouvrirAgendas: boolean }) {
-  const agendas = useLectureProfil(lireAgendasExternes);
+  const [revisionAgendas, setRevisionAgendas] = useState(0);
+  const agendas = useLectureProfil(lireAgendasExternes, revisionAgendas);
 
   function ouvrirConnexionAgenda(service: 'gmail' | 'microsoft') {
     demanderLaConnexionEmail(service);
@@ -58,7 +61,7 @@ export function ConnecteursServices({ ouvrirAgendas }: { ouvrirAgendas: boolean 
               <Button variant="secondary" size="sm" onClick={() => ouvrirConnexionAgenda('microsoft')}>Connecter Outlook</Button>
               <Button variant="secondary" size="sm" onClick={() => ouvrirConnexionAgenda('gmail')}>Connecter Google Agenda</Button>
             </div>
-            <CalDAVSection />
+            <CalDAVSection apresImport={() => setRevisionAgendas((revision) => revision + 1)} />
           </div>
         </details>
       </FicheConnecteur>
