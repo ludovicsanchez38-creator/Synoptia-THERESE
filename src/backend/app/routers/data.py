@@ -1575,6 +1575,20 @@ def _vider_les_elements_couverts(data_dir: Path, couverts: set[str], *, strict: 
             cible.unlink(missing_ok=True)
 
 
+# Le verrou de l'index Qdrant embarqué (portalocker), seul fichier que
+# THÉRÈSE tient verrouillé pendant qu'elle tourne. Sous Windows ce verrou
+# est obligatoire (msvcrt.locking, LockFileEx) : tant que l'index est ouvert,
+# la lecture du fichier par une autre poignée échoue (« Permission denied »)
+# et la sauvegarde tombait en 503 sur tar.add("qdrant"). Il ne porte aucune
+# donnée, et Qdrant le recrée à l'ouverture s'il manque.
+VERROU_DE_L_INDEX = "qdrant/.lock"
+
+
+def _sans_verrou_de_l_index(info: Any) -> Any:
+    """Filtre de tar.add : écarte le verrou de l'index avant toute lecture."""
+    return None if info.name == VERROU_DE_L_INDEX else info
+
+
 def _create_archive(archive_path, *, inclure_repli: bool = True) -> list[str]:
     """Crée une archive complète : DB, index, images et fichiers Office.
 
@@ -1630,7 +1644,7 @@ def _create_archive(archive_path, *, inclure_repli: bool = True) -> list[str]:
         with tarfile.open(archive_path, "w:gz") as tar:
             for src, arcname in targets:
                 if src and src.exists():
-                    tar.add(str(src), arcname=arcname)
+                    tar.add(str(src), arcname=arcname, filter=_sans_verrou_de_l_index)
                     included.append(arcname)
             for nom, contenu in entrees_sauvegardees(data_dir, inclure_repli=inclure_repli):
                 info = tarfile.TarInfo(nom)
