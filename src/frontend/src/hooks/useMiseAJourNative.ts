@@ -75,6 +75,7 @@ export function useControleMiseAJourNative() {
 
     let installationLancee = false;
     let arretDemande = false;
+    let telechargementTermine = false;
     try {
       // Revérifier au clic avant tout téléchargement ou arrêt du moteur.
       const systeme = await systemeInstallationAutomatique();
@@ -144,6 +145,7 @@ export function useControleMiseAJourNative() {
           );
         } else if (event.event === 'Finished') {
           // Tauri signale la réception des octets avant de vérifier et installer le paquet.
+          telechargementTermine = true;
           setState((prev) =>
             prev.phase === 'downloading' ? { phase: 'installing', version } : prev
           );
@@ -156,26 +158,22 @@ export function useControleMiseAJourNative() {
     } catch (err) {
       console.error('[UpdateBanner] Erreur installation:', err);
 
-      // Gestion spécifique des erreurs d'installation Windows
-      let errorMessage = 'Erreur inconnue';
-
-      if (err instanceof Error) {
-        errorMessage = err.message;
-
-        // Messages d'erreur spécifiques pour diagnostiquer BUG-110
-        if (errorMessage.includes('path') || errorMessage.includes('directory')) {
-          errorMessage = `Erreur d'installation (répertoire): ${errorMessage}. Essayez d'installer THÉRÈSE dans C:\\Program Files\\ ou redémarrez en mode administrateur.`;
-        } else if (errorMessage.includes('permission') || errorMessage.includes('access denied')) {
-          errorMessage = `Permissions insuffisantes: ${errorMessage}. Redémarrez THÉRÈSE en mode administrateur pour installer la mise à jour.`;
-        } else if (errorMessage.includes('signature') || errorMessage.includes('invalid')) {
-          errorMessage = `Erreur de signature: ${errorMessage}. La mise à jour n'est pas authentique.`;
-        }
+      // L’IPC de Tauri rejette la promesse avec une chaîne.
+      const detail = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+      const motif = detail.toLowerCase();
+      const reprise = 'Clique sur « Vérifier les mises à jour » pour réessayer.';
+      let probleme = 'L’installation de la mise à jour a échoué.';
+      if (!arretDemande) {
+        probleme = 'La vérification de la mise à jour a échoué.';
+      } else if (!telechargementTermine) {
+        probleme = 'Le téléchargement de la mise à jour a échoué. Vérifie ta connexion.';
+      } else if (motif.includes('signature') || motif.includes('minisign')) {
+        probleme = 'Erreur de signature de la mise à jour. Le fichier reçu n’a pas pu être vérifié.';
+      } else if (motif.includes('permission') || motif.includes('access denied')) {
+        probleme = 'L’installation de la mise à jour a échoué. Vérifie les droits d’accès au dossier d’installation.';
       }
 
-      setState({
-        phase: 'error',
-        message: errorMessage,
-      });
+      setState({ phase: 'error', message: `${probleme} ${reprise}` });
 
       // Revue 0.40.1 (F8) : le backend a été arrêté volontairement avant
       // l'installation (prepare_backend_shutdown + /api/shutdown). Si la mise

@@ -178,6 +178,36 @@ it('demande un nouveau clic si la version proposée change avant l’installatio
   expect(aPropos.getByText('Installation de la v0.86.3…')).toBeVisible();
 });
 
+it('guide la reprise après une coupure signalée par le plugin pendant le téléchargement', async () => {
+  doubles.getBundleType.mockResolvedValue('deb');
+  doubles.invoke.mockResolvedValue({ os: 'linux', linux_debian: true });
+  doubles.installer.mockRejectedValueOnce('error decoding response body').mockResolvedValueOnce(undefined);
+  const aPropos = afficher();
+  await verifier();
+
+  async function installer() {
+    await act(async () => {
+      fireEvent.click(aPropos.getByRole('button', { name: 'Installer maintenant' }));
+      await vi.dynamicImportSettled();
+    });
+  }
+
+  await installer();
+
+  const message = 'Le téléchargement de la mise à jour a échoué.';
+  expect(aPropos.getByRole('status')).toHaveTextContent(message);
+  expect(aPropos.getByRole('status')).toHaveTextContent('« Vérifier les mises à jour »');
+  expect(screen.getByTestId('update-banner')).toHaveTextContent(message);
+  expect(aPropos.queryByRole('button', { name: 'Redémarrer THÉRÈSE' })).not.toBeInTheDocument();
+  expect(doubles.invoke).toHaveBeenCalledWith('restart_backend');
+
+  await verifier();
+  expect(doubles.installer).toHaveBeenCalledTimes(1);
+  await installer();
+  expect(doubles.installer).toHaveBeenCalledTimes(2);
+  expect(aPropos.getByRole('button', { name: 'Redémarrer THÉRÈSE' })).toBeVisible();
+});
+
 it('annonce le résultat natif même si la lecture du moteur échoue plus tard', async () => {
   useBackendStore.getState().reset();
   let echouer!: (raison: Error) => void;
