@@ -34,6 +34,8 @@ def nom_de_dossier(texte: str) -> str:
 
 
 def _dossier_connu_windows(lieu: str) -> Path:
+    if sys.platform != "win32":
+        raise OSError("La recherche des dossiers Windows est indisponible.")
     import ctypes
     from uuid import UUID
 
@@ -41,13 +43,12 @@ def _dossier_connu_windows(lieu: str) -> Path:
                        else "FDD39AD0-238F-46AF-ADB4-6C85480369C7")
     buffer = (ctypes.c_byte * 16).from_buffer_copy(identifiant.bytes_le)
     chemin = ctypes.c_wchar_p()
-    bibliotheques = getattr(ctypes, "windll")
     try:
-        if bibliotheques.shell32.SHGetKnownFolderPath(buffer, 0, None, ctypes.byref(chemin)) or not chemin.value:
+        if ctypes.windll.shell32.SHGetKnownFolderPath(buffer, 0, None, ctypes.byref(chemin)) or not chemin.value:
             raise OSError("Dossier Windows indisponible")
         return Path(chemin.value)
     finally:
-        bibliotheques.ole32.CoTaskMemFree(chemin)
+        ctypes.windll.ole32.CoTaskMemFree(chemin)
 
 
 def dossier_du_systeme(lieu: str) -> Path:
@@ -73,7 +74,7 @@ def verifier_dossier(chemin: Path) -> Path:
     """Contrôle le chemin réel et les droits observables, sans écrire de sonde."""
     if not chemin.is_absolute():
         raise PermissionError("Un chemin absolu est nécessaire.")
-    racine = validate_file_path(chemin)
+    racine: Path = validate_file_path(chemin)
     domicile = Path.home().resolve()
     if racine in (Path(racine.anchor), domicile) or racine.is_relative_to(domicile / ".therese"):
         raise PermissionError("Ce dossier ne peut pas être ouvert à Thérèse.")
@@ -109,10 +110,12 @@ def _dossier_posix(racine: Path) -> Iterator[int]:
 @contextmanager
 def _dossier_windows(racine: Path) -> Iterator[None]:
     """Maintient le chemin stable pendant la création, sans suivre un point de jonction."""
+    if sys.platform != "win32":
+        raise OSError("Le verrou de dossier Windows est indisponible.")
     import ctypes
     from ctypes import wintypes
 
-    noyau = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
+    noyau = ctypes.WinDLL("kernel32", use_last_error=True)
     ouvrir = noyau.CreateFileW
     ouvrir.argtypes = [
         wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
@@ -136,10 +139,10 @@ def _dossier_windows(racine: Path) -> Iterator[None]:
                 None, ouvrir_existant, dossier_sans_suivre_les_liens, None,
             )
             if descripteur == invalide:
-                raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
+                raise ctypes.WinError(ctypes.get_last_error())
             fermetures.callback(fermer, descripteur)
             info = dossier.lstat()
-            if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                 raise PermissionError("Le chemin a été redirigé.")
         yield
 
