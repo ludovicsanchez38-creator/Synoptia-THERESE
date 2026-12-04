@@ -12,12 +12,14 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { PrototypeConversationDrawer } from './PrototypeConversationDrawer';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import { useChatStore } from '../../stores/chatStore';
+import { chercherDansLesMessages } from '../../services/api/chat';
 
 vi.mock('../../hooks/useConversationSync', () => ({
   useConversationSync: vi.fn(() => ({ syncConversations: vi.fn(), loadConversationMessages: vi.fn() })),
 }));
 
 vi.mock('../../services/api/chat', () => ({
+  chercherDansLesMessages: vi.fn(),
   renameConversation: vi.fn(),
   deleteConversation: vi.fn(),
   exportConversation: vi.fn(),
@@ -30,6 +32,7 @@ const message = (id: string, role: 'user' | 'assistant', content: string) => ({
 describe('recherche du tiroir dans le contenu (B-1352)', () => {
   beforeEach(() => {
     _clearEscapeHandlers();
+    vi.mocked(chercherDansLesMessages).mockReset().mockResolvedValue([]);
     useChatStore.setState({
       conversations: [
         {
@@ -47,6 +50,15 @@ describe('recherche du tiroir dans le contenu (B-1352)', () => {
           id: 'autre',
           title: 'Devis pour Julien Garnier',
           messages: [message('m3', 'user', 'Prépare un devis pour Julien Garnier.')],
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          synced: true,
+        },
+        {
+          id: 'ferme',
+          title: 'Suivi Vitrail',
+          messages: [],
+          messageCount: 8,
           createdAt: new Date(),
           updatedAt: new Date(),
           synced: true,
@@ -73,8 +85,26 @@ describe('recherche du tiroir dans le contenu (B-1352)', () => {
     expect(screen.queryByText('Devis pour Julien Garnier')).not.toBeInTheDocument();
   });
 
-  it('un mot absent partout ne rend rien', () => {
+  it('retrouve une réponse enregistrée dans un fil encore fermé', async () => {
+    vi.mocked(chercherDansLesMessages).mockResolvedValue(['ferme']);
+    chercher('Déterminer lequel');
+    expect(await screen.findByText('Suivi Vitrail')).toBeInTheDocument();
+    expect(chercherDansLesMessages).toHaveBeenCalledWith(
+      'determiner lequel', undefined, expect.any(AbortSignal),
+    );
+    expect(useChatStore.getState().conversations.find(({ id }) => id === 'ferme')?.messages).toEqual([]);
+  });
+
+  it('un mot absent partout ne rend rien une fois la réponse reçue', async () => {
     chercher('Zorro');
-    expect(screen.getByText('Aucune conversation trouvée')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Recherche dans les conversations');
+    expect(await screen.findByText('Aucune conversation trouvée')).toBeInTheDocument();
+  });
+
+  it('signale la panne du moteur sans conclure que la phrase est absente', async () => {
+    vi.mocked(chercherDansLesMessages).mockRejectedValue(new Error('Moteur indisponible'));
+    chercher('Déterminer lequel');
+    expect(await screen.findByText('La recherche dans les messages enregistrés est indisponible.')).toBeInTheDocument();
+    expect(screen.queryByText('Aucune conversation trouvée')).not.toBeInTheDocument();
   });
 });

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, AsyncGenerator, Protocol
 
 import anyio
-from app.models.database import get_session
+from app.models.database import get_session, replier_texte_pour_recherche
 from app.models.entities import Contact, Conversation, FileMetadata, Message, Project
 from app.models.processing import EtatTache as EtatTacheTraitement
 from app.models.schemas import (
@@ -5450,6 +5450,11 @@ class ConversationRename(BaseModel):
     title: str
 
 
+class RechercheMessages(BaseModel):
+    phrase: str
+    project_id: str | None = None  # absent : tous les fils, vide : sans projet
+
+
 @router.get("/conversations", response_model=list[ConversationResponse])
 async def list_conversations(
     # B-166 (02/09/2026) : bornes alignees sur `/api/memory/contacts`. Sans
@@ -5535,6 +5540,30 @@ async def create_conversation(
         project_id=conversation.project_id,
         memory_scope=conversation.memory_scope,
     )
+
+
+@router.post("/conversations/search-messages", response_model=list[str])
+async def rechercher_dans_les_messages(
+    recherche: RechercheMessages,
+    session: AsyncSession = Depends(get_session),
+) -> list[str]:
+    """Retrouve les fils par une sous-chaîne littérale de leurs messages enregistrés."""
+    phrase = replier_texte_pour_recherche(recherche.phrase.strip())
+    if not phrase:
+        return []
+
+    correspondance = (
+        select(Message.id)
+        .where(
+            Message.conversation_id == Conversation.id,
+            func.instr(func.replier_texte(Message.content), phrase) > 0,
+        )
+        .exists()
+    )
+    stmt = select(Conversation.id).where(correspondance)
+    if recherche.project_id is not None:
+        stmt = stmt.where(col(Conversation.project_id) == (recherche.project_id or None))
+    return list((await session.scalars(stmt)).all())
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationResponse)

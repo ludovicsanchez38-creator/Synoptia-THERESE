@@ -16,6 +16,7 @@ vi.mock('../../hooks/useConversationSync', () => ({
 }));
 
 vi.mock('../../services/api/chat', () => ({
+  chercherDansLesMessages: vi.fn().mockResolvedValue([]),
   renameConversation: vi.fn().mockResolvedValue({}),
   deleteConversation: vi.fn().mockResolvedValue(undefined),
   exportConversation: vi.fn().mockResolvedValue(undefined),
@@ -171,14 +172,14 @@ describe('Lot 3 DA : états vides et erreurs', () => {
     expect(screen.getByRole('button', { name: 'Nouvelle conversation' }).parentElement?.className).toMatch(/border-t/);
   });
 
-  it('vide avec requête : « Aucune conversation trouvée », le pied reste le seul geste', () => {
+  it('vide avec requête : « Aucune conversation trouvée », le pied reste le seul geste', async () => {
     useChatStore.setState({
       conversations: [conversation('c1', 'Relance clients', new Date())],
       currentConversationId: null,
     });
     render(<PrototypeConversationDrawer onClose={vi.fn()} onOpenChat={vi.fn()} />);
     fireEvent.change(screen.getByLabelText('Rechercher une conversation'), { target: { value: 'zzzzabsurde' } });
-    expect(screen.getByRole('heading', { name: 'Aucune conversation trouvée' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Aucune conversation trouvée' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Nouvelle conversation' })).toHaveLength(1);
   });
 

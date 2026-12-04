@@ -316,6 +316,18 @@ export async function listConversations(
   );
 }
 
+export async function chercherDansLesMessages(
+  phrase: string,
+  projectId: string | undefined,
+  signal: AbortSignal,
+): Promise<string[]> {
+  return request<string[]>('/api/chat/conversations/search-messages', {
+    method: 'POST',
+    body: JSON.stringify({ phrase, project_id: projectId }),
+    signal,
+  });
+}
+
 export async function getConversation(id: string): Promise<ConversationResponse> {
   return request<ConversationResponse>(`/api/chat/conversations/${id}`);
 }

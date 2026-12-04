@@ -16,6 +16,7 @@ const { renameRemote, deleteRemote, exportRemote } = vi.hoisted(() => ({
 }));
 
 vi.mock('../../services/api/chat', () => ({
+  chercherDansLesMessages: vi.fn().mockResolvedValue([]),
   renameConversation: renameRemote,
   deleteConversation: deleteRemote,
   exportConversation: exportRemote,
@@ -70,7 +71,7 @@ describe('PrototypeConversationDrawer', () => {
     expect(onOpenChat).toHaveBeenCalledTimes(1);
   });
 
-  it('recherche et crée une vraie conversation locale', () => {
+  it('recherche et crée une vraie conversation locale', async () => {
     const onClose = vi.fn();
     const onOpenChat = vi.fn();
     render(<PrototypeConversationDrawer onClose={onClose} onOpenChat={onOpenChat} />);
@@ -79,7 +80,7 @@ describe('PrototypeConversationDrawer', () => {
     expect(screen.getAllByRole('button', { name: 'Nouvelle conversation' })).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText('Rechercher une conversation'), { target: { value: 'absente' } });
-    expect(screen.getByText('Aucune conversation trouvée')).toBeInTheDocument();
+    expect(await screen.findByText('Aucune conversation trouvée')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Rechercher une conversation'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Nouvelle conversation' }));
