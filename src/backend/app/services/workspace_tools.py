@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.contexte_execution import ContexteExecution
+from app.services.error_handler import ErreurPourEcran
 from app.services.outils_metier import NOMS_OUTILS_METIER, OUTILS_METIER, executer_outil_metier
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1370,6 +1371,9 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
         except Exception:
             logger.warning("Enveloppe des emails impossible, fragment non injecté")
             return "Erreur lors de la lecture des emails."
+    except ErreurPourEcran:
+        # Le chat transmet le refus au modèle comme un échec d'outil.
+        raise
     except Exception as e:
         logger.exception("Erreur lecture emails")
         return f"Erreur lors de la lecture des emails : {e}"
