@@ -44,11 +44,19 @@ function Catalogue({ onEssayer, onOuvrirCommandes }: {
 }) {
   const [liste, setListe] = useState<SkillInfo[] | 'erreur' | null>(null);
   const [tentative, setTentative] = useState(0);
+  const reessayerRef = useRef<HTMLButtonElement>(null);
+  const autresRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
     listSkills().then(
-      (skills) => { if (active) setListe(skills); },
+      (skills) => {
+        if (!active) return;
+        if (document.activeElement === reessayerRef.current) {
+          autresRef.current?.focus({ preventScroll: true });
+        }
+        setListe(skills);
+      },
       () => { if (active) setListe('erreur'); },
     );
     return () => { active = false; };
@@ -65,29 +73,42 @@ function Catalogue({ onEssayer, onOuvrirCommandes }: {
         onEssayer={(event) => onEssayer(RELANCE, relance, event)}
       />
       <Button type="button" variant="secondary" onClick={onOuvrirCommandes}>Mes commandes</Button>
-      {liste === null && <p role="status" className="text-sm text-text-muted">Chargement des autres compétences…</p>}
-      {liste === 'erreur' && (
-        <div className="space-y-2">
+      <div ref={autresRef} role="group" aria-label="Autres compétences" tabIndex={-1} className="space-y-2">
+        {liste === null && <p role="status" className="text-sm text-text-muted">Chargement des autres compétences…</p>}
+        {liste === 'erreur' && (
           <p role="alert" className="text-sm">Les autres compétences sont indisponibles pour le moment.</p>
-          <Button type="button" variant="secondary" onClick={() => { setListe(null); setTentative((n) => n + 1); }}>
+        )}
+        {(liste === 'erreur' || (liste === null && tentative > 0)) && (
+          <Button
+            ref={reessayerRef}
+            type="button"
+            variant="secondary"
+            aria-disabled={liste === null}
+            className="aria-disabled:cursor-wait aria-disabled:text-text-muted"
+            onClick={() => {
+              if (liste !== 'erreur') return;
+              setListe(null);
+              setTentative((n) => n + 1);
+            }}
+          >
             Réessayer
           </Button>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {autres.map(({ skill_id }) => {
+            // L’API sert aussi les outils installés. Seules les compétences livrées ont un exemple ici.
+            if (!Object.prototype.hasOwnProperty.call(exemples, skill_id)) return null;
+            const exemple = exemples[skill_id];
+            return (
+              <FicheCompetence
+                key={skill_id}
+                id={skill_id}
+                exemple={exemple}
+                onEssayer={(event) => onEssayer(skill_id, exemple, event)}
+              />
+            );
+          })}
         </div>
-      )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        {autres.map(({ skill_id }) => {
-          // L’API sert aussi les outils installés. Seules les compétences livrées ont un exemple ici.
-          if (!Object.prototype.hasOwnProperty.call(exemples, skill_id)) return null;
-          const exemple = exemples[skill_id];
-          return (
-            <FicheCompetence
-              key={skill_id}
-              id={skill_id}
-              exemple={exemple}
-              onEssayer={(event) => onEssayer(skill_id, exemple, event)}
-            />
-          );
-        })}
       </div>
     </>
   );

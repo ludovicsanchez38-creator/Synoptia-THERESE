@@ -124,3 +124,49 @@ test('q4 : une commande existante garde son nom, son texte et son raccourci', as
   const retrouvee = await request.get(adresse, { headers });
   expect(await retrouvee.json()).toMatchObject({ name, content, show_on_home: true });
 });
+
+test('réessayer au clavier permet de reprendre les exemples quand le registre répond', async ({ page }, testInfo) => {
+  let tentatives = 0;
+  let libererLaLecture!: () => void;
+  const lectureAutorisee = new Promise<void>((resolve) => { libererLaLecture = resolve; });
+  await page.route(`${BACKEND_URL}/api/skills/list`, async (route) => {
+    tentatives += 1;
+    if (tentatives === 3) {
+      await route.fallback();
+      return;
+    }
+    if (tentatives === 2) await lectureAutorisee;
+    await route.fulfill({ status: 503, json: { detail: 'Indisponibilité fictive du registre' } });
+  });
+
+  await page.goto('/?prototype=conversation-canvas&scenario=today');
+  const catalogue = await ouvrirLesCompetences(page);
+  const erreur = catalogue.getByRole('alert');
+  await expect(erreur).toHaveText('Les autres compétences sont indisponibles pour le moment.');
+  const reessayer = catalogue.getByRole('button', { name: 'Réessayer' });
+  await reessayer.focus();
+  await page.keyboard.press('Enter');
+  try {
+    await expect(catalogue.getByRole('status')).toHaveText('Chargement des autres compétences…');
+    await page.screenshot({ path: testInfo.outputPath('registre-en-cours.png') });
+    await expect(reessayer).toBeFocused();
+    await expect(reessayer).toBeDisabled();
+    await page.keyboard.press('Enter');
+  } finally {
+    libererLaLecture();
+  }
+  await expect(erreur).toHaveText('Les autres compétences sont indisponibles pour le moment.');
+  await expect(reessayer).toBeFocused();
+  await expect(reessayer).toBeEnabled();
+  await page.keyboard.press('Enter');
+  await expect(catalogue.getByRole('article')).toHaveCount(20);
+
+  const autres = catalogue.getByRole('group', { name: 'Autres compétences' });
+  await expect(autres).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(autres.getByRole('button', { name: 'Essayer sur un exemple' }).first()).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('registre-retrouve.png') });
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Situation fictive' })).toBeVisible();
+  expect(tentatives).toBe(3);
+});
