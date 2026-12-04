@@ -41,6 +41,7 @@ export interface MessageSkillFile {
 export interface MemoryReceipt { id: string; version: number; operation: string }
 
 export interface Message {
+  dossierCree?: boolean;
   memoryReceipts?: MemoryReceipt[];
   memoryUsed?: string[];
   id: string;

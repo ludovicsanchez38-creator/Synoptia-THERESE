@@ -20,6 +20,11 @@ from typing import Any
 
 from app.services.contexte_execution import LECTURE_SEULE, classe_de
 
+AUTORISER_DOSSIER = "autoriser_dossier_local"
+CREER_DOSSIER = "creer_dossier_local"
+OUTILS_DOSSIER_LOCAL = frozenset({AUTORISER_DOSSIER, CREER_DOSSIER})
+
+
 # confirmation_id -> (tool_name, arguments)
 _pending: dict[str, tuple[str, dict[str, Any], str | None]] = {}
 
@@ -123,9 +128,12 @@ def register_pending(
 
 
 def pop_pending(
-    confirmation_id: str,
+    confirmation_id: str, *, fil: str | None = None,
 ) -> tuple[str, dict[str, Any], str | None] | None:
-    """Retourne et consomme l'action en attente (None si inconnue/déjà consommée)."""
+    """Consomme une carte connue, liée au fil pour les opérations locales de dossier."""
+    action = _pending.get(confirmation_id)
+    if action and action[0] in OUTILS_DOSSIER_LOCAL and (fil is None or fil != action[2]):
+        return None
     return _pending.pop(confirmation_id, None)
 
 

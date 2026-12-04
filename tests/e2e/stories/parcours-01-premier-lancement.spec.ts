@@ -53,9 +53,11 @@ test('Mise en route avec Claude déjà disponible, sans import ni dossier', asyn
     if (route.request().method() !== 'POST') return route.continue();
     return json(route, route.request().postDataJSON());
   });
-  await page.route(`${BACKEND_URL}/api/config/working-directory`, (route) =>
-    json(route, { path: null, exists: false }),
-  );
+  let ecrituresDuDossier = 0;
+  await page.route(BACKEND_URL + '/api/config/working-directory', (route) => {
+    if (route.request().method() === 'POST') ecrituresDuDossier += 1;
+    return json(route, { path: null, exists: false });
+  });
 
   await page.goto('/');
   const accueil = page.getByTestId('onboarding-step-0');
@@ -81,11 +83,13 @@ test('Mise en route avec Claude déjà disponible, sans import ni dossier', asyn
   await accord.getByRole('checkbox').check();
   await accord.getByTestId('onboarding-next-btn').click();
 
-  const dossier = page.getByTestId('onboarding-step-4');
-  await expect(dossier.getByRole('button', { name: /^(Continuer|Passer)/ })).toHaveCount(1);
-  await dossier.getByRole('button', { name: 'Continuer sans dossier', exact: true }).click();
-  await page.getByTestId('onboarding-complete-btn').click();
+  // q7 de Ludo, 04/12 : le dossier se choisit dans la conversation, au besoin.
+  const termine = page.getByTestId('onboarding-step-4');
+  await expect(termine.getByTestId('onboarding-complete-btn')).toBeVisible();
+  await expect(termine.getByText('Dossier de travail', { exact: true })).toBeHidden();
+  await termine.getByTestId('onboarding-complete-btn').click();
   await expect(page.getByTestId('onboarding-wizard')).toBeHidden();
+  expect(ecrituresDuDossier).toBe(0);
 });
 
 test.describe('Parcours 01 - Premier lancement', () => {

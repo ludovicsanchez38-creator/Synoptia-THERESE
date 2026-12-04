@@ -280,7 +280,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const modelUnavailable = modelAvailable === false;
   const composeurBloque = isOffline || hasQueuedPrompt || modelChecking;
   const isDisabled = composeurBloque || modelUnavailable;
-  const envoiLocal = attachedFiles.length === 0 && !pendingSkillId && demandeLocale(input);
+  const dossierÀNommer = currentConversation()?.messages.at(-1)?.content.endsWith('Quel nom veux-tu donner au dossier ?') ?? false;
+  const envoiLocal = attachedFiles.length === 0 && !pendingSkillId && demandeLocale(input, dossierÀNommer);
   // B-1174 : même règle que la bulle (B-1156) : Ollama Cloud part chez ollama.com.
   const ollamaCloud = currentProvider === 'ollama' && !!currentModel && estModeleOllamaCloud(currentModel);
   const traitementLocal = currentProvider === 'ollama' && destinationAccord === null;
@@ -616,8 +617,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       || dossier.conversationId !== useChatStore.getState().currentConversationId
       || (textareaRef.current?.value ?? input) !== dossier.brouillon
     )) return;
-    const envoyerLocalement = !dossier && attachedFiles.length === 0 && !pendingSkillId
-      && demandeLocale(trimmed);
+    const envoyerLocalement = !dossier && envoiLocal;
     if (!trimmed || isOffline || (!envoyerLocalement && modelAvailable !== true)) return;
     if (attachedFiles.some((file) => file.indexStatus !== 'ready')) return;
     if (repriseActive && Date.now() < repriseActive.disponibleÀ) return;
@@ -1127,7 +1127,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     } finally {
       envoiEnPreparationRef.current = false;
     }
-  }, [destinationAccord, consentLabel, input, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
+  }, [destinationAccord, consentLabel, input, envoiLocal, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
 
   // Recherche approfondie
   const handleDeepResearch = useCallback(async () => {

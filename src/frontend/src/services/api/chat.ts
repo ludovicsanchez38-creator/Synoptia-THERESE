@@ -414,17 +414,24 @@ export interface ConfirmToolResponse {
   tool_name: string;
   result?: string;
   skill_files?: MessageSkillFile[];
+  dossier_cree?: string;
+  message_id?: string;
   confirmation?: Omit<PendingConfirmation, 'conversationId'>;
+}
+
+export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean }> {
+  return request('/api/chat/dossiers/' + encodeURIComponent(messageId) + '/ouvrir', { method: 'POST' });
 }
 
 // US-002 : valide (ou annule) une action sensible mise en attente (ex. send_email).
 export async function confirmTool(
   confirmationId: string,
-  approved: boolean
+  approved: boolean,
+  dossier?: { conversation_id: string; dossier_choisi?: string },
 ): Promise<ConfirmToolResponse> {
   const resultat = await request<ConfirmToolResponse>('/api/chat/confirm-tool', {
     method: 'POST',
-    body: JSON.stringify({ confirmation_id: confirmationId, approved }),
+    body: JSON.stringify({ confirmation_id: confirmationId, approved, ...dossier }),
     // B-1459 : l'action confirmée peut durer (document, indexation, envoi) ;
     // le délai de 30 s annonçait un échec pendant qu'elle aboutissait.
     timeoutMs: null,

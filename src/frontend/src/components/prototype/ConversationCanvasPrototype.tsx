@@ -1,4 +1,5 @@
 import { libelleCompteEmail } from '../../lib/libelleCompteEmail';
+import { DEMANDE_INITIALE_BUREAU } from '../../lib/premiersGestes';
 import { Aide } from '../Aide';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -2297,10 +2298,19 @@ export function ConversationCanvasPrototype() {
                     <CharacterPortrait index={0} className="mt-0.5 h-8 w-8 rounded-full" />
                     <div>
                       <h1 className="font-editorial text-text">Bonjour{displayName ? <>{' '}<em className="not-italic">{displayName}</em></> : null}.</h1>
-                      <p className="mt-1 text-sm leading-6 text-text-muted">
-                        J’ai regroupé ce qui mérite ton attention. Tu peux agir ici, sans chercher le bon module.
-                      </p>
-                      <p data-testid="accueil-jour" className="mt-1 text-xs font-medium text-text-muted">{ligneDuJour(todayResource.data ?? null, heureDuBrief)}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (blockStreamingNavigation()) return;
+                          createConversation();
+                          openChat(DEMANDE_INITIALE_BUREAU);
+                        }}
+                        className="mt-3 inline-flex items-center gap-2 rounded-md border border-accent-cyan/40 bg-accent-tint px-3 py-2 text-left text-sm font-semibold text-accent-cyan-ink hover:border-accent-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Folder aria-hidden="true" className="h-4 w-4 shrink-0" />
+                        Créer un dossier sur le Bureau
+                      </button>
+                      <p data-testid="accueil-jour" className="mt-3 text-xs font-medium text-text-muted">{ligneDuJour(todayResource.data ?? null, heureDuBrief)}</p>
                     </div>
                   </div>
                   ) : (

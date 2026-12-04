@@ -10,6 +10,7 @@ import inspect
 import json
 import logging
 import re
+import subprocess
 import time
 import unicodedata
 from contextvars import copy_context
@@ -31,7 +32,7 @@ from app.models.schemas import (
     MessageResponse,
     StreamChunk,
 )
-from app.services import dossier_projet
+from app.services import dossier_projet, dossiers_du_chat
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -94,6 +95,7 @@ from app.services.slash_commands import (
 )
 from app.services.token_tracker import AppelModele, detect_uncertainty, get_token_tracker
 from app.services.tool_confirmations import (
+    OUTILS_DOSSIER_LOCAL,
     _base_tool_name,
     canoniser_arguments,
     canoniser_pour_connecteur,
@@ -1812,11 +1814,13 @@ async def previsualiser_dossier_projet(
 
 async def _reponse_premier_geste(
     session: AsyncSession, user_message: Message, contenu: str, stream: bool,
+    *, carte: dict[str, Any] | None = None, lieu_en_attente: str | None = None,
 ) -> ChatResponse | StreamingResponse:
     _marquer_deterministe(user_message)
     assistant = Message(
         conversation_id=user_message.conversation_id,
         role="assistant", content=contenu, model="action-deterministe",
+        extra_data=json.dumps({"dossier_a_nommer": lieu_en_attente}) if lieu_en_attente else None,
     )
     session.add(assistant)
     await session.commit()
@@ -1825,9 +1829,13 @@ async def _reponse_premier_geste(
     if not stream:
         return ChatResponse(
             id=assistant.id, conversation_id=fil, content=contenu, created_at=assistant.created_at,
+            confirmations=[carte] if carte else None,
         )
 
     async def flux() -> AsyncGenerator[str, None]:
+        if carte:
+            accord = StreamChunk(type="confirmation_required", conversation_id=fil, confirmation=carte)
+            yield f"data: {accord.model_dump_json()}\n\n"
         for evenement in (
             StreamChunk(type="text", content=contenu, conversation_id=fil),
             StreamChunk(type="done", conversation_id=fil, message_id=assistant.id),
@@ -1838,6 +1846,20 @@ async def _reponse_premier_geste(
         flux(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
+
+
+def _dossier_a_nommer(historique: list[Message]) -> str | None:
+    if historique:
+        dernier = historique[-1]
+        if dernier.model == "action-deterministe" and dernier.extra_data:
+            try:
+                donnees = json.loads(dernier.extra_data)
+            except ValueError:
+                return None
+            if isinstance(donnees, dict):
+                lieu = donnees.get("dossier_a_nommer")
+                return lieu if isinstance(lieu, str) else None
+    return None
 
 
 @router.post("/send")
@@ -1989,6 +2011,14 @@ async def send_message(
     if not (dossier or request.rfc_source_ids or request.file_paths or request.skill_id or reprise):
         if demande_de_rappel_horaire(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
+        demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
+        if demande:
+            lieu, nom = demande
+            contenu, carte = await dossiers_du_chat.preparer(session, lieu, nom, conversation.id)
+            return await _reponse_premier_geste(
+                session, user_message, contenu, request.stream,
+                carte=carte, lieu_en_attente=lieu if contenu.endswith(dossiers_du_chat.DEMANDE_NOM) else None,
+            )
     if request.locale_seulement:
         raise HTTPException(422, "Cette demande ne correspond pas à une action locale.")
 
@@ -5102,6 +5132,8 @@ class ConfirmToolRequest(BaseModel):
 
     confirmation_id: str
     approved: bool
+    conversation_id: str | None = None
+    dossier_choisi: str | None = None
 
 
 def _confirmation_tache_apres_contact(
@@ -5125,6 +5157,25 @@ def _confirmation_tache_apres_contact(
     }
 
 
+@router.post("/dossiers/{message_id}/ouvrir")
+async def ouvrir_dossier_cree(message_id: str, session: AsyncSession = Depends(get_session)) -> dict[str, bool]:
+    message = await session.get(Message, message_id)
+    if not message or message.role != "assistant" or message.model != "action-deterministe" or not message.extra_data:
+        raise HTTPException(404, "Le reçu de création est introuvable.")
+    try:
+        donnees = json.loads(message.extra_data)
+    except ValueError as exc:
+        raise HTTPException(404, "Le reçu de création est introuvable.") from exc
+    chemin = donnees.get("dossier_cree") if isinstance(donnees, dict) else None
+    if not isinstance(chemin, str):
+        raise HTTPException(404, "Le reçu de création est introuvable.")
+    try:
+        await dossiers_du_chat.ouvrir_depuis_le_recu(session, chemin)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        raise HTTPException(409, "Le dossier ne s’est pas ouvert. Vérifie le chemin indiqué dans le fil.") from exc
+    return {"ouvert": True}
+
+
 @router.post("/confirm-tool")
 async def confirm_tool(
     request: ConfirmToolRequest,
@@ -5133,7 +5184,7 @@ async def confirm_tool(
     """Exécute (ou annule) une action sensible (ex. send_email) après validation
     explicite de l'utilisateur. L'action a été mise en attente par la boucle
     d'outils, qui ne l'exécute jamais automatiquement (US-002)."""
-    action = pop_pending(request.confirmation_id)
+    action = pop_pending(request.confirmation_id, fil=request.conversation_id)
     if action is None:
         raise HTTPException(
             status_code=404, detail="Action introuvable ou déjà traitée"
@@ -5152,7 +5203,21 @@ async def confirm_tool(
         if not request.approved:
             return json.dumps({"status": "cancelled", "tool_name": tool_name})
         try:
-            payload = await _executer_action_confirmee(tool_name, arguments, conversation_id, session, trace_id)
+            if tool_name in OUTILS_DOSSIER_LOCAL and conversation_id is not None:
+                payload = await dossiers_du_chat.executer(
+                    session, tool_name, arguments, conversation_id, request.dossier_choisi,
+                )
+                dossier_cree = payload.get("dossier_cree")
+                recu = Message(
+                    conversation_id=conversation_id, role="assistant", model="action-deterministe",
+                    content=payload["result"],
+                    extra_data=json.dumps({"dossier_cree": dossier_cree}) if dossier_cree else None,
+                )
+                if await _ecrire_reponse(session, recu, False):
+                    payload["message_id"] = recu.id
+                await terminer(trace_id, tool_name, json.dumps({"success": payload["status"] == "executed"}))
+            else:
+                payload = await _executer_action_confirmee(tool_name, arguments, conversation_id, session, trace_id)
         except HTTPException:
             await terminer(trace_id, tool_name, '{"success":false}')
             raise

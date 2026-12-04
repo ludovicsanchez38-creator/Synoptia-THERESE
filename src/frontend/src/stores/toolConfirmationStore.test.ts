@@ -3,6 +3,7 @@ import { useToolConfirmationStore } from './toolConfirmationStore';
 
 const conf = (id: string) => ({
   confirmation_id: id,
+  conversationId: 'fil-test',
   tool_name: 'send_email',
   arguments: { to: 'x@y.fr', subject: 'S', body: 'B' },
 });

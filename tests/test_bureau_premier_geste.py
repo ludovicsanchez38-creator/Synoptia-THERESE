@@ -1,0 +1,165 @@
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+
+@pytest.fixture
+def profil_fictif(tmp_path, monkeypatch):
+    from app.services import dossiers_du_chat
+
+    domicile = tmp_path / "profil"
+    domicile.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: domicile)
+    monkeypatch.setattr(
+        dossiers_du_chat, "dossier_du_systeme",
+        lambda lieu: domicile / dossiers_du_chat.LIEUX[lieu][1],
+    )
+    return domicile
+
+
+@pytest.mark.parametrize(("lieu", "phrases", "nom"), [
+    ("Desktop", ["tu peux creer un dossier sur mon bureau?", "Ok dossier TEST"], "TEST"),
+    ("Desktop", ["Crée un dossier TEST sur mon bureau."], "TEST"),
+    ("Documents", ["Crée un dossier Essai-Vitrail dans mes Documents."], "Essai-Vitrail"),
+])
+async def test_geste_dossier_choix_ecriture_puis_disque(client, profil_fictif, monkeypatch, lieu, phrases, nom):
+    domicile = profil_fictif
+    base = domicile / lieu
+    base.mkdir(parents=True)
+    conversation = None
+    with patch("app.routers.chat.get_llm_service", side_effect=AssertionError("appel modèle")):
+        for index, phrase in enumerate(phrases):
+            reponse = await client.post("/api/chat/send", json={
+                "message": phrase, "conversation_id": conversation, "stream": False,
+            })
+            assert reponse.status_code == 200
+            tour = reponse.json()
+            conversation = tour["conversation_id"]
+            if index < len(phrases) - 1:
+                assert tour["confirmations"] is None
+                assert "Quel nom" in tour["content"]
+        assert len(tour["confirmations"]) == 1
+        autorisation = tour["confirmations"][0]
+        assert autorisation["tool_name"] == "autoriser_dossier_local"
+        assert not (base / nom).exists()
+
+        choix = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": autorisation["confirmation_id"], "approved": True,
+            "conversation_id": conversation, "dossier_choisi": str(base),
+        })
+        assert choix.status_code == 200
+        assert choix.json()["status"] == "executed"
+        assert str(base) in choix.json()["result"]
+        carte = choix.json()["confirmation"]
+        assert carte["tool_name"] == "creer_dossier_local"
+        assert carte["arguments"]["chemin"] == str(base / nom)
+        assert not (base / nom).exists()
+        cree = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": carte["confirmation_id"], "approved": True, "conversation_id": conversation,
+        })
+        assert cree.status_code == 200
+        assert cree.json()["status"] == "executed"
+        assert cree.json()["dossier_cree"] == str(base / nom)
+        assert (base / nom).is_dir()
+        assert list(base.iterdir()) == [base / nom]
+
+        from app.services import dossiers_du_chat
+
+        ouvertures = []
+        monkeypatch.setattr(dossiers_du_chat, "ouvrir_dossier_cree", lambda p, _root: ouvertures.append(p))
+        ouverture = await client.post("/api/chat/dossiers/" + cree.json()["message_id"] + "/ouvrir")
+        assert ouverture.json() == {"ouvert": True}
+        assert ouvertures == [base / nom]
+
+        suivant = await client.post("/api/chat/send", json={
+            "message": f"Crée un dossier AUTRE {'sur mon bureau' if lieu == 'Desktop' else 'dans mes Documents'}.",
+            "stream": False,
+        })
+        assert suivant.json()["confirmations"][0]["tool_name"] == "creer_dossier_local"
+        assert not (base / "AUTRE").exists()
+
+
+@pytest.mark.parametrize("choix", ["autre", "domicile", "racine", "interdit-os"])
+async def test_choix_refuse_ne_donne_aucune_carte_d_ecriture(client, profil_fictif, monkeypatch, choix):
+    from app.services import dossiers_du_chat
+
+    domicile = profil_fictif
+    base = domicile / "Desktop"
+    base.mkdir(parents=True)
+    (domicile / "Documents").mkdir()
+    chemin = {
+        "autre": domicile / "Documents", "domicile": domicile, "racine": Path(base.anchor),
+        "interdit-os": base,
+    }[choix]
+    if choix == "interdit-os":
+        filtre = dossiers_du_chat.os.access
+        monkeypatch.setattr(dossiers_du_chat.os, "access", lambda p, flags: p != base and filtre(p, flags))
+
+    premier = (await client.post("/api/chat/send", json={
+        "message": "Crée un dossier TEST sur mon bureau.", "stream": False,
+    })).json()
+    accord = premier["confirmations"][0]
+    refus = (await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": accord["confirmation_id"], "approved": True,
+        "conversation_id": premier["conversation_id"], "dossier_choisi": str(chemin),
+    })).json()
+    assert refus["status"] == "refused"
+    assert "confirmation" not in refus
+    assert (await client.get("/api/config/working-directory")).json()["path"] is None
+    assert not (base / "TEST").exists()
+
+
+@pytest.mark.parametrize("changement", ["cible-liee", "racine-liee", "preference", "annulation"])
+async def test_ecriture_garde_exactement_le_fil_et_le_dossier_approuves(
+    client, profil_fictif, changement,
+):
+    domicile = profil_fictif
+    base = domicile / "Desktop"
+    autre = domicile / "Documents"
+    base.mkdir(parents=True)
+    autre.mkdir()
+    assert (await client.post("/api/config/working-directory", json={"path": str(base)})).status_code == 200
+    tour = (await client.post("/api/chat/send", json={
+        "message": "Crée un dossier TEST sur mon bureau.", "stream": False,
+    })).json()
+    carte = tour["confirmations"][0]
+    assert carte["tool_name"] == "creer_dossier_local"
+
+    corps = {"confirmation_id": carte["confirmation_id"], "approved": True}
+    assert (await client.post("/api/chat/confirm-tool", json={**corps, "conversation_id": "autre-fil"})).status_code == 404
+    assert not (base / "TEST").exists()
+
+    if changement in ("cible-liee", "racine-liee"):
+        try:
+            if changement == "cible-liee":
+                (base / "TEST").symlink_to(autre, target_is_directory=True)
+            else:
+                base.rename(domicile / "Ancien-Bureau")
+                base.symlink_to(autre, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            pytest.skip("La création de liens demande un privilège Windows absent.")
+    elif changement == "preference":
+        assert (await client.post("/api/config/working-directory", json={"path": str(autre)})).status_code == 200
+
+    corps["conversation_id"] = tour["conversation_id"]
+    corps["approved"] = changement != "annulation"
+    reponse = await client.post("/api/chat/confirm-tool", json=corps)
+    assert reponse.status_code == 200
+    assert reponse.json()["status"] == ("cancelled" if changement == "annulation" else "refused")
+    assert reponse.json().get("dossier_cree") is None
+    assert list(autre.iterdir()) == []
+    assert not (domicile / "Ancien-Bureau" / "TEST").exists()
+    assert (await client.post("/api/chat/confirm-tool", json=corps)).status_code == 404
+
+
+@pytest.mark.parametrize("nom", ["../Ailleurs", "A/B", r"A\B", "CON", ".caché"])
+async def test_nom_de_dossier_refuse_avant_la_carte(client, nom):
+    reponse = await client.post("/api/chat/send", json={
+        "message": f"Crée un dossier {nom} sur mon bureau.", "stream": False,
+    })
+    assert reponse.status_code == 200
+    assert "sans chemin ni caractère réservé" in reponse.json()["content"]
+    assert reponse.json()["confirmations"] is None

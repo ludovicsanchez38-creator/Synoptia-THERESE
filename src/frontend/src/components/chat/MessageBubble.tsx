@@ -1,3 +1,4 @@
+import { ouvrirDossierCree } from '../../services/api/chat';
 import { MemoryReceipt } from '../memory/MemoryReceipt';
 import { BoutonEcouterReponse } from './LectureDesReponses';
 import { useAgentMemoryStore } from '../../stores/agentMemoryStore';
@@ -722,6 +723,21 @@ export const MessageBubble = memo(function MessageBubble({
             </div>
           </div>
         ))}
+
+        {message.dossierCree && (
+          <button
+            type="button"
+            onClick={() => void ouvrirDossierCree(message.id).catch(() =>
+              useStatusStore.getState().addNotification({
+                type: 'error',
+                title: 'Impossible d’ouvrir le dossier',
+                message: 'Vérifie que le chemin indiqué dans le fil est toujours accessible.',
+              }))}
+            className="mt-2 rounded-md border border-border px-3 py-1.5 text-sm font-medium text-text hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Ouvrir le dossier
+          </button>
+        )}
 
         {/* Streaming cursor indicator */}
         {message.isStreaming && (

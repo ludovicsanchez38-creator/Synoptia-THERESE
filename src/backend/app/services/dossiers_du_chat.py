@@ -1,0 +1,317 @@
+"""Vérification et écriture des dossiers locaux, après le choix de l’utilisateur."""
+
+import os
+import re
+import shlex
+import stat
+import subprocess
+import sys
+from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Iterator
+
+from app.models.entities import Preference
+from app.services.path_security import validate_file_path
+from app.services.tool_confirmations import AUTORISER_DOSSIER, CREER_DOSSIER, register_pending
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import select
+from starlette.concurrency import run_in_threadpool
+
+LIEUX = {"bureau": ("Bureau", "Desktop"), "documents": ("Documents", "Documents")}
+_NOM_RESERVE = re.compile(r"^(?:AUX|CON|NUL|PRN|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?$", re.IGNORECASE)
+
+
+def nom_de_dossier(texte: str) -> str:
+    nom = texte.strip().strip('«»"').strip()
+    if (
+        not nom or len(nom) > 120 or nom.startswith(".") or nom.endswith(".")
+        or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', nom) or _NOM_RESERVE.fullmatch(nom)
+    ):
+        raise ValueError("Indique un nom simple pour le dossier, sans chemin ni caractère réservé.")
+    return nom
+
+
+def _dossier_connu_windows(lieu: str) -> Path:
+    import ctypes
+    from uuid import UUID
+
+    identifiant = UUID("B4BFCC3A-DB2C-424C-B029-7FE99A87C641" if lieu == "bureau"
+                       else "FDD39AD0-238F-46AF-ADB4-6C85480369C7")
+    buffer = (ctypes.c_byte * 16).from_buffer_copy(identifiant.bytes_le)
+    chemin = ctypes.c_wchar_p()
+    bibliotheques = getattr(ctypes, "windll")
+    try:
+        if bibliotheques.shell32.SHGetKnownFolderPath(buffer, 0, None, ctypes.byref(chemin)) or not chemin.value:
+            raise OSError("Dossier Windows indisponible")
+        return Path(chemin.value)
+    finally:
+        bibliotheques.ole32.CoTaskMemFree(chemin)
+
+
+def dossier_du_systeme(lieu: str) -> Path:
+    domicile = Path.home()
+    if os.name == "nt":
+        return _dossier_connu_windows(lieu)
+    if sys.platform == "linux":
+        config = Path(os.getenv("XDG_CONFIG_HOME") or domicile / ".config")
+        variable = "XDG_DESKTOP_DIR" if lieu == "bureau" else "XDG_DOCUMENTS_DIR"
+        try:
+            for ligne in (config / "user-dirs.dirs").read_text(encoding="utf-8").splitlines():
+                cle, _, valeur = ligne.partition("=")
+                if cle.strip() == variable:
+                    morceaux = shlex.split(valeur, comments=True)
+                    if len(morceaux) == 1:
+                        return Path(morceaux[0].replace("$HOME", str(domicile), 1))
+        except (OSError, ValueError):
+            pass
+    return domicile / LIEUX[lieu][1]
+
+
+def verifier_dossier(chemin: Path) -> Path:
+    """Contrôle le chemin réel et les droits observables, sans écrire de sonde."""
+    if not chemin.is_absolute():
+        raise PermissionError("Un chemin absolu est nécessaire.")
+    racine = validate_file_path(chemin)
+    domicile = Path.home().resolve()
+    if racine in (Path(racine.anchor), domicile) or racine.is_relative_to(domicile / ".therese"):
+        raise PermissionError("Ce dossier ne peut pas être ouvert à Thérèse.")
+    if not os.access(racine, os.R_OK | os.W_OK | os.X_OK):
+        raise PermissionError("Le système ne permet pas l’accès à ce dossier.")
+    with os.scandir(racine):
+        pass
+    return racine
+
+
+def identite_du_dossier(racine: Path) -> tuple[int, int]:
+    info = racine.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise PermissionError("Le dossier a changé.")
+    return info.st_dev, info.st_ino
+
+
+@contextmanager
+def _dossier_posix(racine: Path) -> Iterator[int]:
+    """Ouvre chaque composant réel sans suivre un lien remplacé entre deux tours."""
+    options = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(racine.anchor, options)
+    try:
+        for composant in racine.parts[1:]:
+            enfant = os.open(composant, options, dir_fd=fd)
+            os.close(fd)
+            fd = enfant
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _dossier_windows(racine: Path) -> Iterator[None]:
+    """Maintient le chemin stable pendant la création, sans suivre un point de jonction."""
+    import ctypes
+    from ctypes import wintypes
+
+    noyau = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
+    ouvrir = noyau.CreateFileW
+    ouvrir.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    ouvrir.restype = wintypes.HANDLE
+    fermer = noyau.CloseHandle
+    fermer.argtypes = [wintypes.HANDLE]
+    invalide = ctypes.c_void_p(-1).value
+
+    with ExitStack() as fermetures:
+        for dossier in (*reversed(racine.parents), racine):
+            # Partage en lecture/écriture seulement. Le renommage et la
+            # suppression demandent FILE_SHARE_DELETE, que l'on ne donne pas.
+            lecture_attributs = 0x80
+            partage_lecture_ecriture = 0x03
+            ouvrir_existant = 3
+            dossier_sans_suivre_les_liens = 0x02200000
+            descripteur = ouvrir(
+                str(dossier), lecture_attributs, partage_lecture_ecriture,
+                None, ouvrir_existant, dossier_sans_suivre_les_liens, None,
+            )
+            if descripteur == invalide:
+                raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
+            fermetures.callback(fermer, descripteur)
+            info = dossier.lstat()
+            if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise PermissionError("Le chemin a été redirigé.")
+        yield
+
+
+def creer_dossier(racine: Path, nom: str, identite: tuple[int, int]) -> Path:
+    """Crée un seul enfant direct et constate sa présence avant de l’annoncer."""
+    cible = racine / nom_de_dossier(nom)
+    if os.name == "nt":
+        with _dossier_windows(racine):
+            if identite_du_dossier(racine) != identite:
+                raise PermissionError("Le dossier a changé.")
+            cible.mkdir()
+            info = cible.lstat()
+    else:
+        with _dossier_posix(racine) as fd:
+            avant = os.fstat(fd)
+            if (avant.st_dev, avant.st_ino) != identite or not os.path.samestat(avant, racine.lstat()):
+                raise PermissionError("Le dossier a changé.")
+            os.mkdir(cible.name, dir_fd=fd)
+            info = os.stat(cible.name, dir_fd=fd, follow_symlinks=False)
+            if not os.path.samestat(avant, racine.lstat()):
+                raise OSError("Le dossier a été déplacé.")
+    if not stat.S_ISDIR(info.st_mode) or not os.path.samestat(info, cible.lstat()):
+        raise OSError("La création n’a pas pu être vérifiée.")
+    return cible
+
+
+DEMANDE_NOM = "Quel nom veux-tu donner au dossier ?"
+
+_DEMANDE_DOSSIER = re.compile(
+    r"^(?:(?:tu peux|peux[- ]tu)\s+)?cr[ée][ée](?:r)?\s+"
+    r"(?:un\s+)?dossier(?:\s+(?P<nom>.+?))?\s+"
+    r"(?P<lieu>sur\s+(?:mon|le)\s+bureau|dans\s+(?:mes|les)\s+documents)[ .?!]*$",
+    re.IGNORECASE,
+)
+_NOM_EN_REPONSE = re.compile(r"^(?:(?:ok[, ]+)?dossier\s+|ok[, ]+)(?P<nom>.+)$", re.IGNORECASE)
+
+
+def demande_de_dossier(
+    message: str, lieu_en_attente: str | None,
+) -> tuple[str, str | None] | None:
+    texte = message.strip()
+    if demande := _DEMANDE_DOSSIER.fullmatch(texte):
+        lieu = "bureau" if demande["lieu"].lower().endswith("bureau") else "documents"
+        return lieu, demande["nom"]
+    if lieu_en_attente in ("bureau", "documents"):
+        nom = _NOM_EN_REPONSE.fullmatch(texte)
+        if nom or re.fullmatch(r'[-\w]{1,120}|«[^»]+»|"[^"]+"', texte):
+            return lieu_en_attente, nom["nom"] if nom else texte
+    return None
+
+
+async def _dossier_de_travail(session: AsyncSession) -> Preference | None:
+    resultat = await session.execute(select(Preference).where(Preference.key == "working_directory"))
+    return resultat.scalar_one_or_none()
+
+
+def _carte_ecriture(racine: Path, nom: str, fil: str) -> dict[str, Any]:
+    chemin = str(racine / nom)
+    confirmation_id = register_pending(CREER_DOSSIER, {
+        "racine": str(racine), "nom": nom, "identite": identite_du_dossier(racine),
+    }, fil)
+    return {
+        "confirmation_id": confirmation_id, "tool_name": CREER_DOSSIER,
+        "arguments": {"chemin": chemin},
+    }
+
+
+def _racine_verifiee(lieu: str, choix: str | None) -> Path | None:
+    if choix is None:
+        return None
+    try:
+        racine = verifier_dossier(Path(choix))
+        return racine if racine == dossier_du_systeme(lieu).resolve(strict=True) else None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+async def preparer(
+    session: AsyncSession, lieu: str, texte_du_nom: str | None, fil: str,
+) -> tuple[str, dict[str, Any] | None]:
+    libelle = LIEUX[lieu][0]
+    pref = await _dossier_de_travail(session)
+    racine = await run_in_threadpool(_racine_verifiee, lieu, pref.value if pref else None)
+    if not texte_du_nom:
+        acces = f"J’ai vérifié l’accès à {libelle}." if racine else f"{libelle} doit être autorisé pour cette création."
+        return f"{acces} {DEMANDE_NOM}", None
+    try:
+        nom = nom_de_dossier(texte_du_nom)
+        if racine:
+            return f"Confirme la création du dossier « {nom} ».", _carte_ecriture(racine, nom, fil)
+    except ValueError as exc:
+        return f"{exc} {DEMANDE_NOM}", None
+    except OSError:
+        return "Le dossier a changé. Redemande sa création pour vérifier l’accès.", None
+    carte = {
+        "confirmation_id": register_pending(AUTORISER_DOSSIER, {"lieu": lieu, "nom": nom}, fil),
+        "tool_name": AUTORISER_DOSSIER,
+        "arguments": {"libelle": libelle},
+    }
+    return f"{libelle} doit être autorisé. Choisis ce dossier dans la fenêtre qui s’ouvrira.", carte
+
+
+async def executer(
+    session: AsyncSession, outil: str, arguments: dict[str, Any], fil: str,
+    choix: str | None,
+) -> dict[str, Any]:
+    """Applique le choix explicite ou réalise l’écriture déjà approuvée."""
+    def refus(message: str) -> dict[str, Any]:
+        return {"status": "refused", "tool_name": outil, "result": message}
+
+    # Le réglage et l’écriture ne se croisent pas. Une ancienne carte ne
+    # rouvre pas un accès remplacé dans les réglages ou dans un autre fil.
+    await session.execute(text("BEGIN IMMEDIATE"))
+    pref = await _dossier_de_travail(session)
+    if outil == AUTORISER_DOSSIER:
+        lieu = arguments["lieu"]
+        racine = await run_in_threadpool(_racine_verifiee, lieu, choix)
+        if racine is None:
+            return refus(
+                "Ce dossier n’a pas pu être autorisé. Choisis le dossier demandé et vérifie les autorisations du système."
+            )
+        try:
+            carte = _carte_ecriture(racine, arguments["nom"], fil)
+        except OSError:
+            return refus("Le dossier a changé. Redemande l’accès.")
+        if pref:
+            pref.value = str(racine)
+            pref.updated_at = datetime.now(UTC)
+        else:
+            session.add(Preference(key="working_directory", value=str(racine), category="files"))
+        return {
+            "status": "executed", "tool_name": outil, "confirmation": carte,
+            "result": f"Accès vérifié pour la création de dossiers dans {racine}.",
+        }
+
+    if pref is None or pref.value != arguments["racine"]:
+        return refus("L’accès à ce dossier a changé. Redemande sa création.")
+    racine = Path(pref.value)
+    try:
+        if await run_in_threadpool(verifier_dossier, racine) != racine:
+            return refus("Le chemin a changé. Redemande sa création.")
+        cible = await run_in_threadpool(creer_dossier, racine, arguments["nom"], arguments["identite"])
+    except FileExistsError:
+        return refus("Un fichier ou un dossier porte déjà ce nom. Choisis un autre nom.")
+    except PermissionError:
+        return refus("La création a été refusée. Vérifie que le dossier est toujours accessible en écriture.")
+    except (OSError, RuntimeError, ValueError):
+        return refus("La présence du dossier n’a pas pu être vérifiée. Regarde sur le disque avant de réessayer.")
+    return {
+        "status": "executed", "tool_name": outil,
+        "result": f"Dossier créé et vérifié sur le disque : {cible}", "dossier_cree": str(cible),
+    }
+
+
+def ouvrir_dossier_cree(cible: Path, dossier_de_travail: str) -> None:
+    """Ouvre un dossier existant, parent direct dans le périmètre actuel."""
+    if cible.parent != Path(dossier_de_travail) or verifier_dossier(cible) != cible:
+        raise PermissionError("Le dossier n’est plus dans le périmètre ouvert.")
+    chemin = str(cible) + os.sep
+    if sys.platform == "win32":
+        os.startfile(chemin)
+    else:
+        commande = "open" if sys.platform == "darwin" else "xdg-open"
+        subprocess.run(
+            [commande, chemin], check=True, timeout=8,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+
+async def ouvrir_depuis_le_recu(session: AsyncSession, chemin: str) -> None:
+    pref = await _dossier_de_travail(session)
+    if pref is None:
+        raise PermissionError("Aucun dossier de travail ouvert.")
+    await run_in_threadpool(ouvrir_dossier_cree, Path(chemin), pref.value)
