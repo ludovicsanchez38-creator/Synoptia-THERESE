@@ -11,6 +11,7 @@ type UpdateState =
   | { phase: 'preparing' }
   | { phase: 'downloading'; version: string; progress: number }
   | { phase: 'installing'; version: string }
+  | { phase: 'recovering' }
   | { phase: 'ready'; version: string }
   | { phase: 'restart-required'; version: string }
   | { phase: 'error'; message: string };
@@ -173,19 +174,20 @@ export function useControleMiseAJourNative() {
         probleme = 'L’installation de la mise à jour a échoué. Vérifie les droits d’accès au dossier d’installation.';
       }
 
-      setState({ phase: 'error', message: `${probleme} ${reprise}` });
-
       // Revue 0.40.1 (F8) : le backend a été arrêté volontairement avant
       // l'installation (prepare_backend_shutdown + /api/shutdown). Si la mise
       // à jour échoue ici, la session resterait SANS moteur et sans relance
       // automatique - on le relance explicitement (réarme aussi le watcher).
-      if (!arretDemande) return;
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('restart_backend');
-      } catch {
-        // Hors Tauri ou relance impossible : le bandeau moteur prendra le relais.
+      if (arretDemande) {
+        setState({ phase: 'recovering' });
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('restart_backend');
+        } catch {
+          // Hors Tauri ou relance impossible : le bandeau moteur prendra le relais.
+        }
       }
+      setState({ phase: 'error', message: `${probleme} ${reprise}` });
     } finally {
       if (!installationLancee) installationVerrouillee.current = false;
     }

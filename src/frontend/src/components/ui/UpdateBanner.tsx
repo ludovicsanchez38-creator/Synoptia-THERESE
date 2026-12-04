@@ -145,6 +145,10 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
         </>
       )}
 
+      {state.phase === 'recovering' && (
+        <span className="text-text">Mise à jour interrompue. Relance du moteur de THÉRÈSE…</span>
+      )}
+
       {state.phase === 'ready' && (
         <>
           <RefreshCw size={16} className="text-accent-cyan-ink shrink-0" />

@@ -206,7 +206,7 @@ export function AboutTab() {
   }
 
   const platformAsset = latestRelease ? getPlatformAsset(latestRelease.assets) : null;
-  const installationEnCours = ['preparing', 'downloading', 'installing', 'ready', 'restart-required']
+  const installationEnCours = ['preparing', 'downloading', 'installing', 'recovering', 'ready', 'restart-required']
     .includes(miseAJourNative.state.phase);
   const afficherResultatNatif = resultatNatif || installationEnCours;
   const erreurAffichee = errorMsg ?? (

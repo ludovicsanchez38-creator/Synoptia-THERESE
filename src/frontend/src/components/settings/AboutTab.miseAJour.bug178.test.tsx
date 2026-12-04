@@ -208,6 +208,40 @@ it('guide la reprise après une coupure signalée par le plugin pendant le tél�
   expect(aPropos.getByRole('button', { name: 'Redémarrer THÉRÈSE' })).toBeVisible();
 });
 
+it.each(['succès', 'échec'])('permet une nouvelle vérification après la commande de relance (%s)', async (issue) => {
+  let terminerRelance!: () => void;
+  const relance = new Promise<void>((resolve, reject) => {
+    terminerRelance = issue === 'succès' ? resolve : () => reject(new Error('Relance indisponible'));
+  });
+  doubles.invoke.mockImplementation(async (commande: string) => {
+    if (commande === 'restart_backend') await relance;
+    return { os: 'windows' };
+  });
+  doubles.installer.mockRejectedValueOnce('error decoding response body');
+  const aPropos = afficher();
+  await verifier();
+
+  await act(async () => {
+    fireEvent.click(aPropos.getByRole('button', { name: 'Installer maintenant' }));
+    await vi.dynamicImportSettled();
+  });
+
+  expect(doubles.invoke).toHaveBeenCalledWith('restart_backend');
+  const verifierVersion = aPropos.getByRole('button', { name: 'Vérifier les mises à jour' });
+  expect(verifierVersion).toBeDisabled();
+  expect(aPropos.getByRole('status')).toHaveTextContent('Relance du moteur de THÉRÈSE');
+  expect(doubles.check).toHaveBeenCalledTimes(2);
+
+  await act(async () => { terminerRelance(); });
+  expect(verifierVersion).toBeEnabled();
+  expect(aPropos.getByRole('status')).toHaveTextContent('« Vérifier les mises à jour »');
+  await verifier();
+
+  expect(doubles.check).toHaveBeenCalledTimes(3);
+  expect(aPropos.getByRole('button', { name: 'Installer maintenant' })).toBeEnabled();
+  expect(doubles.installer).toHaveBeenCalledTimes(1);
+});
+
 it('annonce le résultat natif même si la lecture du moteur échoue plus tard', async () => {
   useBackendStore.getState().reset();
   let echouer!: (raison: Error) => void;
