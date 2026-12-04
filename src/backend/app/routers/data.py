@@ -70,10 +70,14 @@ from app.services.audit import (
     log_activity,
 )
 from app.services.consignes import (
+    DOSSIER_HISTORIQUE,
     FICHIERS_CONSIGNES,
     HISTORIQUE,
+    NOM_COPIE,
     SANS_REPLI,
     TEMPORAIRE,
+    ecrire_atomiquement,
+    entrees_sauvegardees,
     purger_consignes,
     verrou_consignes,
 )
@@ -1230,12 +1234,9 @@ async def _supprimer_toutes_les_donnees(session: AsyncSession) -> dict[str, Any]
             shutil.rmtree(target, ignore_errors=True)
         target.mkdir(parents=True, exist_ok=True)
 
-    # B-1145 : THERESE.md (consignes personnelles) survivait sur le disque et
-    # dans son cache, qui nourrit le prompt du chat et du Board (motif B-340).
-    from app.services.llm import reload_therese_md
-
+    # B-1145 : les consignes personnelles survivant sur disque nourrissaient
+    # encore le contexte du chat et du Conseil.
     purger_consignes(data_dir)
-    reload_therese_md()
 
     # B-193 : les commandes utilisateur sont du texte écrit par l'utilisateur,
     # rangé sur le disque dans commands/user/ et non dans les tables balayées
@@ -1523,7 +1524,8 @@ def _checkpoint_db() -> bool:
 # d'extraire. Une archive d'avant ce correctif n'a pas de manifeste : sa
 # restauration ne touche pas à ces éléments, qu'elle ne contient pas.
 ROLES_IMPORTABLES = frozenset({"user", "assistant"})
-ELEMENTS_COUVERTS = ("projects", "invoices", "commands", *FICHIERS_CONSIGNES)
+ELEMENTS_CONSIGNES = (*FICHIERS_CONSIGNES, DOSSIER_HISTORIQUE)
+ELEMENTS_COUVERTS = ("projects", "invoices", "commands", *ELEMENTS_CONSIGNES)
 MANIFESTE_SAUVEGARDE = ".manifeste-sauvegarde.json"
 
 # B-1497 : les seules entrées de premier niveau qu'une sauvegarde écrit
@@ -1532,7 +1534,7 @@ MANIFESTE_SAUVEGARDE = ".manifeste-sauvegarde.json"
 NOMS_D_ARCHIVE = frozenset({
     "therese.db", "therese.db-wal", "therese.db-shm", "qdrant", "images",
     "outputs", "mcp_servers.json", "export_profile.json", ".encryption_key",
-    ".encryption_salt", "projects", "invoices", "commands", *FICHIERS_CONSIGNES, SANS_REPLI,
+    ".encryption_salt", "projects", "invoices", "commands", *ELEMENTS_CONSIGNES, SANS_REPLI,
     MANIFESTE_SAUVEGARDE,
 })
 
@@ -1592,8 +1594,6 @@ def _create_archive(archive_path) -> list[str]:
         (data_dir / "projects", "projects"),
         (data_dir / "invoices", "invoices"),
         (data_dir / "commands", "commands"),
-        *((data_dir / nom, nom) for nom in (*FICHIERS_CONSIGNES, SANS_REPLI)
-          if (data_dir / nom).is_file() and not (data_dir / nom).is_symlink()),
     ]
 
     if not checkpoint_complete:
@@ -1619,6 +1619,14 @@ def _create_archive(archive_path) -> list[str]:
                 if src and src.exists():
                     tar.add(str(src), arcname=arcname)
                     included.append(arcname)
+            for nom, contenu in entrees_sauvegardees(data_dir):
+                info = tarfile.TarInfo(nom)
+                info.mode = 0o600
+                info.size = len(contenu)
+                tar.addfile(info, io.BytesIO(contenu))
+                entree = PurePosixPath(nom).parts[0]
+                if entree not in included:
+                    included.append(entree)
             manifeste = json.dumps({"version": 1, "couverts": list(ELEMENTS_COUVERTS)}).encode("utf-8")
             info = tarfile.TarInfo(MANIFESTE_SAUVEGARDE)
             info.size = len(manifeste)
@@ -1718,6 +1726,13 @@ def _chemin_d_archive_attendu(dest: str | Path, nom: str) -> bool:
 
 def _membre_attendu(dest: str | Path, member: Any) -> bool:
     """B-1497 : fichier ou dossier sous une entrée attendue, sans remontée."""
+    chemin = PurePosixPath(member.name)
+    if chemin.parts and chemin.parts[0] in (*FICHIERS_CONSIGNES, SANS_REPLI):
+        if len(chemin.parts) != 1 or not member.isfile():
+            return False
+    if chemin.parts and chemin.parts[0] == DOSSIER_HISTORIQUE:
+        if len(chemin.parts) != 2 or not (member.isfile() and NOM_COPIE.fullmatch(chemin.name)):
+            return False
     return (member.isfile() or member.isdir()) and _chemin_d_archive_attendu(dest, member.name)
 
 
@@ -1816,6 +1831,12 @@ def _safe_extractall(tar, dest) -> None:
     dans le même dossier. La reprise vérifie ensuite le contenu de la preuve.
     """
     membres, liens_ignores = _membres_a_extraire(tar, dest)
+    garde_repli = any(PurePosixPath(membre.name) == PurePosixPath(SANS_REPLI) for membre in membres)
+    if garde_repli:
+        # Garde locale monotone. Ne jamais extraire ce membre sur un fichier
+        # existant, qui pourrait avoir été remplacé par un lien dur.
+        membres = [m for m in membres if PurePosixPath(m.name) != PurePosixPath(SANS_REPLI)]
+        ecrire_atomiquement(Path(dest) / SANS_REPLI, b"")
     if liens_ignores:
         logger.warning("Restauration : %d lien(s) de la sauvegarde non restauré(s)", liens_ignores)
     try:
@@ -2212,7 +2233,7 @@ async def restore_backup(
             # l'archive de sécurité et reviennent avec elle.
             _ecarter_les_compagnons_de_la_base()
             with tarfile.open(safety_archive, "r:gz") as tar:
-                _vider_les_elements_couverts(data_dir, elements_couverts(tar))
+                _vider_les_elements_couverts(data_dir, elements_couverts(tar) | {TEMPORAIRE})
                 _safe_extractall(tar, data_dir)
             (data_dir / MANIFESTE_SAUVEGARDE).unlink(missing_ok=True)
             return True
@@ -2301,13 +2322,17 @@ async def restore_backup(
                 _wipe_volatile_dirs()
                 with tarfile.open(archive, "r:gz") as tar:
                     couverts = elements_couverts(tar)
-                    if HISTORIQUE in couverts or any(
-                        membre.isfile() and PurePosixPath(membre.name) == PurePosixPath(HISTORIQUE)
+                    racines = {
+                        PurePosixPath(membre.name).parts[0]
                         for membre in tar.getmembers()
-                    ):
+                        if membre.isfile() and PurePosixPath(membre.name).parts
+                    }
+                    if HISTORIQUE in couverts | racines:
                         # Une sauvegarde de la 0.88 rétablit aussi la source active.
-                        couverts.update(FICHIERS_CONSIGNES)
-                    _vider_les_elements_couverts(data_dir, couverts | {TEMPORAIRE})
+                        couverts.update(ELEMENTS_CONSIGNES)
+                    _vider_les_elements_couverts(
+                        data_dir, couverts | (racines & set(ELEMENTS_CONSIGNES)) | {TEMPORAIRE}
+                    )
                     _safe_extractall(tar, data_dir)
                 (data_dir / MANIFESTE_SAUVEGARDE).unlink(missing_ok=True)
                 # US-014 : vérifier que la DB restaurée s'ouvre AVANT de déclarer
@@ -2397,9 +2422,6 @@ async def restore_backup(
         finally:
             # B-1686 : une annulation à l'un des await doit remonter après
             # le nettoyage local, sans laisser le chat ou la maintenance bloqués.
-            from app.services.llm import reload_therese_md
-
-            reload_therese_md()
             reprendre_les_creations_du_chat()
             maintenance_mode.end()
             # US-003 : ne jamais laisser subsister l'archive déchiffrée en clair.

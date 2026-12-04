@@ -241,57 +241,29 @@ def _get_api_key_from_db(provider: str) -> str | None:
 # THERESE.md Loading
 # -----------------------------------------------------------------------------
 
-_therese_md_content: str | None = None
-_therese_md_loaded: bool = False
-
-
 def chemins_de_recherche_therese_md() -> list[Path]:
-    """Ou chercher les consignes de personnalisation, DANS le dossier de donnees.
-
-    Le premier chemin valait `~/.therese/THERESE.md` en dur : une instance
-    jetable lisait les consignes de l'utilisateur reel. Le second, a la racine
-    du dossier personnel, reste - c'est un chemin de courtoisie documente, pas
-    une fuite d'isolation.
-    """
+    """La même source active que l’éditeur, isolée par profil."""
     from app.config import settings
-    from app.services.consignes import HISTORIQUE, repli_autorise
+
+    from .consignes import chemins_consignes
 
     base = Path(settings.data_dir or (Path.home() / ".therese"))
-    chemins = [base / HISTORIQUE]
-    if repli_autorise(base):
-        chemins.append(Path.home() / HISTORIQUE)
-    return chemins
+    return chemins_consignes(base)
 
 
 def load_therese_md() -> str | None:
-    """Load THERESE.md from standard locations."""
-    global _therese_md_content, _therese_md_loaded
+    """Lire la source courante aussi après un changement fait sur disque."""
+    from .consignes import Version
 
-    if _therese_md_loaded:
-        return _therese_md_content
-
-    search_paths = chemins_de_recherche_therese_md()
-
-    for path in search_paths:
-        if path.exists() and path.is_file():
-            try:
-                content = path.read_text(encoding="utf-8")
-                _therese_md_content = content
-                _therese_md_loaded = True
-                logger.info(f"Loaded THERESE.md from {path}")
-                return content
-            except Exception as e:
-                logger.warning(f"Failed to read THERESE.md: {e}")
-
-    _therese_md_loaded = True
+    for chemin in chemins_de_recherche_therese_md():
+        version = Version.lire(chemin)
+        if version.existe:
+            return version.texte
     return None
 
 
 def reload_therese_md() -> str | None:
-    """Force reload of THERESE.md."""
-    global _therese_md_content, _therese_md_loaded
-    _therese_md_content = None
-    _therese_md_loaded = False
+    """Point d’entrée historique. Toute lecture repart du disque."""
     return load_therese_md()
 
 
@@ -516,7 +488,7 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         therese_md_section = ""
         if therese_md:
             content = therese_md
-            therese_md_section = f"\n\n## Instructions THERESE.md:\n{content}"
+            therese_md_section = f"\n\n## Consignes de Thérèse:\n{content}"
 
         # Le préfixe stable (profil, garde-fous, style, THERESE.md) précède
         # la date et son exemple daté : frontière de cache Anthropic.
@@ -588,7 +560,7 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
             f"\n\nL'utilisateur est {profile.name}. Si l'utilisateur demande « qui suis-je ? », "
             f"réponds « Tu es {profile.name} », puis rappelle uniquement les faits de son profil. "
             "THÉRÈSE est le nom de l'assistante. Pour les règles numérotées de son profil, "
-            "cite son contexte utilisateur ou THERESE.md ; ne leur substitue pas une règle interne."
+            "cite son contexte utilisateur ou ses consignes ; ne leur substitue pas une règle interne."
         )
         return prompt.replace("{therese_md}", therese_md_section + identity_reminder)
 

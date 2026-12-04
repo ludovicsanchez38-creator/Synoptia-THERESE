@@ -9,6 +9,7 @@ from app.services.memory_card_context import borner_payload
 from app.services.providers.base import LLMConfig, LLMProvider, Message, ToolCall, ToolResult
 from app.services.providers.ollama import OllamaProvider
 
+from tests.test_j89_consignes_donnees import fixture_profil  # noqa: F401
 from tests.test_r2_3_outil import fournisseur  # noqa: F401
 
 
@@ -95,7 +96,7 @@ def test_petites_machines_et_petite_fenetre_modele(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_routeur_allege_outils_et_garde_identite_consignes(client, db_session, fournisseur, monkeypatch):  # noqa: F811
+async def test_routeur_allege_outils_et_garde_identite_consignes(profil, client, db_session, fournisseur, monkeypatch):  # noqa: F811
     from app.services import ollama_budget
     from app.services.memory_card_context import compter_payload
     monkeypatch.setattr(ollama_budget, 'plafond_memoire', lambda: 8192)

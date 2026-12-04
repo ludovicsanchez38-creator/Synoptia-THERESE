@@ -2,16 +2,17 @@
 import pytest
 from app.services import llm
 
+from tests.test_j89_consignes_donnees import fixture_profil  # noqa: F401
 from tests.test_r2_3_outil import fournisseur  # noqa: F401
 
 
 @pytest.mark.asyncio
-async def test_enregistrement_therese_md_recharge_le_chat(client, db_session, fournisseur, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(llm, '_therese_md_content', 'Ancien témoin FICTIF-ANCIEN')
-    monkeypatch.setattr(llm, '_therese_md_loaded', True)
+async def test_enregistrement_therese_md_recharge_le_chat(profil, client, db_session, fournisseur):  # noqa: F811
+    (profil / "THERESE.md").write_text("Ancien témoin FICTIF-ANCIEN", encoding="utf-8")
     assert 'FICTIF-ANCIEN' in llm.load_therese_md()
     texte = 'Consigne fictive : le témoin est FICTIF-NOUVEAU.'
-    reponse = await client.post('/api/config/therese-md', json={'content': texte})
+    vue = (await client.get('/api/config/therese-md')).json()
+    reponse = await client.post('/api/config/therese-md', json={'content': texte, 'revision': vue['revision']})
     assert reponse.status_code == 200
     assert (await client.get('/api/config/therese-md')).json()['content'] == texte
     await client.post('/api/chat/send', json={'message': 'Bonjour', 'stream': True})

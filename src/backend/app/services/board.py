@@ -279,8 +279,8 @@ def _get_user_context() -> str:
         # Limiter à 8000 chars pour ne pas surcharger le contexte des conseillers
         content = therese_md[:8000]
         if len(therese_md) > 8000:
-            content += "\n\n[... THERESE.md tronqué ...]"
-        context_parts.append(f"## Contexte utilisateur (THERESE.md)\n{content}")
+            content += "\n\n[... Consignes tronquées ...]"
+        context_parts.append(f"## Consignes de Thérèse\n{content}")
 
     if context_parts:
         return "\n\n".join(context_parts)

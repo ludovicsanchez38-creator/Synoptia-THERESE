@@ -16,8 +16,8 @@ NOUVEAU = "agent.md"
 ETAT = ".consignes.json"
 
 
-@pytest.fixture
-def profil(tmp_path, monkeypatch):
+@pytest.fixture(name="profil")
+def fixture_profil(tmp_path, monkeypatch):
     # La fixture précède le client, qui initialise sa base dans ce profil.
     compte = tmp_path / "compte"
     compte.mkdir()
