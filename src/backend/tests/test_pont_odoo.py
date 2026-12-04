@@ -228,7 +228,12 @@ async def test_refus_de_lecture_lisible(async_client, odoo, statut):
     assert response.status_code == {301: 502, 401: 403, 403: 403, 404: 502}[statut]
     assert "Odoo" in response.text
     assert "cle-fictive" not in response.text
-    assert len(odoo[0]) == 1
+    assert [requete.url.path for requete in odoo[0]] == ["/json/2/res.partner/search_read"]
+    if statut == 404:
+        assert response.json()["message"] == (
+            "Impossible de lire les contacts dans Odoo. Vérifie l’adresse du serveur, le nom de la base "
+            "et la version. Le connecteur requiert Odoo 19 avec accès à l’API externe."
+        )
 
 
 @pytest.mark.asyncio
