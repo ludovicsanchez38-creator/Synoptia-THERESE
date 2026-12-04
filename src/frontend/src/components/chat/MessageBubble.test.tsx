@@ -16,6 +16,12 @@ const { downloadSkillFileMock, fetchImageObjectUrlMock } = vi.hoisted(() => ({
   downloadSkillFileMock: vi.fn(),
   fetchImageObjectUrlMock: vi.fn(),
 }));
+const invokeMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@tauri-apps/api/core', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(),
+  invoke: invokeMock,
+}));
 
 vi.mock('../../services/api', async () => {
   const actual = await vi.importActual<typeof import('../../services/api')>('../../services/api');
@@ -63,11 +69,11 @@ describe('Fichiers générés visibles (suggestion Dr_logic, 10/07)', () => {
     expect(screen.getByText(/créé avec une mise en page standard/i)).toBeInTheDocument();
   });
 
-  it('propose « Afficher dans le dossier » quand le chemin local est connu', () => {
+  it('ouvre le dossier des livrables du profil sans transmettre le chemin du message', async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
     render(<MessageBubble message={makeMessage({ skillFile })} />);
-    expect(
-      screen.getByRole('button', { name: /afficher dans le dossier/i })
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /afficher dans le dossier/i }));
+    await waitFor(() => expect(invokeMock).toHaveBeenLastCalledWith('ouvrir_dossier_livrables'));
   });
 
   it('sans chemin local (contexte web), pas de bouton dossier', () => {

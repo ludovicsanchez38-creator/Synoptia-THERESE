@@ -289,20 +289,16 @@ export const MessageBubble = memo(function MessageBubble({
     }
   }, []);
 
-  // Fichiers générés visibles (10/07) : ouvrir le dossier local des sorties
-  // dans le Finder/Explorateur. Rendu seulement quand local_dir est connu
-  // (desktop) ; en contexte web l'ouverture échouerait -> notification.
-  const handleRevealInFolder = useCallback(async (localDir: string) => {
+  const handleRevealInFolder = useCallback(async () => {
     try {
-      const { open } = await import('@tauri-apps/plugin-shell');
-      await open(localDir);
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('ouvrir_dossier_livrables');
     } catch (err) {
       console.error('Reveal in folder failed:', err);
       useStatusStore.getState().addNotification({
-        type: 'info',
-        title: 'Dossier des fichiers générés',
-        message: localDir,
-        duration: 10000,
+        type: 'error',
+        title: 'Dossier inaccessible',
+        message: 'Utilise « Télécharger » pour enregistrer une copie du fichier.',
       });
     }
   }, []);
@@ -713,9 +709,8 @@ export const MessageBubble = memo(function MessageBubble({
               {file.local_dir && (
                 <button
                   type="button"
-                  onClick={() => handleRevealInFolder(file.local_dir!)}
+                  onClick={handleRevealInFolder}
                   className="flex-1 px-2.5 py-1.5 rounded-md text-sm font-medium text-text bg-surface-2 border border-border hover:border-accent-cyan/50 transition-all"
-                  title={file.local_dir}
                 >
                   Afficher dans le dossier
                 </button>
