@@ -397,21 +397,9 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       file.path === path ? { ...file, indexStatus: 'indexing', indexError: undefined } : file
     )));
     try {
-      // BUG-165 : la conversation courante détermine le périmètre du document.
-      //
-      // Revue Soso, passe 2 : n'envoyer l'identifiant QUE si la conversation
-      // existe côté backend. Un identifiant encore local rattacherait le
-      // document à une conversation qui n'existera jamais sous ce nom, et il y
-      // resterait prisonnier. Dans ce cas on demande explicitement un périmètre
-      // provisoire, que l'envoi rectifiera.
-      const conversation = currentConversation();
-      const idSynchronise = conversation?.synced ? currentConversationId : undefined;
-      const indexation = await indexFile(
-        path,
-        controller.signal,
-        idSynchronise ?? undefined,
-        !idSynchronise,
-      );
+      // Le document appartient au brouillon jusqu'à l'envoi, même dans un
+      // fil déjà enregistré. Le moteur applique alors le périmètre du fil.
+      const indexation = await indexFile(path, controller.signal, undefined, true);
       if (controller.signal.aborted) return;
       if (indexation?.chunk_count === 0) {
         setAttachedFiles((current) => current.map((file) => file.path === path ? {
@@ -443,7 +431,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         indexControllersRef.current.delete(path);
       }
     }
-  }, [currentConversationId, currentConversation]);
+  }, []);
 
   const confirmerCopie = useCallback(async (file: AttachedFile) => {
     try {

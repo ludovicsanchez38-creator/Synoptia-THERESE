@@ -20,7 +20,78 @@ Ce qui reste inclassable (un point vectoriel sans ligne en base) est marqué
 explicitement plutôt que promu global : un document dont on ignore le
 rattachement ne doit pas devenir visible partout.
 """
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
+
+
+@pytest.mark.asyncio
+async def test_un_ancien_brouillon_reste_cache_avant_reclassement(db_session, monkeypatch):
+    from app.models.entities import FileMetadata
+    from app.routers import chat, files, memory
+
+    brouillon = FileMetadata(
+        path="/tmp/d27-brouillon.txt", name="d27-brouillon.txt", extension=".txt",
+        size=12, scope="global", scope_provisoire=True, chunk_count=1,
+    )
+    indexe = FileMetadata(
+        path="/tmp/d27-indexe.txt", name="d27-indexe.txt", extension=".txt",
+        size=10, scope="global", chunk_count=1,
+    )
+    db_session.add_all([brouillon, indexe])
+    await db_session.commit()
+    fragments = [
+        {"entity_id": fichier.id, "type": "file", "text": texte,
+         "metadata": {"name": fichier.name}, "score": 0.9}
+        for fichier, texte in [(brouillon, "info fictive du brouillon"), (indexe, "note publiée")]
+    ]
+    qdrant = MagicMock(
+        async_search=AsyncMock(return_value=fragments),
+        async_rechercher_contenu_fichiers=AsyncMock(return_value=fragments),
+    )
+    monkeypatch.setattr(chat, "get_qdrant_service", lambda: qdrant)
+    monkeypatch.setattr(memory, "get_qdrant_service", lambda: qdrant)
+
+    contexte = await chat._get_memory_context("d27", session=db_session, inclure_fichiers=True)
+    assert contexte and "note publiée" in contexte and "du brouillon" not in contexte
+    recherche = await memory.search_memory(
+        memory.MemorySearchRequest(query="d27", entity_types=["file"]), db_session,
+    )
+    assert [fichier.id for fichier in recherche.results] == [indexe.id]
+    assert [fichier.id for fichier in await files.list_files(50, 0, db_session)] == [indexe.id]
+
+
+@pytest.mark.asyncio
+async def test_reprendre_les_pieces_generales_provisoires(db_session):
+    from app.models.entities import FileMetadata
+    from app.services.memory_tools import _cloison_fichiers
+    from app.services.perimetre_backfill import reclasser_pieces_provisoires
+    from sqlmodel import select
+
+    brouillon = FileMetadata(
+        path="/tmp/brouillon.txt", name="brouillon.txt", extension=".txt",
+        size=12, scope="global", scope_provisoire=True, chunk_count=1,
+    )
+    voulu = FileMetadata(
+        path="/tmp/modele.txt", name="modele.txt", extension=".txt",
+        size=10, scope="global", chunk_count=1,
+    )
+    db_session.add_all([brouillon, voulu])
+    await db_session.commit()
+    qdrant = MagicMock()
+    qdrant.definir_perimetre_entite.side_effect = [OSError("index indisponible"), 1]
+
+    assert await reclasser_pieces_provisoires(db_session, qdrant) == 0
+    assert brouillon.scope == "global"
+    visibles = _cloison_fichiers(select(FileMetadata.id), "global", None)
+    assert (await db_session.execute(visibles)).scalars().all() == [voulu.id]
+
+    assert await reclasser_pieces_provisoires(db_session, qdrant) == 1
+    assert await reclasser_pieces_provisoires(db_session, qdrant) == 0
+    assert brouillon.scope == "draft" and brouillon.scope_provisoire
+    assert qdrant.definir_perimetre_entite.call_count == 2
+    qdrant.definir_perimetre_entite.assert_called_with(brouillon.id, "draft", None)
+    assert voulu.scope == "global" and not voulu.scope_provisoire
 
 
 class FauxQdrant:

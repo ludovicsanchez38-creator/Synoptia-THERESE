@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 #: au démarrage. Un payload de ces types sans périmètre est un vestige : il est
 #: exclu des recherches cloisonnées jusqu'à son reclassement.
 TYPES_RECLASSES = ("file", "contact", "project")
+SCOPE_BROUILLON = "draft"
 _CHAMPS_INDEX = ("type", "entity_id", "scope", "scope_id")
 _CHAMP_CHIFFRE = "contenu_contact_chiffre"
 
@@ -492,9 +493,10 @@ class QdrantService:
             conditions.append(Filter(should=scope_conditions))
 
         # Combine all conditions
-        query_filter = None
-        if conditions:
-            query_filter = Filter(must=conditions)
+        query_filter = Filter(
+            must=conditions,
+            must_not=[FieldCondition(key="scope", match=MatchValue(value=SCOPE_BROUILLON))],
+        )
 
         # Use query_points (qdrant-client >= 1.7)
         results = self.client.query_points(

@@ -386,3 +386,84 @@ class TestLaProvenanceNEstJamaisDeduite:
             "identifiant-inexistant", db_session
         )
         assert connue is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("conversation_id", [None, "fil-existant"])
+async def test_un_brouillon_reste_a_part_jusqua_lenvoi(
+    conversation_id, db_session, monkeypatch, tmp_path,
+):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.models.entities import Conversation, FileMetadata
+    from app.routers import chat, files
+    from app.services import indexation
+    from app.services.memory_tools import _cloison_fichiers
+    from sqlmodel import select
+
+    if conversation_id:
+        db_session.add(Conversation(id=conversation_id, title="Fil existant"))
+        await db_session.commit()
+    note = tmp_path / "note-brouillon.txt"
+    note.write_text("Le code de la note fictive est SILEX.", encoding="utf-8")
+    qdrant = MagicMock(async_add_memories=AsyncMock(), async_delete_by_entity=AsyncMock())
+    monkeypatch.setattr(indexation, "get_qdrant_service", lambda: qdrant)
+    monkeypatch.setattr(chat, "get_qdrant_service", lambda: qdrant)
+
+    piece = await files.index_file(
+        files.FileIndexRequest(
+            path=str(note), conversation_id=conversation_id, perimetre_provisoire=True,
+        ),
+        _requete_factice(),
+    )
+    assert piece.scope == "draft"
+    fragments = qdrant.async_add_memories.await_args.args[0]
+    assert {fragment["metadata"]["scope"] for fragment in fragments} == {"draft"}
+
+    # Retirer une pièce du composeur ne fait aucun envoi. Le catalogue
+    # documentaire d'un autre fil doit continuer à l'ignorer.
+    autre_fil = _cloison_fichiers(select(FileMetadata.id), "all", None, "autre-fil")
+    assert piece.id not in (await db_session.execute(autre_fil)).scalars().all()
+    assert piece.id not in {fichier.id for fichier in await files.list_files(50, 0, db_session)}
+
+    contenu, erreur = await chat._get_file_context(
+        str(note), db_session, scope="conversation", scope_id="fil-expediteur",
+        autoriser_indexation=False,
+    )
+    assert erreur is None and "SILEX" in contenu
+    qdrant.definir_perimetre_entite.assert_not_called()
+    assert piece.id not in (await db_session.execute(autre_fil)).scalars().all()
+
+    contenu, erreur = await chat._get_file_context(
+        str(note), db_session, scope="conversation", scope_id="fil-expediteur",
+    )
+    assert erreur is None and "SILEX" in contenu
+    qdrant.definir_perimetre_entite.assert_called_once_with(
+        piece.id, "conversation", "fil-expediteur",
+    )
+    fil = _cloison_fichiers(select(FileMetadata.id), "global", None, "fil-expediteur")
+    assert piece.id in (await db_session.execute(fil)).scalars().all()
+    assert piece.id not in (await db_session.execute(autre_fil)).scalars().all()
+
+
+@pytest.mark.asyncio
+async def test_joindre_une_version_modifiee_preserve_index_volontaire(
+    db_session, monkeypatch, tmp_path,
+):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.services import indexation
+
+    note = tmp_path / "note-generale.txt"
+    note.write_text("Le code indexé est AMBRE.", encoding="utf-8")
+    qdrant = MagicMock(async_add_memories=AsyncMock(), async_delete_by_entity=AsyncMock())
+    monkeypatch.setattr(indexation, "get_qdrant_service", lambda: qdrant)
+    original = await indexation.index_payload(str(note))
+    note.write_text("Le code du brouillon est OPALE.", encoding="utf-8")
+
+    apercu = await indexation.index_payload(str(note), perimetre_provisoire=True)
+
+    assert apercu.id == original.id and apercu.scope == original.scope == "global"
+    assert apercu.chunk_count == 1
+    qdrant.async_add_memories.assert_awaited_once()
+    qdrant.async_delete_by_entity.assert_not_awaited()

@@ -20,7 +20,7 @@ from app.models.entities import FileMetadata
 from app.models.schemas import FileResponse
 from app.services.file_parser import chunk_text, extract_text, get_file_metadata
 from app.services.path_security import validate_indexable_file
-from app.services.qdrant import get_qdrant_service
+from app.services.qdrant import SCOPE_BROUILLON, get_qdrant_service
 from fastapi import HTTPException
 from sqlmodel import select
 from starlette.concurrency import run_in_threadpool
@@ -276,6 +276,9 @@ async def index_payload(
     if not file_path.is_file():
         raise HTTPException(status_code=400, detail="Path is not a file")
 
+    if perimetre_provisoire:
+        scope, scope_id = SCOPE_BROUILLON, None
+
     # Passe 3 de revue (P3-1) : le geste détaché POSSÈDE le verrou de
     # chemin. Détacher seulement l'écriture laissait le porteur annulé
     # libérer le verrou pendant que le geste écrivait encore - une demande
@@ -353,6 +356,30 @@ async def _indexer_sous_verrou(
     attendu une indexation précédente du même chemin).
     """
     metadata = get_file_metadata(file_path)
+
+    if perimetre_provisoire:
+        async with get_session_context() as session:
+            deja_indexe = (await session.execute(select(FileMetadata).where(
+                FileMetadata.path == str(file_path), FileMetadata.scope_provisoire.is_(False),
+            ))).scalar_one_or_none()
+        if deja_indexe is not None:
+            # Attacher une version modifiée ne publie pas ses nouveaux
+            # fragments dans l’index volontairement ouvert.
+            texte = await extract_text_async(file_path)
+            if texte is None:
+                raise ExtractionImpossible(
+                    f"Impossible d'extraire le texte de « {file_path.name} ». Vérifie le fichier ou son format."
+                )
+            fragments = await chunk_text_async(texte, chunk_size=1000, overlap=200) if texte else []
+            if est_abandonnee is not None and await est_abandonnee():
+                raise IndexationAbandonnee(f"Indexation de {file_path.name} abandonnée avant écriture")
+            return FileResponse(
+                id=deja_indexe.id, path=str(file_path), name=deja_indexe.name,
+                extension=deja_indexe.extension, size=metadata["size"], mime_type=metadata["mime_type"],
+                chunk_count=len(fragments), indexed_at=deja_indexe.indexed_at,
+                created_at=deja_indexe.created_at, scope=deja_indexe.scope,
+                scope_id=deja_indexe.scope_id,
+            )
 
     # Mode sync (0.45) : les ATTENDUS se vérifient sous le verrou, AVANT toute
     # écriture. La copie stable garantit que les octets extraits sont

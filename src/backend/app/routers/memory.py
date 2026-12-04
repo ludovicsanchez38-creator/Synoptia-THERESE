@@ -530,7 +530,7 @@ async def search_memory(
         fichiers_visibles.append(
             (FileMetadata.scope == "conversation") & (FileMetadata.scope_id == conversation_id)
         )
-    cloison_fichiers = or_(*fichiers_visibles)
+    cloison_fichiers = or_(*fichiers_visibles) & FileMetadata.scope_provisoire.is_(False)
 
     # Map entity_types to Qdrant memory_types
     memory_types = None

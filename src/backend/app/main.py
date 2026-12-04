@@ -328,9 +328,12 @@ async def lifespan(app: FastAPI):
             from app.models.database import get_session_context
             from app.services.perimetre_backfill import (
                 reclasser_payloads_sans_perimetre,
+                reclasser_pieces_provisoires,
             )
+            from app.services.qdrant import get_qdrant_service
 
             async with get_session_context() as session:
+                await reclasser_pieces_provisoires(session, get_qdrant_service())
                 await reclasser_payloads_sans_perimetre(session)
         except asyncio.CancelledError:
             raise

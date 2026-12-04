@@ -502,6 +502,7 @@ class TestLesFenetresDeLaRevue:
         async def espionne(
             file_path, session, command="fichier",
             scope="global", scope_id=None, contexte=None,
+            *, autoriser_indexation=True,
         ):
             contextes_recus.append(contexte)
             return None, None
