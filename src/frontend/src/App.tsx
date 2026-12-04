@@ -296,15 +296,15 @@ function ApplicationBootstrap() {
         data-theme={theme}
         data-high-contrast={highContrast ? 'true' : undefined}
       >
-        <UpdateBanner />
-        <SidecarStatusBanner />
-        {/* Skip link accessibilite (visible uniquement au focus clavier) */}
+        {/* Le lien d’évitement précède les actions des bandeaux au clavier. */}
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-3 focus:bg-accent-fill focus:text-accent-ink focus:rounded-sm"
         >
           Aller au contenu principal
         </a>
+        <UpdateBanner />
+        <SidecarStatusBanner />
         <Suspense fallback={<div className="h-screen w-screen bg-bg" />}>
           <PrototypeExternalActionConfirmationProvider>
             <ConversationCanvasPrototype />

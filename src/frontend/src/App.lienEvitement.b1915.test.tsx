@@ -14,8 +14,12 @@ vi.mock('./components/app/ExternalActionConfirmation', () => ({
   PrototypeExternalActionConfirmationProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 vi.mock('./components/ui/Notifications', () => ({ Notifications: () => null }));
-vi.mock('./components/ui/UpdateBanner', () => ({ UpdateBanner: () => null }));
-vi.mock('./components/ui/SidecarStatusBanner', () => ({ SidecarStatusBanner: () => null }));
+vi.mock('./components/ui/UpdateBanner', () => ({
+  UpdateBanner: () => <button type="button">Installer maintenant</button>,
+}));
+vi.mock('./components/ui/SidecarStatusBanner', () => ({
+  SidecarStatusBanner: () => <button type="button">Relancer le moteur</button>,
+}));
 vi.mock('./hooks/useHealthCheck', () => ({ useHealthCheck: vi.fn() }));
 vi.mock('./lib/capacites/generation', () => ({ controlerGenerationAuDemarrage: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./lib/profileStorageIsolation', () => ({ isolateDataProfilePersistence: vi.fn(() => 'unchanged') }));
@@ -28,6 +32,19 @@ vi.mock('./services/api', async (importOriginal) => ({
 }));
 
 import App from './App';
+
+it('place le lien d’évitement avant les actions des bandeaux dans l’ordre du clavier', async () => {
+  render(<App />);
+  const lien = await screen.findByRole('link', { name: 'Aller au contenu principal' });
+  const actions = [
+    screen.getByRole('button', { name: 'Installer maintenant' }),
+    screen.getByRole('button', { name: 'Relancer le moteur' }),
+  ];
+
+  for (const action of actions) {
+    expect(lien.compareDocumentPosition(action)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+});
 
 it('B-1915 : le lien focalisé est au-dessus du chrome avec le CSS produit par Tailwind', async () => {
   render(<App />);
