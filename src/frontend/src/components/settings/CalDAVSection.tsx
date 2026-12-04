@@ -78,6 +78,7 @@ export function CalDAVSection({ apresImport }: { apresImport?: () => void }) {
     if (demandeEnCours) return;
     setEnCours('enregistrement');
     setErreur(null);
+    setTrouves(null);
     setImportes(null);
     try {
       const calendriers = await setupCaldavCalendars(credentials());

@@ -249,6 +249,38 @@ describe('B-129 : brancher un calendrier CalDAV depuis les Réglages', () => {
     expect(await screen.findByText(/1 calendrier/i)).toBeInTheDocument();
   });
 
+  it.each(['import', 'vide', 'refus'] as const)('remplace le résultat du test par le résultat de l’enregistrement (%s)', async (issue) => {
+    apiMocks.testCaldavConnection.mockResolvedValueOnce({
+      success: true,
+      calendars: [{ id: 'initial', name: 'Agenda du test' }],
+    });
+    let terminer!: () => void;
+    const attente = new Promise<void>((resolve) => { terminer = resolve; });
+    apiMocks.setupCaldavCalendars.mockImplementationOnce(async () => {
+      await attente;
+      if (issue === 'refus') throw new Error('Connexion refusée.');
+      return issue === 'vide' ? [] : [{ id: 'autre', summary: 'Agenda importé' }];
+    });
+    const apresImport = vi.fn();
+    render(<CalDAVSection apresImport={apresImport} />);
+    remplirLeFormulaire();
+    fireEvent.click(screen.getByRole('button', { name: 'Tester la connexion' }));
+    await screen.findByText('Agenda du test');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    const ancienResultatPendantImport = screen.queryByText('Agenda du test');
+    expect(screen.getByText('Import des calendriers…')).toBeInTheDocument();
+    await act(async () => { terminer(); });
+
+    expect(ancienResultatPendantImport).toBeNull();
+    expect(screen.queryByText('Agenda du test')).not.toBeInTheDocument();
+    expect(screen.queryByText(/1 calendrier trouvé/)).not.toBeInTheDocument();
+    const resultat = issue === 'import' ? '1 calendrier importé.'
+      : issue === 'vide' ? /aucun calendrier n’a été importé/ : 'Connexion refusée.';
+    expect(screen.getByText(resultat)).toBeInTheDocument();
+    expect(apresImport).toHaveBeenCalledTimes(issue === 'import' ? 1 : 0);
+  });
+
   it('un enregistrement refusé par le serveur est dit', async () => {
     apiMocks.setupCaldavCalendars.mockRejectedValue(
       new Error('Connection failed: 403 Forbidden'),
