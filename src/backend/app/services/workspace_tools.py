@@ -58,7 +58,11 @@ READ_EMAILS_TOOL = {
                 },
                 "query": {
                     "type": "string",
-                    "description": "Recherche dans les emails (ex: 'from:client@example.com', 'is:unread', 'sujet formation')",
+                    "description": (
+                        "Recherche dans les e-mails. Utilise 'subject:moulin' pour chercher "
+                        "moulin seulement dans le sujet. Autres exemples : 'from:client@example.com', "
+                        "'is:unread', 'sujet formation'."
+                    ),
                 },
                 "unread_only": {
                     "type": "boolean",

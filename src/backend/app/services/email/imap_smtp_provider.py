@@ -304,9 +304,14 @@ class ImapSmtpProvider(EmailProvider):
         if flagged_only:
             conditions["flagged"] = True
         if query:
-            if conditions:
-                return AND(OR(subject=query, body=query), **conditions)
-            return AND(OR(subject=query, body=query))
+            champ, _, valeur = query.strip().partition(":")
+            if champ.casefold() == "subject":
+                sujet = valeur.strip()
+                if len(sujet) >= 2 and sujet[0] == sujet[-1] == '"':
+                    sujet = sujet[1:-1].strip()
+                if sujet:
+                    return AND(subject=sujet, **conditions)
+            return AND(OR(subject=query, body=query), **conditions)
         return AND(**conditions) if conditions else "ALL"
 
     def _connect_mailbox(
