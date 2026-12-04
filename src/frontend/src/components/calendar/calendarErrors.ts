@@ -36,6 +36,10 @@ export interface CalendarErrorAction {
   staleWarning?: string;
 }
 
+export function estConseilCalDAV(message: string): boolean {
+  return message.startsWith('Synchronisation CalDAV impossible.');
+}
+
 /**
  * Décide quoi afficher pour une erreur d'API calendrier Google.
  *
@@ -61,7 +65,7 @@ export function classifyCalendarError(
   const reconnexionInutile = google ? { needsReauth: false } : {};
   // R4-5 : conseil rédigé par le backend pour CalDAV (aucun OAuth requis).
   // Le garde explicite évite de recopier une exception technique quelconque.
-  if (msg.startsWith('Synchronisation CalDAV impossible.')) {
+  if (estConseilCalDAV(msg)) {
     return opts.hasCache
       ? { error: null, staleWarning: msg, ...reconnexionInutile }
       : { error: msg, ...reconnexionInutile };
