@@ -5228,11 +5228,15 @@ async def confirm_tool(
                 payload = await dossiers_du_chat.executer(
                     session, tool_name, arguments, conversation_id, request.dossier_choisi,
                 )
-                dossier_cree = payload.get("dossier_cree")
+                metadonnees = {}
+                if dossier_cree := payload.get("dossier_cree"):
+                    metadonnees["dossier_cree"] = dossier_cree
+                if lieu := payload.pop("_dossier_a_nommer", None):
+                    metadonnees["dossier_a_nommer"] = lieu
                 recu = Message(
                     conversation_id=conversation_id, role="assistant", model="action-deterministe",
                     content=payload["result"],
-                    extra_data=json.dumps({"dossier_cree": dossier_cree}) if dossier_cree else None,
+                    extra_data=json.dumps(metadonnees) if metadonnees else None,
                 )
                 if await _ecrire_reponse(session, recu, False):
                     payload["message_id"] = recu.id
