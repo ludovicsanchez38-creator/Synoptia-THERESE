@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MessageBubble } from './MessageBubble';
+import { CompetencesDialog } from '../competences/CompetencesDialog';
 import type { Message } from '../../stores/chatStore';
 
 const { downloadSkillFileMock, fetchImageObjectUrlMock } = vi.hoisted(() => ({
@@ -16,6 +17,9 @@ vi.mock('../../services/api', async () => {
     fetchImageObjectUrl: fetchImageObjectUrlMock,
   };
 });
+
+vi.mock('../../services/api/skills', () => ({ listSkills: () => new Promise(() => {}) }));
+vi.mock('../../services/api/commands', () => ({ listUserCommands: () => new Promise(() => {}) }));
 
 function makeMessage(over: Partial<Message> = {}): Message {
   return {
@@ -42,10 +46,16 @@ describe('B-1479 : enregistrer une réponse comme commande', () => {
   });
 });
 
-describe('B-1479 : la capacité « Skills et commandes » mène au vrai geste', () => {
-  it('sa consigne ne demande pas au modèle de créer la commande, elle nomme le bouton', async () => {
-    const { capabilities } = await import('../prototype/CapabilityCenter');
-    const capacite = capabilities.find((c) => c.id === 'skills-commands');
-    expect(capacite?.prompt).toContain('Enregistrer comme commande');
+// q4 et q5, carte val-2026-12-03-09 : Compétences ouvre les exemples livrés.
+describe('B-1479 : la création reste accessible dans Mes commandes', () => {
+  it('donne accès au formulaire depuis Mes commandes, sans préparer de message', () => {
+    const onChoisir = vi.fn();
+    const onCreer = vi.fn();
+    render(<CompetencesDialog onClose={vi.fn()} onChoisirCommande={onChoisir} onCreerCommande={onCreer} />);
+    expect(screen.queryByRole('button', { name: 'Créer une commande' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mes commandes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Créer une commande' }));
+    expect(onCreer).toHaveBeenCalledOnce();
+    expect(onChoisir).not.toHaveBeenCalled();
   });
 });

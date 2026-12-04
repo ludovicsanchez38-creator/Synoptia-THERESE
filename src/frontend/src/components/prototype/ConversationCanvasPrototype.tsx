@@ -1,6 +1,6 @@
 import { libelleCompteEmail } from '../../lib/libelleCompteEmail';
 import { Aide } from '../Aide';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { Z_LAYER } from '../../styles/z-layers';
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
@@ -38,6 +38,7 @@ import {
   featuredCapabilities,
   type CapabilityItem,
 } from './CapabilityCenter';
+import { CompetencesDialog } from '../competences/CompetencesDialog';
 import { CharacterPortrait } from './DecisionMissionPrototype';
 import { ConnectionStatus } from '../ui/ConnectionStatus';
 import { WindowControls } from '../window/WindowControls';
@@ -176,15 +177,18 @@ function IconButton({
   onClick,
   active = false,
   className = '',
+  ref,
 }: {
   label: string;
   children: ReactNode;
   onClick?: () => void;
   active?: boolean;
   className?: string;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       aria-label={label}
       title={label}
@@ -1054,6 +1058,10 @@ export function ConversationCanvasPrototype() {
   const [drawerSurface, setDrawerSurface] = useState<PrototypeConversationDrawerSurface>('history');
   const [commandOpen, setCommandOpen] = useState(false);
   const [capabilityCenterOpen, setCapabilityCenterOpen] = useState(false);
+  const [competencesOuvertes, setCompetencesOuvertes] = useState(false);
+  const boutonPlusDOutilsRef = useRef<HTMLButtonElement>(null);
+  const boutonRechercherRef = useRef<HTMLButtonElement>(null);
+  const entreeDesCompetences = useRef<HTMLButtonElement | null>(null);
   const [trustCenterOpen, setTrustCenterOpen] = useState(false);
   const [selectedCapability, setSelectedCapability] = useState<CapabilityItem | null>(null);
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
@@ -1849,10 +1857,26 @@ export function ConversationCanvasPrototype() {
     }
   }
 
+  function fermerCompetences(puis?: () => void) {
+    setCompetencesOuvertes(false);
+    const entree = entreeDesCompetences.current;
+    requestAnimationFrame(() => {
+      entree?.focus();
+      puis?.();
+    });
+  }
+
   function chooseCapability(capability: CapabilityItem) {
     if (blockStreamingNavigation()) return;
     setCapabilityCenterOpen(false);
     setCommandOpen(false);
+    if (capability.destination?.kind === 'competences') {
+      entreeDesCompetences.current = capabilityCenterOpen
+        ? boutonPlusDOutilsRef.current
+        : boutonRechercherRef.current;
+      setCompetencesOuvertes(true);
+      return;
+    }
     if (capability.destination?.kind === 'connexion') {
       ouvrirDestination(capability.destination);
       return;
@@ -2167,6 +2191,7 @@ export function ConversationCanvasPrototype() {
               <span className="max-sm:sr-only">Contrôle des données</span>
             </button>
             <button
+              ref={boutonRechercherRef}
               type="button"
               onClick={() => {
                 setCommandOpen(true);
@@ -2227,7 +2252,7 @@ export function ConversationCanvasPrototype() {
 
                   Le bouton d'aide ouvre donc ce catalogue, depuis n'importe où. */}
               {/* P-143 (Zoé, cycle 13) : un « ? » promettait une aide ; le bouton ouvre le tiroir des outils. */}
-              <IconButton label="Plus d’outils" onClick={() => setCapabilityCenterOpen(true)}><LayoutGrid className="h-[18px] w-[18px]" /></IconButton>
+              <IconButton ref={boutonPlusDOutilsRef} label="Plus d’outils" onClick={() => setCapabilityCenterOpen(true)}><LayoutGrid className="h-[18px] w-[18px]" /></IconButton>
               <button
                 type="button"
                 data-testid="shell-profile-button"
@@ -2823,6 +2848,17 @@ export function ConversationCanvasPrototype() {
           />
         )}
       </AnimatePresence>
+      {competencesOuvertes && (
+        <CompetencesDialog
+          onClose={() => fermerCompetences()}
+          onCreerCommande={() => fermerCompetences(() => usePanelStoreDirect.getState().openSaveCommand('', ''))}
+          onChoisirCommande={(consigne) => {
+            if (blockStreamingNavigation()) return;
+            setCompetencesOuvertes(false);
+            openChat(consigne);
+          }}
+        />
+      )}
     </div>
   );
 }

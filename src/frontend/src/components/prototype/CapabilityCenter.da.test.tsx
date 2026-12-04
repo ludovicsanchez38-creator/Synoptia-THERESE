@@ -20,7 +20,7 @@ const IDS_SCENARIO = [
   'decision-board',
   'agents',
 ] as const;
-const IDS_PROMPT = ['web-research', 'legal', 'skills-commands'] as const;
+const IDS_PROMPT = ['web-research', 'legal'] as const;
 const COULEUR_EN_DUR = /#[0-9A-Fa-f]{3,8}\b|(?<![A-Za-z])rgba?\(|(?<![A-Za-z])hsla?\(|\bcolor-mix\(/;
 const COMMENTAIRE = /^\s*(\/\/|\*|\/\*)/;
 
@@ -107,7 +107,7 @@ describe('Lot 3 DA : typeCapacite', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /Automatiser et déléguer/ }));
     expect(screen.getByRole('button', { name: /^Améliorer THÉRÈSE/ })).toHaveTextContent('Parcours');
-    expect(screen.getByRole('button', { name: /^Skills et commandes/ })).toHaveTextContent('Demande relue');
+    expect(screen.getByRole('button', { name: /^Compétences/ })).toHaveTextContent('Vue');
 
     fireEvent.click(screen.getByRole('tab', { name: /Organiser mon quotidien/ }));
     fireEvent.click(screen.getByRole('button', { name: /^Tâches/ }));

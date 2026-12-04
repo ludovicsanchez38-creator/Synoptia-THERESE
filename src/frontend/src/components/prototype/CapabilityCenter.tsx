@@ -29,7 +29,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  Terminal,
   UserCheck,
   Users,
   Variable,
@@ -60,6 +59,7 @@ export type CapabilityDestination =
   | { kind: 'prompt' }
   | { kind: 'calculator' }
   | { kind: 'deliverables' }
+  | { kind: 'competences' }
   | { kind: 'images' }
   | { kind: 'follow-ups' }
   | { kind: 'voice' }
@@ -301,11 +301,10 @@ export const capabilities: CapabilityItem[] = [
     prompt: 'Trouve le connecteur adapté à ce besoin et explique les permissions nécessaires.', destination: { kind: 'action', action: 'settings.open', settingsTab: 'tools' },
   },
   {
-    id: 'skills-commands', group: 'automate', title: 'Skills et commandes', icon: Terminal,
-    description: 'Enregistrer les processus récurrents pour les relancer en langage naturel.',
-    features: ['Skills', 'Commandes V3', 'Outils dynamiques'], keywords: ['skill', 'slash', 'workflow'],
-    // B-1479 : aucun outil ne crée de commande ; le modèle rédige la consigne, le bouton sous sa réponse l'enregistre.
-    prompt: 'Rédige une consigne réutilisable pour ce processus récurrent ; je l’enregistrerai avec « Enregistrer comme commande » sous ta réponse.', destination: { kind: 'prompt' },
+    id: 'skills-commands', group: 'automate', title: 'Compétences', icon: Sparkles,
+    description: 'Découvrir les compétences de Thérèse et les essayer sur des exemples.',
+    features: ['Préparer une relance', 'Mes commandes'], keywords: ['skill', 'slash', 'workflow'],
+    prompt: '', destination: { kind: 'competences' },
   },
 
   {
