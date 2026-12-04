@@ -170,3 +170,62 @@ test('réessayer au clavier permet de reprendre les exemples quand le registre r
   await expect(page.getByRole('heading', { name: 'Situation fictive' })).toBeVisible();
   expect(tentatives).toBe(3);
 });
+
+for (const profil of ['avec une commande', 'sans commande'] as const) {
+  test(`réessayer au clavier dans Mes commandes, ${profil}`, async ({ page }, testInfo) => {
+    const commande = {
+      name: 'bilan-atelier', content: 'Prépare le bilan fictif de l’atelier.', description: 'Bilan mensuel',
+    };
+    await page.goto('/?prototype=conversation-canvas&scenario=today');
+    const catalogue = await ouvrirLesCompetences(page);
+    await expect(catalogue.getByRole('article')).toHaveCount(20);
+
+    let tentatives = 0;
+    let terminerLaLecture!: () => void;
+    const lectureAutorisee = new Promise<void>((resolve) => { terminerLaLecture = resolve; });
+    await page.route(`${BACKEND_URL}/api/commands/user`, async (route) => {
+      tentatives += 1;
+      if (tentatives === 3) {
+        await route.fulfill({ json: profil === 'avec une commande' ? [commande] : [] });
+        return;
+      }
+      if (tentatives === 2) await lectureAutorisee;
+      await route.fulfill({ status: 503, json: { detail: 'Indisponibilité fictive des commandes' } });
+    });
+
+    await catalogue.getByRole('button', { name: 'Mes commandes' }).click();
+    const commandes = page.getByRole('dialog', { name: 'Mes commandes' });
+    const erreur = commandes.getByRole('alert');
+    const reessayer = commandes.getByRole('button', { name: 'Réessayer' });
+    await expect(erreur).toHaveText('Tes commandes sont indisponibles pour le moment.');
+    await reessayer.focus();
+    await page.keyboard.press('Enter');
+    try {
+      await expect(commandes.getByRole('status')).toHaveText('Chargement de tes commandes…');
+      await page.screenshot({ path: testInfo.outputPath('commandes-en-cours.png') });
+      await expect(reessayer).toBeFocused({ timeout: 2000 });
+      await expect(reessayer).toBeDisabled();
+      await page.keyboard.press('Enter');
+    } finally {
+      terminerLaLecture();
+    }
+
+    await expect(erreur).toHaveText('Tes commandes sont indisponibles pour le moment.');
+    await expect(reessayer).toBeFocused();
+    await expect(reessayer).toBeEnabled();
+    await page.keyboard.press('Enter');
+
+    const liste = commandes.getByRole('group', { name: 'Commandes enregistrées' });
+    await expect(liste).toBeFocused();
+    const suite = profil === 'avec une commande'
+      ? liste.getByRole('button', { name: /^bilan-atelier/ })
+      : commandes.getByRole('button', { name: 'Créer une commande' });
+    if (profil === 'sans commande') {
+      await expect(liste).toHaveText('Tu n’as encore enregistré aucune commande.');
+    }
+    await page.keyboard.press('Tab');
+    await expect(suite).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath('commandes-retrouvees.png') });
+    expect(tentatives).toBe(3);
+  });
+}
