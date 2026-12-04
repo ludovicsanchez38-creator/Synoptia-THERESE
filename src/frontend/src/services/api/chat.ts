@@ -376,8 +376,8 @@ export interface ConversationExportResponse {
 }
 
 /**
- * Exporte une conversation en fichier (md/docx) puis déclenche le
- * téléchargement.
+ * Exporte une conversation en Markdown ou Word. Dans l'application de
+ * bureau, la boîte d'enregistrement s'ouvre dans Documents.
  *
  * `download_url` renvoyé par le backend est un chemin RELATIF - `apiFetch`
  * ne le préfixe jamais (revue finale du 07/07/2026, jumeau du finding
@@ -396,6 +396,19 @@ export async function exportConversation(
   const response = await apiFetch(`${API_BASE}${exported.download_url}`);
   if (!response.ok) {
     throw new ApiError(response.status, response.statusText, 'Téléchargement impossible');
+  }
+  if (typeof window !== 'undefined' && ('__TAURI__' in window || '__TAURI_INTERNALS__' in window)) {
+    const [{ documentDir, join }, { save }, { writeFile }] = await Promise.all([
+      import('@tauri-apps/api/path'),
+      import('@tauri-apps/plugin-dialog'),
+      import('@tauri-apps/plugin-fs'),
+    ]);
+    const destination = await save({
+      defaultPath: await join(await documentDir(), exported.file_name),
+      filters: [{ name: format === 'md' ? 'Markdown' : 'Document Word', extensions: [format] }],
+    });
+    if (destination) await writeFile(destination, new Uint8Array(await response.arrayBuffer()));
+    return;
   }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
