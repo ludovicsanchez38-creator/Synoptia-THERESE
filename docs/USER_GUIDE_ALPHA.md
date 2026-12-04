@@ -251,7 +251,7 @@ Dans **Capacités** ou **Rechercher** (`Ctrl+K` ou `⌘K`), tape **Outlook**, **
 
 Pour quitter **Rechercher** ou **Compétences**, clique sur **Fermer** ou appuie sur Échap. Tu peux rouvrir **Rechercher** avec le même raccourci. Si une liste de **Compétences** ou de **Mes commandes** est indisponible, choisis **Réessayer**. Quand la liste revient, Tab mène au premier exemple, à la première commande ou à **Créer une commande**, selon l’écran.
 
-Chaque exemple s’ouvre sur sa situation fictive. Choisis **Retour aux compétences** pour retrouver la fiche.
+Chaque exemple s’ouvre sur sa situation fictive. Choisis **Retour aux compétences** pour retrouver la fiche. Dans **Mes commandes**, choisir une commande place le curseur dans sa consigne, que tu peux modifier dans le composeur.
 
 ---
 
@@ -448,7 +448,9 @@ Si Outlook demande une reconnexion, le sélecteur d’Agenda te donne toujours a
 
 Si Google Calendar demande une reconnexion, suis la demande du compte concerné. Les erreurs des calendriers locaux, CalDAV et Outlook gardent leur propre message.
 
-Dans la fiche **Agenda** de Connecteurs, **Tester la connexion** vérifie les paramètres CalDAV saisis. **Enregistrer** relance la découverte et indique combien de calendriers ont été importés ou le motif du refus. Pendant l’attente, tu peux continuer avec Tab. Les calendriers enregistrés apparaissent dans la fiche après la relecture du profil. Si l’Agenda ne peut pas lire ou synchroniser les rendez-vous CalDAV, choisis **Brancher un agenda** pour vérifier les réglages, puis **Réessayer**.
+Dans **Connecteurs**, ouvre **Configurer l’agenda** avec Entrée ou Espace. Le lecteur d’écran annonce l’état du volet, et Tab accède aux réglages quand il est ouvert.
+
+Dans la fiche **Agenda** de Connecteurs, **Tester la connexion** vérifie les paramètres CalDAV saisis. **Enregistrer** relance la découverte et indique combien de calendriers ont été importés ou le motif du refus. Pendant l’attente, tu peux continuer avec Tab. Les calendriers enregistrés apparaissent dans la fiche après la relecture du profil. Si l’Agenda affiche des rendez-vous conservés après un refus CalDAV ou signale une erreur de lecture ou de synchronisation, choisis **Brancher un agenda** pour vérifier les réglages, puis **Réessayer**.
 
 Dans **Mon calendrier**, tu peux renommer un rendez-vous importé avec une seule heure. Vérifie le titre et l’horaire conservé dans l’aperçu, puis confirme.
 
@@ -473,7 +475,7 @@ En fenêtre étroite, l’état du moteur local peut s’afficher sous le logo T
 
 À l'ouverture, THÉRÈSE affiche un tableau de bord qui rassemble l'essentiel de ta journée :
 
-- **Créer un dossier sur le Bureau** ouvre la conversation. Donne le nom, choisis le Bureau si Thérèse te le demande, puis confirme le chemin avant l’écriture. Thérèse montre le dossier après l’avoir vérifié.
+- **Créer un dossier sur le Bureau** ouvre la conversation. Donne le nom et sélectionne le Bureau dans la liste si Thérèse te le demande. Vérifie ensuite le chemin présenté dans le fil, puis confirme la création. Au clavier, appuie sur Tab pour atteindre **Créer**, puis sur Entrée pour confirmer. Thérèse montre le dossier après l’avoir vérifié.
 - Si le nom existe déjà, donne un autre nom dans le même fil et vérifie le nouveau chemin avant de confirmer. Après avoir annulé le sélecteur au clavier, appuie de nouveau sur Entrée pour rouvrir **Choisir le dossier**.
 - **Ta journée** rassemble les rendez-vous et les éléments qui demandent ton attention, comme les factures en retard, les relances et les tâches urgentes. Clique sur une ligne pour ouvrir l’élément correspondant. Le raccourci **Agenda** ouvre le calendrier si ce module est affiché.
 - **Mise en route** affiche les étapes restantes. Si la messagerie reste à brancher, l’accueil peut proposer sa configuration séparément.
