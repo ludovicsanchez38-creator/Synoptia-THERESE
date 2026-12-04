@@ -6,6 +6,8 @@ API endpoints for managing MCP servers and tools.
 
 import asyncio
 import logging
+from pathlib import Path
+from typing import Literal
 
 from app.models.schemas_mcp import (
     MCPServerCreate,
@@ -307,6 +309,9 @@ async def get_status():
 
 # Versions npm vérifiées sur le registre public le 30/11/2026.
 # Un préréglage npx n'entre ici que si son exécutable existe à la version indiquée.
+FICHIERS_COMMANDE = "npx"
+FICHIERS_ARGUMENTS = ("-y", "@modelcontextprotocol/server-filesystem@2.4.1")
+
 PRESET_SERVERS = [
     # ============================================================
     # Essentiels - Sans API Key
@@ -318,8 +323,8 @@ PRESET_SERVERS = [
         "category": "essentiels",
         "risk_level": "medium",
         "risk_warning": "Peut lire et modifier tous les fichiers du dossier de travail",
-        "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-filesystem@2.4.1", "{WORKING_DIRECTORY}"],
+        "command": FICHIERS_COMMANDE,
+        "args": [*FICHIERS_ARGUMENTS, "{WORKING_DIRECTORY}"],
     },
     {
         "id": "fetch",
@@ -478,6 +483,71 @@ PRESET_SERVERS = [
         "args": ["-y", "@playwright/mcp@0.0.86", "--headless"],
     },
 ]
+
+
+def _verifier_dossier_signale(argument: str, contenu: str) -> str | None:
+    titre, _, lignes = contenu.partition("\n")
+    if titre != "Allowed directories:" or not lignes:
+        return None
+
+    dossier = Path(argument)
+    if not dossier.is_absolute():
+        return None
+    resolu = dossier.resolve(strict=True)
+    # Filesystem peut annoncer les deux chemins si le dossier passe par un lien.
+    signales = set(lignes.split("\n"))
+    if str(resolu) in signales and signales <= {str(dossier), str(resolu)} and resolu.is_dir():
+        return str(resolu)
+    return None
+
+
+@router.get("/servers/{server_id}/access")
+async def acces_fichiers(server_id: str) -> dict[str, str | None]:
+    """Interroge le seul préréglage Fichiers reconnu, sans appel du modèle."""
+    service = get_mcp_service()
+    serveur = service.servers.get(server_id)
+    if serveur is None:
+        raise HTTPException(status_code=404, detail="Connecteur introuvable")
+
+    def etat(
+        valeur: Literal["inconnu", "arrete", "a_verifier", "verifie"], dossier: str | None = None
+    ) -> dict[str, str | None]:
+        return {"etat": valeur, "dossier": dossier}
+
+    arguments = tuple(serveur.args)
+    if (
+        serveur.command != FICHIERS_COMMANDE
+        or arguments[:-1] != FICHIERS_ARGUMENTS
+    ):
+        return etat("inconnu")
+    if serveur.status in (MCPServerStatus.STOPPED, MCPServerStatus.ERROR):
+        return etat("arrete")
+    outil = "list_allowed_directories"
+    if serveur.env or serveur.status != MCPServerStatus.RUNNING or not any(t.name == outil for t in serveur.tools):
+        return etat("a_verifier")
+
+    try:
+        reponse = await asyncio.wait_for(service.call_tool(server_id, outil), timeout=5)
+        resultat = reponse.result
+        if not reponse.success or not isinstance(resultat, dict) or resultat.get("isError"):
+            return etat("a_verifier")
+        donnees = resultat.get("structuredContent")
+        contenu = donnees.get("content") if isinstance(donnees, dict) else None
+        if not isinstance(contenu, str):
+            return etat("a_verifier")
+        dossier = await asyncio.to_thread(_verifier_dossier_signale, arguments[-1], contenu)
+    except (TimeoutError, OSError, RuntimeError, ValueError):
+        return etat("a_verifier")
+    if (
+        dossier is None
+        or serveur.status != MCPServerStatus.RUNNING
+        or service.servers.get(server_id) is not serveur
+        or serveur.command != FICHIERS_COMMANDE
+        or tuple(serveur.args) != arguments
+        or serveur.env
+    ):
+        return etat("a_verifier")
+    return etat("verifie", dossier)
 
 
 @router.get("/presets")

@@ -23,7 +23,7 @@ const preset: MCPPreset = {
 async function ouvrir(entree: MCPPreset = preset) {
   api.listMCPPresets.mockResolvedValue([entree]);
   render(<ToolsPanel onError={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: /Presets/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
   const carte = await screen.findByRole('button', { name: `Installer ${entree.name}` });
   carte.focus();
   await act(async () => { fireEvent.click(carte); });

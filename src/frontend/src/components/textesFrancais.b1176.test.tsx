@@ -70,7 +70,7 @@ describe('B-1176 (b) : catégories de presets accentuées', () => {
 
   it('écrit « Productivité » et « Avancé »', async () => {
     render(<ToolsPanel onError={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Presets/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     await screen.findByText('Recherche');
     const entetes = Array.from(document.querySelectorAll('button[aria-controls^="mcp-preset-category-"]'))
       .map((b) => b.textContent?.trim());
@@ -79,9 +79,9 @@ describe('B-1176 (b) : catégories de presets accentuées', () => {
 
   it('B-1214 : chercher « Avancé » tel qu’affiché trouve la catégorie', async () => {
     render(<ToolsPanel onError={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Presets/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     await screen.findByText('Recherche');
-    fireEvent.change(screen.getByRole('textbox', { name: 'Rechercher un preset MCP' }), { target: { value: 'Avancé' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rechercher dans le catalogue' }), { target: { value: 'Avancé' } });
     const entetes = Array.from(document.querySelectorAll('button[aria-controls^="mcp-preset-category-"]'))
       .map((b) => b.textContent?.trim());
     expect(entetes).toEqual(['Avancé']);
@@ -89,9 +89,9 @@ describe('B-1176 (b) : catégories de presets accentuées', () => {
 
   it('B-1228 : chercher « Ventes » tel qu’affiché trouve la catégorie « CRM & Ventes »', async () => {
     render(<ToolsPanel onError={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Presets/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     await screen.findByText('Recherche');
-    fireEvent.change(screen.getByRole('textbox', { name: 'Rechercher un preset MCP' }), { target: { value: 'Ventes' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rechercher dans le catalogue' }), { target: { value: 'Ventes' } });
     const entetes = Array.from(document.querySelectorAll('button[aria-controls^="mcp-preset-category-"]'))
       .map((b) => b.textContent?.trim());
     expect(entetes).toEqual(['CRM & Ventes']);

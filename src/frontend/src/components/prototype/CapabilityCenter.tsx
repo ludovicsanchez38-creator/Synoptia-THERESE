@@ -296,8 +296,8 @@ export const capabilities: CapabilityItem[] = [
   },
   {
     id: 'mcp', group: 'automate', title: 'Connecteurs', icon: Plug,
-    description: 'Accéder à des outils et services externes sans multiplier les interfaces.',
-    features: ['Serveurs', 'Presets', 'Outils'], keywords: ['mcp', 'connecteur', 'notion', 'slack'],
+    description: 'Retrouver les outils reliés à Thérèse et vérifier leurs accès.',
+    features: ['Fichiers', 'Outlook', 'Agenda', 'Odoo'], keywords: ['mcp', 'connecteur', 'notion', 'slack'],
     prompt: 'Trouve le connecteur adapté à ce besoin et explique les permissions nécessaires.', destination: { kind: 'action', action: 'settings.open', settingsTab: 'tools' },
   },
   {

@@ -25,11 +25,11 @@ describe('ToolsPanel - B-871, un filtre déplie la catégorie « Avancé »', ()
 
   it('une recherche qui ne ramène qu’un preset avancé montre sa carte', async () => {
     render(<ToolsPanel onError={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Presets/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     await screen.findByLabelText('Installer Fichiers locaux');
     expect(screen.queryByLabelText('Installer GitHub')).toBeNull();
 
-    fireEvent.change(screen.getByLabelText('Rechercher un preset MCP'), { target: { value: 'git' } });
+    fireEvent.change(screen.getByLabelText('Rechercher dans le catalogue'), { target: { value: 'git' } });
     expect(await screen.findByLabelText('Installer GitHub')).toBeInTheDocument();
   });
 });

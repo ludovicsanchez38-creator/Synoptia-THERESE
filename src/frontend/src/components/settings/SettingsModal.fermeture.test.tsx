@@ -60,7 +60,7 @@ describe('SettingsModal - fermeture', () => {
     render(<SettingsModal isOpen onClose={vi.fn()} />);
 
     const mention = screen.getByTestId('settings-hidden-tabs');
-    expect(mention).toHaveTextContent('Outils');
+    expect(screen.getByRole('tab', { name: 'Connecteurs' })).toBeInTheDocument();
     expect(mention).toHaveTextContent('Agents');
     expect(mention).toHaveTextContent('Avancé');
   });

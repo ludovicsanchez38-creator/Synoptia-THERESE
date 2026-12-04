@@ -145,9 +145,9 @@ describe('lot 9, garde 1 : la coque bascule à 1024 px, plus à 640', () => {
     const attendus: [string, string][] = [
       ['profile', 'Profil'],
       ['ai', 'Service d’IA'],
-      ['services', 'Services et connecteurs'],
+      ['services', 'Services'],
       ['accessibility', 'Accessibilité et affichage'],
-      ['tools', 'Outils'],
+      ['tools', 'Connecteurs'],
       ['agents', 'Agents'],
       ['privacy', 'Sécurité et confidentialité'],
       ['advanced', 'Avancé'],
@@ -165,13 +165,14 @@ describe('lot 9, garde 1 : la coque bascule à 1024 px, plus à 640', () => {
     expect(screen.getByTestId('ux-mode-toggle')).toBeInTheDocument();
   });
 
-  it('en mode standard, les trois rubriques masquées restent nommées (BUG-159)', async () => {
+  it('en mode standard, Connecteurs est visible et les rubriques masquées restent nommées (BUG-159)', async () => {
     usePersonalisationStore.setState({ uxMode: 'standard' });
     await ouvrir();
 
     expect(screen.getByTestId('settings-hidden-tabs')).toHaveTextContent(
-      'Masquées ici : Outils, Agents, Avancé.',
+      'Masquées ici : Agents, Avancé.',
     );
+    expect(screen.getByRole('tab', { name: 'Connecteurs' })).toBeVisible();
   });
 });
 

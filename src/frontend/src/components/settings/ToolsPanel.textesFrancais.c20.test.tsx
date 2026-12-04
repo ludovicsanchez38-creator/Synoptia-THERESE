@@ -33,7 +33,7 @@ describe('Textes des connecteurs, cycle 20', () => {
   it('R2-10 : un connecteur starting annonce son démarrage en cours', async () => {
     vi.mocked(api.listMCPServers).mockResolvedValue([{ ...serveur, status: 'starting' }]);
     render(<ToolsPanel onError={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Presets' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     expect(screen.getByRole('img', { name: 'Installé : démarrage en cours' })).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: /Installé mais inactif/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Horloge est installé' })).toBeDisabled();
@@ -42,7 +42,7 @@ describe('Textes des connecteurs, cycle 20', () => {
   it.each(['stopped', 'error'] as const)('B-1965 : le connecteur %s porte un état inactif accessible', async (status) => {
     vi.mocked(api.listMCPServers).mockResolvedValue([{ ...serveur, status }]);
     render(<ToolsPanel onError={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Presets' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     expect(screen.getByRole('img', { name: 'Installé mais inactif : à démarrer depuis les connecteurs' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Horloge est installé' })).toBeDisabled();
   });
@@ -50,7 +50,7 @@ describe('Textes des connecteurs, cycle 20', () => {
   it('B-1965 : un connecteur actif ne porte pas l’annonce inactif', async () => {
     vi.mocked(api.listMCPServers).mockResolvedValue([{ ...serveur, status: 'running' }]);
     render(<ToolsPanel onError={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Presets' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     expect(screen.queryByRole('img', { name: /Installé mais inactif/ })).not.toBeInTheDocument();
   });
   it('B-1964 : la confirmation nomme le connecteur choisi parmi plusieurs', async () => {
@@ -70,7 +70,7 @@ describe('Textes des connecteurs, cycle 20', () => {
     vi.mocked(api.installMCPPreset).mockResolvedValue({ ...serveur, command, status: 'error' });
     const onError = vi.fn();
     render(<ToolsPanel onError={onError} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Presets' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     fireEvent.click(screen.getByRole('button', { name: 'Installer Horloge' }));
     await waitFor(() => expect(onError).toHaveBeenCalled());
     expect(onError).toHaveBeenCalledWith('Horloge installé mais erreur au démarrage : Consulte les détails du connecteur, puis réessaie de le démarrer.');
@@ -81,7 +81,7 @@ describe('Textes des connecteurs, cycle 20', () => {
     vi.mocked(api.installMCPPreset).mockResolvedValue({ ...serveur, status: 'error', error: 'Délai de démarrage dépassé' });
     const onError = vi.fn();
     render(<ToolsPanel onError={onError} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Presets' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
     fireEvent.click(screen.getByRole('button', { name: 'Installer Horloge' }));
     await waitFor(() => expect(onError).toHaveBeenCalledWith('Horloge installé mais erreur au démarrage : Délai de démarrage dépassé'));
   });

@@ -88,6 +88,12 @@ export async function getMCPServer(serverId: string): Promise<MCPServer> {
   return request<MCPServer>(`/api/mcp/servers/${serverId}`);
 }
 
+export function lireAccesFichiers(serverId: string, signal: AbortSignal) {
+  return request<{ etat: 'verifie' | 'a_verifier' | 'arrete' | 'inconnu'; dossier: string | null }>(
+    `/api/mcp/servers/${encodeURIComponent(serverId)}/access`, { signal },
+  );
+}
+
 export async function updateMCPServer(
   serverId: string,
   updates: Partial<MCPServerCreate>

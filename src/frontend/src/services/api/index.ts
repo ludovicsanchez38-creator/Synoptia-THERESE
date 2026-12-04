@@ -238,6 +238,7 @@ export {
   listMCPServers,
   createMCPServer,
   getMCPServer,
+  lireAccesFichiers,
   updateMCPServer,
   deleteMCPServer,
   startMCPServer,

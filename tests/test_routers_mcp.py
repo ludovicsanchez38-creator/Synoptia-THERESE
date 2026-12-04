@@ -4,10 +4,15 @@ THERESE v2 - MCP Router Tests
 Tests for US-MCP-01 to US-MCP-10.
 """
 
+import json
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from app.routers import mcp
+from app.services.encryption import encrypt_value
+from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool, ToolCallResult
 from httpx import AsyncClient
 
 
@@ -234,5 +239,103 @@ class TestMCPEnvVars:
         assert response.status_code == 200
         server = response.json()
 
-        # Env vars should be stored (may be masked in response)
         assert "id" in server
+        assert server["env"] == {"API_TOKEN": "••••", "DEBUG": "••••"}
+        liste = await client.get("/api/mcp/servers")
+        conserve = next(item for item in liste.json() if item["id"] == server["id"])
+        assert conserve["env"] == server["env"]
+
+
+@pytest.mark.parametrize(
+    ("cas", "etat_attendu"),
+    [
+        ("autorise", "verifie"),
+        ("arret", "arrete"),
+        ("autre_paquet", "inconnu"),
+        ("environnement_personnalise", "a_verifier"),
+        ("outils_absents", "a_verifier"),
+        ("refus", "a_verifier"),
+        ("autre_dossier", "a_verifier"),
+    ],
+)
+async def test_acces_fichiers_repris_de_la_088(client, monkeypatch, tmp_path, cas, etat_attendu):
+    dossier = tmp_path / "Documents de l’atelier"
+    dossier.mkdir()
+    serveur = MCPServer(
+        id="ancien",
+        name="Mes documents",
+        command="npx",
+        args=["-y", "@modelcontextprotocol/server-filesystem@2.4.1", str(dossier)],
+        status=MCPServerStatus.RUNNING,
+        tools=[MCPTool("list_allowed_directories", "", {}, "ancien")],
+    )
+    if cas == "arret":
+        serveur.status = MCPServerStatus.STOPPED
+    elif cas == "autre_paquet":
+        serveur.args[1] = "outil-personnalise"
+    elif cas == "environnement_personnalise":
+        serveur.env = {"CLE_FICTIVE": "valeur-entierement-fictive"}
+    elif cas == "outils_absents":
+        serveur.tools = []
+
+    chemin_signale = tmp_path if cas == "autre_dossier" else dossier
+    appel = AsyncMock(return_value=ToolCallResult(
+        "list_allowed_directories", "ancien", True,
+        result={
+            "isError": cas == "refus",
+            "structuredContent": {"content": f"Allowed directories:\n{chemin_signale}"},
+        },
+    ))
+    service = SimpleNamespace(servers={serveur.id: serveur}, call_tool=appel)
+    monkeypatch.setattr(mcp, "get_mcp_service", lambda: service)
+
+    reponse = await client.get("/api/mcp/servers/ancien/access")
+    assert reponse.status_code == 200
+    assert reponse.json() == {
+        "etat": etat_attendu,
+        "dossier": str(dossier) if etat_attendu == "verifie" else None,
+    }
+    if cas in ("arret", "autre_paquet", "environnement_personnalise", "outils_absents"):
+        appel.assert_not_awaited()
+    else:
+        appel.assert_awaited_once_with("ancien", "list_allowed_directories")
+
+
+async def test_le_repertoire_relit_un_profil_088_sans_le_reecrire(client, monkeypatch, tmp_path):
+    profil = tmp_path / "mcp_servers.json"
+    configuration = [
+        {
+            "id": "fichiers-088",
+            "name": "Mes dossiers",
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-filesystem@2.4.1", str(tmp_path)],
+            "env": {},
+            "enabled": False,
+            "created_at": "2026-12-03T10:00:00+00:00",
+        },
+        {
+            "id": "outil-088",
+            "name": "Outil de l’atelier",
+            "command": "node",
+            "args": ["atelier.js"],
+            "env": {"CLE_FICTIVE": encrypt_value("valeur-entierement-fictive")},
+            "enabled": False,
+            "created_at": "2026-12-03T10:00:00+00:00",
+        },
+    ]
+    donnees = json.dumps({"servers": configuration}).encode()
+    profil.write_bytes(donnees)
+    service = MCPService(config_path=profil)
+    await service._load_config()
+    monkeypatch.setattr(mcp, "get_mcp_service", lambda: service)
+
+    reponse = await client.get("/api/mcp/servers")
+    assert reponse.status_code == 200
+    masques = {**configuration[1], "env": {"CLE_FICTIVE": "••••"}}
+    assert reponse.json() == [
+        {**serveur, "status": "stopped", "tools": [], "error": None}
+        for serveur in [configuration[0], masques]
+    ]
+    acces = await client.get("/api/mcp/servers/fichiers-088/access")
+    assert acces.json() == {"etat": "arrete", "dossier": None}
+    assert profil.read_bytes() == donnees

@@ -8,12 +8,7 @@ import { IMAGE_PROVIDERS } from './LLMTab';
 import { ExportProfileSection } from './ExportProfileSection';
 import { VariablesSection } from './VariablesSection';
 import { handleRovingFocus } from '../../lib/rovingFocus';
-import { EmailAccountsSection } from './EmailAccountsSection';
-import { CalDAVSection } from './CalDAVSection';
 import { Spinner } from '../ui/Spinner';
-import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
-import { useNavigationStore } from '../../stores/navigationStore';
-import { usePanelStore } from '../../stores/panelStore';
 
 export interface ServicesTabProps {
   // Clés API (pour vérifier si configurées)
@@ -85,12 +80,6 @@ export function ServicesTab({
   autoExtractEntities,
   onToggleAutoExtract,
 }: ServicesTabProps) {
-  function ouvrirConnexionAgenda(service: 'gmail' | 'microsoft') {
-    demanderLaConnexionEmail(service);
-    useNavigationStore.getState().setView('email');
-    usePanelStore.getState().closeSettings();
-  }
-
   return (
     <div className="space-y-6">
       {error && (
@@ -101,21 +90,6 @@ export function ServicesTab({
       {/* Chantier 5 : profil des exports Word (Atelier + conversations) */}
       <ExportProfileSection />
       <VariablesSection />
-
-      {/* Génération d'images */}
-      <EmailAccountsSection />
-
-      <section aria-labelledby="settings-agendas-title" className="space-y-3">
-        <h3 id="settings-agendas-title" tabIndex={-1} className="font-semibold text-text">Brancher un agenda</h3>
-        <p className="text-sm text-text-muted">
-          Outlook et Google Agenda utilisent le même compte que le courrier. Pour iCloud ou Nextcloud, utilise CalDAV.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" onClick={() => ouvrirConnexionAgenda('microsoft')}>Connecter Outlook</Button>
-          <Button variant="secondary" size="sm" onClick={() => ouvrirConnexionAgenda('gmail')}>Connecter Google Agenda</Button>
-        </div>
-        <CalDAVSection />
-      </section>
 
       <div className="space-y-3">
         <div className="flex items-center gap-3">

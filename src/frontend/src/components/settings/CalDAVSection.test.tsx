@@ -125,11 +125,16 @@ describe('B-129 : brancher un calendrier CalDAV depuis les Réglages', () => {
   it('la section est bien montée dans les Réglages (une porte orpheline n’en est pas une)', async () => {
     const { readFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
-    const servicesTab = readFileSync(
-      resolve(process.cwd(), 'src/components/settings/ServicesTab.tsx'),
+    const connecteurs = readFileSync(
+      resolve(process.cwd(), 'src/components/settings/ConnecteursServices.tsx'),
       'utf-8',
     );
-    expect(servicesTab).toContain('<CalDAVSection');
-    expect(servicesTab).toContain("from './CalDAVSection'");
+    const reglages = readFileSync(
+      resolve(process.cwd(), 'src/components/settings/SettingsModal.tsx'),
+      'utf-8',
+    );
+    expect(connecteurs).toContain('<CalDAVSection');
+    expect(connecteurs).toContain("from './CalDAVSection'");
+    expect(reglages).toContain('<ConnecteursServices');
   });
 });

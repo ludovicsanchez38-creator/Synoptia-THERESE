@@ -18,6 +18,7 @@ import { ProfileTab, ProfileFormData } from './ProfileTab';
 import { LLMTab, PROVIDERS, IMAGE_PROVIDERS } from './LLMTab';
 import { ServicesTab } from './ServicesTab';
 import { ToolsPanel } from './ToolsPanel';
+import { ConnecteursServices } from './ConnecteursServices';
 import { AdvancedTab } from './AdvancedTab';
 import { LimitsTab } from './LimitsTab';
 import { AboutTab } from './AboutTab';
@@ -53,9 +54,9 @@ type Tab = 'profile' | 'ai' | 'services' | 'accessibility' | 'tools' | 'agents' 
 export const ALL_TABS: { id: Tab; label: string; icon: typeof User; contributeurOnly?: boolean }[] = [
   { id: 'profile', label: 'Profil', icon: User },
   { id: 'ai', label: 'Service d’IA', icon: Cpu },
-  { id: 'services', label: 'Services et connecteurs', icon: Layers },
+  { id: 'tools', label: 'Connecteurs', icon: Wrench },
+  { id: 'services', label: 'Services', icon: Layers },
   { id: 'accessibility', label: 'Accessibilité et affichage', icon: Accessibility },
-  { id: 'tools', label: 'Outils', icon: Wrench, contributeurOnly: true },
   { id: 'agents', label: 'Agents', icon: Zap, contributeurOnly: true },
   { id: 'privacy', label: 'Sécurité et confidentialité', icon: Shield },
   { id: 'advanced', label: 'Avancé', icon: SlidersHorizontal, contributeurOnly: true },
@@ -71,8 +72,9 @@ async function loadSetting<T>(label: string, request: Promise<T>, fallback: T) {
 }
 
 export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection, profileOnly = false }: SettingsModalProps) {
+  const ongletDemande = requestedTab === 'services' && requestedSection === 'agendas' ? 'tools' : requestedTab;
   const [activeTab, setActiveTab] = useState<Tab>(
-    () => requestedTab ?? resolveSettingsTab(window.location.search) ?? 'profile',
+    () => ongletDemande ?? resolveSettingsTab(window.location.search) ?? 'profile',
   );
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -194,8 +196,8 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
 
   // Chargement des paramètres à l'ouverture
   useEffect(() => {
-    if (isOpen && requestedTab) setActiveTab(requestedTab);
-  }, [isOpen, requestedTab]);
+    if (isOpen && ongletDemande) setActiveTab(ongletDemande);
+  }, [isOpen, ongletDemande]);
 
   // B-1346 : « Compléter le profil de facturation » ouvrait le haut du
   // profil ; la facturation est tout en bas. Une fois la rubrique chargée, on
@@ -209,7 +211,7 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
     }
     if (loading || sectionAmeneeRef.current) return;
     const facturation = requestedSection === 'facturation' && activeTab === 'profile';
-    const agendas = requestedSection === 'agendas' && activeTab === 'services';
+    const agendas = requestedSection === 'agendas' && activeTab === 'tools';
     if (!facturation && !agendas) return;
     const cadre = requestAnimationFrame(() => {
       const titre = document.getElementById(facturation ? 'settings-emetteur-title' : 'settings-agendas-title');
@@ -857,7 +859,12 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
       case 'accessibility':
         return <AccessibilityTab />;
       case 'tools':
-        return <ToolsPanel onError={setError} />;
+        return (
+          <div className="space-y-5">
+            <ConnecteursServices ouvrirAgendas={requestedSection === 'agendas'} />
+            <ToolsPanel onError={setError} />
+          </div>
+        );
       case 'advanced':
         return (
           <AdvancedTab
