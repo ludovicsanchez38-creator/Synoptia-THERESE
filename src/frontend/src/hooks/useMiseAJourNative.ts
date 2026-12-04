@@ -13,6 +13,7 @@ type UpdateState =
   | { phase: 'installing'; version: string }
   | { phase: 'recovering' }
   | { phase: 'ready'; version: string }
+  | { phase: 'restarting'; version: string }
   | { phase: 'restart-required'; version: string }
   | { phase: 'error'; message: string };
 
@@ -43,6 +44,7 @@ async function systemeInstallationAutomatique(): Promise<SystemeMiseAJour | null
 export function useControleMiseAJourNative() {
   const [state, setState] = useState<UpdateState>({ phase: 'idle' });
   const installationVerrouillee = useRef(false);
+  const redemarrageEnCours = useRef(false);
   const verificationNative = useRef<ReturnType<typeof checkNativeUpdate> | null>(null);
 
   const verifier = useCallback(async (automatique: boolean) => {
@@ -194,6 +196,9 @@ export function useControleMiseAJourNative() {
   }, []);
 
   const redemarrer = useCallback(async (version: string) => {
+    if (redemarrageEnCours.current) return;
+    redemarrageEnCours.current = true;
+    setState({ phase: 'restarting', version });
     try {
       // Attendre un peu avant le redémarrage pour laisser le temps aux processus de finir
       await new Promise(resolve => setTimeout(resolve, 1000));
@@ -206,6 +211,7 @@ export function useControleMiseAJourNative() {
 
       // L’installation est confirmée. Proposer un redémarrage manuel
       // quand la relance par Tauri échoue.
+      redemarrageEnCours.current = false;
       setState({ phase: 'restart-required', version });
     }
   }, []);

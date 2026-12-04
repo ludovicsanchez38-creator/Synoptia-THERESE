@@ -13,10 +13,12 @@ const doubles = vi.hoisted(() => ({
   getBundleType: vi.fn(),
   invoke: vi.fn(),
   installer: vi.fn(),
+  relancer: vi.fn(),
 }));
 vi.mock('@tauri-apps/api/app', () => ({ getBundleType: doubles.getBundleType }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: doubles.invoke }));
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: doubles.check }));
+vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: doubles.relancer }));
 vi.mock('../../services/api', () => ({ checkHealth: vi.fn() }));
 vi.mock('../../services/api/core', () => ({ API_BASE: 'http://moteur-invalide.test' }));
 
@@ -107,6 +109,51 @@ it.each(['nsis', 'msi'])('annonce dans À propos la même version que dans le ba
   expect(bandeau.getByText('Installation de la v0.86.1…')).toBeVisible();
   expect(aPropos.getByText('Installation de la v0.86.1…')).toBeVisible();
   expect(aPropos.queryByRole('button', { name: 'Redémarrer THÉRÈSE' })).not.toBeInTheDocument();
+});
+
+it.each([
+  ['linux', 'deb'],
+  ['macos', 'app'],
+])('partage le redémarrage entre le bandeau et les réglages sur %s', async (os, paquet) => {
+  localStorage.setItem(clePreference, 'false');
+  doubles.getBundleType.mockResolvedValue(paquet);
+  doubles.invoke.mockResolvedValue({ os, linux_debian: true });
+  let refuserRelance!: (erreur: Error) => void;
+  const premiereRelance = new Promise<void>((_resolve, reject) => { refuserRelance = reject; });
+  doubles.relancer.mockReturnValueOnce(premiereRelance).mockResolvedValueOnce(undefined);
+  const aPropos = afficher();
+  await verifier();
+  await act(async () => {
+    fireEvent.click(aPropos.getByRole('button', { name: 'Installer maintenant' }));
+    await vi.dynamicImportSettled();
+  });
+
+  const bandeau = within(screen.getByTestId('update-banner'));
+  const redemarrerReglages = aPropos.getByRole('button', { name: 'Redémarrer THÉRÈSE' });
+  const redemarrerBandeau = bandeau.getByRole('button', { name: 'Redémarrer THÉRÈSE' });
+  await act(async () => {
+    fireEvent.click(redemarrerReglages);
+    fireEvent.click(redemarrerBandeau);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.dynamicImportSettled();
+  });
+  expect(doubles.relancer).toHaveBeenCalledTimes(1);
+  expect(aPropos.getByRole('status')).toHaveTextContent('Redémarrage de THÉRÈSE');
+  expect(redemarrerReglages).toHaveAttribute('aria-disabled', 'true');
+  expect(redemarrerBandeau).toHaveAttribute('aria-disabled', 'true');
+  expect(aPropos.getByRole('button', { name: 'Vérifier les mises à jour' })).toBeDisabled();
+
+  await act(async () => { refuserRelance(new Error('Relance indisponible')); });
+  expect(aPropos.getByRole('status')).toHaveTextContent('Ferme et rouvre THÉRÈSE');
+  expect(aPropos.getByRole('button', { name: 'Réessayer' })).toBe(redemarrerReglages);
+  await act(async () => {
+    fireEvent.click(redemarrerReglages);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.dynamicImportSettled();
+  });
+  expect(doubles.relancer).toHaveBeenCalledTimes(2);
+  expect(doubles.installer).toHaveBeenCalledTimes(1);
+  expect(aPropos.getByRole('status')).toHaveTextContent('Redémarrage de THÉRÈSE');
 });
 
 it('vérifie à la demande même si les contrôles automatiques sont désactivés', async () => {

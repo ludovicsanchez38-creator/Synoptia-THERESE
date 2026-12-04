@@ -45,6 +45,8 @@ interface EtatMiseAJourNativeProps {
 
 export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer }: EtatMiseAJourNativeProps) {
   const { state, installer, redemarrer } = controle;
+  const redemarrageEnCours = state.phase === 'restarting';
+  const redemarrageRefuse = state.phase === 'restart-required';
   if (state.phase === 'idle') return null;
   if (state.phase === 'up-to-date') {
     return dansParametres ? (
@@ -149,16 +151,22 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
         <span className="text-text">Mise à jour interrompue. Relance du moteur de THÉRÈSE…</span>
       )}
 
-      {state.phase === 'ready' && (
+      {(state.phase === 'ready' || redemarrageEnCours || redemarrageRefuse) && (
         <>
-          <RefreshCw size={16} className="text-accent-cyan-ink shrink-0" />
+          <RefreshCw size={16} className={`text-accent-cyan-ink shrink-0${redemarrageEnCours ? ' animate-spin' : ''}`} />
           <span className="text-text">
-            Mise à jour <strong className="text-accent-cyan-ink">v{state.version}</strong> prête
+            {redemarrageEnCours ? 'Redémarrage de THÉRÈSE…' : (
+              <>
+                Mise à jour <strong className="text-accent-cyan-ink">v{state.version}</strong>
+                {redemarrageRefuse ? ' installée. Ferme et rouvre THÉRÈSE pour l’appliquer.' : ' prête'}
+              </>
+            )}
           </span>
           <button
             onClick={() => redemarrer(state.version)}
-            data-testid={dansParametres ? undefined : 'update-restart-btn'}
-            className="ml-2 px-3 py-1 rounded-md text-sm font-medium transition-colors"
+            aria-disabled={redemarrageEnCours || undefined}
+            data-testid={dansParametres ? undefined : redemarrageRefuse ? 'update-restart-retry-btn' : 'update-restart-btn'}
+            className="ml-2 px-3 py-1 rounded-md text-sm font-medium transition-colors aria-disabled:cursor-default aria-disabled:opacity-50"
             style={{
               background: 'rgba(34, 211, 238, 0.2)',
               color: 'var(--color-accent)',
@@ -171,35 +179,7 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
               e.currentTarget.style.background = 'rgba(34, 211, 238, 0.2)';
             }}
           >
-            Redémarrer THÉRÈSE
-          </button>
-        </>
-      )}
-
-      {state.phase === 'restart-required' && (
-        <>
-          <RefreshCw size={16} className="text-accent-cyan-ink shrink-0" />
-          <span className="text-text">
-            Mise à jour <strong className="text-accent-cyan-ink">v{state.version}</strong> installée.
-            {' '}Ferme et rouvre THÉRÈSE pour l'appliquer.
-          </span>
-          <button
-            onClick={() => redemarrer(state.version)}
-            data-testid={dansParametres ? undefined : 'update-restart-retry-btn'}
-            className="ml-2 px-3 py-1 rounded-md text-sm font-medium transition-colors"
-            style={{
-              background: 'rgba(34, 211, 238, 0.2)',
-              color: 'var(--color-accent)',
-              border: '1px solid rgba(34, 211, 238, 0.3)',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'rgba(34, 211, 238, 0.3)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'rgba(34, 211, 238, 0.2)';
-            }}
-          >
-            Réessayer
+            {redemarrageRefuse ? 'Réessayer' : 'Redémarrer THÉRÈSE'}
           </button>
         </>
       )}

@@ -206,7 +206,7 @@ export function AboutTab() {
   }
 
   const platformAsset = latestRelease ? getPlatformAsset(latestRelease.assets) : null;
-  const installationEnCours = ['preparing', 'downloading', 'installing', 'recovering', 'ready', 'restart-required']
+  const installationEnCours = ['preparing', 'downloading', 'installing', 'recovering', 'ready', 'restarting', 'restart-required']
     .includes(miseAJourNative.state.phase);
   // Le fournisseur conserve l’échec quand on quitte les réglages. Une nouvelle
   // vérification prend ensuite la priorité sur ce résultat.
