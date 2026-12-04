@@ -19,6 +19,7 @@ export interface ChatMessage {
 export interface ChatRequest {
   message: string;
   conversation_id?: string;
+  locale_seulement?: boolean;
   include_memory?: boolean;
   resume_message_id?: string;
   dossier_apercu_id?: string;

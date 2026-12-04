@@ -75,17 +75,37 @@ describe('ChatInput sans modèle', () => {
     useAccessibilityStore.setState({ showKeyboardHints: true });
   });
 
-  it('explique l’absence de modèle, bloque l’envoi et ouvre les réglages IA', async () => {
+  it('explique l’absence de modèle, bloque l’envoi au modèle et ouvre les réglages IA', async () => {
     render(<ChatInput />);
 
     expect(await screen.findByTestId('chat-model-unavailable')).toHaveTextContent('Choisis d’abord un modèle');
-    expect(screen.getByTestId('chat-message-input')).toBeDisabled();
+    const saisie = screen.getByTestId('chat-message-input');
+    fireEvent.change(saisie, { target: { value: 'Rédige un texte.' } });
     expect(screen.getByTestId('chat-send-btn')).toBeDisabled();
+    fireEvent.keyDown(saisie, { key: 'Enter' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Ouvrir les réglages IA' }));
     expect(usePanelStore.getState().showSettings).toBe(true);
     expect(usePanelStore.getState().requestedSettingsTab).toBe('ai');
     expect(apiMocks.streamMessage).not.toHaveBeenCalled();
+  });
+
+  it('adresse la demande de rappel au moteur local quand le modèle est indisponible', async () => {
+    apiMocks.streamMessage.mockImplementationOnce(async function* () {
+      yield { type: 'text', content: 'Je ne sais pas encore sonner à l’heure dite.' };
+      yield { type: 'done' };
+    });
+    render(<ChatInput />);
+    await screen.findByTestId('chat-model-unavailable');
+    const saisie = screen.getByTestId('chat-message-input');
+    fireEvent.change(saisie, { target: { value: 'Rappelle-moi à 10 h' } });
+    const envoi = screen.getByTestId('chat-send-btn');
+    expect(envoi).toBeEnabled();
+    fireEvent.click(envoi);
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Rappelle-moi à 10 h', locale_seulement: true }),
+      expect.any(AbortSignal),
+    ));
   });
 
   it('ne propose pas d’ouvrir les réglages IA quand ils sont déjà ouverts (B-202)', async () => {

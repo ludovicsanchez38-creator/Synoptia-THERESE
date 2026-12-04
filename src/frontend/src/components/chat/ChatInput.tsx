@@ -16,6 +16,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from '../ui/Button';
 import { SlashCommandsMenu, detectSlashCommand, type SlashCommand } from './SlashCommandsMenu';
+import { demandeLocale } from '../../lib/premiersGestes';
 import { handleClientActionChunk, runNavigationAction } from '../../lib/clientActions';
 import { ActionChips } from './ActionChips';
 import { InlineDropZone, FileChip } from '../files/DropZone';
@@ -277,7 +278,9 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const [failedModel, setFailedModel] = useState<string | null>(null);
   const modelChecking = modelAvailable === null;
   const modelUnavailable = modelAvailable === false;
-  const isDisabled = isOffline || hasQueuedPrompt || modelChecking || modelUnavailable;
+  const composeurBloque = isOffline || hasQueuedPrompt || modelChecking;
+  const isDisabled = composeurBloque || modelUnavailable;
+  const envoiLocal = attachedFiles.length === 0 && !pendingSkillId && demandeLocale(input);
   // B-1174 : même règle que la bulle (B-1156) : Ollama Cloud part chez ollama.com.
   const ollamaCloud = currentProvider === 'ollama' && !!currentModel && estModeleOllamaCloud(currentModel);
   const traitementLocal = currentProvider === 'ollama' && destinationAccord === null;
@@ -613,7 +616,9 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       || dossier.conversationId !== useChatStore.getState().currentConversationId
       || (textareaRef.current?.value ?? input) !== dossier.brouillon
     )) return;
-    if (!trimmed || isOffline || modelAvailable !== true) return;
+    const envoyerLocalement = !dossier && attachedFiles.length === 0 && !pendingSkillId
+      && demandeLocale(trimmed);
+    if (!trimmed || isOffline || (!envoyerLocalement && modelAvailable !== true)) return;
     if (attachedFiles.some((file) => file.indexStatus !== 'ready')) return;
     if (repriseActive && Date.now() < repriseActive.disponibleÀ) return;
 
@@ -697,7 +702,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     // Cloud part chez ollama.com et le demande comme un fournisseur en ligne.
     const destinationMessage = destinationAccord;
     if (
-      destinationMessage
+      !envoyerLocalement && destinationMessage
       && cloudConsentGrantedRef.current !== `${finaliteCloud}:${destinationMessage}`
       && !hasCloudConsent(finaliteCloud, destinationMessage)
     ) {
@@ -732,7 +737,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     const repriseMemoire = repriseMemoireRef.current?.message === trimmed
       && repriseMemoireRef.current.conversationId === useChatStore.getState().currentConversationId
       ? repriseMemoireRef.current : null;
-    const reprise = dossier ? null : repriseMemoire ?? (repriseActive?.conversationId === useChatStore.getState().currentConversationId
+    const reprise = dossier || envoyerLocalement ? null : repriseMemoire ?? (repriseActive?.conversationId === useChatStore.getState().currentConversationId
       ? repriseActive : null);
     // Close slash menu if open
     setShowSlashMenu(false);
@@ -864,6 +869,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         memory_card_purpose: finaliteCloud,
         ...(reprise ? { resume_message_id: reprise.id } : {}),
         stream: true,
+        ...(envoyerLocalement && { locale_seulement: true }),
         ...(!dossier && pendingSkillId && { skill_id: pendingSkillId }),
         ...(dossier && { dossier_apercu_id: dossier.id, dossier_confirme: true, disable_tools: true }),
         ...(filePaths && { file_paths: filePaths }),
@@ -1808,12 +1814,12 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
                   : modelChecking
                     ? 'Vérification du modèle disponible...'
                     : modelUnavailable
-                      ? 'Choisis d’abord un modèle dans les réglages IA'
+                      ? 'Tu peux écrire une demande locale, par exemple « Rappelle-moi à 10 h »'
                       : isOffline
                         ? 'En attente de connexion...'
                         : PLACEHOLDER_COMPOSEUR
             }
-            disabled={isDisabled}
+            disabled={composeurBloque}
             rows={MIN_ROWS}
             className={cn(
               'w-full resize-none bg-transparent text-text placeholder:text-text-muted',
@@ -1865,7 +1871,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           data-testid="chat-send-btn"
           className="h-11 w-11 flex-shrink-0"
           onClick={() => void sendMessage()}
-          disabled={isDisabled || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
+          disabled={(isDisabled && !envoiLocal) || composeurBloque || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
           title={isStreaming ? 'Envoyer en file d\'attente' : 'Envoyer (↵)'}
           aria-label={isStreaming ? 'Mettre le message en file d’attente' : 'Envoyer le message'}
         >

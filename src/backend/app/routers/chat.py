@@ -68,6 +68,7 @@ from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_m
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
+from app.services.premiers_gestes import REPONSE_RAPPEL, demande_de_rappel_horaire
 from app.services.provenance_documents import (
     AVIS_HISTORIQUE,
     copier_messages_differes,
@@ -1809,6 +1810,36 @@ async def previsualiser_dossier_projet(
         raise HTTPException(409, str(exc)) from exc
 
 
+async def _reponse_premier_geste(
+    session: AsyncSession, user_message: Message, contenu: str, stream: bool,
+) -> ChatResponse | StreamingResponse:
+    _marquer_deterministe(user_message)
+    assistant = Message(
+        conversation_id=user_message.conversation_id,
+        role="assistant", content=contenu, model="action-deterministe",
+    )
+    session.add(assistant)
+    await session.commit()
+
+    fil = assistant.conversation_id
+    if not stream:
+        return ChatResponse(
+            id=assistant.id, conversation_id=fil, content=contenu, created_at=assistant.created_at,
+        )
+
+    async def flux() -> AsyncGenerator[str, None]:
+        for evenement in (
+            StreamChunk(type="text", content=contenu, conversation_id=fil),
+            StreamChunk(type="done", conversation_id=fil, message_id=assistant.id),
+        ):
+            yield f"data: {evenement.model_dump_json()}\n\n"
+
+    return StreamingResponse(
+        flux(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.post("/send")
 async def send_message(
     request: ChatRequest,
@@ -1821,6 +1852,12 @@ async def send_message(
     Also handles /fichier and /analyse slash commands.
     """
     _verifier_message_non_vide(request.message, request.file_paths)
+
+    if request.locale_seulement and (
+        request.dossier_apercu_id is not None or request.dossier_confirme
+        or request.rfc_source_ids or request.file_paths or request.skill_id or request.resume_message_id
+    ):
+        raise HTTPException(422, "Envoie cette demande locale séparément des pièces et des reprises.")
 
     # Tour 7 : les tours RFC repris sont relus en base et rejoués comme des
     # tours de conversation, avec leur provenance propre. Ils ne sont JAMAIS
@@ -1948,6 +1985,12 @@ async def send_message(
     source_documents_averes = origine_source == "documents"
     session.add(user_message)
     await session.commit()
+
+    if not (dossier or request.rfc_source_ids or request.file_paths or request.skill_id or reprise):
+        if demande_de_rappel_horaire(request.message):
+            return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
+    if request.locale_seulement:
+        raise HTTPException(422, "Cette demande ne correspond pas à une action locale.")
 
     # Actions déterministes (tranche 1a, design 2026-07-10) : un message
     # composé UNIQUEMENT de `{action: ...}` s'exécute localement, ZÉRO appel
