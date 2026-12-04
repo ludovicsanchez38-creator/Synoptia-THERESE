@@ -1,6 +1,6 @@
 import { PAGE_TELECHARGEMENT } from '../../lib/phaseApplication';
 import { useAutomaticUpdateChecks } from '../../lib/updatePreference';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEventHandler } from 'react';
 import { CheckCircle, Download, RefreshCw, X } from 'lucide-react';
 import { useMiseAJourNative, type ControleMiseAJourNative } from '../../hooks/useMiseAJourNative';
 import { sanitizeErrorMessage } from '../../lib/sanitizeError';
@@ -10,7 +10,7 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const STARTUP_DELAY_MS = 5_000;
 
 /** Bandeau discret qui vérifie les mises à jour en arrière-plan. */
-export function UpdateBanner() {
+export function UpdateBanner({ surFermetureAuClavier }: { surFermetureAuClavier?: () => void }) {
   const controle = useMiseAJourNative();
   const { verifier } = controle;
   const [dismissed, setDismissed] = useState(false);
@@ -34,13 +34,22 @@ export function UpdateBanner() {
   }, [verifier, automatic]);
 
   if (dismissed) return null;
-  return <EtatMiseAJourNative controle={controle} onFermer={() => setDismissed(true)} />;
+  return (
+    <EtatMiseAJourNative
+      controle={controle}
+      onFermer={(event) => {
+        setDismissed(true);
+        // Une activation au clavier déclenche un clic sans compteur de clics.
+        if (event.detail === 0) surFermetureAuClavier?.();
+      }}
+    />
+  );
 }
 
 interface EtatMiseAJourNativeProps {
   controle: ControleMiseAJourNative;
   dansParametres?: boolean;
-  onFermer?: () => void;
+  onFermer?: MouseEventHandler<HTMLButtonElement>;
 }
 
 export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer }: EtatMiseAJourNativeProps) {
@@ -195,6 +204,7 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
 
       {afficherFermeture && (
         <button
+          type="button"
           onClick={onFermer}
           className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-sm text-text-muted hover:text-text transition-colors"
           aria-label="Fermer le bandeau de mise à jour"
