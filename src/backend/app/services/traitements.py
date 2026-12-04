@@ -63,6 +63,14 @@ class TraitementHandle:
         self.id = task_id
 
     async def demarrer(self) -> None:
+        try:
+            await self._demarrer()
+        except BaseException:
+            # Refusé ou interrompu : ce traitement ne s'inscrira pas.
+            task_registry.fin_de_naissance(self.id)
+            raise
+
+    async def _demarrer(self) -> None:
         # Revue jalon (F1) : SELECT puis commit n'est pas un CAS - une
         # annulation intercalée laissait l'état final `running`. L'UPDATE
         # conditionnel fait foi : rowcount 0 = la transition a perdu.
@@ -143,6 +151,7 @@ class TraitementHandle:
             # demande passée là couperait un producteur déjà terminé, en
             # répondant « arrêté » alors que la base dit `done`.
             task_registry.retirer(self.id)
+            task_registry.fin_de_naissance(self.id)
             _demandes_en_attente.discard(self.id)
 
     async def terminer(
@@ -197,9 +206,16 @@ async def creer_traitement(
             entity_id=entity_id,
             run_instance_id=task_registry.instance_courante(),
         )
-        session.add(ligne)
-        await session.commit()
-        await session.refresh(ligne)
+        # B-1520, suite : visible de la purge dès avant le commit, jusqu'à
+        # l'inscription au registre (voir task_registry.naitre).
+        task_registry.naitre(ligne.id)
+        try:
+            session.add(ligne)
+            await session.commit()
+            await session.refresh(ligne)
+        except BaseException:
+            task_registry.fin_de_naissance(ligne.id)
+            raise
         return TraitementHandle(ligne.id)
 
 

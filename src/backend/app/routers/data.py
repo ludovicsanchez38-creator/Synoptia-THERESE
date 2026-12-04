@@ -1044,7 +1044,13 @@ async def _arreter_les_traitements_vivants(arretes: set[str]) -> None:
             ligne = await traitements.lire(identifiant)
             if ligne is None or ligne.state in EtatTache.terminaux():
                 restants.discard(identifiant)
-        if not restants and not set(task_registry.vivantes()) - arretes:
+        # B-1520, suite : un traitement né mais pas encore inscrit retient
+        # aussi la purge ; il sera arrêté et attendu dès son inscription.
+        if (
+            not restants
+            and not set(task_registry.vivantes()) - arretes
+            and not task_registry.naissances_en_cours()
+        ):
             return
         await asyncio.sleep(0.05)
 

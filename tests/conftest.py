@@ -255,6 +255,11 @@ def _etats_de_module_neufs(monkeypatch):
     from app.models import database as base_de_donnees
 
     monkeypatch.setattr(base_de_donnees, "_ETAPES_INCONNUES_SIGNALEES", set())
+    # B-1520, suite : un traitement créé par un test sans être inscrit ni
+    # terminé retiendrait la purge d'un test suivant jusqu'à cinq secondes.
+    from app.services import task_registry
+
+    monkeypatch.setattr(task_registry, "_naissances", {})
 
 
 @pytest.fixture(scope="function")

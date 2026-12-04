@@ -22,6 +22,7 @@ enveloppe derrière un adaptateur commun.
 import asyncio
 import contextlib
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -128,6 +129,35 @@ class TravailNonInterruptible:
 
 _adaptateurs: dict[str, AdaptateurAnnulation] = {}
 
+# B-1520, suite (construction à blanc de la 0.89, Windows) : la ligne d'un
+# traitement est commitée AVANT son inscription au registre (creer_traitement,
+# demarrer, puis lier_adaptateur). Pendant cette naissance, la purge ne le
+# voyait pas : si son attente finissait là, elle effaçait la ligne sous le
+# producteur (« Could not refresh instance »). Une naissance retient donc la
+# purge comme une inscription. Elle se ferme à l'inscription, au refus de
+# démarrage, à l'état terminal, et au plus tard après NAISSANCE_MAX_S, pour
+# qu'un producteur qui n'inscrit jamais rien ne retienne pas la purge.
+NAISSANCE_MAX_S = 5.0
+_naissances: dict[str, float] = {}
+
+
+def naitre(task_id: str) -> None:
+    """Le traitement existe en base, pas encore au registre."""
+    _naissances[task_id] = time.monotonic()
+
+
+def fin_de_naissance(task_id: str) -> None:
+    _naissances.pop(task_id, None)
+
+
+def naissances_en_cours() -> list[str]:
+    """B-1520 : les traitements de ce processus nés depuis moins de NAISSANCE_MAX_S
+    et pas encore inscrits."""
+    limite = time.monotonic() - NAISSANCE_MAX_S
+    for task_id in [i for i, debut in _naissances.items() if debut < limite]:
+        _naissances.pop(task_id, None)
+    return list(_naissances)
+
 
 def inscrire(task_id: str, adaptateur: AdaptateurAnnulation) -> None:
     """Inscrit un traitement vivant, et prévoit son retrait.
@@ -138,6 +168,8 @@ def inscrire(task_id: str, adaptateur: AdaptateurAnnulation) -> None:
     s'appuie sur une `asyncio.Task`, on s'accroche à sa fin pour nettoyer.
     """
     _adaptateurs[task_id] = adaptateur
+    # Sans point d'attente entre les deux : la purge le voit toujours.
+    _naissances.pop(task_id, None)
     tache = getattr(adaptateur, "_tache", None)
     if isinstance(tache, asyncio.Task):
         tache.add_done_callback(lambda _t: retirer(task_id))
