@@ -33,16 +33,20 @@ export function UpdateBanner({ surFermetureAuClavier }: { surFermetureAuClavier?
     };
   }, [verifier, automatic]);
 
-  if (dismissed) return null;
   return (
-    <EtatMiseAJourNative
-      controle={controle}
-      onFermer={(event) => {
-        setDismissed(true);
-        // Une activation au clavier déclenche un clic sans compteur de clics.
-        if (event.detail === 0) surFermetureAuClavier?.();
-      }}
-    />
+    // La région existe avant le résultat du contrôle et entre deux offres.
+    <div role="status" aria-live="polite">
+      {!dismissed && (
+        <EtatMiseAJourNative
+          controle={controle}
+          onFermer={(event) => {
+            setDismissed(true);
+            // Une activation au clavier déclenche un clic sans compteur de clics.
+            if (event.detail === 0) surFermetureAuClavier?.();
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -65,8 +69,6 @@ export function EtatMiseAJourNative({ controle, dansParametres = false, onFermer
   return (
     <div
       ref={statut}
-      role={dansParametres ? undefined : 'status'}
-      aria-live={dansParametres ? undefined : 'polite'}
       tabIndex={-1}
       onBlur={(event) => {
         if (event.target === event.currentTarget) setGarderResultatAuClavier(false);

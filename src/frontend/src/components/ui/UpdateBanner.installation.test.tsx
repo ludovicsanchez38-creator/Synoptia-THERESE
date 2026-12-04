@@ -330,4 +330,36 @@ describe('T4 : choix de la vérification automatique', () => {
     await demarrer();
     expect(doubles.check).not.toHaveBeenCalled();
   });
+
+  it('annonce la première offre dans la région déjà présente au démarrage', async () => {
+    doubles.check.mockResolvedValue({ available: true, version: '0.89.0' });
+
+    render(<UpdateBanner />);
+    const annonce = screen.getByRole('status');
+    expect(annonce).toBeEmptyDOMElement();
+    expect(screen.queryByTestId('update-banner')).not.toBeInTheDocument();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+
+    expect(screen.getByRole('status')).toBe(annonce);
+    expect(annonce).toHaveTextContent('Nouvelle version 0.89.0 disponible');
+  });
+
+  it('garde la région après fermeture et y annonce l’offre du prochain contrôle', async () => {
+    doubles.check.mockResolvedValueOnce({ available: true, version: '0.89.0' })
+      .mockResolvedValueOnce({ available: true, version: '0.89.1' });
+    await demarrer();
+    const annonce = screen.getByRole('status');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer le bandeau de mise à jour' }));
+    expect(screen.queryByTestId('update-banner')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBe(annonce);
+    expect(annonce).toBeEmptyDOMElement();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000); });
+
+    expect(screen.getByRole('status')).toBe(annonce);
+    expect(annonce).toHaveTextContent('Nouvelle version 0.89.1 disponible');
+    expect(doubles.check).toHaveBeenCalledTimes(2);
+  });
 });
