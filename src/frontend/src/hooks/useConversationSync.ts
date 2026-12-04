@@ -37,7 +37,7 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
   let memoryUsed: string[] | undefined;
   let referencesDossier: string[] | undefined;
   let imageId: string | undefined;
-  let dossierCree = false;
+  let dossierCree: string | undefined;
   // Revue Soso : le frontend doit savoir qu'un message portait des pièces
   // jointes. Sans cela, une conversation rechargée ignore que le backend va
   // rejouer ces documents, et le consentement demandé ne mentionne rien.
@@ -56,7 +56,7 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
         if (Array.isArray(parsed.memory_used)) memoryUsed = parsed.memory_used.filter((id: unknown) => typeof id === "string");
         if (Array.isArray(parsed.memory_receipts)) memoryReceipts = parsed.memory_receipts;
         if (typeof parsed.image_id === 'string') imageId = parsed.image_id;
-        dossierCree = msg.role === 'assistant' && typeof parsed.dossier_cree === 'string';
+        if (typeof parsed.dossier_cree === 'string') dossierCree = parsed.dossier_cree;
         hasAttachments = Array.isArray(parsed.attachments) && parsed.attachments.length > 0;
         // Tour 11 : avis système conservés à part, jamais dans le contenu.
         if (Array.isArray(parsed.avis)) avis = parsed.avis.filter((a: unknown): a is string => typeof a === 'string');
@@ -91,7 +91,7 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
     role: msg.role as 'user' | 'assistant' | 'system',
     content: msg.content,
     hasAttachments,
-    ...(dossierCree ? { dossierCree } : {}),
+    ...(msg.role === 'assistant' && msg.model === 'action-deterministe' ? { gesteLocal: true, dossierCree } : {}),
     ...(memoryReceipts ? { memoryReceipts } : {}),
     ...(memoryUsed ? { memoryUsed } : {}),
     ...(imageId ? { imageId } : {}),

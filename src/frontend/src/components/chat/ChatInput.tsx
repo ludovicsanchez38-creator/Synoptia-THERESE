@@ -280,8 +280,12 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const modelUnavailable = modelAvailable === false;
   const composeurBloque = isOffline || hasQueuedPrompt || modelChecking;
   const isDisabled = composeurBloque || modelUnavailable;
-  const dossierÀNommer = currentConversation()?.messages.at(-1)?.content.endsWith('Quel nom veux-tu donner au dossier ?') ?? false;
+  const dernierMessage = currentConversation()?.messages.at(-1);
+  const dossierÀNommer = dernierMessage?.gesteLocal
+    && dernierMessage.content.endsWith('Quel nom veux-tu donner au dossier ?');
   const envoiLocal = attachedFiles.length === 0 && !pendingSkillId && demandeLocale(input, dossierÀNommer);
+  const montrerAbsenceDeModele = modelUnavailable && !envoiLocal
+    && (Boolean(input.trim()) || !dernierMessage?.gesteLocal);
   // B-1174 : même règle que la bulle (B-1156) : Ollama Cloud part chez ollama.com.
   const ollamaCloud = currentProvider === 'ollama' && !!currentModel && estModeleOllamaCloud(currentModel);
   const traitementLocal = currentProvider === 'ollama' && destinationAccord === null;
@@ -797,6 +801,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       role: 'assistant',
       content: '',
       isStreaming: true,
+      ...(envoyerLocalement && { gesteLocal: true }),
     });
 
     };
@@ -1468,7 +1473,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       {/* Inline drop zone */}
       <InlineDropZone isDragging={isDragging} />
 
-      {modelUnavailable && (
+      {montrerAbsenceDeModele && (
         <div
           className="mb-3 flex items-start gap-3 rounded-md border border-warning/35 bg-[var(--color-warning-tint)] px-4 py-3"
           data-testid="chat-model-unavailable"

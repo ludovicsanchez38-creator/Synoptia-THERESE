@@ -106,6 +106,12 @@ describe('ChatInput sans modèle', () => {
       expect.objectContaining({ message: 'Rappelle-moi à 10 h', locale_seulement: true }),
       expect.any(AbortSignal),
     ));
+    await waitFor(() => expect(useChatStore.getState().currentConversation()?.messages.at(-1)?.content)
+      .toBe('Je ne sais pas encore sonner à l’heure dite.'));
+    expect(screen.queryByTestId('chat-model-unavailable')).toBeNull();
+    fireEvent.change(saisie, { target: { value: 'Rédige un texte.' } });
+    expect(screen.getByTestId('chat-model-unavailable')).toBeVisible();
+    expect(envoi).toBeDisabled();
   });
 
   it('ne propose pas d’ouvrir les réglages IA quand ils sont déjà ouverts (B-202)', async () => {

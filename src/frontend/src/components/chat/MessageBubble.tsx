@@ -725,18 +725,21 @@ export const MessageBubble = memo(function MessageBubble({
         ))}
 
         {message.dossierCree && (
-          <button
-            type="button"
-            onClick={() => void ouvrirDossierCree(message.id).catch(() =>
-              useStatusStore.getState().addNotification({
-                type: 'error',
-                title: 'Impossible d’ouvrir le dossier',
-                message: 'Vérifie que le chemin indiqué dans le fil est toujours accessible.',
-              }))}
-            className="mt-2 rounded-md border border-border px-3 py-1.5 text-sm font-medium text-text hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Ouvrir le dossier
-          </button>
+          <div className="mt-2 space-y-2">
+            <p className="text-sm text-text-muted [overflow-wrap:anywhere]">{message.dossierCree}</p>
+            <button
+              type="button"
+              onClick={() => void ouvrirDossierCree(message.id).catch(() =>
+                useStatusStore.getState().addNotification({
+                  type: 'error',
+                  title: 'Impossible d’ouvrir le dossier',
+                  message: 'Vérifie que le chemin indiqué dans le fil est toujours accessible.',
+                }))}
+              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-text hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Ouvrir le dossier
+            </button>
+          </div>
         )}
 
         {/* Streaming cursor indicator */}

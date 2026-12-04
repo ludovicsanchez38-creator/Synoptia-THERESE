@@ -212,6 +212,7 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
   const isDocument = toolName === 'generate_document';
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
+  const gesteLocal = choisirDossier || creerDossier;
   const libelleDossier = value(confirmation.arguments, 'libelle');
   const titreDossier = choisirDossier ? 'Autoriser ce dossier' : 'Confirmer la création du dossier';
   const title = isCalendar
@@ -241,7 +242,7 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
         dossierChoisi = selection;
         retirerLaCarte = true;
       }
-      const response = choisirDossier || creerDossier
+      const response = gesteLocal
         ? await confirmTool(confirmation.confirmation_id, approved, {
           conversation_id: confirmation.conversationId, dossier_choisi: dossierChoisi,
         })
@@ -258,7 +259,8 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
         const fichiers = response.skill_files ?? [];
         addMessage({
           id: response.message_id,
-          dossierCree: Boolean(response.dossier_cree && response.message_id),
+          dossierCree: response.message_id ? response.dossier_cree : undefined,
+          gesteLocal,
           role: 'assistant',
           content: response.result || (isCalendar ? 'Rendez-vous créé.' : isEmail ? 'Email envoyé.' : 'Action exécutée.'),
           skillFile: fichiers[0],
@@ -280,9 +282,9 @@ function ConfirmationItem({ confirmation }: { confirmation: PendingConfirmation 
     <div className="rounded-md border border-accent-cyan/30 bg-surface p-3" data-testid="tool-confirmation">
       <div className="mb-2 flex items-center gap-2 text-accent-cyan-ink">
         {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
-        <span className="text-sm font-medium text-text">{choisirDossier || creerDossier ? titreDossier : title}</span>
+        <span className="text-sm font-medium text-text">{gesteLocal ? titreDossier : title}</span>
       </div>
-      {choisirDossier || creerDossier ? (
+      {gesteLocal ? (
         <dl className="mb-3 text-sm [overflow-wrap:anywhere]">
           <Detail label="Dossier">{choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}</Detail>
         </dl>

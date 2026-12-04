@@ -294,7 +294,7 @@ async def executer(
         return refus("La présence du dossier n’a pas pu être vérifiée. Regarde sur le disque avant de réessayer.")
     return {
         "status": "executed", "tool_name": outil,
-        "result": f"Dossier créé et vérifié sur le disque : {cible}", "dossier_cree": str(cible),
+        "result": f"Dossier « {cible.name} » créé et vérifié sur le disque.", "dossier_cree": str(cible),
     }
 
 
