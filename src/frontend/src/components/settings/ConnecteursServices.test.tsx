@@ -98,6 +98,46 @@ describe('Connecteurs, import CalDAV depuis la fiche Agenda', () => {
     api.setupCaldavCalendars.mockReset();
   });
 
+  it('expose l’état du volet Agenda et le bascule au clavier sans perdre la saisie', async () => {
+    await act(async () => { render(<ConnecteursServices ouvrirAgendas={false} />); });
+    const agenda = within(screen.getByRole('region', { name: 'Agenda' }));
+    const commande = agenda.getByRole('button', { name: 'Configurer l’agenda' });
+    expect(commande).toHaveAttribute('aria-expanded', 'false');
+    expect(agenda.queryByRole('button', { name: 'Connecter Outlook' })).not.toBeInTheDocument();
+
+    commande.focus();
+    expect(fireEvent.keyDown(commande, { key: ' ' })).toBe(false);
+    expect(commande).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyUp(commande, { key: ' ' });
+    expect(commande).toHaveAttribute('aria-expanded', 'true');
+
+    const adresse = agenda.getByLabelText('Adresse du serveur');
+    fireEvent.change(adresse, { target: { value: 'https://agenda.example.invalid' } });
+    fireEvent.keyDown(commande, { key: 'Enter' });
+    fireEvent.keyDown(commande, { key: 'Enter', repeat: true });
+    expect(commande).toHaveFocus();
+    expect(commande).toHaveAttribute('aria-expanded', 'false');
+    expect(adresse).not.toBeVisible();
+
+    fireEvent.click(commande);
+    expect(commande).toHaveAttribute('aria-expanded', 'true');
+    expect(adresse).toHaveValue('https://agenda.example.invalid');
+    expect(adresse).toBeVisible();
+  });
+
+  it('ouvre le volet à la demande du raccourci et laisse le refermer', async () => {
+    const rendu = render(<ConnecteursServices ouvrirAgendas={false} />);
+    await act(async () => { rendu.rerender(<ConnecteursServices ouvrirAgendas />); });
+    const commande = screen.getByRole('button', { name: 'Configurer l’agenda' });
+    expect(commande).toHaveAttribute('id', 'settings-agendas-title');
+    expect(commande).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Adresse du serveur')).toBeVisible();
+
+    fireEvent.click(commande);
+    await act(async () => { rendu.rerender(<ConnecteursServices ouvrirAgendas />); });
+    expect(commande).toHaveAttribute('aria-expanded', 'false');
+  });
+
   async function ouvrirLeFormulaire() {
     await act(async () => { render(<ConnecteursServices ouvrirAgendas />); });
     const agenda = within(screen.getByRole('region', { name: 'Agenda' }));
