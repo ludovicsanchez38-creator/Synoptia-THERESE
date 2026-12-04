@@ -115,3 +115,23 @@ describe('B-319 : retour visible de l’indexation', () => {
     expect(screen.getByTitle('Réindexer ce fichier')).toBeInTheDocument();
   });
 });
+
+it('retrouve un nom accentué quelle que soit la casse ou la présence de l’accent', async () => {
+  mocks.readDir.mockResolvedValue([
+    { name: 'Épure.txt', isDirectory: false },
+    { name: 'Ambre.txt', isDirectory: false },
+  ]);
+  render(<FileBrowser />);
+  expect(await screen.findByText('Épure.txt')).toBeInTheDocument();
+
+  const filtre = screen.getByRole('textbox', { name: 'Filtrer les fichiers' });
+  for (const saisie of ['Épure', 'epure', 'EPURE']) {
+    fireEvent.change(filtre, { target: { value: saisie } });
+    expect(screen.getByText('Épure.txt')).toBeInTheDocument();
+    expect(screen.queryByText('Ambre.txt')).not.toBeInTheDocument();
+  }
+
+  fireEvent.change(filtre, { target: { value: '' } });
+  expect(screen.getByText('Épure.txt')).toBeInTheDocument();
+  expect(screen.getByText('Ambre.txt')).toBeInTheDocument();
+});

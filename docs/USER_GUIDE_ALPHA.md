@@ -518,6 +518,8 @@ Sur une installation compatible, l’écran À propos et le bandeau proposent la
 |----------------|-------------------|--------|
 | `Cmd+O` | `Ctrl+O` | Ouvrir les Fichiers |
 
+Dans **Fichiers**, saisis le nom avec ou sans accents dans **Filtrer les fichiers** pour retrouver la même note.
+
 Dans un champ de saisie, ouvre **Raccourcis clavier** pour voir la liste des raccourcis qui restent actifs.
 
 ---

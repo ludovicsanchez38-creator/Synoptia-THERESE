@@ -33,6 +33,7 @@ import { indexFile, getWorkingDirectory, listFiles, type FileMetadata } from '..
 import { staggerContainer, staggerItem, fadeIn } from '../../lib/animations';
 import { buildBrowserPathFromParts, getParentBrowserPath, isWindowsPath, normalizeBrowserPath } from './fileBrowserPaths';
 import { estIndexable } from '../../lib/formatsIndexables';
+import { replierPourRecherche } from '../../lib/replierPourRecherche';
 import { Spinner } from '../ui/Spinner';
 import { Alerte } from '../ui/Alerte';
 import { EtatVide } from '../ui/EtatVide';
@@ -305,9 +306,9 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
     }
   }, [onFileIndex]);
 
-  // Filter entries by search
+  const requeteRepliee = replierPourRecherche(searchQuery);
   const filteredEntries = entries.filter(e =>
-    e.name.toLowerCase().includes(searchQuery.toLowerCase())
+    replierPourRecherche(e.name).includes(requeteRepliee)
   );
 
   // Breadcrumb parts (normaliser backslashes Windows)
