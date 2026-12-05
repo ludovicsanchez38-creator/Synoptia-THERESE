@@ -162,6 +162,50 @@ describe('Le volet à côté de la conversation (1 280 px et plus)', () => {
     expect(racine()).toHaveAttribute('data-volet', 'aucun');
   });
 
+  it.each([
+    ['memory', 'crm', 'Clients'],
+    ['meeting', 'calendar', 'Agenda'],
+    ['email', 'email', 'Mail'],
+  ] as const)('le parcours %s s’ouvre dans le volet %s', async (scenario, volet, nom) => {
+    window.history.replaceState({}, '', `/?interface=conversation-canvas&scenario=${scenario}`);
+    render(<ConversationCanvasPrototype />);
+    expect(racine()).toHaveAttribute('data-volet', volet);
+    expect(screen.getByRole('region', { name: nom })).toBeInTheDocument();
+    expect(boutonsDuHaut().getByRole('button', { name: nom })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('Décider : « Nouvelle question » ouvre le parcours dans le volet Décision', async () => {
+    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=board');
+    render(<ConversationCanvasPrototype />);
+    // Comme dans la 0.89, le panneau n'apparaît qu'après la carte.
+    expect(racine()).toHaveAttribute('data-volet', 'aucun');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Nouvelle question' })); });
+    expect(racine()).toHaveAttribute('data-volet', 'board');
+    // Le parcours dans le cadre du volet (la carte de la colonne porte aussi le nom).
+    expect(document.querySelector('[role="region"][data-volet="board"]')).not.toBeNull();
+    expect(boutonsDuHaut().getByRole('button', { name: 'Décision' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('l’Atelier prend la même place, sans allumer un bouton du volet', async () => {
+    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=atelier');
+    render(<ConversationCanvasPrototype />);
+    expect(racine()).toHaveAttribute('data-volet', 'aucun');
+    expect(document.getElementById('prototype-context-canvas-title')).not.toBeNull();
+    expect(boutonsDuHaut().getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true')).toEqual([]);
+  });
+
+  it('P-142 : une vue du volet se rouvre dans le volet après un rechargement', async () => {
+    sessionStorage.clear();
+    const { unmount } = render(<ConversationCanvasPrototype />);
+    await act(async () => { fireEvent.click(boutonsDuHaut().getByRole('button', { name: 'Agenda' })); });
+    expect(sessionStorage.getItem('therese:vue-quittee')).toBe('calendar');
+    unmount();
+    render(<ConversationCanvasPrototype />);
+    await act(async () => { await Promise.resolve(); });
+    await waitFor(() => expect(racine()).toHaveAttribute('data-volet-vue', 'calendar'));
+    sessionStorage.clear();
+  });
+
   it('Échap ferme le volet', async () => {
     render(<ConversationCanvasPrototype />);
     await act(async () => { fireEvent.click(boutonsDuHaut().getByRole('button', { name: 'Fichiers' })); });
