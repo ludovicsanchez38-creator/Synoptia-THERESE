@@ -255,6 +255,10 @@ function SectionLabel({ children }: { children: ReactNode }) {
 /** Q8 (05/12) : une saisie vit dans le volet si elle est dans sa région. */
 const estDansLeVolet = (racine: Element) =>
   racine.closest('[data-testid="volet-de-vue"], [data-testid="volet-decision"], [role="region"][data-volet]') !== null;
+/** Q8, l'autre sens (Ludo, 05/12 à 19h10) : quand seule la colonne change et
+ *  que le volet reste monté à côté, une saisie du volet ne perd rien ; seules
+ *  les saisies hors du volet (et celles sans place connue) posent la question. */
+const horsDuVolet = (racine: Element) => !estDansLeVolet(racine);
 
 function ContextCanvas({
   scenario,
@@ -1290,13 +1294,13 @@ export function ConversationCanvasPrototype() {
 
   // P-148 : le motif du refus, pour qu'une fenêtre posée par-dessus (celle
   // d'un projet) sache dire pourquoi elle reste ouverte.
-  const motifDuBlocage = useCallback((): RefusDOuverture | null => {
+  const motifDuBlocage = useCallback((zone?: (racine: Element) => boolean): RefusDOuverture | null => {
     // BUG-139 : lire l'état VIVANT du store, pas la valeur capturée au dernier
     // rendu - la navigation déterministe s'exécute juste après la fin du flux,
     // avant le re-rendu, et se faisait refuser par une fermeture périmée.
     // B-978 : un formulaire modifié retient aussi la sortie ; il pose alors
     // lui-même sa question « Abandonner les modifications ? ».
-    if (!useChatStore.getState().isStreaming) return sortieRetenueParUneSaisie() ? 'saisie-en-cours' : null;
+    if (!useChatStore.getState().isStreaming) return sortieRetenueParUneSaisie(zone) ? 'saisie-en-cours' : null;
     useStatusStore.getState().addNotification({
       type: 'warning',
       title: 'Réponse en cours',
@@ -1306,7 +1310,10 @@ export function ConversationCanvasPrototype() {
     });
     return 'reponse-en-cours';
   }, []);
-  const blockStreamingNavigation = useCallback(() => motifDuBlocage() !== null, [motifDuBlocage]);
+  const blockStreamingNavigation = useCallback(
+    (zone?: (racine: Element) => boolean) => motifDuBlocage(zone) !== null,
+    [motifDuBlocage],
+  );
 
   const closeConversationDrawer = useCallback(() => {
     setDrawerOpen(false);
@@ -1410,8 +1417,14 @@ export function ConversationCanvasPrototype() {
   // délègue à `openChat`, qui pose en plus la vue canonique et remet à zéro le
   // composeur — ce que cette version ne faisait pas.
 
+  /** Une page ouverte dans la colonne garde-t-elle le volet affiché à côté ? */
+  function voletGardeParLaColonne(): boolean {
+    return estCoteACote() && voletAffiche(surfacesRef.current) !== null;
+  }
   const openChat = (prompt?: string) => {
-    if (blockStreamingNavigation()) return;
+    // Q8, l'autre sens : côte à côte, la conversation s'ouvre à côté du volet,
+    // qui reste monté (`ouvrirLaConversation`).
+    if (blockStreamingNavigation(estCoteACote() ? horsDuVolet : undefined)) return;
     setChatInitialPrompt(prompt?.trim() || null);
     if (useNavigationStore.getState().activeView !== 'chat') {
       useNavigationStore.getState().setView('chat');
@@ -1428,7 +1441,7 @@ export function ConversationCanvasPrototype() {
     setComposerValue('');
   };
   const startConversation = () => {
-    if (blockStreamingNavigation()) return;
+    if (blockStreamingNavigation(estCoteACote() ? horsDuVolet : undefined)) return;
     createConversation();
     openChat();
     // P-124 : le rail « Nouvelle conversation » et ⌘N placent le curseur
@@ -1440,7 +1453,9 @@ export function ConversationCanvasPrototype() {
     // colonne reste, une réponse en cours n'est donc jamais interrompue.
     const cibleDuVolet = VUE_VERS_VOLET[view];
     if (cibleDuVolet) return ouvrirLeVoletDe(cibleDuVolet[0], cibleDuVolet[1]);
-    if (blockStreamingNavigation()) return false;
+    // Q8, l'autre sens : une page de la colonne garde le volet côte à côte
+    // (`ouvrirUnePage`) ; un parcours, lui, se ferme, ses saisies comptent.
+    if (blockStreamingNavigation(voletGardeParLaColonne() ? horsDuVolet : undefined)) return false;
     // B-1386 : une navigation vers une autre vue oublie le panneau d'origine.
     panneauDOrigineRef.current = null;
     if (embeddedView === null) {
@@ -1548,7 +1563,8 @@ export function ConversationCanvasPrototype() {
     // pendant qu'un formulaire modifié la retient : la question est posée et
     // le store revient à la vue affichée, sinon il garderait une vue
     // fantôme (« Retour » rouvrait ensuite la mauvaise vue).
-    if (embeddedView !== null && viewDemandee !== embeddedView && sortieRetenueParUneSaisie()) {
+    if (embeddedView !== null && viewDemandee !== embeddedView
+      && sortieRetenueParUneSaisie(voletGardeParLaColonne() ? horsDuVolet : undefined)) {
       const navigation = useNavigationStore.getState();
       if (navigation.history.at(-1) === embeddedView) navigation.goBack();
       else useNavigationStore.setState({ activeView: embeddedView });
@@ -1802,7 +1818,8 @@ export function ConversationCanvasPrototype() {
   const collapseEmbeddedView = useCallback(() => {
     if (!embeddedView) return;
     // B-978 : le « Retour » d'en-tête démontait un formulaire modifié sans question.
-    if (sortieRetenueParUneSaisie()) return;
+    // Q8, l'autre sens : `fermerLaPage` garde la droite, ses saisies ne perdent rien.
+    if (sortieRetenueParUneSaisie(horsDuVolet)) return;
     const origine = panneauDOrigineRef.current;
     panneauDOrigineRef.current = null;
     if (origine?.vue === embeddedView) panneauARouvrirRef.current = origine.outil;
@@ -2651,7 +2668,8 @@ export function ConversationCanvasPrototype() {
             outils={outilsDeLaBarre}
             conversationOuverte={chatOpen}
             onOuvrirConversation={(id) => {
-              if (blockStreamingNavigation()) return;
+              // Q8, l'autre sens : un fil ouvert depuis la barre garde le volet côte à côte.
+              if (blockStreamingNavigation(estCoteACote() ? horsDuVolet : undefined)) return;
               useChatStore.getState().loadConversation(id);
               openChat();
               setFocusDuComposeurDemande((n) => n + 1);
