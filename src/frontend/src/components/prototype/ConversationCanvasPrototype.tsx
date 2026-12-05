@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom';
 import { Z_LAYER } from '../../styles/z-layers';
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
+import { useDemandeDeFicheClient } from '../../lib/demandeDeFicheClient';
+import { useContactsStore } from '../../stores/contactsStore';
 import { useCRMStore } from '../../stores/crmStore';
 import { BoutonFermerLePanneau } from './BoutonFermerLePanneau';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
@@ -1951,6 +1953,17 @@ export function ConversationCanvasPrototype() {
     window.addEventListener('keydown', surTouche);
     return () => window.removeEventListener('keydown', surTouche);
   }, []);
+  // Q5 des personas (05/12) : le nom d'un expéditeur ouvre sa fiche en lecture
+  // dans Clients, onglet Activités ; la garde des saisies du Mail s'applique.
+  const ficheClientDemandee = useDemandeDeFicheClient((etat) => etat.contactId);
+  useEffect(() => {
+    if (!ficheClientDemandee) return;
+    useDemandeDeFicheClient.setState({ contactId: null });
+    if (!ouvrirLeVoletDe('crm', 'activites')) return;
+    useContactsStore.getState().setSelectedContact(ficheClientDemandee);
+    // `ouvrirLeVoletDe` change à chaque rendu ; seule la demande compte.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ficheClientDemandee]);
   // « Ouvrir Décision » par le store (action board.open, lien profond, bouton
   // du parcours Décider) : la modale n'existe plus, le volet prend le relais.
   const decisionDemandee = usePanelStore((state) => state.showBoardPanel);

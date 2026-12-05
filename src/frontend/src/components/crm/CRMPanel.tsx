@@ -10,6 +10,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Upload, Mail, Phone, FileText, Users, AlertCircle } from 'lucide-react';
 import { PipelineView } from './PipelineView';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
+import { usePanelStore } from '../../stores/panelStore';
 import { ActivityTimeline } from './ActivityTimeline';
 import { NoteRendezVousDialog, TITRE_NOTE_RENDEZ_VOUS } from './NoteRendezVousDialog';
 import { PreparationRendezVousDialog, TITRE_PREPARATION_RENDEZ_VOUS } from './PreparationRendezVousDialog';
@@ -329,6 +330,12 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
                       </Button>
                       <Button variant="primary" size="md" onClick={() => setShowAddActivity(true)}>
                         Ajouter une activité
+                      </Button>
+                      {/* Q5 des personas (05/12) : la fiche en lecture, avec Modifier dedans. */}
+                      <Button variant="secondary" size="md" onClick={() => {
+                        if (!gesteBloqueEnDemo()) usePanelStore.getState().openEditContact(displaySelectedContact);
+                      }}>
+                        Modifier
                       </Button>
                       <Button variant="secondary" size="md" onClick={() => {
                         if (!gesteBloqueEnDemo()) setFichePreparation(displaySelectedContact.id);

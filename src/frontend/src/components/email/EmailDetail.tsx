@@ -40,6 +40,8 @@ import { PiecesRecues } from './PiecesRecues';
 import { ExporterMessage } from './ExporterMessage';
 import { ModeleDuService } from '../ui/ModeleDuService';
 import { usePanelStore } from '../../stores/panelStore';
+import { useDansLeVolet } from '../../lib/dansLeVolet';
+import { demanderLaFicheClient } from '../../lib/demandeDeFicheClient';
 import { runAction } from '../../lib/actionRegistry';
 
 /** 0.90, lot 4 : ce que la recherche de la fiche de l'expéditeur a trouvé. */
@@ -84,6 +86,7 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
   const [archivage, setArchivage] = useState<'en-cours' | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [fiche, setFiche] = useState<EtatDeLaFiche | null>(null);
+  const dansLeVolet = useDansLeVolet();
   const [showFollowUpForm, setShowFollowUpForm] = useState(false);
   const [followUpDate, setFollowUpDate] = useState(() => {
     const date = new Date();
@@ -250,7 +253,10 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
       const { contacts, plus } = await api.fichesParAdresse(message.from_email);
       if (contacts.length === 1) {
         setFiche(null);
-        usePanelStore.getState().openEditContact(contacts[0]);
+        // Q5 des personas (05/12) : la fiche en lecture du Pipeline, avec
+        // Modifier dedans ; hors du volet (fenêtre classique), l'édition.
+        if (dansLeVolet) demanderLaFicheClient(contacts[0].id);
+        else usePanelStore.getState().openEditContact(contacts[0]);
       } else if (contacts.length === 0) {
         setFiche({ etat: 'aucune' });
       } else {
