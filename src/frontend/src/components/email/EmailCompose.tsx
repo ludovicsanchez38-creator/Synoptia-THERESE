@@ -23,6 +23,7 @@ import { ExternalActionConfirmationContext, useExternalActionConfirmation } from
 import * as api from '../../services/api';
 import { ApiError } from '../../services/api/core';
 import { Spinner } from '../ui/Spinner';
+import { garderLesPieces, inscrireLaQuestionDAbandon, reprendreLesPieces } from '../../lib/redactionDuMail';
 import { LIMITE_PIECES_JOINTES, lirePiecesJointes, poidsLisible } from './piecesJointes';
 
 import { contientVariablesContact, resoudreVariablesContact } from './variablesContact';
@@ -48,6 +49,13 @@ interface EmailComposeProps {
   draftId?: string;
   sourceMessageId?: string;
   piecesInitiales?: File[];
+  /**
+   * Q1 de la carte des personas (Ludo, 05/12 à 19h10) : le formulaire vit
+   * dans l'onglet Rédaction du volet Mail. Il s'y déclare (une nouvelle
+   * demande ne l'écrase pas) ; fermer la Rédaction avec un brouillon pose
+   * « Abandonner ce brouillon ? » (`lib/redactionDuMail.ts`).
+   */
+  dansLaRedaction?: boolean;
 }
 
 export function EmailCompose(props: EmailComposeProps = {}) {
@@ -59,7 +67,7 @@ export function EmailCompose(props: EmailComposeProps = {}) {
     : composeur;
 }
 
-function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComposeProps) {
+function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedaction = false }: EmailComposeProps) {
   const requestExternalAction = useExternalActionConfirmation();
   const {
     accounts,
@@ -102,7 +110,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
   const [error, setError] = useState<string | null>(null);
   const idErreur = useId();
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
-  const [fichiers, setFichiers] = useState(piecesInitiales ?? []);
+  const [fichiers, setFichiers] = useState<File[]>(() => piecesInitiales ?? (dansLaRedaction ? reprendreLesPieces() ?? [] : []));
   const [panneauVariables, setPanneauVariables] = useState<'inactif' | 'ouvert' | 'replié'>('inactif');
   const [contacts, setContacts] = useState<api.Contact[]>([]);
   const [idContact, setIdContact] = useState('');
@@ -339,9 +347,41 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales }: EmailComp
     }
   }
 
+  const brouillonVide = !draftBody.trim() && !draftSubject.trim() && !toInput.trim() && fichiers.length === 0;
+  const brouillonVideRef = useRef(brouillonVide);
+  brouillonVideRef.current = brouillonVide;
+  const saisieRef = useRef({ toInput, ccInput, bccInput, fichiers });
+  saisieRef.current = { toInput, ccInput, bccInput, fichiers };
+  useEffect(() => {
+    if (!dansLaRedaction) return;
+    useEmailStore.setState({ compositionDansLaRedaction: true });
+    const desinscrire = inscrireLaQuestionDAbandon(() => {
+      if (brouillonVideRef.current) return false;
+      setShowCancelConfirm(true);
+      return true;
+    });
+    return () => {
+      desinscrire();
+      // Démontée sans être fermée (un autre parcours) : la composition reste
+      // au store, destinataires compris, et les pièces attendent son retour.
+      if (useEmailStore.getState().isComposing) {
+        const saisie = saisieRef.current;
+        useEmailStore.setState({
+          draftRecipients: parseRecipients(saisie.toInput),
+          draftCc: parseRecipients(saisie.ccInput),
+          draftBcc: parseRecipients(saisie.bccInput),
+        });
+        garderLesPieces(saisie.fichiers);
+      } else {
+        garderLesPieces(null);
+      }
+    };
+    // parseRecipients est pure ; la saisie se lit par la ref.
+  }, [dansLaRedaction]);
+
   function handleCancel() {
     // Si le brouillon est vide, fermer directement sans confirmation
-    if (!draftBody.trim() && !draftSubject.trim() && !toInput.trim() && fichiers.length === 0) {
+    if (brouillonVide) {
       fermerBrouillon();
       return;
     }

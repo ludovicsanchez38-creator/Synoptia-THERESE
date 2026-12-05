@@ -5,7 +5,10 @@ import { createPortal } from 'react-dom';
 import { Z_LAYER } from '../../styles/z-layers';
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
 import { useDemandeDeFicheClient } from '../../lib/demandeDeFicheClient';
+import { abandonRetenuParLaRedaction, useDemandeDeRedaction } from '../../lib/redactionDuMail';
+import { RedactionDuMail } from './RedactionDuMail';
 import { useContactsStore } from '../../stores/contactsStore';
+import { useEmailStore } from '../../stores/emailStore';
 import { useCRMStore } from '../../stores/crmStore';
 import { BoutonFermerLePanneau } from './BoutonFermerLePanneau';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
@@ -457,7 +460,13 @@ function ContextCanvas({
         aria-labelledby={ongletsDuMail ? 'redaction-onglet-redaction' : undefined}
         className={cadre ? 'relative min-h-0 flex-1 overflow-hidden' : 'contents'}
       >
-      {scenario === 'email' ? (
+      {scenario === 'email' && ongletsDuMail && redactionLibre ? (
+        // Q1 des personas (05/12) : un seul endroit pour écrire, le formulaire
+        // d'envoi de la 0.89, Envoyer derrière la carte de confirmation.
+        <DansLeVolet.Provider value>
+          <RedactionDuMail aucuneBoite={aucuneBoiteEmail} onBoite={cadre?.onBoite} />
+        </DansLeVolet.Provider>
+      ) : scenario === 'email' ? (
         <EmailMessageCanvas
           resource={emailMessageResource}
           nouvelleRedaction={redactionLibre}
@@ -1074,6 +1083,25 @@ export function ConversationCanvasPrototype() {
     else if (parcoursOuvert) setRedactionGardee(true);
   }, [scenario, parcoursOuvert]);
   const redactionEnFond = scenario === 'email' && redactionGardee && !parcoursOuvert;
+  // Q1 des personas (05/12) : la Boîte demande la Rédaction ; la composition
+  // finie y ramène la Boîte. Les fonctions changent à chaque rendu : seuls le
+  // numéro de la demande et la fin de la composition comptent.
+  const ouvrirLaRedactionRef = useRef<() => void>(() => {});
+  const quitterLaRedactionFinieRef = useRef<() => void>(() => {});
+  const numeroDeRedaction = useDemandeDeRedaction((etat) => etat.numero);
+  const numeroDeRedactionVu = useRef(numeroDeRedaction);
+  useEffect(() => {
+    if (numeroDeRedaction === numeroDeRedactionVu.current) return;
+    numeroDeRedactionVu.current = numeroDeRedaction;
+    ouvrirLaRedactionRef.current();
+  }, [numeroDeRedaction]);
+  const enComposition = useEmailStore((etat) => etat.isComposing);
+  const enCompositionAvant = useRef(enComposition);
+  useEffect(() => {
+    const finie = enCompositionAvant.current && !enComposition;
+    enCompositionAvant.current = enComposition;
+    if (finie) quitterLaRedactionFinieRef.current();
+  }, [enComposition]);
   // Modules masqués (Paramètres > Affichage) : un bouton du volet suit son
   // module, et l'onglet de Clients se rabat sur celui qui reste visible.
   const vuesDuVoletVisibles = useMemo(() => VUES_DU_VOLET.filter((vue) => vueDuVoletVisible(vue, modulesMasques)), [modulesMasques]);
@@ -1857,9 +1885,15 @@ export function ConversationCanvasPrototype() {
     if (scenario === 'today') return;
     // Fermer la Rédaction (X, Échap, second appui sur Mail) la referme pour de
     // bon, comme avant ; seul le passage à la Boîte ou à une autre vue la garde.
+    // Q1 des personas (05/12) : avec un brouillon, le formulaire d'envoi pose
+    // d'abord « Abandonner ce brouillon ? » ; vide, la composition se jette.
+    if (scenario === 'email' && redactionLibre) {
+      if (abandonRetenuParLaRedaction()) return;
+      useEmailStore.getState().clearDraft();
+    }
     setRedactionGardee(false);
     setSurfaces(fermerLeParcours);
-  }, [scenario]);
+  }, [scenario, redactionLibre]);
   const displayName = profile?.nickname?.trim() || profile?.display_name?.trim().split(/\s+/)[0] || null;
   const workspaceName = profile?.company?.trim() || 'Espace de travail';
 
@@ -1904,6 +1938,32 @@ export function ConversationCanvasPrototype() {
     setSurfaces(ouvrirLeParcours);
     setTimeout(() => document.getElementById('redaction-onglet-redaction')?.focus(), 0);
   }
+  /**
+   * Q1 : « Nouveau message », Répondre, Transférer, une relance, « Reprendre
+   * la rédaction » : la Boîte demande la Rédaction, où la composition vit.
+   * Une réponse préparée dans la conversation (parcours avec message) cède la
+   * place : la Rédaction est l'unique endroit pour écrire.
+   */
+  function ouvrirLaRedactionDemandee() {
+    if (!(scenario === 'email' && redactionLibre)) {
+      setScenario('email');
+      setRedactionLibre(true);
+    }
+    setSurfaces(ouvrirLeParcours);
+    setTimeout(() => document.getElementById('redaction-onglet-redaction')?.focus(), 0);
+  }
+  /** Q1 : la composition finie (envoyée ou abandonnée), la Boîte revient. */
+  function quitterLaRedactionFinie() {
+    setRedactionGardee(false);
+    if (!parcoursOuvert) return;
+    if (!ouvrirLeVoletDe('email', undefined, null)) return;
+    declencheurDuVoletRef.current = null;
+    setTimeout(() => document.getElementById('volet-onglet-boite')?.focus(), 0);
+  }
+  ouvrirLaRedactionRef.current = ouvrirLaRedactionDemandee;
+  quitterLaRedactionFinieRef.current = () => {
+    if (scenario === 'email' && redactionLibre && (parcoursOuvert || redactionGardee)) quitterLaRedactionFinie();
+  };
   /** Le focus revient à ce qui avait ouvert le volet (B-816), sinon au champ. */
   function rendreLeFocusApresLeVolet() {
     const declencheur = declencheurDuVoletRef.current;

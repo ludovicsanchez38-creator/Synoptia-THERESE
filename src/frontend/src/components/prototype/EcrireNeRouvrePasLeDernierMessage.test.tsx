@@ -158,7 +158,8 @@ describe('B-061 - ouvrir un message quitte la rédaction libre', () => {
 
     // 1. « Écrire » : rédaction libre, aucun message d'origine (correctif ci-dessus).
     await act(async () => { fireEvent.click(ecran.getByRole('button', { name: /Écrire/ })); });
-    expect(await ecran.findByLabelText(/destinataire du brouillon/i)).toHaveValue('');
+    // Q1 des personas (05/12) : Écrire ouvre le formulaire d'envoi de la Rédaction.
+    expect(await ecran.findByLabelText('Destinataire')).toHaveValue('');
 
     // 2. Puis on clique un message de la boîte : on relit, on ne rédige plus.
     const entree = await ecran.findByRole('button', { name: /Facture retard chantier Vernet/ });

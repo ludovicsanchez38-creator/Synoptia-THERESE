@@ -10,6 +10,12 @@
  * complet ajouterait l'expédition dans une surface qui promet « brouillon
  * confirmé, aucun envoi » — elle perdrait la garantie qu'elle affiche. C'est
  * le pendant exact de `selectedInvoiceId === 'new-devis'`.
+ *
+ * Revu par Ludo le 05/12 (Q1 de la carte des personas) : un seul endroit pour
+ * écrire. Écrire mène à l'onglet Rédaction, qui porte le composeur complet ;
+ * l'envoi y passe par la carte de confirmation. Les essais du composant
+ * ci-dessous gardent la rédaction libre du canevas, que la coque n'utilise
+ * plus pour un nouveau message.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -84,7 +90,10 @@ describe('Entrée 10 : le verbe « Écrire » y conduit vraiment', () => {
       fireEvent.click(screen.getByRole('button', { name: /Écrire/ }));
     });
 
-    // Une rédaction, pas « Messages à consulter ».
-    expect(await screen.findByLabelText(/destinataire du brouillon/i)).toBeInTheDocument();
+    // Une rédaction, pas « Messages à consulter ». Q1 des personas (Ludo,
+    // 05/12 à 19h10) : c'est le formulaire d'envoi de la 0.89, Envoyer derrière
+    // la carte de confirmation (`RedactionUnique.q1.test.tsx`).
+    expect(await screen.findByLabelText('Destinataire')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Envoyer/ })).toBeInTheDocument();
   });
 });

@@ -45,6 +45,7 @@ import * as api from '../../services/api';
 import { ApiError } from '../../services/api/core';
 import { Z_LAYER } from '../../styles/z-layers';
 import { pushEscapeHandler } from '../../lib/escapeStack';
+import { demanderLaRedaction } from '../../lib/redactionDuMail';
 import { Spinner } from '../ui/Spinner';
 import { Alerte } from '../ui/Alerte';
 import { EtatVide } from '../ui/EtatVide';
@@ -135,6 +136,18 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const rechercheRef = useRef<HTMLInputElement>(null);
   const retourDemandeRef = useRef(false);
   const compositionPrecedente = useRef(isComposing);
+  // Q1 de la carte des personas (Ludo, 05/12 à 19h10) : dans le volet de la
+  // coque, la composition vit dans l'onglet Rédaction. La Boîte la demande
+  // (Nouveau message, Répondre, Transférer, relance) et reste la Boîte.
+  const redactionDansLesOnglets = dansLeVolet && standalone;
+  const compositionRefusee = useEmailStore((etat) => etat.compositionRefusee);
+  const demandeDeRedaction = useRef({ isComposing, compositionRefusee });
+  useEffect(() => {
+    const avant = demandeDeRedaction.current;
+    demandeDeRedaction.current = { isComposing, compositionRefusee };
+    if (!redactionDansLesOnglets) return;
+    if ((isComposing && !avant.isComposing) || compositionRefusee !== avant.compositionRefusee) demanderLaRedaction();
+  }, [isComposing, compositionRefusee, redactionDansLesOnglets]);
   const lectureCourante = Boolean(currentAccountId && currentMessageId);
 
   useEffect(() => {
@@ -690,10 +703,18 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
             </div>
           ) : !isConnected ? (
             <EtatVide className="flex-1 self-center" titre="Aucun compte email configuré" action={<Button ref={boutonConfigurerRef} variant="primary" size="sm" onClick={() => { rendreLeFocusAuBoutonRef.current = true; setTitreDeLAssistant('Configurer un compte'); setShowSetupWizard(true); }}>Configurer un compte</Button>}>Connecte un compte Gmail, Microsoft ou IMAP/SMTP pour commencer.</EtatVide>
-          ) : isComposing ? (
+          ) : isComposing && !redactionDansLesOnglets ? (
             <EmailCompose />
           ) : (
-            contenuBoite
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {isComposing && (
+                <div className="mx-4 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 text-sm text-text">
+                  <p role="status">Une rédaction est en cours dans l’onglet Rédaction.</p>
+                  <Button variant="secondary" size="sm" onClick={demanderLaRedaction}>Reprendre la rédaction</Button>
+                </div>
+              )}
+              {contenuBoite}
+            </div>
           )}
         </div>
         {signatureModal}

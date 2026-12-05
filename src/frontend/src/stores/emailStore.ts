@@ -40,6 +40,15 @@ interface EmailStore {
   isEmailPanelOpen: boolean;
   enAttenteDemandee: boolean;
   isComposing: boolean;
+  /**
+   * Q1 de la carte des personas (Ludo, 05/12 à 19h10) : dans le volet, la
+   * composition vit dans l'onglet Rédaction, gardée quand on passe à la
+   * Boîte. Tant qu'elle y est, une nouvelle demande (Nouveau message,
+   * Répondre…) ne l'écrase pas : elle est refusée et compte ici, pour que
+   * le volet ramène à la Rédaction en cours.
+   */
+  compositionDansLaRedaction: boolean;
+  compositionRefusee: number;
   /** État de l’envoi du brouillon courant, conservé si le panneau est remonté. */
   envoiBrouillon: { etat: 'en cours' | 'incertain' } | null;
   /** Identifiant du brouillon sauvegardé en cours de correction, en mémoire vive uniquement. */
@@ -105,6 +114,13 @@ export const useEmailStore = create<EmailStore>()(
         // Finding 4 (30/08) : poser l'id sans vider laissait la liste, les
         // labels Gmail et le brouillon de A sous le nom de B.
         if (get().currentAccountId === accountId) {
+          set({ currentAccountId: accountId });
+          return;
+        }
+        // Q1 des personas (05/12) : la Rédaction peut s'ouvrir avant que la
+        // boîte soit lue ; le premier compte posé ne jette pas sa composition
+        // (aucun compte précédent dont elle serait le brouillon).
+        if (get().currentAccountId === null && get().compositionDansLaRedaction) {
           set({ currentAccountId: accountId });
           return;
         }
@@ -179,6 +195,8 @@ export const useEmailStore = create<EmailStore>()(
       isEmailPanelOpen: false,
       enAttenteDemandee: false,
       isComposing: false,
+      compositionDansLaRedaction: false,
+      compositionRefusee: 0,
       envoiBrouillon: null,
       draftReply: null,
       draftRecipients: [],
@@ -190,7 +208,13 @@ export const useEmailStore = create<EmailStore>()(
           draftGenerationId: undefined,
       draftIsHtml: false,
       toggleEmailPanel: () => set({ isEmailPanelOpen: !get().isEmailPanelOpen }),
-      setIsComposing: (isComposing) => set({ isComposing }),
+      setIsComposing: (isComposing) => {
+        if (isComposing && get().isComposing && get().compositionDansLaRedaction) {
+          set({ compositionRefusee: get().compositionRefusee + 1 });
+          return;
+        }
+        set(isComposing ? { isComposing } : { isComposing, compositionDansLaRedaction: false });
+      },
       setDraftRecipients: (recipients) => set({ draftRecipients: recipients }),
       setDraftCc: (cc) => set({ draftCc: cc }),
       setDraftBcc: (bcc) => set({ draftBcc: bcc }),
@@ -217,8 +241,13 @@ export const useEmailStore = create<EmailStore>()(
       draftGenerationId: undefined,
           draftIsHtml: false,
           isComposing: false,
+          compositionDansLaRedaction: false,
         }),
-      startComposing: (recipients, subject, body, replyTo = [], generationId, compteReceptionId) =>
+      startComposing: (recipients, subject, body, replyTo = [], generationId, compteReceptionId) => {
+        if (get().isComposing && get().compositionDansLaRedaction) {
+          set({ compositionRefusee: get().compositionRefusee + 1 });
+          return;
+        }
         set({
           envoiBrouillon: null,
           editingDraftId: null,
@@ -232,7 +261,8 @@ export const useEmailStore = create<EmailStore>()(
           draftGenerationId: generationId,
           draftIsHtml: false,
           isComposing: true,
-        }),
+        });
+      },
 
       // Auth
       needsReauth: false,
