@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../memory/ContactModal', () => ({ ContactModal: () => null }));
 vi.mock('../memory/ProjectModal', () => ({ ProjectModal: () => null }));
 vi.mock('../settings/SettingsModal', () => ({ SettingsModal: () => null }));
-vi.mock('../board/BoardPanel', () => ({ BoardPanel: () => null }));
 vi.mock('../atelier/AtelierPanel', () => ({ AtelierPanel: () => null }));
 vi.mock('../prompts/PromptLibrary', () => ({
   PromptLibrary: ({ onClose }: { onClose: () => void }) => (

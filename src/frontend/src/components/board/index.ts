@@ -1,4 +1,3 @@
-export { BoardPanel } from './BoardPanel';
 export { AdvisorCard } from './AdvisorCard';
 export { AdvisorArcLayout } from './AdvisorArcLayout';
 export { DeliberationView } from './DeliberationView';

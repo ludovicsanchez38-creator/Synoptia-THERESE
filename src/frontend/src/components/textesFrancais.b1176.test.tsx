@@ -34,27 +34,11 @@ vi.mock('../services/api', async (importOriginal) => ({
 }));
 vi.mock('../lib/consent', () => ({ hasCloudConsent: () => true }));
 
-import { BoardPanel } from './board/BoardPanel';
 import { ToolsPanel } from './settings/ToolsPanel';
 
-describe('B-1176 (a) : historique du Board, confiance en français', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    apiMocks.listBoardDecisions.mockResolvedValue([
-      { id: 'd1', question: 'Faut-il recruter un alternant ?', recommendation: 'Oui', confidence: 'high', created_at: '2026-09-20T10:00:00Z' },
-      { id: 'd2', question: 'Faut-il ouvrir une boutique ?', recommendation: 'Non', confidence: 'medium', created_at: '2026-09-21T10:00:00Z' },
-      { id: 'd3', question: 'Faut-il lever des fonds ?', recommendation: 'Plus tard', confidence: 'low', created_at: '2026-09-22T10:00:00Z' },
-    ]);
-  });
-
-  it('n’affiche pas « Confiance high/medium/low »', async () => {
-    render(<BoardPanel isOpen onClose={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Historique/ }));
-    await screen.findByText('Faut-il recruter un alternant ?');
-    const libelles = screen.getAllByText(/^Confiance /).map((n) => n.textContent);
-    expect(libelles).toEqual(['Confiance élevée', 'Confiance moyenne', 'Confiance faible']);
-  });
-});
+// B-1176 (a), la confiance de l'historique du Board en français, vivait sur
+// `BoardPanel`, retiré le 05/12 (Q7 des personas) : l'écran Décision unique
+// la garde (`BoardConversationCard.test.tsx`, « Consensus élevé »).
 
 describe('B-1176 (b) : catégories de presets accentuées', () => {
   beforeEach(() => {
