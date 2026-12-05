@@ -27,6 +27,7 @@ from app.models.schemas import (
     ChatResponse,
     ContexteTransmis,
     ConversationCreate,
+    ConversationPinUpdate,
     ConversationProjectUpdate,
     ConversationResponse,
     MessageResponse,
@@ -5507,7 +5508,14 @@ async def list_conversations(
         )
         .outerjoin(Message, Message.conversation_id == Conversation.id)
         .group_by(Conversation.id)
-        .order_by(Conversation.updated_at.desc())
+        # 0.90 : les fils épinglés d'abord (le dernier épinglé en tête), puis
+        # les autres du plus récent au plus ancien. Ils tiennent ainsi dans la
+        # première page que lit l'interface.
+        .order_by(
+            col(Conversation.pinned_at).is_(None),
+            col(Conversation.pinned_at).desc(),
+            Conversation.updated_at.desc(),
+        )
         .offset(offset)
         .limit(limit)
     )
@@ -5525,6 +5533,7 @@ async def list_conversations(
             updated_at=conv.updated_at,
             project_id=conv.project_id,
             memory_scope=conv.memory_scope,
+            pinned_at=conv.pinned_at,
         )
         for conv, msg_count in rows
     ]
@@ -5566,6 +5575,7 @@ async def create_conversation(
         updated_at=conversation.updated_at,
         project_id=conversation.project_id,
         memory_scope=conversation.memory_scope,
+        pinned_at=conversation.pinned_at,
     )
 
 
@@ -5622,6 +5632,7 @@ async def get_conversation(
         updated_at=conversation.updated_at,
         project_id=conversation.project_id,
         memory_scope=conversation.memory_scope,
+        pinned_at=conversation.pinned_at,
     )
 
 
@@ -5666,6 +5677,51 @@ async def rename_conversation(
         updated_at=conversation.updated_at,
         project_id=conversation.project_id,
         memory_scope=conversation.memory_scope,
+        pinned_at=conversation.pinned_at,
+    )
+
+
+@router.patch("/conversations/{conversation_id}/epingle", response_model=ConversationResponse)
+async def epingler_conversation(
+    conversation_id: str,
+    request: ConversationPinUpdate,
+    session: AsyncSession = Depends(get_session),
+) -> ConversationResponse:
+    """0.90 : épingle ou désépingle une conversation, sans toucher à sa date.
+
+    Épingler n'est pas une activité de la conversation : `updated_at` ne bouge
+    pas, sinon désépingler la ferait remonter parmi les fils récents.
+    """
+    from datetime import UTC, datetime
+
+    result = await session.execute(
+        select(Conversation).where(Conversation.id == conversation_id)
+    )
+    conversation = result.scalar_one_or_none()
+    if not conversation:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    if request.epinglee and conversation.pinned_at is None:
+        conversation.pinned_at = datetime.now(UTC)
+    elif not request.epinglee:
+        conversation.pinned_at = None
+    session.add(conversation)
+    await session.commit()
+    await session.refresh(conversation)
+
+    count_result = await session.execute(
+        select(func.count()).select_from(Message).where(Message.conversation_id == conversation.id)
+    )
+    return ConversationResponse(
+        id=conversation.id,
+        title=conversation.title,
+        summary=conversation.summary,
+        message_count=count_result.scalar() or 0,
+        created_at=conversation.created_at,
+        updated_at=conversation.updated_at,
+        project_id=conversation.project_id,
+        memory_scope=conversation.memory_scope,
+        pinned_at=conversation.pinned_at,
     )
 
 
@@ -5725,6 +5781,7 @@ async def rattacher_conversation_a_un_projet(
         updated_at=conversation.updated_at,
         project_id=conversation.project_id,
         memory_scope=conversation.memory_scope,
+        pinned_at=conversation.pinned_at,
     )
 
 

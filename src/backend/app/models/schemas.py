@@ -675,6 +675,14 @@ class ConversationResponse(BaseModel):
     project_id: str | None = None
     #: `global` (défaut) | `project` | `all`.
     memory_scope: str = "global"
+    #: 0.90 : date d'épinglage, `None` quand la conversation n'est pas épinglée.
+    pinned_at: HorodatageUTC | None = None
+
+
+class ConversationPinUpdate(BaseModel):
+    """0.90 : épingler (`true`) ou désépingler (`false`) une conversation."""
+
+    epinglee: bool
 
 
 class ConversationProjectUpdate(BaseModel):

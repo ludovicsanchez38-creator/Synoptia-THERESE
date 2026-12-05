@@ -201,6 +201,11 @@ class Conversation(SQLModel, table=True):
     memory_scope: str = Field(default="global")
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
+    # 0.90 (ajout de Ludo du 05/12/2026) : une conversation épinglée reste en
+    # tête des fils de la barre de gauche. La date d'épinglage range les fils
+    # épinglés entre eux ; épingler n'avance pas `updated_at` (ce n'est pas
+    # une activité de la conversation).
+    pinned_at: datetime | None = Field(default=None)
 
     # Relationships
     memory_cards: list["MemoryCard"] = Relationship(sa_relationship_kwargs={"foreign_keys": "MemoryCard.conversation_id"})

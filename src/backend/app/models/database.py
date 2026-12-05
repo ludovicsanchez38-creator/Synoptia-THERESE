@@ -751,6 +751,11 @@ def apply_adhoc_migrations(db_path) -> None:
                     "Migration auto : %d fin(s) all-day Google/CalDAV converties en sémantique inclusive",
                     converted,
                 )
+        # 0.90 (c090epingle) : une conversation épinglée reste en tête des fils.
+        colonnes_conversations = {row[1] for row in conn.execute('PRAGMA table_info(conversations)')}
+        if colonnes_conversations and 'pinned_at' not in colonnes_conversations:
+            conn.execute('ALTER TABLE conversations ADD COLUMN pinned_at DATETIME')
+            conn.commit()
         colonnes_fiches = {row[1] for row in conn.execute('PRAGMA table_info(memory_cards)')}
         if colonnes_fiches and 'provenance_documents' not in colonnes_fiches:
             conn.execute("ALTER TABLE memory_cards ADD COLUMN provenance_documents TEXT NOT NULL DEFAULT 'inconnue'")
@@ -768,7 +773,7 @@ def apply_adhoc_migrations(db_path) -> None:
 # Le test tests/test_alembic_stamp.py vérifie que cette constante suit la
 # vraie tête de src/backend/alembic/versions (épinglée en dur pour que
 # l'app PACKAGÉE puisse estampiller sans embarquer le dossier alembic/).
-ALEMBIC_HEAD_REVISION = "jbot02brouillons"
+ALEMBIC_HEAD_REVISION = "c090epingle"
 
 
 def tables_de_synchronisation() -> tuple[str, ...]:
@@ -919,6 +924,12 @@ def ensure_alembic_stamp(db_path) -> None:
                 and (
                     not _colonnes("email_messages")
                     or "ai_generation_id" in _colonnes("email_messages")
+                )
+                # 0.90 (c090epingle) : une table de conversations existante
+                # porte la date d'épinglage avant de sauter la migration.
+                and (
+                    not _colonnes("conversations")
+                    or "pinned_at" in _colonnes("conversations")
                 )
                 and any(r[1] == 'contact_id' and not r[3] for r in conn.execute('PRAGMA table_info(activities)'))
                 # P-132 : c9d0e1f2a3b4 n'ajoute aucune colonne ; sa
