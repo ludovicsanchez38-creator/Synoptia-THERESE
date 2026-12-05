@@ -879,7 +879,7 @@ function NewBoardForm({
               value={question}
               onChange={(event) => { setQuestion(event.target.value); setError(null); }}
               placeholder="Quelle décision veux-tu éclairer ?"
-              className="h-28 leading-6"
+              className="h-28 leading-6 [@media(max-height:760px)]:h-16"
             />
           </FormField>
           <FormField label="Contexte utile, facultatif" htmlFor="board-context">
@@ -889,7 +889,7 @@ function NewBoardForm({
               value={context}
               onChange={(event) => setContext(event.target.value)}
               placeholder="Contraintes, hypothèses, chiffres ou échéance…"
-              className="h-24 leading-5"
+              className="h-24 leading-5 [@media(max-height:760px)]:h-12"
             />
           </FormField>
         </Carte>
@@ -906,8 +906,8 @@ function NewBoardForm({
               onClick={() => { modeChoisiRef.current = true; setMode('cloud'); }}
               className={classeDuMode(mode === 'cloud')}
             >
-              <Globe aria-hidden="true" className={`${ICONE} text-domaine-prospects`} />
-              <strong className="mt-2 block text-sm text-text">Cloud</strong>
+              <Globe aria-hidden="true" className={`${ICONE} text-domaine-prospects [@media(max-height:760px)]:hidden`} />
+              <strong className="mt-2 block text-sm text-text [@media(max-height:760px)]:mt-0">Cloud</strong>
               <span className="mt-1 block text-sm leading-4 text-text-muted">Services d’IA configurés et recherche web.</span>
             </button>
             <button
@@ -925,8 +925,8 @@ function NewBoardForm({
               }}
               className={`${classeDuMode(mode === 'sovereign')} ${souverainIndisponible ? 'cursor-not-allowed' : ''}`}
             >
-              <ShieldCheck aria-hidden="true" className={`${ICONE} text-domaine-prospects`} />
-              <strong className="mt-2 block text-sm text-text">Souverain</strong>
+              <ShieldCheck aria-hidden="true" className={`${ICONE} text-domaine-prospects [@media(max-height:760px)]:hidden`} />
+              <strong className="mt-2 block text-sm text-text [@media(max-height:760px)]:mt-0">Souverain</strong>
               <span className="mt-1 block text-sm leading-4 text-text-muted">Ollama local, sans recherche web.</span>
             </button>
           </div>
@@ -1194,7 +1194,10 @@ export function BoardWorkspaceCanvas({
     <div className="flex h-full flex-col">
       {dansLeVolet ? (
         // Q6 : l'en-tête du volet dit « Décision » ; l'accroche reste.
-        <div className="border-b border-border px-5 py-3">
+        // Patrick (1 366 × 700, carte des personas du 05/12) : à moins de 760 px
+        // de haut, l'accroche se retire et les champs se resserrent, pour que
+        // « Qui reçoit la question » soit visible sans défiler.
+        <div className="border-b border-border px-5 py-3 [@media(max-height:760px)]:hidden">
           <p className="text-sm text-text-muted">
             <strong className="font-semibold text-text">Convoque ton Board</strong> : cinq regards, leurs divergences et une synthèse sauvegardée dans l’historique local.
           </p>
