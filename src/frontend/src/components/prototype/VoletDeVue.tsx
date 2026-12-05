@@ -12,7 +12,7 @@
  * comme dans `PrototypeUnifiedViewCanvas`). Leurs retouches internes (Agenda
  * en semaine, Pipeline en liste…) sont pour le lot 4.
  */
-import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Calendar, FolderOpen, Mail, Maximize2, Minimize2, PanelRightClose, Scale, Users } from 'lucide-react';
 import { usePanelStore } from '../../stores/panelStore';
 import type { OuvrirOrigineEcheance } from '../calendar/CalqueEcheances';
@@ -113,6 +113,16 @@ export function EnTeteDuVolet({
     titreRef.current?.focus({ preventScroll: true });
   }, [vue]);
   const libelle = LIBELLES_DU_VOLET[vue];
+  // Lot 7 : le changement de taille s'annonce. Le bouton change de nom
+  // (Agrandir, Réduire) : il ne porte plus `aria-pressed`, qui faisait dire
+  // « Réduire, enfoncé ». Rien n'est annoncé à l'ouverture, seulement au geste.
+  const [annonce, setAnnonce] = useState('');
+  const agrandiPrecedent = useRef(agrandi);
+  useEffect(() => {
+    if (agrandiPrecedent.current === agrandi) return;
+    agrandiPrecedent.current = agrandi;
+    setAnnonce(agrandi ? `${libelle} agrandi, sur toute la largeur.` : `${libelle} réduit, à côté de l’écran principal.`);
+  }, [agrandi, libelle]);
   return (
     // Une div, pas un <header> : la bannière de la page reste unique.
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
@@ -127,9 +137,10 @@ export function EnTeteDuVolet({
         {libelle}
       </h2>
       {children}
+      <span role="status" className="sr-only" data-annonce-du-volet>{annonce}</span>
       <div className="ml-auto flex items-center gap-1.5">
         {!pleinePage && (
-          <button type="button" onClick={onBasculerAgrandi} aria-pressed={agrandi} className={BOUTON_D_EN_TETE}>
+          <button type="button" onClick={onBasculerAgrandi} className={BOUTON_D_EN_TETE}>
             {agrandi ? <Minimize2 className="h-4 w-4" aria-hidden="true" /> : <Maximize2 className="h-4 w-4" aria-hidden="true" />}
             <span>{agrandi ? 'Réduire' : 'Agrandir'}</span>
           </button>

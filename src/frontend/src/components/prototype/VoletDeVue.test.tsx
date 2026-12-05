@@ -133,12 +133,20 @@ describe('Le volet à côté de la conversation (1 280 px et plus)', () => {
     await act(async () => { fireEvent.click(boutonsDuHaut().getByRole('button', { name: 'Fichiers' })); });
     expect(screen.getByTestId('prototype-chat-surface')).toBeVisible();
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Agrandir' })); });
+    // Lot 7 : rien n'est annoncé à l'ouverture, seulement au geste.
+    const annonce = () => document.querySelector('[data-annonce-du-volet]');
+    expect(annonce()).toHaveAttribute('role', 'status');
+    expect(annonce()).toHaveTextContent('');
+    const agrandir = screen.getByRole('button', { name: 'Agrandir' });
+    expect(agrandir).not.toHaveAttribute('aria-pressed');
+    await act(async () => { fireEvent.click(agrandir); });
     expect(screen.getByTestId('coque-colonne')).toHaveClass('hidden');
     expect(screen.getByTestId('prototype-chat-surface')).toBeInTheDocument();
+    expect(annonce()).toHaveTextContent('Fichiers agrandi, sur toute la largeur.');
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Réduire' })); });
     expect(screen.getByTestId('coque-colonne')).not.toHaveClass('hidden');
+    expect(annonce()).toHaveTextContent('Fichiers réduit, à côté de l’écran principal.');
   });
 
   it('une vue à la fois : un outil remplace le volet, et le volet remplace l’outil', async () => {
