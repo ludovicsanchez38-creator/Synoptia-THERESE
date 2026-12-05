@@ -480,7 +480,8 @@ L'utilisateur n'a pas configure de provider LLM (ou sa cle API est invalide). Il
 11. javascript_tool :
     // Verifier l'etat de l'UI
     const errors = document.querySelectorAll('[class*="error"], [role="alert"]');
-    const board = document.querySelector('[data-testid="board-result"]');
+    // 0.90 : la synthèse de l'écran Décision unique (l'ancien `board-result` est retiré)
+    const board = document.querySelector('[data-testid="board-synthesis"]');
     return {
       errorCount: errors.length,
       errorTexts: Array.from(errors).map(e => e.textContent),

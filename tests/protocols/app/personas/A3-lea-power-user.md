@@ -1258,9 +1258,9 @@ Si la base est vierge, exécuter le protocole A1 d'abord ou injecter des donnée
 
 **Actions Chrome MCP** :
 1. `navigate` -> `http://localhost:1420/?panel=board`
-2. `wait_for` -> `[data-testid="board-panel"]` visible (max 3s)
+2. `wait_for` -> `[data-testid="volet-decision"]` visible (max 3s) (0.90 : l'écran Décision unique, dans son volet ; l'ancien `board-panel` est retiré)
 3. `screenshot` -> `/tmp/therese-tests/A3-53_ctrl_3_board.png`
-4. `javascript_tool` -> `document.querySelector('[data-testid="board-panel"]') !== null`
+4. `javascript_tool` -> `document.querySelector('[data-testid="volet-decision"]') !== null`
 
 **Résultat attendu** : Le lien profond `?panel=board` ouvre le panneau Board IA. Les résultats précédents (question pricing) sont potentiellement visibles.
 **États testés** : loaded (board via raccourci)
