@@ -1,5 +1,6 @@
 """B-306 : le gate Linux ne rejoue plus le backend dans un enfant imbriqué."""
 
+import re
 from pathlib import Path
 
 import yaml
@@ -54,3 +55,22 @@ def test_le_backend_autonome_linux_garde_ses_bornes_et_son_rapport():
     assert etape["timeout-minutes"] < autonome["timeout-minutes"]
     assert "--timeout=60" in etape["run"]
     assert publication["with"]["path"] == "pytest-backend-autonomous.xml"
+
+
+def test_la_suite_principale_garde_sa_marge_et_des_plafonds_emboites():
+    """0.90 : la release 0.89 a été coupée à 96 % par le plafond de 24 min.
+
+    La session dure 17 à 23 min selon le runner : le seuil de session garde
+    une fois et demie cette durée, sous le plafond de l'étape, lui-même sous
+    celui du job, et le timeout par test reste là pour les vrais blocages.
+    """
+    principale = _jobs()["backend-tests"]
+    etape = next(e for e in principale["steps"] if e.get("name") == "Tests unitaires (pytest)")
+    commande = etape["run"]
+    seuil = int(re.search(r"^\s*timeout (\d+) uv run pytest", commande, re.M).group(1))
+
+    assert seuil >= 1.5 * 23 * 60
+    assert seuil < etape["timeout-minutes"] * 60
+    assert etape["timeout-minutes"] < principale["timeout-minutes"]
+    assert "--timeout=30" in commande
+    assert f"pytest tué après {seuil // 60} min" in commande
