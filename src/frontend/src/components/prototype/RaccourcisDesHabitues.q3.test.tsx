@@ -7,7 +7,7 @@
  * réduit le volet. Les deux sont annoncés au survol et dans la fiche, et
  * restent muets pendant la saisie, comme les autres raccourcis d'écran.
  */
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
