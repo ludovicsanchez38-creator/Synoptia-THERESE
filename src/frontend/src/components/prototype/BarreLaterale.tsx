@@ -56,6 +56,8 @@ import { TraitementsIndicator } from '../traitements/TraitementsIndicator';
 import { Aide } from '../Aide';
 import { Spinner } from '../ui/Spinner';
 import { Z_LAYER } from '../../styles/z-layers';
+import { isMacPlatform } from '../../lib/platform';
+import { raccourciDeLaBarre } from './surfacesDeLaCoque';
 
 export interface EntreeDeBarre {
   /** Identifiant de la capacité ou de l'action de la 0.89 (garde de parité). */
@@ -500,7 +502,8 @@ export function BarreLaterale({
           type="button"
           onClick={onBasculer}
           aria-label={repliee ? 'Déplier la barre latérale' : 'Replier la barre latérale'}
-          title={repliee ? 'Déplier la barre latérale' : 'Replier la barre latérale'}
+          title={`${repliee ? 'Déplier la barre latérale' : 'Replier la barre latérale'} (${raccourciDeLaBarre()})`}
+          aria-keyshortcuts={isMacPlatform() ? 'Meta+Shift+S' : 'Control+Shift+S'}
           aria-expanded={!repliee}
           className="grid h-8 w-8 place-items-center rounded-sm text-text-muted hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >

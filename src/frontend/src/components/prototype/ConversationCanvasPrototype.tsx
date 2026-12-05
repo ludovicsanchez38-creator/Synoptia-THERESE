@@ -2000,6 +2000,14 @@ export function ConversationCanvasPrototype() {
     onToggleAtelierPanel: toggleAtelierPanel,
     // B-641 (Nadia, c4) : « Katia - nouvelle tâche » ouvre le Chat de l'Atelier, focus dans le composeur.
     onOpenKatiaNewTask: () => openAtelierPanel({ focusComposer: true }),
+    // Q3 des personas (05/12) : ⌘⇧S pour la barre, ⌘⇧↵ pour Agrandir.
+    onToggleBarreLaterale: () => basculerLaBarre(),
+    onBasculerAgrandi: () => {
+      // Comme le bouton : seulement pour un volet ou un parcours dans son
+      // cadre, et pas en pleine page (sous 1 280 px), où Agrandir n'existe pas.
+      if (panneauCouvrant || (!voletAffiche(surfacesRef.current) && !voletDuParcours)) return;
+      setSurfaces(basculerAgrandi);
+    },
   });
 
   // Hotfix 0.48.1 : un panneau latéral est ouvert ET recouvre la zone ?
@@ -2018,6 +2026,12 @@ export function ConversationCanvasPrototype() {
     if (!repliSansPreference) setBarreDeplieeMalgreTout(false);
   }, [repliSansPreference]);
   const barreRepliseSeule = repliSansPreference && !barreDeplieeMalgreTout;
+  /** Le bouton de la barre et ⌘⇧S (Q3 des personas) : un seul geste. */
+  function basculerLaBarre() {
+    if (barreRepliseSeule && !barreRepliee) setBarreDeplieeMalgreTout(true);
+    else if (repliSansPreference && barreDeplieeMalgreTout && !barreRepliee) setBarreDeplieeMalgreTout(false);
+    else usePersonalisationStore.getState().setBarreRepliee(!barreRepliee);
+  }
   const panneauActionsOuvert = useActionsStoreDirect((state) => state.isPanelOpen);
   // B-277 : cette liste ÉNUMÈRE les panneaux par nom, et le tiroir des
   // conversations n'y figurait pas. Il isolait pourtant `main` sous le seuil
@@ -2631,11 +2645,7 @@ export function ConversationCanvasPrototype() {
               (q4) : ses cartes ont chacune une place (lib/pointsDEntree). */}
           <BarreLaterale
             repliee={barreRepliee || barreRepliseSeule}
-            onBasculer={() => {
-              if (barreRepliseSeule && !barreRepliee) setBarreDeplieeMalgreTout(true);
-              else if (repliSansPreference && barreDeplieeMalgreTout && !barreRepliee) setBarreDeplieeMalgreTout(false);
-              else usePersonalisationStore.getState().setBarreRepliee(!barreRepliee);
-            }}
+            onBasculer={basculerLaBarre}
             entreesDuHaut={entreesDuHaut}
             rubriques={rubriques}
             outils={outilsDeLaBarre}

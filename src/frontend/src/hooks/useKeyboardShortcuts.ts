@@ -25,6 +25,10 @@ interface ShortcutHandlers {
   onToggleDemoMode?: () => void;
   onToggleAtelierPanel?: () => void;
   onOpenKatiaNewTask?: () => void;
+  /** Personas 0.90 (Romain, Q3 de Ludo) : replier ou déplier la barre. */
+  onToggleBarreLaterale?: () => void;
+  /** Personas 0.90 (Romain, Q3 de Ludo) : agrandir ou réduire le volet. */
+  onBasculerAgrandi?: () => void;
 }
 
 /**
@@ -108,6 +112,23 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
       if (isInput) return;
 
       // --- Shift combos first (before non-shift) ---
+
+      // Q3 de Ludo (personas 0.90, 05/12) : deux raccourcis pour les habitués
+      // de Codex et de Claude Code, sans toucher à ⌘B (le tiroir, Q5).
+      // ⌘⇧S replie ou déplie la barre, comme ⌘⇧S dans Codex.
+      if (key === 's' && event.shiftKey) {
+        event.preventDefault();
+        handlers.onToggleBarreLaterale?.();
+        return;
+      }
+
+      // ⌘⇧↵ agrandit ou réduit le volet de droite.
+      if (key === 'enter' && event.shiftKey) {
+        event.preventDefault();
+        handlers.onBasculerAgrandi?.();
+        return;
+      }
+
 
       // Cmd+Shift+D - Toggle demo mode
       if (key === 'd' && event.shiftKey) {

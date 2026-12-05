@@ -17,6 +17,7 @@ import { ArrowLeft, Calendar, FolderOpen, Mail, Maximize2, Minimize2, PanelRight
 import { usePanelStore } from '../../stores/panelStore';
 import type { OuvrirOrigineEcheance } from '../calendar/CalqueEcheances';
 import { DansLeVolet } from '../../lib/dansLeVolet';
+import { isMacPlatform } from '../../lib/platform';
 import { handleRovingFocus } from '../../lib/rovingFocus';
 import { CLASSES_SEGMENTS, classeSegment } from '../ui/segments.classes';
 import {
@@ -24,6 +25,7 @@ import {
   LIBELLES_DU_VOLET,
   ONGLETS_CLIENTS,
   ONGLETS_DU_MAIL,
+  raccourciAgrandir,
   raccourciDuVolet,
   VUES_DU_VOLET,
   type OngletClients,
@@ -140,7 +142,13 @@ export function EnTeteDuVolet({
       <span role="status" className="sr-only" data-annonce-du-volet>{annonce}</span>
       <div className="ml-auto flex items-center gap-1.5">
         {!pleinePage && (
-          <button type="button" onClick={onBasculerAgrandi} className={BOUTON_D_EN_TETE}>
+          <button
+            type="button"
+            onClick={onBasculerAgrandi}
+            title={`${agrandi ? 'Réduire' : 'Agrandir'} (${raccourciAgrandir()})`}
+            aria-keyshortcuts={isMacPlatform() ? 'Meta+Shift+Enter' : 'Control+Shift+Enter'}
+            className={BOUTON_D_EN_TETE}
+          >
             {agrandi ? <Minimize2 className="h-4 w-4" aria-hidden="true" /> : <Maximize2 className="h-4 w-4" aria-hidden="true" />}
             <span>{agrandi ? 'Réduire' : 'Agrandir'}</span>
           </button>

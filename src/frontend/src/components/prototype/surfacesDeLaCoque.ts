@@ -56,6 +56,16 @@ export function raccourciDuVolet(vue: VueDuVolet): string {
   return `${isMacPlatform() ? '⌘' : 'Ctrl+'}${VUES_DU_VOLET.indexOf(vue) + 1}`;
 }
 
+/** Q3 des personas (05/12) : le raccourci d'Agrandir et Réduire, tel qu'on l'affiche. */
+export function raccourciAgrandir(): string {
+  return isMacPlatform() ? '⌘⇧↵' : 'Ctrl+Maj+Entrée';
+}
+
+/** Q3 des personas (05/12) : le raccourci qui replie ou déplie la barre. */
+export function raccourciDeLaBarre(): string {
+  return isMacPlatform() ? '⌘⇧S' : 'Ctrl+Maj+S';
+}
+
 /** La largeur du cadre : à côté de la colonne, ou toute la zone. */
 export function classeDuCadre(plein: boolean): string {
   return plein

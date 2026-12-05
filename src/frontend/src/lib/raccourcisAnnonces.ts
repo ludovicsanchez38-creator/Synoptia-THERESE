@@ -45,6 +45,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: '⌘ + K', description: 'Rechercher une commande, une capacité ou une donnée', pendantLaSaisie: true },
       { keys: '⌘ + /', description: 'Raccourcis clavier', pendantLaSaisie: true },
       { keys: '⌘ + B', description: 'Liste des conversations' },
+      // Q3 des personas (05/12) : comme ⌘⇧S dans Codex.
+      { keys: '⌘ + ⇧ + S', description: 'Replier ou déplier la barre latérale' },
       { keys: '⌘ + M', description: 'Contacts' },
       { keys: '⌘ + ,', description: 'Paramètres', pendantLaSaisie: true },
       { keys: 'Échap', description: 'Fermer le panneau actif' },
@@ -84,6 +86,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: '⌘ + 3', description: 'Clients dans le volet' },
       { keys: '⌘ + 4', description: 'Décision dans le volet' },
       { keys: '⌘ + 5', description: 'Fichiers dans le volet' },
+      // Q3 des personas (05/12) : le bouton Agrandir l'annonce aussi.
+      { keys: '⌘ + ⇧ + ↵', description: 'Agrandir ou réduire le volet' },
     ],
   },
   {

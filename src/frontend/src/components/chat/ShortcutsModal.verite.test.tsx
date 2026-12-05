@@ -44,6 +44,7 @@ function toucheDe(raccourci: string): string | null {
   if (dernier === 'Échap') return 'escape';
   if (dernier === ',') return ',';
   if (dernier === '/') return '/';
+  if (dernier === '↵') return 'enter';
   if (/^[A-Z]$/.test(dernier)) return dernier.toLowerCase();
   return null;
 }
@@ -105,8 +106,8 @@ describe('la fiche des raccourcis dit la vérité', () => {
 
   it('0.90 : ⌘ + 1 à 5 suivent les cinq boutons du volet, dans leur ordre, et la coque les écoute', () => {
     const groupe = SHORTCUT_GROUPS.find((g) => g.title === 'Volet de droite');
-    expect(groupe?.shortcuts.map((s) => s.keys)).toEqual(RACCOURCIS_DU_VOLET);
-    expect(groupe?.shortcuts.map((s) => s.description.replace(' dans le volet', ''))).toEqual(
+    expect(groupe?.shortcuts.slice(0, 5).map((s) => s.keys)).toEqual(RACCOURCIS_DU_VOLET);
+    expect(groupe?.shortcuts.slice(0, 5).map((s) => s.description.replace(' dans le volet', ''))).toEqual(
       VUES_DU_VOLET.map((vue) => LIBELLES_DU_VOLET[vue]),
     );
     expect(sourceDeLaCoque).toMatch(/\['1', '2', '3', '4', '5'\]\.indexOf\(event\.key\)/);
