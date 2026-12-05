@@ -115,7 +115,7 @@ export function EmailInboxCard({
           <div className="text-center" data-testid="email-no-account">
             <Inbox className="mx-auto h-6 w-6 text-text-muted" />
             <p className="mt-2 text-sm font-semibold text-text">Aucun compte email connecté</p>
-            <p className="mt-1 text-xs text-text-muted">Configure Gmail ou IMAP dans la vue Email complète.</p>
+            <p className="mt-1 text-xs text-text-muted">Configure Gmail ou IMAP dans la vue Mail complète.</p>
             <BoutonOuvrirLaVue vue="email" onOuvrir={onOpenClassic} />
           </div>
         </EmailStateShell>
@@ -177,6 +177,7 @@ export function EmailMessageCanvas({
   onGenerateDraft,
   onSaveDraft,
   onOpenClassic,
+  dansLesOngletsDuMail = false,
 }: {
   resource: ReadResource<EmailMessage> | null;
   /**
@@ -201,6 +202,9 @@ export function EmailMessageCanvas({
   onGenerateDraft: (messageId: string, tone: EmailTone, length: EmailLength, intent?: string) => Promise<string | { draft: string; ai_generation_id: string }>;
   onSaveDraft: (request: SendEmailRequest, draftId?: string | null) => Promise<{ id: string }>;
   onOpenClassic: () => void;
+  /** 0.90, Q7 : dans l'onglet Rédaction du volet Mail, l'onglet nomme déjà
+   * l'écran et l'onglet Boîte mène à la boîte : ni titre ni bouton de pied. */
+  dansLesOngletsDuMail?: boolean;
 }) {
   const messageId = resource?.status === 'ready' ? resource.data.id : null;
   const [tone, setTone] = useState<EmailTone>('formal');
@@ -390,14 +394,18 @@ export function EmailMessageCanvas({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="border-b border-border px-5 py-4 pr-16">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-text-muted">
-          <Mail className="h-3.5 w-3.5" />
-          {/* B-614 : « Email connecté » écrit en dur face à « Aucun compte email connecté ». */}
-          {nouvelleRedaction ? 'Nouveau message' : 'Mail'}
-        </div>
-        <h2 className="mt-2 text-xl font-bold tracking-[-0.02em] text-text">Rédaction</h2>
-        <p className="mt-1 text-sm text-text-muted">
+      <div className={dansLesOngletsDuMail ? 'border-b border-border px-5 py-3' : 'border-b border-border px-5 py-4 pr-16'}>
+        {!dansLesOngletsDuMail && (
+          <>
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-text-muted">
+              <Mail className="h-3.5 w-3.5" />
+              {/* B-614 : « Email connecté » écrit en dur face à « Aucun compte email connecté ». */}
+              {nouvelleRedaction ? 'Nouveau message' : 'Mail'}
+            </div>
+            <h2 className="mt-2 text-xl font-bold tracking-[-0.02em] text-text">Rédaction</h2>
+          </>
+        )}
+        <p className={dansLesOngletsDuMail ? 'text-sm text-text-muted' : 'mt-1 text-sm text-text-muted'}>
           {nouvelleRedaction
             ? 'Ton brouillon reste ici : rien ne part tant que tu ne l’envoies pas depuis ta messagerie.'
             : 'Le message d’origine reste en lecture seule. Enregistrer un brouillon ne l’envoie pas.'}
@@ -609,16 +617,18 @@ export function EmailMessageCanvas({
             </div>
             {aucuneBoite && (
               <p className="mt-2 text-xs text-text-muted" data-testid="email-sans-boite">
-                Aucune boîte n’est branchée : le brouillon ne peut pas encore s’enregistrer. Ton texte reste ici ; branche Gmail ou IMAP depuis la vue Email.
+                Aucune boîte n’est branchée : le brouillon ne peut pas encore s’enregistrer. Ton texte reste ici ; branche Gmail ou IMAP depuis la vue Mail.
               </p>
             )}
           </section>
         </div>
       )}
 
-      <div className="border-t border-border bg-surface p-4">
-        <BoutonOuvrirLaVue vue="email" onOuvrir={onOpenClassic} />
-      </div>
+      {!dansLesOngletsDuMail && (
+        <div className="border-t border-border bg-surface p-4">
+          <BoutonOuvrirLaVue vue="email" onOuvrir={onOpenClassic} />
+        </div>
+      )}
     </div>
   );
 }

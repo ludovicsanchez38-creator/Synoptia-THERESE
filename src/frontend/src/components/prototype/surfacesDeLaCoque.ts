@@ -266,3 +266,10 @@ export function basculerAgrandi(etat: EtatDesSurfaces): EtatDesSurfaces {
   if (etat.droite === null) return etat;
   return { ...etat, agrandi: !etat.agrandi };
 }
+
+/** Q7 de Ludo (05/12) : les deux onglets du volet Mail, Rédaction et Boîte. */
+export type OngletDuMail = 'redaction' | 'boite';
+export const ONGLETS_DU_MAIL: readonly { id: OngletDuMail; libelle: string }[] = [
+  { id: 'redaction', libelle: 'Rédaction' },
+  { id: 'boite', libelle: 'Boîte' },
+];

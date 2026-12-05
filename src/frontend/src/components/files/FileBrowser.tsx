@@ -196,7 +196,8 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
       // properties of undefined (reading invoke) » (finding Codex 16/07). Hors
       // app native, on affiche un état clair au lieu de planter.
       if (!isTauri()) {
-        setError('Les fichiers locaux sont accessibles depuis l’application THÉRÈSE.');
+        // 0.90, lot 4 : un état, pas une erreur (l'alerte rouge disait une
+        // panne là où il n'y a qu'une limite du navigateur).
         setLoading(false);
         return;
       }
@@ -440,7 +441,11 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
 
       {/* File list */}
       <div className="flex-1 overflow-y-auto">
-        {!natif ? null : loading ? (
+        {!natif ? (
+          <EtatVide titre="Dans l’application seulement" className="flex flex-col items-center justify-center px-4 py-8">
+            Les fichiers locaux sont accessibles depuis l’application THÉRÈSE.
+          </EtatVide>
+        ) : loading ? (
           <div className="flex items-center justify-center h-32">
             <Spinner taille="zone" className="text-accent" />
           </div>

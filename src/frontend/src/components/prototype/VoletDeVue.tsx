@@ -23,6 +23,7 @@ import {
   LIBELLES_DES_ONGLETS_CLIENTS,
   LIBELLES_DU_VOLET,
   ONGLETS_CLIENTS,
+  ONGLETS_DU_MAIL,
   raccourciDuVolet,
   VUES_DU_VOLET,
   type OngletClients,
@@ -160,12 +161,15 @@ export function OngletsDuVolet<T extends string>({
   actif,
   idPanneau,
   onChoisir,
+  prefixeId = 'volet-onglet',
 }: {
   libelle: string;
   onglets: readonly OngletDuVolet<T>[];
   actif: T;
   idPanneau: string;
   onChoisir: (onglet: T) => void;
+  /** Deux rangées peuvent coexister (la Rédaction gardée, masquée) : des identifiants distincts. */
+  prefixeId?: string;
 }) {
   if (onglets.length < 2) return null;
   return (
@@ -176,7 +180,7 @@ export function OngletsDuVolet<T extends string>({
           return (
             <button
               key={o.id}
-              id={`volet-onglet-${o.id}`}
+              id={`${prefixeId}-${o.id}`}
               type="button"
               role="tab"
               aria-selected={choisi}
@@ -207,6 +211,7 @@ export function VoletDeVue({
   onBasculerAgrandi,
   onFermer,
   onOuvrirOrigineEcheance,
+  onRedaction,
 }: {
   vue: Exclude<VueDuVolet, 'board'>;
   agrandi: boolean;
@@ -217,11 +222,15 @@ export function VoletDeVue({
   onBasculerAgrandi: () => void;
   onFermer: () => void;
   onOuvrirOrigineEcheance?: OuvrirOrigineEcheance;
+  /** Q7 de Ludo (05/12) : le volet Mail a deux onglets, Rédaction et Boîte. */
+  onRedaction?: () => void;
 }) {
   const openNewContact = usePanelStore((state) => state.openNewContact);
   const openEditContact = usePanelStore((state) => state.openEditContact);
   const ongletsVisibles = ongletsClients ?? ONGLETS_CLIENTS;
-  const avecOnglets = vue === 'crm' && ongletsVisibles.length > 1;
+  const ongletsMail = vue === 'email' && onRedaction !== undefined;
+  const avecOnglets = (vue === 'crm' && ongletsVisibles.length > 1) || ongletsMail;
+  const ongletActif = ongletsMail ? 'boite' : ongletClients;
   return (
     <aside
       role="region"
@@ -239,7 +248,16 @@ export function VoletDeVue({
         onBasculerAgrandi={onBasculerAgrandi}
         onFermer={onFermer}
       />
-      {avecOnglets && (
+      {ongletsMail && (
+        <OngletsDuVolet
+          libelle="Mail"
+          onglets={ONGLETS_DU_MAIL}
+          actif="boite"
+          idPanneau="volet-de-vue-panneau"
+          onChoisir={(onglet) => { if (onglet === 'redaction') onRedaction?.(); }}
+        />
+      )}
+      {avecOnglets && !ongletsMail && (
         <OngletsDuVolet
           libelle="Clients"
           onglets={ongletsVisibles.map((id) => ({ id, libelle: LIBELLES_DES_ONGLETS_CLIENTS[id] }))}
@@ -251,7 +269,7 @@ export function VoletDeVue({
       <div
         id="volet-de-vue-panneau"
         role={avecOnglets ? 'tabpanel' : undefined}
-        aria-labelledby={avecOnglets ? `volet-onglet-${ongletClients}` : undefined}
+        aria-labelledby={avecOnglets ? `volet-onglet-${ongletActif}` : undefined}
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
         <DansLeVolet.Provider value>

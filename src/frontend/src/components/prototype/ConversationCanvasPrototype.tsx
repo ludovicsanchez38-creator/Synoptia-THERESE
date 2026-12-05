@@ -80,7 +80,7 @@ import {
 import { PrototypeChatSurface } from './PrototypeChatSurface';
 import { PrototypeUnifiedViewCanvas } from './PrototypeUnifiedViewCanvas';
 import { BarreLaterale, ICONE_DE_BARRE, type EntreeDeBarre } from './BarreLaterale';
-import { BoutonsDuVolet, EnTeteDuVolet, VoletDeVue } from './VoletDeVue';
+import { BoutonsDuVolet, EnTeteDuVolet, OngletsDuVolet, VoletDeVue } from './VoletDeVue';
 import {
   conversationOuverte,
   droiteOccupee,
@@ -109,6 +109,7 @@ import {
   ongletsClientsVisibles,
   ongletClientsDuCRM,
   ONGLET_DU_CRM,
+  ONGLETS_DU_MAIL,
   vueDuVoletVisible,
   type OngletClients,
   type VueDuVolet,
@@ -308,6 +309,7 @@ function ContextCanvas({
   onOpenBoardPanel,
   cadre,
   onOpenAtelierPanel,
+  masque = false,
 }: {
   scenario: Exclude<Scenario, 'today'>;
   /** Entrée 10 : « Écrire » ouvre une rédaction, pas une liste. */
@@ -367,8 +369,14 @@ function ContextCanvas({
   onOpenView: (view: Exclude<AppView, 'chat'>) => void;
   onOpenBoardPanel: () => void;
   /** 0.90 : le parcours s'affiche dans le cadre du volet de sa vue. */
-  cadre?: { vue: VueDuVolet; agrandi: boolean; pleinePage: boolean; onBasculerAgrandi: () => void };
+  cadre?: {
+    vue: VueDuVolet; agrandi: boolean; pleinePage: boolean; onBasculerAgrandi: () => void;
+    /** Q7 (05/12) : la Rédaction du Mail mène à la Boîte sans se perdre. */
+    onBoite?: () => void;
+  };
   onOpenAtelierPanel: () => void;
+  /** Q7 : la Rédaction gardée, masquée pendant la Boîte, n'isole rien et ne prend pas Échap. */
+  masque?: boolean;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const isPresent = useIsPresent();
@@ -378,12 +386,13 @@ function ContextCanvas({
   // et un réarmement au redimensionnement volerait Escape à une modale.
   const estCouvrant = usePanneauCouvrant();
   useDialogFocusTrap(dialogRef, {
-    active: isPresent,
+    active: isPresent && !masque,
     onEscape: onClose,
     isolateBackground: estCouvrant,
     piegeClavier: false,
   });
 
+  const ongletsDuMail = scenario === 'email' && cadre?.vue === 'email' && cadre.onBoite !== undefined;
   return (
     <motion.aside
       ref={dialogRef}
@@ -425,7 +434,22 @@ function ContextCanvas({
           <BoutonFermerLePanneau onClose={onClose} />
         </>
       )}
-      <div className={cadre ? 'relative min-h-0 flex-1 overflow-hidden' : 'contents'}>
+      {ongletsDuMail && (
+        <OngletsDuVolet
+          libelle="Mail"
+          prefixeId="redaction-onglet"
+          onglets={ONGLETS_DU_MAIL}
+          actif="redaction"
+          idPanneau="volet-redaction-panneau"
+          onChoisir={(onglet) => { if (onglet === 'boite') cadre?.onBoite?.(); }}
+        />
+      )}
+      <div
+        id={ongletsDuMail ? 'volet-redaction-panneau' : undefined}
+        role={ongletsDuMail ? 'tabpanel' : undefined}
+        aria-labelledby={ongletsDuMail ? 'redaction-onglet-redaction' : undefined}
+        className={cadre ? 'relative min-h-0 flex-1 overflow-hidden' : 'contents'}
+      >
       {scenario === 'email' ? (
         <EmailMessageCanvas
           resource={emailMessageResource}
@@ -435,6 +459,7 @@ function ContextCanvas({
           onGenerateDraft={onGenerateEmailDraft}
           onSaveDraft={onSaveEmailDraft}
           onOpenClassic={() => onOpenView('email')}
+          dansLesOngletsDuMail={ongletsDuMail}
         />
       ) : scenario === 'memory' ? (
         <ContactsMemoryCanvas
@@ -1033,6 +1058,15 @@ export function ConversationCanvasPrototype() {
   const vueDuVolet = voletAffiche(surfaces);
   const voletDuParcours = parcoursOuvert && scenario !== 'today' ? SCENARIO_VERS_VOLET[scenario] ?? null : null;
   const [ongletChoisi, setOngletClients] = useState<OngletClients>('pipeline');
+  // Q7 de Ludo (05/12) : deux onglets dans le volet Mail, Rédaction et Boîte.
+  // La Rédaction (le parcours Écrire) reste montée, masquée, quand on passe à
+  // la Boîte ou à une autre vue : le brouillon ne se perd plus en chemin.
+  const [redactionGardee, setRedactionGardee] = useState(false);
+  useEffect(() => {
+    if (scenario !== 'email') setRedactionGardee(false);
+    else if (parcoursOuvert) setRedactionGardee(true);
+  }, [scenario, parcoursOuvert]);
+  const redactionEnFond = scenario === 'email' && redactionGardee && !parcoursOuvert;
   // Modules masqués (Paramètres > Affichage) : un bouton du volet suit son
   // module, et l'onglet de Clients se rabat sur celui qui reste visible.
   const vuesDuVoletVisibles = useMemo(() => VUES_DU_VOLET.filter((vue) => vueDuVoletVisible(vue, modulesMasques)), [modulesMasques]);
@@ -1796,6 +1830,9 @@ export function ConversationCanvasPrototype() {
   }, []);
   const collapseScenarioPanel = useCallback(() => {
     if (scenario === 'today') return;
+    // Fermer la Rédaction (X, Échap, second appui sur Mail) la referme pour de
+    // bon, comme avant ; seul le passage à la Boîte ou à une autre vue la garde.
+    setRedactionGardee(false);
     setSurfaces(fermerLeParcours);
   }, [scenario]);
   const displayName = profile?.nickname?.trim() || profile?.display_name?.trim().split(/\s+/)[0] || null;
@@ -1824,6 +1861,23 @@ export function ConversationCanvasPrototype() {
     if (useActionsStoreDirect.getState().isPanelOpen) useActionsStoreDirect.getState().closePanel();
     if (useAtelierStoreDirect.getState().isOpen) useAtelierStoreDirect.getState().closePanel();
     return true;
+  }
+  /** Q7 : de la Rédaction à la Boîte ; la Rédaction reste montée, masquée. */
+  function passerALaBoite() {
+    setRedactionGardee(true);
+    if (!ouvrirLeVoletDe('email', undefined, null)) return;
+    declencheurDuVoletRef.current = null;
+    setTimeout(() => document.getElementById('volet-onglet-boite')?.focus(), 0);
+  }
+  /** Q7 : de la Boîte à la Rédaction, celle qui était en cours ou une nouvelle. */
+  function passerALaRedaction() {
+    if (sortieRetenueParUneSaisie(estDansLeVolet)) return;
+    if (!(scenario === 'email' && redactionGardee)) {
+      setScenario('email');
+      setRedactionLibre(true);
+    }
+    setSurfaces(ouvrirLeParcours);
+    setTimeout(() => document.getElementById('redaction-onglet-redaction')?.focus(), 0);
   }
   /** Le focus revient à ce qui avait ouvert le volet (B-816), sinon au champ. */
   function rendreLeFocusApresLeVolet() {
@@ -2389,6 +2443,84 @@ export function ConversationCanvasPrototype() {
     { entree: 'catalogue', libelle: 'Tout le catalogue', icone: <LayoutGrid className={ICONE_DE_BARRE} />, onClick: () => setCapabilityCenterOpen(true) },
   ];
 
+  // Q7 : le cadre de la Rédaction reste celui du Mail pendant qu'elle est masquée.
+  const vueDuCadre = voletDuParcours ?? (redactionEnFond ? 'email' : null);
+  const canevasDuParcours = scenario === 'today' ? null : (
+    <ContextCanvas
+                    masque={!parcoursOuvert}
+                    redactionLibre={redactionLibre}
+                    scenario={scenario}
+                    onClose={() => {
+                      collapseScenarioPanel();
+                    }}
+                    contactsResource={contactsResource}
+                    emailMessageResource={emailMessageResource}
+                    aucuneBoiteEmail={emailInboxResource.status === 'ready' && !emailInboxResource.data.currentAccount}
+                    meetingResource={meetingResource}
+                    meetingEventResource={meetingEventResource}
+                    meetingTarget={selectedMeetingTarget}
+                    invoiceResource={invoiceResource}
+                    invoiceDetailResource={invoiceDetailResource}
+                    boardResource={boardResource}
+                    boardDecisionResource={boardDecisionResource}
+                    boardRun={boardRun}
+                    boardTarget={selectedBoardTarget}
+                    atelierResource={atelierResource}
+                    atelierTaskResource={atelierTaskResource}
+                    atelierDiffResource={atelierDiffResource}
+                    atelierRun={atelierRun}
+                    atelierTarget={selectedAtelierTarget}
+                    atelierActionPending={atelierActionPending}
+                    selectedInvoiceId={selectedInvoiceId}
+                    selectedContactId={selectedContactId}
+                    demandeDeFiche={demandeDeFiche}
+                    onSelectContact={setSelectedContactId}
+                    onRetryContacts={() => void refreshContacts()}
+                    onRetryEmailMessage={() => void retryEmailMessage()}
+                    onGenerateEmailDraft={generateEmailDraft}
+                    onSaveEmailDraft={saveEmailDraft}
+                    onRetryMeeting={() => void refreshMeeting()}
+                    onRetryMeetingEvent={() => void retryMeetingEvent()}
+                    onCreateMeetingEvent={async (request) => {
+                      const created = await createMeetingEvent(request);
+                      setSelectedMeetingTarget(meetingEventKey(created));
+                      return created;
+                    }}
+                    onCreateMeetingNote={createMeetingNote}
+                    onEnsureMeetingCalendar={ensureMeetingCalendar}
+                    onRetryInvoices={() => void refreshInvoices()}
+                    onRetryInvoice={() => void retryInvoice()}
+                    onCreateDevisDraft={createDevisDraft}
+                    onCreateInvoiceContact={createInvoiceContact}
+                    onRetryBoard={() => void refreshBoard()}
+                    onRetryBoardDecision={() => void retryBoardDecision()}
+                    onStartBoard={startBoardDeliberation}
+                    onCancelBoard={cancelBoardDeliberation}
+                    onResetBoard={() => {
+                      resetBoardRun();
+                      setSelectedBoardTarget('new-board');
+                    }}
+                    onRetryAtelier={() => void refreshAtelier()}
+                    onRetryAtelierTask={() => void retryAtelierTask()}
+                    onStartAtelier={startAtelierMission}
+                    onCancelAtelier={cancelAtelierMission}
+                    onResetAtelier={() => {
+                      resetAtelierRun();
+                      setSelectedAtelierTarget('new-mission');
+                    }}
+                    onMutateAtelierTask={mutateAtelierTask}
+                    onOpenView={openEmbeddedView}
+                    onOpenBoardPanel={toggleBoardPanel}
+                    onOpenAtelierPanel={openAtelierPanel}
+                    cadre={vueDuCadre ? {
+                      vue: vueDuCadre,
+                      agrandi: surfaces.agrandi,
+                      pleinePage: panneauCouvrant,
+                      onBasculerAgrandi: () => setSurfaces(basculerAgrandi),
+                      onBoite: scenario === 'email' ? passerALaBoite : undefined,
+                    } : undefined}
+                  />
+  );
   return (
     <div
       className="h-screen w-screen overflow-hidden bg-bg text-text"
@@ -2961,6 +3093,7 @@ export function ConversationCanvasPrototype() {
                   onBasculerAgrandi={() => setSurfaces(basculerAgrandi)}
                   onFermer={fermerLeVoletDeVue}
                   onOuvrirOrigineEcheance={ouvrirOrigineEcheance}
+                  onRedaction={vueDuVolet === 'email' ? passerALaRedaction : undefined}
                 />
               ) : calculatorOpen ? (
                 <CalculatorWorkspaceCanvas
@@ -3000,81 +3133,17 @@ export function ConversationCanvasPrototype() {
                     openChat(prompt);
                   }}
                 />
-              ) : parcoursOuvert && scenario !== 'today' && (
-                <ContextCanvas
-                  redactionLibre={redactionLibre}
-                  scenario={scenario}
-                  onClose={() => {
-                    collapseScenarioPanel();
-                  }}
-                  contactsResource={contactsResource}
-                  emailMessageResource={emailMessageResource}
-                  aucuneBoiteEmail={emailInboxResource.status === 'ready' && !emailInboxResource.data.currentAccount}
-                  meetingResource={meetingResource}
-                  meetingEventResource={meetingEventResource}
-                  meetingTarget={selectedMeetingTarget}
-                  invoiceResource={invoiceResource}
-                  invoiceDetailResource={invoiceDetailResource}
-                  boardResource={boardResource}
-                  boardDecisionResource={boardDecisionResource}
-                  boardRun={boardRun}
-                  boardTarget={selectedBoardTarget}
-                  atelierResource={atelierResource}
-                  atelierTaskResource={atelierTaskResource}
-                  atelierDiffResource={atelierDiffResource}
-                  atelierRun={atelierRun}
-                  atelierTarget={selectedAtelierTarget}
-                  atelierActionPending={atelierActionPending}
-                  selectedInvoiceId={selectedInvoiceId}
-                  selectedContactId={selectedContactId}
-                  demandeDeFiche={demandeDeFiche}
-                  onSelectContact={setSelectedContactId}
-                  onRetryContacts={() => void refreshContacts()}
-                  onRetryEmailMessage={() => void retryEmailMessage()}
-                  onGenerateEmailDraft={generateEmailDraft}
-                  onSaveEmailDraft={saveEmailDraft}
-                  onRetryMeeting={() => void refreshMeeting()}
-                  onRetryMeetingEvent={() => void retryMeetingEvent()}
-                  onCreateMeetingEvent={async (request) => {
-                    const created = await createMeetingEvent(request);
-                    setSelectedMeetingTarget(meetingEventKey(created));
-                    return created;
-                  }}
-                  onCreateMeetingNote={createMeetingNote}
-                  onEnsureMeetingCalendar={ensureMeetingCalendar}
-                  onRetryInvoices={() => void refreshInvoices()}
-                  onRetryInvoice={() => void retryInvoice()}
-                  onCreateDevisDraft={createDevisDraft}
-                  onCreateInvoiceContact={createInvoiceContact}
-                  onRetryBoard={() => void refreshBoard()}
-                  onRetryBoardDecision={() => void retryBoardDecision()}
-                  onStartBoard={startBoardDeliberation}
-                  onCancelBoard={cancelBoardDeliberation}
-                  onResetBoard={() => {
-                    resetBoardRun();
-                    setSelectedBoardTarget('new-board');
-                  }}
-                  onRetryAtelier={() => void refreshAtelier()}
-                  onRetryAtelierTask={() => void retryAtelierTask()}
-                  onStartAtelier={startAtelierMission}
-                  onCancelAtelier={cancelAtelierMission}
-                  onResetAtelier={() => {
-                    resetAtelierRun();
-                    setSelectedAtelierTarget('new-mission');
-                  }}
-                  onMutateAtelierTask={mutateAtelierTask}
-                  onOpenView={openEmbeddedView}
-                  onOpenBoardPanel={toggleBoardPanel}
-                  onOpenAtelierPanel={openAtelierPanel}
-                  cadre={voletDuParcours ? {
-                    vue: voletDuParcours,
-                    agrandi: surfaces.agrandi,
-                    pleinePage: panneauCouvrant,
-                    onBasculerAgrandi: () => setSurfaces(basculerAgrandi),
-                  } : undefined}
-                />
-              )}
+              ) : parcoursOuvert && scenario !== 'today' && scenario !== 'email' && canevasDuParcours}
             </AnimatePresence>
+
+            {/* Q7 (05/12) : la Rédaction du Mail, hors de la chaîne pour garder
+                sa place dans l'arbre : masquée pendant la Boîte ou une autre
+                vue, elle revient avec son brouillon. */}
+            {scenario === 'email' && (parcoursOuvert || redactionEnFond) && (
+              <div hidden={!parcoursOuvert} className={parcoursOuvert ? 'contents' : undefined} data-redaction-gardee={parcoursOuvert ? undefined : ''}>
+                {canevasDuParcours}
+              </div>
+            )}
 
             {/* Le volet Décision : monté une fois, gardé masqué quand une
                 autre vue ou rien n'est affiché, pour que la question et une
