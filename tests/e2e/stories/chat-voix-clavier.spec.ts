@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { BACKEND_URL } from './helpers/backend';
+import { boutonDesConversations } from './helpers/surfaces';
 
 const date = '2026-12-02T08:00:00Z';
 const reponse = [
@@ -133,7 +134,8 @@ async function ouvrirChat(page: Page, baseURL: string, profil: string, voixInsta
   });
 
   await page.goto('/');
-  const conversations = page.getByRole('button', { name: 'Conversations', exact: true });
+  // 0.90 : le bouton du rail est devenu celui de la barre (helpers/surfaces).
+  const conversations = boutonDesConversations(page);
   await expect(conversations).toBeVisible({ timeout: 15000 });
   await page.keyboard.press('Control+b');
   await frapperJusqua(page, /^Suivi des pompes/);

@@ -14,9 +14,12 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { ouvrirLApplication, ouvrirLaSurface } from './helpers/surfaces';
 
+// 0.90 : Tâches reste une page de la colonne, avec son « Retour » d'en-tête ;
+// l'Agenda vit dans le volet, dont l'en-tête se ferme par « Fermer Agenda »
+// (« Retour : fermer Agenda » en pleine page). C'est la même sortie.
 const FORMULAIRES = [
-  { nom: 'tâche', modifie: 'tâche modifiée', vierge: 'tâche vierge', vue: 'tasks.open', bouton: /Nouvelle tâche/ },
-  { nom: 'rendez-vous', modifie: 'rendez-vous modifié', vierge: 'rendez-vous vierge', vue: 'calendar.open', bouton: /Nouveau rendez-vous/ },
+  { nom: 'tâche', modifie: 'tâche modifiée', vierge: 'tâche vierge', vue: 'tasks.open', bouton: /Nouvelle tâche/, retour: /^Retour à l’écran précédent$/ },
+  { nom: 'rendez-vous', modifie: 'rendez-vous modifié', vierge: 'rendez-vous vierge', vue: 'calendar.open', bouton: /Nouveau rendez-vous/, retour: /fermer Agenda$/i },
 ] as const;
 
 async function commencerUneSaisie(page: Page, vue: string, bouton: RegExp, texte: string) {
@@ -28,9 +31,9 @@ async function commencerUneSaisie(page: Page, vue: string, bouton: RegExp, texte
   return titre;
 }
 
-const SORTIES: Array<[string, (page: Page) => Promise<void>]> = [
+const SORTIES: Array<[string, (page: Page, retour: RegExp) => Promise<void>]> = [
   ['Échap', (page) => page.keyboard.press('Escape')],
-  ['le Retour d’en-tête de la vue', (page) => page.getByRole('button', { name: 'Retour à l’écran précédent' }).click()],
+  ['le Retour d’en-tête de la vue', (page, retour) => page.getByRole('button', { name: retour }).click()],
   ['le rail « Accueil »', (page) => page.getByRole('button', { name: 'Accueil', exact: true }).first().click()],
 ];
 
@@ -44,7 +47,7 @@ test.describe('Parcours 09 - Saisie protégée', () => {
       test(`${formulaire.modifie} : ${nomSortie} pose la question et garde la saisie`, async ({ page }) => {
         const texte = `Saisie ${formulaire.nom} ${nomSortie}`;
         const titre = await commencerUneSaisie(page, formulaire.vue, formulaire.bouton, texte);
-        await sortir(page);
+        await sortir(page, formulaire.retour);
         await expect(page.getByText(/Abandonner les modifications/)).toBeVisible({ timeout: 5000 });
         await expect(titre).toHaveValue(texte);
       });
@@ -66,7 +69,7 @@ test.describe('Parcours 09 - Saisie protégée', () => {
       await ouvrirLaSurface(page, formulaire.vue);
       await page.getByRole('button', { name: formulaire.bouton }).first().click();
       await expect(page.getByLabel(/Titre/).first()).toBeVisible({ timeout: 10000 });
-      await page.getByRole('button', { name: 'Retour à l’écran précédent' }).click();
+      await page.getByRole('button', { name: formulaire.retour }).click();
       await expect(page.getByText(/Abandonner les modifications/)).toHaveCount(0);
       await expect(page.getByLabel(/Titre/)).toHaveCount(0);
     });

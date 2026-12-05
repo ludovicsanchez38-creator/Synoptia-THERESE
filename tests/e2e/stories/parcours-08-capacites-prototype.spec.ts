@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { authentifierAmorcageNavigateur, BACKEND_URL } from './helpers/backend';
-import { ouvrirLaSurface, passerLaMiseEnRoute } from './helpers/surfaces';
+import { ouvrirLaSurface, ouvrirLeCatalogue, passerLaMiseEnRoute } from './helpers/surfaces';
 import { installReadOnlyShell, json } from './helpers/garde-lecture-seule';
 
 async function chooseCapability(page: Page, name: string) {
@@ -9,7 +9,9 @@ async function chooseCapability(page: Page, name: string) {
   // commentaire de la coque. Les treize tests de ce fichier cherchaient donc
   // un bouton disparu depuis plusieurs versions, et attendaient trente
   // secondes avant de renoncer.
-  await page.getByRole('button', { name: /plus d.outils/i }).click();
+  // 0.90 : « Plus d'outils » n'est plus dans un rail ; la même fenêtre
+  // s'ouvre par Outils, puis « Tout le catalogue » (helpers/surfaces).
+  await ouvrirLeCatalogue(page);
   // Lot 3 DA : le centre s'intitule « Capacités » (maquette tiroir).
   const dialog = page.getByRole('dialog', { name: 'Capacités' });
   await expect(dialog).toBeVisible();

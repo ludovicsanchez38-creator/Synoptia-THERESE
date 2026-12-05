@@ -126,7 +126,8 @@ test('n-B-060 : rédiger un e-mail et vérifier le poids des pièces jointes', a
   await ouvrirLaSurface(page, 'email.open');
 
   const panneau = page.getByTestId('email-panel');
-  await panneau.getByRole('button', { name: 'Nouveau', exact: true }).click();
+  // 0.90, lot 4 : un seul style de « Nouveau », qui dit ce qu'il crée.
+  await panneau.getByRole('button', { name: 'Nouveau message', exact: true }).click();
   await expect(panneau.getByRole('heading', { name: 'Nouveau message' })).toBeVisible();
   await expect(panneau.getByRole('button', { name: 'Envoyer', exact: true })).toBeEnabled();
   await expect(panneau.getByRole('button', { name: 'Sauvegarder brouillon' })).toBeEnabled();

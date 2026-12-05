@@ -166,7 +166,9 @@ for (const largeur of [375, 540, 1280]) {
       await route.fulfill({ json: reponses[pathname] ?? [], headers: { 'access-control-allow-origin': '*' } });
     });
     await page.goto('/?view=crm');
-    await expect(page.getByRole('heading', { name: 'Pipeline', exact: true })).toBeVisible({ timeout: 15000 });
+    // 0.90 : Clients s'ouvre dans le volet, sous un seul en-tête ; Pipeline y
+    // est le premier onglet de la rangée, plus un titre à part.
+    await expect(page.getByRole('tab', { name: 'Pipeline', selected: true })).toBeVisible({ timeout: 15000 });
 
     const barre = page.getByRole('banner');
     const marque = barre.getByText('THÉRÈSE', { exact: true });
@@ -194,8 +196,11 @@ for (const largeur of [375, 540, 1280]) {
       `Marque ${JSON.stringify(boiteMarque)} et pastille ${JSON.stringify(boitePastille)}`,
     ).toBe(true);
     expect(espace.occupe, 'Le libellé et l’icône du moteur tiennent dans la pastille').toBeLessThanOrEqual(espace.visible);
-    await expect(barre.getByRole('button', { name: 'Contrôle des données' })).toBeInViewport({ ratio: 1 });
-    await expect(barre.getByRole('button', { name: /^Travaux/ })).toBeInViewport({ ratio: 1 });
+    // 0.90 : Travaux et Contrôle des données ont quitté l'en-tête pour le bas
+    // de la barre de gauche (choix de Ludo du 05/12) ; ils restent visibles.
+    const navigation = page.getByRole('navigation', { name: 'Navigation principale' });
+    await expect(navigation.getByRole('button', { name: 'Contrôle des données' })).toBeInViewport({ ratio: 1 });
+    await expect(navigation.getByRole('button', { name: /^Travaux/ })).toBeInViewport({ ratio: 1 });
     await expect(recherche).toBeInViewport({ ratio: 1 });
     await recherche.click();
     await expect(page.getByRole('dialog', { name: /recherch/i })).toBeVisible();

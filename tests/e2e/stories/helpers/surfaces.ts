@@ -86,6 +86,31 @@ export async function ouvrirLaSurface(page: Page, action: ActionDeSurface): Prom
   }, action);
 }
 
+/**
+ * 0.90 : ouvrir l'ancien « Plus d'outils ».
+ *
+ * Le rail et son bouton « Plus d'outils » ont laissé la place à une barre de
+ * gauche (choix de Ludo du 05/12) : la fenêtre des capacités s'ouvre par la
+ * rubrique Outils, repliée par défaut, puis « Tout le catalogue » (Q1). Même
+ * fenêtre, même titre « Capacités » : seul le chemin change.
+ */
+export async function ouvrirLeCatalogue(page: Page): Promise<void> {
+  const outils = page.locator('[data-entree="groupe:outils"]');
+  await outils.waitFor({ state: 'visible', timeout: 15000 });
+  if ((await outils.getAttribute('aria-expanded')) !== 'true') await outils.click();
+  await page.getByRole('button', { name: 'Tout le catalogue', exact: true }).click();
+}
+
+/**
+ * 0.90 : le bouton qui ouvre le tiroir des conversations. Barre dépliée :
+ * « Tout voir les conversations », au-dessus des Récents ; barre repliée
+ * (fenêtre étroite, pleine page, ou choix de la personne) : « Conversations ».
+ * Il remplace le bouton « Conversations » du rail de la 0.89.
+ */
+export function boutonDesConversations(page: Page) {
+  return page.getByRole('button', { name: /^(Conversations|Tout voir les conversations)$/ });
+}
+
 /** Fermer la surface du dessus, comme le ferait Échap. */
 export async function fermerLaSurface(page: Page): Promise<void> {
   await page.keyboard.press('Escape');

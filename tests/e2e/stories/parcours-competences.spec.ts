@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { authentifierAmorcageNavigateur, BACKEND_URL, lireJetonPriveBackend } from './helpers/backend';
-import { passerLaMiseEnRoute } from './helpers/surfaces';
+import { ouvrirLeCatalogue, passerLaMiseEnRoute } from './helpers/surfaces';
 
 async function ouvrirLesCompetences(page: Page) {
-  await page.getByRole('button', { name: 'Plus d’outils' }).click();
+  // 0.90 : la fenêtre des capacités s'ouvre par Outils, « Tout le catalogue ».
+  await ouvrirLeCatalogue(page);
   const capacites = page.getByRole('dialog', { name: 'Capacités' });
   await capacites.getByLabel('Rechercher une capacité').fill('compétences');
   await capacites.getByRole('button', { name: /^Compétences/ }).click();
@@ -80,7 +81,9 @@ test('q4 et q5 : registre livré et brouillon de relance modifiable hors ligne',
   await expect(page.getByRole('dialog', { name: 'Préparer un document PDF' })).toContainText('Programme de la visite');
   expect(requetesHorsInterface.filter((chemin) => /\/api\/(chat|email|skills)/.test(chemin))).toEqual([]);
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Plus d’outils' })).toBeFocused();
+  // 0.90 : le focus revient à ce qui avait ouvert le catalogue, « Tout le
+  // catalogue » dans les Outils de la barre (l'ancien « Plus d'outils »).
+  await expect(page.getByRole('button', { name: 'Tout le catalogue', exact: true })).toBeFocused();
 });
 
 test('en fenêtre basse, un exemple commence par sa situation puis rend le focus à sa fiche', async ({ page }) => {
