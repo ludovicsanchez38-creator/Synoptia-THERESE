@@ -172,7 +172,11 @@ describe('lot 9, garde 1 : la coque bascule à 1024 px, plus à 640', () => {
     expect(screen.getByTestId('settings-hidden-tabs')).toHaveTextContent(
       'Masquées ici : Agents, Avancé.',
     );
-    expect(screen.getByRole('tab', { name: 'Connecteurs' })).toBeVisible();
+    // La modale entre en fondu (motion, opacité de 0 à 1) : toBeVisible lu
+    // tout de suite échouait sous charge, avant la première image. On attend
+    // la fin du fondu ; l'onglet doit toujours finir visible.
+    const connecteurs = await screen.findByRole('tab', { name: 'Connecteurs' });
+    await waitFor(() => expect(connecteurs).toBeVisible());
   });
 });
 
