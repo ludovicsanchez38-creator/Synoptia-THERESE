@@ -79,6 +79,19 @@ describe('P-135 : Cette semaine', () => {
     expect(within(section).getByText(/L’encaissé n’a pas pu être lu/)).toBeInTheDocument();
   });
 
+  it('lot 6 (0.90) : une réponse mal formée est dite illisible, sans faire tomber l’écran', async () => {
+    apiMocks.fetchSemaineDashboard.mockResolvedValue([]);
+    const { unmount } = render(<CetteSemaine onOpenContact={vi.fn()} onOpenTasks={vi.fn()} />);
+    const section = await screen.findByRole('region', { name: 'Cette semaine' });
+    expect(within(section).getByText('La semaine n’a pas pu être lue.')).toBeInTheDocument();
+    unmount();
+
+    // Un champ manquant prend sa valeur vide : la semaine reste lisible.
+    apiMocks.fetchSemaineDashboard.mockResolvedValue({ date: '2026-12-05', mois: '2026-12', a_venir: [] });
+    render(<CetteSemaine onOpenContact={vi.fn()} onOpenTasks={vi.fn()} />);
+    expect(await screen.findByText('Rien de daté dans les sept prochains jours.')).toBeInTheDocument();
+  });
+
   it('l’Accueil porte la section, sous le brief', async () => {
     window.history.replaceState({}, '', '/?interface=conversation-canvas');
     useNavigationStore.setState({ activeView: null, history: [] } as never);

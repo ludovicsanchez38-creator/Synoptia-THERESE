@@ -38,6 +38,28 @@ function montant(valeur: number, devise: string): string {
   }
 }
 
+/**
+ * 0.90, lot 6 : en 0.90 l'accueil reste affiché à côté du volet. Une réponse
+ * qui n'a pas la forme attendue (champ absent, liste à la place d'un objet)
+ * faisait tomber toute l'application sur `Object.entries` ; elle est
+ * maintenant dite illisible, et un champ manquant prend sa valeur vide.
+ * Trouvé par l'essai de bout en bout `parcours-06-navigation`.
+ */
+function semaineLisible(brut: unknown): SemaineDashboard | null {
+  if (!brut || typeof brut !== 'object' || Array.isArray(brut)) return null;
+  const d = brut as Partial<SemaineDashboard>;
+  const objet = (v: unknown): Record<string, number> =>
+    v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, number>) : {};
+  return {
+    date: typeof d.date === 'string' ? d.date : '',
+    mois: typeof d.mois === 'string' ? d.mois : '',
+    a_venir: Array.isArray(d.a_venir) ? d.a_venir : [],
+    encaisse_du_mois: objet(d.encaisse_du_mois),
+    prospects_par_etape: objet(d.prospects_par_etape),
+    indisponibles: Array.isArray(d.indisponibles) ? d.indisponibles : [],
+  };
+}
+
 export function CetteSemaine({
   onOpenContact,
   onOpenTasks,
@@ -56,7 +78,12 @@ export function CetteSemaine({
   useEffect(() => {
     let vivant = true;
     fetchSemaineDashboard()
-      .then((donnees) => { if (vivant) setSemaine(donnees); })
+      .then((donnees) => {
+        if (!vivant) return;
+        const lisible = semaineLisible(donnees);
+        if (lisible) setSemaine(lisible);
+        else setIllisible(true);
+      })
       .catch(() => { if (vivant) setIllisible(true); });
     return () => { vivant = false; };
   }, []);
