@@ -20,6 +20,8 @@ export type LieuDEntree =
   | 'barre'
   /** la rubrique Outils de la barre (`data-entree`) */
   | 'outils'
+  /** le groupe Connecteurs, dans les rubriques de la barre (Q2 du 05/12) */
+  | 'connecteurs'
   /** un des cinq boutons du volet (`data-entree="volet:<vue>"`) */
   | 'volet'
   /** un verbe de l'établi, au bord du composeur (`data-entree="etabli:<id>"`) */
@@ -62,12 +64,21 @@ export const ACTIONS_089 = [
  */
 export const CAPACITES_DES_OUTILS = [
   'attention', 'deliverables', 'calculators', 'images', 'voice', 'prompts-variables', 'actions', 'agents',
-  'office', 'web-research', 'legal', 'connecter-agenda', 'connecter-outlook', 'connecter-gmail', 'connecter-odoo',
+  'office', 'web-research', 'legal',
+] as const;
+
+/**
+ * Q2 de Ludo (05/12) : les quatre connexions vivent sous Connecteurs, dans
+ * les rubriques de la barre (groupe replié), et plus dans les Outils.
+ */
+export const CAPACITES_DES_CONNECTEURS = [
+  'connecter-agenda', 'connecter-outlook', 'connecter-gmail', 'connecter-odoo',
 ] as const;
 
 const palette: PointDEntree = { lieu: 'palette' };
 const barre = (entree: string): PointDEntree => ({ lieu: 'barre', entree });
 const outils = (entree: string): PointDEntree => ({ lieu: 'outils', entree });
+const connecteurs = (entree: string): PointDEntree => ({ lieu: 'connecteurs', entree });
 const volet = (vue: string): PointDEntree => ({ lieu: 'volet', entree: `volet:${vue}` });
 const etabli = (id: string): PointDEntree => ({ lieu: 'etabli', entree: `etabli:${id}` });
 const raccourci = (touches: string): PointDEntree => ({ lieu: 'raccourci', touches });
@@ -78,14 +89,14 @@ export const ENTREES_DES_CAPACITES: Record<(typeof CAPACITES_089)[number], Point
   'daily-brief': [barre('home.open'), palette],
   email: [etabli('email'), volet('email'), palette],
   calendar: [etabli('meeting'), volet('calendar'), palette],
-  'connecter-agenda': [outils('connecter-agenda'), palette],
-  'connecter-outlook': [outils('connecter-outlook'), palette],
-  'connecter-gmail': [outils('connecter-gmail'), palette],
+  'connecter-agenda': [connecteurs('connecter-agenda'), palette],
+  'connecter-outlook': [connecteurs('connecter-outlook'), palette],
+  'connecter-gmail': [connecteurs('connecter-gmail'), palette],
   tasks: [barre('tasks'), raccourci('Ctrl+T'), palette],
   attention: [outils('attention'), palette],
   'contacts-memory': [etabli('memory'), volet('crm'), palette],
   crm: [volet('crm'), raccourci('Ctrl+P'), palette],
-  'connecter-odoo': [outils('connecter-odoo'), palette],
+  'connecter-odoo': [connecteurs('connecter-odoo'), palette],
   projects: [barre('projects'), palette],
   billing: [etabli('invoice'), barre('invoices.open'), raccourci('Ctrl+I'), palette],
   deliverables: [outils('deliverables'), palette],

@@ -11,21 +11,44 @@
 
 type Garde = () => boolean;
 
-const gardes: Garde[] = [];
+interface Inscription {
+  garde: Garde;
+  /** Où vit le formulaire ; inconnu = il compte partout. */
+  racine?: () => Element | null;
+}
 
-/** Inscrit un formulaire ; la garde rend vrai si elle retient la sortie. */
-export function inscrireSaisieEnCours(garde: Garde): () => void {
-  gardes.push(garde);
+const gardes: Inscription[] = [];
+
+/**
+ * Inscrit un formulaire ; la garde rend vrai si elle retient la sortie.
+ * `racine` dit où il vit, pour qu'une sortie qui ne le démonte pas ne
+ * l'interroge pas (THÉRÈSE 0.90, Q8 de Ludo : seul le volet compte quand on
+ * change la vue du volet).
+ */
+export function inscrireSaisieEnCours(garde: Garde, racine?: () => Element | null): () => void {
+  const inscription: Inscription = { garde, racine };
+  gardes.push(inscription);
   return () => {
-    const i = gardes.lastIndexOf(garde);
+    const i = gardes.lastIndexOf(inscription);
     if (i !== -1) gardes.splice(i, 1);
   };
 }
 
-/** Vrai si un formulaire retient la sortie, par exemple pour confirmer un abandon. */
-export function sortieRetenueParUneSaisie(): boolean {
+/**
+ * Vrai si un formulaire retient la sortie, par exemple pour confirmer un
+ * abandon. Avec `dansLaZone`, seules les saisies de cette zone sont
+ * interrogées ; une saisie dont la place est inconnue l'est toujours (une
+ * modale de saisie, par exemple : mieux vaut une question de trop qu'une
+ * saisie perdue).
+ */
+export function sortieRetenueParUneSaisie(dansLaZone?: (racine: Element) => boolean): boolean {
   for (let i = gardes.length - 1; i >= 0; i -= 1) {
-    if (gardes[i]()) return true;
+    const { garde, racine } = gardes[i];
+    if (dansLaZone) {
+      const ou = racine?.() ?? null;
+      if (ou && !dansLaZone(ou)) continue;
+    }
+    if (garde()) return true;
   }
   return false;
 }

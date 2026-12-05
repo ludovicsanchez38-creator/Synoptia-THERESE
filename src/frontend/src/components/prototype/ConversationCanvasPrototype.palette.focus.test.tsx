@@ -27,6 +27,7 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { deplierLesRubriques } from '../../test/barreDeLaCoque';
 
 /** Même dérivation que `useKeyboardShortcuts` : ⌘ sur Mac, Ctrl ailleurs. */
 const MODIFICATEUR = navigator.platform.toUpperCase().includes('MAC')
@@ -56,6 +57,7 @@ function actif(): string {
  * déclencheur.
  */
 function railProjets(): HTMLElement {
+  deplierLesRubriques(); // Q10 (05/12) : rubriques repliées par défaut.
   return screen.getByRole('button', { name: 'Projets' });
 }
 

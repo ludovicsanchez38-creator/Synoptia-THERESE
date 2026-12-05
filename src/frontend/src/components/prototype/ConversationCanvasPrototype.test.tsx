@@ -6,6 +6,7 @@ import { usePanelStore } from '../../stores/panelStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { runAction } from '../../lib/actionRegistry';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { deplierLesRubriques } from '../../test/barreDeLaCoque';
 
 const voiceHarness = vi.hoisted(() => ({
   onTranscript: null as ((text: string) => void) | null,
@@ -471,6 +472,7 @@ describe('ConversationCanvasPrototype - recette UI 16/07', () => {
 
     it('reflète dans le store une vue ouverte depuis la coque', async () => {
       render(<ConversationCanvasPrototype />);
+      deplierLesRubriques(); // Q10 (05/12) : rubriques repliées par défaut.
 
       await act(async () => {
         screen.getByLabelText('Projets').click();

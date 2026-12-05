@@ -24,6 +24,7 @@ import { usePanelStore } from '../../stores/panelStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { deplierLesRubriques } from '../../test/barreDeLaCoque';
 
 vi.mock('../../services/api/voice', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -64,6 +65,7 @@ describe('Le retour est déterministe', () => {
     render(<ConversationCanvasPrototype />);
     expect(ecranAffiche()).toBe('accueil');
 
+    deplierLesRubriques(); // Q10 (05/12) : rubriques repliées par défaut.
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Projets' }));
     });
@@ -104,6 +106,7 @@ describe('Le retour est déterministe', () => {
   it('l’historique reflète l’écran affiché, jamais un écran fantôme', async () => {
     render(<ConversationCanvasPrototype />);
 
+    deplierLesRubriques(); // Q10 (05/12) : rubriques repliées par défaut.
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Projets' }));
     });

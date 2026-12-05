@@ -14,6 +14,7 @@ import { usePanelStore } from '../../stores/panelStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { deplierLesRubriques } from '../../test/barreDeLaCoque';
 
 vi.mock('../../services/api/voice', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -55,6 +56,7 @@ describe('B-1370 : choisir une conversation pose le focus dans le champ de messa
   ])('%s', async (_cas, ecran) => {
     render(<ConversationCanvasPrototype />);
     if (ecran) {
+      deplierLesRubriques(); // Q10 (05/12) : rubriques repliées par défaut.
       await act(async () => { fireEvent.click(rail(ecran)); });
       await screen.findByRole('heading', { name: ecran });
     }
@@ -72,6 +74,7 @@ describe('B-1370 : choisir une conversation pose le focus dans le champ de messa
 
   it('P-124 : « Nouvelle conversation » du rail pose le focus dans le champ', async () => {
     render(<ConversationCanvasPrototype />);
+    deplierLesRubriques(); // Q10 (05/12) : rubriques repliées par défaut.
     await act(async () => { fireEvent.click(rail('Projets')); });
     await screen.findByRole('heading', { name: 'Projets' });
 

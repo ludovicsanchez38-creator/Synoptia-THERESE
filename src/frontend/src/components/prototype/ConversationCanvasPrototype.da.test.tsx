@@ -20,6 +20,7 @@ import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
 import { Ligne } from '../ui/Ligne';
+import { deplierLesRubriques } from '../../test/barreDeLaCoque';
 
 vi.mock('../../services/api/voice', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -91,6 +92,8 @@ describe('La coque prend la forme de la DA', () => {
     });
     expect(screen.getByRole('button', { name: 'Accueil' })).toHaveAttribute('aria-current', 'page');
 
+    // Q10 (05/12) : les rubriques sont repliées par défaut.
+    deplierLesRubriques();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Projets' }));
     });

@@ -4,10 +4,12 @@
  * Elle remplace le rail de 56 px de la 0.89 (choix q3, q5, q6 de la carte 04
  * et q1, q4 de la carte 05 de Ludo, 05/12/2026) :
  * - en haut : Nouvelle conversation et Accueil ;
- * - les rubriques (Projets à Connecteurs), qui se replient en un groupe quand
- *   la hauteur manque ;
+ * - les rubriques (Projets à Connecteurs), repliées par défaut en un groupe
+ *   comme Outils (Q10 de Ludo, 05/12) ; Connecteurs y est lui-même un groupe,
+ *   qui porte les quatre connexions venues des Outils (Q2) ;
  * - la rubrique « Outils », repliée par défaut : les cartes de l'ancien
- *   « Plus d'outils » qui n'ont pas d'autre place ;
+ *   « Plus d'outils » qui n'ont pas d'autre place (onze, plus « Tout le
+ *   catalogue » en bas, Q1 et Q2) ;
  * - les fils récents, épinglés en tête, avec leur date et leurs actions
  *   (épingler, renommer, exporter, supprimer) ;
  * - en bas : Travaux, Contrôle des données, Aide, Paramètres, profil.
@@ -27,6 +29,7 @@ import {
   ChevronRight,
   FileDown,
   History,
+  Layers,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -47,6 +50,7 @@ import {
   renameConversation as renommerAuMoteur,
 } from '../../services/api/chat';
 import { pushEscapeHandler } from '../../lib/escapeStack';
+import { ConversationEphemereError, assurerConversationPersistee } from '../../lib/rattachementConversation';
 import { useDemoMask } from '../../hooks/useDemoMask';
 import { TraitementsIndicator } from '../traitements/TraitementsIndicator';
 import { Aide } from '../Aide';
@@ -60,26 +64,11 @@ export interface EntreeDeBarre {
   icone: ReactNode;
   actif?: boolean;
   onClick: () => void;
+  /** Un sous-groupe (Connecteurs, Q2) : ses entrées s'ouvrent sous lui. */
+  enfants?: EntreeDeBarre[];
 }
 
 export const ICONE_DE_BARRE = 'h-[17px] w-[17px]';
-
-/** Hauteur sous laquelle les rubriques se replient en un groupe (q4). */
-export const HAUTEUR_DES_RUBRIQUES = 860;
-
-function useHauteurBasse(): boolean {
-  const requete = `(max-height: ${HAUTEUR_DES_RUBRIQUES - 1}px)`;
-  const [basse, setBasse] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia(requete).matches);
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia(requete);
-    const suivre = () => setBasse(mq.matches);
-    suivre();
-    mq.addEventListener?.('change', suivre);
-    return () => mq.removeEventListener?.('change', suivre);
-  }, [requete]);
-  return basse;
-}
 
 function Ligne({ entree, repliee }: { entree: EntreeDeBarre; repliee: boolean }) {
   return (
@@ -124,6 +113,10 @@ function Groupe({
   const listeRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const idListe = `barre-groupe-${id}`;
+  // Replié, le groupe dit qu'il contient l'écran affiché (Q10 : les
+  // rubriques sont repliées par défaut, la page ouverte reste repérable).
+  const contientLActif = entrees.some((e) => e.actif || e.enfants?.some((c) => c.actif));
+  const lignes = entrees.reduce((n, e) => n + 1 + (e.enfants?.length ?? 0), 0);
 
   // Un groupe ouvert ne devient pas une liste flottante parce que la barre se
   // replie (seule, quand la droite couvre la colonne) : il se referme.
@@ -138,7 +131,7 @@ function Groupe({
   useEffect(() => {
     if (!flottant) return;
     const rect = boutonRef.current?.getBoundingClientRect();
-    if (rect) setPosition({ top: Math.max(8, Math.min(rect.top, window.innerHeight - 40 - entrees.length * 32)), left: rect.right + 8 });
+    if (rect) setPosition({ top: Math.max(8, Math.min(rect.top, window.innerHeight - 40 - lignes * 32)), left: rect.right + 8 });
     const retirer = pushEscapeHandler(() => {
       setOuvert(false);
       boutonRef.current?.focus();
@@ -154,7 +147,7 @@ function Groupe({
       retirer();
       document.removeEventListener('mousedown', clicAilleurs);
     };
-  }, [flottant, entrees.length]);
+  }, [flottant, lignes]);
 
   if (entrees.length === 0) return null;
   const choisir = (entree: EntreeDeBarre) => {
@@ -175,7 +168,7 @@ function Groupe({
         data-entree={`groupe:${id}`}
         className={`flex h-8 shrink-0 items-center gap-2.5 rounded-sm text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
           repliee ? 'w-10 justify-center' : 'w-full px-2.5 text-left'
-        } ${ouvert ? 'text-text' : 'text-text-muted'} hover:bg-surface-2 hover:text-text`}
+        } ${ouvert ? 'text-text' : contientLActif ? 'font-semibold text-accent' : 'text-text-muted'} hover:bg-surface-2 hover:text-text`}
       >
         <span className="grid h-[18px] w-[18px] shrink-0 place-items-center" aria-hidden="true">{icone}</span>
         {!repliee && (
@@ -187,7 +180,9 @@ function Groupe({
       </button>
       {ouvert && !repliee && (
         <div id={idListe} role="group" aria-label={libelle} className="ml-3 flex flex-col gap-0.5 border-l border-border pl-1.5">
-          {entrees.map((e) => <Ligne key={e.entree} entree={e} repliee={false} />)}
+          {entrees.map((e) => (e.enfants
+            ? <Groupe key={e.entree} id={e.entree} libelle={e.libelle} icone={e.icone} entrees={e.enfants} repliee={false} />
+            : <Ligne key={e.entree} entree={e} repliee={false} />))}
         </div>
       )}
       {flottant && position && createPortal(
@@ -201,9 +196,21 @@ function Groupe({
           className={`fixed ${Z_LAYER.SIDEBAR} flex max-h-[calc(100dvh-16px)] w-64 flex-col gap-0.5 overflow-y-auto rounded-md border border-border bg-surface p-1.5 shadow-lg`}
         >
           <p className="px-2.5 pb-1 pt-0.5 text-xs font-semibold text-text-muted">{libelle}</p>
-          {entrees.map((e) => (
+          {entrees.map((e) => (e.enfants ? (
+            // Un sous-groupe flotte déplié sous son nom : une seule couche ouverte.
+            e.enfants.length > 0 && (
+              <div key={e.entree} role="group" aria-label={e.libelle} className="flex flex-col gap-0.5">
+                <p className="px-2.5 pb-0.5 pt-1 text-xs font-semibold text-text-muted">{e.libelle}</p>
+                <div className="ml-3 flex flex-col gap-0.5 border-l border-border pl-1.5">
+                  {e.enfants.map((c) => (
+                    <Ligne key={c.entree} entree={{ ...c, onClick: () => choisir(c) }} repliee={false} />
+                  ))}
+                </div>
+              </div>
+            )
+          ) : (
             <Ligne key={e.entree} entree={{ ...e, onClick: () => choisir(e) }} repliee={false} />
-          ))}
+          )))}
         </div>,
         document.body,
       )}
@@ -279,12 +286,16 @@ function FilDeLaBarre({
     if (!nouveau || nouveau === conversation.title) { setTitre(conversation.title); return; }
     const precedent = conversation.title;
     renommerLocal(conversation.id, nouveau);
-    if (!conversation.synced) return;
+    // Q4 de Ludo (05/12) : renommer enregistre d'abord la conversation.
+    let id = conversation.id;
     try {
-      await renommerAuMoteur(conversation.id, nouveau);
+      id = await assurerConversationPersistee(conversation.id);
+      await renommerAuMoteur(id, nouveau);
       onErreur(null);
-    } catch {
-      renommerLocal(conversation.id, precedent);
+    } catch (erreur) {
+      // Une conversation éphémère ne s'enregistre jamais : le titre reste local.
+      if (erreur instanceof ConversationEphemereError) return;
+      renommerLocal(id, precedent);
       onErreur('Le renommage n’a pas pu être enregistré.');
     }
   }
@@ -294,13 +305,17 @@ function FilDeLaBarre({
     const precedent = conversation.pinnedAt ?? null;
     const epingler = !precedent;
     epinglerLocal(conversation.id, epingler ? new Date().toISOString() : null);
-    if (!conversation.synced) return;
+    // Q4 de Ludo (05/12) : épingler enregistre d'abord la conversation.
+    let id = conversation.id;
     try {
-      const reponse = await epinglerAuMoteur(conversation.id, epingler);
-      epinglerLocal(conversation.id, reponse.pinned_at ?? null);
+      id = await assurerConversationPersistee(conversation.id);
+      const reponse = await epinglerAuMoteur(id, epingler);
+      epinglerLocal(id, reponse.pinned_at ?? null);
       onErreur(null);
-    } catch {
-      epinglerLocal(conversation.id, precedent);
+    } catch (erreur) {
+      // Une conversation éphémère ne s'enregistre jamais : l'épingle reste locale.
+      if (erreur instanceof ConversationEphemereError) return;
+      epinglerLocal(id, precedent);
       onErreur(epingler ? 'La conversation n’a pas pu être épinglée.' : 'La conversation n’a pas pu être désépinglée.');
     }
   }
@@ -461,8 +476,8 @@ export function BarreLaterale({
   const courante = useChatStore((s) => s.currentConversationId);
   const fils = useMemo(() => trierLesFils(conversations).slice(0, FILS_AFFICHES), [conversations]);
   const [erreur, setErreur] = useState<string | null>(null);
-  const hauteurBasse = useHauteurBasse();
-  const iconeRubriques = rubriques[0]?.icone ?? null;
+  // Une icône à lui : celle de Projets aurait fait croire à deux Projets.
+  const iconeRubriques = <Layers className={ICONE_DE_BARRE} />;
 
   const libelleProfil = bas.etatDuProfil === 'loading'
     ? 'Chargement du profil…'
@@ -499,11 +514,8 @@ export function BarreLaterale({
 
       {/* Le milieu défile quand la fenêtre est basse ; le haut et le bas restent. */}
       <div className={`mt-2 flex min-h-0 w-full flex-1 flex-col gap-0.5 overflow-y-auto border-t border-border pt-2 ${repliee ? 'items-center' : ''}`}>
-        {hauteurBasse ? (
-          <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} />
-        ) : (
-          rubriques.map((e) => <Ligne key={e.entree} entree={e} repliee={repliee} />)
-        )}
+        {/* Q10 de Ludo (05/12) : les rubriques sont repliées par défaut, comme Outils. */}
+        <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} />
         <Groupe id="outils" libelle="Outils" icone={outils[0]?.icone ?? null} entrees={outils} repliee={repliee} />
 
         {repliee ? (

@@ -76,14 +76,19 @@ export function useAbandonDeSaisie({
 
   // B-978 : les autres sorties de la vue (Retour d'en-tête, rail, palette)
   // consultent ce registre avant de démonter le formulaire.
+  // 0.90 (Q8) : le formulaire dit où il vit ; changer la vue du volet
+  // n'interroge plus une saisie de la colonne, restée montée.
   useEffect(
     () =>
-      inscrireSaisieEnCours(() => {
-        if (etat.current.sortieSuspendue) return true;
-        if (!etat.current.modifie) return false;
-        setAbandonDemande(true);
-        return true;
-      }),
+      inscrireSaisieEnCours(
+        () => {
+          if (etat.current.sortieSuspendue) return true;
+          if (!etat.current.modifie) return false;
+          setAbandonDemande(true);
+          return true;
+        },
+        () => racineSaisie.current,
+      ),
     [],
   );
 

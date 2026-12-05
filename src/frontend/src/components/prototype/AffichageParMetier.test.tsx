@@ -6,7 +6,7 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { AccessibilityTab } from '../settings/AccessibilityTab';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
-import { ouvrirLeCatalogue } from '../../test/barreDeLaCoque';
+import { ouvrirLeCatalogue, deplierLesRubriques } from '../../test/barreDeLaCoque';
 
 function casesDesModules() {
   return within(screen.getByRole('group', { name: 'Modules affichés' }));
@@ -31,6 +31,7 @@ describe('Affichage par métier', () => {
   it('masque un module dans l’accueil et les suggestions, mais permet de le retrouver et de l’ouvrir', async () => {
     const accueil = await monterAccueil();
     const rail = within(screen.getByRole('navigation', { name: 'Navigation principale' }));
+    deplierLesRubriques(); // Q10 (05/12) : rubriques repliées par défaut.
     expect(rail.getByRole('button', { name: 'Projets' })).toBeVisible();
 
     const reglages = render(<AccessibilityTab />);

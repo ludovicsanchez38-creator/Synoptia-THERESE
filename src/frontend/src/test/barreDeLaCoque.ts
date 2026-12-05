@@ -7,11 +7,32 @@
  */
 import { fireEvent, screen } from '@testing-library/react';
 
+function deplier(id: string, nom: string): void {
+  const groupe = document.querySelector<HTMLButtonElement>(`[data-entree="groupe:${id}"]`);
+  if (!groupe) throw new Error(`${nom} introuvable dans la barre de gauche`);
+  if (groupe.getAttribute('aria-expanded') !== 'true') fireEvent.click(groupe);
+}
+
 /** Déplie la rubrique Outils (repliée par défaut). */
 export function deplierLesOutils(): void {
-  const groupe = document.querySelector<HTMLButtonElement>('[data-entree="groupe:outils"]');
-  if (!groupe) throw new Error('Rubrique Outils introuvable dans la barre de gauche');
-  if (groupe.getAttribute('aria-expanded') !== 'true') fireEvent.click(groupe);
+  deplier('outils', 'Rubrique Outils');
+}
+
+/** Déplie les rubriques, Projets à Connecteurs (repliées par défaut, Q10 du 05/12). */
+export function deplierLesRubriques(): void {
+  deplier('rubriques', 'Groupe Rubriques');
+}
+
+/** Déplie Connecteurs et ses quatre connexions (Q2 du 05/12). */
+export function deplierLesConnecteurs(): void {
+  deplierLesRubriques();
+  deplier('connecteurs', 'Groupe Connecteurs');
+}
+
+/** Tout ce que la barre range dans des groupes, à l'écran. */
+export function deplierLaBarre(): void {
+  deplierLesConnecteurs();
+  deplierLesOutils();
 }
 
 /** Ouvre l'ancien « Plus d'outils » : Outils, puis « Tout le catalogue ». */

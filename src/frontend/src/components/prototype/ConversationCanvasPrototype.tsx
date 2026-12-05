@@ -177,7 +177,7 @@ import { VoilePanneau } from './VoilePanneau';
 import { ACTIONS_ETABLI, ICONES_ETABLI, PLACEHOLDER_COMPOSEUR, TITRES_ETABLI } from '../../lib/etabli';
 import { actionsDeLEtabli } from '../../lib/etabliDePremierLancement';
 import { MODULE_PAR_PARCOURS, capaciteVisible, commandeVisible } from '../../lib/modulesInterface';
-import { CAPACITES_DES_OUTILS } from '../../lib/pointsDEntree';
+import { CAPACITES_DES_CONNECTEURS, CAPACITES_DES_OUTILS } from '../../lib/pointsDEntree';
 import { actionsAuRepos, sansLesDestinationsDesCapacites } from '../../lib/paletteAuRepos';
 import { fetchSetupStatus, type SetupStatus } from '../../services/api/dashboard';
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
@@ -247,6 +247,10 @@ function SectionLabel({ children }: { children: ReactNode }) {
     </div>
   );
 }
+
+/** Q8 (05/12) : une saisie vit dans le volet si elle est dans sa région. */
+const estDansLeVolet = (racine: Element) =>
+  racine.closest('[data-testid="volet-de-vue"], [data-testid="volet-decision"], [role="region"][data-volet]') !== null;
 
 function ContextCanvas({
   scenario,
@@ -1796,7 +1800,9 @@ export function ConversationCanvasPrototype() {
   function ouvrirLeVoletDe(vue: VueDuVolet, onglet?: OngletClients, declencheur?: Element | null): boolean {
     const affichee = voletAffiche(surfacesRef.current);
     // B-978 : remplacer une vue où une saisie est en cours pose la question.
-    if (affichee && affichee !== 'board' && (affichee !== vue || vue === 'crm') && sortieRetenueParUneSaisie()) return false;
+    // Q8 de Ludo (05/12) : seules les saisies du volet posent la question ;
+    // la colonne reste montée et ne perd rien.
+    if (affichee && affichee !== 'board' && (affichee !== vue || vue === 'crm') && sortieRetenueParUneSaisie(estDansLeVolet)) return false;
     if (affichee === null) {
       const element = declencheur ?? document.activeElement;
       declencheurDuVoletRef.current = element instanceof HTMLElement && element !== document.body ? element : null;
@@ -1821,7 +1827,7 @@ export function ConversationCanvasPrototype() {
   function fermerLeVoletDeVue() {
     const affichee = voletAffiche(surfacesRef.current);
     if (!affichee) return;
-    if (affichee !== 'board' && sortieRetenueParUneSaisie()) return;
+    if (affichee !== 'board' && sortieRetenueParUneSaisie(estDansLeVolet)) return;
     // B-1386 : une vue ouverte depuis un panneau-outil (Relances → Mail) le
     // rouvre en se fermant.
     const origine = panneauDOrigineRef.current;
@@ -2352,7 +2358,17 @@ export function ConversationCanvasPrototype() {
       ? [{ entree: 'agent-memory', libelle: 'Mémoire', icone: <Brain className={ICONE_DE_BARRE} />, actif: embeddedView === 'agent_memory', onClick: () => { openEmbeddedView('agent_memory'); } }]
       : []),
     ...entreeDeCapacite('skills-commands'),
-    ...entreeDeCapacite('mcp', <Plug className={ICONE_DE_BARRE} />),
+    // Q2 de Ludo (05/12) : les quatre connexions quittent les Outils pour
+    // Connecteurs, qui devient un groupe ; sa page garde la première ligne.
+    ...(() => {
+      const connecteurs = [
+        ...entreeDeCapacite('mcp', <Plug className={ICONE_DE_BARRE} />).map((e) => ({ ...e, libelle: 'Vue d’ensemble' })),
+        ...CAPACITES_DES_CONNECTEURS.flatMap((id) => entreeDeCapacite(id)),
+      ];
+      return connecteurs.length > 0
+        ? [{ entree: 'connecteurs', libelle: 'Connecteurs', icone: <Plug className={ICONE_DE_BARRE} />, onClick: () => {}, enfants: connecteurs }]
+        : [];
+    })(),
   ];
   const outilsDeLaBarre: EntreeDeBarre[] = [
     ...CAPACITES_DES_OUTILS.flatMap((id) => entreeDeCapacite(id)),
@@ -2929,7 +2945,7 @@ export function ConversationCanvasPrototype() {
                   ongletClients={ongletClients}
                   ongletsClients={ongletsClients}
                   onOngletClients={(onglet) => {
-                    if (onglet !== ongletClients && sortieRetenueParUneSaisie()) return;
+                    if (onglet !== ongletClients && sortieRetenueParUneSaisie(estDansLeVolet)) return;
                     setOngletClients(onglet);
                   }}
                   onBasculerAgrandi={() => setSurfaces(basculerAgrandi)}

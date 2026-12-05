@@ -25,7 +25,7 @@ import { useChatStore } from '../stores/chatStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { usePanelStore } from '../stores/panelStore';
 import { usePersonalisationStore } from '../stores/personalisationStore';
-import { deplierLesOutils } from '../test/barreDeLaCoque';
+import { deplierLaBarre } from '../test/barreDeLaCoque';
 import raccourcisSource from '../hooks/useKeyboardShortcuts.ts?raw';
 import {
   ACTIONS_089,
@@ -38,13 +38,14 @@ import {
 /** Un point d'entrée autre que la palette : ce qui se voit ou se tape sans chercher. */
 const horsPalette = (points: PointDEntree[]) => points.filter((p) => p.lieu !== 'palette');
 
-/** Les lieux que la coque montre à l'écran (barre, Outils, volet, établi). */
-const LIEUX_A_L_ECRAN = new Set(['barre', 'outils', 'volet', 'etabli']);
+/** Les lieux que la coque montre à l'écran (barre, Outils, Connecteurs, volet, établi). */
+const LIEUX_A_L_ECRAN = new Set(['barre', 'outils', 'connecteurs', 'volet', 'etabli']);
 
 function monter() {
   window.history.replaceState({}, '', '/?interface=conversation-canvas');
   render(<ConversationCanvasPrototype />);
-  deplierLesOutils();
+  // Q10 et Q2 (05/12) : rubriques, Connecteurs et Outils sont repliés par défaut.
+  deplierLaBarre();
 }
 
 describe('Ne rien perdre : la carte couvre toute la 0.89', () => {
@@ -102,16 +103,24 @@ describe('Ne rien perdre : chaque point d’entrée annoncé existe', () => {
     usePersonalisationStore.setState({ barreRepliee: true });
     window.history.replaceState({}, '', '/?interface=conversation-canvas');
     render(<ConversationCanvasPrototype />);
+    // Rubriques et Outils restent des groupes, ouvrables à côté de l'icône.
+    const groupes = new Set(
+      Array.from(document.querySelectorAll('[data-entree^="groupe:"]')).map((n) => n.getAttribute('data-entree')),
+    );
+    expect(groupes.has('groupe:rubriques')).toBe(true);
+    expect(groupes.has('groupe:outils')).toBe(true);
+    // Les rubriques ouvertes à côté montrent tout, Connecteurs déplié sous son nom.
+    fireEvent.click(document.querySelector('[data-entree="groupe:rubriques"]') as HTMLElement);
     const presentes = new Set(
       Array.from(document.querySelectorAll('[data-entree]')).map((n) => n.getAttribute('data-entree')),
     );
     const attendues = new Set<string>();
     for (const points of [...Object.values(ENTREES_DES_CAPACITES), ...Object.values(ENTREES_DES_ACTIONS)]) {
-      for (const point of points) if (point.lieu === 'barre' && point.entree) attendues.add(point.entree);
+      for (const point of points) {
+        if ((point.lieu === 'barre' || point.lieu === 'connecteurs') && point.entree) attendues.add(point.entree);
+      }
     }
     expect([...attendues].filter((e) => !presentes.has(e))).toEqual([]);
-    // Les Outils restent un groupe, ouvrable à côté de l'icône.
-    expect(presentes.has('groupe:outils')).toBe(true);
   });
 
   it('chaque raccourci annoncé est écouté par la coque', () => {
