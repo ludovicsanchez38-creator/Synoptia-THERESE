@@ -60,7 +60,7 @@ Les installeurs sont disponibles dans les [GitHub Releases](https://github.com/l
 | Windows (x64) | `THERESE_x.x.x_x64-setup.exe` |
 | Linux (x64) | `THERESE_x.x.x_amd64.deb` |
 
-> **macOS** : Clic droit sur l'app > Ouvrir > Confirmer (Gatekeeper, app non signée pour l'instant).
+> **macOS** : l'app est signée et notarisée par Apple depuis la 0.89 ; elle s'installe normalement, sans clic droit.
 > **Windows** : SmartScreen peut afficher un avertissement, clique sur "Informations complémentaires" > "Exécuter quand même".
 
 Tu as besoin d'un **code d'accès au service IA** (appelé "clé API") pour utiliser THÉRÈSE. Anthropic est recommandé : [console.anthropic.com](https://console.anthropic.com). Ou utilise [Ollama](https://ollama.ai) pour un usage 100% local et gratuit.
