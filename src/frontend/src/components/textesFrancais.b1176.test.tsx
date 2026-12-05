@@ -38,7 +38,8 @@ import { ToolsPanel } from './settings/ToolsPanel';
 
 // B-1176 (a), la confiance de l'historique du Board en français, vivait sur
 // `BoardPanel`, retiré le 05/12 (Q7 des personas) : l'écran Décision unique
-// la garde (`BoardConversationCard.test.tsx`, « Consensus élevé »).
+// la garde (`BoardConversationCard.test.tsx`, « B-1176 (a), repris de
+// BoardPanel » : élevé, moyen et faible, aucun mot anglais).
 
 describe('B-1176 (b) : catégories de presets accentuées', () => {
   beforeEach(() => {

@@ -179,6 +179,24 @@ describe('Board 0.40 conversationnel', () => {
     expect(screen.queryByText(/Confiance élevée/)).toBeNull();
   });
 
+  it('B-1176 (a), repris de BoardPanel : l’historique dit les trois consensus en français', () => {
+    const troisDecisions: BoardWorkspaceData = {
+      advisors,
+      decisions: (['high', 'medium', 'low'] as const).map((confidence, i) => ({
+        id: `decision-${confidence}`, question: `Question ${i + 1} ?`, context: '',
+        recommendation: `Recommandation ${i + 1}`, confidence, mode: 'cloud',
+        created_at: `2026-09-2${i}T10:00:00Z`,
+      })),
+    };
+    render(<BoardHistoryCard
+      resource={{ status: 'ready', data: troisDecisions, error: null }} run={idleRun}
+      onRetry={vi.fn()} onOpenDecision={vi.fn()} onNewBoard={vi.fn()}
+      onOpenCurrent={vi.fn()} onOpenClassic={vi.fn()}
+    />);
+    expect(screen.getAllByText(/^Consensus /).map((n) => n.textContent)).toEqual(['Consensus élevé', 'Consensus moyen', 'Consensus faible']);
+    expect(screen.queryByText(/\b(high|medium|low)\b/)).toBeNull();
+  });
+
   it('présente les extraits du moteur, pas des pages consultées', () => {
     const withSources: BoardDecisionDetail = {
       ...decision,
