@@ -57,7 +57,7 @@ describe('Barre de gauche : les fils récents', () => {
     useChatStore.setState({
       conversations: [
         fil('a', 'Devis Orion', '2026-12-05T10:00:00Z'),
-        fil('b', 'Relance Fanny', '2026-12-04T10:00:00Z', { pinnedAt: '2026-12-01T09:00:00Z' }),
+        fil('b', 'Relance Odile', '2026-12-04T10:00:00Z', { pinnedAt: '2026-12-01T09:00:00Z' }),
         fil('c', 'Brouillon jetable', '2026-12-05T11:00:00Z', { ephemeral: true }),
       ],
       currentConversationId: null,
@@ -73,8 +73,8 @@ describe('Barre de gauche : les fils récents', () => {
     monter();
     const lignes = fils().getAllByTestId('barre-fil');
     expect(lignes).toHaveLength(2);
-    expect(lignes[0]).toHaveTextContent('Relance Fanny');
-    expect(lignes[0].getAttribute('title')).toMatch(/^Relance Fanny · /);
+    expect(lignes[0]).toHaveTextContent('Relance Odile');
+    expect(lignes[0].getAttribute('title')).toMatch(/^Relance Odile · /);
     expect(within(lignes[0]).getByLabelText('Épinglée')).toBeInTheDocument();
   });
 
@@ -89,7 +89,7 @@ describe('Barre de gauche : les fils récents', () => {
   it('un échec de l’épinglage rend l’état précédent et le dit', async () => {
     vi.mocked(api.epinglerConversation).mockRejectedValueOnce(new Error('hors ligne'));
     monter();
-    fireEvent.click(screen.getByRole('button', { name: 'Actions pour Relance Fanny' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions pour Relance Odile' }));
     await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Désépingler' })); });
     expect(useChatStore.getState().conversations.find((c) => c.id === 'b')?.pinnedAt).toBe('2026-12-01T09:00:00Z');
     expect(screen.getByRole('alert')).toHaveTextContent('n’a pas pu être désépinglée');
