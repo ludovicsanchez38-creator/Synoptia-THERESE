@@ -59,6 +59,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: '⌘ + T', description: 'Tâches (Kanban)' },
       { keys: '⌘ + I', description: 'Devis et factures' },
       { keys: '⌘ + P', description: 'Pipeline' },
+      // Personas 0.90 (Romain, 05/12) : l'Agenda est une vue, pas un outil ;
+      // il était rangé dans « Outils ».
+      { keys: '⌘ + ⇧ + C', description: 'Agenda' },
     ],
   },
   {
@@ -67,7 +70,6 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: '⌘ + ⇧ + A', description: 'Améliorer THÉRÈSE' },
       // P-095 : nommer par ce que fait le raccourci, pas par le prénom interne de l'agent.
       { keys: '⌘ + ⇧ + K', description: 'Écrire à l’agent de l’Atelier', pendantLaSaisie: true },
-      { keys: '⌘ + ⇧ + C', description: 'Agenda' },
       { keys: '⌘ + ⇧ + F', description: 'Rechercher dans les Contacts' },
       { keys: '⌘ + ⇧ + D', description: 'Mode démonstration' },
     ],
