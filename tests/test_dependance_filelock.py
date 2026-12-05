@@ -65,7 +65,13 @@ def test_verrou_de_huggingface_hub_reste_exclusif(tmp_path):
 @pytest.mark.skipif(sys.platform == 'win32', reason='flock et fcntl sont propres à POSIX')
 def test_sans_flock_huggingface_hub_obtient_un_verrou_souple(tmp_path, monkeypatch):
     """Système de fichiers sans flock : la 3.x levait une erreur que
-    huggingface-hub rattrapait ; la 4.x bascule d'elle-même vers SoftFileLock."""
+    huggingface-hub rattrapait ; la 4.x bascule d'elle-même vers SoftFileLock.
+
+    Jusqu'à la 4.2, l'objet rendu était un ``SoftFileLock`` ; depuis la 4.3
+    (montée pour les avis publiés après la 0.89), c'est le ``UnixFileLock``
+    lui-même qui bascule, en le disant (« falling back to SoftFileLock »).
+    La garde accepte les deux formes et vérifie, en plus, que le verrou
+    souple reste exclusif : un second preneur attend puis expire."""
     import fcntl
 
     from huggingface_hub.utils import WeakFileLock
@@ -74,11 +80,25 @@ def test_sans_flock_huggingface_hub_obtient_un_verrou_souple(tmp_path, monkeypat
         raise OSError(errno.ENOSYS, 'Function not implemented')
 
     monkeypatch.setattr(fcntl, 'flock', flock_absent)
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore')
+    resultat = []
+
+    def second_preneur():
+        try:
+            with WeakFileLock(tmp_path / 'modele.lock', timeout=0.3):
+                resultat.append('acquis')
+        except filelock.Timeout:
+            resultat.append('expiré')
+
+    with warnings.catch_warnings(record=True) as avertissements:
+        warnings.simplefilter('always')
         with WeakFileLock(tmp_path / 'modele.lock', timeout=2) as verrou:
-            assert isinstance(verrou, filelock.SoftFileLock)
+            bascule_annoncee = any('falling back to SoftFileLock' in str(a.message) for a in avertissements)
+            assert isinstance(verrou, filelock.SoftFileLock) or bascule_annoncee
             assert verrou.is_locked
+            fil = threading.Thread(target=second_preneur)
+            fil.start()
+            fil.join(5)
+    assert resultat == ['expiré']
 
 
 def test_torch_et_transformers_acceptent_filelock_installe(tmp_path):

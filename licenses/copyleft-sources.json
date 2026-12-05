@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "inventory_sha256": "df701fe90f3ffa95cb73d9010651a39b6370188fddee54787a0c4929cb9b80c3",
+  "inventory_sha256": "77fc190239970cc83f051a262fd3920e1f6da5aae49db17e3d530ff5e581a615",
   "retention": "Sources correspondantes : pièce jointe THERESE-sources-copyleft.tar.gz de la release de la même version, https://github.com/ludovicsanchez38-creator/Synoptia-THERESE/releases. Disponibilité : pendant toute la distribution des binaires, au minimum trois ans après leur dernière distribution et aussi longtemps qu'un support ou des pièces de rechange sont proposés pour cette version (engagement conservateur GPL-3.0, §6b ; fourniture par téléchargement simultané selon §6d).",
   "components": [
     {
