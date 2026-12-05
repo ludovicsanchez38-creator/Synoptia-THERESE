@@ -58,6 +58,7 @@ import { Spinner } from '../ui/Spinner';
 import { Z_LAYER } from '../../styles/z-layers';
 import { isMacPlatform } from '../../lib/platform';
 import { raccourciDeLaBarre } from './surfacesDeLaCoque';
+import { rubriquesDeplieesAuLancement } from '../../lib/rubriquesAuPremierLancement';
 
 export interface EntreeDeBarre {
   /** Identifiant de la capacité ou de l'action de la 0.89 (garde de parité). */
@@ -110,7 +111,9 @@ function Groupe({
   repliee: boolean;
   ouvertParDefaut?: boolean;
 }) {
-  const [ouvert, setOuvert] = useState(ouvertParDefaut);
+  // Q6 des personas : un groupe ouvert par défaut ne naît pas en liste
+  // flottante quand la barre est déjà repliée.
+  const [ouvert, setOuvert] = useState(repliee ? false : ouvertParDefaut);
   const boutonRef = useRef<HTMLButtonElement>(null);
   const listeRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
@@ -480,6 +483,7 @@ export function BarreLaterale({
   const [erreur, setErreur] = useState<string | null>(null);
   // Une icône à lui : celle de Projets aurait fait croire à deux Projets.
   const iconeRubriques = <Layers className={ICONE_DE_BARRE} />;
+  const [rubriquesOuvertesAuLancement] = useState(rubriquesDeplieesAuLancement);
 
   const libelleProfil = bas.etatDuProfil === 'loading'
     ? 'Chargement du profil…'
@@ -518,7 +522,8 @@ export function BarreLaterale({
       {/* Le milieu défile quand la fenêtre est basse ; le haut et le bas restent. */}
       <div className={`mt-2 flex min-h-0 w-full flex-1 flex-col gap-0.5 overflow-y-auto border-t border-border pt-2 ${repliee ? 'items-center' : ''}`}>
         {/* Q10 de Ludo (05/12) : les rubriques sont repliées par défaut, comme Outils. */}
-        <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} />
+        {/* Q6 des personas (05/12) : dépliées au premier lancement seulement. */}
+        <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} ouvertParDefaut={rubriquesOuvertesAuLancement} />
         <Groupe id="outils" libelle="Outils" icone={outils[0]?.icone ?? null} entrees={outils} repliee={repliee} />
 
         {repliee ? (
