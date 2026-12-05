@@ -26,6 +26,17 @@ export interface BoardRequest {
   advisors?: AdvisorRole[];
   mode?: BoardMode;
   ollama_models?: Record<string, string>;
+  /** 0.90, lot B : en mode cloud, le fournisseur choisi par conseiller. */
+  fournisseurs?: Record<string, string>;
+}
+
+/** 0.90, lot B : les fournisseurs dont la clé est saisie (jamais la clé). */
+export interface FournisseursDuBoard {
+  disponibles: Array<{ fournisseur: string; modele: string | null }>;
+  par_defaut: Record<string, string | null>;
+  historiques: Record<string, string>;
+  /** Le service principal, qui rédige la synthèse. */
+  synthese: string | null;
 }
 
 export interface BoardDeliberationChunk {
@@ -81,6 +92,10 @@ export interface BoardDecisionDetail {
     cost_eur?: number;
   };
   created_at: string;
+}
+
+export async function getFournisseursDuBoard(): Promise<FournisseursDuBoard> {
+  return request<FournisseursDuBoard>('/api/board/fournisseurs');
 }
 
 export async function listAdvisors(): Promise<AdvisorInfo[]> {

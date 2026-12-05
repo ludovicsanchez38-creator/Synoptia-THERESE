@@ -209,6 +209,7 @@ export {
 export {
   listAdvisors,
   getAdvisor,
+  getFournisseursDuBoard,
   streamDeliberation,
   listBoardDecisions,
   getBoardDecision,
@@ -216,6 +217,7 @@ export {
   type AdvisorRole,
   type AdvisorInfo,
   type BoardRequest,
+  type FournisseursDuBoard,
   type BoardDeliberationChunk,
   type BoardSynthesis,
   type BoardDecisionResponse,

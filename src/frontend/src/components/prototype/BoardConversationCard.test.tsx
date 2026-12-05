@@ -55,7 +55,7 @@ describe('Board 0.40 conversationnel', () => {
     expect(onOpenDecision).toHaveBeenCalledWith(decision.id);
   });
 
-  it('demande une confirmation explicite et trace le consentement avant le cloud', () => {
+  it('demande une confirmation explicite et trace le consentement avant le cloud', async () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
     render(<BoardWorkspaceCanvas
       resource={{ status: 'ready', data: workspace, error: null }} decisionResource={null}
@@ -67,7 +67,8 @@ describe('Board 0.40 conversationnel', () => {
       target: { value: 'Faut-il lancer un pilote maintenant ?' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Préparer la délibération' }));
-    expect(screen.getByTestId('board-confirmation')).toHaveTextContent('Jusqu’à six appels au service d’IA');
+    // 0.90, lot B : en Cloud, les clés sont relues avant la confirmation.
+    expect(await screen.findByTestId('board-confirmation')).toHaveTextContent('Jusqu’à six appels au service d’IA');
     expect(screen.getByTestId('board-confirmation')).toHaveTextContent('Faut-il lancer un pilote maintenant ?');
     expect(screen.getByLabelText('Question stratégique')).toBeDisabled();
     expect(screen.getByLabelText('Contexte du Board')).toBeDisabled();

@@ -41,6 +41,9 @@ import { Spinner } from '../ui/Spinner';
 import { Squelette } from '../ui/Squelette';
 import { Textarea } from '../ui/Textarea';
 import { modeDuBoardParDefaut } from '../../lib/modeDuBoardParDefaut';
+import { ChoixDesFournisseurs, RappelDesFournisseurs } from '../board/ChoixDesFournisseurs';
+import { useFournisseursDuBoard } from '../board/useFournisseursDuBoard';
+import type { ChoixDuConseiller } from '../../lib/fournisseursDuBoard';
 
 /*
  * DA « Application affinée », lot 7 (11/09/2026) : la carte d'historique et
@@ -712,8 +715,13 @@ function NewBoardForm({
     });
     return () => { vivant = false; };
   }, []);
-  const [confirmationSnapshot, setConfirmationSnapshot] = useState<(BoardRequest & { advisorCount: number }) | null>(null);
+  const [confirmationSnapshot, setConfirmationSnapshot] = useState<
+    (BoardRequest & { advisorCount: number; choix: ChoixDuConseiller[] | null }) | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
+  // 0.90, lot B : en Cloud, le fournisseur de chaque conseiller parmi les
+  // clés saisies, montré avant le lancement (même choix que le panneau).
+  const fournisseurs = useFournisseursDuBoard(mode === 'cloud');
 
   function validateSnapshot(snapshot: BoardRequest): string | null {
     if (snapshot.question.trim().length < 10) {
@@ -725,7 +733,7 @@ function NewBoardForm({
     return null;
   }
 
-  function requestConfirmation() {
+  async function requestConfirmation() {
     const snapshot = {
       question: question.trim(),
       context: context.trim() || undefined,
@@ -738,8 +746,20 @@ function NewBoardForm({
       requestAnimationFrame(() => document.getElementById('board-question')?.focus());
       return;
     }
+    let choix: ChoixDuConseiller[] | null = null;
+    let demandeFournisseurs: Record<string, string> | undefined;
+    if (mode === 'cloud') {
+      // Les clés sont relues juste avant de confirmer.
+      const verification = await fournisseurs.verifierAvantLancement();
+      if (verification.erreur) {
+        setError(verification.erreur);
+        return;
+      }
+      choix = verification.choix;
+      demandeFournisseurs = verification.fournisseurs;
+    }
     setError(null);
-    setConfirmationSnapshot(snapshot);
+    setConfirmationSnapshot({ ...snapshot, fournisseurs: demandeFournisseurs, choix });
   }
 
   function confirmStart() {
@@ -759,6 +779,7 @@ function NewBoardForm({
       question: confirmationSnapshot.question,
       context: confirmationSnapshot.context,
       mode: confirmationSnapshot.mode,
+      fournisseurs: confirmationSnapshot.mode === 'cloud' ? confirmationSnapshot.fournisseurs : undefined,
     });
   }
 
@@ -830,6 +851,12 @@ function NewBoardForm({
           </div>
         </Carte>
 
+        {mode === 'cloud' && (
+          <Carte as="section" className="p-4">
+            <ChoixDesFournisseurs fournisseurs={fournisseurs} />
+          </Carte>
+        )}
+
         <Carte as="section" className="p-4">
           <div className="flex items-center gap-2 text-sm font-bold text-text">
             <Users aria-hidden="true" className={`${ICONE} text-domaine-prospects`} />
@@ -861,6 +888,7 @@ function NewBoardForm({
               {confirmationSnapshot.context && <p>Contexte : {confirmationSnapshot.context}</p>}
               <p>Mode : {confirmationSnapshot.mode === 'cloud' ? 'Cloud avec recherche web' : 'Souverain via Ollama local'}</p>
               <p>Conseillers : {confirmationSnapshot.advisorCount}</p>
+              {confirmationSnapshot.mode === 'cloud' && <RappelDesFournisseurs choix={confirmationSnapshot.choix} />}
               {/* B-1463 : comme BoardPanel (B-642), le paragraphe du cloud ne
                   s'affiche plus sous un lancement 100 % local. */}
               {confirmationSnapshot.mode === 'cloud' ? (
@@ -892,7 +920,7 @@ function NewBoardForm({
 
       {!confirmationSnapshot && (
         <div className="flex justify-end">
-          <Button variant="primary" size="md" className="gap-1.5" onClick={requestConfirmation}>
+          <Button variant="primary" size="md" className="gap-1.5" onClick={() => void requestConfirmation()}>
             <Gavel className={ICONE} />Préparer la délibération
           </Button>
         </div>

@@ -752,11 +752,12 @@ describe('Lot 7 DA : les primitives portent l’écran', () => {
     expect(carteAvis.textContent).not.toContain('modèle non mesuré');
   });
 
-  it('la confirmation de lancement garde ses deux gestes', () => {
+  it('la confirmation de lancement garde ses deux gestes', async () => {
     canevas();
     fireEvent.change(screen.getByLabelText('Question stratégique'), { target: { value: QUESTION } });
     fireEvent.click(screen.getByRole('button', { name: 'Préparer la délibération' }));
-    const bloc = screen.getByTestId('board-confirmation');
+    // 0.90, lot B : en Cloud, les clés sont relues avant la confirmation.
+    const bloc = await screen.findByTestId('board-confirmation');
     expect(within(bloc).getByRole('button', { name: 'Annuler' })).toBeInTheDocument();
     const lancer = within(bloc).getByRole('button', { name: 'Confirmer et lancer' });
     expect(lancer).not.toBeDisabled();

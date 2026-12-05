@@ -147,6 +147,26 @@ class AdvisorInfo(BaseModel):
     modele_deprecie: bool | None = None
 
 
+class FournisseurDuBoard(BaseModel):
+    """Un fournisseur cloud dont la clé est saisie, et le modèle qu'il recevra."""
+    fournisseur: str
+    modele: str | None = None
+
+
+class FournisseursDuBoard(BaseModel):
+    """0.90, lot B : ce que l'écran Décision montre avant de lancer.
+
+    Seule la PRÉSENCE d'une clé est lue, jamais sa valeur.
+    """
+    disponibles: list[FournisseurDuBoard] = Field(default_factory=list)
+    #: rôle -> fournisseur proposé par défaut (None si aucune clé)
+    par_defaut: dict[str, str | None] = Field(default_factory=dict)
+    #: rôle -> fournisseur historique du conseiller
+    historiques: dict[str, str] = Field(default_factory=dict)
+    #: le service principal, qui rédige la synthèse
+    synthese: str | None = None
+
+
 class AdvisorOpinion(BaseModel):
     """Avis d'un conseiller."""
     role: AdvisorRole
@@ -179,6 +199,12 @@ class BoardRequest(BaseModel):
     ollama_models: dict[str, str] | None = Field(
         None,
         description="Modèles Ollama par conseiller (ex: {'analyst': 'mistral-nemo', 'strategist': 'llama3.1'})"
+    )
+    # 0.90, lot B : en mode Cloud, le fournisseur choisi pour chaque conseiller
+    # parmi ceux dont la clé est saisie. Absent = le choix par défaut du moteur.
+    fournisseurs: dict[str, str] | None = Field(
+        None,
+        description="Fournisseur par conseiller en mode cloud (ex: {'analyst': 'mistral'})",
     )
 
 

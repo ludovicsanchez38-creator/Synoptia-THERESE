@@ -457,6 +457,25 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 @pytest.fixture(autouse=True)
+def cles_du_board_simulees(request, monkeypatch):
+    """0.90, lot B : le Board choisit ses fournisseurs parmi les clés saisies.
+    Les essais historiques du Board simulent `get_llm_service_for_provider`
+    et supposent, sans le dire, les cinq clés des conseillers saisies : cette
+    fixture rend la supposition explicite. Un essai marqué
+    `cles_du_board_reelles` garde la vraie lecture (test_c090_board_cles.py)."""
+    if request.node.get_closest_marker("cles_du_board_reelles"):
+        yield
+        return
+    from app.services import board as module
+
+    monkeypatch.setattr(
+        module, "fournisseurs_avec_cle",
+        lambda: ["anthropic", "openai", "grok", "mistral", "gemini"],
+    )
+    yield
+
+
+@pytest.fixture(autouse=True)
 def sonde_imap_hors_reseau(request, monkeypatch):
     """B-194 : la mise en route IMAP teste la connexion avant d'enregistrer.
     Aucun test ne parle au réseau : la sonde réussit par défaut ; un test qui

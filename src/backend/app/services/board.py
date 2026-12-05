@@ -23,6 +23,8 @@ from app.models.board import (
     BoardMode,
     BoardRequest,
     BoardSynthesis,
+    FournisseurDuBoard,
+    FournisseursDuBoard,
 )
 from app.models.entities import BoardDecisionDB
 from app.services.circuit_breaker import get_circuit_breaker
@@ -232,6 +234,174 @@ def etat_catalogue(fournisseur: str | None) -> bool | None:
     if not fournisseur:
         return None
     return _etat_catalogue.get(fournisseur)
+
+
+# ============================================================
+# 0.90, lot B : le Board choisit ses fournisseurs parmi les clés saisies
+#
+# Promesse de l'annonce du 05/12 : le Board marche dès une seule clé. Chaque
+# conseiller garde son fournisseur historique s'il a sa clé ; sinon il prend
+# un fournisseur disponible, réparti pour étaler la charge. Le choix de
+# l'écran passe dans la requête. JAMAIS de bascule silencieuse : un
+# fournisseur demandé sans clé au moment de lancer est une erreur qui le
+# nomme. Seule la présence d'une clé est lue, jamais sa valeur.
+# ============================================================
+
+#: Fournisseurs historiques des cinq conseillers, dans l'ordre des rôles.
+_FOURNISSEURS_HISTORIQUES = ("anthropic", "openai", "grok", "mistral", "gemini")
+
+#: Les noms lisibles, pour les messages d'erreur (même table que l'interface).
+_LIBELLES = {
+    "anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google Gemini",
+    "mistral": "Mistral", "grok": "xAI", "openrouter": "OpenRouter",
+    "perplexity": "Perplexity", "deepseek": "DeepSeek", "infomaniak": "Infomaniak",
+    "glm": "Zhipu GLM", "kimi": "Moonshot Kimi", "qwen": "Alibaba Qwen",
+    "minimax": "MiniMax", "synthetic": "Synthetic",
+}
+
+AUCUNE_CLE_POUR_LE_BOARD = (
+    "Aucune clé d’IA n’est saisie : le Board en mode Cloud en demande au moins une. "
+    "Ajoute-la dans Paramètres > Service d’IA, ou passe en mode Souverain."
+)
+
+
+def libelle_du_fournisseur(fournisseur: str) -> str:
+    return _LIBELLES.get(fournisseur, fournisseur)
+
+
+def fournisseurs_du_board() -> list[str]:
+    """Les fournisseurs cloud que le Board sait interroger, historiques d'abord."""
+    from app.services.modeles_catalogue import CATALOGUE
+
+    autres = [
+        nom for nom, fiche in CATALOGUE.items()
+        if nom != LLMProvider.OLLAMA.value and fiche.env_vars and nom not in _FOURNISSEURS_HISTORIQUES
+    ]
+    return [*_FOURNISSEURS_HISTORIQUES, *autres]
+
+
+def fournisseurs_avec_cle() -> list[str]:
+    """Les fournisseurs cloud dont une clé est saisie (même règle que le chat, B-200)."""
+    from app.services.llm import _cle_depuis_environnement, _get_api_key_from_db
+
+    disponibles: list[str] = []
+    for nom in fournisseurs_du_board():
+        try:
+            presente = bool(_get_api_key_from_db(nom) or _cle_depuis_environnement(nom))
+        except Exception:  # noqa: BLE001 - une lecture ratée n'est pas une clé
+            presente = False
+        if presente:
+            disponibles.append(nom)
+    return disponibles
+
+
+def choix_par_defaut(
+    disponibles: list[str], conseillers: list[AdvisorRole] | None = None,
+) -> dict[AdvisorRole, str | None]:
+    """Le fournisseur proposé à chaque conseiller.
+
+    Son fournisseur historique s'il a sa clé ; sinon les fournisseurs
+    disponibles, en tourniquet, en commençant par ceux qu'aucun conseiller
+    n'occupe déjà (étaler la charge, garder des regards différents).
+    """
+    roles = conseillers or list(AdvisorRole)
+    choix: dict[AdvisorRole, str | None] = {}
+    sans_le_sien: list[AdvisorRole] = []
+    for role in roles:
+        historique = str(ADVISOR_CONFIG[role].get("preferred_provider") or "")
+        if historique in disponibles:
+            choix[role] = historique
+        else:
+            sans_le_sien.append(role)
+    if not disponibles:
+        return {role: None for role in roles}
+    occupes = {f for f in choix.values() if f}
+    ordre = [f for f in disponibles if f not in occupes] + [f for f in disponibles if f in occupes]
+    for i, role in enumerate(sans_le_sien):
+        choix[role] = ordre[i % len(ordre)]
+    return {role: choix[role] for role in roles}
+
+
+def resoudre_les_fournisseurs(
+    demandes: dict[str, str] | None,
+    conseillers: list[AdvisorRole],
+    disponibles: list[str],
+) -> dict[AdvisorRole, str]:
+    """Le fournisseur qui recevra la question, conseiller par conseiller.
+
+    Lève une ErreurPourEcran qui NOMME le fournisseur et le conseiller quand
+    le choix n'a pas de clé : jamais de remplacement silencieux.
+    """
+    if not disponibles:
+        raise ErreurPourEcran(AUCUNE_CLE_POUR_LE_BOARD)
+    connus = set(fournisseurs_du_board())
+    defauts = choix_par_defaut(disponibles, conseillers)
+    resolus: dict[AdvisorRole, str] = {}
+    sans_cle: dict[str, list[str]] = {}
+    for role in conseillers:
+        nom_du_conseiller = ADVISOR_CONFIG[role]["name"]
+        demande = (demandes or {}).get(role.value)
+        if demande is None:
+            resolus[role] = defauts[role] or disponibles[0]
+            continue
+        if demande not in connus:
+            raise ErreurPourEcran(
+                f"{nom_du_conseiller} : « {demande} » n’est pas un fournisseur que le Board sait "
+                "interroger en mode Cloud. Choisis-en un autre sur l’écran Décision."
+            )
+        if demande not in disponibles:
+            sans_cle.setdefault(demande, []).append(nom_du_conseiller)
+            continue
+        resolus[role] = demande
+    if sans_cle:
+        # Tous les manques d'un coup, chacun avec ses conseillers : corriger
+        # l'écran une fois, pas une erreur par relance.
+        manques = [
+            f"{libelle_du_fournisseur(f)} ({', '.join(noms)})" for f, noms in sans_cle.items()
+        ]
+        debut = (
+            f"La clé {manques[0]} n’est plus saisie"
+            if len(manques) == 1
+            else f"Les clés {', '.join(manques[:-1])} et {manques[-1]} ne sont plus saisies"
+        )
+        raise ErreurPourEcran(
+            f"{debut}. Choisis un autre fournisseur sur l’écran Décision, ou ajoute la clé dans "
+            "Paramètres > Service d’IA. Le Board n’a interrogé personne."
+        )
+    return resolus
+
+
+def _verifier_la_synthese(principal: str, disponibles: list[str]) -> None:
+    """La synthèse passe par le service d'IA principal : sans sa clé, elle
+    échouerait APRÈS les cinq avis payés. On le dit avant tout appel."""
+    if principal == LLMProvider.OLLAMA.value or principal in disponibles:
+        return
+    raise ErreurPourEcran(
+        f"La synthèse du Board passe par ton service d’IA principal, "
+        f"{libelle_du_fournisseur(principal)}, dont la clé n’est pas saisie. "
+        "Choisis un service principal dans Paramètres > Service d’IA. "
+        "Le Board n’a interrogé personne."
+    )
+
+
+def _service_principal() -> str | None:
+    try:
+        return str(get_llm_service().config.provider.value)
+    except Exception:  # noqa: BLE001 - l'écran s'en passe
+        return None
+
+
+def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
+    disponibles = fournisseurs_avec_cle()
+    return FournisseursDuBoard(
+        synthese=_service_principal(),
+        disponibles=[FournisseurDuBoard(fournisseur=f, modele=frontier(f)) for f in disponibles],
+        par_defaut={role.value: f for role, f in choix_par_defaut(disponibles).items()},
+        historiques={
+            role.value: str(ADVISOR_CONFIG[role].get("preferred_provider") or "")
+            for role in AdvisorRole
+        },
+    )
 
 
 def validate_advisor_providers() -> bool:
@@ -447,9 +617,16 @@ class BoardService:
             if default_llm is None:
                 raise ErreurPourEcran("Aucun service LLM cloud disponible.")
             advisor_services: dict[AdvisorRole, tuple] = {}
+            # 0.90, lot B : le fournisseur de chaque conseiller vient du choix
+            # de l'écran (ou du défaut), parmi les clés saisies. Une clé
+            # absente arrête AVANT tout appel, en nommant le fournisseur.
+            disponibles = fournisseurs_avec_cle()
+            fournisseurs_resolus = resoudre_les_fournisseurs(
+                request.fournisseurs, advisors, disponibles,
+            )
             for role in advisors:
                 config = ADVISOR_CONFIG[role]
-                preferred_provider = config.get("preferred_provider")
+                preferred_provider = fournisseurs_resolus[role]
                 advisor_llm = None
                 actual_provider = default_llm.config.provider.value
                 if preferred_provider:
@@ -492,6 +669,9 @@ class BoardService:
                         )
                 llm_service = advisor_llm or default_llm
                 advisor_services[role] = (llm_service, actual_provider)
+            # Après les conseillers (leur refus nomme leur fournisseur d'abord),
+            # avant tout appel : la synthèse a besoin de la clé du principal.
+            _verifier_la_synthese(default_llm.config.provider.value, disponibles)
 
 
         # A2 (0.48) : la sonde de dérive du catalogue - au plus une fois par

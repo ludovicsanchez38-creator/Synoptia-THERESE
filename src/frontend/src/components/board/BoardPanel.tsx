@@ -15,6 +15,8 @@ import { Alerte } from '../ui/Alerte';
 import { DeliberationView } from './DeliberationView';
 import { ModeSelector, type BoardMode } from './ModeSelector';
 import { AdvisorArcLayout } from './AdvisorArcLayout';
+import { ChoixDesFournisseurs, RappelDesFournisseurs } from './ChoixDesFournisseurs';
+import { useFournisseursDuBoard } from './useFournisseursDuBoard';
 import { modalVariants, overlayVariants } from '../../lib/animations';
 import { cn } from '../../lib/utils';
 import { Z_LAYER } from '../../styles/z-layers';
@@ -137,6 +139,9 @@ export function BoardPanel({ isOpen, onClose, integre = false }: BoardPanelProps
   const [raisonSouverain, setRaisonSouverain] = useState<string | undefined>(undefined);
   const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
+  // 0.90, lot B : en Cloud, le fournisseur de chaque conseiller, choisi parmi
+  // les clés saisies et montré avant le lancement.
+  const fournisseurs = useFournisseursDuBoard(isOpen && mode === 'cloud');
   // B-640 : une demande de fermeture pendant la délibération attend confirmation.
   const [fermetureDemandee, setFermetureDemandee] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -262,18 +267,23 @@ export function BoardPanel({ isOpen, onClose, integre = false }: BoardPanelProps
       if (!hasCloudConsent('llm', 'board')) {
         return 'Le Board cloud interroge plusieurs fournisseurs IA. Autorise-le dans Paramètres > Confidentialité > Consentements cloud, ou lance-le depuis la nouvelle interface qui te demandera confirmation.';
       }
+      if (fournisseurs.erreur) return fournisseurs.erreur;
     }
     if (mode === 'sovereign' && !ollamaAvailable) {
       return 'Ollama local est indisponible. Le mode souverain ne basculera pas vers le cloud.';
     }
     return null;
-  }, [mode, ollamaAvailable, question]);
+  }, [mode, ollamaAvailable, question, fournisseurs.erreur]);
 
-  const handlePrepareDeliberation = useCallback(() => {
-    const error = validateStart();
+  const { verifierAvantLancement } = fournisseurs;
+  const handlePrepareDeliberation = useCallback(async () => {
+    let error = validateStart();
+    // Lot B : les clés sont relues juste avant de confirmer ; une clé
+    // retirée entre le choix et le lancement se dit ici, nommée.
+    if (!error && mode === 'cloud') error = (await verifierAvantLancement()).erreur;
     setRunError(error);
     if (!error) setConfirmationOpen(true);
-  }, [validateStart]);
+  }, [validateStart, mode, verifierAvantLancement]);
 
   const handleStartDeliberation = useCallback(async () => {
     const validationError = validateStart();
@@ -309,6 +319,7 @@ export function BoardPanel({ isOpen, onClose, integre = false }: BoardPanelProps
         context: context.trim() || undefined,
         mode,
         ollama_models: mode === 'sovereign' ? selectedModels : undefined,
+        fournisseurs: mode === 'cloud' ? fournisseurs.demande : undefined,
       }, controller.signal);
 
       for await (const chunk of stream) {
@@ -431,7 +442,7 @@ export function BoardPanel({ isOpen, onClose, integre = false }: BoardPanelProps
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [question, context, mode, selectedModels, resetDeliberation, validateStart]);
+  }, [question, context, mode, selectedModels, resetDeliberation, validateStart, fournisseurs.demande]);
 
   const handleShowHistory = useCallback(async () => {
     setLoadingHistory(true);
@@ -619,6 +630,12 @@ export function BoardPanel({ isOpen, onClose, integre = false }: BoardPanelProps
                       onModelChange={handleModelChange}
                     />
 
+                    {mode === 'cloud' && (
+                      <div className="mb-4 rounded-md border border-border bg-surface-elevated/50 p-4">
+                        <ChoixDesFournisseurs fournisseurs={fournisseurs} />
+                      </div>
+                    )}
+
                     {/* Question input */}
                     <div className="space-y-4">
                       <div>
@@ -667,6 +684,7 @@ export function BoardPanel({ isOpen, onClose, integre = false }: BoardPanelProps
                           <p className="font-semibold text-text">Confirmer le lancement</p>
                           <p className="mt-1">Mode : {mode === 'cloud' ? 'cloud avec recherche web' : 'souverain via Ollama local'}.</p>
                           {/* B-642 (Nadia, c4) : sous un lancement local, le paragraphe sur les crédits cloud faisait douter de ce qui allait partir. */}
+                          {mode === 'cloud' && <RappelDesFournisseurs choix={fournisseurs.choix} />}
                           {mode === 'cloud' ? (
                             <p className="mt-1">Le mode cloud transmet la question, le contexte, le profil local utile et les résultats web aux fournisseurs configurés. Jusqu’à six appels LLM peuvent consommer des crédits API.</p>
                           ) : (
@@ -680,7 +698,7 @@ export function BoardPanel({ isOpen, onClose, integre = false }: BoardPanelProps
                       )}
 
                       {!confirmationOpen && <button
-                        onClick={handlePrepareDeliberation}
+                        onClick={() => void handlePrepareDeliberation()}
                         disabled={question.trim().length < 10}
                         data-testid="board-submit-btn"
                         className={cn(

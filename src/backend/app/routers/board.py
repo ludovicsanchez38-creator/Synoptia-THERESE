@@ -18,6 +18,7 @@ from app.models.board import (
     BoardDecisionResponse,
     BoardDeliberationChunk,
     BoardRequest,
+    FournisseursDuBoard,
 )
 from app.models.database import get_session, get_session_context
 from app.services.board import BoardService
@@ -83,6 +84,15 @@ def _fiche_conseiller(role: AdvisorRole, config: dict[str, str]) -> AdvisorInfo:
         personality=config["personality"],
         modele_deprecie=etat_catalogue(config.get("preferred_provider")),
     )
+
+
+@router.get("/fournisseurs", response_model=FournisseursDuBoard)
+async def lister_les_fournisseurs() -> FournisseursDuBoard:
+    """0.90, lot B : les fournisseurs dont la clé est saisie, le modèle que
+    chacun recevra et le choix proposé par conseiller. Aucune valeur de clé."""
+    from app.services.board import fournisseurs_pour_l_ecran
+
+    return fournisseurs_pour_l_ecran()
 
 
 @router.get("/advisors", response_model=list[AdvisorInfo])
