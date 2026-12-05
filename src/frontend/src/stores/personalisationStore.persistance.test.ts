@@ -16,7 +16,8 @@ describe('personalisationStore : persistance', () => {
   it('ne persiste que les données, jamais les fonctions ni les raccourcis', () => {
     const options = usePersonalisationStore.persist.getOptions();
     const partiel = options.partialize!(usePersonalisationStore.getState()) as unknown as Record<string, unknown>;
-    expect(Object.keys(partiel).sort()).toEqual(['llmBehavior', 'modulesMasques', 'promptTemplates', 'skipDashboard', 'uxMode']);
+    // 0.90 (lot 2) : le repli de la barre de gauche est une préférence gardée.
+    expect(Object.keys(partiel).sort()).toEqual(['barreRepliee', 'llmBehavior', 'modulesMasques', 'promptTemplates', 'skipDashboard', 'uxMode']);
     expect(Object.values(partiel).some((v) => typeof v === 'function')).toBe(false);
     expect(options.version).toBe(1);
   });

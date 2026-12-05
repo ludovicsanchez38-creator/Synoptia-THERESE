@@ -230,6 +230,7 @@ function FilDeLaBarre({
   const epinglerLocal = useChatStore((s) => s.epinglerConversation);
   const [mode, setMode] = useState<'repos' | 'menu' | 'renommer' | 'supprimer'>('repos');
   const [titre, setTitre] = useState(conversation.title);
+  const [positionDuMenu, setPositionDuMenu] = useState<{ top: number; left: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const boutonMenuRef = useRef<HTMLButtonElement>(null);
   const champRef = useRef<HTMLInputElement>(null);
@@ -339,8 +340,8 @@ function FilDeLaBarre({
       <li className="mx-1 my-0.5 rounded-sm border border-error/30 bg-[var(--color-error-tint)] p-2" role="group" aria-label={`Supprimer ${titreAffiche}`}>
         <p className="text-xs font-semibold text-text">Supprimer définitivement cette conversation ?</p>
         <div className="mt-1.5 flex gap-1.5">
-          <button type="button" onClick={() => void confirmerLaSuppression()} className="rounded-sm bg-error px-2 py-1 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Supprimer</button>
-          <button type="button" autoFocus onClick={() => setMode('repos')} className="rounded-sm border border-border px-2 py-1 text-xs font-semibold text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Annuler</button>
+          <button type="button" onClick={() => void confirmerLaSuppression()} className="rounded-sm border border-error/40 bg-surface px-2 py-1 text-sm font-semibold text-error-ink hover:bg-error/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Supprimer</button>
+          <button type="button" autoFocus onClick={() => setMode('repos')} className="rounded-sm border border-border px-2 py-1 text-sm font-semibold text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Annuler</button>
         </div>
       </li>
     );
@@ -365,26 +366,38 @@ function FilDeLaBarre({
       <button
         ref={boutonMenuRef}
         type="button"
-        onClick={() => setMode((m) => (m === 'menu' ? 'repos' : 'menu'))}
+        onClick={(event) => {
+          // Le milieu de la barre défile : un menu absolu y serait rogné. Il
+          // flotte au-dessus de la page, collé au bouton, dans la fenêtre.
+          const rect = event.currentTarget.getBoundingClientRect();
+          const hauteur = conversation.synced ? 200 : 130;
+          setPositionDuMenu({
+            top: rect.bottom + 4 + hauteur > window.innerHeight ? Math.max(8, rect.top - hauteur - 4) : rect.bottom + 4,
+            left: Math.max(8, rect.right - 192),
+          });
+          setMode((m) => (m === 'menu' ? 'repos' : 'menu'));
+        }}
         aria-label={`Actions pour ${titreAffiche}`}
         title="Épingler, renommer, exporter, supprimer"
         aria-haspopup="menu"
         aria-expanded={mode === 'menu'}
         aria-controls={mode === 'menu' ? idMenu : undefined}
         className={`absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-sm text-text-muted hover:bg-surface hover:text-text focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-          mode === 'menu' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          mode === 'menu' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
         }`}
       >
         <MoreHorizontal className="h-3.5 w-3.5" />
       </button>
-      {mode === 'menu' && (
+      {mode === 'menu' && positionDuMenu && createPortal(
         <div
           ref={menuRef}
           id={idMenu}
           role="menu"
           aria-label={`Actions pour ${titreAffiche}`}
           onKeyDown={naviguerDansLeMenu}
-          className="absolute right-1 top-8 z-30 w-48 rounded-md border border-border bg-surface py-1 shadow-xl"
+          data-dialog-allow
+          style={{ top: positionDuMenu.top, left: positionDuMenu.left }}
+          className={`fixed ${Z_LAYER.SIDEBAR} w-48 rounded-md border border-border bg-surface py-1 shadow-xl`}
         >
           <button role="menuitem" tabIndex={-1} type="button" onClick={() => void basculerLEpingle()} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-text hover:bg-surface-2 focus:bg-surface-2 focus:outline-none">
             {conversation.pinnedAt ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
@@ -406,7 +419,8 @@ function FilDeLaBarre({
           <button role="menuitem" tabIndex={-1} type="button" onClick={() => setMode('supprimer')} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-error hover:bg-[var(--color-error-tint)] focus:bg-[var(--color-error-tint)] focus:outline-none">
             <Trash2 className="h-3.5 w-3.5" />Supprimer
           </button>
-        </div>
+        </div>,
+        document.body,
       )}
     </li>
   );
@@ -506,7 +520,7 @@ export function BarreLaterale({
                 data-entree="conversations.toggle"
                 aria-label="Tout voir les conversations"
                 title="Toutes les conversations : rechercher, filtrer par projet"
-                className="rounded-sm px-1.5 py-0.5 text-xs font-semibold text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded-sm px-1.5 py-0.5 text-sm font-semibold text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 Tout voir
               </button>
