@@ -2570,6 +2570,11 @@ export function ConversationCanvasPrototype() {
 
   // Q7 : le cadre de la Rédaction reste celui du Mail pendant qu'elle est masquée.
   const vueDuCadre = voletDuParcours ?? (redactionEnFond ? 'email' : null);
+  // Q1 des personas : la Rédaction du volet porte le formulaire qui envoie
+  // (derrière la carte de confirmation). La colonne ne promet donc plus
+  // « aucun envoi » tant qu'elle est là ; la réponse préparée depuis la
+  // conversation, elle, reste un brouillon.
+  const redactionQuiEnvoie = scenario === 'email' && redactionLibre && vueDuCadre === 'email';
   const canevasDuParcours = scenario === 'today' ? null : (
     <ContextCanvas
                     masque={!parcoursOuvert}
@@ -2839,7 +2844,9 @@ export function ConversationCanvasPrototype() {
                         {scenario === 'memory'
                             ? 'Je consulte les contacts réellement enregistrés et leur contexte local, sans rien modifier.'
                           : scenario === 'email'
-                            ? 'Je prépare un message. Tu peux le relire et le corriger : rien ne part d’ici.'
+                            ? (redactionQuiEnvoie
+                              ? 'Je prépare un message. Tu peux le relire et le corriger : rien ne part sans ta confirmation.'
+                              : 'Je prépare un message. Tu peux le relire et le corriger : rien ne part d’ici.')
                           : scenario === 'meeting'
                             ? 'Je consulte les événements, les participants et le contexte CRM réellement relié, sans rien inventer.'
                             : scenario === 'invoice'
@@ -3033,7 +3040,7 @@ export function ConversationCanvasPrototype() {
                             ? `${libelleCompteEmail(emailInboxResource.data.currentAccount.provider)} connecté`
                             : 'Mail'}
                         />
-                        <SourceChip icon={<ShieldCheck className="h-3 w-3" />} label="Brouillon confirmé, aucun envoi" />
+                        <SourceChip icon={<ShieldCheck className="h-3 w-3" />} label={redactionQuiEnvoie ? 'Envoi après ta confirmation' : 'Brouillon confirmé, aucun envoi'} />
                       </>
                     ) : scenario === 'meeting' ? (
                       <>

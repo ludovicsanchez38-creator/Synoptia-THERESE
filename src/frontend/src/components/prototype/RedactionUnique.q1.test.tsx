@@ -96,6 +96,14 @@ describe('Q1 : un seul endroit pour écrire', () => {
     expect(screen.getAllByLabelText('Destinataire')).toHaveLength(1);
   });
 
+  it('la colonne ne promet plus « aucun envoi » : rien ne part sans confirmation', async () => {
+    await nouveauMessage();
+    expect(screen.getByText('Je prépare un message. Tu peux le relire et le corriger : rien ne part sans ta confirmation.')).toBeInTheDocument();
+    expect(screen.getByText('Envoi après ta confirmation')).toBeInTheDocument();
+    expect(screen.queryByText(/rien ne part d’ici/)).toBeNull();
+    expect(screen.queryByText('Brouillon confirmé, aucun envoi')).toBeNull();
+  });
+
   it('Envoyer passe par la carte de confirmation, puis la Boîte revient', async () => {
     const destinataire = await nouveauMessage();
     fireEvent.change(destinataire, { target: { value: 'ines@exemple.invalid' } });
