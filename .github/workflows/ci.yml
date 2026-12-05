@@ -250,7 +250,10 @@ jobs:
     # runner (3200 tests) ; à 10 minutes, l'étape de build était coupée alors
     # que tous les tests passaient, et chaque run de main finissait
     # « annulé ». 15 minutes laissent la marge du build.
-    timeout-minutes: 15
+    # 05/12/2026 : à la 0.90, vitest prend 13 min 44 s (1072 fichiers) ; le
+    # build finissait à 15 min 9 s et le job était annulé, tests verts.
+    # 25 minutes rendent la marge.
+    timeout-minutes: 25
 
     defaults:
       run:
