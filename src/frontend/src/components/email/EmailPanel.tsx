@@ -44,6 +44,7 @@ import { useDemoStore } from '../../stores/demoStore';
 import * as api from '../../services/api';
 import { ApiError } from '../../services/api/core';
 import { Z_LAYER } from '../../styles/z-layers';
+import { pushEscapeHandler } from '../../lib/escapeStack';
 import { Spinner } from '../ui/Spinner';
 import { Alerte } from '../ui/Alerte';
 import { EtatVide } from '../ui/EtatVide';
@@ -177,6 +178,23 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     retourDemandeRef.current = true;
     setCurrentMessage(null);
   }
+
+  // Q2 des personas (Ludo, 05/12 à 19h10) : dans un message ouvert, Échap
+  // revient d'abord à la liste (le focus retourne au message), puis ferme le
+  // volet au second appui. Le geste décline quand le focus est ailleurs : dans
+  // une fenêtre posée par-dessus (palette, fiche des raccourcis, brouillon) ou
+  // hors du Mail ; la cascade de la coque reprend alors la main.
+  useEffect(() => {
+    if (!lectureCourante || isComposing) return;
+    return pushEscapeHandler(() => {
+      const actif = document.activeElement;
+      const dansLeMail = !actif || actif === document.body
+        || (actif.closest('[data-testid="email-panel"], [data-testid="volet-de-vue"]') !== null && actif.closest('[role="dialog"], [role="alertdialog"]') === null);
+      if (!dansLeMail) return false;
+      retourDemandeRef.current = true;
+      setCurrentMessage(null);
+    });
+  }, [lectureCourante, isComposing, setCurrentMessage]);
 
 
   // Load accounts on mount/open (standalone ou modal)
