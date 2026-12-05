@@ -32,7 +32,7 @@ from app.services.email.base_provider import (
     LimiteTailleCourriel,
     SendEmailRequest,
 )
-from app.services.error_handler import ErreurPourEcran
+from app.services.error_handler import DossierArchivesAbsent, ErreurPourEcran
 from app.services.html_sanitizer import sanitize_html
 from imap_tools import AND, OR, MailAttachment, MailBox, MailMessage, MailMessageFlags
 from imap_tools.errors import MailboxUidsError
@@ -183,15 +183,6 @@ def _make_ssl_context() -> ssl.SSLContext:
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     return ctx
-
-
-class DossierArchivesAbsent(ErreurPourEcran):
-    """0.90, lot 4 : le serveur IMAP n'a aucun dossier d'archives reconnu.
-
-    Archiver ne déplace jamais un message ailleurs en silence : sans dossier
-    d'archives (attribut \\Archive ou nom usuel), le message reste où il est
-    et l'écran le dit.
-    """
 
 
 class ImapSmtpProvider(EmailProvider):

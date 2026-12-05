@@ -106,6 +106,19 @@ class ErreurDuModele(ErreurPourEcran):
     """
 
 
+class DossierArchivesAbsent(ErreurPourEcran):
+    """0.90, lot 4 : le serveur IMAP n'a aucun dossier d'archives reconnu.
+
+    Archiver ne déplace jamais un message ailleurs en silence : sans dossier
+    d'archives (attribut \\Archive ou nom usuel), le message reste où il est
+    et l'écran le dit. Déclarée ici, à côté de `ErreurDuModele`, et non dans
+    le fournisseur IMAP : mypy, lancé sur `src/backend/app`, y voit
+    `ErreurPourEcran` sous le type `Any` (le paquet `app` importé est la
+    copie installée, sans marqueur de typage) et compte une erreur de plus
+    sur le cliquet de la CI. Le fournisseur la réexporte.
+    """
+
+
 def message_pour_ecran(exc: BaseException, ou: str | None = None) -> str:
     """La frontière d'erreurs utilisateur (lot C, 0.48).
 
