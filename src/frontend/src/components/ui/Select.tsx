@@ -33,7 +33,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
           'focus:outline-none focus:ring-[3px]',
           'disabled:opacity-50 disabled:cursor-not-allowed',
           'forced-colors:border-[ButtonText] forced-colors:focus:border-[Highlight]',
-          !error && 'border-border focus:border-accent focus:ring-ring/30',
+          !error && 'border-bordure-champ focus:border-accent focus:ring-ring/30',
           error && 'border-error focus:border-error focus:ring-error/30',
           // B-292 / B-405 : la flèche est une icône peinte par un jeton du thème
           // (plus de SVG en data-URI au trait figé en #888), voir ci-dessous.

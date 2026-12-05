@@ -61,7 +61,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
           'focus:outline-none focus:ring-[3px]',
           'disabled:opacity-50 disabled:cursor-not-allowed',
           'forced-colors:border-[ButtonText] forced-colors:focus:border-[Highlight]',
-          !error && 'border-border focus:border-accent focus:ring-ring/30',
+          !error && 'border-bordure-champ focus:border-accent focus:ring-ring/30',
           error && 'border-error focus:border-error focus:ring-error/30',
           autoResize ? 'resize-none overflow-hidden' : 'resize-y',
           className

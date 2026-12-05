@@ -31,7 +31,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             'focus:outline-none focus:ring-[3px]',
             'disabled:opacity-50 disabled:cursor-not-allowed',
             'forced-colors:border-[ButtonText] forced-colors:focus:border-[Highlight]',
-            !error && 'border-border focus:border-accent focus:ring-ring/30',
+            !error && 'border-bordure-champ focus:border-accent focus:ring-ring/30',
             error && 'border-error focus:border-error focus:ring-error/30',
             icon && 'pl-10',
             className

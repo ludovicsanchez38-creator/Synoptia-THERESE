@@ -16,6 +16,11 @@
   --color-border: #E2E8F3;
   /* B-1427 : pouce des barres de défilement, 3:1 sur chaque fond. */
   --color-defilement: #7F8CA1;
+  /* 0.90, lot 7 : bord des champs (saisie, liste, zone de texte), du
+     composeur et du segment choisi. --color-border n'y donnait que 1,14:1 ;
+     WCAG 1.4.11 demande 3:1 pour repérer une commande. Clair : 3,14 sur le
+     fond, 3,40 sur la surface, 3,09 sur la surface 2. */
+  --color-bordure-champ: #7F8CA1;
 
   --color-text: #101C36;
   /* 5.81:1 sur #F3F6FC : marge AA pour le texte secondaire, y compris
@@ -190,6 +195,8 @@
   --color-border: #2A3550;
   /* B-1427 : pouce des barres de défilement, 3:1 sur chaque fond. */
   --color-defilement: #5E6E8C;
+  /* Sombre : 3,62 sur le fond, 3,31 sur la surface, 3,47 sur la surface 2. */
+  --color-bordure-champ: #5E6E8C;
 
   --color-text: #E6EDF7;
   --color-text-muted: #B6C7DA;
@@ -537,6 +544,7 @@ html[data-reduce-motion="true"] *::after {
   --color-border: #FFFFFF;
   /* B-1427 : pouce des barres de défilement, 3:1 sur chaque fond. */
   --color-defilement: #FFFFFF;
+  --color-bordure-champ: #FFFFFF;
 
   --color-text: #FFFFFF;
   --color-text-muted: #E0E0E0;

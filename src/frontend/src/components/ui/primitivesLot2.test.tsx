@@ -66,6 +66,8 @@ describe('Segments (lot 2)', () => {
     for (const c of classeSegment(false).split(' ')) expect(b.className).toContain(c);
     expect(classeSegment(false)).toMatch(/hover:text-text\b/);
     expect(classeSegment(true)).toMatch(/\bshadow-sm\b/);
+    // 0.90, lot 7 : le segment choisi se repère à 3:1 par son contour.
+    expect(classeSegment(true)).toMatch(/\bring-bordure-champ\b/);
   });
 });
 

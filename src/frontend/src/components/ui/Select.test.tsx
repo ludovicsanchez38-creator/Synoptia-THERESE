@@ -48,7 +48,7 @@ describe('Select : forme DA', () => {
     expect(champ.className).toMatch(/px-3/);
     expect(champ.className).toMatch(/py-2/);
     expect(champ.className).toMatch(/text-sm/);
-    expect(champ.className).toMatch(/border-border/);
+    expect(champ.className).toMatch(/border-bordure-champ/); // 0.90, lot 7 : bord à 3:1 (WCAG 1.4.11)
     expect(champ.className).toMatch(/focus:border-accent/);
     expect(champ.className).toMatch(/focus:ring-\[3px\]/);
     expect(champ.className).toMatch(/focus:ring-ring\/30/);

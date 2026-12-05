@@ -2992,7 +2992,7 @@ export function ConversationCanvasPrototype() {
                   <IndiceDeDefilement cible={conversationScrollRef} />
                 </div>
                 <div className={`pointer-events-auto mx-auto transition-[max-width] duration-200 ${canvasOpen ? 'max-w-[760px]' : 'max-w-colonne'}`}>
-                  <div data-testid="composeur-carte" className="rounded-md border border-border bg-surface p-2 shadow-lg focus-within:border-accent focus-within:ring-[3px] focus-within:ring-ring/30">
+                  <div data-testid="composeur-carte" className="rounded-md border border-bordure-champ bg-surface p-2 shadow-lg focus-within:border-accent focus-within:ring-[3px] focus-within:ring-ring/30">
                     {/* DA lot 1 : l'établi (cinq verbes) vit au bord du composeur,
                         toujours visible, jamais recouvert (B-320). Le libellé
                         reste « Par où commencer » quand un parcours est affiché. */}
