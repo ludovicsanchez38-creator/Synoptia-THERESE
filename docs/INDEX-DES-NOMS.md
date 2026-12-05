@@ -1,4 +1,4 @@
-# Index des noms — THÉRÈSE 0.89.0
+# Index des noms — THÉRÈSE 0.90.0
 
 > **Généré depuis le code.** Ne pas modifier à la main : ce fichier est
 > réécrit par `node scripts/index-des-noms.mjs` à chaque version. Si un nom
@@ -30,7 +30,7 @@ L'identifiant d'un contrôle, c'est **le texte visible à l'écran**.
 | **Contacts** | `memory` |
 | **Mémoire** | `agent_memory` |
 | **Pipeline** | `crm` |
-| **Email** | `email` |
+| **Mail** | `email` |
 | **Agenda** | `calendar` |
 | **Tâches** | `tasks` |
 | **Devis et factures** | `invoices` |
@@ -122,7 +122,7 @@ porte toujours le nom de sa destination (« Ouvrir <nom> »).
 | `ContactsMemoryCard` | **Contacts** | Ouvrir Contacts |
 | `DeliverablesWorkspaceCanvas` | **Projets** | Ouvrir Projets |
 | `DeliverablesWorkspaceCanvas` | **Devis et factures** | Ouvrir Devis et factures |
-| `EmailConversationCard` | **Email** | Ouvrir Email |
+| `EmailConversationCard` | **Mail** | Ouvrir Mail |
 | `InvoiceConversationCard` | **Devis et factures** | Ouvrir Devis et factures |
 | `MeetingConversationCard` | **Agenda** | Ouvrir Agenda |
 | `TodayDashboardCard` | **Agenda** | Ouvrir Agenda |
@@ -134,7 +134,7 @@ graph LR
   ContactsMemoryCard --> memory["Contacts"]
   DeliverablesWorkspaceCanvas --> projects["Projets"]
   DeliverablesWorkspaceCanvas --> invoices["Devis et factures"]
-  EmailConversationCard --> email["Email"]
+  EmailConversationCard --> email["Mail"]
   InvoiceConversationCard --> invoices["Devis et factures"]
   MeetingConversationCard --> calendar["Agenda"]
   TodayDashboardCard --> calendar["Agenda"]
