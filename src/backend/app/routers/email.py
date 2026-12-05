@@ -2094,7 +2094,7 @@ async def archive_message(
     message_id: str,
     account_id: str = Query(...),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """0.90, lot 4 : Archiver un message (demande de Nathalie, audit 090).
 
     Le message quitte la boîte de réception sans aller à la corbeille. Gmail :

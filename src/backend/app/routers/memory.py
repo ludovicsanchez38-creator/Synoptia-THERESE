@@ -974,7 +974,7 @@ async def export_vcf_contacts(
 async def contacts_par_adresse(
     email: str = Query(..., min_length=3, max_length=320),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """0.90, lot 4 : le nom de l'expéditeur d'un mail ouvre la fiche du client.
 
     Rend les fiches dont l'adresse est exactement celle-ci, sans tenir compte
