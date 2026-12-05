@@ -406,7 +406,12 @@ export function EmailMessageCanvas({
           </>
         )}
         <p className={dansLesOngletsDuMail ? 'text-sm text-text-muted' : 'mt-1 text-sm text-text-muted'}>
-          {nouvelleRedaction
+          {/* Q7 : sous l'onglet Rédaction, le sur-titre disparaît ; l'écran
+              dit encore s'il s'agit d'un nouveau message (B-614). */}
+          {dansLesOngletsDuMail && nouvelleRedaction && <><strong className="font-semibold text-text">Nouveau message</strong> : </>}
+          {nouvelleRedaction && dansLesOngletsDuMail
+            ? 'ton brouillon reste ici, rien ne part tant que tu ne l’envoies pas depuis ta messagerie.'
+            : nouvelleRedaction
             ? 'Ton brouillon reste ici : rien ne part tant que tu ne l’envoies pas depuis ta messagerie.'
             : 'Le message d’origine reste en lecture seule. Enregistrer un brouillon ne l’envoie pas.'}
         </p>
