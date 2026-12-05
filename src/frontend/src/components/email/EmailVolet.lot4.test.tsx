@@ -31,7 +31,7 @@ import { ApiError } from '../../services/api/core';
 import { useEmailStore } from '../../stores/emailStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { _oublierLeModeleDuService } from '../../lib/modeleDuService';
-import { _reglerLeDelaiPourAnnuler } from '../../lib/archivageDiffere';
+import { _oublierLArchivageDeLaLecture, _reglerLeDelaiPourAnnuler } from '../../lib/archivageDiffere';
 import { EmailDetail } from './EmailDetail';
 import { EmailList } from './EmailList';
 
@@ -99,6 +99,16 @@ describe('Le nom de l’expéditeur ouvre la fiche du client', () => {
 });
 
 describe('Archiver, et passer au suivant', () => {
+  // Q4, étendue à la lecture : l'archivage attend quelques secondes « Annuler » ; ici, aucune.
+  beforeEach(() => {
+    _oublierLArchivageDeLaLecture();
+    _reglerLeDelaiPourAnnuler(0);
+  });
+  afterEach(() => {
+    _oublierLArchivageDeLaLecture();
+    _reglerLeDelaiPourAnnuler(6000);
+  });
+
   it('archive puis ouvre le message suivant', async () => {
     api.archiverEmailMessage.mockResolvedValue(undefined);
     lire();

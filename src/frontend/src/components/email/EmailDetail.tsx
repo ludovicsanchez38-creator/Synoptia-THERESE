@@ -5,7 +5,7 @@
  * Phase 1 Frontend - Email
  */
 
-import { useState, useEffect, type Ref } from 'react';
+import { useState, useEffect, useRef, type Ref } from 'react';
 import {
   Reply,
   ReplyAll,
@@ -43,6 +43,12 @@ import { usePanelStore } from '../../stores/panelStore';
 import { useDansLeVolet } from '../../lib/dansLeVolet';
 import { demanderLaFicheClient } from '../../lib/demandeDeFicheClient';
 import { runAction } from '../../lib/actionRegistry';
+import {
+  annonceVisibleDansLaLecture,
+  annulerLArchivageDeLaLecture,
+  archiverLeMessageLu,
+  useArchivageDeLaLecture,
+} from '../../lib/archivageDiffere';
 
 /** 0.90, lot 4 : ce que la recherche de la fiche de l'expéditeur a trouvé. */
 type EtatDeLaFiche =
@@ -83,8 +89,11 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
   const showRemoteImages = imagesAllowedFor === `${accountId}:${messageId}`;
   const [showResponseModal, setShowResponseModal] = useState(false);
   const [trashError, setTrashError] = useState<string | null>(null);
-  const [archivage, setArchivage] = useState<'en-cours' | null>(null);
-  const [archiveError, setArchiveError] = useState<string | null>(null);
+  // Q4 pour tout archivage (publication 0.90) : « Annuler » quelques secondes,
+  // comme pour une sélection ; l'état vit hors du composant (lib/archivageDiffere).
+  const archivageDeLaLecture = useArchivageDeLaLecture();
+  const annonceDArchivage = annonceVisibleDansLaLecture(archivageDeLaLecture, messageId);
+  const archiverRef = useRef<HTMLButtonElement>(null);
   const [fiche, setFiche] = useState<EtatDeLaFiche | null>(null);
   const dansLeVolet = useDansLeVolet();
   const [showFollowUpForm, setShowFollowUpForm] = useState(false);
@@ -104,7 +113,6 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
   const suivant = rang >= 0 && rang < messages.length - 1 ? messages[rang + 1] : null;
   useEffect(() => {
     setFiche(null);
-    setArchiveError(null);
     setTrashError(null);
   }, [messageId]);
   const fournisseur = accounts.find((compte) => compte.id === accountId)?.provider;
@@ -218,32 +226,23 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
     });
   }
 
-  /** 0.90, lot 4 : Archiver, puis le message suivant (cent mails ne font plus deux cents clics). */
-  async function handleArchive() {
-    if (!message || archivage) return;
-    setArchiveError(null);
-    setArchivage('en-cours');
-    try {
-      await api.archiverEmailMessage(accountId, messageId);
-      removeMessage(messageId);
-      setCurrentMessage(suivant ? suivant.id : null);
-    } catch (err) {
-      const sessionExpiree = err instanceof ApiError && err.status === 401;
-      if (sessionExpiree && (fournisseur === 'gmail' || fournisseur === 'microsoft')) {
-        setArchiveError(fournisseur === 'microsoft'
-          ? 'Reconnecte ton compte Microsoft via la bannière en haut.'
-          : 'Connexion Gmail expirée. Reconnecte-toi via la bannière en haut.');
-        setNeedsReauth(true);
-      } else {
-        // Le refus du serveur (dossier d'archives absent…) est écrit pour l'écran.
-        setArchiveError(err instanceof ApiError && err.status === 409 && err.message
-          ? err.message
-          : 'L’archivage n’a pas été confirmé par le serveur. Le message reste dans la boîte de réception.');
-      }
-    } finally {
-      setArchivage(null);
-    }
+  /**
+   * 0.90, lot 4 : Archiver, puis le message suivant (cent mails ne font plus
+   * deux cents clics). Q4 : le message part de la liste tout de suite,
+   * « Annuler » reste quelques secondes, le serveur n'est appelé qu'après.
+   */
+  function handleArchive() {
+    if (!message) return;
+    archiverLeMessageLu(message, accountId, suivant ? suivant.id : null, fournisseur);
   }
+
+  // « Annuler » (ou un refus du serveur) rouvre le message : le focus revient
+  // sur son bouton Archiver, au lieu de se perdre avec le bouton disparu.
+  useEffect(() => {
+    if (!message || archivageDeLaLecture.aFocaliser !== messageId) return;
+    archiverRef.current?.focus();
+    useArchivageDeLaLecture.setState({ aFocaliser: null });
+  }, [archivageDeLaLecture.aFocaliser, messageId, message]);
 
   /** 0.90, lot 4 : le nom de l'expéditeur ouvre la fiche du client. */
   async function ouvrirLaFiche() {
@@ -394,8 +393,8 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
           </div>
 
           <div className="flex flex-wrap items-center gap-2 max-[840px]:basis-full">
-            <Button variant="secondary" size="sm" onClick={() => void handleArchive()} disabled={archivage !== null}>
-              {archivage ? <Spinner taille="ligne" className="mr-1.5" /> : <Archive className="mr-1.5 h-4 w-4" aria-hidden="true" />}
+            <Button ref={archiverRef} variant="secondary" size="sm" onClick={handleArchive}>
+              <Archive className="mr-1.5 h-4 w-4" aria-hidden="true" />
               Archiver
             </Button>
             <Button
@@ -417,6 +416,19 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
               <Trash2 className="w-4 h-4" />
             </Button>
           </div>
+        </div>
+
+        {/* Q4 : le message qui confirme l'archivage, avec « Annuler » le temps
+            du délai. La région d'état reste montée pour être annoncée. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="mb-3 text-xs text-text-muted empty:hidden">
+            {annonceDArchivage && !annonceDArchivage.erreur ? annonceDArchivage.texte : ''}
+          </p>
+          {archivageDeLaLecture.lot && (
+            <Button variant="ghost" size="sm" className="mb-3" onClick={annulerLArchivageDeLaLecture}>
+              Annuler
+            </Button>
+          )}
         </div>
 
         {/* Subject */}
@@ -542,8 +554,8 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
       {trashError && (
         <Alerte className="mx-6 mb-2 shrink-0">{trashError}</Alerte>
       )}
-      {archiveError && (
-        <Alerte className="mx-6 mb-2 shrink-0">{archiveError}</Alerte>
+      {annonceDArchivage?.erreur && (
+        <Alerte className="mx-6 mb-2 shrink-0">{annonceDArchivage.texte}</Alerte>
       )}
 
       {followUpFeedback && (

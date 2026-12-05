@@ -9,8 +9,13 @@ import { useEffect, useState, useRef, type Ref } from 'react';
 import { Star, Paperclip, Search, Trash2, Archive, MailOpen } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import {
+  annonceVisibleDansLaLecture,
+  annulerLArchivageDeLaLecture,
   delaiPourAnnulerLArchivage,
+  oublierLAnnonceDeLaLecture,
   remettreLesMessages,
+  useArchivageDeLaLecture,
+  validerLArchivageDeLaLecture,
   type LotDArchivage,
 } from '../../lib/archivageDiffere';
 import * as api from '../../services/api';
@@ -76,6 +81,10 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
   const listeAffichee = () => (monteRef.current
     ? listeAfficheeRef.current
     : { accountId: useEmailStore.getState().currentAccountId, labelId: useEmailStore.getState().currentLabelId });
+  // Q4 pour tout archivage : le message archivé depuis la lecture. Sans
+  // message ouvert (pas de suivant), son annonce et « Annuler » vivent ici.
+  const archivageDeLaLecture = useArchivageDeLaLecture();
+  const annonceDeLaLecture = currentMessageId ? null : annonceVisibleDansLaLecture(archivageDeLaLecture, null);
   useEffect(() => {
     monteRef.current = true;
     return () => {
@@ -85,6 +94,7 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
       const lot = lotRef.current;
       lotRef.current = null;
       if (lot) void validerLeLot(lot);
+      void validerLArchivageDeLaLecture();
     };
     // validerLeLot ne lit que des refs et le store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -120,8 +130,21 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
     lotRef.current = null;
     setLotEnAttente(null);
     if (lot) void validerLeLot(lot);
+    void validerLArchivageDeLaLecture().then(oublierLAnnonceDeLaLecture);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountId, currentLabelId]);
+
+  // Un message archivé depuis la lecture : le lot de la sélection encore en
+  // attente part aussitôt, comme quand on archive un autre lot.
+  useEffect(() => {
+    if (!archivageDeLaLecture.lot || !lotRef.current) return;
+    if (minuterieDuLotRef.current) clearTimeout(minuterieDuLotRef.current);
+    minuterieDuLotRef.current = null;
+    const lot = lotRef.current;
+    lotRef.current = null;
+    void validerLeLot(lot);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [archivageDeLaLecture.lot]);
 
   // Un message parti (archivé, supprimé, rechargé) quitte aussi la sélection.
   const idsAffiches = messages.map((m) => m.id).join('\n');
@@ -158,9 +181,10 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
   function archiverLaSelection() {
     const ids = [...selection];
     if (!ids.length || actionGroupee) return;
-    // Un lot déjà en attente part avant le suivant.
+    // Un lot déjà en attente part avant le suivant, celui de la lecture aussi.
     if (minuterieDuLotRef.current) clearTimeout(minuterieDuLotRef.current);
     if (lotRef.current) void validerLeLot(lotRef.current);
+    void validerLArchivageDeLaLecture();
     const affiches = useEmailStore.getState().messages;
     const lot: LotDArchivage = {
       accountId,
@@ -541,7 +565,7 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
       </div>
 
       {/* 0.90, lot 4 : tout cocher, puis Archiver ou Marquer comme lu. */}
-      {(messages.length > 0 || lotEnAttente !== null) && (
+      {(messages.length > 0 || lotEnAttente !== null || annonceDeLaLecture !== null) && (
         <div role="toolbar" aria-label="Sélection des messages" className="flex min-h-11 flex-wrap items-center gap-2 border-b border-border/30 px-4 py-1.5">
           <label className="inline-flex min-h-9 items-center gap-2 text-sm text-text-muted">
             <input
@@ -565,9 +589,14 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
               </Button>
             </>
           )}
-          <p role="status" className="text-xs text-text-muted empty:hidden">{retourGroupe ?? ''}</p>
+          <p role="status" className="text-xs text-text-muted empty:hidden">{annonceDeLaLecture?.texte ?? retourGroupe ?? ''}</p>
           {lotEnAttente && (
             <Button variant="ghost" size="sm" onClick={annulerLArchivage}>
+              Annuler
+            </Button>
+          )}
+          {!lotEnAttente && annonceDeLaLecture && archivageDeLaLecture.lot && (
+            <Button variant="ghost" size="sm" onClick={annulerLArchivageDeLaLecture}>
               Annuler
             </Button>
           )}
