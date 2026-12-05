@@ -136,6 +136,8 @@ export interface ConversationResponse {
   /** Politique documentaire : `global` (défaut, documents généraux
    *  uniquement), `project`, ou `all` (aucune cloison, choix explicite). */
   memory_scope: string;
+  /** 0.90 : date d’épinglage, `null` quand la conversation n’est pas épinglée. */
+  pinned_at?: string | null;
 }
 
 export interface MessageResponse {
@@ -343,6 +345,14 @@ export async function renameConversation(id: string, title: string): Promise<Con
   return request<ConversationResponse>(`/api/chat/conversations/${id}`, {
     method: 'PATCH',
     body: JSON.stringify({ title }),
+  });
+}
+
+/** 0.90 : épingle ou désépingle une conversation (elle reste en tête des fils). */
+export async function epinglerConversation(id: string, epinglee: boolean): Promise<ConversationResponse> {
+  return request<ConversationResponse>(`/api/chat/conversations/${id}/epingle`, {
+    method: 'PATCH',
+    body: JSON.stringify({ epinglee }),
   });
 }
 

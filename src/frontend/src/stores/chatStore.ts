@@ -90,6 +90,8 @@ export interface Conversation {
   projectId?: string | null;
   /** Politique documentaire : `global` | `project` | `all`. */
   memoryScope?: string;
+  /** 0.90 : date d'épinglage (ISO), `null` ou absente si le fil n'est pas épinglé. */
+  pinnedAt?: string | null;
   ephemeral?: boolean; // Conversations éphémères ne sont pas persistées
 }
 
@@ -132,6 +134,8 @@ interface ChatStore {
 
   // Rename
   renameConversation: (id: string, title: string) => void;
+  /** 0.90 : épingle (date ISO) ou désépingle (`null`) un fil, sans toucher à sa date. */
+  epinglerConversation: (id: string, pinnedAt: string | null) => void;
   setConversationProjectId: (id: string, projectId: string | null, memoryScope?: string) => void;
 
   // Sync actions
@@ -412,6 +416,12 @@ export const useChatStore = create<ChatStore>()(
           conversations: state.conversations.map((c) =>
             c.id === id ? { ...c, title, updatedAt: new Date() } : c
           ),
+        }));
+      },
+
+      epinglerConversation: (id, pinnedAt) => {
+        set((state) => ({
+          conversations: state.conversations.map((c) => (c.id === id ? { ...c, pinnedAt } : c)),
         }));
       },
 

@@ -162,6 +162,7 @@ export function formatConversationFromResponse(conv: ConversationResponse) {
     synced: true,
     projectId: conv.project_id ?? null,
     memoryScope: conv.memory_scope ?? 'global',
+    pinnedAt: conv.pinned_at ?? null,
   };
 }
 

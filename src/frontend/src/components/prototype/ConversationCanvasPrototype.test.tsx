@@ -214,7 +214,7 @@ describe('ConversationCanvasPrototype - recette UI 16/07', () => {
     // initial. Un seul subsiste. « Rechercher » reste dans l'en-tête, où il
     // désigne la palette — celle-là indexe tout, contrairement à la loupe du
     // rail qui ne filtrait que des titres de conversation.
-    fireEvent.click(navigation.getByRole('button', { name: 'Conversations' }));
+    fireEvent.click(navigation.getByRole('button', { name: 'Tout voir les conversations' }));
     expect(screen.getByLabelText('Rechercher une conversation')).toHaveFocus();
     expect(screen.queryByRole('dialog', { name: 'Rechercher une commande, une capacité ou une donnée' })).not.toBeInTheDocument();
     expect(navigation.queryByRole('button', { name: 'Historique' })).toBeNull();

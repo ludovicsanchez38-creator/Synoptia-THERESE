@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../hooks/useConversationSync', () => ({ useConversationSync: vi.fn() }));
 
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { deplierLesOutils } from '../../test/barreDeLaCoque';
 
 describe('P-143 : l’aide se trouve, et l’icône ne promet pas autre chose', () => {
   it('⌘K « aide » propose au moins une réponse', async () => {
@@ -24,9 +25,10 @@ describe('P-143 : l’aide se trouve, et l’icône ne promet pas autre chose', 
     expect(screen.getByRole('option', { name: /Raccourcis clavier/ })).toBeInTheDocument();
   });
 
-  it('« Plus d’outils » n’a plus l’icône « ? »', () => {
+  it('« Tout le catalogue » (ex-« Plus d’outils ») n’a pas l’icône « ? »', () => {
     render(<ConversationCanvasPrototype />);
-    const bouton = screen.getByRole('button', { name: 'Plus d’outils' });
+    deplierLesOutils();
+    const bouton = screen.getByRole('button', { name: 'Tout le catalogue' });
     expect(bouton.querySelector('svg')?.getAttribute('class') ?? '').not.toMatch(/help|circle-question|circle-help/);
   });
 });

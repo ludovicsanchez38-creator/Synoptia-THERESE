@@ -74,11 +74,14 @@ describe('lot 11 - accessibilité, jetons et robustesse frontend', () => {
     expect(src).toMatch(/aria-label="Répertoire personnel \(~\)"/);
   });
 
-  it('B-418 : le bouton Contrôle des données ne se replie pas', () => {
-    const src = lire('components/prototype/ConversationCanvasPrototype.tsx');
-    // DA lot 1 (10/09/2026) : l'aspect du bouton a changé (discret, en
-    // accent) ; ce que B-418 garde, c'est qu'il ne se replie pas.
-    expect(src).toMatch(/text-accent hover:bg-accent-tint sm:flex whitespace-nowrap shrink-0/);
+  it('B-418 : Contrôle des données garde son nom', () => {
+    // 0.90 (choix q6 de Ludo) : le bouton quitte l'en-tête pour le bas de la
+    // barre de gauche. Ce que B-418 garde : son nom ne disparaît jamais,
+    // en libellé quand la barre est dépliée, en nom accessible et en
+    // infobulle quand elle est repliée.
+    const barre = lire('components/prototype/BarreLaterale.tsx');
+    expect(barre).toMatch(/entree: 'controle-des-donnees', libelle: 'Contrôle des données'/);
+    expect(barre).toMatch(/aria-label=\{entree\.libelle\}\s+title=\{entree\.libelle\}/);
   });
 
   it('B-419 : le Centre de confiance dit « Paramètres »', () => {

@@ -89,7 +89,8 @@ describe('Lot 3 DA : coque du tiroir', () => {
     poser([conversation('c1', 'Relance clients', new Date())]);
     const panneau = screen.getByTestId('prototype-conversation-drawer');
     expect(panneau.className).toMatch(/w-\[22rem\]/);
-    expect(panneau.className).toMatch(/\bleft-14\b/);
+    // 0.90 : ancré contre la barre de gauche (3,5 rem repliée, comme l'ancien rail).
+    expect(panneau.className).toContain('left-[var(--largeur-barre,3.5rem)]');
     expect(panneau.className).not.toMatch(/\bleft-16\b/);
     const titre = screen.getByRole('heading', { level: 2, name: 'Conversations' });
     expect(titre.id).toBe('prototype-conversation-drawer-title');

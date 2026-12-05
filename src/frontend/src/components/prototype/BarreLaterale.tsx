@@ -1,0 +1,567 @@
+/**
+ * THÉRÈSE 0.90, lot 2 : la barre de gauche.
+ *
+ * Elle remplace le rail de 56 px de la 0.89 (choix q3, q5, q6 de la carte 04
+ * et q1, q4 de la carte 05 de Ludo, 05/12/2026) :
+ * - en haut : Nouvelle conversation et Accueil ;
+ * - les rubriques (Projets à Connecteurs), qui se replient en un groupe quand
+ *   la hauteur manque ;
+ * - la rubrique « Outils », repliée par défaut : les cartes de l'ancien
+ *   « Plus d'outils » qui n'ont pas d'autre place ;
+ * - les fils récents, épinglés en tête, avec leur date et leurs actions
+ *   (épingler, renommer, exporter, supprimer) ;
+ * - en bas : Travaux, Contrôle des données, Aide, Paramètres, profil.
+ *
+ * Repliée, elle redevient une colonne d'icônes : chaque icône garde son nom
+ * (libellé accessible et infobulle), les groupes s'ouvrent à côté.
+ *
+ * Chaque entrée porte `data-entree` : l'identifiant de la capacité ou de
+ * l'action de la 0.89 qu'elle remplace. La garde de parité
+ * (`pointsDEntree.test.tsx`) s'en sert pour vérifier que rien n'a été perdu.
+ */
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  FileDown,
+  History,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Pin,
+  PinOff,
+  Settings,
+  ShieldCheck,
+  Trash2,
+  User,
+} from 'lucide-react';
+import { useChatStore, type Conversation } from '../../stores/chatStore';
+import { trierLesFils, updatedLabel } from '../../lib/filsDeLaBarre';
+import {
+  deleteConversation as supprimerAuMoteur,
+  epinglerConversation as epinglerAuMoteur,
+  exportConversation,
+  renameConversation as renommerAuMoteur,
+} from '../../services/api/chat';
+import { pushEscapeHandler } from '../../lib/escapeStack';
+import { useDemoMask } from '../../hooks/useDemoMask';
+import { TraitementsIndicator } from '../traitements/TraitementsIndicator';
+import { Aide } from '../Aide';
+import { Spinner } from '../ui/Spinner';
+import { Z_LAYER } from '../../styles/z-layers';
+
+export interface EntreeDeBarre {
+  /** Identifiant de la capacité ou de l'action de la 0.89 (garde de parité). */
+  entree: string;
+  libelle: string;
+  icone: ReactNode;
+  actif?: boolean;
+  onClick: () => void;
+}
+
+export const ICONE_DE_BARRE = 'h-[17px] w-[17px]';
+
+/** Hauteur sous laquelle les rubriques se replient en un groupe (q4). */
+export const HAUTEUR_DES_RUBRIQUES = 860;
+
+function useHauteurBasse(): boolean {
+  const requete = `(max-height: ${HAUTEUR_DES_RUBRIQUES - 1}px)`;
+  const [basse, setBasse] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia(requete).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(requete);
+    const suivre = () => setBasse(mq.matches);
+    suivre();
+    mq.addEventListener?.('change', suivre);
+    return () => mq.removeEventListener?.('change', suivre);
+  }, [requete]);
+  return basse;
+}
+
+function Ligne({ entree, repliee }: { entree: EntreeDeBarre; repliee: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={entree.onClick}
+      aria-label={entree.libelle}
+      title={entree.libelle}
+      aria-current={entree.actif ? 'page' : undefined}
+      data-entree={entree.entree}
+      className={`flex h-8 shrink-0 items-center gap-2.5 rounded-sm text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        repliee ? 'w-10 justify-center' : 'w-full px-2.5 text-left'
+      } ${entree.actif ? 'bg-accent-tint font-semibold text-accent' : 'text-text-muted hover:bg-surface-2 hover:text-text'}`}
+    >
+      <span className="grid h-[18px] w-[18px] shrink-0 place-items-center" aria-hidden="true">{entree.icone}</span>
+      {!repliee && <span className="min-w-0 truncate">{entree.libelle}</span>}
+    </button>
+  );
+}
+
+/**
+ * Un groupe d'entrées : dépliable sous son titre quand la barre est dépliée,
+ * ouvert à côté de l'icône quand elle est repliée.
+ */
+function Groupe({
+  id,
+  libelle,
+  icone,
+  entrees,
+  repliee,
+  ouvertParDefaut = false,
+}: {
+  id: string;
+  libelle: string;
+  icone: ReactNode;
+  entrees: EntreeDeBarre[];
+  repliee: boolean;
+  ouvertParDefaut?: boolean;
+}) {
+  const [ouvert, setOuvert] = useState(ouvertParDefaut);
+  const boutonRef = useRef<HTMLButtonElement>(null);
+  const listeRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const idListe = `barre-groupe-${id}`;
+
+  // Repliée, la liste flotte à côté : Échap et un clic ailleurs la ferment.
+  const flottant = repliee && ouvert;
+  useEffect(() => {
+    if (!flottant) return;
+    const rect = boutonRef.current?.getBoundingClientRect();
+    if (rect) setPosition({ top: Math.max(8, Math.min(rect.top, window.innerHeight - 40 - entrees.length * 32)), left: rect.right + 8 });
+    const retirer = pushEscapeHandler(() => {
+      setOuvert(false);
+      boutonRef.current?.focus();
+    });
+    const clicAilleurs = (event: MouseEvent) => {
+      const cible = event.target as Node;
+      if (listeRef.current?.contains(cible) || boutonRef.current?.contains(cible)) return;
+      setOuvert(false);
+    };
+    document.addEventListener('mousedown', clicAilleurs);
+    requestAnimationFrame(() => listeRef.current?.querySelector<HTMLButtonElement>('button')?.focus());
+    return () => {
+      retirer();
+      document.removeEventListener('mousedown', clicAilleurs);
+    };
+  }, [flottant, entrees.length]);
+
+  if (entrees.length === 0) return null;
+  const choisir = (entree: EntreeDeBarre) => {
+    if (repliee) setOuvert(false);
+    entree.onClick();
+  };
+
+  return (
+    <div className={repliee ? '' : 'flex flex-col gap-0.5'}>
+      <button
+        ref={boutonRef}
+        type="button"
+        onClick={() => setOuvert((v) => !v)}
+        aria-expanded={ouvert}
+        aria-controls={ouvert ? idListe : undefined}
+        aria-label={repliee ? libelle : undefined}
+        title={libelle}
+        data-entree={`groupe:${id}`}
+        className={`flex h-8 shrink-0 items-center gap-2.5 rounded-sm text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          repliee ? 'w-10 justify-center' : 'w-full px-2.5 text-left'
+        } ${ouvert ? 'text-text' : 'text-text-muted'} hover:bg-surface-2 hover:text-text`}
+      >
+        <span className="grid h-[18px] w-[18px] shrink-0 place-items-center" aria-hidden="true">{icone}</span>
+        {!repliee && (
+          <>
+            <span className="min-w-0 flex-1 truncate">{libelle}</span>
+            {ouvert ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
+          </>
+        )}
+      </button>
+      {ouvert && !repliee && (
+        <div id={idListe} role="group" aria-label={libelle} className="ml-3 flex flex-col gap-0.5 border-l border-border pl-1.5">
+          {entrees.map((e) => <Ligne key={e.entree} entree={e} repliee={false} />)}
+        </div>
+      )}
+      {flottant && position && createPortal(
+        <div
+          ref={listeRef}
+          id={idListe}
+          role="group"
+          aria-label={libelle}
+          data-dialog-allow
+          style={{ top: position.top, left: position.left }}
+          className={`fixed ${Z_LAYER.SIDEBAR} flex max-h-[calc(100dvh-16px)] w-64 flex-col gap-0.5 overflow-y-auto rounded-md border border-border bg-surface p-1.5 shadow-lg`}
+        >
+          <p className="px-2.5 pb-1 pt-0.5 text-xs font-semibold text-text-muted">{libelle}</p>
+          {entrees.map((e) => (
+            <Ligne key={e.entree} entree={{ ...e, onClick: () => choisir(e) }} repliee={false} />
+          ))}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
+const FILS_AFFICHES = 30;
+
+function FilDeLaBarre({
+  conversation,
+  actif,
+  onOuvrir,
+  onErreur,
+}: {
+  conversation: Conversation;
+  actif: boolean;
+  onOuvrir: () => void;
+  onErreur: (message: string | null) => void;
+}) {
+  const { maskText } = useDemoMask();
+  const renommerLocal = useChatStore((s) => s.renameConversation);
+  const supprimerLocal = useChatStore((s) => s.deleteConversation);
+  const epinglerLocal = useChatStore((s) => s.epinglerConversation);
+  const [mode, setMode] = useState<'repos' | 'menu' | 'renommer' | 'supprimer'>('repos');
+  const [titre, setTitre] = useState(conversation.title);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const boutonMenuRef = useRef<HTMLButtonElement>(null);
+  const champRef = useRef<HTMLInputElement>(null);
+  const idMenu = useId();
+  const titreAffiche = maskText(conversation.title || 'Nouvelle conversation');
+  const date = updatedLabel(conversation.updatedAt);
+
+  // Un menu, un renommage ou une confirmation se ferme d'abord à Échap
+  // (première moitié de la cascade de la coque, comme le tiroir, B-992).
+  useEffect(() => {
+    if (mode === 'repos') return;
+    const retirer = pushEscapeHandler(() => {
+      setMode('repos');
+      setTitre(conversation.title);
+      requestAnimationFrame(() => boutonMenuRef.current?.focus());
+    });
+    if (mode === 'menu') {
+      requestAnimationFrame(() => menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus());
+      const clicAilleurs = (event: MouseEvent) => {
+        const cible = event.target as Node;
+        if (menuRef.current?.contains(cible) || boutonMenuRef.current?.contains(cible)) return;
+        setMode('repos');
+      };
+      document.addEventListener('mousedown', clicAilleurs);
+      return () => {
+        retirer();
+        document.removeEventListener('mousedown', clicAilleurs);
+      };
+    }
+    if (mode === 'renommer') requestAnimationFrame(() => champRef.current?.select());
+    return retirer;
+  }, [mode, conversation.title]);
+
+  const naviguerDansLeMenu = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    const suivant = event.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
+    items[suivant]?.focus();
+  };
+
+  async function enregistrerLeTitre() {
+    const nouveau = titre.trim();
+    setMode('repos');
+    if (!nouveau || nouveau === conversation.title) { setTitre(conversation.title); return; }
+    const precedent = conversation.title;
+    renommerLocal(conversation.id, nouveau);
+    if (!conversation.synced) return;
+    try {
+      await renommerAuMoteur(conversation.id, nouveau);
+      onErreur(null);
+    } catch {
+      renommerLocal(conversation.id, precedent);
+      onErreur('Le renommage n’a pas pu être enregistré.');
+    }
+  }
+
+  async function basculerLEpingle() {
+    setMode('repos');
+    const precedent = conversation.pinnedAt ?? null;
+    const epingler = !precedent;
+    epinglerLocal(conversation.id, epingler ? new Date().toISOString() : null);
+    if (!conversation.synced) return;
+    try {
+      const reponse = await epinglerAuMoteur(conversation.id, epingler);
+      epinglerLocal(conversation.id, reponse.pinned_at ?? null);
+      onErreur(null);
+    } catch {
+      epinglerLocal(conversation.id, precedent);
+      onErreur(epingler ? 'La conversation n’a pas pu être épinglée.' : 'La conversation n’a pas pu être désépinglée.');
+    }
+  }
+
+  async function confirmerLaSuppression() {
+    try {
+      if (conversation.synced) await supprimerAuMoteur(conversation.id);
+      supprimerLocal(conversation.id);
+      onErreur(null);
+    } catch {
+      setMode('repos');
+      onErreur('La conversation n’a pas pu être supprimée.');
+    }
+  }
+
+  if (mode === 'renommer') {
+    return (
+      <li className="px-1 py-0.5">
+        <input
+          ref={champRef}
+          value={titre}
+          maxLength={120}
+          onChange={(e) => setTitre(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); void enregistrerLeTitre(); }
+          }}
+          onBlur={() => void enregistrerLeTitre()}
+          aria-label="Nouveau titre de la conversation"
+          className="h-8 w-full rounded-sm border border-accent bg-surface px-2 text-sm text-text outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </li>
+    );
+  }
+
+  if (mode === 'supprimer') {
+    return (
+      <li className="mx-1 my-0.5 rounded-sm border border-error/30 bg-[var(--color-error-tint)] p-2" role="group" aria-label={`Supprimer ${titreAffiche}`}>
+        <p className="text-xs font-semibold text-text">Supprimer définitivement cette conversation ?</p>
+        <div className="mt-1.5 flex gap-1.5">
+          <button type="button" onClick={() => void confirmerLaSuppression()} className="rounded-sm bg-error px-2 py-1 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Supprimer</button>
+          <button type="button" autoFocus onClick={() => setMode('repos')} className="rounded-sm border border-border px-2 py-1 text-xs font-semibold text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Annuler</button>
+        </div>
+      </li>
+    );
+  }
+
+  return (
+    <li className="group relative">
+      <button
+        type="button"
+        onClick={onOuvrir}
+        aria-current={actif ? 'page' : undefined}
+        title={`${titreAffiche} · ${date}`}
+        data-testid="barre-fil"
+        className={`flex h-8 w-full items-center gap-1.5 rounded-sm pl-2.5 pr-8 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          actif ? 'bg-accent-tint font-semibold text-text' : 'text-text hover:bg-surface-2'
+        }`}
+      >
+        {conversation.pinnedAt && <Pin className="h-3 w-3 shrink-0 text-accent" aria-label="Épinglée" />}
+        <span className="min-w-0 flex-1 truncate">{titreAffiche}</span>
+        <span className="shrink-0 text-xs font-normal text-text-muted group-hover:invisible group-focus-within:invisible">{date}</span>
+      </button>
+      <button
+        ref={boutonMenuRef}
+        type="button"
+        onClick={() => setMode((m) => (m === 'menu' ? 'repos' : 'menu'))}
+        aria-label={`Actions pour ${titreAffiche}`}
+        title="Épingler, renommer, exporter, supprimer"
+        aria-haspopup="menu"
+        aria-expanded={mode === 'menu'}
+        aria-controls={mode === 'menu' ? idMenu : undefined}
+        className={`absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-sm text-text-muted hover:bg-surface hover:text-text focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          mode === 'menu' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+        }`}
+      >
+        <MoreHorizontal className="h-3.5 w-3.5" />
+      </button>
+      {mode === 'menu' && (
+        <div
+          ref={menuRef}
+          id={idMenu}
+          role="menu"
+          aria-label={`Actions pour ${titreAffiche}`}
+          onKeyDown={naviguerDansLeMenu}
+          className="absolute right-1 top-8 z-30 w-48 rounded-md border border-border bg-surface py-1 shadow-xl"
+        >
+          <button role="menuitem" tabIndex={-1} type="button" onClick={() => void basculerLEpingle()} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-text hover:bg-surface-2 focus:bg-surface-2 focus:outline-none">
+            {conversation.pinnedAt ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+            {conversation.pinnedAt ? 'Désépingler' : 'Épingler'}
+          </button>
+          <button role="menuitem" tabIndex={-1} type="button" onClick={() => { setTitre(conversation.title); setMode('renommer'); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-text hover:bg-surface-2 focus:bg-surface-2 focus:outline-none">
+            <Pencil className="h-3.5 w-3.5" />Renommer
+          </button>
+          {conversation.synced && (
+            <>
+              <button role="menuitem" tabIndex={-1} type="button" onClick={() => { setMode('repos'); void exportConversation(conversation.id, 'md').then(() => onErreur(null)).catch(() => onErreur('L’export Markdown a échoué.')); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-text hover:bg-surface-2 focus:bg-surface-2 focus:outline-none">
+                <FileDown className="h-3.5 w-3.5" />Exporter en Markdown
+              </button>
+              <button role="menuitem" tabIndex={-1} type="button" onClick={() => { setMode('repos'); void exportConversation(conversation.id, 'docx').then(() => onErreur(null)).catch(() => onErreur('L’export Word a échoué.')); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-text hover:bg-surface-2 focus:bg-surface-2 focus:outline-none">
+                <FileDown className="h-3.5 w-3.5" />Exporter en Word
+              </button>
+            </>
+          )}
+          <button role="menuitem" tabIndex={-1} type="button" onClick={() => setMode('supprimer')} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-error hover:bg-[var(--color-error-tint)] focus:bg-[var(--color-error-tint)] focus:outline-none">
+            <Trash2 className="h-3.5 w-3.5" />Supprimer
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+export interface BasDeBarre {
+  onControleDesDonnees: () => void;
+  controleOuvert: boolean;
+  onParametres: () => void;
+  onProfil: () => void;
+  etatDuProfil: 'loading' | 'loaded' | 'error';
+  nomAffiche: string | null;
+  espace: string;
+}
+
+export function BarreLaterale({
+  repliee,
+  onBasculer,
+  entreesDuHaut,
+  rubriques,
+  outils,
+  onOuvrirConversation,
+  conversationOuverte,
+  onToutesLesConversations,
+  bas,
+}: {
+  repliee: boolean;
+  onBasculer: () => void;
+  entreesDuHaut: EntreeDeBarre[];
+  rubriques: EntreeDeBarre[];
+  outils: EntreeDeBarre[];
+  onOuvrirConversation: (id: string) => void;
+  conversationOuverte: boolean;
+  onToutesLesConversations: () => void;
+  bas: BasDeBarre;
+}) {
+  const conversations = useChatStore((s) => s.conversations);
+  const courante = useChatStore((s) => s.currentConversationId);
+  const fils = useMemo(() => trierLesFils(conversations).slice(0, FILS_AFFICHES), [conversations]);
+  const [erreur, setErreur] = useState<string | null>(null);
+  const hauteurBasse = useHauteurBasse();
+  const iconeRubriques = rubriques[0]?.icone ?? null;
+
+  const libelleProfil = bas.etatDuProfil === 'loading'
+    ? 'Chargement du profil…'
+    : bas.etatDuProfil === 'error'
+      ? 'Profil indisponible - ouvrir le profil'
+      : 'Ouvrir le profil';
+
+  return (
+    <nav
+      data-dialog-allow
+      aria-label="Navigation principale"
+      data-testid="barre-laterale"
+      data-repliee={repliee ? 'true' : 'false'}
+      className={`flex shrink-0 flex-col border-r border-border bg-surface py-2 transition-[width] duration-200 ${
+        repliee ? 'w-14 items-center px-2' : 'w-60 px-2'
+      }`}
+    >
+      <div className={`mb-1 flex w-full ${repliee ? 'justify-center' : 'justify-end'}`}>
+        <button
+          type="button"
+          onClick={onBasculer}
+          aria-label={repliee ? 'Déplier la barre latérale' : 'Replier la barre latérale'}
+          title={repliee ? 'Déplier la barre latérale' : 'Replier la barre latérale'}
+          aria-expanded={!repliee}
+          className="grid h-8 w-8 place-items-center rounded-sm text-text-muted hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {repliee ? <PanelLeftOpen className={ICONE_DE_BARRE} /> : <PanelLeftClose className={ICONE_DE_BARRE} />}
+        </button>
+      </div>
+
+      <div className={`flex w-full flex-col gap-0.5 ${repliee ? 'items-center' : ''}`}>
+        {entreesDuHaut.map((e) => <Ligne key={e.entree} entree={e} repliee={repliee} />)}
+      </div>
+
+      {/* Le milieu défile quand la fenêtre est basse ; le haut et le bas restent. */}
+      <div className={`mt-2 flex min-h-0 w-full flex-1 flex-col gap-0.5 overflow-y-auto border-t border-border pt-2 ${repliee ? 'items-center' : ''}`}>
+        {hauteurBasse ? (
+          <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} />
+        ) : (
+          rubriques.map((e) => <Ligne key={e.entree} entree={e} repliee={repliee} />)
+        )}
+        <Groupe id="outils" libelle="Outils" icone={outils[0]?.icone ?? null} entrees={outils} repliee={repliee} />
+
+        {repliee ? (
+          <div className="mt-2 flex flex-col items-center gap-0.5 border-t border-border pt-2">
+            <Ligne entree={{ entree: 'conversations.toggle', libelle: 'Conversations', icone: <History className={ICONE_DE_BARRE} />, onClick: onToutesLesConversations }} repliee />
+          </div>
+        ) : (
+          <section aria-labelledby="barre-recents" className="mt-2 flex flex-col border-t border-border pt-2">
+            <div className="mb-1 flex items-center justify-between px-2.5">
+              <span id="barre-recents" className="text-xs font-semibold uppercase tracking-[0.06em] text-text-muted">Récents</span>
+              <button
+                type="button"
+                onClick={onToutesLesConversations}
+                data-entree="conversations.toggle"
+                aria-label="Tout voir les conversations"
+                title="Toutes les conversations : rechercher, filtrer par projet"
+                className="rounded-sm px-1.5 py-0.5 text-xs font-semibold text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Tout voir
+              </button>
+            </div>
+            {erreur && <p role="alert" className="mx-1 mb-1 rounded-sm bg-[var(--color-error-tint)] px-2 py-1 text-xs text-error">{erreur}</p>}
+            <ul aria-labelledby="barre-recents" className="flex flex-col">
+              {fils.length === 0 && <li className="px-2.5 py-1.5 text-sm text-text-muted">Aucune conversation pour l’instant.</li>}
+              {fils.map((c) => (
+                <FilDeLaBarre
+                  key={c.id}
+                  conversation={c}
+                  actif={conversationOuverte && courante === c.id}
+                  onOuvrir={() => onOuvrirConversation(c.id)}
+                  onErreur={setErreur}
+                />
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+
+      <div className={`mt-1 flex w-full flex-col gap-0.5 border-t border-border pt-2 ${repliee ? 'items-center' : ''}`}>
+        <TraitementsIndicator variante="barre" libelleVisible={!repliee} />
+        <Ligne
+          entree={{ entree: 'controle-des-donnees', libelle: 'Contrôle des données', icone: <ShieldCheck className={ICONE_DE_BARRE} />, actif: bas.controleOuvert, onClick: bas.onControleDesDonnees }}
+          repliee={repliee}
+        />
+        <div
+          data-entree="aide"
+          className={repliee ? '' : '[&>button]:h-8 [&>button]:w-full [&>button]:justify-start [&>button]:gap-2.5 [&>button]:px-2.5 [&>button]:font-normal [&>button]:text-text-muted'}
+        >
+          <Aide compact={repliee} />
+        </div>
+        <Ligne entree={{ entree: 'settings.open', libelle: 'Paramètres', icone: <Settings className={ICONE_DE_BARRE} />, onClick: bas.onParametres }} repliee={repliee} />
+        <button
+          type="button"
+          data-testid="shell-profile-button"
+          data-entree="profile"
+          onClick={bas.onProfil}
+          disabled={bas.etatDuProfil === 'loading'}
+          aria-label={libelleProfil}
+          title={bas.etatDuProfil === 'loading' ? 'Chargement du profil…' : 'Ouvrir le profil'}
+          className={`mt-1 flex items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70 ${repliee ? 'justify-center' : 'w-full px-1 py-1 text-left hover:bg-surface-2'}`}
+        >
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-fill text-xs font-bold text-accent-ink">
+            {bas.etatDuProfil === 'loading' ? (
+              <Spinner taille="bouton" />
+            ) : bas.etatDuProfil === 'error' ? (
+              <AlertCircle className="h-4 w-4" aria-hidden="true" />
+            ) : bas.nomAffiche ? (
+              bas.nomAffiche.slice(0, 2).toLocaleUpperCase('fr-FR')
+            ) : (
+              <User className="h-4 w-4" aria-hidden="true" />
+            )}
+          </span>
+          {!repliee && (
+            <span className="min-w-0" aria-hidden="true">
+              <span className="block truncate text-sm font-semibold text-text">{bas.nomAffiche ?? 'Profil'}</span>
+              <span className="block truncate text-xs text-text-muted">{bas.espace}</span>
+            </span>
+          )}
+        </button>
+      </div>
+    </nav>
+  );
+}

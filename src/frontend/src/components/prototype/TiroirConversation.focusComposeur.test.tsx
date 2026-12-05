@@ -5,7 +5,7 @@
  * tiroir et l'écran rendaient chacun le focus à leur déclencheur en se
  * fermant ; choisir une conversation le pose désormais dans le champ.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useChatStore } from '../../stores/chatStore';
@@ -26,7 +26,9 @@ vi.mock('../../services/api', async (importOriginal) => ({
 }));
 
 function rail(nom: string) {
-  return screen.getByRole('navigation', { name: 'Navigation principale' }).querySelector<HTMLButtonElement>(`button[aria-label="${nom}"]`)!;
+  return screen.getByRole('navigation', { name: 'Navigation principale' }).querySelector<HTMLButtonElement>(
+    nom === 'Conversations' ? '[data-entree="conversations.toggle"]' : `button[aria-label="${nom}"]`,
+  )!;
 }
 
 describe('B-1370 : choisir une conversation pose le focus dans le champ de message', () => {
@@ -57,7 +59,7 @@ describe('B-1370 : choisir une conversation pose le focus dans le champ de messa
       await screen.findByRole('heading', { name: ecran });
     }
     await act(async () => { fireEvent.click(rail('Conversations')); });
-    const choix = await screen.findByText('API client Orion');
+    const choix = await within(screen.getByTestId('prototype-conversation-drawer')).findByText('API client Orion');
 
     await act(async () => { fireEvent.click(choix); });
 

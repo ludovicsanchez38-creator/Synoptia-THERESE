@@ -66,7 +66,7 @@ describe('Une vue embarquée ne bloque jamais la colonne principale', () => {
     await screen.findByTestId('prototype-unified-view');
 
     expect(document.querySelectorAll('[inert]')).toHaveLength(0);
-    const porteDuTiroir = screen.getByRole('button', { name: 'Plus d’outils' });
+    const porteDuTiroir = screen.getByRole('button', { name: 'Outils' });
     expect(porteDuTiroir.closest('[inert]')).toBeNull();
     expect(porteDuTiroir.closest('[aria-hidden="true"]')).toBeNull();
   });
@@ -143,7 +143,7 @@ describe('Revue Soso du hotfix - findings S1', () => {
 
     expect(panneau.getAttribute('aria-modal')).toBeNull();
     // Le rail reste atteignable : il n'est ni inerte ni masqué
-    const porteDuTiroir = screen.getByRole('button', { name: 'Plus d’outils' });
+    const porteDuTiroir = screen.getByRole('button', { name: 'Outils' });
     expect(porteDuTiroir.closest('[inert]')).toBeNull();
     // ...et la zone recouverte, elle, est bien isolée
     expect(screen.getByTestId('coque-colonne-principale').hasAttribute('inert')).toBe(true);
@@ -164,7 +164,7 @@ describe('Revue Soso du hotfix - findings S1', () => {
 
     expect(trapStackTaille()).toBe(0);
     // ...et le rail reste atteignable au clavier (aucun piège ne le boucle)
-    const porteDuTiroir = screen.getByRole('button', { name: 'Plus d’outils' });
+    const porteDuTiroir = screen.getByRole('button', { name: 'Outils' });
     porteDuTiroir.focus();
     expect(document.activeElement).toBe(porteDuTiroir);
   });
@@ -408,7 +408,7 @@ describe('Revue Soso passe 5 - l’isolation d’un panneau ne déborde pas', ()
     });
 
     // Le rail porte data-dialog-allow : il reste utilisable, donc le focus y reste
-    const porteDuTiroir = screen.getByRole('button', { name: 'Plus d’outils' });
+    const porteDuTiroir = screen.getByRole('button', { name: 'Outils' });
     porteDuTiroir.focus();
 
     await act(async () => {

@@ -1,7 +1,6 @@
 import { libelleCompteEmail } from '../../lib/libelleCompteEmail';
 import { DEMANDE_INITIALE_BUREAU } from '../../lib/premiersGestes';
-import { Aide } from '../Aide';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Z_LAYER } from '../../styles/z-layers';
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
@@ -9,23 +8,24 @@ import { useCRMStore } from '../../stores/crmStore';
 import { BoutonFermerLePanneau } from './BoutonFermerLePanneau';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import {
-  AlertCircle,
   ArrowUp,
   Bot,
   Briefcase,
   Calendar,
   ChevronRight,
+  FileText,
   Folder,
   HardDrive,
-  History,
-  Mail,
+  Brain,
   LayoutGrid,
+  Mail,
+  ListChecks,
+  Plug,
   Plus,
+  Receipt,
   Search,
-  Settings,
   ShieldCheck,
   Sparkles,
-  User,
   FolderOpen,
   MessageSquare,
   Users,
@@ -79,6 +79,7 @@ import {
 } from './PrototypeConversationDrawer';
 import { PrototypeChatSurface } from './PrototypeChatSurface';
 import { PrototypeUnifiedViewCanvas } from './PrototypeUnifiedViewCanvas';
+import { BarreLaterale, ICONE_DE_BARRE, type EntreeDeBarre } from './BarreLaterale';
 import {
   conversationOuverte,
   droiteOccupee,
@@ -138,7 +139,6 @@ import type { Project as ProjetDeLaPalette } from '../../services/api/memory';
 import { useDocumentStore } from '../../stores/documentStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { useTaskStore } from '../../stores/taskStore';
-import { TraitementsIndicator } from '../traitements/TraitementsIndicator';
 import { CetteSemaine } from './CetteSemaine';
 import { useProcessingTasksStore } from '../../stores/processingTasksStore';
 import { useConversationSync } from '../../hooks/useConversationSync';
@@ -166,6 +166,7 @@ import { VoilePanneau } from './VoilePanneau';
 import { ACTIONS_ETABLI, ICONES_ETABLI, PLACEHOLDER_COMPOSEUR, TITRES_ETABLI } from '../../lib/etabli';
 import { actionsDeLEtabli } from '../../lib/etabliDePremierLancement';
 import { MODULE_PAR_PARCOURS, capaciteVisible, commandeVisible } from '../../lib/modulesInterface';
+import { CAPACITES_DES_OUTILS } from '../../lib/pointsDEntree';
 import { actionsAuRepos, sansLesDestinationsDesCapacites } from '../../lib/paletteAuRepos';
 import { fetchSetupStatus, type SetupStatus } from '../../services/api/dashboard';
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
@@ -192,42 +193,6 @@ const scenarioPrompts: Record<Scenario, string> = {
   board: 'Retrouve mes dernières décisions ou aide-moi à cadrer une nouvelle question stratégique.',
   atelier: 'Demande à l’Atelier de simplifier l’onboarding sans toucher aux données existantes.',
 };
-
-function IconButton({
-  label,
-  children,
-  onClick,
-  active = false,
-  className = '',
-  ref,
-}: {
-  label: string;
-  children: ReactNode;
-  onClick?: () => void;
-  active?: boolean;
-  className?: string;
-  ref?: Ref<HTMLButtonElement>;
-}) {
-  return (
-    <button
-      ref={ref}
-      type="button"
-      aria-label={label}
-      title={label}
-      aria-current={active ? 'page' : undefined}
-      onClick={onClick}
-      /* DA lot 1 : bouton de rail de 2,5 rem ; l'actif est en teinte
-         d'accent, le cyan plein reste au geste principal. */
-      className={`grid h-10 w-10 place-items-center rounded-sm transition-colors ${
-        active
-          ? 'bg-accent-tint text-accent'
-          : 'text-text-muted hover:bg-surface-2 hover:text-text'
-      } ${className}`}
-    >
-      {children}
-    </button>
-  );
-}
 
 function SourceChip({ icon, label }: { icon: ReactNode; label: string }) {
   return (
@@ -932,6 +897,7 @@ export function ConversationCanvasPrototype() {
   const theme = useAccessibilityStore((state) => state.theme);
   const highContrast = useAccessibilityStore((state) => state.highContrast);
   const modulesMasques = usePersonalisationStore((etat) => etat.modulesMasques);
+  const barreRepliee = usePersonalisationStore((etat) => etat.barreRepliee);
   const initialScenario = useMemo<Scenario>(() => {
     const value = new URLSearchParams(window.location.search).get('scenario');
     return value === 'memory' || value === 'email' || value === 'meeting' || value === 'invoice' || value === 'board' || value === 'atelier' ? value : 'today';
@@ -1740,6 +1706,16 @@ export function ConversationCanvasPrototype() {
 
   // Hotfix 0.48.1 : un panneau latéral est ouvert ET recouvre la zone ?
   const panneauCouvrant = usePanneauCouvrant();
+  // Correction des personas (audit 0.90, p. 3) : sous 1 280 px, quand la
+  // droite recouvre la colonne, la barre se replie d'elle-même pour lui
+  // laisser la place. Ce repli ne touche pas à la préférence ; l'utilisateur
+  // peut la déplier quand même, jusqu'à ce que la droite se ferme.
+  const droiteCouvrante = panneauCouvrant && canvasOpen;
+  const [barreDeplieeMalgreTout, setBarreDeplieeMalgreTout] = useState(false);
+  useEffect(() => {
+    if (!droiteCouvrante) setBarreDeplieeMalgreTout(false);
+  }, [droiteCouvrante]);
+  const barreRepliseSeule = droiteCouvrante && !barreDeplieeMalgreTout;
   const panneauActionsOuvert = useActionsStoreDirect((state) => state.isPanelOpen);
   // B-277 : cette liste ÉNUMÈRE les panneaux par nom, et le tiroir des
   // conversations n'y figurait pas. Il isolait pourtant `main` sous le seuil
@@ -1859,14 +1835,15 @@ export function ConversationCanvasPrototype() {
     });
   }
 
-  function chooseCapability(capability: CapabilityItem) {
+  function chooseCapability(capability: CapabilityItem, declencheur?: HTMLButtonElement | null) {
     if (blockStreamingNavigation()) return;
     setCapabilityCenterOpen(false);
     setCommandOpen(false);
     if (capability.destination?.kind === 'competences') {
-      entreeDesCompetences.current = capabilityCenterOpen
+      // 0.90 : ouvertes depuis la barre, elles rendent le focus à son entrée.
+      entreeDesCompetences.current = declencheur ?? (capabilityCenterOpen
         ? boutonPlusDOutilsRef.current
-        : boutonRechercherRef.current;
+        : boutonRechercherRef.current);
       setCompetencesOuvertes(true);
       return;
     }
@@ -2120,6 +2097,53 @@ export function ConversationCanvasPrototype() {
         ? 'Poursuivre dans le chat'
         : 'Poursuivre dans le chat';
 
+  // 0.90, lot 2 : les entrées de la barre de gauche. Chaque entrée porte
+  // l'identifiant de la capacité ou de l'action de la 0.89 qu'elle remplace
+  // (garde de parité, `lib/pointsDEntree`).
+  const entreesDuHaut: EntreeDeBarre[] = [
+    { entree: 'chat.new', libelle: 'Nouvelle conversation', icone: <Plus className={ICONE_DE_BARRE} />, onClick: startConversation },
+    // Signalé par Ludo le 28/08 : aucun bouton ne ramenait à l'accueil.
+    { entree: 'home.open', libelle: 'Accueil', icone: <Home className={ICONE_DE_BARRE} />, actif: !chatOpen && !embeddedView, onClick: () => runUnifiedAction('home.open') },
+  ];
+  const entreeDeCapacite = (id: string, icone?: ReactNode): EntreeDeBarre[] => {
+    const capacite = capabilities.find((c) => c.id === id);
+    if (!capacite || !capaciteVisible(id, modulesMasques)) return [];
+    const Icone = capacite.icon;
+    return [{
+      entree: id,
+      libelle: capacite.title,
+      icone: icone ?? <Icone className={ICONE_DE_BARRE} />,
+      onClick: () => chooseCapability(capacite, document.querySelector<HTMLButtonElement>(`[data-entree="${id}"]`)),
+    }];
+  };
+  const rubriques: EntreeDeBarre[] = [
+    ...(!modulesMasques.includes('projects')
+      ? [{ entree: 'projects', libelle: 'Projets', icone: <Folder className={ICONE_DE_BARRE} />, actif: embeddedView === 'projects', onClick: () => { openEmbeddedView('projects'); } }]
+      : []),
+    ...(!modulesMasques.includes('tasks')
+      ? [{ entree: 'tasks', libelle: 'Tâches', icone: <ListChecks className={ICONE_DE_BARRE} />, actif: embeddedView === 'tasks', onClick: () => { openEmbeddedView('tasks'); } }]
+      : []),
+    ...(!modulesMasques.includes('billing')
+      ? [{ entree: 'invoices.open', libelle: 'Devis et factures', icone: <Receipt className={ICONE_DE_BARRE} />, actif: embeddedView === 'invoices', onClick: () => { openEmbeddedView('invoices'); } }]
+      : []),
+    ...(!modulesMasques.includes('document-workshop')
+      ? [{ entree: 'document-workshop', libelle: 'Documents', icone: <FileText className={ICONE_DE_BARRE} />, actif: embeddedView === 'documents', onClick: () => { openEmbeddedView('documents'); } }]
+      : []),
+    ...(!modulesMasques.includes('agent-memory')
+      ? [{ entree: 'agent-memory', libelle: 'Mémoire', icone: <Brain className={ICONE_DE_BARRE} />, actif: embeddedView === 'agent_memory', onClick: () => { openEmbeddedView('agent_memory'); } }]
+      : []),
+    ...entreeDeCapacite('skills-commands'),
+    ...entreeDeCapacite('mcp', <Plug className={ICONE_DE_BARRE} />),
+  ];
+  const outilsDeLaBarre: EntreeDeBarre[] = [
+    ...CAPACITES_DES_OUTILS.flatMap((id) => entreeDeCapacite(id)),
+    // « Ne rien perdre » (Ludo, 05/12 à 14h11) : la fenêtre de l'ancien
+    // « Plus d'outils » est le seul endroit qui montre aussi les modules
+    // masqués (« Afficher les modules masqués »). Elle reste, au bas des
+    // Outils, en attendant la décision de Ludo (question du RENDU).
+    { entree: 'catalogue', libelle: 'Tout le catalogue', icone: <LayoutGrid className={ICONE_DE_BARRE} />, onClick: () => setCapabilityCenterOpen(true) },
+  ];
+
   return (
     <div
       className="h-screen w-screen overflow-hidden bg-bg text-text"
@@ -2127,7 +2151,11 @@ export function ConversationCanvasPrototype() {
       // du seuil côte à côte, sa présence doit retirer cette largeur à la
       // coque ; sinon ses commandes de droite restent visibles au clavier
       // mais se trouvent physiquement sous le panneau.
-      style={{ width: panneauActionsOuvert && !panneauCouvrant ? 'calc(100vw - 380px)' : undefined }}
+      style={{
+        width: panneauActionsOuvert && !panneauCouvrant ? 'calc(100vw - 380px)' : undefined,
+        // 0.90 : la largeur de la barre de gauche, pour ce qui s'ancre contre elle.
+        ['--largeur-barre' as string]: barreRepliee || barreRepliseSeule ? '3.5rem' : '15rem',
+      }}
       data-testid="conversation-canvas-prototype"
       data-theme={theme}
       data-high-contrast={highContrast ? 'true' : undefined}
@@ -2162,22 +2190,6 @@ export function ConversationCanvasPrototype() {
 
           <div className="flex flex-1 items-center justify-end gap-1.5">
             <button
-              type="button"
-              onClick={() => {
-                setTrustCenterOpen((open) => !open);
-                setCapabilityCenterOpen(false);
-                setCommandOpen(false);
-                // B-1401 : « Travaux » restait ouvert sous le Centre.
-                useProcessingTasksStore.getState().fermerPanneau();
-              }}
-              // B-1943 : `hidden sm:flex` retirait le bouton de l'arbre sous sm.
-              // Le mot se replie, le bouton reste, comme Rechercher (B-1403).
-              className="mr-1 flex h-9 items-center gap-1.5 rounded-md px-3 text-sm font-semibold text-accent hover:bg-accent-tint sm:flex whitespace-nowrap shrink-0"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-accent" />
-              <span className="max-sm:sr-only">Contrôle des données</span>
-            </button>
-            <button
               ref={boutonRechercherRef}
               type="button"
               onClick={() => {
@@ -2195,78 +2207,52 @@ export function ConversationCanvasPrototype() {
               <span className="max-[840px]:sr-only">Rechercher</span>
               <kbd className="rounded-sm bg-bg px-1.5 py-0.5 text-xs text-text-muted">{isMacPlatform() ? '⌘K' : 'Ctrl+K'}</kbd>
             </button>
-            <TraitementsIndicator />
             <WindowControls side="right" />
           </div>
         </header>
 
         <div className="relative flex min-h-0 flex-1">
-          <nav data-dialog-allow aria-label="Navigation principale" className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-surface py-4">
-            {/* Signalé par Ludo le 28/08 : aucun bouton ne ramenait à l'accueil.
-                On ne pouvait que fermer ce qu'on avait ouvert, ce qui suppose
-                de savoir ce qu'on a ouvert. Il vient en tête du rail : c'est
-                la destination la plus fondamentale de l'application. */}
-            <IconButton label="Accueil" active={!chatOpen && !embeddedView} onClick={() => runUnifiedAction('home.open')}><Home className="h-[18px] w-[18px]" /></IconButton>
-            <IconButton label="Nouvelle conversation" onClick={startConversation}><Plus className="h-[18px] w-[18px]" /></IconButton>
-            {/* Entrée 4 : deux boutons ouvraient le même tiroir, où `surface` ne
-                change que le focus initial. Et « Rechercher » ici ne cherchait
-                que dans les titres de conversation, jamais dans les mails, les
-                fichiers ou les contacts, contrairement à ce que la loupe
-                laissait croire. Le mot reste à la palette, qui indexe tout. */}
-            <IconButton label="Conversations" onClick={() => (usePanelStoreDirect.getState().showConversationSidebar ? closeConversationDrawer() : openConversationDrawer('search'))}><History className="h-[18px] w-[18px]" /></IconButton>
-            {!modulesMasques.includes('projects') && (
-              <IconButton label="Projets" active={embeddedView === 'projects'} onClick={() => openEmbeddedView('projects')}><Folder className="h-[18px] w-[18px]" /></IconButton>
-            )}
-            {/* BUG-159 : accès permanent aux Paramètres, au-dessus de l'aide
-                (demande Dr_logic) - ils n'étaient joignables que par la palette
-                ou par le bouton Profil, dont la fonction n'était pas lisible. */}
-            <div className="mt-auto flex flex-col items-center gap-1.5">
-              <Aide compact />
-              <IconButton label="Paramètres" onClick={() => openSettings()}><Settings className="h-[18px] w-[18px]" /></IconButton>
-              {/* Inventaire des capacités du 13/08/2026, deux défauts corrigés
-                  d'un même geste.
-
-                  Ce bouton écrivait « /aide » dans le composeur SANS l'envoyer.
-                  L'utilisateur voyait du texte apparaître dans une zone de
-                  saisie, et « /aide » déclenche par ailleurs le menu de
-                  complétion : il fallait deviner qu'il restait à presser Entrée.
-
-                  Et le centre des Capacités — le seul catalogue de ce que
-                  THÉRÈSE sait faire — n'était atteignable que depuis le
-                  composeur de l'accueil, donc invisible dès qu'une conversation
-                  était ouverte. Un testeur qui commence par « Nouvelle
-                  conversation » ne le voyait jamais.
-
-                  Le bouton d'aide ouvre donc ce catalogue, depuis n'importe où. */}
-              {/* P-143 (Zoé, cycle 13) : un « ? » promettait une aide ; le bouton ouvre le tiroir des outils. */}
-              <IconButton ref={boutonPlusDOutilsRef} label="Plus d’outils" onClick={() => setCapabilityCenterOpen(true)}><LayoutGrid className="h-[18px] w-[18px]" /></IconButton>
-              <button
-                type="button"
-                data-testid="shell-profile-button"
-                onClick={() => openSettings('profile')}
-                disabled={profileState === 'loading'}
-                aria-label={
-                  profileState === 'loading'
-                    ? 'Chargement du profil…'
-                    : profileState === 'error'
-                      ? 'Profil indisponible - ouvrir le profil'
-                      : 'Ouvrir le profil'
-                }
-                title={profileState === 'loading' ? 'Chargement du profil…' : 'Ouvrir le profil'}
-                className="grid h-10 w-10 place-items-center rounded-full bg-accent-fill text-sm font-bold text-accent-ink disabled:opacity-70"
-              >
-                {profileState === 'loading' ? (
-                  <Spinner taille="bouton" />
-                ) : profileState === 'error' ? (
-                  <AlertCircle className="h-4 w-4" aria-hidden="true" />
-                ) : displayName ? (
-                  displayName.slice(0, 2).toLocaleUpperCase('fr-FR')
-                ) : (
-                  <User className="h-4 w-4" aria-hidden="true" />
-                )}
-              </button>
-            </div>
-          </nav>
+          {/* 0.90, lot 2 : la barre de gauche remplace le rail (q3, q5, q6 de
+              la carte 04 ; q1, q4 de la carte 05). « Plus d'outils » disparaît
+              (q4) : ses cartes ont chacune une place (lib/pointsDEntree). */}
+          <BarreLaterale
+            repliee={barreRepliee || barreRepliseSeule}
+            onBasculer={() => {
+              if (barreRepliseSeule && !barreRepliee) setBarreDeplieeMalgreTout(true);
+              else if (droiteCouvrante && barreDeplieeMalgreTout && !barreRepliee) setBarreDeplieeMalgreTout(false);
+              else usePersonalisationStore.getState().setBarreRepliee(!barreRepliee);
+            }}
+            entreesDuHaut={entreesDuHaut}
+            rubriques={rubriques}
+            outils={outilsDeLaBarre}
+            conversationOuverte={chatOpen}
+            onOuvrirConversation={(id) => {
+              if (blockStreamingNavigation()) return;
+              useChatStore.getState().loadConversation(id);
+              openChat();
+              setFocusDuComposeurDemande((n) => n + 1);
+            }}
+            // Entrée 4 : le tiroir garde la recherche dans les messages, le
+            // filtre par projet et l'export.
+            onToutesLesConversations={() => (usePanelStoreDirect.getState().showConversationSidebar ? closeConversationDrawer() : openConversationDrawer('search'))}
+            bas={{
+              controleOuvert: trustCenterOpen,
+              onControleDesDonnees: () => {
+                setTrustCenterOpen((open) => !open);
+                setCapabilityCenterOpen(false);
+                setCommandOpen(false);
+                // B-1401 : « Travaux » restait ouvert sous le Centre.
+                useProcessingTasksStore.getState().fermerPanneau();
+              },
+              // BUG-159 : accès permanent aux Paramètres.
+              onParametres: () => openSettings(),
+              onProfil: () => openSettings('profile'),
+              // BUG-157 : chargement, échec et profil sans nom restent distincts.
+              etatDuProfil: profileState,
+              nomAffiche: displayName,
+              espace: workspaceName,
+            }}
+          />
 
           <AnimatePresence>{drawerOpen && <PrototypeConversationDrawer surface={drawerSurface} navigationLocked={isStreaming} onClose={closeConversationDrawer} onOpenChat={() => { openChat(); setFocusDuComposeurDemande((n) => n + 1); }} />}</AnimatePresence>
 
@@ -2599,6 +2585,7 @@ export function ConversationCanvasPrototype() {
                           <button
                             key={action.id}
                             type="button"
+                            data-entree={`etabli:${action.id}`}
                             onClick={() => chooseScenario(action.id)}
                             aria-pressed={scenario === action.id}
                             className={`rounded-full border px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors ${
@@ -2826,6 +2813,7 @@ export function ConversationCanvasPrototype() {
         )}
         {trustCenterOpen && (
           <TrustCenter
+            ancrage="bas-gauche"
             onClose={closeTrustCenter}
             onOpenPrivacy={() => {
               // B-1359/B-1360 : resté ouvert, le Centre masquait la page de

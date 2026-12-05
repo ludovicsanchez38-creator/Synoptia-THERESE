@@ -62,7 +62,7 @@ describe('Entrée 4 : un seul bouton là où deux ouvraient le même tiroir', ()
     render(<ConversationCanvasPrototype />);
     await act(async () => { await Promise.resolve(); });
 
-    expect(screen.getByRole('button', { name: 'Conversations' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tout voir les conversations' })).toBeInTheDocument();
   });
 });
 

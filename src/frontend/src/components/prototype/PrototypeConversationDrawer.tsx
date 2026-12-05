@@ -5,6 +5,7 @@ import { useChatStore, type Conversation } from '../../stores/chatStore';
 import { useReducedMotion } from '../../stores/accessibilityStore';
 import { aUnBrouillonLocal } from '../../lib/chatPersistence';
 import { useDemoMask } from '../../hooks/useDemoMask';
+import { updatedLabel } from '../../lib/filsDeLaBarre';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
 import { EtatVide } from '../ui/EtatVide';
@@ -56,24 +57,6 @@ function dateLabel(date: Date): string {
   if (distance === 1) return 'Hier';
   if (distance > 1 && distance < 7) return 'Cette semaine';
   return value.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-}
-
-function updatedLabel(date: Date): string {
-  const value = new Date(date);
-  if (Number.isNaN(value.getTime())) return 'Date inconnue';
-
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const day = new Date(value.getFullYear(), value.getMonth(), value.getDate());
-  const distance = Math.round((today.getTime() - day.getTime()) / 86_400_000);
-
-  if (distance === 0 || distance === 1) {
-    return value.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  }
-  if (distance > 1 && distance < 7) {
-    return value.toLocaleDateString('fr-FR', { weekday: 'short' });
-  }
-  return value.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 }
 
 function groupConversations(conversations: Conversation[]): Array<[string, Conversation[]]> {
@@ -366,7 +349,7 @@ export function PrototypeConversationDrawer({
       // contrôles tabulables SOUS un panneau opaque - le finding S1-2 du hotfix.
       // `xl:left-0` annule le décalage du rail, qui n'a plus lieu d'être une fois
       // le tiroir placé dans le flux.
-      className="absolute inset-y-0 left-14 z-30 flex w-[22rem] flex-col border-r border-border bg-surface shadow-lg xl:relative xl:left-0 xl:shrink-0 xl:shadow-none"
+      className="absolute inset-y-0 left-[var(--largeur-barre,3.5rem)] z-30 flex w-[22rem] flex-col border-r border-border bg-surface shadow-lg xl:relative xl:left-0 xl:shrink-0 xl:shadow-none"
       data-testid="prototype-conversation-drawer"
     >
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">

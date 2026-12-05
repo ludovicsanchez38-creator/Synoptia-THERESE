@@ -143,6 +143,10 @@ interface PersonalisationState {
   // Comportement au lancement
   skipDashboard: boolean;
   setSkipDashboard: (skip: boolean) => void;
+
+  /** 0.90 : la barre de gauche repliée en icônes (choix q3 de Ludo). */
+  barreRepliee: boolean;
+  setBarreRepliee: (repliee: boolean) => void;
 }
 
 export const usePersonalisationStore = create<PersonalisationState>()(
@@ -234,6 +238,9 @@ export const usePersonalisationStore = create<PersonalisationState>()(
 
         skipDashboard: migrations.skipDashboard ?? false,
         setSkipDashboard: (skip) => set({ skipDashboard: skip }),
+
+        barreRepliee: false,
+        setBarreRepliee: (repliee) => set({ barreRepliee: repliee }),
       };
     },
     {
@@ -248,6 +255,7 @@ export const usePersonalisationStore = create<PersonalisationState>()(
         promptTemplates: state.promptTemplates,
         llmBehavior: state.llmBehavior,
         modulesMasques: state.modulesMasques,
+        barreRepliee: state.barreRepliee,
       }),
       migrate: (persisted) => {
         const { shortcuts: _oublie, ...brut } = (persisted ?? {}) as Partial<PersonalisationState> & { shortcuts?: unknown };
@@ -260,7 +268,7 @@ export const usePersonalisationStore = create<PersonalisationState>()(
         }));
         // Les champs absents d'un ancien stockage sont complétés par l'état courant au merge.
         return { ...brut, promptTemplates } as Pick<
-          PersonalisationState, 'uxMode' | 'skipDashboard' | 'promptTemplates' | 'llmBehavior' | 'modulesMasques'
+          PersonalisationState, 'uxMode' | 'skipDashboard' | 'promptTemplates' | 'llmBehavior' | 'modulesMasques' | 'barreRepliee'
         >;
       },
     }

@@ -568,10 +568,13 @@ export function TrustCenter({
   onClose,
   onOpenPrivacy,
   onOpenAdvanced,
+  ancrage = 'haut-droite',
 }: {
   onClose: () => void;
   onOpenPrivacy: () => void;
   onOpenAdvanced: () => void;
+  /** 0.90 : ouvert depuis le bas de la barre de gauche (q6), il s'y ancre. */
+  ancrage?: 'haut-droite' | 'bas-gauche';
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const isPresent = useIsPresent();
@@ -610,7 +613,11 @@ export function TrustCenter({
         onClick={(event) => event.stopPropagation()}
         // B-1415 : borné à la fenêtre ; seul le corps défile, l'en-tête et les
         // boutons du pied restent visibles.
-        className="absolute left-4 right-4 top-[62px] flex max-h-[calc(100dvh-78px)] flex-col overflow-hidden rounded-md border border-border bg-surface shadow-lg sm:left-auto sm:w-[360px]"
+        className={`absolute left-4 right-4 flex max-h-[calc(100dvh-78px)] flex-col overflow-hidden rounded-md border border-border bg-surface shadow-lg ${
+          ancrage === 'bas-gauche'
+            ? 'bottom-4 sm:right-auto sm:left-[calc(var(--largeur-barre,3.5rem)+0.5rem)] sm:w-[360px]'
+            : 'top-[62px] sm:left-auto sm:w-[360px]'
+        }`}
       >
         <div className="flex shrink-0 items-start gap-3 border-b border-border bg-accent-tint px-4 py-4">
           <span className="grid h-9 w-9 place-items-center rounded-full bg-surface text-accent shadow-sm">

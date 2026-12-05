@@ -9,7 +9,7 @@
  * B-992 (R-6) : Échap, focus dans le tiroir, fermait tout le tiroir alors
  * que son menu d'actions (ou le renommage, ou la confirmation) était ouvert.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
@@ -77,7 +77,7 @@ describe('B-992 : Échap ferme d’abord le menu du tiroir, par le vrai chemin c
     await act(async () => { runAction('conversations.toggle'); });
     await waitFor(() => screen.getByTestId('prototype-conversation-drawer'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Actions pour Préparation rendez-vous réel' }));
+    fireEvent.click(within(screen.getByTestId('prototype-conversation-drawer')).getByRole('button', { name: 'Actions pour Préparation rendez-vous réel' }));
     expect(screen.getByRole('menuitem', { name: 'Renommer' })).toHaveFocus();
 
     await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); });
@@ -137,7 +137,7 @@ describe('B-1008 : Échap dans le renommage du tiroir n’annule que le renommag
     render(<ConversationCanvasPrototype />);
     await act(async () => { runAction('conversations.toggle'); });
     await waitFor(() => screen.getByTestId('prototype-conversation-drawer'));
-    fireEvent.click(screen.getByRole('button', { name: 'Actions pour Préparation rendez-vous réel' }));
+    fireEvent.click(within(screen.getByTestId('prototype-conversation-drawer')).getByRole('button', { name: 'Actions pour Préparation rendez-vous réel' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Renommer' }));
     const champ = screen.getByLabelText('Nouveau titre');
     // Dans Chromium, React rend entre deux écouteurs : la coque voyait alors

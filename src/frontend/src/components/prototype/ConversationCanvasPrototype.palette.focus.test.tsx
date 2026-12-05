@@ -117,7 +117,7 @@ describe('B-278 - la palette rend le focus à son déclencheur', () => {
     // correctif. S'il rougissait, la mesure porterait sur le tiroir et non sur
     // la palette.
     render(<ConversationCanvasPrototype />);
-    const declencheur = screen.getByRole('button', { name: 'Conversations' });
+    const declencheur = screen.getByRole('button', { name: 'Tout voir les conversations' });
     declencheur.focus();
     fireEvent.click(declencheur);
 

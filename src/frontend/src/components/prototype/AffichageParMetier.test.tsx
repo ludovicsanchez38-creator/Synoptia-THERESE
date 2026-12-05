@@ -6,6 +6,7 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { AccessibilityTab } from '../settings/AccessibilityTab';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { ouvrirLeCatalogue } from '../../test/barreDeLaCoque';
 
 function casesDesModules() {
   return within(screen.getByRole('group', { name: 'Modules affichés' }));
@@ -66,7 +67,7 @@ describe('Affichage par métier', () => {
     fireEvent.click(casesDesModules().getByRole('checkbox', { name: 'Tâches' }));
     reglages.unmount();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Plus d’outils' }));
+    ouvrirLeCatalogue();
     const catalogue = within(screen.getByRole('dialog', { name: 'Capacités' }));
     expect(catalogue.queryByRole('button', { name: /^Tâches/ })).toBeNull();
     fireEvent.click(catalogue.getByRole('checkbox', { name: 'Afficher les modules masqués' }));

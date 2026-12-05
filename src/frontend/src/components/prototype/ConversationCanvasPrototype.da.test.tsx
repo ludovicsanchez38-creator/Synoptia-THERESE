@@ -59,16 +59,21 @@ beforeEach(() => {
 });
 
 describe('La coque prend la forme de la DA', () => {
-  it('le rail fait 3,5 rem sur fond de surface, ses boutons 2,5 rem', () => {
+  it('repliée, la barre reprend la mesure du rail : 3,5 rem sur fond de surface, boutons de 2,5 rem de large', () => {
+    // 0.90 (q3 de Ludo) : le rail devient une barre de 15 rem, repliable en
+    // icônes. Repliée, elle garde la mesure du rail de la DA du 10/09 ; ses
+    // lignes passent à 2 rem de haut pour loger les fils récents.
+    usePersonalisationStore.setState({ barreRepliee: true });
     render(<ConversationCanvasPrototype />);
     const rail = screen.getByRole('navigation', { name: 'Navigation principale' });
     expect(rail.className).toMatch(/\bw-14\b/);
     expect(rail.className).not.toMatch(/\bw-16\b/);
     expect(rail.className).toMatch(/\bbg-surface\b/);
     const accueil = screen.getByRole('button', { name: 'Accueil' });
-    expect(accueil.className).toMatch(/\bh-10\b/);
+    expect(accueil.className).toMatch(/\bh-8\b/);
     expect(accueil.className).toMatch(/\bw-10\b/);
     expect(accueil.className).toMatch(/\brounded-sm\b/);
+    usePersonalisationStore.setState({ barreRepliee: false });
   });
 
   it('le rail dit où l’on est : Accueil porte aria-current à l’accueil, Projets quand la vue Projets est ouverte', async () => {

@@ -22,6 +22,7 @@ import { usePanelStore } from '../../stores/panelStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { ouvrirLeCatalogue } from '../../test/barreDeLaCoque';
 
 vi.mock('../../services/api/voice', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -35,9 +36,7 @@ function ecranAffiche(): string | null {
 
 async function ouvrirLeTiroir() {
   render(<ConversationCanvasPrototype />);
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Plus d’outils' }));
-  });
+  ouvrirLeCatalogue();
   await screen.findByRole('heading', { name: 'Capacités' });
 }
 

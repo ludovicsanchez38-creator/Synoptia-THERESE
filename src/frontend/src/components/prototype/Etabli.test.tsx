@@ -28,6 +28,7 @@ import {
   PLACEHOLDER_COMPOSEUR,
 } from '../../lib/etabli';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { ouvrirLeCatalogue } from '../../test/barreDeLaCoque';
 
 vi.mock('../../services/api/voice', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -114,7 +115,7 @@ describe('L’accueil est un établi', () => {
     expect(puce?.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('la porte du rail s’appelle « Plus d’outils » et ouvre le tiroir', async () => {
+  it('0.90 : « Plus d’outils » devient « Tout le catalogue », au bas de la rubrique Outils (q1, q4)', async () => {
     render(<ConversationCanvasPrototype />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Aide' }));
@@ -122,7 +123,7 @@ describe('L’accueil est un établi', () => {
     expect(screen.getByRole('button', { name: 'Ouvrir le guide' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Capacités' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Fermer l’aide' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Plus d’outils' }));
+    ouvrirLeCatalogue();
     expect(
       await screen.findByRole('heading', { name: 'Capacités' }),
     ).toBeInTheDocument();

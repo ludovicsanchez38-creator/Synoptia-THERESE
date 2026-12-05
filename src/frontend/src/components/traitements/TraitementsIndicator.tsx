@@ -7,7 +7,12 @@ import { Activity } from 'lucide-react';
 import { useProcessingTasksStore } from '../../stores/processingTasksStore';
 import { TraitementsPanel } from './TraitementsPanel';
 
-export function TraitementsIndicator() {
+/**
+ * `variante` (0.90) : `entete` garde le badge de la 0.89 ; `barre` en fait une
+ * ligne de la barre de gauche (libellé visible quand la barre est dépliée),
+ * choix q6 de Ludo : Travaux passe en bas de la barre de gauche.
+ */
+export function TraitementsIndicator({ variante = 'entete', libelleVisible = false }: { variante?: 'entete' | 'barre'; libelleVisible?: boolean } = {}) {
   const traitements = useProcessingTasksStore((s) => s.traitements);
   const panneauOuvert = useProcessingTasksStore((s) => s.panneauOuvert);
   const ouvrir = useProcessingTasksStore((s) => s.ouvrirPanneau);
@@ -37,6 +42,39 @@ export function TraitementsIndicator() {
     (t) =>
       t.state === 'running' || t.state === 'queued' || t.state === 'cancel_requested',
   ).length;
+
+  if (variante === 'barre') {
+    const libelle = `Travaux (${actives} en cours)`;
+    return (
+      <div className="relative">
+        <button
+          ref={boutonRef}
+          type="button"
+          onClick={() => (panneauOuvert ? fermer() : ouvrir())}
+          aria-label={libelle}
+          title={libelle}
+          aria-expanded={panneauOuvert}
+          aria-controls={panneauOuvert ? 'traitements-panneau' : undefined}
+          data-entree="travaux"
+          className={`relative flex h-8 shrink-0 items-center gap-2.5 rounded-sm text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            libelleVisible ? 'w-full px-2.5 text-left' : 'w-10 justify-center'
+          } ${panneauOuvert ? 'bg-accent-tint text-accent' : 'text-text-muted hover:bg-surface-2 hover:text-text'}`}
+        >
+          <Activity className="h-[17px] w-[17px] shrink-0" />
+          {libelleVisible && <span className="min-w-0 flex-1 truncate">Travaux</span>}
+          {actives > 0 && (
+            <span
+              className={`${libelleVisible ? '' : 'absolute -right-1 -top-1 '}flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-xs font-semibold text-ink-on-fill`}
+              data-testid="traitements-actifs"
+            >
+              {actives}
+            </span>
+          )}
+        </button>
+        {panneauOuvert && <TraitementsPanel position="bottom-0 left-full ml-2" />}
+      </div>
+    );
+  }
 
   return (
     <div className="relative">

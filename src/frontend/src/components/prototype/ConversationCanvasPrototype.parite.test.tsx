@@ -28,6 +28,7 @@ import { inscrireArretDeLaReponse } from '../../lib/arretDeLaReponse';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
 import { ActionPanel } from '../actions/ActionPanel';
 import { useActionsStore } from '../../stores/actionsStore';
+import { ouvrirLeCatalogue } from '../../test/barreDeLaCoque';
 
 const voiceHarness = vi.hoisted(() => ({ toggleRecording: vi.fn() }));
 const activityHarness = vi.hoisted(() => ({
@@ -548,7 +549,7 @@ describe('Entrées du tiroir (B0)', () => {
     // — « Ouvrir le parcours réel » — a disparu le 27/08/2026 : la carte
     // déclare sa destination, le clic l'ouvre. Il n'y avait aucune raison de
     // demander une confirmation pour aller quelque part.
-    fireEvent.click(screen.getByRole('button', { name: 'Plus d’outils' }));
+    ouvrirLeCatalogue();
     // La carte vit dans le groupe « Automatiser et déléguer » (titre long, lot 3 DA).
     fireEvent.click(await screen.findByRole('tab', { name: /Automatiser et déléguer/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Connecteurs/ }));

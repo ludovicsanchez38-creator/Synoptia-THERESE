@@ -15,6 +15,7 @@ import { usePanelStore } from '../../stores/panelStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { ouvrirLeCatalogue } from '../../test/barreDeLaCoque';
 
 vi.mock('../../services/api/voice', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -28,9 +29,7 @@ function ecranAffiche(): string | null {
 }
 
 async function ouvrirLesRelances() {
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Plus d’outils' }));
-  });
+  ouvrirLeCatalogue();
   await screen.findByRole('heading', { name: 'Capacités' });
   await act(async () => {
     fireEvent.click(screen.getAllByRole('button', { name: /Relances et alertes/ })[0]);
@@ -141,9 +140,7 @@ describe('B-1386 : revenir au panneau des relances', () => {
       fireEvent.keyDown(window, { key: 'p', ctrlKey: true, metaKey: true });
     });
     await waitFor(() => expect(ecranAffiche()).toBe('crm'));
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Plus d’outils' }));
-    });
+    ouvrirLeCatalogue();
     await screen.findByRole('heading', { name: 'Capacités' });
     await act(async () => {
       fireEvent.click(screen.getAllByRole('button', { name: /^Tâches/ })[0]);

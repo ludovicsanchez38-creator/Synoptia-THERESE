@@ -28,7 +28,11 @@ const LIBELLES_ETAT: Record<Traitement['state'], string> = {
   failed: 'En échec',
 };
 
-export function TraitementsPanel() {
+/**
+ * `position` (0.90) : classes de placement. Par défaut, sous le bouton de la
+ * barre du haut ; la barre de gauche l'ouvre à sa droite.
+ */
+export function TraitementsPanel({ position = 'right-0 top-full mt-2' }: { position?: string } = {}) {
   const traitements = useProcessingTasksStore((s) => s.traitements);
   const erreur = useProcessingTasksStore((s) => s.erreur);
   const arretsDemandes = useProcessingTasksStore((s) => s.arretsDemandes);
@@ -42,7 +46,7 @@ export function TraitementsPanel() {
 
   return (
     <div
-      className="absolute right-0 top-full z-50 mt-2 w-96 max-w-[90vw] rounded-md border border-border bg-surface p-3 shadow-lg"
+      className={`absolute ${position} z-50 w-96 max-w-[90vw] rounded-md border border-border bg-surface p-3 shadow-lg`}
       id="traitements-panneau"
       role="dialog"
       aria-label="Travaux en cours"
