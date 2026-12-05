@@ -72,6 +72,18 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    // 0.90 : les cinq boutons du haut à droite, dans leur ordre. Le même
+    // raccourci rouvre ou referme la vue dans le volet.
+    title: 'Volet de droite',
+    shortcuts: [
+      { keys: '⌘ + 1', description: 'Mail dans le volet' },
+      { keys: '⌘ + 2', description: 'Agenda dans le volet' },
+      { keys: '⌘ + 3', description: 'Clients dans le volet' },
+      { keys: '⌘ + 4', description: 'Décision dans le volet' },
+      { keys: '⌘ + 5', description: 'Fichiers dans le volet' },
+    ],
+  },
+  {
     title: 'Fichiers',
     shortcuts: [
       // Entrée 6 : ce groupe était déclaré VIDE, et le raccourci qu'il aurait

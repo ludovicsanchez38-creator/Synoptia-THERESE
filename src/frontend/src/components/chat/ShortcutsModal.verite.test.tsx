@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { SHORTCUT_GROUPS, TOUCHES_DICTEE_CHAT, TOUCHES_DICTEE_CHAT_ARIA } from '../../lib/raccourcisAnnonces';
+import { LIBELLES_DU_VOLET, VUES_DU_VOLET } from '../prototype/surfacesDeLaCoque';
 
 const ici = dirname(fileURLToPath(import.meta.url));
 const sourceDuHook = readFileSync(
@@ -33,8 +34,9 @@ const sourceDeLaCoque = readFileSync(
   'utf-8',
 );
 
-/** Touches gérées ailleurs que dans le hook (composeur, navigateur). */
-const HORS_HOOK = new Set(['↵', '⇧ + ↵', TOUCHES_DICTEE_CHAT]);
+/** Touches gérées ailleurs que dans le hook (composeur, navigateur, volet). */
+const RACCOURCIS_DU_VOLET = ['⌘ + 1', '⌘ + 2', '⌘ + 3', '⌘ + 4', '⌘ + 5'];
+const HORS_HOOK = new Set(['↵', '⇧ + ↵', TOUCHES_DICTEE_CHAT, ...RACCOURCIS_DU_VOLET]);
 
 /** Traduit « ⌘ + ⇧ + C » en la condition qu'on doit trouver dans le hook. */
 function toucheDe(raccourci: string): string | null {
@@ -100,6 +102,16 @@ describe('la fiche des raccourcis dit la vérité', () => {
       }
     },
   );
+
+  it('0.90 : ⌘ + 1 à 5 suivent les cinq boutons du volet, dans leur ordre, et la coque les écoute', () => {
+    const groupe = SHORTCUT_GROUPS.find((g) => g.title === 'Volet de droite');
+    expect(groupe?.shortcuts.map((s) => s.keys)).toEqual(RACCOURCIS_DU_VOLET);
+    expect(groupe?.shortcuts.map((s) => s.description.replace(' dans le volet', ''))).toEqual(
+      VUES_DU_VOLET.map((vue) => LIBELLES_DU_VOLET[vue]),
+    );
+    expect(sourceDeLaCoque).toMatch(/\['1', '2', '3', '4', '5'\]\.indexOf\(event\.key\)/);
+    expect(sourceDeLaCoque).toMatch(/basculerLeVoletRef\.current\(VUES_DU_VOLET\[rang\]\)/);
+  });
 
   it('annonce les raccourcis réels qui étaient tus', () => {
     const touches = annonces.map((s) => s.keys);

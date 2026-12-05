@@ -106,6 +106,8 @@ import {
   ouvrirLeVolet,
   voletAffiche,
   VUES_DU_VOLET,
+  ongletsClientsVisibles,
+  vueDuVoletVisible,
   type OngletClients,
   type VueDuVolet,
   classeDuCadre,
@@ -1024,7 +1026,12 @@ export function ConversationCanvasPrototype() {
   // dans Décision). Les deux ne coexistent jamais : la droite est unique.
   const vueDuVolet = voletAffiche(surfaces);
   const voletDuParcours = parcoursOuvert && scenario !== 'today' ? SCENARIO_VERS_VOLET[scenario] ?? null : null;
-  const [ongletClients, setOngletClients] = useState<OngletClients>('pipeline');
+  const [ongletChoisi, setOngletClients] = useState<OngletClients>('pipeline');
+  // Modules masqués (Paramètres > Affichage) : un bouton du volet suit son
+  // module, et l'onglet de Clients se rabat sur celui qui reste visible.
+  const vuesDuVoletVisibles = useMemo(() => VUES_DU_VOLET.filter((vue) => vueDuVoletVisible(vue, modulesMasques)), [modulesMasques]);
+  const ongletsClients = useMemo(() => ongletsClientsVisibles(modulesMasques), [modulesMasques]);
+  const ongletClients: OngletClients = ongletsClients.includes(ongletChoisi) ? ongletChoisi : ongletsClients[0] ?? ongletChoisi;
   // Décision est monté à la première ouverture puis gardé, masqué : sa
   // question et une délibération en cours survivent à la fermeture du volet
   // (jamais d'abandon silencieux : on l'arrête par son propre bouton).
@@ -1827,6 +1834,9 @@ export function ConversationCanvasPrototype() {
   function basculerLeVolet(vue: VueDuVolet, onglet?: OngletClients, declencheur?: Element | null) {
     const affichee = voletAffiche(surfacesRef.current);
     if (affichee === vue && (!onglet || onglet === ongletClients)) fermerLeVoletDeVue();
+    // Un parcours occupe le volet de sa vue (Écrire dans Mail) : le bouton est
+    // allumé, un appui ferme le parcours comme son bouton Fermer.
+    else if (!affichee && voletDuParcours === vue && !onglet) collapseScenarioPanel();
     else ouvrirLeVoletDe(vue, onglet, declencheur);
   }
   const basculerLeVoletRef = useRef(basculerLeVolet);
@@ -1841,6 +1851,7 @@ export function ConversationCanvasPrototype() {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
       const rang = ['1', '2', '3', '4', '5'].indexOf(event.key);
       if (rang < 0 || uneModaleDeLaCoqueEstDemandee()) return;
+      if (!vueDuVoletVisible(VUES_DU_VOLET[rang], usePersonalisationStore.getState().modulesMasques)) return;
       event.preventDefault();
       basculerLeVoletRef.current(VUES_DU_VOLET[rang]);
     };
@@ -2405,7 +2416,8 @@ export function ConversationCanvasPrototype() {
           <div className="flex flex-1 items-center justify-end gap-1.5">
             {/* 0.90 (q1 de la carte 04) : les cinq boutons du volet. */}
             <BoutonsDuVolet
-              vueAffichee={vueDuVolet}
+              vues={vuesDuVoletVisibles}
+              vueAffichee={vueDuVolet ?? voletDuParcours}
               onBasculer={(vue, declencheur) => basculerLeVolet(vue, undefined, declencheur)}
             />
             <button
@@ -2915,6 +2927,7 @@ export function ConversationCanvasPrototype() {
                   agrandi={surfaces.agrandi}
                   pleinePage={panneauCouvrant}
                   ongletClients={ongletClients}
+                  ongletsClients={ongletsClients}
                   onOngletClients={(onglet) => {
                     if (onglet !== ongletClients && sortieRetenueParUneSaisie()) return;
                     setOngletClients(onglet);

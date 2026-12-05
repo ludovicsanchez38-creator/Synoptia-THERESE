@@ -36,6 +36,7 @@
  */
 import type { AppView } from '../../stores/navigationStore';
 import { isMacPlatform } from '../../lib/platform';
+import type { ModuleInterface } from '../../lib/modulesInterface';
 
 /** Les cinq boutons du haut, dans leur ordre d'affichage (Ctrl+1 à Ctrl+5). */
 export const VUES_DU_VOLET = ['email', 'calendar', 'crm', 'board', 'files'] as const;
@@ -64,6 +65,28 @@ export function classeDuCadre(plein: boolean): string {
 
 /** Le volet Clients a deux onglets, qui correspondent à deux vues de la 0.89. */
 export type OngletClients = 'pipeline' | 'contacts';
+
+/**
+ * Les modules de l'interface (Paramètres > Affichage) derrière chaque bouton.
+ * Un module masqué l'était dans la 0.89 (carte, palette) : il l'est aussi ici.
+ * Clients reste tant qu'un de ses deux onglets est visible.
+ */
+const MODULES_DU_VOLET: Record<VueDuVolet, readonly ModuleInterface[]> = {
+  email: ['email'],
+  calendar: ['calendar'],
+  crm: ['crm', 'contacts-memory'],
+  board: ['decision-board'],
+  files: ['files-rag'],
+};
+const MODULE_DE_L_ONGLET: Record<OngletClients, ModuleInterface> = { pipeline: 'crm', contacts: 'contacts-memory' };
+
+export function vueDuVoletVisible(vue: VueDuVolet, modulesMasques: readonly ModuleInterface[]): boolean {
+  return MODULES_DU_VOLET[vue].some((module) => !modulesMasques.includes(module));
+}
+
+export function ongletsClientsVisibles(modulesMasques: readonly ModuleInterface[]): OngletClients[] {
+  return (['pipeline', 'contacts'] as const).filter((onglet) => !modulesMasques.includes(MODULE_DE_L_ONGLET[onglet]));
+}
 
 export type OutilDeDroite = 'calculator' | 'deliverables' | 'images' | 'follow-ups' | 'voice';
 

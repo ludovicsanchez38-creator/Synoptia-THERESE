@@ -41,15 +41,18 @@ const ICONES_DU_VOLET: Record<VueDuVolet, ReactNode> = {
 
 /** Les cinq boutons du haut à droite. */
 export function BoutonsDuVolet({
+  vues = VUES_DU_VOLET,
   vueAffichee,
   onBasculer,
 }: {
+  /** Les boutons dont le module n'est pas masqué, dans l'ordre fixe. */
+  vues?: readonly VueDuVolet[];
   vueAffichee: VueDuVolet | null;
   onBasculer: (vue: VueDuVolet, declencheur: HTMLButtonElement) => void;
 }) {
   return (
     <div role="group" aria-label="Vues" className="flex items-center gap-1">
-      {VUES_DU_VOLET.map((vue) => {
+      {vues.map((vue) => {
         const actif = vueAffichee === vue;
         return (
           <button
@@ -113,7 +116,7 @@ export function EnTeteDuVolet({
           Retour
         </button>
       )}
-      <h2 ref={titreRef} id={titreId} tabIndex={-1} data-dialog-autofocus className="flex items-center gap-2 text-sm font-semibold text-text outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <h2 ref={titreRef} id={titreId} tabIndex={-1} data-dialog-autofocus className="-mx-1 flex items-center gap-2 rounded-sm px-1 py-0.5 text-sm font-semibold text-text outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="text-accent">{ICONES_DU_VOLET[vue]}</span>
         {libelle}
       </h2>
@@ -137,10 +140,20 @@ export function EnTeteDuVolet({
 }
 
 /** Les onglets du volet Clients : le Pipeline et les Contacts de la 0.89. */
-export function OngletsClients({ onglet, onChoisir }: { onglet: OngletClients; onChoisir: (onglet: OngletClients) => void }) {
+export function OngletsClients({
+  onglet,
+  onglets = ['pipeline', 'contacts'],
+  onChoisir,
+}: {
+  onglet: OngletClients;
+  onglets?: readonly OngletClients[];
+  onChoisir: (onglet: OngletClients) => void;
+}) {
+  // Un seul onglet visible (l'autre module est masqué) : pas de sélecteur.
+  if (onglets.length < 2) return null;
   return (
     <div role="group" aria-label="Clients" className="ml-2 flex items-center gap-1 rounded-full border border-border bg-surface-2 p-0.5">
-      {(['pipeline', 'contacts'] as const).map((o) => (
+      {onglets.map((o) => (
         <button
           key={o}
           type="button"
@@ -163,6 +176,7 @@ export function VoletDeVue({
   agrandi,
   pleinePage,
   ongletClients,
+  ongletsClients,
   onOngletClients,
   onBasculerAgrandi,
   onFermer,
@@ -172,6 +186,7 @@ export function VoletDeVue({
   agrandi: boolean;
   pleinePage: boolean;
   ongletClients: OngletClients;
+  ongletsClients?: readonly OngletClients[];
   onOngletClients: (onglet: OngletClients) => void;
   onBasculerAgrandi: () => void;
   onFermer: () => void;
@@ -196,7 +211,7 @@ export function VoletDeVue({
         onBasculerAgrandi={onBasculerAgrandi}
         onFermer={onFermer}
       >
-        {vue === 'crm' && <OngletsClients onglet={ongletClients} onChoisir={onOngletClients} />}
+        {vue === 'crm' && <OngletsClients onglet={ongletClients} onglets={ongletsClients} onChoisir={onOngletClients} />}
       </EnTeteDuVolet>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <Suspense fallback={<div role="status" className="grid h-full place-items-center text-sm text-text-muted">Chargement…</div>}>

@@ -104,6 +104,24 @@ describe('Les cinq boutons du haut', () => {
   });
 });
 
+describe('Les raccourcis de la 0.89 mènent au même endroit', () => {
+  it.each([
+    ['Ctrl+E', 'e', false, 'data-volet-vue', 'email'],
+    ['Ctrl+Maj+C', 'C', true, 'data-volet-vue', 'calendar'],
+    ['Ctrl+P', 'p', false, 'data-volet-vue', 'crm'],
+    ['Ctrl+M', 'm', false, 'data-volet-vue', 'memory'],
+    ['Ctrl+Maj+F', 'F', true, 'data-volet-vue', 'memory'],
+    ['Ctrl+D', 'd', false, 'data-volet', 'board'],
+    ['Ctrl+O', 'o', false, 'data-volet-vue', 'files'],
+    ['Ctrl+T', 't', false, 'data-embedded-view', 'tasks'],
+    ['Ctrl+I', 'i', false, 'data-embedded-view', 'invoices'],
+  ] as const)('%s', async (_nom, key, shiftKey, attribut, valeur) => {
+    render(<ConversationCanvasPrototype />);
+    await act(async () => { fireEvent.keyDown(window, { key, ctrlKey: true, shiftKey }); });
+    await waitFor(() => expect(racine()).toHaveAttribute(attribut, valeur));
+  });
+});
+
 describe('Le volet à côté de la conversation (1 280 px et plus)', () => {
   it('la conversation reste ouverte à côté ; Agrandir la masque sans la démonter, Réduire la rend', async () => {
     render(<ConversationCanvasPrototype />);
@@ -137,6 +155,11 @@ describe('Le volet à côté de la conversation (1 280 px et plus)', () => {
     expect(screen.getByRole('region', { name: 'Mail' })).toBeInTheDocument();
     // Un seul en-tête : pas de second bouton de fermeture du panneau.
     expect(screen.queryByRole('button', { name: 'Fermer ce panneau' })).toBeNull();
+    // Le bouton Mail est allumé ; un appui ferme le parcours.
+    const mail = boutonsDuHaut().getByRole('button', { name: 'Mail' });
+    expect(mail).toHaveAttribute('aria-pressed', 'true');
+    await act(async () => { fireEvent.click(mail); });
+    expect(racine()).toHaveAttribute('data-volet', 'aucun');
   });
 
   it('Échap ferme le volet', async () => {
@@ -187,5 +210,21 @@ describe('Décision garde sa question', () => {
     await waitFor(() => expect(racine()).toHaveAttribute('data-volet', 'board'));
     expect(usePanelStore.getState().showBoardPanel).toBe(false);
     expect(screen.queryByRole('dialog', { name: 'Décision' })).toBeNull();
+  });
+});
+
+describe('Les modules masqués (Paramètres > Affichage) restent masqués', () => {
+  it('un bouton suit son module ; Clients se rabat sur l’onglet visible ; le raccourci se tait', async () => {
+    usePersonalisationStore.setState({ modulesMasques: ['decision-board', 'crm'] });
+    render(<ConversationCanvasPrototype />);
+    const noms = boutonsDuHaut().getAllByRole('button').map((b) => b.textContent?.trim());
+    expect(noms).toEqual(['Mail', 'Agenda', 'Clients', 'Fichiers']);
+
+    await act(async () => { fireEvent.keyDown(window, { key: '4', ctrlKey: true }); });
+    expect(racine()).toHaveAttribute('data-volet', 'aucun');
+
+    await act(async () => { fireEvent.click(boutonsDuHaut().getByRole('button', { name: 'Clients' })); });
+    expect(racine()).toHaveAttribute('data-volet-vue', 'memory');
+    expect(within(screen.getByRole('region', { name: 'Clients' })).queryByRole('group', { name: 'Clients' })).toBeNull();
   });
 });
