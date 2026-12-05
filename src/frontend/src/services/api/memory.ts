@@ -86,6 +86,11 @@ export async function listContacts(
   return request<Contact[]>(`/api/memory/contacts?${params.toString()}`);
 }
 
+/** 0.90, lot 4 : les fiches dont l'adresse est exactement celle-ci (nom de l'expéditeur d'un mail). */
+export async function fichesParAdresse(email: string): Promise<{ contacts: Contact[]; plus: boolean }> {
+  return request<{ contacts: Contact[]; plus: boolean }>(`/api/memory/contacts/par-adresse?email=${encodeURIComponent(email)}`);
+}
+
 export async function getContact(id: string): Promise<Contact> {
   return request<Contact>(`/api/memory/contacts/${id}`);
 }

@@ -87,6 +87,7 @@ export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
     showSaveCommand,
     showPromptLibrary,
     editingContact,
+    contactPrerempli,
     editingProject,
     saveCommandData,
     closeSettings,
@@ -153,6 +154,7 @@ export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
           onClose={closeContactModal}
           onSaved={handleMemorySaved}
           contact={editingContact}
+          prerempli={contactPrerempli}
         />
 
         {/* Project Modal */}

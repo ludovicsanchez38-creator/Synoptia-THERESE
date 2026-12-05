@@ -22,12 +22,12 @@ describe('c16 : intégration EmailDetail réelle sans aucune transmission', () =
         const b = attente();
         generation.mockReturnValueOnce(a.promise as never).mockReturnValueOnce(b.promise as never);
         const vue = render(<EmailDetail accountId="compte-synthetique" messageId="A"/>);
-        fireEvent.click(screen.getByRole('button', { name: 'Générer une réponse' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Générer un brouillon de réponse' }));
         lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(1));
         fireEvent.click(screen.getByRole('button', { name: 'Fermer la génération de réponse' }));
         vue.rerender(<EmailDetail accountId="compte-synthetique" messageId="B"/>);
-        fireEvent.click(screen.getByRole('button', { name: 'Générer une réponse' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Générer un brouillon de réponse' }));
         lancerGeneration();
         await waitFor(() => expect(generation).toHaveBeenCalledTimes(2));
         await act(async () => { a.resolve({ draft: 'Contenu réservé au destinataire A' }); await a.promise; });

@@ -970,6 +970,28 @@ async def export_vcf_contacts(
 
 
 
+@router.get("/contacts/par-adresse")
+async def contacts_par_adresse(
+    email: str = Query(..., min_length=3, max_length=320),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """0.90, lot 4 : le nom de l'expéditeur d'un mail ouvre la fiche du client.
+
+    Rend les fiches dont l'adresse est exactement celle-ci, sans tenir compte
+    de la casse : aucune, une (la fiche s'ouvre) ou plusieurs (l'écran le dit,
+    sans en choisir une au hasard). Cinq au plus, `plus` signale le reste.
+    """
+    adresse = email.strip().lower()
+    result = await session.execute(
+        select(Contact).where(func.lower(Contact.email) == adresse).order_by(col(Contact.updated_at).desc()).limit(6)
+    )
+    fiches = list(result.scalars().all())
+    return {
+        "contacts": [_contact_to_response(fiche) for fiche in fiches[:5]],
+        "plus": len(fiches) > 5,
+    }
+
+
 @router.get("/contacts/{contact_id}", response_model=ContactResponse)
 async def get_contact(
     contact_id: str,

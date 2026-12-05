@@ -27,6 +27,13 @@ export type PanelId =
   | 'conversationSidebar'
   | 'saveCommand';
 
+/** 0.90, lot 4 : ce qu'une nouvelle fiche reprend d'un mail. */
+export interface ContactPrerempli {
+  first_name?: string;
+  last_name?: string;
+  email?: string;
+}
+
 interface SaveCommandData {
   userPrompt: string;
   assistantContent: string;
@@ -50,6 +57,8 @@ interface PanelState {
 
   // Données contextuelles
   editingContact: api.Contact | null;
+  /** 0.90, lot 4 : une nouvelle fiche ouverte depuis un mail arrive remplie (nom, adresse). */
+  contactPrerempli: ContactPrerempli | null;
   editingProject: api.Project | null;
   saveCommandData: SaveCommandData | null;
 
@@ -75,6 +84,7 @@ interface PanelState {
 
   // Contacts
   openNewContact: () => void;
+  openNewContactPrerempli: (prerempli: ContactPrerempli) => void;
   openEditContact: (contact: api.Contact) => void;
   closeContactModal: () => void;
 
@@ -110,6 +120,7 @@ export const usePanelStore = create<PanelState>((set, get) => ({
   showSaveCommand: false,
 
   editingContact: null,
+  contactPrerempli: null,
   editingProject: null,
   saveCommandData: null,
 
@@ -181,9 +192,10 @@ export const usePanelStore = create<PanelState>((set, get) => ({
   closeConversationSidebar: () => set({ showConversationSidebar: false }),
 
   // Contacts
-  openNewContact: () => set({ editingContact: null, showContactModal: true }),
-  openEditContact: (contact) => set({ editingContact: contact, showContactModal: true }),
-  closeContactModal: () => set({ showContactModal: false, editingContact: null }),
+  openNewContact: () => set({ editingContact: null, contactPrerempli: null, showContactModal: true }),
+  openNewContactPrerempli: (prerempli) => set({ editingContact: null, contactPrerempli: prerempli, showContactModal: true }),
+  openEditContact: (contact) => set({ editingContact: contact, contactPrerempli: null, showContactModal: true }),
+  closeContactModal: () => set({ showContactModal: false, editingContact: null, contactPrerempli: null }),
 
   // Projects
   openNewProject: () => set({ editingProject: null, showProjectModal: true }),

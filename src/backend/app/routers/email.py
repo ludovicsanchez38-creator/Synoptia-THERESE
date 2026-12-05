@@ -61,6 +61,7 @@ from app.services.email.base_provider import SendEmailRequest as ProviderSendReq
 from app.services.email.imap_smtp_provider import (
     DATE_IMAP_INCONNUE,
     PREFIXE_DOSSIER_IMAP,
+    DossierArchivesAbsent,
     ImapSmtpProvider,
 )
 from app.services.email.microsoft_provider import MicrosoftEmailProvider
@@ -2086,6 +2087,49 @@ async def delete_message(
         await session.commit()
 
     return {"deleted": True, "message_id": message_id, "permanent": permanent}
+
+
+@router.post("/messages/{message_id}/archive")
+async def archive_message(
+    message_id: str,
+    account_id: str = Query(...),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """0.90, lot 4 : Archiver un message (demande de Nathalie, audit 090).
+
+    Le message quitte la boîte de réception sans aller à la corbeille. Gmail :
+    le libellé INBOX est retiré (le message reste dans « Tous les messages ») ;
+    Microsoft : dossier Archive ; IMAP : le dossier d'archives du serveur,
+    sinon refus 409 qui le dit (jamais un autre dossier en silence).
+    """
+    account = await _compte_email(account_id, session)
+
+    if account.provider == MICROSOFT_PROVIDER:
+        provider_ms = await provider_courrier_microsoft(account, session)
+        await provider_ms.move_message(message_id, "archive")
+    elif account.provider == "imap":
+        provider = _provider_imap(account)
+        try:
+            await provider.archive_message(message_id)
+        except DossierArchivesAbsent as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except Exception as e:
+            logger.error(f"IMAP archive_message failed for {account.email}: {e}")
+            raise HTTPException(
+                status_code=502,
+                detail=message_pour_ecran(e, ou="avec le serveur IMAP"),
+            )
+    else:
+        gmail = await get_gmail_service_for_account(account_id, session)
+        await gmail.modify_message(message_id=message_id, remove_label_ids=["INBOX"])
+
+    # Comme la corbeille : le message n'est plus dans la boîte de réception.
+    cached = await lire_message_cache(session, account_id, message_id)
+    if cached:
+        await session.delete(cached)
+        await session.commit()
+
+    return {"archived": True, "message_id": message_id}
 
 
 # ============================================================

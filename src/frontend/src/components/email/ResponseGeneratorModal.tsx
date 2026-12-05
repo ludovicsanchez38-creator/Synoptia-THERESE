@@ -8,6 +8,7 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Sparkles, RefreshCw, Check } from 'lucide-react';
+import { ModeleDuService } from '../ui/ModeleDuService';
 import * as api from '../../services/api';
 import { Z_LAYER } from '../../styles/z-layers';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
@@ -170,8 +171,10 @@ export function ResponseGeneratorModal({
             </div>
             <div>
               <h2 className="text-lg font-semibold text-text">
-                Génération de réponse
+                Brouillon de réponse
               </h2>
+              {/* 0.90, lot 4 (Patrick, Marie, audit 090) : ce bouton prépare, il n'envoie pas. */}
+              <p className="text-sm text-text-muted">Thérèse prépare un brouillon : tu le relis, rien ne part sans toi.</p>
             </div>
           </div>
           <Button
@@ -236,6 +239,8 @@ export function ResponseGeneratorModal({
 
         {/* Actions */}
         <div className="flex flex-wrap items-center justify-end gap-3 max-[840px]:justify-start">
+          {/* 0.90, lot 4 : le modèle qui rédige, à côté du bouton qui l'appelle. */}
+          <ModeleDuService className="mr-auto" />
           <Button
             variant="ghost"
             onClick={onClose}

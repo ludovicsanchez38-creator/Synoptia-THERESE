@@ -76,8 +76,15 @@ it('relit les en-têtes des anciens caches avant de permettre la réponse', asyn
   useEmailStore.getState().updateMessage('message', { reply_to_emails: null });
   getMessage.mockResolvedValue({ reply_to_emails: ['prospect@example.fr'], body_plain: 'Ma demande' });
   render(<Parcours />);
-  expect(screen.getByRole('button', { name: /^Répondre$/ })).toBeDisabled();
-  await waitFor(() => expect(screen.getByRole('button', { name: /^Répondre$/ })).toBeEnabled());
+  // 0.90, lot 4 : « Répondre » reste lisible pendant la relecture (aria-disabled,
+  // pas `disabled` qui le pâlissait sans explication) ; il le dit, et n'agit pas.
+  const repondre = screen.getByRole('button', { name: /^Répondre$/ });
+  expect(repondre).toHaveAttribute('aria-disabled', 'true');
+  expect(repondre).not.toBeDisabled();
+  expect(repondre).toHaveAccessibleDescription('Répondre attend l’adresse de réponse du message, en cours de lecture.');
+  fireEvent.click(repondre);
+  expect(screen.queryByLabelText('À')).toBeNull();
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Répondre$/ })).toHaveAttribute('aria-disabled', 'false'));
   fireEvent.click(screen.getByRole('button', { name: /^Répondre$/ }));
   expect(screen.getByLabelText('À')).toHaveValue('prospect@example.fr');
 });

@@ -23,6 +23,8 @@ interface ContactModalProps {
   onClose: () => void;
   onSaved?: () => void;
   contact?: api.Contact | null; // If provided, edit mode
+  /** 0.90, lot 4 : une nouvelle fiche ouverte depuis un mail arrive remplie. */
+  prerempli?: Partial<Pick<FormData, 'first_name' | 'last_name' | 'email'>> | null;
 }
 
 interface FormData {
@@ -50,7 +52,7 @@ const initialFormData: FormData = {
   next_follow_up: '',
 };
 
-export function ContactModal({ isOpen, onClose, onSaved, contact }: ContactModalProps) {
+export function ContactModal({ isOpen, onClose, onSaved, contact, prerempli }: ContactModalProps) {
   const [formData, setFormData] = useState<FormData>(initialFormData);
   // B-1392 : la saisie telle que chargée, pour savoir si elle a changé.
   const [reference, setReference] = useState<FormData>(initialFormData);
@@ -109,12 +111,13 @@ export function ContactModal({ isOpen, onClose, onSaved, contact }: ContactModal
       setFormData(chargee);
       setReference(chargee);
     } else if (isOpen) {
-      setFormData(initialFormData);
-      setReference(initialFormData);
+      const depart = { ...initialFormData, ...(prerempli ?? {}) };
+      setFormData(depart);
+      setReference(depart);
     }
     setError(null);
     setShowDeleteConfirm(false);
-  }, [isOpen, contact]);
+  }, [isOpen, contact, prerempli]);
 
   function handleChange(field: keyof FormData, value: string) {
     if (demoEnabled) return;

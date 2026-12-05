@@ -17,6 +17,9 @@ import {
   Sparkles,
   Bell,
   CalendarClock,
+  Archive,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
@@ -35,6 +38,24 @@ import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
 import { PiecesRecues } from './PiecesRecues';
 import { ExporterMessage } from './ExporterMessage';
+import { ModeleDuService } from '../ui/ModeleDuService';
+import { usePanelStore } from '../../stores/panelStore';
+import { runAction } from '../../lib/actionRegistry';
+
+/** 0.90, lot 4 : ce que la recherche de la fiche de l'expéditeur a trouvé. */
+type EtatDeLaFiche =
+  | { etat: 'recherche' }
+  | { etat: 'aucune' }
+  | { etat: 'plusieurs'; nombre: number; plus: boolean }
+  | { etat: 'erreur' };
+
+/** « Paul Fictif » : Paul en prénom, Fictif en nom ; une adresse seule ne remplit rien. */
+function nomEnDeux(nom: string | null | undefined): { first_name?: string; last_name?: string } {
+  const propre = (nom ?? '').replace(/["']/g, '').trim();
+  if (!propre || propre.includes('@')) return {};
+  const [premier, ...reste] = propre.split(/\s+/);
+  return reste.length ? { first_name: premier, last_name: reste.join(' ') } : { last_name: premier };
+}
 
 interface EmailDetailProps {
   accountId: string;
@@ -60,6 +81,9 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
   const showRemoteImages = imagesAllowedFor === `${accountId}:${messageId}`;
   const [showResponseModal, setShowResponseModal] = useState(false);
   const [trashError, setTrashError] = useState<string | null>(null);
+  const [archivage, setArchivage] = useState<'en-cours' | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [fiche, setFiche] = useState<EtatDeLaFiche | null>(null);
   const [showFollowUpForm, setShowFollowUpForm] = useState(false);
   const [followUpDate, setFollowUpDate] = useState(() => {
     const date = new Date();
@@ -71,6 +95,15 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
   const [followUpFeedback, setFollowUpFeedback] = useState<string | null>(null);
 
   const message = messages.find((m) => m.id === messageId);
+  // 0.90, lot 4 : le message suivant et le précédent, dans l'ordre de la liste.
+  const rang = messages.findIndex((m) => m.id === messageId);
+  const precedent = rang > 0 ? messages[rang - 1] : null;
+  const suivant = rang >= 0 && rang < messages.length - 1 ? messages[rang + 1] : null;
+  useEffect(() => {
+    setFiche(null);
+    setArchiveError(null);
+    setTrashError(null);
+  }, [messageId]);
   const fournisseur = accounts.find((compte) => compte.id === accountId)?.provider;
 
   // Mark as read when opened
@@ -182,6 +215,58 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
     });
   }
 
+  /** 0.90, lot 4 : Archiver, puis le message suivant (cent mails ne font plus deux cents clics). */
+  async function handleArchive() {
+    if (!message || archivage) return;
+    setArchiveError(null);
+    setArchivage('en-cours');
+    try {
+      await api.archiverEmailMessage(accountId, messageId);
+      removeMessage(messageId);
+      setCurrentMessage(suivant ? suivant.id : null);
+    } catch (err) {
+      const sessionExpiree = err instanceof ApiError && err.status === 401;
+      if (sessionExpiree && (fournisseur === 'gmail' || fournisseur === 'microsoft')) {
+        setArchiveError(fournisseur === 'microsoft'
+          ? 'Reconnecte ton compte Microsoft via la bannière en haut.'
+          : 'Connexion Gmail expirée. Reconnecte-toi via la bannière en haut.');
+        setNeedsReauth(true);
+      } else {
+        // Le refus du serveur (dossier d'archives absent…) est écrit pour l'écran.
+        setArchiveError(err instanceof ApiError && err.status === 409 && err.message
+          ? err.message
+          : 'L’archivage n’a pas été confirmé par le serveur. Le message reste dans la boîte de réception.');
+      }
+    } finally {
+      setArchivage(null);
+    }
+  }
+
+  /** 0.90, lot 4 : le nom de l'expéditeur ouvre la fiche du client. */
+  async function ouvrirLaFiche() {
+    if (!message) return;
+    setFiche({ etat: 'recherche' });
+    try {
+      const { contacts, plus } = await api.fichesParAdresse(message.from_email);
+      if (contacts.length === 1) {
+        setFiche(null);
+        usePanelStore.getState().openEditContact(contacts[0]);
+      } else if (contacts.length === 0) {
+        setFiche({ etat: 'aucune' });
+      } else {
+        setFiche({ etat: 'plusieurs', nombre: contacts.length, plus });
+      }
+    } catch {
+      setFiche({ etat: 'erreur' });
+    }
+  }
+
+  function creerLaFiche() {
+    if (!message) return;
+    setFiche(null);
+    usePanelStore.getState().openNewContactPrerempli({ ...nomEnDeux(message.from_name), email: message.from_email });
+  }
+
   function handleUseResponse(response: string, generationId?: string) {
     // Un seul set() atomique pour éviter les problèmes de timing
     // entre le démontage d'EmailDetail et le montage d'EmailCompose
@@ -285,9 +370,28 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
       {/* Header */}
       <div className="border-b border-border/30 px-4 py-4 @max-[60rem]:shrink-0 @min-[60rem]:px-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          {boutonRetour}
+          <div className="flex items-center gap-1">
+            {boutonRetour}
+            {/* 0.90, lot 4 : passer d'un message à l'autre sans revenir à la liste. */}
+            {precedent && (
+              <Button variant="ghost" size="icon" onClick={() => setCurrentMessage(precedent.id)}
+                aria-label={`Message précédent : ${precedent.subject || '(Sans objet)'}`} title="Message précédent">
+                <ChevronUp className="w-4 h-4 text-text-muted" />
+              </Button>
+            )}
+            {suivant && (
+              <Button variant="ghost" size="icon" onClick={() => setCurrentMessage(suivant.id)}
+                aria-label={`Message suivant : ${suivant.subject || '(Sans objet)'}`} title="Message suivant">
+                <ChevronDown className="w-4 h-4 text-text-muted" />
+              </Button>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2 max-[840px]:basis-full">
+            <Button variant="secondary" size="sm" onClick={() => void handleArchive()} disabled={archivage !== null}>
+              {archivage ? <Spinner taille="ligne" className="mr-1.5" /> : <Archive className="mr-1.5 h-4 w-4" aria-hidden="true" />}
+              Archiver
+            </Button>
             <Button
               variant="ghost"
               size="sm"
@@ -331,10 +435,33 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
               <Mail className="w-5 h-5 text-accent-cyan-ink" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-text">
+              {/* 0.90, lot 4 : le nom ouvre la fiche du client (Nathalie, audit 090). */}
+              <button
+                type="button"
+                onClick={() => void ouvrirLaFiche()}
+                title="Ouvrir la fiche du client"
+                className="rounded-sm text-left text-sm font-medium text-text underline decoration-dotted underline-offset-4 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
                 {message.from_name || message.from_email}
-              </p>
+                <span className="sr-only"> : ouvrir la fiche du client</span>
+              </button>
               <p className="text-xs text-text-muted">{message.from_email}</p>
+              {fiche?.etat === 'recherche' && <p role="status" className="mt-1 text-xs text-text-muted">Recherche de la fiche…</p>}
+              {fiche?.etat === 'aucune' && (
+                <p role="status" className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted">
+                  Aucune fiche n’a cette adresse.
+                  <Button variant="secondary" size="sm" onClick={creerLaFiche}>Créer la fiche</Button>
+                </p>
+              )}
+              {fiche?.etat === 'plusieurs' && (
+                <p role="status" className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted">
+                  {fiche.plus ? 'Plus de cinq' : fiche.nombre} fiches ont cette adresse : choisis la bonne dans Contacts.
+                  <Button variant="secondary" size="sm" onClick={() => runAction('memory.open')}>Ouvrir Contacts</Button>
+                </p>
+              )}
+              {fiche?.etat === 'erreur' && (
+                <p role="alert" className="mt-1 text-xs text-error-ink">La fiche n’a pas pu être cherchée. Réessaie dans un instant.</p>
+              )}
               <p className="text-xs text-text-muted mt-1">{formatDate(message.date)}</p>
             </div>
           </div>
@@ -409,6 +536,9 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
       {trashError && (
         <Alerte className="mx-6 mb-2 shrink-0">{trashError}</Alerte>
       )}
+      {archiveError && (
+        <Alerte className="mx-6 mb-2 shrink-0">{archiveError}</Alerte>
+      )}
 
       {followUpFeedback && (
         <div role="status" className="mx-6 mb-2 shrink-0 rounded-md border border-accent-cyan/20 bg-accent-cyan/5 px-3 py-2">
@@ -421,19 +551,28 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
           retrouve coupé en bas). flex-wrap : sur un volet étroit, les boutons
           passent à la ligne au lieu d'être rognés (BUG-105). */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/30 px-4 py-4 @min-[60rem]:px-6">
-        <Button variant="primary" size="sm" onClick={() => setShowResponseModal(true)}>
-          <Sparkles className="w-4 h-4 mr-2" />
-          Générer une réponse
-        </Button>
-        <Button variant="ghost" size="sm" onClick={handleReply} disabled={message.reply_to_emails == null}>
+        {/* 0.90, lot 4 : le bouton dit qu'il prépare un brouillon, et avec quel modèle. */}
+        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Button variant="primary" size="sm" onClick={() => setShowResponseModal(true)} aria-describedby={`modele-reponse-${messageId}`}>
+            <Sparkles className="w-4 h-4 mr-2" />
+            Générer un brouillon de réponse
+          </Button>
+          <ModeleDuService id={`modele-reponse-${messageId}`} />
+        </span>
+        {/* 0.90, lot 4 : « Répondre » reste lisible. Tant que l'adresse de réponse
+            n'est pas lue, le bouton garde ses couleurs et le dit, au lieu de pâlir
+            sans explication (Jean-Marc, Nathalie : 2,1:1, audit 090). */}
+        <Button variant="secondary" size="sm" onClick={handleReply} aria-disabled={message.reply_to_emails == null}
+          aria-describedby={message.reply_to_emails == null ? `reponse-attente-${messageId}` : undefined}>
           <Reply className="w-4 h-4 mr-2" />
           Répondre
         </Button>
-        <Button variant="ghost" size="sm" onClick={handleReplyAll} disabled={message.reply_to_emails == null}>
+        <Button variant="secondary" size="sm" onClick={handleReplyAll} aria-disabled={message.reply_to_emails == null}
+          aria-describedby={message.reply_to_emails == null ? `reponse-attente-${messageId}` : undefined}>
           <ReplyAll className="w-4 h-4 mr-2" />
           Répondre à tous
         </Button>
-        <Button variant="ghost" size="sm" onClick={handleForward}>
+        <Button variant="secondary" size="sm" onClick={handleForward}>
           <Forward className="w-4 h-4 mr-2" />
           Transférer
         </Button>
@@ -441,6 +580,13 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
           <Bell className="w-4 h-4 mr-2" />
           Créer une relance
         </Button>
+        {message.reply_to_emails == null && (
+          <p id={`reponse-attente-${messageId}`} className="basis-full text-xs text-text-muted">
+            {bodyError
+              ? 'Répondre attend l’adresse de réponse du message, qui n’a pas pu être lue.'
+              : 'Répondre attend l’adresse de réponse du message, en cours de lecture.'}
+          </p>
+        )}
       </div>
 
       {/* B-286 : le formulaire est rendu APRÈS la barre qui l'ouvre. Placé

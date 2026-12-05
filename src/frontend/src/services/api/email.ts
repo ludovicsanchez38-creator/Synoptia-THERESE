@@ -503,6 +503,22 @@ export async function deleteEmailMessage(
   }
 }
 
+/**
+ * 0.90, lot 4 : Archiver. Le message quitte la boîte de réception sans aller
+ * à la corbeille (Gmail : libellé retiré ; Microsoft : dossier Archive ; IMAP :
+ * dossier d'archives du serveur, sinon refus 409 qui le dit).
+ */
+export async function archiverEmailMessage(accountId: string, messageId: string): Promise<void> {
+  const response = await apiFetch(
+    `${API_BASE}/api/email/messages/${encodeURIComponent(messageId)}/archive?account_id=${encodeURIComponent(accountId)}`,
+    { method: 'POST' }
+  );
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new ApiError(response.status, response.statusText, data.detail || data.message || `Erreur ${response.status}`);
+  }
+}
+
 // Labels
 export async function listEmailLabels(accountId: string): Promise<EmailLabel[]> {
   const response = await apiFetch(`${API_BASE}/api/email/labels?account_id=${accountId}`);

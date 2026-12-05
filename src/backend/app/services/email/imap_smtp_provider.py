@@ -185,6 +185,15 @@ def _make_ssl_context() -> ssl.SSLContext:
     return ctx
 
 
+class DossierArchivesAbsent(ErreurPourEcran):
+    """0.90, lot 4 : le serveur IMAP n'a aucun dossier d'archives reconnu.
+
+    Archiver ne déplace jamais un message ailleurs en silence : sans dossier
+    d'archives (attribut \\Archive ou nom usuel), le message reste où il est
+    et l'écran le dit.
+    """
+
+
 class ImapSmtpProvider(EmailProvider):
     """
     IMAP/SMTP implementation of EmailProvider.
@@ -893,6 +902,32 @@ class ImapSmtpProvider(EmailProvider):
             timeout=IMAP_OPERATION_TIMEOUT,
             operation_name="IMAP delete_message",
         )
+
+    async def archive_message(self, message_id: str) -> str:
+        """0.90, lot 4 : Archiver. Le message part dans le dossier d'archives
+        du serveur ; rend le nom de ce dossier. Sans dossier d'archives,
+        `DossierArchivesAbsent` : rien n'est déplacé."""
+
+        dossier, uid = self._dossier_et_uid(message_id)
+
+        def _sync_archive() -> str:
+            with self._connect_mailbox(initial_folder=dossier, timeout=IMAP_CONNECT_TIMEOUT) as mailbox:
+                archives = self._selection_dossier_special(self._dossiers_selectionnables(mailbox), "ARCHIVE")
+                if archives is None:
+                    raise DossierArchivesAbsent(
+                        "Ce compte n'a pas de dossier d'archives. Crée un dossier « Archives » "
+                        "dans ta messagerie, puis réessaie : le message reste dans la boîte de réception."
+                    )
+                if archives != dossier:
+                    mailbox.move([uid], archives)
+                return archives
+
+        resultat: str = await self._run_imap_operation(
+            _sync_archive,
+            timeout=IMAP_OPERATION_TIMEOUT,
+            operation_name="IMAP archive_message",
+        )
+        return resultat
 
     @staticmethod
     def _uid_apres_copie(resultat: Any) -> str | None:

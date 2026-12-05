@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive } from 'lucide-react';
+import { FileDown } from 'lucide-react';
 import { exporterMessage } from '../../services/api/email';
 import { Button } from '../ui/Button';
 
@@ -41,7 +41,7 @@ export function ExporterMessage({ accountId, messageId }: { accountId: string; m
         aria-disabled={enCours || undefined}
         onClick={() => void exporter()}
       >
-        <Archive className="h-4 w-4" aria-hidden="true" />
+        <FileDown className="h-4 w-4" aria-hidden="true" />
         Exporter le message
       </Button>
       {enCours && <p role="status" className="mt-2 text-sm text-text-muted">Préparation du message et de ses pièces jointes…</p>}

@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useState, useRef, type Ref } from 'react';
-import { Star, Paperclip, Search, Trash2 } from 'lucide-react';
+import { Star, Paperclip, Search, Trash2, Archive, MailOpen } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
 import * as api from '../../services/api';
 import { ApiError } from '../../services/api/core';
@@ -52,6 +52,11 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 0.90, lot 4 : la sélection multiple (Nathalie, audit 090 : cent mails par jour).
+  const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
+  const [actionGroupee, setActionGroupee] = useState<'archivage' | 'lecture' | null>(null);
+  const [retourGroupe, setRetourGroupe] = useState<string | null>(null);
+  const toutCocherRef = useRef<HTMLInputElement>(null);
 
   // Load messages when label or account changes (avec retry automatique)
   const retryCountRef = useRef(0);
@@ -72,6 +77,96 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
     isLoadingRef.current = false;
     loadMessages();
   }, [accountId, currentLabelId, refreshCounter]);
+
+  // Une autre boîte, une autre rubrique : la sélection ne la suit pas.
+  useEffect(() => {
+    setSelection(new Set());
+    setRetourGroupe(null);
+  }, [accountId, currentLabelId]);
+
+  // Un message parti (archivé, supprimé, rechargé) quitte aussi la sélection.
+  const idsAffiches = messages.map((m) => m.id).join('\n');
+  useEffect(() => {
+    const presents = new Set(idsAffiches.split('\n'));
+    setSelection((avant) => {
+      const garde = [...avant].filter((id) => presents.has(id));
+      return garde.length === avant.size ? avant : new Set(garde);
+    });
+  }, [idsAffiches]);
+
+  const nombreSelectionnes = selection.size;
+  const toutSelectionne = messages.length > 0 && nombreSelectionnes === messages.length;
+  useEffect(() => {
+    if (toutCocherRef.current) toutCocherRef.current.indeterminate = nombreSelectionnes > 0 && !toutSelectionne;
+  }, [nombreSelectionnes, toutSelectionne]);
+
+  function basculerLaSelection(id: string) {
+    setRetourGroupe(null);
+    setSelection((avant) => {
+      const apres = new Set(avant);
+      if (apres.has(id)) apres.delete(id);
+      else apres.add(id);
+      return apres;
+    });
+  }
+
+  function basculerToutLeMonde() {
+    setRetourGroupe(null);
+    setSelection(toutSelectionne ? new Set() : new Set(messages.map((m) => m.id)));
+  }
+
+  /** Archiver la sélection, un message après l'autre ; ce qui échoue reste sélectionné. */
+  async function archiverLaSelection() {
+    const ids = [...selection];
+    if (!ids.length || actionGroupee) return;
+    setActionGroupee('archivage');
+    setRetourGroupe(null);
+    const restes: string[] = [];
+    let refus: string | null = null;
+    for (const [rang, id] of ids.entries()) {
+      try {
+        await api.archiverEmailMessage(accountId, id);
+        removeMessage(id);
+        if (useEmailStore.getState().currentMessageId === id) setCurrentMessage(null);
+      } catch (err) {
+        restes.push(id);
+        // Un dossier d'archives absent vaut pour toute la boîte : inutile d'insister.
+        if (err instanceof ApiError && err.status === 409) {
+          refus = err.message;
+          restes.push(...ids.slice(rang + 1));
+          break;
+        }
+      }
+    }
+    const archives = ids.length - restes.length;
+    setSelection(new Set(restes));
+    setActionGroupee(null);
+    setRetourGroupe(refus ?? (restes.length
+      ? `${archives} archivé${archives > 1 ? 's' : ''} ; ${restes.length} n’${restes.length > 1 ? 'ont' : 'a'} pas été confirmé${restes.length > 1 ? 's' : ''} par le serveur et reste${restes.length > 1 ? 'nt' : ''} sélectionné${restes.length > 1 ? 's' : ''}.`
+      : `${archives} message${archives > 1 ? 's' : ''} archivé${archives > 1 ? 's' : ''}.`));
+  }
+
+  async function marquerLaSelectionCommeLue() {
+    const ids = [...selection];
+    if (!ids.length || actionGroupee) return;
+    setActionGroupee('lecture');
+    setRetourGroupe(null);
+    let echecs = 0;
+    for (const id of ids) {
+      try {
+        await api.modifyEmailMessage(accountId, id, { removeLabelIds: ['UNREAD'] });
+        updateMessage(id, { is_read: true });
+      } catch {
+        echecs += 1;
+      }
+    }
+    setActionGroupee(null);
+    if (echecs) setRetourGroupe(`${echecs} message${echecs > 1 ? 's' : ''} n’${echecs > 1 ? 'ont' : 'a'} pas pu être marqué${echecs > 1 ? 's' : ''} comme lu${echecs > 1 ? 's' : ''}.`);
+    else {
+      setSelection(new Set());
+      setRetourGroupe(`${ids.length} message${ids.length > 1 ? 's' : ''} marqué${ids.length > 1 ? 's' : ''} comme lu${ids.length > 1 ? 's' : ''}.`);
+    }
+  }
 
   // Cleanup au démontage
   useEffect(() => {
@@ -357,6 +452,35 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
           />
       </div>
 
+      {/* 0.90, lot 4 : tout cocher, puis Archiver ou Marquer comme lu. */}
+      {messages.length > 0 && (
+        <div role="toolbar" aria-label="Sélection des messages" className="flex min-h-11 flex-wrap items-center gap-2 border-b border-border/30 px-4 py-1.5">
+          <label className="inline-flex min-h-9 items-center gap-2 text-sm text-text-muted">
+            <input
+              ref={toutCocherRef}
+              type="checkbox"
+              checked={toutSelectionne}
+              onChange={basculerToutLeMonde}
+              className="h-4 w-4 accent-[var(--color-accent)]"
+            />
+            {nombreSelectionnes ? `${nombreSelectionnes} sélectionné${nombreSelectionnes > 1 ? 's' : ''}` : 'Tout sélectionner'}
+          </label>
+          {nombreSelectionnes > 0 && (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => void archiverLaSelection()} disabled={actionGroupee !== null}>
+                {actionGroupee === 'archivage' ? <Spinner taille="ligne" className="mr-1.5" /> : <Archive className="mr-1.5 h-4 w-4" aria-hidden="true" />}
+                Archiver
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => void marquerLaSelectionCommeLue()} disabled={actionGroupee !== null}>
+                {actionGroupee === 'lecture' ? <Spinner taille="ligne" className="mr-1.5" /> : <MailOpen className="mr-1.5 h-4 w-4" aria-hidden="true" />}
+                Marquer comme lu
+              </Button>
+            </>
+          )}
+          <p role="status" className="basis-full text-xs text-text-muted empty:hidden">{retourGroupe ?? ''}</p>
+        </div>
+      )}
+
       {/* Messages */}
       <div className="flex-1 overflow-y-auto relative">
         {/* Indicateur de rafraîchissement */}
@@ -395,24 +519,33 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
                     isUnread ? 'bg-background/40' : ''
                   }`}
                 >
+                {/* 0.90, lot 4 : la case de sélection, sœur du bouton de ligne (pas dedans). */}
+                <input
+                  type="checkbox"
+                  checked={selection.has(message.id)}
+                  onChange={() => basculerLaSelection(message.id)}
+                  aria-label={`Sélectionner « ${message.subject || '(Sans objet)'} » de ${message.from_name || message.from_email}`}
+                  className="absolute left-4 top-3.5 z-[1] h-4 w-4 accent-[var(--color-accent)]"
+                />
                 <button
                   onClick={(event) => {
                     if (onOuvrirMessage) onOuvrirMessage(message.id, event.currentTarget);
                     else setCurrentMessage(message.id);
                   }}
-                  className="min-h-9 w-full px-4 py-3 text-left text-sm transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="min-h-9 w-full py-3 pl-11 pr-4 text-left text-sm transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <div className="flex items-start justify-between gap-2 mb-1">
                     <div className="flex items-center gap-2 flex-1 min-w-0">
                       {message.is_starred && <Star className="w-3 h-3 text-warning shrink-0" />}
-                      <div className="w-8 shrink-0 flex items-center justify-center">
-                        {message.priority && (
+                      {/* 0.90, lot 4 : la place du badge n'est réservée que s'il y en a un. */}
+                      {message.priority && (
+                        <div className="w-8 shrink-0 flex items-center justify-center">
                           <EmailPriorityBadge
                             priority={message.priority}
                             score={message.priority_score || undefined}
                           />
-                        )}
-                      </div>
+                        </div>
+                      )}
                       <span
                         className={`text-sm font-medium truncate ${
                           isUnread ? 'text-text' : 'text-text-muted'
