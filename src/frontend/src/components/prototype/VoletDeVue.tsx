@@ -16,8 +16,13 @@ import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
 import { ArrowLeft, Calendar, FolderOpen, Mail, Maximize2, Minimize2, PanelRightClose, Scale, Users } from 'lucide-react';
 import { usePanelStore } from '../../stores/panelStore';
 import type { OuvrirOrigineEcheance } from '../calendar/CalqueEcheances';
+import { DansLeVolet } from '../../lib/dansLeVolet';
+import { handleRovingFocus } from '../../lib/rovingFocus';
+import { CLASSES_SEGMENTS, classeSegment } from '../ui/segments.classes';
 import {
+  LIBELLES_DES_ONGLETS_CLIENTS,
   LIBELLES_DU_VOLET,
+  ONGLETS_CLIENTS,
   raccourciDuVolet,
   VUES_DU_VOLET,
   type OngletClients,
@@ -139,33 +144,54 @@ export function EnTeteDuVolet({
   );
 }
 
-/** Les onglets du volet Clients : le Pipeline et les Contacts de la 0.89. */
-export function OngletsClients({
-  onglet,
-  onglets = ['pipeline', 'contacts'],
+export interface OngletDuVolet<T extends string> {
+  id: T;
+  libelle: string;
+}
+
+/**
+ * La rangée d'onglets d'un volet (Clients ; Mail au lot 4, Q7), juste sous son
+ * en-tête : de vrais onglets (flèches, Début, Fin), qui commandent la zone de
+ * la vue. Un seul onglet visible (les autres modules masqués) : pas de rangée.
+ */
+export function OngletsDuVolet<T extends string>({
+  libelle,
+  onglets,
+  actif,
+  idPanneau,
   onChoisir,
 }: {
-  onglet: OngletClients;
-  onglets?: readonly OngletClients[];
-  onChoisir: (onglet: OngletClients) => void;
+  libelle: string;
+  onglets: readonly OngletDuVolet<T>[];
+  actif: T;
+  idPanneau: string;
+  onChoisir: (onglet: T) => void;
 }) {
-  // Un seul onglet visible (l'autre module est masqué) : pas de sélecteur.
   if (onglets.length < 2) return null;
   return (
-    <div role="group" aria-label="Clients" className="ml-2 flex items-center gap-1 rounded-full border border-border bg-surface-2 p-0.5">
-      {onglets.map((o) => (
-        <button
-          key={o}
-          type="button"
-          aria-pressed={onglet === o}
-          onClick={() => onChoisir(o)}
-          className={`rounded-full px-3 py-1 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-            onglet === o ? 'bg-surface text-text shadow-sm' : 'text-text-muted hover:text-text'
-          }`}
-        >
-          {o === 'pipeline' ? 'Pipeline' : 'Contacts'}
-        </button>
-      ))}
+    <div className="shrink-0 border-b border-border bg-surface px-3 py-1.5">
+      <div role="tablist" aria-label={libelle} className={CLASSES_SEGMENTS}>
+        {onglets.map((o) => {
+          const choisi = o.id === actif;
+          return (
+            <button
+              key={o.id}
+              id={`volet-onglet-${o.id}`}
+              type="button"
+              role="tab"
+              aria-selected={choisi}
+              aria-controls={idPanneau}
+              tabIndex={choisi ? 0 : -1}
+              data-onglet={o.id}
+              onKeyDown={(event) => handleRovingFocus(event, '[role="tab"]', 'horizontal')}
+              onClick={() => { if (!choisi) onChoisir(o.id); }}
+              className={`${classeSegment(choisi)} font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+            >
+              {o.libelle}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -194,6 +220,8 @@ export function VoletDeVue({
 }) {
   const openNewContact = usePanelStore((state) => state.openNewContact);
   const openEditContact = usePanelStore((state) => state.openEditContact);
+  const ongletsVisibles = ongletsClients ?? ONGLETS_CLIENTS;
+  const avecOnglets = vue === 'crm' && ongletsVisibles.length > 1;
   return (
     <aside
       role="region"
@@ -210,19 +238,33 @@ export function VoletDeVue({
         pleinePage={pleinePage}
         onBasculerAgrandi={onBasculerAgrandi}
         onFermer={onFermer}
+      />
+      {avecOnglets && (
+        <OngletsDuVolet
+          libelle="Clients"
+          onglets={ongletsVisibles.map((id) => ({ id, libelle: LIBELLES_DES_ONGLETS_CLIENTS[id] }))}
+          actif={ongletClients}
+          idPanneau="volet-de-vue-panneau"
+          onChoisir={onOngletClients}
+        />
+      )}
+      <div
+        id="volet-de-vue-panneau"
+        role={avecOnglets ? 'tabpanel' : undefined}
+        aria-labelledby={avecOnglets ? `volet-onglet-${ongletClients}` : undefined}
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        {vue === 'crm' && <OngletsClients onglet={ongletClients} onglets={ongletsClients} onChoisir={onOngletClients} />}
-      </EnTeteDuVolet>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <Suspense fallback={<div role="status" className="grid h-full place-items-center text-sm text-text-muted">Chargement…</div>}>
-          {vue === 'email' && <EmailPanel standalone />}
-          {vue === 'calendar' && <CalendarPanel standalone onOuvrirOrigine={onOuvrirOrigineEcheance} />}
-          {vue === 'crm' && ongletClients === 'pipeline' && <CRMPanel standalone />}
-          {vue === 'crm' && ongletClients === 'contacts' && (
-            <MemoryPanel standalone onNewContact={openNewContact} onEditContact={openEditContact} />
-          )}
-          {vue === 'files' && <div className="h-full overflow-auto p-4"><FileBrowser /></div>}
-        </Suspense>
+        <DansLeVolet.Provider value>
+          <Suspense fallback={<div role="status" className="grid h-full place-items-center text-sm text-text-muted">Chargement…</div>}>
+            {vue === 'email' && <EmailPanel standalone />}
+            {vue === 'calendar' && <CalendarPanel standalone onOuvrirOrigine={onOuvrirOrigineEcheance} />}
+            {vue === 'crm' && ongletClients !== 'contacts' && <CRMPanel standalone />}
+            {vue === 'crm' && ongletClients === 'contacts' && (
+              <MemoryPanel standalone onNewContact={openNewContact} onEditContact={openEditContact} />
+            )}
+            {vue === 'files' && <div className="h-full overflow-auto p-4"><FileBrowser /></div>}
+          </Suspense>
+        </DansLeVolet.Provider>
       </div>
     </aside>
   );

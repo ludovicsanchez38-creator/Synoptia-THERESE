@@ -63,8 +63,29 @@ export function classeDuCadre(plein: boolean): string {
     : 'relative flex h-full w-[min(720px,50%)] min-w-[420px] shrink-0 flex-col overflow-hidden border-l border-border bg-bg';
 }
 
-/** Le volet Clients a deux onglets, qui correspondent à deux vues de la 0.89. */
-export type OngletClients = 'pipeline' | 'contacts';
+/**
+ * Le volet Clients : une seule rangée d'onglets (lot 4). Pipeline, Activités et
+ * Pont Odoo sont les trois onglets internes de la vue Pipeline de la 0.89 ;
+ * Contacts est sa vue Contacts. Une seule rangée au lieu de deux.
+ */
+export type OngletClients = 'pipeline' | 'contacts' | 'activites' | 'odoo';
+export const ONGLETS_CLIENTS: readonly OngletClients[] = ['pipeline', 'contacts', 'activites', 'odoo'];
+export const LIBELLES_DES_ONGLETS_CLIENTS: Record<OngletClients, string> = {
+  pipeline: 'Pipeline',
+  contacts: 'Contacts',
+  activites: 'Activités',
+  odoo: 'Pont Odoo',
+};
+/** L'onglet interne de la vue Pipeline (`crmStore.activeTab`) qui répond à chaque onglet du volet. */
+export type OngletDuCRM = 'pipeline' | 'activities' | 'odoo';
+export const ONGLET_DU_CRM: Record<Exclude<OngletClients, 'contacts'>, OngletDuCRM> = {
+  pipeline: 'pipeline',
+  activites: 'activities',
+  odoo: 'odoo',
+};
+export function ongletClientsDuCRM(onglet: OngletDuCRM): OngletClients {
+  return onglet === 'activities' ? 'activites' : onglet;
+}
 
 /**
  * Les modules de l'interface (Paramètres > Affichage) derrière chaque bouton.
@@ -78,14 +99,16 @@ const MODULES_DU_VOLET: Record<VueDuVolet, readonly ModuleInterface[]> = {
   board: ['decision-board'],
   files: ['files-rag'],
 };
-const MODULE_DE_L_ONGLET: Record<OngletClients, ModuleInterface> = { pipeline: 'crm', contacts: 'contacts-memory' };
+const MODULE_DE_L_ONGLET: Record<OngletClients, ModuleInterface> = {
+  pipeline: 'crm', contacts: 'contacts-memory', activites: 'crm', odoo: 'crm',
+};
 
 export function vueDuVoletVisible(vue: VueDuVolet, modulesMasques: readonly ModuleInterface[]): boolean {
   return MODULES_DU_VOLET[vue].some((module) => !modulesMasques.includes(module));
 }
 
 export function ongletsClientsVisibles(modulesMasques: readonly ModuleInterface[]): OngletClients[] {
-  return (['pipeline', 'contacts'] as const).filter((onglet) => !modulesMasques.includes(MODULE_DE_L_ONGLET[onglet]));
+  return ONGLETS_CLIENTS.filter((onglet) => !modulesMasques.includes(MODULE_DE_L_ONGLET[onglet]));
 }
 
 export type OutilDeDroite = 'calculator' | 'deliverables' | 'images' | 'follow-ups' | 'voice';

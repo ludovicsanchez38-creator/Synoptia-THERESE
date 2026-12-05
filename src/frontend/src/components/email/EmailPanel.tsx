@@ -18,7 +18,6 @@ import {
   Trash2,
   Star,
   RefreshCw,
-  Plus,
   UserPlus,
   ChevronDown,
   AlertTriangle,
@@ -31,6 +30,8 @@ import {
 import { open } from '@tauri-apps/plugin-shell';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
+import { BoutonNouveau } from '../ui/BoutonNouveau';
+import { useDansLeVolet } from '../../lib/dansLeVolet';
 import { EmailList } from './EmailList';
 import { EmailDetail } from './EmailDetail';
 import { EmailCompose } from './EmailCompose';
@@ -53,6 +54,7 @@ interface EmailPanelProps {
 }
 
 export function EmailPanel({ standalone = false }: EmailPanelProps) {
+  const dansLeVolet = useDansLeVolet();
   const {
     isEmailPanelOpen,
     enAttenteDemandee,
@@ -505,18 +507,21 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   if (standalone) {
     return (
       <div data-testid="email-panel" className="flex-1 min-h-0 flex flex-col bg-bg">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-4">
+        {/* Header ; dans le volet (0.90, lot 4), l'en-tête du volet porte déjà
+            « Mail » : la vue garde le compte et ses commandes, sans titre. */}
+        <div className={`flex flex-wrap items-center justify-between gap-3 border-b border-border ${dansLeVolet ? 'px-4 py-2' : 'px-6 py-4'}`}>
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-tint">
-              <Mail className="w-5 h-5 text-accent" />
-            </div>
+            {!dansLeVolet && (
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-tint">
+                <Mail className="w-5 h-5 text-accent" />
+              </div>
+            )}
             <div>
               {/* B-241 : la coque `PrototypeUnifiedViewCanvas` pose déjà le titre de
                   la vue, et en fait le nom accessible de la région. Ce libellé reste
                   visible mais n'est plus un titre : deux titres de même texte, c'est
                   un plan de page qui ment. */}
-              <p className="text-lg font-semibold text-text">Email</p>
+              {!dansLeVolet && <p className="text-lg font-semibold text-text">Mail</p>}
               {/* Sélecteur de compte */}
               {accounts.length > 1 ? (
                 <div className="relative">
@@ -577,10 +582,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           <div className="flex flex-wrap items-center gap-2 max-[840px]:basis-full">
             {isConnected && (
               <>
-                <Button variant="ghost" size="sm" onClick={handleCompose}>
-                  <Plus className="w-4 h-4 mr-2" />
-                  Nouveau
-                </Button>
+                <BoutonNouveau onClick={handleCompose}>Nouveau message</BoutonNouveau>
                 <Button variant="ghost" size="sm" onClick={() => setShowAddAccount(true)} title="Ajouter un compte">
                   <UserPlus className="w-4 h-4" />
                 </Button>
@@ -686,7 +688,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
       <motion.div
         role="dialog"
         aria-modal="true"
-        aria-label="Email"
+        aria-label="Mail"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -699,7 +701,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
               <Mail className="w-5 h-5 text-accent" />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-text">Email</h2>
+              <h2 className="text-lg font-semibold text-text">Mail</h2>
               {/* Sélecteur de compte */}
               {accounts.length > 1 ? (
                 <div className="relative">
@@ -760,10 +762,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           <div className="flex flex-wrap items-center gap-2 max-[840px]:basis-full">
             {isConnected && (
               <>
-                <Button variant="ghost" size="sm" onClick={handleCompose}>
-                  <Plus className="w-4 h-4 mr-2" />
-                  Nouveau
-                </Button>
+                <BoutonNouveau onClick={handleCompose}>Nouveau message</BoutonNouveau>
                 <Button variant="ghost" size="sm" onClick={() => setShowAddAccount(true)} title="Ajouter un compte">
                   <UserPlus className="w-4 h-4" />
                 </Button>

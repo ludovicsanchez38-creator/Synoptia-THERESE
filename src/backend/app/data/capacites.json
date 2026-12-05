@@ -68,7 +68,7 @@
       "famille": "quotidien",
       "textes": {
         "fr-FR": {
-          "nom": "Email",
+          "nom": "Mail",
           "quoi": "Lire la boîte connectée, préparer une réponse et créer un brouillon, sans jamais envoyer sans confirmation."
         }
       },

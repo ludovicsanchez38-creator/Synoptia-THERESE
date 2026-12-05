@@ -54,7 +54,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: 'Fonctions principales',
     shortcuts: [
       { keys: '⌘ + D', description: 'Décision' },
-      { keys: '⌘ + E', description: 'Email (Gmail)' },
+      // 0.90 : le nom du bouton ; Gmail, Outlook ou IMAP, c'est la même vue.
+      { keys: '⌘ + E', description: 'Mail' },
       { keys: '⌘ + T', description: 'Tâches (Kanban)' },
       { keys: '⌘ + I', description: 'Devis et factures' },
       { keys: '⌘ + P', description: 'Pipeline' },

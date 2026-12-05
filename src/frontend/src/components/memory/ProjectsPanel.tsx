@@ -16,11 +16,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Plus, Search } from 'lucide-react';
+import { AlertCircle, Search } from 'lucide-react';
 import * as api from '../../services/api';
 import type { Project } from '../../services/api';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
+import { BoutonNouveau } from '../ui/BoutonNouveau';
 import { Carte } from '../ui/Carte';
 import { EtatVide } from '../ui/EtatVide';
 import { Input } from '../ui/Input';
@@ -178,10 +179,9 @@ export function ProjectsPanel() {
               {projects.length}{listeTronquee ? '+' : ''} projet{projects.length > 1 ? 's' : ''}
             </p>
           </div>
-          <Button variant="primary" size="md" className="ml-auto max-[840px]:basis-full max-[840px]:ml-0" onClick={handleNew} data-testid="nouveau-projet-entete">
-            <Plus className="h-[18px] w-[18px] mr-2" />
+          <BoutonNouveau className="ml-auto max-[840px]:basis-full max-[840px]:ml-0" onClick={handleNew} data-testid="nouveau-projet-entete">
             Nouveau projet
-          </Button>
+          </BoutonNouveau>
         </div>
 
         {/* La troncature n'est pas une erreur : la liste affichée est juste,
@@ -227,10 +227,9 @@ export function ProjectsPanel() {
             data-testid="projets-etat-vide"
             titre="Aucun projet"
             action={(
-              <Button type="button" variant="primary" size="md" onClick={handleNew} data-testid="nouveau-projet-etat-vide">
-                <Plus className="h-[18px] w-[18px] mr-2" />
+              <BoutonNouveau onClick={handleNew} data-testid="nouveau-projet-etat-vide">
                 Nouveau projet
-              </Button>
+              </BoutonNouveau>
             )}
           >
             Crée ton premier projet pour rassembler les conversations, documents, tâches et contacts d’une même affaire.

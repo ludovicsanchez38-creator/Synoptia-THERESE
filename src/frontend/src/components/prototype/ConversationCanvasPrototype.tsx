@@ -107,6 +107,8 @@ import {
   voletAffiche,
   VUES_DU_VOLET,
   ongletsClientsVisibles,
+  ongletClientsDuCRM,
+  ONGLET_DU_CRM,
   vueDuVoletVisible,
   type OngletClients,
   type VueDuVolet,
@@ -1035,7 +1037,15 @@ export function ConversationCanvasPrototype() {
   // module, et l'onglet de Clients se rabat sur celui qui reste visible.
   const vuesDuVoletVisibles = useMemo(() => VUES_DU_VOLET.filter((vue) => vueDuVoletVisible(vue, modulesMasques)), [modulesMasques]);
   const ongletsClients = useMemo(() => ongletsClientsVisibles(modulesMasques), [modulesMasques]);
-  const ongletClients: OngletClients = ongletsClients.includes(ongletChoisi) ? ongletChoisi : ongletsClients[0] ?? ongletChoisi;
+  // Lot 4 : Pipeline, Activités et Pont Odoo sont l'onglet interne de la vue
+  // Pipeline (`crmStore`), qu'elle change aussi d'elle-même : la rangée suit.
+  const ongletDuCRM = useCRMStore((state) => state.activeTab);
+  const ongletVoulu: OngletClients = ongletChoisi === 'contacts' ? 'contacts' : ongletClientsDuCRM(ongletDuCRM);
+  const ongletClients: OngletClients = ongletsClients.includes(ongletVoulu) ? ongletVoulu : ongletsClients[0] ?? ongletVoulu;
+  const choisirLOngletClients = (onglet: OngletClients) => {
+    if (onglet !== 'contacts') useCRMStore.getState().setActiveTab(ONGLET_DU_CRM[onglet]);
+    setOngletClients(onglet);
+  };
   // Décision est monté à la première ouverture puis gardé, masqué : sa
   // question et une délibération en cours survivent à la fermeture du volet
   // (jamais d'abandon silencieux : on l'arrête par son propre bouton).
@@ -1808,7 +1818,7 @@ export function ConversationCanvasPrototype() {
       declencheurDuVoletRef.current = element instanceof HTMLElement && element !== document.body ? element : null;
     }
     agendaDOrigineRef.current = false;
-    if (onglet) setOngletClients(onglet);
+    if (onglet) choisirLOngletClients(onglet);
     if (vue === 'board') setDecisionMontee(true);
     setSurfaces((etat) => ouvrirLeVolet(etat, vue));
     if (useActionsStoreDirect.getState().isPanelOpen) useActionsStoreDirect.getState().closePanel();
@@ -2763,7 +2773,7 @@ export function ConversationCanvasPrototype() {
                           icon={<Mail className="h-3 w-3" />}
                           label={emailInboxResource.status === 'ready' && emailInboxResource.data.currentAccount
                             ? `${libelleCompteEmail(emailInboxResource.data.currentAccount.provider)} connecté`
-                            : 'Email'}
+                            : 'Mail'}
                         />
                         <SourceChip icon={<ShieldCheck className="h-3 w-3" />} label="Brouillon confirmé, aucun envoi" />
                       </>
@@ -2946,7 +2956,7 @@ export function ConversationCanvasPrototype() {
                   ongletsClients={ongletsClients}
                   onOngletClients={(onglet) => {
                     if (onglet !== ongletClients && sortieRetenueParUneSaisie(estDansLeVolet)) return;
-                    setOngletClients(onglet);
+                    choisirLOngletClients(onglet);
                   }}
                   onBasculerAgrandi={() => setSurfaces(basculerAgrandi)}
                   onFermer={fermerLeVoletDeVue}

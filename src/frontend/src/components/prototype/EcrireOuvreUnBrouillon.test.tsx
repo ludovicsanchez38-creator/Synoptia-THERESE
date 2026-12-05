@@ -54,7 +54,7 @@ describe('Entrée 10 : « Écrire » mène à une rédaction', () => {
     const onOpenClassic = vi.fn();
     rendre(true, onOpenClassic);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir Email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir Mail' }));
     expect(onOpenClassic).toHaveBeenCalled();
   });
 

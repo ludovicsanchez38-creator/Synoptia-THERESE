@@ -20,7 +20,7 @@ describe('B-1941 : l’erreur de la boîte n’a qu’un Ouvrir Email', () => {
     );
 
     expect(screen.getByTestId('email-inbox-error')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Ouvrir Email' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Ouvrir Mail' })).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument();
   });
 });

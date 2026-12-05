@@ -20,7 +20,8 @@ export const viewLabels: Record<Exclude<AppView, 'chat'>, string> = {
   memory: 'Contacts',
   agent_memory: 'Mémoire',
   crm: 'Pipeline',
-  email: 'Email',
+  // 0.90 (q3) : le nom du bouton partout, « Mail ».
+  email: 'Mail',
   calendar: 'Agenda',
   tasks: 'Tâches',
   invoices: 'Devis et factures',

@@ -91,13 +91,16 @@ describe('Les cinq boutons du haut', () => {
     expect(racine()).toHaveAttribute('data-volet', 'aucun');
   });
 
-  it('« CRM » s’appelle Clients, avec ses deux onglets Pipeline et Contacts', async () => {
+  // Lot 4 : une seule rangée de vrais onglets (Pipeline, Contacts, Activités, Pont Odoo).
+  it('« CRM » s’appelle Clients, avec une rangée d’onglets Pipeline, Contacts, Activités et Pont Odoo', async () => {
     render(<ConversationCanvasPrototype />);
     await act(async () => { runAction('memory.open'); });
     const volet = screen.getByRole('region', { name: 'Clients' });
-    expect(within(volet).getByRole('button', { name: 'Contacts' })).toHaveAttribute('aria-pressed', 'true');
+    const rangee = within(volet).getByRole('tablist', { name: 'Clients' });
+    expect(within(rangee).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Pipeline', 'Contacts', 'Activités', 'Pont Odoo']);
+    expect(within(volet).getByRole('tab', { name: 'Contacts' })).toHaveAttribute('aria-selected', 'true');
     expect(racine()).toHaveAttribute('data-volet-vue', 'memory');
-    await act(async () => { fireEvent.click(within(volet).getByRole('button', { name: 'Pipeline' })); });
+    await act(async () => { fireEvent.click(within(volet).getByRole('tab', { name: 'Pipeline' })); });
     expect(racine()).toHaveAttribute('data-volet-vue', 'crm');
     // Le store ne désigne que la colonne (l'accueil) : il n'a pas bougé.
     expect(useNavigationStore.getState().activeView).toBeNull();

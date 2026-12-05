@@ -171,10 +171,13 @@ describe('lot 8 (2) : les segments de vue', () => {
 });
 
 describe('lot 8 (3) : le grand geste', () => {
-  it('« Nouveau rendez-vous » est un bouton `lg` qui ouvre le formulaire', async () => {
+  // 0.90, lot 4 : un seul style de bouton « Nouveau » dans toutes les vues
+  // (BoutonNouveau, plein, taille moyenne) ; le grand geste `lg` est retiré.
+  it('« Nouveau rendez-vous » est le bouton Nouveau commun et ouvre le formulaire', async () => {
     await monter();
     const geste = screen.getByRole('button', { name: /Nouveau rendez-vous/ });
-    expect(geste.className).toMatch(/\bh-11\b/);
+    expect(geste).toHaveAttribute('data-bouton-nouveau');
+    expect(geste.className).toMatch(/\bh-9\b/);
     fireEvent.click(geste);
     expect(useCalendarStore.getState().isEventFormOpen).toBe(true);
   });

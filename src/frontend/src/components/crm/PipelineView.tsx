@@ -234,8 +234,12 @@ export function PipelineView({ contacts, etatsEtape, onContactClick, onStageChan
     >
       {/* B-1426 : la grille défile en largeur ; nommée et focalisable, elle
           défile aussi aux flèches, colonnes vides comprises.
-          `relative` : offsetParent des colonnes, pour mesurer le débordement. */}
-      <div>
+          `relative` : offsetParent des colonnes, pour mesurer le débordement.
+          0.90, lot 4 : requêtes de conteneur, pas de fenêtre. Dans le volet
+          (720 px) ou une fenêtre étroite, les six étapes se rangent sur
+          plusieurs lignes, sans défilement de côté ; le tableau en une ligne ne
+          revient qu'à partir de 64 rem de large (volet agrandi, page). */}
+      <div className="@container">
         {/* B-1756 : les indices précèdent la grille, pour que leur focus ne
             descende pas sous toutes les cartes d’une colonne dense. */}
         {(etapesCachees.aGauche > 0 || etapesCachees.aDroite > 0) && (
@@ -278,7 +282,8 @@ export function PipelineView({ contacts, etatsEtape, onContactClick, onStageChan
             role="region"
             aria-label="Étapes du pipeline"
             tabIndex={0}
-            className="relative grid grid-flow-col auto-cols-[minmax(15rem,1fr)] gap-3 overflow-x-auto pb-2 snap-x snap-proximity rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            data-disposition="conteneur"
+            className="relative grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-3 pb-2 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring @5xl:grid-flow-col @5xl:grid-cols-none @5xl:auto-cols-[minmax(15rem,1fr)] @5xl:overflow-x-auto @5xl:snap-x @5xl:snap-proximity"
           >
             {PIPELINE_STAGES.map((stage) => (
               <DroppableStage key={stage.id} stage={stage} count={contactsByStage[stage.id]?.length || 0}>
@@ -352,7 +357,8 @@ function DroppableStage({ stage, count, children }: DroppableStageProps) {
       ref={setNodeRef}
       data-colonne={stage.id}
       className={cn(
-        'snap-start min-w-0 min-h-[22rem] bg-surface-2 rounded-md p-2 grid gap-2 content-start',
+        // Étroit : une étape vide ne réserve plus 22 rem de haut (lot 4).
+        'snap-start min-w-0 min-h-24 @5xl:min-h-[22rem] bg-surface-2 rounded-md p-2 grid gap-2 content-start',
         isOver && 'ring-2 ring-ring bg-accent-tint',
       )}
     >

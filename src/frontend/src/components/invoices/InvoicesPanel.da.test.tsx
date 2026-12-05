@@ -458,12 +458,14 @@ describe('Lot 5 DA : plancher, jetons, hauteurs', () => {
     }
   });
 
-  it('Nouveau devis est h-11 ; les autres Button du panneau sont h-9 (hors Segments et commande client)', async () => {
+  // 0.90, lot 4 : « Nouveau devis » prend le bouton Nouveau commun (h-9), comme partout.
+  it('Nouveau devis est le bouton Nouveau commun ; les autres Button du panneau sont h-9 (hors Segments et commande client)', async () => {
     poser([piece()]);
     render(<InvoicesPanel standalone />);
     const rangees = await screen.findAllByTestId('invoice-item');
     const geste = screen.getByRole('button', { name: /Nouveau devis|Nouvelle facture/ });
-    expect(geste.className).toMatch(/\bh-11\b/);
+    expect(geste).toHaveAttribute('data-bouton-nouveau');
+    expect(geste.className).toMatch(/\bh-9\b/);
 
     // Point 2 de la revue du diff : sauter tout bouton SANS classe de hauteur
     // exemptait précisément le défaut visé (`cn` = `twMerge`, la classe

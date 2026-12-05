@@ -37,6 +37,13 @@ interface CalendarStore {
   setIsCalendarPanelOpen: (open: boolean) => void;
   setIsEventFormOpen: (open: boolean) => void;
   setViewMode: (mode: 'month' | 'week' | 'day' | 'list') => void;
+  /**
+   * 0.90, lot 4 : vrai dès que la personne a choisi une vue elle-même. Tant
+   * qu'elle ne l'a pas fait, l'Agenda du volet s'ouvre en Semaine : le Mois,
+   * défaut de la 0.89, est illisible sur 720 px.
+   */
+  viewModeChoisi: boolean;
+  choisirLaVue: (mode: 'month' | 'week' | 'day' | 'list') => void;
   setSelectedDate: (date: Date) => void;
 
   // Draft Event
@@ -121,6 +128,8 @@ export const useCalendarStore = create<CalendarStore>()(
       setIsCalendarPanelOpen: (open) => set({ isCalendarPanelOpen: open }),
       setIsEventFormOpen: (open) => set({ isEventFormOpen: open }),
       setViewMode: (mode) => set({ viewMode: mode }),
+      viewModeChoisi: false,
+      choisirLaVue: (mode) => set({ viewMode: mode, viewModeChoisi: true }),
       setSelectedDate: (date) => set({ selectedDate: date }),
 
       // Draft Event
@@ -175,6 +184,7 @@ export const useCalendarStore = create<CalendarStore>()(
         currentCalendarId: state.currentCalendarId,
         events: state.events,
         viewMode: state.viewMode,
+        viewModeChoisi: state.viewModeChoisi,
         showCancelled: state.showCancelled,
         afficherLesEcheances: state.afficherLesEcheances,
         lastSyncAt: state.lastSyncAt,

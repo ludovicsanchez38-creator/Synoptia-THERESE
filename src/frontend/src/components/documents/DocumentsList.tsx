@@ -27,10 +27,10 @@
  * correctement au premier rendu.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FileText, Plus } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { useDocumentStore } from '../../stores/documentStore';
 import type { DocumentResponse } from '../../services/api/documents';
-import { Button } from '../ui/Button';
+import { BoutonNouveau } from '../ui/BoutonNouveau';
 import { pushEscapeHandler } from '../../lib/escapeStack';
 import { lireLeDocumentQuitte, memoriserLeDocument } from '../../lib/vueQuittee';
 import { DocumentCreateModal } from './DocumentCreateModal';
@@ -255,10 +255,9 @@ export function DocumentsList() {
               </p>
             </div>
           </div>
-          <Button variant="primary" size="md" className="max-[840px]:basis-full" onClick={() => setModalOpen(true)} data-testid="nouveau-document-entete">
-            <Plus className="w-4 h-4 mr-1.5" />
+          <BoutonNouveau className="max-[840px]:basis-full" onClick={() => setModalOpen(true)} data-testid="nouveau-document-entete">
             Nouveau document
-          </Button>
+          </BoutonNouveau>
         </div>
 
         {error && (
@@ -275,10 +274,9 @@ export function DocumentsList() {
           <EtatVide
             titre="Aucun document"
             action={(
-              <Button variant="primary" size="md" onClick={() => setModalOpen(true)} data-testid="nouveau-document-etat-vide">
-                <Plus className="w-4 h-4 mr-1.5" />
+              <BoutonNouveau onClick={() => setModalOpen(true)} data-testid="nouveau-document-etat-vide">
                 Nouveau document
-              </Button>
+              </BoutonNouveau>
             )}
           >
             Crée ton premier document pour démarrer une proposition, un dossier ou un rapport structuré.

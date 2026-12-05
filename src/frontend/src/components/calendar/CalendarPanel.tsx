@@ -5,13 +5,12 @@
  * Phase 2 - Calendar
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
   Calendar as CalendarIcon,
-  Plus,
   Upload,
   RefreshCw,
   ChevronLeft,
@@ -32,6 +31,8 @@ import { EventDetail } from './EventDetail';
 import { plageAffichee } from './plageAffichee';
 import { classifyCalendarError, estConseilCalDAV } from './calendarErrors';
 import { Button } from '../ui/Button';
+import { BoutonNouveau } from '../ui/BoutonNouveau';
+import { useDansLeVolet } from '../../lib/dansLeVolet';
 import { Alerte } from '../ui/Alerte';
 import { Segments } from '../ui/Segments';
 import { Select } from '../ui/Select';
@@ -81,6 +82,15 @@ interface CalendarPanelProps {
 }
 
 export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOrigine }: CalendarPanelProps) {
+  const dansLeVolet = useDansLeVolet();
+  // 0.90, lot 4 : dans le volet, la Semaine tant que la personne n'a choisi
+  // aucune vue (le Mois de la 0.89 y tient sur 720 px, en cases illisibles).
+  // Avant la peinture, pour que le Mois ne s'affiche pas un instant.
+  useLayoutEffect(() => {
+    if (!dansLeVolet) return;
+    const { viewMode: vue, viewModeChoisi } = useCalendarStore.getState();
+    if (!viewModeChoisi && vue === 'month') useCalendarStore.getState().setViewMode('week');
+  }, [dansLeVolet]);
   const {
     calendars,
     currentCalendarId,
@@ -96,7 +106,6 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
     setCurrentEvent,
     setIsEventFormOpen,
     clearDraft,
-    setViewMode,
     setSelectedDate,
     setLastSyncAt,
     lastSyncAt,
@@ -513,7 +522,8 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
    *  question d'abandon est posée) ; intact, il se range avec la surface. */
   function choisirVue(mode: ModeDeVue) {
     if (isEventFormOpen && sortieRetenueParUneSaisie()) return;
-    setViewMode(mode);
+    // Un choix de la personne : il est gardé, y compris dans le volet.
+    useCalendarStore.getState().choisirLaVue(mode);
     if (isEventFormOpen) {
       clearDraft();
       setIsEventFormOpen(false);
@@ -648,16 +658,19 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
   // Une SEULE rangée : les deux barres d'hier (titre et navigation) portaient
   // deux fois la même bordure et coupaient l'écran en trois avant la grille.
   const calendarHeader = (
-    <div className="flex flex-wrap items-center gap-3 px-4 pt-4 pb-3 border-b border-border">
-      <div className="w-8 h-8 rounded-full bg-accent-tint text-accent flex items-center justify-center shrink-0">
-        <CalendarIcon aria-hidden="true" className="w-[18px] h-[18px]" />
-      </div>
+    <div className={`flex flex-wrap items-center gap-3 px-4 border-b border-border ${dansLeVolet ? 'pt-2 pb-2' : 'pt-4 pb-3'}`}>
+      {/* Dans le volet (0.90, lot 4), son en-tête porte déjà « Agenda ». */}
+      {!dansLeVolet && (
+        <div className="w-8 h-8 rounded-full bg-accent-tint text-accent flex items-center justify-center shrink-0">
+          <CalendarIcon aria-hidden="true" className="w-[18px] h-[18px]" />
+        </div>
+      )}
       <div>
         {/* B-241 : la coque `PrototypeUnifiedViewCanvas` pose déjà le titre de
             la vue, et en fait le nom accessible de la région. Ce libellé reste
             visible mais n'est plus un titre : deux titres de même texte, c'est
             un plan de page qui ment. */}
-        <p className="text-lg font-semibold text-text">Agenda</p>
+        {!dansLeVolet && <p className="text-lg font-semibold text-text">Agenda</p>}
         {accounts.length > 1 && accounts.some((compte) => compte.provider === 'microsoft') ? (
           <Select
             aria-label="Compte de l’agenda"
@@ -750,10 +763,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
             if (vue) choisirVue(vue.id);
           }}
         />
-        <Button variant="primary" size="lg" onClick={handleNewEvent}>
-          <Plus aria-hidden="true" className="w-[18px] h-[18px] mr-2" />
-          Nouveau rendez-vous
-        </Button>
+        <BoutonNouveau onClick={handleNewEvent}>Nouveau rendez-vous</BoutonNouveau>
       </div>
 
       {!standalone && (

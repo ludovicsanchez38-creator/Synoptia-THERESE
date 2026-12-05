@@ -49,7 +49,7 @@ it('recharge la carte de réception pour la boîte sélectionnée dans la vue Em
     await carte.findByText('Catalogue du premier compte');
     // 0.90 : le parcours puis la vue Email vivent dans le volet Mail.
     fireEvent.click(screen.getByRole('button', { name: /fermer Mail/i }));
-    fireEvent.click(carte.getByRole('button', { name: 'Ouvrir Email' }));
+    fireEvent.click(carte.getByRole('button', { name: 'Ouvrir Mail' }));
     const panneau = within(await screen.findByTestId('email-panel'));
     fireEvent.click(await panneau.findByRole('button', { name: comptes[0].email }));
     fireEvent.click(panneau.getByRole('button', { name: comptes[1].email }));

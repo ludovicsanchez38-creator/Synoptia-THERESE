@@ -66,7 +66,7 @@ export const APP_ACTIONS: AppAction[] = [
   // touche h et Cmd+H est pris par macOS. Un raccourci affiché doit exister.
   { id: 'home.open', label: 'Accueil', description: "Revenir à la page d'accueil", group: 'Navigation', keywords: ['accueil', 'home', 'journée'], run: () => nav().retourAccueil() },
   { id: 'crm.open', label: 'Ouvrir le Pipeline', description: 'Pipeline commercial', group: 'Navigation', shortcut: 'P', keywords: ['pipeline', 'prospects'], run: () => nav().setView('crm') },
-  { id: 'email.open', label: 'Ouvrir l\'Email', description: 'Boîte email', group: 'Navigation', shortcut: 'E', run: () => nav().setView('email') },
+  { id: 'email.open', label: 'Ouvrir Mail', description: 'Boîte mail et rédaction', group: 'Navigation', shortcut: 'E', keywords: ['email', 'courriel', 'e-mail'], run: () => nav().setView('email') },
   { id: 'calendar.open', label: 'Ouvrir l\'Agenda', description: 'Agenda et rendez-vous', group: 'Navigation', shortcut: '⇧C', keywords: ['agenda', 'rdv'], run: () => nav().setView('calendar') },
   { id: 'tasks.open', label: 'Ouvrir les Tâches', description: 'Tâches et todos', group: 'Navigation', shortcut: 'T', keywords: ['todo'], run: () => nav().setView('tasks') },
   { id: 'invoices.open', label: 'Ouvrir les Devis et factures', description: 'Factures et devis', group: 'Navigation', shortcut: 'I', keywords: ['devis'], run: () => nav().setView('invoices') },

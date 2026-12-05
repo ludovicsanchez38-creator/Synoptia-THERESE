@@ -9,7 +9,7 @@ import { ouvrirPdfFacture } from '../../lib/pdfLocaux';
 import { montantAvecDevise } from '../../lib/devise';
 import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, FileText, Plus, X } from 'lucide-react';
+import { AlertCircle, FileText, X } from 'lucide-react';
 import { filtresAvecType, statutsProposesPour, useInvoiceStore } from '../../stores/invoiceStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { useBillingProfileStore } from '../../stores/billingProfileStore';
@@ -23,6 +23,7 @@ import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
+import { BoutonNouveau } from '../ui/BoutonNouveau';
 import { Carte } from '../ui/Carte';
 import { EtatVide } from '../ui/EtatVide';
 import { Etiquette } from '../ui/Etiquette';
@@ -345,12 +346,11 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
       </div>
 
       <div className="ml-auto flex flex-wrap gap-2 max-[840px]:basis-full max-[840px]:ml-0">
-        <Button ref={creationRef} variant="primary" size="lg" type="button" onClick={handleCreateNew}>
-          <Plus className="h-[18px] w-[18px]" />
+        <BoutonNouveau ref={creationRef} onClick={handleCreateNew}>
           {/* P-015 : la surface s'appelle « Devis et factures », ses actions nomment les deux objets. */}
           {/* Audit 0.74 : sous le filtre Avoirs, le formulaire s'ouvre sur une facture (un avoir en découle) : le bouton le dit. */}
           {filters.document_type === 'devis' ? 'Nouveau devis' : filters.document_type ? 'Nouvelle facture' : 'Nouveau devis ou facture'}
-        </Button>
+        </BoutonNouveau>
 
         {!standalone && (
           <Button

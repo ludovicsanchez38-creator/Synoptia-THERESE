@@ -11,7 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Plus, RefreshCw, Filter, AlertCircle } from 'lucide-react';
+import { X, RefreshCw, Filter, AlertCircle } from 'lucide-react';
 import { useContactsStore } from '../../stores/contactsStore';
 import { useTachesFiltrees, useTaskStore, type FiltresRetires } from '../../stores/taskStore';
 import { TaskKanban } from './TaskKanban';
@@ -19,6 +19,7 @@ import { TaskList } from './TaskList';
 import { TaskForm } from './TaskForm';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
+import { BoutonNouveau } from '../ui/BoutonNouveau';
 import { Segments } from '../ui/Segments';
 import { Select } from '../ui/Select';
 import { Squelette } from '../ui/Squelette';
@@ -308,10 +309,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
           <p role="status" className="text-sm text-text-muted">Liste relue à {relueA}</p>
         )}
 
-        <Button variant="primary" size="md" onClick={handleNewTask}>
-          <Plus className="h-[18px] w-[18px] mr-2" />
-          Nouvelle tâche
-        </Button>
+        <BoutonNouveau onClick={handleNewTask}>Nouvelle tâche</BoutonNouveau>
 
         {!standalone && (
           <Button variant="ghost" size="icon" aria-label="Fermer les tâches" onClick={onClose}>

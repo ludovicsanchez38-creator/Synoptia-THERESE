@@ -394,7 +394,7 @@ export function EmailMessageCanvas({
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-text-muted">
           <Mail className="h-3.5 w-3.5" />
           {/* B-614 : « Email connecté » écrit en dur face à « Aucun compte email connecté ». */}
-          {nouvelleRedaction ? 'Nouveau message' : 'Email'}
+          {nouvelleRedaction ? 'Nouveau message' : 'Mail'}
         </div>
         <h2 className="mt-2 text-xl font-bold tracking-[-0.02em] text-text">Rédaction</h2>
         <p className="mt-1 text-sm text-text-muted">

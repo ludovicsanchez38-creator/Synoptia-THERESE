@@ -5,6 +5,8 @@ import { Spinner } from '../ui/Spinner';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
+import { BoutonNouveau } from '../ui/BoutonNouveau';
+import { useDansLeVolet } from '../../lib/dansLeVolet';
 import { EtatVide } from '../ui/EtatVide';
 import { Etiquette } from '../ui/Etiquette';
 import { Input } from '../ui/Input';
@@ -111,6 +113,7 @@ interface MemoryPanelProps {
 }
 
 export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, standalone = false }: MemoryPanelProps) {
+  const dansLeVolet = useDansLeVolet();
   // En standalone (vue), le panneau est toujours « ouvert » et charge ses données.
   const effectiveOpen = standalone || !!isOpen;
   const addNotification = useStatusStore((state) => state.addNotification);
@@ -431,7 +434,7 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
                     la vue, et en fait le nom accessible de la région. Ce libellé reste
                     visible mais n'est plus un titre : deux titres de même texte, c'est
                     un plan de page qui ment. */}
-                <p className="text-lg font-semibold text-text">Contacts</p>
+                {!dansLeVolet && <p className="text-lg font-semibold text-text">Contacts</p>}
                 {contactsTronques && (
                   <p role="alert" data-testid="memory-troncature" className="text-sm text-warning bg-[var(--color-warning-tint)]">
                     Liste incomplète : {contacts.length} contacts affichés, d'autres
@@ -477,16 +480,9 @@ export function MemoryPanel({ isOpen, onClose, onNewContact, onEditContact, stan
                     <Download size={18} />
                     Exporter en tableur (.xlsx)
                   </Button>
-                  <Button
-                    variant="primary"
-                    size="md"
-                    onClick={onNewContact}
-                    data-testid="memory-add-contact-btn"
-                    title="Nouveau contact"
-                  >
-                    <Plus size={18} />
+                  <BoutonNouveau onClick={onNewContact} data-testid="memory-add-contact-btn" title="Nouveau contact">
                     Nouveau contact
-                  </Button>
+                  </BoutonNouveau>
                 </div>
               ) : (
                 <Button variant="ghost" size="icon" onClick={onClose} aria-label="Fermer les contacts">

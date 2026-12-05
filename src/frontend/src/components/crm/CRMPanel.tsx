@@ -7,7 +7,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, UserPlus, Upload, Mail, Phone, FileText, Users, AlertCircle } from 'lucide-react';
+import { X, Upload, Mail, Phone, FileText, Users, AlertCircle } from 'lucide-react';
 import { PipelineView } from './PipelineView';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
 import { ActivityTimeline } from './ActivityTimeline';
@@ -30,6 +30,8 @@ import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { cn } from '../../lib/utils';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
+import { BoutonNouveau } from '../ui/BoutonNouveau';
+import { useDansLeVolet } from '../../lib/dansLeVolet';
 import { Carte, CarteTete } from '../ui/Carte';
 import { EtatVide } from '../ui/EtatVide';
 import { FormField } from '../ui/FormField';
@@ -48,6 +50,7 @@ interface CRMPanelProps {
 }
 
 export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps) {
+  const dansLeVolet = useDansLeVolet();
   const { projects, activeTab, setProjects, setActiveTab } = useCRMStore();
   const {
     contacts: allContacts,
@@ -170,13 +173,15 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
   if (!effectiveOpen) return null;
 
   const crmHeader = (
-    <div className="flex flex-wrap items-end gap-3 px-4 pt-4 pb-2">
+    <div className={cn('flex flex-wrap items-end gap-3 px-4 pb-2', dansLeVolet ? 'pt-3' : 'pt-4')}>
       <div>
         {/* B-241 : la coque `PrototypeUnifiedViewCanvas` pose déjà le titre de
             la vue, et en fait le nom accessible de la région. Ce libellé reste
             visible mais n'est plus un titre : deux titres de même texte, c'est
             un plan de page qui ment. */}
-        <p className="text-lg font-semibold text-text">Pipeline</p>
+        {/* Dans le volet (0.90, lot 4) : « Clients » en en-tête et l'onglet
+            Pipeline juste dessous ; un troisième « Pipeline » serait de trop. */}
+        {!dansLeVolet && <p className="text-lg font-semibold text-text">Pipeline</p>}
         <p className="text-sm text-text-muted tabular-nums">
           {contacts.length} contact{contacts.length > 1 ? 's' : ''}
           {contactsTronques ? '+' : ''} · {projects.length} projet{projects.length > 1 ? 's' : ''}
@@ -200,10 +205,7 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
           <Upload size={18} />
           Importer (.vcf)
         </Button>
-        <Button variant="primary" size="md" className="gap-2" onClick={() => setShowCreateForm(true)}>
-          <UserPlus size={18} />
-          Nouveau contact
-        </Button>
+        <BoutonNouveau onClick={() => setShowCreateForm(true)}>Nouveau contact</BoutonNouveau>
         {!standalone && (
           <Button variant="ghost" size="icon" onClick={onClose} type="button" aria-label="Fermer le Pipeline">
             <X className="w-5 h-5 text-text-muted" />
@@ -256,10 +258,12 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
     <div
       id={`crm-panel-${activeTab}`}
       ref={panneauActivitesRef}
-      role="tabpanel"
-      aria-labelledby={`crm-tab-${activeTab}`}
+      // Dans le volet, la zone de l'onglet est déjà le panneau d'onglet du volet.
+      role={dansLeVolet ? 'group' : 'tabpanel'}
+      aria-labelledby={dansLeVolet ? undefined : `crm-tab-${activeTab}`}
+      aria-label={dansLeVolet ? tabs.find((t) => t.id === activeTab)?.label : undefined}
       tabIndex={0}
-      className="flex-1 overflow-auto p-6 outline-none"
+      className={cn('flex-1 overflow-auto outline-none', dansLeVolet ? 'p-4' : 'p-6')}
     >
       {activeTab === 'odoo' ? (
         demoEnabled
@@ -469,7 +473,8 @@ export function CRMPanel({ isOpen, onClose, standalone = false }: CRMPanelProps)
     return (
       <div className="flex-1 min-h-0 flex flex-col bg-bg" data-testid="crm-panel">
         {crmHeader}
-        {crmTabs}
+        {/* Dans le volet (lot 4), ses onglets rejoignent la rangée unique du volet Clients. */}
+        {!dansLeVolet && crmTabs}
         {crmErreur}
         {crmContent}
 
