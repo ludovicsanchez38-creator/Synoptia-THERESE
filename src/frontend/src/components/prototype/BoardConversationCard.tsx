@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { BoutonOuvrirLaVue } from './BoutonOuvrirLaVue';
 import { formaterCout } from '../../lib/coutAffiche';
 import {
@@ -14,6 +14,7 @@ import {
   Plus,
   ShieldCheck,
   Square,
+  Trash2,
   Users,
 } from 'lucide-react';
 import type {
@@ -44,6 +45,10 @@ import { modeDuBoardParDefaut } from '../../lib/modeDuBoardParDefaut';
 import { ChoixDesFournisseurs, RappelDesFournisseurs } from '../board/ChoixDesFournisseurs';
 import { useFournisseursDuBoard } from '../board/useFournisseursDuBoard';
 import type { ChoixDuConseiller } from '../../lib/fournisseursDuBoard';
+import { NOMS_DES_CONSEILLERS } from '../../lib/fournisseursDuBoard';
+import { useDansLeVolet } from '../../lib/dansLeVolet';
+import { Select } from '../ui/Select';
+import { tailleDuModele, useOllamaDuBoard } from '../board/useOllamaDuBoard';
 
 /*
  * DA « Application affinée », lot 7 (11/09/2026) : la carte d'historique et
@@ -172,6 +177,9 @@ export function BoardHistoryCard({
   onNewBoard,
   onOpenCurrent,
   onOpenClassic,
+  titre = 'Décision',
+  sansActions = false,
+  idTitre = 'board-history-title',
 }: {
   resource: ReadResource<BoardWorkspaceData>;
   run: BoardRunState;
@@ -179,7 +187,13 @@ export function BoardHistoryCard({
   onOpenDecision: (decisionId: string) => void;
   onNewBoard: () => void;
   onOpenCurrent: () => void;
-  onOpenClassic: () => void;
+  onOpenClassic?: () => void;
+  /** Q6 : dans l'écran Décision, la liste s'appelle « Décisions précédentes ». */
+  titre?: string;
+  /** Q6 : dans l'écran Décision, le formulaire est juste au-dessus. */
+  sansActions?: boolean;
+  /** La colonne et l'écran Décision peuvent montrer chacun leur liste. */
+  idTitre?: string;
 }) {
   const decisions = resource.status === 'ready' ? resource.data.decisions.slice(0, 5) : [];
   const hasCurrentRun = run.status !== 'idle';
@@ -191,24 +205,24 @@ export function BoardHistoryCard({
     <Carte
       as="section"
       className="overflow-hidden"
-      aria-labelledby="board-history-title"
+      aria-labelledby={idTitre}
       data-testid="board-history-card"
     >
       <CarteTete
-        idTitre="board-history-title"
+        idTitre={idTitre}
         icone={<Gavel className={ICONE} />}
-        titre="Décision"
+        titre={titre}
         meta={resource.status === 'ready'
           ? libelleDecisionsChargees(resource.data.decisions.length)
           : 'Lecture de l’historique local'}
-        actions={
+        actions={sansActions ? undefined : (
           <>
             <Button variant="primary" size="md" className="gap-1.5" onClick={onNewBoard}>
               <Plus className={ICONE} />Nouvelle question
             </Button>
-            <BoutonOuvrirLaVue vue="board" onOuvrir={onOpenClassic} className={CLASSE_BOUTON_VUE} />
+            {onOpenClassic && <BoutonOuvrirLaVue vue="board" onOuvrir={onOpenClassic} className={CLASSE_BOUTON_VUE} />}
           </>
-        }
+        )}
       />
 
       {hasCurrentRun && (
@@ -261,11 +275,11 @@ export function BoardHistoryCard({
         <EtatVide
           data-testid="board-history-empty"
           titre="Aucune décision enregistrée"
-          action={
+          action={sansActions ? undefined : (
             <Button variant="primary" size="md" onClick={onNewBoard}>
               Convoquer le Board
             </Button>
-          }
+          )}
         >
           Une délibération ne démarrera qu’après ta confirmation.
         </EtatVide>
@@ -467,6 +481,27 @@ function CarteSynthese({ synthesis }: { synthesis: BoardSynthesis | null }) {
 // Les avis
 // ---------------------------------------------------------------------------
 
+/** Au-delà, un avis se replie (même geste que le Board complet de la 0.89). */
+const SEUIL_DE_REPLI = 900;
+
+function AvisRepliable({ contenu }: { contenu: string }) {
+  const [ouvert, setOuvert] = useState(false);
+  const id = useId();
+  const long = contenu.length > SEUIL_DE_REPLI;
+  return (
+    <>
+      <div id={id} className={long && !ouvert ? 'max-h-48 overflow-hidden' : undefined}>
+        <CompactMarkdown className="mt-3 text-sm leading-6">{contenu}</CompactMarkdown>
+      </div>
+      {long && (
+        <Button variant="ghost" size="sm" className="mt-1" aria-expanded={ouvert} aria-controls={id} onClick={() => setOuvert((o) => !o)}>
+          {ouvert ? 'Réduire' : 'Voir plus'}
+        </Button>
+      )}
+    </>
+  );
+}
+
 function AdvisorOpinionCard({
   advisor,
   info,
@@ -508,7 +543,7 @@ function AdvisorOpinionCard({
             <span aria-hidden="true" className="ml-1 inline-block h-3.5 w-0.5 animate-pulse bg-accent align-text-bottom" />
           </p>
         ) : (
-          <CompactMarkdown className="mt-3 text-sm leading-6">{contenu}</CompactMarkdown>
+          <AvisRepliable contenu={contenu} />
         )
       ) : enCours ? (
         <div className="mt-3 space-y-2">
@@ -544,7 +579,7 @@ function CarteAvisSauvegarde({ opinion }: { opinion: BoardDecisionDetail['opinio
         </div>
       </div>
       {aDuContenu ? (
-        <CompactMarkdown className="mt-3 text-sm leading-6">{opinion.content}</CompactMarkdown>
+        <AvisRepliable contenu={opinion.content} />
       ) : (
         <div className="mt-3">
           <Etiquette ton="erreur">Avis non rendu</Etiquette>
@@ -621,13 +656,20 @@ function BoardRunView({
         </div>
       )}
 
+      {/* Q6 : repris du Board complet, l'attente d'un modèle local se dit. */}
+      {enCours && run.mode === 'sovereign' && (
+        <p className="text-sm text-text-muted" data-testid="board-note-souveraine">
+          Mode souverain : les conseillers sont interrogés un par un, sur cette machine. Un modèle local peut prendre une minute avant le premier avis.
+        </p>
+      )}
+
       {run.webSearchMessage && <p role="status" className="text-sm text-text-muted">{run.webSearchMessage}</p>}
 
       {(run.synthesis || enCours) && <CarteSynthese synthesis={run.synthesis} />}
 
       <div className={GRILLE_AVIS}>{advisorOrder.map((role) => {
         const info = advisors.find((advisor) => advisor.role === role)
-          || { role, name: role, emoji: '', color: '', personality: '' };
+          || { role, name: NOMS_DES_CONSEILLERS[role], emoji: '', color: '', personality: '' };
         return <AdvisorOpinionCard key={role} advisor={run.advisors[role]} info={info} enCours={enCours} />;
       })}</div>
 
@@ -705,16 +747,44 @@ function NewBoardForm({
   const [question, setQuestion] = useState('');
   const [context, setContext] = useState('');
   const [mode, setMode] = useState<BoardMode>('cloud');
+  // Q6 (05/12) : la sonde Ollama du Board complet. Souverain n'est proposé
+  // que si Ollama répond avec un modèle local ; sinon il dit pourquoi.
+  const ollama = useOllamaDuBoard();
+  const souverainIndisponible = !ollama.disponible;
   // Décision du 25/09 : Souverain par défaut quand Ollama est le service
-  // choisi ; un choix fait à la main n'est jamais écrasé.
+  // choisi ; un choix fait à la main n'est jamais écrasé. Q6 : comme dans
+  // le Board complet, seulement si Ollama répond.
   const modeChoisiRef = useRef(false);
+  const [modeSuggere, setModeSuggere] = useState<BoardMode | null>(null);
   useEffect(() => {
     let vivant = true;
     void modeDuBoardParDefaut().then((suggere) => {
-      if (vivant && !modeChoisiRef.current) setMode(suggere);
+      if (vivant) setModeSuggere(suggere);
     });
     return () => { vivant = false; };
   }, []);
+  useEffect(() => {
+    if (!modeChoisiRef.current && modeSuggere === 'sovereign' && ollama.disponible) setMode('sovereign');
+  }, [modeSuggere, ollama.disponible]);
+  // Le modèle local de chaque conseiller : le plus petit par défaut, déclaré
+  // tel qu'il est affiché (B-110 : sinon le moteur en choisissait un autre).
+  const [modelesLocaux, setModelesLocaux] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (mode !== 'sovereign' || ollama.modeles.length === 0) return;
+    const noms = new Set(ollama.modeles.map((m) => m.name));
+    const defaut = ollama.modeles[0].name;
+    setModelesLocaux((avant) => {
+      let change = false;
+      const apres = { ...avant };
+      for (const role of advisorOrder) {
+        if (!apres[role] || !noms.has(apres[role])) {
+          apres[role] = defaut;
+          change = true;
+        }
+      }
+      return change ? apres : avant;
+    });
+  }, [mode, ollama.modeles]);
   const [confirmationSnapshot, setConfirmationSnapshot] = useState<
     (BoardRequest & { advisorCount: number; choix: ChoixDuConseiller[] | null }) | null
   >(null);
@@ -730,6 +800,9 @@ function NewBoardForm({
     if (snapshot.mode !== 'cloud' && snapshot.mode !== 'sovereign') {
       return 'Le mode de délibération figé est invalide.';
     }
+    if (snapshot.mode === 'sovereign' && !ollama.disponible) {
+      return 'Ollama ne répond pas : le mode Souverain en a besoin, sur cette machine. Vérifie Ollama ou passe en Cloud.';
+    }
     return null;
   }
 
@@ -739,6 +812,7 @@ function NewBoardForm({
       context: context.trim() || undefined,
       mode,
       advisorCount: advisors.length || 5,
+      ollama_models: mode === 'sovereign' ? { ...modelesLocaux } : undefined,
     };
     const validationError = validateSnapshot(snapshot);
     if (validationError) {
@@ -780,6 +854,7 @@ function NewBoardForm({
       context: confirmationSnapshot.context,
       mode: confirmationSnapshot.mode,
       fournisseurs: confirmationSnapshot.mode === 'cloud' ? confirmationSnapshot.fournisseurs : undefined,
+      ollama_models: confirmationSnapshot.mode === 'sovereign' ? confirmationSnapshot.ollama_models : undefined,
     });
   }
 
@@ -839,17 +914,62 @@ function NewBoardForm({
               type="button"
               role="radio"
               aria-checked={mode === 'sovereign'}
+              aria-disabled={souverainIndisponible || undefined}
+              aria-describedby={souverainIndisponible ? 'board-souverain-raison' : undefined}
               tabIndex={mode === 'sovereign' ? 0 : -1}
               onKeyDown={(event) => handleRovingFocus(event, '[role="radio"]', 'horizontal')}
-              onClick={() => { modeChoisiRef.current = true; setMode('sovereign'); }}
-              className={classeDuMode(mode === 'sovereign')}
+              onClick={() => {
+                if (souverainIndisponible) return;
+                modeChoisiRef.current = true;
+                setMode('sovereign');
+              }}
+              className={`${classeDuMode(mode === 'sovereign')} ${souverainIndisponible ? 'cursor-not-allowed' : ''}`}
             >
               <ShieldCheck aria-hidden="true" className={`${ICONE} text-domaine-prospects`} />
               <strong className="mt-2 block text-sm text-text">Souverain</strong>
               <span className="mt-1 block text-sm leading-4 text-text-muted">Ollama local, sans recherche web.</span>
             </button>
           </div>
+          {souverainIndisponible && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <p id="board-souverain-raison" className="text-sm text-text-muted" role="status">
+                {ollama.verification
+                  ? 'Vérification d’Ollama…'
+                  : `Souverain indisponible : ${ollama.raison ?? 'Ollama ne répond pas sur cette machine'}.`}
+              </p>
+              {!ollama.verification && (
+                <Button variant="secondary" size="sm" onClick={ollama.verifier}>Vérifier Ollama</Button>
+              )}
+            </div>
+          )}
         </Carte>
+
+        {mode === 'sovereign' && ollama.modeles.length > 0 && (
+          <Carte as="section" className="space-y-2 p-4" data-testid="board-modeles-locaux">
+            <h3 className="text-sm font-bold text-text">Le modèle local de chaque conseiller</h3>
+            <p className="text-sm text-text-muted">
+              Le plus petit modèle est proposé : il demande le moins de mémoire. Un modèle plus gros répond mieux, plus lentement.
+            </p>
+            <ul className="space-y-2">
+              {advisorOrder.map((role) => (
+                <li key={role} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <label htmlFor={`board-modele-${role}`} className="text-sm text-text">{NOMS_DES_CONSEILLERS[role]}</label>
+                  <div className="min-w-0 max-w-full flex-1 basis-56">
+                    <Select
+                      id={`board-modele-${role}`}
+                      value={modelesLocaux[role] ?? ollama.modeles[0].name}
+                      options={ollama.modeles.map((m) => ({
+                        value: m.name,
+                        label: tailleDuModele(m.size) ? `${m.name} (${tailleDuModele(m.size)})` : m.name,
+                      }))}
+                      onChange={(event) => setModelesLocaux((avant) => ({ ...avant, [role]: event.target.value }))}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Carte>
+        )}
 
         {mode === 'cloud' && (
           <Carte as="section" className="p-4">
@@ -868,7 +988,9 @@ function NewBoardForm({
               return (
                 <div key={role} className="text-center">
                   <CharacterPortrait index={advisorPortraits[role]} className="mx-auto h-9 w-9 rounded-sm border border-text" />
-                  <span className="mt-1 block truncate text-sm text-text-muted">{advisor?.name || role}</span>
+                  <span className="mt-1 block truncate text-sm text-text-muted">{advisor?.name || NOMS_DES_CONSEILLERS[role]}</span>
+                  {/* Q6 : la personnalité de chacun, comme l'arc du Board complet. */}
+                  {advisor?.personality && <span className="block text-xs leading-4 text-text-muted">{advisor.personality}</span>}
                 </div>
               );
             })}
@@ -889,6 +1011,13 @@ function NewBoardForm({
               <p>Mode : {confirmationSnapshot.mode === 'cloud' ? 'Cloud avec recherche web' : 'Souverain via Ollama local'}</p>
               <p>Conseillers : {confirmationSnapshot.advisorCount}</p>
               {confirmationSnapshot.mode === 'cloud' && <RappelDesFournisseurs choix={confirmationSnapshot.choix} />}
+              {confirmationSnapshot.mode === 'sovereign' && confirmationSnapshot.ollama_models && (
+                <ul className="mt-1 space-y-0.5" aria-label="Modèles locaux des conseillers">
+                  {advisorOrder.map((role) => (
+                    <li key={role}>{NOMS_DES_CONSEILLERS[role]} : {confirmationSnapshot.ollama_models?.[role] ?? 'choisi par le moteur'}</li>
+                  ))}
+                </ul>
+              )}
               {/* B-1463 : comme BoardPanel (B-642), le paragraphe du cloud ne
                   s'affiche plus sous un lancement 100 % local. */}
               {confirmationSnapshot.mode === 'cloud' ? (
@@ -933,7 +1062,47 @@ function NewBoardForm({
 // Le détail d'une décision enregistrée
 // ---------------------------------------------------------------------------
 
-function DecisionDetail({ decision }: { decision: BoardDecisionDetail }) {
+function SuppressionDeLaDecision({ onDelete }: { onDelete: () => Promise<void> }) {
+  const [confirmer, setConfirmer] = useState(false);
+  const [enCours, setEnCours] = useState(false);
+  const [erreur, setErreur] = useState<string | null>(null);
+  const conserverRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (confirmer) conserverRef.current?.focus(); }, [confirmer]);
+
+  async function supprimer() {
+    setEnCours(true);
+    setErreur(null);
+    try {
+      await onDelete();
+    } catch (e) {
+      setErreur(e instanceof Error && e.message ? e.message : 'La suppression n’a pas abouti. La décision est conservée.');
+      setEnCours(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      {confirmer ? (
+        <div role="group" aria-label="Confirmer la suppression" className="flex flex-wrap items-center gap-2 rounded-md border border-error/30 bg-[var(--color-error-tint)] p-3">
+          <p className="flex-1 text-sm font-semibold text-error">Supprimer cette décision ? Cette action est irréversible.</p>
+          <Button ref={conserverRef} variant="ghost" size="sm" onClick={() => setConfirmer(false)} disabled={enCours}>Conserver la décision</Button>
+          <Button variant="danger" size="sm" onClick={() => void supprimer()} disabled={enCours}>
+            {enCours ? <Spinner taille="bouton" /> : null}Supprimer définitivement
+          </Button>
+        </div>
+      ) : (
+        <div className="flex justify-end">
+          <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => setConfirmer(true)}>
+            <Trash2 aria-hidden="true" className={ICONE} />Supprimer la décision
+          </Button>
+        </div>
+      )}
+      {erreur && <p role="alert" className="text-sm text-error">{erreur}</p>}
+    </div>
+  );
+}
+
+function DecisionDetail({ decision, onDelete }: { decision: BoardDecisionDetail; onDelete?: (id: string) => Promise<void> }) {
   return (
     <div className="space-y-4" data-testid="board-decision-detail">
       <CarteQuestion question={decision.question} contexte={decision.context} meta={metaDuDetail(decision)} />
@@ -976,6 +1145,8 @@ function DecisionDetail({ decision }: { decision: BoardDecisionDetail }) {
           {typeof decision.synthesis_usage.cost_eur === 'number' ? ` · ${formaterCout(decision.synthesis_usage.cost_eur, 4)}` : ''}
         </div>
       )}
+
+      {onDelete && <SuppressionDeLaDecision onDelete={() => onDelete(decision.id)} />}
     </div>
   );
 }
@@ -995,6 +1166,8 @@ export function BoardWorkspaceCanvas({
   onCancel,
   onReset,
   onOpenClassic,
+  onOpenDecision,
+  onDelete,
 }: {
   resource: ReadResource<BoardWorkspaceData>;
   decisionResource: ReadResource<BoardDecisionDetail> | null;
@@ -1005,26 +1178,45 @@ export function BoardWorkspaceCanvas({
   onStart: (request: BoardRequest) => Promise<void>;
   onCancel: () => void;
   onReset: () => void;
-  onOpenClassic: () => void;
+  onOpenClassic?: () => void;
+  /** Q6 : l'écran Décision unique porte aussi l'historique (sous le formulaire). */
+  onOpenDecision?: (decisionId: string) => void;
+  /** Q6 : et la suppression d'une décision, avec confirmation (Board complet). */
+  onDelete?: (decisionId: string) => Promise<void>;
 }) {
   const advisors = resource.status === 'ready' ? resource.data.advisors : [];
   const showRun = run.status !== 'idle' && (target === 'current' || target === 'new-board');
+  const dansLeVolet = useDansLeVolet();
+  const ecranUnique = onOpenDecision !== undefined;
+  const surUneDecision = !showRun && target !== 'new-board' && target !== 'current';
 
   return (
     <div className="flex h-full flex-col">
-      {/* `pr-16` : le bouton Fermer est en absolu à droite du bandeau. */}
-      <div className="border-b border-border px-5 py-4 pr-16">
-        {/* Pas de `mt-2` : il réservait l'écart au sur-titre, parti avec le lot. */}
-        <h2 className="text-xl font-bold tracking-[-0.02em] text-text">Décision</h2>
-        <p className="mt-1 text-sm text-text-muted">
-          Cinq regards, leurs divergences et une synthèse sauvegardée dans l’historique local.
-        </p>
-      </div>
+      {dansLeVolet ? (
+        // Q6 : l'en-tête du volet dit « Décision » ; l'accroche reste.
+        <div className="border-b border-border px-5 py-3">
+          <p className="text-sm text-text-muted">
+            <strong className="font-semibold text-text">Convoque ton Board</strong> : cinq regards, leurs divergences et une synthèse sauvegardée dans l’historique local.
+          </p>
+        </div>
+      ) : (
+        /* `pr-16` : le bouton Fermer est en absolu à droite du bandeau. */
+        <div className="border-b border-border px-5 py-4 pr-16">
+          {/* Pas de `mt-2` : il réservait l'écart au sur-titre, parti avec le lot. */}
+          <h2 className="text-xl font-bold tracking-[-0.02em] text-text">Décision</h2>
+          <p className="mt-1 text-sm text-text-muted">
+            Cinq regards, leurs divergences et une synthèse sauvegardée dans l’historique local.
+          </p>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
-        {resource.status === 'loading' ? (
+        {/* Q6 : dans l'écran Décision unique, la question reste posable même si
+            l'historique ne se lit pas (comme le Board complet) : la carte des
+            décisions précédentes dit alors son erreur, avec Réessayer. */}
+        {!ecranUnique && resource.status === 'loading' ? (
           <ChargementDuCanevas texte="Chargement du Board…" />
-        ) : resource.status === 'error' ? (
+        ) : !ecranUnique && resource.status === 'error' ? (
           <Alerte
             titre={resource.error ?? undefined}
             icone={<AlertCircle className={ICONE} />}
@@ -1033,7 +1225,22 @@ export function BoardWorkspaceCanvas({
         ) : showRun ? (
           <BoardRunView run={run} advisors={advisors} onCancel={onCancel} onReset={onReset} />
         ) : target === 'new-board' || target === 'current' ? (
-          <NewBoardForm advisors={advisors} run={run} onStart={onStart} />
+          <div className="space-y-6">
+            <NewBoardForm advisors={advisors} run={run} onStart={onStart} />
+            {ecranUnique && (
+              <BoardHistoryCard
+                resource={resource}
+                run={run}
+                onRetry={onRetry}
+                onOpenDecision={onOpenDecision}
+                onNewBoard={onReset}
+                onOpenCurrent={onReset}
+                titre="Décisions précédentes"
+                idTitre="board-decisions-precedentes-titre"
+                sansActions
+              />
+            )}
+          </div>
         ) : !decisionResource || decisionResource.status === 'loading' ? (
           <ChargementDuCanevas texte="Chargement de la décision…" />
         ) : decisionResource.status === 'error' ? (
@@ -1043,13 +1250,22 @@ export function BoardWorkspaceCanvas({
             action={<Button variant="secondary" size="md" onClick={onRetryDecision}>Réessayer</Button>}
           />
         ) : (
-          <DecisionDetail decision={decisionResource.data} />
+          <DecisionDetail decision={decisionResource.data} onDelete={onDelete} />
         )}
       </div>
 
-      <div className="border-t border-border bg-surface p-4">
-        <BoutonOuvrirLaVue vue="board" onOuvrir={onOpenClassic} className={CLASSE_BOUTON_VUE} />
-      </div>
+      {ecranUnique && surUneDecision ? (
+        // Q6 : d'une décision passée, on revient à la question (ou au Board en cours).
+        <div className="border-t border-border bg-surface p-4">
+          <Button variant="secondary" size="md" className="gap-1.5" onClick={onReset}>
+            {run.status === 'running' ? 'Revenir à la délibération en cours' : <><Plus className={ICONE} />Nouvelle question</>}
+          </Button>
+        </div>
+      ) : onOpenClassic && !dansLeVolet ? (
+        <div className="border-t border-border bg-surface p-4">
+          <BoutonOuvrirLaVue vue="board" onOuvrir={onOpenClassic} className={CLASSE_BOUTON_VUE} />
+        </div>
+      ) : null}
     </div>
   );
 }

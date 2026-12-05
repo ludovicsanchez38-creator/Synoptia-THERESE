@@ -177,15 +177,16 @@ describe('Le volet à côté de la conversation (1 280 px et plus)', () => {
     expect(boutonsDuHaut().getByRole('button', { name: nom })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('Décider : « Nouvelle question » ouvre le parcours dans le volet Décision', async () => {
+  it('Décider : « Nouvelle question » ouvre l’écran Décision, le seul (Q6)', async () => {
     window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=board');
     render(<ConversationCanvasPrototype />);
     // Comme dans la 0.89, le panneau n'apparaît qu'après la carte.
     expect(racine()).toHaveAttribute('data-volet', 'aucun');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Nouvelle question' })); });
     expect(racine()).toHaveAttribute('data-volet', 'board');
-    // Le parcours dans le cadre du volet (la carte de la colonne porte aussi le nom).
-    expect(document.querySelector('[role="region"][data-volet="board"]')).not.toBeNull();
+    // Q6 (05/12) : plus de parcours à part, l'écran Décision du volet.
+    expect(document.querySelector('[role="region"][data-volet="board"]')).toBeNull();
+    expect(within(screen.getByTestId('volet-decision')).getByTestId('board-new-form')).toBeInTheDocument();
     expect(boutonsDuHaut().getByRole('button', { name: 'Décision' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -240,7 +241,7 @@ describe('Décision garde sa question', () => {
   it('fermer le volet ne perd pas la question ; le rouvrir la retrouve', async () => {
     render(<ConversationCanvasPrototype />);
     await act(async () => { fireEvent.click(boutonsDuHaut().getByRole('button', { name: 'Décision' })); });
-    const question = await screen.findByPlaceholderText('Ex: Dois-je passer ma société en SASU ?');
+    const question = await screen.findByLabelText('Question stratégique');
     fireEvent.change(question, { target: { value: 'Faut-il embaucher un alternant en janvier ?' } });
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fermer Décision' })); });
@@ -248,7 +249,7 @@ describe('Décision garde sa question', () => {
     expect(screen.getByTestId('volet-decision')).not.toBeVisible();
 
     await act(async () => { fireEvent.click(boutonsDuHaut().getByRole('button', { name: 'Décision' })); });
-    expect(screen.getByPlaceholderText('Ex: Dois-je passer ma société en SASU ?')).toHaveValue('Faut-il embaucher un alternant en janvier ?');
+    expect(screen.getByLabelText('Question stratégique')).toHaveValue('Faut-il embaucher un alternant en janvier ?');
   });
 
   it('l’action « board.open » (palette, lien, parcours) ouvre le volet, plus de fenêtre modale', async () => {

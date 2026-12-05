@@ -519,7 +519,7 @@ describe('Entrées du tiroir (B0)', () => {
     usePersonalisationStore.setState({ skipDashboard: false });
   });
 
-  it('board.open rend le panneau Board visible dans la coque', async () => {
+  it('board.open rend l’écran Décision visible dans la coque (Q6 : un seul écran)', async () => {
     render(<ConversationCanvasPrototype />);
 
     await act(async () => {
@@ -527,8 +527,9 @@ describe('Entrées du tiroir (B0)', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId('board-panel')).toBeInTheDocument();
+      expect(screen.getByTestId('volet-decision')).toBeVisible();
     });
+    expect(screen.getByTestId('board-new-form')).toBeInTheDocument();
   });
 
   it('actions.open rend le panneau Actions visible', async () => {

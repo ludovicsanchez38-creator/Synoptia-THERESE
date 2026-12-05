@@ -1,5 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Q6 (05/12) : l'écran Décision unique sonde Ollama comme le Board complet ;
+// Souverain n'est proposé que si un modèle local répond.
+vi.mock('../../services/api', async () => {
+  const reel = await vi.importActual<typeof import('../../services/api')>('../../services/api');
+  return { ...reel, getOllamaStatus: vi.fn().mockResolvedValue({ available: true, models: [{ name: 'qwen2.5:3b', size: 2e9 }] }) };
+});
 import type { AdvisorInfo, BoardDecisionDetail } from '../../services/api/board';
 import { BoardHistoryCard, BoardWorkspaceCanvas } from './BoardConversationCard';
 import type { BoardRunState, BoardWorkspaceData } from './usePrototypeBoardData';
@@ -83,7 +90,7 @@ describe('Board 0.40 conversationnel', () => {
     expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ mode: 'cloud' }));
   });
 
-  it('B-1463 : en Souverain, la confirmation ne parle pas du cloud', () => {
+  it('B-1463 : en Souverain, la confirmation ne parle pas du cloud', async () => {
     // Recette P-146, lot 4 : la carte reprenait « Le mode cloud transmet la
     // question… » sous un lancement 100 % local (B-642 n'avait corrigé que
     // BoardPanel).
@@ -92,6 +99,7 @@ describe('Board 0.40 conversationnel', () => {
       run={idleRun} target="new-board" onRetry={vi.fn()} onRetryDecision={vi.fn()}
       onStart={vi.fn()} onCancel={vi.fn()} onReset={vi.fn()} onOpenClassic={vi.fn()}
     />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Souverain/ })).not.toHaveAttribute('aria-disabled'));
     fireEvent.click(screen.getByRole('radio', { name: /Souverain/ }));
     fireEvent.change(screen.getByLabelText('Question stratégique'), {
       target: { value: 'Faut-il embaucher un apprenti ?' },

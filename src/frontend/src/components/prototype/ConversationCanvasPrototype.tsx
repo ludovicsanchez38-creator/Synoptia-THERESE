@@ -1,6 +1,6 @@
 import { libelleCompteEmail } from '../../lib/libelleCompteEmail';
 import { DEMANDE_INITIALE_BUREAU } from '../../lib/premiersGestes';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Z_LAYER } from '../../styles/z-layers';
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
@@ -131,7 +131,8 @@ import type { CreateInvoiceRequest, Invoice } from '../../services/api/invoices'
 import type { EmailMessage, SendEmailRequest } from '../../services/api/email';
 import { getContact, type Contact } from '../../services/api/memory';
 import type { OrigineEcheance } from '../../services/api/calendarEcheances';
-import type { BoardDecisionDetail, BoardRequest } from '../../services/api/board';
+import { deleteBoardDecision, type BoardDecisionDetail, type BoardRequest } from '../../services/api/board';
+import { DansLeVolet } from '../../lib/dansLeVolet';
 import type { AgentTaskResponse, DiffResponse } from '../../services/api/agents';
 import type { CalendarEvent, CreateEventRequest } from '../../services/api/calendar';
 import type { ActivityResponse } from '../../services/api/crm-extended';
@@ -211,7 +212,6 @@ const SCENARIO_VERS_VOLET: Partial<Record<Scenario, VueDuVolet>> = {
   board: 'board',
 };
 
-const BoardPanel = lazy(() => import('../board/BoardPanel').then((m) => ({ default: m.BoardPanel })));
 type RightPanelTool = OutilDeDroite;
 // E3 : les titres des CINQ verbes de l'établi viennent de `lib/etabli`, à côté
 // des verbes eux-mêmes. Leur éloignement est ce qui a permis la dérive de la
@@ -1144,7 +1144,7 @@ export function ConversationCanvasPrototype() {
     startDeliberation: startBoardDeliberation,
     cancelDeliberation: cancelBoardDeliberation,
     resetRun: resetBoardRun,
-  } = usePrototypeBoardData(scenario === 'board');
+  } = usePrototypeBoardData(scenario === 'board' || vueDuVolet === 'board');
   const {
     resource: atelierResource,
     taskResource: atelierTaskResource,
@@ -1707,9 +1707,14 @@ export function ConversationCanvasPrototype() {
         useTaskStore.getState().ouvrirSurLeProjet(projetId);
       },
       ouvrirScenario: (scenario) => {
+        // Q6 (05/12) : un seul écran Décision, dans son volet.
+        if (scenario === 'board') {
+          setSelectedBoardTarget('current');
+          ouvrirLeVoletDe('board');
+          return;
+        }
         setScenario(scenario);
-        if (scenario === 'board') setSelectedBoardTarget('current');
-        else setSelectedAtelierTarget('current');
+        setSelectedAtelierTarget('current');
         setSurfaces(ouvrirLeParcours);
       },
       ouvrirAction: (id) => void useActionsStoreDirect.getState().ouvrirLaTache(id),
@@ -1935,7 +1940,18 @@ export function ConversationCanvasPrototype() {
     if (!decisionDemandee) return;
     usePanelStoreDirect.getState().closeBoardPanel();
     ouvrirLeVoletDe('board');
+    // `ouvrirLeVoletDe` change à chaque rendu ; seule la demande compte.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [decisionDemandee]);
+  // Q6 (05/12) : un seul écran Décision. Si un chemin oublié ouvrait encore
+  // le parcours Décider à part, il devient l'écran Décision du volet.
+  useEffect(() => {
+    if (!parcoursOuvert || scenario !== 'board') return;
+    setSurfaces(fermerLeParcours);
+    ouvrirLeVoletDe('board');
+    // `ouvrirLeVoletDe` change à chaque rendu ; seul le couple compte.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parcoursOuvert, scenario]);
   // Actions et Atelier s'ouvrent à droite eux aussi : jamais par-dessus le volet.
   const atelierOuvert = useAtelierStore((state) => state.isOpen);
   const actionsOuvert = useActionsStoreDirect((state) => state.isPanelOpen);
@@ -2679,7 +2695,7 @@ export function ConversationCanvasPrototype() {
                 <div className={`mx-auto transition-[max-width] duration-200 ${canvasOpen ? 'max-w-[760px]' : 'max-w-colonne'}`}>
                   {(boardRun.status === 'running' || atelierRun.status === 'running') && (
                     <div className="mb-4 flex flex-wrap gap-2" data-testid="shell-background-activities" role="status">
-                      {boardRun.status === 'running' && <button type="button" onClick={() => { setScenario('board'); setSelectedBoardTarget('current'); setSurfaces(ouvrirLeParcours); }} className="inline-flex items-center gap-2 rounded-md border border-domaine-prospects/30 bg-domaine-prospects-tint px-3 py-2 text-sm font-semibold text-domaine-prospects"><Spinner taille="ligne" />Board en arrière-plan · {boardRun.phase || 'délibération en cours'}</button>}
+                      {boardRun.status === 'running' && <button type="button" onClick={() => { setSelectedBoardTarget('current'); ouvrirLeVoletDe('board'); }} className="inline-flex items-center gap-2 rounded-md border border-domaine-prospects/30 bg-domaine-prospects-tint px-3 py-2 text-sm font-semibold text-domaine-prospects"><Spinner taille="ligne" />Board en arrière-plan · {boardRun.phase || 'délibération en cours'}</button>}
                       {atelierRun.status === 'running' && <button type="button" onClick={() => { setScenario('atelier'); setSelectedAtelierTarget('current'); setSurfaces(ouvrirLeParcours); }} className="inline-flex items-center gap-2 rounded-md border border-accent-cyan/30 bg-accent-tint px-3 py-2 text-sm font-semibold text-accent"><Spinner taille="ligne" />Atelier en arrière-plan · {atelierRun.phase || 'mission en cours'}</button>}
                     </div>
                   )}
@@ -2845,17 +2861,17 @@ export function ConversationCanvasPrototype() {
                       onRetry={() => void refreshBoard()}
                       onOpenDecision={(decisionId) => {
                         setSelectedBoardTarget(decisionId);
-                        setSurfaces(ouvrirLeParcours);
+                        ouvrirLeVoletDe('board');
                         void openBoardDecision(decisionId);
                       }}
                       onNewBoard={() => {
                         resetBoardRun();
                         setSelectedBoardTarget('new-board');
-                        setSurfaces(ouvrirLeParcours);
+                        ouvrirLeVoletDe('board');
                       }}
                       onOpenCurrent={() => {
                         setSelectedBoardTarget('current');
-                        setSurfaces(ouvrirLeParcours);
+                        ouvrirLeVoletDe('board');
                       }}
                       onOpenClassic={toggleBoardPanel}
                     />
@@ -3166,10 +3182,37 @@ export function ConversationCanvasPrototype() {
                     onFermer={fermerLeVoletDeVue}
                   />
                 )}
+                {/* Q6 de Ludo (05/12) : Décider et le Board complet ne font plus
+                    qu'un écran. Le canevas du parcours, enrichi de ce que
+                    seul le Board complet avait (sonde Ollama, modèle local de
+                    chaque conseiller, suppression, avis repliés), avec
+                    l'historique sous la question. Monté une fois et gardé. */}
                 <div className="min-h-0 flex-1 overflow-hidden">
-                  <Suspense fallback={<div role="status" className="grid h-full place-items-center text-sm text-text-muted">Chargement…</div>}>
-                    <BoardPanel isOpen integre onClose={fermerLeVoletDeVue} />
-                  </Suspense>
+                  <DansLeVolet.Provider value>
+                    <BoardWorkspaceCanvas
+                      resource={boardResource}
+                      decisionResource={boardDecisionResource}
+                      run={boardRun}
+                      target={selectedBoardTarget ?? 'new-board'}
+                      onRetry={() => void refreshBoard()}
+                      onRetryDecision={() => void retryBoardDecision()}
+                      onStart={startBoardDeliberation}
+                      onCancel={cancelBoardDeliberation}
+                      onReset={() => {
+                        resetBoardRun();
+                        setSelectedBoardTarget('new-board');
+                      }}
+                      onOpenDecision={(decisionId) => {
+                        setSelectedBoardTarget(decisionId);
+                        void openBoardDecision(decisionId);
+                      }}
+                      onDelete={async (decisionId) => {
+                        await deleteBoardDecision(decisionId);
+                        setSelectedBoardTarget('new-board');
+                        await refreshBoard();
+                      }}
+                    />
+                  </DansLeVolet.Provider>
                 </div>
               </aside>
             )}

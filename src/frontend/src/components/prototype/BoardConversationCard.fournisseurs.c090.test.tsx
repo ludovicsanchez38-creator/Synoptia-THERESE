@@ -2,11 +2,18 @@
  * THÉRÈSE 0.90, lot B : le parcours « Décider » montre aussi, avant le
  * lancement, qui reçoit la question, et envoie ce choix au moteur. Même
  * choix gardé que le panneau Décision (lib/fournisseursDuBoard.ts).
+ *
+ * Q6 (05/12) : ce canevas est désormais le seul écran Décision. Les essais
+ * du lot B qui ne visaient que l'ancien Board complet (`BoardPanel`, plus
+ * monté) sont repris ici, sur l'écran que la personne voit.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const apiMocks = vi.hoisted(() => ({ getFournisseursDuBoard: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({
+  getFournisseursDuBoard: vi.fn(),
+  getOllamaStatus: vi.fn().mockResolvedValue({ available: false, models: [] }),
+}));
 
 vi.mock('../../services/api', async () => {
   const reel = await vi.importActual<typeof import('../../services/api')>('../../services/api');
@@ -14,10 +21,36 @@ vi.mock('../../services/api', async () => {
 });
 vi.mock('../../lib/modeDuBoardParDefaut', () => ({ modeDuBoardParDefaut: () => Promise.resolve('cloud') }));
 
+import type { FournisseursDuBoard } from '../../services/api';
+import { CLE_DU_CHOIX } from '../../lib/fournisseursDuBoard';
 import { BoardWorkspaceCanvas } from './BoardConversationCard';
 import type { BoardRunState, BoardWorkspaceData } from './usePrototypeBoardData';
 
 const ROLES = ['analyst', 'strategist', 'devil', 'pragmatic', 'visionary'];
+const HISTORIQUES = { analyst: 'anthropic', strategist: 'openai', devil: 'grok', pragmatic: 'mistral', visionary: 'gemini' };
+
+function info(disponibles: string[], parDefaut: Partial<Record<string, string | null>>): FournisseursDuBoard {
+  return {
+    disponibles: disponibles.map((f) => ({ fournisseur: f, modele: `modele-${f}` })),
+    par_defaut: Object.fromEntries(ROLES.map((r) => [r, parDefaut[r] ?? null])),
+    historiques: HISTORIQUES,
+    synthese: disponibles[0] ?? null,
+  };
+}
+const UNE_CLE = info(['mistral'], Object.fromEntries(ROLES.map((r) => [r, 'mistral'])));
+const CINQ_CLES = info(['anthropic', 'openai', 'grok', 'mistral', 'gemini'], HISTORIQUES);
+const stockage = new Map<string, string>();
+
+function selectDe(nom: string): HTMLSelectElement {
+  return within(screen.getByTestId('board-fournisseurs')).getByLabelText(nom) as HTMLSelectElement;
+}
+
+function preparer() {
+  fireEvent.change(screen.getByLabelText('Question stratégique'), {
+    target: { value: 'Dois-je ouvrir un second atelier cette année ?' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Préparer la délibération' }));
+}
 
 const idleRun: BoardRunState = {
   status: 'idle', question: '', context: '', mode: 'cloud', phase: '', isSearchingWeb: false,
@@ -36,7 +69,10 @@ function canevas(onStart = vi.fn().mockResolvedValue(undefined)) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(window.localStorage.getItem).mockReturnValue(null);
+  stockage.clear();
+  vi.mocked(window.localStorage.getItem).mockImplementation((k: string) => stockage.get(k) ?? null);
+  vi.mocked(window.localStorage.setItem).mockImplementation((k: string, v: string) => { stockage.set(k, v); });
+  apiMocks.getOllamaStatus.mockResolvedValue({ available: false, models: [] });
 });
 
 describe('Lot B : le parcours Décider choisit ses fournisseurs parmi les clés saisies', () => {
@@ -79,5 +115,83 @@ describe('Lot B : le parcours Décider choisit ses fournisseurs parmi les clés 
     expect(await screen.findByText(/Aucune clé d’IA n’est saisie/, { selector: '#board-form-error' })).toBeInTheDocument();
     expect(screen.queryByTestId('board-confirmation')).toBeNull();
     expect(onStart).not.toHaveBeenCalled();
+  });
+});
+
+describe('Q6 : les promesses du lot B tenues par l’écran Décision unique', () => {
+  it('cinq clés : chaque conseiller garde le sien ; un choix à la main est gardé pour la fois suivante', async () => {
+    apiMocks.getFournisseursDuBoard.mockResolvedValue(CINQ_CLES);
+    const { unmount } = render(<BoardWorkspaceCanvas
+      resource={{ status: 'ready', data: workspace, error: null }} decisionResource={null}
+      run={idleRun} target="new-board" onRetry={vi.fn()} onRetryDecision={vi.fn()}
+      onStart={vi.fn()} onCancel={vi.fn()} onReset={vi.fn()}
+    />);
+    await waitFor(() => expect(selectDe("L'Analyste").value).toBe('anthropic'));
+    expect(selectDe('Le Stratège').value).toBe('openai');
+    expect(selectDe("L'Avocat du Diable").value).toBe('grok');
+    expect(selectDe('Le Pragmatique').value).toBe('mistral');
+    expect(selectDe('Le Visionnaire').value).toBe('gemini');
+
+    fireEvent.change(selectDe("L'Analyste"), { target: { value: 'gemini' } });
+    expect(JSON.parse(stockage.get(CLE_DU_CHOIX) ?? '{}')).toEqual({ analyst: 'gemini' });
+    unmount();
+
+    const onStart = canevas();
+    await waitFor(() => expect(selectDe("L'Analyste").value).toBe('gemini'));
+    expect(selectDe('Le Stratège').value).toBe('openai');
+    preparer();
+    fireEvent.click(within(await screen.findByTestId('board-confirmation')).getByRole('button', { name: 'Confirmer et lancer' }));
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({
+      fournisseurs: expect.objectContaining({ analyst: 'gemini', strategist: 'openai' }),
+    }));
+  });
+
+  it('clé retirée entre le choix et le lancement : le refus nomme la clé et le conseiller, rien ne part', async () => {
+    stockage.set(CLE_DU_CHOIX, JSON.stringify({ analyst: 'openai' }));
+    apiMocks.getFournisseursDuBoard.mockResolvedValueOnce(
+      info(['openai', 'mistral'], { analyst: 'openai', strategist: 'openai', devil: 'mistral', pragmatic: 'mistral', visionary: 'openai' }),
+    );
+    const onStart = canevas();
+    await waitFor(() => expect(selectDe("L'Analyste").value).toBe('openai'));
+
+    // La clé OpenAI est retirée : la relecture d'avant confirmation le voit.
+    apiMocks.getFournisseursDuBoard.mockResolvedValue(UNE_CLE);
+    preparer();
+    const alerte = await screen.findByText(/La clé OpenAI \(L'Analyste\) n’est plus saisie/, { selector: '#board-form-error' });
+    expect(alerte).toHaveAttribute('role', 'alert');
+    expect(screen.queryByTestId('board-confirmation')).toBeNull();
+    expect(onStart).not.toHaveBeenCalled();
+    // Le choix gardé n'est pas remplacé en silence : il reste, signalé.
+    await waitFor(() => expect(selectDe("L'Analyste")).toHaveAttribute('aria-invalid', 'true'));
+    expect(selectDe("L'Analyste").value).toBe('openai');
+
+    // Un autre choix lève le refus.
+    fireEvent.change(selectDe("L'Analyste"), { target: { value: 'mistral' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Préparer la délibération' }));
+    expect(await screen.findByTestId('board-confirmation')).toBeInTheDocument();
+  });
+
+  it('les clés illisibles : l’écran le dit, le lancement reste possible et le moteur tranche', async () => {
+    apiMocks.getFournisseursDuBoard.mockRejectedValue(new Error('moteur injoignable'));
+    canevas();
+    await screen.findByText(/Les clés saisies n’ont pas pu être lues/);
+    preparer();
+    expect(await screen.findByTestId('board-confirmation')).toHaveTextContent(
+      'Fournisseurs : choisis par le moteur au lancement.',
+    );
+  });
+
+  it('Souverain inchangé : aucun choix de fournisseur, rien d’envoyé à ce titre', async () => {
+    apiMocks.getFournisseursDuBoard.mockResolvedValue(CINQ_CLES);
+    apiMocks.getOllamaStatus.mockResolvedValue({ available: true, models: [{ name: 'qwen2.5:3b', size: 2e9 }] });
+    const onStart = canevas();
+    await screen.findByTestId('board-fournisseurs');
+    const souverain = screen.getByRole('radio', { name: /Souverain/ });
+    await waitFor(() => expect(souverain).not.toHaveAttribute('aria-disabled'));
+    fireEvent.click(souverain);
+    await waitFor(() => expect(screen.queryByTestId('board-fournisseurs')).toBeNull());
+    preparer();
+    fireEvent.click(within(await screen.findByTestId('board-confirmation')).getByRole('button', { name: 'Confirmer et lancer' }));
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ mode: 'sovereign', fournisseurs: undefined }));
   });
 });
