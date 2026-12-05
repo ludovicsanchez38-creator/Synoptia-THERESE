@@ -45,22 +45,55 @@ def test_masquage_d_une_url_entiere_conserve_les_espaces_autour():
     assert _masquer_urls_export(texte) == texte.replace("FICTIF", "[REDACTED]")
 
 
-@pytest.mark.parametrize("prefixe", ["https://hote.invalid/", "Voir "])
-def test_recherche_des_urls_reste_lineaire_sur_des_suffixes_a_points(prefixe):
-    """La reproduction vise la première passe ; sans URL, elle vise aussi la seconde.
+# Windows avance process_time par pas de 15,6 ms : un appel unique de
+# quelques millisecondes y mesure 0 ou 15,6 ms, et le rapport des deux tailles
+# ne veut plus rien dire (vu au tag 0.89). Chaque taille est donc mesurée sur
+# assez d'appels pour couvrir au moins seize pas de cette horloge.
+DUREE_DE_MESURE = 0.25
+PAS_DE_L_HORLOGE_WINDOWS = 0.015625
 
-    Le temps CPU isole la mesure de la charge des autres lots sur la machine.
-    Le rapport tolère une marge, mais refuse le quadruplement quadratique.
-    """
+
+def _cpu_par_appel(fonction, texte, horloge):
+    """Temps CPU moyen d'un appel, sur DUREE_DE_MESURE au moins ; et la sortie."""
+    appels = 0
+    depart = horloge()
+    ecoule = 0.0
+    while ecoule < DUREE_DE_MESURE:
+        sortie = fonction(texte)
+        appels += 1
+        ecoule = horloge() - depart
+    return sortie, ecoule / appels
+
+
+def _horloge_a_pas_windows():
+    return int(process_time() / PAS_DE_L_HORLOGE_WINDOWS) * PAS_DE_L_HORLOGE_WINDOWS
+
+
+def _verifier_que_la_recherche_reste_lineaire(prefixe, horloge):
     from app.routers.data import _masquer_urls_export
 
     durees = []
     for taille in (64_000, 128_000):
         texte = prefixe + "a." * taille
-        depart = process_time()
-        sortie = _masquer_urls_export(texte)
-        durees.append(process_time() - depart)
+        sortie, duree = _cpu_par_appel(_masquer_urls_export, texte, horloge)
         assert sortie == texte
+        durees.append(duree)
     petite, grande = durees
-    assert grande < 3 * petite + 0.02, f"Coût non linéaire : {petite:.3f}s puis {grande:.3f}s"
+    assert grande < 3 * petite, f"Coût non linéaire : {petite * 1000:.2f} ms puis {grande * 1000:.2f} ms par appel"
     assert grande < 5, f"Recherche trop lente : {grande:.3f}s CPU"
+
+
+@pytest.mark.parametrize("prefixe", ["https://hote.invalid/", "Voir "])
+def test_recherche_des_urls_reste_lineaire_sur_des_suffixes_a_points(prefixe):
+    """La reproduction vise la première passe ; sans URL, elle vise aussi la seconde.
+
+    Le temps CPU isole la mesure de la charge des autres lots sur la machine.
+    Doubler la taille doit doubler le coût, pas le quadrupler : le rapport
+    tolère une marge (3), mais refuse le quadruplement quadratique.
+    """
+    _verifier_que_la_recherche_reste_lineaire(prefixe, process_time)
+
+
+def test_la_mesure_de_linearite_tient_au_pas_de_l_horloge_de_windows():
+    """La même mesure, avec une horloge qui avance par pas de 15,6 ms comme sous Windows."""
+    _verifier_que_la_recherche_reste_lineaire("Voir ", _horloge_a_pas_windows)
