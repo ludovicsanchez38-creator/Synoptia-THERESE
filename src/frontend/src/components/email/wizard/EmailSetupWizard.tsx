@@ -25,6 +25,10 @@ interface EmailSetupWizardProps {
   onComplete: () => void;
   onCancel: () => void;
   fournisseurInitial?: 'gmail' | 'microsoft';
+  /** Détail de la carte des personas (05/12) : l'assistant porte le nom du
+   *  bouton qui l'a ouvert (« Brancher mes mails », « Connecter Gmail »…),
+   *  plus « Configuration Email ». */
+  titre?: string;
 }
 
 export type EmailProvider = 'gmail' | 'microsoft' | 'smtp';
@@ -37,7 +41,7 @@ export interface WizardState {
   useMcpCredentials: boolean;
 }
 
-export function EmailSetupWizard({ onComplete, onCancel, fournisseurInitial }: EmailSetupWizardProps) {
+export function EmailSetupWizard({ onComplete, onCancel, fournisseurInitial, titre = 'Brancher mes mails' }: EmailSetupWizardProps) {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(fournisseurInitial ? 2 : 1);
   const [wizardState, setWizardState] = useState<WizardState>({
     provider: fournisseurInitial ?? null,
@@ -105,7 +109,7 @@ export function EmailSetupWizard({ onComplete, onCancel, fournisseurInitial }: E
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Configuration Email"
+        aria-label={titre}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -114,7 +118,7 @@ export function EmailSetupWizard({ onComplete, onCancel, fournisseurInitial }: E
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-4">
           <div>
-            <h2 className="text-xl font-semibold text-text">Configuration Email</h2>
+            <h2 className="text-xl font-semibold text-text">{titre}</h2>
             <p className="text-sm text-text-muted">
               {wizardState.provider
                 ? `Étape ${currentStep} sur ${totalSteps}`

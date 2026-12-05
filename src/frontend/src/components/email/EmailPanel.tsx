@@ -53,6 +53,13 @@ interface EmailPanelProps {
   standalone?: boolean;
 }
 
+/** Le nom du bouton qui a demandé la connexion (accueil, Connecteurs, Paramètres). */
+const TITRE_PAR_DEMANDE: Record<ConnexionEmail, string> = {
+  choix: 'Brancher mes mails',
+  gmail: 'Connecter Gmail',
+  microsoft: 'Connecter Outlook',
+};
+
 export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const dansLeVolet = useDansLeVolet();
   const {
@@ -89,6 +96,9 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
   const [syncing, setSyncing] = useState(false);
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [fournisseurInitial, setFournisseurInitial] = useState<Exclude<ConnexionEmail, 'choix'>>();
+  // Détail de la carte des personas (05/12) : l'assistant prend le nom du
+  // bouton qui l'ouvre.
+  const [titreDeLAssistant, setTitreDeLAssistant] = useState('Brancher mes mails');
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showSignatureEditor, setShowSignatureEditor] = useState(false);
   const [triMultiBoitesOuvert, setTriMultiBoitesOuvert] = useState(false);
@@ -110,6 +120,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     if (!standalone || !demandeConnexion) return;
     useDemandeDeConnexionEmail.setState({ demande: null });
     setFournisseurInitial(demandeConnexion === 'choix' ? undefined : demandeConnexion);
+    setTitreDeLAssistant(TITRE_PAR_DEMANDE[demandeConnexion]);
     setShowAddAccount(true);
   }, [standalone, demandeConnexion]);
   useEffect(() => {
@@ -294,6 +305,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     if (!currentAccountId || reauthing) return;
     if (accounts.find((compte) => compte.id === currentAccountId)?.provider === 'microsoft') {
       setFournisseurInitial('microsoft');
+      setTitreDeLAssistant('Reconnecter');
       setShowAddAccount(true);
       return;
     }
@@ -555,7 +567,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                       ))}
                       <div className="h-px bg-border/30 my-1" />
                       <button
-                        onClick={() => { setShowAccountMenu(false); setShowAddAccount(true); }}
+                        onClick={() => { setShowAccountMenu(false); setTitreDeLAssistant('Ajouter un compte'); setShowAddAccount(true); }}
                         className="w-full text-left px-3 py-2 text-sm text-text-muted hover:bg-border/20 transition-colors flex items-center gap-2"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
@@ -583,7 +595,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
             {isConnected && (
               <>
                 <BoutonNouveau onClick={handleCompose}>Nouveau message</BoutonNouveau>
-                <Button variant="ghost" size="sm" onClick={() => setShowAddAccount(true)} title="Ajouter un compte">
+                <Button variant="ghost" size="sm" onClick={() => { setTitreDeLAssistant('Ajouter un compte'); setShowAddAccount(true); }} title="Ajouter un compte">
                   <UserPlus className="w-4 h-4" />
                 </Button>
                 <Button
@@ -649,6 +661,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
               <EmailSetupWizard
                 key={fournisseurInitial}
                 fournisseurInitial={fournisseurInitial}
+                titre={titreDeLAssistant}
                 onComplete={handleAddAccountComplete}
                 onCancel={() => {
                   setShowAddAccount(false);
@@ -658,7 +671,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
               />
             </div>
           ) : !isConnected ? (
-            <EtatVide className="flex-1 self-center" titre="Aucun compte email configuré" action={<Button ref={boutonConfigurerRef} variant="primary" size="sm" onClick={() => { rendreLeFocusAuBoutonRef.current = true; setShowSetupWizard(true); }}>Configurer un compte</Button>}>Connecte un compte Gmail, Microsoft ou IMAP/SMTP pour commencer.</EtatVide>
+            <EtatVide className="flex-1 self-center" titre="Aucun compte email configuré" action={<Button ref={boutonConfigurerRef} variant="primary" size="sm" onClick={() => { rendreLeFocusAuBoutonRef.current = true; setTitreDeLAssistant('Configurer un compte'); setShowSetupWizard(true); }}>Configurer un compte</Button>}>Connecte un compte Gmail, Microsoft ou IMAP/SMTP pour commencer.</EtatVide>
           ) : isComposing ? (
             <EmailCompose />
           ) : (
@@ -735,7 +748,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                       ))}
                       <div className="h-px bg-border/30 my-1" />
                       <button
-                        onClick={() => { setShowAccountMenu(false); setShowAddAccount(true); }}
+                        onClick={() => { setShowAccountMenu(false); setTitreDeLAssistant('Ajouter un compte'); setShowAddAccount(true); }}
                         className="w-full text-left px-3 py-2 text-sm text-text-muted hover:bg-border/20 transition-colors flex items-center gap-2"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
@@ -763,7 +776,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
             {isConnected && (
               <>
                 <BoutonNouveau onClick={handleCompose}>Nouveau message</BoutonNouveau>
-                <Button variant="ghost" size="sm" onClick={() => setShowAddAccount(true)} title="Ajouter un compte">
+                <Button variant="ghost" size="sm" onClick={() => { setTitreDeLAssistant('Ajouter un compte'); setShowAddAccount(true); }} title="Ajouter un compte">
                   <UserPlus className="w-4 h-4" />
                 </Button>
                 <Button
@@ -837,6 +850,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
               <EmailSetupWizard
                 key={fournisseurInitial}
                 fournisseurInitial={fournisseurInitial}
+                titre={titreDeLAssistant}
                 onComplete={handleAddAccountComplete}
                 onCancel={() => {
                   setShowAddAccount(false);

@@ -23,9 +23,10 @@ import { test, expect } from '@playwright/test';
 
 import { ouvrirLApplication, ouvrirLaSurface } from './helpers/surfaces';
 
-/** L'assistant de configuration, tel que le panneau email le monte. */
+/** L'assistant de connexion, tel que le panneau email le monte : depuis les
+ *  personas 0.90, il porte le nom du bouton qui l'ouvre. */
 function assistant(page: import('@playwright/test').Page) {
-  return page.getByRole('dialog', { name: /configuration email/i });
+  return page.getByRole('dialog', { name: 'Configurer un compte' });
 }
 
 /** B-1436 : l'assistant s'ouvre par « Configurer un compte ». */
@@ -61,10 +62,10 @@ test.describe('Parcours 03 - Email', () => {
     await ouvrirLAssistant(page);
   });
 
-  test('US-112.HP : l\'assistant affiche le titre "Configuration Email"', async ({ page }) => {
+  test('US-112.HP : l\'assistant porte le nom du bouton qui l\'ouvre', async ({ page }) => {
     await ouvrirLAssistant(page);
     await expect(
-      assistant(page).getByRole('heading', { name: 'Configuration Email' }),
+      assistant(page).getByRole('heading', { name: 'Configurer un compte' }),
     ).toBeVisible({ timeout: 15000 });
     await expect(assistant(page).getByText('Choix du mode de connexion')).toBeVisible();
     await expect(assistant(page).getByText(/Étape 1 sur 4/)).toHaveCount(0);

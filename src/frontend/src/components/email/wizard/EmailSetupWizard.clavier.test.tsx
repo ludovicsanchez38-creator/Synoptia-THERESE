@@ -1,5 +1,5 @@
 /**
- * B-093 : l'assistant « Configuration Email » annonçait `aria-modal="true"`
+ * B-093 : l'assistant de connexion (« Configuration Email » jusqu'à la 0.89) annonçait `aria-modal="true"`
  * sans tenir aucune des promesses qui vont avec.
  *
  * Mesuré au navigateur : le focus restait HORS du dialogue à l'ouverture, et
@@ -32,7 +32,7 @@ describe("B-093 : l'assistant Email tient sa promesse de modale", () => {
   it("à l'ouverture, le focus entre dans le dialogue", async () => {
     render(<EmailSetupWizard onComplete={() => {}} onCancel={() => {}} />);
 
-    const dialogue = await screen.findByRole('dialog', { name: /Configuration Email/i });
+    const dialogue = await screen.findByRole('dialog', { name: /Brancher mes mails/i });
     await waitFor(() => expect(dialogue.contains(document.activeElement)).toBe(true));
   });
 
@@ -44,7 +44,7 @@ describe("B-093 : l'assistant Email tient sa promesse de modale", () => {
       </>,
     );
 
-    const dialogue = await screen.findByRole('dialog', { name: /Configuration Email/i });
+    const dialogue = await screen.findByRole('dialog', { name: /Brancher mes mails/i });
     const focalisables = dialogue.querySelectorAll<HTMLElement>(
       'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])',
     );
@@ -63,7 +63,7 @@ describe("B-093 : l'assistant Email tient sa promesse de modale", () => {
     const annuler = vi.fn();
     render(<EmailSetupWizard onComplete={() => {}} onCancel={annuler} />);
 
-    await screen.findByRole('dialog', { name: /Configuration Email/i });
+    await screen.findByRole('dialog', { name: /Brancher mes mails/i });
     fireEvent.keyDown(document, { key: 'Escape' });
 
     expect(annuler).toHaveBeenCalledTimes(1);
