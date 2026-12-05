@@ -79,6 +79,27 @@ import {
 } from './PrototypeConversationDrawer';
 import { PrototypeChatSurface } from './PrototypeChatSurface';
 import { PrototypeUnifiedViewCanvas } from './PrototypeUnifiedViewCanvas';
+import {
+  conversationOuverte,
+  droiteOccupee,
+  etatInitial,
+  fermerLaConversation,
+  fermerLaDroite,
+  fermerLaPage,
+  fermerLeParcours,
+  fermerLesOutils,
+  fermerLOutil,
+  ouvrirLaConversation,
+  ouvrirLeParcours,
+  ouvrirUnePage,
+  ouvrirUnOutil,
+  outilOuvert,
+  pageAffichee,
+  rangerPourLAccueil as rangerLesSurfacesPourLAccueil,
+  retourParLeStore,
+  type EtatDesSurfaces,
+  type OutilDeDroite,
+} from './surfacesDeLaCoque';
 import { usePrototypeEmailData, type EmailLength, type EmailTone } from './usePrototypeEmailData';
 import { usePrototypeInvoiceData, type InvoiceWorkspaceData } from './usePrototypeInvoiceData';
 import {
@@ -150,7 +171,7 @@ import { fetchSetupStatus, type SetupStatus } from '../../services/api/dashboard
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
 
 type Scenario = 'today' | 'memory' | 'email' | 'meeting' | 'invoice' | 'board' | 'atelier';
-type RightPanelTool = 'calculator' | 'deliverables' | 'images' | 'follow-ups' | 'voice';
+type RightPanelTool = OutilDeDroite;
 // E3 : les titres des CINQ verbes de l'établi viennent de `lib/etabli`, à côté
 // des verbes eux-mêmes. Leur éloignement est ce qui a permis la dérive de la
 // v0.53.0 : l'entrée 10 a changé ce que « Écrire » fait, cette table est restée
@@ -956,19 +977,26 @@ export function ConversationCanvasPrototype() {
   }, [parametresOuverts]);
   const { resource: contactsResource, refresh: refreshContacts } = useContactsResource();
   const [scenario, setScenario] = useState<Scenario>(initialScenario);
-  const [embeddedView, setEmbeddedView] = useState<Exclude<AppView, 'chat'> | null>(null);
+  // 0.90, lot 1 : UN état des surfaces (colonne, droite, agrandi) à la place
+  // des huit booléens de la 0.89. Les lectures ci-dessous gardent les noms
+  // d'avant pour que chaque garde se relise à sa place ; les écritures passent
+  // par les transitions nommées de `surfacesDeLaCoque`.
   // B-860 : même règle que `chooseScenario`, sinon `?scenario=email` laissait
   // le canevas fermé là où « Écrire » ouvre une rédaction libre.
-  const [canvasOpen, setCanvasOpen] = useState(
+  const [surfaces, setSurfaces] = useState<EtatDesSurfaces>(() => etatInitial(
     initialScenario !== 'today' && initialScenario !== 'invoice' && initialScenario !== 'board',
-  );
-  const [calculatorOpen, setCalculatorOpen] = useState(false);
-  const [deliverablesOpen, setDeliverablesOpen] = useState(false);
-  const [imagesOpen, setImagesOpen] = useState(false);
-  const [followUpsOpen, setFollowUpsOpen] = useState(false);
+  ));
+  const embeddedView = pageAffichee(surfaces);
+  const chatOpen = conversationOuverte(surfaces);
+  const canvasOpen = droiteOccupee(surfaces);
+  const calculatorOpen = outilOuvert(surfaces, 'calculator');
+  const deliverablesOpen = outilOuvert(surfaces, 'deliverables');
+  const imagesOpen = outilOuvert(surfaces, 'images');
+  const followUpsOpen = outilOuvert(surfaces, 'follow-ups');
+  const voiceOpen = outilOuvert(surfaces, 'voice');
+  const parcoursOuvert = surfaces.droite?.type === 'parcours';
   const [idRelanceDepuisAgenda, setIdRelanceDepuisAgenda] = useState<string | null>(null);
   const ouvertureOrigineAgenda = useRef(0);
-  const [voiceOpen, setVoiceOpen] = useState(false);
   // B-1370 : incrémenté quand une conversation est choisie dans le tiroir.
   const [focusDuComposeurDemande, setFocusDuComposeurDemande] = useState(0);
   // B-1370 : incrémenté quand une carte pose une demande à relire.
@@ -1095,7 +1123,6 @@ export function ConversationCanvasPrototype() {
   // « profil sans nom ». L'interface affichait donc un faux état normal (et
   // l'icône des Paramètres en repli du bouton Profil).
   const [profileState, setProfileState] = useState<'loading' | 'loaded' | 'error'>('loading');
-  const [chatOpen, setChatOpen] = useState(false);
   const [chatInitialPrompt, setChatInitialPrompt] = useState<string | null>(null);
   // B-816 : au retour d'une vue embarquée, le focus revient au déclencheur
   // (comme pour les canevas, le panneau Travaux et les Paramètres).
@@ -1288,21 +1315,16 @@ export function ConversationCanvasPrototype() {
     if (useNavigationStore.getState().activeView !== 'chat') {
       useNavigationStore.getState().setView('chat');
     }
-    setEmbeddedView(null);
     // Entrée 9 : ouvrir le chat fermait l'objet qu'on venait de lire. Poser
     // une question sur un message coûtait de le perdre, puis de le rouvrir.
     // Sous le seuil, en revanche, le canevas recouvre la colonne et l'isole
     // (voile 0.48.1) : l'y laisser poserait `inert` sur la conversation qu'on
-    // vient d'ouvrir — un chat à l'écran, et mort.
-    if (!estCoteACote()) setCanvasOpen(false);
-    setCalculatorOpen(false);
-    setDeliverablesOpen(false);
-    setImagesOpen(false);
-    setFollowUpsOpen(false);
-    setVoiceOpen(false);
+    // vient d'ouvrir — un chat à l'écran, et mort. (Règle portée par
+    // `ouvrirLaConversation`.)
+    const coteACote = estCoteACote();
+    setSurfaces((etat) => ouvrirLaConversation(etat, coteACote));
     setSelectedCapability(null);
     setComposerValue('');
-    setChatOpen(true);
   };
   const startConversation = () => {
     if (blockStreamingNavigation()) return;
@@ -1319,17 +1341,10 @@ export function ConversationCanvasPrototype() {
     if (embeddedView === null) {
       declencheurDeVueRef.current = memoriserLeDeclencheur(document.activeElement);
     }
-    setChatOpen(false);
     setChatInitialPrompt(null);
-    setCanvasOpen(false);
-    setCalculatorOpen(false);
-    setDeliverablesOpen(false);
-    setImagesOpen(false);
-    setFollowUpsOpen(false);
-    setVoiceOpen(false);
+    setSurfaces((etat) => ouvrirUnePage(etat, view));
     setSelectedCapability(null);
     setComposerValue('');
-    setEmbeddedView(view);
     // J0a : `navigationStore` est la source de navigation canonique. La coque
     // pilotait ses vues par un état local que le store ignorait, si bien que
     // les composants communs (accueil, registre d'actions, commandes) posaient
@@ -1346,7 +1361,7 @@ export function ConversationCanvasPrototype() {
     } else if (type === 'relance-email') {
       if (blockStreamingNavigation()) return;
       setIdRelanceDepuisAgenda(id);
-      setFollowUpsOpen(true);
+      setSurfaces((etat) => ouvrirUnOutil(etat, 'follow-ups'));
     } else {
       const estAttendue = () => demande === ouvertureOrigineAgenda.current
         && useNavigationStore.getState().activeView === 'calendar';
@@ -1424,9 +1439,7 @@ export function ConversationCanvasPrototype() {
       // 28/08 : le chat aussi. « Revenir à l'accueil » depuis une
       // conversation ne ramenait rien, puisque le chat n'est pas une vue
       // embarquée — il occupe la colonne par un autre chemin.
-      setEmbeddedView(null);
-      setChatOpen(false);
-      setCanvasOpen(false);
+      setSurfaces(retourParLeStore);
       return;
     }
     if (viewDemandee === 'chat') {
@@ -1484,12 +1497,7 @@ export function ConversationCanvasPrototype() {
     const outil = panneauARouvrirRef.current;
     if (!outil || embeddedView !== viewDemandee) return;
     panneauARouvrirRef.current = null;
-    if (outil === 'calculator') setCalculatorOpen(true);
-    else if (outil === 'deliverables') setDeliverablesOpen(true);
-    else if (outil === 'images') setImagesOpen(true);
-    else if (outil === 'follow-ups') setFollowUpsOpen(true);
-    else setVoiceOpen(true);
-    setCanvasOpen(true);
+    setSurfaces((etat) => ouvrirUnOutil(etat, outil));
   }, [embeddedView, viewDemandee]);
 
   // J0b : reprises de l'ancienne coque, qui les portait seule.
@@ -1575,7 +1583,7 @@ export function ConversationCanvasPrototype() {
         setScenario(scenario);
         if (scenario === 'board') setSelectedBoardTarget('current');
         else setSelectedAtelierTarget('current');
-        setCanvasOpen(true);
+        setSurfaces(ouvrirLeParcours);
       },
       ouvrirAction: (id) => void useActionsStoreDirect.getState().ouvrirLaTache(id),
     });
@@ -1665,11 +1673,9 @@ export function ConversationCanvasPrototype() {
     const origine = panneauDOrigineRef.current;
     panneauDOrigineRef.current = null;
     if (origine?.vue === embeddedView) panneauARouvrirRef.current = origine.outil;
-    if (embeddedView === 'calendar') {
-      setIdRelanceDepuisAgenda(null);
-      setFollowUpsOpen(false);
-    }
-    setEmbeddedView(null);
+    const fermerLaRelance = embeddedView === 'calendar';
+    if (fermerLaRelance) setIdRelanceDepuisAgenda(null);
+    setSurfaces((etat) => fermerLaPage(fermerLaRelance ? fermerLOutil(etat, 'follow-ups') : etat));
     // Remédiation NO-GO J0 : sans retour dans le store, `activeView` restait
     // sur la vue fermée. Rejouer la même action devenait un no-op
     // (`setView` ignore une valeur identique) et la vue ne se rouvrait plus.
@@ -1678,7 +1684,7 @@ export function ConversationCanvasPrototype() {
     }
   }, [embeddedView]);
   const fermerLeChat = useCallback(() => {
-    setChatOpen(false);
+    setSurfaces(fermerLaConversation);
     setChatInitialPrompt(null);
     // Finding 7 : fermer le chat ne touchait que l'état local. Le store restait
     // sur `chat`, si bien qu'un `setView('chat')` ultérieur — celui qu'émet
@@ -1690,19 +1696,12 @@ export function ConversationCanvasPrototype() {
     }
   }, []);
   const collapseToolPanel = useCallback((tool: RightPanelTool) => {
-    if (tool === 'calculator') setCalculatorOpen(false);
-    else if (tool === 'deliverables') setDeliverablesOpen(false);
-    else if (tool === 'images') setImagesOpen(false);
-    else if (tool === 'follow-ups') {
-      setIdRelanceDepuisAgenda(null);
-      setFollowUpsOpen(false);
-    }
-    else setVoiceOpen(false);
-    setCanvasOpen(false);
+    if (tool === 'follow-ups') setIdRelanceDepuisAgenda(null);
+    setSurfaces((etat) => fermerLOutil(etat, tool));
   }, []);
   const collapseScenarioPanel = useCallback(() => {
     if (scenario === 'today') return;
-    setCanvasOpen(false);
+    setSurfaces(fermerLeParcours);
   }, [scenario]);
   const displayName = profile?.nickname?.trim() || profile?.display_name?.trim().split(/\s+/)[0] || null;
   const workspaceName = profile?.company?.trim() || 'Espace de travail';
@@ -1748,7 +1747,7 @@ export function ConversationCanvasPrototype() {
   // luminosité, sans rien pour le dire. Isolement et voile vont ensemble.
   const panneauLateralOuvert =
     drawerOpen || calculatorOpen || deliverablesOpen || imagesOpen || followUpsOpen || voiceOpen
-    || (canvasOpen && scenario !== 'today');
+    || (parcoursOuvert && scenario !== 'today');
 
   // Relecture Grok, objection 2 : `openChat` lit la largeur UNE FOIS, alors que
   // l'isolation, elle, la suit (`usePanneauCouvrant` écoute `matchMedia`, le
@@ -1757,8 +1756,8 @@ export function ConversationCanvasPrototype() {
   // geste de retard. Sous le seuil, le canevas cède la place, exactement comme
   // s'il avait été ouvert à cette largeur.
   useEffect(() => {
-    if (chatOpen && canvasOpen && panneauCouvrant) setCanvasOpen(false);
-  }, [chatOpen, canvasOpen, panneauCouvrant]);
+    if (chatOpen && parcoursOuvert && panneauCouvrant) setSurfaces(fermerLeParcours);
+  }, [chatOpen, parcoursOuvert, panneauCouvrant]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1808,14 +1807,7 @@ export function ConversationCanvasPrototype() {
    * l'établi ne doit pas effacer le parcours qu'on y avait choisi.
    */
   function rangerPourLAccueil() {
-    setEmbeddedView(null);
-    setChatOpen(false);
-    setCanvasOpen(false);
-    setCalculatorOpen(false);
-    setDeliverablesOpen(false);
-    setImagesOpen(false);
-    setFollowUpsOpen(false);
-    setVoiceOpen(false);
+    setSurfaces(rangerLesSurfacesPourLAccueil);
     setSelectedCapability(null);
     setRedactionLibre(false);
     setScenario('today');
@@ -1838,12 +1830,11 @@ export function ConversationCanvasPrototype() {
       const navigation = useNavigationStore.getState();
       if (navigation.activeView === embeddedView) navigation.retourAccueil();
     }
-    setEmbeddedView(null);
-    setCalculatorOpen(false);
-    setDeliverablesOpen(false);
-    setImagesOpen(false);
-    setFollowUpsOpen(false);
-    setVoiceOpen(false);
+    const parcoursAOuvrir = next !== 'today' && next !== 'invoice' && next !== 'board';
+    setSurfaces((etat) => {
+      const sansPage = fermerLaPage(etat);
+      return parcoursAOuvrir ? ouvrirLeParcours(sansPage) : fermerLaDroite(sansPage);
+    });
     if (next === 'atelier') {
       setSelectedAtelierTarget(atelierRun.status === 'idle' ? 'new-mission' : 'current');
     }
@@ -1851,7 +1842,6 @@ export function ConversationCanvasPrototype() {
     // Entrée 10 : le verbe le plus simple de l'établi demandait trois clics.
     // Il ouvre maintenant une rédaction, comme « Facturer » ouvre un devis.
     setRedactionLibre(next === 'email');
-    setCanvasOpen(next !== 'today' && next !== 'invoice' && next !== 'board');
     setComposerValue('');
     setSelectedCapability(null);
     if (next === 'today') void refreshToday();
@@ -1897,17 +1887,12 @@ export function ConversationCanvasPrototype() {
       derniereVueRef.current = null;
       useNavigationStore.getState().retourAccueil();
     }
-    setEmbeddedView(null);
-    setCalculatorOpen(false);
-    setDeliverablesOpen(false);
-    setImagesOpen(false);
-    setFollowUpsOpen(false);
-    setVoiceOpen(false);
+    setSurfaces((etat) => fermerLesOutils(fermerLaPage(etat)));
     if (capability.scenario) {
       chooseScenario(capability.scenario);
       return;
     }
-    setCanvasOpen(false);
+    setSurfaces(fermerLaDroite);
     // La destination est DÉCLARÉE dans la carte : l'ouvrir au clic, plutôt
     // que d'attendre une validation du composeur que rien n'annonce. Le
     // premier geste suffit là où il en fallait deux.
@@ -1943,7 +1928,7 @@ export function ConversationCanvasPrototype() {
     chooseScenario('meeting');
     const cle = meetingEventKey(evenement);
     setSelectedMeetingTarget(cle);
-    setCanvasOpen(true);
+    setSurfaces(ouvrirLeParcours);
     void openMeetingEvent(cle, evenement);
   };
 
@@ -1976,16 +1961,15 @@ export function ConversationCanvasPrototype() {
       }
       return;
     }
-    if (destination.kind === 'calculator') { setCalculatorOpen(true); setCanvasOpen(true); return; }
-    if (destination.kind === 'deliverables') { setDeliverablesOpen(true); setCanvasOpen(true); return; }
-    if (destination.kind === 'images') { setImagesOpen(true); setCanvasOpen(true); return; }
+    if (destination.kind === 'calculator') { setSurfaces((etat) => ouvrirUnOutil(etat, 'calculator')); return; }
+    if (destination.kind === 'deliverables') { setSurfaces((etat) => ouvrirUnOutil(etat, 'deliverables')); return; }
+    if (destination.kind === 'images') { setSurfaces((etat) => ouvrirUnOutil(etat, 'images')); return; }
     if (destination.kind === 'follow-ups') {
       setIdRelanceDepuisAgenda(null);
-      setFollowUpsOpen(true);
-      setCanvasOpen(true);
+      setSurfaces((etat) => ouvrirUnOutil(etat, 'follow-ups'));
       return;
     }
-    if (destination.kind === 'voice') { setVoiceOpen(true); setCanvasOpen(true); return; }
+    if (destination.kind === 'voice') { setSurfaces((etat) => ouvrirUnOutil(etat, 'voice')); return; }
     if (destination.kind === 'view') {
       if (destination.view === 'chat') openChat();
       else openEmbeddedView(destination.view);
@@ -2316,8 +2300,8 @@ export function ConversationCanvasPrototype() {
                 <div className={`mx-auto transition-[max-width] duration-200 ${canvasOpen ? 'max-w-[760px]' : 'max-w-colonne'}`}>
                   {(boardRun.status === 'running' || atelierRun.status === 'running') && (
                     <div className="mb-4 flex flex-wrap gap-2" data-testid="shell-background-activities" role="status">
-                      {boardRun.status === 'running' && <button type="button" onClick={() => { setScenario('board'); setSelectedBoardTarget('current'); setCanvasOpen(true); }} className="inline-flex items-center gap-2 rounded-md border border-domaine-prospects/30 bg-domaine-prospects-tint px-3 py-2 text-sm font-semibold text-domaine-prospects"><Spinner taille="ligne" />Board en arrière-plan · {boardRun.phase || 'délibération en cours'}</button>}
-                      {atelierRun.status === 'running' && <button type="button" onClick={() => { setScenario('atelier'); setSelectedAtelierTarget('current'); setCanvasOpen(true); }} className="inline-flex items-center gap-2 rounded-md border border-accent-cyan/30 bg-accent-tint px-3 py-2 text-sm font-semibold text-accent"><Spinner taille="ligne" />Atelier en arrière-plan · {atelierRun.phase || 'mission en cours'}</button>}
+                      {boardRun.status === 'running' && <button type="button" onClick={() => { setScenario('board'); setSelectedBoardTarget('current'); setSurfaces(ouvrirLeParcours); }} className="inline-flex items-center gap-2 rounded-md border border-domaine-prospects/30 bg-domaine-prospects-tint px-3 py-2 text-sm font-semibold text-domaine-prospects"><Spinner taille="ligne" />Board en arrière-plan · {boardRun.phase || 'délibération en cours'}</button>}
+                      {atelierRun.status === 'running' && <button type="button" onClick={() => { setScenario('atelier'); setSelectedAtelierTarget('current'); setSurfaces(ouvrirLeParcours); }} className="inline-flex items-center gap-2 rounded-md border border-accent-cyan/30 bg-accent-tint px-3 py-2 text-sm font-semibold text-accent"><Spinner taille="ligne" />Atelier en arrière-plan · {atelierRun.phase || 'mission en cours'}</button>}
                     </div>
                   )}
                   {scenario === 'today' ? (
@@ -2390,7 +2374,7 @@ export function ConversationCanvasPrototype() {
                         if (cible.kind === 'invoice') {
                           setSelectedInvoiceId(cible.id);
                           setScenario('invoice');
-                          setCanvasOpen(true);
+                          setSurfaces(ouvrirLeParcours);
                           void openInvoice(cible.id);
                           return;
                         }
@@ -2424,7 +2408,7 @@ export function ConversationCanvasPrototype() {
                       onRetry={() => void refreshContacts()}
                       onOpenContact={(contactId) => {
                         demanderLaFiche(contactId);
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                       }}
                       onOpenClassic={() => openEmbeddedView('memory')}
                     />
@@ -2440,7 +2424,7 @@ export function ConversationCanvasPrototype() {
                         // accident ; la garde juste l'aurait masqué à vie après un
                         // seul « Écrire ».
                         setRedactionLibre(false);
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                         void openEmailMessage(messageId);
                       }}
                       onOpenClassic={() => openEmbeddedView('email')}
@@ -2451,12 +2435,12 @@ export function ConversationCanvasPrototype() {
                       onRetry={() => void refreshMeeting()}
                       onOpenEvent={(eventId) => {
                         setSelectedMeetingTarget(eventId);
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                         void openMeetingEvent(eventId);
                       }}
                       onNewEvent={() => {
                         setSelectedMeetingTarget('new-event');
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                       }}
                       onOpenClassic={() => openEmbeddedView('calendar')}
                     />
@@ -2466,12 +2450,12 @@ export function ConversationCanvasPrototype() {
                       onRetry={() => void refreshInvoices()}
                       onOpenInvoice={(invoiceId) => {
                         setSelectedInvoiceId(invoiceId);
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                         void openInvoice(invoiceId);
                       }}
                       onCreateDevis={() => {
                         setSelectedInvoiceId('new-devis');
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                       }}
                       onOpenClassic={() => openEmbeddedView('invoices')}
                     />
@@ -2482,17 +2466,17 @@ export function ConversationCanvasPrototype() {
                       onRetry={() => void refreshBoard()}
                       onOpenDecision={(decisionId) => {
                         setSelectedBoardTarget(decisionId);
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                         void openBoardDecision(decisionId);
                       }}
                       onNewBoard={() => {
                         resetBoardRun();
                         setSelectedBoardTarget('new-board');
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                       }}
                       onOpenCurrent={() => {
                         setSelectedBoardTarget('current');
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                       }}
                       onOpenClassic={toggleBoardPanel}
                     />
@@ -2503,18 +2487,18 @@ export function ConversationCanvasPrototype() {
                       onRetry={() => void refreshAtelier()}
                       onOpenTask={(taskId) => {
                         setSelectedAtelierTarget(taskId);
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                         void openAtelierTask(taskId);
                       }}
                       onCloseTask={closeAtelierTask}
                       onNewMission={() => {
                         resetAtelierRun();
                         setSelectedAtelierTarget('new-mission');
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                       }}
                       onOpenCurrent={() => {
                         setSelectedAtelierTarget('current');
-                        setCanvasOpen(true);
+                        setSurfaces(ouvrirLeParcours);
                       }}
                       onOpenClassic={openAtelierPanel}
                     />
@@ -2747,12 +2731,11 @@ export function ConversationCanvasPrototype() {
                     collapseToolPanel('voice');
                   }}
                   onContinueInChat={(prompt) => {
-                    setVoiceOpen(false);
-                    setCanvasOpen(false);
+                    setSurfaces(fermerLaDroite);
                     openChat(prompt);
                   }}
                 />
-              ) : canvasOpen && scenario !== 'today' && (
+              ) : parcoursOuvert && scenario !== 'today' && (
                 <ContextCanvas
                   redactionLibre={redactionLibre}
                   scenario={scenario}
