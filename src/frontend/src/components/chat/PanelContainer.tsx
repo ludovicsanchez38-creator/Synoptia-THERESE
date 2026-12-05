@@ -24,9 +24,6 @@ const ProjectModal = lazy(() =>
 const SettingsModal = lazy(() =>
   import('../settings/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
-const BoardPanel = lazy(() =>
-  import('../board/BoardPanel').then((m) => ({ default: m.BoardPanel }))
-);
 const AtelierPanel = lazy(() =>
   import('../atelier/AtelierPanel').then((m) => ({ default: m.AtelierPanel }))
 );
@@ -87,7 +84,6 @@ export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
     requestedSettingsSection,
     showContactModal,
     showProjectModal,
-    showBoardPanel,
     showSaveCommand,
     showPromptLibrary,
     editingContact,
@@ -96,7 +92,6 @@ export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
     closeSettings,
     closeContactModal,
     closeProjectModal,
-    closeBoardPanel,
     closeSaveCommand,
     closePromptLibrary,
   } = usePanelStore();
@@ -169,7 +164,8 @@ export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
         />
 
         {/* Board de Décision */}
-        <BoardPanel isOpen={showBoardPanel} onClose={closeBoardPanel} />
+        {/* 0.90 (lot 3) : le Board vit dans le volet Décision de la coque,
+            monté une fois et gardé (la question et la délibération durent). */}
 
         {/* Atelier - Agents IA Embarqués */}
         <AtelierPanel />

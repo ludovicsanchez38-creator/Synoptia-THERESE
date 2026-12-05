@@ -31,6 +31,7 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import { meetingEventKey } from './usePrototypeMeetingData';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { vueDeLaCoque } from '../../test/barreDeLaCoque';
 
 const seance = {
   id: 'e1', calendar_id: 'cal-1', summary: 'Séance Hélène', description: null, location: null,
@@ -39,7 +40,7 @@ const seance = {
 };
 
 function ecranAffiche(): string | null {
-  const vue = document.querySelector('[data-testid="conversation-canvas-prototype"]')?.getAttribute('data-embedded-view') ?? null;
+  const vue = vueDeLaCoque(document.querySelector('[data-testid="conversation-canvas-prototype"]')) ?? null;
   return vue === 'accueil' ? null : vue;
 }
 

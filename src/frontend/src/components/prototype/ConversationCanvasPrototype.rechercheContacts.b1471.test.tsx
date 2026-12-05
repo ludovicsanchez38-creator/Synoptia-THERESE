@@ -4,7 +4,7 @@
  * coque, le raccourci appelait `openEmbeddedView('memory')` sans poser la
  * demande de focus de la recherche (l'action `memory.search` la pose).
  */
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
@@ -29,7 +29,9 @@ describe('B-1471 : ⌘⇧F met le curseur dans la recherche des contacts', () =>
     const desabonner = useNavigationStore.subscribe((etat) => { if (etat.memorySearchFocusRequested) demandes.push(true); });
     render(<ConversationCanvasPrototype />);
     fireEvent.keyDown(window, { key: 'f', shiftKey: true, ...MODIFICATEUR });
-    await waitFor(() => expect(useNavigationStore.getState().activeView).toBe('memory'));
+    // 0.90 : les Contacts s'ouvrent dans le volet Clients (le store, lui, ne
+    // désigne que la colonne).
+    await waitFor(() => expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-volet-vue', 'memory'));
     desabonner();
     expect(demandes.length, 'aucune demande de focus de la recherche n’a été posée').toBeGreaterThan(0);
   });

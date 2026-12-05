@@ -38,8 +38,8 @@ import {
 /** Un point d'entrée autre que la palette : ce qui se voit ou se tape sans chercher. */
 const horsPalette = (points: PointDEntree[]) => points.filter((p) => p.lieu !== 'palette');
 
-/** Les lieux que la coque montre déjà (le volet arrive au lot 3). */
-const LIEUX_A_L_ECRAN = new Set(['barre', 'outils', 'etabli']);
+/** Les lieux que la coque montre à l'écran (barre, Outils, volet, établi). */
+const LIEUX_A_L_ECRAN = new Set(['barre', 'outils', 'volet', 'etabli']);
 
 function monter() {
   window.history.replaceState({}, '', '/?interface=conversation-canvas');
@@ -82,7 +82,7 @@ describe('Ne rien perdre : chaque point d’entrée annoncé existe', () => {
     _clearEscapeHandlers();
   });
 
-  it('chaque entrée annoncée dans la barre, les Outils ou à l’établi est à l’écran', () => {
+  it('chaque entrée annoncée dans la barre, les Outils, le volet ou à l’établi est à l’écran', () => {
     monter();
     const presentes = new Set(
       Array.from(document.querySelectorAll('[data-entree]')).map((n) => n.getAttribute('data-entree')),

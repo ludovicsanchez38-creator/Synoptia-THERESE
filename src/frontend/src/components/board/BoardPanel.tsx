@@ -40,6 +40,8 @@ const LIBELLES_CONFIANCE: Record<string, string> = { high: 'élevée', medium: '
 interface BoardPanelProps {
   isOpen: boolean;
   onClose: () => void;
+  /** 0.90 : rendu dans le volet Décision, sans fond ni coquille modale. */
+  integre?: boolean;
 }
 
 type ViewState = 'input' | 'deliberating' | 'history' | 'viewing';
@@ -97,7 +99,7 @@ function BoardDialogShell({
   );
 }
 
-export function BoardPanel({ isOpen, onClose }: BoardPanelProps) {
+export function BoardPanel({ isOpen, onClose, integre = false }: BoardPanelProps) {
   const [viewState, setViewState] = useState<ViewState>('input');
   const [question, setQuestion] = useState('');
   const [context, setContext] = useState('');
@@ -498,22 +500,8 @@ export function BoardPanel({ isOpen, onClose }: BoardPanelProps) {
     setViewState('input');
   }, [resetDeliberation]);
 
-  return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          {/* Backdrop */}
-          <motion.div
-            variants={overlayVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className={`fixed inset-0 bg-black/60 backdrop-blur-sm ${Z_LAYER.MODAL}`}
-            onClick={demanderFermeture}
-          />
-
-          {/* Panel */}
-          <BoardDialogShell onEscape={demanderFermeture}>
+  const corps = (
+    <>
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-border/50">
               <div className="flex items-center gap-3">
@@ -522,7 +510,7 @@ export function BoardPanel({ isOpen, onClose }: BoardPanelProps) {
                     <ChevronLeft className="w-5 h-5" />
                   </Button>
                 )}
-                <div className="flex items-center gap-2">
+                <div className={integre ? 'sr-only' : 'flex items-center gap-2'}>
                   <svg viewBox="0 0 40 40" className="w-5 h-5" fill="none">
                     <circle cx="20" cy="20" r="5.5" fill="var(--color-text)" />
                     <circle cx="20" cy="8" r="3" stroke="var(--color-accent-cyan-ink)" strokeWidth="1.5" />
@@ -561,9 +549,9 @@ export function BoardPanel({ isOpen, onClose }: BoardPanelProps) {
                     </Button>
                   </>
                 )}
-                <Button variant="ghost" size="icon" aria-label="Fermer le Board" onClick={demanderFermeture}>
+                {!integre && <Button variant="ghost" size="icon" aria-label="Fermer le Board" onClick={demanderFermeture}>
                   <X className="w-5 h-5" />
-                </Button>
+                </Button>}
               </div>
             </div>
 
@@ -884,6 +872,37 @@ export function BoardPanel({ isOpen, onClose }: BoardPanelProps) {
                 )}
               </>
             </div>
+    </>
+  );
+
+  // 0.90 (lot 3) : dans le volet, le Board n'est plus une modale. Échap et la
+  // fermeture passent par la coque ; l'en-tête interne garde Retour,
+  // Historique et Nouvelle question.
+  if (integre) {
+    return (
+      <div data-testid="board-panel" data-integre="true" className="flex h-full min-h-0 flex-col bg-surface">
+        {corps}
+      </div>
+    );
+  }
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <>
+          {/* Backdrop */}
+          <motion.div
+            variants={overlayVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className={`fixed inset-0 bg-black/60 backdrop-blur-sm ${Z_LAYER.MODAL}`}
+            onClick={demanderFermeture}
+          />
+
+          {/* Panel */}
+          <BoardDialogShell onEscape={demanderFermeture}>
+            {corps}
           </BoardDialogShell>
         </>
       )}

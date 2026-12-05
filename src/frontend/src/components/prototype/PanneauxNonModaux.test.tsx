@@ -62,7 +62,7 @@ describe('Une vue embarquée ne bloque jamais la colonne principale', () => {
     // interactif, c'est tout ce qui l'entoure (rail, en-tête, recherche).
     render(<ConversationCanvasPrototype />);
 
-    await act(async () => { runAction('memory.open'); });
+    await act(async () => { runAction('tasks.open'); });
     await screen.findByTestId('prototype-unified-view');
 
     expect(document.querySelectorAll('[inert]')).toHaveLength(0);
@@ -74,7 +74,7 @@ describe('Une vue embarquée ne bloque jamais la colonne principale', () => {
   it('la vue embarquée ne se déclare pas modale (Tab doit pouvoir en sortir)', async () => {
     render(<ConversationCanvasPrototype />);
 
-    await act(async () => { runAction('memory.open'); });
+    await act(async () => { runAction('tasks.open'); });
     const vue = await screen.findByTestId('prototype-unified-view');
 
     expect(vue.getAttribute('aria-modal')).not.toBe('true');
@@ -93,20 +93,20 @@ describe('Un panneau latéral n’isole que s’il couvre l’écran', () => {
     });
 
     const colonne = screen.getByTestId('coque-colonne-principale');
-    expect(colonne.hasAttribute('inert')).toBe(false);
+    expect(colonne.closest('[inert]') !== null).toBe(false);
     expect(screen.queryByTestId('panneau-voile')).toBeNull();
   });
 
   it('petit écran : la colonne est isolée ET le voile grisé le dit', async () => {
     poserLargeurEcran(false);
-    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=meeting');
+    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=atelier');
     render(<ConversationCanvasPrototype />);
     await waitFor(() => {
       expect(document.querySelector('[aria-labelledby="prototype-context-canvas-title"]')).toBeTruthy();
     });
 
     const colonne = screen.getByTestId('coque-colonne-principale');
-    expect(colonne.hasAttribute('inert')).toBe(true);
+    expect(colonne.closest('[inert]') !== null).toBe(true);
     const voile = screen.getByTestId('panneau-voile');
     expect(voile).toBeInTheDocument();
     expect(voile.getAttribute('aria-hidden')).toBe('true');
@@ -114,7 +114,7 @@ describe('Un panneau latéral n’isole que s’il couvre l’écran', () => {
 
   it('le voile ne ferme pas le panneau au clic (BUG-156)', async () => {
     poserLargeurEcran(false);
-    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=meeting');
+    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=atelier');
     render(<ConversationCanvasPrototype />);
     const voile = await screen.findByTestId('panneau-voile');
 
@@ -124,6 +124,10 @@ describe('Un panneau latéral n’isole que s’il couvre l’écran', () => {
   });
 });
 
+// 0.90 : Préparer (scenario=meeting) et Contacts vivent désormais dans le
+// volet, qui passe en pleine page sous 1 280 px au lieu de recouvrir. Les
+// gardes des panneaux qui recouvrent se vérifient sur l'Atelier (parcours
+// resté en panneau) et sur Tâches (page de la colonne).
 describe('Revue Soso du hotfix - findings S1', () => {
   beforeEach(reinitialiser);
 
@@ -133,7 +137,7 @@ describe('Revue Soso du hotfix - findings S1', () => {
     // laisse une partie de l'écran interactive n'est donc jamais une modale
     // au sens ARIA - il isole seulement la zone qu'il RECOUVRE.
     poserLargeurEcran(false);
-    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=meeting');
+    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=atelier');
     render(<ConversationCanvasPrototype />);
     const panneau = await waitFor(() => {
       const n = document.querySelector('[aria-labelledby="prototype-context-canvas-title"]');
@@ -146,7 +150,7 @@ describe('Revue Soso du hotfix - findings S1', () => {
     const porteDuTiroir = screen.getByRole('button', { name: 'Outils' });
     expect(porteDuTiroir.closest('[inert]')).toBeNull();
     // ...et la zone recouverte, elle, est bien isolée
-    expect(screen.getByTestId('coque-colonne-principale').hasAttribute('inert')).toBe(true);
+    expect(screen.getByTestId('coque-colonne-principale').closest('[inert]') !== null).toBe(true);
   });
 
   it('S1-3 : un panneau ne s’inscrit JAMAIS dans la pile des pièges', async () => {
@@ -202,7 +206,7 @@ describe('Revue Soso du hotfix - S1-2 : pas de contrôle tabbable sous un pannea
   it('le canevas de contexte aussi, et c’est vérifié sur le rendu', async () => {
     reinitialiser();
     poserLargeurEcran(true);
-    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=meeting');
+    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=atelier');
     render(<ConversationCanvasPrototype />);
 
     const panneau = await waitFor(() => {

@@ -32,7 +32,9 @@ describe('Coque - B-816, le retour d’une vue embarquée rend le focus au décl
     const ouvrir = await screen.findByRole('button', { name: /^Ouvrir Agenda/ });
     ouvrir.focus();
     fireEvent.click(ouvrir);
-    const retour = await screen.findByRole('button', { name: 'Retour à l’écran précédent' });
+    // 0.90 : l'Agenda s'ouvre dans le volet ; « Fermer » (ou « Retour » en
+    // pleine page) le referme et rend le focus au déclencheur (B-816).
+    const retour = await screen.findByRole('button', { name: /fermer Agenda/i });
     fireEvent.click(retour);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Ouvrir Agenda/ })));
   });

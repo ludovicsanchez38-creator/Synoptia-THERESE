@@ -189,9 +189,11 @@ describe('Gate de parité par source d’action', () => {
     });
 
     const vueAttendue = actionId.replace(/\.(open|search)$/, '');
+    // 0.90 : Mail, Agenda, Clients et Fichiers s'ouvrent dans le volet.
+    const attribut = ['email', 'calendar', 'crm', 'memory', 'files'].includes(vueAttendue) ? 'data-volet-vue' : 'data-embedded-view';
     await waitFor(() => {
       expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute(
-        'data-embedded-view',
+        attribut,
         vueAttendue,
       );
     });
@@ -217,7 +219,7 @@ describe('Gate de parité par source d’action', () => {
       render(<ConversationCanvasPrototype />);
 
       await waitFor(() => {
-        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-embedded-view', 'crm');
+        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-volet-vue', 'crm');
       });
     });
 
@@ -249,7 +251,7 @@ describe('Gate de parité par source d’action', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-embedded-view', 'crm');
+      expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-volet-vue', 'crm');
     });
   });
 
@@ -261,7 +263,7 @@ describe('Gate de parité par source d’action', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-embedded-view', 'email');
+      expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-volet-vue', 'email');
     });
   });
 
@@ -274,14 +276,15 @@ describe('Gate de parité par source d’action', () => {
 
       await act(async () => { runAction('crm.open'); });
       await waitFor(() => {
-        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-embedded-view', 'crm');
+        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-volet-vue', 'crm');
       });
 
-      await act(async () => { screen.getByLabelText('Retour à l’écran précédent').click(); });
+      // 0.90 : Clients vit dans le volet ; on le ferme par son en-tête.
+      await act(async () => { screen.getByRole('button', { name: /fermer Clients/i }).click(); });
       await act(async () => { runAction('crm.open'); });
 
       await waitFor(() => {
-        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-embedded-view', 'crm');
+        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-volet-vue', 'crm');
       });
     });
 
@@ -291,15 +294,19 @@ describe('Gate de parité par source d’action', () => {
       useChatStore.setState({ isStreaming: true });
       render(<ConversationCanvasPrototype />);
 
-      await act(async () => { runAction('crm.open'); });
+      // 0.90 : une page de la colonne (Tâches) reste refusée pendant le flux ;
+      // une vue du volet (Clients) s'ouvre, elle ne touche pas à la colonne.
+      await act(async () => { runAction('tasks.open'); });
       // Refusée : le flux tourne.
-      expect(screen.getByTestId('conversation-canvas-prototype')).not.toHaveAttribute('data-embedded-view', 'crm');
+      expect(screen.getByTestId('conversation-canvas-prototype')).not.toHaveAttribute('data-embedded-view', 'tasks');
+      await act(async () => { runAction('crm.open'); });
+      expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-volet-vue', 'crm');
 
       await act(async () => { useChatStore.setState({ isStreaming: false }); });
-      await act(async () => { runAction('crm.open'); });
+      await act(async () => { runAction('tasks.open'); });
 
       await waitFor(() => {
-        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-embedded-view', 'crm');
+        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-embedded-view', 'tasks');
       });
     });
 
@@ -395,7 +402,7 @@ describe('Gate de parité par source d’action', () => {
       await act(async () => { runAction('crm.open'); });
       await waitFor(() => {
         expect(screen.getByTestId('conversation-canvas-prototype'))
-          .toHaveAttribute('data-embedded-view', 'crm');
+          .toHaveAttribute('data-volet-vue', 'crm');
       });
 
       expect(screen.getByTestId('etat-connexion-coque')).toBeTruthy();
@@ -429,7 +436,7 @@ describe('Gate de parité par source d’action', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('conversation-canvas-prototype'))
-          .toHaveAttribute('data-embedded-view', 'memory');
+          .toHaveAttribute('data-volet-vue', 'memory');
       });
       expect(window.location.search).toBe('');
     });
@@ -444,7 +451,7 @@ describe('Gate de parité par source d’action', () => {
 
         await waitFor(() => {
           expect(screen.getByTestId('conversation-canvas-prototype'))
-            .toHaveAttribute('data-embedded-view', vue);
+            .toHaveAttribute(['email', 'calendar', 'crm', 'memory', 'files'].includes(vue) ? 'data-volet-vue' : 'data-embedded-view', vue);
         });
         expect(window.location.search).toBe('');
       },

@@ -45,14 +45,18 @@ describe('Revenir à l’accueil', () => {
     render(<ConversationCanvasPrototype />);
     await act(async () => { await Promise.resolve(); });
 
-    await act(async () => { runAction('crm.open'); });
+    // 0.90 : une page de la colonne (Tâches) ET une vue du volet (Clients) ;
+    // « Accueil » range les deux en un geste.
+    await act(async () => { runAction('tasks.open'); });
     expect(screen.getByTestId('prototype-unified-view')).toBeInTheDocument();
+    await act(async () => { runAction('crm.open'); });
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Accueil' }));
     });
 
     expect(screen.queryByTestId('prototype-unified-view')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('volet-de-vue')).not.toBeInTheDocument();
     expect(useNavigationStore.getState().activeView).toBeNull();
   });
 

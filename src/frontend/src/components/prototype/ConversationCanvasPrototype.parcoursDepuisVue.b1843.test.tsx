@@ -15,9 +15,10 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { vueDeLaCoque } from '../../test/barreDeLaCoque';
 
 function vueAffichee(): string | null {
-  return screen.getByTestId('conversation-canvas-prototype').getAttribute('data-embedded-view');
+  return vueDeLaCoque(screen.getByTestId('conversation-canvas-prototype'));
 }
 
 beforeEach(() => {
@@ -44,7 +45,10 @@ describe('B-1843 : un parcours choisi depuis une vue laisse le store sur l’acc
     const palette = screen.getByRole('dialog', { name: 'Rechercher une commande, une capacité ou une donnée' });
     fireEvent.click(within(palette).getByRole('option', { name: /Écrire un e-mail/ }));
 
+    // 0.90 : le parcours Écrire prend la place de l'Agenda dans le volet
+    // (une seule chose à droite), sous l'en-tête Mail.
     await waitFor(() => expect(vueAffichee()).toBe('accueil'));
+    expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-volet', 'email');
     expect(screen.getByText('Nouveau message')).toBeInTheDocument();
     expect(useNavigationStore.getState().activeView).toBeNull();
 

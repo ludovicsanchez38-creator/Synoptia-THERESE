@@ -50,9 +50,14 @@ describe('surfaces de la coque : la conversation (entrée 9)', () => {
     expect(ouvrirLaConversation(ouvrirLeParcours(accueil), false).droite).toBeNull();
   });
 
-  it('referme un outil ; le volet reste', () => {
+  it('referme un outil ; le volet reste à côté, et cède la place sous le seuil', () => {
     expect(ouvrirLaConversation(ouvrirUnOutil(accueil, 'calculator'), false).droite).toBeNull();
-    expect(ouvrirLaConversation(ouvrirLeVolet(accueil, 'files'), false).droite).toEqual({ type: 'volet', vue: 'files' });
+    expect(ouvrirLaConversation(ouvrirLeVolet(accueil, 'files'), true).droite).toEqual({ type: 'volet', vue: 'files' });
+    expect(ouvrirLaConversation(ouvrirLeVolet(accueil, 'files'), false).droite).toBeNull();
+  });
+
+  it('quitte le mode agrandi : la conversation doit se voir', () => {
+    expect(ouvrirLaConversation(basculerAgrandi(ouvrirLeVolet(accueil, 'crm')), true).agrandi).toBe(false);
   });
 });
 
@@ -60,6 +65,8 @@ describe('surfaces de la coque : les pages', () => {
   it('une page ferme parcours et outils (0.89) mais garde le volet', () => {
     expect(ouvrirUnePage(ouvrirUnOutil(accueil, 'images'), 'tasks').droite).toBeNull();
     expect(ouvrirUnePage(ouvrirLeVolet(accueil, 'email'), 'tasks').droite).toEqual({ type: 'volet', vue: 'email' });
+    expect(ouvrirUnePage(ouvrirLeVolet(accueil, 'email'), 'tasks', false).droite).toBeNull();
+    expect(ouvrirUnePage(basculerAgrandi(ouvrirLeVolet(accueil, 'email')), 'tasks').agrandi).toBe(false);
   });
 
   it('fermer la page rend l’accueil', () => {

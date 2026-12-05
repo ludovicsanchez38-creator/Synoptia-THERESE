@@ -15,16 +15,15 @@ import { usePanelStore } from '../../stores/panelStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
-import { ouvrirLeCatalogue } from '../../test/barreDeLaCoque';
+import { ouvrirLeCatalogue, vueDeLaCoque } from '../../test/barreDeLaCoque';
 
 vi.mock('../../services/api/voice', async (importOriginal) => ({
   ...(await importOriginal<object>()),
 }));
 
 function ecranAffiche(): string | null {
-  const vue = document
-    .querySelector('[data-testid="conversation-canvas-prototype"]')
-    ?.getAttribute('data-embedded-view') ?? null;
+  // 0.90 : Mail et Clients vivent dans le volet ; il passe avant la colonne.
+  const vue = vueDeLaCoque(document.querySelector('[data-testid="conversation-canvas-prototype"]'));
   return vue === 'accueil' ? null : vue;
 }
 
@@ -67,7 +66,7 @@ describe('B-1386 : revenir au panneau des relances', () => {
     await creerDepuisUnEmail();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Retour à l’écran précédent' }));
+      fireEvent.click(screen.getByRole('button', { name: /fermer Mail/i }));
     });
 
     await screen.findByTestId('follow-ups-workspace-canvas');
@@ -90,7 +89,7 @@ describe('B-1386 : revenir au panneau des relances', () => {
     await creerDepuisUnEmail();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Retour à l’écran précédent' }));
+      fireEvent.click(screen.getByRole('button', { name: /fermer Mail/i }));
     });
 
     await screen.findByTestId('follow-ups-workspace-canvas');
@@ -111,23 +110,21 @@ describe('B-1386 : revenir au panneau des relances', () => {
     expect(ecranAffiche()).toBeNull();
   });
 
-  it('une vue ouverte autrement ne rouvre pas le panneau', async () => {
+  it('une page ouverte entre-temps fait oublier l’origine', async () => {
     render(<ConversationCanvasPrototype />);
     await ouvrirLesRelances();
     await creerDepuisUnEmail();
-    // L'utilisateur part ailleurs : l'origine est oubliée.
+    // L'utilisateur part ailleurs : l'origine est oubliée. (0.90 : sous le
+    // seuil, la page ferme le volet Mail en pleine page ; au-dessus, il reste
+    // à côté et sa fermeture ne rouvre rien.)
     await act(async () => {
       useNavigationStore.getState().setView('tasks');
     });
-    await waitFor(() => expect(ecranAffiche()).toBe('tasks'));
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Retour à l’écran précédent' }));
-    });
-    await waitFor(() => expect(ecranAffiche()).toBe('email'));
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Retour à l’écran précédent' }));
-    });
-    await waitFor(() => expect(ecranAffiche()).toBeNull());
+    await waitFor(() => expect(
+      document.querySelector('[data-testid="conversation-canvas-prototype"]')?.getAttribute('data-embedded-view'),
+    ).toBe('tasks'));
+    const fermerMail = screen.queryByRole('button', { name: /fermer Mail/i });
+    if (fermerMail) await act(async () => { fireEvent.click(fermerMail); });
     expect(screen.queryByTestId('follow-ups-workspace-canvas')).not.toBeInTheDocument();
   });
 
@@ -135,11 +132,13 @@ describe('B-1386 : revenir au panneau des relances', () => {
     // Régression de la première version de B-1386 : la pile était vidée pour
     // toute carte, et Pipeline → carte « Tâches » → « Retour » menait à
     // l'Accueil au lieu du Pipeline.
+    // 0.90 : le Pipeline vit dans le volet, à côté du chemin ; la pile se
+    // vérifie depuis une page de la colonne (Devis et factures, Ctrl+I).
     render(<ConversationCanvasPrototype />);
     await act(async () => {
-      fireEvent.keyDown(window, { key: 'p', ctrlKey: true, metaKey: true });
+      fireEvent.keyDown(window, { key: 'i', ctrlKey: true, metaKey: true });
     });
-    await waitFor(() => expect(ecranAffiche()).toBe('crm'));
+    await waitFor(() => expect(ecranAffiche()).toBe('invoices'));
     ouvrirLeCatalogue();
     await screen.findByRole('heading', { name: 'Capacités' });
     await act(async () => {
@@ -151,6 +150,6 @@ describe('B-1386 : revenir au panneau des relances', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Retour à l’écran précédent' }));
     });
 
-    await waitFor(() => expect(ecranAffiche()).toBe('crm'));
+    await waitFor(() => expect(ecranAffiche()).toBe('invoices'));
   });
 });

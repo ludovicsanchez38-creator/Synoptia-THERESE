@@ -18,9 +18,10 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { vueDeLaCoque } from '../../test/barreDeLaCoque';
 
 function vueAffichee(): string | null {
-  return screen.getByTestId('conversation-canvas-prototype').getAttribute('data-embedded-view');
+  return vueDeLaCoque(screen.getByTestId('conversation-canvas-prototype'));
 }
 
 function raccourciMemoire() {
@@ -76,7 +77,9 @@ describe('B-1842 : le raccourci mémoire ferme comme le retour de la vue', () =>
     await act(async () => { raccourciMemoire(); });
 
     expect(vueAffichee()).toBe('memory');
-    expect(useNavigationStore.getState().activeView).toBe('memory');
+    // 0.90 : Contacts vit dans le volet Clients ; le store ne désigne que la
+    // colonne (l'accueil), et n'a pas bougé.
+    expect(useNavigationStore.getState().activeView).toBeNull();
     expect(garde).toHaveBeenCalled();
   });
 });

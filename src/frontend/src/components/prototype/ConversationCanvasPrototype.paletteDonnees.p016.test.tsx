@@ -25,6 +25,7 @@ vi.mock('../../services/api/memory', async (importOriginal) => ({
 }));
 
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { vueDeLaCoque } from '../../test/barreDeLaCoque';
 
 const marie = {
   id: 'c-marie', first_name: 'Marie', last_name: 'Durand', company: 'Société Durand', email: 'marie@durand.test',
@@ -94,7 +95,7 @@ describe('P-016 : la palette retrouve un client par son nom', () => {
     expect(await screen.findByRole('dialog', { name: 'Projet Refonte du site Durand' })).toBeInTheDocument();
     expect(apiMocks.getProject).toHaveBeenCalledWith('p-durand');
     expect(usePanelStore.getState().editingProject).toEqual(DURAND);
-    expect(screen.getByTestId('conversation-canvas-prototype').getAttribute('data-embedded-view')).not.toBe('projects');
+    expect(vueDeLaCoque(screen.getByTestId('conversation-canvas-prototype'))).not.toBe('projects');
   });
 
   it('P-148 : un projet supprimé entre-temps donne une notification, jamais une fenêtre vide', async () => {

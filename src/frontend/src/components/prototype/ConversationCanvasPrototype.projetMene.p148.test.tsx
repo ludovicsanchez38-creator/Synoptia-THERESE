@@ -48,6 +48,7 @@ vi.mock('../../services/api', async (importOriginal) => ({
 }));
 
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
+import { vueDeLaCoque } from '../../test/barreDeLaCoque';
 
 const PROJET: Project = {
   id: 'p-cuisine', name: 'Cuisine Roux', description: null, contact_id: 'c-camille', status: 'active',
@@ -95,7 +96,7 @@ async function fenetreToujoursOuverte() {
   expect(screen.getByRole('dialog', { name: `Projet ${PROJET.name}` })).toBeInTheDocument();
 }
 
-const vueAffichee = () => screen.getByTestId('conversation-canvas-prototype').getAttribute('data-embedded-view');
+const vueAffichee = () => vueDeLaCoque(screen.getByTestId('conversation-canvas-prototype'));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -148,7 +149,8 @@ describe.each<Montage>(['vue Projets', 'conteneur global'])('P-148 : mener depui
       fireEvent.click(within(fenetre).getByRole('button', { name: 'Ouvrir la fiche de Camille Roux' }));
     });
     await fenetreFermee();
-    const titre = await screen.findByText('Retrouver un contact', { selector: '#prototype-context-canvas-title' });
+    // 0.90 : Retrouver s'ouvre dans le volet Clients, titré au nom du bouton.
+    const titre = await screen.findByText('Clients', { selector: '#prototype-context-canvas-title' });
     await waitFor(() => expect(document.activeElement).toBe(titre));
     // Aucune vue au-dessous : la fiche s'ouvre dans le panneau de contexte.
     expect(vueAffichee()).toBe('accueil');

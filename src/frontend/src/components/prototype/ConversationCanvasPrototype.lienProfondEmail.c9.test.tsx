@@ -30,6 +30,7 @@ describe('Coque - B-860, le lien profond email ouvre la même rédaction que le 
     const canevas = document.querySelector(CANEVAS) as HTMLElement | null;
     expect(canevas).not.toBeNull();
     expect(within(canevas!).getByText('Nouveau message')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Fermer ce panneau' })).toBeInTheDocument();
+    // 0.90 : le parcours Écrire s'ouvre dans le volet Mail, fermé par son en-tête.
+    expect(screen.getByRole('button', { name: /fermer Mail/i })).toBeInTheDocument();
   });
 });

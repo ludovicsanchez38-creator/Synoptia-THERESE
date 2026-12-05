@@ -20,6 +20,7 @@ import { usePanelStore } from '../../stores/panelStore';
 import { runAction } from '../../lib/actionRegistry';
 import { ConversationCanvasPrototype } from './ConversationCanvasPrototype';
 import { PrototypeConversationDrawer } from './PrototypeConversationDrawer';
+import { vueDeLaCoque } from '../../test/barreDeLaCoque';
 
 const CONVERSATION = {
   id: 'conversation-1', title: 'Préparation rendez-vous réel', messages: [], messageCount: 3,
@@ -90,7 +91,7 @@ describe('B-992 : Échap ferme d’abord le menu du tiroir, par le vrai chemin c
 });
 
 describe('B-994 : une navigation posée dans le store respecte la saisie en cours', () => {
-  const vueAffichee = () => screen.getByTestId('conversation-canvas-prototype').getAttribute('data-embedded-view');
+  const vueAffichee = () => vueDeLaCoque(screen.getByTestId('conversation-canvas-prototype'));
 
   it('vue demandée par le registre ou la palette pendant une saisie retenue : le store revient à la vue affichée', async () => {
     useNavigationStore.setState({ activeView: null, history: [] } as never);
@@ -113,7 +114,9 @@ describe('B-994 : une navigation posée dans le store respecte la saisie en cour
     desinscrire();
     await act(async () => { runAction('memory.open'); });
     await waitFor(() => expect(vueAffichee()).toBe('memory'));
-    expect(useNavigationStore.getState().activeView).toBe('memory');
+    // 0.90 : les Contacts s'ouvrent dans le volet Clients ; le store désigne
+    // la colonne, restée sur Tâches. Écran et store s'accordent toujours.
+    expect(useNavigationStore.getState().activeView).toBe('tasks');
   });
 });
 
@@ -122,12 +125,12 @@ describe('B-1004 : demander la vue déjà affichée ne pose pas la question', ()
     useNavigationStore.setState({ activeView: null, history: [] } as never);
     render(<ConversationCanvasPrototype />);
     await act(async () => { runAction('tasks.open'); });
-    await waitFor(() => expect(screen.getByTestId('conversation-canvas-prototype').getAttribute('data-embedded-view')).toBe('tasks'));
+    await waitFor(() => expect(vueDeLaCoque(screen.getByTestId('conversation-canvas-prototype'))).toBe('tasks'));
     const garde = vi.fn(() => true);
     inscrireSaisieEnCours(garde);
     await act(async () => { window.dispatchEvent(new CustomEvent('therese:client-action', { detail: { actionId: 'tasks.open' } })); });
     expect(garde).not.toHaveBeenCalled();
-    expect(screen.getByTestId('conversation-canvas-prototype').getAttribute('data-embedded-view')).toBe('tasks');
+    expect(vueDeLaCoque(screen.getByTestId('conversation-canvas-prototype'))).toBe('tasks');
   });
 });
 

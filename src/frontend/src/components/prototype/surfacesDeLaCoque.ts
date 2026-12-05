@@ -19,19 +19,48 @@
  * La barre repliée n'est pas ici : c'est une préférence, rangée dans
  * `personalisationStore` (elle survit au redémarrage).
  *
- * Ce que désigne `navigationStore.activeView` (lot 3) : la vue que
- * l'utilisateur a ouverte en dernier, qu'elle vive dans la colonne (page) ou
- * dans le volet (Mail = `email`, Agenda = `calendar`, Clients = `crm` ou
- * `memory` selon l'onglet, Fichiers = `files`). Tant que le volet montre une
- * de ces vues, `activeView` la désigne ; le fermer rend la main à la pile
- * (`goBack`), qui retrouve la page ou la conversation d'en dessous. Décision
- * n'est pas une `AppView` : le volet Décision ne touche pas à la pile.
+ * Ce que désigne `navigationStore.activeView` (tranché au lot 3) : ce que
+ * montre la COLONNE, et elle seule (une page, `chat`, ou `null` pour
+ * l'accueil). Les vues du volet (`email`, `calendar`, `crm`, `memory`,
+ * `files`) n'y restent jamais : les demander au store (palette, accueil,
+ * raccourci, lien) ouvre le volet, puis le store revient aussitôt à l'écran
+ * de la colonne. Le volet est À CÔTÉ du chemin, pas une étape : « Retour » et
+ * la pile ne parcourent que la colonne, et fermer le volet ne touche pas à la
+ * pile. Décision n'a jamais été une `AppView`.
+ *
+ * Premier choix écrit au lot 1, abandonné : `activeView` aurait désigné la
+ * dernière vue ouverte, volet compris, et la fermeture du volet aurait fait
+ * `goBack`. Mais un `goBack` ramène l'écran d'avant, pas forcément celui de
+ * la colonne : fermer Mail depuis une conversation rendait l'accueil, et
+ * passer de l'Agenda à Mail empilait l'Agenda, que « Retour » rouvrait.
  */
 import type { AppView } from '../../stores/navigationStore';
+import { isMacPlatform } from '../../lib/platform';
 
 /** Les cinq boutons du haut, dans leur ordre d'affichage (Ctrl+1 à Ctrl+5). */
 export const VUES_DU_VOLET = ['email', 'calendar', 'crm', 'board', 'files'] as const;
 export type VueDuVolet = (typeof VUES_DU_VOLET)[number];
+
+/** Le nom du bouton, partout (q3 de la carte 05). */
+export const LIBELLES_DU_VOLET: Record<VueDuVolet, string> = {
+  email: 'Mail',
+  calendar: 'Agenda',
+  crm: 'Clients',
+  board: 'Décision',
+  files: 'Fichiers',
+};
+
+/** Le raccourci d'un bouton : Ctrl+1 à Ctrl+5 (⌘ sur Mac), dans l'ordre d'affichage. */
+export function raccourciDuVolet(vue: VueDuVolet): string {
+  return `${isMacPlatform() ? '⌘' : 'Ctrl+'}${VUES_DU_VOLET.indexOf(vue) + 1}`;
+}
+
+/** La largeur du cadre : à côté de la colonne, ou toute la zone. */
+export function classeDuCadre(plein: boolean): string {
+  return plein
+    ? 'relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-bg'
+    : 'relative flex h-full w-[min(720px,50%)] min-w-[420px] shrink-0 flex-col overflow-hidden border-l border-border bg-bg';
+}
 
 /** Le volet Clients a deux onglets, qui correspondent à deux vues de la 0.89. */
 export type OngletClients = 'pipeline' | 'contacts';
@@ -102,8 +131,10 @@ export function droiteOccupee(etat: EtatDesSurfaces): boolean {
 export function ouvrirLaConversation(etat: EtatDesSurfaces, coteACote: boolean): EtatDesSurfaces {
   let droite: Droite = etat.droite;
   if (droite?.type === 'outil') droite = coteACote ? { type: 'parcours' } : null;
-  else if (droite?.type === 'parcours' && !coteACote) droite = null;
-  return { ...etat, colonne: { type: 'conversation' }, droite };
+  // 0.90 : sous le seuil, le volet est en pleine page ; il cède la place à la
+  // conversation qu'on ouvre, comme le parcours.
+  else if ((droite?.type === 'parcours' || droite?.type === 'volet') && !coteACote) droite = null;
+  return { ...etat, colonne: { type: 'conversation' }, droite, agrandi: false };
 }
 
 export function fermerLaConversation(etat: EtatDesSurfaces): EtatDesSurfaces {
@@ -114,11 +145,13 @@ export function fermerLaConversation(etat: EtatDesSurfaces): EtatDesSurfaces {
 /**
  * Ouvrir une page dans la colonne : elle remplace l'accueil ou la
  * conversation. Parcours et outils se ferment (comme en 0.89) ; le volet,
- * lui, reste (lot 3 : la colonne et le volet sont indépendants).
+ * lui, reste à côté quand la fenêtre le permet (lot 3 : la colonne et le
+ * volet sont indépendants), et cède la place sous le seuil.
  */
-export function ouvrirUnePage(etat: EtatDesSurfaces, vue: VueDeColonne): EtatDesSurfaces {
-  const droite = etat.droite?.type === 'volet' ? etat.droite : null;
-  return { ...etat, colonne: { type: 'page', vue }, droite, agrandi: droite ? etat.agrandi : false };
+export function ouvrirUnePage(etat: EtatDesSurfaces, vue: VueDeColonne, coteACote = true): EtatDesSurfaces {
+  const droite = etat.droite?.type === 'volet' && coteACote ? etat.droite : null;
+  // Une page qu'on ouvre doit se voir : le volet quitte le mode agrandi.
+  return { ...etat, colonne: { type: 'page', vue }, droite, agrandi: false };
 }
 
 /** Fermer la page affichée (Retour, Échap) : la colonne revient à l'accueil. */

@@ -125,6 +125,14 @@ function Groupe({
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const idListe = `barre-groupe-${id}`;
 
+  // Un groupe ouvert ne devient pas une liste flottante parce que la barre se
+  // replie (seule, quand la droite couvre la colonne) : il se referme.
+  const [repliPrecedent, setRepliPrecedent] = useState(repliee);
+  if (repliPrecedent !== repliee) {
+    setRepliPrecedent(repliee);
+    setOuvert(repliee ? false : ouvertParDefaut);
+  }
+
   // Repliée, la liste flotte à côté : Échap et un clic ailleurs la ferment.
   const flottant = repliee && ouvert;
   useEffect(() => {

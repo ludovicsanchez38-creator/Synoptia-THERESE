@@ -281,18 +281,22 @@ describe('ConversationCanvasPrototype - recette UI 16/07', () => {
 
     // Décision Ludo 16/07 : la languette à chevron intriguait plus qu'elle
     // n'aidait, elle est retirée. Fermer un canevas revient simplement au fil.
-    fireEvent.click(screen.getByRole('button', { name: 'Fermer ce panneau' }));
+    // 0.90 : Retrouver s'ouvre dans le volet Clients, fermé par son en-tête.
+    fireEvent.click(screen.getByRole('button', { name: /fermer Clients/i }));
     expect(screen.queryByTestId('reopen-right-panel-tab')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Rouvrir le panneau/ })).not.toBeInTheDocument();
   });
 
-  it('n’a plus d’icône calendrier isolée dans l’en-tête (retirée, recette Ludo)', () => {
+  it('l’en-tête n’a qu’un bouton Agenda : celui des cinq vues (choix q1 de Ludo, 05/12/2026)', () => {
     render(<ConversationCanvasPrototype />);
 
-    // Décision Ludo 16/07 : l'ancien bouton cloche recyclé en raccourci agenda
-    // faisait doublon avec la capacité Agenda ; il est retiré de l'en-tête.
+    // 16/07 : l'ancienne cloche recyclée en raccourci agenda faisait doublon et
+    // a été retirée. 05/12 : Agenda revient parmi les cinq boutons du volet,
+    // et seulement là.
     const header = screen.getByRole('banner');
-    expect(within(header).queryByRole('button', { name: 'Agenda' })).not.toBeInTheDocument();
+    const boutons = within(header).getAllByRole('button', { name: /^Agenda/ });
+    expect(boutons).toHaveLength(1);
+    expect(within(within(header).getByRole('group', { name: 'Vues' })).getByRole('button', { name: /^Agenda/ })).toBe(boutons[0]);
   });
 
   it('garde le nom d’espace comme étiquette passive sans ouvrir les réglages', () => {
@@ -461,7 +465,7 @@ describe('ConversationCanvasPrototype - recette UI 16/07', () => {
       });
 
       await waitFor(() => {
-        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-embedded-view', 'crm');
+        expect(screen.getByTestId('conversation-canvas-prototype')).toHaveAttribute('data-volet-vue', 'crm');
       });
     });
 

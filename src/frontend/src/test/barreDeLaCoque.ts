@@ -19,3 +19,14 @@ export function ouvrirLeCatalogue(): void {
   deplierLesOutils();
   fireEvent.click(screen.getByRole('button', { name: 'Tout le catalogue' }));
 }
+
+/**
+ * Ce que montre la coque : la vue du volet s'il en affiche une (sous son nom
+ * de la 0.89 : `email`, `calendar`, `crm`, `memory`, `files`), sinon la
+ * colonne (`data-embedded-view` : une page, `chat` ou `accueil`).
+ */
+export function vueDeLaCoque(racine: Element | null): string | null {
+  if (!racine) return null;
+  const volet = racine.getAttribute('data-volet-vue');
+  return volet && volet !== 'aucune' && volet !== 'board' ? volet : racine.getAttribute('data-embedded-view');
+}

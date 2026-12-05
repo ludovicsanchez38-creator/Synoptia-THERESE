@@ -1,6 +1,6 @@
 import { libelleCompteEmail } from '../../lib/libelleCompteEmail';
 import { DEMANDE_INITIALE_BUREAU } from '../../lib/premiersGestes';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Z_LAYER } from '../../styles/z-layers';
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';
@@ -80,6 +80,7 @@ import {
 import { PrototypeChatSurface } from './PrototypeChatSurface';
 import { PrototypeUnifiedViewCanvas } from './PrototypeUnifiedViewCanvas';
 import { BarreLaterale, ICONE_DE_BARRE, type EntreeDeBarre } from './BarreLaterale';
+import { BoutonsDuVolet, EnTeteDuVolet, VoletDeVue } from './VoletDeVue';
 import {
   conversationOuverte,
   droiteOccupee,
@@ -100,6 +101,14 @@ import {
   retourParLeStore,
   type EtatDesSurfaces,
   type OutilDeDroite,
+  basculerAgrandi,
+  fermerLeVolet,
+  ouvrirLeVolet,
+  voletAffiche,
+  VUES_DU_VOLET,
+  type OngletClients,
+  type VueDuVolet,
+  classeDuCadre,
 } from './surfacesDeLaCoque';
 import { usePrototypeEmailData, type EmailLength, type EmailTone } from './usePrototypeEmailData';
 import { usePrototypeInvoiceData, type InvoiceWorkspaceData } from './usePrototypeInvoiceData';
@@ -172,6 +181,32 @@ import { fetchSetupStatus, type SetupStatus } from '../../services/api/dashboard
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
 
 type Scenario = 'today' | 'memory' | 'email' | 'meeting' | 'invoice' | 'board' | 'atelier';
+
+/**
+ * 0.90, lot 3 : les vues qui quittent la colonne pour le volet de droite.
+ * `navigationStore.activeView` ne les désigne jamais : il dit ce que montre
+ * la COLONNE (une page, la conversation, ou l'accueil). Une demande de l'une
+ * de ces vues (palette, accueil, raccourci, lien) ouvre le volet, et le store
+ * revient aussitôt à l'écran de la colonne. Ainsi « Retour » et la pile ne
+ * parcourent que la colonne, et le volet se ferme sans toucher à la pile.
+ */
+const VUE_VERS_VOLET: Partial<Record<AppView, [VueDuVolet, OngletClients?]>> = {
+  email: ['email'],
+  calendar: ['calendar'],
+  crm: ['crm', 'pipeline'],
+  memory: ['crm', 'contacts'],
+  files: ['files'],
+};
+
+/** Choix q2 de la carte 05 : chaque parcours s'ouvre dans le volet de sa vue. */
+const SCENARIO_VERS_VOLET: Partial<Record<Scenario, VueDuVolet>> = {
+  email: 'email',
+  memory: 'crm',
+  meeting: 'calendar',
+  board: 'board',
+};
+
+const BoardPanel = lazy(() => import('../board/BoardPanel').then((m) => ({ default: m.BoardPanel })));
 type RightPanelTool = OutilDeDroite;
 // E3 : les titres des CINQ verbes de l'établi viennent de `lib/etabli`, à côté
 // des verbes eux-mêmes. Leur éloignement est ce qui a permis la dérive de la
@@ -263,6 +298,7 @@ function ContextCanvas({
   onMutateAtelierTask,
   onOpenView,
   onOpenBoardPanel,
+  cadre,
   onOpenAtelierPanel,
 }: {
   scenario: Exclude<Scenario, 'today'>;
@@ -322,6 +358,8 @@ function ContextCanvas({
   ) => Promise<AgentTaskResponse | undefined>;
   onOpenView: (view: Exclude<AppView, 'chat'>) => void;
   onOpenBoardPanel: () => void;
+  /** 0.90 : le parcours s'affiche dans le cadre du volet de sa vue. */
+  cadre?: { vue: VueDuVolet; agrandi: boolean; pleinePage: boolean; onBasculerAgrandi: () => void };
   onOpenAtelierPanel: () => void;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
@@ -356,12 +394,30 @@ function ContextCanvas({
       animate={{ x: 0, opacity: 1 }}
       exit={{ x: 32, opacity: 0 }}
       transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
-      className="absolute inset-y-0 right-0 z-20 h-full w-full max-w-[620px] border-l border-border bg-surface-2 shadow-lg sm:w-[calc(100%-48px)] xl:relative xl:w-[43%] xl:min-w-[440px] xl:shadow-none"
+      data-volet={cadre?.vue}
+      className={cadre
+        ? `${classeDuCadre(cadre.agrandi || cadre.pleinePage)} bg-surface-2`
+        : 'absolute inset-y-0 right-0 z-20 h-full w-full max-w-[620px] border-l border-border bg-surface-2 shadow-lg sm:w-[calc(100%-48px)] xl:relative xl:w-[43%] xl:min-w-[440px] xl:shadow-none'}
     >
-      <h2 id="prototype-context-canvas-title" data-dialog-autofocus tabIndex={-1} className="sr-only">
-        {scenarioLabels[scenario]}
-      </h2>
-      <BoutonFermerLePanneau onClose={onClose} />
+      {cadre ? (
+        // Un seul en-tête, au nom du bouton (q3 de la carte 05).
+        <EnTeteDuVolet
+          vue={cadre.vue}
+          titreId="prototype-context-canvas-title"
+          agrandi={cadre.agrandi}
+          pleinePage={cadre.pleinePage}
+          onBasculerAgrandi={cadre.onBasculerAgrandi}
+          onFermer={onClose}
+        />
+      ) : (
+        <>
+          <h2 id="prototype-context-canvas-title" data-dialog-autofocus tabIndex={-1} className="sr-only">
+            {scenarioLabels[scenario]}
+          </h2>
+          <BoutonFermerLePanneau onClose={onClose} />
+        </>
+      )}
+      <div className={cadre ? 'relative min-h-0 flex-1 overflow-hidden' : 'contents'}>
       {scenario === 'email' ? (
         <EmailMessageCanvas
           resource={emailMessageResource}
@@ -438,6 +494,7 @@ function ContextCanvas({
           onOpenClassic={onOpenAtelierPanel}
         />
       )}
+      </div>
     </motion.aside>
   );
 }
@@ -961,6 +1018,26 @@ export function ConversationCanvasPrototype() {
   const followUpsOpen = outilOuvert(surfaces, 'follow-ups');
   const voiceOpen = outilOuvert(surfaces, 'voice');
   const parcoursOuvert = surfaces.droite?.type === 'parcours';
+  // 0.90, lot 3 : le volet. `vueDuVolet` = une vue ouverte par un des cinq
+  // boutons ; `voletDuParcours` = le volet qui accueille le parcours courant
+  // (Écrire dans Mail, Retrouver dans Clients, Préparer dans Agenda, Décider
+  // dans Décision). Les deux ne coexistent jamais : la droite est unique.
+  const vueDuVolet = voletAffiche(surfaces);
+  const voletDuParcours = parcoursOuvert && scenario !== 'today' ? SCENARIO_VERS_VOLET[scenario] ?? null : null;
+  const [ongletClients, setOngletClients] = useState<OngletClients>('pipeline');
+  // Décision est monté à la première ouverture puis gardé, masqué : sa
+  // question et une délibération en cours survivent à la fermeture du volet
+  // (jamais d'abandon silencieux : on l'arrête par son propre bouton).
+  const [decisionMontee, setDecisionMontee] = useState(false);
+  const surfacesRef = useRef(surfaces);
+  const vueRestaurableDuVoletRef = useRef<AppView | null>(null);
+  useLayoutEffect(() => {
+    surfacesRef.current = surfaces;
+  }, [surfaces]);
+  const declencheurDuVoletRef = useRef<HTMLElement | null>(null);
+  // Une relance ouverte depuis l'Agenda du volet remplace le volet (une seule
+  // chose à droite) ; la fermer y ramène, comme la 0.89 rendait l'Agenda.
+  const agendaDOrigineRef = useRef(false);
   const [idRelanceDepuisAgenda, setIdRelanceDepuisAgenda] = useState<string | null>(null);
   const ouvertureOrigineAgenda = useRef(0);
   // B-1370 : incrémenté quand une conversation est choisie dans le tiroir.
@@ -980,7 +1057,9 @@ export function ConversationCanvasPrototype() {
     retryMessage: retryEmailMessage,
     generateDraft: generateEmailDraft,
     saveDraft: saveEmailDraft,
-  } = usePrototypeEmailData(scenario === 'email' && embeddedView === null);
+    // 0.90 : la vue Mail du volet peut changer la boîte active, comme la page
+    // Email de la 0.89 ; la carte se recharge quand le volet se ferme.
+  } = usePrototypeEmailData(scenario === 'email' && embeddedView === null && vueDuVolet !== 'email');
   const {
     resource: meetingResource,
     eventResource: meetingEventResource,
@@ -1301,6 +1380,10 @@ export function ConversationCanvasPrototype() {
     setFocusDuComposeurDemande((n) => n + 1);
   };
   const openEmbeddedView = (view: Exclude<AppView, 'chat'>): boolean => {
+    // 0.90 : Mail, Agenda, Clients et Fichiers s'ouvrent dans le volet ; la
+    // colonne reste, une réponse en cours n'est donc jamais interrompue.
+    const cibleDuVolet = VUE_VERS_VOLET[view];
+    if (cibleDuVolet) return ouvrirLeVoletDe(cibleDuVolet[0], cibleDuVolet[1]);
     if (blockStreamingNavigation()) return false;
     // B-1386 : une navigation vers une autre vue oublie le panneau d'origine.
     panneauDOrigineRef.current = null;
@@ -1308,7 +1391,8 @@ export function ConversationCanvasPrototype() {
       declencheurDeVueRef.current = memoriserLeDeclencheur(document.activeElement);
     }
     setChatInitialPrompt(null);
-    setSurfaces((etat) => ouvrirUnePage(etat, view));
+    const coteACote = estCoteACote();
+    setSurfaces((etat) => ouvrirUnePage(etat, view, coteACote));
     setSelectedCapability(null);
     setComposerValue('');
     // J0a : `navigationStore` est la source de navigation canonique. La coque
@@ -1327,10 +1411,12 @@ export function ConversationCanvasPrototype() {
     } else if (type === 'relance-email') {
       if (blockStreamingNavigation()) return;
       setIdRelanceDepuisAgenda(id);
+      const depuisLeVolet = voletAffiche(surfacesRef.current) === 'calendar';
       setSurfaces((etat) => ouvrirUnOutil(etat, 'follow-ups'));
+      agendaDOrigineRef.current = depuisLeVolet;
     } else {
       const estAttendue = () => demande === ouvertureOrigineAgenda.current
-        && useNavigationStore.getState().activeView === 'calendar';
+        && (voletAffiche(surfacesRef.current) === 'calendar' || useNavigationStore.getState().activeView === 'calendar');
       try {
         const fiche = await getContact(id);
         if (estAttendue()) usePanelStoreDirect.getState().openEditContact(fiche);
@@ -1377,6 +1463,26 @@ export function ConversationCanvasPrototype() {
     // Seuls les CHANGEMENTS de vue comptent : au montage, la référence vaut
     // déjà la vue courante, donc rien ne se déclenche.
     if (derniereVueRef.current === viewDemandee) return;
+    // 0.90 : une vue du volet demandée par le store (palette, accueil,
+    // commandes, raccourci) ouvre le volet ; le store revient aussitôt à
+    // l'écran de la colonne, qui n'a pas changé (voir VUE_VERS_VOLET).
+    const cibleDuVolet = viewDemandee ? VUE_VERS_VOLET[viewDemandee] : undefined;
+    if (cibleDuVolet) {
+      // Le store revient à ce que montre la colonne. Venue d'un `setView`, la
+      // demande a empilé cet écran : on le dépile. Venue d'un `goBack` (une
+      // pile écrite avant la 0.90), rien n'a été empilé.
+      const restauree: AppView | null = embeddedView ?? (chatOpen ? 'chat' : null);
+      const navigation = useNavigationStore.getState();
+      derniereVueRef.current = restauree;
+      useNavigationStore.setState({
+        activeView: restauree,
+        history: restauree !== null && navigation.history.at(-1) === restauree
+          ? navigation.history.slice(0, -1)
+          : navigation.history,
+      });
+      ouvrirLeVoletDe(cibleDuVolet[0], cibleDuVolet[1]);
+      return;
+    }
     // La référence n'avance QUE si la navigation aboutit. Refusée pendant un
     // flux, la demande resterait sinon perdue : `activeView` n'ayant pas
     // changé, aucun rattrapage n'aurait lieu à la fin du flux. D'où `isStreaming`
@@ -1442,8 +1548,8 @@ export function ConversationCanvasPrototype() {
     if (vue) useNavigationStore.getState().setView(vue);
   }, []);
   useEffect(() => {
-    memoriserLaVue(embeddedView);
-  }, [embeddedView]);
+    memoriserLaVue(embeddedView ?? vueRestaurableDuVoletRef.current);
+  }, [embeddedView, vueDuVolet, ongletClients]);
 
   // B-1370 : la demande posée par une carte reçoit le focus, curseur en fin,
   // après la fermeture du tiroir et de la palette (qui rendent le focus à
@@ -1663,7 +1769,9 @@ export function ConversationCanvasPrototype() {
   }, []);
   const collapseToolPanel = useCallback((tool: RightPanelTool) => {
     if (tool === 'follow-ups') setIdRelanceDepuisAgenda(null);
-    setSurfaces((etat) => fermerLOutil(etat, tool));
+    const versLAgenda = tool === 'follow-ups' && agendaDOrigineRef.current;
+    agendaDOrigineRef.current = false;
+    setSurfaces((etat) => (versLAgenda && outilOuvert(etat, tool) ? ouvrirLeVolet(fermerLOutil(etat, tool), 'calendar') : fermerLOutil(etat, tool)));
   }, []);
   const collapseScenarioPanel = useCallback(() => {
     if (scenario === 'today') return;
@@ -1671,6 +1779,97 @@ export function ConversationCanvasPrototype() {
   }, [scenario]);
   const displayName = profile?.nickname?.trim() || profile?.display_name?.trim().split(/\s+/)[0] || null;
   const workspaceName = profile?.company?.trim() || 'Espace de travail';
+
+  /**
+   * 0.90, lot 3 : ouvrir une vue dans le volet. Elle remplace ce qui occupait
+   * la droite (parcours, outil, autre vue) ; la colonne ne bouge pas, si bien
+   * qu'aucune réponse en cours n'est interrompue. Les panneaux Actions et
+   * Atelier, qui s'ancrent aussi à droite, se ferment : jamais par-dessus.
+   */
+  function ouvrirLeVoletDe(vue: VueDuVolet, onglet?: OngletClients, declencheur?: Element | null): boolean {
+    const affichee = voletAffiche(surfacesRef.current);
+    // B-978 : remplacer une vue où une saisie est en cours pose la question.
+    if (affichee && affichee !== 'board' && (affichee !== vue || vue === 'crm') && sortieRetenueParUneSaisie()) return false;
+    if (affichee === null) {
+      const element = declencheur ?? document.activeElement;
+      declencheurDuVoletRef.current = element instanceof HTMLElement && element !== document.body ? element : null;
+    }
+    agendaDOrigineRef.current = false;
+    if (onglet) setOngletClients(onglet);
+    if (vue === 'board') setDecisionMontee(true);
+    setSurfaces((etat) => ouvrirLeVolet(etat, vue));
+    if (useActionsStoreDirect.getState().isPanelOpen) useActionsStoreDirect.getState().closePanel();
+    if (useAtelierStoreDirect.getState().isOpen) useAtelierStoreDirect.getState().closePanel();
+    return true;
+  }
+  /** Le focus revient à ce qui avait ouvert le volet (B-816), sinon au champ. */
+  function rendreLeFocusApresLeVolet() {
+    const declencheur = declencheurDuVoletRef.current;
+    declencheurDuVoletRef.current = null;
+    setTimeout(() => {
+      if (declencheur?.isConnected) declencheur.focus();
+      else if (!document.activeElement || document.activeElement === document.body) composerRef.current?.focus();
+    }, 0);
+  }
+  function fermerLeVoletDeVue() {
+    const affichee = voletAffiche(surfacesRef.current);
+    if (!affichee) return;
+    if (affichee !== 'board' && sortieRetenueParUneSaisie()) return;
+    // B-1386 : une vue ouverte depuis un panneau-outil (Relances → Mail) le
+    // rouvre en se fermant.
+    const origine = panneauDOrigineRef.current;
+    const outilARouvrir = origine && VUE_VERS_VOLET[origine.vue]?.[0] === affichee ? origine.outil : null;
+    if (outilARouvrir) panneauDOrigineRef.current = null;
+    setSurfaces((etat) => (outilARouvrir ? ouvrirUnOutil(fermerLeVolet(etat), outilARouvrir) : fermerLeVolet(etat)));
+    if (!outilARouvrir) rendreLeFocusApresLeVolet();
+  }
+  /** Les cinq boutons et Ctrl+1 à Ctrl+5 : un second appui referme la vue. */
+  function basculerLeVolet(vue: VueDuVolet, onglet?: OngletClients, declencheur?: Element | null) {
+    const affichee = voletAffiche(surfacesRef.current);
+    if (affichee === vue && (!onglet || onglet === ongletClients)) fermerLeVoletDeVue();
+    else ouvrirLeVoletDe(vue, onglet, declencheur);
+  }
+  const basculerLeVoletRef = useRef(basculerLeVolet);
+  const fermerLeVoletRef = useRef(fermerLeVoletDeVue);
+  useLayoutEffect(() => {
+    basculerLeVoletRef.current = basculerLeVolet;
+    fermerLeVoletRef.current = fermerLeVoletDeVue;
+  });
+  // Ctrl+1 à Ctrl+5 (⌘ sur Mac) : les cinq boutons, dans leur ordre.
+  useEffect(() => {
+    const surTouche = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      const rang = ['1', '2', '3', '4', '5'].indexOf(event.key);
+      if (rang < 0 || uneModaleDeLaCoqueEstDemandee()) return;
+      event.preventDefault();
+      basculerLeVoletRef.current(VUES_DU_VOLET[rang]);
+    };
+    window.addEventListener('keydown', surTouche);
+    return () => window.removeEventListener('keydown', surTouche);
+  }, []);
+  // « Ouvrir Décision » par le store (action board.open, lien profond, bouton
+  // du parcours Décider) : la modale n'existe plus, le volet prend le relais.
+  const decisionDemandee = usePanelStore((state) => state.showBoardPanel);
+  useEffect(() => {
+    if (!decisionDemandee) return;
+    usePanelStoreDirect.getState().closeBoardPanel();
+    ouvrirLeVoletDe('board');
+  }, [decisionDemandee]);
+  // Actions et Atelier s'ouvrent à droite eux aussi : jamais par-dessus le volet.
+  const atelierOuvert = useAtelierStore((state) => state.isOpen);
+  const actionsOuvert = useActionsStoreDirect((state) => state.isPanelOpen);
+  useEffect(() => {
+    if (actionsOuvert || atelierOuvert) setSurfaces(fermerLeVolet);
+  }, [actionsOuvert, atelierOuvert]);
+  // P-142 : une vue du volet se rouvre aussi après un rechargement (la page de
+  // la colonne passe d'abord).
+  const vueRestaurableDuVolet: AppView | null = vueDuVolet === null || vueDuVolet === 'board'
+    ? null
+    : vueDuVolet === 'crm' ? (ongletClients === 'contacts' ? 'memory' : 'crm') : vueDuVolet;
+
+  useLayoutEffect(() => {
+    vueRestaurableDuVoletRef.current = vueRestaurableDuVolet;
+  }, [vueRestaurableDuVolet]);
 
   useKeyboardShortcuts({
     onCommandPalette: () => {
@@ -1682,9 +1881,10 @@ export function ConversationCanvasPrototype() {
     onShowShortcuts: openShortcuts,
     // B-1842 : fermer par le même chemin que Retour et Échap. `setEmbeddedView(null)`
     // seul démontait une saisie en cours et laissait `activeView` sur memory.
-    onToggleMemoryPanel: () => embeddedView === 'memory' ? collapseEmbeddedView() : openEmbeddedView('memory'),
+    // 0.90 : Contacts vit dans le volet Clients ; Ctrl+M le bascule toujours.
+    onToggleMemoryPanel: () => basculerLeVolet('crm', 'contacts'),
     onToggleConversationSidebar: toggleConversationDrawer,
-    onToggleBoardPanel: toggleBoardPanel,
+    onToggleBoardPanel: () => basculerLeVolet('board'),
     onToggleEmailPanel: () => openEmbeddedView('email'),
     onToggleCalendarPanel: () => openEmbeddedView('calendar'),
     onToggleTasksPanel: () => openEmbeddedView('tasks'),
@@ -1721,9 +1921,12 @@ export function ConversationCanvasPrototype() {
   // conversations n'y figurait pas. Il isolait pourtant `main` sous le seuil
   // (B-204, `usePanneauCouvrant`) : le fond ne répondait plus, à pleine
   // luminosité, sans rien pour le dire. Isolement et voile vont ensemble.
+  // 0.90 : un parcours dans le volet n'en fait plus partie ; en pleine page,
+  // la colonne est masquée, il n'y a rien à voiler.
   const panneauLateralOuvert =
     drawerOpen || calculatorOpen || deliverablesOpen || imagesOpen || followUpsOpen || voiceOpen
-    || (parcoursOuvert && scenario !== 'today');
+    || (parcoursOuvert && scenario !== 'today' && !voletDuParcours);
+  const voletPlein = (vueDuVolet !== null || voletDuParcours !== null) && (surfaces.agrandi || panneauCouvrant);
 
   // Relecture Grok, objection 2 : `openChat` lit la largeur UNE FOIS, alors que
   // l'isolation, elle, la suit (`usePanneauCouvrant` écoute `matchMedia`, le
@@ -1759,6 +1962,9 @@ export function ConversationCanvasPrototype() {
         else if (capabilityCenterOpen) closeCapabilityCenter();
         else if (trustCenterOpen) closeTrustCenter();
         else if (drawerOpen) closeConversationDrawer();
+        // 0.90 : le volet, dernière couche ouverte à droite (et pleine page
+        // sous 1 280 px), se ferme avant la conversation.
+        else if (vueDuVolet) fermerLeVoletRef.current();
         else if (chatOpen) {
           if (blockStreamingNavigation()) return;
           fermerLeChat();
@@ -1774,7 +1980,7 @@ export function ConversationCanvasPrototype() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [blockStreamingNavigation, calculatorOpen, canvasOpen, capabilityCenterOpen, chatOpen, closeCapabilityCenter, closeCommandPalette, closeConversationDrawer, closeTrustCenter, collapseEmbeddedView, collapseScenarioPanel, collapseToolPanel, commandOpen, deliverablesOpen, drawerOpen, embeddedView, fermerLeChat, followUpsOpen, imagesOpen, trustCenterOpen, voiceOpen]);
+  }, [blockStreamingNavigation, calculatorOpen, canvasOpen, capabilityCenterOpen, chatOpen, closeCapabilityCenter, closeCommandPalette, closeConversationDrawer, closeTrustCenter, collapseEmbeddedView, collapseScenarioPanel, collapseToolPanel, commandOpen, deliverablesOpen, drawerOpen, embeddedView, fermerLeChat, followUpsOpen, imagesOpen, trustCenterOpen, voiceOpen, vueDuVolet]);
 
   /**
    * Ramener l'écran à l'accueil : l'établi sur le brief, aucun panneau, aucune
@@ -1869,7 +2075,9 @@ export function ConversationCanvasPrototype() {
       chooseScenario(capability.scenario);
       return;
     }
-    setSurfaces(fermerLaDroite);
+    // 0.90 : le parcours se ferme (0.89) ; le volet, lui, reste à côté d'une
+    // page, comme partout ailleurs.
+    setSurfaces(fermerLeParcours);
     // La destination est DÉCLARÉE dans la carte : l'ouvrir au clic, plutôt
     // que d'attendre une validation du composeur que rien n'annonce. Le
     // premier geste suffit là où il en fallait deux.
@@ -2162,6 +2370,12 @@ export function ConversationCanvasPrototype() {
       /* J0a : la vue courante de la coque, lisible sans monter les panneaux
          embarqués (chargés en lazy). Sert aux tests et à la recette. */
       data-embedded-view={embeddedView ?? (chatOpen ? 'chat' : 'accueil')}
+      /* 0.90 : ce que montre le volet de droite, lisible de la même façon. */
+      data-volet={vueDuVolet ?? voletDuParcours ?? 'aucun'}
+      /* La vue du volet sous son nom de la 0.89 (`crm` ou `memory` selon
+         l'onglet de Clients), pour les essais écrits avant le volet. */
+      data-volet-vue={vueDuVolet === 'board' ? 'board' : vueRestaurableDuVolet ?? 'aucune'}
+      data-volet-plein={voletPlein ? 'true' : undefined}
     >
       <div className="flex h-full flex-col">
         <header data-dialog-allow onMouseDown={startWindowDrag} className="flex min-h-13 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1 select-none sm:gap-3 sm:px-4">
@@ -2189,6 +2403,11 @@ export function ConversationCanvasPrototype() {
           </div>
 
           <div className="flex flex-1 items-center justify-end gap-1.5">
+            {/* 0.90 (q1 de la carte 04) : les cinq boutons du volet. */}
+            <BoutonsDuVolet
+              vueAffichee={vueDuVolet}
+              onBasculer={(vue, declencheur) => basculerLeVolet(vue, undefined, declencheur)}
+            />
             <button
               ref={boutonRechercherRef}
               type="button"
@@ -2257,6 +2476,10 @@ export function ConversationCanvasPrototype() {
           <AnimatePresence>{drawerOpen && <PrototypeConversationDrawer surface={drawerSurface} navigationLocked={isStreaming} onClose={closeConversationDrawer} onOpenChat={() => { openChat(); setFocusDuComposeurDemande((n) => n + 1); }} />}</AnimatePresence>
 
           <main id="main-content" className="relative flex min-w-0 flex-1 overflow-hidden">
+            {/* 0.90 : agrandi, ou en pleine page sous 1 280 px, le volet occupe
+                toute la zone ; la colonne reste montée (la conversation et sa
+                saisie survivent), seulement masquée. */}
+            <div data-testid="coque-colonne" className={voletPlein ? 'hidden' : 'contents'}>
             {chatOpen ? (
               <PrototypeChatSurface
                 initialPrompt={chatInitialPrompt}
@@ -2678,13 +2901,29 @@ export function ConversationCanvasPrototype() {
               </div>
             </section>
             )}
+            </div>
 
             {/* Hotfix 0.48.1 : quand un panneau devient modal (petit écran),
                 le fond isolé doit se VOIR - sinon l'app paraît figée. */}
             {panneauCouvrant && panneauLateralOuvert && <VoilePanneau />}
 
             <AnimatePresence>
-              {calculatorOpen ? (
+              {vueDuVolet && vueDuVolet !== 'board' ? (
+                <VoletDeVue
+                  key="volet"
+                  vue={vueDuVolet}
+                  agrandi={surfaces.agrandi}
+                  pleinePage={panneauCouvrant}
+                  ongletClients={ongletClients}
+                  onOngletClients={(onglet) => {
+                    if (onglet !== ongletClients && sortieRetenueParUneSaisie()) return;
+                    setOngletClients(onglet);
+                  }}
+                  onBasculerAgrandi={() => setSurfaces(basculerAgrandi)}
+                  onFermer={fermerLeVoletDeVue}
+                  onOuvrirOrigineEcheance={ouvrirOrigineEcheance}
+                />
+              ) : calculatorOpen ? (
                 <CalculatorWorkspaceCanvas
                   onClose={() => {
                     collapseToolPanel('calculator');
@@ -2788,9 +3027,44 @@ export function ConversationCanvasPrototype() {
                   onOpenView={openEmbeddedView}
                   onOpenBoardPanel={toggleBoardPanel}
                   onOpenAtelierPanel={openAtelierPanel}
+                  cadre={voletDuParcours ? {
+                    vue: voletDuParcours,
+                    agrandi: surfaces.agrandi,
+                    pleinePage: panneauCouvrant,
+                    onBasculerAgrandi: () => setSurfaces(basculerAgrandi),
+                  } : undefined}
                 />
               )}
             </AnimatePresence>
+
+            {/* Le volet Décision : monté une fois, gardé masqué quand une
+                autre vue ou rien n'est affiché, pour que la question et une
+                délibération en cours ne soient jamais perdues en silence. */}
+            {decisionMontee && (
+              <aside
+                role="region"
+                aria-labelledby="volet-decision-titre"
+                data-testid="volet-decision"
+                hidden={vueDuVolet !== 'board'}
+                className={vueDuVolet === 'board' ? classeDuCadre(voletPlein) : undefined}
+              >
+                {vueDuVolet === 'board' && (
+                  <EnTeteDuVolet
+                    vue="board"
+                    titreId="volet-decision-titre"
+                    agrandi={surfaces.agrandi}
+                    pleinePage={panneauCouvrant}
+                    onBasculerAgrandi={() => setSurfaces(basculerAgrandi)}
+                    onFermer={fermerLeVoletDeVue}
+                  />
+                )}
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <Suspense fallback={<div role="status" className="grid h-full place-items-center text-sm text-text-muted">Chargement…</div>}>
+                    <BoardPanel isOpen integre onClose={fermerLeVoletDeVue} />
+                  </Suspense>
+                </div>
+              </aside>
+            )}
           </main>
         </div>
       </div>

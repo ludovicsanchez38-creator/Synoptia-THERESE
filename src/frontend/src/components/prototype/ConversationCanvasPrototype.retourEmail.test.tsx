@@ -47,14 +47,15 @@ it('recharge la carte de réception pour la boîte sélectionnée dans la vue Em
   try {
     const carte = within(screen.getByTestId('email-inbox-card'));
     await carte.findByText('Catalogue du premier compte');
-    fireEvent.click(screen.getByRole('button', { name: 'Fermer ce panneau' }));
+    // 0.90 : le parcours puis la vue Email vivent dans le volet Mail.
+    fireEvent.click(screen.getByRole('button', { name: /fermer Mail/i }));
     fireEvent.click(carte.getByRole('button', { name: 'Ouvrir Email' }));
     const panneau = within(await screen.findByTestId('email-panel'));
     fireEvent.click(await panneau.findByRole('button', { name: comptes[0].email }));
     fireEvent.click(panneau.getByRole('button', { name: comptes[1].email }));
     await panneau.findByText('Catalogue du deuxième compte');
 
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retour à l’écran précédent' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /fermer Mail/i })));
     const carteAuRetour = within(screen.getByTestId('email-inbox-card'));
     expect(carteAuRetour.queryByText('Catalogue du premier compte')).not.toBeInTheDocument();
     expect(carteAuRetour.getByRole('status')).toHaveTextContent('Je consulte tes messages');
