@@ -177,6 +177,7 @@ import { ShortcutsModal } from '../chat/ShortcutsModal';
 import { VoiceDictationButton } from '../chat/VoiceDictationButton';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { estCoteACote, usePanneauCouvrant } from '../../hooks/usePanneauCouvrant';
+import { useFenetreEtroite } from '../../hooks/useFenetreEtroite';
 import { VoilePanneau } from './VoilePanneau';
 import { ACTIONS_ETABLI, ICONES_ETABLI, PLACEHOLDER_COMPOSEUR, TITRES_ETABLI } from '../../lib/etabli';
 import { actionsDeLEtabli } from '../../lib/etabliDePremierLancement';
@@ -2008,11 +2009,15 @@ export function ConversationCanvasPrototype() {
   // laisser la place. Ce repli ne touche pas à la préférence ; l'utilisateur
   // peut la déplier quand même, jusqu'à ce que la droite se ferme.
   const droiteCouvrante = panneauCouvrant && canvasOpen;
+  // Lot 6 : sous 768 px, la barre se replie aussi d'elle-même (le rail de la
+  // 0.89 faisait 56 px, la barre dépliée 240 : elle écrasait la colonne).
+  const fenetreEtroite = useFenetreEtroite();
+  const repliSansPreference = droiteCouvrante || fenetreEtroite;
   const [barreDeplieeMalgreTout, setBarreDeplieeMalgreTout] = useState(false);
   useEffect(() => {
-    if (!droiteCouvrante) setBarreDeplieeMalgreTout(false);
-  }, [droiteCouvrante]);
-  const barreRepliseSeule = droiteCouvrante && !barreDeplieeMalgreTout;
+    if (!repliSansPreference) setBarreDeplieeMalgreTout(false);
+  }, [repliSansPreference]);
+  const barreRepliseSeule = repliSansPreference && !barreDeplieeMalgreTout;
   const panneauActionsOuvert = useActionsStoreDirect((state) => state.isPanelOpen);
   // B-277 : cette liste ÉNUMÈRE les panneaux par nom, et le tiroir des
   // conversations n'y figurait pas. Il isolait pourtant `main` sous le seuil
@@ -2454,8 +2459,8 @@ export function ConversationCanvasPrototype() {
     ...CAPACITES_DES_OUTILS.flatMap((id) => entreeDeCapacite(id)),
     // « Ne rien perdre » (Ludo, 05/12 à 14h11) : la fenêtre de l'ancien
     // « Plus d'outils » est le seul endroit qui montre aussi les modules
-    // masqués (« Afficher les modules masqués »). Elle reste, au bas des
-    // Outils, en attendant la décision de Ludo (question du RENDU).
+    // masqués (« Afficher les modules masqués »). Elle reste au bas des
+    // Outils : réponse de Ludo à Q1 (05/12, 15h53).
     { entree: 'catalogue', libelle: 'Tout le catalogue', icone: <LayoutGrid className={ICONE_DE_BARRE} />, onClick: () => setCapabilityCenterOpen(true) },
   ];
 
@@ -2563,7 +2568,11 @@ export function ConversationCanvasPrototype() {
       data-volet-plein={voletPlein ? 'true' : undefined}
     >
       <div className="flex h-full flex-col">
-        <header data-dialog-allow onMouseDown={startWindowDrag} className="flex min-h-13 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1 select-none sm:gap-3 sm:px-4">
+        {/* Lot 6 : sous 768 px, les cinq boutons du volet et la recherche
+            passent sur une seconde ligne ; la marque et l'état du moteur
+            gardent la première (à 375 px, la pastille était écrasée à 24 px,
+            essai de bout en bout `parcours-06-navigation`). */}
+        <header data-dialog-allow onMouseDown={startWindowDrag} className="flex min-h-13 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1 select-none max-md:flex-wrap sm:gap-3 sm:px-4">
           <WindowControls side="left" />
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
             <div className="flex shrink-0 items-center gap-2.5">
@@ -2587,7 +2596,7 @@ export function ConversationCanvasPrototype() {
             <b className="max-md:sr-only font-medium text-text">{workspaceName}</b>
           </div>
 
-          <div className="flex flex-1 items-center justify-end gap-1.5">
+          <div className="flex flex-1 items-center justify-end gap-1.5 max-md:basis-full">
             {/* 0.90 (q1 de la carte 04) : les cinq boutons du volet. */}
             <BoutonsDuVolet
               vues={vuesDuVoletVisibles}
@@ -2624,7 +2633,7 @@ export function ConversationCanvasPrototype() {
             repliee={barreRepliee || barreRepliseSeule}
             onBasculer={() => {
               if (barreRepliseSeule && !barreRepliee) setBarreDeplieeMalgreTout(true);
-              else if (droiteCouvrante && barreDeplieeMalgreTout && !barreRepliee) setBarreDeplieeMalgreTout(false);
+              else if (repliSansPreference && barreDeplieeMalgreTout && !barreRepliee) setBarreDeplieeMalgreTout(false);
               else usePersonalisationStore.getState().setBarreRepliee(!barreRepliee);
             }}
             entreesDuHaut={entreesDuHaut}
