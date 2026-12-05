@@ -45,21 +45,24 @@ for (const [profil, reception, envoi] of [
     const panneau = page.getByTestId('email-panel');
     await panneau.getByRole('button').filter({ hasText: sujet }).click();
     await panneau.getByRole('button', { name: 'Répondre', exact: true }).click();
-    await expect(panneau.getByRole('textbox', { name: 'Corps du message' })).toHaveValue(/Pouvez-vous me faire un devis \?/);
-    await panneau.screenshot({ path: info.outputPath('composeur-ouvert.png'), animations: 'disabled' });
+    // 0.90, Q1 des personas : toute composition vit dans l'onglet Rédaction du
+    // volet Mail, le même formulaire qu'en 0.89 (compte d'envoi, modèles, Envoyer).
+    const redaction = page.getByRole('tabpanel', { name: 'Rédaction' });
+    await expect(redaction.getByRole('textbox', { name: 'Corps du message' })).toHaveValue(/Pouvez-vous me faire un devis \?/);
+    await redaction.screenshot({ path: info.outputPath('composeur-ouvert.png'), animations: 'disabled' });
 
-    const compte = panneau.getByRole('combobox', { name: 'Compte d’envoi' });
+    const compte = redaction.getByRole('combobox', { name: 'Compte d’envoi' });
     await expect(compte).toHaveValue(reception.id);
     await compte.selectOption(envoi.id);
-    await panneau.getByRole('combobox', { name: 'Modèle de réponse' }).selectOption('devis');
-    await panneau.getByRole('button', { name: 'Insérer le modèle' }).click();
-    const corps = panneau.getByRole('textbox', { name: 'Corps du message' });
+    await redaction.getByRole('combobox', { name: 'Modèle de réponse' }).selectOption('devis');
+    await redaction.getByRole('button', { name: 'Insérer le modèle' }).click();
+    const corps = redaction.getByRole('textbox', { name: 'Corps du message' });
     await expect(corps).toHaveValue(/Pour préparer votre devis.*> Pouvez-vous me faire un devis \?/s);
     const texteFinal = (await corps.inputValue()).replace('les quantités', 'le nombre de pompes');
     await corps.fill(texteFinal);
-    await panneau.screenshot({ path: info.outputPath('reponse-preparee.png'), animations: 'disabled' });
+    await redaction.screenshot({ path: info.outputPath('reponse-preparee.png'), animations: 'disabled' });
 
-    const boutonEnvoyer = panneau.getByRole('button', { name: 'Envoyer', exact: true });
+    const boutonEnvoyer = redaction.getByRole('button', { name: 'Envoyer', exact: true });
     await boutonEnvoyer.click();
     const confirmation = page.getByRole('dialog', { name: 'Confirmer l’envoi de l’email' });
     await expect(confirmation.getByText(envoi.email, { exact: true })).toBeVisible();
