@@ -15,8 +15,10 @@ def test_les_preuves_integrees_sont_livrees():
         "tests/bancs_sans_reseau.py",
         "src/frontend/src/App.lienEvitement.b1915.test.tsx",
         "src/frontend/src/components/SplashScreen.relanceDemarrage.b1912.test.tsx",
-        "src/frontend/src/components/board/BoardPanel.interactionsHistorique.b1913.test.tsx",
-        "src/frontend/src/components/board/BoardPanel.visibiliteSuppression.b1914.test.tsx",
+        # 0.90 : `BoardPanel` et ses essais sont retirés (Q7 des personas, 05/12) ;
+        # B-1913 et B-1914 sont reprises sur l'écran Décision unique, même exigence.
+        "src/frontend/src/components/prototype/DecisionUnique.historique.b1913.test.tsx",
+        "src/frontend/src/components/prototype/DecisionUnique.suppression.b1914.test.tsx",
         "src/frontend/src/components/calendar/CalendarPanel.reconnexion.chargement.test.tsx",
         "src/frontend/src/components/chat/MessageBubble.b1970.test.tsx",
         "src/frontend/src/lib/chatPersistence.fin.test.ts",

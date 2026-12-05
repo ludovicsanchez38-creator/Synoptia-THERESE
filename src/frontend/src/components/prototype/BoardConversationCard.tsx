@@ -322,15 +322,18 @@ function CarteQuestion({
   question,
   contexte,
   meta,
+  idQuestion,
 }: {
   question: string;
   contexte?: string | null;
   meta: ReactNode;
+  /** B-1914 : la suppression d'une décision se décrit par sa question. */
+  idQuestion?: string;
 }) {
   return (
     /* `p-4` : `Carte` ne pose aucune marge intérieure. */
     <Carte as="section" className="p-4">
-      <h3 className="text-lg font-bold leading-6">{question}</h3>
+      <h3 id={idQuestion} className="text-lg font-bold leading-6">{question}</h3>
       <p className="mt-1 text-sm font-medium text-text-muted">{meta}</p>
       {contexte && (
         <p className="mt-3 border-t border-border pt-3 text-sm leading-5 text-text-muted">
@@ -1062,7 +1065,7 @@ function NewBoardForm({
 // Le détail d'une décision enregistrée
 // ---------------------------------------------------------------------------
 
-function SuppressionDeLaDecision({ onDelete }: { onDelete: () => Promise<void> }) {
+function SuppressionDeLaDecision({ onDelete, decritPar }: { onDelete: () => Promise<void>; decritPar?: string }) {
   const [confirmer, setConfirmer] = useState(false);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -1092,7 +1095,8 @@ function SuppressionDeLaDecision({ onDelete }: { onDelete: () => Promise<void> }
         </div>
       ) : (
         <div className="flex justify-end">
-          <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => setConfirmer(true)}>
+          {/* B-1914 : visible sans survol, et décrit par la question de la décision. */}
+          <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => setConfirmer(true)} aria-describedby={decritPar}>
             <Trash2 aria-hidden="true" className={ICONE} />Supprimer la décision
           </Button>
         </div>
@@ -1103,9 +1107,10 @@ function SuppressionDeLaDecision({ onDelete }: { onDelete: () => Promise<void> }
 }
 
 function DecisionDetail({ decision, onDelete }: { decision: BoardDecisionDetail; onDelete?: (id: string) => Promise<void> }) {
+  const idQuestion = useId();
   return (
     <div className="space-y-4" data-testid="board-decision-detail">
-      <CarteQuestion question={decision.question} contexte={decision.context} meta={metaDuDetail(decision)} />
+      <CarteQuestion question={decision.question} contexte={decision.context} meta={metaDuDetail(decision)} idQuestion={idQuestion} />
       <CarteSynthese synthesis={decision.synthesis} />
       <div className={GRILLE_AVIS}>
         {decision.opinions.map((opinion) => (
@@ -1146,7 +1151,7 @@ function DecisionDetail({ decision, onDelete }: { decision: BoardDecisionDetail;
         </div>
       )}
 
-      {onDelete && <SuppressionDeLaDecision onDelete={() => onDelete(decision.id)} />}
+      {onDelete && <SuppressionDeLaDecision onDelete={() => onDelete(decision.id)} decritPar={idQuestion} />}
     </div>
   );
 }
