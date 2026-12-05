@@ -11,7 +11,7 @@
  * - la liste : sélection multiple, Archiver, Marquer comme lu.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
   archiverEmailMessage: vi.fn(),
@@ -31,6 +31,7 @@ import { ApiError } from '../../services/api/core';
 import { useEmailStore } from '../../stores/emailStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { _oublierLeModeleDuService } from '../../lib/modeleDuService';
+import { _reglerLeDelaiPourAnnuler } from '../../lib/archivageDiffere';
 import { EmailDetail } from './EmailDetail';
 import { EmailList } from './EmailList';
 
@@ -164,7 +165,10 @@ describe('La liste : sélection multiple, Archiver, Marquer comme lu', () => {
   beforeEach(() => {
     useEmailStore.setState({ messages: [], currentMessageId: null } as never);
     api.listEmailMessages.mockResolvedValue({ messages: LISTE });
+    // Q4 : l'archivage attend quelques secondes « Annuler » ; ici, aucune.
+    _reglerLeDelaiPourAnnuler(0);
   });
+  afterEach(() => _reglerLeDelaiPourAnnuler(6000));
 
   async function monterLaListe() {
     render(<EmailList accountId="compte" />);
@@ -181,7 +185,7 @@ describe('La liste : sélection multiple, Archiver, Marquer comme lu', () => {
     expect((within(barre).getByRole('checkbox') as HTMLInputElement).indeterminate).toBe(true);
     fireEvent.click(within(barre).getByRole('button', { name: 'Archiver' }));
     await waitFor(() => expect(within(barre).getByRole('status')).toHaveTextContent('2 messages archivés.'));
-    expect(api.archiverEmailMessage.mock.calls).toEqual([['compte', 'paul'], ['compte', 'hugo']]);
+    await waitFor(() => expect(api.archiverEmailMessage.mock.calls).toEqual([['compte', 'paul'], ['compte', 'hugo']]));
     expect(useEmailStore.getState().messages.map((m) => m.id)).toEqual(['ines']);
   });
 

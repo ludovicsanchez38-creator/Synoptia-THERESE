@@ -8,6 +8,11 @@
 import { useEffect, useState, useRef, type Ref } from 'react';
 import { Star, Paperclip, Search, Trash2, Archive, MailOpen } from 'lucide-react';
 import { useEmailStore } from '../../stores/emailStore';
+import {
+  delaiPourAnnulerLArchivage,
+  remettreLesMessages,
+  type LotDArchivage,
+} from '../../lib/archivageDiffere';
 import * as api from '../../services/api';
 import { ApiError } from '../../services/api/core';
 import { EmailPriorityBadge } from './EmailPriorityBadge';
@@ -57,6 +62,33 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
   const [actionGroupee, setActionGroupee] = useState<'archivage' | 'lecture' | null>(null);
   const [retourGroupe, setRetourGroupe] = useState<string | null>(null);
   const toutCocherRef = useRef<HTMLInputElement>(null);
+  // Q4 de la carte des personas (Ludo, 05/12 à 19h10) : « Annuler » dans le
+  // message qui confirme l'archivage, quelques secondes. Les messages quittent
+  // la liste tout de suite ; le serveur n'est appelé qu'à la fin du délai (ou
+  // dès qu'on quitte la liste), si personne n'a annulé.
+  const [lotEnAttente, setLotEnAttente] = useState<LotDArchivage | null>(null);
+  const lotRef = useRef<LotDArchivage | null>(null);
+  const minuterieDuLotRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const monteRef = useRef(true);
+  const listeAfficheeRef = useRef<{ accountId: string | null; labelId: string | null }>({ accountId, labelId: currentLabelId });
+  listeAfficheeRef.current = { accountId, labelId: currentLabelId };
+  /** La liste affichée ; démontée, celle que le store garde en cache. */
+  const listeAffichee = () => (monteRef.current
+    ? listeAfficheeRef.current
+    : { accountId: useEmailStore.getState().currentAccountId, labelId: useEmailStore.getState().currentLabelId });
+  useEffect(() => {
+    monteRef.current = true;
+    return () => {
+      monteRef.current = false;
+      // Quitter la liste confirme l'archivage en attente : rien ne se perd.
+      if (minuterieDuLotRef.current) clearTimeout(minuterieDuLotRef.current);
+      const lot = lotRef.current;
+      lotRef.current = null;
+      if (lot) void validerLeLot(lot);
+    };
+    // validerLeLot ne lit que des refs et le store.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Load messages when label or account changes (avec retry automatique)
   const retryCountRef = useRef(0);
@@ -78,10 +110,17 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
     loadMessages();
   }, [accountId, currentLabelId, refreshCounter]);
 
-  // Une autre boîte, une autre rubrique : la sélection ne la suit pas.
+  // Une autre boîte, une autre rubrique : la sélection ne la suit pas, et
+  // l'archivage en attente part tout de suite.
   useEffect(() => {
     setSelection(new Set());
     setRetourGroupe(null);
+    if (minuterieDuLotRef.current) clearTimeout(minuterieDuLotRef.current);
+    const lot = lotRef.current;
+    lotRef.current = null;
+    setLotEnAttente(null);
+    if (lot) void validerLeLot(lot);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountId, currentLabelId]);
 
   // Un message parti (archivé, supprimé, rechargé) quitte aussi la sélection.
@@ -115,35 +154,84 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
     setSelection(toutSelectionne ? new Set() : new Set(messages.map((m) => m.id)));
   }
 
-  /** Archiver la sélection, un message après l'autre ; ce qui échoue reste sélectionné. */
-  async function archiverLaSelection() {
+  /** Archiver la sélection : elle quitte la liste, « Annuler » reste quelques secondes. */
+  function archiverLaSelection() {
     const ids = [...selection];
     if (!ids.length || actionGroupee) return;
-    setActionGroupee('archivage');
-    setRetourGroupe(null);
+    // Un lot déjà en attente part avant le suivant.
+    if (minuterieDuLotRef.current) clearTimeout(minuterieDuLotRef.current);
+    if (lotRef.current) void validerLeLot(lotRef.current);
+    const affiches = useEmailStore.getState().messages;
+    const lot: LotDArchivage = {
+      accountId,
+      labelId: currentLabelId,
+      ids,
+      retires: ids.flatMap((id) => {
+        const index = affiches.findIndex((m) => m.id === id);
+        return index === -1 ? [] : [{ message: affiches[index], index }];
+      }),
+    };
+    for (const id of ids) {
+      removeMessage(id);
+      if (useEmailStore.getState().currentMessageId === id) setCurrentMessage(null);
+    }
+    lotRef.current = lot;
+    setLotEnAttente(lot);
+    setSelection(new Set());
+    setRetourGroupe(`${ids.length} message${ids.length > 1 ? 's' : ''} archivé${ids.length > 1 ? 's' : ''}.`);
+    minuterieDuLotRef.current = setTimeout(() => {
+      minuterieDuLotRef.current = null;
+      if (lotRef.current !== lot) return;
+      lotRef.current = null;
+      void validerLeLot(lot);
+    }, delaiPourAnnulerLArchivage());
+  }
+
+  /** « Annuler » : les messages reviennent à leur place, sélectionnés ; rien n'est parti. */
+  function annulerLArchivage() {
+    const lot = lotRef.current;
+    if (!lot) return;
+    if (minuterieDuLotRef.current) clearTimeout(minuterieDuLotRef.current);
+    minuterieDuLotRef.current = null;
+    lotRef.current = null;
+    setLotEnAttente(null);
+    remettreLesMessages(lot, lot.retires, listeAffichee());
+    setSelection(new Set(lot.retires.map((r) => r.message.id)));
+    const n = lot.retires.length;
+    setRetourGroupe(`Archivage annulé : ${n} message${n > 1 ? 's restent' : ' reste'} dans la boîte.`);
+    toutCocherRef.current?.focus();
+  }
+
+  /** Le délai passé : un message après l'autre ; ce qui échoue revient, sélectionné. */
+  async function validerLeLot(lot: LotDArchivage) {
+    if (monteRef.current) {
+      setLotEnAttente((actuel) => (actuel === lot ? null : actuel));
+      setActionGroupee('archivage');
+    }
     const restes: string[] = [];
     let refus: string | null = null;
-    for (const [rang, id] of ids.entries()) {
+    for (const [rang, id] of lot.ids.entries()) {
       try {
-        await api.archiverEmailMessage(accountId, id);
-        removeMessage(id);
-        if (useEmailStore.getState().currentMessageId === id) setCurrentMessage(null);
+        await api.archiverEmailMessage(lot.accountId, id);
+        // Une mise à jour de la liste pendant le délai a pu le ramener.
+        useEmailStore.getState().removeMessage(id);
       } catch (err) {
         restes.push(id);
         // Un dossier d'archives absent vaut pour toute la boîte : inutile d'insister.
         if (err instanceof ApiError && err.status === 409) {
           refus = err.message;
-          restes.push(...ids.slice(rang + 1));
+          restes.push(...lot.ids.slice(rang + 1));
           break;
         }
       }
     }
-    const archives = ids.length - restes.length;
-    setSelection(new Set(restes));
+    remettreLesMessages(lot, lot.retires.filter((r) => restes.includes(r.message.id)), listeAffichee());
+    if (!monteRef.current) return;
+    const archives = lot.ids.length - restes.length;
     setActionGroupee(null);
-    setRetourGroupe(refus ?? (restes.length
-      ? `${archives} archivé${archives > 1 ? 's' : ''} ; ${restes.length} n’${restes.length > 1 ? 'ont' : 'a'} pas été confirmé${restes.length > 1 ? 's' : ''} par le serveur et reste${restes.length > 1 ? 'nt' : ''} sélectionné${restes.length > 1 ? 's' : ''}.`
-      : `${archives} message${archives > 1 ? 's' : ''} archivé${archives > 1 ? 's' : ''}.`));
+    if (restes.length) setSelection((avant) => new Set([...avant, ...restes]));
+    if (!restes.length) return;
+    setRetourGroupe(refus ?? `${archives} archivé${archives > 1 ? 's' : ''} ; ${restes.length} n’${restes.length > 1 ? 'ont' : 'a'} pas été confirmé${restes.length > 1 ? 's' : ''} par le serveur et reste${restes.length > 1 ? 'nt' : ''} sélectionné${restes.length > 1 ? 's' : ''}.`);
   }
 
   async function marquerLaSelectionCommeLue() {
@@ -453,7 +541,7 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
       </div>
 
       {/* 0.90, lot 4 : tout cocher, puis Archiver ou Marquer comme lu. */}
-      {messages.length > 0 && (
+      {(messages.length > 0 || lotEnAttente !== null) && (
         <div role="toolbar" aria-label="Sélection des messages" className="flex min-h-11 flex-wrap items-center gap-2 border-b border-border/30 px-4 py-1.5">
           <label className="inline-flex min-h-9 items-center gap-2 text-sm text-text-muted">
             <input
@@ -467,7 +555,7 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
           </label>
           {nombreSelectionnes > 0 && (
             <>
-              <Button variant="secondary" size="sm" onClick={() => void archiverLaSelection()} disabled={actionGroupee !== null}>
+              <Button variant="secondary" size="sm" onClick={archiverLaSelection} disabled={actionGroupee !== null}>
                 {actionGroupee === 'archivage' ? <Spinner taille="ligne" className="mr-1.5" /> : <Archive className="mr-1.5 h-4 w-4" aria-hidden="true" />}
                 Archiver
               </Button>
@@ -477,7 +565,12 @@ export function EmailList({ accountId, onOuvrirMessage, rechercheRef }: EmailLis
               </Button>
             </>
           )}
-          <p role="status" className="basis-full text-xs text-text-muted empty:hidden">{retourGroupe ?? ''}</p>
+          <p role="status" className="text-xs text-text-muted empty:hidden">{retourGroupe ?? ''}</p>
+          {lotEnAttente && (
+            <Button variant="ghost" size="sm" onClick={annulerLArchivage}>
+              Annuler
+            </Button>
+          )}
         </div>
       )}
 
