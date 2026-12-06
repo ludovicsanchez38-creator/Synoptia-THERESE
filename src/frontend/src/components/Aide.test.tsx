@@ -20,7 +20,7 @@ it('ouvre le guide embarqué et la page sécurité depuis l’aide', () => {
   expect(within(guide).queryByText(/est masquée dans le composeur/)).not.toBeInTheDocument();
   expect(within(guide).getByRole('link', { name: 'Politique de confidentialité de Synthetic' }))
     .toHaveAttribute('href', 'https://synthetic.new/policies/privacy');
-  expect(within(guide).getAllByRole('img')).toHaveLength(4);
+  expect(within(guide).getAllByRole('img')).toHaveLength(6);
   expect(open).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole('link', { name: 'Lire la page sécurité' }));

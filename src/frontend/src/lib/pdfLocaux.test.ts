@@ -15,12 +15,13 @@ it('le PDF 0.83 ne fait plus partie des ressources du guide embarqué', () => {
   expect(acl.permissions).not.toContainEqual(expect.objectContaining({ identifier: 'opener:allow-open-path' }));
 });
 
-it('le guide embarqué référence quatre captures présentes dans sa source', () => {
+it('le guide embarqué référence six captures présentes dans sa source', () => {
   const racine = '../../docs/';
   const source = readFileSync(`${racine}USER_GUIDE_ALPHA.md`, 'utf8');
   expect(source).toMatch(/^# Guide des testeurs de THÉRÈSE$/m);
-  const captures = [...source.matchAll(/!\[[^\]]+\]\((guide-0\.85\/[^)]+)\)/g)];
-  expect(captures).toHaveLength(4);
+  const captures = [...source.matchAll(/!\[[^\]]+\]\((guide-0\.90\.1\/[^)]+)\)/g)];
+  // 0.90.1 : captures refaites, plus la barre de gauche et les pictos du haut.
+  expect(captures).toHaveLength(6);
   for (const [, capture] of captures) {
     expect(readFileSync(racine + capture).subarray(1, 4).toString()).toBe('PNG');
   }

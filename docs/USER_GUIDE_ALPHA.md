@@ -1,6 +1,6 @@
 # Guide des testeurs de THÉRÈSE
 
-> Les captures d’écran proviennent de la bêta 0.85.0.
+> Les captures d’écran proviennent de la bêta 0.90.1.
 > **Éditeur** : Synoptïa (Ludovic Sanchez)
 > **Contact** : ludo@synoptia.fr
 
@@ -16,7 +16,17 @@
 
 Cette bêta te permet d’essayer les fonctionnalités en cours de finition et de signaler les problèmes rencontrés.
 
-En 0.88, recherche Outlook ou Odoo par son nom pour ouvrir la connexion, retrouve les courriels à suivre dans **En attente**, et utilise le clavier pour dicter ou écouter dans le chat. Les sections **Chat IA** et **Espace de travail** détaillent ces gestes.
+En 0.90.1, THÉRÈSE garde la coque de la 0.90 avec des pictos dessinés, un nouveau portrait et une nouvelle icône. **Plus d’outils** n’existe plus : chacune de ses cartes a sa place dans la barre de gauche, et **Rechercher** (`Ctrl+K` ou `⌘K`) retrouve tout comme avant. La section **Se repérer** ci-dessous montre où sont les choses, et les sections **Chat IA** et **Espace de travail** détaillent les gestes.
+
+### Se repérer
+
+La barre de gauche commence par **Nouvelle conversation** et **Accueil**. Dessous, **Rubriques** regroupe Projets, Tâches, Devis et factures, Documents, Mémoire, Compétences et Connecteurs, et **Outils** regroupe les autres outils, avec **Tout le catalogue** en bas. Viennent ensuite tes conversations récentes, puis, tout en bas, **Travaux**, **Contrôle des données**, **Aide**, **Paramètres** et ton profil. `Ctrl+Maj+S` (`⌘⇧S` sur Mac) replie la barre en icônes.
+
+![Barre de gauche avec les Rubriques dépliées](guide-0.90.1/barre-de-gauche.png)
+
+En haut à droite, les pictos **Mail**, **Agenda**, **Clients**, **Décision** et **Fichiers** ouvrent leur vue dans un volet, à côté de ta conversation (`Ctrl+1` à `Ctrl+5`, `⌘1` à `⌘5` sur Mac). La loupe ouvre **Rechercher**. Survole un picto pour lire son nom et son raccourci. **Agrandir** donne au volet toute la largeur, **Fermer** ou Échap le referme.
+
+![Pictos du haut, avec la bulle Mail · Ctrl+1 au survol](guide-0.90.1/pictos-du-haut.png)
 
 ---
 
@@ -57,7 +67,7 @@ Tu as trois options (la première est recommandée) :
    - **Linux (Debian et Ubuntu)** · fichier `.deb`
 2. Ouvre l’installeur. Au démarrage, l’application affiche le numéro de la version installée et le suffixe de la bêta.
 
-![Écran de démarrage avec v0.85.0-beta](guide-0.85/demarrage.png)
+![Écran de démarrage avec v0.90.1-beta](guide-0.90.1/demarrage.png)
 
 > **macOS**. Si Gatekeeper bloque l’ouverture, vérifie que le DMG vient de la page officielle et que sa version correspond à celle que tu veux essayer. Consulte la procédure d’Apple pour le message affiché. [Marche à suivre officielle d’Apple](https://support.apple.com/fr-fr/102445)
 
@@ -75,13 +85,13 @@ Au premier lancement, un **assistant de configuration** te guide en cinq étapes
 
 1. **Bienvenue**. Découvre un premier exemple, comme préparer une relance pour un devis.
 2. **Profil**. Renseigne ton nom, ton entreprise et ton rôle. Le choix **Importer un profil existant** donne accès à l’import d’un fichier `THÉRÈSE.md`.
-3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Ollama peut arriver en tête si le service Ollama répond. Pour un service en ligne, renseigne ton code d’accès (clé API). Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
-4. **Confidentialité**. Lis les informations sur les connexions et les risques. Avec Claude, un exemple détaille le premier « Bonjour » envoyé avec un profil vierge. Si tu as rempli ton profil, il accompagne aussi ton message.
+3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Ollama peut arriver en tête si le service Ollama répond. Pour un service en ligne, renseigne ton code d’accès (clé API), choisis le modèle, puis clique sur **Sauver** et sur **Continuer**. Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
+4. **Sécurité**. Lis les informations sur les connexions et les risques, ainsi que la demande d’accord avant de transmettre du contenu à un service en ligne. Avec Claude, un exemple détaille le premier « Bonjour » envoyé avec un profil vierge. Si tu as rempli ton profil, il accompagne aussi ton message.
 5. **Terminé**. Relis le résumé de ta configuration.
 
 Tu peux utiliser Tâches dès la mise en route. Pour obtenir des réponses de l’IA, configure un service en ligne ou Ollama.
 
-Thérèse te propose de choisir un dossier dans la conversation au premier besoin. Tu peux aussi revoir le dossier de travail dans **Paramètres > Avancé > Stockage des données**. Le préréglage Fichiers conserve le périmètre défini lors de son installation.
+Thérèse te propose de choisir un dossier dans la conversation au premier besoin. Tu peux aussi revoir le dossier de travail dans **Paramètres > Avancé > Stockage des données**, après avoir activé le **Mode Contributeur**. Le préréglage Fichiers conserve le périmètre défini lors de son installation.
 
 Si la vérification du stockage indique que le dossier ne permet pas de créer de liens physiques, les PDF de devis et de factures peuvent échouer. Choisis alors un dossier du disque interne, par exemple dans Documents.
 
@@ -99,11 +109,11 @@ Au clavier, le focus reste sur **Enregistrer** jusqu’au résultat. Après un r
 
 Le cœur de THÉRÈSE est une conversation avec le service d’IA de ton choix.
 
-Dans le menu d’une conversation, choisis **Exporter en Markdown** ou **Exporter en Word**, puis l’emplacement du fichier. La boîte d’enregistrement s’ouvre dans Documents.
+Dans le menu d’une conversation, dans la barre de gauche ou dans le tiroir des conversations, choisis **Exporter en Markdown** ou **Exporter en Word**, puis l’emplacement du fichier. La boîte d’enregistrement s’ouvre dans Documents.
 
 Pour confirmer ou annuler une action, retourne à la conversation qui l’a proposée. Si un connecteur rend un refus, vérifie son accès avant de réessayer. Pour une demande de rappel horaire, Thérèse explique qu’elle ne sait pas encore sonner et te propose une tâche avec une échéance.
 
-Une pièce jointe au chat reste dans son brouillon jusqu’à l’envoi. Pour la rendre retrouvable dans **Fichiers**, utilise **Indexer**.
+Une pièce jointe au chat reste dans son brouillon jusqu’à l’envoi. Pour la rendre retrouvable dans **Fichiers**, ouvre le picto **Fichiers** en haut à droite et utilise **Indexer ce fichier**.
 
 Si le chat demande un accord pour lire une note, joins la note et choisis **Autoriser et envoyer**.
 
@@ -129,7 +139,7 @@ Si tu avais enregistré GPT-6 Sol, le chat conserve ce choix. Avec GPT-6.2 Sol o
 
 Pour utiliser Claude, choisis **Anthropic**, copie le code d’accès de ton compte Anthropic et renseigne-le dans la mise en route ou dans **Paramètres > Service d’IA**. Tu peux ensuite vérifier la clé et choisir Claude Opus 5.5 ou un autre modèle Claude.
 
-Dans le chat, saisis **/crm** et valide la suggestion pour ouvrir le Pipeline sans appel à l’IA. Dans un chat rattaché à un projet, demande « Liste les documents indexés de ce projet » pour connaître le total et voir un aperçu de ses fichiers. Un fichier joint à un échange peut être transmis au modèle sous forme d’extrait.
+Dans le chat, saisis **/crm** et valide la suggestion pour ouvrir le volet **Clients** sur l’onglet **Pipeline**, sans appel à l’IA. Dans un chat rattaché à un projet, demande « Liste les documents indexés de ce projet » pour connaître le total et voir un aperçu de ses fichiers. Un fichier joint à un échange peut être transmis au modèle sous forme d’extrait.
 
 Quand tu demandes de créer un contact puis une tâche liée, confirme le contact, puis relis et confirme la tâche.
 
@@ -145,7 +155,7 @@ En fenêtre étroite, le titre de la conversation s’affiche sur plusieurs lign
 
 Dans une conversation liée à un projet doté d’un dossier local, choisis **Analyser le dossier du projet**. Relis la liste des fichiers lus et ignorés ainsi que le modèle destinataire, puis confirme l’envoi. La réponse peut citer les fichiers utilisés. Si tu annules l’aperçu au clavier, le focus revient à **Analyser le dossier du projet**. Si le service d’analyse est indisponible, ton brouillon reste dans le champ de saisie.
 
-Après l’interruption d’une recherche approfondie, le texte reçu reste dans la conversation. Dans **Travaux**, la recherche s’affiche comme **Arrêté**.
+Après l’interruption d’une recherche approfondie, le texte reçu reste dans la conversation. Dans **Travaux**, en bas de la barre de gauche, la recherche s’affiche comme **Arrêté**.
 
 Dans **Travaux**, une réponse du chat terminée garde son statut si tu fermes la fenêtre au moment où elle arrive. Si tu fermes la fenêtre pendant une réponse en cours, le traitement passe à l’état **Arrêté**.
 
@@ -153,26 +163,28 @@ Si ton modèle Ollama local ne prend pas en charge les outils, le chat répond e
 
 #### Configurer Synthetic
 
-Dans la mise en route, sélectionne **Synthetic** parmi les services d’IA. Si THÉRÈSE est déjà configurée, ouvre **Paramètres > Service d’IA > Autres**, puis sélectionne **Synthetic**. Renseigne ton code d’accès. La présence de la clé dans le coffre et sa validation par le service sont deux états distincts. L’accord de transfert s’applique au service et à l’usage indiqués à l’écran.
+Dans la mise en route, sélectionne **Synthetic** parmi les services d’IA, garde **Grand modèle texte** ou choisis un autre modèle, puis clique sur **Sauver** et sur **Continuer**. Si THÉRÈSE est déjà configurée, ouvre **Paramètres**, en bas de la barre de gauche, puis **Service d’IA > Autres**, et sélectionne **Synthetic**. Pour obtenir ton code d’accès, connecte-toi sur le site de Synthetic et ouvre **Getting Started** : ta clé apparaît sous **Get Your API Key**. Colle-la dans THÉRÈSE, clique sur **Enregistrer**, puis choisis ton modèle. La présence de la clé dans le coffre et sa validation par le service sont deux états distincts. L’accord de transfert s’applique au service et à l’usage indiqués à l’écran.
 
 Selon Synthetic, les requêtes et réponses de son API sont supprimées après traitement, sauf accord explicite. Synthetic indique que leur contenu ne sert pas à entraîner ses modèles et que les données personnelles sont traitées aux États-Unis. [Politique de confidentialité de Synthetic](https://synthetic.new/policies/privacy)
 
-![Réglages de Synthetic et notice de confidentialité](guide-0.85/reglages-synthetic.png)
+![Réglages de Synthetic et notice de confidentialité](guide-0.90.1/reglages-synthetic.png)
 
-![Sélecteur des modèles Synthetic avec Kimi K3.1 Pro](guide-0.85/selecteur-modeles.png)
+![Sélecteur des modèles Synthetic avec Kimi K3.1 Pro](guide-0.90.1/selecteur-modeles.png)
 
 **Ce que tu peux tester** :
 - Envoyer des messages et observer l'**affichage progressif** (réponse mot par mot)
-- Changer de provider/modèle dans **Paramètres** (icône engrenage)
+- Changer de provider/modèle dans **Paramètres** (icône engrenage, en bas de la barre de gauche)
 - Les **commandes slash** : tape `/` dans le champ de saisie pour voir la liste
-  - `/contact` - Mentionner ou créer un contact
-  - `/projet` - Mentionner ou créer un projet
+  - `/contact` - Créer un contact
+  - `/projet` - Créer un projet
   - `/recherche` - Chercher dans la mémoire
-  - `/fichier [chemin]` - Inclure le contenu d'un fichier dans le contexte
+  - `/fichier [chemin]` - Analyser un fichier local
   - `/résumé` - Résumer la conversation en cours
   - `/tâches` - Extraire les tâches de la conversation
   - `/email` - Rédiger un email
-  - `/rdv` - Préparer un rendez-vous
+  - `/rdv` - Créer un rendez-vous
+  - `/aide` - Ce que THÉRÈSE sait faire et comment y accéder, sans IA
+  - `/ouvrir email`, `/ouvrir pipeline`, `/ouvrir agenda`... - Ouvrir une vue, sans IA
 
 ---
 
@@ -183,20 +195,20 @@ THÉRÈSE retient tes contacts, tes projets et les informations importantes.
 Si plusieurs contacts portent le même nom, Thérèse te demande quelle fiche utiliser.
 
 **Ce que tu peux tester** :
-- **Ajouter un contact** : ouvre **Contacts** (`Cmd+M` sur macOS ou `Ctrl+M` sur Windows), puis clique sur "+"
-- **Ajouter un projet**. Ouvre **Projets** dans la barre latérale et utilise la commande de création.
+- **Ajouter un contact** : clique sur le picto **Clients**, puis sur l’onglet **Contacts** (ou `Cmd+M` sur macOS, `Ctrl+M` sur Windows), puis sur **Nouveau contact**
+- **Ajouter un projet**. Dans la barre de gauche, ouvre **Rubriques > Projets** et clique sur **Nouveau projet**.
 - **Extraction automatique d'entités** : parle d'une personne ou d'un projet dans le chat, THÉRÈSE détecte les entités et te propose de les sauvegarder (bandeau sous le message)
 - **Injection automatique du contexte** : quand tu poses une question sur un contact ou un projet connu, THÉRÈSE injecte les informations pertinentes dans sa réponse
 - **Recherche intelligente** : la recherche combine recherche par sens (comprend le contexte, pas seulement les mots exacts) et recherche par mots-clés
-- **Périmètre**. Dans **Contacts**, les filtres **Tout**, **Global**, **Projet** et **Conversation** expliquent dans quelles conversations tu peux retrouver une fiche. Ouvre **Comprendre les périmètres** pour relire les règles.
+- **Périmètre**. Dans l’onglet **Contacts** du volet **Clients**, les filtres **Tout**, **Global**, **Projet** et **Conversation** expliquent dans quelles conversations tu peux retrouver une fiche. Ouvre **Comprendre les périmètres** pour relire les règles.
 
-Sur la fiche CRM d’une personne ou d’une entreprise, ouvre **Note après rendez-vous ou appel** pour dicter ou importer un compte rendu audio ou Teams (VTT ou DOCX). Relis la synthèse, ajoute une photo ou un croquis si besoin, puis enregistre la note à la date de l’échange. Tu peux confirmer un rappel depuis le même formulaire.
+Pour ouvrir la fiche CRM d’une personne, clique sur le picto **Clients**, puis sur l’onglet **Pipeline**, et sur **Ouvrir la fiche** sur sa carte. Ouvre ensuite **Note après rendez-vous ou appel** pour dicter ou importer un compte rendu audio ou Teams (VTT ou DOCX). Donne un titre à la note et vérifie le jour de l’échange. Relis la synthèse, ajoute une photo ou un croquis si besoin, puis clique sur **Enregistrer la note**. Tu peux confirmer un rappel depuis le même formulaire.
 
 Les exports Teams VTT et DOCX sont lus sur ton poste. L’audio est transcrit sur cet ordinateur quand la voix locale est active. Si tu utilises Groq, THÉRÈSE te demande l’autorisation quand elle manque. Pour un fichier importé, clique ensuite sur **Envoyer à Groq et transcrire**. Chaque synthèse qui utilise un modèle distant demande une confirmation avant d’envoyer la transcription au fournisseur indiqué.
 
 L’historique de la fiche classe les notes datées au jour de l’échange. Sur la même fiche, choisis **Préparer un rendez-vous** pour réunir les coordonnées, les derniers échanges et les documents rattachés, puis copie la page si tu veux la garder.
 
-Dans **Mémoire**, les notes de rendez-vous et le journal se parcourent par groupes de 50. Le bouton **Suivantes** est disponible tant qu’il reste des éléments à consulter.
+Dans **Rubriques > Mémoire**, les notes de rendez-vous et le journal se parcourent par groupes de 50. Le bouton **Suivantes** est disponible tant qu’il reste des éléments à consulter.
 
 L’index local de recherche des fiches chiffre les coordonnées. Si la compaction est reportée, THÉRÈSE la retente au prochain lancement.
 
@@ -210,7 +222,7 @@ Dans **Paramètres > Sécurité et confidentialité > Réglages par Hermes**, re
 
 Le relais de réglages exige un système Unix sur le poste qui exécute THÉRÈSE et Hermes. Le pilote a été essayé sous Linux. Sur Windows, effectue ces changements directement dans les Paramètres de THÉRÈSE.
 
-Retrouve les notes au jour de l’échange dans l’historique des fiches, les tâches dans **Tâches** et les brouillons modifiables dans **Mémoire > Brouillons en cours**. Le journal de Mémoire trace les créations. Le même panneau permet de renouveler les jetons ou de révoquer l’accès. Après une restauration réussie, autorise le Bot à nouveau.
+Retrouve les notes au jour de l’échange dans l’historique des fiches, les tâches dans **Tâches** et les brouillons modifiables dans **Rubriques > Mémoire > Brouillons en cours**. Le journal de Mémoire trace les créations. Le même panneau permet de renouveler les jetons ou de révoquer l’accès. Après une restauration réussie, autorise le Bot à nouveau.
 
 ---
 
@@ -231,7 +243,7 @@ Quand la carte affiche **Créé avec une mise en page standard**, ouvre le fichi
 | **Tableur Excel** | `.xlsx` | Tableaux avec formules, multi-onglets |
 
 **Comment tester** :
-1. Ouvre **Plus d’outils > Créer et produire > Word, PowerPoint et Excel**. Tu peux aussi chercher **Produire un document** dans **Rechercher**.
+1. Dans la barre de gauche, ouvre **Outils > Word, PowerPoint et Excel** : THÉRÈSE ouvre une nouvelle conversation et prépare la demande dans le champ du message. Tu peux aussi chercher **Produire un document** dans **Rechercher**.
 2. Décris le document et son format (Word, PowerPoint ou Excel), puis envoie la demande.
 3. Si la carte **Confirmer la création du document** apparaît, vérifie le format et le contenu puis confirme. Dans l’application installée, **Télécharger** ouvre la boîte de dialogue d’enregistrement du fichier généré.
 
@@ -243,11 +255,11 @@ Après une réponse en script à une demande de classeur, écris « génère le 
 
 ### 4. Découvrir les outils de THÉRÈSE
 
-Ouvre **Plus d’outils** dans la barre latérale pour afficher **Capacités**. Choisis une rubrique ou utilise la recherche. Par exemple, **Créer et produire** propose **Word, PowerPoint et Excel**, **Images** et **Voix et transcription**. Selon la capacité, THÉRÈSE ouvre l’écran correspondant ou prépare une demande dans le chat.
+Dans la barre de gauche, déplie **Outils** et choisis **Tout le catalogue** pour afficher **Capacités**. Choisis une rubrique ou utilise la recherche. Par exemple, **Créer et produire** propose **Word, PowerPoint et Excel**, **Images** et **Voix et transcription**. Selon la capacité, THÉRÈSE ouvre l’écran correspondant ou prépare une demande dans le chat.
 
-Dans **Plus d’outils**, cherche **Compétences** pour essayer une relance fictive sans modèle ni messagerie, ou pour ouvrir **Mes commandes**.
+Dans la barre de gauche, ouvre **Rubriques > Compétences** pour essayer une relance fictive sans modèle ni messagerie, ou pour ouvrir **Mes commandes**.
 
-Dans **Capacités** ou **Rechercher** (`Ctrl+K` ou `⌘K`), tape **Outlook**, **Microsoft 365**, **Odoo**, **Gmail** ou **agenda** pour ouvrir la configuration correspondante.
+Dans **Capacités** ou **Rechercher** (la loupe en haut à droite, `Ctrl+K` ou `⌘K`), tape **Outlook**, **Microsoft 365**, **Odoo**, **Gmail** ou **agenda** pour ouvrir la configuration correspondante. Ces connexions sont aussi dans la barre de gauche, sous **Rubriques > Connecteurs**.
 
 Pour quitter **Rechercher** ou **Compétences**, clique sur **Fermer** ou appuie sur Échap. Tu peux rouvrir **Rechercher** avec le même raccourci. Si une liste de **Compétences** ou de **Mes commandes** est indisponible, choisis **Réessayer**. Quand la liste revient, Tab mène au premier exemple, à la première commande ou à **Créer une commande**, selon l’écran.
 
@@ -255,7 +267,7 @@ Chaque exemple s’ouvre sur sa situation fictive. Choisis **Retour aux compéte
 
 ---
 
-### 5. Board de Décision (Cmd+D / Ctrl+D)
+### 5. Board de Décision (Cmd+4 / Ctrl+4, ou Cmd+D / Ctrl+D)
 
 Pour tes décisions stratégiques, convoque un **board de 5 conseillers IA**. Chaque conseiller a une personnalité et un angle d'analyse distincts :
 
@@ -267,31 +279,33 @@ Pour tes décisions stratégiques, convoque un **board de 5 conseillers IA**. Ch
 | Le Pragmatique | Faisabilité, actions concrètes | Mistral |
 | Le Visionnaire | Innovation, tendances futures | Gemini |
 
+Une seule clé d’IA suffit. Chaque conseiller garde son provider préféré si sa clé est saisie, sinon il en prend un parmi tes clés, et tu peux changer chaque choix.
+
 **Comment tester** :
-1. Appuie sur `Cmd+D` sur macOS / `Ctrl+D` sur Windows (ou utilise la palette de commandes)
-2. Pose ta question stratégique (ex: "Dois-je lancer une formation en ligne à 490 euros ?")
+1. Clique sur le picto **Décision** en haut à droite (`Cmd+4` ou `Cmd+D` sur macOS, `Ctrl+4` ou `Ctrl+D` sur Windows). Le Board s’ouvre dans le volet, à côté de ta conversation.
+2. Pose ta question dans **Question stratégique** (ex: "Dois-je lancer une formation en ligne à 490 euros ?")
 3. Ajoute un contexte optionnel
-4. Lance la délibération
+4. Sous **Qui reçoit la question**, vérifie le fournisseur et le modèle de chaque conseiller. Clique sur **Préparer la délibération**, relis le récapitulatif, puis clique sur **Confirmer et lancer**
 5. Observe chaque conseiller répondre progressivement
 6. Lis la **synthèse** avec les points de consensus, divergences et recommandation finale
 
-Le Board cloud vérifie les cinq services avant de lancer la délibération. En cas de service indisponible, le message nomme le fournisseur dont la configuration doit être vérifiée.
+Sans aucune clé d’IA, l’écran le dit et propose **Ouvrir Paramètres > Service d’IA**. Si la clé d’un conseiller n’est plus saisie, l’écran le signale et te demande de choisir un autre fournisseur.
 
-L'historique des décisions est sauvegardé et consultable.
+L'historique des décisions est sauvegardé et consultable sous **Décisions précédentes**.
 
 ---
 
 ### 6. Calculateurs financiers et décisionnels
 
-Accessibles via l'API, ces calculateurs aident à la prise de décision chiffrée :
+Ouvre **Outils > Calculateurs** dans la barre de gauche. Ces calculateurs aident à la prise de décision chiffrée :
 
 | Calculateur | Formule | Usage |
 |-------------|---------|-------|
 | **ROI** | (Gain - Investissement) / Investissement x 100 | Évaluer le rendement d'un investissement |
 | **ICE** | Impact x Confidence x Ease | Prioriser des idées/tâches (score 1-10 par critère) |
 | **RICE** | (Reach x Impact x Confidence%) / Effort | Prioriser des fonctionnalités produit |
-| **NPV** | -Investissement + somme(CF / (1+r)^t) | Valeur actuelle nette d'un projet |
-| **Break-even** | Coûts fixes / (Prix - Coût variable) | Seuil de rentabilité en unités |
+| **VAN** | -Investissement + somme(CF / (1+r)^t) | Valeur actuelle nette d'un projet |
+| **Seuil** | Coûts fixes / (Prix - Coût variable) | Seuil de rentabilité en unités |
 
 Chaque calculateur retourne le résultat chiffré et une **interprétation en français**.
 
@@ -301,7 +315,7 @@ Chaque calculateur retourne le résultat chiffré et une **interprétation en fr
 
 THÉRÈSE peut chercher des informations sur le web pour répondre à tes questions. Les modèles Gemini compatibles utilisent la recherche Google intégrée. Pour les autres services d’IA, l’outil de recherche utilise Brave Search si tu as renseigné sa clé, SearXNG si tu as configuré son adresse, ou DuckDuckGo par défaut.
 
-**Activation**. Ouvre **Paramètres > Services > Recherche Web**.
+**Activation**. Ouvre **Paramètres > Services > Recherche Web**. Dans la barre de gauche, **Outils > Recherche web** prépare une demande de recherche dans le chat.
 
 **Ce que tu peux tester** : pose une question d'actualité (ex: "Quelles sont les dernières annonces d'Apple ?") et observe THÉRÈSE chercher sur le web avant de répondre.
 
@@ -309,7 +323,7 @@ THÉRÈSE peut chercher des informations sur le web pour répondre à tes questi
 
 ### 8. Transcription vocale (dictée)
 
-Dicte tes messages au lieu de les taper. Pour transcrire sur ton ordinateur, ouvre **Paramètres > Sécurité et confidentialité > Voix locale souveraine**. Active la voix locale, puis active **Utiliser la voix locale pour le micro**.
+Dicte tes messages au lieu de les taper. Pour transcrire sur ton ordinateur, ouvre **Paramètres > Sécurité et confidentialité > Voix locale souveraine**. Active la voix locale, puis active **Utiliser pour le micro**. Pour transcrire un fichier audio, ouvre **Outils > Voix et transcription** dans la barre de gauche.
 
 Pour utiliser plutôt Groq Whisper en ligne, renseigne ton code d’accès dans **Paramètres > Services > Transcription vocale**. [Console Groq](https://console.groq.com)
 
@@ -327,17 +341,18 @@ Dans le chat, **Ctrl + Maj + F8** démarre ou arrête la dictée locale. Relis l
 
 ### 9. Génération d'images
 
-THÉRÈSE génère des images via deux providers :
+THÉRÈSE génère des images via trois providers :
 
-| Provider | Modèle | Résolutions | Clé API |
-|----------|--------|-------------|---------|
-| **GPT Image 1.5** | gpt-image-1.5 | 1024x1024, 1536x1024, 1024x1536 | Clé OpenAI (séparée de celle du LLM) |
-| **Nano Banana Pro** | gemini-3-pro-image-preview | 1K, 2K, 4K | Clé Gemini (séparée de celle du LLM) |
+| Provider | Modèle | Formats | Clé API |
+|----------|--------|---------|---------|
+| **GPT Image 2** | gpt-image-2 | Carré, Paysage, Portrait | Clé OpenAI (séparée de celle du LLM) |
+| **Nano Banana 2** | gemini-3.1-flash-image-preview | Carré, Paysage, Portrait | Clé Gemini (séparée de celle du LLM) |
+| **Fal Flux Pro** | Flux Pro v1.1 | Carré, Paysage, Portrait | Clé Fal |
 
 **Comment tester** :
-1. Ouvre **Plus d’outils > Créer et produire > Images**.
-2. Choisis le service, décris l’image et confirme la génération.
-3. Télécharge le résultat.
+1. Dans la barre de gauche, ouvre **Outils > Images** : le **Studio Images** s’ouvre à droite.
+2. Décris l’image, choisis le moteur, le format et la qualité, clique sur **Préparer la génération**, puis sur **Confirmer et générer**.
+3. Dans l’historique, sélectionne l’image et clique sur **Enregistrer**.
 
 **Configuration**. Ouvre **Paramètres > Services > Génération d’images**. Les codes d’accès des images sont distincts de ceux du chat.
 
@@ -345,7 +360,7 @@ THÉRÈSE génère des images via deux providers :
 
 ### 10. Connecteurs
 
-Dans **Paramètres > Connecteurs**, retrouve **Fichiers**, **Outlook**, **Agenda** et **Odoo**. La fiche de chaque service indique son état et ouvre ses réglages. La fiche **Fichiers** indique le périmètre que Thérèse a vérifié auprès du processus actif. Le chemin reste lisible sur une fenêtre étroite.
+Dans la barre de gauche, ouvre **Rubriques > Connecteurs > Vue d’ensemble** (ou **Paramètres > Connecteurs**) pour retrouver **Fichiers**, **Outlook**, **Agenda** et **Odoo**. La fiche de chaque service indique son état et ouvre ses réglages. La fiche **Fichiers** indique le périmètre que Thérèse a vérifié auprès du processus actif. Le chemin reste lisible sur une fenêtre étroite.
 
 Si la fiche **Fichiers** indique **Accès indisponible**, ouvre ses détails et clique sur **Démarrer**. Le dossier autorisé réapparaît après vérification.
 
@@ -394,15 +409,15 @@ THÉRÈSE peut synchroniser tes données CRM depuis un Google Sheets.
 
 ### 12. Espace de travail
 
-Ouvre les modules depuis **Espace de travail**. Utilise **Retour** pour retrouver l’écran depuis lequel tu les as ouverts.
+**Mail**, **Agenda**, **Clients** et **Fichiers** s’ouvrent dans le volet, par les pictos du haut. **Tâches** et **Devis et factures** s’ouvrent depuis **Rubriques**, dans la barre de gauche. Utilise **Retour** pour retrouver l’écran depuis lequel tu as ouvert une page.
 
 | Panneau | Raccourci macOS | Raccourci Windows | Description |
 |---------|----------------|-------------------|-------------|
-| **Email** | `Cmd+E` | `Ctrl+E` | Gmail, Microsoft 365, Outlook.com et IMAP/SMTP |
-| **Agenda** | `Cmd+Shift+C` | `Ctrl+Shift+C` | Agenda local, Google Calendar, Microsoft 365, Outlook.com et CalDAV |
-| **Tâches** | `Cmd+T` | `Ctrl+T` | Kanban de tâches |
-| **Factures** | `Cmd+I` | `Ctrl+I` | Gestion de factures |
-| **CRM Pipeline** | `Cmd+P` | `Ctrl+P` | Vue pipeline CRM |
+| **Mail** (volet) | `Cmd+1` ou `Cmd+E` | `Ctrl+1` ou `Ctrl+E` | Gmail, Microsoft 365, Outlook.com et IMAP/SMTP |
+| **Agenda** (volet) | `Cmd+2` ou `Cmd+Shift+C` | `Ctrl+2` ou `Ctrl+Shift+C` | Agenda local, Google Calendar, Microsoft 365, Outlook.com et CalDAV |
+| **Clients** (volet) | `Cmd+3`, ou `Cmd+P` pour le Pipeline | `Ctrl+3`, ou `Ctrl+P` pour le Pipeline | Pipeline, Contacts, Activités et Pont Odoo |
+| **Tâches** (Rubriques) | `Cmd+T` | `Ctrl+T` | Kanban de tâches |
+| **Devis et factures** (Rubriques) | `Cmd+I` | `Ctrl+I` | Gestion des devis et factures |
 
 Les données de ces modules sont sauvegardées sur cet ordinateur.
 
@@ -410,11 +425,11 @@ Si une liste de **Tâches** est vide après un filtre, sélectionne **Réinitial
 
 Dans le composeur, **Joindre des fichiers** accepte jusqu’à 25 Mo au total. Le composeur affiche le poids des pièces, que tu peux conserver dans un brouillon. Dans un message reçu pris en charge, **Enregistrer** permet de récupérer chaque fichier joint.
 
-Pour répondre à un email avec l’IA, écris ou dicte ta consigne dans **Ce que je veux répondre**, puis lance la génération et relis le brouillon. La dictée est disponible quand la voix locale est active.
+Pour répondre à un mail avec l’IA, clique sur le picto **Mail** (`Ctrl+1`, `⌘1` sur Mac), ouvre le message, puis clique sur **Générer un brouillon de réponse**. Le modèle qui va rédiger s’affiche à côté du bouton. Dans **Ce que je veux répondre**, écris ou dicte les faits et le geste attendu, puis clique sur **Générer**. Relis et corrige le brouillon, puis clique sur **Utiliser** pour le reprendre dans l’onglet **Rédaction**. Vérifie le compte d’envoi et le destinataire avant de cliquer sur **Envoyer**, puis confirme l’envoi. La dictée est disponible quand la voix locale est active.
 
-Dans **Courrier**, ouvre **En attente**, puis **Paramètres du rappel**, pour activer le rendez-vous du matin et choisir l’heure locale et le délai après un envoi. THÉRÈSE distingue **Envoyés sans réponse** et **Reçus auxquels répondre**. Clique sur **Traité** pour retirer une ligne du suivi ou sur **Préparer la relance** pour relire le brouillon avant de confirmer l’envoi dans le composeur.
+Dans le volet **Mail**, ouvre **En attente**, puis **Paramètres du rappel**, pour activer le rendez-vous du matin et choisir l’heure locale et le délai après un envoi. THÉRÈSE distingue **Envoyés sans réponse** et **Reçus auxquels répondre**. Clique sur **Traité** pour retirer une ligne du suivi ou sur **Préparer la relance** pour relire le brouillon avant de confirmer l’envoi dans le composeur.
 
-Dans **Email**, ouvre un message et clique sur **Répondre**. Dans **Compte d’envoi**, choisis l’adresse du compte connecté qui doit répondre. Tu peux choisir un **Modèle de réponse** pour un devis, une demande d’informations ou un suivi de dossier. Clique sur **Insérer le modèle**, puis adapte le texte dans le brouillon. Clique sur **Envoyer**, relis l’adresse d’envoi, les destinataires et le message, puis clique sur **Confirmer et envoyer**. Avec **Répondre à tous**, vérifie aussi les personnes en copie.
+Dans le volet **Mail**, ouvre un message et clique sur **Répondre** : l’onglet **Rédaction** s’ouvre. Dans **Compte d’envoi**, choisis l’adresse du compte connecté qui doit répondre. Tu peux choisir un **Modèle de réponse** pour un devis, une demande d’informations ou un suivi de dossier. Clique sur **Insérer le modèle**, puis adapte le texte dans le brouillon. Clique sur **Envoyer**, relis l’adresse d’envoi, les destinataires et le message, puis clique sur **Confirmer et envoyer**. Avec **Répondre à tous**, vérifie aussi les personnes en copie.
 
 Si la connexion se coupe avant la confirmation d’un courriel, vérifie le dossier **Envoyés** et le résultat côté boîte avant de lancer un nouvel envoi. Un courriel peut avoir été remis même si sa copie IMAP dans **Envoyés** manque.
 
@@ -422,47 +437,47 @@ Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP conte
 
 Dans **Pièces jointes**, si le nom du fichier est réservé sous Windows, THÉRÈSE ajoute un tiret bas au nom proposé à l’enregistrement.
 
-Dans **Email**, ouvre **Suggestions de tri** et choisis les boîtes à comparer. Relis le motif et le compte d’envoi avant de valider la priorité ou de préparer une réponse. Attends la confirmation de la priorité avant de fermer les suggestions.
+Quand plusieurs boîtes sont connectées, ouvre **Suggestions de tri** dans le volet **Mail** et choisis les boîtes à comparer. Relis le motif et le compte d’envoi avant de valider la priorité ou de préparer une réponse. Attends la confirmation de la priorité avant de fermer les suggestions.
 
-Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Mémoire > Brouillons en cours** et choisis la ligne de la bonne boîte. Vérifie l’adresse du compte dans la confirmation avant d’envoyer. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
+Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Rubriques > Mémoire > Brouillons en cours** et choisis la ligne de la bonne boîte. Vérifie l’adresse du compte dans la confirmation avant d’envoyer. Lorsqu’un ancien courriel IMAP omet sa date d’envoi, THÉRÈSE affiche la date du serveur si elle est disponible.
 
-Quand tu reviens de la vue Email à la carte **Messages reçus**, la carte affiche la boîte que tu as sélectionnée.
+Quand tu reviens du volet **Mail** à la carte **Messages reçus**, la carte affiche la boîte que tu as sélectionnée.
 
-Dans **Email**, ouvre **Configurer un compte** ou **Ajouter un compte**, choisis **Microsoft 365 et Outlook.com**, saisis l’ID d’application Entra et autorise ton compte Microsoft dans le navigateur. Sélectionne ensuite ton adresse pour lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
+Pour brancher Outlook, ouvre dans la barre de gauche **Rubriques > Connecteurs > Connecter Outlook**, ou saisis Outlook dans **Rechercher** et choisis **Connecter Outlook**. Dans le volet **Mail**, **Configurer un compte** ou **Ajouter un compte**, puis **Microsoft 365 et Outlook.com**, mène au même réglage. Renseigne l’**ID d’application (client)** de l’inscription Entra, clique sur **Ouvrir la connexion Microsoft** et autorise ton compte Microsoft dans le navigateur. Dans THÉRÈSE, vérifie l’adresse sous **Compte connecté**, puis clique sur **Terminer** : le volet **Mail** s’ouvre. Tu peux alors lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
 
 Pour une boîte IMAP, demande par exemple dans le chat « Lis les e-mails dont le sujet contient le mot moulin ». Si ton serveur refuse une recherche avec des accents, essaie un terme sans accent ou demande à afficher les messages récents.
 
-Dans le manifeste Microsoft Graph de ton application Entra, ajoute l’URI affichée par THÉRÈSE dans `publicClient.redirectUris`. Utilise ensuite l’ID d’application (client) pour connecter ou reconnecter Outlook. Si le compte Microsoft 365 de ton entreprise est géré par une autre personne, demande-lui cet identifiant.
+Dans l’inscription de ton application Entra, ouvre **Manifeste** et, au format Microsoft Graph, ajoute l’adresse de retour affichée par THÉRÈSE (`http://127.0.0.1:17293/api/email/microsoft/callback`) à la liste `publicClient.redirectUris`. Les autorisations déléguées demandées sont `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite` et `offline_access`, sans secret client. Utilise ensuite l’ID d’application (client) pour connecter ou reconnecter Outlook. Si le compte Microsoft 365 de ton entreprise est géré par une autre personne, demande-lui cet identifiant.
 
 Si **Charger la suite** apparaît pendant une recherche Outlook, utilise cette commande pour parcourir les résultats suivants. En volet étroit, l’objet et les adresses continuent sur plusieurs lignes dans Outlook et IMAP.
 
-Si une mise à la corbeille est refusée, le message reste dans la boîte. Pour un compte Gmail expiré, **Email** propose de reconnecter le compte concerné. Si THÉRÈSE attend l’accès au trousseau, autorise-le dans ton système, puis relance le moteur local ou réessaie l’ajout de ton compte IMAP.
+Si une mise à la corbeille est refusée, le message reste dans la boîte. Pour un compte Gmail expiré, le volet **Mail** propose de reconnecter le compte concerné. Si THÉRÈSE attend l’accès au trousseau, autorise-le dans ton système, puis relance le moteur local ou réessaie l’ajout de ton compte IMAP.
 
-Dans **Email**, ouvre un message contenant une invitation iCalendar (.ics). Dans **Pièces jointes**, clique sur **Voir l’invitation**. Vérifie le rendez-vous et ses horaires, choisis dans **Agenda local** si plusieurs agendas sont proposés, puis clique sur **Ajouter à l’agenda**. En l’absence d’agenda local, l’ajout crée **Mon calendrier**. Si tu ajoutes de nouveau la même invitation au même agenda, THÉRÈSE te signale que le rendez-vous y figure déjà. Elle affiche un message si l’agenda local ne peut pas conserver les horaires, par exemple pour une série horaire dans un autre fuseau que celui de Paris.
+Dans le volet **Mail**, ouvre un message contenant une invitation iCalendar (.ics). Dans **Pièces jointes**, clique sur **Voir l’invitation**. Vérifie le rendez-vous et ses horaires, choisis dans **Agenda local** si plusieurs agendas sont proposés, puis clique sur **Ajouter à l’agenda**. En l’absence d’agenda local, l’ajout crée **Mon calendrier**. Si tu ajoutes de nouveau la même invitation au même agenda, THÉRÈSE te signale que le rendez-vous y figure déjà. Elle affiche un message si l’agenda local ne peut pas conserver les horaires, par exemple pour une série horaire dans un autre fuseau que celui de Paris.
 
-Dans **Agenda**, sélectionne ton adresse Microsoft 365 ou Outlook.com pour consulter les calendriers et gérer les rendez-vous ponctuels. Pour modifier une série, ouvre Outlook.
+Dans le volet **Agenda** (picto **Agenda**, `Ctrl+2` ou `⌘2` sur Mac), sélectionne ton adresse Microsoft 365 ou Outlook.com dans **Compte de l’agenda** si ce menu apparaît, puis ton calendrier dans **Agenda affiché**, pour consulter les calendriers et gérer les rendez-vous ponctuels. Pour modifier une série, ouvre Outlook.
 
-Dans **Agenda**, active **Échéances et relances** pour les voir avec tes rendez-vous. Ouvre une entrée pour retrouver sa tâche, sa relance ou sa fiche d’origine.
+Dans le volet **Agenda**, active **Échéances et relances** pour les voir avec tes rendez-vous. Ouvre une entrée pour retrouver sa tâche, sa relance ou sa fiche d’origine.
 
 Si Outlook demande une reconnexion, le sélecteur d’Agenda te donne toujours accès aux calendriers locaux et CalDAV.
 
 Si Google Calendar demande une reconnexion, suis la demande du compte concerné. Les erreurs des calendriers locaux, CalDAV et Outlook gardent leur propre message.
 
-Dans **Connecteurs**, ouvre **Configurer l’agenda** avec Entrée ou Espace. Le lecteur d’écran annonce l’état du volet, et Tab accède aux réglages quand il est ouvert.
+Dans **Paramètres > Connecteurs**, ouvre **Configurer l’agenda** avec Entrée ou Espace. Le lecteur d’écran annonce l’état du volet, et Tab accède aux réglages quand il est ouvert.
 
 Dans la fiche **Agenda** de Connecteurs, **Tester la connexion** vérifie les paramètres CalDAV saisis. **Enregistrer** relance la découverte et indique combien de calendriers ont été importés ou le motif du refus. Pendant l’attente, tu peux continuer avec Tab. Les calendriers enregistrés apparaissent dans la fiche après la relecture du profil. Si l’Agenda affiche des rendez-vous conservés après un refus CalDAV ou signale une erreur de lecture ou de synchronisation, choisis **Brancher un agenda** pour vérifier les réglages, puis **Réessayer**.
 
 Dans **Mon calendrier**, tu peux renommer un rendez-vous importé avec une seule heure. Vérifie le titre et l’horaire conservé dans l’aperçu, puis confirme.
 
-Dans **Pipeline > Pont Odoo**, renseigne l’adresse HTTPS de ton serveur Odoo 19 avec accès à l’API externe, ta clé API et la base si nécessaire. Clique sur **Rechercher dans Odoo**, sélectionne le client, puis clique sur **Consulter la fiche Odoo**. La fiche est en lecture seule. Elle affiche les coordonnées et, si Odoo les a renseignés, l’entreprise, la fonction, la référence et l’adresse postale.
+Dans la barre de gauche, ouvre **Rubriques > Connecteurs > Connecter Odoo**, ou saisis Odoo dans **Rechercher** et choisis **Connecter Odoo** : THÉRÈSE ouvre le volet **Clients** sur l’onglet **Pont Odoo**. Renseigne l’adresse HTTPS de ton serveur Odoo 19 avec accès à l’API externe, ta clé API et la base si nécessaire. Saisis le nom ou l’adresse mail du client, clique sur **Rechercher dans Odoo**, sélectionne la fiche, puis clique sur **Consulter la fiche Odoo**. La fiche est en lecture seule. Elle affiche les coordonnées et, si Odoo les a renseignés, l’entreprise, la fonction, la référence et l’adresse postale.
 
 Si la recherche échoue, vérifie l’adresse du serveur, le nom de la base et la version d’Odoo avec ton administrateur.
 
 Quand le bouton **Rechercher dans Odoo** a le focus, appuie sur **Tab** pour atteindre le premier résultat dès qu’il est affiché.
 
-Pour ajouter une note ou une opportunité, choisis le type dans **Écriture à préparer**, saisis le texte, puis clique sur **Relire avant envoi**. Vérifie le serveur, le client et le contenu avant de cliquer sur **Confirmer l’envoi à Odoo**. Odoo peut notifier les abonnés internes de la fiche quand tu ajoutes une note.
+Pour ajouter une note ou une opportunité, choisis le type dans **Écriture à préparer**, saisis le texte, puis clique sur **Relire avant envoi**. Vérifie le serveur, la base, le client et le texte. Clique sur **Annuler l’envoi** pour revenir au brouillon ou sur **Confirmer l’envoi à Odoo**. Une fois l’écriture enregistrée, THÉRÈSE affiche son numéro. Odoo peut notifier les abonnés internes de la fiche quand tu ajoutes une note.
 
-**Générer un devis en PDF**. Ouvre **Devis et factures**, enregistre ton
+**Générer un devis en PDF**. Ouvre **Rubriques > Devis et factures**, enregistre ton
 brouillon, puis repère le bouton **PDF** sur sa ligne. Les mentions manquantes
 s’affichent près du bouton. Complète celles de l’émetteur dans
 **Paramètres > Profil** et celles du destinataire dans le brouillon.
@@ -477,14 +492,14 @@ En fenêtre étroite, l’état du moteur local peut s’afficher sous le logo T
 
 - **Créer un dossier sur le Bureau** ouvre la conversation. Donne le nom et sélectionne le Bureau dans la liste si Thérèse te le demande. Vérifie ensuite le chemin présenté dans le fil, puis confirme la création. Au clavier, appuie sur Tab pour atteindre **Créer**, puis sur Entrée pour confirmer. Thérèse montre le dossier après l’avoir vérifié.
 - Si le nom existe déjà, donne un autre nom dans le même fil et vérifie le nouveau chemin avant de confirmer. Après avoir annulé le sélecteur au clavier, appuie de nouveau sur Entrée pour rouvrir **Choisir le dossier**.
-- **Ta journée** rassemble les rendez-vous et les éléments qui demandent ton attention, comme les factures en retard, les relances et les tâches urgentes. Clique sur une ligne pour ouvrir l’élément correspondant. Le raccourci **Agenda** ouvre le calendrier si ce module est affiché.
+- **Ta journée** rassemble les rendez-vous et les éléments qui demandent ton attention, comme les factures en retard, les relances et les tâches urgentes. Clique sur une ligne pour ouvrir l’élément correspondant. Le bouton **Ouvrir Agenda** ouvre le volet **Agenda** si ce module est affiché.
 - **Mise en route** affiche les étapes restantes. Si la messagerie reste à brancher, l’accueil peut proposer sa configuration séparément.
-- Dans **Conversations**, recherche un mot ou une phrase enregistrés, même si le fil est fermé. Un texte en cours se retrouve sous **Brouillon en attente**. Le premier envoi continue dans ce même fil.
-- Dans **Accessibilité et affichage**, active **Réduire les animations** pour ouvrir et fermer directement le tiroir Conversations.
+- Dans le tiroir des conversations (**Tout voir** dans la barre de gauche, ou `Ctrl+B`), recherche un mot ou une phrase enregistrés, même si le fil est fermé. Un texte en cours se retrouve sous **Brouillon en attente**. Le premier envoi continue dans ce même fil.
+- Dans **Paramètres > Accessibilité et affichage**, active **Réduire les animations** pour ouvrir et fermer directement le tiroir Conversations.
 
 Dans **Paramètres > Accessibilité et affichage > Modules affichés**, choisis les modules de l’accueil ou le préréglage **Technico-commercial**. **Rechercher** ouvre aussi les modules masqués.
 
-**Comment tester** : ouvre la palette de commandes (`Cmd+K` / `Ctrl+K`) et choisis **Accueil**. Vérifie que tes rendez-vous du jour et tes tâches urgentes remontent bien.
+**Comment tester** : clique sur **Accueil** en haut de la barre de gauche, ou ouvre **Rechercher** (`Cmd+K` / `Ctrl+K`) et choisis **Accueil**. Vérifie que tes rendez-vous du jour et tes tâches urgentes remontent bien.
 
 ---
 
@@ -494,21 +509,21 @@ Tes projets s'affichent en plein écran, en colonnes par statut (kanban).
 
 - Visualise l'avancement de tous tes projets d'un coup d'oeil
 - Clique sur une carte pour consulter ou modifier le projet
-- Ouvre aussi les projets depuis la barre latérale.
+- Ouvre aussi les projets depuis la barre de gauche, **Rubriques > Projets**.
 
-**Comment tester** : palette de commandes (`Cmd+K` / `Ctrl+K`) -> **Ouvrir les Projets**.
+**Comment tester** : ouvre **Rechercher** (`Cmd+K` / `Ctrl+K`) et choisis **Ouvrir les Projets**.
 
 ---
 
 ### 15. L'Atelier (agents IA embarqués)
 
-L'Atelier est un panneau coulissant où tu délègues des tâches à des agents IA, sans quitter THÉRÈSE.
+L'Atelier est un panneau qui s’ouvre à droite, à la place du volet, où tu délègues des tâches à des agents IA, sans quitter THÉRÈSE.
 
 - **Chat avec Katia** : décris ta tâche en langage naturel (recherche, rédaction, analyse...), Katia la traite et te répond dans un fil dédié. Tu vois quand elle réfléchit et tu peux relancer la conversation.
 - **Catalogue d'agents métier** : Chercheur Web, Rédacteur, Analyste, Planificateur, Codeur, Créatif. Chacun est préconfiguré pour un type de mission.
 - **Missions et revue de code** : pour les profils techniques, l'Atelier propose aussi un suivi de mission étape par étape et un panneau de revue de code.
 
-Après avoir enregistré les réglages **Agents**, vérifie le dépôt et les modèles actualisés avant de confirmer ta mission Atelier. Dans l’historique d’**Améliorer THÉRÈSE**, choisis **Terminer la mission** dans les actions d’une mission à valider pour clôturer la revue et conserver les changements sur leur branche.
+Après avoir enregistré les réglages de **Paramètres > Agents** (Mode Contributeur), vérifie le dépôt et les modèles actualisés avant de confirmer ta mission Atelier. Dans l’historique d’**Améliorer THÉRÈSE** (**Outils > Améliorer THÉRÈSE** dans la barre de gauche), choisis **Terminer la mission** dans les actions d’une mission à valider pour clôturer la revue et conserver les changements sur leur branche.
 
 **Comment tester** :
 1. Appuie sur `Cmd+Shift+A` / `Ctrl+Shift+A` pour ouvrir l'Atelier (ou `Cmd+Shift+K` pour lancer directement une tâche avec Katia)
@@ -536,7 +551,7 @@ Depuis l’accueil, Tab puis Entrée mène directement au contenu principal. Dan
 
 Le lecteur d’écran peut annoncer l’offre automatique depuis l’accueil et le résultat d’une vérification dans **À propos et mise à jour**. Si un contrôle retire une offre pendant que tu la parcours au clavier, le focus suit **THÉRÈSE est à jour**. Tab permet de poursuivre dans le bandeau. Dans **À propos et mise à jour**, Maj+Tab revient à **Vérifier les mises à jour**. Si le résultat propose une nouvelle action, appuie sur Tab pour l’atteindre.
 
-![À propos avec le numéro 0.85.0 et la phase Bêta](guide-0.85/a-propos.png)
+![À propos avec le numéro 0.90.1 et la phase Bêta](guide-0.90.1/a-propos.png)
 
 ---
 
@@ -558,7 +573,8 @@ Le lecteur d’écran peut annoncer l’offre automatique depuis l’accueil et 
 | `Cmd+K` | `Ctrl+K` | Rechercher une commande, une capacité ou une donnée |
 | `Cmd+/` | `Ctrl+/` | Afficher les raccourcis clavier |
 | `Cmd+B` | `Ctrl+B` | Liste des conversations |
-| `Cmd+M` | `Ctrl+M` | Contacts |
+| `Cmd+Shift+S` | `Ctrl+Shift+S` | Replier ou déplier la barre de gauche |
+| `Cmd+M` | `Ctrl+M` | Clients, onglet Contacts |
 | `Cmd+,` | `Ctrl+,` | Paramètres |
 | `Échap` | `Échap` | Fermer le panneau actif |
 
@@ -566,11 +582,22 @@ Le lecteur d’écran peut annoncer l’offre automatique depuis l’accueil et 
 
 | Raccourci macOS | Raccourci Windows | Action |
 |----------------|-------------------|--------|
-| `Cmd+D` | `Ctrl+D` | Board de décision |
-| `Cmd+E` | `Ctrl+E` | Email |
+| `Cmd+D` | `Ctrl+D` | Décision |
+| `Cmd+E` | `Ctrl+E` | Mail |
 | `Cmd+T` | `Ctrl+T` | Tâches (Kanban) |
 | `Cmd+I` | `Ctrl+I` | Devis et factures |
-| `Cmd+P` | `Ctrl+P` | Pipeline |
+| `Cmd+P` | `Ctrl+P` | Clients, onglet Pipeline |
+
+### Volet de droite
+
+| Raccourci macOS | Raccourci Windows | Action |
+|----------------|-------------------|--------|
+| `Cmd+1` | `Ctrl+1` | Mail dans le volet |
+| `Cmd+2` | `Ctrl+2` | Agenda dans le volet |
+| `Cmd+3` | `Ctrl+3` | Clients dans le volet |
+| `Cmd+4` | `Ctrl+4` | Décision dans le volet |
+| `Cmd+5` | `Ctrl+5` | Fichiers dans le volet |
+| `Cmd+Shift+Entrée` | `Ctrl+Shift+Entrée` | Agrandir ou réduire le volet |
 
 ### Outils
 
@@ -604,7 +631,7 @@ Après une restauration interrompue, THÉRÈSE essaie de remettre ensemble la ba
   d'une version >= 0.23, ta base de données est chiffrée (SQLCipher). Une version
   antérieure de THÉRÈSE ne peut plus la lire (erreur « file is not a database ») :
   ne réinstalle pas une version plus ancienne après ce premier lancement. Tes
-  sauvegardes (**Paramètres > Avancé > Stockage des données** en mode Contributeur) contiennent tout ce qu'il faut pour restaurer,
+  sauvegardes (**Paramètres > Sécurité et confidentialité > Export et sauvegardes**) contiennent tout ce qu'il faut pour restaurer,
   y compris la clé de chiffrement - protège ces fichiers comme la base elle-même.
 - **Pas de notifications push** : les notifications ne sont pas encore implémentées.
 - **La compilation nécessite Xcode CLI tools (macOS)** : installe-les avec `xcode-select --install` avant de compiler. Sur Windows, il faut Visual Studio Build Tools.
@@ -612,7 +639,7 @@ Après une restauration interrompue, THÉRÈSE essaie de remettre ensemble la ba
 ### Fonctionnalités
 
 - **Email Gmail - deux approches** :
-  1. **Simple (recommandée)** : « SMTP / IMAP classique » dans l'assistant email, preset
+  1. **Simple (recommandée)** : « SMTP / IMAP classique » dans l'assistant de connexion du volet **Mail**, preset
      Gmail, avec un **mot de passe d'application** Google (myaccount.google.com/apppasswords,
      validation en 2 étapes requise sur le compte). Cette connexion ne demande pas de projet Google Cloud. Le mot de passe est chiffré localement.
   2. **Avancée (OAuth)** : accès API Gmail complet, mais demande de créer ses propres
@@ -712,16 +739,16 @@ Si possible, fais une capture d'écran de l'erreur (sur Mac : `Cmd+Shift+4`, sur
 R : Tout est local dans `~/.therese/` (base SQLite, embeddings Qdrant, images générées, backups).
 
 **Q : Mes conversations sont-elles envoyées quelque part ?**
-R · Pour répondre, le chat transmet le contexte nécessaire au service d’IA choisi. Ouvre **Contrôle des données** pour voir quel service répond et quels éléments peuvent accompagner ta demande. Un modèle Ollama local traite le texte sur ton ordinateur. Les modèles Ollama Cloud, la recherche web, la messagerie et l’agenda utilisent leurs services en ligne lorsqu’ils sont sollicités.
+R · Pour répondre, le chat transmet le contexte nécessaire au service d’IA choisi. Ouvre **Contrôle des données**, en bas de la barre de gauche, pour voir quel service répond et quels éléments peuvent accompagner ta demande. Un modèle Ollama local traite le texte sur ton ordinateur. Les modèles Ollama Cloud, la recherche web, la messagerie et l’agenda utilisent leurs services en ligne lorsqu’ils sont sollicités.
 
 **Q : Comment changer de service IA ?**
 R · Dans **Paramètres > Service d’IA**, sélectionne un autre service et renseigne ton code d’accès (clé API).
 
 **Q : Comment exporter mes données ?**
-Dans **Paramètres > Sécurité et confidentialité**, choisis **Exporter toutes mes données** pour l’export RGPD. Pour une conversation seule, ouvre son menu dans le tiroir des conversations et utilise **Exporter**.
+Dans **Paramètres > Sécurité et confidentialité**, choisis **Exporter toutes mes données** pour l’export RGPD. Pour une conversation seule, ouvre son menu dans la barre de gauche ou dans le tiroir des conversations et choisis **Exporter en Markdown** ou **Exporter en Word**.
 
 **Q : Le board de décision utilise plusieurs LLMs en même temps ?**
-En mode cloud, chaque conseiller interroge le fournisseur indiqué dans le Board et les cinq services doivent être disponibles. Le mode souverain utilise un modèle Ollama local.
+En mode cloud, chaque conseiller interroge le fournisseur affiché sous **Qui reçoit la question**. Une seule clé d’IA suffit : un conseiller sans sa clé habituelle en prend une parmi les tiennes, et tu peux changer chaque choix. Le mode souverain utilise un modèle Ollama local.
 
 **Q : Comment mettre à jour THÉRÈSE ?**
 R · Lance la vérification dans **Paramètres > À propos et mise à jour** ou suis le bandeau de mise à jour. L’installeur reste disponible sur la [page de téléchargement bêta](https://synoptia.fr/therese/beta/).

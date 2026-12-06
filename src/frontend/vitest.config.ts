@@ -13,7 +13,7 @@ export default defineConfig({
         searchForWorkspaceRoot(__dirname),
         guide,
         `${guide}?raw`,
-        resolve(__dirname, '../../docs/guide-0.85'),
+        resolve(__dirname, '../../docs/guide-0.90.1'),
       ],
     },
   },
