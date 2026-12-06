@@ -19,6 +19,8 @@ import type { LucideIcon, LucideProps } from 'lucide-react';
 // Ré-export voulu : ce module sert de point d'entrée unique des icônes.
 // eslint-disable-next-line react-refresh/only-export-components
 export * from 'lucide-react';
+// Signes au trait gardés à côté de leur picto, pour un état « vide » (étoile non marquée).
+export { Star as StarTrait } from 'lucide-react';
 
 function picto(nom: string): LucideIcon {
   function Picto(props: LucideProps) {
@@ -45,7 +47,6 @@ function picto(nom: string): LucideIcon {
 
 export const Mail = picto('Mail');
 export const MailOpen = picto('MailOpen');
-export const Send = picto('Send');
 export const Inbox = picto('Inbox');
 export const MessageSquare = picto('MessageSquare');
 export const MessageCircle = picto('MessageCircle');
@@ -139,7 +140,6 @@ export const Lightbulb = picto('Lightbulb');
 export const Wand2 = picto('Wand2');
 export const Zap = picto('Zap');
 export const Workflow = picto('Workflow');
-export const GitBranch = picto('GitBranch');
 export const Radar = picto('Radar');
 export const Gauge = picto('Gauge');
 export const Activity = picto('Activity');

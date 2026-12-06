@@ -9,7 +9,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { CharacterPortrait } from '../prototype/DecisionMissionPrototype';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, Brain, GitBranch, ChevronLeft, Plus, Trash2, ArrowRightLeft, BookOpen, type LucideIcon } from '../../lib/icones';
+import { Sparkles, Brain, CalendarClock, ChevronLeft, Plus, Trash2, ArrowRightLeft, BookOpen, type LucideIcon } from '../../lib/icones';
 import { useCommandsStore } from '../../stores/commandsStore';
 import { CommandExecutor } from './CommandExecutor';
 import { CommandCard } from './CommandCard';
@@ -50,7 +50,7 @@ const CATEGORY_BLOCKS: Array<{
   },
   {
     id: 'organisation',
-    icon: GitBranch,
+    icon: CalendarClock,
     title: 'Organiser',
     description: 'Planifier et automatiser',
     question: 'Que veux-tu organiser ?',

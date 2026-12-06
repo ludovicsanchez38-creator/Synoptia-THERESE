@@ -7,7 +7,7 @@ import {
   CheckCircle2,
   ChevronRight,
   ExternalLink,
-  Gavel,
+  Scale,
   Globe,
   History,
   Play,
@@ -210,7 +210,7 @@ export function BoardHistoryCard({
     >
       <CarteTete
         idTitre={idTitre}
-        icone={<Gavel className={ICONE} />}
+        icone={<Scale className={ICONE} />}
         titre={titre}
         meta={resource.status === 'ready'
           ? libelleDecisionsChargees(resource.data.decisions.length)
@@ -408,7 +408,7 @@ function TeteDeSynthese() {
         aria-hidden="true"
         className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-tint text-accent"
       >
-        <Gavel className={ICONE} />
+        <Scale className={ICONE} />
       </span>
       <div className="min-w-0 flex-1">
         <h3>Synthèse</h3>
@@ -1053,7 +1053,7 @@ function NewBoardForm({
       {!confirmationSnapshot && (
         <div className="flex justify-end">
           <Button variant="primary" size="md" className="gap-1.5" onClick={() => void requestConfirmation()}>
-            <Gavel className={ICONE} />Préparer la délibération
+            <Scale className={ICONE} />Préparer la délibération
           </Button>
         </div>
       )}

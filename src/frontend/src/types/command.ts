@@ -82,7 +82,7 @@ export interface GenerateTemplateResponse {
 export const COMMAND_CATEGORIES = [
   { id: 'production', label: 'Produire', icon: 'Sparkles' },
   { id: 'analyse', label: 'Comprendre', icon: 'Brain' },
-  { id: 'organisation', label: 'Organiser', icon: 'GitBranch' },
+  { id: 'organisation', label: 'Organiser', icon: 'CalendarClock' },
 ] as const;
 
 export type CommandCategory = typeof COMMAND_CATEGORIES[number]['id'];

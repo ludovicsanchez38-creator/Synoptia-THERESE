@@ -13,7 +13,7 @@
  * pas leur nombre — mais l'établi n'est pas une étagère : toute action
  * ajoutée ici doit être un geste qu'on refait, pas une capacité de plus.
  */
-import { Calendar, Gavel, Mail, Receipt, Users, type LucideIcon } from './icones';
+import { Calendar, Mail, Receipt, Scale, Users, type LucideIcon } from './icones';
 
 export type IdEtabli = 'email' | 'memory' | 'meeting' | 'invoice' | 'board';
 
@@ -61,7 +61,7 @@ export const ICONES_ETABLI: Record<IdEtabli, LucideIcon> = {
   memory: Users,
   meeting: Calendar,
   invoice: Receipt,
-  board: Gavel,
+  board: Scale,
 };
 
 /** Le placeholder INACTIF partagé des deux composeurs (chat + coque). */

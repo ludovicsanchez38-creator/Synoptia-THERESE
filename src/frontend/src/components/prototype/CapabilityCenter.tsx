@@ -14,6 +14,7 @@ import {
   FileText,
   Gauge,
   Gavel,
+  Presentation,
   Globe,
   HardDrive,
   Image,
@@ -108,7 +109,7 @@ export const capabilityGroups: CapabilityGroup[] = [
     id: 'decide',
     title: 'Comprendre et décider',
     description: 'Chercher, vérifier, comparer et éclairer une décision importante.',
-    icon: Gavel,
+    icon: Scale,
   },
   {
     id: 'automate',
@@ -227,7 +228,7 @@ export const capabilities: CapabilityItem[] = [
     prompt: 'Aide-moi à construire un document structuré à partir de mes sources.', destination: { kind: 'view', view: 'documents' },
   },
   {
-    id: 'office', group: 'create', title: 'Word, PowerPoint et Excel', icon: Database,
+    id: 'office', group: 'create', title: 'Word, PowerPoint et Excel', icon: Presentation,
     description: 'Produire directement un fichier Office exploitable dans le format adapté.',
     features: ['DOCX', 'PPTX', 'XLSX'], keywords: ['word', 'powerpoint', 'excel', 'office'],
     prompt: 'Produis le livrable Office adapté à mon besoin et montre-moi un aperçu.', destination: { kind: 'action', action: 'guided.open' },
@@ -264,7 +265,7 @@ export const capabilities: CapabilityItem[] = [
     prompt: 'Analyse mes fichiers locaux sur ce sujet et relie les informations utiles.', destination: { kind: 'view', view: 'files' },
   },
   {
-    id: 'decision-board', group: 'decide', title: 'Décision', icon: Gavel, scenario: 'board',
+    id: 'decision-board', group: 'decide', title: 'Décision', icon: Scale, scenario: 'board',
     description: 'Faire confronter cinq regards avant de prendre une décision importante.',
     features: ['5 conseillers', 'Consensus', 'Divergences'], keywords: ['board', 'décision', 'conseillers'],
     prompt: 'Convoque le Board pour analyser cette décision et expliciter les divergences.',
@@ -276,7 +277,7 @@ export const capabilities: CapabilityItem[] = [
     prompt: 'Calcule la rentabilité de cette option et explique les hypothèses.', destination: { kind: 'calculator' },
   },
   {
-    id: 'legal', group: 'decide', title: 'Références juridiques', icon: Scale,
+    id: 'legal', group: 'decide', title: 'Références juridiques', icon: Gavel,
     description: 'Mobiliser le corpus vérifié et signaler clairement les points à confirmer.',
     features: ['Corpus juridique', 'Références vérifiées', 'Relecture humaine'], keywords: ['juridique', 'loi', 'clause'],
     prompt: 'Analyse ce point juridique avec des références vérifiables et signale les incertitudes.', destination: { kind: 'prompt' },

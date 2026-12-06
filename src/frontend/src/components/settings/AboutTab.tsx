@@ -247,9 +247,8 @@ export function AboutTab() {
       {/* Version actuelle */}
       <Carte as="section" className="p-5">
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 rounded-sm bg-accent-fill border-[1.5px] border-[var(--btn-ink)] flex items-center justify-center">
-            <span className="text-lg font-bold text-accent-ink">T</span>
-          </div>
+          {/* 0.90.1 (persona, point 8) : l'icône de l'application remplace l'ancien « T ». */}
+          <img src="/therese-icone.png" alt="" width={40} height={40} className="h-10 w-10 shrink-0" draggable={false} />
           <div>
             <h3 className="text-lg font-semibold text-text">THÉRÈSE</h3>
             <p className="text-sm text-text-muted">L'assistante souveraine des entrepreneurs français</p>

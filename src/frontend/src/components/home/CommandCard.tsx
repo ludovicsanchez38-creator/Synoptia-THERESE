@@ -10,7 +10,7 @@ import {
   Mail, Linkedin, FileText, Presentation, FileSpreadsheet,
   Globe, TrendingUp, Bot, Lightbulb, CheckCircle,
   Calendar, FolderKanban, CalendarDays, Target, Workflow,
-  ImagePlus, Zap, Plus, Sparkles, Brain, GitBranch,
+  ImagePlus, Zap, Plus, Sparkles, Brain, GitBranch, CalendarClock,
   UserPlus, FolderPlus, Search, ListTodo, Mic,
   type LucideIcon,
 } from '../../lib/icones';
@@ -22,7 +22,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   Mail, Linkedin, FileText, Presentation, FileSpreadsheet,
   Globe, TrendingUp, Bot, Lightbulb, CheckCircle,
   Calendar, FolderKanban, CalendarDays, Target, Workflow,
-  ImagePlus, Zap, Plus, Sparkles, Brain, GitBranch,
+  ImagePlus, Zap, Plus, Sparkles, Brain, GitBranch, CalendarClock,
   UserPlus, FolderPlus, Search, ListTodo, Mic,
 };
 

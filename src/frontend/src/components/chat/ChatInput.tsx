@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
   type ChangeEvent,
 } from 'react';
-import { AlertCircle, Send, Square, Paperclip, X, Cpu, Search, Settings } from '../../lib/icones';
+import { AlertCircle, ArrowUp, Square, Paperclip, X, Cpu, Globe, Settings } from '../../lib/icones';
 import { useActionsStore } from '../../stores/actionsStore';
 import { AnimatePresence, motion } from 'framer-motion';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -1870,7 +1870,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             title="Recherche approfondie (multi-sources)"
             aria-label="Lancer une recherche approfondie"
           >
-            <Search className="w-4 h-4" />
+            <Globe className="w-4 h-4" aria-hidden="true" />
           </Button>
         )}
         <Button
@@ -1883,7 +1883,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           title={isStreaming ? 'Envoyer en file d\'attente' : 'Envoyer (↵)'}
           aria-label={isStreaming ? 'Mettre le message en file d’attente' : 'Envoyer le message'}
         >
-          <Send className="w-4 h-4" />
+          <ArrowUp className="w-4 h-4" aria-hidden="true" />
         </Button>
       </div>
 

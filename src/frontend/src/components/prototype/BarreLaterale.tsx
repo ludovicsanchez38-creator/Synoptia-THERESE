@@ -40,6 +40,7 @@ import {
   ShieldCheck,
   Trash2,
   User,
+  Wrench,
 } from '../../lib/icones';
 import { useChatStore, type Conversation } from '../../stores/chatStore';
 import { trierLesFils, updatedLabel } from '../../lib/filsDeLaBarre';
@@ -524,7 +525,7 @@ export function BarreLaterale({
         {/* Q10 de Ludo (05/12) : les rubriques sont repliées par défaut, comme Outils. */}
         {/* Q6 des personas (05/12) : dépliées au premier lancement seulement. */}
         <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} ouvertParDefaut={rubriquesOuvertesAuLancement} />
-        <Groupe id="outils" libelle="Outils" icone={outils[0]?.icone ?? null} entrees={outils} repliee={repliee} />
+        <Groupe id="outils" libelle="Outils" icone={<Wrench className={ICONE_DE_BARRE} />} entrees={outils} repliee={repliee} />
 
         {repliee ? (
           <div className="mt-2 flex flex-col items-center gap-0.5 border-t border-border pt-2">

@@ -84,17 +84,20 @@ export function WelcomeStep({ onNext }: WelcomeStepProps) {
         ))}
       </motion.div>
 
-      {/* CTA */}
-                    <Aide />
-      <Button
-        variant="primary"
-        size="lg"
-        onClick={onNext}
-        data-testid="onboarding-next-btn"
-        className="px-8"
-      >
-        Commencer la configuration
-      </Button>
+      {/* CTA. 0.90.1 (persona, point 9) : collé au bas de la zone qui défile,
+          le bouton reste visible quand la fenêtre est basse (800 px et moins). */}
+      <div className="sticky bottom-0 z-10 -mb-5 flex w-full flex-col items-center gap-2 bg-surface pb-5 pt-3 sm:-mb-6 sm:pb-6">
+        <Aide />
+        <Button
+          variant="primary"
+          size="lg"
+          onClick={onNext}
+          data-testid="onboarding-next-btn"
+          className="px-8"
+        >
+          Commencer la configuration
+        </Button>
+      </div>
     </motion.div>
   );
 }

@@ -646,3 +646,13 @@ html[data-reduce-motion="true"] *::after {
     border-radius: var(--radius-sm);
   }
 }
+
+/* 0.90.1 (persona, point 7) : la bulle des boutons du haut ne compte pas dans
+   leur nom accessible, sinon un lecteur d'écran lit « Mail Mail · Ctrl+1 ».
+   Le texte alternatif vide (« / "" ») l'en retire ; un moteur qui ne le
+   comprend pas garde la première déclaration et affiche la bulle quand même.
+   Hors couche : la règle passe devant le `content` des utilitaires `after:`. */
+[data-bulle]::after {
+  content: attr(data-bulle);
+  content: attr(data-bulle) / "";
+}

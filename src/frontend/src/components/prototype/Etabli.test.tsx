@@ -198,8 +198,8 @@ describe('La palette de commandes', () => {
       b.textContent?.startsWith('Décider'),
     );
     expect(option, 'l’option « Décider » est absente de la palette').toBeTruthy();
-    // 0.90.1 : le marteau est un picto BD (`lib/icones`), plus un SVG lucide.
-    expect(option!.querySelector('[data-picto]')?.getAttribute('data-picto')).toBe('Gavel');
+    // 0.90.1 : Décision porte la balance partout (persona, point 3), en picto BD (`lib/icones`).
+    expect(option!.querySelector('[data-picto]')?.getAttribute('data-picto')).toBe('Scale');
   });
 
   /**

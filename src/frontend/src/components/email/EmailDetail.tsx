@@ -20,6 +20,7 @@ import {
   Archive,
   ChevronUp,
   ChevronDown,
+  StarTrait,
 } from '../../lib/icones';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
@@ -403,9 +404,11 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
               onClick={toggleStar}
               aria-label={message.is_starred ? 'Retirer l’étoile' : 'Marquer d’une étoile'}
             >
-              <Star
-                className={`w-4 h-4 ${message.is_starred ? 'fill-yellow-400 text-warning' : ''}`}
-              />
+              {message.is_starred ? (
+                <Star className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <StarTrait className="w-4 h-4" aria-hidden="true" />
+              )}
             </Button>
             <Button
               variant="ghost"
