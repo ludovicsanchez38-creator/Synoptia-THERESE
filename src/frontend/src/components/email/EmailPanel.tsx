@@ -26,7 +26,7 @@ import {
   LogOut,
   FileText,
   PenLine,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { open } from '@tauri-apps/plugin-shell';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';

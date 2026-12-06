@@ -6,7 +6,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { CheckCircle, XCircle, ChevronLeft, ExternalLink } from 'lucide-react';
+import { CheckCircle, XCircle, ChevronLeft, ExternalLink } from '../../../lib/icones';
 import { open } from '@tauri-apps/plugin-shell';
 import { Button } from '../../ui/Button';
 import * as api from '../../../services/api';

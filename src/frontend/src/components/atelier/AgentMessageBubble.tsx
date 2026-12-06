@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { Headphones, Wrench, User, Info } from 'lucide-react';
+import { Headphones, Wrench, User, Info } from '../../lib/icones';
 import type { AgentMessage } from '../../stores/atelierStore';
 
 const AGENT_STYLES: Record<string, { color: string; bg: string; icon: React.ReactNode; label: string }> = {

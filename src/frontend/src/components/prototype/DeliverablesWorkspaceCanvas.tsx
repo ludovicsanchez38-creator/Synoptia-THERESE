@@ -13,7 +13,7 @@ import {
   RefreshCw,
   ShieldCheck,
   UserRound,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { createDeliverable, updateDeliverable, type DeliverableResponse } from '../../services/api/crm-extended';
 import { STATUTS_LIVRABLE, estEnRetard } from '../../lib/livrables';
 import type { Invoice } from '../../services/api/invoices';

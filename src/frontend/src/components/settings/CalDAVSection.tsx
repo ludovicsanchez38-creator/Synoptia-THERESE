@@ -13,7 +13,7 @@
  * Un échec se voit — il n'est jamais converti en liste vide.
  */
 import { useRef, useState } from 'react';
-import { CalendarCheck } from 'lucide-react';
+import { CalendarCheck } from '../../lib/icones';
 
 import { setupCaldavCalendars, testCaldavConnection } from '../../services/api/calendar';
 import { Button } from '../ui/Button';

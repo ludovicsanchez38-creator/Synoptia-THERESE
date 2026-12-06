@@ -11,7 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, RefreshCw, Filter, AlertCircle } from 'lucide-react';
+import { X, RefreshCw, Filter, AlertCircle } from '../../lib/icones';
 import { useContactsStore } from '../../stores/contactsStore';
 import { useTachesFiltrees, useTaskStore, type FiltresRetires } from '../../stores/taskStore';
 import { TaskKanban } from './TaskKanban';

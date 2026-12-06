@@ -38,7 +38,7 @@ import { Spinner } from '../ui/Spinner';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AlertCircle, CheckCircle2, FileEdit, RotateCcw, Sparkles } from 'lucide-react';
+import { AlertCircle, CheckCircle2, FileEdit, RotateCcw, Sparkles } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { Alerte } from '../ui/Alerte';
 import { EtatVide } from '../ui/EtatVide';

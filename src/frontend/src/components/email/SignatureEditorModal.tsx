@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import { X, Mail, Check } from 'lucide-react';
+import { X, Mail, Check } from '../../lib/icones';
 import { getEmailSignature, updateEmailSignature } from '../../services/api/email';
 import { sanitizeEmailHtml } from '../../lib/sanitizeEmailHtml';
 import { pushEscapeHandler } from '../../lib/escapeStack';

@@ -5,7 +5,7 @@
  */
 
 import { motion } from 'framer-motion';
-import { Mail, PanelsTopLeft, Server, ShieldCheck, Zap } from 'lucide-react';
+import { Mail, PanelsTopLeft, Server, ShieldCheck, Zap } from '../../../lib/icones';
 import type { EmailProvider } from './EmailSetupWizard';
 import type { GoogleCredentials } from '../../../services/api';
 import { Carte } from '../../ui/Carte';

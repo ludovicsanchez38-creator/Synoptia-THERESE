@@ -6,7 +6,7 @@
  */
 
 import { useState, useEffect } from 'react';
-import { Check, X, ChevronDown, ChevronRight, FileText, Plus, Minus } from 'lucide-react';
+import { Check, X, ChevronDown, ChevronRight, FileText, Plus, Minus } from '../../lib/icones';
 import { useAtelierStore } from '../../stores/atelierStore';
 import { approveTask, rejectTask, getAgentTask, getTaskDiff } from '../../services/api/agents';
 import type { DiffFile } from '../../services/api/agents';

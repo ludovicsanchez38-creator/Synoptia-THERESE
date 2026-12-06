@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Square, Volume2 } from 'lucide-react';
+import { Square, Volume2 } from '../../lib/icones';
 
 import { getVoiceLocalStatus, synthesizeSpeech } from '../../services/api/voice';
 import { Button } from '../ui/Button';

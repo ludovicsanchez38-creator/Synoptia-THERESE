@@ -8,7 +8,7 @@
  * mute qu'après succès - anti-faux-succès, cf. commentaire du store D1).
  */
 import { useEffect, useRef, useState } from 'react';
-import { X, FileText } from 'lucide-react';
+import { X, FileText } from '../../lib/icones';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../ui/Button';
 import { modalVariants, overlayVariants } from '../../lib/animations';

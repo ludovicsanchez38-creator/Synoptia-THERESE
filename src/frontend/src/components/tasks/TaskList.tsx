@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Circle, Clock, AlertCircle, Trash2, User } from 'lucide-react';
+import { CheckCircle2, Circle, Clock, AlertCircle, Trash2, User } from '../../lib/icones';
 import { useTachesFiltrees, useTaskStore } from '../../stores/taskStore';
 import type { Task } from '../../services/api';
 import * as api from '../../services/api';

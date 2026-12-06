@@ -2,7 +2,7 @@
  * Le badge des traitements dans la coque (0.46).
  */
 import { useEffect, useRef } from 'react';
-import { Activity } from 'lucide-react';
+import { Activity } from '../../lib/icones';
 
 import { useProcessingTasksStore } from '../../stores/processingTasksStore';
 import { TraitementsPanel } from './TraitementsPanel';

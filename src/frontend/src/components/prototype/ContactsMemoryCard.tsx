@@ -8,7 +8,7 @@ import {
   Search,
   UserPlus,
   Users,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type { Contact } from '../../services/api/memory';
 import { contactMatchesQuery } from '../../stores/contactsStore';
 import { libelleDEtape } from '../crm/pipelineEtapes';

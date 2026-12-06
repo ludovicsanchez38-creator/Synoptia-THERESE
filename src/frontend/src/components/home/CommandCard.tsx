@@ -13,7 +13,7 @@ import {
   ImagePlus, Zap, Plus, Sparkles, Brain, GitBranch,
   UserPlus, FolderPlus, Search, ListTodo, Mic,
   type LucideIcon,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { cn } from '../../lib/utils';
 import type { CommandDefinition } from '../../types/command';
 

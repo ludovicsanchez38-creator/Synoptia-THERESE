@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useState, useRef, type Ref } from 'react';
-import { Star, Paperclip, Search, Trash2, Archive, MailOpen } from 'lucide-react';
+import { Star, Paperclip, Search, Trash2, Archive, MailOpen } from '../../lib/icones';
 import { useEmailStore } from '../../stores/emailStore';
 import {
   annonceVisibleDansLaLecture,

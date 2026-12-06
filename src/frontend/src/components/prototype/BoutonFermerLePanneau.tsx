@@ -1,4 +1,4 @@
-import { PanelRightClose } from 'lucide-react';
+import { PanelRightClose } from '../../lib/icones';
 
 /**
  * La sortie du panneau de travail, nommée à l'écran.

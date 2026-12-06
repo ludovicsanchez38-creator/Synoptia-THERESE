@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
-import { X } from 'lucide-react';
+import { X } from '../../lib/icones';
 
 import * as api from '../../services/api';
 import { Button } from '../ui/Button';

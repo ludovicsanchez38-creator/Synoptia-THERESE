@@ -20,7 +20,7 @@ import {
   CalendarClock,
   ExternalLink,
   Download,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { useCalendarStore } from '../../stores/calendarStore';
 import { useEmailStore } from '../../stores/emailStore';
 import { usePanelStore } from '../../stores/panelStore';

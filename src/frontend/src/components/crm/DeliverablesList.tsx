@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Package, Calendar, CheckCircle2, Circle, Clock, AlertCircle } from 'lucide-react';
+import { Package, Calendar, CheckCircle2, Circle, Clock, AlertCircle } from '../../lib/icones';
 import { listDeliverables, type DeliverableResponse } from '../../services/api';
 
 interface DeliverablesListProps {

@@ -198,7 +198,8 @@ describe('La palette de commandes', () => {
       b.textContent?.startsWith('Décider'),
     );
     expect(option, 'l’option « Décider » est absente de la palette').toBeTruthy();
-    expect(option!.querySelector('svg')?.getAttribute('class')).toContain('lucide-gavel');
+    // 0.90.1 : le marteau est un picto BD (`lib/icones`), plus un SVG lucide.
+    expect(option!.querySelector('[data-picto]')?.getAttribute('data-picto')).toBe('Gavel');
   });
 
   /**

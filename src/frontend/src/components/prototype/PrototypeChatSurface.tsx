@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MessageSquare, PanelRightClose } from 'lucide-react';
+import { MessageSquare, PanelRightClose } from '../../lib/icones';
 import { MessageList } from '../chat/MessageList';
 import { LectureDesReponses } from '../chat/LectureDesReponses';
 import { ConversationProjectPicker } from '../chat/ConversationProjectPicker';

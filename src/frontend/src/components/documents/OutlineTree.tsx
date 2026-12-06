@@ -12,7 +12,7 @@
  * dispose d’une poignée nommée à côté du bouton qui ouvre la section.
  */
 import { useMemo, useState, type ReactNode } from 'react';
-import { GripVertical, Plus, Sparkles } from 'lucide-react';
+import { GripVertical, Plus, Sparkles } from '../../lib/icones';
 import {
   DndContext,
   DragOverlay,

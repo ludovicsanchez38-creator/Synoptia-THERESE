@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { X } from '../../lib/icones';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { localDateKey } from '../../lib/civilDate';
 import { grantCloudConsent, hasCloudConsent } from '../../lib/consent';

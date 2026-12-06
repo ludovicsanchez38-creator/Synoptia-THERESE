@@ -1,4 +1,4 @@
-import { type LucideIcon } from 'lucide-react';
+import { type LucideIcon } from '../../lib/icones';
 
 /**
  * Format de fichier généré par un skill

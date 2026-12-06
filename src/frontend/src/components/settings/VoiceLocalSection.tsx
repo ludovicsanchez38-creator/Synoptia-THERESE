@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic } from 'lucide-react';
+import { Mic } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import {
   getVoiceLocalPreference,

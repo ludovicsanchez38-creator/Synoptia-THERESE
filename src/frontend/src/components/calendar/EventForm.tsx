@@ -7,7 +7,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useAbandonDeSaisie } from '../../hooks/useAbandonDeSaisie';
-import { ChevronLeft, Save } from 'lucide-react';
+import { ChevronLeft, Save } from '../../lib/icones';
 import { localDateKey } from '../../lib/civilDate';
 import { useCalendarStore } from '../../stores/calendarStore';
 import { useEmailStore } from '../../stores/emailStore';

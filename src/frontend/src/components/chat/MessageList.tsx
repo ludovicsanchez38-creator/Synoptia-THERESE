@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useCallback, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { List } from 'lucide-react';
+import { List } from '../../lib/icones';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useChatStore } from '../../stores/chatStore';
 import {

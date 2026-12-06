@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { CheckCircle, AlertTriangle, ArrowRight, Target } from 'lucide-react';
+import { CheckCircle, AlertTriangle, ArrowRight, Target } from '../../lib/icones';
 import { cn } from '../../lib/utils';
 import type { BoardSynthesis } from '../../services/api';
 

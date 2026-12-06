@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown } from '../../lib/icones';
 
 const MARGE = 24;
 

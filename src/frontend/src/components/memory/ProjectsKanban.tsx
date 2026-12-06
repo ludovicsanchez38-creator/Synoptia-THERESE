@@ -10,7 +10,7 @@
  */
 
 import { useId, useMemo, useState } from 'react';
-import { GripVertical, Trash2, ChevronRight } from 'lucide-react';
+import { GripVertical, Trash2, ChevronRight } from '../../lib/icones';
 import {
   DndContext,
   DragOverlay,

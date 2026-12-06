@@ -36,7 +36,7 @@ import {
   Users,
   X,
   Home,
-} from 'lucide-react';
+} from '../../lib/icones';
 import {
   CapabilityCenter,
   TrustCenter,
@@ -85,7 +85,7 @@ import {
 import { PrototypeChatSurface } from './PrototypeChatSurface';
 import { PrototypeUnifiedViewCanvas } from './PrototypeUnifiedViewCanvas';
 import { BarreLaterale, ICONE_DE_BARRE, type EntreeDeBarre } from './BarreLaterale';
-import { BoutonsDuVolet, EnTeteDuVolet, OngletsDuVolet, VoletDeVue } from './VoletDeVue';
+import { BULLE_DU_BOUTON_A_DROITE, BoutonsDuVolet, EnTeteDuVolet, OngletsDuVolet, VoletDeVue } from './VoletDeVue';
 import {
   conversationOuverte,
   droiteOccupee,
@@ -2722,13 +2722,15 @@ export function ConversationCanvasPrototype() {
               }}
               // B-1403 (Zoé, cycle 13) : `hidden md:flex` retirait la seule entrée
               // visible de la palette sous 768 px (200 % sur un écran de 1 440).
-              className="flex h-9 items-center gap-2 rounded-full border border-border bg-surface px-2 text-sm text-text-muted hover:bg-surface-2 sm:px-3"
+              data-bulle={`Rechercher · ${isMacPlatform() ? '⌘K' : 'Ctrl+K'}`}
+              className={`${BULLE_DU_BOUTON_A_DROITE} relative flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface text-sm text-text-muted hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
             >
-              <Search className="h-3.5 w-3.5" />
-              {/* B-761 : sous 840 px le mot reste dans le nom accessible (sr-only),
-                  au lieu de disparaître du DOM et de laisser un bouton nommé « ⌘K ». */}
-              <span className="max-[840px]:sr-only">Rechercher</span>
-              <kbd className="rounded-sm bg-bg px-1.5 py-0.5 text-xs text-text-muted">{isMacPlatform() ? '⌘K' : 'Ctrl+K'}</kbd>
+              <Search size={20} aria-hidden="true" />
+              {/* 0.90.1 (Ludo, TG 24776) : picto seul comme les cinq boutons du
+                  volet, le nom et le raccourci dans la bulle. B-761 tient
+                  toujours : mot et raccourci restent dans le nom accessible. */}
+              <span className="sr-only">Rechercher</span>
+              <kbd className="sr-only">{isMacPlatform() ? '⌘K' : 'Ctrl+K'}</kbd>
             </button>
             <WindowControls side="right" />
           </div>

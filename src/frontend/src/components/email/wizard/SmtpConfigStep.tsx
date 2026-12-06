@@ -15,7 +15,7 @@ import {
   Plug,
   Eye,
   EyeOff,
-} from 'lucide-react';
+} from '../../../lib/icones';
 import { Button } from '../../ui/Button';
 import * as api from '../../../services/api';
 import { Spinner } from '../../ui/Spinner';

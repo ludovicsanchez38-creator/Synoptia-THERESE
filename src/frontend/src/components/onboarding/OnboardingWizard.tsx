@@ -6,7 +6,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Check, Minus } from 'lucide-react';
+import { Check, Minus } from '../../lib/icones';
 import { doitEffacerLeChoixDeServiceIa, etatDeLEtape } from '../../lib/onboardingEtapes';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { WelcomeStep } from './WelcomeStep';

@@ -26,7 +26,7 @@ import {
   Search,
   Database,
   AlertCircle,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { cn, isTauri } from '../../lib/utils';
 import { indexFile, getWorkingDirectory, listFiles, type FileMetadata } from '../../services/api';

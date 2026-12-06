@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { X } from '../../lib/icones';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { libelleTypeActivite } from '../../lib/activitesCrm';
 import { pushEscapeHandler } from '../../lib/escapeStack';

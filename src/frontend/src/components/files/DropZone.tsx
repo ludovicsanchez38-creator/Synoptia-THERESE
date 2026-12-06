@@ -5,7 +5,7 @@
  */
 
 import { motion, AnimatePresence } from 'framer-motion';
-import { Upload, File, FileText, FileCode, FileImage, X } from 'lucide-react';
+import { Upload, File, FileText, FileCode, FileImage, X } from '../../lib/icones';
 import { cn } from '../../lib/utils';
 import { Z_LAYER } from '../../styles/z-layers';
 import { Button } from '../ui/Button';

@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Keyboard } from 'lucide-react';
+import { X, Keyboard } from '../../lib/icones';
 import { cn } from '../../lib/utils';
 import { DialogShell } from '../ui/DialogShell';
 import { Button, Carte } from '../ui';

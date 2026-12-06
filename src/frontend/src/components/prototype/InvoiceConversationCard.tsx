@@ -15,7 +15,7 @@ import {
   ShieldCheck,
   Trash2,
   Users,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type { Contact, CreateInvoiceRequest, Invoice } from '../../services/api';
 import type { InvoiceWorkspaceData } from './usePrototypeInvoiceData';
 import { numeroAffiche } from '../invoices/presentationFacture';

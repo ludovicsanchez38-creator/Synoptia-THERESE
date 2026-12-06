@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useMemo } from 'react';
-import { Users } from 'lucide-react';
+import { Users } from '../../lib/icones';
 import { useContactsStore } from '../../stores/contactsStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useNavigationStore } from '../../stores/navigationStore';

@@ -21,7 +21,7 @@
  * la liste active.
  */
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Compass, Lightbulb, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Compass, Lightbulb, PanelRightClose, PanelRightOpen, X } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { Carte } from '../ui/Carte';
 import { EtatVide } from '../ui/EtatVide';

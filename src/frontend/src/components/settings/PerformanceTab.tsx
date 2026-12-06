@@ -2,7 +2,7 @@
 // Métriques streaming, gestion mémoire, économie d'énergie (US-PERF-01 à US-PERF-05)
 
 import { useState, useEffect } from 'react';
-import { Check, AlertCircle, Gauge } from 'lucide-react';
+import { Check, AlertCircle, Gauge } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import * as api from '../../services/api';
 import { Spinner } from '../ui/Spinner';

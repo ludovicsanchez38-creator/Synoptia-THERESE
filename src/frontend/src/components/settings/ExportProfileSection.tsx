@@ -7,7 +7,7 @@
  * Export/Import JSON pour partager le profil entre postes (à la main).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FileDown } from 'lucide-react';
+import { FileDown } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { useStatusStore } from '../../stores/statusStore';
 import {

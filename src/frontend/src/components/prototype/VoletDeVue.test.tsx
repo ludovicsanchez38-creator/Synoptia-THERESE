@@ -65,7 +65,8 @@ describe('Les cinq boutons du haut', () => {
     render(<ConversationCanvasPrototype />);
     const noms = boutonsDuHaut().getAllByRole('button').map((b) => b.textContent?.trim());
     expect(noms).toEqual(['Mail', 'Agenda', 'Clients', 'Décision', 'Fichiers']);
-    expect(boutonsDuHaut().getByRole('button', { name: 'Clients' }).getAttribute('title')).toMatch(/^Clients \((Ctrl\+|⌘)3\)$/);
+    // 0.90.1 : picto seul, le nom et le raccourci dans la bulle (`data-bulle`).
+    expect(boutonsDuHaut().getByRole('button', { name: 'Clients' }).getAttribute('data-bulle')).toMatch(/^Clients · (Ctrl\+|⌘)3$/);
   });
 
   it('un clic ouvre la vue dans le volet, focus sur son titre ; un second la ferme et rend le focus au bouton', async () => {

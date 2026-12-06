@@ -7,7 +7,7 @@
 
 import { useState, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Save } from 'lucide-react';
+import { ArrowLeft, Save } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { Spinner } from '../ui/Spinner';
 import { Input } from '../ui/Input';

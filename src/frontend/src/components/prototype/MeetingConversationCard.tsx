@@ -12,7 +12,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Users,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type { CalendarEvent, CreateEventRequest } from '../../services/api';
 import { contactDisplayName, contactInitials } from './prototypeReadModels';
 import type { ReadResource } from './usePrototypeReadData';

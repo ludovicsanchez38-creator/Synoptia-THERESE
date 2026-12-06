@@ -7,7 +7,7 @@ import { Aide } from '../Aide';
 
 import { motion } from 'framer-motion';
 import { CharacterPortrait } from '../prototype/DecisionMissionPrototype';
-import { Brain, Shield, Zap } from 'lucide-react';
+import { Brain, Shield, Zap } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { Carte } from '../ui/Carte';
 

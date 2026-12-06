@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { FileText, Search, Code, TestTube, Eye, Check } from 'lucide-react';
+import { FileText, Search, Code, TestTube, Eye, Check } from '../../lib/icones';
 import type { MissionPhase } from '../../services/api/agents';
 import { cn } from '../../lib/utils';
 

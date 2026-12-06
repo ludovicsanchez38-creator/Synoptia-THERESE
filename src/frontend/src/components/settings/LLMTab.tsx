@@ -3,7 +3,7 @@ import { GuidePremierServiceIA } from '../llm/GuidePremierServiceIA';
 // Sélection provider, clé API, modèle, transcription vocale, recherche web, images, extraction auto
 
 import { useEffect, useState } from 'react';
-import { Check, AlertCircle, XCircle, Eye, EyeOff, Cpu, RefreshCw, Plus } from 'lucide-react';
+import { Check, AlertCircle, XCircle, Eye, EyeOff, Cpu, RefreshCw, Plus } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { Carte, CarteTete } from '../ui/Carte';
 import { Etiquette, type TonEtiquette } from '../ui/Etiquette';

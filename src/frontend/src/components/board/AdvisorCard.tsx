@@ -9,7 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   type LucideIcon,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { cn } from '../../lib/utils';
 import type { AdvisorRole } from '../../services/api';
 import { Spinner } from '../ui/Spinner';

@@ -36,7 +36,7 @@ describe('récapitulatif : étape restante et chemin entier (B-1935)', () => {
     vi.mocked(api.getLLMConfig).mockResolvedValue(config(true));
     const { container } = render(<CompleteStep onComplete={vi.fn()} onBack={vi.fn()} />);
     expect(await screen.findByRole('heading', { name: "C'est parti !" })).toBeInTheDocument();
-    expect(container.querySelector('.lucide-party-popper')).toBeTruthy();
+    expect(container.querySelector('[data-picto="PartyPopper"]')).toBeTruthy();
   });
 
   it('le dossier de travail s’affiche en entier, et le survol aussi', async () => {

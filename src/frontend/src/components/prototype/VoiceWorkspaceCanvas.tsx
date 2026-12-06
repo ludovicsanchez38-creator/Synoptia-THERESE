@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   Upload,
   Volume2,
-} from 'lucide-react';
+} from '../../lib/icones';
 import {
   getVoiceLocalPreference,
   getVoiceLocalStatus,

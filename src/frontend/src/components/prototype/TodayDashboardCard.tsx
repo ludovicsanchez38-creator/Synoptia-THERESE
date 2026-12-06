@@ -22,7 +22,7 @@ import {
   Receipt,
   Sparkles,
   Users,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type { SetupStatus, TodayDashboard } from '../../services/api/dashboard';
 import type { AppView } from '../../stores/navigationStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';

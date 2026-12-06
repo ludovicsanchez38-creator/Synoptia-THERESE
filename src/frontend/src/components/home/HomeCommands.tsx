@@ -9,7 +9,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { CharacterPortrait } from '../prototype/DecisionMissionPrototype';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, Brain, GitBranch, ChevronLeft, Plus, Trash2, ArrowRightLeft, BookOpen, type LucideIcon } from 'lucide-react';
+import { Sparkles, Brain, GitBranch, ChevronLeft, Plus, Trash2, ArrowRightLeft, BookOpen, type LucideIcon } from '../../lib/icones';
 import { useCommandsStore } from '../../stores/commandsStore';
 import { CommandExecutor } from './CommandExecutor';
 import { CommandCard } from './CommandCard';

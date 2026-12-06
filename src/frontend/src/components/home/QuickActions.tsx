@@ -13,7 +13,7 @@
  * tableau, les 4 premières cartes retrouvent leurs couleurs historiques et
  * la 5e reprend simplement la couleur k1 (index 4 % 4 = 0).
  */
-import { MessageSquarePlus, FileText, FileStack, UserPlus, Receipt } from 'lucide-react';
+import { MessageSquarePlus, FileText, FileStack, UserPlus, Receipt } from '../../lib/icones';
 import { runAction } from '../../lib/actionRegistry';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { jetonDePastille } from '../guided/pastilleDeCarte';

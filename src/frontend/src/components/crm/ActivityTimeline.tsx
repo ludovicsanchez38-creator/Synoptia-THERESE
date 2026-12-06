@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Mail, Phone, Users, FileText, TrendingUp, ArrowRight } from 'lucide-react';
+import { Mail, Phone, Users, FileText, TrendingUp, ArrowRight } from '../../lib/icones';
 import { listActivities, type ActivityResponse } from '../../services/api';
 import { presenterActivite } from '../../lib/activitesCrm';
 import { Alerte } from '../ui/Alerte';

@@ -7,7 +7,7 @@
 
 import { useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, ArrowRight, Lightbulb, Wrench, Save } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Lightbulb, Wrench, Save } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { RFCChat } from './RFCChat';
 import { retirerSources, sourcesVerifiees, type RFCMessage } from './rfcSources';

@@ -16,7 +16,7 @@ import {
   Square,
   Trash2,
   Users,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type {
   AdvisorInfo,
   AdvisorRole,

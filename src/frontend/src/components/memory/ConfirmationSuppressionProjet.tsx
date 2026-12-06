@@ -14,7 +14,7 @@
  * la mise en garde générale reste, jamais un « 0 tâche » inventé.
  */
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle } from '../../lib/icones';
 
 import { lireLEnsembleDuProjet } from '../../services/api';
 import { consequencesDeLaSuppression } from '../../lib/consequencesDeLaSuppression';

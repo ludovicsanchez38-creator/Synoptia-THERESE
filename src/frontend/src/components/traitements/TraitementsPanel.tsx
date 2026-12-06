@@ -7,7 +7,7 @@
  * pendant que le travail continue.
  */
 import { useEffect } from 'react';
-import { Square, X } from 'lucide-react';
+import { Square, X } from '../../lib/icones';
 
 import { pushEscapeHandler } from '../../lib/escapeStack';
 

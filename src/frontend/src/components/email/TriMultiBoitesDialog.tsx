@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { X } from '../../lib/icones';
 import { getEmailMessage, updateEmailPriority, type EmailAccount, type EmailMessage } from '../../services/api';
 import { request } from '../../services/api/core';
 import { Button } from '../ui/Button';

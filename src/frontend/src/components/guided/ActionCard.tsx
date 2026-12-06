@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import type { LucideIcon } from 'lucide-react';
+import type { LucideIcon } from '../../lib/icones';
 import { cn } from '../../lib/utils';
 import { jetonDePastille } from './pastilleDeCarte';
 import { Button } from '../ui/Button';

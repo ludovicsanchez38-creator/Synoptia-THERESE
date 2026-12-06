@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FolderTree } from 'lucide-react';
+import { FolderTree } from '../../lib/icones';
 
 import { listProjects } from '../../services/api';
 import {

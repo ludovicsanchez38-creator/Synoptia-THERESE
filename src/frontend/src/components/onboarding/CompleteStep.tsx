@@ -6,7 +6,7 @@
 
 import { useCallback, useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { PartyPopper, Check, User, Cpu, FolderOpen, Sparkles, AlertCircle, RefreshCw } from 'lucide-react';
+import { PartyPopper, Check, User, Cpu, FolderOpen, Sparkles, AlertCircle, RefreshCw } from '../../lib/icones';
 import * as api from '../../services/api';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import { Button } from '../ui/Button';

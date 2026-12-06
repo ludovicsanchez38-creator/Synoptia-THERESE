@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileDown } from 'lucide-react';
+import { FileDown } from '../../lib/icones';
 import { exporterMessage } from '../../services/api/email';
 import { Button } from '../ui/Button';
 

@@ -124,7 +124,10 @@ describe('La coque prend la forme de la DA', () => {
     expect(etat.className).toMatch(/\boverflow-hidden\b/);
     const rechercher = screen.getByText('Rechercher', { selector: 'span' });
     // B-761 (cycle 9) : le mot se replie visuellement mais reste dans le nom accessible.
-    expect(rechercher.className).toMatch(/max-\[840px\]:sr-only/);
+    // 0.90.1 (Ludo, TG 24776) : le bouton est réduit à son picto à toutes les
+    // largeurs, le mot et le raccourci passent dans la bulle.
+    expect(rechercher.className).toMatch(/\bsr-only\b/);
+    expect(rechercher.closest('button')?.getAttribute('data-bulle')).toMatch(/^Rechercher · (Ctrl\+K|⌘K)$/);
   });
 
   it('la colonne et le composeur partagent la largeur de 56 rem', () => {

@@ -13,7 +13,7 @@
  * pas leur nombre — mais l'établi n'est pas une étagère : toute action
  * ajoutée ici doit être un geste qu'on refait, pas une capacité de plus.
  */
-import { Calendar, Gavel, Mail, Receipt, Users, type LucideIcon } from 'lucide-react';
+import { Calendar, Gavel, Mail, Receipt, Users, type LucideIcon } from './icones';
 
 export type IdEtabli = 'email' | 'memory' | 'meeting' | 'invoice' | 'board';
 

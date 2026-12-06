@@ -2,7 +2,7 @@
 // Regroupe : Stockage, Accessibilité, Performance, Limites, CRM Sync
 
 import { useId, useState } from 'react';
-import { Database, FolderOpen, Check, ChevronDown } from 'lucide-react';
+import { Database, FolderOpen, Check, ChevronDown } from '../../lib/icones';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
 import { PerformanceTab } from './PerformanceTab';

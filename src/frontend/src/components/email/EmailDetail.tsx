@@ -20,7 +20,7 @@ import {
   Archive,
   ChevronUp,
   ChevronDown,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { useEmailStore } from '../../stores/emailStore';
 import { Button } from '../ui/Button';
 import * as api from '../../services/api';

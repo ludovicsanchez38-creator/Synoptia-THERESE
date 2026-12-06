@@ -10,7 +10,7 @@ import {
   Globe,
   CheckCircle2,
   ExternalLink,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { cn } from '../../lib/utils';
 import { grantCloudConsent, TOOL_READ_DATA_CATEGORY } from '../../lib/consent';
 import type { LLMProvider } from '../../services/api';

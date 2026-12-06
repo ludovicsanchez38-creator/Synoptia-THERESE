@@ -12,7 +12,7 @@ import {
  */
 
 import { useState, useEffect, useRef } from 'react';
-import { Archive, Shield, Database, Clock, UserCheck, HardDrive, Download, Trash2, EyeOff, RotateCcw } from 'lucide-react';
+import { Archive, Shield, Database, Clock, UserCheck, HardDrive, Download, Trash2, EyeOff, RotateCcw } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { purgeLocalPersistence } from '../../lib/purgeLocalData';
 import { getPurgeSettings, updatePurgeSettings, type PurgeSettingsResponse } from '../../services/api/rgpd';

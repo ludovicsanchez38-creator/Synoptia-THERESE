@@ -7,7 +7,7 @@ import { useId } from 'react';
  */
 
 import { motion } from 'framer-motion';
-import { Cloud, Shield, RefreshCw } from 'lucide-react';
+import { Cloud, Shield, RefreshCw } from '../../lib/icones';
 import { cn } from '../../lib/utils';
 
 export type BoardMode = 'cloud' | 'sovereign';

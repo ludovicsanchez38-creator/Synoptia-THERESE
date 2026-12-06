@@ -12,7 +12,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { AlertCircle, ChevronLeft, Save } from 'lucide-react';
+import { AlertCircle, ChevronLeft, Save } from '../../lib/icones';
 import { useTaskStore } from '../../stores/taskStore';
 import { useContactsStore } from '../../stores/contactsStore';
 import { useDemoMask } from '../../hooks';

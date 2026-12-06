@@ -7,7 +7,7 @@
 
 import { useState, useEffect, useRef, useContext, useId } from 'react';
 import { createPortal } from 'react-dom';
-import { Send, X, ChevronDown, ChevronUp, Paperclip } from 'lucide-react';
+import { Send, X, ChevronDown, ChevronUp, Paperclip } from '../../lib/icones';
 import { useEmailStore } from '../../stores/emailStore';
 import { PREFIXE_BROUILLON_RELANCE } from '../../services/api/courrierEnAttente';
 import { Button } from '../ui/Button';

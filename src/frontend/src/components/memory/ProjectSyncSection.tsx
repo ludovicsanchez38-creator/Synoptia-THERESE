@@ -7,7 +7,7 @@
  * par un autre périmètre) sont montrés, jamais exécutés.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FolderSync, Play, RefreshCw, Unlink } from 'lucide-react';
+import { FolderSync, Play, RefreshCw, Unlink } from '../../lib/icones';
 
 import * as api from '../../services/api';
 import { MARQUEUR_DELAI } from '../../services/api/core';

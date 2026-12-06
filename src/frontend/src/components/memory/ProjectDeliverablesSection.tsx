@@ -5,7 +5,7 @@
  * faire » ; en lecture seule (démo), la liste seule.
  */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Package } from 'lucide-react';
+import { Package } from '../../lib/icones';
 
 import { createDeliverable, listDeliverables, type DeliverableResponse } from '../../services/api/crm-extended';
 import { Button } from '../ui/Button';

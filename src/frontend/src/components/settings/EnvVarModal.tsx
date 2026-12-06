@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Eye, EyeOff, ExternalLink, AlertCircle, Check } from 'lucide-react';
+import { Eye, EyeOff, ExternalLink, AlertCircle, Check } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { DialogShell } from '../ui/DialogShell';
 

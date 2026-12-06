@@ -1,5 +1,5 @@
 import { useId, useState, type MouseEvent } from 'react';
-import { CircleHelp } from 'lucide-react';
+import { CircleHelp } from '../lib/icones';
 import { open } from '@tauri-apps/plugin-shell';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';

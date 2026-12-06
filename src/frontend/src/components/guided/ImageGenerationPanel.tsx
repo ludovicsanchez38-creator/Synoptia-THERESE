@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Sparkles,
   ImageOff,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type { ImageProvider } from './actionData';
 import { cn } from '../../lib/utils';
 import { fetchImageObjectUrl } from '../../services/api';

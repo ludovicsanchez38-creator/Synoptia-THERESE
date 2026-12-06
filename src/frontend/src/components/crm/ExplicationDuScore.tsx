@@ -7,7 +7,7 @@
  * comme dans la frise, B-1421).
  */
 import { useEffect, useId, useState } from 'react';
-import { HelpCircle } from 'lucide-react';
+import { HelpCircle } from '../../lib/icones';
 
 import { presenterActivite } from '../../lib/activitesCrm';
 import { pushEscapeHandler } from '../../lib/escapeStack';

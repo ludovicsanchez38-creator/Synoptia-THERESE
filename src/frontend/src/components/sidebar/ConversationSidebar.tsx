@@ -9,7 +9,7 @@ import {
   MoreHorizontal,
   Calendar,
   FileDown,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../ui/Button';
 import { useChatStore, Conversation } from '../../stores/chatStore';

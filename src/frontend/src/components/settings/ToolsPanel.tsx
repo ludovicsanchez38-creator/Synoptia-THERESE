@@ -26,7 +26,7 @@ import {
   Star,
   ExternalLink,
   ShieldAlert,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../ui/Button';
 import { EnvVarModal } from './EnvVarModal';

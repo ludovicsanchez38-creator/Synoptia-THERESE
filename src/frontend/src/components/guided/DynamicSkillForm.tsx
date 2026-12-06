@@ -6,7 +6,7 @@
 
 import { open } from '@tauri-apps/plugin-dialog';
 import { motion } from 'framer-motion';
-import { ArrowLeft, FolderOpen } from 'lucide-react';
+import { ArrowLeft, FolderOpen } from '../../lib/icones';
 import { useMemo, useState } from 'react';
 
 import { Button } from '../ui/Button';

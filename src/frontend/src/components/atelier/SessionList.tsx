@@ -8,7 +8,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { RefreshCw, Plus, X, RotateCcw } from "lucide-react";
+import { RefreshCw, Plus, X, RotateCcw } from "../../lib/icones";
 import { useOpenClawStore } from "../../stores/openclawStore";
 import { useAccessibilityStore } from "../../stores/accessibilityStore";
 import { Button } from "../ui/Button";

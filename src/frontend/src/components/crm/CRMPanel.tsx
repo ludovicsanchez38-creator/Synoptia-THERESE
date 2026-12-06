@@ -7,7 +7,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Upload, Mail, Phone, FileText, Users, AlertCircle } from 'lucide-react';
+import { X, Upload, Mail, Phone, FileText, Users, AlertCircle } from '../../lib/icones';
 import { PipelineView } from './PipelineView';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
 import { usePanelStore } from '../../stores/panelStore';

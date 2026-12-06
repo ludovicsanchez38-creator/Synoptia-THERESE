@@ -8,7 +8,7 @@
  * base et l'historique.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Braces, Trash2 } from 'lucide-react';
+import { Braces, Trash2 } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { useStatusStore } from '../../stores/statusStore';
 import {

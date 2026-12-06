@@ -7,7 +7,7 @@ import { GuidePremierServiceIA } from '../llm/GuidePremierServiceIA';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, Key, Check, AlertCircle, Eye, EyeOff, AlertTriangle } from 'lucide-react';
+import { Cpu, Key, Check, AlertCircle, Eye, EyeOff, AlertTriangle } from '../../lib/icones';
 import * as api from '../../services/api';
 import { TEXTES_ONBOARDING } from './textes';
 import { FOURNISSEURS as PROVIDERS, chargerCatalogue, selectionApresCatalogue, modeleParDefaut, type ModeleDecore } from '../../lib/catalogueModeles';

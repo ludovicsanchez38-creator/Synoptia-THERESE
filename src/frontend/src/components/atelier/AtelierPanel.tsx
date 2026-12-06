@@ -11,7 +11,7 @@
  */
 
 import React, { useRef, useEffect, useCallback, useState } from "react";
-import { X, Headphones, Wrench, MessageSquare, Zap, Eye, Bot } from "lucide-react";
+import { X, Headphones, Wrench, MessageSquare, Zap, Eye, Bot } from "../../lib/icones";
 import { useAtelierStore } from "../../stores/atelierStore";
 import { cancelTask, streamAgentRequest, getAgentConfig } from "../../services/api/agents";
 import type { AgentConfigResponse } from "../../services/api/agents";

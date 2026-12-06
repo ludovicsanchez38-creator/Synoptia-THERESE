@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { User, Upload, AlertCircle, ChevronDown, Receipt } from 'lucide-react';
+import { User, Upload, AlertCircle, ChevronDown, Receipt } from '../../lib/icones';
 import { open } from '@tauri-apps/plugin-dialog';
 import * as api from '../../services/api';
 import { Button } from '../ui/Button';

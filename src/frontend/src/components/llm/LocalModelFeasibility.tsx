@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, HelpCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, HelpCircle } from '../../lib/icones';
 import type { OllamaModel, SystemResources } from '../../services/api';
 import { assessLocalModelFeasibility } from './modelFeasibility';
 

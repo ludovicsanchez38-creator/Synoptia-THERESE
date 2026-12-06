@@ -40,7 +40,7 @@
  * `exportConversation` (chat.ts:282) via `downloadExportedDocument`.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Download } from 'lucide-react';
+import { ArrowLeft, Download } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { useDocumentStore } from '../../stores/documentStore';
 import { downloadExportedDocument, type DocumentPiste } from '../../services/api/documents';

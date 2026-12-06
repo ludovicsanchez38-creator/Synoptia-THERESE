@@ -10,7 +10,7 @@ import { libelleStatutPiece } from './statutsFacture';
 import { auCentime } from '../../lib/auCentime';
 import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
-import { X, Plus, Trash2, Save, FileCheck, AlertTriangle } from 'lucide-react';
+import { X, Plus, Trash2, Save, FileCheck, AlertTriangle } from '../../lib/icones';
 import { createInvoice, updateInvoice, convertDevisToInvoice, updateDevisStatus, type Invoice, type InvoiceLineRequest, listContacts, getContact, type Contact, markInvoicePaid, listInvoices } from '../../services/api';
 import { PLAFOND_CONTACTS } from '../../stores/contactsStore';
 import { useStatusStore } from '../../stores/statusStore';

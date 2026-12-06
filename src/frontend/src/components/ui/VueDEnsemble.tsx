@@ -12,7 +12,7 @@
  * dit la destination.
  */
 import { useId, useLayoutEffect } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle } from '../../lib/icones';
 
 import { Alerte } from './Alerte';
 import { Button } from './Button';

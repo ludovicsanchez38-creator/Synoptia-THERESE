@@ -6,7 +6,7 @@
  */
 
 import React, { useState, useRef, useEffect } from "react";
-import { X, Zap } from "lucide-react";
+import { X, Zap } from "../../lib/icones";
 import { useOpenClawStore } from "../../stores/openclawStore";
 import { Z_LAYER } from "../../styles/z-layers";
 import { useDialogFocusTrap } from "../../hooks/useDialogFocusTrap";

@@ -35,7 +35,7 @@ import {
   Workflow,
   X,
   type LucideIcon,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type { AppView } from '../../stores/navigationStore';
 import * as api from '../../services/api';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';

@@ -6,7 +6,7 @@
 
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { FolderOpen, Check, AlertCircle } from 'lucide-react';
+import { FolderOpen, Check, AlertCircle } from '../../lib/icones';
 import { open } from '@tauri-apps/plugin-dialog';
 import * as api from '../../services/api';
 import { ApiError } from '../../services/api/core';

@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
   type ChangeEvent,
 } from 'react';
-import { AlertCircle, Send, Square, Paperclip, X, Cpu, Search, Settings } from 'lucide-react';
+import { AlertCircle, Send, Square, Paperclip, X, Cpu, Search, Settings } from '../../lib/icones';
 import { useActionsStore } from '../../stores/actionsStore';
 import { AnimatePresence, motion } from 'framer-motion';
 import { open } from '@tauri-apps/plugin-dialog';

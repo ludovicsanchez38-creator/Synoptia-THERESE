@@ -5,7 +5,7 @@
  */
 
 import React, { useState, useRef } from 'react';
-import { Send, Square } from 'lucide-react';
+import { Send, Square } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { Textarea } from '../ui/Textarea';
 

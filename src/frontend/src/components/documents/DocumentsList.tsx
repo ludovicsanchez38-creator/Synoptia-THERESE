@@ -27,7 +27,7 @@
  * correctement au premier rendu.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FileText } from 'lucide-react';
+import { FileText } from '../../lib/icones';
 import { useDocumentStore } from '../../stores/documentStore';
 import type { DocumentResponse } from '../../services/api/documents';
 import { BoutonNouveau } from '../ui/BoutonNouveau';

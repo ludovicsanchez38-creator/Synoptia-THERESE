@@ -7,7 +7,7 @@
 
 import { lazy, Suspense, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X } from '../../lib/icones';
 import { usePanelStore } from '../../stores/panelStore';
 import { CreateCommandForm } from '../guided/CreateCommandForm';
 import { listUserCommands, createUserCommand, type UserCommand } from '../../services/api/commands';

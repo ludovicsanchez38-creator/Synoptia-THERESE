@@ -1,7 +1,7 @@
 /**
  * THERESE v2 - RecentConversations : reprendre une conversation recente.
  */
-import { MessageSquare } from 'lucide-react';
+import { MessageSquare } from '../../lib/icones';
 import { useChatStore, type Conversation } from '../../stores/chatStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 

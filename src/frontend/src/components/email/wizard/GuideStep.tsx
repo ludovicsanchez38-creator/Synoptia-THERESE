@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bot, Check, ChevronLeft, ExternalLink, HelpCircle, X } from 'lucide-react';
+import { Bot, Check, ChevronLeft, ExternalLink, HelpCircle, X } from '../../../lib/icones';
 import { Button } from '../../ui/Button';
 import * as api from '../../../services/api';
 import ReactMarkdown from 'react-markdown';

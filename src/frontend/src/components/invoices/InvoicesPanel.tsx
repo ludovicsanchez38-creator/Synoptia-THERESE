@@ -9,7 +9,7 @@ import { ouvrirPdfFacture } from '../../lib/pdfLocaux';
 import { montantAvecDevise } from '../../lib/devise';
 import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, FileText, X } from 'lucide-react';
+import { AlertCircle, FileText, X } from '../../lib/icones';
 import { filtresAvecType, statutsProposesPour, useInvoiceStore } from '../../stores/invoiceStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { useBillingProfileStore } from '../../stores/billingProfileStore';

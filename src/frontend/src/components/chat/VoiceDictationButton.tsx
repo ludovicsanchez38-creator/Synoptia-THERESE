@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff } from 'lucide-react';
+import { Mic, MicOff } from '../../lib/icones';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
 import {
   getVoiceLocalStatus, needsVoiceCloudConsent, transcribeAudio, transcribeLocalAudio, VOICE_CLOUD_PROVIDER,

@@ -6,7 +6,7 @@
  * ce qu'il compte. Rien n'est inventé : un bloc illisible se dit tel quel.
  */
 import { useEffect, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight } from '../../lib/icones';
 import { fetchSemaineDashboard, type ElementDeLaSemaine, type SemaineDashboard } from '../../services/api/dashboard';
 import { useDemoMask } from '../../hooks/useDemoMask';
 import { usePersonalisationStore } from '../../stores/personalisationStore';

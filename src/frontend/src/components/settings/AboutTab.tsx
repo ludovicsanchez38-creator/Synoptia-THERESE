@@ -3,7 +3,7 @@ import { setAutomaticUpdateChecks, useAutomaticUpdateChecks } from '../../lib/up
 import { isTauri } from '../../lib/utils';
 
 import { useState, useEffect, useCallback, useRef, type MouseEvent } from 'react';
-import { RefreshCw, Download, CheckCircle, ExternalLink, Info, MessageSquareWarning } from 'lucide-react';
+import { RefreshCw, Download, CheckCircle, ExternalLink, Info, MessageSquareWarning } from '../../lib/icones';
 import { Alerte, Button, Carte, Etiquette } from '../ui';
 import { EtatMiseAJourNative } from '../ui/UpdateBanner';
 import { useBackendStore } from '../../hooks/useBackend';

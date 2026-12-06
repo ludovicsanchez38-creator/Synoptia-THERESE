@@ -9,7 +9,7 @@
  * en pensant à l'endroit où l'on est, pas en comparant des pixels. C'est ce
  * qui empêche la prolifération de recommencer.
  */
-import { Loader2 } from 'lucide-react';
+import { Loader2 } from '../../lib/icones';
 import { cn } from '../../lib/utils';
 
 export type TailleSpinner = 'ligne' | 'bouton' | 'zone';

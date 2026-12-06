@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, TriangleAlert } from 'lucide-react';
+import { RefreshCw, TriangleAlert } from '../../lib/icones';
 
 type SidecarStatus = { state: 'restarting' | 'failed' | 'running'; attempt: number };
 

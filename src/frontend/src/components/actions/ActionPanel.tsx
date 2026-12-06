@@ -12,7 +12,7 @@ import {
   X, Play, Square, ChevronRight, FileBarChart, UserCheck, CalendarCheck, Wallet, Radar, Handshake,
   CheckCircle2, AlertCircle, Clock, Zap,
   type LucideIcon,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { cn } from '../../lib/utils';
 import { useActionsStore } from '../../stores/actionsStore';
 import type { ActionAgent, TaskState, TaskStep } from '../../services/api/actions';

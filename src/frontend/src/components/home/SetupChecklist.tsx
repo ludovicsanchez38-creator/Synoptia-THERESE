@@ -2,7 +2,7 @@
  * THERESE v2 - SetupChecklist : mise en route guidee qui se retire.
  * N'affiche que les etapes NON faites ; se masque entierement quand tout est branche.
  */
-import { Calendar, Mail, FileSignature, KeyRound, ArrowRight, AlertCircle } from 'lucide-react';
+import { Calendar, Mail, FileSignature, KeyRound, ArrowRight, AlertCircle } from '../../lib/icones';
 import type { SetupStatus } from '../../services/api/dashboard';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';

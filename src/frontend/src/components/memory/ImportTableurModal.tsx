@@ -8,7 +8,7 @@
  * importer puis lire le résultat.
  */
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, FileSpreadsheet, X } from 'lucide-react';
+import { AlertCircle, FileSpreadsheet, X } from '../../lib/icones';
 import * as api from '../../services/api';
 import type { ApercuImportContacts, LigneDImport, ResultatImportContacts } from '../../services/api';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';

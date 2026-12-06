@@ -7,7 +7,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, ChevronDown, ChevronRight, X, ArrowLeft, Copy, Check } from 'lucide-react';
+import { Search, ChevronDown, ChevronRight, X, ArrowLeft, Copy, Check } from '../../lib/icones';
 import { Alerte, Button, EtatVide, Etiquette, Input } from '../ui';
 import { Spinner } from '../ui/Spinner';
 import {

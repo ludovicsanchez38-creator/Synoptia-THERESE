@@ -13,7 +13,7 @@
  * en semaine, Pipeline en liste…) sont pour le lot 4.
  */
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Calendar, FolderOpen, Mail, Maximize2, Minimize2, PanelRightClose, Scale, Users } from 'lucide-react';
+import { ArrowLeft, Calendar, FolderOpen, Mail, Maximize2, Minimize2, PanelRightClose, Scale, Users } from '../../lib/icones';
 import { usePanelStore } from '../../stores/panelStore';
 import type { OuvrirOrigineEcheance } from '../calendar/CalqueEcheances';
 import { DansLeVolet } from '../../lib/dansLeVolet';
@@ -40,12 +40,24 @@ const MemoryPanel = lazy(() => import('../memory/MemoryPanel').then((m) => ({ de
 const FileBrowser = lazy(() => import('../files/FileBrowser').then((m) => ({ default: m.FileBrowser })));
 
 const ICONES_DU_VOLET: Record<VueDuVolet, ReactNode> = {
-  email: <Mail className="h-4 w-4" aria-hidden="true" />,
-  calendar: <Calendar className="h-4 w-4" aria-hidden="true" />,
-  crm: <Users className="h-4 w-4" aria-hidden="true" />,
-  board: <Scale className="h-4 w-4" aria-hidden="true" />,
-  files: <FolderOpen className="h-4 w-4" aria-hidden="true" />,
+  email: <Mail size={22} aria-hidden="true" />,
+  calendar: <Calendar size={22} aria-hidden="true" />,
+  crm: <Users size={22} aria-hidden="true" />,
+  board: <Scale size={22} aria-hidden="true" />,
+  files: <FolderOpen size={22} aria-hidden="true" />,
 };
+
+/**
+ * La bulle d'un bouton réduit à son picto (0.90.1) : le texte de l'attribut
+ * `data-bulle`, dessiné en `::after` sous le bouton au survol et au focus
+ * clavier. Rien n'est ajouté au DOM : le nom accessible du bouton ne change
+ * pas et aucun texte n'est doublé. Le bouton doit être `relative`.
+ */
+const BULLE_COMMUNE =
+  'after:pointer-events-none after:absolute after:top-full after:z-50 after:mt-1.5 after:whitespace-nowrap after:rounded-md after:border after:border-border after:bg-surface after:px-2 after:py-1 after:text-xs after:font-semibold after:text-text after:opacity-0 after:shadow-sm after:transition-opacity after:content-[attr(data-bulle)] hover:after:opacity-100 focus-visible:after:opacity-100';
+export const BULLE_DU_BOUTON = `${BULLE_COMMUNE} after:left-1/2 after:-translate-x-1/2`;
+/** Pour le dernier bouton de la barre, dont la bulle centrée sortait de la fenêtre. */
+export const BULLE_DU_BOUTON_A_DROITE = `${BULLE_COMMUNE} after:right-0`;
 
 /** Les cinq boutons du haut à droite. */
 export function BoutonsDuVolet({
@@ -68,15 +80,16 @@ export function BoutonsDuVolet({
             type="button"
             data-entree={`volet:${vue}`}
             aria-pressed={actif}
-            title={`${LIBELLES_DU_VOLET[vue]} (${raccourciDuVolet(vue)})`}
+            data-bulle={`${LIBELLES_DU_VOLET[vue]} · ${raccourciDuVolet(vue)}`}
             onClick={(event) => onBasculer(vue, event.currentTarget)}
-            className={`flex h-9 items-center gap-1.5 rounded-full border px-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`${BULLE_DU_BOUTON} relative flex h-9 w-9 items-center justify-center rounded-full border text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               actif ? 'border-accent bg-accent-tint text-accent' : 'border-transparent text-text-muted hover:bg-surface-2 hover:text-text'
             }`}
           >
             {ICONES_DU_VOLET[vue]}
-            {/* Sous 1 100 px le mot reste dans le nom accessible (même règle que B-761). */}
-            <span className="max-[1100px]:sr-only">{LIBELLES_DU_VOLET[vue]}</span>
+            {/* 0.90.1 (Ludo, TG 24700 et 24776) : le picto seul, le mot dans le nom
+                accessible, et une bulle au survol comme au focus clavier. */}
+            <span className="sr-only">{LIBELLES_DU_VOLET[vue]}</span>
           </button>
         );
       })}

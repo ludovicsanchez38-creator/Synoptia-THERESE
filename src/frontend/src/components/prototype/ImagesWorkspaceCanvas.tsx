@@ -7,7 +7,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-} from 'lucide-react';
+} from '../../lib/icones';
 import {
   downloadGeneratedImage,
   fetchImageObjectUrl,

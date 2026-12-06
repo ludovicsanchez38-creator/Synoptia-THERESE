@@ -7,7 +7,7 @@ import {
   Check,
   X,
   RefreshCw,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type { FileFormat } from './actionData';
 import { cn } from '../../lib/utils';
 import { Spinner } from '../ui/Spinner';

@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { formaterCout, UNITE_COUT } from '../../lib/coutAffiche';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { Carte } from '../ui/Carte';
 import * as api from '../../services/api';

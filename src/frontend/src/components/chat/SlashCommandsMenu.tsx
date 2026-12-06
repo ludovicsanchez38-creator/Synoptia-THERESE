@@ -16,7 +16,7 @@ import {
   FileSpreadsheet,
   HelpCircle,
   type LucideIcon,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { cn } from '../../lib/utils';
 import { useCommandsStore } from '../../stores/commandsStore';
 import { pushEscapeHandler } from '../../lib/escapeStack';

@@ -8,7 +8,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ApiError } from '../../services/api/core';
 import { listGoogleSheets } from '../../services/api/crm';
-import { RefreshCw, Link2, Check, AlertCircle, ExternalLink, Cloud, Key, Upload, List, Search } from 'lucide-react';
+import { RefreshCw, Link2, Check, AlertCircle, ExternalLink, Cloud, Key, Upload, List, Search } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import * as api from '../../services/api';
 import { Spinner } from '../ui/Spinner';

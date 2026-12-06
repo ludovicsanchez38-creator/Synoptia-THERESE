@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useState, useEffect } from 'react';
-import { Zap, RefreshCw, CheckCircle, XCircle, AlertCircle, Headphones, Wrench, FolderOpen, Plus } from 'lucide-react';
+import { Zap, RefreshCw, CheckCircle, XCircle, AlertCircle, Headphones, Wrench, FolderOpen, Plus } from '../../lib/icones';
 import { getAgentStatus, getAgentConfig, updateAgentConfig } from '../../services/api/agents';
 import type { AgentStatusResponse, AgentConfigResponse } from '../../services/api/agents';
 import { useAtelierStore } from '../../stores/atelierStore';

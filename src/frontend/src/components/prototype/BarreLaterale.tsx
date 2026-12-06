@@ -40,7 +40,7 @@ import {
   ShieldCheck,
   Trash2,
   User,
-} from 'lucide-react';
+} from '../../lib/icones';
 import { useChatStore, type Conversation } from '../../stores/chatStore';
 import { trierLesFils, updatedLabel } from '../../lib/filsDeLaBarre';
 import {

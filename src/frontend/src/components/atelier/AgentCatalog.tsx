@@ -10,8 +10,8 @@ import { useEffect, useState } from "react";
 import {
   Bot, AlertCircle, Brain,
   Search, PenTool, BarChart3, CalendarDays, Code2, Palette,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+} from "../../lib/icones";
+import type { LucideIcon } from "../../lib/icones";
 import { motion } from "framer-motion";
 import { getAgentProfiles, getAgentConfig } from "../../services/api/agents";
 import type { AgentProfile, AgentModelInfo } from "../../services/api/agents";

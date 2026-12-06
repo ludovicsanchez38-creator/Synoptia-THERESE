@@ -1,7 +1,7 @@
 // Onglet Accessibilité (A11Y) - Paramètres THÉRÈSE
 // Animations réduites, taille de police, contraste élevé, raccourcis clavier
 
-import { Accessibility, Sun, Moon } from 'lucide-react';
+import { Accessibility, Sun, Moon } from '../../lib/icones';
 import { useAccessibilityStore } from '../../stores/accessibilityStore';
 import { handleRovingFocus } from '../../lib/rovingFocus';
 import { RACCOURCIS_PENDANT_LA_SAISIE, descriptionDuRaccourci, TOUCHES_DICTEE_CHAT } from '../../lib/raccourcisAnnonces';

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type Ref } from 'react';
-import { ArrowLeft, X } from 'lucide-react';
+import { ArrowLeft, X } from '../../lib/icones';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { listUserCommands } from '../../services/api/commands';
 import { listSkills } from '../../services/api/skills';

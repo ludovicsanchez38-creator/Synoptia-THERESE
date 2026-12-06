@@ -7,7 +7,7 @@
 
 import React, { useState, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Sparkles, RefreshCw, Check } from 'lucide-react';
+import { X, Sparkles, RefreshCw, Check } from '../../lib/icones';
 import { ModeleDuService } from '../ui/ModeleDuService';
 import * as api from '../../services/api';
 import { Z_LAYER } from '../../styles/z-layers';

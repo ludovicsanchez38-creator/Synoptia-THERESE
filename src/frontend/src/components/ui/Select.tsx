@@ -6,7 +6,7 @@
  */
 
 import { forwardRef, type SelectHTMLAttributes } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown } from '../../lib/icones';
 import { cn } from '../../lib/utils';
 
 export interface SelectOption {

@@ -3,7 +3,7 @@ import { Aide } from '../Aide';
 // Refonte v0.4.0 : 8 onglets → 6, sidebar verticale, UX simplifiée
 
 import { useState, useEffect, useRef } from 'react';
-import { X, User, Cpu, Layers, Wrench, SlidersHorizontal, Info, Zap, Shield, Accessibility } from 'lucide-react';
+import { X, User, Cpu, Layers, Wrench, SlidersHorizontal, Info, Zap, Shield, Accessibility } from '../../lib/icones';
 import { motion, AnimatePresence } from 'framer-motion';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from '../ui/Button';
@@ -37,7 +37,7 @@ import type { SettingsSection } from '../../stores/panelStore';
 import { Spinner } from '../ui/Spinner';
 import { Alerte } from '../ui/Alerte';
 import { Squelette } from '../ui/Squelette';
-import { AlertCircle, Check } from 'lucide-react';
+import { AlertCircle, Check } from '../../lib/icones';
 
 interface SettingsModalProps {
   isOpen: boolean;

@@ -2,7 +2,7 @@
 // Extraction depuis SettingsModal.tsx pour modularité
 
 import { useState } from 'react';
-import { User, Upload, Eye, FileText } from 'lucide-react';
+import { User, Upload, Eye, FileText } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { Carte, CarteTete } from '../ui/Carte';
 import { Etiquette } from '../ui/Etiquette';

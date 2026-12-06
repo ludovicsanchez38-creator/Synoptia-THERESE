@@ -5,7 +5,7 @@
  * au même endroit et sous la même forme d'une vue à l'autre.
  */
 import { forwardRef } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus } from '../../lib/icones';
 
 import { cn } from '../../lib/utils';
 import { Button, type ButtonProps } from './Button';

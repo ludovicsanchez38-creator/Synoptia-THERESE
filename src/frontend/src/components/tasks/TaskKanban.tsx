@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Circle, Clock, GripVertical, User } from 'lucide-react';
+import { CheckCircle2, Circle, Clock, GripVertical, User } from '../../lib/icones';
 import { useContactsStore } from '../../stores/contactsStore';
 import { nomDeLaPersonneLiee } from './personneLiee';
 import {

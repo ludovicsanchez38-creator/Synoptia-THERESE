@@ -16,7 +16,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Search } from 'lucide-react';
+import { AlertCircle, Search } from '../../lib/icones';
 import * as api from '../../services/api';
 import type { Project } from '../../services/api';
 import { Alerte } from '../ui/Alerte';

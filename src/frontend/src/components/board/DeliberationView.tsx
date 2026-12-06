@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Globe, X, Shield, Square } from 'lucide-react';
+import { Plus, Globe, X, Shield, Square } from '../../lib/icones';
 import { AdvisorCard } from './AdvisorCard';
 import { SynthesisCard } from './SynthesisCard';
 import { Button } from '../ui/Button';

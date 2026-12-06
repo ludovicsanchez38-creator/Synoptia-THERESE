@@ -17,7 +17,7 @@ import {
   Copy,
   Check,
   Zap,
-} from "lucide-react";
+} from "../../lib/icones";
 import { motion, AnimatePresence } from "framer-motion";
 import { useOpenClawStore } from "../../stores/openclawStore";
 import { useAccessibilityStore } from "../../stores/accessibilityStore";

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { motion } from 'framer-motion';
-import { Bot, Sparkles } from 'lucide-react';
+import { Bot, Sparkles } from '../../lib/icones';
 import { useAccessibilityStore } from '../../stores/accessibilityStore';
 
 const preferenceSysteme = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;

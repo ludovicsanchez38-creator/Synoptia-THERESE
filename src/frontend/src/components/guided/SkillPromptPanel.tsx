@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Sparkles, FileText, Presentation, Table, ImageIcon } from 'lucide-react';
+import { ArrowLeft, Sparkles, FileText, Presentation, Table, ImageIcon } from '../../lib/icones';
 import type { SubOption, FileFormat } from './actionData';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/Button';

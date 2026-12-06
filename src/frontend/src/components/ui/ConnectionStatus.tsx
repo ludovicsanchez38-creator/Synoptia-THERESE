@@ -1,4 +1,4 @@
-import { Cpu, PowerOff, Loader, Clock } from 'lucide-react';
+import { Cpu, PowerOff, Loader, Clock } from '../../lib/icones';
 import { useStatusStore } from '../../stores/statusStore';
 import { cn } from '../../lib/utils';
 

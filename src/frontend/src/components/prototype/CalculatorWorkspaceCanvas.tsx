@@ -3,7 +3,7 @@ import {
   Calculator,
   ChevronRight,
   ShieldCheck,
-} from 'lucide-react';
+} from '../../lib/icones';
 import {
   calculateBreakEven,
   calculateICE,

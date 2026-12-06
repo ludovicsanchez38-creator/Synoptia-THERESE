@@ -6,7 +6,7 @@
 
 import { useId, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { UserPlus, FolderPlus, Check, X } from 'lucide-react';
+import { UserPlus, FolderPlus, Check, X } from '../../lib/icones';
 import type { ExtractedContact, ExtractedProject } from '../../services/api';
 import * as api from '../../services/api';
 import { useContactsStore } from '../../stores/contactsStore';

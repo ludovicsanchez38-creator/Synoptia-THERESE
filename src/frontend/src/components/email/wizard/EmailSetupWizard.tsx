@@ -8,7 +8,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X } from '../../../lib/icones';
 
 import { ChoiceStep } from './ChoiceStep';
 import { GuideStep } from './GuideStep';

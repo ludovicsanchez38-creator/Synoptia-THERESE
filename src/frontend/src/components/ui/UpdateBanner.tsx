@@ -1,7 +1,7 @@
 import { PAGE_TELECHARGEMENT } from '../../lib/phaseApplication';
 import { useAutomaticUpdateChecks } from '../../lib/updatePreference';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEventHandler } from 'react';
-import { CheckCircle, Download, RefreshCw, X } from 'lucide-react';
+import { CheckCircle, Download, RefreshCw, X } from '../../lib/icones';
 import { useMiseAJourNative, type ControleMiseAJourNative } from '../../hooks/useMiseAJourNative';
 import { sanitizeErrorMessage } from '../../lib/sanitizeError';
 

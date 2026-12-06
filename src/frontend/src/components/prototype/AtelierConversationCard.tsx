@@ -18,7 +18,7 @@ import {
   Square,
   TestTube2,
   XCircle,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type { AgentTaskResponse, DiffResponse } from '../../services/api/agents';
 import { CharacterPortrait } from './DecisionMissionPrototype';
 import type {

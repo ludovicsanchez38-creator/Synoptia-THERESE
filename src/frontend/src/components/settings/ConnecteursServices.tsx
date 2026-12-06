@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight } from '../../lib/icones';
 import { useEffect, useState } from 'react';
 
 import { demanderLaConnexionEmail } from '../../lib/demandeDeConnexionEmail';

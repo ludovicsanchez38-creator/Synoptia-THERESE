@@ -3,7 +3,7 @@
  * séparé du composant pour l'export vers le test de lexique, react-refresh
  * exigeant qu'un fichier composant n'exporte que des composants).
  */
-import { Mail, Users, FileText, FileSpreadsheet } from 'lucide-react';
+import { Mail, Users, FileText, FileSpreadsheet } from '../../lib/icones';
 
 export const CHIPS = [
   { label: "Ouvrir l'email", insert: '{action: ouvrir email}', Icon: Mail },

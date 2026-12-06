@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft } from '../../lib/icones';
 import type { AppView } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';

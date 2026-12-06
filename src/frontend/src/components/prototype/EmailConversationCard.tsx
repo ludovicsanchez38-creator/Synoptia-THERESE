@@ -10,7 +10,7 @@ import {
   Save,
   ShieldCheck,
   Sparkles,
-} from 'lucide-react';
+} from '../../lib/icones';
 import type { EmailMessage, SendEmailRequest } from '../../services/api/email';
 import {
   emailSenderLabel,

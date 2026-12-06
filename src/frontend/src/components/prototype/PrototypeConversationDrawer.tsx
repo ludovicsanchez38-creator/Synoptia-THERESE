@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileDown, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { FileDown, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from '../../lib/icones';
 import { motion, useIsPresent } from 'framer-motion';
 import { useChatStore, type Conversation } from '../../stores/chatStore';
 import { useReducedMotion } from '../../stores/accessibilityStore';

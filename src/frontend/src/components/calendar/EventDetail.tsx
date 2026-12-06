@@ -15,7 +15,7 @@ import {
   Clock,
   Users,
   Repeat,
-  } from 'lucide-react';
+  } from '../../lib/icones';
 import { useCalendarStore } from '../../stores/calendarStore';
 import { useEmailStore } from '../../stores/emailStore';
 import { useStatusStore } from '../../stores/statusStore';

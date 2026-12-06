@@ -6,7 +6,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { Key, ChevronLeft, Upload } from 'lucide-react';
+import { Key, ChevronLeft, Upload } from '../../../lib/icones';
 import { Button } from '../../ui/Button';
 import * as api from '../../../services/api';
 import { Alerte } from '../../ui/Alerte';

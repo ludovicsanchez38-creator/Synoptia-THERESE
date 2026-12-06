@@ -2,7 +2,7 @@
 // Génération d'images, transcription vocale, recherche web, extraction auto
 // Extrait de LLMTab pour alléger la navigation
 
-import { Check, AlertCircle, Eye, EyeOff, Mic, Image as ImageIcon, Globe, Sparkles } from 'lucide-react';
+import { Check, AlertCircle, Eye, EyeOff, Mic, Image as ImageIcon, Globe, Sparkles } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { IMAGE_PROVIDERS } from './LLMTab';
 import { ExportProfileSection } from './ExportProfileSection';

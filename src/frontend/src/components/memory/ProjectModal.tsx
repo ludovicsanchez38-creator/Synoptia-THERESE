@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { contactDisplayName } from '../prototype/prototypeReadModels';
-import { X, Briefcase, Trash2, AlertCircle, Upload, FileText, FileSpreadsheet, File } from 'lucide-react';
+import { X, Briefcase, Trash2, AlertCircle, Upload, FileText, FileSpreadsheet, File } from '../../lib/icones';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../ui/Button';
 import { modalVariants, overlayVariants } from '../../lib/animations';

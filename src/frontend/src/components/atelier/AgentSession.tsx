@@ -26,7 +26,7 @@ import {
   Search,
   User,
   type LucideIcon,
-} from "lucide-react";
+} from "../../lib/icones";
 import { motion, AnimatePresence } from "framer-motion";
 import { getAgentConsent, getAgentProfiles, streamAgentSpawn } from "../../services/api/agents";
 import type { SpawnAgentStreamChunk, AgentProfile, AgentConsent } from "../../services/api/agents";
