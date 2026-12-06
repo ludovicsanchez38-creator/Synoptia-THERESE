@@ -55,7 +55,8 @@ const ICONES_DU_VOLET: Record<VueDuVolet, ReactNode> = {
  */
 const BULLE_COMMUNE =
   'after:pointer-events-none after:absolute after:top-full after:z-50 after:mt-1.5 after:whitespace-nowrap after:rounded-md after:border after:border-border after:bg-surface after:px-2 after:py-1 after:text-xs after:font-semibold after:text-text after:opacity-0 after:shadow-sm after:transition-opacity after:content-[attr(data-bulle)] hover:after:opacity-100 focus-visible:after:opacity-100';
-export const BULLE_DU_BOUTON = `${BULLE_COMMUNE} after:left-1/2 after:-translate-x-1/2`;
+// Bouton enfoncé : le volet ouvert porte déjà le nom, la bulle masquerait Agrandir.
+export const BULLE_DU_BOUTON = `${BULLE_COMMUNE} after:left-1/2 after:-translate-x-1/2 aria-pressed:after:hidden`;
 /** Pour le dernier bouton de la barre, dont la bulle centrée sortait de la fenêtre. */
 export const BULLE_DU_BOUTON_A_DROITE = `${BULLE_COMMUNE} after:right-0`;
 
