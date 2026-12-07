@@ -104,3 +104,10 @@ export function formaterReponses(questions: QuestionTherese[], reponses: Reponse
   });
   return lignes.join('\n');
 }
+
+/** Événement écouté par ChatInput : la réponse part comme un message tapé. */
+export const EVENEMENT_REPONDRE_QUESTIONS = 'therese:repondre-questions';
+
+export function repondreAuxQuestions(texte: string): void {
+  window.dispatchEvent(new CustomEvent<string>(EVENEMENT_REPONDRE_QUESTIONS, { detail: texte }));
+}
