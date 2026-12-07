@@ -22,6 +22,7 @@ import { ActionChips } from './ActionChips';
 import { InlineDropZone, FileChip } from '../files/DropZone';
 import { useChatStore, type Message } from '../../stores/chatStore';
 import { usePanelStore } from '../../stores/panelStore';
+import { champsDuVoletFichiers } from '../../stores/voletFichiersStore';
 import { useStatusStore } from '../../stores/statusStore';
 import { useEmailStore } from '../../stores/emailStore';
 import { useCalendarStore } from '../../stores/calendarStore';
@@ -877,6 +878,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         // premier de la table.
         ...(compteEcran ? { email_account_id: compteEcran } : {}),
         ...(agendaEcran ? { calendar_id: agendaEcran } : {}),
+        // Point 17 quinquies (0.91) : le dossier ouvert dans le volet Fichiers.
+        ...champsDuVoletFichiers(),
       }, controller.signal);
       // Consommer le skillId après envoi
       setPendingSkillId(undefined);
