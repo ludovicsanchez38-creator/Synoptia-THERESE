@@ -39,6 +39,16 @@ it('sans bloc questions, le message s’affiche comme avant', () => {
   expect(screen.getByText('Quel format ?')).toBeInTheDocument();
 });
 
+it('0.91 (Karim) : un bloc questions vide ne montre ni carte ni code, et le gras se rend', () => {
+  const { container } = render(<MessageBubble message={messageAssistant(
+    'Voici les infos demandées.\n\n```questions\n{"questions": []}\n```\n\nJ’ai préparé le classeur **Planning**.',
+  )} />);
+  expect(screen.queryByRole('group', { name: 'Questions de THÉRÈSE' })).toBeNull();
+  expect(screen.queryByText(/"questions"/)).toBeNull();
+  expect(container.querySelector('pre')).toBeNull();
+  expect(container.querySelector('strong')?.textContent).toBe('Planning');
+});
+
 it('la carte se fige quand la conversation a continué', () => {
   const message = messageAssistant(BLOC);
   useChatStore.getState().addMessage({ role: 'user', content: 'Word' });

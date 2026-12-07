@@ -649,7 +649,7 @@ export const MessageBubble = memo(function MessageBubble({
           </ReactMarkdown>
           )}
         </div>
-        {questionsCarte && (
+        {questionsCarte && questionsCarte.questions.length > 0 && (
           <CarteQuestions
             questions={questionsCarte.questions}
             onRepondre={repondreAuxQuestions}

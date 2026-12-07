@@ -46,8 +46,13 @@ describe('extraireQuestions', () => {
 
   it('ne touche à rien si le bloc est invalide (repli sur l’affichage actuel)', () => {
     expect(extraireQuestions('```questions\n{pas du json}\n```')).toBeNull();
-    expect(extraireQuestions('```questions\n{"questions": []}\n```')).toBeNull();
     expect(extraireQuestions('```questions\n{"questions": [{"choix": ["A"]}]}\n```')).toBeNull();
+  });
+
+  it('0.91 (Karim) : un bloc vide est retiré, sans carte ni JSON brut', () => {
+    expect(extraireQuestions('```questions\n{"questions": []}\n```')).toEqual({ texte: '', questions: [] });
+    expect(extraireQuestions('Voici les infos demandées.\n\n```questions\n{"questions": []}\n```\n\nJ’ai préparé le classeur **Planning**.'))
+      .toEqual({ texte: 'Voici les infos demandées.\n\nJ’ai préparé le classeur **Planning**.', questions: [] });
   });
 
   it('nettoie les choix et garde le champ libre sauf refus explicite avec des choix', () => {

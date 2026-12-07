@@ -14,7 +14,9 @@
  * la carte se redessine au rechargement sans rien stocker de plus.
  *
  * Règle de prudence : au moindre écart (JSON invalide, question sans
- * intitulé, liste vide), on rend `null` et le message s'affiche comme avant.
+ * intitulé), on rend `null` et le message s'affiche comme avant. Une liste
+ * vide (0.91, Karim avec Kimi K3.1 Pro) retire le bloc sans carte : il ne
+ * s'affiche plus en JSON brut.
  */
 
 export interface QuestionTherese {
@@ -74,7 +76,7 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
   const liste = Array.isArray(donnees)
     ? donnees
     : (donnees && typeof donnees === 'object' ? (donnees as { questions?: unknown }).questions : null);
-  if (!Array.isArray(liste) || liste.length === 0 || liste.length > MAX_QUESTIONS) return null;
+  if (!Array.isArray(liste) || liste.length > MAX_QUESTIONS) return null;
   const questions: QuestionTherese[] = [];
   for (const brute of liste) {
     const q = lireQuestion(brute);
