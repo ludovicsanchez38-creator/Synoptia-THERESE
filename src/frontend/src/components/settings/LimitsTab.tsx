@@ -71,7 +71,10 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
             <dl className="space-y-1 text-text-muted">
               {jour && <div className="grid grid-cols-[1fr_auto] gap-3">
                 <dt>Aujourd’hui</dt>
-                <dd>{jour.total_tokens.toLocaleString('fr-FR')} jetons · {formaterCout(jour.cost_eur, 4)}</dd>
+                <dd>
+                  {jour.total_tokens.toLocaleString('fr-FR')} jetons · {formaterCout(jour.cost_eur, 4)}
+                  {typeof jour.daily_budget_usd === 'number' && jour.daily_budget_usd > 0 && <> · plafond {formaterCout(jour.daily_budget_usd)}</>}
+                </dd>
               </div>}
               <div className="grid grid-cols-[1fr_auto] gap-3">
                 <dt>Ce mois</dt>
@@ -94,8 +97,11 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
 
   // Calcul des pourcentages d'utilisation
   // #188 : une limite à zéro ne se divise pas ; la barre reste à 0 au lieu de NaN ou 100.
-  const dailyInputPercent = limits && status?.daily_usage && limits.daily_input_limit > 0
-    ? Math.min(100, (status.daily_usage.input_tokens / limits.daily_input_limit) * 100)
+  // 0.91 : la barre du jour suit la dépense en dollars, comme le plafond qui
+  // bloque. Les jetons (500 000 par défaut) arrêtaient une journée à 0,46 $.
+  const plafondDuJour = limits?.daily_budget_usd ?? 0;
+  const dailyCostPercent = status?.daily_usage && plafondDuJour > 0
+    ? Math.min(100, (status.daily_usage.cost_eur / plafondDuJour) * 100)
     : 0;
   const monthlyBudgetPercent = limits && status?.monthly_usage && limits.monthly_budget_eur > 0
     ? Math.min(100, (status.monthly_usage.cost_eur / limits.monthly_budget_eur) * 100)
@@ -151,15 +157,15 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
           {/* Barre de progression */}
           <div className="space-y-1">
             <div className="flex justify-between text-xs text-text-muted">
-              <span>Limite quotidienne</span>
-              <span>{dailyInputPercent.toFixed(0)}%</span>
+              <span>Plafond du jour ({plafondDuJour} {UNITE_COUT})</span>
+              <span>{dailyCostPercent.toFixed(0)}%</span>
             </div>
             <div className="h-2 bg-background rounded-full overflow-hidden">
               <div
                 className={`h-full transition-all ${
-                  dailyInputPercent > 90 ? 'bg-error-fill' : dailyInputPercent > 75 ? 'bg-warning-fill' : 'bg-accent-cyan'
+                  dailyCostPercent > 90 ? 'bg-error-fill' : dailyCostPercent > 75 ? 'bg-warning-fill' : 'bg-accent-cyan'
                 }`}
-                style={{ width: `${dailyInputPercent}%` }}
+                style={{ width: `${dailyCostPercent}%` }}
               />
             </div>
           </div>
@@ -260,6 +266,17 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
                 step="0.01"
                 value={limits.monthly_budget_eur}
                 onChange={(e) => setLimits({ ...limits, monthly_budget_eur: parseFloat(e.target.value) || 0 })}
+                className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+            <div>
+              <label htmlFor="settings-limit-daily-budget" className="text-xs text-text-muted mb-1 block">Plafond du jour ({UNITE_COUT})</label>
+              <input
+                id="settings-limit-daily-budget"
+                type="number"
+                step="0.01"
+                value={limits.daily_budget_usd ?? ''}
+                onChange={(e) => setLimits({ ...limits, daily_budget_usd: parseFloat(e.target.value) || 0 })}
                 className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text focus:outline-none focus:ring-2 focus:ring-ring"
               />
             </div>

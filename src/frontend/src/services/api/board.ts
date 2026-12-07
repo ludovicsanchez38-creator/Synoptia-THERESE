@@ -28,11 +28,20 @@ export interface BoardRequest {
   ollama_models?: Record<string, string>;
   /** 0.90, lot B : en mode cloud, le fournisseur choisi par conseiller. */
   fournisseurs?: Record<string, string>;
+  /** 0.91 (17 quindecies) : le modèle choisi par conseiller ; absent = tête de liste. */
+  modeles?: Record<string, string>;
+}
+
+/** 0.91 (17 quindecies) : un modèle qu'un conseiller peut recevoir. */
+export interface ModeleDuBoard {
+  id: string;
+  nom: string;
 }
 
 /** 0.90, lot B : les fournisseurs dont la clé est saisie (jamais la clé). */
 export interface FournisseursDuBoard {
-  disponibles: Array<{ fournisseur: string; modele: string | null }>;
+  /** `modele` : la tête de liste ; `modeles` : tous ceux qu'on peut choisir (0.91). */
+  disponibles: Array<{ fournisseur: string; modele: string | null; modeles?: ModeleDuBoard[] }>;
   par_defaut: Record<string, string | null>;
   historiques: Record<string, string>;
   /** Le service principal, qui rédige la synthèse. */
@@ -41,6 +50,8 @@ export interface FournisseursDuBoard {
 
 export interface BoardDeliberationChunk {
   type: 'task' | 'web_search_start' | 'web_search_done' | 'advisor_start' | 'advisor_chunk' | 'advisor_done' | 'synthesis_start' | 'synthesis_chunk' | 'done' | 'cancelled' | 'error' | 'catalogue_status';
+  /** 0.91 (17 quindecies) : le modèle interrogé, au départ d'un conseiller en mode cloud. */
+  model?: string | null;
   role?: AdvisorRole;
   name?: string;
   emoji?: string;

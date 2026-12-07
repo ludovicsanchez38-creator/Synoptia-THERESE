@@ -15,6 +15,8 @@ from typing import Any, AsyncGenerator, Literal
 
 import httpx
 
+from .motif_de_fin import normalize_finish_reason  # noqa: F401 - réexport pour les fournisseurs
+
 logger = logging.getLogger(__name__)
 
 

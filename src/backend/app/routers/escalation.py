@@ -144,6 +144,7 @@ async def set_token_limits(
         daily_input_limit=request.daily_input_limit,
         daily_output_limit=request.daily_output_limit,
         monthly_budget_eur=request.monthly_budget_eur,
+        daily_budget_usd=request.daily_budget_usd,
         warn_at_percentage=request.warn_at_percentage,
     )
 

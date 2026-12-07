@@ -9,11 +9,16 @@ import { getFournisseursDuBoard, type AdvisorRole, type FournisseursDuBoard } fr
 import {
   choixEffectif,
   demandeDesFournisseurs,
+  demandeDesModeles,
   erreurDesFournisseurs,
   lireLeChoix,
+  lireLeCouple,
+  lireLesModeles,
   memoriserLeChoix,
+  memoriserLesModeles,
   type ChoixDuConseiller,
   type ChoixMemorise,
+  type ModelesMemorises,
 } from '../../lib/fournisseursDuBoard';
 
 export type EtatDesFournisseurs = 'chargement' | 'pret' | 'echec';
@@ -22,6 +27,8 @@ export interface VerificationAvantLancement {
   erreur: string | null;
   /** Ce qui part au moteur ; le choix gardé seul si les clés n'ont pu être lues. */
   fournisseurs: Record<string, string>;
+  /** 0.91 : le modèle choisi à la main par conseiller (la tête de liste n'y est pas). */
+  modeles: Record<string, string>;
   choix: ChoixDuConseiller[] | null;
 }
 
@@ -29,8 +36,10 @@ export function useFournisseursDuBoard(actif: boolean) {
   const [etat, setEtat] = useState<EtatDesFournisseurs>('chargement');
   const [info, setInfo] = useState<FournisseursDuBoard | null>(null);
   const [memorise, setMemorise] = useState<ChoixMemorise>(() => lireLeChoix());
-  // Tenu à jour par `choisir` (jamais écrit pendant le rendu).
+  const [modelesMemorises, setModelesMemorises] = useState<ModelesMemorises>(() => lireLesModeles());
+  // Tenus à jour par `choisir` (jamais écrits pendant le rendu).
   const memoriseRef = useRef(memorise);
+  const modelesRef = useRef(modelesMemorises);
   const vivant = useRef(true);
 
   useEffect(() => {
@@ -65,14 +74,25 @@ export function useFournisseursDuBoard(actif: boolean) {
     return () => window.removeEventListener('therese:llm-config-changed', surChangement);
   }, [actif, recharger]);
 
-  const choisir = useCallback((role: AdvisorRole, fournisseur: string) => {
+  /** `valeur` : un fournisseur seul (sa tête de liste) ou « fournisseur|modèle ». */
+  const choisir = useCallback((role: AdvisorRole, valeur: string) => {
+    const { fournisseur, modele } = lireLeCouple(valeur);
     const suivant = { ...memoriseRef.current, [role]: fournisseur };
     memoriseRef.current = suivant;
     setMemorise(suivant);
     memoriserLeChoix(suivant);
+    const modeles: ModelesMemorises = { ...modelesRef.current };
+    if (modele) modeles[role] = { fournisseur, modele };
+    else delete modeles[role];
+    modelesRef.current = modeles;
+    setModelesMemorises(modeles);
+    memoriserLesModeles(modeles);
   }, []);
 
-  const choix = useMemo(() => (info ? choixEffectif(info, memorise) : null), [info, memorise]);
+  const choix = useMemo(
+    () => (info ? choixEffectif(info, memorise, modelesMemorises) : null),
+    [info, memorise, modelesMemorises],
+  );
 
   /** Ce qui part au moteur maintenant : ce que l'écran montre, ou le choix gardé. */
   const demande = useMemo((): Record<string, string> => {
@@ -91,12 +111,18 @@ export function useFournisseursDuBoard(actif: boolean) {
     if (!frais) {
       const garde: Record<string, string> = {};
       for (const [role, f] of Object.entries(memoriseRef.current)) if (f) garde[role] = f;
-      return { erreur: null, fournisseurs: garde, choix: null };
+      // Le modèle gardé ne part qu'avec son fournisseur ; le moteur tranche.
+      const modeles: Record<string, string> = {};
+      for (const [role, m] of Object.entries(modelesRef.current)) {
+        if (m && garde[role] === m.fournisseur) modeles[role] = m.modele;
+      }
+      return { erreur: null, fournisseurs: garde, modeles, choix: null };
     }
-    const choixFrais = choixEffectif(frais, memoriseRef.current);
+    const choixFrais = choixEffectif(frais, memoriseRef.current, modelesRef.current);
     return {
       erreur: erreurDesFournisseurs(frais, choixFrais),
       fournisseurs: demandeDesFournisseurs(choixFrais),
+      modeles: demandeDesModeles(choixFrais),
       choix: choixFrais,
     };
   }, [recharger]);

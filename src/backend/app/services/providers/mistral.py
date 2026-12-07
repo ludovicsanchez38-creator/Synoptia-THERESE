@@ -24,6 +24,7 @@ from .base import (
     ToolResult,
     ToolTurn,
     message_erreur_http,
+    normalize_finish_reason,
     plafond_sortie_a_envoyer,
 )
 
@@ -150,7 +151,7 @@ class MistralProvider(BaseProvider):
                     if not choices:
                         continue
                     delta = choices[0].get("delta", {})
-                    finish_reason = choices[0].get("finish_reason")
+                    finish_reason = normalize_finish_reason(choices[0].get("finish_reason"))
 
                     # Texte - delta.content peut être une LISTE de chunks
                     # (mode reasoning) ou une string, et changer de forme en
@@ -185,7 +186,12 @@ class MistralProvider(BaseProvider):
                     # Fin de tour : mémoriser seulement, ne PAS émettre "done" ni
                     # break ici - il faut laisser la boucle atteindre le chunk
                     # usage (ou [DONE]) pour ne pas perdre l'usage réel.
-                    if finish_reason == "tool_calls" or (finish_reason and tool_calls):
+                    # 0.91 : la coupe au plafond de sortie se dit (elle devenait
+                    # end_turn) et un appel d'outil coupé ne part pas : ses
+                    # arguments incomplets devenaient {}.
+                    if finish_reason == "length" and not pending_stop_reason:
+                        pending_stop_reason = "length"
+                    elif finish_reason == "tool_calls" or (finish_reason and tool_calls):
                         if not pending_stop_reason:
                             for tc in tool_calls.values():
                                 try:

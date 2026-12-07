@@ -517,7 +517,11 @@ function AdvisorOpinionCard({
   const contenu = advisor?.content ?? '';
   const aDuContenu = contenu.trim().length > 0;
   const streaming = enCours && Boolean(advisor?.isRunning);
-  const meta = advisor?.provider || info.personality;
+  // 0.91 (17 quindecies) : le modèle aussi, comme dans l'historique, pour
+  // distinguer deux conseillers chez un même fournisseur.
+  const meta = advisor?.provider
+    ? (advisor.model ? `${advisor.provider} · ${advisor.model}` : advisor.provider)
+    : info.personality;
   const pastille = <span className="h-2 w-2 rounded-full bg-border" />;
 
   /* Table du design, premier match. Pas de Spinner hors d'un run : après une
@@ -825,6 +829,7 @@ function NewBoardForm({
     }
     let choix: ChoixDuConseiller[] | null = null;
     let demandeFournisseurs: Record<string, string> | undefined;
+    let demandeModeles: Record<string, string> | undefined;
     if (mode === 'cloud') {
       // Les clés sont relues juste avant de confirmer.
       const verification = await fournisseurs.verifierAvantLancement();
@@ -834,9 +839,10 @@ function NewBoardForm({
       }
       choix = verification.choix;
       demandeFournisseurs = verification.fournisseurs;
+      demandeModeles = verification.modeles;
     }
     setError(null);
-    setConfirmationSnapshot({ ...snapshot, fournisseurs: demandeFournisseurs, choix });
+    setConfirmationSnapshot({ ...snapshot, fournisseurs: demandeFournisseurs, modeles: demandeModeles, choix });
   }
 
   function confirmStart() {
@@ -857,6 +863,7 @@ function NewBoardForm({
       context: confirmationSnapshot.context,
       mode: confirmationSnapshot.mode,
       fournisseurs: confirmationSnapshot.mode === 'cloud' ? confirmationSnapshot.fournisseurs : undefined,
+      modeles: confirmationSnapshot.mode === 'cloud' ? confirmationSnapshot.modeles : undefined,
       ollama_models: confirmationSnapshot.mode === 'sovereign' ? confirmationSnapshot.ollama_models : undefined,
     });
   }

@@ -200,7 +200,10 @@ class TestLaDeliberation:
 
         _poser_les_cles(monkeypatch, ["anthropic", "openai", "grok", "mistral", "gemini"])
         appels: list[tuple[str, dict]] = []
-        _brancher(monkeypatch, appels)
+        # 0.91 : un service principal qui a sa clé prend tout le Board par
+        # défaut (test_c091_board_service_et_date). Ici le principal est local,
+        # sans clé de Board : la répartition du 05/12 s'applique.
+        _brancher(monkeypatch, appels, principal_="ollama")
 
         trames = [t async for t in BoardService(FakeSession()).deliberate(BoardRequest(
             question="Faut-il ouvrir un second atelier ?", mode=BoardMode.CLOUD,

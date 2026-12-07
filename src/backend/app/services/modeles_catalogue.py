@@ -122,10 +122,25 @@ _CONTEXTES_SYNTHETIC = {
 }
 # https://api.synthetic.new/openai/v1/models, relevé du 26/11/2026.
 _INKLING_SYNTHETIC = "hf:thinkingmachines/Inkling-2-Mini"
+_SORTIE_SYNTHETIC = 65_536
+
+
+def _sortie_recommandee_synthetic(contexte: int) -> int:
+    """0.91 : le plafond publié, sans dépasser le quart de la fenêtre.
+
+    Sans recommandation, LLMConfig gardait 4 096 et les longues réponses
+    s'arrêtaient net (testeurs du 06/12/2026). prepare_context réserve
+    max_tokens sur la fenêtre : le quart laisse les trois quarts à la
+    conversation et aux pièces jointes des petits modèles.
+    """
+    return min(_SORTIE_SYNTHETIC, contexte // 4)
+
+
 _FICHE_INKLING_SYNTHETIC = FicheModele(
     effort={"low": "low", "medium": "medium", "xhigh": "xhigh", "max": "xhigh"},
+    max_tokens_recommande=_sortie_recommandee_synthetic(1_024_000),
     context_window=1_024_000,
-    limite_sortie_fournisseur=65_536,
+    limite_sortie_fournisseur=_SORTIE_SYNTHETIC,
 )
 _LIBELLES_ALIAS_SYNTHETIC = {
     "syn:large:text": "Grand modèle texte (Synthetic)",
@@ -461,8 +476,9 @@ CATALOGUE: dict[str, FicheFournisseur] = {
             **{
                 modele: FicheModele(
                     effort={"low": "low", "medium": "medium", "high": "high", "max": "high"},
+                    max_tokens_recommande=_sortie_recommandee_synthetic(contexte),
                     context_window=contexte,
-                    limite_sortie_fournisseur=65_536,
+                    limite_sortie_fournisseur=_SORTIE_SYNTHETIC,
                 )
                 for modele, contexte in _CONTEXTES_SYNTHETIC.items()
             },

@@ -219,6 +219,7 @@ export {
   type AdvisorInfo,
   type BoardRequest,
   type FournisseursDuBoard,
+  type ModeleDuBoard,
   type BoardDeliberationChunk,
   type BoardSynthesis,
   type BoardDecisionResponse,

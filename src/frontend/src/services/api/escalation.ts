@@ -26,6 +26,8 @@ export interface TokenLimits {
   daily_input_limit: number;
   daily_output_limit: number;
   monthly_budget_eur: number;
+  /** 0.91 : plafond du jour, en dollars. */
+  daily_budget_usd: number;
   warn_at_percentage: number;
 }
 
@@ -45,6 +47,9 @@ export interface DailyUsage {
   output_limit: number;
   input_usage_pct: number;
   output_usage_pct: number;
+  /** 0.91 : plafond du jour en dollars et part déjà dépensée. */
+  daily_budget_usd?: number;
+  cost_usage_pct?: number;
 }
 
 export interface MonthlyUsage {

@@ -21,6 +21,7 @@ from .base import (
     ToolResult,
     ToolTurn,
     message_erreur_http,
+    normalize_finish_reason,
     plafond_sortie_a_envoyer,
 )
 
@@ -452,7 +453,7 @@ class OpenAIProvider(BaseProvider):
                         choices = event.get("choices", [])
                         if choices:
                             delta = choices[0].get("delta", {})
-                            finish_reason = choices[0].get("finish_reason")
+                            finish_reason = normalize_finish_reason(choices[0].get("finish_reason"))
 
                             if champ_raisonnement and isinstance(fragment := delta.get(champ_raisonnement), str):
                                 # Qwen envoie le chiffré complet dans une trame.
@@ -512,6 +513,11 @@ class OpenAIProvider(BaseProvider):
 
                             elif finish_reason == "stop":
                                 pending_stop_reason = "stop"
+                            # 0.91 : la coupe au plafond de sortie n'est pas une fin
+                            # normale. Un appel d'outil coupé ne part pas : ses
+                            # arguments sont incomplets.
+                            elif finish_reason == "length":
+                                pending_stop_reason = "length"
 
                     except json.JSONDecodeError:
                         continue

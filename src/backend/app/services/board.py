@@ -11,6 +11,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any, AsyncGenerator
 from uuid import uuid4
 
@@ -25,6 +26,7 @@ from app.models.board import (
     BoardSynthesis,
     FournisseurDuBoard,
     FournisseursDuBoard,
+    ModeleDuBoard,
 )
 from app.models.entities import BoardDecisionDB
 from app.services.circuit_breaker import get_circuit_breaker
@@ -36,7 +38,12 @@ from app.services.llm import (
     load_therese_md,
 )
 from app.services.llm import Message as LLMMessage
-from app.services.modeles_catalogue import frontier, max_tokens_recommande
+from app.services.modeles_catalogue import (
+    frontier,
+    libelle_modele,
+    max_tokens_recommande,
+    modeles_ordonnes,
+)
 from app.services.ollama_capabilites import est_modele_ollama_cloud
 from app.services.providers.base import CacheAnthropic
 from app.services.user_profile import get_cached_profile
@@ -84,6 +91,10 @@ def _autoriser_requete_board(fournisseur: str) -> Iterator[None]:
 
 #: fournisseur -> None (non sondé) | False (frontier vérifié) | True (absent)
 _etat_catalogue: dict[str, bool | None] = {}
+#: 0.91 (point 17 quindecies) : fournisseur -> identifiants de sa liste /models
+#: au dernier sondage réussi, pour vérifier chaque modèle choisi, pas
+#: seulement la tête de liste.
+_ids_sondes: dict[str, set[str]] = {}
 _date_derniere_sonde: str | None = None
 _verrou_sonde = asyncio.Lock()
 
@@ -113,6 +124,10 @@ _SONDES: dict[str, tuple[str, str]] = {
         "https://generativelanguage.googleapis.com/v1beta/models",
         "x-goog-api-key",
     ),
+    # 0.91 (point 17 quindecies) : l'exemple de Ludo. Même liste que le
+    # sélecteur du chat (routers/config.py), alias syn: compris ; ses modèles
+    # tournent, un modèle choisi au Board puis retiré doit s'annoncer.
+    "synthetic": ("https://api.synthetic.new/openai/v1/models", "bearer"),
 }
 
 
@@ -174,6 +189,7 @@ async def _sonder_un(fournisseur: str, cle: str, client: Any) -> None:
     except Exception as e:  # noqa: BLE001 - indisponible = PAS une dérive
         logger.info("Sonde catalogue %s indisponible : %s", fournisseur, e)
         return
+    _ids_sondes[fournisseur] = ids
     modele = frontier(fournisseur)
     if not modele:
         return
@@ -227,6 +243,27 @@ async def sonder_catalogue(client: Any = None) -> None:
 def derives_connues() -> dict[str, bool]:
     """Les fournisseurs dont le frontier est ABSENT de leur liste."""
     return {nom: True for nom, etat in _etat_catalogue.items() if etat is True}
+
+
+def derives_des_modeles(choisis: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Les modèles choisis ABSENTS de la liste de leur fournisseur.
+
+    0.91 (point 17 quindecies) : la sonde vaut par modèle, plus seulement par
+    fournisseur. Un fournisseur non sondé (pas de sonde, endpoint indisponible)
+    n'est jamais déclaré en dérive. La tête de liste absente est déjà annoncée
+    par fournisseur (``derives_connues``) : elle n'est pas répétée ici. Jamais
+    de bascule : l'information remonte.
+    """
+    derives: dict[str, list[str]] = {}
+    for fournisseur, modeles in choisis.items():
+        ids = _ids_sondes.get(fournisseur)
+        if ids is None:
+            continue
+        tete = frontier(fournisseur)
+        absents = [m for m in dict.fromkeys(modeles) if m and m != tete and m not in ids]
+        if absents:
+            derives[fournisseur] = absents
+    return derives
 
 
 def etat_catalogue(fournisseur: str | None) -> bool | None:
@@ -296,15 +333,25 @@ def fournisseurs_avec_cle() -> list[str]:
 
 
 def choix_par_defaut(
-    disponibles: list[str], conseillers: list[AdvisorRole] | None = None,
+    disponibles: list[str],
+    conseillers: list[AdvisorRole] | None = None,
+    principal: str | None = None,
 ) -> dict[AdvisorRole, str | None]:
     """Le fournisseur proposé à chaque conseiller.
 
-    Son fournisseur historique s'il a sa clé ; sinon les fournisseurs
-    disponibles, en tourniquet, en commençant par ceux qu'aucun conseiller
-    n'occupe déjà (étaler la charge, garder des regards différents).
+    0.91 (testeurs du 06/12) : le service principal pour les cinq quand sa
+    clé est saisie. Le tourniquet envoyait deux conseillers chez un service
+    que la personne n'avait jamais choisi ; l'écran Décision change toujours
+    un conseiller à la main.
+
+    Sans clé pour le service principal (0.90, lot B) : son fournisseur
+    historique s'il a sa clé ; sinon les fournisseurs disponibles, en
+    tourniquet, en commençant par ceux qu'aucun conseiller n'occupe déjà
+    (étaler la charge, garder des regards différents).
     """
     roles = conseillers or list(AdvisorRole)
+    if principal and principal in disponibles:
+        return {role: principal for role in roles}
     choix: dict[AdvisorRole, str | None] = {}
     sans_le_sien: list[AdvisorRole] = []
     for role in roles:
@@ -326,6 +373,7 @@ def resoudre_les_fournisseurs(
     demandes: dict[str, str] | None,
     conseillers: list[AdvisorRole],
     disponibles: list[str],
+    principal: str | None = None,
 ) -> dict[AdvisorRole, str]:
     """Le fournisseur qui recevra la question, conseiller par conseiller.
 
@@ -335,7 +383,7 @@ def resoudre_les_fournisseurs(
     if not disponibles:
         raise ErreurPourEcran(AUCUNE_CLE_POUR_LE_BOARD)
     connus = set(fournisseurs_du_board())
-    defauts = choix_par_defaut(disponibles, conseillers)
+    defauts = choix_par_defaut(disponibles, conseillers, principal)
     resolus: dict[AdvisorRole, str] = {}
     sans_cle: dict[str, list[str]] = {}
     for role in conseillers:
@@ -371,6 +419,41 @@ def resoudre_les_fournisseurs(
     return resolus
 
 
+def resoudre_les_modeles(
+    demandes: dict[str, str] | None,
+    fournisseurs: dict[AdvisorRole, str],
+) -> dict[AdvisorRole, str | None]:
+    """Le modèle que recevra chaque conseiller chez son fournisseur.
+
+    0.91 (point 17 quindecies, Ludo le 07/12) : plusieurs modèles chez un même
+    fournisseur, par exemple cinq modèles ouverts chez Synthetic. Sans
+    demande, la tête de liste du catalogue, comme avant (requêtes des écrans
+    précédents, choix gardés des testeurs). Un modèle que le fournisseur ne
+    propose pas arrête le Board AVANT tout appel, en nommant le conseiller,
+    le modèle et le fournisseur : jamais de remplacement silencieux.
+    """
+    resolus: dict[AdvisorRole, str | None] = {}
+    refus: list[str] = []
+    for role, fournisseur in fournisseurs.items():
+        demande = (demandes or {}).get(role.value)
+        if not demande:
+            resolus[role] = frontier(fournisseur)
+            continue
+        if demande not in modeles_ordonnes(fournisseur):
+            refus.append(
+                f"{ADVISOR_CONFIG[role]['name']} : « {libelle_modele(demande)} » "
+                f"({demande}) n’est pas proposé par {libelle_du_fournisseur(fournisseur)}"
+            )
+            continue
+        resolus[role] = demande
+    if refus:
+        raise ErreurPourEcran(
+            f"{' ; '.join(refus)}. Choisis un autre modèle sur l’écran Décision. "
+            "Le Board n’a interrogé personne."
+        )
+    return resolus
+
+
 def _verifier_la_synthese(principal: str, disponibles: list[str]) -> None:
     """La synthèse passe par le service d'IA principal : sans sa clé, elle
     échouerait APRÈS les cinq avis payés. On le dit avant tout appel."""
@@ -384,6 +467,42 @@ def _verifier_la_synthese(principal: str, disponibles: list[str]) -> None:
     )
 
 
+_JOURS_FR = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+_MOIS_FR = (
+    "janvier", "février", "mars", "avril", "mai", "juin",
+    "juillet", "août", "septembre", "octobre", "novembre", "décembre",
+)
+
+
+def _maintenant_du_poste() -> datetime:
+    """L'heure du poste avec son décalage, comme la date du chat (B-1528)."""
+    return datetime.now().astimezone()
+
+
+def _consigne_du_conseiller(consigne: str, user_context: str) -> str:
+    """La consigne d'un conseiller, avec la date du jour puis le profil.
+
+    0.91 (testeurs du 06/12) : sans date, des conseillers proposaient des
+    échéances déjà passées. Seule la synthèse la recevait (prepare_context
+    sans consigne propre) ; elle n'est donc pas ajoutée une seconde fois là.
+    """
+    maintenant = _maintenant_du_poste()
+    date_du_jour = (
+        f"{_JOURS_FR[maintenant.weekday()]} {maintenant.day} "
+        f"{_MOIS_FR[maintenant.month - 1]} {maintenant.year}"
+    )
+    bloc_date = (
+        f"## Date du jour\nNous sommes le {date_du_jour} "
+        f"(date ISO : {maintenant.date().isoformat()}, heure du poste). Les dates "
+        "relatives partent de ce jour ; une échéance, un calendrier ou une "
+        "prévision que tu proposes commence aujourd'hui ou plus tard, jamais avant."
+    )
+    morceaux = [consigne, bloc_date]
+    if user_context:
+        morceaux.append(user_context)
+    return "\n\n".join(morceaux)
+
+
 def _service_principal() -> str | None:
     try:
         return str(get_llm_service().config.provider.value)
@@ -393,10 +512,20 @@ def _service_principal() -> str | None:
 
 def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     disponibles = fournisseurs_avec_cle()
+    principal = _service_principal()
     return FournisseursDuBoard(
-        synthese=_service_principal(),
-        disponibles=[FournisseurDuBoard(fournisseur=f, modele=frontier(f)) for f in disponibles],
-        par_defaut={role.value: f for role, f in choix_par_defaut(disponibles).items()},
+        synthese=principal,
+        disponibles=[
+            FournisseurDuBoard(
+                fournisseur=f,
+                modele=frontier(f),
+                modeles=[ModeleDuBoard(id=m, nom=libelle_modele(m)) for m in modeles_ordonnes(f)],
+            )
+            for f in disponibles
+        ],
+        par_defaut={
+            role.value: f for role, f in choix_par_defaut(disponibles, principal=principal).items()
+        },
         historiques={
             role.value: str(ADVISOR_CONFIG[role].get("preferred_provider") or "")
             for role in AdvisorRole
@@ -611,6 +740,8 @@ class BoardService:
         # cloud. Ollama doit être réellement disponible, sinon on échoue.
         default_llm = None if is_sovereign else get_llm_service()
         advisors = request.advisors or list(AdvisorRole)
+        #: fournisseur -> modèles choisis, pour la sonde de dérive par modèle
+        modeles_choisis: dict[str, list[str]] = {}
 
         if not is_sovereign:
             # PRE-LOAD all LLM services BEFORE parallel execution (avoid SQLite concurrency issues)
@@ -623,7 +754,9 @@ class BoardService:
             disponibles = fournisseurs_avec_cle()
             fournisseurs_resolus = resoudre_les_fournisseurs(
                 request.fournisseurs, advisors, disponibles,
+                principal=default_llm.config.provider.value,
             )
+            modeles_resolus = resoudre_les_modeles(request.modeles, fournisseurs_resolus)
             for role in advisors:
                 config = ADVISOR_CONFIG[role]
                 preferred_provider = fournisseurs_resolus[role]
@@ -634,10 +767,13 @@ class BoardService:
                     if not get_circuit_breaker().is_available(preferred_provider):
                         raise _fournisseur_board_indisponible(preferred_provider)
                     else:
-                        # 0.48 : chaque conseiller cloud reçoit le FRONTIER de
-                        # son fournisseur, l'effort max et le max_tokens
-                        # recommandé - quelles que soient les préférences.
-                        modele_frontier = frontier(preferred_provider)
+                        # 0.48 : chaque conseiller cloud reçoit l'effort max
+                        # et le max_tokens recommandé - quelles que soient les
+                        # préférences. 0.91 (17 quindecies) : le modèle est
+                        # celui choisi sur l'écran, la tête de liste sinon.
+                        modele_frontier = modeles_resolus[role]
+                        if modele_frontier:
+                            modeles_choisis.setdefault(preferred_provider, []).append(modele_frontier)
                         # Panel 0.48 : à effort MAX, les tokens de
                         # raisonnement décomptent du plafond de sortie
                         # (OpenAI max_completion_tokens, Gemini thoughts) -
@@ -682,10 +818,14 @@ class BoardService:
         if not is_sovereign and os.environ.get("THERESE_SONDE_CATALOGUE", "on") != "off":
             await sonder_catalogue()
         derives = derives_connues()
-        if derives:
+        derives_choisis = derives_des_modeles(modeles_choisis)
+        if derives or derives_choisis:
+            statut: dict[str, Any] = {"providers": derives}
+            if derives_choisis:
+                statut["modeles"] = derives_choisis
             yield BoardDeliberationChunk(
                 type="catalogue_status",
-                content=json.dumps({"providers": derives}),
+                content=json.dumps(statut),
             )
 
         # --- Recherche web (cloud uniquement) ---
@@ -773,9 +913,7 @@ class BoardService:
                     provider=actual_provider,
                 )
 
-                advisor_system = config["system_prompt"]
-                if user_context:
-                    advisor_system = f"{config['system_prompt']}\n\n{user_context}"
+                advisor_system = _consigne_du_conseiller(config["system_prompt"], user_context)
 
                 messages = [LLMMessage(role="user", content=context_msg)]
                 context = llm_service.prepare_context(messages, system_prompt=advisor_system)
@@ -863,11 +1001,10 @@ class BoardService:
                     name=config["name"],
                     emoji=config["emoji"],
                     provider=actual_provider,
+                    model=getattr(llm_service.config, "model", None) or None,
                 ))
 
-                advisor_system = config["system_prompt"]
-                if user_context:
-                    advisor_system = f"{config['system_prompt']}\n\n{user_context}"
+                advisor_system = _consigne_du_conseiller(config["system_prompt"], user_context)
 
                 messages = [LLMMessage(role="user", content=context_msg)]
                 context = llm_service.prepare_context(messages, system_prompt=advisor_system)
