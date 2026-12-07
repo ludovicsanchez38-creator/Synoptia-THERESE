@@ -90,6 +90,9 @@ import { cn } from '../../lib/utils';
 import { messageVariants } from '../../lib/animations';
 import { estModeleOllamaCloud } from '../../lib/ollamaCloud';
 import type { Message } from '../../stores/chatStore';
+import { useChatStore } from '../../stores/chatStore';
+import { extraireQuestions, repondreAuxQuestions } from '../../lib/questionsTherese';
+import { CarteQuestions } from './CarteQuestions';
 import { useStatusStore } from '../../stores/statusStore';
 
 interface MessageBubbleProps {
@@ -333,6 +336,19 @@ export const MessageBubble = memo(function MessageBubble({
     () => encadrerDestinationsAEspaces(displayContent),
     [displayContent]
   );
+
+  // 17 octies (0.91) : un bloc ```questions valide devient une carte à
+  // boutons ; sans bloc (ou bloc invalide) le message s'affiche comme avant.
+  const questionsCarte = useMemo(
+    () => (message.role === 'assistant' && !message.isStreaming ? extraireQuestions(markdownAffiche) : null),
+    [message.role, message.isStreaming, markdownAffiche]
+  );
+  // La conversation a continué après ces questions : la carte se fige.
+  const questionsDepassees = useChatStore((s) => {
+    if (!questionsCarte) return false;
+    const messages = s.conversations.find((c) => c.id === s.currentConversationId)?.messages;
+    return !!messages?.length && messages[messages.length - 1].id !== message.id;
+  });
 
 
   const sourceId = useAgentMemoryStore(s => s.sourceMessageId);
@@ -628,10 +644,17 @@ export const MessageBubble = memo(function MessageBubble({
               },
             }}
           >
-            {markdownAffiche}
+            {questionsCarte ? questionsCarte.texte : markdownAffiche}
           </ReactMarkdown>
           )}
         </div>
+        {questionsCarte && (
+          <CarteQuestions
+            questions={questionsCarte.questions}
+            onRepondre={repondreAuxQuestions}
+            desactivee={questionsDepassees}
+          />
+        )}
         {message.role === 'assistant' && !message.isStreaming && displayContent.trim() && (
           <BoutonEcouterReponse messageId={message.id} contenu={contenuReponse} />
         )}
