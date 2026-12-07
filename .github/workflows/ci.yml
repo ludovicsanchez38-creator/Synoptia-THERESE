@@ -437,7 +437,8 @@ jobs:
           # 913 après typage de la boucle du rappel courrier (j-metier-022).
           # 902 à l'intégration 0.91 (lot fichiers : repli Word par markdown_docx, annotations des lots).
           # 899 après les lots des personas 0.91 (PowerPoint sans diapositive « Merci », retours Excel typés).
-          MYPY_BASELINE: "899"
+          # 898 après le lot odoo3 (une erreur ancienne de routers/mcp.py retirée).
+          MYPY_BASELINE: "898"
         run: |
           # `--no-sync` est indispensable : sans lui, `uv run` resynchronise
           # le projet complet et réintroduit les dépendances CUDA évitées à

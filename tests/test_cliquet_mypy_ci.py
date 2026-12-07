@@ -173,7 +173,9 @@ class TestCliquetMypy:
         # 07/12/2026, 22h30 (lots des personas 0.91) : le lot ppt retire la
         # diapositive « Merci » et ses trois diagnostics ; les deux retours neufs
         # du lot excel sont typés. Banc Linux à froid : 899, même commande.
-        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "899"
+        # 07/12/2026, 23h55 (lot odoo3) : une erreur ancienne de routers/mcp.py
+        # disparaît avec la sélection des variantes ; mêmes conditions : 898.
+        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "898"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")
