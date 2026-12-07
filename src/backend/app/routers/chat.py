@@ -2066,7 +2066,7 @@ async def send_message(
     ]
     origines_historique = [memoriser_provenance(msg) for msg in history_rejouee]
     history = rfc_historique + [
-        LLMMessage(role=msg.role, content=msg.content, contient_documents=origine != "sans_document")
+        LLMMessage(role=msg.role, content=_contenu_rejoue(msg), contient_documents=origine != "sans_document")
         for msg, origine in zip(history_rejouee, origines_historique, strict=True)
     ]
     # Un document avéré dans l'historique (pas seulement une origine inconnue).
@@ -5776,6 +5776,23 @@ async def confirm_tool(
     return dict(json.loads(await _proteger_le_geste(geste())))
 
 
+#: Marque des reçus écrits par le moteur après un accord sur une carte.
+MODELE_RECU_CONFIRME = "recu-confirme"
+
+
+def _contenu_rejoue(message: Message) -> str:
+    """Ce que le modèle relit d'un message du fil.
+
+    0.91 (lot phrases, banc Mistral) : un reçu relu comme une réponse
+    rédigée s'imite (« Contact créé » écrit sans appel d'outil). Il est
+    relu comme une trace du logiciel.
+    """
+    if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME:
+        return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
+                f"et l'action a été exécutée. {message.content}]")
+    return message.content
+
+
 #: Reçus fixes des créations natives confirmées, écrits dans le fil.
 _RECUS_DE_CREATION: dict[str, str] = {
     "create_contact": "Contact créé.",
@@ -5947,7 +5964,8 @@ async def _executer_action_confirmee(
         # proposition sans sa suite et reproposait la tâche déjà créée. Le
         # reçu rejoint le fil, comme celui d'un dossier ; il ne porte un nom
         # que si les arguments de la carte étaient sans document.
-        recu = Message(conversation_id=conversation_id, role="assistant", content=texte_recu)
+        recu = Message(conversation_id=conversation_id, role="assistant", content=texte_recu,
+                       model=MODELE_RECU_CONFIRME)
         if await _ecrire_reponse(session, recu, False):
             payload["message_id"] = recu.id
     if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):

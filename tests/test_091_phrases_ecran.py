@@ -130,6 +130,7 @@ async def test_creation_confirmee_laisse_son_recu_dans_le_fil(client, db_session
     messages = (await db_session.execute(select(Message).where(Message.conversation_id == conv.id))).scalars().all()
     assert [m.content for m in messages] == [attendu]
     assert rep.json()["message_id"] == messages[0].id
+    assert messages[0].model == chat.MODELE_RECU_CONFIRME
     # Le reçu repart vers le modèle (sans document) : rien de déjà fait n'est reproposé.
     assert provenance_documents.provenance(messages[0]) == "sans_document"
 
@@ -173,3 +174,12 @@ async def test_carte_du_devis_porte_le_nom_du_client(monkeypatch, db_session):
     )]
     carte = next(e for e in evenements if e["type"] == "confirmation_required")
     assert carte["confirmation"]["arguments"]["_contact_ecran"] == "M. et Mme Martin"
+
+
+def test_le_recu_se_relit_comme_une_trace_du_logiciel():
+    # Banc Mistral : un reçu relu comme une réponse s'imitait (« Contact créé » sans outil).
+    recu = Message(conversation_id="c", role="assistant", content="Tâche créée.", model=chat.MODELE_RECU_CONFIRME)
+    relu = chat._contenu_rejoue(recu)
+    assert relu.startswith("[Trace du logiciel") and "Tâche créée." in relu
+    ordinaire = Message(conversation_id="c", role="assistant", content="Bonjour.", model="mistral")
+    assert chat._contenu_rejoue(ordinaire) == "Bonjour."
