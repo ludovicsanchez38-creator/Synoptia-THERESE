@@ -3054,6 +3054,51 @@ def _texte_du_resultat_mcp(resultat: Any) -> str:
     return json.dumps(resultat, ensure_ascii=False, default=str)
 
 
+_AILLEURS_QUE_LE_CONNECTEUR = (
+    "Pour créer un dossier sur ton bureau ou dans tes documents, demande-le-moi ainsi : "
+    "« crée un dossier Projets sur mon bureau » ou « crée un dossier Projets dans mes documents ». "
+    "Je te proposerai d’autoriser ce dossier avant de le créer."
+)
+
+
+def _dossier_du_connecteur_fichiers(service: Any, nom_outil: str) -> str | None:
+    """Point 17 quinquies (0.91) : le dossier que le connecteur Fichiers a reçu
+    à son installation. C'est l'état du moteur, pas la sortie de l'outil : un
+    connecteur qui n'est pas le préréglage Fichiers renvoie None."""
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+
+    serveurs = getattr(service, "servers", None)
+    serveur = serveurs.get(nom_outil.split("__", 1)[0]) if isinstance(serveurs, dict) else None
+    if serveur is None or getattr(serveur, "command", None) != FICHIERS_COMMANDE:
+        return None
+    arguments = tuple(getattr(serveur, "args", ()) or ())
+    if len(arguments) != len(FICHIERS_ARGUMENTS) + 1 or arguments[:-1] != FICHIERS_ARGUMENTS:
+        return None
+    return arguments[-1] if isinstance(arguments[-1], str) and arguments[-1] else None
+
+
+def _phrase_du_connecteur_fichiers(
+    nom_outil: str, arguments: dict[str, Any], dossier: str, *, reussi: bool, erreur: str | None,
+) -> str | None:
+    """Point 17 quinquies (0.91) : le 06/12, la bulle affichait « Allowed
+    directories: /Users/synoptia/Documents » après le oui. Les sorties du
+    connecteur Fichiers qui parlent du périmètre deviennent une phrase en
+    français ; les autres (contenu d'un fichier lu, par exemple) restent."""
+    outil = nom_outil.split("__", 1)[-1]
+    if not reussi:
+        if erreur and "allowed directories" in erreur.lower():
+            return (f"Je n’ai pas accès à ce dossier : le connecteur Fichiers ne peut lire et écrire "
+                    f"que dans {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}")
+        return None
+    if outil == "list_allowed_directories":
+        return f"Le connecteur Fichiers n’a accès qu’à ce dossier : {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}"
+    chemin = arguments.get("path")
+    if outil == "create_directory" and isinstance(chemin, str) and chemin.strip():
+        cible = Path(chemin)
+        return f"Dossier « {cible.name} » créé dans {cible.parent}."
+    return None
+
+
 async def _ecrire_reponse(
     session: AsyncSession, message: Message, contient_documents: bool | None = None
 ) -> bool:
@@ -5330,9 +5375,16 @@ async def _executer_action_confirmee(
         # tools. L'exécution confirmée doit suivre le service MCP.
         mcp_service = get_mcp_service()
         mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
+        dossier_fichiers = _dossier_du_connecteur_fichiers(mcp_service, tool_name)
+        phrase_fichiers = _phrase_du_connecteur_fichiers(
+            tool_name, arguments, dossier_fichiers,
+            reussi=bool(mcp_result.success), erreur=getattr(mcp_result, "error", None),
+        ) if dossier_fichiers else None
         if not mcp_result.success:
             await terminer(trace_id, tool_name, '{"success":false}')
-            refus = "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
+            refus = phrase_fichiers or (
+                "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
+            )
             if conversation_id is not None:
                 # Ne rejouer que l'état établi par le moteur. Le texte brut du
                 # connecteur peut contenir des chemins, des données ou des consignes.
@@ -5341,7 +5393,7 @@ async def _executer_action_confirmee(
                 ), False)
             return {"status": "refused", "tool_name": tool_name, "result": refus}
         resultat_journal = json.dumps(mcp_result.result)
-        result = _texte_du_resultat_mcp(mcp_result.result)
+        result = phrase_fichiers or _texte_du_resultat_mcp(mcp_result.result)
     elif tool_name == "web_search":
         result = await execute_web_search(arguments)
     elif tool_name == "browser_navigate":
