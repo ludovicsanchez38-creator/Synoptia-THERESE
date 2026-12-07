@@ -54,7 +54,8 @@ async def test_allowed_directories_n_arrive_jamais_brut_a_l_ecran(client, monkey
 
     assert "Allowed directories" not in donnees["result"]
     assert DOSSIER in donnees["result"]
-    assert "sur mon bureau" in donnees["result"]
+    assert "« crée un dossier Projets ici »" in donnees["result"]
+    assert "réglages" in donnees["result"]
 
 
 @pytest.mark.asyncio
@@ -77,7 +78,8 @@ async def test_dossier_hors_perimetre_dit_pourquoi_en_francais(client, monkeypat
     assert "Access denied" not in donnees["result"]
     assert "pas accès" in donnees["result"]
     assert DOSSIER in donnees["result"]
-    assert "sur mon bureau" in donnees["result"]
+    assert "« crée un dossier Projets ici »" in donnees["result"]
+    assert "réglages" in donnees["result"]
 
 
 @pytest.mark.asyncio
@@ -131,7 +133,8 @@ def test_note_du_volet_hors_du_connecteur_dit_la_limite():
     assert "/Users/synoptia" in note
     assert "ce répertoire" in note.lower()
     assert f"n’a accès qu’à {DOSSIER}" in note
-    assert "sur le bureau" in note
+    assert "« crée un dossier Projets ici »" in note
+    assert "réglages" in note
 
 
 def test_note_du_volet_dans_le_connecteur_ne_parle_pas_de_limite():

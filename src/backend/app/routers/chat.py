@@ -3065,9 +3065,9 @@ def _texte_du_resultat_mcp(resultat: Any) -> str:
 
 
 _AILLEURS_QUE_LE_CONNECTEUR = (
-    "Pour créer un dossier sur ton bureau ou dans tes documents, demande-le-moi ainsi : "
-    "« crée un dossier Projets sur mon bureau » ou « crée un dossier Projets dans mes documents ». "
-    "Je te proposerai d’autoriser ce dossier avant de le créer."
+    "Pour l’ouvrir à THÉRÈSE, affiche ce dossier dans le volet Fichiers et écris par exemple "
+    "« crée un dossier Projets ici » : je te proposerai de l’ouvrir avant d’y écrire. "
+    "Tu peux aussi le choisir comme dossier de travail dans les réglages."
 )
 
 
@@ -3133,8 +3133,9 @@ def _note_du_volet_fichiers(repertoire_ouvert: str | None, dossier_connecteur: s
         return note
     return note + (
         f" Le connecteur Fichiers n’a accès qu’à {dossier_connecteur} : ce dossier est hors de sa portée. "
-        "N’appelle pas ses outils pour y écrire. Dis-le en une phrase, sans sortie technique, et propose "
-        "de créer le dossier sur le bureau ou dans les documents (« crée un dossier Projets sur mon bureau »)."
+        "N’appelle pas ses outils pour y écrire. Dis-le en une phrase, sans sortie technique : "
+        "l’utilisateur peut l’ouvrir à THÉRÈSE en écrivant par exemple « crée un dossier Projets ici », "
+        "ou le choisir comme dossier de travail dans les réglages."
     )
 
 
