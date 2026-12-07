@@ -8,9 +8,16 @@ interface EmailReplyIntentProps {
   onChange: Dispatch<SetStateAction<string>>;
   onDictationBusy: (busy: boolean) => void;
   disabled: boolean;
+  /** 0.91 : le même champ sert au nouveau mail, avec son propre libellé. */
+  libelle?: string;
+  exemple?: string;
 }
 
-export function EmailReplyIntent({ value, onChange, onDictationBusy, disabled }: EmailReplyIntentProps) {
+export function EmailReplyIntent({
+  value, onChange, onDictationBusy, disabled,
+  libelle = 'Ce que je veux répondre',
+  exemple = 'Facultatif. Par exemple : proposer un rendez-vous jeudi.',
+}: EmailReplyIntentProps) {
   const id = useId();
   const [microDisponible, setMicroDisponible] = useState(false);
   const [erreurDictée, setErreurDictée] = useState<string | null>(null);
@@ -31,7 +38,7 @@ export function EmailReplyIntent({ value, onChange, onDictationBusy, disabled }:
 
   return (
     <div className="mb-4 space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-semibold text-text">Ce que je veux répondre</label>
+      <label htmlFor={id} className="block text-sm font-semibold text-text">{libelle}</label>
       <div className="flex items-start gap-2">
         <Textarea
           id={id}
@@ -40,7 +47,7 @@ export function EmailReplyIntent({ value, onChange, onDictationBusy, disabled }:
           onChange={event => onChange(event.target.value)}
           rows={3}
           disabled={disabled}
-          placeholder="Facultatif. Par exemple : proposer un rendez-vous jeudi."
+          placeholder={exemple}
         />
         {microDisponible && (
           <VoiceDictationButton

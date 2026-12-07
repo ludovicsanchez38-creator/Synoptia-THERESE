@@ -18,15 +18,19 @@ import { Button } from '../ui/Button';
 import { Carte } from '../ui/Carte';
 import { FormField } from '../ui/FormField';
 import { Segments } from '../ui/Segments';
+import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
 import { EmailReplyIntent } from './EmailReplyIntent';
 
 interface ResponseGeneratorModalProps {
   isOpen: boolean;
   onClose: () => void;
-  messageId: string;
+  /** Mail reçu auquel on répond. Absent : rédaction d'un nouveau mail (0.91, point 17 septies). */
+  messageId?: string;
   accountId: string;
-  onUseResponse: (response: string, generationId?: string) => void;
+  onUseResponse: (response: string, generationId?: string, objet?: string) => void;
+  /** Destinataires et objet déjà saisis dans « Nouveau message ». */
+  nouveauMail?: { destinataires: string[]; objet: string };
 }
 
 type Tone = 'formal' | 'friendly' | 'neutral';
@@ -50,12 +54,15 @@ export function ResponseGeneratorModal({
   messageId,
   accountId,
   onUseResponse,
+  nouveauMail,
 }: ResponseGeneratorModalProps) {
+  const estNouveau = !messageId;
   const [tone, setTone] = useState<Tone>('formal');
   const [length, setLength] = useState<Length>('medium');
   const [intention, setIntention] = useState('');
   const [dictéeEnCours, setDictéeEnCours] = useState(false);
   const [draft, setDraft] = useState<string>('');
+  const [objet, setObjet] = useState<string>('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [hasGenerated, setHasGenerated] = useState(false);
   // BUG-171. L'erreur était écrite DANS le champ brouillon : le texte de la
@@ -65,7 +72,7 @@ export function ResponseGeneratorModal({
   const generationRef = useRef(0);
   const contexteRef = useRef({ isOpen, messageId, accountId });
   contexteRef.current = { isOpen, messageId, accountId };
-  const resultatRef = useRef<{ messageId: string; accountId: string; generationId?: string } | null>(null);
+  const resultatRef = useRef<{ messageId?: string; accountId: string; generationId?: string } | null>(null);
 
   // US-013 : piège de focus + Échap. onClose vient du parent sous forme de fléchée
   // recréée à chaque rendu : on le stabilise (ref) pour ne pas réarmer le piège
@@ -79,7 +86,7 @@ export function ResponseGeneratorModal({
   useDialogFocusTrap(dialogRef, { active: isOpen, onEscape: handleEscape });
 
   const generateResponse = async () => {
-    if (isGenerating || dictéeEnCours) return;
+    if (isGenerating || dictéeEnCours || (estNouveau && !intention.trim())) return;
     const generation = ++generationRef.current;
     const estCourante = () => generation === generationRef.current
       && contexteRef.current.isOpen
@@ -89,6 +96,19 @@ export function ResponseGeneratorModal({
     setErreur(null);
     try {
       const consigne = intention.trim();
+      if (!messageId) {
+        const objetSaisi = nouveauMail?.objet.trim();
+        const nouveau = await api.generateNewEmail(accountId || null, {
+          intent: consigne, tone, length, to: nouveauMail?.destinataires ?? [],
+          ...(objetSaisi ? { subject: objetSaisi } : {}),
+        });
+        if (!estCourante()) return;
+        resultatRef.current = { messageId, accountId, generationId: nouveau.ai_generation_id || undefined };
+        setObjet(nouveau.subject || objetSaisi || '');
+        setDraft(nouveau.body);
+        setHasGenerated(true);
+        return;
+      }
       const argumentsOptionnels: [string?] = consigne ? [consigne] : [];
       const response = await api.generateEmailResponse(messageId, accountId, tone, length, ...argumentsOptionnels);
       if (!estCourante()) return;
@@ -118,7 +138,8 @@ export function ResponseGeneratorModal({
       || resultatRef.current?.messageId !== messageId
       || resultatRef.current?.accountId !== accountId) return;
     try {
-      if (resultatRef.current?.generationId) onUseResponse(draft, resultatRef.current.generationId);
+      if (estNouveau) onUseResponse(draft, resultatRef.current?.generationId, objet);
+      else if (resultatRef.current?.generationId) onUseResponse(draft, resultatRef.current.generationId);
       else onUseResponse(draft);
     } catch (err) {
       console.error('ResponseGeneratorModal: erreur dans onUseResponse', err);
@@ -135,6 +156,7 @@ export function ResponseGeneratorModal({
     generationRef.current += 1;
     resultatRef.current = null;
     setDraft('');
+    setObjet('');
     setHasGenerated(false);
     setIsGenerating(false);
     setErreur(null);
@@ -159,7 +181,7 @@ export function ResponseGeneratorModal({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Génération de réponse email"
+        aria-label={estNouveau ? 'Rédaction du mail' : 'Génération de réponse email'}
         className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 ${Z_LAYER.MODAL_NESTED} w-[calc(100%-1rem)] max-w-3xl max-h-[calc(100dvh-1rem)] overflow-y-auto`}
       >
       <Carte className="p-4 sm:p-6">
@@ -171,7 +193,7 @@ export function ResponseGeneratorModal({
             </div>
             <div>
               <h2 className="text-lg font-semibold text-text">
-                Brouillon de réponse
+                {estNouveau ? 'Brouillon du mail' : 'Brouillon de réponse'}
               </h2>
               {/* 0.90, lot 4 (Patrick, Marie, audit 090) : ce bouton prépare, il n'envoie pas. */}
               <p className="text-sm text-text-muted">Thérèse prépare un brouillon : tu le relis, rien ne part sans toi.</p>
@@ -193,6 +215,10 @@ export function ResponseGeneratorModal({
           onChange={setIntention}
           onDictationBusy={setDictéeEnCours}
           disabled={isGenerating}
+          {...(estNouveau ? {
+            libelle: 'Ce que je veux écrire',
+            exemple: 'Par exemple : remercier pour la commande et proposer une visite jeudi.',
+          } : {})}
         />
 
         {/* Options */}
@@ -227,8 +253,15 @@ export function ResponseGeneratorModal({
         {erreur && <Alerte className="mb-4">{erreur}</Alerte>}
 
         {/* Draft */}
+        {estNouveau && (hasGenerated || isGenerating) && <FormField label="Objet" htmlFor="email-new-subject" className="mb-4">
+          <Input id="email-new-subject" aria-label="Objet du brouillon"
+            value={objet}
+            onChange={(e) => setObjet(e.target.value)}
+            disabled={isGenerating}
+          />
+        </FormField>}
         {(hasGenerated || isGenerating) && <FormField label="Brouillon" htmlFor="email-response-draft" className="mb-6">
-          <Textarea id="email-response-draft" aria-label="Brouillon de réponse"
+          <Textarea id="email-response-draft" aria-label={estNouveau ? 'Brouillon du mail' : 'Brouillon de réponse'}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             disabled={isGenerating}
@@ -251,7 +284,7 @@ export function ResponseGeneratorModal({
           <Button
             variant={hasGenerated ? 'secondary' : 'primary'}
             onClick={() => void generateResponse()}
-            disabled={isGenerating || dictéeEnCours}
+            disabled={isGenerating || dictéeEnCours || (estNouveau && !intention.trim())}
           >
             {isGenerating ? <Spinner taille="bouton" /> : hasGenerated
               ? <RefreshCw className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}

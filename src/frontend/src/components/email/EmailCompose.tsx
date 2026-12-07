@@ -7,7 +7,8 @@
 
 import { useState, useEffect, useRef, useContext, useId } from 'react';
 import { createPortal } from 'react-dom';
-import { Send, X, ChevronDown, ChevronUp, Paperclip } from '../../lib/icones';
+import { Send, X, ChevronDown, ChevronUp, Paperclip, Sparkles } from '../../lib/icones';
+import { ResponseGeneratorModal } from './ResponseGeneratorModal';
 import { useEmailStore } from '../../stores/emailStore';
 import { PREFIXE_BROUILLON_RELANCE } from '../../services/api/courrierEnAttente';
 import { Button } from '../ui/Button';
@@ -98,6 +99,8 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
       ? { ai_generation_source_account_id: draftReply.compteReceptionId } : {}),
   } : {};
   const [modeleId, setModeleId] = useState('');
+  // 0.91, point 17 septies : rédaction d'un nouveau mail avec Thérèse.
+  const [redactionOuverte, setRedactionOuverte] = useState(false);
   const modele = MODELES_DE_REPONSE.find((choix) => choix.value === modeleId);
 
   const [toInput, setToInput] = useState(draftRecipients.join(', '));
@@ -469,6 +472,12 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
         </div>
 
         <div className="border-b border-border px-6 py-2">
+          {!draftReply && (
+            <Button variant="ghost" size="sm" className="mr-2" disabled={sending} onClick={() => setRedactionOuverte(true)}>
+              <Sparkles className="w-4 h-4" />
+              Rédiger avec Thérèse
+            </Button>
+          )}
           <Button variant="ghost" size="sm" aria-expanded={variablesOuvertes} disabled={sending}
             onClick={() => {
               setPanneauVariables(variablesOuvertes ? 'replié' : 'ouvert');
@@ -595,6 +604,21 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
         )}
       </div>
 
+      <ResponseGeneratorModal
+        isOpen={redactionOuverte}
+        onClose={() => setRedactionOuverte(false)}
+        accountId={currentAccountId ?? ''}
+        nouveauMail={{ destinataires: parseRecipients(toInput), objet: draftSubject }}
+        onUseResponse={(corps, generationId, objet) => {
+          // Rien ne part ici : le brouillon revient dans les champs, à relire.
+          if (objet?.trim()) setDraftSubject(objet.trim());
+          const separateur = draftBody.trim() ? '\n\n' : '';
+          setDraftBody(`${corps}${separateur}${draftBody.trim() ? draftBody : ''}`);
+          useEmailStore.setState({ draftGenerationId: generationId });
+          setRedactionOuverte(false);
+          corpsMessage.current?.focus();
+        }}
+      />
       {showCancelConfirm && createPortal(
         <DialogShell open onClose={() => setShowCancelConfirm(false)} ariaLabel={TITRE_ABANDON}
           className="mx-3 w-full max-w-md space-y-4 rounded-md border border-border bg-surface p-4 text-text shadow-xl">

@@ -6,6 +6,7 @@ US-EMAIL-09
 """
 
 import logging
+import re
 from typing import TYPE_CHECKING
 
 from app.services.llm import get_llm_service
@@ -275,3 +276,150 @@ Rédige une réponse appropriée en français."""
             # traduite remonte a l'ecran.
             logger.warning("Generation de reponse email impossible : %s", e, exc_info=True)
             raise GenerationImpossible(cause_lisible(str(e))) from e
+
+
+def build_new_email_system_prompt(
+    user_name: str,
+    user_role: str,
+    user_company: str,
+    tone: str = "formal",
+    length: str = "medium",
+) -> str:
+    """Prompt système d'un nouveau mail (0.91, point 17 septies).
+
+    Même base que la réponse assistée (ton, longueur, signature, protection des
+    données CRM, aucun engagement inventé), adaptée à un mail qui ne répond à
+    rien : la consigne de l'utilisateur est la seule source, et la première
+    ligne porte l'objet pour remplir le champ du même nom.
+    """
+    base = build_email_system_prompt(
+        user_name, user_role, user_company, tone, length, avec_intention=True
+    )
+    base = base.replace(
+        "Tu rédiges des réponses professionnelles et pertinentes aux emails reçus.",
+        "Tu rédiges un nouvel email, qui ne répond à aucun message reçu.",
+    ).replace(
+        "- Rédige à partir de cette intention. Le courriel reçu et son historique servent de contexte.",
+        "- Rédige à partir de cette intention. La fiche du destinataire, si elle est fournie, sert de contexte.",
+    )
+    return (
+        base
+        + "\n- Première ligne : « Objet : » suivi d'un objet court. Puis une ligne vide, puis le corps du mail."
+    )
+
+
+_CLOTURE_DE_CODE = re.compile(r"^\s*```[\w-]*\s*$")
+_PREAMBULE = re.compile(
+    r"^(?:bien s[uû]r|voici|voil[aà]|here is|here's|sure|d'accord|ok)\b.*"
+    r"\b(?:e-?mail|mail|courriel|message|brouillon|proposition|draft)\b.*:\s*$",
+    re.IGNORECASE,
+)
+_LIGNE_OBJET = re.compile(
+    r"^(?:objet|sujet|subject)(?:\s+(?:du|de l')\s*(?:mail|e-?mail|courriel|message))?\s*:\s*(.*)$",
+    re.IGNORECASE,
+)
+_ETIQUETTE_CORPS = re.compile(
+    r"^(?:corps|message|body|texte)(?:\s+du\s+(?:mail|e-?mail|courriel|message))?\s*:\s*$", re.IGNORECASE
+)
+_GUILLEMETS = "«»\"'“”‘’`"
+
+
+def _sans_habillage(ligne: str) -> str:
+    """Retire le gras, l'italique et les titres Markdown d'une ligne courte."""
+    return ligne.strip().lstrip("#").strip().replace("**", "").replace("__", "").strip()
+
+
+def separer_objet_et_corps(texte: str) -> tuple[str, str]:
+    """Sépare l'objet du corps rendu par le modèle (relance du 07/12, 19h40).
+
+    Les modèles habillent souvent leur sortie : « Voici le mail : » en tête,
+    bloc de code autour, objet en gras ou entre guillemets, « Subject: »,
+    étiquette « Corps : ». L'objet n'est cherché qu'en tête (après le
+    préambule) : une phrase du corps qui commence par « Objet : » reste au
+    corps. Sans ligne d'objet reconnue, tout le texte reste le corps, débarrassé
+    des seuls habillages.
+    """
+    lignes = [ligne for ligne in (texte or "").strip().splitlines() if not _CLOTURE_DE_CODE.match(ligne)]
+
+    def premiere_non_vide(depart: int) -> int:
+        while depart < len(lignes) and not lignes[depart].strip():
+            depart += 1
+        return depart
+
+    i = premiere_non_vide(0)
+    if i < len(lignes) and _PREAMBULE.match(_sans_habillage(lignes[i])):
+        i = premiere_non_vide(i + 1)
+
+    objet = ""
+    if i < len(lignes):
+        trouve = _LIGNE_OBJET.match(_sans_habillage(lignes[i]))
+        if trouve:
+            objet = trouve.group(1).strip().strip(_GUILLEMETS).strip()
+            i = premiere_non_vide(i + 1)
+            if i < len(lignes) and _ETIQUETTE_CORPS.match(_sans_habillage(lignes[i])):
+                i = premiere_non_vide(i + 1)
+
+    corps = "\n".join(lignes[i:]).strip()
+    return objet, corps
+
+
+async def generate_new_email(
+    intent: str,
+    tone: str = "formal",
+    length: str = "medium",
+    recipients: list[str] | None = None,
+    subject: str | None = None,
+    contact_context: str | None = None,
+    session: "AsyncSession | None" = None,
+) -> tuple[str, str]:
+    """Rédige un nouveau mail à partir d'une consigne. Rend (objet, corps).
+
+    Le corps garde la provenance du marquage IA (TexteIA) comme la réponse
+    assistée. Les échecs remontent en GenerationImpossible, cause lisible.
+    """
+    profile = get_cached_profile()
+    if profile is None and session is not None:
+        from app.services.user_profile import get_user_profile
+
+        profile = await get_user_profile(session)
+    user_name = (profile.name if profile else None) or ''
+    user_company = (profile.company if profile else None) or ''
+    user_role = (profile.role if profile else None) or ''
+
+    system_prompt = build_new_email_system_prompt(user_name, user_role, user_company, tone, length)
+
+    contexte = ""
+    destinataires = [adresse.strip() for adresse in (recipients or []) if adresse and adresse.strip()]
+    if destinataires:
+        contexte += f"\n\nDestinataire(s) : {', '.join(destinataires)}"
+    objet_saisi = (subject or "").strip()
+    if objet_saisi:
+        contexte += f"\n\nObjet déjà choisi par la personne (à garder) : {objet_saisi}"
+    if contact_context:
+        contexte += f"\n\nContexte CRM du destinataire :\n{contact_context}"
+
+    user_prompt = f"""Intention de la personne qui rédige :
+{intent.strip()}
+{contexte}
+
+Rédige ce nouvel email en français."""
+
+    llm_service = get_llm_service()
+    try:
+        response = await llm_service.generate_content(prompt=user_prompt, system_prompt=system_prompt)
+        objet, corps = separer_objet_et_corps(response or "")
+        if not corps:
+            raise GenerationImpossible(
+                "Le modèle n'a rendu aucun texte : réessaie, ou change de modèle dans les réglages."
+            )
+        if user_name and user_name not in corps:
+            corps += f"\n\nCordialement,\n{user_name}"
+        from app.services.marquage_ia import TexteIA, provenance_service
+
+        brouillon: str = TexteIA(corps, provenance_service(llm_service))
+        return (objet_saisi or objet), brouillon
+    except GenerationImpossible:
+        raise
+    except Exception as e:
+        logger.warning("Redaction d'un nouveau mail impossible : %s", e, exc_info=True)
+        raise GenerationImpossible(cause_lisible(str(e))) from e

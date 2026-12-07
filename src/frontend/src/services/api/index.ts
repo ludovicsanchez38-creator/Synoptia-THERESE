@@ -359,6 +359,7 @@ export {
   deleteEmailLabel,
   classifyEmail,
   generateEmailResponse,
+  generateNewEmail,
   updateEmailPriority,
   getEmailStats,
   setupSmtpAccount,
