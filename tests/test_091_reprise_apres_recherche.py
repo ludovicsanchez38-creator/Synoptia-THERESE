@@ -1,0 +1,273 @@
+"""0.91, points 17 nonies et 17 duodecies : la recherche web doit mener la tâche au bout.
+
+Constat de Ludo (06/12, Mistral) : « PPT sur l'élevage des vaches au Brésil ».
+Deux recherches confirmées, deux bulles « La recherche est terminée, mais le
+modèle n'a pas rédigé de réponse », et jamais de fichier. Causes lues dans
+`chat.py` : une carte et une reprise par recherche, et une reprise lancée sans
+aucun outil (`tools=None`, « Aucun autre outil n'est disponible »).
+"""
+import json
+from unittest.mock import AsyncMock, MagicMock
+
+import app.routers.chat as chat
+import pytest
+from app.services.context import ContextWindow
+from app.services.llm import Message, StreamEvent, ToolCall
+from app.services.providers.base import LLMConfig, LLMProvider
+from app.services.tool_confirmations import pop_pending, register_pending
+
+FIL = "fil-recherche-091"
+QUESTION = "Fais-moi un PPT sur l'élevage des vaches au Brésil"
+MESSAGES_DIFFERES = [{"role": "user", "content": QUESTION, "contient_documents": False}]
+
+
+def _outil(nom: str) -> dict:
+    return {"type": "function", "function": {"name": nom, "parameters": {"type": "object", "properties": {}}}}
+
+
+class ModeleScenarise:
+    """Faux fournisseur : chaque appel de continuation joue l'étape suivante."""
+
+    def __init__(self, etapes: list[list[StreamEvent]]):
+        self.etapes = etapes
+        self.appels: list[dict] = []
+        self.config = None
+
+    def prepare_context(self, messages):
+        contexte = ContextWindow(messages=messages)
+        contexte.config_effective = LLMConfig(provider=LLMProvider.MISTRAL, model="mistral-large-4-0")
+        return contexte
+
+    async def continue_with_tool_results(self, context, *args, **kwargs):
+        noms = ("assistant_content", "tool_calls", "tool_results", "tools")
+        suite = {**dict(zip(noms, args)), **kwargs}
+        self.appels.append({"system": context.system_prompt, **suite})
+        etape = self.etapes[min(len(self.appels) - 1, len(self.etapes) - 1)]
+        for evenement in etape:
+            yield evenement
+
+
+def _brancher(monkeypatch, modele, *, resultats_web=None):
+    recherche = AsyncMock(side_effect=resultats_web or (lambda args: f"[Source: web]\nURL: https://exemple.fr/{args['query']}\nRésultat.\n[End web]"))
+    monkeypatch.setattr(chat, "execute_web_search", recherche)
+    monkeypatch.setattr(chat, "get_llm_service", lambda: modele)
+    monkeypatch.setattr(chat, "filtrer_historique", lambda messages, config: (messages, None))
+    monkeypatch.setattr(chat, "_attribution", lambda *_: ("mistral", "mistral-large-4-0"))
+    monkeypatch.setattr(chat, "get_token_tracker", lambda: MagicMock())
+    return recherche
+
+
+async def _fil(client):
+    reponse = await client.post("/api/chat/conversations", json={"id": FIL, "title": "Vaches au Brésil"})
+    assert reponse.status_code in (200, 201), reponse.text
+
+
+def _evenements(chunks: list[str]) -> list[dict]:
+    return [json.loads(c.removeprefix("data: ")) for c in chunks if c.startswith("data: ")]
+
+
+@pytest.mark.asyncio
+async def test_deux_recherches_du_meme_tour_donnent_une_seule_carte():
+    class Modele:
+        config = None
+
+        async def continue_with_tool_results(self, *args, **kwargs):
+            yield StreamEvent(type="text", content="Je prépare le PowerPoint après la recherche.")
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    appels = [
+        ToolCall(id="r1", name="web_search", arguments={"query": "élevage bovin Brésil"}),
+        ToolCall(id="r2", name="web_search", arguments={"query": "cheptel Brésil 2025"}),
+        ToolCall(id="r3", name="web_search", arguments={"query": "élevage bovin Brésil"}),
+    ]
+    outils = [_outil("web_search"), _outil("generate_document")]
+    contexte = ContextWindow(messages=[Message(role="user", content=QUESTION)])
+    chunks = [c async for c in chat._execute_tools_and_continue(
+        Modele(), None, contexte, "", appels, outils, FIL, 3, session=MagicMock(),
+    )]
+    cartes = [e for e in _evenements(chunks) if e["type"] == "confirmation_required"]
+    assert len(cartes) == 1
+    carte = cartes[0]["confirmation"]
+    assert carte["tool_name"] == "web_search"
+    assert [r["query"] for r in carte["arguments"]["recherches"]] == ["élevage bovin Brésil", "cheptel Brésil 2025"]
+    action = pop_pending(carte["confirmation_id"], fil=FIL)
+    assert action is not None
+    _, arguments, _ = action
+    assert arguments["_web_messages"][-1]["content"] == QUESTION
+    assert set(arguments["_outils_du_tour"]) == {"web_search", "generate_document"}
+
+
+@pytest.mark.asyncio
+async def test_une_seule_recherche_garde_la_carte_d_avant():
+    class Modele:
+        config = None
+
+        async def continue_with_tool_results(self, *args, **kwargs):
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    appel = ToolCall(id="r1", name="web_search", arguments={"query": "aide apprenti"})
+    chunks = [c async for c in chat._execute_tools_and_continue(
+        Modele(), None, ContextWindow(messages=[Message(role="user", content="Quelle aide ?")]), "",
+        [appel], [_outil("web_search")], FIL, 3, session=MagicMock(),
+    )]
+    cartes = [e for e in _evenements(chunks) if e["type"] == "confirmation_required"]
+    assert len(cartes) == 1
+    assert cartes[0]["confirmation"]["arguments"]["query"] == "aide apprenti"
+    assert "recherches" not in cartes[0]["confirmation"]["arguments"]
+
+
+@pytest.mark.asyncio
+async def test_deux_recherches_confirmees_une_seule_reprise_avec_les_outils(client, monkeypatch):
+    await _fil(client)
+    modele = ModeleScenarise([[
+        StreamEvent(type="text", content="Voici ce que disent les sources."),
+        StreamEvent(type="done", stop_reason="end_turn", input_tokens=50, output_tokens=10),
+    ]])
+    recherche = _brancher(monkeypatch, modele)
+    cid = register_pending("web_search", {
+        "recherches": [{"query": "élevage bovin Brésil"}, {"query": "cheptel Brésil 2025"}],
+        "_provenance_documents": "sans_document", "_web_messages": MESSAGES_DIFFERES,
+        "_outils_du_tour": ["web_search", "generate_document", "create_task"],
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["result"] == "Voici ce que disent les sources."
+    assert recherche.await_count == 2
+    assert len(modele.appels) == 1
+    suite = modele.appels[0]
+    assert len(suite["tool_calls"]) == 2
+    assert [r.result for r in suite["tool_results"]][1].startswith("[Source: web]\nURL: https://exemple.fr/cheptel")
+    noms = {t["function"]["name"] for t in suite["tools"]}
+    assert {"generate_document", "create_task"} <= noms
+    # Une recherche confirmée ne relance pas de recherche : pas de carte en chaîne.
+    assert "web_search" not in noms
+    assert "Aucun autre outil" not in suite["system"]
+
+
+@pytest.mark.asyncio
+async def test_un_document_demande_pendant_la_reprise_devient_une_carte(client, monkeypatch):
+    await _fil(client)
+    appel_document = ToolCall(id="doc000001", name="generate_document", arguments={
+        "format": "pptx", "title": "Élevage bovin au Brésil", "content": "# Le cheptel\n- 230 millions de têtes",
+    })
+    modele = ModeleScenarise([
+        [StreamEvent(type="tool_call", tool_call=appel_document),
+         StreamEvent(type="done", stop_reason="tool_calls")],
+        [StreamEvent(type="text", content="Le plan est prêt : confirme la carte pour créer la présentation."),
+         StreamEvent(type="done", stop_reason="end_turn")],
+    ])
+    _brancher(monkeypatch, modele)
+    ecriture = AsyncMock(return_value="fichier écrit")
+    monkeypatch.setattr(chat, "execute_workspace_tool", ecriture)
+    cid = register_pending("web_search", {
+        "query": "élevage bovin Brésil", "_provenance_documents": "sans_document",
+        "_web_messages": MESSAGES_DIFFERES, "_outils_du_tour": ["web_search", "generate_document"],
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["result"] == "Le plan est prêt : confirme la carte pour créer la présentation."
+    cartes = corps["confirmations"]
+    assert [c["tool_name"] for c in cartes] == ["generate_document"]
+    assert cartes[0]["arguments"]["format"] == "pptx"
+    ecriture.assert_not_called()  # rien n'est écrit avant le oui de l'utilisateur
+    assert pop_pending(cartes[0]["confirmation_id"], fil=FIL)[0] == "generate_document"
+
+
+@pytest.mark.asyncio
+async def test_une_reprise_vide_est_relancee_une_fois(client, monkeypatch):
+    await _fil(client)
+    modele = ModeleScenarise([
+        [StreamEvent(type="done", stop_reason="end_turn")],
+        [StreamEvent(type="text", content="Le Brésil compte environ 230 millions de bovins."),
+         StreamEvent(type="done", stop_reason="end_turn")],
+    ])
+    _brancher(monkeypatch, modele)
+    cid = register_pending("web_search", {
+        "query": "cheptel Brésil", "_provenance_documents": "sans_document",
+        "_web_messages": MESSAGES_DIFFERES, "_outils_du_tour": ["web_search", "generate_document"],
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["result"] == "Le Brésil compte environ 230 millions de bovins."
+    assert len(modele.appels) == 2
+    assert "vide" in modele.appels[1]["system"]
+
+
+@pytest.mark.asyncio
+async def test_deux_reprises_vides_donnent_un_message_clair(client, monkeypatch):
+    await _fil(client)
+    modele = ModeleScenarise([[StreamEvent(type="done", stop_reason="end_turn")]])
+    _brancher(monkeypatch, modele)
+    cid = register_pending("web_search", {
+        "query": "cheptel Brésil", "_provenance_documents": "sans_document",
+        "_web_messages": MESSAGES_DIFFERES, "_outils_du_tour": ["generate_document"],
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    texte = reponse.json()["result"]
+    assert len(modele.appels) == 2  # une seule relance, pas de boucle
+    assert "n'a pas rédigé de réponse" not in texte
+    assert "relance" in texte and "Renvoie ta demande" in texte
+    assert not reponse.json().get("confirmations")
+
+
+@pytest.mark.asyncio
+async def test_une_ancienne_carte_d_une_seule_recherche_passe_encore(client, monkeypatch):
+    await _fil(client)
+    modele = ModeleScenarise([[
+        StreamEvent(type="text", content="L'aide est de 500 euros. [Source](https://exemple.fr/aide)"),
+        StreamEvent(type="done", stop_reason="end_turn"),
+    ]])
+    recherche = _brancher(monkeypatch, modele)
+    # Format d'avant la 0.91 : ni lot, ni liste des outils du tour.
+    cid = register_pending("web_search", {
+        "query": "aide 2026", "_provenance_documents": "sans_document", "_web_messages": MESSAGES_DIFFERES,
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["result"] == "L'aide est de 500 euros. [Source](https://exemple.fr/aide)"
+    assert recherche.await_count == 1
+    assert len(modele.appels) == 1
+    assert [t["function"]["name"] for t in modele.appels[0]["tools"]] == ["generate_document"]
+
+
+@pytest.mark.asyncio
+async def test_un_lot_dont_toutes_les_recherches_sont_vides_ne_relance_pas_le_modele(client, monkeypatch):
+    await _fil(client)
+    modele = ModeleScenarise([[StreamEvent(type="text", content="Inventé."), StreamEvent(type="done")]])
+    _brancher(monkeypatch, modele, resultats_web=lambda args: f"Aucun résultat trouvé pour: {args['query']}")
+    cid = register_pending("web_search", {
+        "recherches": [{"query": "zébu lunaire"}, {"query": "vache martienne"}],
+        "_provenance_documents": "sans_document", "_web_messages": MESSAGES_DIFFERES,
+        "_outils_du_tour": ["generate_document"],
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    assert "Inventé" not in reponse.json()["result"]
+    assert "aucun résultat" in reponse.json()["result"].lower()
+    assert modele.appels == []
