@@ -119,6 +119,14 @@ def register_pending(
     pas le cas qui a produit le constat.
     """
     confirmation_id = uuid.uuid4().hex
+    if tool_name in OUTILS_DOSSIER_LOCAL and conversation_id is not None:
+        # 0.91 (lot dossier2, personas Bruno et Hélène) : une carte de dossier
+        # restée sans réponse ne se confirme plus par mégarde quand une
+        # nouvelle demande de dossier arrive dans le même fil. Elle est
+        # remplacée ; son accord ancien rendrait « introuvable ».
+        for ancien in [cle for cle, (outil, _, fil) in _pending.items()
+                       if outil in OUTILS_DOSSIER_LOCAL and fil == conversation_id]:
+            del _pending[ancien]
     copie = (ArgumentsConfirmes(arguments, public_arguments)
              if public_arguments is not None else deepcopy(arguments))
     if tool_name == "create_contact":

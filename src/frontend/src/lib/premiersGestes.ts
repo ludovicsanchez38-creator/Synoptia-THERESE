@@ -1,7 +1,28 @@
 const RAPPEL_HORAIRE = /^(?:rappelle[- ]moi|(?:peux[- ]tu|tu peux) me rappeler)(?:\s+(?:demain|aujourd[’']hui|ce soir|le \d{1,2} [a-zéû]+(?: \d{4})?))?\s+[àa]\s+(?:[01]?\d|2[0-3])(?:\s*h(?:\s*[0-5]\d)?|:[0-5]\d)\b(?:[ .?!,;].*)?$/iu;
 
-// Jumeau de _DEMANDE_DOSSIER (src/backend/app/services/dossiers_du_chat.py), élargi en 0.91.
-const DEMANDE_DOSSIER = /^(?:(?:tu peux|peux[- ]tu)\s+(?:me\s+)?)?(?:cr[ée][ée]r?|fais|faire)(?:[- ]moi)?\s+(?:(?:un|le)\s+)?(?:nouveau\s+)?dossier(?:\s+.+?)?\s+(?:sur\s+(?:mon|le)\s+bureau|dans\s+(?:(?:mes|les)\s+)?documents)(?:\s+(?:stp|svp|s['’]il te pla[iî]t))?[ .?!]*$/iu;
+// Jumeau de _DEMANDE_DOSSIER et _DOSSIER_DOCUMENT (src/backend/app/services/dossiers_du_chat.py).
+// 0.91 (lot dossier2) : les mots d'une gérante (« tu me fais un dossier pour le
+// chantier Martin sur le bureau ? »). L'écran ne doit jamais reconnaître plus
+// que le moteur : une demande locale refusée par le moteur finit en 422.
+const DEMANDE_DOSSIER = new RegExp(
+  "^(?:est[- ]ce\\s+que\\s+)?(?:"
+  + "(?:(?:tu\\s+(?:peux|pourrais)|peux[- ]tu|pourrais[- ]tu|vous\\s+(?:pouvez|pourriez)"
+  + "|pouvez[- ]vous|pourriez[- ]vous)\\s+(?:me\\s+)?)?"
+  + "(?:cr[ée]{2}[rz]?(?:[- ]moi)?\\s+(?:(?:un|le)\\s+)?|(?:fais|faire|faites)(?:[- ]moi)?\\s+un\\s+)"
+  + "|(?:tu|vous)\\s+me\\s+(?:fais|faites|cr[ée]{2}[sz]?)\\s+un\\s+"
+  + "|(?:il\\s+me\\s+(?:faut|faudrait)|j['’]\\s*(?:ai|aurais)\\s+besoin\\s+d['’]\\s*"
+  + "|je\\s+(?:voudrais|veux|souhaite|souhaiterais))\\s*un\\s+"
+  + ")(?:nouveau\\s+)?dossier(?:\\s+(?<nom>.+?))?\\s+"
+  + "(?:sur\\s+(?:mon|le)\\s+bureau|dans\\s+(?:(?:mes|les)\\s+)?documents)"
+  + "(?:[\\s,]+(?:stp|svp|s['’]il\\s+(?:te|vous)\\s+pla[iî]t|merci))?[ .?!]*$",
+  'iu',
+);
+const DOSSIER_DOCUMENT = /(?:^|\s)sur\s|(?<![\p{L}\p{N}_])(?:presse|candidature|word|excel|pdf|powerpoint|docx|xlsx|pptx|document|r[ée]sum[ée]|synth[èe]se|pr[ée]sentation)(?![\p{L}\p{N}_])/iu;
+
+function demandeDeDossier(message: string): boolean {
+  const demande = DEMANDE_DOSSIER.exec(message);
+  return demande !== null && !DOSSIER_DOCUMENT.test(demande.groups?.nom ?? '');
+}
 // Jumeau de _NOM_EN_REPONSE et _PAS_UN_NOM (dossiers_du_chat.py), 0.91.
 const NOM_EN_REPONSE = /^(?<annonce>(?:ok[, ]+)?(?:dossier|appelle[- ]l[ea]|nomme[- ]l[ea]|ce sera|son nom (?:sera|est))\s+|ok[, ]+)?(?<nom>.+?)[ .!]*$/iu;
 const PAS_UN_NOM = /^(?:annule[rz]?|non(?:\s+merci)?|stop|laisse[rz]?\s+tomber|rien|pas maintenant)[ .!]*$/iu;
@@ -17,6 +38,6 @@ export const DEMANDE_INITIALE_BUREAU = 'Crée un dossier sur mon bureau.';
 
 export function demandeLocale(texte: string, dossierÀNommer = false): boolean {
   const message = texte.trim();
-  return RAPPEL_HORAIRE.test(message) || DEMANDE_DOSSIER.test(message)
+  return RAPPEL_HORAIRE.test(message) || demandeDeDossier(message)
     || (dossierÀNommer && nomEnReponse(message));
 }

@@ -39,30 +39,68 @@ export function CommonToolConfirmationLayer() {
   // B-1437 : fixée à 96 px du bas, la carte recouvrait de 14 à 27 px le
   // composeur, plus haut. Elle se pose 8 px au-dessus de son bord haut réel,
   // suivi au redimensionnement ; sans composeur, le repli reste 96 px.
+  // 0.91 (lot dossier2, personas Camille, Bruno, Hélène) : centrée sur la
+  // fenêtre, la pile débordait sur le volet de droite (Fichiers, Mail) et
+  // masquait un champ du Pont Odoo. Elle suit aussi la largeur du composeur,
+  // donc la colonne de la conversation.
   const [basDuCalque, setBasDuCalque] = useState<number | null>(null);
+  const [colonne, setColonne] = useState<{ gauche: number; largeur: number } | null>(null);
+  // Banc du lot dossier2 : passer par l'Accueil puis revenir au fil laissait
+  // la pile calée sur le composeur démonté (bord haut 0), donc hors de
+  // l'écran ; la carte en attente était invisible. Le calque se rebranche sur
+  // le composeur vivant ; sans composeur, repli à 96 px, et il guette le
+  // retour d'un composeur.
   useEffect(() => {
     if (pending.length === 0) return;
-    const composeur = document.querySelector<HTMLElement>('[data-zone-composeur]');
-    if (!composeur) {
-      setBasDuCalque(null);
-      return;
+    let composeur: HTMLElement | null = null;
+    let observateur: ResizeObserver | null = null;
+    let guetteur: MutationObserver | null = null;
+    const placer = () => {
+      if (!composeur?.isConnected) {
+        brancher();
+        return;
+      }
+      const zone = composeur.getBoundingClientRect();
+      setBasDuCalque(Math.max(0, window.innerHeight - zone.top + 8));
+      setColonne(zone.width > 0 ? { gauche: zone.left, largeur: zone.width } : null);
+    };
+    function brancher() {
+      observateur?.disconnect();
+      observateur = null;
+      composeur = document.querySelector<HTMLElement>('[data-zone-composeur]');
+      if (!composeur) {
+        setBasDuCalque(null);
+        setColonne(null);
+        if (!guetteur && typeof MutationObserver !== 'undefined') {
+          guetteur = new MutationObserver(() => {
+            if (document.querySelector('[data-zone-composeur]')) brancher();
+          });
+          guetteur.observe(document.body, { childList: true, subtree: true });
+        }
+        return;
+      }
+      guetteur?.disconnect();
+      guetteur = null;
+      observateur = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placer);
+      observateur?.observe(composeur);
+      placer();
     }
-    const placer = () =>
-      setBasDuCalque(Math.max(0, window.innerHeight - composeur.getBoundingClientRect().top + 8));
-    placer();
+    brancher();
     window.addEventListener('resize', placer);
-    const observateur = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placer);
-    observateur?.observe(composeur);
     return () => {
       window.removeEventListener('resize', placer);
       observateur?.disconnect();
+      guetteur?.disconnect();
     };
   }, [pending]);
 
   return (
     <div
-      className={`pointer-events-none fixed inset-x-0 bottom-24 ${Z_LAYER.WIZARD} flex justify-center px-4`}
-      style={basDuCalque === null ? undefined : { bottom: `${basDuCalque}px` }}
+      className={`pointer-events-none fixed ${colonne ? '' : 'inset-x-0'} bottom-24 ${Z_LAYER.WIZARD} flex justify-center ${colonne ? '' : 'px-4'}`}
+      style={{
+        ...(basDuCalque === null ? {} : { bottom: `${basDuCalque}px` }),
+        ...(colonne ? { left: `${colonne.gauche}px`, width: `${colonne.largeur}px` } : {}),
+      }}
       data-testid="common-tool-confirmation-layer"
     >
       {/* 0.91 (cartes empilées) : six cartes sortaient de la fenêtre, sans

@@ -182,14 +182,51 @@ DEMANDE_NOM = "Quel nom veux-tu donner au dossier ?"
 # dossier, « me créer », « stp » et « dans Documents » partaient au modèle ;
 # « appelé » ou « nommé » entrait dans le nom. Motif jumeau côté écran :
 # DEMANDE_DOSSIER dans src/frontend/src/lib/premiersGestes.ts.
+# 0.91 (lot dossier2, 07/12, persona Hélène) : « tu me fais un dossier pour le
+# chantier Martin sur le bureau ? » partait au modèle, et « Fais-moi un dossier
+# pour le chantier Martin » créait « pour le chantier Martin ». Le motif suit
+# les mots d'une gérante (question, vouvoiement, « il me faudrait ») ; le lieu
+# reste obligatoire, et « fais » ou « il me faut » ne valent qu'avec « un
+# dossier » (« fais le dossier Martin » est une tâche, pas un dossier à créer).
+# Un faux déclenchement coûte plus qu'un raté : sans lieu, le modèle répond.
 _DEMANDE_DOSSIER = re.compile(
-    r"^(?:(?:tu peux|peux[- ]tu)\s+(?:me\s+)?)?(?:cr[ée][ée]r?|fais|faire)(?:[- ]moi)?\s+"
-    r"(?:(?:un|le)\s+)?(?:nouveau\s+)?dossier(?:\s+(?:appel[ée]|nomm[ée])(?=\s))?(?:\s+(?P<nom>.+?))?\s+"
+    r"^(?:est[- ]ce\s+que\s+)?(?:"
+    r"(?:(?:tu\s+(?:peux|pourrais)|peux[- ]tu|pourrais[- ]tu|vous\s+(?:pouvez|pourriez)"
+    r"|pouvez[- ]vous|pourriez[- ]vous)\s+(?:me\s+)?)?"
+    r"(?:cr[ée]{2}[rz]?(?:[- ]moi)?\s+(?:(?:un|le)\s+)?|(?:fais|faire|faites)(?:[- ]moi)?\s+un\s+)"
+    r"|(?:tu|vous)\s+me\s+(?:fais|faites|cr[ée]{2}[sz]?)\s+un\s+"
+    r"|(?:il\s+me\s+(?:faut|faudrait)|j['’]\s*(?:ai|aurais)\s+besoin\s+d['’]\s*"
+    r"|je\s+(?:voudrais|veux|souhaite|souhaiterais))\s*un\s+"
+    r")(?:nouveau\s+)?dossier(?:\s+(?P<nom>.+?))?\s+"
     r"(?P<lieu>sur\s+(?:mon|le)\s+bureau|dans\s+(?:(?:mes|les)\s+)?documents"
     r"|ici|dans\s+ce\s+(?:r[ée]pertoire|dossier))"
-    r"(?:\s+(?:stp|svp|s['’]il te pla[iî]t))?[ .?!]*$",
+    r"(?:[\s,]+(?:stp|svp|s['’]il\s+(?:te|vous)\s+pla[iî]t|merci))?[ .?!]*$",
     re.IGNORECASE,
 )
+# Ce qui précède le nom dans la phrase n'en fait pas partie : « pour le
+# chantier Martin » donne « Chantier Martin », « au nom de Martin » « Martin ».
+_AVANT_LE_NOM = re.compile(
+    r"^(?:(?:(?:au\s+nom\s+|pour\s+|de\s+)l['’]|(?:au\s+nom\s+)?d['’])\s*"
+    r"|(?:appel[ée]e?|nomm[ée]e?|intitul[ée]e?|qui\s+s['’]appelle"
+    r"|au\s+nom\s+(?:de(?:\s+la)?|du|des)|pour(?:\s+(?:le|la|les))?|de(?:\s+la)?|du|des)\s+)",
+    re.IGNORECASE,
+)
+# Un « dossier » en Word, en PDF ou « sur » un sujet est un document à
+# rédiger : le doute va au modèle, jamais à une carte de création.
+_DOSSIER_DOCUMENT = re.compile(
+    r"(?:^|\s)sur\s|\b(?:presse|candidature|word|excel|pdf|powerpoint|docx|xlsx|pptx|document|r[ée]sum[ée]|synth[èe]se|pr[ée]sentation)\b",
+    re.IGNORECASE,
+)
+
+
+def nom_propose(texte: str | None) -> str | None:
+    """Le nom que la personne attend, tiré de sa phrase (affiché sur la carte)."""
+    if not texte:
+        return None
+    nom = _AVANT_LE_NOM.sub("", texte.strip(), count=1).strip()
+    if nom and nom != texte.strip() and nom[0].islower():
+        nom = nom[0].upper() + nom[1:]
+    return nom or None
 # 0.91 (point 17 quinquies) : « Appelle-le Clients 2027 » ou « Clients 2027 »
 # en réponse à la question du nom. Sans formule d'appel, une réponse courte
 # (six mots au plus, sans « ? ») ; « annule », « non », « stop » ne sont pas
@@ -209,10 +246,10 @@ def demande_de_dossier(
     message: str, lieu_en_attente: str | None,
 ) -> tuple[str, str | None] | None:
     texte = message.strip()
-    if demande := _DEMANDE_DOSSIER.fullmatch(texte):
+    if (demande := _DEMANDE_DOSSIER.fullmatch(texte)) and not _DOSSIER_DOCUMENT.search(demande["nom"] or ""):
         mot = demande["lieu"].lower()
         lieu = "bureau" if mot.endswith("bureau") else "documents" if mot.endswith("documents") else "ici"
-        return lieu, demande["nom"]
+        return lieu, nom_propose(demande["nom"])
     if lieu_en_attente in ("bureau", "documents", "ici") and "?" not in texte and not _PAS_UN_NOM.fullmatch(texte):
         reponse = _NOM_EN_REPONSE.fullmatch(texte)
         nom = reponse["nom"].strip() if reponse else ""
@@ -233,7 +270,8 @@ def _carte_ecriture(racine: Path, nom: str, fil: str, *, lieu: str) -> dict[str,
     }, fil)
     return {
         "confirmation_id": confirmation_id, "tool_name": CREER_DOSSIER,
-        "arguments": {"chemin": chemin},
+        # 0.91 (lot dossier2) : la carte nomme le dossier, pas seulement le chemin.
+        "arguments": {"chemin": chemin, "nom": nom},
     }
 
 
@@ -267,7 +305,7 @@ async def preparer(
     carte = {
         "confirmation_id": register_pending(AUTORISER_DOSSIER, {"lieu": lieu, "nom": nom}, fil),
         "tool_name": AUTORISER_DOSSIER,
-        "arguments": {"libelle": libelle},
+        "arguments": {"libelle": libelle, "nom": nom},
     }
     return f"{libelle} doit être autorisé. Choisis ce dossier dans la fenêtre qui s’ouvrira.", carte
 
@@ -278,6 +316,16 @@ REFUS_DOSSIER_DE_TRAVAIL = (
     "(le Bureau, Documents ou un dossier de projet), puis redemande."
 )
 NON_A_L_OUVERTURE = "Rien n’a changé : THÉRÈSE n’a pas accès à ce dossier et aucun dossier n’a été créé."
+_LIEU_DANS_LA_PHRASE = {"bureau": "sur le bureau", "documents": "dans Documents", "ici": "ici"}
+
+
+def non_a_la_creation(arguments: dict[str, Any]) -> str:
+    """0.91 (lot dossier2) : Annuler se dit dans le fil, avec la façon de
+    redemander sous un autre nom (Hélène : la carte disparaissait sans un mot)."""
+    nom = arguments.get("nom") or "Chantier Martin"
+    lieu = _LIEU_DANS_LA_PHRASE.get(str(arguments.get("lieu")), "sur le bureau")
+    return (f"Rien n’a été créé. Pour un autre nom, redemande avec le nom voulu, "
+            f"par exemple : « Crée un dossier {nom} {lieu} ».")
 
 
 def _dossier_ouvrable(chemin: str) -> Path:
