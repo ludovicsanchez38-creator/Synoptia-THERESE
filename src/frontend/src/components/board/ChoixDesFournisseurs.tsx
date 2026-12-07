@@ -5,6 +5,8 @@
  * de chaque conseiller, parmi ceux dont la clé est saisie, et le modèle qu'il
  * recevra. Le choix fait à la main est gardé (lib/fournisseursDuBoard.ts).
  * Sans aucune clé, l'écran le dit et mène à Paramètres > Service d'IA.
+ * 0.91 (point 17 quindecies) : le même menu propose chaque modèle de chaque
+ * fournisseur, pour régler un couple fournisseur et modèle par conseiller.
  * Partagé par le panneau Décision et le formulaire du parcours « Décider ».
  */
 import { useId } from 'react';
@@ -14,6 +16,9 @@ import {
   AUCUNE_CLE,
   NOMS_DES_CONSEILLERS,
   libelleDuChoix,
+  modelesDuFournisseur,
+  phraseDuModeleRetire,
+  valeurDuCouple,
   type ChoixDuConseiller,
 } from '../../lib/fournisseursDuBoard';
 import type { FournisseursDuBoardEtat } from './useFournisseursDuBoard';
@@ -60,27 +65,36 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
       {info && info.disponibles.length > 0 && choix && (
         <>
           <p className="text-sm text-text-muted">
-            Chaque conseiller interroge le fournisseur choisi, avec son modèle le plus avancé. Ton choix est gardé pour la prochaine délibération.
+            Chaque conseiller interroge le fournisseur et le modèle choisis. Le premier modèle de chaque fournisseur est le plus avancé. Ton choix est gardé pour la prochaine délibération.
           </p>
           <ul className="space-y-2">
             {choix.map((c) => {
               const idChamp = `${id}-${c.role}`;
-              const options = info.disponibles.map((d) => ({
-                value: d.fournisseur,
-                label: libelleDuChoix(d.fournisseur, d.modele),
-              }));
+              const valeur = c.fournisseur ? valeurDuCouple(c.fournisseur, c.modeleChoisi ?? null, null) : '';
+              const modeleRetire = c.disponible && c.modeleDisponible === false;
+              const options = info.disponibles.flatMap((d) => {
+                const modeles = modelesDuFournisseur(info, d.fournisseur);
+                if (modeles.length === 0) return [{ value: d.fournisseur, label: libelleDuChoix(d.fournisseur, null) }];
+                return modeles.map((m) => ({
+                  value: valeurDuCouple(d.fournisseur, m.id, d.modele),
+                  label: libelleDuChoix(d.fournisseur, m.nom),
+                }));
+              });
               if (!c.disponible && c.fournisseur) {
-                options.unshift({ value: c.fournisseur, label: `${libelleDuFournisseur(c.fournisseur)}, clé absente` });
+                options.unshift({ value: valeur, label: `${libelleDuFournisseur(c.fournisseur)}, clé absente` });
+              } else if (modeleRetire && c.fournisseur) {
+                options.unshift({ value: valeur, label: `${libelleDuChoix(c.fournisseur, c.modeleChoisi ?? null)}, plus proposé` });
               }
+              const enErreur = !c.disponible || modeleRetire;
               return (
                 <li key={c.role} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <label htmlFor={idChamp} className="text-sm text-text">{NOMS_DES_CONSEILLERS[c.role]}</label>
                   <div className="min-w-0 max-w-full flex-1 basis-56">
                     <Select
                       id={idChamp}
-                      value={c.fournisseur ?? ''}
-                      error={!c.disponible}
-                      aria-describedby={!c.disponible ? `${idChamp}-manque` : undefined}
+                      value={valeur}
+                      error={enErreur}
+                      aria-describedby={enErreur ? `${idChamp}-manque` : undefined}
                       options={options}
                       onChange={(e) => choisir(c.role, e.target.value)}
                     />
@@ -88,6 +102,11 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
                   {!c.disponible && c.fournisseur && (
                     <p id={`${idChamp}-manque`} className="w-full text-sm text-error-ink">
                       La clé {libelleDuFournisseur(c.fournisseur)} n’est plus saisie : choisis un autre fournisseur.
+                    </p>
+                  )}
+                  {modeleRetire && (
+                    <p id={`${idChamp}-manque`} className="w-full text-sm text-error-ink">
+                      {phraseDuModeleRetire(c)} : choisis un autre modèle.
                     </p>
                   )}
                 </li>
@@ -112,7 +131,7 @@ export function RappelDesFournisseurs({ choix }: { choix: ChoixDuConseiller[] | 
     <ul className="mt-1 space-y-0.5" aria-label="Fournisseurs des conseillers">
       {choix.map((c) => (
         <li key={c.role}>
-          {NOMS_DES_CONSEILLERS[c.role]} : {c.fournisseur ? libelleDuChoix(c.fournisseur, c.modele) : 'aucun'}
+          {NOMS_DES_CONSEILLERS[c.role]} : {c.fournisseur ? libelleDuChoix(c.fournisseur, c.nomDuModele ?? c.modele) : 'aucun'}
         </li>
       ))}
     </ul>

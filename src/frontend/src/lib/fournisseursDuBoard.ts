@@ -11,11 +11,21 @@
  * suivent les clés saisies. Un choix mémorisé dont la clé a disparu n'est
  * jamais remplacé en silence : l'écran le signale et le lancement attend un
  * autre choix (le moteur refuse de son côté, en nommant le fournisseur).
+ *
+ * 0.91, point 17 quindecies (Ludo, TG 24959) : un couple fournisseur et
+ * modèle par conseiller, par exemple cinq modèles chez Synthetic. Le même
+ * menu propose chaque modèle de chaque fournisseur. Le modèle choisi est
+ * gardé à part (`CLE_DES_MODELES`), avec son fournisseur : les choix de
+ * fournisseur déjà enregistrés se relisent tels quels, sur la tête de liste.
+ * Un modèle gardé que le fournisseur ne propose plus est signalé comme une
+ * clé absente, jamais remplacé en silence.
  */
 import type { AdvisorRole, FournisseursDuBoard } from '../services/api';
 import { libelleDuFournisseur } from './libellesFournisseurs';
 
 export const CLE_DU_CHOIX = 'therese:board-fournisseurs';
+/** 0.91 : rôle -> { fournisseur, modele } choisi à la main (hors tête de liste). */
+export const CLE_DES_MODELES = 'therese:board-modeles';
 
 export const ORDRE_DES_CONSEILLERS: AdvisorRole[] = [
   'analyst', 'strategist', 'devil', 'pragmatic', 'visionary',
@@ -33,13 +43,44 @@ export const AUCUNE_CLE =
   'Aucune clé d’IA n’est saisie : le Board en mode Cloud en demande au moins une. Ajoute-la dans Paramètres > Service d’IA, ou passe en mode Souverain.';
 
 export type ChoixMemorise = Partial<Record<AdvisorRole, string>>;
+export type ModelesMemorises = Partial<Record<AdvisorRole, { fournisseur: string; modele: string }>>;
 
 export interface ChoixDuConseiller {
   role: AdvisorRole;
   fournisseur: string | null;
+  /** Le modèle qu'il recevra : celui choisi, sinon la tête de liste. */
   modele: string | null;
+  /** Son nom lisible, quand le moteur le donne. */
+  nomDuModele?: string | null;
+  /** Le modèle choisi à la main ; null = la tête de liste. */
+  modeleChoisi?: string | null;
   /** Faux quand la clé du fournisseur choisi n'est plus saisie. */
   disponible: boolean;
+  /** Faux quand le modèle choisi n'est plus proposé par son fournisseur. */
+  modeleDisponible?: boolean;
+}
+
+/** La valeur d'une option du menu : le fournisseur seul pour sa tête de liste. */
+export function valeurDuCouple(fournisseur: string, modele: string | null, tete: string | null): string {
+  return modele && modele !== tete ? `${fournisseur}|${modele}` : fournisseur;
+}
+
+/** L'inverse de valeurDuCouple : le nom d'un fournisseur ne contient jamais « | ». */
+export function lireLeCouple(valeur: string): { fournisseur: string; modele: string | null } {
+  const coupure = valeur.indexOf('|');
+  if (coupure < 0) return { fournisseur: valeur, modele: null };
+  return { fournisseur: valeur.slice(0, coupure), modele: valeur.slice(coupure + 1) || null };
+}
+
+/** Les modèles d'un fournisseur disponible, tête de liste d'abord. */
+export function modelesDuFournisseur(
+  info: FournisseursDuBoard,
+  fournisseur: string,
+): Array<{ id: string; nom: string }> {
+  const d = info.disponibles.find((x) => x.fournisseur === fournisseur);
+  if (!d) return [];
+  if (d.modeles && d.modeles.length > 0) return d.modeles;
+  return d.modele ? [{ id: d.modele, nom: d.modele }] : [];
 }
 
 export function lireLeChoix(): ChoixMemorise {
@@ -66,16 +107,60 @@ export function memoriserLeChoix(choix: ChoixMemorise): void {
   }
 }
 
-/** Le fournisseur de chaque conseiller : le choix gardé, sinon la proposition du moteur. */
-export function choixEffectif(info: FournisseursDuBoard, memorise: ChoixMemorise): ChoixDuConseiller[] {
-  const modeles = new Map(info.disponibles.map((d) => [d.fournisseur, d.modele]));
+export function lireLesModeles(): ModelesMemorises {
+  try {
+    const brut = localStorage.getItem(CLE_DES_MODELES);
+    const lu: unknown = brut ? JSON.parse(brut) : {};
+    if (!lu || typeof lu !== 'object') return {};
+    const modeles: ModelesMemorises = {};
+    for (const role of ORDRE_DES_CONSEILLERS) {
+      const valeur = (lu as Record<string, unknown>)[role] as Record<string, unknown> | undefined;
+      if (valeur && typeof valeur.fournisseur === 'string' && typeof valeur.modele === 'string'
+        && valeur.fournisseur && valeur.modele) {
+        modeles[role] = { fournisseur: valeur.fournisseur, modele: valeur.modele };
+      }
+    }
+    return modeles;
+  } catch {
+    return {};
+  }
+}
+
+export function memoriserLesModeles(modeles: ModelesMemorises): void {
+  try {
+    localStorage.setItem(CLE_DES_MODELES, JSON.stringify(modeles));
+  } catch {
+    // Stockage plein ou refusé : le choix vaut pour cette fois.
+  }
+}
+
+/** Le fournisseur et le modèle de chaque conseiller : le choix gardé, sinon la proposition du moteur. */
+export function choixEffectif(
+  info: FournisseursDuBoard,
+  memorise: ChoixMemorise,
+  modelesMemorises: ModelesMemorises = {},
+): ChoixDuConseiller[] {
+  const tetes = new Map(info.disponibles.map((d) => [d.fournisseur, d.modele]));
   return ORDRE_DES_CONSEILLERS.map((role) => {
     const fournisseur = memorise[role] ?? info.par_defaut[role] ?? null;
+    const tete = fournisseur ? (tetes.get(fournisseur) ?? null) : null;
+    const garde = modelesMemorises[role];
+    // Un modèle gardé ne suit que son fournisseur.
+    const modeleChoisi = garde && fournisseur && garde.fournisseur === fournisseur && garde.modele !== tete
+      ? garde.modele
+      : null;
+    const liste = fournisseur ? modelesDuFournisseur(info, fournisseur) : [];
+    const modele = modeleChoisi ?? tete;
+    const disponible = fournisseur !== null && tetes.has(fournisseur);
     return {
       role,
       fournisseur,
-      modele: fournisseur ? (modeles.get(fournisseur) ?? null) : null,
-      disponible: fournisseur !== null && modeles.has(fournisseur),
+      modele,
+      nomDuModele: liste.find((m) => m.id === modele)?.nom ?? null,
+      modeleChoisi,
+      disponible,
+      // Clé absente : c'est elle qui se dit, pas le modèle.
+      modeleDisponible: !modeleChoisi || !disponible || liste.some((m) => m.id === modeleChoisi),
     };
   });
 }
@@ -87,6 +172,13 @@ export function demandeDesFournisseurs(choix: ChoixDuConseiller[]): Record<strin
   return demande;
 }
 
+/** Ce qui part au moteur : le modèle choisi à la main (la tête de liste n'est pas envoyée). */
+export function demandeDesModeles(choix: ChoixDuConseiller[]): Record<string, string> {
+  const demande: Record<string, string> = {};
+  for (const c of choix) if (c.fournisseur && c.modeleChoisi) demande[c.role] = c.modeleChoisi;
+  return demande;
+}
+
 /** Ce qui empêche de lancer, en une phrase ; null si rien. */
 export function erreurDesFournisseurs(info: FournisseursDuBoard, choix: ChoixDuConseiller[]): string | null {
   if (info.disponibles.length === 0) return AUCUNE_CLE;
@@ -95,12 +187,24 @@ export function erreurDesFournisseurs(info: FournisseursDuBoard, choix: ChoixDuC
     if (c.disponible || !c.fournisseur) continue;
     manques.set(c.fournisseur, [...(manques.get(c.fournisseur) ?? []), NOMS_DES_CONSEILLERS[c.role]]);
   }
-  if (manques.size === 0) return null;
+  if (manques.size === 0) return erreurDesModeles(choix);
   const parties = [...manques].map(([f, noms]) => `${libelleDuFournisseur(f)} (${noms.join(', ')})`);
   const debut = parties.length === 1
     ? `La clé ${parties[0]} n’est plus saisie`
     : `Les clés ${parties.slice(0, -1).join(', ')} et ${parties[parties.length - 1]} ne sont plus saisies`;
   return `${debut}. Choisis un autre fournisseur pour ce conseiller, ou ajoute la clé dans Paramètres > Service d’IA.`;
+}
+
+/** Le refus d'un modèle gardé que son fournisseur ne propose plus. */
+export function phraseDuModeleRetire(c: ChoixDuConseiller): string {
+  return `${c.modeleChoisi} n’est plus proposé par ${libelleDuFournisseur(c.fournisseur ?? '')}`;
+}
+
+function erreurDesModeles(choix: ChoixDuConseiller[]): string | null {
+  const retires = choix.filter((c) => c.modeleDisponible === false);
+  if (retires.length === 0) return null;
+  const parties = retires.map((c) => `${NOMS_DES_CONSEILLERS[c.role]} : ${phraseDuModeleRetire(c)}`);
+  return `${parties.join(' ; ')}. Choisis un autre modèle pour ce conseiller.`;
 }
 
 /** « Mistral · mistral-large-3 » : le fournisseur et le modèle qu'il recevra. */

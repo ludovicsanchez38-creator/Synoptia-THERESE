@@ -825,6 +825,7 @@ function NewBoardForm({
     }
     let choix: ChoixDuConseiller[] | null = null;
     let demandeFournisseurs: Record<string, string> | undefined;
+    let demandeModeles: Record<string, string> | undefined;
     if (mode === 'cloud') {
       // Les clés sont relues juste avant de confirmer.
       const verification = await fournisseurs.verifierAvantLancement();
@@ -834,9 +835,10 @@ function NewBoardForm({
       }
       choix = verification.choix;
       demandeFournisseurs = verification.fournisseurs;
+      demandeModeles = verification.modeles;
     }
     setError(null);
-    setConfirmationSnapshot({ ...snapshot, fournisseurs: demandeFournisseurs, choix });
+    setConfirmationSnapshot({ ...snapshot, fournisseurs: demandeFournisseurs, modeles: demandeModeles, choix });
   }
 
   function confirmStart() {
@@ -857,6 +859,7 @@ function NewBoardForm({
       context: confirmationSnapshot.context,
       mode: confirmationSnapshot.mode,
       fournisseurs: confirmationSnapshot.mode === 'cloud' ? confirmationSnapshot.fournisseurs : undefined,
+      modeles: confirmationSnapshot.mode === 'cloud' ? confirmationSnapshot.modeles : undefined,
       ollama_models: confirmationSnapshot.mode === 'sovereign' ? confirmationSnapshot.ollama_models : undefined,
     });
   }
