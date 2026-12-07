@@ -84,3 +84,29 @@ def test_une_preference_en_service_ou_une_base_sans_table_ne_bougent_pas():
         "SELECT value FROM preferences WHERE key = 'llm_model'"
     ).fetchone()[0] == "mistral-large-2512"
     assert reporter_les_modeles_retires(sqlite3.connect(":memory:")) == 0
+
+
+def test_le_demarrage_reporte_la_preference_codestral(tmp_path):
+    """Le chemin réel : init_db, le lifespan et alembic passent par
+    apply_adhoc_migrations."""
+    from app.models.database import apply_adhoc_migrations
+
+    chemin = tmp_path / "therese.db"
+    conn = sqlite3.connect(chemin)
+    conn.execute(
+        "CREATE TABLE preferences (id TEXT PRIMARY KEY, key TEXT UNIQUE, value TEXT, "
+        "category TEXT, created_at TEXT, updated_at TEXT)"
+    )
+    conn.executemany(
+        "INSERT INTO preferences (id, key, value, category) VALUES (?, ?, ?, 'llm')",
+        [("1", "llm_provider", "mistral"), ("2", "llm_model", "codestral-2508"), ("3", "llm_effort", "low")],
+    )
+    conn.commit()
+    conn.close()
+
+    apply_adhoc_migrations(chemin)
+
+    conn = sqlite3.connect(chemin)
+    lignes = dict(conn.execute("SELECT key, value FROM preferences").fetchall())
+    conn.close()
+    assert lignes == {"llm_provider": "mistral", "llm_model": "mistral-large-4-0", "llm_effort": "low"}
