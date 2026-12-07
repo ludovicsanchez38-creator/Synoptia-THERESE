@@ -11,7 +11,7 @@ const DEMANDE_DOSSIER = new RegExp(
   + "(?:(?:tu\\s+(?:peux|pourrais)|peux[- ]tu|pourrais[- ]tu|vous\\s+(?:pouvez|pourriez)"
   + "|pouvez[- ]vous|pourriez[- ]vous|merci\\s+de)\\s+(?:me\\s+|m['’]\\s*)?)?"
   + "(?:cr[ée]{2}[rz]?(?:[- ]moi)?\\s+(?:(?:un|le)\\s+)?|(?:fais|faire|faites)(?:[- ]moi)?\\s+un\\s+"
-  + "|(?:ouvre|ouvrir|ouvrez)(?:[- ]moi)?\\s+un\\s+|pr[ée]pare[rz]?(?:[- ]moi)?\\s+un\\s+(?=nouveau\\s))"
+  + "|(?:ouvre|ouvrir|ouvrez)(?:[- ]moi)?\\s+un\\s+|pr[ée]pare[rz]?(?:[- ]moi)?\\s+un\\s+)"
   + "|(?:tu|vous)\\s+me\\s+(?:fais|faites|cr[ée]{2}[sz]?)\\s+un\\s+"
   + "|(?:il\\s+me\\s+(?:faut|faudrait)|j['’]\\s*(?:ai|aurais)\\s+besoin\\s+d['’]\\s*"
   + "|je\\s+(?:voudrais|veux|souhaite|souhaiterais))\\s*un\\s+"

@@ -43,7 +43,6 @@ describe('0.91 lot dossier2 : mots d’une gérante', () => {
     'Fais-moi un résumé du dossier Martin sur le bureau',
     'Fais-moi un dossier PDF du chantier Martin sur le bureau',
     'Crée un dossier sur mon bureau et mets-y les factures',
-    'Prépare un dossier Martin sur le bureau',
   ])('« %s » reste au modèle', (phrase) => {
     expect(demandeLocale(phrase)).toBe(false);
   });

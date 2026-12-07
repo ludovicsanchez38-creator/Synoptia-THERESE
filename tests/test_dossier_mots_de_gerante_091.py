@@ -41,6 +41,10 @@ RECONNUES = [
     ("Crée-moi un dossier Notes de frais 2026 sur le bureau", "bureau", "Notes de frais 2026"),
     ("Crée un dossier appelé TEST sur mon bureau.", "bureau", "TEST"),
     ("Tu peux me créer un dossier dans Documents ?", "documents", None),
+    # 0.91, proposition du lot cartes, décision de Syn du 07/12 (à confirmer par
+    # Ludo à la release) : le piège 22 change de camp, la carte demande avant de créer.
+    ("Prépare un dossier Martin sur le bureau", "bureau", "Martin"),
+    ("Prépare un dossier pour l'escalier Moreau sur le bureau", "bureau", "Escalier Moreau"),
 ]
 
 REFUSEES = [
@@ -65,7 +69,6 @@ REFUSEES = [
     "Peux-tu me dire ce qu'il y a dans le dossier sur mon bureau ?",
     "Je veux savoir s'il y a un dossier sur le bureau",
     "Tu me fais un point sur le dossier Martin ?",
-    "Prépare un dossier Martin sur le bureau",
 ]
 
 

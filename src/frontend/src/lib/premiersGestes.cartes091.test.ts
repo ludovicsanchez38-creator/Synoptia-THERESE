@@ -29,7 +29,6 @@ describe('0.91 lot cartes', () => {
     'Prépare-moi un dossier de candidature en Word dans Documents',
     'Ouvre-moi un dossier PDF du chantier Martin sur le bureau',
     'Prépare un nouveau dossier sur la rénovation dans Documents',
-    'Prépare un dossier Martin sur le bureau',
   ])('« %s » reste au modèle', (phrase) => {
     expect(demandeLocale(phrase)).toBe(false);
   });

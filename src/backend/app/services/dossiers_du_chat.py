@@ -198,7 +198,7 @@ _DEMANDE_DOSSIER = re.compile(
     r"(?:(?:tu\s+(?:peux|pourrais)|peux[- ]tu|pourrais[- ]tu|vous\s+(?:pouvez|pourriez)"
     r"|pouvez[- ]vous|pourriez[- ]vous|merci\s+de)\s+(?:me\s+|m['’]\s*)?)?"
     r"(?:cr[ée]{2}[rz]?(?:[- ]moi)?\s+(?:(?:un|le)\s+)?|(?:fais|faire|faites)(?:[- ]moi)?\s+un\s+"
-    r"|(?:ouvre|ouvrir|ouvrez)(?:[- ]moi)?\s+un\s+|pr[ée]pare[rz]?(?:[- ]moi)?\s+un\s+(?=nouveau\s))"
+    r"|(?:ouvre|ouvrir|ouvrez)(?:[- ]moi)?\s+un\s+|pr[ée]pare[rz]?(?:[- ]moi)?\s+un\s+)"
     r"|(?:tu|vous)\s+me\s+(?:fais|faites|cr[ée]{2}[sz]?)\s+un\s+"
     r"|(?:il\s+me\s+(?:faut|faudrait)|j['’]\s*(?:ai|aurais)\s+besoin\s+d['’]\s*"
     r"|je\s+(?:voudrais|veux|souhaite|souhaiterais))\s*un\s+"
