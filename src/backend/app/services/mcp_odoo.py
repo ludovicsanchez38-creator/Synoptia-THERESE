@@ -215,17 +215,24 @@ def phrase_d_echec(trace: str | None) -> str:
     La trace vient d'un serveur externe : elle sert seulement à choisir une
     phrase fixe, jamais recopiée dedans.
     """
-    texte = (trace or "").lower()
+    # Odoo traduit ses refus dans la langue de l'utilisateur (essai réel :
+    # « Vous n'êtes pas autorisé à accéder aux enregistrements … ») : les
+    # formulations anglaises du serveur et françaises d'Odoo sont reconnues.
+    texte = (trace or "").lower().replace("’", "'")
     if "read-only" in texte or "read only" in texte:
         return ECHEC_LECTURE_SEULE
-    if "record not found" in texte or "record(s) not found" in texte or "attachment not found" in texte:
+    if ("record not found" in texte or "record(s) not found" in texte or "attachment not found" in texte
+            or "n'existe pas ou a été supprimé" in texte or "enregistrement inexistant" in texte):
         return ECHEC_FICHE_INTROUVABLE
     if ("invalid field" in texte or "unknown field" in texte or "not found in odoo" in texte
             or ("model '" in texte and "not found" in texte) or "is not enabled for mcp" in texte
-            or "doesn't exist" in texte or ("does not exist" in texte and "database" not in texte)):
+            or "doesn't exist" in texte or ("does not exist" in texte and "database" not in texte)
+            or "champ invalide" in texte or ("champ" in texte and "invalide" in texte)
+            or "modèle inconnu" in texte):
         return ECHEC_INCONNU_DANS_ODOO
     if ("access denied" in texte or "accesserror" in texte or "not allowed to access" in texte
-            or "permission" in texte or "not authorized" in texte):
+            or "permission" in texte or "not authorized" in texte
+            or "pas autorisé" in texte or "accès refusé" in texte or "droits d'accès" in texte):
         return ECHEC_ACCES_REFUSE
     return ECHEC_GENERIQUE
 

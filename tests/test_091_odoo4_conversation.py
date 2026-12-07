@@ -125,6 +125,13 @@ def test_lecture_seule_seulement_pour_read():
      mcp_odoo.ECHEC_INCONNU_DANS_ODOO),
     ("Model 'x.y' not found in Odoo instance.", mcp_odoo.ECHEC_INCONNU_DANS_ODOO),
     ("Record not found: res.partner with ID 999999", mcp_odoo.ECHEC_FICHE_INTROUVABLE),
+    # Refus réel de l'essai (Odoo en français, charles.essai sur purchase.order).
+    ("Error executing tool search_records: Vous n'êtes pas autorisé à accéder aux enregistrements "
+     "'Bon de commande fournisseur' (purchase.order).' Cette opération est autorisée pour les groupes "
+     "suivants : - Achats/Utilisateur", mcp_odoo.ECHEC_ACCES_REFUSE),
+    ("L’enregistrement n’existe pas ou a été supprimé. (Enregistrement : res.partner(999,))",
+     mcp_odoo.ECHEC_FICHE_INTROUVABLE),
+    ("Champ 'x_delai' invalide sur le modèle 'sale.order'", mcp_odoo.ECHEC_INCONNU_DANS_ODOO),
     ("Something odd", mcp_odoo.ECHEC_GENERIQUE),
 ])
 def test_la_cause_est_dite_en_mots_de_dirigeant(trace, phrase):
