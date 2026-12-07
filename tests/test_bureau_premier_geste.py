@@ -20,6 +20,9 @@ def profil_fictif(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("lieu", "phrases", "nom"), [
     ("Desktop", ["tu peux creer un dossier sur mon bureau?", "Ok dossier TEST"], "TEST"),
+    # 0.91 (point 17 quinquies) : un nom libre, avec ou sans formule d'appel.
+    ("Desktop", ["tu peux creer un dossier sur mon bureau?", "Appelle-le Clients 2027"], "Clients 2027"),
+    ("Desktop", ["Crée un dossier sur mon bureau.", "Clients 2027"], "Clients 2027"),
     ("Desktop", ["Crée un dossier TEST sur mon bureau."], "TEST"),
     ("Documents", ["Crée un dossier Essai-Vitrail dans mes Documents."], "Essai-Vitrail"),
 ])

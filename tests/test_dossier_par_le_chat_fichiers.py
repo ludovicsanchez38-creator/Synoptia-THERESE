@@ -213,3 +213,31 @@ def test_ce_qui_n_est_pas_une_creation_reste_au_modele(phrase):
     from app.services.dossiers_du_chat import demande_de_dossier
 
     assert demande_de_dossier(phrase, None) is None
+
+
+# Relance 19h40 : un nom libre en réponse à « Quel nom veux-tu donner au dossier ? ».
+@pytest.mark.parametrize(("reponse", "nom"), [
+    ("Appelle-le Clients 2027", "Clients 2027"),
+    ("appelle le Clients 2027.", "Clients 2027"),
+    ("Nomme-le Clients 2027", "Clients 2027"),
+    ("Ce sera Clients 2027", "Clients 2027"),
+    ("Clients 2027", "Clients 2027"),
+    ("Ok dossier TEST", "TEST"),
+    ("TEST", "TEST"),
+    ("« Mon dossier »", "« Mon dossier »"),
+])
+def test_nom_libre_en_reponse_a_la_question(reponse, nom):
+    from app.services.dossiers_du_chat import demande_de_dossier
+
+    assert demande_de_dossier(reponse, "bureau") == ("bureau", nom)
+
+
+@pytest.mark.parametrize("reponse", [
+    "annule", "Non merci", "stop", "laisse tomber",
+    "Quel temps fait-il demain ?",
+    "Finalement je préfère que tu m'écrives un mail pour Hydro Group",
+])
+def test_ce_qui_n_est_pas_un_nom_n_est_pas_pris_pour_un_nom(reponse):
+    from app.services.dossiers_du_chat import demande_de_dossier
+
+    assert demande_de_dossier(reponse, "bureau") is None

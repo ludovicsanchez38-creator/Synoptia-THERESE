@@ -183,7 +183,19 @@ _DEMANDE_DOSSIER = re.compile(
     r"(?:\s+(?:stp|svp|s['’]il te pla[iî]t))?[ .?!]*$",
     re.IGNORECASE,
 )
-_NOM_EN_REPONSE = re.compile(r"^(?:(?:ok[, ]+)?dossier\s+|ok[, ]+)(?P<nom>.+)$", re.IGNORECASE)
+# 0.91 (point 17 quinquies) : « Appelle-le Clients 2027 » ou « Clients 2027 »
+# en réponse à la question du nom. Sans formule d'appel, une réponse courte
+# (six mots au plus, sans « ? ») ; « annule », « non », « stop » ne sont pas
+# des noms. Jumeau côté écran : nomEnReponse dans premiersGestes.ts.
+_NOM_EN_REPONSE = re.compile(
+    r"^(?P<annonce>(?:ok[, ]+)?(?:dossier|appelle[- ]l[ea]|nomme[- ]l[ea]|ce sera|son nom (?:sera|est))\s+"
+    r"|ok[, ]+)?(?P<nom>.+?)[ .!]*$",
+    re.IGNORECASE,
+)
+_PAS_UN_NOM = re.compile(
+    r"^(?:annule[rz]?|non(?:\s+merci)?|stop|laisse[rz]?\s+tomber|rien|pas maintenant)[ .!]*$",
+    re.IGNORECASE,
+)
 
 
 def demande_de_dossier(
@@ -193,10 +205,11 @@ def demande_de_dossier(
     if demande := _DEMANDE_DOSSIER.fullmatch(texte):
         lieu = "bureau" if demande["lieu"].lower().endswith("bureau") else "documents"
         return lieu, demande["nom"]
-    if lieu_en_attente in ("bureau", "documents"):
-        nom = _NOM_EN_REPONSE.fullmatch(texte)
-        if nom or re.fullmatch(r'[-\w]{1,120}|«[^»]+»|"[^"]+"', texte):
-            return lieu_en_attente, nom["nom"] if nom else texte
+    if lieu_en_attente in ("bureau", "documents") and "?" not in texte and not _PAS_UN_NOM.fullmatch(texte):
+        reponse = _NOM_EN_REPONSE.fullmatch(texte)
+        nom = reponse["nom"].strip() if reponse else ""
+        if nom and len(nom) <= 120 and (reponse["annonce"] or len(nom.split()) <= 6):
+            return lieu_en_attente, nom
     return None
 
 
