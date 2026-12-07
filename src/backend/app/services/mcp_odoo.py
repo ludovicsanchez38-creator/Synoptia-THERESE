@@ -16,6 +16,7 @@ d'essai (07/12/2026) :
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 PAQUET_ODOO = "mcp-server-odoo"
@@ -126,3 +127,382 @@ def lire_controle(resultat: Any) -> tuple[bool, str | None, str | None]:
             utilisateur = f"{utilisateur} ({login.strip()})"
         return True, utilisateur, None
     return True, None, None
+
+
+# ---------------------------------------------------------------------------
+# Lot odoo4 : la conversation avec Odoo, en mots de dirigeant.
+#
+# Quatre choses, toutes sans appel au modèle :
+# - en lecture seule (`ODOO_YOLO=read`), seuls les outils de lecture connus
+#   sont gardés (liste fermée : un outil nouveau ou inconnu n'est pas proposé) ;
+# - la cause d'un échec d'outil, traduite ; la trace reste un détail technique
+#   borné, affiché à l'utilisateur seulement ;
+# - la carte de confirmation résumée en une phrase ;
+# - le résultat d'une lecture présenté en fiche ou en liste courte.
+# ---------------------------------------------------------------------------
+
+#: Outils de lecture de `mcp-server-odoo` 0.9.0 (annotation `read_only_hint=True`
+#: lue dans `tools.py`). Les sept autres (create_record, create_records,
+#: update_record, update_records, delete_record, post_message,
+#: upload_attachment) écrivent ; `call_model_method` n'existe qu'en écriture.
+OUTILS_LECTURE_ODOO = frozenset({
+    "search_records", "get_record", "get_fields", "get_current_context",
+    "list_models", "list_resource_templates", "read_attachment",
+    "list_record_attachments", "aggregate_records",
+})
+
+NOTE_LECTURE_SEULE = (
+    "Branchement Odoo en lecture seule : THÉRÈSE peut lire Odoo, mais ni créer, ni "
+    "modifier, ni supprimer, ni ajouter de note ou de pièce jointe. Si l'utilisateur "
+    "demande une écriture dans Odoo, dis-lui simplement que ce branchement est en "
+    "lecture seule, sans proposer de carte."
+)
+
+
+def est_lecture_seule(valeur_yolo: str | None) -> bool:
+    """`ODOO_YOLO=read` (valeur déchiffrée) : le choix « Mon Odoo n'a pas ce module »."""
+    return (valeur_yolo or "").strip().lower() == "read"
+
+
+def outils_proposes(outils: list[Any], lecture_seule: bool) -> list[Any]:
+    """Les outils d'Odoo proposés au modèle et comptés à l'écran.
+
+    En lecture seule, seuls les outils de lecture connus restent, et leur
+    description dit la lecture seule (texte du moteur, pas du serveur).
+    """
+    if not lecture_seule:
+        return outils
+    gardes = []
+    for outil in outils:
+        if getattr(outil, "name", None) not in OUTILS_LECTURE_ODOO:
+            continue
+        description = getattr(outil, "description", "") or ""
+        if NOTE_LECTURE_SEULE not in description:
+            outil.description = f"{NOTE_LECTURE_SEULE}\n\n{description}".strip()
+        gardes.append(outil)
+    return gardes
+
+
+# --- 2. La cause d'un échec ---------------------------------------------------
+
+ECHEC_LECTURE_SEULE = (
+    "Ce branchement Odoo est en lecture seule : THÉRÈSE peut lire ton Odoo, mais "
+    "ni créer, ni modifier, ni supprimer. Rien n'a été changé dans Odoo."
+)
+ECHEC_ACCES_REFUSE = (
+    "Odoo a refusé l'accès : l'utilisateur Odoo de THÉRÈSE n'a pas le droit de "
+    "voir ou de modifier ce type de données. Ton administrateur Odoo peut lui "
+    "donner ce droit."
+)
+ECHEC_INCONNU_DANS_ODOO = (
+    "Odoo ne connaît pas ce qui a été demandé : un champ ou un type de données "
+    "n'existe pas dans ton Odoo, ou cet utilisateur ne le voit pas. Reformule ta "
+    "demande avec d'autres mots."
+)
+ECHEC_FICHE_INTROUVABLE = (
+    "Odoo ne trouve pas cette fiche : elle a peut-être été supprimée, ou son "
+    "numéro n'est pas le bon."
+)
+ECHEC_GENERIQUE = "Odoo n'a pas pu effectuer l'action. Rien n'a été changé dans Odoo."
+
+#: Longueur maximale du détail technique montré à l'utilisateur.
+DETAIL_MAX = 400
+
+
+def phrase_d_echec(trace: str | None) -> str:
+    """La cause d'un échec d'outil Odoo, en une phrase de dirigeant.
+
+    La trace vient d'un serveur externe : elle sert seulement à choisir une
+    phrase fixe, jamais recopiée dedans.
+    """
+    texte = (trace or "").lower()
+    if "read-only" in texte or "read only" in texte:
+        return ECHEC_LECTURE_SEULE
+    if "record not found" in texte or "record(s) not found" in texte or "attachment not found" in texte:
+        return ECHEC_FICHE_INTROUVABLE
+    if ("invalid field" in texte or "unknown field" in texte or "not found in odoo" in texte
+            or ("model '" in texte and "not found" in texte) or "is not enabled for mcp" in texte
+            or "doesn't exist" in texte or ("does not exist" in texte and "database" not in texte)):
+        return ECHEC_INCONNU_DANS_ODOO
+    if ("access denied" in texte or "accesserror" in texte or "not allowed to access" in texte
+            or "permission" in texte or "not authorized" in texte):
+        return ECHEC_ACCES_REFUSE
+    return ECHEC_GENERIQUE
+
+
+def detail_technique(trace: str | None) -> str | None:
+    """Le message d'origine, borné, pour le « Détail technique » de l'écran.
+
+    Texte non fiable : l'écran l'affiche inerte, il n'est écrit ni dans le fil
+    ni rendu au modèle.
+    """
+    texte = " ".join((trace or "").split())
+    if not texte:
+        return None
+    return texte if len(texte) <= DETAIL_MAX else texte[: DETAIL_MAX - 1] + "…"
+
+
+# --- 3. La carte en mots --------------------------------------------------------
+
+#: modèle Odoo -> (singulier avec article, pluriel).
+MODELES_EN_FRANCAIS: dict[str, tuple[str, str]] = {
+    "res.partner": ("le contact", "contacts"),
+    "sale.order": ("le devis ou la commande", "devis et commandes"),
+    "account.move": ("la facture", "factures"),
+    "crm.lead": ("l'opportunité", "opportunités"),
+    "product.product": ("l'article", "articles"),
+    "product.template": ("l'article", "articles"),
+    "calendar.event": ("le rendez-vous", "rendez-vous"),
+    "purchase.order": ("la commande fournisseur", "commandes fournisseur"),
+    "stock.picking": ("le transfert de stock", "transferts de stock"),
+}
+
+_CHAMPS_DE_NOM = {"name", "display_name", "complete_name"}
+_RESUME_MAX = 120
+
+
+def _modele(nom: Any) -> tuple[str, str]:
+    if isinstance(nom, str) and nom in MODELES_EN_FRANCAIS:
+        return MODELES_EN_FRANCAIS[nom]
+    technique = str(nom or "?")
+    return (f"la fiche « {technique} »", f"fiches « {technique} »")
+
+
+def _court(valeur: Any) -> str:
+    texte = " ".join(str(valeur).split())
+    return texte if len(texte) <= _RESUME_MAX else texte[: _RESUME_MAX - 1] + "…"
+
+
+def _domaine(valeur: Any) -> list[Any]:
+    if isinstance(valeur, str):
+        try:
+            valeur = json.loads(valeur)
+        except ValueError:
+            return []
+    return valeur if isinstance(valeur, list) else []
+
+
+def _critere_de_nom(domaine: list[Any]) -> str | None:
+    """« dont le nom contient X » si le filtre porte sur le nom seul."""
+    conditions = [c for c in domaine if c != "&"]
+    if len(conditions) != 1 or not isinstance(conditions[0], (list, tuple)) or len(conditions[0]) != 3:
+        return None
+    champ, operateur, valeur = conditions[0]
+    if champ not in _CHAMPS_DE_NOM or not isinstance(valeur, (str, int)):
+        return None
+    if operateur in ("ilike", "like", "=ilike", "=like"):
+        return f"dont le nom contient {_court(valeur)}"
+    if operateur in ("=", "=="):
+        return f"dont le nom est {_court(valeur)}"
+    return None
+
+
+def _numero(arguments: dict[str, Any]) -> str:
+    ident = arguments.get("record_id")
+    return f" n° {ident}" if isinstance(ident, (int, str)) and str(ident).strip() else ""
+
+
+def resume_de_carte(outil: str, arguments: dict[str, Any]) -> str | None:
+    """Une phrase de dirigeant pour la carte d'un outil Odoo, ou None (outil inconnu).
+
+    Les mots viennent des arguments que le modèle a écrits ; le détail
+    technique reste affiché à côté, la carte ne cache rien de ce qui part.
+    """
+    singulier, pluriel = _modele(arguments.get("model"))
+    numero = _numero(arguments)
+    if outil == "search_records":
+        domaine = _domaine(arguments.get("domain"))
+        if not domaine:
+            return f"Lire les {pluriel} dans Odoo"
+        critere = _critere_de_nom(domaine)
+        if critere:
+            return f"Chercher dans Odoo : {pluriel} {critere}"
+        return f"Chercher dans Odoo : {pluriel}, avec un filtre (voir le détail technique)"
+    if outil == "get_record":
+        return f"Lire dans Odoo {singulier}{numero}"
+    if outil == "aggregate_records":
+        return f"Compter ou totaliser les {pluriel} dans Odoo"
+    if outil == "get_fields":
+        return f"Lire la liste des champs des {pluriel} dans Odoo"
+    if outil == "list_models":
+        return "Lister les types de données que THÉRÈSE peut lire dans Odoo"
+    if outil == "get_current_context":
+        return "Lire l'utilisateur Odoo de THÉRÈSE et sa société"
+    if outil == "list_resource_templates":
+        return "Lire l'aide technique du connecteur Odoo"
+    if outil == "list_record_attachments":
+        return f"Lister les pièces jointes de {singulier}{numero} dans Odoo"
+    if outil == "read_attachment":
+        ident = arguments.get("attachment_id")
+        return f"Lire la pièce jointe n° {ident} dans Odoo" if ident is not None else "Lire une pièce jointe dans Odoo"
+    if outil == "create_record":
+        return f"Créer dans Odoo une fiche ({singulier})"
+    if outil == "create_records":
+        return f"Créer dans Odoo plusieurs fiches ({pluriel})"
+    if outil == "update_record":
+        return f"Modifier dans Odoo {singulier}{numero}"
+    if outil == "update_records":
+        return f"Modifier dans Odoo plusieurs fiches ({pluriel})"
+    if outil == "delete_record":
+        return f"Supprimer dans Odoo {singulier}{numero}"
+    if outil == "post_message":
+        if str(arguments.get("subtype") or "").lower() == "note":
+            return f"Ajouter une note interne sur {singulier}{numero} dans Odoo"
+        return f"Publier un message sur {singulier}{numero} dans Odoo"
+    if outil == "upload_attachment":
+        return f"Joindre un fichier à {singulier}{numero} dans Odoo"
+    return None
+
+
+# --- 4. Le résultat lisible -----------------------------------------------------
+
+LIBELLES_DES_CHAMPS: dict[str, str] = {
+    "name": "Nom", "display_name": "Nom", "complete_name": "Nom",
+    "street": "Rue", "street2": "Complément d'adresse", "city": "Ville", "zip": "Code postal",
+    "state_id": "Région", "country_id": "Pays", "phone": "Téléphone", "mobile": "Mobile",
+    "email": "E-mail", "website": "Site web", "vat": "N° de TVA", "is_company": "Société",
+    "company_id": "Entreprise", "parent_id": "Rattaché à", "function": "Fonction",
+    "partner_id": "Client", "user_id": "Responsable", "date_order": "Date de commande",
+    "amount_untaxed": "Montant hors taxes", "amount_tax": "Taxes", "amount_total": "Montant total",
+    "amount_residual": "Reste à payer", "state": "État", "payment_state": "Paiement",
+    "invoice_date": "Date de facture", "invoice_date_due": "Échéance", "ref": "Référence",
+    "client_order_ref": "Référence client", "currency_id": "Devise", "date": "Date",
+    "expected_revenue": "Revenu espéré", "probability": "Probabilité", "stage_id": "Étape",
+    "start": "Début", "stop": "Fin", "location": "Lieu", "description": "Description",
+    "list_price": "Prix de vente", "default_code": "Référence interne",
+    "scheduled_date": "Date prévue", "origin": "Document d'origine", "comment": "Notes",
+    "create_date": "Créé le", "write_date": "Modifié le", "id": "N° dans Odoo",
+}
+
+VALEURS_DES_ETATS: dict[str, dict[str, str]] = {
+    "state": {
+        "draft": "Brouillon", "sent": "Envoyé", "sale": "Confirmée", "done": "Terminé",
+        "cancel": "Annulé", "posted": "Comptabilisée", "purchase": "Confirmée",
+        "assigned": "Prêt", "waiting": "En attente", "confirmed": "Confirmé",
+    },
+    "payment_state": {
+        "not_paid": "Non payée", "paid": "Payée", "partial": "Partiellement payée",
+        "in_payment": "En cours de paiement", "reversed": "Extournée",
+    },
+}
+
+_LISTE_MAX = 10
+_CHAMPS_TECHNIQUES = {"__last_update", "write_uid", "create_uid", "message_ids", "activity_ids"}
+
+
+def _inerte(texte: str) -> str:
+    """Les valeurs viennent d'Odoo : leurs signes de mise en forme restent du texte."""
+    return re.sub(r"([\\`*_\[\]()<>#!|{}~])", r"\\\1", " ".join(texte.split()))
+
+
+def _valeur(cle: str, valeur: Any) -> str | None:
+    if valeur is None or valeur is False or valeur == "" or valeur == [] or valeur == {}:
+        return None
+    if valeur is True:
+        return "oui"
+    if isinstance(valeur, (list, tuple)):
+        # many2one : [id, "nom"] ; une liste d'identifiants seuls ne se lit pas.
+        if len(valeur) == 2 and isinstance(valeur[0], int) and isinstance(valeur[1], str):
+            return _inerte(valeur[1])
+        return None
+    if isinstance(valeur, dict):
+        nom = valeur.get("display_name") or valeur.get("name")
+        return _inerte(nom) if isinstance(nom, str) and nom.strip() else None
+    if isinstance(valeur, float):
+        return f"{valeur:,.2f}".replace(",", " ").replace(".", ",")
+    if isinstance(valeur, str):
+        traduit = VALEURS_DES_ETATS.get(cle, {}).get(valeur)
+        return traduit or _inerte(valeur)
+    return _inerte(str(valeur))
+
+
+def _nom_de_fiche(fiche: dict[str, Any]) -> str | None:
+    for cle in ("display_name", "name", "complete_name"):
+        if (texte := _valeur(cle, fiche.get(cle))):
+            return texte
+    return None
+
+
+def _lignes_de_fiche(fiche: dict[str, Any]) -> list[str]:
+    lignes = []
+    vus: set[str] = set()
+    cles = sorted(fiche, key=lambda c: (c == "id", c not in _CHAMPS_DE_NOM))
+    for cle in cles:
+        if cle.startswith("_") or cle in _CHAMPS_TECHNIQUES:
+            continue
+        texte = _valeur(cle, fiche[cle])
+        if texte is None:
+            continue
+        libelle = LIBELLES_DES_CHAMPS.get(cle) or _inerte(cle)
+        if libelle == "Nom" and "Nom" in vus:
+            continue
+        vus.add(libelle)
+        lignes.append(f"- {libelle} : {texte}")
+    return lignes
+
+
+def _resume_de_fiche(fiche: dict[str, Any]) -> str:
+    nom = _nom_de_fiche(fiche) or (f"n° {fiche['id']}" if "id" in fiche else "Fiche")
+    autres = []
+    for cle in fiche:
+        if cle in _CHAMPS_DE_NOM or cle == "id" or cle.startswith("_") or cle in _CHAMPS_TECHNIQUES:
+            continue
+        if (texte := _valeur(cle, fiche[cle])) is not None:
+            autres.append(texte)
+        if len(autres) == 3:
+            break
+    return f"- {nom}" + (f" · {' · '.join(autres)}" if autres else "")
+
+
+def _donnees(resultat: Any) -> dict[str, Any] | None:
+    if not isinstance(resultat, dict):
+        return None
+    structure = resultat.get("structuredContent")
+    if isinstance(structure, dict):
+        return structure
+    for texte in _textes(resultat):
+        try:
+            lu = json.loads(texte)
+        except ValueError:
+            continue
+        if isinstance(lu, dict):
+            return lu
+    return None
+
+
+def presenter_resultat(outil: str, resultat: Any) -> str | None:
+    """Le résultat d'une lecture Odoo présenté par le logiciel, ou None.
+
+    Une fiche : une ligne par champ renseigné ; plusieurs : une liste courte.
+    Déterministe, sans appel au modèle ; ce texte va à l'écran seulement.
+    """
+    donnees = _donnees(resultat)
+    if donnees is None:
+        return None
+    singulier, pluriel = _modele(donnees.get("model"))
+    if outil == "get_record" and isinstance(donnees.get("record"), dict):
+        lignes = _lignes_de_fiche(donnees["record"])
+        return "\n".join([f"Fiche Odoo ({singulier}) :", *lignes]) if lignes else None
+    if outil != "search_records" or not isinstance(donnees.get("records"), list):
+        return None
+    fiches = [f for f in donnees["records"] if isinstance(f, dict)]
+    total = donnees.get("total") if isinstance(donnees.get("total"), int) else len(fiches)
+    if not fiches:
+        return f"Aucune fiche trouvée dans Odoo ({pluriel})."
+    if len(fiches) == 1 and total == 1:
+        return "\n".join([f"1 fiche trouvée dans Odoo ({singulier}) :", *_lignes_de_fiche(fiches[0])])
+    entete = f"{total} fiches trouvées dans Odoo ({pluriel})"
+    montrees = fiches[:_LISTE_MAX]
+    if total > len(montrees):
+        entete += f", les {len(montrees)} premières"
+    lignes = [entete + " :", *(_resume_de_fiche(f) for f in montrees)]
+    return "\n".join(lignes)
+
+
+def est_outil_odoo(service: Any, nom_outil: str) -> bool:
+    """L'outil `{serveur}__{outil}` appartient à un serveur `mcp-server-odoo`."""
+    if "__" not in nom_outil:
+        return False
+    serveurs = getattr(service, "servers", None)
+    serveur = serveurs.get(nom_outil.split("__", 1)[0]) if isinstance(serveurs, dict) else None
+    return serveur is not None and est_serveur_odoo(getattr(serveur, "args", None))

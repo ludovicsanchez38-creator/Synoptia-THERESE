@@ -44,6 +44,8 @@ export interface MemoryReceipt { id: string; version: number; operation: string 
 
 export interface Message {
   dossierCree?: string;
+  /** Lot odoo4 : message d'origine d'un échec de connecteur, texte inerte, écran seulement. */
+  detailTechnique?: string;
   gesteLocal?: boolean;
   memoryReceipts?: MemoryReceipt[];
   memoryUsed?: string[];

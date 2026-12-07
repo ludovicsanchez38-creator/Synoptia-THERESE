@@ -166,6 +166,9 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
     # montre déjà ; sans lui, la carte reprise disait « un contact de ton carnet ».
     carte = {cle: deepcopy(valeur) for cle, valeur in source.items()
              if not cle.startswith("_") or cle in ("_confirmation_destination", "_contact_ecran")}
+    # Lot odoo4 : la phrase de la carte d'Odoo, posée par le moteur à côté des arguments publics.
+    if isinstance(arguments.get("_resume_ecran"), str):
+        carte["_resume_ecran"] = arguments["_resume_ecran"]
     if isinstance(carte.get("recherches"), list):
         carte["recherches"] = [
             {cle: valeur for cle, valeur in recherche.items() if not str(cle).startswith("_")}

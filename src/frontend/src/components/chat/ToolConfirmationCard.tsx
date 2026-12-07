@@ -180,6 +180,13 @@ function estOutilDeConnecteur(toolName: string): boolean {
   return toolName.includes('__');
 }
 
+/** Lot odoo4 : la phrase de la carte posée par le moteur (Odoo), sinon null. */
+function resumeDeCarte(confirmation: PendingConfirmation): string | null {
+  const resume = confirmation.arguments._resume_ecran;
+  return estOutilDeConnecteur(confirmation.tool_name) && typeof resume === 'string' && resume.trim()
+    ? resume : null;
+}
+
 // 0.91 (lot phrases, Hélène) : une carte d'action native ne montre que des
 // mots. Plus d'identifiant (« Client : c75536a8-… »), de « true », de
 // « null » ni de code anglais (« high », « EUR ») : le nom du client vient
@@ -259,7 +266,7 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
   );
   const connecteur = estOutilDeConnecteur(confirmation.tool_name);
   if (connecteur) {
-    return (
+    const brut = (
       <dl className="mb-3 space-y-1 text-xs text-text-muted">
         <Detail label="Outil du connecteur">{confirmation.tool_name}</Detail>
         {entries.map(([key, raw]) => (
@@ -268,6 +275,14 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
           </Detail>
         ))}
       </dl>
+    );
+    // Lot odoo4 : la phrase est dans le titre ; tout ce qui part reste lisible, replié.
+    if (!resumeDeCarte(confirmation)) return brut;
+    return (
+      <details className="mb-3 text-xs text-text-muted">
+        <summary className="cursor-pointer">Détail technique</summary>
+        <div className="mt-1">{brut}</div>
+      </details>
     );
   }
   const lignes = entries
@@ -358,9 +373,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         ? 'Confirmer la création du document'
         : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
           ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
-        : estOutilDeConnecteur(confirmation.tool_name)
+        : resumeDeCarte(confirmation)
+          ?? (estOutilDeConnecteur(confirmation.tool_name)
           ? `Confirmer l’outil « ${toolName} » d’un connecteur`
-          : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`;
+          : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
   async function handle(approved: boolean, bouton?: HTMLButtonElement) {
     if (busy !== null) return;
@@ -415,6 +431,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         addMessage({
           id: response.message_id,
           dossierCree: response.message_id ? response.dossier_cree : undefined,
+          detailTechnique: response.detail_technique || undefined,
           gesteLocal,
           role: 'assistant',
           content: response.result || (isCalendar ? 'Rendez-vous créé.' : isEmail ? 'Email envoyé.' : 'Action exécutée.'),
