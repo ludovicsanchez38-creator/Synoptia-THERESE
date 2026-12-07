@@ -79,7 +79,16 @@ def test_b966_les_identifiants_cloud_gardent_leur_fournisseur(fournisseurs, mode
 
 @pytest.mark.parametrize(
     ("modele", "fournisseur"),
-    [("codestral-2508", "mistral"), ("deepseek-v4-pro", "deepseek"), ("deepseek-v4-flash", "deepseek")],
+    [("deepseek-v4-pro", "deepseek"), ("deepseek-v4-flash", "deepseek")],
 )
 def test_b967_le_catalogue_des_agents_donne_le_fournisseur(fournisseurs, modele, fournisseur):
     assert _get_llm_for_model(modele) == ("service", fournisseur, modele)
+
+
+def test_091_un_agent_reste_sur_codestral_retire_passe_sur_le_defaut_mistral(fournisseurs):
+    """0.91 : Mistral retire codestral-2508 le 31/12/2026 ; l'agent qui le
+    garde en réglage passe sur mistral-large-4-0, chez le même fournisseur."""
+    from app.services.agents.config import AVAILABLE_MODELS
+
+    assert "codestral-2508" not in {m["id"] for m in AVAILABLE_MODELS}
+    assert _get_llm_for_model("codestral-2508") == ("service", "mistral", "mistral-large-4-0")

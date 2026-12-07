@@ -94,8 +94,17 @@ function mentionOrigineCle(origine: string | undefined): string {
   return 'Clé API configurée';
 }
 
+// 0.91 (plan, point 3 ; Ludo, TG 24490) : Mistral est proposé en premier à la
+// mise en route : en tête de liste, présélectionné et recommandé. Ollama
+// détecté garde sa place devant lui (P-111) ; les Réglages gardent leur ordre.
+const FOURNISSEUR_PROPOSE_D_ABORD: api.LLMProvider = 'mistral';
+const FOURNISSEURS_MISE_EN_ROUTE = [
+  ...PROVIDERS.filter((p) => p.id === FOURNISSEUR_PROPOSE_D_ABORD),
+  ...PROVIDERS.filter((p) => p.id !== FOURNISSEUR_PROPOSE_D_ABORD),
+];
+
 export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps) {
-  const [selectedProvider, setSelectedProvider] = useState<api.LLMProvider>(choixPrecedent ?? 'anthropic');
+  const [selectedProvider, setSelectedProvider] = useState<api.LLMProvider>(choixPrecedent ?? FOURNISSEUR_PROPOSE_D_ABORD);
   // P-111 : Ollama détecté est proposé d'office, jamais contre un choix déjà fait.
   const fournisseurChoisiParLUtilisateur = useRef(choixPrecedent !== null);
   // La LISTE des modèles cloud vient du backend ; le repli statique ne sert
@@ -110,7 +119,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
   // même quand l'utilisateur venait de choisir un modèle à la main - un
   // reclassement silencieux, précisément ce qu'on corrige partout ailleurs.
   const modeleChoisiParLUtilisateur = useRef(false);
-  const [selectedModel, setSelectedModel] = useState(() => modeleParDefaut(choixPrecedent ?? 'anthropic'));
+  const [selectedModel, setSelectedModel] = useState(() => modeleParDefaut(choixPrecedent ?? FOURNISSEUR_PROPOSE_D_ABORD));
   // B-2058 : saisie, attente et résultats appartiennent au fournisseur qui
   // les a lancés, même quand on en consulte un autre avant leur résolution.
   const [etatsFournisseurs, setEtatsFournisseurs] = useState<Partial<Record<api.LLMProvider, EtatFournisseur>>>({});
@@ -338,8 +347,11 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
   const modeleOllamaEnLigne = selectedProvider === 'ollama' && estModeleOllamaCloud(selectedModel);
   const fournisseursAffiches = useMemo(
     () => (ollamaEnTete
-      ? [...PROVIDERS.filter((p) => p.id === 'ollama'), ...PROVIDERS.filter((p) => p.id !== 'ollama')]
-      : PROVIDERS),
+      ? [
+        ...FOURNISSEURS_MISE_EN_ROUTE.filter((p) => p.id === 'ollama'),
+        ...FOURNISSEURS_MISE_EN_ROUTE.filter((p) => p.id !== 'ollama'),
+      ]
+      : FOURNISSEURS_MISE_EN_ROUTE),
     [ollamaEnTete],
   );
   useEffect(() => {
@@ -538,7 +550,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-medium text-text">{provider.name}</span>
-                  {provider.id === 'anthropic' && (
+                  {provider.id === FOURNISSEUR_PROPOSE_D_ABORD && (
                     <span className="rounded-sm bg-accent-tint px-2 py-0.5 text-sm font-medium text-accent-cyan-ink">
                       {ollamaEnTete ? 'Recommandé en ligne' : 'Recommandé'}
                     </span>

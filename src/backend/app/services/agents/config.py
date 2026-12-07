@@ -72,7 +72,8 @@ AVAILABLE_MODELS = [
     {"id": "mistral-medium-3-5", "name": "Mistral Medium 3.5", "provider": "mistral"},
     {"id": "mistral-large-4", "name": "Mistral Large 4", "provider": "mistral"},
     {"id": "mistral-large-latest", "name": "Mistral Large", "provider": "mistral"},
-    {"id": "codestral-2508", "name": "Codestral", "provider": "mistral"},
+    # codestral-2508 retiré par Mistral le 31/12/2026 (0.91) : un agent qui le
+    # garde passe sur mistral-large-4-0 (modeles_catalogue.MODELES_RETIRES).
     # OpenRouter (repli statique : le sélecteur principal interroge l'API)
     {"id": "anthropic/claude-opus-5", "name": "Claude Opus 5 (OR)", "provider": "openrouter"},
     {"id": "anthropic/claude-sonnet-5", "name": "Claude Sonnet 5 (OR)", "provider": "openrouter"},

@@ -24,8 +24,11 @@ function differee<T>() {
   return { promise, resolve, reject };
 }
 
-async function afficher(onNext = vi.fn()) {
+// 0.91 : Mistral est présélectionné ; ces scénarios portent sur Claude,
+// choisi à la main comme le ferait l'utilisatrice.
+async function afficher(onNext = vi.fn(), choisirClaude = true) {
   await act(async () => { render(<LLMStep onNext={onNext} onBack={vi.fn()} />); });
+  if (choisirClaude) await choisir(/Claude \(Anthropic\)/);
 }
 
 async function choisir(nom: RegExp) {
@@ -272,16 +275,18 @@ describe('B-2058 : chaque réponse reste liée à son fournisseur et à sa deman
   it('une sonde Ollama ne change pas automatiquement le fournisseur pendant sa configuration', async () => {
     const configuration = differee<void>();
     const onNext = vi.fn();
-    apiMocks.getApiKeysWithCorrupted.mockResolvedValue({ keys: { anthropic: true }, sources: {} });
+    // Le fournisseur présélectionné (Mistral depuis la 0.91), sans clic : la
+    // seule garde en jeu est celle de la configuration en cours.
+    apiMocks.getApiKeysWithCorrupted.mockResolvedValue({ keys: { mistral: true }, sources: {} });
     apiMocks.setLLMConfig.mockReturnValue(configuration.promise);
-    await afficher(onNext);
+    await afficher(onNext, false);
     await act(async () => { fireEvent.click(screen.getByTestId('onboarding-next-btn')); });
     apiMocks.getOllamaStatus.mockResolvedValue({ available: true, models: [{ name: 'qwen3.5:4b' }] });
     await act(async () => { fireEvent.click(screen.getByText('Vérifier Ollama après l’installation')); });
-    expect(screen.getByRole('radio', { name: /Claude \(Anthropic\)/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: /Mistral AI/ })).toHaveAttribute('aria-checked', 'true');
     expect(apiMocks.getOllamaStatus).toHaveBeenCalledTimes(1);
     await act(async () => { configuration.resolve(); });
-    expect(onNext).toHaveBeenCalledExactlyOnceWith('anthropic');
+    expect(onNext).toHaveBeenCalledExactlyOnceWith('mistral');
   });
 });
 

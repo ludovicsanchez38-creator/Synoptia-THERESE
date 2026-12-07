@@ -103,7 +103,11 @@ def _get_llm_for_model(model_id: str):
     reconnu indisponible est un échec explicite, quel que soit son fournisseur.
     """
     from app.services.llm import get_llm_service_for_provider
+    from app.services.modeles_catalogue import modele_en_service
     from app.services.providers.synthetic import est_identifiant_synthetic
+
+    # 0.91 : un modèle retiré par son fournisseur passe sur son remplaçant.
+    model_id = modele_en_service(model_id) or model_id
 
     def exiger_service(provider: str) -> "LLMService":
         service = get_llm_service_for_provider(provider, model_override=model_id)

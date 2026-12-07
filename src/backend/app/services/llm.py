@@ -610,7 +610,11 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         # If user selected a provider, use it
         if selected_provider and selected_provider in provider_configs:
             provider_enum, default_model, ctx_window = provider_configs[selected_provider]
-            model = selected_model or default_model
+            # 0.91 : un modèle retiré (codestral-2508) passe sur son remplaçant
+            # même si la migration du démarrage n'a pas encore tourné.
+            from app.services.modeles_catalogue import modele_en_service
+
+            model = modele_en_service(selected_model) or default_model
             # Revue Grok 0.70.0 : la fenêtre suit le modèle choisi, pas seulement le fournisseur.
             from app.services.modeles_catalogue import fenetre_de_contexte
 
@@ -1348,7 +1352,9 @@ def get_llm_service_for_provider(
                 )
                 row = result.fetchone()
                 if row and row[0]:
-                    user_model = row[0]
+                    from app.services.modeles_catalogue import modele_en_service
+
+                    user_model = modele_en_service(row[0])
     except Exception as e:
         logger.debug("Erreur LLM service (non critique): %s", e)
     model = model_override or user_model or default_model

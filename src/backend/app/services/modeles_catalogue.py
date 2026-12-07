@@ -315,9 +315,9 @@ CATALOGUE: dict[str, FicheFournisseur] = {
             "mistral-large-4",        # Préversion publique, 09/10/2026
             "mistral-medium-latest",  # Pointeur perpétuel (choix utilisateur)
             "mistral-large-latest",   # Grand modèle, pointeur à jour
-            "mistral-large-2512",     # Version figée, Apache 2.0
+            "mistral-large-2512",     # Déprécié par Mistral, retrait le 30/04/2027
             "mistral-small-2603",     # Petit modèle
-            "codestral-2508",         # Spécialiste du code
+            # codestral-2508 : retiré par Mistral le 31/12/2026, voir MODELES_RETIRES.
             "ministral-8b-2512",      # Léger
             "ministral-3b-2512",      # Le plus petit
         ),
@@ -528,6 +528,22 @@ def frontier(fournisseur: str) -> str | None:
     """La tête de liste - le modèle recommandé du fournisseur."""
     fiche = CATALOGUE.get(fournisseur)
     return fiche.modeles[0] if fiche and fiche.modeles else None
+
+
+# 0.91 (plan, point 3) : un modèle que le fournisseur retire sort du
+# catalogue, et la préférence qui le visait bascule sur le défaut du même
+# fournisseur (`reporter_les_modeles_retires` au démarrage, et à la lecture
+# par `modele_en_service`). Le prix reste dans `token_tracker` pour l'historique.
+MODELES_RETIRES: dict[str, str] = {
+    "codestral-2508": "mistral-large-4-0",  # Retiré par Mistral le 31/12/2026
+}
+
+
+def modele_en_service(modele: str | None) -> str | None:
+    """Le modèle à utiliser : son remplaçant s'il est retiré, sinon lui-même."""
+    if modele is None:
+        return None
+    return MODELES_RETIRES.get(modele, modele)
 
 
 def modeles_ordonnes(fournisseur: str) -> list[str]:

@@ -58,6 +58,8 @@ describe('B-246 : une clé au mauvais préfixe est signalée sur le champ', () =
   async function afficherLEtape() {
     const { container } = render(<LLMStep onNext={vi.fn()} onBack={vi.fn()} />);
     await act(async () => { await Promise.resolve(); });
+    // 0.91 : Mistral est présélectionné ; le préfixe contrôlé ici est celui de Claude.
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: /Claude \(Anthropic\)/ })); });
     // Par l'identifiant : le bouton oeil porte lui aussi « clé API » dans son
     // nom accessible, un getByLabelText serait ambigu.
     const champ = container.querySelector<HTMLInputElement>('input#llm-api-key');

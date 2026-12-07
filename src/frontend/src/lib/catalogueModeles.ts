@@ -84,7 +84,8 @@ export const DECORATIONS: Record<string, { name: string; badge?: string }> = {
   'mistral-large-4-0': { name: 'Mistral Large 4.0' },
   'mistral-medium-3-5': { name: 'Mistral Medium 3.5', badge: GENERATION_PRECEDENTE },
   'mistral-medium-latest': { name: 'Mistral Medium Latest', badge: GENERATION_PRECEDENTE },
-  'mistral-large-2512': { name: 'Mistral Large 2512', badge: GENERATION_PRECEDENTE },
+  // Déprécié par Mistral (plan 0.91, point 3) : proposé, date de retrait dite.
+  'mistral-large-2512': { name: 'Mistral Large 2512', badge: 'Retrait le 30/04/2027' },
   'mistral-large-4': { name: 'Mistral Large 4', badge: 'Préversion' },
 };
 
