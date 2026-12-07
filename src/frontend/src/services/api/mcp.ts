@@ -26,6 +26,10 @@ export interface MCPServer {
   status: MCPServerStatus;
   tools: MCPTool[];
   error: string | null;
+  /** Lot odoo3 : phrase lisible d'un refus connu (la trace reste dans `error`). */
+  aide?: string | null;
+  /** Lot odoo3 : l'utilisateur Odoo lu au contrôle de connexion. */
+  connecte_en_tant_que?: string | null;
   created_at: string;
 }
 
@@ -53,7 +57,20 @@ export interface MCPPreset {
   prerequis?: string;
   /** Ce qu'il faut vérifier quand le connecteur ne démarre pas, à la place de la trace technique. */
   aide_demarrage?: string;
+  /** Lot odoo3 : un choix dans la fenêtre (Odoo avec ou sans le module). */
+  variantes?: MCPPresetVariante[];
   installed: boolean;
+}
+
+export interface MCPPresetVariante {
+  id: string;
+  libelle: string;
+  /** Ce que ce choix change, en une phrase. */
+  explication?: string;
+  env_required: string[];
+  prerequis?: string;
+  /** Ce que THÉRÈSE verra avec ces réglages, avant la clé. */
+  droits?: string;
 }
 
 export interface MCPStatus {
@@ -181,9 +198,11 @@ export async function checkMCPPresetRequirements(): Promise<MCPRequirementsCheck
 
 export async function installMCPPreset(
   presetId: string,
-  env?: Record<string, string>
+  env?: Record<string, string>,
+  variante?: string,
 ): Promise<MCPServer> {
-  return request<MCPServer>(`/api/mcp/presets/${presetId}/install`, {
+  const suite = variante ? `?variante=${encodeURIComponent(variante)}` : '';
+  return request<MCPServer>(`/api/mcp/presets/${presetId}/install${suite}`, {
     method: 'POST',
     body: JSON.stringify(env || {}),
     timeoutMs: DELAI_DEMARRAGE_MS,

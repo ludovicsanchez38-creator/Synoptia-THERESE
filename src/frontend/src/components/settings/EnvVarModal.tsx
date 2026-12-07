@@ -4,6 +4,7 @@ import { Eye, EyeOff, ExternalLink, AlertCircle, Check } from '../../lib/icones'
 import { Button } from '../ui/Button';
 import { DialogShell } from '../ui/DialogShell';
 import { ENV_VAR_CONFIG, erreurVariable, type ConfigVariable } from './variablesConnecteurs';
+import type { MCPPresetVariante } from '../../services/api/mcp';
 
 interface PresetMCP {
   id: string;
@@ -14,11 +15,13 @@ interface PresetMCP {
   risk_level?: string;
   risk_warning?: string;
   prerequis?: string;
+  variantes?: MCPPresetVariante[];
 }
 
 interface EnvVarModalProps {
   preset: PresetMCP;
-  onSubmit: (envVars: Record<string, string>) => void;
+  /** `variante` : l'identifiant du choix fait dans la fenêtre, s'il y en a un. */
+  onSubmit: (envVars: Record<string, string>, variante?: string) => void;
   onCancel: () => void;
 }
 
@@ -27,7 +30,13 @@ export function EnvVarModal({ preset, onSubmit, onCancel }: EnvVarModalProps) {
   const [showValues, setShowValues] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const envRequired = preset.env_required || [];
+  // Lot odoo3 : un préréglage peut proposer un choix (Odoo avec ou sans le
+  // module). Le premier choix reprend les réglages d'avant.
+  const variantes = preset.variantes ?? [];
+  const [varianteId, setVarianteId] = useState<string | undefined>(variantes[0]?.id);
+  const variante = variantes.find((v) => v.id === varianteId);
+  const envRequired = variante?.env_required ?? preset.env_required ?? [];
+  const prerequis = variante ? variante.prerequis : preset.prerequis;
 
   // Vérifier si toutes les clés sont renseignées et valides. Une valeur
   // faite d'espaces ne compte pas (0.91 : le moteur la refuse aussi).
@@ -62,9 +71,11 @@ export function EnvVarModal({ preset, onSubmit, onCancel }: EnvVarModalProps) {
   function handleSubmit() {
     if (isValid) {
       // Les espaces d'un copier-coller ne partent pas au connecteur.
-      onSubmit(Object.fromEntries(
+      const valeurs = Object.fromEntries(
         envRequired.map((envVar) => [envVar, (envVars[envVar] || '').trim()]),
-      ));
+      );
+      if (variante) onSubmit(valeurs, variante.id);
+      else onSubmit(valeurs);
     }
   }
 
@@ -90,12 +101,38 @@ export function EnvVarModal({ preset, onSubmit, onCancel }: EnvVarModalProps) {
           )}
         </div>
 
+        {variantes.length > 0 && (
+          <fieldset className="mb-4">
+            <legend className="text-sm font-medium text-text mb-2">Ton Odoo</legend>
+            <div className="space-y-2">
+              {variantes.map((v) => (
+                <label key={v.id} className="flex items-start gap-2 text-sm text-text cursor-pointer">
+                  <input
+                    type="radio"
+                    name={`variante-${preset.id}`}
+                    value={v.id}
+                    checked={varianteId === v.id}
+                    onChange={() => setVarianteId(v.id)}
+                    className="mt-1"
+                  />
+                  <span>{v.libelle}</span>
+                </label>
+              ))}
+            </div>
+            {variante?.explication && (
+              <p className="mt-2 text-sm text-text-muted">{variante.explication}</p>
+            )}
+          </fieldset>
+        )}
+
         {/* Info */}
         <div className="flex items-start gap-3 p-3 bg-accent-cyan/10 border border-accent-cyan/20 rounded-md mb-6">
           <AlertCircle className="w-5 h-5 text-accent-cyan-ink shrink-0 mt-0.5" />
           <div className="text-sm text-text-muted">
             {/* Lot odoo2 : ce qu'il faut côté service, lu avant de coller la clé. */}
-            <p>{preset.prerequis ?? 'Ce serveur nécessite des clés API pour fonctionner.'}</p>
+            <p>{prerequis ?? 'Ce serveur nécessite des clés API pour fonctionner.'}</p>
+            {/* Lot odoo3 : ce que THÉRÈSE verra réellement, avant la clé. */}
+            {variante?.droits && <p className="mt-1">{variante.droits}</p>}
             <p className="mt-1">Tes clés seront chiffrées et stockées localement.</p>
           </div>
         </div>

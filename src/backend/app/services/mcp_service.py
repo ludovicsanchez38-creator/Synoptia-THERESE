@@ -19,6 +19,13 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from app.services.mcp_odoo import (
+    OUTIL_DE_CONTROLE,
+    est_serveur_odoo,
+    lire_controle,
+    traduire_erreur_odoo,
+)
+
 logger = logging.getLogger(__name__)
 
 # Whitelist commandes MCP autorisees (SEC-001)
@@ -193,6 +200,10 @@ class MCPServer:
     status: MCPServerStatus = MCPServerStatus.STOPPED
     tools: list[MCPTool] = field(default_factory=list)
     error: str | None = None
+    # Lot odoo3 : la phrase lisible d'un refus connu (la trace reste dans
+    # `error`) et l'utilisateur lu au contrôle de connexion d'Odoo.
+    aide: str | None = None
+    connecte_en_tant_que: str | None = None
     process: subprocess.Popen | None = field(default=None, repr=False)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -215,6 +226,8 @@ class MCPServer:
                 for t in self.tools
             ],
             "error": self.error,
+            "aide": self.aide,
+            "connecte_en_tant_que": self.connecte_en_tant_que,
             "created_at": self.created_at.isoformat(),
         }
 
@@ -228,6 +241,21 @@ class ToolCallResult:
     result: Any = None
     error: str | None = None
     execution_time_ms: float = 0
+
+
+def _odoo_sans_module(env: dict[str, str]) -> bool:
+    """Lot odoo3 : le serveur Odoo tourne-t-il sans module (`ODOO_YOLO`) ?"""
+    valeur = env.get("ODOO_YOLO")
+    if not valeur:
+        return False
+    from app.services.encryption import decrypt_value, is_value_encrypted
+
+    try:
+        if is_value_encrypted(valeur):
+            valeur = decrypt_value(valeur)
+    except Exception:
+        return True
+    return valeur.strip().lower() not in ("", "off", "false", "0", "no")
 
 
 def _chiffrer_variables(env: dict[str, str] | None) -> dict[str, str]:
@@ -491,6 +519,8 @@ class MCPService:
 
             server.status = MCPServerStatus.STARTING
             server.error = None
+            server.aide = None
+            server.connecte_en_tant_que = None
             self._dernieres_erreurs[server_id] = deque(maxlen=20)
 
             # Validate command and args (SEC-001)
@@ -567,6 +597,8 @@ class MCPService:
 
             if server.status == MCPServerStatus.ERROR:
                 raise RuntimeError(server.error)
+            if est_serveur_odoo(server.args):
+                await self._controler_connexion_odoo(server)
             server.status = MCPServerStatus.RUNNING
             logger.info(f"Started MCP server: {server.name} (PID {process.pid})")
             return True
@@ -586,8 +618,28 @@ class MCPService:
                 return False
             server.status = MCPServerStatus.ERROR
             server.error = f"Commande introuvable : {server.command}" if isinstance(e, FileNotFoundError) else str(e)
+            if est_serveur_odoo(server.args) and not isinstance(e, FileNotFoundError):
+                server.aide = traduire_erreur_odoo(server.error, _odoo_sans_module(server.env))
             logger.error(f"Failed to start {server.name}: {server.error}")
             return False
+
+    async def _controler_connexion_odoo(self, server: MCPServer) -> None:
+        """Lot odoo3 : un appel de lecture sans effet après le démarrage.
+
+        `get_current_context` ne rend que l'utilisateur, son fuseau et sa
+        société (README 0.9.0, vérifié sur un Odoo 18 d'essai). Contrôle
+        interne : il ne passe ni par le modèle ni par une carte de
+        confirmation. Un échec lève, et le démarrage finit en erreur avec
+        sa phrase lisible.
+        """
+        resultat = await self._send_request(server.id, "tools/call", {
+            "name": OUTIL_DE_CONTROLE,
+            "arguments": {},
+        }, timeout=30.0)
+        reussi, utilisateur, trace = lire_controle(resultat)
+        if not reussi:
+            raise RuntimeError(f"Contrôle de connexion à Odoo : {trace}")
+        server.connecte_en_tant_que = utilisateur
 
     async def stop_server(self, server_id: str) -> bool:
         """Arrête le processus ou attend que le démarrage cède ses ressources."""

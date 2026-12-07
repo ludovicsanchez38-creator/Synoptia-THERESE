@@ -137,6 +137,15 @@ export const ENV_VAR_CONFIG: Record<string, ConfigVariable> = {
     placeholder: 'monentreprise',
     aide: 'Le nom de la base de données Odoo ; ton administrateur Odoo peut te le donner.',
   },
+  // Lot odoo3 : sans le module « MCP Server », le serveur demande aussi le
+  // login (README 0.9.0 : « ODOO_USER is required even when using an API key »).
+  ODOO_USER: {
+    consoleUrl: '',
+    label: 'Identifiant de connexion Odoo',
+    secret: false,
+    placeholder: 'prenom.nom',
+    aide: "L'identifiant que l'utilisateur de la clé tape pour se connecter à Odoo.",
+  },
   ODOO_API_KEY: {
     consoleUrl: '',
     label: 'Clé API Odoo',

@@ -464,6 +464,56 @@ PRESET_SERVERS = [
         "env_required": ["ODOO_URL", "ODOO_DB", "ODOO_API_KEY"],
         # Réponses du serveur en français ; une valeur envoyée la remplace.
         "env_defaults": {"ODOO_LOCALE": "fr_FR"},
+        # Lot odoo3 : le mode du serveur ne se règle que par le choix de la
+        # fenêtre. Une valeur envoyée par le corps est refusée, pour que
+        # l'écriture sans module (`ODOO_YOLO=true`, « never in production »)
+        # ne passe jamais par le préréglage.
+        "env_refusees": ["ODOO_YOLO", "ODOO_MCP_ENABLE_METHOD_CALLS"],
+        # Lot odoo3 : un choix dans la fenêtre. Sans le module « MCP Server »
+        # (licence propriétaire, souvent absent), le serveur 0.9.0 ne marche
+        # qu'en mode `ODOO_YOLO`, qui demande en plus l'identifiant de
+        # connexion (README : « In YOLO mode over XML-RPC, ODOO_USER is
+        # required even when using an API key »). Le préréglage n'en ouvre
+        # que la lecture seule.
+        "variantes": [
+            {
+                "id": "avec_module",
+                "libelle": "Mon Odoo a le module « MCP Server »",
+                "env_required": ["ODOO_URL", "ODOO_DB", "ODOO_API_KEY"],
+                "env_fixes": {},
+                "prerequis": (
+                    "Avant de coller ta clé : ton Odoo (version 16 ou plus) doit avoir le module "
+                    "« MCP Server » installé, les données à partager activées dans ses réglages "
+                    "(rubrique MCP Server), et l'utilisateur de la clé dans le groupe « MCP User ». "
+                    "Ton administrateur Odoo peut le vérifier."
+                ),
+                "droits": (
+                    "THÉRÈSE verra tout ce que cet utilisateur voit dans Odoo parmi les données "
+                    "activées dans le module, factures comprises selon ses droits. Pour limiter, "
+                    "crée-lui un utilisateur dédié, ou n'active dans le module que les données voulues."
+                ),
+            },
+            {
+                "id": "sans_module",
+                "libelle": "Mon Odoo n'a pas ce module",
+                "explication": (
+                    "THÉRÈSE se connecte alors en lecture seule : elle peut lire ton Odoo, "
+                    "mais ni créer, ni modifier, ni supprimer."
+                ),
+                "env_required": ["ODOO_URL", "ODOO_DB", "ODOO_USER", "ODOO_API_KEY"],
+                "env_fixes": {"ODOO_YOLO": "read"},
+                "prerequis": (
+                    "Avant de coller ta clé : il te faut aussi l'identifiant de connexion de "
+                    "l'utilisateur à qui appartient la clé."
+                ),
+                "droits": (
+                    "THÉRÈSE verra tout ce que cet utilisateur voit dans Odoo, factures comprises "
+                    "selon ses droits : un vendeur sans droit comptable peut déjà lire des factures "
+                    "et l'agenda de ses collègues. Pour limiter, crée un utilisateur dédié aux "
+                    "droits réduits."
+                ),
+            },
+        ],
     },
 
     # ============================================================
@@ -644,6 +694,25 @@ async def list_presets():
     ]
 
 
+def choisir_variante(preset: dict[str, Any], variante: str | None) -> dict[str, Any] | None:
+    """Lot odoo3 : la variante demandée d'un préréglage, ou la première.
+
+    Un préréglage sans variantes refuse un nom de variante ; un nom inconnu
+    est refusé aussi, plutôt que de retomber en silence sur un autre mode.
+    """
+    variantes = preset.get("variantes") or []
+    if not variantes:
+        if variante:
+            raise HTTPException(status_code=422, detail=f"Variante inconnue : {variante}")
+        return None
+    if variante is None:
+        return variantes[0]
+    choix = next((v for v in variantes if v["id"] == variante), None)
+    if choix is None:
+        raise HTTPException(status_code=422, detail=f"Variante inconnue : {variante}")
+    return choix
+
+
 def conseil_d_installation(commande: str) -> str:
     """B-1473 : ce qu'il faut installer pour qu'une commande de préréglage
     existe. Partagé par l'installation et la vérification des prérequis :
@@ -708,12 +777,29 @@ async def check_preset_requirements():
 
 
 @router.post("/presets/{preset_id}/install")
-async def install_preset(preset_id: str, env: dict[str, str] | None = None) -> MCPServerResponse:
+async def install_preset(
+    preset_id: str,
+    env: dict[str, str] | None = None,
+    variante: str | None = None,
+) -> MCPServerResponse:
     """Install a preset MCP server."""
     preset = next((p for p in PRESET_SERVERS if p["id"] == preset_id), None)
 
     if not preset:
         raise HTTPException(status_code=404, detail=f"Preset not found: {preset_id}")
+
+    # Lot odoo3 : un préréglage à variantes (Odoo avec ou sans module).
+    # Sans variante nommée, la première s'applique : le comportement d'avant.
+    choix = choisir_variante(cast(dict[str, Any], preset), variante)
+    refusees = sorted(set(cast(dict[str, Any], preset).get("env_refusees", [])) & set(env or {}))
+    if refusees:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Réglage non modifiable pour {preset['name']} : {', '.join(refusees)}. "
+                "Il découle du choix fait dans la fenêtre d'installation."
+            ),
+        )
 
     service = get_mcp_service()
 
@@ -779,14 +865,19 @@ async def install_preset(preset_id: str, env: dict[str, str] | None = None) -> M
     # Check required env vars
     # 0.91 (Odoo) : un préréglage peut fixer une valeur par défaut
     # (`env_defaults`), qu'une valeur envoyée par l'écran remplace.
-    env_vars = {**cast(dict[str, Any], preset).get("env_defaults", {}), **(env or {})}
+    env_vars = {
+        **cast(dict[str, Any], preset).get("env_defaults", {}),
+        **(env or {}),
+        **(choix or {}).get("env_fixes", {}),
+    }
+    env_required = (choix or {}).get("env_required", preset.get("env_required", []))
     # Le corps est un dictionnaire libre : même règle de noms que l'ajout manuel.
     try:
         verifier_noms_de_variables(env_vars)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
-    if "env_required" in preset:
-        for var in preset["env_required"]:
+    if env_required:
+        for var in env_required:
             # Une valeur vide ou faite d'espaces ne vaut pas réglage : le
             # serveur démarrerait sans adresse ni clé.
             if not (env_vars.get(var) or "").strip() and not os.environ.get(var):
