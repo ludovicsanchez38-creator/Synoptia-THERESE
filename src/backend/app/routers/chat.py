@@ -4540,9 +4540,28 @@ _RELANCE_ANNONCE_SANS_OUTIL = (
 _PHRASE_ANNONCE_SANS_OUTIL = "Je n'ai pas pu préparer cette action. Redemande-la moi."
 
 
+# Mesure de Syn (07/12, essai 2 A) : « Je prépare la création du contact […]
+# La fiche apparaîtra sous forme de carte à valider […] Tu confirmes ? », sans
+# outil. Les deux moitiés ensemble : une action nommée en préparation, puis
+# une confirmation demandée. Ni l'une ni l'autre seule ne suffit.
+_ACTION_EN_PREPARATION = re.compile(
+    r"\b(?:je prépare|j'ai préparé)\s+(?:la |l')(?:création|envoi|génération|ajout|enregistrement|programmation)\b"
+    r"|\b(?:je prépare|j'ai préparé)\s+(?:le |la |les |un |une |l')(?:nouveaux? |nouvelles? )?"
+    r"(?:contact|tâche|fiche|carte|document|présentation|powerpoint|mail|e-mail|devis|facture|projet|recherche|rendez-vous)s?\b",
+    re.IGNORECASE,
+)
+_CONFIRMATION_DEMANDEE = re.compile(
+    r"carte à valider|sous forme (?:de|d'une) carte|\btu confirmes\s*\?|\bconfirmes-tu\s*\?"
+    r"|\bà (?:ta|votre) validation",
+    re.IGNORECASE,
+)
+
+
 def _annonce_sans_outil(texte: str) -> bool:
     """Vrai si le texte annonce un appel d'outil ou une carte en attente."""
-    return bool(_MOTIFS_ANNONCE_SANS_OUTIL.search((texte or "").replace("’", "'")))
+    texte = (texte or "").replace("’", "'")
+    return bool(_MOTIFS_ANNONCE_SANS_OUTIL.search(texte)
+                or (_ACTION_EN_PREPARATION.search(texte) and _CONFIRMATION_DEMANDEE.search(texte)))
 
 
 # 0.91 (lot phrases, Hélène, Nadia, Karim) : ces refus de la garde mémoire
