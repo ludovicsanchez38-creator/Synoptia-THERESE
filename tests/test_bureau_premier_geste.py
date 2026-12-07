@@ -20,6 +20,9 @@ def profil_fictif(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("lieu", "phrases", "nom"), [
     ("Desktop", ["tu peux creer un dossier sur mon bureau?", "Ok dossier TEST"], "TEST"),
+    # 0.91 (point 17 quinquies) : un nom libre, avec ou sans formule d'appel.
+    ("Desktop", ["tu peux creer un dossier sur mon bureau?", "Appelle-le Clients 2027"], "Clients 2027"),
+    ("Desktop", ["Crée un dossier sur mon bureau.", "Clients 2027"], "Clients 2027"),
     ("Desktop", ["Crée un dossier TEST sur mon bureau."], "TEST"),
     ("Documents", ["Crée un dossier Essai-Vitrail dans mes Documents."], "Essai-Vitrail"),
 ])
@@ -198,3 +201,74 @@ async def test_nom_de_dossier_refuse_avant_la_carte(client, nom):
     assert reponse.status_code == 200
     assert "sans chemin ni caractère réservé" in reponse.json()["content"]
     assert reponse.json()["confirmations"] is None
+
+
+# 0.91 (point 17 quinquies, relance 19h40) : « ici » ou « dans ce répertoire »
+# en voie locale quand le volet Fichiers montre le dossier déjà autorisé.
+async def _autoriser_le_bureau(client, base):
+    tour = (await client.post("/api/chat/send", json={
+        "message": "Crée un dossier TEST sur mon bureau.", "stream": False,
+    })).json()
+    autorisation = tour["confirmations"][0]
+    choix = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": autorisation["confirmation_id"], "approved": True,
+        "conversation_id": tour["conversation_id"], "dossier_choisi": str(base),
+    })
+    assert choix.json()["status"] == "executed"
+
+
+@pytest.mark.parametrize("phrase", [
+    "Crée un dossier Clients 2027 ici.",
+    "peux-tu créer un dossier Clients 2027 dans ce répertoire ?",
+    "Crée un dossier Clients 2027 dans ce dossier",
+])
+async def test_ici_cree_dans_le_dossier_autorise_montre_par_le_volet(client, profil_fictif, phrase):
+    base = profil_fictif / "Desktop"
+    base.mkdir(parents=True)
+    with patch("app.routers.chat.get_llm_service", side_effect=AssertionError("appel modèle")):
+        await _autoriser_le_bureau(client, base)
+        tour = (await client.post("/api/chat/send", json={
+            "message": phrase, "stream": False, "repertoire_ouvert": str(base),
+        })).json()
+        carte = tour["confirmations"][0]
+        assert carte["tool_name"] == "creer_dossier_local"
+        assert carte["arguments"]["chemin"] == str(base / "Clients 2027")
+        cree = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": carte["confirmation_id"], "approved": True,
+            "conversation_id": tour["conversation_id"],
+        })
+        assert cree.json()["status"] == "executed"
+        assert (base / "Clients 2027").is_dir()
+
+
+async def test_ici_sans_nom_demande_le_nom_puis_cree(client, profil_fictif):
+    base = profil_fictif / "Desktop"
+    base.mkdir(parents=True)
+    with patch("app.routers.chat.get_llm_service", side_effect=AssertionError("appel modèle")):
+        await _autoriser_le_bureau(client, base)
+        tour = (await client.post("/api/chat/send", json={
+            "message": "Crée un dossier ici", "stream": False, "repertoire_ouvert": str(base),
+        })).json()
+        assert tour["confirmations"] is None
+        assert "Quel nom" in tour["content"]
+        suite = (await client.post("/api/chat/send", json={
+            "message": "Appelle-le Clients 2027", "conversation_id": tour["conversation_id"],
+            "stream": False, "repertoire_ouvert": str(base),
+        })).json()
+        assert suite["confirmations"][0]["arguments"]["chemin"] == str(base / "Clients 2027")
+
+
+@pytest.mark.parametrize("ouvert", [None, "autre", "domicile"])
+async def test_ici_hors_du_dossier_autorise_n_est_pas_local(client, profil_fictif, ouvert):
+    from app.models.database import get_session_context
+    from app.services import dossiers_du_chat
+
+    base = profil_fictif / "Desktop"
+    base.mkdir(parents=True)
+    (profil_fictif / "Autre").mkdir()
+    with patch("app.routers.chat.get_llm_service", side_effect=AssertionError("appel modèle")):
+        await _autoriser_le_bureau(client, base)
+    chemin = {None: None, "autre": str(profil_fictif / "Autre"), "domicile": str(profil_fictif)}[ouvert]
+    async with get_session_context() as session:
+        assert await dossiers_du_chat.preparer_ici(session, "Clients", "fil", chemin) is None
+    assert not (profil_fictif / "Autre" / "Clients").exists()

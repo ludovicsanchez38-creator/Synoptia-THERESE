@@ -125,6 +125,9 @@ class ChatRequest(BaseModel):
     # seul compte reste utilisable comme avant.
     email_account_id: str | None = None
     calendar_id: str | None = None
+    # Point 17 quinquies (0.91) : le dossier ouvert dans le volet Fichiers,
+    # pour que « ce répertoire » ou « ici » désignent quelque chose au modèle.
+    repertoire_ouvert: str | None = Field(default=None, max_length=4096)
 
 
 class ContexteTransmis(BaseModel):

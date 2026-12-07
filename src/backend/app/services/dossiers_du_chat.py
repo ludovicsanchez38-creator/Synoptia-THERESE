@@ -172,13 +172,31 @@ def creer_dossier(racine: Path, nom: str, identite: tuple[int, int]) -> Path:
 
 DEMANDE_NOM = "Quel nom veux-tu donner au dossier ?"
 
+# 0.91 (lot banc, 07/12) : « Crée-moi », « Fais », « le » ou « nouveau »
+# dossier, « me créer », « stp » et « dans Documents » partaient au modèle ;
+# « appelé » ou « nommé » entrait dans le nom. Motif jumeau côté écran :
+# DEMANDE_DOSSIER dans src/frontend/src/lib/premiersGestes.ts.
 _DEMANDE_DOSSIER = re.compile(
-    r"^(?:(?:tu peux|peux[- ]tu)\s+)?cr[ée][ée](?:r)?\s+"
-    r"(?:un\s+)?dossier(?:\s+(?P<nom>.+?))?\s+"
-    r"(?P<lieu>sur\s+(?:mon|le)\s+bureau|dans\s+(?:mes|les)\s+documents)[ .?!]*$",
+    r"^(?:(?:tu peux|peux[- ]tu)\s+(?:me\s+)?)?(?:cr[ée][ée]r?|fais|faire)(?:[- ]moi)?\s+"
+    r"(?:(?:un|le)\s+)?(?:nouveau\s+)?dossier(?:\s+(?:appel[ée]|nomm[ée])(?=\s))?(?:\s+(?P<nom>.+?))?\s+"
+    r"(?P<lieu>sur\s+(?:mon|le)\s+bureau|dans\s+(?:(?:mes|les)\s+)?documents"
+    r"|ici|dans\s+ce\s+(?:r[ée]pertoire|dossier))"
+    r"(?:\s+(?:stp|svp|s['’]il te pla[iî]t))?[ .?!]*$",
     re.IGNORECASE,
 )
-_NOM_EN_REPONSE = re.compile(r"^(?:(?:ok[, ]+)?dossier\s+|ok[, ]+)(?P<nom>.+)$", re.IGNORECASE)
+# 0.91 (point 17 quinquies) : « Appelle-le Clients 2027 » ou « Clients 2027 »
+# en réponse à la question du nom. Sans formule d'appel, une réponse courte
+# (six mots au plus, sans « ? ») ; « annule », « non », « stop » ne sont pas
+# des noms. Jumeau côté écran : nomEnReponse dans premiersGestes.ts.
+_NOM_EN_REPONSE = re.compile(
+    r"^(?P<annonce>(?:ok[, ]+)?(?:dossier|appelle[- ]l[ea]|nomme[- ]l[ea]|ce sera|son nom (?:sera|est))\s+"
+    r"|ok[, ]+)?(?P<nom>.+?)[ .!]*$",
+    re.IGNORECASE,
+)
+_PAS_UN_NOM = re.compile(
+    r"^(?:annule[rz]?|non(?:\s+merci)?|stop|laisse[rz]?\s+tomber|rien|pas maintenant)[ .!]*$",
+    re.IGNORECASE,
+)
 
 
 def demande_de_dossier(
@@ -186,12 +204,14 @@ def demande_de_dossier(
 ) -> tuple[str, str | None] | None:
     texte = message.strip()
     if demande := _DEMANDE_DOSSIER.fullmatch(texte):
-        lieu = "bureau" if demande["lieu"].lower().endswith("bureau") else "documents"
+        mot = demande["lieu"].lower()
+        lieu = "bureau" if mot.endswith("bureau") else "documents" if mot.endswith("documents") else "ici"
         return lieu, demande["nom"]
-    if lieu_en_attente in ("bureau", "documents"):
-        nom = _NOM_EN_REPONSE.fullmatch(texte)
-        if nom or re.fullmatch(r'[-\w]{1,120}|«[^»]+»|"[^"]+"', texte):
-            return lieu_en_attente, nom["nom"] if nom else texte
+    if lieu_en_attente in ("bureau", "documents", "ici") and "?" not in texte and not _PAS_UN_NOM.fullmatch(texte):
+        reponse = _NOM_EN_REPONSE.fullmatch(texte)
+        nom = reponse["nom"].strip() if reponse else ""
+        if nom and len(nom) <= 120 and (reponse["annonce"] or len(nom.split()) <= 6):
+            return lieu_en_attente, nom
     return None
 
 
@@ -244,6 +264,40 @@ async def preparer(
         "arguments": {"libelle": libelle},
     }
     return f"{libelle} doit être autorisé. Choisis ce dossier dans la fenêtre qui s’ouvrira.", carte
+
+
+async def preparer_ici(
+    session: AsyncSession, texte_du_nom: str | None, fil: str, repertoire_ouvert: str | None,
+) -> tuple[str, dict[str, Any] | None] | None:
+    """0.91 (point 17 quinquies) : « ici » ou « dans ce répertoire » se crée
+    en voie locale seulement si le volet Fichiers montre le dossier déjà
+    autorisé (préférence working_directory, revérifiée). Sinon None : le
+    modèle répond, avec la note du volet. Le dossier de travail ne change pas."""
+    pref = await _dossier_de_travail(session)
+    if pref is None or not repertoire_ouvert:
+        return None
+
+    def racine_montree() -> Path | None:
+        try:
+            racine = verifier_dossier(Path(pref.value))
+            if str(racine) != pref.value:
+                return None
+            return racine if verifier_dossier(Path(repertoire_ouvert)) == racine else None
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+    racine = await run_in_threadpool(racine_montree)
+    if racine is None:
+        return None
+    if not texte_du_nom:
+        return f"J’ai vérifié l’accès au dossier ouvert, {racine}. {DEMANDE_NOM}", None
+    try:
+        nom = nom_de_dossier(texte_du_nom)
+        return f"Confirme la création du dossier « {nom} ».", _carte_ecriture(racine, nom, fil, lieu="ici")
+    except ValueError as exc:
+        return f"{exc} {DEMANDE_NOM}", None
+    except OSError:
+        return "Le dossier a changé. Redemande sa création pour vérifier l’accès.", None
 
 
 async def executer(

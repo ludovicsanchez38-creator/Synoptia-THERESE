@@ -2107,11 +2107,17 @@ async def send_message(
         demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
         if demande:
             lieu, nom = demande
-            contenu, carte = await dossiers_du_chat.preparer(session, lieu, nom, conversation.id)
-            return await _reponse_premier_geste(
-                session, user_message, contenu, request.stream,
-                carte=carte, lieu_en_attente=lieu if contenu.endswith(dossiers_du_chat.DEMANDE_NOM) else None,
+            # 0.91 : « ici » n'est local que si le volet montre le dossier autorisé.
+            prepare = (
+                await dossiers_du_chat.preparer_ici(session, nom, conversation.id, request.repertoire_ouvert)
+                if lieu == "ici" else await dossiers_du_chat.preparer(session, lieu, nom, conversation.id)
             )
+            if prepare is not None:
+                contenu, carte = prepare
+                return await _reponse_premier_geste(
+                    session, user_message, contenu, request.stream,
+                    carte=carte, lieu_en_attente=lieu if contenu.endswith(dossiers_du_chat.DEMANDE_NOM) else None,
+                )
     if request.locale_seulement:
         raise HTTPException(422, "Cette demande ne correspond pas à une action locale.")
 
@@ -2526,6 +2532,7 @@ async def send_message(
             detection_message=detection_message,
             email_account_id=request.email_account_id,
             calendar_id=request.calendar_id,
+            repertoire_ouvert=request.repertoire_ouvert,
             include_memory=request.include_memory,
             memory_card_grants=request.memory_card_grants,
             memory_card_purpose=request.memory_card_purpose,
@@ -2865,6 +2872,7 @@ async def _stream_response(
     detection_message: str | None = None,
     email_account_id: str | None = None,
     calendar_id: str | None = None,
+    repertoire_ouvert: str | None = None,
     include_memory: bool = True,
     memory_card_grants: list[str] | None = None,
     memory_card_purpose: str = "llm",
@@ -2958,6 +2966,7 @@ async def _stream_response(
         contexte=contexte_execution,
         email_account_id=email_account_id,
         calendar_id=calendar_id,
+        repertoire_ouvert=repertoire_ouvert,
         include_memory=include_memory,
         memory_card_grants=memory_card_grants, memory_card_purpose=memory_card_purpose,
         source_message_id=source_message_id,
@@ -3143,6 +3152,80 @@ def _texte_du_resultat_mcp(resultat: Any) -> str:
     return json.dumps(resultat, ensure_ascii=False, default=str)
 
 
+_AILLEURS_QUE_LE_CONNECTEUR = (
+    "Pour créer un dossier sur ton bureau ou dans tes documents, demande-le-moi ainsi : "
+    "« crée un dossier Projets sur mon bureau » ou « crée un dossier Projets dans mes documents ». "
+    "Je te proposerai d’autoriser ce dossier avant de le créer."
+)
+
+
+def _dossier_du_connecteur_fichiers(service: Any, nom_outil: str) -> str | None:
+    """Point 17 quinquies (0.91) : le dossier que le connecteur Fichiers a reçu
+    à son installation. C'est l'état du moteur, pas la sortie de l'outil : un
+    connecteur qui n'est pas le préréglage Fichiers renvoie None."""
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+
+    serveurs = getattr(service, "servers", None)
+    serveur = serveurs.get(nom_outil.split("__", 1)[0]) if isinstance(serveurs, dict) else None
+    if serveur is None or getattr(serveur, "command", None) != FICHIERS_COMMANDE:
+        return None
+    arguments = tuple(getattr(serveur, "args", ()) or ())
+    if len(arguments) != len(FICHIERS_ARGUMENTS) + 1 or arguments[:-1] != FICHIERS_ARGUMENTS:
+        return None
+    return arguments[-1] if isinstance(arguments[-1], str) and arguments[-1] else None
+
+
+def _phrase_du_connecteur_fichiers(
+    nom_outil: str, arguments: dict[str, Any], dossier: str, *, reussi: bool, erreur: str | None,
+) -> str | None:
+    """Point 17 quinquies (0.91) : le 06/12, la bulle affichait « Allowed
+    directories: /Users/synoptia/Documents » après le oui. Les sorties du
+    connecteur Fichiers qui parlent du périmètre deviennent une phrase en
+    français ; les autres (contenu d'un fichier lu, par exemple) restent."""
+    outil = nom_outil.split("__", 1)[-1]
+    if not reussi:
+        if erreur and "allowed directories" in erreur.lower():
+            return (f"Je n’ai pas accès à ce dossier : le connecteur Fichiers ne peut lire et écrire "
+                    f"que dans {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}")
+        return None
+    if outil == "list_allowed_directories":
+        return f"Le connecteur Fichiers n’a accès qu’à ce dossier : {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}"
+    chemin = arguments.get("path")
+    if outil == "create_directory" and isinstance(chemin, str) and chemin.strip():
+        cible = Path(chemin)
+        if not cible.is_absolute():
+            return f"Dossier « {cible.name} » créé."
+        return f"Dossier « {cible.name} » créé dans {cible.parent}."
+    return None
+
+
+def _note_du_volet_fichiers(repertoire_ouvert: str | None, dossier_connecteur: str) -> str:
+    """Point 17 quinquies (0.91) : « crée un dossier dans ce répertoire »
+    échouait parce que le modèle ignorait quel dossier le volet Fichiers
+    montrait (/Users/synoptia) et que le connecteur n'atteint que son dossier
+    d'installation. Le chemin vient de l'écran : un chemin relatif, trop long
+    ou porteur d'un saut de ligne n'entre pas dans la consigne."""
+    if (
+        not isinstance(repertoire_ouvert, str)
+        or not repertoire_ouvert
+        or len(repertoire_ouvert) > 4096
+        or any(ord(c) < 32 or ord(c) == 127 for c in repertoire_ouvert)
+    ):
+        return ""
+    ouvert = Path(repertoire_ouvert)
+    if not ouvert.is_absolute():
+        return ""
+    note = (f"\n\nDossier ouvert dans le volet Fichiers de l’utilisateur : {ouvert}. "
+            "« Ce répertoire », « ce dossier » ou « ici » désignent ce dossier.")
+    if ouvert == Path(dossier_connecteur) or ouvert.is_relative_to(dossier_connecteur):
+        return note
+    return note + (
+        f" Le connecteur Fichiers n’a accès qu’à {dossier_connecteur} : ce dossier est hors de sa portée. "
+        "N’appelle pas ses outils pour y écrire. Dis-le en une phrase, sans sortie technique, et propose "
+        "de créer le dossier sur le bureau ou dans les documents (« crée un dossier Projets sur mon bureau »)."
+    )
+
+
 async def _ecrire_reponse(
     session: AsyncSession, message: Message, contient_documents: bool | None = None
 ) -> bool:
@@ -3272,6 +3355,7 @@ async def _do_stream_response(
     contexte: ContexteExecution | None = None,
     email_account_id: str | None = None,
     calendar_id: str | None = None,
+    repertoire_ouvert: str | None = None,
     include_memory: bool = True,
     memory_card_grants: list[str] | None = None,
     memory_card_purpose: str = "llm",
@@ -3642,6 +3726,15 @@ async def _do_stream_response(
         from app.services.tool_capabilities import capacites_outils
         tool_names = [t.get("function", {}).get("name", "") for t in tools if t.get("type") == "function"]
         context.system_prompt += capacites_outils(tool_names)
+        if repertoire_ouvert:
+            service_mcp = get_mcp_service()
+            dossier_connecteur = next(
+                (d for nom in tool_names if "__" in nom
+                 if (d := _dossier_du_connecteur_fichiers(service_mcp, nom))),
+                None,
+            )
+            if dossier_connecteur:
+                context.system_prompt += _note_du_volet_fichiers(repertoire_ouvert, dossier_connecteur)
 
     noms_offerts = {t.get("function", {}).get("name", "") for t in tools}
     tableur_demande = (
@@ -5650,9 +5743,16 @@ async def _executer_action_confirmee(
         # tools. L'exécution confirmée doit suivre le service MCP.
         mcp_service = get_mcp_service()
         mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
+        dossier_fichiers = _dossier_du_connecteur_fichiers(mcp_service, tool_name)
+        phrase_fichiers = _phrase_du_connecteur_fichiers(
+            tool_name, arguments, dossier_fichiers,
+            reussi=bool(mcp_result.success), erreur=getattr(mcp_result, "error", None),
+        ) if dossier_fichiers else None
         if not mcp_result.success:
             await terminer(trace_id, tool_name, '{"success":false}')
-            refus = "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
+            refus = phrase_fichiers or (
+                "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
+            )
             if conversation_id is not None:
                 # Ne rejouer que l'état établi par le moteur. Le texte brut du
                 # connecteur peut contenir des chemins, des données ou des consignes.
@@ -5661,7 +5761,7 @@ async def _executer_action_confirmee(
                 ), False)
             return {"status": "refused", "tool_name": tool_name, "result": refus}
         resultat_journal = json.dumps(mcp_result.result)
-        result = _texte_du_resultat_mcp(mcp_result.result)
+        result = phrase_fichiers or _texte_du_resultat_mcp(mcp_result.result)
     elif tool_name == "web_search":
         # 0.91 : une carte peut porter un lot ; chaque requête part, une fois.
         recherches_faites = await _executer_les_recherches(arguments)

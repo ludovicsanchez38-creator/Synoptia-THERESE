@@ -30,6 +30,7 @@ import {
 import { Button } from '../ui/Button';
 import { cn, isTauri } from '../../lib/utils';
 import { indexFile, getWorkingDirectory, listFiles, type FileMetadata } from '../../services/api';
+import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
 import { staggerContainer, staggerItem, fadeIn } from '../../lib/animations';
 import { buildBrowserPathFromParts, getParentBrowserPath, isWindowsPath, normalizeBrowserPath } from './fileBrowserPaths';
 import { estIndexable } from '../../lib/formatsIndexables';
@@ -166,8 +167,11 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
 
       setEntries(visibleEntries);
       setPathToAuthorize(null);
+      // Point 17 quinquies (0.91) : « ce répertoire » dans le chat.
+      useVoletFichiersStore.getState().poserDossierOuvert(path);
     } catch (err) {
       console.error('Failed to read directory:', err);
+      useVoletFichiersStore.getState().poserDossierOuvert(null);
       setError(
         `Le dossier « ${path} » n’est pas accessible. Autorise-le à nouveau pour l’ouvrir.`,
       );
@@ -177,6 +181,9 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
       setLoading(false);
     }
   }, []);
+
+  // Volet fermé : « ce répertoire » ne désigne plus aucun dossier.
+  useEffect(() => () => useVoletFichiersStore.getState().poserDossierOuvert(null), []);
 
   // L'état d'indexation survit au spinner et à la réouverture de la vue.
   useEffect(() => {
