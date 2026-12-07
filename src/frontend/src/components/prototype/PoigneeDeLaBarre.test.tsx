@@ -82,3 +82,17 @@ describe('la poignée de la barre de gauche', () => {
     expect(stock.get(REGLAGE_DE_LA_BARRE.cle)).toBe('300');
   });
 });
+
+describe('pendant le glissement', () => {
+  it('la transition de largeur de la barre est coupée, puis rendue au lâcher', () => {
+    monter(false);
+    const barre = screen.getByTestId('barre-laterale');
+    barre.getBoundingClientRect = () => ({ width: 240 }) as DOMRect;
+    screen.getByTestId('rangee').getBoundingClientRect = () => ({ width: 1280 }) as DOMRect;
+    const poignee = screen.getByRole('separator', { name: /largeur de la barre/i });
+    fireEvent.pointerDown(poignee, { clientX: 240, pointerId: 1, button: 0 });
+    expect(barre.style.transition).toBe('none');
+    fireEvent.pointerUp(poignee, { clientX: 260, pointerId: 1 });
+    expect(barre.style.transition).toBe('');
+  });
+});

@@ -27,6 +27,7 @@ import {
 interface Mesure {
   largeur: number;
   rangee: number;
+  cadre: HTMLElement | null;
 }
 
 export function PoigneeDeLargeur({ reglage }: { reglage: ReglageDeLargeur }) {
@@ -42,12 +43,13 @@ export function PoigneeDeLargeur({ reglage }: { reglage: ReglageDeLargeur }) {
   }, [reglage]);
 
   const mesurer = (): Mesure => {
-    const cadre = ref.current?.parentElement?.closest(reglage.selecteurDuCadre) ?? ref.current?.parentElement ?? null;
+    const cadre = ref.current?.parentElement?.closest<HTMLElement>(reglage.selecteurDuCadre) ?? ref.current?.parentElement ?? null;
     const rangee = cadre?.parentElement ?? null;
     const largeurDuCadre = cadre?.getBoundingClientRect().width ?? 0;
     return {
       largeur: largeur ?? (largeurDuCadre > 0 ? largeurDuCadre : reglage.min),
       rangee: rangee?.getBoundingClientRect().width ?? 0,
+      cadre,
     };
   };
 
@@ -75,7 +77,11 @@ export function PoigneeDeLargeur({ reglage }: { reglage: ReglageDeLargeur }) {
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    glissement.current = { depart: event.clientX, mesure: mesurer() };
+    const mesure = mesurer();
+    glissement.current = { depart: event.clientX, mesure };
+    // La barre anime sa largeur (repli, 200 ms) : coupée le temps du geste,
+    // sinon le bord suit la souris avec un temps de retard.
+    if (mesure.cadre) mesure.cadre.style.transition = 'none';
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
 
@@ -89,6 +95,7 @@ export function PoigneeDeLargeur({ reglage }: { reglage: ReglageDeLargeur }) {
     const g = glissement.current;
     if (!g) return;
     glissement.current = null;
+    if (g.mesure.cadre) g.mesure.cadre.style.transition = '';
     event.currentTarget.releasePointerCapture?.(event.pointerId);
     regler(g.mesure.largeur + sens * (event.clientX - g.depart), g.mesure.rangee, true);
   };
