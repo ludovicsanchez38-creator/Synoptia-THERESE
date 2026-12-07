@@ -271,9 +271,11 @@ function PresetCategory({
 
 interface ToolsPanelProps {
   onError: (error: string | null) => void;
+  /** 0.91 : ouvrir le catalogue filtré sur ce préréglage (« Odoo, connecteur complet »). */
+  presetAOuvrir?: string;
 }
 
-export function ToolsPanel({ onError }: ToolsPanelProps) {
+export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
   const [loading, setLoading] = useState(true);
   const [servers, setServers] = useState<api.MCPServer[]>([]);
   const [presets, setPresets] = useState<api.MCPPreset[]>([]);
@@ -318,6 +320,18 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     isolateBackground: true,
   });
   const [presetFilter, setPresetFilter] = useState('');
+  // 0.91 (« Odoo, connecteur complet ») : le catalogue s'ouvre filtré sur le
+  // préréglage demandé, une fois par demande ; l'utilisateur garde la main
+  // sur le filtre ensuite.
+  const presetDejaOuvert = useRef<string | null>(null);
+  useEffect(() => {
+    if (!presetAOuvrir || presetDejaOuvert.current === presetAOuvrir) return;
+    const entree = presets.find((p) => p.id === presetAOuvrir);
+    if (!entree) return;
+    presetDejaOuvert.current = presetAOuvrir;
+    setShowPresets(true);
+    setPresetFilter(entree.name);
+  }, [presetAOuvrir, presets]);
   // BUG-083 : vérification des prérequis système (npx, etc.)
   const [requirementsCheck, setRequirementsCheck] = useState<api.MCPRequirementsCheck | null>(null);
 

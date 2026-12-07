@@ -3,7 +3,8 @@ import { capabilities, capabilityGroups } from './CapabilityCenter';
 
 describe('catalogue des capacités', () => {
   it('conserve les 31 capacités précédentes et ajoute quatre accès aux connexions', () => {
-    expect(capabilities).toHaveLength(35);
+    // 0.91 : plus « Odoo, connecteur complet » (Ludo, carte val-2026-12-07-14, q2).
+    expect(capabilities).toHaveLength(36);
   });
 
   it('utilise un identifiant unique pour chaque capacité', () => {
@@ -23,6 +24,7 @@ describe('catalogue des capacités', () => {
       'connecter-agenda',
       'connecter-gmail',
       'connecter-odoo',
+      'connecter-odoo-complet',
       'connecter-outlook',
       'contacts-memory',
       'crm',
@@ -100,7 +102,7 @@ describe('catalogue des capacités', () => {
 
     expect(counts).toEqual({
       organize: 9,
-      business: 6,
+      business: 7,
       create: 5,
       decide: 5,
       automate: 4,

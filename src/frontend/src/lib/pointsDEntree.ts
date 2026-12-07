@@ -84,7 +84,14 @@ const etabli = (id: string): PointDEntree => ({ lieu: 'etabli', entree: `etabli:
 const raccourci = (touches: string): PointDEntree => ({ lieu: 'raccourci', touches });
 
 /** Où vit chaque capacité de la 0.89 dans la 0.90. La palette les indexe toutes. */
-export const ENTREES_DES_CAPACITES: Record<(typeof CAPACITES_089)[number], PointDEntree[]> = {
+/**
+ * 0.91 (Ludo, carte val-2026-12-07-14, q2) : « Odoo, connecteur complet »
+ * vit dans Rechercher ; la fiche du Pont Odoo y renvoie par une phrase. La
+ * barre de gauche (DA validée de la 0.90) ne change pas.
+ */
+export const CAPACITES_091 = ['connecter-odoo-complet'] as const;
+
+export const ENTREES_DES_CAPACITES: Record<(typeof CAPACITES_089)[number] | (typeof CAPACITES_091)[number], PointDEntree[]> = {
   'agent-memory': [barre('agent-memory'), palette],
   'daily-brief': [barre('home.open'), palette],
   email: [etabli('email'), volet('email'), palette],
@@ -97,6 +104,7 @@ export const ENTREES_DES_CAPACITES: Record<(typeof CAPACITES_089)[number], Point
   'contacts-memory': [etabli('memory'), volet('crm'), palette],
   crm: [volet('crm'), raccourci('Ctrl+P'), palette],
   'connecter-odoo': [connecteurs('connecter-odoo'), palette],
+  'connecter-odoo-complet': [palette],
   projects: [barre('projects'), palette],
   billing: [etabli('invoice'), barre('invoices.open'), raccourci('Ctrl+I'), palette],
   deliverables: [outils('deliverables'), palette],
