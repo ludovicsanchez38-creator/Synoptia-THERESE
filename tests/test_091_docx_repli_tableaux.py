@@ -232,3 +232,41 @@ async def test_une_phrase_seule_sans_titre_reste_refusee(tmp_path: Path):
             _params("Mot", "Je serai absent demain matin, merci de prévenir l'équipe "
                     "et de décaler la réunion de chantier à jeudi.")
         )
+
+
+# --- Relance du 07/12 : chemin code python-docx (macOS et Windows) -------------
+
+
+def test_le_word_du_code_perd_ses_asterisques_et_ses_separateurs(tmp_path):
+    from app.services.skills.docx_generator import DocxSkill
+    from docx import Document
+    from docx.shared import Pt
+
+    chemin = tmp_path / "code.docx"
+    doc = Document()
+    p = doc.add_paragraph()
+    run = p.add_run("Le prix est **1 500 €** HT, payable **à 30 jours**.")
+    run.font.size = Pt(11)
+    doc.add_paragraph("---")
+    doc.add_paragraph("Suite du texte")
+    table = doc.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "**Total**"
+    table.cell(0, 1).text = "1 500 €"
+    doc.save(str(chemin))
+
+    assert DocxSkill(tmp_path).controler_livrable(chemin, du_code=True) == []
+
+    relu = Document(str(chemin))
+    textes = [p.text for p in relu.paragraphs]
+    assert textes == ["Le prix est 1 500 € HT, payable à 30 jours.", "Suite du texte"]
+    gras = [r.text for r in relu.paragraphs[0].runs if r.bold]
+    assert gras == ["1 500 €", "à 30 jours"]
+    assert all(r.font.size == Pt(11) for r in relu.paragraphs[0].runs)
+    cellule = relu.tables[0].cell(0, 0).paragraphs[0]
+    assert cellule.text == "Total" and all(r.bold for r in cellule.runs)
+
+
+def test_le_word_du_repli_n_est_pas_retouche(tmp_path):
+    from app.services.skills.docx_generator import DocxSkill
+
+    assert DocxSkill(tmp_path).controler_livrable(tmp_path / "absent.docx", du_code=False) == []

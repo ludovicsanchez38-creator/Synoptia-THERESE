@@ -5,6 +5,7 @@ Génère des documents Word (.docx) avec le style Synoptia.
 Approche code-execution avec fallback parser legacy.
 """
 
+import copy
 import logging
 import re
 from pathlib import Path
@@ -36,6 +37,38 @@ SYNOPTIA_COLORS = {
     "heading": RGBColor(0x0F, 0x1E, 0x6D),
     "body": RGBColor(0x1A, 0x1A, 0x2E),
 }
+
+
+_GRAS_LITTERAL_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
+_SEPARATEUR_LITTERAL_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+
+
+def _gras_litteral_repare(paragraphe) -> bool:
+    """« Le prix est **1 500 €** » -> « 1 500 € » en gras, mise en forme du
+    premier run gardée. Un paragraphe avec lien est laissé tel quel."""
+    texte = paragraphe.text
+    if not _GRAS_LITTERAL_RE.search(texte) or paragraphe._element.xpath("./w:hyperlink"):
+        return False
+    premier = paragraphe.runs[0]._element.rPr if paragraphe.runs else None
+    modele = copy.deepcopy(premier) if premier is not None else None
+    for run in list(paragraphe.runs):
+        run._element.getparent().remove(run._element)
+    morceaux: list[tuple[str, bool]] = []
+    debut = 0
+    for trouve in _GRAS_LITTERAL_RE.finditer(texte):
+        if trouve.start() > debut:
+            morceaux.append((texte[debut:trouve.start()], False))
+        morceaux.append((trouve.group(1) or trouve.group(2), True))
+        debut = trouve.end()
+    if debut < len(texte):
+        morceaux.append((texte[debut:], False))
+    for morceau, gras in morceaux:
+        run = paragraphe.add_run(morceau)
+        if modele is not None:
+            run._element.insert(0, copy.deepcopy(modele))
+        if gras:
+            run.bold = True
+    return True
 
 
 class DocxSkill(CodeGenSkill):
@@ -258,6 +291,38 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             run.font.size = Pt(28)
             run.font.bold = True
             run.font.color.rgb = SYNOPTIA_COLORS["heading"]
+
+    def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
+        """Relance 0.91 : le Word du code python-docx (macOS et Windows)
+        perd ses `**gras**` littéraux et ses lignes `---`.
+
+        Le repli les interprète déjà (`markdown_docx`) ; le code écrivait
+        parfois le Markdown tel quel dans un paragraphe ou une cellule.
+        Réparé, jamais refusé : rien de faux dans le fond du document.
+        """
+        if not du_code:
+            return []
+        doc = Document(str(chemin))
+        modifie = False
+        for paragraphe in list(doc.paragraphs):
+            if _SEPARATEUR_LITTERAL_RE.match(paragraphe.text) and not paragraphe.runs[1:]:
+                paragraphe._element.getparent().remove(paragraphe._element)
+                modifie = True
+            elif _gras_litteral_repare(paragraphe):
+                modifie = True
+        for table in doc.tables:
+            for ligne in table.rows:
+                for cellule in ligne.cells:
+                    for paragraphe in cellule.paragraphs:
+                        if _SEPARATEUR_LITTERAL_RE.match(paragraphe.text):
+                            for run in paragraphe.runs:
+                                run.text = ""
+                            modifie = True
+                        elif _gras_litteral_repare(paragraphe):
+                            modifie = True
+        if modifie:
+            doc.save(str(chemin))
+        return []
 
     def _minimum_du_repli(self, contenu: str) -> int | None:
         """0.91 : quand le Markdown porte son titre, il n'est plus posé deux
