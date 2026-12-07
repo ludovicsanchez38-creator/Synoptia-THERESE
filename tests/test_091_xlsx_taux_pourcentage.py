@@ -1,0 +1,99 @@
+"""0.91, troisième vague de personas (08/12) : un taux s'affiche en pourcentage.
+
+- Nadia (Synthetic, mandats) : « Taux honoraires » écrit 0.05, affiché
+  0,05 au format Général (Mistral écrivait « 5 % », bien lu) ;
+- Karim (Mistral et Synthetic, budget de déplacement) : « Part (%) »
+  `=B4/$B$8`, affichée 0,2245.
+Les tableaux sont reconstruits depuis leurs classeurs
+(`/data/campagne-personas-091c/{nadia,karim}/*/fichiers/`), formules
+ramenées à la numérotation du modèle (en-tête en ligne 1).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from app.services.skills.base import SkillParams
+from app.services.skills.formules_tableur import verifier_classeur
+from app.services.skills.xlsx_generator import XlsxSkill
+from openpyxl import load_workbook
+
+MANDATS_NADIA_SYNTHETIC = """| Bien | Propriétaire | Type de mandat | Date de signature | Prix (€) | Taux honoraires | Date de fin de mandat | Honoraires (€) |
+|---|---|---|---|---|---|---|---|
+| T3 rue Cardinale, Aix-en-Provence | Claire Rossi | Mandat simple | 02/12/2026 | 285000 | 0.05 | =EDATE(D2,3) | =E2*F2 |
+| Maison, Puyricard | Martin | Mandat exclusif | 15/11/2026 | 520000 | 0.04 | =EDATE(D3,3) | =E3*F3 |
+| Studio, Encagnane | Dubois | Mandat simple | 20/10/2026 | 98000 | 0.06 | =EDATE(D4,3) | =E4*F4 |
+"""
+
+BUDGET_KARIM_MISTRAL = """| Poste de dépense | Montant (€) | Part (%) |
+|---|---|---|
+| Train | 640 | =B2/$B$6 |
+| Hôtel | 1280 | =B3/$B$6 |
+| Repas | 410 | =B4/$B$6 |
+| Location de voiture | 520 | =B5/$B$6 |
+| TOTAL | =SUM(B2:B5) | =SUM(C2:C5) |
+"""
+
+BUDGET_KARIM_SYNTHETIC = BUDGET_KARIM_MISTRAL.replace(
+    "Poste de dépense | Montant (€) | Part (%)", "Poste de frais | Budget (€) | Part du poste (%)"
+).replace("| TOTAL |", "| Total |")
+
+FACTURATION_KARIM = """| Client | Prestation | Montant HT (€) | TVA 20 % | Montant TTC (€) |
+|---|---|---|---|---|
+| Arvalis Conseil | Mission | 11400 | =C2*0.2 | =C2+D2 |
+| Brennus Industrie | Mission | 17100 | =C3*0.2 | =C3+D3 |
+| Total | | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) |
+"""
+
+TEMPS_KARIM = """| Mission | Jours passés | Taux journalier (€/jour) | Montant mission (€) |
+|---|---|---|---|
+| Arvalis | 12 | 950 | =B2*C2 |
+| Brennus | 18 | 950 | =B3*C3 |
+"""
+
+
+async def _classeur(tmp_path: Path, contenu: str):
+    resultat = await XlsxSkill(tmp_path).execute(SkillParams(title="Essai", content=contenu))
+    chemin = Path(resultat.file_path)
+    assert verifier_classeur(chemin) == []
+    return load_workbook(chemin).active
+
+
+@pytest.mark.asyncio
+async def test_nadia_taux_honoraires_en_pourcentage(tmp_path: Path):
+    ws = await _classeur(tmp_path, MANDATS_NADIA_SYNTHETIC)
+    assert ws["F4"].value == 0.05
+    assert [ws[f"F{r}"].number_format for r in (4, 5, 6)] == ["0%", "0%", "0%"]
+    assert "€" in ws["H4"].number_format
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "contenu", [BUDGET_KARIM_MISTRAL, BUDGET_KARIM_SYNTHETIC], ids=["mistral", "synthetic"]
+)
+async def test_karim_part_en_pourcentage_total_compris(tmp_path: Path, contenu: str):
+    ws = await _classeur(tmp_path, contenu)
+    assert ws["C4"].value == "=B4/$B$8"
+    assert [ws[f"C{r}"].number_format for r in range(4, 9)] == ["0.0%"] * 5
+    assert "€" in ws["B4"].number_format
+
+
+@pytest.mark.asyncio
+async def test_tva_20_pourcent_en_montants_reste_en_euros(tmp_path: Path):
+    ws = await _classeur(tmp_path, FACTURATION_KARIM)
+    assert "€" in ws["D4"].number_format
+    assert "%" not in ws["D4"].number_format
+
+
+@pytest.mark.asyncio
+async def test_taux_journalier_en_euros_n_est_pas_un_pourcentage(tmp_path: Path):
+    ws = await _classeur(tmp_path, TEMPS_KARIM)
+    assert "%" not in ws["C4"].number_format
+
+
+@pytest.mark.asyncio
+async def test_libelle_de_taux_a_gauche(tmp_path: Path):
+    ws = await _classeur(tmp_path, "| Paramètre | Valeur |\n|---|---|\n| Taux de TVA | 0.055 |\n| Délai (jours) | 30 |\n")
+    assert ws["B4"].number_format == "0.0%"
+    assert "%" not in ws["B5"].number_format

@@ -178,6 +178,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 "le contenu produit n'est pas exploitable (aucun tableau de données)"
             )
 
+        self._sections_du_meme_onglet(tables)
         wb = Workbook()
         noms_pris: set[str] = set()
         feuilles: list[list[dict[str, Any]]] = []
@@ -200,7 +201,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._recaler_formules(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
         self._formules_par_ligne(wb, poses)
+        self._formule_isolee_qui_lit_une_autre_ligne(wb, poses)
         self._formats_des_montants_et_des_dates(wb, poses)
+        self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
             self._auto_fit_columns(ws)
         # Sans valeur en cache, demander au tableur de tout recalculer.
@@ -221,6 +224,42 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             mime_type=self.get_mime_type(),
             format=self.output_format,
         )
+
+    @staticmethod
+    def _sections_du_meme_onglet(tables: list[dict[str, Any]]) -> None:
+        """Un `## Titre` dont les formules lisent la feuille d'avant y reste.
+
+        Essai du 08/12 (Synthetic, notes de frais de Camille) : « ## Total
+        par collaborateur » ouvrait un onglet, mais ses formules sans nom
+        d'onglet (`=SUMIF($B$2:$B$7,A11,…)`, `=SUM(B11:B13)`) numérotaient
+        tout comme une seule feuille. Sur l'onglet neuf elles lisaient des
+        cellules vides ou elles-mêmes (refus « référence circulaire »).
+        Quand une formule de la section lit, sans nom d'onglet, une ligne
+        au-delà de ce que la section occupe (titre compris), la section
+        suit la feuille d'avant : une ligne vide, son titre sur une ligne,
+        puis son tableau. Une section qui se suffit à elle-même garde son
+        onglet.
+        """
+        ici = "\x00"
+        for index, table in enumerate(tables):
+            if index == 0 or table.get("_suite") or table.get("_json"):
+                continue
+            lignes = table.get("rows") or []
+            plus_loin = 0
+            for row in lignes:
+                for valeur in row:
+                    if isinstance(valeur, str) and valeur.startswith("="):
+                        for nom, _c1, _l1, _c2, l2 in references_de(valeur, ici):
+                            if nom == ici:
+                                plus_loin = max(plus_loin, l2)
+            if plus_loin > len(lignes) + 3:
+                table["_suite"] = True
+                table["_ecart"] = True
+                table["_intertitre"] = str(table.get("title") or "")
+                logger.info(
+                    "[xlsx-pro] repli : section « %s » gardée sur l'onglet précédent",
+                    table["_intertitre"],
+                )
 
     def _parse_content(self, content: str) -> dict[str, Any]:
         """
@@ -320,7 +359,12 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if self._ligne_de_separation(ligne):
                 # La ligne d'au-dessus était l'en-tête d'un tableau collé au
                 # précédent : elle quitte les données de celui-ci.
-                if dans_tableau and courant is not None and courant["rows"]:
+                if (
+                    dans_tableau
+                    and courant is not None
+                    and courant["rows"]
+                    and courant["rows"][-1] is not _LIGNE_VIDE
+                ):
                     brute = courant.pop("_derniere_brute")
                     courant["rows"].pop()
                     courant["_styles"].pop()
@@ -333,6 +377,16 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 continue
             cellules = _decouper_ligne(ligne)
             if not cellules or not any(cellules):
+                # Camille, 08/12 : Synthetic sépare ses lignes de dépenses de
+                # son bloc de totaux par une ligne `| | | |` et la compte
+                # dans ses formules. Sautée, elle décalait d'une ligne tout
+                # ce qui suit : critères des SUMIF sur la ligne voisine,
+                # totaux qui s'incluaient eux-mêmes. Elle garde sa place,
+                # vide, sans compter comme une donnée.
+                if dans_tableau and courant is not None:
+                    courant["rows"].append(_LIGNE_VIDE)
+                    courant["_styles"].append([])
+                    courant["_derniere_brute"] = cellules
                 continue
             if not dans_tableau or courant is None:
                 courant = _ouvrir(
@@ -451,6 +505,13 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if numero and data.get("_ecart"):
                 ligne += 1
             markdown = not data.get("_json")
+            if numero and data.get("_intertitre"):
+                intertitre = ws.cell(row=ligne, column=1)
+                intertitre.value = data["_intertitre"]
+                intertitre.font = Font(name="Outfit", size=12, bold=True,
+                                       color=SYNOPTIA_COLORS["header_bg"])
+                poses.append(_Pose(ws.title, ligne, "vide", numero, markdown))
+                ligne += 1
 
             # En-tête
             headers = data.get("headers", [])
@@ -472,6 +533,10 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             # Données
             styles_lignes = data.get("_styles") or []
             for indice, row in enumerate(data.get("rows", [])):
+                if row is _LIGNE_VIDE:
+                    poses.append(_Pose(ws.title, ligne, "vide", numero, markdown))
+                    ligne += 1
+                    continue
                 styles = styles_lignes[indice] if indice < len(styles_lignes) else []
                 for col_idx, value in enumerate(row, start=1):
                     cell = ws.cell(row=ligne, column=col_idx)
@@ -647,6 +712,48 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     cell.value = modele.format(l=ligne)
                     cell.alignment = Alignment(horizontal='right', vertical='center')
 
+    def _formule_isolee_qui_lit_une_autre_ligne(self, wb: Any, poses: list["_Pose"]) -> None:
+        """La seule formule d'une colonne qui lit une autre ligne lit la sienne.
+
+        Essai du 08/12 (Mistral, notes de frais) : TVA du taxi `=D2*0.1` sur
+        la ligne 3, quand les cinq autres lignes lisent leur propre montant ;
+        12,00 € de TVA pour 45,00 € HT, annoncé « créé ». Excel appelle cela
+        une formule incohérente. Corrigé seulement si c'est certain : au moins
+        trois autres formules de la colonne, toutes sur leur seule ligne, et
+        une seule référence de la formule isolée qui vise une autre ligne de
+        données du même tableau, sans `$` ni nom d'onglet.
+        """
+        for feuille, _entete, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            donnees = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
+            for colonne in range(1, ws.max_column + 1):
+                formules = {
+                    ligne: str(ws.cell(row=ligne, column=colonne).value)
+                    for ligne in donnees
+                    if ws.cell(row=ligne, column=colonne).data_type == "f"
+                }
+                ailleurs = {
+                    ligne: [m for m in _CELLULE_SIMPLE.finditer(f) if int(m.group(2)) != ligne]
+                    for ligne, f in formules.items()
+                }
+                isolees = [ligne for ligne, refs in ailleurs.items() if refs]
+                if len(isolees) != 1 or len(formules) < 4:
+                    continue
+                ligne = isolees[0]
+                if len(ailleurs[ligne]) != 1 or "!" in formules[ligne]:
+                    continue
+                visee = ailleurs[ligne][0]
+                if int(visee.group(2)) not in donnees:
+                    continue
+                corrigee = (
+                    formules[ligne][: visee.start(2)] + str(ligne) + formules[ligne][visee.end(2):]
+                )
+                logger.info(
+                    "[xlsx-pro] repli : %s!%s%d %s lisait une autre ligne, corrigée en %s",
+                    feuille, get_column_letter(colonne), ligne, formules[ligne], corrigee,
+                )
+                ws.cell(row=ligne, column=colonne).value = corrigee
+
     def _formats_des_montants_et_des_dates(self, wb: Any, poses: list["_Pose"]) -> None:
         """Montant au format monétaire, résultat de date affiché en date.
 
@@ -690,6 +797,54 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if not change:
                 break
 
+    def _formats_des_taux(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Un taux écrit en fraction s'affiche en pourcentage.
+
+        Nadia (Synthetic, 08/12) : « Taux honoraires » à 0,05 au format
+        Général ; Karim (les deux fournisseurs) : « Part (%) » `=B4/$B$8`
+        affichée 0,2245. Une colonne dont l'en-tête dit un taux (« % »,
+        taux, part, commission, remise, marge), sans « € », prend le format
+        pourcentage quand chacune de ses données est une fraction entre 0
+        et 1 ou une division ; sa ligne Total aussi. Une cellule seule suit
+        la même règle quand le libellé à sa gauche dit un taux (« Taux de
+        TVA | 0.2 »). Rien d'autre n'est deviné : « TVA 20 % » qui porte
+        des montants (`=C4*0.2`) reste en euros.
+        """
+        for feuille, entete, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            if entete is not None:
+                for colonne in range(1, ws.max_column + 1):
+                    if not _libelle_de_taux(ws.cell(row=entete, column=colonne).value):
+                        continue
+                    donnees = [
+                        ws.cell(row=ligne, column=colonne)
+                        for ligne in lignes
+                        if not _ligne_de_total(ws, ligne)
+                    ]
+                    donnees = [c for c in donnees if c.value not in (None, "")]
+                    if not donnees or not all(_fraction_ou_division(c) for c in donnees):
+                        continue
+                    if not all(c.number_format in _FORMATS_NEUTRES for c in donnees):
+                        continue
+                    format_ = _format_pourcentage(donnees)
+                    for ligne in lignes:
+                        cell = ws.cell(row=ligne, column=colonne)
+                        if cell.number_format in _FORMATS_NEUTRES and (
+                            cell in donnees
+                            or (_ligne_de_total(ws, ligne) and cell.data_type == "f")
+                        ):
+                            cell.number_format = format_
+            for ligne in lignes:
+                for colonne in range(2, ws.max_column + 1):
+                    cell = ws.cell(row=ligne, column=colonne)
+                    if (
+                        cell.number_format in _FORMATS_NEUTRES
+                        and _est_nombre(cell.value)
+                        and 0 < cell.value < 1
+                        and _libelle_de_taux(ws.cell(row=ligne, column=colonne - 1).value)
+                    ):
+                        cell.number_format = _format_pourcentage([cell])
+
     def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
         """Répare (chemin code) puis vérifie le classeur avant l'annonce."""
         erreurs: list[str] = []
@@ -723,9 +878,13 @@ class _Pose:
 
     feuille: str
     ligne: int
-    genre: str  # "entete" ou "donnee"
+    genre: str  # "entete", "donnee" ou "vide" (ligne `| | |` gardée)
     table: int
     markdown: bool
+
+
+# Ligne de tableau sans aucun contenu : posée vide, jamais lue comme donnée.
+_LIGNE_VIDE: list[Any] = []
 
 
 def _decouper_ligne(ligne: str) -> list[str]:
@@ -839,9 +998,45 @@ def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[i
         entete, lignes = tableaux.setdefault((pose.feuille, pose.table), ([None], []))
         if pose.genre == "entete":
             entete[0] = pose.ligne
-        else:
+        elif pose.genre == "donnee":
             lignes.append(pose.ligne)
     return [(feuille, e[0], lignes) for (feuille, _), (e, lignes) in tableaux.items()]
+
+
+# Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
+_CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")
+
+_DIVISION = re.compile(
+    rf"^=\s*(?:ROUND\(\s*)?\(?\s*{_REF}\s*\)?\s*/\s*\(?\s*{_REF}\s*\)?\s*(?:,\s*\d+\s*\))?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _libelle_de_taux(texte: Any) -> bool:
+    """« Taux honoraires », « Part (%) », « Commission », « Remise » : un
+    taux. « Taux journalier (€/jour) » : un montant."""
+    if not isinstance(texte, str) or "€" in texte:
+        return False
+    return "%" in texte or bool(re.search(
+        r"\b(taux|parts?|pourcentage|commissions?|remises?|marges?)\b", texte, re.IGNORECASE
+    ))
+
+
+def _fraction_ou_division(cell: Any) -> bool:
+    if cell.data_type == "f":
+        return bool(_DIVISION.match(str(cell.value).replace(" ", "")))
+    return _est_nombre(cell.value) and 0 <= cell.value <= 1
+
+
+def _format_pourcentage(cellules: list[Any]) -> str:
+    """« 5 % » pour 0,05 ; « 5,5 % » pour 0,055 ; une division : « 22,5 % »."""
+    decimales = 1 if any(c.data_type == "f" for c in cellules) else 0
+    for cell in cellules:
+        if _est_nombre(cell.value):
+            centiemes = round(cell.value * 100, 6)
+            if centiemes != round(centiemes):
+                decimales = max(decimales, 1 if round(centiemes, 1) == centiemes else 2)
+    return "0%" if decimales == 0 else "0." + "0" * decimales + "%"
 
 
 def _entete_monetaire(entete: Any) -> bool:

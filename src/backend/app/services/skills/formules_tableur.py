@@ -259,8 +259,37 @@ def traduire_formule(formule: str) -> str:
             elif c == ";" and convention_francaise and accolades == 0:
                 c = ","
             caracteres.append(c)
-        sortie.append("".join(caracteres))
+        texte = "".join(caracteres)
+        # Essai du 08/12 (Synthetic) : `=ROUND(D2*0,2,2)`, virgule décimale
+        # française et séparateur mêlés. ROUND n'a que deux arguments : la
+        # seule lecture valide est `=ROUND(D2*0.2,2)`.
+        texte = _ARRONDI_A_TROIS.sub(r"\1(\2.\3,\4)", texte)
+        sortie.append(texte)
     return "".join(sortie)
+
+
+# ROUND(x*0,2,2) : un premier argument sans parenthèse ni virgule qui finit
+# par un nombre écrit après un opérateur (jamais une cellule comme A1), puis
+# deux nombres entiers.
+_ARRONDI_A_TROIS = re.compile(
+    r"\b(ROUND|ROUNDUP|ROUNDDOWN)\(([^(),]*[*/+-]\s*\d+),(\d+),(\d+)\)", re.IGNORECASE
+)
+_ARRONDI = re.compile(r"\b(ROUND|ROUNDUP|ROUNDDOWN)\(", re.IGNORECASE)
+
+
+def _arguments_de(code: str, ouverture: int) -> int:
+    """Nombre d'arguments de l'appel dont la parenthèse s'ouvre à `ouverture`."""
+    profondeur, nombre = 0, 1
+    for c in code[ouverture:]:
+        if c in "({":
+            profondeur += 1
+        elif c in ")}":
+            profondeur -= 1
+            if profondeur == 0:
+                return nombre
+        elif c == "," and profondeur == 1:
+            nombre += 1
+    return nombre
 
 
 def decaler_lignes(formule: str, decalage: int) -> str:
@@ -862,6 +891,10 @@ def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> li
         erreurs.append(f"nom « {nom} » inconnu (#NOM?)")
     if ";" in re.sub(r"\{[^}]*\}", "", _code(formule)):
         erreurs.append("séparateur « ; » au lieu de la virgule")
+    code = _code(formule)
+    for appel in _ARRONDI.finditer(code):
+        if _arguments_de(code, appel.end() - 1) != 2:
+            erreurs.append(f"{appel.group(1).upper()} attend deux arguments (nombre, décimales)")
     for nom in _fonctions_de(formule):
         majuscules = nom.upper()
         if majuscules.startswith("_XLFN."):
@@ -933,7 +966,168 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
                     continue
                 except Exception as erreur:  # noqa: BLE001 - jamais bloquant
                     logger.debug("Évaluation impossible de %s : %s", adresse, erreur)
+    try:
+        erreurs.extend(incoherences_des_totaux(classeur, evaluateur))
+    except Exception as erreur:  # noqa: BLE001 - un filet ne casse jamais la création
+        logger.debug("Contrôle des totaux impossible : %s", erreur)
     return erreurs
+
+
+# =SUMIF(plage, critère[, somme]) et ses cousines à un seul critère, seules
+# dans leur cellule : la forme des blocs « total par collaborateur ».
+_PAR_CRITERE = re.compile(
+    r"^=\s*(SUMIF|COUNTIF|AVERAGEIF)\(\s*(\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+)\s*,"
+    r"\s*(?:(\$?[A-Z]{1,3})(\$?)(\d+)|\"([^\"]+)\")\s*(?:,\s*(\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+)\s*)?\)$",
+    re.IGNORECASE,
+)
+_SOMME_SIMPLE = re.compile(r"^=\s*SUM\(\s*(\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+)\s*\)$", re.IGNORECASE)
+_LIBELLE_DE_TOTAL = re.compile(r"^\s*(sous[- ]?)?total\b", re.IGNORECASE)
+
+
+def _cle_de_texte(valeur: Any) -> str | None:
+    if valeur is None or isinstance(valeur, bool):
+        return None
+    texte = str(valeur).strip()
+    if not texte or texte.startswith("="):
+        return None
+    return texte.casefold()
+
+
+def _ligne_de_total(feuille: Any, ligne: int) -> bool:
+    return any(
+        isinstance(cellule.value, str) and _LIBELLE_DE_TOTAL.match(cellule.value)
+        for cellule in feuille[ligne]
+    )
+
+
+def incoherences_des_totaux(classeur: Any, evaluateur: Any | None = None) -> list[str]:
+    """Totaux par critère qui ne lisent pas leur ligne, ou qui ne retombent
+    pas sur le total général. Une phrase par défaut, lisible par l'utilisateur.
+
+    Camille, 08/12 : la ligne « Camille Roux » additionnait les dépenses de
+    Léa Fontaine (critère `B12` au lieu de `B11`), Karim lisait la ligne
+    « Total général » et valait 0, et rien ne le signalait. Deux contrôles,
+    bornés aux formules simples (`=SUMIF(plage,cellule,somme)` seule dans sa
+    cellule, critère sur la même feuille, ligne non bloquée par un `$`) :
+
+    1. le critère lit une ligne de total, ou une autre ligne que la sienne
+       alors que sa propre ligne porte, dans la même colonne, une autre
+       valeur de la plage de critères ;
+    2. quand un bloc a autant de totaux par critère que la plage a de
+       valeurs distinctes, leur somme égale, à l'arrondi près, le `=SUM` de
+       la même colonne qui couvre la plage sommée (ou le bloc lui-même).
+    """
+    evaluateur = evaluateur or _Evaluateur(classeur)
+    erreurs: list[str] = []
+    signalees: set[tuple[str, int]] = set()  # une phrase par ligne, pas par colonne
+    for feuille in classeur.worksheets:
+        groupes: dict[tuple[int, str, str], list[tuple[int, Any]]] = {}
+        for ligne in feuille.iter_rows():
+            for cellule in ligne:
+                valeur = cellule.value
+                if cellule.data_type != "f" or not isinstance(valeur, str):
+                    continue
+                trouve = _PAR_CRITERE.match(valeur.replace(" ", ""))
+                if not trouve:
+                    continue
+                fonction, plage, col_crit, ligne_bloquee, ligne_crit, texte, somme = trouve.groups()
+                if ligne_bloquee:
+                    continue
+                c1, l1, c2, l2 = range_boundaries(plage.replace("$", ""))
+                if c1 is None or l1 is None or c2 is None or l2 is None:
+                    continue
+                if (c2 - c1 + 1) * (l2 - l1 + 1) > 5000:
+                    continue
+                connues = {
+                    cle
+                    for lig in range(l1, l2 + 1)
+                    for col in range(c1, c2 + 1)
+                    if (cle := _cle_de_texte(feuille.cell(row=lig, column=col).value))
+                }
+                if texte is not None:  # critère écrit en texte : seul le contrôle 2
+                    if fonction.upper() == "SUMIF" and l1 <= cellule.row <= l2:
+                        continue
+                    if fonction.upper() == "SUMIF":
+                        groupes.setdefault(
+                            (cellule.column, plage.replace("$", "").upper(),
+                             (somme or plage).replace("$", "").upper()), []
+                        ).append((cellule.row, len(connues)))
+                    continue
+                colonne_crit = column_index_from_string(col_crit.replace("$", "").upper())
+                ligne_lue = int(ligne_crit)
+                adresse = f"{feuille.title}!{cellule.coordinate}"
+                lue = feuille.cell(row=ligne_lue, column=colonne_crit).value
+                propre = _cle_de_texte(feuille.cell(row=cellule.row, column=colonne_crit).value)
+                if ligne_lue != cellule.row and l1 <= cellule.row <= l2:
+                    continue  # formule posée dans les données : autre usage
+                if ligne_lue != cellule.row and propre in connues and propre != _cle_de_texte(lue):
+                    libelle = feuille.cell(row=cellule.row, column=colonne_crit).value
+                    if (feuille.title, cellule.row) not in signalees:
+                        signalees.add((feuille.title, cellule.row))
+                        erreurs.append(
+                            f"{adresse} {valeur} : le total de « {libelle} » lit la ligne "
+                            f"{ligne_lue} ("
+                            + (f"« {lue} »" if _cle_de_texte(lue) else "une cellule vide")
+                            + "), il ne compte donc pas ses propres montants"
+                        )
+                    continue
+                if ligne_lue != cellule.row and _ligne_de_total(feuille, ligne_lue):
+                    if (feuille.title, cellule.row) not in signalees:
+                        signalees.add((feuille.title, cellule.row))
+                        erreurs.append(
+                            f"{adresse} {valeur} : le critère est lu sur une ligne de total "
+                            f"(ligne {ligne_lue}), ce total ne compte rien de juste"
+                        )
+                    continue
+                if fonction.upper() == "SUMIF":
+                    cle_somme = (somme or plage).replace("$", "").upper()
+                    groupes.setdefault(
+                        (cellule.column, plage.replace("$", "").upper(), cle_somme), []
+                    ).append((cellule.row, len(connues)))
+        erreurs.extend(_ecart_au_total_general(feuille, groupes, evaluateur))
+    return erreurs
+
+
+def _ecart_au_total_general(
+    feuille: Any, groupes: dict[tuple[int, str, str], list[tuple[int, Any]]], evaluateur: Any
+) -> list[str]:
+    erreurs: list[str] = []
+    for (colonne, _plage, somme), membres in groupes.items():
+        distinctes = membres[0][1]
+        lignes = sorted(ligne for ligne, _ in membres)
+        if len(lignes) < 2 or len(lignes) != distinctes:
+            continue
+        s1, s_l1, s2, s_l2 = range_boundaries(somme)
+        lettre_col = get_column_letter(colonne)
+        couvertes = {
+            f"{get_column_letter(s1)}{s_l1}:{get_column_letter(s2)}{s_l2}",
+            f"{lettre_col}{lignes[0]}:{lettre_col}{lignes[-1]}",
+        }
+        for ligne in range(lignes[-1] + 1, min(lignes[-1] + 6, feuille.max_row) + 1):
+            cellule = feuille.cell(row=ligne, column=colonne)
+            if cellule.data_type != "f" or not isinstance(cellule.value, str):
+                continue
+            trouve = _SOMME_SIMPLE.match(cellule.value.replace(" ", ""))
+            if not trouve or trouve.group(1).replace("$", "").upper() not in couvertes:
+                continue
+            try:
+                total = _nombre(evaluateur.cellule(feuille, ligne, colonne))
+                parts = [_nombre(evaluateur.cellule(feuille, lig, colonne)) for lig in lignes]
+            except Exception:  # noqa: BLE001 - non évaluable : on ne conclut pas
+                break
+            ecart = abs(sum(parts) - total)
+            if ecart > 0.01 + 1e-9 * abs(total):
+                erreurs.append(
+                    f"{feuille.title}!{lettre_col}{lignes[0]}:{lettre_col}{lignes[-1]} : "
+                    f"les totaux par groupe font {_montant(sum(parts))} mais le total général "
+                    f"{feuille.title}!{cellule.coordinate} fait {_montant(total)}"
+                )
+            break
+    return erreurs
+
+
+def _montant(valeur: float) -> str:
+    return f"{valeur:,.2f}".replace(",", " ").replace(".", ",")
 
 
 def references_de(formule: str, feuille_courante: str) -> list[tuple[str, int, int, int, int]]:
