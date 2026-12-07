@@ -423,7 +423,7 @@ async def _ouvrir_le_dossier_du_volet(
     etat = await routeur_mcp.recadrer_connecteur_fichiers(chemin)
     ouverture = f"{chemin} est maintenant le dossier de travail de THÉRÈSE."
     if etat == "echec":
-        ouverture += " Le connecteur Fichiers n’a pas redémarré : relance-le dans Réglages, Connecteurs."
+        ouverture += " Le connecteur Fichiers n’a pas redémarré : relance-le dans Paramètres > Connecteurs."
     nom = arguments.get("nom")
     if not nom:
         return {"status": "executed", "tool_name": OUVRIR_DOSSIER,

@@ -66,6 +66,7 @@ ouvre les surfaces ci-dessus, il ne les documente pas.
 | Contacts | `contacts-memory` |
 | Pipeline | `crm` |
 | Connecter Odoo | `connecter-odoo` |
+| Odoo, connecteur complet | `connecter-odoo-complet` |
 | Projets | `projects` |
 | Facturer un client | `billing` |
 | Livrables et suivi client | `deliverables` |

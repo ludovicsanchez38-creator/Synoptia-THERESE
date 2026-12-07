@@ -166,7 +166,11 @@ class TestCliquetMypy:
         # Le banc Linux mesure 915 à froid sur l’arbre intégrant Notes et Bot.
         # 02/12/2026 (j-metier-022) : la boucle typée du rappel courrier
         # retire les deux diagnostics de l’ancien ordonnanceur. Total : 913.
-        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "913"
+        # 07/12/2026 (intégration 0.91) : le repli Word du lot fichiers retire
+        # sept diagnostics, les annotations des lots en retirent quatre ; aucune
+        # erreur neuve. Banc Linux à froid : base d9e9103454 à 913, candidate
+        # 1e3ec198bf à 902, même commande. Confirmation sur le runner à venir.
+        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "902"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")
