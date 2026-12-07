@@ -203,6 +203,28 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
   );
 }
 
+// 0.91 (17 duodecies) : les recherches d'un même tour forment une carte. La
+// liste se lit requête par requête, jamais en JSON.
+function requetesDuLot(argumentsValue: Record<string, unknown>): string[] | null {
+  const recherches = argumentsValue.recherches;
+  if (!Array.isArray(recherches)) return null;
+  return recherches
+    .map((recherche) => (recherche && typeof recherche === 'object'
+      ? String((recherche as Record<string, unknown>).query ?? '') : ''))
+    .filter((requete) => requete.trim() !== '');
+}
+
+function RecherchesDetails({ requetes }: { requetes: string[] }) {
+  return (
+    <div className="mb-3 text-xs text-text-muted">
+      <p>Chaque requête part chez le moteur de recherche :</p>
+      <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-text">
+        {requetes.map((requete, i) => <li key={i}>{requete}</li>)}
+      </ol>
+    </div>
+  );
+}
+
 // B-1454 : la création d'un document se confirme en français, pas par le nom
 // de l'outil et ses clés brutes.
 const FORMATS_DE_DOCUMENT: Record<string, string> = {
@@ -234,6 +256,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const isCalendar = toolName === 'create_calendar_event';
   const isEmail = toolName === 'send_email';
   const isDocument = toolName === 'generate_document';
+  const requetesDuLotDeRecherches = toolName === 'web_search' ? requetesDuLot(confirmation.arguments) : null;
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
   const choixEnCours = choisirDossier && busy === 'approve';
@@ -248,6 +271,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       ? 'Confirmer l’envoi de l’email'
       : isDocument
         ? 'Confirmer la création du document'
+        : requetesDuLotDeRecherches
+          ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
         : estOutilDeConnecteur(confirmation.tool_name)
           ? `Confirmer l’outil « ${toolName} » d’un connecteur`
           : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`;
@@ -276,6 +301,11 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         dossier_choisi: dossierChoisi,
       });
       if (approved) {
+        // 0.91 : la reprise après recherche peut préparer plusieurs actions
+        // (document, mail, tâche) ; chacune attend son propre accord.
+        for (const suite of response.confirmations ?? []) {
+          useToolConfirmationStore.getState().add({ ...suite, conversationId: confirmation.conversationId });
+        }
         if (response.confirmation) {
           if (choisirDossier && response.confirmation.tool_name === 'creer_dossier_local'
             && bouton === document.activeElement
@@ -330,7 +360,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
           <Detail label="Dossier">{choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}</Detail>
         </dl>
-      ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : <GenericDetails confirmation={confirmation} />}
+      ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
       <div className="flex gap-2">
         {/* Le déclencheur du sélecteur garde le focus si l’utilisateur annule. */}
         <Button

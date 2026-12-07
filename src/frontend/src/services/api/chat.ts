@@ -452,6 +452,8 @@ export interface ConfirmToolResponse {
   dossier_cree?: string;
   message_id?: string;
   confirmation?: Omit<PendingConfirmation, 'conversationId'>;
+  /** 0.91 : actions préparées par la reprise après une recherche confirmée. */
+  confirmations?: Array<Omit<PendingConfirmation, 'conversationId'>>;
 }
 
 export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean }> {
