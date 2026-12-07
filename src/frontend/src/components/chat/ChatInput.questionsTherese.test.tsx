@@ -1,5 +1,5 @@
 /** 17 octies (0.91) : une réponse cliquée dans la carte des questions part comme un message tapé. */
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useChatStore } from '../../stores/chatStore';
@@ -84,5 +84,20 @@ describe('17 octies : réponse aux questions de Thérèse', () => {
     });
     expect(apiMocks.streamMessage).not.toHaveBeenCalled();
     expect(champ().value).toBe('');
+  });
+
+  it('un brouillon en cours n’est jamais écrasé : la réponse ne part pas et la carte le sait', async () => {
+    render(<ChatInput />);
+    await screen.findByTestId('chat-message-input');
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.change(champ(), { target: { value: 'Mon brouillon important' } });
+    let envoye = true;
+    await act(async () => {
+      envoye = repondreAuxQuestions('Word');
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    expect(envoye).toBe(false);
+    expect(apiMocks.streamMessage).not.toHaveBeenCalled();
+    expect(champ().value).toBe('Mon brouillon important');
   });
 });

@@ -1453,6 +1453,17 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     const surReponse = (evenement: Event) => {
       const texte = (evenement as CustomEvent<string>).detail;
       if (typeof texte !== 'string' || !texte.trim()) return;
+      // Un brouillon en cours n'est jamais écrasé (B-1509) : la réponse ne
+      // part pas, la carte reste active, l'utilisateur est prévenu.
+      if ((textareaRef.current?.value ?? '').trim()) {
+        evenement.preventDefault();
+        useStatusStore.getState().addNotification({
+          type: 'info',
+          title: 'Brouillon en cours',
+          message: 'Envoie ou efface ton brouillon, puis clique de nouveau ta réponse.',
+        });
+        return;
+      }
       setInput(texte);
       setEnvoiQuestions(texte);
     };

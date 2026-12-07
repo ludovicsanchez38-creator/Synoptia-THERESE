@@ -108,8 +108,12 @@ export function formaterReponses(questions: QuestionTherese[], reponses: Reponse
 /** Événement écouté par ChatInput : la réponse part comme un message tapé. */
 export const EVENEMENT_REPONDRE_QUESTIONS = 'therese:repondre-questions';
 
-export function repondreAuxQuestions(texte: string): void {
-  window.dispatchEvent(new CustomEvent<string>(EVENEMENT_REPONDRE_QUESTIONS, { detail: texte }));
+/**
+ * Renvoie `false` quand le composeur a refusé la réponse (un brouillon est en
+ * cours dans le champ : il n'est jamais écrasé), pour que la carte reste active.
+ */
+export function repondreAuxQuestions(texte: string): boolean {
+  return window.dispatchEvent(new CustomEvent<string>(EVENEMENT_REPONDRE_QUESTIONS, { detail: texte, cancelable: true }));
 }
 
 /** Pendant le flux : le bloc questions en cours d'écriture ne s'affiche pas en JSON brut. */

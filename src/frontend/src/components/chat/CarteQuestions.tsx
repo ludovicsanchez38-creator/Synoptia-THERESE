@@ -13,7 +13,8 @@ import { formaterReponses, type QuestionTherese, type ReponseQuestion } from '..
 
 interface CarteQuestionsProps {
   questions: QuestionTherese[];
-  onRepondre: (texte: string) => void;
+  /** Renvoie `false` si la réponse n'a pas pu partir : la carte reste active. */
+  onRepondre: (texte: string) => boolean | void;
   /** Figée d'office : la conversation a déjà continué après cette question. */
   desactivee?: boolean;
 }
@@ -29,8 +30,7 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
 
   const envoyer = (message: string) => {
     if (fige || !message.trim()) return;
-    setEnvoye(true);
-    onRepondre(message);
+    if (onRepondre(message) !== false) setEnvoye(true);
   };
 
   const modifier = (index: number, maj: (r: ReponseQuestion) => ReponseQuestion) => {

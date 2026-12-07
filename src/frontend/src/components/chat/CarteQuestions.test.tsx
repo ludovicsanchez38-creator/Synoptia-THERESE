@@ -59,4 +59,12 @@ describe('CarteQuestions (17 octies)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Word' }));
     expect(onRepondre).not.toHaveBeenCalled();
   });
+
+  it('si la réponse n’a pas pu partir (brouillon en cours), la carte reste active', () => {
+    const onRepondre = vi.fn(() => false);
+    render(<CarteQuestions questions={[FORMAT]} onRepondre={onRepondre} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Word' }));
+    expect(onRepondre).toHaveBeenCalledWith('Word');
+    expect(screen.getByRole('button', { name: 'Word' })).not.toBeDisabled();
+  });
 });
