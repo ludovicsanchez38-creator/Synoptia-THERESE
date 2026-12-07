@@ -336,8 +336,16 @@ def refuse_comme_dossier_de_travail(resolu: Path) -> bool:
     frontière de confiance (racine du connecteur Fichiers). La racine du
     disque, un dossier système et le dossier personnel entier sont refusés.
     Règle commune aux réglages et au chat (0.91, point 17 quinquies)."""
-    if resolu == Path(resolu.anchor) or resolu == Path.home().resolve():
+    domicile = Path.home().resolve()
+    if resolu == Path(resolu.anchor) or resolu == domicile:
         return True
+    # 0.91 (lot dossier2, persona Bruno D1) : les réglages acceptaient ~/.ssh,
+    # que le chat refusait par validate_file_path. Même liste pour les deux,
+    # plus le dossier de données de THÉRÈSE (refusé par le chat).
+    if resolu.is_relative_to(domicile):
+        premier = resolu.relative_to(domicile).parts[:1]
+        if premier and premier[0] in {d.split("/")[0] for d in DENIED_DIRECTORIES}:
+            return True
     # Le dossier temporaire du processus (sous /private/var sur macOS) reste
     # permis, /var/log ne l'est pas.
     return not _dans_le_dossier_temporaire(resolu) and _sous_une_racine(
