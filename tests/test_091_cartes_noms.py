@@ -56,7 +56,10 @@ def test_nom_sans_ponctuation_ni_mot_de_liaison(phrase, lieu, nom):
 
 def test_nom_en_reponse_sans_ponctuation_de_fin():
     assert demande_de_dossier("Appelle-le Chantier Martin cuisine,", "bureau") == ("bureau", "Chantier Martin cuisine")
-    assert demande_de_dossier("« Chantier Roux »", "bureau") == ("bureau", "Chantier Roux")
+    # Les guillemets d'une réponse restent ici ; nom_de_dossier les retire.
+    from app.services.dossiers_du_chat import nom_de_dossier
+
+    assert nom_de_dossier(demande_de_dossier("« Chantier Roux ».", "bureau")[1]) == "Chantier Roux"
 
 
 OUVRE_RECONNUES = [

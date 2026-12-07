@@ -6,7 +6,7 @@ import {
   useToolConfirmationStore,
 } from '../../stores/toolConfirmationStore';
 import { useChatStore } from '../../stores/chatStore';
-import { lireLesCartesEnAttente } from '../../services/api/chat';
+import { lireLesCartesEnAttente } from '../../services/api/cartesEnAttente';
 import { Z_LAYER } from '../../styles/z-layers';
 
 /**

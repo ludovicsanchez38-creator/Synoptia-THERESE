@@ -461,16 +461,6 @@ export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean 
   return request('/api/chat/dossiers/' + encodeURIComponent(messageId) + '/ouvrir', { method: 'POST' });
 }
 
-/** 0.91 (lot cartes) : les cartes que le moteur garde en attente pour ce fil. */
-export async function lireLesCartesEnAttente(
-  conversationId: string,
-): Promise<Array<Omit<PendingConfirmation, 'conversationId'>>> {
-  const reponse = await request<{ confirmations?: Array<Omit<PendingConfirmation, 'conversationId'>> }>(
-    `/api/chat/conversations/${encodeURIComponent(conversationId)}/confirmations`,
-  );
-  return reponse.confirmations ?? [];
-}
-
 // US-002 : valide (ou annule) une action sensible mise en attente (ex. send_email).
 export async function confirmTool(
   confirmationId: string,

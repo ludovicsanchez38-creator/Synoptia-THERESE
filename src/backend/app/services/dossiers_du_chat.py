@@ -236,13 +236,14 @@ _FIN_DU_NOM = re.compile(
 _GUILLEMETS = {"«": "»", '"': '"', "“": "”", "'": "'", "‘": "’", "„": "“"}
 
 
-def nettoyer_nom(nom: str) -> str:
-    """Le nom tel qu'une personne le lirait sur son disque."""
+def nettoyer_nom(nom: str, *, guillemets: bool = True) -> str:
+    """Le nom tel qu'une personne le lirait sur son disque. Les guillemets
+    « » et " sont de toute façon retirés par nom_de_dossier."""
     precedent = None
     while nom != precedent:
         precedent = nom
         nom = _FIN_DU_NOM.sub("", nom.strip(" \t,;:")).strip()
-        if len(nom) >= 2 and _GUILLEMETS.get(nom[0]) == nom[-1]:
+        if guillemets and len(nom) >= 2 and _GUILLEMETS.get(nom[0]) == nom[-1]:
             nom = nom[1:-1].strip()
     return nom
 
@@ -282,7 +283,7 @@ def demande_de_dossier(
         return lieu, nom_propose(demande["nom"])
     if lieu_en_attente in ("bureau", "documents", "ici") and "?" not in texte and not _PAS_UN_NOM.fullmatch(texte):
         reponse = _NOM_EN_REPONSE.fullmatch(texte)
-        nom = nettoyer_nom(reponse["nom"]) if reponse else ""
+        nom = nettoyer_nom(reponse["nom"], guillemets=False) if reponse else ""
         if reponse is not None and nom and len(nom) <= 120 and (reponse["annonce"] or len(nom.split()) <= 6):
             return lieu_en_attente, nom
     return None
