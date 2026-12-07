@@ -380,6 +380,10 @@ VALEURS_DES_ETATS: dict[str, dict[str, str]] = {
         "cancel": "Annulé", "posted": "Comptabilisée", "purchase": "Confirmée",
         "assigned": "Prêt", "waiting": "En attente", "confirmed": "Confirmé",
     },
+    "move_type": {
+        "out_invoice": "Facture client", "out_refund": "Avoir client",
+        "in_invoice": "Facture fournisseur", "in_refund": "Avoir fournisseur", "entry": "Pièce comptable",
+    },
     "payment_state": {
         "not_paid": "Non payée", "paid": "Payée", "partial": "Partiellement payée",
         "in_payment": "En cours de paiement", "reversed": "Extournée",
@@ -387,7 +391,11 @@ VALEURS_DES_ETATS: dict[str, dict[str, str]] = {
 }
 
 _LISTE_MAX = 10
-_CHAMPS_TECHNIQUES = {"__last_update", "write_uid", "create_uid", "message_ids", "activity_ids"}
+_CHAMPS_TECHNIQUES = {
+    "__last_update", "write_uid", "create_uid", "message_ids", "activity_ids",
+    # Compteurs internes d'Odoo (vu sur l'essai : « customer_rank : 0 »).
+    "customer_rank", "supplier_rank",
+}
 
 
 def _inerte(texte: str) -> str:
@@ -412,7 +420,12 @@ def _valeur(cle: str, valeur: Any) -> str | None:
         return f"{valeur:,.2f}".replace(",", " ").replace(".", ",")
     if isinstance(valeur, str):
         traduit = VALEURS_DES_ETATS.get(cle, {}).get(valeur)
-        return traduit or _inerte(valeur)
+        if traduit:
+            return traduit
+        if (date := re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?(?::\d{2})?", valeur)):
+            annee, mois, jour, heure = date.groups()
+            return f"{jour}/{mois}/{annee}" + (f" {heure}" if heure else "")
+        return _inerte(valeur)
     return _inerte(str(valeur))
 
 
@@ -444,7 +457,10 @@ def _lignes_de_fiche(fiche: dict[str, Any]) -> list[str]:
 def _resume_de_fiche(fiche: dict[str, Any]) -> str:
     nom = _nom_de_fiche(fiche) or (f"n° {fiche['id']}" if "id" in fiche else "Fiche")
     autres = []
-    for cle in fiche:
+    # Les champs qui disent le plus d'une fiche passent devant les autres.
+    priorite = ("partner_id", "amount_total", "payment_state", "state", "invoice_date", "date_order",
+                "date", "start", "city", "email", "phone")
+    for cle in sorted(fiche, key=lambda c: priorite.index(c) if c in priorite else len(priorite)):
         if cle in _CHAMPS_DE_NOM or cle == "id" or cle.startswith("_") or cle in _CHAMPS_TECHNIQUES:
             continue
         if (texte := _valeur(cle, fiche[cle])) is not None:
@@ -486,7 +502,8 @@ def presenter_resultat(outil: str, resultat: Any) -> str | None:
     if outil != "search_records" or not isinstance(donnees.get("records"), list):
         return None
     fiches = [f for f in donnees["records"] if isinstance(f, dict)]
-    total = donnees.get("total") if isinstance(donnees.get("total"), int) else len(fiches)
+    brut_total = donnees.get("total")
+    total = brut_total if isinstance(brut_total, int) else len(fiches)
     if not fiches:
         return f"Aucune fiche trouvée dans Odoo ({pluriel})."
     if len(fiches) == 1 and total == 1:

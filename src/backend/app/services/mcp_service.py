@@ -261,7 +261,7 @@ def _odoo_lecture_seule(server: MCPServer) -> bool:
     except Exception:
         # Illisible : on retient le plus prudent.
         return True
-    return est_lecture_seule(valeur)
+    return bool(est_lecture_seule(valeur))
 
 
 def _odoo_sans_module(env: dict[str, str]) -> bool:

@@ -259,6 +259,20 @@ def test_plusieurs_fiches_font_une_liste_courte():
     assert len(lignes) == 11
 
 
+def test_les_factures_de_l_essai_se_lisent_en_francais():
+    # Réponse de l'essai réel du lot (charles.essai, trois factures d'Acme).
+    factures = {"records": [{"id": 4, "name": "RFAC/2026/00004", "move_type": "out_refund",
+                             "partner_id": [9, "Acme Corporation"], "invoice_date": "2026-12-06",
+                             "amount_total": 120.0, "payment_state": "not_paid", "customer_rank": 0}],
+                "total": 3, "model": "account.move"}
+    texte = mcp_odoo.presenter_resultat("search_records", _mcp(factures))
+    assert texte.split("\n")[1] == "- RFAC/2026/00004 · Acme Corporation · 120,00 · Non payée"
+    une = mcp_odoo.presenter_resultat("search_records", _mcp({**factures, "total": 1}))
+    assert "- Type : Avoir client" not in une  # move_type n'a pas de libellé : son nom reste
+    assert "- move\\_type : Avoir client" in une and "- Date de facture : 06/12/2026" in une
+    assert "customer" not in une
+
+
 def test_un_get_record_et_un_champ_inconnu_garde_son_nom():
     texte = mcp_odoo.presenter_resultat(
         "get_record", _mcp({"record": {"id": 5, "name": "Devis", "x_chantier": "Moreau"}, "model": "sale.order"}))
