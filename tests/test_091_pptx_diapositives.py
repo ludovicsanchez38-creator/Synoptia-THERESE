@@ -239,3 +239,100 @@ async def test_la_carte_du_powerpoint_porte_le_plan_vu(db_session):
     assert cartes, brut[-800:]
     contenu = cartes[0]["confirmation"]["arguments"]["content"]
     assert "Les races élevées" in contenu and "Mato Grosso" in contenu, contenu
+
+
+# --- Mise en page : trait sous le titre, texte ajusté ---------------------------
+
+_POUCE = 914400
+
+
+def _formes_de_contenu(diapo):
+    """(boîte de titre, trait, boîte des puces) d'une diapositive de contenu."""
+    boites = [f for f in diapo.shapes if f.has_text_frame and f.text_frame.text.strip()]
+    trait = next(f for f in diapo.shapes if f.height < 0.1 * _POUCE)
+    return boites[0], trait, boites[1]
+
+
+def _taille(cadre) -> float:
+    tailles = [r.font.size.pt for p in cadre.paragraphs for r in p.runs if r.font.size]
+    tailles += [p.font.size.pt for p in cadre.paragraphs if p.font.size]
+    return max(tailles)
+
+
+def _hauteur_estimee_pt(cadre, largeur_pt: float) -> float:
+    """Estimation indépendante, moins prudente que le générateur :
+    chasse moyenne 0,5 em, interligne 1,2, espace avant compté."""
+    total = 0.0
+    for p in cadre.paragraphs:
+        taille = p.font.size.pt
+        par_ligne = max(1, int(largeur_pt / (taille * 0.5)))
+        total += max(1, -(-len(p.text) // par_ligne)) * taille * 1.2
+        total += p.space_before.pt if p.space_before is not None else 0
+    return total
+
+
+@pytest.mark.asyncio
+async def test_le_trait_est_sous_le_titre_de_deux_lignes(tmp_path: Path):
+    titre = (
+        "Le Brésil, premier troupeau du monde et premier exportateur "
+        "de viande bovine de la planète"
+    )
+    skill = PptxSkill(output_dir=tmp_path)
+    result = await skill.execute(_params("Élevage", f"## {titre}\n- A\n- B\n\n---\n\n## Suite\n- C"))
+    diapo = Presentation(str(result.file_path)).slides[1]
+    boite, trait, corps = _formes_de_contenu(diapo)
+    assert boite.text_frame.text == titre
+    assert boite.text_frame.word_wrap is True
+    taille = _taille(boite.text_frame)
+    assert boite.height >= 2 * taille * 1.2 * 12700, "la boîte doit loger deux lignes"
+    assert trait.top >= boite.top + boite.height, "le trait barre le titre"
+    assert corps.top >= trait.top + trait.height
+
+
+@pytest.mark.asyncio
+async def test_un_titre_court_garde_sa_taille_et_son_trait(tmp_path: Path):
+    skill = PptxSkill(output_dir=tmp_path)
+    result = await skill.execute(_params("Élevage", "## Contexte\n- A\n\n---\n\n## Enjeux\n- B"))
+    boite, trait, _ = _formes_de_contenu(Presentation(str(result.file_path)).slides[1])
+    assert _taille(boite.text_frame) == 36
+    assert trait.top == int(1.4 * _POUCE)
+    assert trait.top >= boite.top + boite.height
+
+
+@pytest.mark.asyncio
+async def test_un_texte_long_est_ajuste_sans_deborder(tmp_path: Path):
+    points = [
+        f"Point {i} : le Mato Grosso, le Goiás et le Pará concentrent l'essentiel "
+        "des troupeaux, avec des fermes de plusieurs milliers d'hectares et une "
+        "traçabilité encore inégale selon les États"
+        for i in range(1, 7)
+    ]
+    skill = PptxSkill(output_dir=tmp_path)
+    contenu = "## Régions\n" + "\n".join(f"- {p}" for p in points) + "\n\n---\n\n## Fin\n- Z"
+    result = await skill.execute(_params("Élevage", contenu))
+    prs = Presentation(str(result.file_path))
+    tout = "\n".join(t for d in _textes(prs) for t in d)
+    for point in points:
+        assert point in tout, "aucun texte coupé"
+    for diapo in list(prs.slides)[1:-1]:
+        _, _, corps = _formes_de_contenu(diapo)
+        assert corps.top + corps.height <= prs.slide_height
+        largeur_pt = (corps.width - corps.text_frame.margin_left - corps.text_frame.margin_right) / 12700
+        assert _hauteur_estimee_pt(corps.text_frame, largeur_pt) <= corps.height / 12700, (
+            "le texte déborde de sa boîte"
+        )
+    assert _taille(_formes_de_contenu(prs.slides[1])[2].text_frame) < 24
+
+
+@pytest.mark.asyncio
+async def test_trop_de_texte_pour_une_diapositive_ouvre_une_suite(tmp_path: Path):
+    phrase = "Une phrase longue sur l'élevage extensif dans le Cerrado brésilien. " * 5
+    points = [f"{i}. {phrase}" for i in range(1, 7)]
+    skill = PptxSkill(output_dir=tmp_path)
+    contenu = "## Cerrado\n" + "\n".join(f"- {p}" for p in points) + "\n\n---\n\n## Fin\n- Z"
+    result = await skill.execute(_params("Élevage", contenu))
+    prs = Presentation(str(result.file_path))
+    titres = [d[0] for d in _textes(prs)[1:-1]]
+    assert titres[0] == "Cerrado" and "Cerrado (suite)" in titres, titres
+    tout = "\n".join(t for d in _textes(prs) for t in d)
+    assert all(p.strip() in tout for p in points)

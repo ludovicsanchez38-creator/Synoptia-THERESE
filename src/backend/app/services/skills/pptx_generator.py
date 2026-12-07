@@ -6,6 +6,7 @@ Approche code-execution avec fallback parser legacy.
 """
 
 import logging
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.code_executor import CodeGenSkill, LivrableInexploitable
 from pptx import Presentation
 from pptx.dml.color import RGBColor
-from pptx.enum.text import PP_ALIGN
+from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Inches, Pt
 
 logger = logging.getLogger(__name__)
@@ -161,6 +162,90 @@ def _separer_titre(
                 sous_titre = f"{premiere['title']} - {sous_titre}"
             return titre, sous_titre, slides[1:]
     return titre or "Présentation", None, slides
+
+
+# --- 0.91 : géométrie des diapositives de contenu -----------------------------
+# Testeurs du 06/12 : un titre de deux lignes passait sous le trait (boîte de
+# titre d'un pouce, trait à 1,4 pouce, dans la boîte), et six puces longues à
+# 24 pt débordaient en bas. La taille se calcule avant d'écrire : titre réduit
+# et trait descendu sous la boîte ; corps réduit jusqu'à 16 pt, puis découpé en
+# « (suite) ». Estimation prudente (chasse 0,55 em pour le corps, 0,6 em pour
+# le titre en gras) : la police réelle peut manquer sur le poste et être
+# remplacée par une plus large.
+_LARGEUR_UTILE_PT = (11.833 - 0.2) * 72
+_HAUT_DU_TITRE_IN = 0.5
+_HAUTEUR_DIAPO_IN = 7.5
+_MARGE_BAS_IN = 0.45
+_ECART_TRAIT_CORPS_IN = 0.4
+_TAILLES_DU_TITRE = ((36, 1), (30, 2), (26, 2), (22, 3))
+_TAILLES_DU_CORPS = (24, 22, 20, 18, 16)
+_TAILLE_MINIMUM_DU_CORPS = 14
+
+
+def _lignes(texte: str, taille: float, chasse: float) -> int:
+    par_ligne = max(1, int(_LARGEUR_UTILE_PT / (taille * chasse)))
+    return sum(max(1, math.ceil(len(morceau) / par_ligne)) for morceau in texte.split("\n"))
+
+
+def _espace_avant(taille: int) -> int:
+    return round(taille * 2 / 3)
+
+
+def _mise_en_page_du_titre(titre: str) -> tuple[int, float, float]:
+    """(taille en points, hauteur de la boîte, haut du trait), en pouces.
+
+    Un titre qui tient sur une ligne garde 36 pt et son trait à 1,4 pouce.
+    """
+    taille, lignes = _TAILLES_DU_TITRE[-1][0], _lignes(titre, _TAILLES_DU_TITRE[-1][0], 0.6)
+    for candidate, maximum in _TAILLES_DU_TITRE:
+        lignes = _lignes(titre, candidate, 0.6)
+        taille = candidate
+        if lignes <= maximum:
+            break
+    if taille == 36:
+        return 36, 0.85, 1.4
+    hauteur = lignes * taille * 1.2 / 72 + 0.15
+    return taille, hauteur, _HAUT_DU_TITRE_IN + hauteur + 0.05
+
+
+def _hauteur_du_corps_pt(points: list[str], taille: int) -> float:
+    return sum(
+        _lignes(f"  {point}", taille, 0.55) * taille * 1.2 + _espace_avant(taille)
+        for point in points
+    ) + 0.1 * 72
+
+
+def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
+    taille_titre, hauteur_titre, haut_trait = _mise_en_page_du_titre(slide_data["title"])
+    haut_corps = haut_trait + _ECART_TRAIT_CORPS_IN
+    hauteur_corps = _HAUTEUR_DIAPO_IN - _MARGE_BAS_IN - haut_corps
+    taille_corps = next(
+        (
+            taille for taille in _TAILLES_DU_CORPS
+            if _hauteur_du_corps_pt(slide_data.get("points", []), taille) <= hauteur_corps * 72
+        ),
+        None,
+    )
+    return {
+        "taille_titre": taille_titre, "hauteur_titre": hauteur_titre,
+        "haut_trait": haut_trait, "haut_corps": haut_corps,
+        "hauteur_corps": hauteur_corps, "taille_corps": taille_corps,
+    }
+
+
+def _tenir_dans_les_diapositives(slide_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Découpe une diapositive trop chargée en « (suite) » plutôt que couper."""
+    points = slide_data.get("points", [])
+    if _geometrie(slide_data)["taille_corps"] is not None or len(points) < 2:
+        return [slide_data]
+    milieu = math.ceil(len(points) / 2)
+    return [
+        *_tenir_dans_les_diapositives({**slide_data, "points": points[:milieu]}),
+        *_tenir_dans_les_diapositives({
+            **slide_data, "title": _titre_de_suite(slide_data["title"]),
+            "points": points[milieu:],
+        }),
+    ]
 
 
 class PptxSkill(CodeGenSkill):
@@ -346,7 +431,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         for slide_data in slides_content:
             if not slide_data["title"]:
                 slide_data = {**slide_data, "title": titre}
-            self._add_content_slide(prs, slide_data)
+            for morceau in _tenir_dans_les_diapositives(slide_data):
+                self._add_content_slide(prs, morceau)
 
         # Slide de fin
         self._add_end_slide(prs)
@@ -521,32 +607,42 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         # Fond sombre
         self._set_background(slide, SYNOPTIA_COLORS["background"])
 
-        # Titre
+        geometrie = _geometrie(slide_data)
+
+        # Titre (0.91 : boîte à la hauteur du titre, retour à la ligne)
         title_box = slide.shapes.add_textbox(
-            Inches(0.75), Inches(0.5), Inches(11.833), Inches(1)
+            Inches(0.75), Inches(_HAUT_DU_TITRE_IN), Inches(11.833),
+            Inches(geometrie["hauteur_titre"]),
         )
         title_frame = title_box.text_frame
+        title_frame.word_wrap = True
+        title_frame.auto_size = MSO_AUTO_SIZE.NONE
         _ecrire_texte_formate(title_frame.paragraphs[0], slide_data["title"])
         title_frame.paragraphs[0].font.name = "Outfit"
-        title_frame.paragraphs[0].font.size = Pt(36)
+        title_frame.paragraphs[0].font.size = Pt(geometrie["taille_titre"])
         title_frame.paragraphs[0].font.bold = True
         title_frame.paragraphs[0].font.color.rgb = SYNOPTIA_COLORS["text"]
 
-        # Barre accent sous le titre
+        # Barre accent sous le titre (0.91 : sous la boîte, jamais dedans)
         accent_bar = slide.shapes.add_shape(
             1,  # Rectangle
-            Inches(0.75), Inches(1.4), Inches(2), Inches(0.05)
+            Inches(0.75), Inches(geometrie["haut_trait"]), Inches(2), Inches(0.05)
         )
         accent_bar.fill.solid()
         accent_bar.fill.fore_color.rgb = SYNOPTIA_COLORS["accent_cyan"]
         accent_bar.line.fill.background()
 
-        # Points
+        # Points (0.91 : taille calculée pour tenir dans la boîte. Pas de
+        # consigne d'ajustement automatique : LibreOffice la rejoue en plus
+        # et réduit le texte bien au-delà du nécessaire, vu au rendu.)
         content_box = slide.shapes.add_textbox(
-            Inches(0.75), Inches(1.8), Inches(11.833), Inches(5)
+            Inches(0.75), Inches(geometrie["haut_corps"]), Inches(11.833),
+            Inches(geometrie["hauteur_corps"]),
         )
         content_frame = content_box.text_frame
         content_frame.word_wrap = True
+        content_frame.auto_size = MSO_AUTO_SIZE.NONE
+        taille = geometrie["taille_corps"] or _TAILLE_MINIMUM_DU_CORPS
 
         for i, point in enumerate(slide_data.get("points", [])):
             if i == 0:
@@ -557,9 +653,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
             # Bullet avec accent
             _ecrire_texte_formate(p, f"  {point}")
             p.font.name = "Inter"
-            p.font.size = Pt(24)
+            p.font.size = Pt(taille)
             p.font.color.rgb = SYNOPTIA_COLORS["text"]
-            p.space_before = Pt(16)
+            p.space_before = Pt(_espace_avant(taille))
             p.level = 0
 
     def _add_end_slide(self, prs: Presentation) -> None:
