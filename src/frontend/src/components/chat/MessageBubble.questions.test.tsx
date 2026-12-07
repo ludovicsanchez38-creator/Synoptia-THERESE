@@ -1,5 +1,5 @@
 /** 17 octies (0.91) : un bloc ```questions devient une carte ; sans bloc, rien ne change. */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useChatStore } from '../../stores/chatStore';
 import { EVENEMENT_REPONDRE_QUESTIONS } from '../../lib/questionsTherese';
@@ -51,4 +51,12 @@ it('pendant le flux, le bloc en cours d’écriture ne s’affiche pas en JSON b
   render(<MessageBubble message={message} />);
   expect(screen.getByText('Il me faut une précision.')).toBeInTheDocument();
   expect(screen.queryByText(/intitule/)).toBeNull();
+});
+
+it('le bouton Copier rend les questions en texte lisible, jamais le JSON du bloc', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  render(<MessageBubble message={messageAssistant(BLOC)} />);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /copier/i })); });
+  expect(writeText).toHaveBeenCalledWith('Il me faut une précision.\n\n- Quel format ? (Word, PowerPoint, Excel)');
 });

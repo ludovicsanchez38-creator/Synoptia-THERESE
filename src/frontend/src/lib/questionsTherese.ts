@@ -121,3 +121,14 @@ export function masquerBlocQuestionsEnCours(contenu: string): string {
   const debut = contenu.indexOf('```questions');
   return debut < 0 ? contenu : contenu.slice(0, debut).trimEnd();
 }
+
+/**
+ * Copie et export : les questions en texte lisible, jamais le JSON du bloc.
+ * Même rendu côté moteur (`app/services/questions_cliquables.py`).
+ */
+export function questionsEnTexte(contenu: string): string {
+  const extrait = extraireQuestions(contenu);
+  if (!extrait) return contenu;
+  const lignes = extrait.questions.map((q) => (q.choix.length ? `- ${q.intitule} (${q.choix.join(', ')})` : `- ${q.intitule}`));
+  return [extrait.texte, lignes.join('\n')].filter(Boolean).join('\n\n');
+}

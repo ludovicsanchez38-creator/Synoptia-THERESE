@@ -91,7 +91,7 @@ import { messageVariants } from '../../lib/animations';
 import { estModeleOllamaCloud } from '../../lib/ollamaCloud';
 import type { Message } from '../../stores/chatStore';
 import { useChatStore } from '../../stores/chatStore';
-import { extraireQuestions, masquerBlocQuestionsEnCours, repondreAuxQuestions } from '../../lib/questionsTherese';
+import { extraireQuestions, masquerBlocQuestionsEnCours, questionsEnTexte, repondreAuxQuestions } from '../../lib/questionsTherese';
 import { CarteQuestions } from './CarteQuestions';
 import { useStatusStore } from '../../stores/statusStore';
 
@@ -239,7 +239,8 @@ export const MessageBubble = memo(function MessageBubble({
         await navigator.clipboard.writeText(message.content);
       }
     } else {
-      await navigator.clipboard.writeText(message.content);
+      // 17 octies : les questions de Thérèse se copient en texte lisible.
+      await navigator.clipboard.writeText(questionsEnTexte(message.content));
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);

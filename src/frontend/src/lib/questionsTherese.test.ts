@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extraireQuestions, formaterReponses, masquerBlocQuestionsEnCours } from './questionsTherese';
+import { extraireQuestions, formaterReponses, masquerBlocQuestionsEnCours, questionsEnTexte } from './questionsTherese';
 
 // 17 octies (0.91) : Thérèse pose ses questions dans un bloc ```questions
 // (JSON) ; l'interface en fait une carte à boutons. Sans bloc valide, rien ne
@@ -91,5 +91,24 @@ describe('masquerBlocQuestionsEnCours', () => {
 
   it('sans bloc, le texte en cours reste intact', () => {
     expect(masquerBlocQuestionsEnCours('Voici ```python\nprint(1)')).toBe('Voici ```python\nprint(1)');
+  });
+});
+
+describe('questionsEnTexte (copie et export)', () => {
+  it('rend les questions en texte lisible, jamais le JSON brut', () => {
+    expect(questionsEnTexte(BLOC)).toBe([
+      'Pour préparer ton document, il me faut trois précisions.',
+      '',
+      'Tu peux aussi répondre librement.',
+      '',
+      '- Quel format ? (Word, PowerPoint, Excel)',
+      '- Quel titre ?',
+      '- Quelles parties ? (Contexte, Chiffres, Conclusion)',
+    ].join('\n'));
+  });
+
+  it('sans bloc valide, le texte est rendu tel quel', () => {
+    expect(questionsEnTexte('Bonjour')).toBe('Bonjour');
+    expect(questionsEnTexte('```questions\n{pas du json}\n```')).toBe('```questions\n{pas du json}\n```');
   });
 });
