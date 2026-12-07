@@ -1385,7 +1385,7 @@ async def set_working_directory(
 
     Validates that the path exists and is a directory.
     """
-    from app.services.path_security import refuse_comme_dossier_de_travail
+    from app.services.path_security import dossier_de_cles, refuse_comme_dossier_de_travail
 
     if not (request.path or "").strip():
         raise HTTPException(status_code=400, detail="Indique un chemin de dossier.")
@@ -1414,6 +1414,10 @@ async def set_working_directory(
     resolu = path.resolve()
     refus = "Choisis un dossier de travail dédié (par exemple un sous-dossier de ton dossier personnel) : ni la racine du disque, ni un dossier système, ni ton dossier personnel entier."
     if refuse_comme_dossier_de_travail(resolu):
+        # 0.91 (lot cartes) : ~/.ssh refusé avec sa raison, en mots simples.
+        if dossier_de_cles(resolu):
+            from app.services.dossiers_du_chat import REFUS_DOSSIER_DE_CLES
+            refus = REFUS_DOSSIER_DE_CLES
         raise HTTPException(status_code=400, detail=refus)
 
     avertissement = await run_in_threadpool(_avertissement_facturation, resolu)

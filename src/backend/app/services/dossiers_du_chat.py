@@ -13,7 +13,11 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.models.entities import Preference
-from app.services.path_security import refuse_comme_dossier_de_travail, validate_file_path
+from app.services.path_security import (
+    dossier_de_cles,
+    refuse_comme_dossier_de_travail,
+    validate_file_path,
+)
 from app.services.tool_confirmations import (
     AUTORISER_DOSSIER,
     CREER_DOSSIER,
@@ -192,15 +196,16 @@ DEMANDE_NOM = "Quel nom veux-tu donner au dossier ?"
 _DEMANDE_DOSSIER = re.compile(
     r"^(?:est[- ]ce\s+que\s+)?(?:"
     r"(?:(?:tu\s+(?:peux|pourrais)|peux[- ]tu|pourrais[- ]tu|vous\s+(?:pouvez|pourriez)"
-    r"|pouvez[- ]vous|pourriez[- ]vous)\s+(?:me\s+)?)?"
-    r"(?:cr[ée]{2}[rz]?(?:[- ]moi)?\s+(?:(?:un|le)\s+)?|(?:fais|faire|faites)(?:[- ]moi)?\s+un\s+)"
+    r"|pouvez[- ]vous|pourriez[- ]vous|merci\s+de)\s+(?:me\s+|m['’]\s*)?)?"
+    r"(?:cr[ée]{2}[rz]?(?:[- ]moi)?\s+(?:(?:un|le)\s+)?|(?:fais|faire|faites)(?:[- ]moi)?\s+un\s+"
+    r"|(?:ouvre|ouvrir|ouvrez)(?:[- ]moi)?\s+un\s+|pr[ée]pare[rz]?(?:[- ]moi)?\s+un\s+(?=nouveau\s))"
     r"|(?:tu|vous)\s+me\s+(?:fais|faites|cr[ée]{2}[sz]?)\s+un\s+"
     r"|(?:il\s+me\s+(?:faut|faudrait)|j['’]\s*(?:ai|aurais)\s+besoin\s+d['’]\s*"
     r"|je\s+(?:voudrais|veux|souhaite|souhaiterais))\s*un\s+"
-    r")(?:nouveau\s+)?dossier(?:\s+(?P<nom>.+?))?\s+"
+    r")(?:nouveau\s+)?dossier(?:[\s,:;]+(?P<nom>.+?))?[\s,;:]+"
     r"(?P<lieu>sur\s+(?:mon|le)\s+bureau|dans\s+(?:(?:mes|les)\s+)?documents"
     r"|ici|dans\s+ce\s+(?:r[ée]pertoire|dossier))"
-    r"(?:[\s,]+(?:stp|svp|s['’]il\s+(?:te|vous)\s+pla[iî]t|merci))?[ .?!]*$",
+    r"(?:[\s,]+(?:stp|svp|s['’]il\s+(?:te|vous)\s+pla[iî]t|merci(?:\s+(?:beaucoup|bien))?))?[ .?!]*$",
     re.IGNORECASE,
 )
 # Ce qui précède le nom dans la phrase n'en fait pas partie : « pour le
@@ -214,17 +219,42 @@ _AVANT_LE_NOM = re.compile(
 # Un « dossier » en Word, en PDF ou « sur » un sujet est un document à
 # rédiger : le doute va au modèle, jamais à une carte de création.
 _DOSSIER_DOCUMENT = re.compile(
-    r"(?:^|\s)sur\s|\b(?:presse|candidature|word|excel|pdf|powerpoint|docx|xlsx|pptx|document|r[ée]sum[ée]|synth[èe]se|pr[ée]sentation)\b",
+    r"(?:^|\s)sur\s|\b(?:presse|candidature|word|excel|pdf|powerpoint|docx|xlsx|pptx|document|r[ée]sum[ée]|synth[èe]se|pr[ée]sentation|existant)\b",
     re.IGNORECASE,
 )
+
+
+# 0.91 (lot cartes, persona Hélène) : « chantier Blanc, sur le bureau » créait
+# « chantier Blanc, ». Le nom perd la ponctuation de fin de phrase, les
+# guillemets qui l'entourent et un mot de liaison ou de politesse final ;
+# un « et » au milieu (« Martin et Fils ») reste.
+_FIN_DU_NOM = re.compile(
+    r"(?:[\s,;:.!?…]+|\s+(?:et|ou|puis|donc|alors|aussi|là|stp|svp|s['’]il\s+(?:te|vous)\s+pla[iî]t"
+    r"|merci(?:\s+(?:beaucoup|bien))?))+$",
+    re.IGNORECASE,
+)
+_GUILLEMETS = {"«": "»", '"': '"', "“": "”", "'": "'", "‘": "’", "„": "“"}
+
+
+def nettoyer_nom(nom: str) -> str:
+    """Le nom tel qu'une personne le lirait sur son disque."""
+    precedent = None
+    while nom != precedent:
+        precedent = nom
+        nom = _FIN_DU_NOM.sub("", nom.strip(" \t,;:")).strip()
+        if len(nom) >= 2 and _GUILLEMETS.get(nom[0]) == nom[-1]:
+            nom = nom[1:-1].strip()
+    return nom
 
 
 def nom_propose(texte: str | None) -> str | None:
     """Le nom que la personne attend, tiré de sa phrase (affiché sur la carte)."""
     if not texte:
         return None
-    nom = _AVANT_LE_NOM.sub("", texte.strip(), count=1).strip()
-    if nom and nom != texte.strip() and nom[0].islower():
+    nom = nettoyer_nom(_AVANT_LE_NOM.sub("", nettoyer_nom(texte), count=1))
+    premier = nom.split()[0] if nom else ""
+    # « chantier Rossi » devient « Chantier Rossi » ; « iPhone » reste tel quel.
+    if premier[:1].isalpha() and premier[:1].islower() and premier == premier.lower():
         nom = nom[0].upper() + nom[1:]
     return nom or None
 # 0.91 (point 17 quinquies) : « Appelle-le Clients 2027 » ou « Clients 2027 »
@@ -252,7 +282,7 @@ def demande_de_dossier(
         return lieu, nom_propose(demande["nom"])
     if lieu_en_attente in ("bureau", "documents", "ici") and "?" not in texte and not _PAS_UN_NOM.fullmatch(texte):
         reponse = _NOM_EN_REPONSE.fullmatch(texte)
-        nom = reponse["nom"].strip() if reponse else ""
+        nom = nettoyer_nom(reponse["nom"]) if reponse else ""
         if reponse is not None and nom and len(nom) <= 120 and (reponse["annonce"] or len(nom.split()) <= 6):
             return lieu_en_attente, nom
     return None
@@ -315,6 +345,23 @@ REFUS_DOSSIER_DE_TRAVAIL = (
     "ni ton dossier personnel entier. Ouvre dans le volet Fichiers un de ses sous-dossiers "
     "(le Bureau, Documents ou un dossier de projet), puis redemande."
 )
+# 0.91 (lot cartes, persona Hélène) : le refus de ~/.ssh disait seulement
+# « ni la racine du disque, ni un dossier système… ». Il dit pourquoi.
+REFUS_DOSSIER_DE_CLES = (
+    "Ce dossier contient tes clés d’accès (connexions sécurisées, comptes en ligne) : "
+    "THÉRÈSE n’y travaille pas. Choisis plutôt un dossier de projet, par exemple "
+    "dans Documents ou sur le Bureau."
+)
+
+
+def refus_du_dossier(chemin: Path) -> str:
+    """La phrase de refus d'un dossier de travail, avec sa raison quand elle est connue."""
+    try:
+        return REFUS_DOSSIER_DE_CLES if dossier_de_cles(chemin.resolve()) else REFUS_DOSSIER_DE_TRAVAIL
+    except (OSError, RuntimeError, ValueError):
+        return REFUS_DOSSIER_DE_TRAVAIL
+
+
 NON_A_L_OUVERTURE = "Rien n’a changé : THÉRÈSE n’a pas accès à ce dossier et aucun dossier n’a été créé."
 _LIEU_DANS_LA_PHRASE = {"bureau": "sur le bureau", "documents": "dans Documents", "ici": "ici"}
 
@@ -362,7 +409,7 @@ async def preparer_ici(
 
     ouvert, autorise = await run_in_threadpool(examiner)
     if ouvert is None:
-        return REFUS_DOSSIER_DE_TRAVAIL, None
+        return refus_du_dossier(Path(repertoire_ouvert)), None
     nom: str | None = None
     try:
         if texte_du_nom:
