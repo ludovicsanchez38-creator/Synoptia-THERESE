@@ -124,10 +124,16 @@ _SONDES: dict[str, tuple[str, str]] = {
         "https://generativelanguage.googleapis.com/v1beta/models",
         "x-goog-api-key",
     ),
-    # 0.91 (point 17 quindecies) : l'exemple de Ludo. Même liste que le
-    # sélecteur du chat (routers/config.py), alias syn: compris ; ses modèles
+}
+
+#: 0.91 (point 17 quindecies) : les listes PUBLIQUES, lues par la sonde de
+#: dérive seule, sans clé. Hors de `_SONDES`, que `verification_cle` partage :
+#: une liste publique répond 200 à n'importe qui et ne prouve rien sur une
+#: clé (la clé Synthetic doit rester « non_verifiable »).
+_LISTES_PUBLIQUES: dict[str, str] = {
+    # L'exemple de Ludo, même liste que le sélecteur du chat ; ses modèles
     # tournent, un modèle choisi au Board puis retiré doit s'annoncer.
-    "synthetic": ("https://api.synthetic.new/openai/v1/models", "bearer"),
+    "synthetic": "https://api.synthetic.new/openai/v1/models",
 }
 
 
@@ -161,12 +167,18 @@ def _ids_de_la_reponse(fournisseur: str, corps: dict[str, Any]) -> set[str]:
 
 
 async def _sonder_un(fournisseur: str, cle: str, client: Any) -> None:
-    url, mode = _SONDES[fournisseur]
+    if fournisseur in _LISTES_PUBLIQUES:
+        url, mode = _LISTES_PUBLIQUES[fournisseur], "public"
+    else:
+        url, mode = _SONDES[fournisseur]
     try:
         # Panel 0.48 : les endpoints paginent (Anthropic limit défaut 20,
         # Gemini pageSize défaut 50) - sans page large, un frontier présent
         # mais hors première page serait déclaré en dérive à tort.
-        if mode == "bearer":
+        if mode == "public":
+            # Liste publique : la clé ne part pas.
+            reponse = await client.get(url, timeout=5.0)
+        elif mode == "bearer":
             reponse = await client.get(
                 url, headers={"Authorization": f"Bearer {cle}"}, timeout=5.0
             )
@@ -220,7 +232,7 @@ async def sonder_catalogue(client: Any = None) -> None:
             return
         cibles = {
             nom: cle
-            for nom in _SONDES
+            for nom in (*_SONDES, *_LISTES_PUBLIQUES)
             if (cle := _cle_configuree(nom))
         }
         # La date se pose même sans cible : re-tentative demain, pas en boucle.
