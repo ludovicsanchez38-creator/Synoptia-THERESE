@@ -372,17 +372,19 @@ Dans le **Catalogue des connecteurs**, retrouve aussi les préréglages MCP. La 
 
 Pendant l’installation au clavier, le focus reste sur la carte. Après une installation ou une suppression confirmée, le focus revient au catalogue si tu es resté sur l’action. Tu peux continuer avec Tab.
 
-Les préréglages npm proposés dans le catalogue utilisent chacun une version précise. Le catalogue propose 14 préréglages dans 7 catégories.
+Les préréglages npm proposés dans le catalogue, et celui d’Odoo, utilisent chacun une version précise. Le catalogue propose 15 préréglages dans 7 catégories.
 
 | Catégorie | Préréglages |
 |-----------|-------------|
 | **Essentiels** | Filesystem, Fetch, Time |
 | **Productivité** | Todoist, Trello |
 | **Recherche** | Brave Search, Perplexity |
-| **CRM et ventes** | HubSpot CRM, Pipedrive |
+| **CRM et ventes** | HubSpot CRM, Pipedrive, Odoo |
 | **Finance** | Stripe |
 | **Communication** | WhatsApp Business |
 | **Avancé** | Sequential Thinking, Slack, Playwright |
+
+**Odoo** branche ton Odoo par le serveur `mcp-server-odoo`, lancé par uv (à installer sur ton poste, il fournit `uvx`). Côté Odoo, en version 16 ou plus, ton administrateur installe d’abord le module **MCP Server**, y active les données que THÉRÈSE pourra voir et ajoute l’utilisateur de la clé au groupe **MCP User**. THÉRÈSE te demande ensuite trois réglages : l’adresse de ton Odoo, le nom de la base et une clé API créée sur la fiche de cet utilisateur (sur Odoo 20, avec la portée « rpc »). Elle agit avec les droits de cet utilisateur, dans la limite de ce que le module autorise, et te demande ton accord avant chaque appel. Si Odoo refuse la connexion au démarrage, la fiche du connecteur dit quoi vérifier.
 
 **Comment tester** :
 1. Ouvre **Paramètres > Connecteurs > Catalogue des connecteurs**.

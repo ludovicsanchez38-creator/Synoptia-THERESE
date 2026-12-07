@@ -205,3 +205,20 @@ async def test_le_mode_sans_module_se_regle_par_l_ajout_manuel(
     assert decrypt_value(serveur.env["ODOO_YOLO"]) == "read"
     assert decrypt_value(serveur.env["ODOO_USER"]) == "compta@exemple.fr"
 
+
+def test_le_guide_presente_le_prereglage_odoo():
+    """Le guide d'utilisation dit le prérequis côté Odoo, les trois réglages
+    et la carte à chaque appel ; il compte les préréglages du catalogue."""
+    from pathlib import Path
+
+    from app.routers.mcp import PRESET_SERVERS
+
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "USER_GUIDE_ALPHA.md").read_text(
+        encoding="utf-8"
+    )
+    section = guide.split("### 10. Connecteurs", 1)[1].split("\n### ", 1)[0]
+    assert f"Le catalogue propose {len(PRESET_SERVERS)} préréglages" in section
+    assert "HubSpot CRM, Pipedrive, Odoo" in section
+    for attendu in ("**MCP Server**", "**MCP User**", "16 ou plus", "nom de la base", "clé API",
+                    "ton accord avant chaque appel"):
+        assert attendu in section, attendu
