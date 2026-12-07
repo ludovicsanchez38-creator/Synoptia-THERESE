@@ -66,6 +66,7 @@ import {
 import { VoiceDictationButton } from './VoiceDictationButton';
 import { announceToScreenReader } from '../../lib/accessibility';
 import { TOUCHES_DICTEE_CHAT } from '../../lib/raccourcisAnnonces';
+import { EVENEMENT_REPONDRE_QUESTIONS } from '../../lib/questionsTherese';
 import { useAccessibilityStore } from '../../stores/accessibilityStore';
 import { Spinner } from '../ui/Spinner';
 import { DossierProjetChat, type AccordDossier } from './DossierProjetChat';
@@ -1470,6 +1471,37 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       }, 0);
     }
   }, [initialPrompt, onInitialPromptConsumed]);
+
+  // 17 octies (0.91) : une réponse cliquée dans la carte des questions de
+  // Thérèse part comme un message tapé. Le texte passe par le champ puis par
+  // `sendMessage`, pour garder les mêmes gardes (modèle, accord, file).
+  const [envoiQuestions, setEnvoiQuestions] = useState<string | null>(null);
+  useEffect(() => {
+    const surReponse = (evenement: Event) => {
+      const texte = (evenement as CustomEvent<string>).detail;
+      if (typeof texte !== 'string' || !texte.trim()) return;
+      // Un brouillon en cours n'est jamais écrasé (B-1509) : la réponse ne
+      // part pas, la carte reste active, l'utilisateur est prévenu.
+      if ((textareaRef.current?.value ?? '').trim()) {
+        evenement.preventDefault();
+        useStatusStore.getState().addNotification({
+          type: 'info',
+          title: 'Brouillon en cours',
+          message: 'Envoie ou efface ton brouillon, puis clique de nouveau ta réponse.',
+        });
+        return;
+      }
+      setInput(texte);
+      setEnvoiQuestions(texte);
+    };
+    window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, surReponse as EventListener);
+    return () => window.removeEventListener(EVENEMENT_REPONDRE_QUESTIONS, surReponse as EventListener);
+  }, []);
+  useEffect(() => {
+    if (envoiQuestions === null || input !== envoiQuestions) return;
+    setEnvoiQuestions(null);
+    void sendMessageRef.current();
+  }, [envoiQuestions, input]);
 
   const conversationDossier = currentConversation();
   const projetDossier = conversationDossier?.memoryScope === 'project'
