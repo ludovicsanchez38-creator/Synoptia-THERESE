@@ -16,6 +16,7 @@ from app.models.schemas_mcp import (
     MCPToolCall,
     MCPToolResponse,
     ToolCallResultResponse,
+    verifier_noms_de_variables,
 )
 from app.services.mcp_service import MCPServerStatus, get_mcp_service
 from fastapi import APIRouter, HTTPException
@@ -725,6 +726,11 @@ async def install_preset(preset_id: str, env: dict[str, str] | None = None) -> M
     # 0.91 (Odoo) : un préréglage peut fixer une valeur par défaut
     # (`env_defaults`), qu'une valeur envoyée par l'écran remplace.
     env_vars = {**preset.get("env_defaults", {}), **(env or {})}
+    # Le corps est un dictionnaire libre : même règle de noms que l'ajout manuel.
+    try:
+        verifier_noms_de_variables(env_vars)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     if "env_required" in preset:
         for var in preset["env_required"]:
             # Une valeur vide ou faite d'espaces ne vaut pas réglage : le
