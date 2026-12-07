@@ -107,6 +107,7 @@ from app.services.tool_confirmations import (
     _base_tool_name,
     canoniser_arguments,
     canoniser_pour_connecteur,
+    cartes_du_fil,
     empreinte_action,
     en_attente_du_fil,
     pop_pending,
@@ -792,6 +793,24 @@ def borner_bloc_fichiers(
         retenus.append(contexte)
         total += len(contexte)
     return retenus, ecartes
+
+
+async def _contact_deja_present(
+    session: AsyncSession | None, arguments: dict[str, Any], conversation_id: str | None,
+) -> str | None:
+    """Réponse « déjà existant » si le contact demandé existe (0.91, lot cartes).
+    Toute erreur de lecture laisse la carte s'afficher : une carte de trop
+    reste sûre, une création non confirmée ne l'est pas."""
+    from app.services.memory_tools import contact_deja_present
+
+    try:
+        perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
+        return await contact_deja_present(
+            session, arguments, scope=perimetre, scope_id=perimetre_id, conversation_id=conversation_id,
+        )
+    except Exception:
+        logger.debug("Recherche du contact existant impossible : la carte reste proposée")
+        return None
 
 
 async def _perimetre_de_conversation(
@@ -4719,6 +4738,14 @@ async def _execute_tools_and_continue(
         # "Executing tool: send_email" laissait croire à un envoi réel alors que
         # l'action était seulement mise en attente.
         if requires_confirmation(tc.name):
+            # 0.91 (lot cartes, persona Hélène) : pas de carte pour un contact
+            # qui existe déjà (créé au tour précédent) ; le modèle le dit.
+            if tc.name == "create_contact" and (
+                deja := await _contact_deja_present(session, tc.arguments, conversation_id)
+            ):
+                tool_results.append(ToolResult(tool_call_id=tc.id, result=deja, is_error=False))
+                exec_records.append((tc.name, deja, False))
+                continue
             # Relecture 6, réserve 7 : pour un connecteur MCP, la carte et
             # l'appel partagent les mêmes arguments publics canonisés ; le
             # moteur n'ajoute ses clés internes qu'à la copie de la carte.
@@ -6350,6 +6377,14 @@ def _conversation_to_markdown(conversation: Conversation, messages: list[Message
         lines.append(questions_en_texte(contenu) if msg.role == "assistant" else contenu)
         lines.append("")
     return "\n".join(lines).strip() + "\n"
+
+
+@router.get("/conversations/{conversation_id}/confirmations")
+async def cartes_en_attente(conversation_id: str) -> dict[str, list[dict[str, Any]]]:
+    """0.91 (lot cartes, persona Camille) : les cartes encore sans réponse de ce
+    fil. L'écran les reprend au retour dans la conversation ; une carte perdue
+    au rechargement ne pouvait plus être validée sans redemander."""
+    return {"confirmations": cartes_du_fil(conversation_id)}
 
 
 @router.get("/conversations/{conversation_id}/export")

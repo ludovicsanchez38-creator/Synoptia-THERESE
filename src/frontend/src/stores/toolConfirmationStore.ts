@@ -76,3 +76,25 @@ export function useConfirmationsDeLaConversation() {
     state.pending.filter((confirmation) =>
       confirmation.conversationId === active)));
 }
+
+/**
+ * 0.91 (lot cartes, persona Camille) : la carte « générer le PowerPoint »
+ * annoncée par THÉRÈSE n'existait que dans la mémoire de l'écran ; après un
+ * rechargement ou un retour dans la conversation, elle avait disparu alors
+ * que le moteur l'attendait encore. Au retour dans un fil, l'écran reprend
+ * les cartes que le moteur garde en attente pour ce fil (une carte déjà
+ * affichée n'est pas doublée). Une lecture qui échoue ne retire rien.
+ */
+export async function reprendreLesCartesDuFil(
+  conversationId: string,
+  lire: (id: string) => Promise<Array<Omit<PendingConfirmation, 'conversationId'>>>,
+): Promise<void> {
+  let cartes: Array<Omit<PendingConfirmation, 'conversationId'>>;
+  try {
+    cartes = await lire(conversationId);
+  } catch {
+    return;
+  }
+  const { add } = useToolConfirmationStore.getState();
+  for (const carte of cartes) add({ ...carte, conversationId });
+}
