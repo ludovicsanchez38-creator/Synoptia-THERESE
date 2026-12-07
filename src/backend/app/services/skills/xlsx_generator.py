@@ -201,6 +201,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._recaler_formules(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
         self._formules_par_ligne(wb, poses)
+        self._formule_isolee_qui_lit_une_autre_ligne(wb, poses)
         self._formats_des_montants_et_des_dates(wb, poses)
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
@@ -711,6 +712,48 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     cell.value = modele.format(l=ligne)
                     cell.alignment = Alignment(horizontal='right', vertical='center')
 
+    def _formule_isolee_qui_lit_une_autre_ligne(self, wb: Any, poses: list["_Pose"]) -> None:
+        """La seule formule d'une colonne qui lit une autre ligne lit la sienne.
+
+        Essai du 08/12 (Mistral, notes de frais) : TVA du taxi `=D2*0.1` sur
+        la ligne 3, quand les cinq autres lignes lisent leur propre montant ;
+        12,00 € de TVA pour 45,00 € HT, annoncé « créé ». Excel appelle cela
+        une formule incohérente. Corrigé seulement si c'est certain : au moins
+        trois autres formules de la colonne, toutes sur leur seule ligne, et
+        une seule référence de la formule isolée qui vise une autre ligne de
+        données du même tableau, sans `$` ni nom d'onglet.
+        """
+        for feuille, _entete, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            donnees = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
+            for colonne in range(1, ws.max_column + 1):
+                formules = {
+                    ligne: str(ws.cell(row=ligne, column=colonne).value)
+                    for ligne in donnees
+                    if ws.cell(row=ligne, column=colonne).data_type == "f"
+                }
+                ailleurs = {
+                    ligne: [m for m in _CELLULE_SIMPLE.finditer(f) if int(m.group(2)) != ligne]
+                    for ligne, f in formules.items()
+                }
+                isolees = [ligne for ligne, refs in ailleurs.items() if refs]
+                if len(isolees) != 1 or len(formules) < 4:
+                    continue
+                ligne = isolees[0]
+                if len(ailleurs[ligne]) != 1 or "!" in formules[ligne]:
+                    continue
+                visee = ailleurs[ligne][0]
+                if int(visee.group(2)) not in donnees:
+                    continue
+                corrigee = (
+                    formules[ligne][: visee.start(2)] + str(ligne) + formules[ligne][visee.end(2):]
+                )
+                logger.info(
+                    "[xlsx-pro] repli : %s!%s%d %s lisait une autre ligne, corrigée en %s",
+                    feuille, get_column_letter(colonne), ligne, formules[ligne], corrigee,
+                )
+                ws.cell(row=ligne, column=colonne).value = corrigee
+
     def _formats_des_montants_et_des_dates(self, wb: Any, poses: list["_Pose"]) -> None:
         """Montant au format monétaire, résultat de date affiché en date.
 
@@ -959,6 +1002,9 @@ def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[i
             lignes.append(pose.ligne)
     return [(feuille, e[0], lignes) for (feuille, _), (e, lignes) in tableaux.items()]
 
+
+# Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
+_CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")
 
 _DIVISION = re.compile(
     rf"^=\s*(?:ROUND\(\s*)?\(?\s*{_REF}\s*\)?\s*/\s*\(?\s*{_REF}\s*\)?\s*(?:,\s*\d+\s*\))?\s*$",
