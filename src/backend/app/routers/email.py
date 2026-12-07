@@ -36,6 +36,7 @@ from app.models.schemas_email import (
     ClassifyEmailRequest,
     EmailAccountResponse,
     EmailAttachment,
+    GenerateNewEmailRequest,
     GenerateResponseRequest,
     ImapSetupRequest,
     ImapTestRequest,
@@ -2594,6 +2595,77 @@ async def generate_email_response(
     return {
         'message_id': message_id,
         'draft': str(response_text),
+        'ai_generation_id': generation_id,
+        'tone': request.tone,
+        'length': request.length,
+    }
+
+
+@router.post("/compose/generate")
+async def generate_new_email(
+    request: GenerateNewEmailRequest,
+    account_id: str | None = Query(None),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Rédige un nouveau mail (objet et corps) à partir d'une consigne.
+
+    0.91, point 17 septies (Ludo, 06/12) : depuis « Nouveau message », on dit
+    en une phrase ce qu'on veut écrire. Même moteur que la réponse assistée ;
+    rien n'est envoyé ici, le brouillon revient dans la fenêtre de rédaction.
+    """
+    from app.services.email_response_generator import (
+        GenerationImpossible,
+    )
+    from app.services.email_response_generator import (
+        generate_new_email as rediger_nouveau_mail,
+    )
+
+    consigne = (request.intent or "").strip()
+    if not consigne:
+        raise HTTPException(status_code=422, detail="Dis en une phrase ce que tu veux écrire.")
+
+    destinataires = [adresse for adresse in request.to if adresse and adresse.strip()]
+    contact_context = None
+    if len(destinataires) == 1:
+        try:
+            contact = await get_crm_contact_by_email(session, destinataires[0])
+            if contact:
+                tags_list = json.loads(contact.tags) if contact.tags else []
+                contact_context = f"""Contact CRM :
+- Nom : {contact.display_name or 'N/A'}
+- Entreprise : {contact.company or 'N/A'}
+- Email : {contact.email or 'N/A'}
+- Téléphone : {contact.phone or 'N/A'}
+- Tags : {', '.join(tags_list) if tags_list else 'N/A'}
+- Notes : {contact.notes or 'N/A'}"""
+        except Exception as e:
+            logger.warning(f"Failed to get CRM context for new email: {e}")
+
+    try:
+        objet, corps = await rediger_nouveau_mail(
+            intent=consigne,
+            tone=request.tone,
+            length=request.length,
+            recipients=destinataires,
+            subject=request.subject,
+            contact_context=contact_context,
+            session=session,
+        )
+    except GenerationImpossible as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+
+    from app.services.provenance_store import ajouter_generation
+    champs = getattr(corps, 'provenance', None)
+    generation_id = (
+        ajouter_generation(session, 'email', account_id or 'nouveau-mail', champs)
+        if isinstance(champs, dict) else None
+    )
+    if generation_id:
+        await session.commit()
+
+    return {
+        'subject': objet,
+        'body': str(corps),
         'ai_generation_id': generation_id,
         'tone': request.tone,
         'length': request.length,

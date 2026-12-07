@@ -155,6 +155,16 @@ class GenerateResponseRequest(BaseModel):
     intent: str | None = None
 
 
+class GenerateNewEmailRequest(BaseModel):
+    """Rédaction d'un nouveau mail par l'IA (0.91, point 17 septies)."""
+
+    intent: str
+    tone: str = "formal"  # formal | friendly | neutral
+    length: str = "medium"  # short | medium | detailed
+    to: list[str] = []
+    subject: str | None = None
+
+
 class UpdatePriorityRequest(BaseModel):
     """Update email priority request."""
 
