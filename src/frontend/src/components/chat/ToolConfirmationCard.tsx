@@ -125,7 +125,9 @@ function EmailDetails({ confirmation }: { confirmation: PendingConfirmation }) {
       {Object.entries(args)
         .filter(([key]) => !key.startsWith('_') && !CHAMPS_EMAIL_AFFICHES.has(key))
         .map(([key, raw]) => (
-          <Detail key={key} label={key}>{raw == null ? '' : typeof raw === 'string' ? raw : JSON.stringify(raw)}</Detail>
+          <Detail key={key} label={LIBELLES_DES_ARGUMENTS[key] ?? key}>
+            {raw == null ? '' : typeof raw === 'string' ? raw : typeof raw === 'boolean' ? (raw ? 'oui' : 'non') : JSON.stringify(raw)}
+          </Detail>
         ))}
     </dl>
   );
@@ -152,7 +154,7 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   contact_name: 'Contact',
   document_type: 'Type de document',
   currency: 'Devise',
-  tva_applicable: 'TVA applicable',
+  tva_applicable: 'TVA',
   lines: 'Lignes du brouillon',
   first_name: 'Prénom',
   last_name: 'Nom',
@@ -178,26 +180,103 @@ function estOutilDeConnecteur(toolName: string): boolean {
   return toolName.includes('__');
 }
 
+// 0.91 (lot phrases, Hélène) : une carte d'action native ne montre que des
+// mots. Plus d'identifiant (« Client : c75536a8-… »), de « true », de
+// « null » ni de code anglais (« high », « EUR ») : le nom du client vient
+// du moteur (`_contact_ecran`), les montants s'écrivent en euros.
+const VALEURS_EN_FRANCAIS: Record<string, Record<string, string>> = {
+  priority: { low: 'Basse', medium: 'Normale', normal: 'Normale', high: 'Haute', urgent: 'Urgente' },
+  document_type: { devis: 'Devis', facture: 'Facture', avoir: 'Avoir', quote: 'Devis', invoice: 'Facture' },
+  currency: { EUR: 'Euro (€)', CHF: 'Franc suisse (CHF)', USD: 'Dollar américain ($)', GBP: 'Livre sterling (£)', CAD: 'Dollar canadien ($ CA)' },
+  status: { todo: 'À faire', in_progress: 'En cours', done: 'Terminée', active: 'En cours', completed: 'Terminé', on_hold: 'En pause', cancelled: 'Annulé', archived: 'Archivé' },
+};
+
+function montant(valeur: unknown, devise: unknown): string {
+  const nombre = typeof valeur === 'number' ? valeur : Number(String(valeur ?? '').replace(',', '.'));
+  if (!Number.isFinite(nombre)) return String(valeur ?? '');
+  const code = typeof devise === 'string' && /^[A-Z]{3}$/.test(devise) ? devise : 'EUR';
+  try {
+    return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: code }).format(nombre);
+  } catch {
+    return `${nombre} ${code}`;
+  }
+}
+
+function tauxDeLigne(ligne: Record<string, unknown>): string {
+  return String(ligne.tva_rate ?? 20).replace('.', ',');
+}
+
+function lignesDuBrouillon(args: Record<string, unknown>): Record<string, unknown>[] {
+  return Array.isArray(args.lines)
+    ? args.lines.filter((l): l is Record<string, unknown> => !!l && typeof l === 'object') : [];
+}
+
+/** Une ligne de carte : [libellé, valeur], ou null quand rien d'utile n'est à lire. */
+function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>): [string, ReactNode] | null {
+  const libelle = LIBELLES_DES_ARGUMENTS[key] ?? key;
+  if (raw == null || raw === '') return null;
+  if (key === 'contact_id') {
+    // La tâche liée à un contact porte déjà son nom (contact_name).
+    if (typeof args.contact_name === 'string' && args.contact_name) return null;
+    const nom = typeof args._contact_ecran === 'string' && args._contact_ecran ? args._contact_ecran : 'un contact de ton carnet';
+    return [libelle, nom];
+  }
+  if (key.endsWith('_id')) return null;
+  if (key === 'tva_applicable') {
+    if (raw === false) return ['TVA', 'non applicable'];
+    const taux = [...new Set(lignesDuBrouillon(args).map(tauxDeLigne))];
+    return ['TVA', taux.length === 1 ? `${taux[0]} %` : taux.length > 1 ? 'selon les lignes' : 'applicable'];
+  }
+  if (key === 'lines' && Array.isArray(raw)) {
+    const sansTva = args.tva_applicable === false;
+    return [libelle, lignesDuBrouillon(args).map((ligne, i) => (
+      <div key={i}>
+        {String(ligne.description ?? '')} : {String(ligne.quantity ?? 1).replace('.', ',')} × {montant(ligne.unit_price_ht ?? 0, args.currency)} HT
+        {sansTva ? '' : ` ; TVA ${tauxDeLigne(ligne)} %`}
+      </div>
+    ))];
+  }
+  if (typeof raw === 'boolean') return [libelle, raw ? 'oui' : 'non'];
+  if (typeof raw === 'string') {
+    const traduit = VALEURS_EN_FRANCAIS[key]?.[raw];
+    if (traduit) return [libelle, traduit];
+    return [libelle, ['due_date', 'issue_date', 'start', 'end', 'valid_until'].includes(key) ? dateDeConfirmation(raw) : raw];
+  }
+  if (Array.isArray(raw) && raw.every((element) => typeof element === 'string' || typeof element === 'number')) {
+    return raw.length ? [libelle, raw.join(', ')] : null;
+  }
+  return [libelle, typeof raw === 'number' ? String(raw).replace('.', ',') : JSON.stringify(raw)];
+}
+
 function GenericDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   // Passe 4 : hors e-mail et agenda, la carte empruntait le titre « envoi
   // de l'email » et des champs vides. Confirmer à l'aveugle. On montre les
   // arguments, sans les clés internes (_confirmation_*) ; pour un connecteur,
-  // le nom complet de l'outil reste la trace du connecteur visé.
+  // le nom complet de l'outil reste la trace du connecteur visé, et ses
+  // arguments restent bruts (leur sens dépend du connecteur).
   const entries = Object.entries(confirmation.arguments).filter(
     ([key]) => !key.startsWith('_'),
   );
   const connecteur = estOutilDeConnecteur(confirmation.tool_name);
+  if (connecteur) {
+    return (
+      <dl className="mb-3 space-y-1 text-xs text-text-muted">
+        <Detail label="Outil du connecteur">{confirmation.tool_name}</Detail>
+        {entries.map(([key, raw]) => (
+          <Detail key={key} label={key}>
+            {raw == null ? '' : typeof raw === 'string' ? raw : JSON.stringify(raw)}
+          </Detail>
+        ))}
+      </dl>
+    );
+  }
+  const lignes = entries
+    .map(([key, raw]) => [key, ligneDeCarte(key, raw, confirmation.arguments)] as const)
+    .filter((entree): entree is readonly [string, [string, ReactNode]] => entree[1] !== null);
   return (
     <dl className="mb-3 space-y-1 text-xs text-text-muted">
-      {connecteur && <Detail label="Outil du connecteur">{confirmation.tool_name}</Detail>}
-      {entries.map(([key, raw]) => (
-        <Detail key={key} label={connecteur ? key : (LIBELLES_DES_ARGUMENTS[key] ?? key)}>
-          {key === 'lines' && Array.isArray(raw)
-            ? raw.map((line: Record<string, unknown>, i: number) => <div key={i}>{String(line.description ?? '')} — {String(line.quantity ?? 1)} × {String(line.unit_price_ht ?? 0)} HT ; TVA {String(line.tva_rate ?? 20)} %</div>)
-            : raw == null ? '' : typeof raw === 'string'
-              ? !connecteur && ['due_date', 'issue_date', 'start', 'end'].includes(key) ? dateDeConfirmation(raw) : raw
-              : JSON.stringify(raw)}
-        </Detail>
+      {lignes.map(([key, [libelle, contenu]]) => (
+        <Detail key={key} label={libelle}>{contenu}</Detail>
       ))}
     </dl>
   );

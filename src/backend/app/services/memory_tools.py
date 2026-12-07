@@ -1575,6 +1575,11 @@ async def _rapprocher_par_mots(
     from app.services.memory_card_context import documents_autorises
 
     if not documents_autorises(llm_config, document_grants):
+        # 0.91 (lot phrases) : sans aucun fichier indexé dans ce périmètre,
+        # il n'y avait aucun contenu à lire ; l'avis n'apprend rien à la
+        # personne et ne s'affiche plus. Aucun contenu n'est lu pour autant.
+        if not await session.scalar(select(func.count()).select_from(visibles(FileMetadata.id).subquery())):
+            return fichiers, total_nom, rapproches, None
         return fichiers, total_nom, rapproches, (
             "Le contenu des fichiers n'a pas été consulté : l'accord « documents » est absent "
             "ou n'a pas pu être vérifié pour ce service. "

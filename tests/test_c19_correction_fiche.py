@@ -8,6 +8,10 @@ from app.models.entities import Conversation, Message
 from app.services import memory_cards as service
 
 
+ECRAN = ("J'ai écarté une version de la fiche qui ajoutait des mots absents de ton message ; "
+         "elle n'a pas été enregistrée.")
+
+
 async def corriger(db_session, fournisseur="Naccanset", jour="lundi", invention=""):
     conv = Conversation(title="Chantier Chonloumi")
     db_session.add(conv)
@@ -73,7 +77,8 @@ async def test_refus_de_fiche_non_repete_par_la_continuation(db_session, monkeyp
         remaining_iterations=3,
     )]
     texte = "".join(c.get("content", "") for c in chunks if c["type"] == "text")
-    assert texte.count(refus) == 1
+    # 0.91 (lot phrases) : la personne lit ce qui a été écarté, une fois ; le refus du modèle, jamais.
+    assert texte.count(ECRAN) == 1 and refus not in texte
     assert suites == [True]
 
 
@@ -134,7 +139,8 @@ async def test_refus_memoire_conserve_la_reponse_a_une_autre_demande(db_session,
     )]
     texte = "".join(c.get("content", "") for c in chunks if c["type"] == "text")
     assert "7 × 8 = 56" in texte
-    assert texte.count(refus) == 1
+    # 0.91 (lot phrases) : la personne lit ce qui a été écarté, une fois ; le refus du modèle, jamais.
+    assert texte.count(ECRAN) == 1 and refus not in texte
 
 
 @pytest.mark.parametrize("titre", ["Fournisseur de bois", "Livraison gratuite"])

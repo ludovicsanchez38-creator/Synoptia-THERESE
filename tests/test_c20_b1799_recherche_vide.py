@@ -135,7 +135,7 @@ async def test_limite_de_contenu_booleenne_reste_lisible_sans_relancer_le_modele
                   )]
     texte = " ".join(e.get("content", "") for e in evenements if e["type"] == "text")
 
-    assert "contenu" in texte.lower() and "consulté" in texte.lower()
+    assert "contenu" in texte.lower() and "pas pu chercher" in texte.lower()
     assert "comité imaginaire" not in texte
     assert modele.continuations == 0
 
@@ -257,8 +257,9 @@ async def test_sans_accord_documents_la_bulle_dit_que_le_contenu_n_est_pas_consu
         monkeypatch, db_session, LLMConfig(LLMProvider.ANTHROPIC, "service-fictif")
     )
 
-    assert "contenu" in texte.lower() and "pas été consulté" in texte.lower()
-    assert "accord" in texte.lower()
+    # 0.91 (lot phrases) : la personne lit ce qui a été fait et le geste à faire.
+    assert "pas dans leur contenu" in texte.lower() and "joins-le" in texte.lower()
+    assert "accord « documents »" not in texte.lower()
     assert "aucun fichier" not in texte.lower()
     assert "comité imaginaire" not in texte
     assert any(e.get("limite_recherche") for e in evenements)
@@ -280,8 +281,8 @@ async def test_index_en_panne_la_bulle_n_affirme_pas_une_recherche_vide(monkeypa
         monkeypatch, db_session, LLMConfig(LLMProvider.OLLAMA, "local-fictif")
     )
 
-    assert "contenu" in texte.lower() and "pas pu être consulté" in texte.lower()
-    assert "index" in texte.lower()
+    assert "contenu" in texte.lower() and "pas pu chercher" in texte.lower()
+    assert "seulement dans leur nom" in texte.lower()
     assert "aucun fichier" not in texte.lower() and "comité imaginaire" not in texte
     assert any(e.get("limite_recherche") for e in evenements)
     assert modele.continuations == 0

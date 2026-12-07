@@ -11,6 +11,9 @@ from app.services.providers.base import LLMProvider, StreamEvent, ToolCall
 from sqlmodel import select
 
 REFUS = 'Cette fiche doit reprendre uniquement une information donnée dans ton message.'
+# 0.91 (lot phrases) : ce que la personne lit du même refus.
+REFUS_ECRAN = ("J'ai écarté une version de la fiche qui ajoutait des mots absents de ton message ; "
+               "elle n'a pas été enregistrée.")
 
 
 async def _rejouer(client, monkeypatch, texte, *, refus_memoire=False, profondeur=1, repetitions=1):
@@ -91,7 +94,7 @@ async def _rejouer(client, monkeypatch, texte, *, refus_memoire=False, profondeu
         affiche = ''.join(e.get('content') or '' for e in evenements if e['type'] == 'text')
         assert texte in affiche
         if refus_memoire:
-            assert affiche.count(REFUS) == 1
+            assert affiche.count(REFUS_ECRAN) == 1 and REFUS not in affiche
         recharge = await client.get(f'/api/chat/conversations/{conversation_id}/messages')
         assert recharge.status_code == 200
         assistants = [m for m in recharge.json() if m['role'] == 'assistant']
