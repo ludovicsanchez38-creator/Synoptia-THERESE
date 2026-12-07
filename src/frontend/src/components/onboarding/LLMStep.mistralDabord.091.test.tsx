@@ -3,7 +3,7 @@
  * mise en route. Un nouvel utilisateur le voit en tête, présélectionné, avec
  * le badge « Recommandé » ; Ollama détecté garde sa place devant (P-111).
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LLMStep } from './LLMStep';
