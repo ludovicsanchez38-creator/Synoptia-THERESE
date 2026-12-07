@@ -363,3 +363,8 @@ def test_le_prompt_de_code_pose_le_trait_sous_le_titre():
     assert "word_wrap" in prompt
     assert "(suite)" in prompt
     assert "Diapo" in prompt and "Diapo" in PptxSkill(output_dir=Path("/tmp")).get_markdown_prompt_addition()
+
+
+def test_le_plan_ecrit_dans_le_meme_tour_est_repris():
+    args = reprendre_plan_vu(_args(CONTENU_MAIGRE), PLAN_VU, [], "fais le PowerPoint")
+    assert "Les régions d'élevage" in args["content"]
