@@ -21,6 +21,7 @@ from .base import (
     ToolCall,
     ToolResult,
     ToolTurn,
+    normalize_finish_reason,
 )
 
 logger = logging.getLogger(__name__)
@@ -255,10 +256,15 @@ class OllamaProvider(BaseProvider):
                 # dernière valeur trouvée).
                 input_tokens: int | None = None
                 output_tokens: int | None = None
+                # 0.91 : done_reason « length » (num_predict atteint) devenait
+                # end_turn, la coupe ne se disait pas.
+                motif_de_fin: str | None = None
                 async for line in response.aiter_lines():
                     if line:
                         try:
                             event = json.loads(line)
+                            if motif := normalize_finish_reason(event.get("done_reason")):
+                                motif_de_fin = motif
                             if (pe := event.get("prompt_eval_count")) is not None:
                                 input_tokens = pe
                             if (ec := event.get("eval_count")) is not None:
@@ -321,7 +327,11 @@ class OllamaProvider(BaseProvider):
 
             yield StreamEvent(
                 type="done",
-                stop_reason="tool_calls" if has_tool_calls else "end_turn",
+                stop_reason=(
+                    "tool_calls" if has_tool_calls
+                    else "length" if motif_de_fin == "length"
+                    else "end_turn"
+                ),
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
             )

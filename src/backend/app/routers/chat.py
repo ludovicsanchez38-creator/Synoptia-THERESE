@@ -1447,6 +1447,7 @@ def _taille_fenetre_fournisseur(contexte: Any, fenetre: list[Any]) -> int:
 
 _MOTIFS_REPONSE_COUPEE = frozenset({
     "incomplete",
+    "length",  # 0.91 : API de style OpenAI, Mistral, Gemini, Ollama
     "max_tokens",
     "model_context_window_exceeded",
 })

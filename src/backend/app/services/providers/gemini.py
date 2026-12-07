@@ -20,6 +20,7 @@ from .base import (
     ToolCall,
     ToolResult,
     ToolTurn,
+    normalize_finish_reason,
     plafond_sortie_a_envoyer,
 )
 
@@ -325,6 +326,8 @@ class GeminiProvider(BaseProvider):
                 # dernière valeur vue, utilisée au yield "done" final.
                 input_tokens: int | None = None
                 output_tokens: int | None = None
+                # 0.91 : MAX_TOKENS devenait end_turn, la coupe ne se disait pas.
+                motif_de_fin: str | None = None
                 async for line in response.aiter_lines():
                     if line.startswith("data: "):
                         data = line[6:]
@@ -337,6 +340,8 @@ class GeminiProvider(BaseProvider):
                                 output_tokens = usage.get("candidatesTokenCount", output_tokens)
                             candidates = event.get("candidates", [])
                             if candidates:
+                                if motif := normalize_finish_reason(candidates[0].get("finishReason")):
+                                    motif_de_fin = motif
                                 content = candidates[0].get("content", {})
                                 parts = content.get("parts", [])
                                 for part in parts:
@@ -377,7 +382,11 @@ class GeminiProvider(BaseProvider):
 
             yield StreamEvent(
                 type="done",
-                stop_reason="tool_calls" if has_tool_calls else "end_turn",
+                stop_reason=(
+                    "tool_calls" if has_tool_calls
+                    else "length" if motif_de_fin == "length"
+                    else "end_turn"
+                ),
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
             )
