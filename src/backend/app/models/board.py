@@ -231,6 +231,9 @@ class BoardDeliberationChunk(BaseModel):
     name: str | None = None
     emoji: str | None = None
     provider: str | None = None  # LLM provider used (anthropic, openai, etc.)
+    #: 0.91 (17 quindecies) : le modèle interrogé, au départ d'un conseiller
+    #: en mode cloud (plusieurs conseillers peuvent partager un fournisseur)
+    model: str | None = None
     content: str = ""
 
 

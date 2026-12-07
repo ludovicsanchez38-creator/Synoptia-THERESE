@@ -997,6 +997,7 @@ class BoardService:
                     name=config["name"],
                     emoji=config["emoji"],
                     provider=actual_provider,
+                    model=getattr(llm_service.config, "model", None) or None,
                 ))
 
                 advisor_system = _consigne_du_conseiller(config["system_prompt"], user_context)

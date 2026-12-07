@@ -168,3 +168,31 @@ describe('17 quindecies : plusieurs modèles chez un même fournisseur', () => {
     expect(onStart).not.toHaveBeenCalled();
   });
 });
+
+describe('17 quindecies : pendant la délibération, chaque carte dit son modèle', () => {
+  it('deux conseillers chez Synthetic se distinguent par leur modèle', () => {
+    const enCours: BoardRunState = {
+      ...idleRun,
+      status: 'running',
+      question: 'Dois-je ouvrir un second atelier cette année ?',
+      phase: 'Consultation des conseillers',
+      advisors: {
+        analyst: {
+          role: 'analyst', name: "L'Analyste", provider: 'synthetic', model: 'hf:zai-org/GLM-5.3',
+          content: '', isRunning: true, isComplete: false,
+        },
+        strategist: {
+          role: 'strategist', name: 'Le Stratège', provider: 'synthetic', model: 'hf:moonshotai/Kimi-K3.1-Pro',
+          content: '', isRunning: true, isComplete: false,
+        },
+      },
+    };
+    render(<BoardWorkspaceCanvas
+      resource={{ status: 'ready', data: workspace, error: null }} decisionResource={null}
+      run={enCours} target="current" onRetry={vi.fn()} onRetryDecision={vi.fn()}
+      onStart={vi.fn()} onCancel={vi.fn()} onReset={vi.fn()} onOpenClassic={vi.fn()}
+    />);
+    expect(screen.getByText('synthetic · hf:zai-org/GLM-5.3')).toBeInTheDocument();
+    expect(screen.getByText('synthetic · hf:moonshotai/Kimi-K3.1-Pro')).toBeInTheDocument();
+  });
+});

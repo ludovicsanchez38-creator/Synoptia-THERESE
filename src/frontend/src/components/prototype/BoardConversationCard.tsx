@@ -517,7 +517,11 @@ function AdvisorOpinionCard({
   const contenu = advisor?.content ?? '';
   const aDuContenu = contenu.trim().length > 0;
   const streaming = enCours && Boolean(advisor?.isRunning);
-  const meta = advisor?.provider || info.personality;
+  // 0.91 (17 quindecies) : le modèle aussi, comme dans l'historique, pour
+  // distinguer deux conseillers chez un même fournisseur.
+  const meta = advisor?.provider
+    ? (advisor.model ? `${advisor.provider} · ${advisor.model}` : advisor.provider)
+    : info.personality;
   const pastille = <span className="h-2 w-2 rounded-full bg-border" />;
 
   /* Table du design, premier match. Pas de Spinner hors d'un run : après une

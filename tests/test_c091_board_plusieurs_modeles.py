@@ -202,7 +202,7 @@ class TestLeMoteurRespecteLeModele:
 
         monkeypatch.setattr(BoardService, "_persister_decision", _garder)
 
-        [t async for t in BoardService(FakeSession()).deliberate(
+        trames = [t async for t in BoardService(FakeSession()).deliberate(
             BoardRequest(
                 question="Dois-je ouvrir une seconde boutique à Manosque ?",
                 mode=BoardMode.CLOUD,
@@ -212,6 +212,10 @@ class TestLeMoteurRespecteLeModele:
         )]
 
         assert {o.role.value: o.model for o in persistees} == _CINQ_SYNTHETIC
+        # Pendant la délibération, chaque carte dit aussi son modèle : cinq
+        # conseillers chez Synthetic ne se confondent plus.
+        departs = {t.role.value: t.model for t in trames if t.type == "advisor_start"}
+        assert departs == _CINQ_SYNTHETIC
 
 
 class TestLaSondeParModele:

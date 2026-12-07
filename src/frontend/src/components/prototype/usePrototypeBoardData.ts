@@ -20,6 +20,8 @@ export interface PrototypeAdvisorState {
   role: AdvisorRole;
   name: string;
   provider?: string;
+  /** 0.91 (17 quindecies) : le modèle interrogé, quand le moteur le dit. */
+  model?: string | null;
   content: string;
   isRunning: boolean;
   isComplete: boolean;
@@ -164,6 +166,7 @@ export function usePrototypeBoardData(enabled = true) {
               ...current.advisors,
               [chunk.role!]: {
                 role: chunk.role!, name: chunk.name || chunk.role!, provider: chunk.provider,
+                model: chunk.model ?? null,
                 content: '', isRunning: true, isComplete: false,
               },
             },
