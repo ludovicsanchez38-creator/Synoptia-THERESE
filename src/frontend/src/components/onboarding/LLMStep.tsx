@@ -103,10 +103,24 @@ const FOURNISSEURS_MISE_EN_ROUTE = [
   ...PROVIDERS.filter((p) => p.id !== FOURNISSEUR_PROPOSE_D_ABORD),
 ];
 
+/**
+ * Ludo, carte val-2026-12-07-14 q5 : « Proposer d'abord le fournisseur dont
+ * la clé existe, Mistral sinon ». Plusieurs clés : Mistral s'il en a une,
+ * sinon le premier dans l'ordre affiché. Aucune clé : null (Mistral par défaut).
+ */
+function fournisseurAvecCle(cles: Record<string, boolean>): api.LLMProvider | null {
+  const avecCle = FOURNISSEURS_MISE_EN_ROUTE.filter((p) => p.id !== 'ollama' && cles[p.id] === true);
+  if (avecCle.some((p) => p.id === FOURNISSEUR_PROPOSE_D_ABORD)) return FOURNISSEUR_PROPOSE_D_ABORD;
+  return avecCle[0]?.id ?? null;
+}
+
 export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps) {
   const [selectedProvider, setSelectedProvider] = useState<api.LLMProvider>(choixPrecedent ?? FOURNISSEUR_PROPOSE_D_ABORD);
   // P-111 : Ollama détecté est proposé d'office, jamais contre un choix déjà fait.
   const fournisseurChoisiParLUtilisateur = useRef(choixPrecedent !== null);
+  // Une clé déjà enregistrée désigne le fournisseur proposé ; Ollama détecté
+  // ne le remplace pas d'office (il garde sa place en tête de liste).
+  const fournisseurDesigneParUneCle = useRef(false);
   // La LISTE des modèles cloud vient du backend ; le repli statique ne sert
   // que si la route échoue. En onboarding rien n'est encore enregistré : si le
   // modèle sélectionné n'existe pas dans la liste fraîche, on prend le premier.
@@ -186,6 +200,12 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       if (activeRequest !== loadRequestRef.current) return;
       setApiKeys(cles.keys);
       setOrigineDesCles(cles.sources ?? {});
+      const designe = fournisseurChoisiParLUtilisateur.current ? null : fournisseurAvecCle(cles.keys);
+      fournisseurDesigneParUneCle.current = designe !== null;
+      if (designe) {
+        setSelectedProvider(designe);
+        setSelectedModel(modeleParDefaut(designe));
+      }
       setOllamaStatus(ollamaStatusData);
       setSystemResources(systemResourcesData);
       setOllamaModels(
@@ -356,6 +376,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
   );
   useEffect(() => {
     if (loading || configuring || fournisseurChoisiParLUtilisateur.current) return;
+    if (fournisseurDesigneParUneCle.current) return;
     if (!ollamaEnTete || !modeleLocalQuiTient) return;
     setSelectedProvider('ollama');
   }, [loading, configuring, ollamaEnTete, modeleLocalQuiTient]);
