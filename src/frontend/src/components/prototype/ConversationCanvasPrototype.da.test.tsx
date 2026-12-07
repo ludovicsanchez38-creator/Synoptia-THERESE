@@ -138,6 +138,11 @@ describe('La coque prend la forme de la DA', () => {
     expect((carte.parentElement as HTMLElement).className).toMatch(/\bmax-w-colonne\b/);
   });
 
+  it('la saisie de l’Accueil porte le repère du calque des cartes (lot dossier2)', () => {
+    render(<ConversationCanvasPrototype />);
+    expect(screen.getByTestId('composeur-carte')).toHaveAttribute('data-zone-composeur');
+  });
+
   it('l’établi est le premier enfant de la carte du composeur, et le verbe pressé est en teinte', async () => {
     render(<ConversationCanvasPrototype />);
     const carte = screen.getByTestId('composeur-carte');
