@@ -344,11 +344,16 @@ export const MessageBubble = memo(function MessageBubble({
     () => (message.role === 'assistant' && !message.isStreaming ? extraireQuestions(markdownAffiche) : null),
     [message.role, message.isStreaming, markdownAffiche]
   );
-  // La conversation a continué après ces questions : la carte se fige.
+  // La personne a déjà écrit après ces questions : la carte se fige.
+  // 0.91 (lot cartes, persona Camille) : une réponse de THÉRÈSE arrivée
+  // ensuite (reprise après une carte confirmée) figeait aussi la carte, et
+  // « Envoyer les réponses » restait grisé sans explication alors que les
+  // questions attendaient toujours leur réponse.
   const questionsDepassees = useChatStore((s) => {
     if (!questionsCarte) return false;
-    const messages = s.conversations.find((c) => c.id === s.currentConversationId)?.messages;
-    return !!messages?.length && messages[messages.length - 1].id !== message.id;
+    const messages = s.conversations.find((c) => c.id === s.currentConversationId)?.messages ?? [];
+    const position = messages.findIndex((m) => m.id === message.id);
+    return position >= 0 && messages.slice(position + 1).some((m) => m.role === 'user');
   });
 
 

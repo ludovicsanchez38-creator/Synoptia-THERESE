@@ -529,6 +529,54 @@ def _nom_complet_normalise(prenom: str | None, nom: str | None) -> str:
 # Tool Execution
 # ============================================================
 
+def _reponse_contact_existant(existing: Contact, arguments: dict[str, Any]) -> str:
+    """Réponse rendue au modèle quand le contact existe déjà (B-1271, 0.56)."""
+    ignores = _champs_de_contact_non_appliques(existing, arguments)
+    if ignores:
+        message = (
+            f"Contact '{existing.display_name}' existe deja : je le reutilise, "
+            f"mais RIEN n'a ete enregistre. Ces informations sont ignorees : "
+            f"{', '.join(ignores)}. Ne dis pas que la fiche a ete mise a jour."
+        )
+    else:
+        message = f"Contact '{existing.display_name}' existe deja, je le reutilise."
+    return json.dumps({
+        # Faux quand rien n'a ete ecrit : c'est le contrat, pas la politesse.
+        "success": not ignores,
+        "contact_id": existing.id,
+        "display_name": existing.display_name,
+        "already_existed": True,
+        "champs_ignores": ignores,
+        "message": message,
+    }, ensure_ascii=False)
+
+
+async def contact_deja_present(
+    session: AsyncSession,
+    arguments: dict[str, Any],
+    scope: str | None = None,
+    scope_id: str | None = None,
+    conversation_id: str | None = None,
+) -> str | None:
+    """0.91 (lot cartes, persona Hélène) : avant la carte de create_contact.
+
+    Le contact Martin venait d'être créé, et le tour suivant proposait une
+    seconde carte « Confirmer la création du contact » pour le même Martin.
+    Même recherche que l'exécution (même cloison) : si le contact existe, la
+    réponse « déjà existant » part au modèle et aucune carte n'est montrée.
+    """
+    first_name = (arguments.get("first_name") or "").strip()
+    last_name = (arguments.get("last_name") or "").strip()
+    email = (arguments.get("email") or "").strip() or None
+    if not first_name and not last_name and not email:
+        return None
+    existing = await _find_existing_contact(
+        session, first_name, last_name, email,
+        scope=scope or "global", scope_id=scope_id, conversation_id=conversation_id,
+    )
+    return None if existing is None else _reponse_contact_existant(existing, arguments)
+
+
 async def execute_create_contact(
     arguments: dict[str, Any],
     session: AsyncSession,
@@ -580,24 +628,7 @@ async def execute_create_contact(
         # on repare le contrat des outils qui existent, on n'ouvre pas de porte.
         # B-1271 : seule une valeur qui DIFFÈRE de la fiche est perdue ;
         # retaper le courriel qui a retrouvé la fiche ne l'est pas.
-        ignores = _champs_de_contact_non_appliques(existing, arguments)
-        if ignores:
-            message = (
-                f"Contact '{existing.display_name}' existe deja : je le reutilise, "
-                f"mais RIEN n'a ete enregistre. Ces informations sont ignorees : "
-                f"{', '.join(ignores)}. Ne dis pas que la fiche a ete mise a jour."
-            )
-        else:
-            message = f"Contact '{existing.display_name}' existe deja, je le reutilise."
-        return json.dumps({
-            # Faux quand rien n'a ete ecrit : c'est le contrat, pas la politesse.
-            "success": not ignores,
-            "contact_id": existing.id,
-            "display_name": existing.display_name,
-            "already_existed": True,
-            "champs_ignores": ignores,
-            "message": message,
-        }, ensure_ascii=False)
+        return _reponse_contact_existant(existing, arguments)
 
     # Fence 0.47 : JUSTE AVANT le premier effet durable (session.add puis
     # Qdrant). Annulation observée = zéro effet - un « interrompu » après un

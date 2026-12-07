@@ -120,7 +120,11 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
       </div>
       <div className="mt-3 flex items-center justify-end gap-2">
         {envoye && <span className="text-xs text-text-muted">Réponses envoyées</span>}
-        {!envoye && (!envoiDirect || questions[0].libre) && (
+        {/* 0.91 (lot cartes) : une carte figée dit pourquoi, au lieu d'un bouton grisé. */}
+        {!envoye && desactivee && (
+          <span className="text-xs text-text-muted">La conversation a continué : réponds dans la saisie si besoin.</span>
+        )}
+        {!envoye && !desactivee && (!envoiDirect || questions[0].libre) && (
           <button
             type="button"
             disabled={fige || !texte}

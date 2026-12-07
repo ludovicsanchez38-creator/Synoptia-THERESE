@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ToolConfirmationCard } from '../chat/ToolConfirmationCard';
-import { useConfirmationsDeLaConversation, useToolConfirmationStore } from '../../stores/toolConfirmationStore';
+import {
+  reprendreLesCartesDuFil,
+  useConfirmationsDeLaConversation,
+  useToolConfirmationStore,
+} from '../../stores/toolConfirmationStore';
+import { useChatStore } from '../../stores/chatStore';
+import { lireLesCartesEnAttente } from '../../services/api/cartesEnAttente';
 import { Z_LAYER } from '../../styles/z-layers';
 
 /**
@@ -18,6 +24,12 @@ export function CommonToolConfirmationLayer() {
   const pending = useConfirmationsDeLaConversation();
   const setHauteurCalque = useToolConfirmationStore((state) => state.setHauteurCalque);
   const carteRef = useRef<HTMLDivElement>(null);
+  const filActif = useChatStore((state) => state.currentConversationId);
+
+  // 0.91 (lot cartes) : au retour dans un fil, ses cartes encore en attente.
+  useEffect(() => {
+    if (filActif) void reprendreLesCartesDuFil(filActif, lireLesCartesEnAttente);
+  }, [filActif]);
 
   useEffect(() => {
     const carte = carteRef.current;

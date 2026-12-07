@@ -331,6 +331,19 @@ def validate_indexable_file(file_path: str | Path, allowed_base: Path | None = N
     return path
 
 
+# 0.91 (lot cartes) : les dossiers de clés d'accès, pour que le refus dise
+# pourquoi. Le refus lui-même reste celui de refuse_comme_dossier_de_travail.
+DOSSIERS_DE_CLES = frozenset({".ssh", ".aws", ".gnupg"})
+
+
+def dossier_de_cles(resolu: Path) -> bool:
+    """Vrai pour un dossier de clés du profil (~/.ssh, ~/.aws, ~/.gnupg) ou l'un de ses sous-dossiers."""
+    domicile = Path.home().resolve()
+    if resolu == domicile or not resolu.is_relative_to(domicile):
+        return False
+    return resolu.relative_to(domicile).parts[0] in DOSSIERS_DE_CLES
+
+
 def refuse_comme_dossier_de_travail(resolu: Path) -> bool:
     """B-513 (05/09/2026, décision de Ludo) : le dossier de travail est une
     frontière de confiance (racine du connecteur Fichiers). La racine du

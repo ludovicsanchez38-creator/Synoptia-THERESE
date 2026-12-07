@@ -147,6 +147,45 @@ def en_attente_du_fil(conversation_id: str | None) -> list[dict[str, Any]]:
     return [{"tool_name": nom} for nom, _, fil in _pending.values() if fil == conversation_id]
 
 
+_LIBELLES_DES_LIEUX = {"bureau": "Bureau", "documents": "Documents"}
+
+
+def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Ce que la carte montrait, sans les clés internes du moteur."""
+    if nom == AUTORISER_DOSSIER:
+        return {"libelle": _LIBELLES_DES_LIEUX.get(str(arguments.get("lieu")), "Documents"), "nom": arguments.get("nom")}
+    if nom == CREER_DOSSIER:
+        from pathlib import Path
+
+        return {"chemin": str(Path(str(arguments["racine"])) / str(arguments["nom"])), "nom": arguments["nom"]}
+    if nom == OUVRIR_DOSSIER:
+        return {cle: arguments[cle] for cle in ("chemin", "nom") if cle in arguments}
+    publics = getattr(arguments, "publics", None)
+    source = publics if isinstance(publics, dict) else arguments
+    carte = {cle: deepcopy(valeur) for cle, valeur in source.items()
+             if not cle.startswith("_") or cle == "_confirmation_destination"}
+    if isinstance(carte.get("recherches"), list):
+        carte["recherches"] = [
+            {cle: valeur for cle, valeur in recherche.items() if not str(cle).startswith("_")}
+            if isinstance(recherche, dict) else recherche
+            for recherche in carte["recherches"]
+        ]
+    return carte
+
+
+def cartes_du_fil(conversation_id: str | None) -> list[dict[str, Any]]:
+    """0.91 (lot cartes, persona Camille) : les cartes qui attendent encore une
+    réponse dans ce fil, pour que l'écran les retrouve au retour dans la
+    conversation (rechargement, changement de fil pendant une longue reprise).
+    Une carte consommée, remplacée ou perdue au redémarrage n'y est plus."""
+    if not conversation_id:
+        return []
+    return [
+        {"confirmation_id": ident, "tool_name": nom, "arguments": _arguments_de_la_carte(nom, arguments)}
+        for ident, (nom, arguments, fil) in _pending.items() if fil == conversation_id
+    ]
+
+
 def pop_pending(
     confirmation_id: str, *, fil: str | None = None,
 ) -> tuple[str, dict[str, Any], str | None] | None:
