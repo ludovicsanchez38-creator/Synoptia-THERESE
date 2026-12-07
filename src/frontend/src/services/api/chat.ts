@@ -451,6 +451,8 @@ export interface ConfirmToolResponse {
   result?: string;
   skill_files?: MessageSkillFile[];
   dossier_cree?: string;
+  /** Lot odoo4 : trace bornée d'un échec d'outil Odoo, affichée repliée et inerte. */
+  detail_technique?: string;
   message_id?: string;
   confirmation?: Omit<PendingConfirmation, 'conversationId'>;
   /** 0.91 : actions préparées par la reprise après une recherche confirmée. */

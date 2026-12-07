@@ -751,6 +751,14 @@ export const MessageBubble = memo(function MessageBubble({
           </div>
         ))}
 
+        {message.detailTechnique && (
+          // Lot odoo4 : texte d'un serveur externe, rendu comme texte brut (jamais en Markdown).
+          <details className="mt-2 text-xs text-text-muted">
+            <summary className="cursor-pointer">Détail technique</summary>
+            <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="detail-technique">{message.detailTechnique}</p>
+          </details>
+        )}
+
         {message.dossierCree && (
           <div className="mt-2 space-y-2">
             <p className="text-sm text-text-muted [overflow-wrap:anywhere]">{message.dossierCree}</p>

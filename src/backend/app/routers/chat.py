@@ -33,7 +33,7 @@ from app.models.schemas import (
     MessageResponse,
     StreamChunk,
 )
-from app.services import dossier_projet, dossiers_du_chat
+from app.services import dossier_projet, dossiers_du_chat, mcp_odoo
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -4922,6 +4922,11 @@ async def _execute_tools_and_continue(
             messages_differes = getattr(context, 'messages', None)
             pending_arguments['_provenance_documents'] = origine_contexte(context)
             outil_base = tc.name.split("__", 1)[-1]
+            if arguments_publics is not None and mcp_odoo.est_outil_odoo(get_mcp_service(), tc.name) and (
+                resume := mcp_odoo.resume_de_carte(outil_base, arguments_publics)
+            ):
+                # Lot odoo4 : la carte d'Odoo se lit en une phrase ; le détail reste dessous.
+                pending_arguments["_resume_ecran"] = resume
             if tc.name == "create_calendar_event":
                 from app.services.workspace_tools import normaliser_arguments_agenda
 
@@ -6053,9 +6058,12 @@ async def _executer_action_confirmee(
             tool_name, arguments, dossier_fichiers,
             reussi=bool(mcp_result.success), erreur=getattr(mcp_result, "error", None),
         ) if dossier_fichiers else None
+        odoo = mcp_odoo.est_outil_odoo(mcp_service, tool_name)
         if not mcp_result.success:
             await terminer(trace_id, tool_name, '{"success":false}')
-            refus = phrase_fichiers or (
+            # Lot odoo4 : pour Odoo, une phrase fixe choisie d'après la cause ;
+            # la trace du serveur ne va qu'à l'écran (detail_technique).
+            refus = phrase_fichiers or (mcp_odoo.phrase_d_echec(mcp_result.error) if odoo else None) or (
                 "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
             )
             if conversation_id is not None:
@@ -6064,9 +6072,14 @@ async def _executer_action_confirmee(
                 await _ecrire_reponse(session, Message(
                     conversation_id=conversation_id, role="assistant", content=refus,
                 ), False)
-            return {"status": "refused", "tool_name": tool_name, "result": refus}
+            refuse: dict[str, Any] = {"status": "refused", "tool_name": tool_name, "result": refus}
+            if odoo and (detail := mcp_odoo.detail_technique(mcp_result.error)):
+                refuse["detail_technique"] = detail
+            return refuse
         resultat_journal = json.dumps(mcp_result.result)
-        result = phrase_fichiers or _texte_du_resultat_mcp(mcp_result.result)
+        result = phrase_fichiers or (
+            mcp_odoo.presenter_resultat(tool_name.split("__", 1)[1], mcp_result.result) if odoo else None
+        ) or _texte_du_resultat_mcp(mcp_result.result)
     elif tool_name == "web_search":
         # 0.91 : une carte peut porter un lot ; chaque requête part, une fois.
         recherches_faites = await _executer_les_recherches(arguments)

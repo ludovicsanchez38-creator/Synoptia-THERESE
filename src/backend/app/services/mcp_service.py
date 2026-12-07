@@ -21,8 +21,11 @@ from typing import Any
 
 from app.services.mcp_odoo import (
     OUTIL_DE_CONTROLE,
+    OUTILS_LECTURE_ODOO,
+    est_lecture_seule,
     est_serveur_odoo,
     lire_controle,
+    outils_proposes,
     traduire_erreur_odoo,
 )
 
@@ -241,6 +244,24 @@ class ToolCallResult:
     result: Any = None
     error: str | None = None
     execution_time_ms: float = 0
+
+
+def _odoo_lecture_seule(server: MCPServer) -> bool:
+    """Lot odoo4 : serveur Odoo lancé en `ODOO_YOLO=read` (choix « sans module »)."""
+    if not est_serveur_odoo(server.args):
+        return False
+    valeur = server.env.get("ODOO_YOLO")
+    if not valeur:
+        return False
+    from app.services.encryption import decrypt_value, is_value_encrypted
+
+    try:
+        if is_value_encrypted(valeur):
+            valeur = decrypt_value(valeur)
+    except Exception:
+        # Illisible : on retient le plus prudent.
+        return True
+    return bool(est_lecture_seule(valeur))
 
 
 def _odoo_sans_module(env: dict[str, str]) -> bool:
@@ -960,6 +981,10 @@ class MCPService:
                 )
                 for t in tools
             ]
+            # Lot odoo4 : en lecture seule, les outils d'écriture ne sont ni
+            # proposés au modèle ni comptés à l'écran.
+            if est_serveur_odoo(server.args):
+                server.tools = outils_proposes(server.tools, _odoo_lecture_seule(server))
             logger.info(f"Server {server.name} has {len(server.tools)} tools")
 
         except Exception as e:
@@ -989,6 +1014,16 @@ class MCPService:
                 server_id=server_id,
                 success=False,
                 error="Server not running",
+            )
+
+        if _odoo_lecture_seule(self.servers[server_id]) and tool_name not in OUTILS_LECTURE_ODOO:
+            # Lot odoo4 : un nom d'outil d'écriture inventé ne part pas ; le
+            # serveur refuserait aussi de son côté.
+            return ToolCallResult(
+                tool_name=tool_name,
+                server_id=server_id,
+                success=False,
+                error="Write operation refused: this Odoo connection is read-only.",
             )
 
         # L'enveloppe d'une confirmation contient des données du moteur qui
