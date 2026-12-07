@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import app.routers.chat as chat
 import pytest
+import pytest_asyncio
 from app.services.context import ContextWindow
 from app.services.llm import Message, StreamEvent, ToolCall
 from app.services.providers.base import LLMConfig, LLMProvider
@@ -351,3 +352,93 @@ async def test_la_boucle_d_outils_de_la_reprise_reste_courte(client, monkeypatch
     assert "Renvoie ta demande" in reponse.json()["result"]
     # Deux essais, chacun : la suite sur les résultats puis trois tours d'outils au plus.
     assert len(modele.appels) <= 2 * (1 + chat._ITERATIONS_REPRISE)
+
+
+@pytest_asyncio.fixture
+async def registre_office(tmp_path, monkeypatch):
+    from app.services import workspace_tools
+    from app.services.skills import registry as registre_module
+
+    monkeypatch.setattr(registre_module.settings, "data_dir", tmp_path)
+    monkeypatch.setattr(registre_module, "_registry", None)
+    await registre_module.init_skills()
+    yield registre_module.get_skills_registry()
+    workspace_tools.drain_generated_files()
+
+
+@pytest.mark.asyncio
+async def test_le_geste_de_ludo_va_jusqu_au_fichier(client, monkeypatch, registre_office):
+    """« PPT sur l'élevage des vaches au Brésil », joué par l'API du chat.
+
+    Premier tour : deux recherches. Une carte, un accord, une reprise qui
+    prépare la présentation, une carte, un accord : le fichier existe.
+    """
+    contenu = (
+        "# Élevage bovin au Brésil\n\n## Le premier troupeau du monde\n- Environ 230 millions de têtes\n"
+        "- Le Mato Grosso en tête\n\n## Les enjeux\n- Pâturages et déforestation\n- Exportations de viande\n"
+    )
+
+    class Service:
+        config = type("C", (), {"provider": type("P", (), {"value": "mistral"})(), "model": "mistral-large-4-0"})()
+
+        def __init__(self):
+            self.suites = 0
+
+        def prepare_context(self, messages, system_prompt=None, memory_context=None):
+            return ContextWindow(messages=messages, system_prompt=system_prompt or "")
+
+        async def stream_response_with_tools(self, _context, _tools=None):
+            yield StreamEvent(type="text", content="Je prépare le PowerPoint après une recherche.")
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="web000001", name="web_search", arguments={"query": "élevage bovin Brésil"}))
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="web000002", name="web_search", arguments={"query": "cheptel bovin Brésil 2025"}))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+        async def continue_with_tool_results(self, context, *args, **kwargs):
+            self.suites += 1
+            outils = kwargs.get("tools", args[3] if len(args) > 3 else None) or []
+            noms = {o["function"]["name"] for o in outils}
+            if self.suites == 1:
+                yield StreamEvent(type="text", content=" Confirme les recherches pour que je continue.")
+                yield StreamEvent(type="done", stop_reason="end_turn")
+            elif self.suites == 2 and "generate_document" in noms:
+                yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                    id="doc000001", name="generate_document",
+                    arguments={"format": "pptx", "title": "Élevage bovin au Brésil", "content": contenu}))
+                yield StreamEvent(type="done", stop_reason="tool_calls")
+            else:
+                yield StreamEvent(type="text", content="Le plan est prêt : confirme la carte pour créer la présentation.")
+                yield StreamEvent(type="done", stop_reason="end_turn")
+
+    service = Service()
+    monkeypatch.setattr(chat, "get_llm_service", lambda: service)
+    monkeypatch.setattr(chat, "filtrer_historique", lambda messages, config: (messages, None))
+    recherche = AsyncMock(side_effect=lambda args: f"[Source: web]\nURL: https://exemple.fr/{len(args['query'])}\n"
+                                                    "Le Brésil compte environ 230 millions de bovins.\n[End web]")
+    monkeypatch.setattr(chat, "execute_web_search", recherche)
+
+    reponse = await client.post("/api/chat/send", json={"message": QUESTION, "stream": True})
+    assert reponse.status_code == 200, reponse.text
+    evenements = _evenements(reponse.text.splitlines())
+    cartes = [e["confirmation"] for e in evenements if e.get("type") == "confirmation_required"]
+    assert len(cartes) == 1, evenements
+    fil = next(e["conversation_id"] for e in evenements if e.get("conversation_id"))
+
+    suite = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cartes[0]["confirmation_id"], "approved": True, "conversation_id": fil,
+    })
+    assert suite.status_code == 200, suite.text
+    assert recherche.await_count == 2
+    documents = suite.json()["confirmations"]
+    assert [c["tool_name"] for c in documents] == ["generate_document"]
+
+    fichier = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": documents[0]["confirmation_id"], "approved": True, "conversation_id": fil,
+    })
+    assert fichier.status_code == 200, fichier.text
+    produits = fichier.json().get("skill_files") or []
+    assert produits, fichier.json()
+    assert produits[0]["format"] == "pptx", produits
+    chemin = registre_office.get_file(produits[0]["file_id"]).file_path
+    assert chemin.suffix == ".pptx" and chemin.stat().st_size > 0
