@@ -92,7 +92,7 @@ async def lister_les_fournisseurs() -> FournisseursDuBoard:
     chacun recevra et le choix proposé par conseiller. Aucune valeur de clé."""
     from app.services.board import fournisseurs_pour_l_ecran
 
-    return fournisseurs_pour_l_ecran()
+    return await fournisseurs_pour_l_ecran()
 
 
 @router.get("/advisors", response_model=list[AdvisorInfo])

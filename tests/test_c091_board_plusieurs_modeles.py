@@ -36,14 +36,15 @@ def _tous_chez(fournisseur: str) -> dict[str, str]:
 
 
 class TestLEcranRecoitLesModeles:
-    def test_chaque_fournisseur_liste_ses_modeles_tete_en_premier(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_chaque_fournisseur_liste_ses_modeles_tete_en_premier(self, monkeypatch):
         from app.services import board as board_module
         from app.services.modeles_catalogue import frontier, libelle_modele, modeles_ordonnes
 
         _poser_les_cles(monkeypatch, ["mistral", "synthetic"])
         monkeypatch.setattr(board_module, "_service_principal", lambda: "mistral")
 
-        info = board_module.fournisseurs_pour_l_ecran()
+        info = await board_module.fournisseurs_pour_l_ecran()
 
         par_fournisseur = {d.fournisseur: d for d in info.disponibles}
         synthetic = par_fournisseur["synthetic"]
@@ -297,15 +298,33 @@ class TestLaSondeCouvreSynthetic:
             def json(self):
                 return {"data": [{"id": frontier("synthetic")}, {"id": "hf:zai-org/GLM-5.3"}]}
 
+        entetes: list[dict] = []
+
         class Client:
-            async def get(self, url, **_k):
+            async def get(self, url, headers=None, **_k):
                 urls.append(url)
+                entetes.append(dict(headers or {}))
                 return Reponse()
 
         await board_module.sonder_catalogue(Client())
 
         assert urls == [SYNTHETIC_MODELS_URL]
+        # Liste publique : la clé ne part pas (même règle que le chat).
+        assert all("Authorization" not in e and "authorization" not in e for e in entetes)
         assert board_module.etat_catalogue("synthetic") is False
         assert board_module.derives_des_modeles(
             {"synthetic": ["hf:zai-org/GLM-5.3", "hf:retire/Ancien-1"]},
         ) == {"synthetic": ["hf:retire/Ancien-1"]}
+
+    @pytest.mark.asyncio
+    async def test_la_verification_de_cle_reste_non_verifiable(self):
+        """La liste publique de Synthetic répond 200 sans clé : elle ne prouve
+        rien sur la clé. La vérification de clé ne doit pas s'en servir."""
+        import httpx
+        from app.services.verification_cle import verifier_cle
+
+        async def _jamais(_requete):
+            raise AssertionError("aucun appel attendu")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_jamais)) as client:
+            assert await verifier_cle("synthetic", "sk-x", client) == "non_verifiable"

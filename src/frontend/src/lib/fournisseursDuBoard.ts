@@ -17,8 +17,10 @@
  * menu propose chaque modèle de chaque fournisseur. Le modèle choisi est
  * gardé à part (`CLE_DES_MODELES`), avec son fournisseur : les choix de
  * fournisseur déjà enregistrés se relisent tels quels, sur la tête de liste.
- * Un modèle gardé que le fournisseur ne propose plus est signalé comme une
- * clé absente, jamais remplacé en silence.
+ * Un modèle gardé que la liste ne propose plus (les modèles tournants de
+ * Synthetic vont et viennent) retombe sur la tête de liste, et l'écran le dit
+ * (suite du 07/12, carte val-2026-12-07-14). Le choix reste gardé : s'il
+ * revient dans la liste, il revient au conseiller.
  */
 import type { AdvisorRole, FournisseursDuBoard } from '../services/api';
 import { libelleDuFournisseur } from './libellesFournisseurs';
@@ -56,8 +58,8 @@ export interface ChoixDuConseiller {
   modeleChoisi?: string | null;
   /** Faux quand la clé du fournisseur choisi n'est plus saisie. */
   disponible: boolean;
-  /** Faux quand le modèle choisi n'est plus proposé par son fournisseur. */
-  modeleDisponible?: boolean;
+  /** Le modèle gardé que la liste ne propose plus : le conseiller reçoit la tête de liste. */
+  modeleRetombe?: string | null;
 }
 
 /** La valeur d'une option du menu : le fournisseur seul pour sa tête de liste. */
@@ -146,12 +148,15 @@ export function choixEffectif(
     const tete = fournisseur ? (tetes.get(fournisseur) ?? null) : null;
     const garde = modelesMemorises[role];
     // Un modèle gardé ne suit que son fournisseur.
-    const modeleChoisi = garde && fournisseur && garde.fournisseur === fournisseur && garde.modele !== tete
+    const voulu = garde && fournisseur && garde.fournisseur === fournisseur && garde.modele !== tete
       ? garde.modele
       : null;
     const liste = fournisseur ? modelesDuFournisseur(info, fournisseur) : [];
-    const modele = modeleChoisi ?? tete;
     const disponible = fournisseur !== null && tetes.has(fournisseur);
+    // Clé absente : c'est elle qui se dit, le modèle gardé reste affiché.
+    const retombe = voulu !== null && disponible && !liste.some((m) => m.id === voulu);
+    const modeleChoisi = retombe ? null : voulu;
+    const modele = modeleChoisi ?? tete;
     return {
       role,
       fournisseur,
@@ -159,8 +164,7 @@ export function choixEffectif(
       nomDuModele: liste.find((m) => m.id === modele)?.nom ?? null,
       modeleChoisi,
       disponible,
-      // Clé absente : c'est elle qui se dit, pas le modèle.
-      modeleDisponible: !modeleChoisi || !disponible || liste.some((m) => m.id === modeleChoisi),
+      modeleRetombe: retombe ? voulu : null,
     };
   });
 }
@@ -187,7 +191,7 @@ export function erreurDesFournisseurs(info: FournisseursDuBoard, choix: ChoixDuC
     if (c.disponible || !c.fournisseur) continue;
     manques.set(c.fournisseur, [...(manques.get(c.fournisseur) ?? []), NOMS_DES_CONSEILLERS[c.role]]);
   }
-  if (manques.size === 0) return erreurDesModeles(choix);
+  if (manques.size === 0) return null;
   const parties = [...manques].map(([f, noms]) => `${libelleDuFournisseur(f)} (${noms.join(', ')})`);
   const debut = parties.length === 1
     ? `La clé ${parties[0]} n’est plus saisie`
@@ -195,16 +199,10 @@ export function erreurDesFournisseurs(info: FournisseursDuBoard, choix: ChoixDuC
   return `${debut}. Choisis un autre fournisseur pour ce conseiller, ou ajoute la clé dans Paramètres > Service d’IA.`;
 }
 
-/** Le refus d'un modèle gardé que son fournisseur ne propose plus. */
-export function phraseDuModeleRetire(c: ChoixDuConseiller): string {
-  return `${c.modeleChoisi} n’est plus proposé par ${libelleDuFournisseur(c.fournisseur ?? '')}`;
-}
-
-function erreurDesModeles(choix: ChoixDuConseiller[]): string | null {
-  const retires = choix.filter((c) => c.modeleDisponible === false);
-  if (retires.length === 0) return null;
-  const parties = retires.map((c) => `${NOMS_DES_CONSEILLERS[c.role]} : ${phraseDuModeleRetire(c)}`);
-  return `${parties.join(' ; ')}. Choisis un autre modèle pour ce conseiller.`;
+/** « X n’est plus proposé par Synthetic : L'Analyste reçoit Synthetic Large. » */
+export function phraseDuModeleRetombe(c: ChoixDuConseiller): string {
+  const recu = c.nomDuModele ?? c.modele ?? 'le modèle par défaut';
+  return `${c.modeleRetombe} n’est plus proposé par ${libelleDuFournisseur(c.fournisseur ?? '')} : ${NOMS_DES_CONSEILLERS[c.role]} reçoit ${recu}.`;
 }
 
 /** « Mistral · mistral-large-3 » : le fournisseur et le modèle qu'il recevra. */
