@@ -30,3 +30,19 @@ describe('0.91 : formulations courantes de création de dossier', () => {
     },
   );
 });
+
+describe('0.91 : nom libre en réponse à la question du nom', () => {
+  it.each(['Appelle-le Clients 2027', 'Clients 2027', 'Ok dossier TEST', 'TEST', 'Ce sera Clients 2027'])(
+    '« %s » part en voie locale quand un nom est attendu',
+    (reponse) => {
+      expect(demandeLocale(reponse, true)).toBe(true);
+    },
+  );
+
+  it.each(['annule', 'stop', 'Quel temps fait-il demain ?', 'Finalement je préfère que tu m’écrives un mail pour Hydro Group'])(
+    '« %s » n’est pas un nom',
+    (reponse) => {
+      expect(demandeLocale(reponse, true)).toBe(false);
+    },
+  );
+});
