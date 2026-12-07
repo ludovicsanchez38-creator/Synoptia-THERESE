@@ -40,7 +40,7 @@ class ModeleScenarise:
 
     async def continue_with_tool_results(self, context, *args, **kwargs):
         noms = ("assistant_content", "tool_calls", "tool_results", "tools")
-        suite = {**dict(zip(noms, args)), **kwargs}
+        suite = {**dict(zip(noms[:len(args)], args, strict=True)), **kwargs}
         self.appels.append({"system": context.system_prompt, **suite})
         etape = self.etapes[min(len(self.appels) - 1, len(self.etapes) - 1)]
         for evenement in etape:
