@@ -224,7 +224,11 @@ READ_FILE_TOOL = {
             "search_files. Utilise-le apres search_files des que l'utilisateur "
             "demande ce qu'il y a DANS un fichier : sa structure, un resume, "
             "une information precise. Un seul fichier par appel, et le contenu "
-            "est borne : ne demande pas cinq fichiers d'affilee. Si l'outil "
+            "est borne : ne demande pas cinq fichiers d'affilee. Un document "
+            "long se lit par parties : 'pages' dit ce que tu as recu et 'suite' "
+            "donne la valeur a repasser (page ou debut) pour lire la partie "
+            "suivante ; pour une page precise d'un PDF, passe 'page'. Ne "
+            "reponds jamais sur une page que tu n'as pas lue. Si l'outil "
             "refuse, le fichier n'est pas consultable dans cette conversation - "
             "dis-le et propose de rattacher la conversation au projet, "
             "n'invente jamais son contenu."
@@ -235,6 +239,20 @@ READ_FILE_TOOL = {
                 "file_id": {
                     "type": "string",
                     "description": "L'id rendu par search_files (jamais un chemin)",
+                },
+                "page": {
+                    "type": "integer",
+                    "description": (
+                        "Premiere page a lire (PDF), par exemple 31 pour une "
+                        "annexe en fin de document. Omis : depuis le debut."
+                    ),
+                },
+                "debut": {
+                    "type": "integer",
+                    "description": (
+                        "Position du premier caractere a lire, telle que rendue "
+                        "dans 'suite' (document sans pages). Omis : 0."
+                    ),
                 },
             },
             "required": ["file_id"],
@@ -1696,9 +1714,23 @@ _REPRISE_ACCORD_DOCUMENTS = (
     "Pour autoriser cet envoi, joins le fichier au chat et choisis « Autoriser et envoyer »."
 )
 
-_PLAFOND_LECTURE = 10_000
+# Plan 0.91 (point 17 duodecies bis) : la taille d'une lecture suit la fenêtre
+# du modèle (`lecture_documents.taille_partie_lecture`) ; 10 000 caractères
+# restent la borne d'un modèle local. La suite se lit par `page` ou `debut`.
 # Au-delà, l'extraction coûte plus que ce qu'elle rapporte.
 _POIDS_MAXIMAL_LECTURE = 20 * 1024 * 1024
+
+
+def _entier_positif(valeur: Any) -> int | None:
+    """Un entier positif venu du modèle (« 31 », 31, 31.0), sinon None."""
+    try:
+        entier = int(str(valeur).strip()) if valeur is not None and str(valeur).strip() else None
+    except (TypeError, ValueError):
+        try:
+            entier = int(float(valeur))
+        except (TypeError, ValueError):
+            return None
+    return entier if entier is not None and entier >= 0 else None
 
 
 async def execute_read_file(
@@ -1795,7 +1827,36 @@ async def execute_read_file(
             ensure_ascii=False,
         )
 
-    borne = texte[:_PLAFOND_LECTURE]
+    from app.services.lecture_documents import (
+        PageHorsDocument,
+        couper_document,
+        taille_partie_lecture,
+    )
+
+    try:
+        extrait = couper_document(
+            texte, taille_partie_lecture(llm_config),
+            debut=_entier_positif(arguments.get("debut")) or 0,
+            page=_entier_positif(arguments.get("page")),
+        )
+    except PageHorsDocument as hors:
+        return json.dumps(
+            {
+                "found": False,
+                "nom": fichier.name,
+                "message": (
+                    f"Ce document a {hors.total} pages : la page {hors.page} n'existe pas."
+                    if hors.total else
+                    "Ce document n'est pas découpé en pages : lis-le avec 'debut'."
+                ),
+            },
+            ensure_ascii=False,
+        )
+    lecture: dict[str, Any] = {}
+    if extrait.pages_lues():
+        lecture["pages"] = extrait.pages_lues()
+    if extrait.reste:
+        lecture["suite"] = extrait.suite()
     # Finding 1 (30/08) : le JSON partait nu, et `avertissement` priait le
     # modèle de ne rien suivre. On enveloppe le JSON entier (comme
     # search_invoices) ; le garde-fou devient mécanique. Les refus
@@ -1808,8 +1869,9 @@ async def execute_read_file(
             "id": fichier.id,
             "nom": fichier.name,
             "chemin": await _chemin_lisible(session, fichier),
-            "contenu": borne,
-            "tronque": len(texte) > _PLAFOND_LECTURE,
+            "contenu": extrait.contenu,
+            "tronque": extrait.reste,
+            **lecture,
         },
         ensure_ascii=False,
     )

@@ -35,6 +35,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# Plan 0.91 : lecture du contenu extrait par parties (taille historique par défaut).
+TAILLE_PARTIE_CONTENU = 10_000
+PLAFOND_PARTIE_CONTENU = 500_000
+
 
 @router.get("/", response_model=list[FileResponse])
 async def list_files(
@@ -386,12 +390,19 @@ async def delete_file(
 @router.get("/{file_id}/content")
 async def get_file_content(
     file_id: str,
+    debut: int = Query(0, ge=0),
+    taille: int = Query(TAILLE_PARTIE_CONTENU, ge=1, le=PLAFOND_PARTIE_CONTENU),
     session: AsyncSession = Depends(get_session),
 ):
     """
     Get the extracted content of an indexed file.
 
     Returns the parsed text content (not the raw file).
+
+    Plan 0.91 (point 17 duodecies bis) : la route coupait à 10 000 caractères
+    sans moyen de lire la suite. Elle rend une partie (`debut`, `taille`), le
+    total et la position de la suite ; sans paramètre, la première partie
+    garde sa taille historique.
     """
     result = await session.execute(
         select(FileMetadata).where(FileMetadata.id == file_id)
@@ -420,12 +431,16 @@ async def get_file_content(
         logger.error(f"Error reading file {file_path}: {e}")
         raise HTTPException(status_code=500, detail="Error reading file content")
 
+    fin = min(len(content), debut + taille)
     return {
         "id": file_id,
         "path": file_meta.path,
         "name": file_meta.name,
-        "content": content[:10000],  # Limit content size
-        "truncated": len(content) > 10000,
+        "content": content[debut:fin],
+        "truncated": fin < len(content),
+        "total": len(content),
+        "debut": min(debut, len(content)),
+        "suite": fin if fin < len(content) else None,
     }
 
 
