@@ -19,6 +19,7 @@ from app.services.skills.code_executor import (
     LivrableInexploitable,
 )
 from app.services.skills.formules_tableur import (
+    FORMAT_EUROS_CENTIMES,
     decaler_lignes,
     formule_dangereuse,
     lire_nombre,
@@ -198,6 +199,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         self._recaler_formules(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
+        self._formules_par_ligne(wb, poses)
+        self._formats_des_montants_et_des_dates(wb, poses)
         for ws in wb.worksheets:
             self._auto_fit_columns(ws)
         # Sans valeur en cache, demander au tableur de tout recalculer.
@@ -484,7 +487,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         cell.font = data_font_bold if gras else data_font
                         # Alignement selon le type
                         cell.alignment = (
-                            right_align if isinstance(value, (int, float)) else left_align
+                            right_align
+                            if isinstance(value, (int, float, datetime.datetime))
+                            else left_align
                         )
                     cell.border = thin_border
 
@@ -607,6 +612,84 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     cell.value = f"=SUM({lettre}{au_dessus[0]}:{lettre}{au_dessus[-1]})"
                     cell.alignment = Alignment(horizontal='right', vertical='center')
 
+    def _formules_par_ligne(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Une colonne calculée à la main redevient une formule.
+
+        Campagne du 07/12 : Mistral écrit le TTC, les honoraires et les
+        jours écoulés en chiffres (Camille, Nadia). Une colonne devient
+        formule seulement si la même relation avec des colonnes à sa
+        gauche tient sur chaque ligne de données du tableau (au centime,
+        au jour près pour les jours écoulés) : somme, différence, produit,
+        produit en pourcentage, taux de TVA, jours depuis une date, date
+        plus un délai fixe. Sinon le chiffre du modèle reste.
+        """
+        aujourdhui = datetime.datetime.combine(datetime.date.today(), datetime.time())
+        for feuille, _entete, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            lignes = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
+            if len(lignes) < 2:
+                continue
+            # Relations lues sur les chiffres du modèle, avant toute écriture :
+            # le TTC se retrouve depuis une TVA qui devient elle-même formule.
+            valeurs = {
+                colonne: [ws.cell(row=ligne, column=colonne).value for ligne in lignes]
+                for colonne in range(1, ws.max_column + 1)
+            }
+            modeles = {
+                cible: _relation_de_colonne(valeurs, cible, aujourdhui)
+                for cible in range(2, ws.max_column + 1)
+            }
+            for cible, modele in modeles.items():
+                if modele is None:
+                    continue
+                for ligne in lignes:
+                    cell = ws.cell(row=ligne, column=cible)
+                    cell.value = modele.format(l=ligne)
+                    cell.alignment = Alignment(horizontal='right', vertical='center')
+
+    def _formats_des_montants_et_des_dates(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Montant au format monétaire, résultat de date affiché en date.
+
+        Bruno : `=EDATE(D4,36)` restait au format Général et s'affichait
+        45363. Camille : « Montant HT (€) » en nombres sans format. Une
+        colonne dont l'en-tête annonce des euros prend le format monétaire ;
+        une formule sans format prend celui que son calcul donne (date pour
+        EDATE ou date + délai, entier pour un écart de dates, monétaire pour
+        une somme ou un produit de montants).
+        """
+        for feuille, entete, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            if entete is None:
+                continue
+            for colonne in range(1, ws.max_column + 1):
+                if not _entete_monetaire(ws.cell(row=entete, column=colonne).value):
+                    continue
+                for ligne in lignes:
+                    cell = ws.cell(row=ligne, column=colonne)
+                    if cell.number_format not in _FORMATS_NEUTRES:
+                        continue
+                    if cell.data_type == "f" or _est_nombre(cell.value):
+                        cell.number_format = FORMAT_EUROS_CENTIMES
+        lignes_du_repli = {(p.feuille, p.ligne) for p in poses}
+        # Une formule peut lire une autre formule (=D4+30 sur =B4+C4) : on
+        # repasse tant qu'un format se découvre.
+        for _passe in range(5):
+            change = False
+            for ws in wb.worksheets:
+                for row in ws.iter_rows():
+                    for cell in row:
+                        if (
+                            cell.data_type == "f"
+                            and cell.number_format == "General"
+                            and (ws.title, cell.row) in lignes_du_repli
+                        ):
+                            format_ = _format_du_resultat(wb, ws.title, str(cell.value))
+                            if format_:
+                                cell.number_format = format_
+                                change = True
+            if not change:
+                break
+
     def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
         """Répare (chemin code) puis vérifie le classeur avant l'annonce."""
         erreurs: list[str] = []
@@ -656,14 +739,35 @@ def _decouper_ligne(ligne: str) -> list[str]:
     return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", ligne)]
 
 
+# Quatre premières lettres du mois, abréviations courantes comprises.
+_MOIS = {
+    "janv": 1, "janu": 1, "févr": 2, "fevr": 2, "fév": 2, "mars": 3, "avri": 4, "avr": 4,
+    "mai": 5, "juin": 6, "juil": 7, "août": 8, "aout": 8, "sept": 9, "sep": 9,
+    "octo": 10, "oct": 10, "nove": 11, "nov": 11, "déce": 12, "dece": 12, "déc": 12,
+    "dec": 12,
+}
+
+
 def _date_a_la_francaise(texte: str) -> datetime.datetime | None:
     """« 07/10/2026 » -> 7 octobre 2026 (relance 0.91 : restait un texte,
-    impossible à trier ni à soustraire). Date impossible ou sans année :
+    impossible à trier ni à soustraire). « 2026-11-05 », la forme que
+    Mistral écrit (Camille, 07/12), aussi. Date impossible ou sans année :
     texte, inchangé."""
-    trouve = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", texte)
-    if not trouve:
+    texte = texte.strip()
+    trouve = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})", texte)
+    iso = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", texte)
+    en_lettres = re.fullmatch(r"(\d{1,2})(?:er)?\s+([^\W\d_]+)\.?\s+(\d{4})", texte)
+    if trouve:
+        jour, mois, annee = (int(g) for g in trouve.groups())
+        if len(trouve.group(3)) == 2:
+            annee += 2000
+    elif iso:
+        annee, mois, jour = (int(g) for g in iso.groups())
+    elif en_lettres and en_lettres.group(2).lower()[:4] in _MOIS:
+        jour, annee = int(en_lettres.group(1)), int(en_lettres.group(3))
+        mois = _MOIS[en_lettres.group(2).lower()[:4]]
+    else:
         return None
-    jour, mois, annee = (int(g) for g in trouve.groups())
     try:
         return datetime.datetime(annee, mois, jour)
     except ValueError:
@@ -696,6 +800,172 @@ def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
     if nombre.format:
         style["format"] = nombre.format
     return nombre.valeur, style
+
+
+_FORMAT_DATE = "DD/MM/YYYY"
+_FORMATS_NEUTRES = {"General", "#,##0", "#,##0.00"}
+_TAUX_DE_TVA = (0.2, 0.1, 0.055, 0.021, 1.2, 1.1, 1.055, 1.021)
+_REF = r"\$?[A-Z]{1,3}\$?\d+"
+_ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
+_TERME = rf"\s*[+-]\s*(?:\d+(?:\.\d+)?|{_REF})"
+_DATE_PLUS_DELAI = re.compile(rf"^=\s*({_REF})((?:{_TERME})*)\s*$", re.IGNORECASE)
+_FONCTION_DE_DATE = re.compile(
+    r"^=\s*(EDATE|EOMONTH|WORKDAY(\.INTL)?|DATE|TODAY)\s*\(", re.IGNORECASE
+)
+_MIN_MAX = re.compile(r"^=\s*(MIN|MAX)\s*\(", re.IGNORECASE)
+
+
+def _est_nombre(valeur: Any) -> bool:
+    return isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+
+
+def _est_date(valeur: Any) -> bool:
+    return isinstance(valeur, (datetime.datetime, datetime.date))
+
+
+def _ligne_de_total(ws: Any, ligne: int) -> bool:
+    libelle = ws.cell(row=ligne, column=1).value
+    return isinstance(libelle, str) and bool(
+        re.match(r"^(sous[- ]?)?total\b", libelle.strip(), re.IGNORECASE)
+    )
+
+
+def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[int]]]:
+    """(feuille, ligne d'en-tête, lignes de données) de chaque tableau Markdown."""
+    tableaux: dict[tuple[str, int], tuple[list[int | None], list[int]]] = {}
+    for pose in poses:
+        if not pose.markdown:
+            continue
+        entete, lignes = tableaux.setdefault((pose.feuille, pose.table), ([None], []))
+        if pose.genre == "entete":
+            entete[0] = pose.ligne
+        else:
+            lignes.append(pose.ligne)
+    return [(feuille, e[0], lignes) for (feuille, _), (e, lignes) in tableaux.items()]
+
+
+def _entete_monetaire(entete: Any) -> bool:
+    """« Montant HT (€) », « TTC », « TVA 20 % » : des euros. « Honoraires
+    (%) », « Taux », « Jours », « Date » : non."""
+    if not isinstance(entete, str):
+        return False
+    texte = entete.strip()
+    if "€" in texte or re.search(r"\bEUR\b", texte):
+        return True
+    if re.search(r"\btaux\b|\bjours?\b|\bdates?\b|quantit|\bnombre\b", texte, re.IGNORECASE):
+        return False
+    if "%" in texte and not re.search(r"\bTVA\b", texte, re.IGNORECASE):
+        return False
+    return bool(re.search(
+        r"\b(HT|TTC|TVA|montants?|prix|co[uû]ts?|honoraires|CA)\b", texte, re.IGNORECASE
+    ))
+
+
+def _relation_de_colonne(
+    valeurs: dict[int, list[Any]], cible: int, aujourdhui: datetime.datetime
+) -> str | None:
+    """La formule (gabarit `{l}` pour la ligne) qui redonne chaque valeur
+    de la colonne `cible` à partir des colonnes à sa gauche, ou None."""
+    cibles = valeurs[cible]
+    lettre = get_column_letter
+    nombres = {c: v for c, v in valeurs.items() if c < cible and all(_est_nombre(x) for x in v)}
+    dates = {c: v for c, v in valeurs.items() if c < cible and all(_est_date(x) for x in v)}
+
+    if all(_est_date(v) for v in cibles):
+        for a, va in sorted(dates.items()):
+            ecarts = {(c - x).days for c, x in zip(cibles, va, strict=True)}
+            if len(ecarts) == 1 and (k := ecarts.pop()):
+                return f"={lettre(a)}{{l}}{'+' if k > 0 else '-'}{abs(k)}"
+        return None
+    if not all(_est_nombre(v) for v in cibles):
+        return None
+
+    def tient(calcul: Any, *colonnes: list[Any], marge: float = 0.011) -> bool:
+        return all(abs(calcul(*xs) - c) <= marge for *xs, c in zip(*colonnes, cibles, strict=True))
+
+    cles = sorted(nombres)
+    for i, a in enumerate(cles):
+        for b in cles[i + 1:]:
+            va, vb = nombres[a], nombres[b]
+            A, B = lettre(a), lettre(b)
+            somme_utile = any(va) and any(vb)
+            produit_utile = any(x != 1 for x in va) and any(y != 1 for y in vb)
+            essais = []
+            if somme_utile:
+                essais += [
+                    (f"={A}{{l}}+{B}{{l}}", lambda x, y: x + y),
+                    (f"={A}{{l}}-{B}{{l}}", lambda x, y: x - y),
+                    (f"={B}{{l}}-{A}{{l}}", lambda x, y: y - x),
+                ]
+            if produit_utile:
+                essais += [
+                    (f"={A}{{l}}*{B}{{l}}", lambda x, y: x * y),
+                    (f"={A}{{l}}*{B}{{l}}/100", lambda x, y: x * y / 100),
+                ]
+            for gabarit, calcul in essais:
+                if tient(calcul, va, vb):
+                    return gabarit
+    for a in cles:
+        if not any(nombres[a]):
+            continue
+        for taux in _TAUX_DE_TVA:
+            if tient(lambda x, t=taux: x * t, nombres[a]):
+                return f"={lettre(a)}{{l}}*{taux}"
+
+    if all(isinstance(c, int) and c >= 0 for c in cibles):
+        for a, va in sorted(dates.items()):
+            if tient(lambda x: (aujourdhui - x).days, va, marge=1):
+                return f"=TODAY()-{lettre(a)}{{l}}"
+        cles_dates = sorted(dates)
+        for i, a in enumerate(cles_dates):
+            for b in cles_dates[i + 1:]:
+                if tient(lambda x, y: (y - x).days, dates[a], dates[b], marge=0):
+                    return f"={lettre(b)}{{l}}-{lettre(a)}{{l}}"
+    return None
+
+
+def _cellule_de(wb: Any, feuille: str, reference: str) -> Any:
+    for nom, c1, l1, _c2, _l2 in references_de(reference, feuille):
+        if nom in wb.sheetnames:
+            return wb[nom].cell(row=l1, column=c1)
+    return None
+
+
+def _cellule_date(cell: Any) -> bool:
+    if cell is None:
+        return False
+    if _est_date(cell.value):
+        return True
+    return cell.data_type == "f" and cell.number_format == _FORMAT_DATE
+
+
+def _format_du_resultat(wb: Any, feuille: str, formule: str) -> str | None:
+    """Le format qu'affiche le calcul d'une formule posée sans format."""
+    ecart = _ECART_DE_DATES.match(formule)
+    if ecart and _cellule_date(_cellule_de(wb, feuille, "=" + ecart.group(2))):
+        return "0"
+    if _FONCTION_DE_DATE.match(formule):
+        return _FORMAT_DATE
+    delai = _DATE_PLUS_DELAI.match(formule)
+    if delai and _cellule_date(_cellule_de(wb, feuille, "=" + delai.group(1))):
+        # Date + délai (=D4+30, =B4+C4) ou simple renvoi (=D4) ; une
+        # date moins une date est un écart, traité plus haut.
+        termes = re.findall(_REF, delai.group(2) or "", re.IGNORECASE)
+        if not any(_cellule_date(_cellule_de(wb, feuille, "=" + t)) for t in termes):
+            return _FORMAT_DATE
+    references = [
+        wb[nom].cell(row=l1, column=c1)
+        for nom, c1, l1, _c2, _l2 in references_de(formule, feuille)
+        if nom in wb.sheetnames
+    ]
+    if _MIN_MAX.match(formule) and references and all(_cellule_date(c) for c in references):
+        return _FORMAT_DATE
+    if "/" in formule or any(_cellule_date(c) for c in references):
+        return None
+    for cell in references:
+        if "€" in cell.number_format:
+            return cell.number_format
+    return None
 
 
 def _cellules_de_donnees(wb: Any, poses: list[_Pose]) -> set[tuple[str, int, int]]:
