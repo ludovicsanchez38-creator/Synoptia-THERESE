@@ -223,10 +223,6 @@ def test_variante_reconnue_sur_le_poste(phrase, attendu):
     assert demande_de_dossier(phrase, None) == attendu
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "0.90.1 : la variante n'est pas reconnue sur le poste et part au modèle, "
-    "chemin non mesurable à blanc (G02 à G07 échouaient par là en 0.88)"
-))
 @pytest.mark.parametrize(("phrase", "attendu"), VARIANTES_HORS_VOIE_LOCALE)
 def test_variante_hors_voie_locale(phrase, attendu):
     from app.services.dossiers_du_chat import demande_de_dossier
@@ -234,10 +230,6 @@ def test_variante_hors_voie_locale(phrase, attendu):
     assert demande_de_dossier(phrase, None) == attendu
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "0.90.1 : « appelé » ou « nommé » entre dans le nom, la carte proposerait "
-    "le dossier « appelé TEST »"
-))
 @pytest.mark.parametrize(("phrase", "attendu"), NOM_MAL_LU)
 def test_nom_du_dossier_sans_le_mot_qui_l_annonce(phrase, attendu):
     from app.services.dossiers_du_chat import demande_de_dossier
