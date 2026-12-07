@@ -4123,6 +4123,55 @@ async def _do_stream_response(
             full_content += complement
             yield f"data: {json.dumps(StreamChunk(type='text', content=complement, conversation_id=conversation_id).model_dump())}\n\n"
 
+    # 0.91 (lot mistral-outil) : une annonce de carte sans appel d'outil laisse
+    # la personne chercher une carte qui n'existe pas. Une relance, une seule,
+    # et seulement sur détection ; sinon une phrase vraie à la suite.
+    if (reponse_complete and tools and dossier is None and not tool_calls_collected and not tool_outcomes
+            and not tableur_a_confirmer and not _annulation_observee()
+            and not en_attente_du_fil(conversation_id) and _annonce_sans_outil(contenu_modele)):
+        logger.info("Annonce de carte sans appel d'outil : une relance")
+        consigne_sauvee = context.system_prompt
+        context.system_prompt = (consigne_sauvee or "") + _RELANCE_ANNONCE_SANS_OUTIL
+        texte_relance, appels_relance, brut_relance = "", [], None
+        try:
+            async for event in llm_service.stream_response_with_tools(context, tools):
+                if event.type == "text" and event.content:
+                    texte_relance += event.content
+                elif event.type == "tool_call" and event.tool_call:
+                    appels_relance.append(event.tool_call)
+                    if event.assistant_content_brut is not None:
+                        brut_relance = event.assistant_content_brut
+                elif event.type == "done":
+                    _noter_usage_d_appel(usage_totals, event)
+        except Exception as exc:
+            logger.info("Relance après annonce sans outil en échec (%s)", type(exc).__name__)
+            appels_relance = []
+        finally:
+            context.system_prompt = consigne_sauvee
+        echec_relance: dict[str, bool] = {}
+        if appels_relance:
+            async for evenement in _execute_tools_and_continue(
+                llm_service, mcp_service, context, texte_relance, appels_relance, tools,
+                conversation_id, max_tool_iterations, session=session, usage_totals=usage_totals,
+                tool_outcomes=tool_outcomes, contexte=contexte, assistant_content_brut=brut_relance,
+                echec_suite=echec_relance,
+            ):
+                try:
+                    donnees = json.loads(evenement[6:].strip()) if evenement.startswith("data:") else {}
+                except json.JSONDecodeError:
+                    donnees = {}
+                if donnees.get("type") == "text" and donnees.get("content"):
+                    contenu = ("\n\n" if not full_content.endswith("\n\n") else "") + donnees["content"]
+                    full_content += contenu
+                    evenement = "data: " + json.dumps(donnees | {"content": contenu}) + "\n\n"
+                yield evenement
+            if echec_relance.get("refus"):
+                return
+        if not any(_ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes if not erreur):
+            phrase_vraie = "\n\n" + _PHRASE_ANNONCE_SANS_OUTIL
+            full_content += phrase_vraie
+            yield f"data: {json.dumps(StreamChunk(type='text', content=phrase_vraie, conversation_id=conversation_id).model_dump())}\n\n"
+
     if not any(nom == "list_calendar_events" for nom, _, _ in tool_outcomes):
         mention = _mention_agenda_sans_lecture(user_message, contenu_modele)
         if mention:
@@ -4335,6 +4384,13 @@ async def _do_stream_response(
         extra['memory_used'] = context.memory_transmitted
         assistant_message.extra_data = json.dumps(extra)
     _memoriser_avis(assistant_message, avis_tour)
+    cartes_du_tour = sorted({nom for nom, resultat, erreur in tool_outcomes
+                             if not erreur and _ATTENTE_CONFIRMATION in resultat})
+    if cartes_du_tour:
+        # 0.91 (lot mistral-outil) : relu avec sa trace d'outil (`_contenu_rejoue`).
+        extra = json.loads(assistant_message.extra_data or '{}')
+        extra['cartes_outils'] = cartes_du_tour
+        assistant_message.extra_data = json.dumps(extra, ensure_ascii=False)
     await session.commit()
 
     # Send done event with usage info
@@ -4439,6 +4495,34 @@ def _mention_agenda_sans_lecture(message: str, reponse: str) -> str:
 
 
 _ATTENTE_CONFIRMATION = "en attente de confirmation utilisateur"
+
+
+# 0.91 (lot mistral-outil) : Mistral écrit parfois « J'appelle l'outil… en
+# attente de ta validation », voire un faux bloc JSON d'arguments, sans aucun
+# appel d'outil. Détection étroite : une carte présente ou un outil en cours,
+# pas une explication de ce que sont les cartes.
+_MOTIFS_ANNONCE_SANS_OUTIL = re.compile(
+    r"en attente de (?:ta|votre) (?:validation|confirmation)"
+    r"|\bmise? en attente de (?:ta|votre|l'utilisateur)"
+    r"|\b(?:valide|confirme|validez|confirmez)(?:-la|-les| la carte| les cartes)\b"
+    r"|\bla carte (?:affichée|ci-dessous|dans l'interface|qui (?:s'affiche|apparaît|attend))"
+    r"|\bune carte (?:attend|est affichée|s'affiche)"
+    r"|\bj'appelle (?:maintenant |donc |directement )?l'outil"
+    r"|```json\s*\{[^`]*\"(?:format\"\s*:\s*\"(?:pptx|docx|xlsx|pdf)|(?:tool|tool_name|function|action)\"\s*:\s*\"\w+_\w+)",
+    re.IGNORECASE,
+)
+
+_RELANCE_ANNONCE_SANS_OUTIL = (
+    "\nTa réponse précédente annonçait une action ou une carte sans appeler d'outil : "
+    "aucune carte n'existe. Appelle maintenant l'outil qui correspond à la demande. "
+    "Si aucun outil ne convient, dis-le en une phrase, sans annoncer de carte.\n"
+)
+_PHRASE_ANNONCE_SANS_OUTIL = "Je n'ai pas pu préparer cette action. Redemande-la moi."
+
+
+def _annonce_sans_outil(texte: str) -> bool:
+    """Vrai si le texte annonce un appel d'outil ou une carte en attente."""
+    return bool(_MOTIFS_ANNONCE_SANS_OUTIL.search((texte or "").replace("’", "'")))
 
 
 # 0.91 (lot phrases, Hélène, Nadia, Karim) : ces refus de la garde mémoire
@@ -5790,6 +5874,20 @@ def _contenu_rejoue(message: Message) -> str:
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME:
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
                 f"et l'action a été exécutée. {message.content}]")
+    # 0.91 (lot mistral-outil) : la prose d'un tour de carte (« en attente de
+    # ta validation ») est relue sans l'appel d'outil qui a produit la carte.
+    # Suivie du reçu, elle devenait un modèle à imiter : Mistral annonçait la
+    # carte suivante sans appeler l'outil (0 appel sur 11 rejeux, 3 sur 3
+    # avec cette trace). La trace rattache la carte à son appel d'outil.
+    if message.role == "assistant" and message.extra_data and '"cartes_outils"' in message.extra_data:
+        try:
+            noms = json.loads(message.extra_data).get("cartes_outils") or []
+        except (ValueError, TypeError, AttributeError):
+            noms = []
+        if noms:
+            return (f"[Trace du logiciel : la carte annoncée dans cette réponse venait d'un appel à l'outil "
+                    f"{', '.join(map(str, noms))}. Écrire qu'une carte attend ne crée aucune carte : "
+                    f"seul un appel d'outil en crée une.]\n{message.content}")
     return message.content
 
 
