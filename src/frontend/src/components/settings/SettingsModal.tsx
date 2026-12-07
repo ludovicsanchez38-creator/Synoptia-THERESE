@@ -862,7 +862,7 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
         return (
           <div className="space-y-5">
             <ConnecteursServices ouvrirAgendas={requestedSection === 'agendas'} />
-            <ToolsPanel onError={setError} />
+            <ToolsPanel onError={setError} presetAOuvrir={requestedSection === 'catalogueOdoo' ? 'odoo' : undefined} />
           </div>
         );
       case 'advanced':

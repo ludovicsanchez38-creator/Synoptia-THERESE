@@ -77,4 +77,17 @@ describe('0.91 : brancher Odoo depuis le catalogue', () => {
       ODOO_API_KEY: 'cle-de-test',
     });
   });
+
+  it('ouvert depuis « Odoo, connecteur complet », le catalogue s’ouvre filtré sur Odoo', async () => {
+    const todoist: MCPPreset = {
+      id: 'todoist', name: 'Todoist', description: 'Gestion de tâches', category: 'productivite',
+      command: 'npx', args: ['-y', 'todoist-mcp-server@1.0.7'], installed: false,
+    };
+    api.listMCPPresets.mockResolvedValue([odoo, todoist]);
+    render(<ToolsPanel onError={vi.fn()} presetAOuvrir="odoo" />);
+    expect(await screen.findByRole('button', { name: 'Installer Odoo' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Catalogue des connecteurs' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Rechercher dans le catalogue')).toHaveValue('Odoo');
+    expect(screen.queryByRole('button', { name: 'Installer Todoist' })).not.toBeInTheDocument();
+  });
 });
