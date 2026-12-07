@@ -178,6 +178,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 "le contenu produit n'est pas exploitable (aucun tableau de données)"
             )
 
+        self._sections_du_meme_onglet(tables)
         wb = Workbook()
         noms_pris: set[str] = set()
         feuilles: list[list[dict[str, Any]]] = []
@@ -222,6 +223,42 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             mime_type=self.get_mime_type(),
             format=self.output_format,
         )
+
+    @staticmethod
+    def _sections_du_meme_onglet(tables: list[dict[str, Any]]) -> None:
+        """Un `## Titre` dont les formules lisent la feuille d'avant y reste.
+
+        Essai du 08/12 (Synthetic, notes de frais de Camille) : « ## Total
+        par collaborateur » ouvrait un onglet, mais ses formules sans nom
+        d'onglet (`=SUMIF($B$2:$B$7,A11,…)`, `=SUM(B11:B13)`) numérotaient
+        tout comme une seule feuille. Sur l'onglet neuf elles lisaient des
+        cellules vides ou elles-mêmes (refus « référence circulaire »).
+        Quand une formule de la section lit, sans nom d'onglet, une ligne
+        au-delà de ce que la section occupe (titre compris), la section
+        suit la feuille d'avant : une ligne vide, son titre sur une ligne,
+        puis son tableau. Une section qui se suffit à elle-même garde son
+        onglet.
+        """
+        ici = "\x00"
+        for index, table in enumerate(tables):
+            if index == 0 or table.get("_suite") or table.get("_json"):
+                continue
+            lignes = table.get("rows") or []
+            plus_loin = 0
+            for row in lignes:
+                for valeur in row:
+                    if isinstance(valeur, str) and valeur.startswith("="):
+                        for nom, _c1, _l1, _c2, l2 in references_de(valeur, ici):
+                            if nom == ici:
+                                plus_loin = max(plus_loin, l2)
+            if plus_loin > len(lignes) + 3:
+                table["_suite"] = True
+                table["_ecart"] = True
+                table["_intertitre"] = str(table.get("title") or "")
+                logger.info(
+                    "[xlsx-pro] repli : section « %s » gardée sur l'onglet précédent",
+                    table["_intertitre"],
+                )
 
     def _parse_content(self, content: str) -> dict[str, Any]:
         """
@@ -467,6 +504,13 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if numero and data.get("_ecart"):
                 ligne += 1
             markdown = not data.get("_json")
+            if numero and data.get("_intertitre"):
+                intertitre = ws.cell(row=ligne, column=1)
+                intertitre.value = data["_intertitre"]
+                intertitre.font = Font(name="Outfit", size=12, bold=True,
+                                       color=SYNOPTIA_COLORS["header_bg"])
+                poses.append(_Pose(ws.title, ligne, "vide", numero, markdown))
+                ligne += 1
 
             # En-tête
             headers = data.get("headers", [])

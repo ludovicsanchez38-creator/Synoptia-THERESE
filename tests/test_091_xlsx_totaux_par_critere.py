@@ -73,6 +73,39 @@ REFUS_2 = """| Date | Collaborateur | Motif | Montant HT | TVA | TTC |
 | Total général | =SUM(B10:B12) | =SUM(C10:C12) | =SUM(D10:D12) |
 """
 
+# Essai réel du 08/12 à 00:28 (Synthetic, demande de Camille mot pour mot),
+# argument `content` de generate_document tel quel : la synthèse est sous un
+# `## Total par collaborateur`, ses formules numérotent un seul onglet.
+ESSAI_SYNTHETIC_SECTION = """# Suivi des notes de frais — Novembre 2026
+
+## Détail des notes
+
+| Date | Collaborateur | Motif | Montant HT | TVA | TTC |
+|---|---|---|---|---|---|
+| 03/11/2026 | Camille Durand | Train Paris-Lyon (déplacement client) | 84.00 | 8.40 | =D2+E2 |
+| 05/11/2026 | Camille Durand | Déjeuner client | 46.00 | 4.60 | =D3+E3 |
+| 12/11/2026 | Camille Durand | Nuitée hôtel Lyon | 118.00 | 11.80 | =D4+E4 |
+| 07/11/2026 | Karim Benali | Carburant véhicule de service | 62.50 | 12.50 | =D5+E5 |
+| 14/11/2026 | Karim Benali | Fournitures de bureau | 39.90 | 7.98 | =D6+E6 |
+| 21/11/2026 | Léa Moreau | Abonnement logiciel (usage professionnel) | 29.00 | 5.80 | =D7+E7 |
+
+## Total par collaborateur
+
+| Collaborateur | Montant HT | TVA | TTC |
+|---|---|---|---|
+| Camille Durand | =SUMIF($B$2:$B$7,A11,$D$2:$D$7) | =SUMIF($B$2:$B$7,A11,$E$2:$E$7) | =SUMIF($B$2:$B$7,A11,$F$2:$F$7) |
+| Karim Benali | =SUMIF($B$2:$B$7,A12,$D$2:$D$7) | =SUMIF($B$2:$B$7,A12,$E$2:$E$7) | =SUMIF($B$2:$B$7,A12,$F$2:$F$7) |
+| Léa Moreau | =SUMIF($B$2:$B$7,A13,$D$2:$D$7) | =SUMIF($B$2:$B$7,A13,$E$2:$E$7) | =SUMIF($B$2:$B$7,A13,$F$2:$F$7) |
+| Total général | =SUM(B11:B13) | =SUM(C11:C13) | =SUM(D11:D13) |
+
+## Mode d'emploi
+
+- Les 6 lignes du détail sont des exemples : remplace-les par tes notes réelles, la colonne TTC se recalcule automatiquement (=HT + TVA).
+- La TVA est saisie en montant. Pense à vérifier le taux appliqué à chaque justificatif (20 % courant, 10 % restauration et transport, etc.).
+- Les totaux par collaborateur utilisent des formules SUMIF sur la colonne Collaborateur : si tu changes un nom, pense à le changer aussi dans le tableau de synthèse.
+- Le total général additionne les trois collaborateurs ; il ne se met pas à jour tout seul si tu ajoutes une personne, ajoute alors une ligne dans la synthèse.
+"""
+
 DEPENSES = {
     "Camille Roux": (68.0, 42.5),
     "Léa Fontaine": (29.0, 115.0),
@@ -212,3 +245,31 @@ def test_filet_sans_faux_refus():
     ws.append(["Total général", None, None, "=SUM(D4:D6)"])
     assert incoherences_des_totaux(wb) == []
 
+
+
+@pytest.mark.asyncio
+async def test_section_qui_lit_la_feuille_d_avant_reste_sur_son_onglet(tmp_path: Path):
+    resultat = await XlsxSkill(tmp_path).execute(
+        SkillParams(title="Suivi des notes de frais - Novembre 2026", content=ESSAI_SYNTHETIC_SECTION)
+    )
+    chemin = Path(resultat.file_path)
+    assert verifier_classeur(chemin) == []
+    classeur = load_workbook(chemin)
+    assert classeur.sheetnames == ["Détail des notes"]
+    ws = classeur.active
+    assert ws["A11"].value == "Total par collaborateur"
+    for ligne, nom in ((13, "Camille Durand"), (14, "Karim Benali"), (15, "Léa Moreau")):
+        assert ws[f"A{ligne}"].value == nom
+        assert ws[f"B{ligne}"].value == f"=SUMIF($B$4:$B$9,A{ligne},$D$4:$D$9)"
+    assert ws["B16"].value == "=SUM(B13:B15)"
+
+
+@pytest.mark.asyncio
+async def test_section_autonome_garde_son_onglet(tmp_path: Path):
+    contenu = (
+        "## Dépenses\n| Poste | Montant |\n|---|---|\n| Train | 84 |\n| Hôtel | 118 |\n\n"
+        "## Budget\n| Poste | Prévu | Écart |\n|---|---|---|\n| Train | 100 | =B2-90 |\n"
+        "| Hôtel | 120 | =B3-110 |\n"
+    )
+    resultat = await XlsxSkill(tmp_path).execute(SkillParams(title="Essai", content=contenu))
+    assert load_workbook(resultat.file_path).sheetnames == ["Dépenses", "Budget"]
