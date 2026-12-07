@@ -16,6 +16,11 @@ import { useChatStore } from './chatStore';
  */
 export const ANCRE_CALQUE_CONFIRMATION_PX = 96;
 
+/** Jumeau de OUTILS_DOSSIER_LOCAL (src/backend/app/services/tool_confirmations.py). */
+export const OUTILS_DOSSIER_LOCAL: ReadonlySet<string> = new Set([
+  'autoriser_dossier_local', 'creer_dossier_local', 'ouvrir_dossier_volet',
+]);
+
 export interface PendingConfirmation {
   confirmation_id: string;
   tool_name: string;
@@ -44,11 +49,16 @@ export const useToolConfirmationStore = create<ToolConfirmationStore>((set) => (
   pending: [],
   hauteurCalque: 0,
   add: (confirmation) =>
-    set((state) =>
-      state.pending.some((p) => p.confirmation_id === confirmation.confirmation_id)
-        ? state
-        : { pending: [...state.pending, confirmation] }
-    ),
+    set((state) => {
+      if (state.pending.some((p) => p.confirmation_id === confirmation.confirmation_id)) return state;
+      // 0.91 (lot dossier2, personas Bruno et Hélène) : les cartes de dossier
+      // restées sans réponse s'empilaient, cliquables, au-dessus de la
+      // nouvelle. La nouvelle les remplace dans son fil (le moteur les a
+      // retirées aussi) ; les cartes d'un autre genre ne bougent pas.
+      const remplace = (p: PendingConfirmation) => OUTILS_DOSSIER_LOCAL.has(confirmation.tool_name)
+        && OUTILS_DOSSIER_LOCAL.has(p.tool_name) && p.conversationId === confirmation.conversationId;
+      return { pending: [...state.pending.filter((p) => !remplace(p)), confirmation] };
+    }),
   remove: (confirmationId) =>
     set((state) => ({
       pending: state.pending.filter((p) => p.confirmation_id !== confirmationId),

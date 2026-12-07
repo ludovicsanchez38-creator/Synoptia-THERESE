@@ -5648,6 +5648,9 @@ async def confirm_tool(
                 # 0.91 : le non à « Ouvrir ce dossier à THÉRÈSE ? » se dit.
                 return json.dumps({"status": "cancelled", "tool_name": tool_name,
                                    "result": dossiers_du_chat.NON_A_L_OUVERTURE})
+            if tool_name in OUTILS_DOSSIER_LOCAL:
+                return json.dumps({"status": "cancelled", "tool_name": tool_name,
+                                   "result": dossiers_du_chat.non_a_la_creation(arguments)})
             return json.dumps({"status": "cancelled", "tool_name": tool_name})
         try:
             if tool_name in OUTILS_DOSSIER_LOCAL and conversation_id is not None:

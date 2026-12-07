@@ -39,16 +39,25 @@ export function CommonToolConfirmationLayer() {
   // B-1437 : fixée à 96 px du bas, la carte recouvrait de 14 à 27 px le
   // composeur, plus haut. Elle se pose 8 px au-dessus de son bord haut réel,
   // suivi au redimensionnement ; sans composeur, le repli reste 96 px.
+  // 0.91 (lot dossier2, personas Camille, Bruno, Hélène) : centrée sur la
+  // fenêtre, la pile débordait sur le volet de droite (Fichiers, Mail) et
+  // masquait un champ du Pont Odoo. Elle suit aussi la largeur du composeur,
+  // donc la colonne de la conversation.
   const [basDuCalque, setBasDuCalque] = useState<number | null>(null);
+  const [colonne, setColonne] = useState<{ gauche: number; largeur: number } | null>(null);
   useEffect(() => {
     if (pending.length === 0) return;
     const composeur = document.querySelector<HTMLElement>('[data-zone-composeur]');
     if (!composeur) {
       setBasDuCalque(null);
+      setColonne(null);
       return;
     }
-    const placer = () =>
-      setBasDuCalque(Math.max(0, window.innerHeight - composeur.getBoundingClientRect().top + 8));
+    const placer = () => {
+      const zone = composeur.getBoundingClientRect();
+      setBasDuCalque(Math.max(0, window.innerHeight - zone.top + 8));
+      setColonne(zone.width > 0 ? { gauche: zone.left, largeur: zone.width } : null);
+    };
     placer();
     window.addEventListener('resize', placer);
     const observateur = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placer);
@@ -61,8 +70,11 @@ export function CommonToolConfirmationLayer() {
 
   return (
     <div
-      className={`pointer-events-none fixed inset-x-0 bottom-24 ${Z_LAYER.WIZARD} flex justify-center px-4`}
-      style={basDuCalque === null ? undefined : { bottom: `${basDuCalque}px` }}
+      className={`pointer-events-none fixed ${colonne ? '' : 'inset-x-0'} bottom-24 ${Z_LAYER.WIZARD} flex justify-center ${colonne ? '' : 'px-4'}`}
+      style={{
+        ...(basDuCalque === null ? {} : { bottom: `${basDuCalque}px` }),
+        ...(colonne ? { left: `${colonne.gauche}px`, width: `${colonne.largeur}px` } : {}),
+      }}
       data-testid="common-tool-confirmation-layer"
     >
       {/* 0.91 (cartes empilées) : six cartes sortaient de la fenêtre, sans

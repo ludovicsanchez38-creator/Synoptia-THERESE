@@ -150,7 +150,7 @@ describe('ToolConfirmationCard (US-002)', () => {
 
     const titre = screen.getByText('Confirmer la création du dossier');
     expect(focusDeplace ? conversations : titre).toHaveFocus();
-    expect(titre).toHaveAccessibleDescription(`Dossier : ${chemin}`);
+    expect(titre).toHaveAccessibleDescription(`Chemin : ${chemin}`);
     expect(screen.getByRole('button', { name: 'Créer' })).not.toHaveFocus();
     expect(confirmTool).toHaveBeenCalledTimes(1);
   });

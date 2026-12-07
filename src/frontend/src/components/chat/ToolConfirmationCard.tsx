@@ -264,7 +264,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const choixEnCours = choisirDossier && busy === 'approve';
   const gesteLocal = choisirDossier || creerDossier || ouvrirDossier;
   const libelleDossier = value(confirmation.arguments, 'libelle');
-  const nomACreer = ouvrirDossier ? value(confirmation.arguments, 'nom') : '';
+  // 0.91 (lot dossier2) : chaque carte dit pour quel dossier elle demande l'accord.
+  const nomACreer = value(confirmation.arguments, 'nom');
   const titreDossier = choisirDossier
     ? 'Autoriser ce dossier'
     : ouvrirDossier ? 'Ouvrir ce dossier à THÉRÈSE ?' : 'Confirmer la création du dossier';
@@ -305,10 +306,11 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         conversation_id: confirmation.conversationId,
         dossier_choisi: dossierChoisi,
       });
-      if (!approved && ouvrirDossier) {
+      if (!approved && gesteLocal) {
         addMessage({
           role: 'assistant', gesteLocal,
-          content: response.result || 'Rien n’a changé : THÉRÈSE n’a pas accès à ce dossier.',
+          content: response.result || (ouvrirDossier
+            ? 'Rien n’a changé : THÉRÈSE n’a pas accès à ce dossier.' : 'Rien n’a été créé.'),
         }, confirmation.conversationId);
       }
       if (approved) {
@@ -369,8 +371,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       </div>
       {gesteLocal ? (
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
-          <Detail label="Dossier">{choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}</Detail>
           {nomACreer && <Detail label="Dossier à créer">{nomACreer}</Detail>}
+          <Detail label={creerDossier ? 'Chemin' : choisirDossier ? 'Lieu' : 'Dossier'}>
+            {choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}
+          </Detail>
         </dl>
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
       <div className="flex gap-2">
