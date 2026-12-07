@@ -218,7 +218,9 @@ async def test_annonce_avant_lecture_puis_texte_du_modele(
     assert indice_annonce is not None and indice_annonce < indice_resultat
     texte = _texte(reponse, True)
     assert "Consultation vérifiée" in texte
-    assert texte == "Je regarde ton agenda.- Consultation vérifiée"
+    # 0.91 (lot reprise, jonction_texte) : le texte d'après l'outil ne se colle plus
+    # à l'annonce ; « agenda.- Consultation » était le défaut corrigé.
+    assert texte == "Je regarde ton agenda.\n\n- Consultation vérifiée"
     messages = (await db_session.execute(select(Message))).scalars().all()
     assert [message.content for message in messages if message.role == "assistant"] == [texte]
 
