@@ -271,3 +271,41 @@ class TestLaSondeParModele:
 
         assert board_module.derives_connues() == {"mistral": True}
         assert board_module.derives_des_modeles({"mistral": [frontier("mistral")]}) == {}
+
+
+class TestLaSondeCouvreSynthetic:
+    """L'exemple de Ludo : les modèles tournants de Synthetic sont sondés aussi."""
+
+    @pytest.mark.asyncio
+    async def test_un_modele_synthetic_retire_est_annonce(self, monkeypatch):
+        from app.services import board as board_module
+        from app.services.modeles_catalogue import frontier
+        from app.services.providers.synthetic import SYNTHETIC_MODELS_URL
+
+        monkeypatch.setattr(board_module, "_etat_catalogue", {})
+        monkeypatch.setattr(board_module, "_ids_sondes", {})
+        monkeypatch.setattr(board_module, "_date_derniere_sonde", None)
+        monkeypatch.setattr(
+            board_module, "_cle_configuree", lambda nom: "sk-x" if nom == "synthetic" else None,
+        )
+        urls: list[str] = []
+
+        class Reponse:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"data": [{"id": frontier("synthetic")}, {"id": "hf:zai-org/GLM-5.3"}]}
+
+        class Client:
+            async def get(self, url, **_k):
+                urls.append(url)
+                return Reponse()
+
+        await board_module.sonder_catalogue(Client())
+
+        assert urls == [SYNTHETIC_MODELS_URL]
+        assert board_module.etat_catalogue("synthetic") is False
+        assert board_module.derives_des_modeles(
+            {"synthetic": ["hf:zai-org/GLM-5.3", "hf:retire/Ancien-1"]},
+        ) == {"synthetic": ["hf:retire/Ancien-1"]}

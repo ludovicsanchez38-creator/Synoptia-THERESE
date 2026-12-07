@@ -124,6 +124,10 @@ _SONDES: dict[str, tuple[str, str]] = {
         "https://generativelanguage.googleapis.com/v1beta/models",
         "x-goog-api-key",
     ),
+    # 0.91 (point 17 quindecies) : l'exemple de Ludo. Même liste que le
+    # sélecteur du chat (routers/config.py), alias syn: compris ; ses modèles
+    # tournent, un modèle choisi au Board puis retiré doit s'annoncer.
+    "synthetic": ("https://api.synthetic.new/openai/v1/models", "bearer"),
 }
 
 
