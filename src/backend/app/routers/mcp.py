@@ -418,6 +418,30 @@ PRESET_SERVERS = [
         "args": ["-y", "@iamsamuelfraga/mcp-pipedrive@2.3.0"],
         "env_required": ["PIPEDRIVE_API_TOKEN"],
     },
+    {
+        # 0.91, point 17 quater (Hydro Group) : le serveur MCP Odoo que le
+        # client fait déjà lancer par un autre agent, `uvx mcp-server-odoo`,
+        # réglé par variables. Les droits sont ceux de l'utilisateur Odoo qui
+        # possède la clé ; chaque appel d'outil reste soumis à confirmation
+        # (tool_confirmations.requires_confirmation : un outil MCP est sortant).
+        "id": "odoo",
+        "name": "Odoo",
+        "description": "Ton ERP Odoo : contacts, ventes, achats, stocks, selon les droits de ta clé API",
+        "category": "crm",
+        "url": "https://www.odoo.com",
+        "risk_level": "high",
+        "risk_warning": (
+            "Peut lire et modifier les données de ton Odoo (clients, devis, factures, stocks), "
+            "avec les droits de l'utilisateur à qui appartient la clé API. "
+            "THÉRÈSE te demandera ton accord avant chaque appel."
+        ),
+        "command": "uvx",
+        "args": ["mcp-server-odoo"],
+        # L'ordre du mail au client : l'adresse, le nom de la base, la clé.
+        "env_required": ["ODOO_URL", "ODOO_DB", "ODOO_API_KEY"],
+        # Réponses du serveur en français ; une valeur envoyée la remplace.
+        "env_defaults": {"ODOO_LOCALE": "fr_FR"},
+    },
 
     # ============================================================
     # Finance
@@ -698,10 +722,14 @@ async def install_preset(preset_id: str, env: dict[str, str] | None = None) -> M
     ]
 
     # Check required env vars
-    env_vars = env or {}
+    # 0.91 (Odoo) : un préréglage peut fixer une valeur par défaut
+    # (`env_defaults`), qu'une valeur envoyée par l'écran remplace.
+    env_vars = {**preset.get("env_defaults", {}), **(env or {})}
     if "env_required" in preset:
         for var in preset["env_required"]:
-            if var not in env_vars and not os.environ.get(var):
+            # Une valeur vide ou faite d'espaces ne vaut pas réglage : le
+            # serveur démarrerait sans adresse ni clé.
+            if not (env_vars.get(var) or "").strip() and not os.environ.get(var):
                 raise HTTPException(
                     status_code=400,
                     detail=f"Missing required environment variable: {var}"
