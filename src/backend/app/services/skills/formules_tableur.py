@@ -1,0 +1,1027 @@
+"""
+THERESE v2 - Formules des classeurs produits par le chat (0.91).
+
+Les dix testeurs du 06/12 ont reçu des classeurs faux annoncés « créés » :
+formules décalées de deux lignes, fonctions écrites en français (`SOMME`,
+`NB.SI` : le tableur affiche #NOM ?), séparateur « ; », pourcentages
+laissés en texte. Ce module :
+
+- traduit une formule vers la forme que le fichier .xlsx exige (noms
+  anglais, virgule entre les arguments, point décimal, préfixe `_xlfn.`
+  des fonctions récentes) ;
+- recale les numéros de ligne d'une formule écrite pour un tableau
+  Markdown qui commence en ligne 1 ;
+- lit un nombre écrit à la française (« 1 500 € », « 50 % », « 0,2 ») ;
+- vérifie un classeur avant qu'on l'annonce : fonctions inconnues,
+  séparateurs, liens externes, et un petit évaluateur qui recalcule les
+  formules courantes pour trouver #DIV/0!, #VALEUR!, #REF! et les
+  références circulaires. Une formule qu'il ne sait pas calculer
+  (RECHERCHEV, INDEX...) n'est jamais déclarée fausse.
+
+Rien ici n'écrit le fichier livré, sauf `reparer_classeur`, qui ne
+réenregistre jamais un classeur contenant un graphique ou une image
+(openpyxl les perdrait).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import logging
+import math
+import re
+import unicodedata
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from openpyxl import load_workbook
+from openpyxl.formula.tokenizer import Token, Tokenizer
+from openpyxl.utils import FORMULAE
+from openpyxl.utils.cell import (
+    column_index_from_string,
+    get_column_letter,
+    range_boundaries,
+)
+
+logger = logging.getLogger(__name__)
+
+# Nom français (sans accent, en capitales) -> nom anglais du fichier.
+FONCTIONS_FRANCAISES: dict[str, str] = {
+    "SOMME": "SUM",
+    "SOMME.SI": "SUMIF",
+    "SOMME.SI.ENS": "SUMIFS",
+    "SOMMEPROD": "SUMPRODUCT",
+    "SOUS.TOTAL": "SUBTOTAL",
+    "MOYENNE": "AVERAGE",
+    "MOYENNE.SI": "AVERAGEIF",
+    "MOYENNE.SI.ENS": "AVERAGEIFS",
+    "MEDIANE": "MEDIAN",
+    "NB": "COUNT",
+    "NBVAL": "COUNTA",
+    "NB.VIDE": "COUNTBLANK",
+    "NB.SI": "COUNTIF",
+    "NB.SI.ENS": "COUNTIFS",
+    "MAX.SI.ENS": "MAXIFS",
+    "MIN.SI.ENS": "MINIFS",
+    "SI": "IF",
+    "SIERREUR": "IFERROR",
+    "SI.NON.DISP": "IFNA",
+    "SI.CONDITIONS": "IFS",
+    "SI.MULTIPLE": "SWITCH",
+    "ET": "AND",
+    "OU": "OR",
+    "NON": "NOT",
+    "OUX": "XOR",
+    "ARRONDI": "ROUND",
+    "ARRONDI.SUP": "ROUNDUP",
+    "ARRONDI.INF": "ROUNDDOWN",
+    "ARRONDI.AU.MULTIPLE": "MROUND",
+    "PLAFOND": "CEILING",
+    "PLANCHER": "FLOOR",
+    "TRONQUE": "TRUNC",
+    "ENT": "INT",
+    "PRODUIT": "PRODUCT",
+    "PUISSANCE": "POWER",
+    "RACINE": "SQRT",
+    "ALEA": "RAND",
+    "ALEA.ENTRE.BORNES": "RANDBETWEEN",
+    "GRANDE.VALEUR": "LARGE",
+    "PETITE.VALEUR": "SMALL",
+    "RANG": "RANK",
+    "ECARTYPE": "STDEV",
+    "RECHERCHEV": "VLOOKUP",
+    "RECHERCHEH": "HLOOKUP",
+    "RECHERCHEX": "XLOOKUP",
+    "RECHERCHE": "LOOKUP",
+    "EQUIV": "MATCH",
+    "EQUIVX": "XMATCH",
+    "CHOISIR": "CHOOSE",
+    "DECALER": "OFFSET",
+    "LIGNE": "ROW",
+    "COLONNE": "COLUMN",
+    "LIGNES": "ROWS",
+    "COLONNES": "COLUMNS",
+    "FILTRE": "FILTER",
+    "TRIER": "SORT",
+    "AUJOURDHUI": "TODAY",
+    "MAINTENANT": "NOW",
+    "ANNEE": "YEAR",
+    "MOIS": "MONTH",
+    "JOUR": "DAY",
+    "JOURSEM": "WEEKDAY",
+    "NO.SEMAINE": "WEEKNUM",
+    "NO.SEMAINE.ISO": "ISOWEEKNUM",
+    "FIN.MOIS": "EOMONTH",
+    "MOIS.DECALER": "EDATE",
+    "NB.JOURS.OUVRES": "NETWORKDAYS",
+    "SERIE.JOUR.OUVRE": "WORKDAY",
+    "JOURS": "DAYS",
+    "CONCATENER": "CONCATENATE",
+    "JOINDRE.TEXTE": "TEXTJOIN",
+    "GAUCHE": "LEFT",
+    "DROITE": "RIGHT",
+    "STXT": "MID",
+    "NBCAR": "LEN",
+    "MAJUSCULE": "UPPER",
+    "MINUSCULE": "LOWER",
+    "NOMPROPRE": "PROPER",
+    "SUPPRESPACE": "TRIM",
+    "TEXTE": "TEXT",
+    "CNUM": "VALUE",
+    "SUBSTITUE": "SUBSTITUTE",
+    "REMPLACER": "REPLACE",
+    "CHERCHE": "SEARCH",
+    "TROUVE": "FIND",
+    "REPT": "REPT",
+    "ESTVIDE": "ISBLANK",
+    "ESTNUM": "ISNUMBER",
+    "ESTTEXTE": "ISTEXT",
+    "ESTERREUR": "ISERROR",
+    "ESTERR": "ISERR",
+    "ESTNA": "ISNA",
+    "VPM": "PMT",
+    "VA": "PV",
+    "VC": "FV",
+    "TAUX": "RATE",
+    "NPM": "NPER",
+    "VAN": "NPV",
+    "TRI": "IRR",
+    "LIEN_HYPERTEXTE": "HYPERLINK",
+}
+
+# Fonctions postérieures à la norme d'origine : le fichier doit porter le
+# préfixe, sinon Excel affiche #NOM? (documentation openpyxl).
+_PREFIXE_XLFN: dict[str, str] = {
+    nom: "_xlfn." + nom
+    for nom in (
+        "CONCAT", "TEXTJOIN", "IFS", "SWITCH", "MAXIFS", "MINIFS", "XLOOKUP",
+        "XMATCH", "IFNA", "DAYS", "UNIQUE", "SEQUENCE", "LET", "XOR",
+        "ISOWEEKNUM", "STDEV.S", "STDEV.P", "VAR.S", "VAR.P", "RANK.EQ",
+        "RANK.AVG", "PERCENTILE.INC", "PERCENTILE.EXC", "QUARTILE.INC",
+        "CEILING.MATH", "FLOOR.MATH", "NETWORKDAYS.INTL", "WORKDAY.INTL",
+        "AGGREGATE", "FORECAST.LINEAR", "CONFIDENCE.NORM", "MODE.SNGL",
+    )
+}
+_PREFIXE_XLFN.update({"FILTER": "_xlfn._xlws.FILTER", "SORT": "_xlfn._xlws.SORT"})
+
+# Jamais dans un classeur du chat : appel réseau ou code externe.
+FONCTIONS_INTERDITES = frozenset(
+    {"WEBSERVICE", "FILTERXML", "CALL", "REGISTER.ID", "EXEC", "RTD", "DDE"}
+)
+
+_LITTERAUX = re.compile(r"(\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*')")
+_NOM_DE_FONCTION = re.compile(r"(?<![\w.$])([^\W\d][\w.]*)(?=\s*\()")
+_REFERENCE = re.compile(r"(?<![\w.$])(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![\w(!.])")
+_LIGNES_ENTIERES = re.compile(r"(?<![\w.$:])(\$?)(\d+):(\$?)(\d+)(?![\w(.:])")
+_BOOLEEN_FRANCAIS = re.compile(r"(?<![\w.$])(VRAI|FAUX)(?![\w(!])", re.IGNORECASE)
+_VIRGULE_DECIMALE = re.compile(r"(?<=\d),(?=\d)")
+
+
+def _sans_accent(texte: str) -> str:
+    decompose = unicodedata.normalize("NFKD", texte)
+    return "".join(c for c in decompose if not unicodedata.combining(c))
+
+
+def _segments(formule: str) -> list[tuple[str, bool]]:
+    """Coupe la formule en (texte, est_du_code). Les chaînes "..." et les
+    noms de feuille '...' ne sont jamais réécrits."""
+    morceaux: list[tuple[str, bool]] = []
+    position = 0
+    for trouve in _LITTERAUX.finditer(formule):
+        if trouve.start() > position:
+            morceaux.append((formule[position : trouve.start()], True))
+        morceaux.append((trouve.group(0), False))
+        position = trouve.end()
+    if position < len(formule):
+        morceaux.append((formule[position:], True))
+    return morceaux
+
+
+def _code(formule: str) -> str:
+    return "".join(texte for texte, est_code in _segments(formule) if est_code)
+
+
+def nom_anglais(nom: str) -> str | None:
+    """Nom anglais d'une fonction française, None si le nom n'en est pas une."""
+    cle = _sans_accent(nom).upper().replace("'", "")
+    return FONCTIONS_FRANCAISES.get(cle)
+
+
+def _nom_pour_le_fichier(nom: str) -> str:
+    brut = nom
+    if brut.upper().startswith("_XLFN."):
+        return brut
+    anglais = nom_anglais(brut) or brut.upper()
+    if anglais in _PREFIXE_XLFN and anglais not in FORMULAE:
+        return _PREFIXE_XLFN[anglais]
+    return anglais if (anglais in FORMULAE or nom_anglais(brut)) else brut
+
+
+def traduire_formule(formule: str) -> str:
+    """Forme exigée par le fichier .xlsx, sans toucher aux références.
+
+    `=SOMME(B2:B6)` -> `=SUM(B2:B6)` ; `=NB.SI(D2:D6;"Accepté")` ->
+    `=COUNTIF(D2:D6,"Accepté")` ; `=C2*0,2` -> `=C2*0.2`. Le texte entre
+    guillemets et les noms de feuille entre apostrophes restent intacts.
+    """
+    if not isinstance(formule, str) or not formule.startswith("="):
+        return formule
+    segments = _segments(formule)
+    convention_francaise = any(";" in texte for texte, code in segments if code)
+    sortie: list[str] = []
+    profondeur = 0
+    accolades = 0
+    for texte, est_code in segments:
+        if not est_code:
+            sortie.append(texte)
+            continue
+        texte = _NOM_DE_FONCTION.sub(lambda m: _nom_pour_le_fichier(m.group(1)), texte)
+        texte = _BOOLEEN_FRANCAIS.sub(
+            lambda m: "TRUE" if m.group(1).upper() == "VRAI" else "FALSE", texte
+        )
+        caracteres: list[str] = []
+        for i, c in enumerate(texte):
+            precedent = texte[i - 1] if i > 0 else ""
+            suivant = texte[i + 1] if i + 1 < len(texte) else ""
+            if c == "(":
+                profondeur += 1
+            elif c == ")":
+                profondeur -= 1
+            elif c == "{":
+                accolades += 1
+            elif c == "}":
+                accolades -= 1
+            elif c == "," and precedent.isdigit() and suivant.isdigit() and (
+                convention_francaise or profondeur == 0
+            ):
+                c = "."
+            elif c == ";" and convention_francaise and accolades == 0:
+                c = ","
+            caracteres.append(c)
+        sortie.append("".join(caracteres))
+    return "".join(sortie)
+
+
+def decaler_lignes(formule: str, decalage: int) -> str:
+    """Ajoute `decalage` au numéro de ligne de chaque référence (absolue
+    comprise : `$B$1` -> `$B$3`). Chaînes et noms de feuille intacts."""
+    if not decalage or not isinstance(formule, str) or not formule.startswith("="):
+        return formule
+
+    def _cellule(m: re.Match[str]) -> str:
+        ligne = int(m.group(4)) + decalage
+        if ligne < 1:
+            return m.group(0)
+        return f"{m.group(1)}{m.group(2).upper()}{m.group(3)}{ligne}"
+
+    def _lignes(m: re.Match[str]) -> str:
+        return (
+            f"{m.group(1)}{int(m.group(2)) + decalage}:"
+            f"{m.group(3)}{int(m.group(4)) + decalage}"
+        )
+
+    sortie: list[str] = []
+    for texte, est_code in _segments(formule):
+        if est_code:
+            texte = _LIGNES_ENTIERES.sub(_lignes, texte)
+            texte = _REFERENCE.sub(_cellule, texte)
+        sortie.append(texte)
+    return "".join(sortie)
+
+
+def formule_dangereuse(formule: str) -> str | None:
+    """Raison du refus d'une formule (lien DDE, classeur externe, appel
+    réseau), None si elle est sans danger."""
+    code = _code(formule)
+    if "|" in code:
+        return "lien DDE"
+    if "[" in code or re.search(r"'\[", formule):
+        return "référence à un autre classeur"
+    for m in _NOM_DE_FONCTION.finditer(code):
+        nom = m.group(1).upper().removeprefix("_XLFN.")
+        if nom in FONCTIONS_INTERDITES:
+            return f"fonction {nom}"
+    return None
+
+
+# --- Nombres écrits à la française -------------------------------------
+
+_ESPACES = "[   ]"
+_POURCENT = re.compile(rf"^([+-]?\d+(?:[.,]\d+)?){_ESPACES}?%$")
+_MONNAIE = re.compile(rf"^(?:€{_ESPACES}?)?(.+?)(?:{_ESPACES}?(?:€|EUR|euros?))?$", re.IGNORECASE)
+_NOMBRE_GROUPE = re.compile(rf"^[+-]?\d{{1,3}}(?:{_ESPACES}\d{{3}})+(?:[.,]\d+)?$")
+_NOMBRE_SIMPLE = re.compile(r"^[+-]?\d+(?:[.,]\d+)?$")
+
+
+FORMAT_EUROS = '#,##0 "€"'
+FORMAT_EUROS_CENTIMES = '#,##0.00 "€"'
+
+
+@dataclass
+class Nombre:
+    valeur: int | float
+    format: str | None = None
+
+
+def lire_nombre(texte: str) -> Nombre | None:
+    """« 1 500 € » -> 1500 au format monétaire, « 50 % » -> 0,5 au format
+    pourcentage, « 0,2 » -> 0.2. « 04100 » reste un texte (code postal,
+    B-797). None si ce n'est pas un nombre."""
+    brut = texte.strip()
+    if not brut:
+        return None
+    pourcent = _POURCENT.match(brut)
+    if pourcent:
+        chiffres = pourcent.group(1).replace(",", ".")
+        decimales = len(chiffres.split(".")[1]) if "." in chiffres else 0
+        format_pct = "0%" if decimales == 0 else "0." + "0" * min(decimales, 2) + "%"
+        return Nombre(float(chiffres) / 100, format_pct)
+    monnaie = _MONNAIE.match(brut)
+    corps = monnaie.group(1).strip() if monnaie else brut
+    est_monnaie = corps != brut
+    groupe = bool(_NOMBRE_GROUPE.match(corps))
+    if not (groupe or _NOMBRE_SIMPLE.match(corps)):
+        return None
+    chiffres = re.sub(_ESPACES, "", corps).replace(",", ".")
+    entier = chiffres.lstrip("+-").split(".")[0]
+    if "." not in chiffres and len(entier) > 1 and entier.startswith("0"):
+        return None
+    valeur: int | float = float(chiffres) if "." in chiffres else int(chiffres)
+    if est_monnaie:
+        return Nombre(valeur, FORMAT_EUROS_CENTIMES if "." in chiffres else FORMAT_EUROS)
+    if groupe:
+        return Nombre(valeur, "#,##0.00" if "." in chiffres else "#,##0")
+    return Nombre(valeur)
+
+
+# --- Vérification ------------------------------------------------------
+
+
+class _ErreurExcel(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class _NonEvaluable(Exception):
+    """Formule hors du périmètre de l'évaluateur : on ne conclut rien."""
+
+
+_EXPLICATIONS = {
+    "#DIV/0!": "division par une cellule vide ou nulle",
+    "#VALUE!": "calcul sur une cellule de texte",
+    "#REF!": "référence hors du classeur",
+    "#NAME?": "nom inconnu",
+    "#N/A": "valeur introuvable",
+    "#NUM!": "nombre impossible",
+    "circulaire": "la formule dépend d'elle-même",
+}
+
+
+@dataclass
+class _Plage:
+    valeurs: list[list[Any]]
+
+    def a_plat(self) -> list[Any]:
+        return [v for ligne in self.valeurs for v in ligne]
+
+
+_PRIORITES = {
+    "=": 1, "<>": 1, "<": 1, ">": 1, "<=": 1, ">=": 1,
+    "&": 2, "+": 3, "-": 3, "*": 4, "/": 4, "^": 5,
+}
+
+
+class _Analyseur:
+    """Analyse descendante des jetons d'openpyxl."""
+
+    def __init__(self, formule: str) -> None:
+        jetons = Tokenizer(formule).items
+        self.jetons = [j for j in jetons if j.type != Token.WSPACE]
+        self.pos = 0
+
+    def _courant(self) -> Token | None:
+        return self.jetons[self.pos] if self.pos < len(self.jetons) else None
+
+    def arbre(self) -> Any:
+        noeud = self._expression(0)
+        if self._courant() is not None:
+            raise _NonEvaluable("jetons restants")
+        return noeud
+
+    def _expression(self, minimum: int) -> Any:
+        gauche = self._unaire()
+        while True:
+            jeton = self._courant()
+            if (
+                jeton is None
+                or jeton.type != Token.OP_IN
+                or jeton.value not in _PRIORITES
+                or _PRIORITES[jeton.value] < minimum
+            ):
+                return gauche
+            self.pos += 1
+            droite = self._expression(_PRIORITES[jeton.value] + 1)
+            gauche = ("op", jeton.value, gauche, droite)
+
+    def _unaire(self) -> Any:
+        jeton = self._courant()
+        if jeton is not None and jeton.type == Token.OP_PRE:
+            self.pos += 1
+            return ("signe", jeton.value, self._unaire())
+        noeud = self._primaire()
+        while (jeton := self._courant()) is not None and jeton.type == Token.OP_POST:
+            self.pos += 1
+            noeud = ("pct", noeud)
+        return noeud
+
+    def _primaire(self) -> Any:
+        jeton = self._courant()
+        if jeton is None:
+            raise _NonEvaluable("formule incomplète")
+        self.pos += 1
+        if jeton.type == Token.OPERAND:
+            if jeton.subtype == Token.NUMBER:
+                return ("val", float(jeton.value))
+            if jeton.subtype == Token.TEXT:
+                return ("val", jeton.value[1:-1].replace('""', '"'))
+            if jeton.subtype == Token.LOGICAL:
+                return ("val", jeton.value.upper() == "TRUE")
+            if jeton.subtype == Token.ERROR:
+                return ("err", jeton.value)
+            return ("ref", jeton.value)
+        if jeton.type == Token.FUNC and jeton.subtype == Token.OPEN:
+            nom = jeton.value[:-1].upper()
+            arguments: list[Any] = []
+            suivant = self._courant()
+            if suivant is not None and suivant.type == Token.FUNC and suivant.subtype == Token.CLOSE:
+                self.pos += 1
+                return ("fn", nom, arguments)
+            while True:
+                suivant = self._courant()
+                if suivant is not None and suivant.type == Token.SEP:
+                    arguments.append(("vide",))
+                else:
+                    arguments.append(self._expression(0))
+                suivant = self._courant()
+                if suivant is None:
+                    raise _NonEvaluable("parenthèse non fermée")
+                self.pos += 1
+                if suivant.type == Token.FUNC and suivant.subtype == Token.CLOSE:
+                    return ("fn", nom, arguments)
+                if suivant.type != Token.SEP:
+                    raise _NonEvaluable("séparateur attendu")
+        if jeton.type == Token.PAREN and jeton.subtype == Token.OPEN:
+            noeud = self._expression(0)
+            fermante = self._courant()
+            if fermante is None or fermante.type != Token.PAREN:
+                raise _NonEvaluable("parenthèse non fermée")
+            self.pos += 1
+            return noeud
+        raise _NonEvaluable(f"jeton {jeton.type}")
+
+
+def _texte_de(valeur: Any) -> str:
+    if valeur is None:
+        return ""
+    if isinstance(valeur, bool):
+        return "TRUE" if valeur else "FALSE"
+    if isinstance(valeur, float) and valeur.is_integer():
+        return str(int(valeur))
+    return str(valeur)
+
+
+def _scalaire(valeur: Any) -> Any:
+    if isinstance(valeur, _Plage):
+        plat = valeur.a_plat()
+        if len(plat) == 1:
+            return plat[0]
+        raise _NonEvaluable("plage dans un calcul")
+    return valeur
+
+
+def _nombre(valeur: Any) -> float:
+    valeur = _scalaire(valeur)
+    if valeur is None:
+        return 0.0
+    if isinstance(valeur, bool):
+        return 1.0 if valeur else 0.0
+    if isinstance(valeur, (int, float)):
+        return float(valeur)
+    if isinstance(valeur, str):
+        lu = lire_nombre(valeur)
+        if lu is not None:
+            return float(lu.valeur)
+        try:
+            return float(valeur)
+        except ValueError:
+            raise _ErreurExcel("#VALUE!") from None
+    raise _NonEvaluable("type inconnu")
+
+
+def _booleen(valeur: Any) -> bool:
+    valeur = _scalaire(valeur)
+    if isinstance(valeur, str):
+        if valeur.upper() in ("TRUE", "FALSE"):
+            return valeur.upper() == "TRUE"
+        raise _ErreurExcel("#VALUE!")
+    return _nombre(valeur) != 0
+
+
+def _critere(critere: Any) -> Any:
+    """Fonction de test d'une valeur pour NB.SI, SOMME.SI..."""
+    critere = _scalaire(critere)
+    if isinstance(critere, (int, float)) and not isinstance(critere, bool):
+        return lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) == float(critere)
+    texte = _texte_de(critere)
+    trouve = re.match(r"^(<=|>=|<>|=|<|>)?(.*)$", texte, re.S)
+    assert trouve is not None
+    operateur, cible = trouve.group(1) or "=", trouve.group(2)
+    nombre_cible = lire_nombre(cible)
+    if nombre_cible is not None:
+        n = float(nombre_cible.valeur)
+
+        def _test_nombre(v: Any) -> bool:
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                return operateur == "<>"
+            return {
+                "=": v == n, "<>": v != n, "<": v < n,
+                ">": v > n, "<=": v <= n, ">=": v >= n,
+            }[operateur]
+
+        return _test_nombre
+    motif = cible.lower()
+
+    def _test_texte(v: Any) -> bool:
+        egal = fnmatch.fnmatchcase(_texte_de(v).lower(), motif)
+        if operateur == "=":
+            return egal
+        return not egal if operateur == "<>" else False
+
+    return _test_texte
+
+
+class _Evaluateur:
+    def __init__(self, classeur: Any) -> None:
+        self.classeur = classeur
+        self.memo: dict[tuple[str, int, int], Any] = {}
+        self.en_cours: set[tuple[str, int, int]] = set()
+
+    # Cellules et plages
+    def cellule(self, feuille: Any, ligne: int, colonne: int) -> Any:
+        cle = (feuille.title, ligne, colonne)
+        if cle in self.memo:
+            memo = self.memo[cle]
+            if isinstance(memo, Exception):
+                raise memo
+            return memo
+        valeur = feuille.cell(row=ligne, column=colonne).value
+        if isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1:
+            if cle in self.en_cours:
+                raise _ErreurExcel("circulaire")
+            self.en_cours.add(cle)
+            try:
+                valeur = self.formule(valeur, feuille)
+                if isinstance(valeur, _Plage):
+                    valeur = _scalaire(valeur)
+            except (_ErreurExcel, _NonEvaluable) as erreur:
+                self.memo[cle] = erreur
+                raise
+            finally:
+                self.en_cours.discard(cle)
+        self.memo[cle] = valeur
+        return valeur
+
+    def reference(self, texte: str, feuille: Any) -> Any:
+        if "!" in texte:
+            nom, _, adresse = texte.rpartition("!")
+            if nom.startswith("'") and nom.endswith("'"):
+                nom = nom[1:-1].replace("''", "'")
+            if nom not in self.classeur.sheetnames:
+                raise _ErreurExcel("#REF!")
+            feuille = self.classeur[nom]
+        else:
+            adresse = texte
+        if adresse.upper() == "#REF!":
+            raise _ErreurExcel("#REF!")
+        try:
+            col_min, lig_min, col_max, lig_max = range_boundaries(adresse.replace("$", ""))
+        except (ValueError, TypeError):
+            raise _NonEvaluable("nom défini") from None
+        col_min = col_min or 1
+        lig_min = lig_min or 1
+        col_max = min(col_max or feuille.max_column, feuille.max_column)
+        lig_max = min(lig_max or feuille.max_row, feuille.max_row)
+        if (col_max - col_min + 1) * (lig_max - lig_min + 1) > 20000:
+            raise _NonEvaluable("plage trop grande")
+        if ":" not in adresse:
+            return self.cellule(feuille, lig_min, col_min)
+        return _Plage([
+            [self._sans_erreur(feuille, ligne, colonne) for colonne in range(col_min, col_max + 1)]
+            for ligne in range(lig_min, lig_max + 1)
+        ])
+
+    def _sans_erreur(self, feuille: Any, ligne: int, colonne: int) -> Any:
+        return self.cellule(feuille, ligne, colonne)
+
+    def formule(self, formule: str, feuille: Any) -> Any:
+        return self.evaluer(_Analyseur(formule).arbre(), feuille)
+
+    # Expressions
+    def evaluer(self, noeud: Any, feuille: Any) -> Any:
+        genre = noeud[0]
+        if genre == "val":
+            return noeud[1]
+        if genre == "vide":
+            return None
+        if genre == "err":
+            raise _ErreurExcel(noeud[1])
+        if genre == "ref":
+            return self.reference(noeud[1], feuille)
+        if genre == "signe":
+            n = _nombre(self.evaluer(noeud[2], feuille))
+            return -n if noeud[1] == "-" else n
+        if genre == "pct":
+            return _nombre(self.evaluer(noeud[1], feuille)) / 100
+        if genre == "op":
+            return self._operation(noeud[1], noeud[2], noeud[3], feuille)
+        if genre == "fn":
+            return self._fonction(noeud[1], noeud[2], feuille)
+        raise _NonEvaluable(genre)
+
+    def _operation(self, op: str, gauche: Any, droite: Any, feuille: Any) -> Any:
+        a = self.evaluer(gauche, feuille)
+        b = self.evaluer(droite, feuille)
+        if op == "&":
+            return _texte_de(_scalaire(a)) + _texte_de(_scalaire(b))
+        if op in ("=", "<>", "<", ">", "<=", ">="):
+            x, y = _scalaire(a), _scalaire(b)
+            if isinstance(x, str) or isinstance(y, str):
+                x, y = _texte_de(x).lower(), _texte_de(y).lower()
+            else:
+                x, y = _nombre(x), _nombre(y)
+            return {
+                "=": x == y, "<>": x != y, "<": x < y,
+                ">": x > y, "<=": x <= y, ">=": x >= y,
+            }[op]
+        x, y = _nombre(a), _nombre(b)
+        if op == "+":
+            return x + y
+        if op == "-":
+            return x - y
+        if op == "*":
+            return x * y
+        if op == "/":
+            if y == 0:
+                raise _ErreurExcel("#DIV/0!")
+            return x / y
+        if op == "^":
+            try:
+                return math.pow(x, y)
+            except (ValueError, OverflowError):
+                raise _ErreurExcel("#NUM!") from None
+        raise _NonEvaluable(op)
+
+    def _valeurs_numeriques(self, arguments: list[Any], feuille: Any) -> list[float]:
+        nombres: list[float] = []
+        for argument in arguments:
+            valeur = self.evaluer(argument, feuille)
+            if isinstance(valeur, _Plage):
+                nombres.extend(
+                    float(v) for v in valeur.a_plat()
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)
+                )
+            elif valeur is not None:
+                nombres.append(_nombre(valeur))
+        return nombres
+
+    def _plat(self, argument: Any, feuille: Any) -> list[Any]:
+        valeur = self.evaluer(argument, feuille)
+        return valeur.a_plat() if isinstance(valeur, _Plage) else [valeur]
+
+    def _fonction(self, nom: str, arguments: list[Any], feuille: Any) -> Any:
+        nom = nom.removeprefix("_XLFN.").removeprefix("_XLWS.")
+        if nom == "IF":
+            if not 1 <= len(arguments) <= 3:
+                raise _NonEvaluable("SI")
+            if _booleen(self.evaluer(arguments[0], feuille)):
+                return self.evaluer(arguments[1], feuille) if len(arguments) > 1 else True
+            return self.evaluer(arguments[2], feuille) if len(arguments) > 2 else False
+        if nom in ("IFERROR", "IFNA"):
+            try:
+                return _scalaire(self.evaluer(arguments[0], feuille))
+            except _ErreurExcel:
+                return self.evaluer(arguments[1], feuille)
+        if nom == "SUM":
+            return sum(self._valeurs_numeriques(arguments, feuille))
+        if nom == "PRODUCT":
+            return math.prod(self._valeurs_numeriques(arguments, feuille))
+        if nom == "AVERAGE":
+            nombres = self._valeurs_numeriques(arguments, feuille)
+            if not nombres:
+                raise _ErreurExcel("#DIV/0!")
+            return sum(nombres) / len(nombres)
+        if nom in ("MIN", "MAX"):
+            nombres = self._valeurs_numeriques(arguments, feuille)
+            return (min if nom == "MIN" else max)(nombres) if nombres else 0.0
+        if nom == "COUNT":
+            return float(len(self._valeurs_numeriques(arguments, feuille)))
+        if nom in ("COUNTA", "COUNTBLANK"):
+            valeurs = [v for a in arguments for v in self._plat(a, feuille)]
+            pleines = sum(1 for v in valeurs if v not in (None, ""))
+            return float(pleines if nom == "COUNTA" else len(valeurs) - pleines)
+        if nom in ("COUNTIF", "SUMIF", "AVERAGEIF"):
+            plage = self._plat(arguments[0], feuille)
+            test = _critere(self.evaluer(arguments[1], feuille))
+            if nom == "COUNTIF":
+                return float(sum(1 for v in plage if test(v)))
+            cibles = self._plat(arguments[2], feuille) if len(arguments) > 2 else plage
+            retenus = [
+                float(c) for v, c in zip(plage, cibles, strict=False)
+                if test(v) and isinstance(c, (int, float)) and not isinstance(c, bool)
+            ]
+            if nom == "SUMIF":
+                return sum(retenus)
+            if not retenus:
+                raise _ErreurExcel("#DIV/0!")
+            return sum(retenus) / len(retenus)
+        if nom in ("COUNTIFS", "SUMIFS", "AVERAGEIFS"):
+            debut = 0 if nom == "COUNTIFS" else 1
+            paires = arguments[debut:]
+            if len(paires) % 2:
+                raise _NonEvaluable(nom)
+            plages = [self._plat(paires[i], feuille) for i in range(0, len(paires), 2)]
+            tests = [_critere(self.evaluer(paires[i + 1], feuille)) for i in range(0, len(paires), 2)]
+            taille = min(len(p) for p in plages)
+            gardes = [i for i in range(taille) if all(t(p[i]) for p, t in zip(plages, tests, strict=False))]
+            if nom == "COUNTIFS":
+                return float(len(gardes))
+            cibles = self._plat(arguments[0], feuille)
+            retenus = [
+                float(cibles[i]) for i in gardes
+                if i < len(cibles) and isinstance(cibles[i], (int, float)) and not isinstance(cibles[i], bool)
+            ]
+            if nom == "SUMIFS":
+                return sum(retenus)
+            if not retenus:
+                raise _ErreurExcel("#DIV/0!")
+            return sum(retenus) / len(retenus)
+        if nom == "SUMPRODUCT":
+            plages = [self._plat(a, feuille) for a in arguments]
+            if len({len(p) for p in plages}) != 1:
+                raise _ErreurExcel("#VALUE!")
+            total = 0.0
+            for termes in zip(*plages, strict=False):
+                produit = 1.0
+                for t in termes:
+                    produit *= float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else 0.0
+                total += produit
+            return total
+        if nom in ("ROUND", "ROUNDUP", "ROUNDDOWN"):
+            n = _nombre(self.evaluer(arguments[0], feuille))
+            chiffres = int(_nombre(self.evaluer(arguments[1], feuille))) if len(arguments) > 1 else 0
+            facteur = 10 ** chiffres
+            if nom == "ROUND":
+                return math.floor(abs(n) * facteur + 0.5) / facteur * (1 if n >= 0 else -1)
+            arrondi = math.ceil if nom == "ROUNDUP" else math.floor
+            return arrondi(abs(n) * facteur) / facteur * (1 if n >= 0 else -1)
+        if nom in ("ABS", "INT", "SQRT"):
+            n = _nombre(self.evaluer(arguments[0], feuille))
+            if nom == "ABS":
+                return abs(n)
+            if nom == "INT":
+                return float(math.floor(n))
+            if n < 0:
+                raise _ErreurExcel("#NUM!")
+            return math.sqrt(n)
+        if nom == "MOD":
+            n = _nombre(self.evaluer(arguments[0], feuille))
+            d = _nombre(self.evaluer(arguments[1], feuille))
+            if d == 0:
+                raise _ErreurExcel("#DIV/0!")
+            return n - d * math.floor(n / d)
+        if nom == "POWER":
+            return self._operation("^", arguments[0], arguments[1], feuille)
+        if nom in ("AND", "OR"):
+            valeurs = [
+                v for a in arguments for v in self._plat(a, feuille) if v is not None
+            ]
+            booleens = [_booleen(v) for v in valeurs]
+            if not booleens:
+                raise _ErreurExcel("#VALUE!")
+            return all(booleens) if nom == "AND" else any(booleens)
+        if nom == "NOT":
+            return not _booleen(self.evaluer(arguments[0], feuille))
+        if nom in ("CONCATENATE", "CONCAT"):
+            return "".join(_texte_de(v) for a in arguments for v in self._plat(a, feuille))
+        if nom in ("LEN", "UPPER", "LOWER", "TRIM"):
+            texte = _texte_de(_scalaire(self.evaluer(arguments[0], feuille)))
+            return {
+                "LEN": float(len(texte)), "UPPER": texte.upper(),
+                "LOWER": texte.lower(), "TRIM": " ".join(texte.split()),
+            }[nom]
+        if nom in ("TODAY", "NOW"):
+            return 46000.0
+        if nom in ("TRUE", "FALSE"):
+            return nom == "TRUE"
+        raise _NonEvaluable(nom)
+
+
+def _fonctions_de(formule: str) -> list[str]:
+    return [m.group(1) for m in _NOM_DE_FONCTION.finditer(_code(formule))]
+
+
+def _noms_inconnus(formule: str, noms_definis: set[str]) -> list[str]:
+    """Opérandes qui ne sont ni une référence ni un nom défini (#NOM?)."""
+    inconnus: list[str] = []
+    try:
+        jetons = Tokenizer(formule).items
+    except Exception:  # noqa: BLE001 - la formule illisible est signalée ailleurs
+        return inconnus
+    for jeton in jetons:
+        if jeton.type != Token.OPERAND or jeton.subtype != Token.RANGE:
+            continue
+        adresse = jeton.value.rpartition("!")[2].replace("$", "")
+        if adresse.upper() == "#REF!" or adresse.upper() in noms_definis:
+            continue
+        try:
+            range_boundaries(adresse)
+        except (ValueError, TypeError):
+            inconnus.append(jeton.value)
+    return inconnus
+
+
+def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> list[str]:
+    erreurs: list[str] = []
+    danger = formule_dangereuse(formule)
+    if danger:
+        erreurs.append(f"formule refusée ({danger})")
+        return erreurs
+    for nom in _noms_inconnus(formule, noms_definis or set()):
+        erreurs.append(f"nom « {nom} » inconnu (#NOM?)")
+    if ";" in re.sub(r"\{[^}]*\}", "", _code(formule)):
+        erreurs.append("séparateur « ; » au lieu de la virgule")
+    for nom in _fonctions_de(formule):
+        majuscules = nom.upper()
+        if majuscules.startswith("_XLFN."):
+            continue
+        if majuscules in FORMULAE:
+            continue
+        if majuscules in _PREFIXE_XLFN:
+            erreurs.append(f"{majuscules} doit s'écrire _xlfn.{majuscules}")
+            continue
+        anglais = nom_anglais(nom)
+        if anglais:
+            erreurs.append(f"« {nom} » est le nom français de {anglais}, inconnu du fichier (#NOM?)")
+        else:
+            erreurs.append(f"fonction « {nom} » inconnue d'Excel (#NOM?)")
+    return erreurs
+
+
+def _a_des_objets_graphiques(chemin: Path) -> bool:
+    try:
+        with zipfile.ZipFile(chemin) as archive:
+            return any(
+                nom.startswith(("xl/charts/", "xl/drawings/", "xl/media/"))
+                for nom in archive.namelist()
+            )
+    except (zipfile.BadZipFile, OSError):
+        return True
+
+
+def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
+    """Erreurs du classeur, en français, une par formule fautive.
+
+    Liste vide : rien de faux n'a été trouvé (une formule que l'évaluateur
+    ne sait pas calculer n'est jamais déclarée fausse).
+    """
+    classeur = load_workbook(str(chemin))
+    erreurs: list[str] = []
+    evaluateur = _Evaluateur(classeur)
+    try:
+        noms_definis = {nom.upper() for nom in classeur.defined_names}
+    except Exception:  # noqa: BLE001
+        noms_definis = set()
+    vues = 0
+    for feuille in classeur.worksheets:
+        for ligne in feuille.iter_rows():
+            for cellule in ligne:
+                valeur = cellule.value
+                if not (isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1):
+                    continue
+                if cellule.data_type != "f":
+                    continue
+                vues += 1
+                if vues > limite:
+                    return erreurs
+                adresse = f"{feuille.title}!{cellule.coordinate}"
+                statiques = _erreurs_statiques(valeur, noms_definis)
+                if statiques:
+                    erreurs.append(f"{adresse} {valeur} : " + " ; ".join(statiques))
+                    continue
+                try:
+                    evaluateur.cellule(feuille, cellule.row, cellule.column)
+                except _ErreurExcel as erreur:
+                    explication = _EXPLICATIONS.get(erreur.code, "")
+                    code = "référence circulaire" if erreur.code == "circulaire" else erreur.code
+                    erreurs.append(
+                        f"{adresse} {valeur} donne {code}"
+                        + (f" ({explication})" if explication and erreur.code != "circulaire" else "")
+                    )
+                except _NonEvaluable:
+                    continue
+                except Exception as erreur:  # noqa: BLE001 - jamais bloquant
+                    logger.debug("Évaluation impossible de %s : %s", adresse, erreur)
+    return erreurs
+
+
+def references_de(formule: str, feuille_courante: str) -> list[tuple[str, int, int, int, int]]:
+    """Plages lues par une formule : (feuille, col_min, lig_min, col_max, lig_max)."""
+    plages: list[tuple[str, int, int, int, int]] = []
+    try:
+        jetons = Tokenizer(formule).items
+    except Exception:  # noqa: BLE001
+        return plages
+    for jeton in jetons:
+        if jeton.type != Token.OPERAND or jeton.subtype != Token.RANGE:
+            continue
+        texte = jeton.value
+        feuille = feuille_courante
+        if "!" in texte:
+            feuille, _, texte = texte.rpartition("!")
+            if feuille.startswith("'") and feuille.endswith("'"):
+                feuille = feuille[1:-1].replace("''", "'")
+        try:
+            col_min, lig_min, col_max, lig_max = range_boundaries(texte.replace("$", ""))
+        except (ValueError, TypeError):
+            continue
+        if None in (col_min, lig_min, col_max, lig_max):
+            continue
+        plages.append((feuille, col_min, lig_min, col_max, lig_max))
+    return plages
+
+
+def reparer_classeur(chemin: Path | str) -> list[str]:
+    """Répare sur place ce qui se répare sans deviner (chemin « code »).
+
+    Noms de fonction français, « ; », virgule décimale, préfixe _xlfn.,
+    « 50 % » écrit en texte, nombre écrit en texte dans une cellule lue par
+    une formule. Aucun décalage de ligne : le code a placé ses cellules.
+    Le classeur n'est réenregistré que s'il a changé et qu'il ne contient
+    ni graphique ni image. Renvoie ce qui n'a pas pu être réparé.
+    """
+    chemin = Path(chemin)
+    classeur = load_workbook(str(chemin))
+    change = False
+    lues: set[tuple[str, int, int]] = set()
+    for feuille in classeur.worksheets:
+        for ligne in feuille.iter_rows():
+            for cellule in ligne:
+                valeur = cellule.value
+                if isinstance(valeur, str) and valeur.startswith("=") and cellule.data_type == "f":
+                    traduite = traduire_formule(valeur)
+                    if traduite != valeur:
+                        cellule.value = traduite
+                        change = True
+                    for nom, c1, l1, c2, l2 in references_de(traduite, feuille.title):
+                        if (c2 - c1 + 1) * (l2 - l1 + 1) <= 5000:
+                            lues.update(
+                                (nom, lig, col)
+                                for lig in range(l1, l2 + 1)
+                                for col in range(c1, c2 + 1)
+                            )
+    for feuille in classeur.worksheets:
+        for ligne in feuille.iter_rows():
+            for cellule in ligne:
+                valeur = cellule.value
+                if not isinstance(valeur, str) or valeur.startswith("="):
+                    continue
+                est_lue = (feuille.title, cellule.row, cellule.column) in lues
+                if not (_POURCENT.match(valeur.strip()) or est_lue):
+                    continue
+                nombre = lire_nombre(valeur)
+                if nombre is None:
+                    continue
+                cellule.value = nombre.valeur
+                if nombre.format:
+                    cellule.number_format = nombre.format
+                change = True
+    if not change:
+        return []
+    if _a_des_objets_graphiques(chemin):
+        return [
+            "formules en français ou nombres écrits en texte, non réparables "
+            "sans perdre les graphiques du classeur"
+        ]
+    classeur.calculation.fullCalcOnLoad = True
+    classeur.save(str(chemin))
+    return []
+
+
+def colonne(lettre: str) -> int:
+    return column_index_from_string(lettre)
+
+
+def lettre(colonne_index: int) -> str:
+    return get_column_letter(colonne_index)

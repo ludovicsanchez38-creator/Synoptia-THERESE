@@ -94,10 +94,54 @@ def _set_language(doc: DocumentObject, lang: str) -> None:
         rpr.append(lang_el)
 
 
-def _render_blocks(doc: DocumentObject, markdown: str, profile: ExportProfile) -> None:
+def ajouter_markdown(
+    doc: DocumentObject,
+    markdown: str,
+    profile: ExportProfile | None = None,
+    *,
+    titre_deja_pose: bool = False,
+) -> None:
+    """Rend des blocs Markdown dans un document déjà ouvert (0.91).
+
+    Sert au repli Word du chat (`DocxSkill`), qui gardait son propre
+    analyseur « simplifié » : tableaux collés par tabulation, « --- » et
+    astérisques imprimés en clair (testeurs du 06/12). Ne pose ni styles,
+    ni marges, ni pied de page : l'appelant garde les siens. Le profil sert
+    au seul titre héros ; on n'y lit jamais le profil d'export de l'Atelier.
+
+    `titre_deja_pose` : l'appelant a déjà écrit le titre du document, un
+    premier `# ` devient alors un titre de niveau 1 et non un second héros.
+    """
+    _render_blocks(
+        doc,
+        nettoyer_controles_xml(markdown),
+        profile or ExportProfile(),
+        first_h1_done=titre_deja_pose,
+    )
+
+
+def texte_de_titre(texte: str) -> str:
+    """Titre Markdown sans ses marques de gras (`## **Prix**` -> `Prix`).
+
+    Un titre est déjà en gras : les astérisques ne sont que du bruit, et
+    Word les imprimait tels quels (0.91).
+    """
+    texte = texte.strip()
+    trouve = re.fullmatch(r"(\*\*|__)(.+?)\1", texte)
+    if trouve:
+        texte = trouve.group(2).strip()
+    return re.sub(r"\*\*(.+?)\*\*", r"\1", texte)
+
+
+def _render_blocks(
+    doc: DocumentObject,
+    markdown: str,
+    profile: ExportProfile,
+    *,
+    first_h1_done: bool = False,
+) -> None:
     """Machine à états ligne par ligne - aucune branche ne jette de contenu."""
     in_code = False
-    first_h1_done = False
     table_buffer: list[str] = []
 
     for raw in markdown.split("\n"):
@@ -125,18 +169,18 @@ def _render_blocks(doc: DocumentObject, markdown: str, profile: ExportProfile) -
         if line.startswith("|"):
             table_buffer.append(line)
         elif line.startswith("#### "):
-            doc.add_heading(line[5:], level=4)
+            doc.add_heading(texte_de_titre(line[5:]), level=4)
         elif line.startswith("### "):
-            doc.add_heading(line[4:], level=3)
+            doc.add_heading(texte_de_titre(line[4:]), level=3)
         elif line.startswith("## "):
-            doc.add_heading(line[3:], level=2)
+            doc.add_heading(texte_de_titre(line[3:]), level=2)
         elif line.startswith("# "):
             if first_h1_done:
-                doc.add_heading(line[2:], level=1)
+                doc.add_heading(texte_de_titre(line[2:]), level=1)
             else:
                 # Premier # = titre principal du document (style hero), les
                 # suivants redeviennent des Heading 1 ordinaires.
-                para = doc.add_heading(line[2:], level=0)
+                para = doc.add_heading(texte_de_titre(line[2:]), level=0)
                 _style_title(para, profile)
                 first_h1_done = True
         elif _HR_PATTERN.match(line):
@@ -160,38 +204,44 @@ def _render_blocks(doc: DocumentObject, markdown: str, profile: ExportProfile) -
 
 
 def _flush_table(doc: DocumentObject, buffer: list[str]) -> None:
-    """Rend un groupe de lignes `|...|`. Vrai tableau Word si la 2e ligne est
-    un séparateur d'en-tête Markdown, sinon repli en paragraphes (les cellules
-    jointes par tabulation - comportement historique, sans perte)."""
+    """Rend un groupe de lignes `|...|` en vrai tableau Word.
+
+    Avec une ligne de séparation en 2e position, la 1re ligne est l'en-tête
+    (en gras). Sans elle (0.91, devis de Camille), un groupe d'au moins deux
+    lignes de deux cellules ou plus reste un tableau, sans en-tête. Une
+    ligne isolée reste un paragraphe. Le gras, l'italique et le code des
+    cellules sont interprétés partout, en-tête compris : les astérisques
+    ne s'impriment plus (« **Total** », testeurs du 06/12).
+    """
     if not buffer:
         return
     rows = list(buffer)
     buffer.clear()
 
-    if len(rows) >= 2 and _TABLE_SEPARATOR.match(rows[1]):
-        header = _split_row(rows[0])
-        body = [_split_row(r) for r in rows[2:] if not _TABLE_SEPARATOR.match(r)]
-        # Largeur = ligne la plus large (revue 10/07 : borner au nombre de
-        # colonnes de l'en-tête perdait silencieusement les cellules
-        # excédentaires du corps - zéro perte, quitte à padder l'en-tête).
-        ncols = max(len(header), *(len(r) for r in body)) if body else len(header)
-        table = doc.add_table(rows=1, cols=ncols)
-        table.style = "Table Grid"
-        for j, cell_text in enumerate(header):
-            run = table.rows[0].cells[j].paragraphs[0].add_run(cell_text)
-            run.bold = True
-        for row_cells in body:
-            row = table.add_row()
-            for j in range(ncols):
-                text = row_cells[j] if j < len(row_cells) else ""
-                _add_formatted_text(row.cells[j].paragraphs[0], text)
+    avec_entete = len(rows) >= 2 and bool(_TABLE_SEPARATOR.match(rows[1]))
+    lignes = [_split_row(r) for r in rows if not _TABLE_SEPARATOR.match(r)]
+    if not lignes:
+        return
+    if not avec_entete and (len(lignes) < 2 or any(len(c) < 2 for c in lignes)):
+        for cellules in lignes:
+            para = doc.add_paragraph()
+            _add_formatted_text(para, "\t".join(cellules))
         return
 
-    for r in rows:
-        if _TABLE_SEPARATOR.match(r):
-            continue
-        para = doc.add_paragraph()
-        para.add_run("\t".join(_split_row(r)))
+    # Largeur = ligne la plus large (revue 10/07 : borner au nombre de
+    # colonnes de l'en-tête perdait silencieusement les cellules
+    # excédentaires du corps - zéro perte, quitte à padder l'en-tête).
+    ncols = max(len(c) for c in lignes)
+    table = doc.add_table(rows=0, cols=ncols)
+    table.style = "Table Grid"
+    for indice, cellules in enumerate(lignes):
+        row = table.add_row()
+        for j in range(ncols):
+            paragraphe = row.cells[j].paragraphs[0]
+            _add_formatted_text(paragraphe, cellules[j] if j < len(cellules) else "")
+            if avec_entete and indice == 0:
+                for run in paragraphe.runs:
+                    run.bold = True
 
 
 def _split_row(line: str) -> list[str]:

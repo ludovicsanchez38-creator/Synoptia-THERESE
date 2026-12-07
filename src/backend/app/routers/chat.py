@@ -4546,6 +4546,17 @@ async def _execute_tools_and_continue(
             from app.services.marquage_ia import provenance_ia
             effective = context.config_effective or llm_service.config
             tc.arguments['_ai_provenance'] = provenance_ia(effective.provider.value, effective.model)
+        if tc.name == "generate_document":
+            # 0.91 (point 17 undecies) : un PowerPoint part du plan que
+            # l'utilisateur a vu, pas d'un résumé plus maigre passé à l'outil.
+            from app.services.skills.pptx_generator import reprendre_plan_vu
+            repris = reprendre_plan_vu(
+                tc.arguments, assistant_content,
+                [m.content for m in reversed(context.messages) if m.role == "assistant"][:3],
+                next((m.content for m in reversed(context.messages) if m.role == "user"), ""),
+            )
+            if repris is not tc.arguments:
+                tc.arguments["content"] = repris["content"]
         # Finding 3, troisième passe de revue : la boucle d'outils ignorait
         # complètement l'annulation. Elle émet d'abord un statut, puis exécute
         # — et ces outils ne sont pas anodins : ils créent des contacts et des

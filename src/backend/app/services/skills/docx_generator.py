@@ -5,12 +5,19 @@ Génère des documents Word (.docx) avec le style Synoptia.
 Approche code-execution avec fallback parser legacy.
 """
 
+import copy
 import logging
 import re
 from pathlib import Path
 
+from app.services.export_profile import ExportProfile
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
-from app.services.skills.code_executor import CodeGenSkill, retirer_code_python
+from app.services.skills.code_executor import (
+    MIN_CONTENT_ELEMENTS,
+    CodeGenSkill,
+    retirer_code_python,
+)
+from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt, RGBColor
@@ -30,6 +37,38 @@ SYNOPTIA_COLORS = {
     "heading": RGBColor(0x0F, 0x1E, 0x6D),
     "body": RGBColor(0x1A, 0x1A, 0x2E),
 }
+
+
+_GRAS_LITTERAL_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
+_SEPARATEUR_LITTERAL_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+
+
+def _gras_litteral_repare(paragraphe) -> bool:
+    """« Le prix est **1 500 €** » -> « 1 500 € » en gras, mise en forme du
+    premier run gardée. Un paragraphe avec lien est laissé tel quel."""
+    texte = paragraphe.text
+    if not _GRAS_LITTERAL_RE.search(texte) or paragraphe._element.xpath("./w:hyperlink"):
+        return False
+    premier = paragraphe.runs[0]._element.rPr if paragraphe.runs else None
+    modele = copy.deepcopy(premier) if premier is not None else None
+    for run in list(paragraphe.runs):
+        run._element.getparent().remove(run._element)
+    morceaux: list[tuple[str, bool]] = []
+    debut = 0
+    for trouve in _GRAS_LITTERAL_RE.finditer(texte):
+        if trouve.start() > debut:
+            morceaux.append((texte[debut:trouve.start()], False))
+        morceaux.append((trouve.group(1) or trouve.group(2), True))
+        debut = trouve.end()
+    if debut < len(texte):
+        morceaux.append((texte[debut:], False))
+    for morceau, gras in morceaux:
+        run = paragraphe.add_run(morceau)
+        if modele is not None:
+            run._element.insert(0, copy.deepcopy(modele))
+        if gras:
+            run.bold = True
+    return True
 
 
 class DocxSkill(CodeGenSkill):
@@ -169,12 +208,19 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # Appliquer les styles Synoptia
         self._setup_styles(doc)
 
-        # Ajouter le titre principal
-        title_para = doc.add_heading(params.title, level=0)
-        self._style_title(title_para)
+        # 0.91 : un Markdown qui commence par « # Titre » porte son propre
+        # titre. Le poser en plus du titre demandé l'affichait deux fois
+        # (Title puis Heading 1, proposition de Karim du 06/12).
+        contenu = retirer_code_python(params.content)
+        titre_du_contenu = self._titre_en_tete(contenu)
+        if titre_du_contenu is None:
+            title_para = doc.add_heading(params.title, level=0)
+            self._style_title(title_para)
 
         # Parser et ajouter le contenu
-        self._add_content(doc, params.content)
+        self._add_content(
+            doc, contenu, titre_deja_pose=titre_du_contenu is None
+        )
 
         # Ajouter le footer Synoptia
         self._add_footer(doc)
@@ -246,63 +292,84 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             run.font.bold = True
             run.font.color.rgb = SYNOPTIA_COLORS["heading"]
 
-    def _add_content(self, doc: Document, content: str) -> None:
+    def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
+        """Relance 0.91 : le Word du code python-docx (macOS et Windows)
+        perd ses `**gras**` littéraux et ses lignes `---`.
+
+        Le repli les interprète déjà (`markdown_docx`) ; le code écrivait
+        parfois le Markdown tel quel dans un paragraphe ou une cellule.
+        Réparé, jamais refusé : rien de faux dans le fond du document.
+        """
+        if not du_code:
+            return []
+        doc = Document(str(chemin))
+        modifie = False
+        for paragraphe in list(doc.paragraphs):
+            if _SEPARATEUR_LITTERAL_RE.match(paragraphe.text) and not paragraphe.runs[1:]:
+                paragraphe._element.getparent().remove(paragraphe._element)
+                modifie = True
+            elif _gras_litteral_repare(paragraphe):
+                modifie = True
+        for table in doc.tables:
+            for ligne in table.rows:
+                for cellule in ligne.cells:
+                    for paragraphe in cellule.paragraphs:
+                        if _SEPARATEUR_LITTERAL_RE.match(paragraphe.text):
+                            for run in paragraphe.runs:
+                                run.text = ""
+                            modifie = True
+                        elif _gras_litteral_repare(paragraphe):
+                            modifie = True
+        if modifie:
+            doc.save(str(chemin))
+        return []
+
+    def _minimum_du_repli(self, contenu: str) -> int | None:
+        """0.91 : quand le Markdown porte son titre, il n'est plus posé deux
+        fois ; le seuil compte donc ce doublon en moins, pour accepter
+        exactement les contenus d'avant (« # Doc » + un paragraphe)."""
+        if self._titre_en_tete(retirer_code_python(contenu)) is not None:
+            return MIN_CONTENT_ELEMENTS["docx"] - 1
+        return None
+
+    @staticmethod
+    def _titre_en_tete(contenu: str) -> str | None:
+        """Texte du `# Titre` qui ouvre le Markdown, sinon None."""
+        for ligne in contenu.splitlines():
+            ligne = ligne.strip()
+            if not ligne:
+                continue
+            if ligne.startswith("# "):
+                return texte_de_titre(ligne[2:]) or None
+            return None
+        return None
+
+    def _add_content(
+        self, doc: Document, content: str, *, titre_deja_pose: bool = True
+    ) -> None:
         """
         Parse le contenu Markdown et l'ajoute au document.
+
+        0.91 : l'analyseur « simplifié » d'ici collait les cellules d'un
+        tableau par tabulation, imprimait « --- » et les astérisques du gras
+        (les cinq Word relus après les testeurs du 06/12). Le rendu complet
+        de `markdown_docx` (vrais tableaux Word, séparateurs ignorés, gras
+        interprété) sert désormais aussi le chat, sans le profil d'export
+        de l'Atelier : le pied de page reste celui du skill.
 
         Args:
             doc: Document Word
             content: Contenu en format Markdown
+            titre_deja_pose: le titre du document est déjà écrit ; un `# `
+                devient alors un titre de niveau 1.
         """
         # Retire le Python (clôturé ET orphelin) sans avaler la prose qui
         # suit une fence jamais refermée (BUG-135 + revue 30/08 finding 2).
+        # Toutes les lignes ``` restantes sont retirées avec lui.
         content = retirer_code_python(content)
-
-        lines = content.split('\n')
-        list_number = 0
-
-        for line in lines:
-            line = line.strip()
-            if not line:
-                list_number = 0
-                continue
-
-            # Fence restante = forcément orpheline (les blocs clôturés sont
-            # déjà retirés ci-dessus) : on ignore la ligne ``` elle-même mais
-            # JAMAIS le contenu qui suit (BUG-135).
-            if line.startswith('```'):
-                continue
-
-            # Headings
-            if line.startswith('### '):
-                doc.add_heading(line[4:], level=3)
-            elif line.startswith('## '):
-                doc.add_heading(line[3:], level=2)
-            elif line.startswith('# '):
-                doc.add_heading(line[2:], level=1)
-            # Listes à puces
-            elif line.startswith('- ') or line.startswith('* '):
-                text = line[2:]
-                para = doc.add_paragraph(style='List Bullet')
-                self._add_formatted_text(para, text)
-            # Listes numérotées
-            elif re.match(r'^\d+\.\s', line):
-                text = re.sub(r'^\d+\.\s', '', line)
-                para = doc.add_paragraph(style='List Number')
-                self._add_formatted_text(para, text)
-                list_number += 1
-            # Tableaux (simplifié)
-            elif line.startswith('|'):
-                # Ignorer les lignes de séparation
-                if not re.match(r'^\|[\s\-:|]+\|$', line):
-                    cells = [c.strip() for c in line.split('|')[1:-1]]
-                    if cells:
-                        para = doc.add_paragraph()
-                        para.add_run('\t'.join(cells))
-            # Paragraphe normal
-            else:
-                para = doc.add_paragraph()
-                self._add_formatted_text(para, line)
+        ajouter_markdown(
+            doc, content, ExportProfile(), titre_deja_pose=titre_deja_pose
+        )
 
     def _add_formatted_text(self, para, text: str) -> None:
         """

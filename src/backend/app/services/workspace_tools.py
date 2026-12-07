@@ -864,7 +864,21 @@ def _message_de_refus(erreur: str | None) -> str:
     vraie panne technique (disque, permission), demander des chiffres à
     l'utilisateur l'enverrait sur une fausse piste.
     """
+    from app.services.skills.code_executor import MARQUE_LIVRABLE_FAUX
+
     detail = (erreur or "").strip() or "cause inconnue"
+    if MARQUE_LIVRABLE_FAUX in detail:
+        # 0.91 : le fichier est faux (formules), pas incomplet. Ce n'est
+        # pas à l'utilisateur de fournir des chiffres : le modèle corrige.
+        return (
+            f"{detail}. Corrige ces formules dans ton contenu (noms anglais "
+            "SUM, AVERAGE, IF ; virgule entre les arguments ; chaque "
+            "référence vers la cellule qui porte la donnée, la ligne "
+            "d'en-tête d'un tableau Markdown étant la ligne 1), puis "
+            "rappelle cet outil. Dis à l'utilisateur ce qui était faux ; si "
+            "tu n'y arrives pas, dis-lui ce qui bloque, sans annoncer de "
+            "fichier."
+        )
     if "exploitable" in detail.lower():
         return (
             f"Le document n'a pas été créé : {detail}. "
