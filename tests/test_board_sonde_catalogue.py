@@ -50,6 +50,7 @@ def etat_vierge(monkeypatch):
     from app.services import board as board_module
 
     monkeypatch.setattr(board_module, "_etat_catalogue", {})
+    monkeypatch.setattr(board_module, "_ids_sondes", {})
     monkeypatch.setattr(board_module, "_date_derniere_sonde", None)
     return board_module
 

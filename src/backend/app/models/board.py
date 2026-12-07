@@ -147,10 +147,20 @@ class AdvisorInfo(BaseModel):
     modele_deprecie: bool | None = None
 
 
+class ModeleDuBoard(BaseModel):
+    """Un modèle qu'un conseiller peut recevoir chez un fournisseur."""
+    id: str
+    nom: str
+
+
 class FournisseurDuBoard(BaseModel):
     """Un fournisseur cloud dont la clé est saisie, et le modèle qu'il recevra."""
     fournisseur: str
+    #: le modèle proposé par défaut, la tête de liste du catalogue
     modele: str | None = None
+    #: 0.91 (point 17 quindecies) : les modèles qu'un conseiller peut recevoir
+    #: chez ce fournisseur, dans l'ordre du catalogue (tête de liste d'abord)
+    modeles: list[ModeleDuBoard] = Field(default_factory=list)
 
 
 class FournisseursDuBoard(BaseModel):
@@ -205,6 +215,12 @@ class BoardRequest(BaseModel):
     fournisseurs: dict[str, str] | None = Field(
         None,
         description="Fournisseur par conseiller en mode cloud (ex: {'analyst': 'mistral'})",
+    )
+    # 0.91, point 17 quindecies : le modèle choisi pour chaque conseiller chez
+    # son fournisseur. Absent = la tête de liste du catalogue, comme avant.
+    modeles: dict[str, str] | None = Field(
+        None,
+        description="Modèle par conseiller en mode cloud (ex: {'analyst': 'hf:zai-org/GLM-5.3'})",
     )
 
 
