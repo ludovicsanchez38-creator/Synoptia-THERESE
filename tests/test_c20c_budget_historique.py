@@ -68,6 +68,12 @@ async def _rejouer(client, monkeypatch, texte, *, refus_memoire=False, profondeu
     monkeypatch.setattr(chat, '_controle_du_prompt', controler)
     monkeypatch.setattr(chat, 'execute_workspace_tool', outil)
     monkeypatch.setattr(chat, '_do_stream_response', observer)
+    if refus_memoire:
+        # 0.91 (lot reprise) : l'accord des fiches se demande avant l'écriture.
+        # Ce test vise le refus de contenu de la fiche, pas l'accord : il le pose.
+        from app.services.consentements import enregistrer_accord
+        from app.services.memory_card_context import CATEGORIE
+        enregistrer_accord('llm', 'anthropic', True, '3', [CATEGORIE])
     conversation_id = None
     for tour in range(repetitions):
         controles.clear()
