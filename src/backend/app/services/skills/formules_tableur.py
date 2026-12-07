@@ -259,8 +259,37 @@ def traduire_formule(formule: str) -> str:
             elif c == ";" and convention_francaise and accolades == 0:
                 c = ","
             caracteres.append(c)
-        sortie.append("".join(caracteres))
+        texte = "".join(caracteres)
+        # Essai du 08/12 (Synthetic) : `=ROUND(D2*0,2,2)`, virgule décimale
+        # française et séparateur mêlés. ROUND n'a que deux arguments : la
+        # seule lecture valide est `=ROUND(D2*0.2,2)`.
+        texte = _ARRONDI_A_TROIS.sub(r"\1(\2.\3,\4)", texte)
+        sortie.append(texte)
     return "".join(sortie)
+
+
+# ROUND(x*0,2,2) : un premier argument sans parenthèse ni virgule qui finit
+# par un nombre écrit après un opérateur (jamais une cellule comme A1), puis
+# deux nombres entiers.
+_ARRONDI_A_TROIS = re.compile(
+    r"\b(ROUND|ROUNDUP|ROUNDDOWN)\(([^(),]*[*/+-]\s*\d+),(\d+),(\d+)\)", re.IGNORECASE
+)
+_ARRONDI = re.compile(r"\b(ROUND|ROUNDUP|ROUNDDOWN)\(", re.IGNORECASE)
+
+
+def _arguments_de(code: str, ouverture: int) -> int:
+    """Nombre d'arguments de l'appel dont la parenthèse s'ouvre à `ouverture`."""
+    profondeur, nombre = 0, 1
+    for c in code[ouverture:]:
+        if c in "({":
+            profondeur += 1
+        elif c in ")}":
+            profondeur -= 1
+            if profondeur == 0:
+                return nombre
+        elif c == "," and profondeur == 1:
+            nombre += 1
+    return nombre
 
 
 def decaler_lignes(formule: str, decalage: int) -> str:
@@ -862,6 +891,10 @@ def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> li
         erreurs.append(f"nom « {nom} » inconnu (#NOM?)")
     if ";" in re.sub(r"\{[^}]*\}", "", _code(formule)):
         erreurs.append("séparateur « ; » au lieu de la virgule")
+    code = _code(formule)
+    for appel in _ARRONDI.finditer(code):
+        if _arguments_de(code, appel.end() - 1) != 2:
+            erreurs.append(f"{appel.group(1).upper()} attend deux arguments (nombre, décimales)")
     for nom in _fonctions_de(formule):
         majuscules = nom.upper()
         if majuscules.startswith("_XLFN."):
