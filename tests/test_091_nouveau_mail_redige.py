@@ -96,3 +96,53 @@ async def test_une_panne_du_modele_remonte_sa_cause(redaction):
     assert reponse.status_code == 502
     assert "clé d'API" in reponse.text
     assert "sk-secret" not in reponse.text
+
+
+# Relance 19h40 : la sortie du modèle arrive souvent habillée. L'objet est
+# trouvé quand il existe ; le corps ne garde ni l'objet ni les habillages.
+from app.services.email_response_generator import separer_objet_et_corps  # noqa: E402
+
+_CORPS = "Bonjour Hélène,\n\nJe vous propose une visite jeudi.\n\nCordialement,\nMarie"
+
+
+@pytest.mark.parametrize("sortie", [
+    f"Objet : Visite de jeudi\n\n{_CORPS}",
+    f"**Objet :** Visite de jeudi\n\n{_CORPS}",
+    f"**Objet** : Visite de jeudi\n\n{_CORPS}",
+    f"Objet : « Visite de jeudi »\n\n{_CORPS}",
+    f'Objet : "Visite de jeudi"\n\n{_CORPS}',
+    f"Objet : **Visite de jeudi**\n\n{_CORPS}",
+    f"Subject: Visite de jeudi\n\n{_CORPS}",
+    f"## Objet : Visite de jeudi\n\n{_CORPS}",
+    f"Objet du mail : Visite de jeudi\n\n{_CORPS}",
+    f"Voici le mail :\n\nObjet : Visite de jeudi\n\n{_CORPS}",
+    f"Bien sûr ! Voici une proposition de mail :\n\n**Objet :** Visite de jeudi\n\n{_CORPS}",
+    f"```\nObjet : Visite de jeudi\n\n{_CORPS}\n```",
+    f"Voici le mail :\n\n```text\nObjet : « Visite de jeudi »\n\n{_CORPS}\n```\n",
+    f"Objet : Visite de jeudi\n\nCorps :\n{_CORPS}",
+])
+def test_l_objet_est_trouve_et_le_corps_nettoye(sortie):
+    objet, corps = separer_objet_et_corps(sortie)
+    assert objet == "Visite de jeudi"
+    assert corps == _CORPS
+
+
+@pytest.mark.parametrize("sortie", [
+    _CORPS,
+    f"Voici le mail :\n\n{_CORPS}",
+    f"```\n{_CORPS}\n```",
+])
+def test_sans_objet_le_corps_reste_entier_sans_habillage(sortie):
+    objet, corps = separer_objet_et_corps(sortie)
+    assert objet == ""
+    assert corps == _CORPS
+
+
+def test_un_objet_dans_le_corps_n_est_pas_pris_pour_l_objet():
+    sortie = "Bonjour,\n\nObjet : ce point reste ouvert.\n\nMarie"
+    assert separer_objet_et_corps(sortie) == ("", sortie)
+
+
+def test_une_premiere_phrase_du_corps_n_est_pas_prise_pour_un_preambule():
+    sortie = "Voici les documents demandés :\n- le devis\n- le planning\n\nMarie"
+    assert separer_objet_et_corps(sortie) == ("", sortie)

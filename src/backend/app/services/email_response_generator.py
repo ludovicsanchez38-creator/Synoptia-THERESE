@@ -6,6 +6,7 @@ US-EMAIL-09
 """
 
 import logging
+import re
 from typing import TYPE_CHECKING
 
 from app.services.llm import get_llm_service
@@ -307,23 +308,59 @@ def build_new_email_system_prompt(
     )
 
 
-def separer_objet_et_corps(texte: str) -> tuple[str, str]:
-    """Sépare la ligne « Objet : ... » du corps rendu par le modèle.
+_CLOTURE_DE_CODE = re.compile(r"^\s*```[\w-]*\s*$")
+_PREAMBULE = re.compile(
+    r"^(?:bien s[uû]r|voici|voil[aà]|here is|here's|sure|d'accord|ok)\b.*"
+    r"\b(?:e-?mail|mail|courriel|message|brouillon|proposition|draft)\b.*:\s*$",
+    re.IGNORECASE,
+)
+_LIGNE_OBJET = re.compile(
+    r"^(?:objet|sujet|subject)(?:\s+(?:du|de l')\s*(?:mail|e-?mail|courriel|message))?\s*:\s*(.*)$",
+    re.IGNORECASE,
+)
+_ETIQUETTE_CORPS = re.compile(
+    r"^(?:corps|message|body|texte)(?:\s+du\s+(?:mail|e-?mail|courriel|message))?\s*:\s*$", re.IGNORECASE
+)
+_GUILLEMETS = "«»\"'“”‘’`"
 
-    Sans ligne d'objet reconnue, le texte entier reste le corps : rien de ce
-    que le modèle a écrit ne se perd.
+
+def _sans_habillage(ligne: str) -> str:
+    """Retire le gras, l'italique et les titres Markdown d'une ligne courte."""
+    return ligne.strip().lstrip("#").strip().replace("**", "").replace("__", "").strip()
+
+
+def separer_objet_et_corps(texte: str) -> tuple[str, str]:
+    """Sépare l'objet du corps rendu par le modèle (relance du 07/12, 19h40).
+
+    Les modèles habillent souvent leur sortie : « Voici le mail : » en tête,
+    bloc de code autour, objet en gras ou entre guillemets, « Subject: »,
+    étiquette « Corps : ». L'objet n'est cherché qu'en tête (après le
+    préambule) : une phrase du corps qui commence par « Objet : » reste au
+    corps. Sans ligne d'objet reconnue, tout le texte reste le corps, débarrassé
+    des seuls habillages.
     """
-    lignes = (texte or "").strip().splitlines()
-    if lignes:
-        premiere = lignes[0].strip().strip("*").strip()
-        for prefixe in ("objet", "subject", "sujet"):
-            if premiere.lower().startswith(prefixe):
-                reste = premiere[len(prefixe):].lstrip(" *")
-                if reste.startswith(":"):
-                    objet = reste[1:].strip().strip("*").strip()
-                    corps = "\n".join(lignes[1:]).strip()
-                    return objet, corps
-    return "", (texte or "").strip()
+    lignes = [ligne for ligne in (texte or "").strip().splitlines() if not _CLOTURE_DE_CODE.match(ligne)]
+
+    def premiere_non_vide(depart: int) -> int:
+        while depart < len(lignes) and not lignes[depart].strip():
+            depart += 1
+        return depart
+
+    i = premiere_non_vide(0)
+    if i < len(lignes) and _PREAMBULE.match(_sans_habillage(lignes[i])):
+        i = premiere_non_vide(i + 1)
+
+    objet = ""
+    if i < len(lignes):
+        trouve = _LIGNE_OBJET.match(_sans_habillage(lignes[i]))
+        if trouve:
+            objet = trouve.group(1).strip().strip(_GUILLEMETS).strip()
+            i = premiere_non_vide(i + 1)
+            if i < len(lignes) and _ETIQUETTE_CORPS.match(_sans_habillage(lignes[i])):
+                i = premiere_non_vide(i + 1)
+
+    corps = "\n".join(lignes[i:]).strip()
+    return objet, corps
 
 
 async def generate_new_email(
