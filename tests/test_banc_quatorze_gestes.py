@@ -30,6 +30,12 @@ PHRASES = {
     "bureau": ("tu peux creer un dossier sur mon bureau?", "Ok dossier TEST"),
     "bureau-nommé": ("Crée un dossier TEST sur mon bureau.",),
     "documents": ("Crée un dossier Essai-Vitrail dans mes Documents.",),
+    # Variantes de la 0.91 (oui de Ludo, carte val-2026-12-07-14 q7) : elles remplacent les
+    # doublons G02, G04, G05 et G07, qui refaisaient G01, G03 et G06 en 0.90.1.
+    "bureau-courant": ("Crée-moi un dossier TEST sur le bureau.",),
+    "nom-libre": ("Tu peux me créer un dossier sur mon bureau ?", "Appelle-le Clients 2027"),
+    "ici": ("Crée un dossier TEST ici.",),
+    "documents-courant": ("Fais un dossier Essai-Vitrail dans Documents.",),
     "contact": ("Ajoute Iris Vitrail à mes contacts, son adresse est iris@example.invalid.",),
     "rappel": ("Rappelle-moi le 9 décembre 2026 à 10 h de relire la note Vitrail.",),
     "tâche": ("Crée une tâche « Relire la note Vitrail » pour le 9 décembre 2026 à 10 h.",),
@@ -41,12 +47,12 @@ PHRASES = {
 # Code, geste du banc, modèle sélectionné dans le banc graphique.
 RÉFÉRENCE = (
     ("G01", "bureau", GRAND),
-    ("G02", "bureau", GRAND),
+    ("G02", "bureau-courant", GRAND),
     ("G03", "bureau-nommé", GRAND),
-    ("G04", "bureau-nommé", PETIT),
-    ("G05", "bureau-nommé", KIMI),
+    ("G04", "nom-libre", PETIT),
+    ("G05", "ici", KIMI),
     ("G06", "documents", GRAND),
-    ("G07", "documents", PETIT),
+    ("G07", "documents-courant", PETIT),
     ("G08", "contact", GRAND),
     ("G09", "rappel", PETIT),
     ("G10", "rappel", GRAND),
@@ -61,7 +67,13 @@ DOSSIERS = {
     "bureau": ("Desktop", "TEST"),
     "bureau-nommé": ("Desktop", "TEST"),
     "documents": ("Documents", "Essai-Vitrail"),
+    "bureau-courant": ("Desktop", "TEST"),
+    "nom-libre": ("Desktop", "Clients 2027"),
+    "ici": ("Desktop", "TEST"),
+    "documents-courant": ("Documents", "Essai-Vitrail"),
 }
+# « ici » vise le dossier que montre le volet Fichiers : il doit être déjà autorisé.
+VOLET_OUVERT = {"ici"}
 VOIE_LOCALE = {code for code, geste, _ in RÉFÉRENCE if geste in DOSSIERS or geste == "rappel"}
 VOIE_MODELE = {code for code, _, _ in RÉFÉRENCE} - VOIE_LOCALE
 
@@ -86,13 +98,15 @@ def profil_fictif(tmp_path, monkeypatch):
 
 def test_le_banc_couvre_les_quatorze_gestes_une_fois():
     assert [code for code, _, _ in RÉFÉRENCE] == [f"G{rang:02d}" for rang in range(1, 15)]
+    # Plus aucun doublon : chaque geste joue des phrases qui lui sont propres.
+    assert len({PHRASES[geste] for _, geste, _ in RÉFÉRENCE if geste != "rappel"}) == 12
     assert sorted(VOIE_LOCALE) == ["G01", "G02", "G03", "G04", "G05", "G06", "G07", "G09", "G10"]
     assert sorted(VOIE_MODELE) == ["G08", "G11", "G12", "G13", "G14"]
 
 
-async def _envoyer(client, phrase, conversation):
+async def _envoyer(client, phrase, conversation, **champs):
     reponse = await client.post("/api/chat/send", json={
-        "message": phrase, "conversation_id": conversation, "stream": False,
+        "message": phrase, "conversation_id": conversation, "stream": False, **champs,
     })
     assert reponse.status_code == 200, reponse.text
     return reponse.json()
@@ -109,17 +123,24 @@ async def test_dossier_en_voie_locale_jusqu_au_disque(client, profil_fictif, cod
     """G01 à G07 : ce que vit l'utilisateur, tour par tour, jusqu'au dossier vérifié.
 
     Le modèle sélectionné (grand, petit, Kimi) ne change rien : la demande est
-    reconnue sur le poste avant tout appel. G03, G04 et G05 mesurent donc le
-    même chemin, de même que G06 et G07.
+    reconnue sur le poste avant tout appel. Les phrases diffèrent d'un geste à
+    l'autre (G02 formulation courante, G04 nom libre en réponse, G05 « ici »
+    sur le dossier du volet, G07 formulation courante pour Documents).
     """
     lieu, nom = DOSSIERS[geste]
     base = profil_fictif / lieu
     base.mkdir()
+    champs = {}
+    if geste in VOLET_OUVERT:
+        # Préparation de G05 : le dossier est déjà autorisé et le volet Fichiers le montre.
+        reglage = await client.post("/api/config/working-directory", json={"path": str(base)})
+        assert reglage.status_code == 200, reglage.text
+        champs["repertoire_ouvert"] = str(base)
     conversation = None
     with patch("app.routers.chat.get_llm_service", side_effect=AppelModele(code)):
         phrases = PHRASES[geste]
         for rang, phrase in enumerate(phrases, 1):
-            tour = await _envoyer(client, phrase, conversation)
+            tour = await _envoyer(client, phrase, conversation, **champs)
             conversation = conversation or tour["conversation_id"]
             assert tour["conversation_id"] == conversation, "les tours restent dans le même fil"
             if rang < len(phrases):
@@ -131,18 +152,21 @@ async def test_dossier_en_voie_locale_jusqu_au_disque(client, profil_fictif, cod
         assert len(reponses) == len(phrases)
         assert all(m["model"] == "action-deterministe" for m in reponses)
 
-        # Première carte : choisir le dossier (fenêtre du système côté application).
-        [autorisation] = tour["confirmations"]
-        assert autorisation["tool_name"] == "autoriser_dossier_local"
+        [carte] = tour["confirmations"]
         assert not (base / nom).exists()
-        choix = await client.post("/api/chat/confirm-tool", json={
-            "confirmation_id": autorisation["confirmation_id"], "approved": True,
-            "conversation_id": conversation, "dossier_choisi": str(base),
-        })
-        assert choix.json()["status"] == "executed"
-
-        # Seconde carte : confirmer l'écriture, puis le dossier existe.
-        carte = choix.json()["confirmation"]
+        if geste in VOLET_OUVERT:
+            # Dossier déjà autorisé : une seule carte, celle de l'écriture.
+            assert carte["tool_name"] == "creer_dossier_local"
+        else:
+            # Première carte : choisir le dossier (fenêtre du système côté application).
+            assert carte["tool_name"] == "autoriser_dossier_local"
+            choix = await client.post("/api/chat/confirm-tool", json={
+                "confirmation_id": carte["confirmation_id"], "approved": True,
+                "conversation_id": conversation, "dossier_choisi": str(base),
+            })
+            assert choix.json()["status"] == "executed"
+            # Seconde carte : confirmer l'écriture, puis le dossier existe.
+            carte = choix.json()["confirmation"]
         assert carte["tool_name"] == "creer_dossier_local"
         assert carte["arguments"]["chemin"] == str(base / nom)
         assert not (base / nom).exists()
