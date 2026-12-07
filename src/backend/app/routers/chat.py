@@ -5877,17 +5877,19 @@ def _contenu_rejoue(message: Message) -> str:
     # 0.91 (lot mistral-outil) : la prose d'un tour de carte (« en attente de
     # ta validation ») est relue sans l'appel d'outil qui a produit la carte.
     # Suivie du reçu, elle devenait un modèle à imiter : Mistral annonçait la
-    # carte suivante sans appeler l'outil (0 appel sur 11 rejeux, 3 sur 3
-    # avec cette trace). La trace rattache la carte à son appel d'outil.
+    # carte suivante sans appeler l'outil (0 appel sur 11 rejeux ; 3 sur 3 avec une
+    # trace qui nommait l'outil). La trace rattache la carte à un appel d'outil.
     if message.role == "assistant" and message.extra_data and '"cartes_outils"' in message.extra_data:
         try:
             noms = json.loads(message.extra_data).get("cartes_outils") or []
         except (ValueError, TypeError, AttributeError):
             noms = []
         if noms:
-            return (f"[Trace du logiciel : la carte annoncée dans cette réponse venait d'un appel à l'outil "
-                    f"{', '.join(map(str, noms))}. Écrire qu'une carte attend ne crée aucune carte : "
-                    f"seul un appel d'outil en crée une.]\n{message.content}")
+            # Sans le nom de l'outil : nommer web_search poussait Mistral à
+            # relancer une recherche au lieu de l'action demandée ensuite.
+            return ("[Trace du logiciel : la carte annoncée dans cette réponse venait d'un appel d'outil. "
+                    "Écrire qu'une carte attend ne crée aucune carte : seul un appel d'outil en crée une.]\n"
+                    f"{message.content}")
     return message.content
 
 
