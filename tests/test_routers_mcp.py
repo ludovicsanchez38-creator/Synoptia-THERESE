@@ -397,7 +397,9 @@ async def test_le_repertoire_relit_un_profil_088_sans_le_reecrire(client, monkey
     assert reponse.status_code == 200
     masques = {**configuration[1], "env": {"CLE_FICTIVE": "••••"}}
     assert reponse.json() == [
-        {**serveur, "status": "stopped", "tools": [], "error": None}
+        # Lot odoo3 : deux champs de plus, nuls hors d'un serveur Odoo démarré.
+        {**serveur, "status": "stopped", "tools": [], "error": None,
+         "aide": None, "connecte_en_tant_que": None}
         for serveur in [configuration[0], masques]
     ]
     acces = await client.get("/api/mcp/servers/fichiers-088/access")

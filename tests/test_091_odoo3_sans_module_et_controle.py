@@ -302,6 +302,19 @@ async def test_les_autres_connecteurs_ne_sont_pas_controles(tmp_path, monkeypatc
     assert etat["connecte_en_tant_que"] is None
 
 
+def test_le_guide_dit_le_choix_sans_module_et_le_controle():
+    from pathlib import Path
+
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "USER_GUIDE_ALPHA.md").read_text(
+        encoding="utf-8"
+    )
+    section = guide.split("### 10. Connecteurs", 1)[1].split("\n### ", 1)[0]
+    for attendu in ("**Mon Odoo n’a pas ce module**", "identifiant de connexion", "lecture seule",
+                    "factures comprises selon ses droits", "utilisateur dédié",
+                    "**Connecté en tant que**", "**Détail technique**"):
+        assert attendu in section, attendu
+
+
 def test_lire_controle_tient_un_texte_sans_contenu_structure():
     reussi, qui, trace = mcp_odoo.lire_controle(
         {"content": [{"type": "text", "text": json.dumps({"login": "admin"})}], "isError": False}
