@@ -4,6 +4,7 @@ THÉRÈSE v2 - Skills Base
 Classes abstraites et modèles de base pour le système de skills.
 """
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -131,9 +132,16 @@ class BaseSkill(ABC):
         Returns:
             Chemin complet vers le fichier
         """
-        # Nettoyer le titre pour en faire un nom de fichier valide
-        safe_title = "".join(c if c.isalnum() or c in " -_" else "_" for c in title)
-        safe_title = safe_title[:50].strip()  # Limiter la longueur
+        # 0.91 (personas du 07/12) : l'apostrophe et le tiret devenaient « _ »
+        # (« l_embauche ») et la coupe à 50 caractères tombait en plein mot.
+        # Seuls les caractères interdits sous Windows (et les caractères de
+        # contrôle) sont écartés ; accents, apostrophes et tirets restent.
+        # Le suffixe `_{id8}` reste : le téléchargement retrouve le fichier par lui.
+        safe_title = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", title).split())
+        if len(safe_title) > 60:
+            coupe = safe_title[:61].rsplit(" ", 1)[0]
+            safe_title = coupe if len(coupe) >= 30 else safe_title[:60]
+        safe_title = safe_title.strip(" .-") or "Document"
 
         filename = f"{safe_title}_{file_id[:8]}.{self.output_format.value}"
         return self.output_dir / filename

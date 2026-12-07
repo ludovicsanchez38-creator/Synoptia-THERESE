@@ -85,7 +85,7 @@ async def test_la_diapositive_de_titre_n_est_pas_doublee(tmp_path: Path):
     )
     result = await skill.execute(_params("Élevage au Brésil", contenu))
     diapos = _textes(Presentation(str(result.file_path)))
-    assert len(diapos) == 4, diapos
+    assert len(diapos) == 3, diapos  # 0.91 (07/12) : plus de « Merci » ajouté d'office
     assert sum("Élevage au Brésil" in t for d in diapos for t in d) == 1, diapos
     assert any("Panorama 2026" in t for t in diapos[0]), diapos[0]
     assert "Contexte" in diapos[1][0]
@@ -423,8 +423,8 @@ async def test_le_powerpoint_finit_par_ses_sources_cliquables(tmp_path: Path):
     skill = PptxSkill(output_dir=tmp_path)
     result = await skill.execute(_params(args["title"], args["content"]))
     prs = Presentation(str(result.file_path))
-    avant_merci = list(prs.slides)[-2]
-    boites = [f for f in avant_merci.shapes if f.has_text_frame and f.text_frame.text.strip()]
+    derniere = list(prs.slides)[-1]  # 0.91 (07/12) : plus de « Merci » après les sources
+    boites = [f for f in derniere.shapes if f.has_text_frame and f.text_frame.text.strip()]
     assert boites[0].text_frame.text == "Sources"
     adresses = {
         r.hyperlink.address for p in boites[1].text_frame.paragraphs for r in p.runs if r.hyperlink.address
