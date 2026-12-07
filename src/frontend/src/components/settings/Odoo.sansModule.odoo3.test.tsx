@@ -42,6 +42,7 @@ const odoo: MCPPreset = {
       env_required: ['ODOO_URL', 'ODOO_DB', 'ODOO_USER', 'ODOO_API_KEY'],
       prerequis: 'Avant de coller ta clé : il te faut aussi l’identifiant de connexion de l’utilisateur à qui appartient la clé.',
       droits: DROITS_SANS,
+      risk_warning: 'Peut lire les données de ton Odoo (clients, devis, factures, agenda), pièces jointes comprises.',
     },
   ],
 };
@@ -88,6 +89,9 @@ describe('lot odoo3 : Odoo avec ou sans le module', () => {
     const fenetre = await ouvrirLaFenetre();
     fireEvent.click(within(fenetre).getByRole('radio', { name: 'Mon Odoo n’a pas ce module' }));
     expect(within(fenetre).getByText(/en lecture seule/)).toBeInTheDocument();
+    // Le risque affiché suit le choix : plus de « supprimer » au-dessus de « lecture seule ».
+    expect(within(fenetre).getByText(/Peut lire les données de ton Odoo/)).toBeInTheDocument();
+    expect(within(fenetre).queryByText(/supprimer des données/)).not.toBeInTheDocument();
     expect(within(fenetre).getByText(DROITS_SANS)).toBeInTheDocument();
     const identifiant = within(fenetre).getByLabelText('Valeur de Identifiant de connexion Odoo') as HTMLInputElement;
     expect(identifiant.type).toBe('text');

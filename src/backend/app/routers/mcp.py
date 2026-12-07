@@ -500,6 +500,13 @@ PRESET_SERVERS = [
                     "THÉRÈSE se connecte alors en lecture seule : elle peut lire ton Odoo, "
                     "mais ni créer, ni modifier, ni supprimer."
                 ),
+                # Le risque affiché dans la fenêtre suit le choix ; la
+                # confirmation P-106, lue avant, garde le risque du préréglage.
+                "risk_warning": (
+                    "Peut lire les données de ton Odoo (clients, devis, factures, agenda), "
+                    "pièces jointes comprises, avec les droits de l'utilisateur à qui "
+                    "appartient la clé API. THÉRÈSE te demandera ton accord avant chaque appel."
+                ),
                 "env_required": ["ODOO_URL", "ODOO_DB", "ODOO_USER", "ODOO_API_KEY"],
                 "env_fixes": {"ODOO_YOLO": "read"},
                 "prerequis": (

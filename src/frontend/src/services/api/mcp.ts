@@ -71,6 +71,8 @@ export interface MCPPresetVariante {
   prerequis?: string;
   /** Ce que THÉRÈSE verra avec ces réglages, avant la clé. */
   droits?: string;
+  /** Le risque de ce choix, à la place de celui du préréglage dans la fenêtre. */
+  risk_warning?: string;
 }
 
 export interface MCPStatus {

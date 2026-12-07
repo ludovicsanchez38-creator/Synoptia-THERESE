@@ -37,6 +37,7 @@ export function EnvVarModal({ preset, onSubmit, onCancel }: EnvVarModalProps) {
   const variante = variantes.find((v) => v.id === varianteId);
   const envRequired = variante?.env_required ?? preset.env_required ?? [];
   const prerequis = variante ? variante.prerequis : preset.prerequis;
+  const risque = variante?.risk_warning ?? preset.risk_warning;
 
   // Vérifier si toutes les clés sont renseignées et valides. Une valeur
   // faite d'espaces ne compte pas (0.91 : le moteur la refuse aussi).
@@ -94,9 +95,9 @@ export function EnvVarModal({ preset, onSubmit, onCancel }: EnvVarModalProps) {
           </h3>
           <p className="text-sm text-text-muted">{preset.description}</p>
           {/* B-1193 : le risque du connecteur, avant de saisir ses clés. */}
-          {preset.risk_warning && (preset.risk_level === 'high' || preset.risk_level === 'medium') && (
+          {risque && (preset.risk_level === 'high' || preset.risk_level === 'medium') && (
             <p className={`mt-2 text-sm ${preset.risk_level === 'high' ? 'text-error' : 'text-warning'}`}>
-              {preset.risk_warning}
+              {risque}
             </p>
           )}
         </div>

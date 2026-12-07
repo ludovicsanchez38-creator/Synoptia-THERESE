@@ -143,6 +143,22 @@ async def test_une_variante_inconnue_est_refusee(client: AsyncClient, service_is
 
 
 @pytest.mark.asyncio
+async def test_sans_module_le_risque_affiche_ne_promet_pas_l_ecriture():
+    """Vu dans l'interface du banc : la phrase de risque disait « créer,
+    modifier et supprimer » juste au-dessus de « lecture seule »."""
+    from app.routers.mcp import PRESET_SERVERS
+
+    odoo = next(p for p in PRESET_SERVERS if p["id"] == "odoo")
+    sans = next(v for v in odoo["variantes"] if v["id"] == "sans_module")
+    assert "créer" not in sans["risk_warning"] and "supprimer" not in sans["risk_warning"]
+    assert "Peut lire" in sans["risk_warning"] and "factures" in sans["risk_warning"]
+    assert "ton accord avant chaque appel" in sans["risk_warning"]
+    # Le préréglage garde le risque le plus haut pour la confirmation P-106,
+    # lue avant le choix.
+    assert "supprimer" in odoo["risk_warning"]
+
+
+@pytest.mark.asyncio
 async def test_sans_variante_le_prereglage_reste_celui_d_avant(
     client: AsyncClient, service_isole: MCPService
 ):
