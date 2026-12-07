@@ -997,8 +997,18 @@ async def _generate_document(
         # lien markdown, qui s'ouvre en navigateur externe sur
         # tauri.localhost dans l'app desktop et meurt. La carte native
         # sous le message (BUG-136) est LE chemin de téléchargement.
+        # Seconde vague (personas du 07/12) : la conversation annonçait le
+        # nombre que le modèle avait promis (8, 6), le fichier en comptait un
+        # autre. Le compte vient du fichier produit, pas de la promesse.
+        nom_affiche = resp.file_name
+        if fmt == "pptx":
+            with contextlib.suppress(Exception):
+                from pptx import Presentation
+
+                nombre = len(Presentation(str(Path(registry.output_dir) / resp.file_name)).slides)
+                nom_affiche = f"{resp.file_name} ({nombre} diapositive{'s' if nombre > 1 else ''})"
         return _texte_de_retour_document(
-            resp.file_name, fmt, collecte=collecte
+            nom_affiche, fmt, collecte=collecte
         )
     except asyncio.CancelledError:
         raise

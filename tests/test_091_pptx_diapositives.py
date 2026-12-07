@@ -67,11 +67,13 @@ async def test_aucune_diapositive_intitulee_slide(tmp_path: Path):
     assert "Slide" not in titres, titres
 
 
-def test_la_septieme_puce_ouvre_une_suite(tmp_path: Path):
+def test_huit_puces_courtes_restent_sur_une_diapositive(tmp_path: Path):
+    """Seconde vague (07/12) : la coupe à six puces faisait une « (suite) »
+    d'une ligne non annoncée ; seule la hauteur coupe. Aucune puce perdue."""
     skill = PptxSkill(output_dir=tmp_path)
     points = [f"Point {i}" for i in range(1, 9)]
     diapos = skill._parse_content("## Chiffres\n" + "\n".join(f"- {p}" for p in points))
-    assert [d["title"] for d in diapos] == ["Chiffres", "Chiffres (suite)"]
+    assert [d["title"] for d in diapos] == ["Chiffres"]
     assert [p for d in diapos for p in d["points"]] == points
 
 
