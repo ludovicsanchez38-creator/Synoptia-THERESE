@@ -368,3 +368,65 @@ def test_le_prompt_de_code_pose_le_trait_sous_le_titre():
 def test_le_plan_ecrit_dans_le_meme_tour_est_repris():
     args = reprendre_plan_vu(_args(CONTENU_MAIGRE), PLAN_VU, [], "fais le PowerPoint")
     assert "Les régions d'élevage" in args["content"]
+
+
+# --- Relance 19h40 : diapositive « Sources » ----------------------------------
+
+REPONSE_DE_RECHERCHE = PLAN_VU.replace(
+    "Veux-tu que je génère le fichier PowerPoint ?",
+    "Sources : [IBGE, recensement agricole](https://www.ibge.gov.br/pecuaria) et "
+    "[FAO](https://www.fao.org/brasil). Voir aussi https://www.embrapa.br/gado\n\n"
+    "Veux-tu que je génère le fichier PowerPoint ?",
+)
+URLS_VUES = {
+    "https://www.ibge.gov.br/pecuaria", "https://www.fao.org/brasil", "https://www.embrapa.br/gado",
+}
+
+
+def _urls(texte: str) -> set[str]:
+    import re
+
+    return set(re.findall(r"https?://[^\s)\]]+", texte))
+
+
+def test_une_diapositive_sources_reprend_les_liens_vus():
+    args = reprendre_plan_vu(_args(CONTENU_MAIGRE), "", [REPONSE_DE_RECHERCHE], "fais le PowerPoint")
+    contenu = args["content"]
+    assert "## Sources" in contenu
+    assert _urls(contenu) == URLS_VUES, "toutes les sources vues, aucune inventée"
+    avant_sources = contenu.split("## Sources")[0]
+    assert "ibge" not in avant_sources, "la ligne « Sources : » ne reste pas en puce"
+
+
+def test_les_sources_vues_s_ajoutent_aussi_au_contenu_passe():
+    riche = PLAN_VU.replace("Veux-tu que je génère le fichier PowerPoint ?", "")
+    args = reprendre_plan_vu(_args(riche), "", [REPONSE_DE_RECHERCHE], "vas-y")
+    assert args["content"].startswith(riche.strip()[:40])
+    assert _urls(args["content"]) == URLS_VUES
+
+
+def test_pas_de_diapositive_sources_sans_lien_vu():
+    args = reprendre_plan_vu(_args(CONTENU_MAIGRE), "", [PLAN_VU], "fais le PowerPoint")
+    assert "Sources" not in args["content"]
+    assert not _urls(args["content"])
+
+
+def test_un_lien_absent_de_la_conversation_n_est_jamais_ajoute():
+    passe = CONTENU_MAIGRE + "\n- Selon [Wikipédia](https://fr.wikipedia.org/wiki/Brésil)"
+    args = reprendre_plan_vu(_args(passe), "", [PLAN_VU], "fais-en une version courte")
+    assert "## Sources" not in args["content"]
+
+
+@pytest.mark.asyncio
+async def test_le_powerpoint_finit_par_ses_sources_cliquables(tmp_path: Path):
+    args = reprendre_plan_vu(_args(CONTENU_MAIGRE), "", [REPONSE_DE_RECHERCHE], "fais le PowerPoint")
+    skill = PptxSkill(output_dir=tmp_path)
+    result = await skill.execute(_params(args["title"], args["content"]))
+    prs = Presentation(str(result.file_path))
+    avant_merci = list(prs.slides)[-2]
+    boites = [f for f in avant_merci.shapes if f.has_text_frame and f.text_frame.text.strip()]
+    assert boites[0].text_frame.text == "Sources"
+    adresses = {
+        r.hyperlink.address for p in boites[1].text_frame.paragraphs for r in p.runs if r.hyperlink.address
+    }
+    assert adresses == URLS_VUES

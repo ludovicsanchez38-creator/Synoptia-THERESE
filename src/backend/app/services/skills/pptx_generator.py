@@ -803,8 +803,18 @@ def reprendre_plan_vu(
 
     if not contenu.strip() or contenu_ressemble_a_du_python(contenu):
         return arguments
-    if _DEMANDE_DE_RESUME_RE.search(demande or ""):
+    plan = _plan_le_plus_riche(contenu, texte_du_tour, messages_vus, demande)
+    final = _avec_sources_vues(plan, [texte_du_tour, *messages_vus])
+    if final == contenu:
         return arguments
+    return {**arguments, "content": final}
+
+
+def _plan_le_plus_riche(
+    contenu: str, texte_du_tour: str, messages_vus: list[str], demande: str
+) -> str:
+    if _DEMANDE_DE_RESUME_RE.search(demande or ""):
+        return contenu
     passe = _diapositives_de(contenu)
     mots_passes = _mots(contenu)
     for texte in [texte_du_tour, *messages_vus]:
@@ -816,13 +826,57 @@ def reprendre_plan_vu(
         # Le plan le plus récent décide seul : s'il n'est pas plus riche,
         # le contenu passé est le bon.
         if len(vu) <= len(passe) or _volume(vu) <= _volume(passe):
-            return arguments
+            return contenu
         communs = mots_passes & _mots(texte)
         if not mots_passes or len(communs) < 0.5 * len(mots_passes):
-            return arguments
+            return contenu
         logger.info(
             "PowerPoint : plan vu repris (%d diapositives au lieu de %d)",
             len(vu), len(passe),
         )
-        return {**arguments, "content": _sans_question_finale(texte.strip())}
-    return arguments
+        return _sans_question_finale(texte.strip())
+    return contenu
+
+
+_LIEN_MARKDOWN_RE = re.compile(r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)")
+_URL_NUE_RE = re.compile(r"(?<![(\[/])\bhttps?://[^\s)\]>,;]+")
+_LIGNE_SOURCES_RE = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*|__)?sources?(?:\*\*|__)?\s*:", re.IGNORECASE)
+_SOURCES_PAR_DIAPOSITIVE_MAX = 12
+
+
+def _sources_vues(textes: list[str]) -> list[str]:
+    """Puces « [titre](url) » des liens que l'utilisateur a vus, dans l'ordre,
+    sans doublon. Seuls les textes montrés comptent : aucune source inventée."""
+    puces: list[str] = []
+    vues: set[str] = set()
+    for texte in textes:
+        if not texte:
+            continue
+        trouvailles: list[tuple[int, str, str]] = [
+            (m.start(), m.group(1).strip(), m.group(2).rstrip(".")) for m in _LIEN_MARKDOWN_RE.finditer(texte)
+        ]
+        sans_liens = _LIEN_MARKDOWN_RE.sub(lambda m: " " * len(m.group(0)), texte)
+        for m in _URL_NUE_RE.finditer(sans_liens):
+            url = m.group(0).rstrip(".")
+            trouvailles.append((m.start(), re.sub(r"^https?://", "", url).split("/")[0], url))
+        for _, titre, url in sorted(trouvailles):
+            if url not in vues:
+                vues.add(url)
+                puces.append(f"[{titre}]({url})")
+    return puces[:_SOURCES_PAR_DIAPOSITIVE_MAX]
+
+
+def _avec_sources_vues(contenu: str, textes_vus: list[str]) -> str:
+    """Relance 0.91 (cas des vaches au Brésil) : un PowerPoint issu d'une
+    recherche finit par une diapositive « Sources » qui reprend les liens
+    montrés dans la conversation. Aucun lien vu : aucune diapositive.
+    La ligne « Sources : ... » du plan ne reste pas en puce d'une autre
+    diapositive."""
+    sources = _sources_vues(textes_vus)
+    if not sources:
+        return contenu
+    if any(_cle_de_titre(s["title"]) in ("sources", "source") for s in _diapositives_de(contenu)):
+        return contenu
+    lignes = [ligne for ligne in contenu.rstrip().split("\n") if not _LIGNE_SOURCES_RE.match(ligne)]
+    puces = "\n".join(f"- {source}" for source in sources)
+    return "\n".join(lignes).rstrip() + f"\n\n---\n\n## Sources\n{puces}\n"
