@@ -15,7 +15,8 @@ const odoo = {
   description: 'Ton ERP Odoo',
   env_required: ['ODOO_URL', 'ODOO_DB', 'ODOO_API_KEY'],
   risk_level: 'high',
-  risk_warning: 'Peut lire et modifier les données de ton Odoo.',
+  risk_warning: 'Peut lire, créer, modifier et supprimer des données de ton Odoo.',
+  prerequis: 'Avant de coller ta clé : ton Odoo (version 16 ou plus) doit avoir le module « MCP Server » installé, les données à partager activées dans ses réglages (rubrique MCP Server), et l’utilisateur de la clé dans le groupe « MCP User ». Ton administrateur Odoo peut le vérifier.',
 };
 
 function ouvrir() {
@@ -40,9 +41,25 @@ describe('0.91 : la fenêtre de réglage d’Odoo', () => {
     expect(base.type).toBe('text');
     expect(cle.type).toBe('password');
     expect(adresse.placeholder).toBe('https://monentreprise.odoo.com');
-    // Où trouver la clé, et ce qu'elle donne comme droits.
-    expect(screen.getByText(/Sécurité du compte/)).toBeInTheDocument();
+    // Où trouver la clé, et ce qu'elle donne comme droits. Lot odoo2 : le
+    // chemin suit le README de mcp-server-odoo (fiche de l'utilisateur,
+    // onglet des clés API ; portée « rpc » sur Odoo 20), sans libellé
+    // français inventé.
+    expect(screen.queryByText(/Sécurité du compte/)).not.toBeInTheDocument();
+    expect(screen.getByText(/onglet des clés API/)).toBeInTheDocument();
+    expect(screen.getByText(/Odoo 20.*« rpc »/)).toBeInTheDocument();
     expect(screen.getByText(/mêmes droits que cet utilisateur/)).toBeInTheDocument();
+  });
+
+  it('dit le prérequis côté Odoo avant le champ de la clé', () => {
+    const { cle } = ouvrir();
+    const prerequis = screen.getByText(/module « MCP Server »/);
+    expect(prerequis).toHaveTextContent('« MCP User »');
+    // Lu avant de coller la clé : il précède le champ dans la fenêtre.
+    expect(prerequis.compareDocumentPosition(cle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Il remplace la phrase générique, qui ne disait rien d'Odoo.
+    expect(screen.queryByText('Ce serveur nécessite des clés API pour fonctionner.')).not.toBeInTheDocument();
+    expect(screen.getByText('Tes clés seront chiffrées et stockées localement.')).toBeInTheDocument();
   });
 
   it('refuse une adresse sans http(s) et garde Installer inactif', () => {

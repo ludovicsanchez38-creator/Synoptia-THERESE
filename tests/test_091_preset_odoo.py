@@ -11,6 +11,8 @@ Ce que la 0.90.1 ne savait pas faire : le catalogue n'avait pas d'entrée
 Odoo, et l'ajout manuel n'envoyait aucune variable.
 """
 
+import re
+
 import pytest
 from app.services import mcp_service
 from app.services.encryption import decrypt_value, is_value_encrypted
@@ -49,7 +51,11 @@ async def _preset_odoo(client: AsyncClient) -> dict:
 @pytest.mark.asyncio
 async def test_le_catalogue_propose_odoo_lance_par_uvx(client: AsyncClient):
     odoo = await _preset_odoo(client)
-    assert (odoo["command"], odoo["args"]) == ("uvx", ["mcp-server-odoo"])
+    # 0.91 (lot odoo2) : version épinglée comme les préréglages npx, lue
+    # sur PyPI et lancée pour de vrai (`uvx mcp-server-odoo==0.9.0 --version`
+    # répond « odoo-mcp-server v0.9.0 »).
+    assert (odoo["command"], odoo["args"]) == ("uvx", ["mcp-server-odoo==0.9.0"])
+    assert re.fullmatch(r"[\w.-]+==[0-9]+\.[0-9]+\.[0-9]+", odoo["args"][0])
     # L'ordre du mail : l'adresse, le nom de la base, la clé.
     assert odoo["env_required"] == ["ODOO_URL", "ODOO_DB", "ODOO_API_KEY"]
     assert odoo["env_defaults"] == {"ODOO_LOCALE": "fr_FR"}
@@ -67,6 +73,35 @@ async def test_le_risque_d_odoo_est_dit_avant_l_installation(client: AsyncClient
     assert "droits" in avertissement
     assert "clé" in avertissement
     assert "Odoo" in odoo["description"]
+    # README de mcp-server-odoo 0.9.0 : `delete_record`, et les pièces
+    # jointes (`read_attachment`, `upload_attachment`). Les droits sont ceux
+    # de l'utilisateur de la clé ET ce que le module « MCP Server » autorise.
+    assert "supprimer" in avertissement
+    assert "pièces jointes" in avertissement
+    assert "module" in avertissement
+
+
+@pytest.mark.asyncio
+async def test_le_prerequis_d_odoo_se_lit_avant_la_cle(client: AsyncClient):
+    """README, mode standard : le module Odoo « MCP Server » (Odoo 16.0 ou
+    plus), les modèles activés dans ses réglages, l'utilisateur de la clé dans
+    le groupe « MCP User ». Sans cela le serveur refuse la clé au démarrage."""
+    odoo = await _preset_odoo(client)
+    prerequis = odoo["prerequis"]
+    assert "« MCP Server »" in prerequis
+    assert "« MCP User »" in prerequis
+    assert "16" in prerequis
+
+
+@pytest.mark.asyncio
+async def test_un_refus_au_demarrage_dit_quoi_verifier(client: AsyncClient):
+    """README, Troubleshooting : module, groupe, base, clé ; sur Odoo 20, la
+    portée « rpc » de la clé. Une phrase, pas une trace technique."""
+    odoo = await _preset_odoo(client)
+    aide = odoo["aide_demarrage"]
+    for mot in ("« MCP Server »", "« MCP User »", "base", "clé", "Odoo 20", "« rpc »"):
+        assert mot in aide, mot
+    assert "Traceback" not in aide and "Error" not in aide
 
 
 @pytest.mark.asyncio
@@ -87,7 +122,7 @@ async def test_l_installation_range_les_trois_reglages_chiffres_et_la_langue(
     assert set(corps["env"].values()) == {"••••"}
 
     serveur = service_isole.servers[corps["id"]]
-    assert (serveur.command, serveur.args) == ("uvx", ["mcp-server-odoo"])
+    assert (serveur.command, serveur.args) == ("uvx", ["mcp-server-odoo==0.9.0"])
     assert set(serveur.env) == set(VARIABLES_ODOO)
     assert all(is_value_encrypted(valeur) for valeur in serveur.env.values())
     assert decrypt_value(serveur.env["ODOO_API_KEY"]) == "cle-de-test-0001"
@@ -134,3 +169,39 @@ async def test_un_reglage_manquant_ou_vide_refuse_l_installation(
         assert reponse.status_code == 400, (manquante, valeur, reponse.text)
         assert manquante in reponse.text
     assert service_isole.servers == {}
+
+
+@pytest.mark.asyncio
+async def test_le_mode_sans_module_se_regle_par_l_ajout_manuel(
+    client: AsyncClient, service_isole: MCPService
+):
+    """Le préréglage ne propose pas le mode sans module (`ODOO_YOLO`, réservé
+    aux essais par l'éditeur ; décision de Ludo). Un client sans module peut le
+    régler dans Configuration avancée : ODOO_YOLO, ODOO_USER et ODOO_PASSWORD
+    sont acceptés, chiffrés, et jamais rendus."""
+    reglages = {
+        "ODOO_URL": "https://exemple.odoo.com",
+        "ODOO_DB": "exemple-prod",
+        "ODOO_USER": "compta@exemple.fr",
+        "ODOO_API_KEY": "cle-de-test-0004",
+        "ODOO_YOLO": "read",
+        "ODOO_LOCALE": "fr_FR",
+    }
+    reponse = await client.post(
+        "/api/mcp/servers",
+        json={
+            "name": "Odoo essai",
+            "command": "uvx",
+            "args": ["mcp-server-odoo==0.9.0"],
+            "env": reglages,
+        },
+    )
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert set(corps["env"].values()) == {"••••"}
+    serveur = service_isole.servers[corps["id"]]
+    assert set(serveur.env) == set(reglages)
+    assert all(is_value_encrypted(valeur) for valeur in serveur.env.values())
+    assert decrypt_value(serveur.env["ODOO_YOLO"]) == "read"
+    assert decrypt_value(serveur.env["ODOO_USER"]) == "compta@exemple.fr"
+
