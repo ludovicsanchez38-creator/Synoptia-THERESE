@@ -7,7 +7,6 @@ import pytest
 from app.models.entities import Conversation, Message
 from app.services import memory_cards as service
 
-
 ECRAN = ("J'ai écarté une version de la fiche qui ajoutait des mots absents de ton message ; "
          "elle n'a pas été enregistrée.")
 

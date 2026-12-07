@@ -5827,7 +5827,8 @@ def _contenu_rejoue(message: Message) -> str:
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME:
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
                 f"et l'action a été exécutée. {message.content}]")
-    return message.content
+    contenu: str = message.content
+    return contenu
 
 
 #: Reçus fixes des créations natives confirmées, écrits dans le fil.
