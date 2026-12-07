@@ -158,3 +158,45 @@ export function erreurVariable(nom: string, valeur: string): string | null {
   }
   return config?.verifier?.(valeur.trim()) ?? null;
 }
+
+// 0.91 : variables saisies à l'ajout manuel d'un connecteur. Mêmes règles
+// que le moteur (`schemas_mcp.verifier_noms_de_variables`) : PATH et les
+// chargeurs de bibliothèques choisiraient le programme réellement lancé.
+const VARIABLES_RESERVEES = new Set([
+  'PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT',
+  'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'DYLD_FRAMEWORK_PATH',
+]);
+const NOM_DE_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export interface VariableSaisie {
+  nom: string;
+  valeur: string;
+}
+
+/** La première erreur des lignes saisies, ou null. Une ligne vide est ignorée. */
+export function erreurDesVariables(lignes: VariableSaisie[]): string | null {
+  const vus = new Set<string>();
+  for (const [index, ligne] of lignes.entries()) {
+    const nom = ligne.nom.trim();
+    if (!nom && !ligne.valeur.trim()) continue;
+    if (!nom) return `Donne un nom à la variable ${index + 1}.`;
+    if (!NOM_DE_VARIABLE.test(nom)) {
+      return `« ${nom} » n’est pas un nom de variable : lettres, chiffres et _ seulement, sans commencer par un chiffre.`;
+    }
+    if (VARIABLES_RESERVEES.has(nom.toUpperCase())) {
+      return `La variable ${nom} est réservée : THÉRÈSE la fixe elle-même.`;
+    }
+    if (vus.has(nom.toUpperCase())) return `La variable ${nom} est saisie deux fois.`;
+    vus.add(nom.toUpperCase());
+  }
+  return null;
+}
+
+/** Les lignes remplies, sans les espaces d'un copier-coller. */
+export function variablesAEnvoyer(lignes: VariableSaisie[]): Record<string, string> {
+  return Object.fromEntries(
+    lignes
+      .filter((ligne) => ligne.nom.trim())
+      .map((ligne) => [ligne.nom.trim(), ligne.valeur.trim()]),
+  );
+}
