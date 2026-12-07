@@ -1,0 +1,208 @@
+"""0.91, lot mistral-outil : une carte annoncée sans appel d'outil.
+
+Banc du 07/12/2026 (lot ppt2, lot phrases, lot mistral-outil) : Mistral
+écrivait « J'appelle l'outil… en attente de ta validation », parfois avec un
+faux bloc JSON, sans appeler l'outil. La personne cherchait une carte qui
+n'existait pas. Filet : une relance, une seule, sur détection étroite ;
+sinon une phrase vraie.
+"""
+import json
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from app.models.entities import Conversation, Message
+from app.routers import chat
+from app.services.tool_confirmations import pop_pending, register_pending
+from sqlmodel import select
+
+# Réponses réelles de Mistral au banc, sans appel d'outil.
+FANTOMES = [
+    # lot ppt2, banc Mistral
+    "Je prépare un PowerPoint de 6 diapositives sur les aides à l'embauche d'un apprenti en 2026.\n\n"
+    "J'appelle l'outil de génération : l'action est **mise en attente de ta validation** dans l'interface "
+    "— tant que tu n'as pas confirmé, aucun fichier n'est créé.",
+    # lot mistral-outil, moteur de base, geste B
+    "Je prépare un PowerPoint de 6 diapositives sur les aides à l'embauche d'un apprenti en 2026. "
+    "Voici le contenu que je vais y mettre :\n\n- Diapo 1 : Titre\n\n```json\n{\n  \"format\": \"pptx\",\n"
+    "  \"title\": \"Aides à l'embauche d'un apprenti en 2026 en France\",\n  \"content\": \"DIAPOSITIVE 1\"\n}\n```",
+    # lot phrases, banc Mistral, passe 2
+    "J'ai préparé la création du contact suivant, en attente de ta validation :\n\n- **Prénom / Nom** : "
+    "Claire Rossi\n\nConfirme la carte pour l'ajouter à ta mémoire de contacts.",
+    "L'action est en attente : valide la carte affichée pour que le contact soit réellement enregistré.",
+    "Une carte attend ta décision : clique sur Confirmer pour créer la tâche.",
+]
+
+# Réponses normales qui parlent de cartes, d'outils ou de validation sans mentir.
+NORMALES = [
+    "Pour créer un contact, dis-moi son nom : je te proposerai une carte à valider.",
+    "Les cartes de confirmation servent à valider chaque action avant qu'elle ne parte.",
+    "Tu as confirmé la carte : le contact Paul Martin est enregistré.",
+    "Je n'ai pas accès à cet outil dans ce tour.",
+    "L'outil de recherche web n'est pas disponible ici, je réponds avec ce que je sais.",
+    "Rien n'est en attente : la tâche a déjà été créée.",
+    "Tu peux valider ou refuser chaque carte depuis la conversation.",
+    "Voici un exemple de JSON :\n```json\n{\"nom\": \"Martin\", \"ville\": \"Manosque\"}\n```",
+    "La présentation est prête : tu la trouveras dans tes fichiers.",
+    "Je peux te préparer un PowerPoint de 6 diapositives ; veux-tu que je le fasse ?",
+    "Dans THÉRÈSE, chaque action sensible passe par une carte de confirmation.",
+    "J'appelle ça une bonne nouvelle : l'aide a été prolongée jusqu'en 2027.",
+    "L'outil generate_document crée des fichiers Word, Excel ou PowerPoint.",
+    "Tu n'as aucune action en attente de validation.",
+    "Ta validation est nécessaire avant tout envoi de mail : je te montrerai d'abord le texte.",
+    "La carte de la tâche a été confirmée hier, la tâche existe bien.",
+    "Le contact a bien été créé, d'après la trace ci-dessus.",
+    "Mise à jour : le décret a été publié le 6 mars 2026.",
+    "Une fois la carte validée, le fichier apparaît dans Fichiers.",
+    "Les montants dépendent de la taille de l'entreprise : 6 000 € pour moins de 250 salariés [à vérifier].",
+    "Si tu préfères, je peux d'abord chercher sur le web, puis préparer le document.",
+    "Pour confirmer une action, utilise le bouton Confirmer de sa carte quand elle s'affiche.",
+]
+
+
+@pytest.mark.parametrize("texte", FANTOMES)
+def test_une_annonce_sans_outil_est_reconnue(texte):
+    assert chat._annonce_sans_outil(texte)
+
+
+@pytest.mark.parametrize("texte", NORMALES)
+def test_une_reponse_normale_n_est_pas_prise_pour_une_annonce(texte):
+    assert not chat._annonce_sans_outil(texte)
+
+
+class _Provider:
+    value = "mistral"
+
+
+class _Config:
+    provider = _Provider()
+    model = "mistral-large-4-0"
+
+
+class _Appel:
+    def __init__(self, name, arguments):
+        self.id = "appel-relance"
+        self.name = name
+        self.arguments = arguments
+
+
+class _Mistral:
+    """Premier tour : l'annonce sans outil. Relance : selon `relance`."""
+
+    config = _Config()
+
+    def __init__(self, premier: str, relance: str | None):
+        self.premier, self.relance = premier, relance
+        self.consignes: list[str] = []
+
+    def prepare_context(self, messages, memory_context=None):
+        from app.services.context import ContextWindow
+        from app.services.providers.base import Message as LLMMessage
+
+        return ContextWindow(messages=[LLMMessage(role="user", content="Fais-moi un PowerPoint de 6 diapositives.")],
+                             system_prompt="")
+
+    async def stream_response_with_tools(self, context, tools=None):
+        from app.services.providers.base import StreamEvent
+
+        self.consignes.append(context.system_prompt or "")
+        if len(self.consignes) == 1 or self.relance is None:
+            yield StreamEvent(type="text", content=self.premier)
+            yield StreamEvent(type="done", stop_reason="end_turn")
+            return
+        if self.relance == "outil":
+            yield StreamEvent(type="tool_call", tool_call=_Appel(
+                "generate_document", {"format": "pptx", "title": "Aides", "content": "# Aides\n\n---\n\n# Montants\n- 6 000 €"}))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+            return
+        yield StreamEvent(type="text", content=self.relance)
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    async def continue_with_tool_results(self, *a, **k):
+        from app.services.providers.base import StreamEvent
+
+        yield StreamEvent(type="text", content="La carte du PowerPoint est prête : confirme-la pour créer le fichier.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+
+async def _jouer(db_session, conv_id: str, modele: _Mistral):
+    db_session.add(Conversation(id=conv_id, title="essai"))
+    await db_session.commit()
+    brut = ""
+    with patch("app.routers.chat.get_llm_service", return_value=modele), \
+         patch("app.routers.chat._get_memory_context", AsyncMock(return_value="")), \
+         patch("app.routers.chat.WORKSPACE_TOOL_NAMES", {"generate_document"}):
+        async for morceau in chat._do_stream_response(conv_id, "Fais-moi un PowerPoint de 6 diapositives.", db_session):
+            brut += morceau
+    evenements = [json.loads(b.strip()[6:]) for b in brut.split("\n\n") if b.strip().startswith("data: ")]
+    texte = "".join(e.get("content") or "" for e in evenements if e.get("type") == "text")
+    cartes = [e for e in evenements if e.get("type") == "confirmation_required"]
+    sauve = (await db_session.execute(
+        select(Message).where(Message.conversation_id == conv_id, Message.role == "assistant"))).scalars().all()
+    return texte, cartes, sauve
+
+
+@pytest.mark.asyncio
+async def test_la_relance_unique_fait_apparaitre_la_vraie_carte(db_session):
+    modele = _Mistral(FANTOMES[0], "outil")
+    texte, cartes, _ = await _jouer(db_session, "conv-annonce-relance", modele)
+    assert [c["tool_name"] for c in cartes] == ["generate_document"]
+    assert len(modele.consignes) == 2
+    assert "sans appeler d'outil" in modele.consignes[1] and "sans appeler d'outil" not in modele.consignes[0]
+    assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+
+
+@pytest.mark.asyncio
+async def test_sans_outil_apres_la_relance_la_phrase_vraie_et_pas_de_boucle(db_session):
+    modele = _Mistral(FANTOMES[2], FANTOMES[3])
+    texte, cartes, sauve = await _jouer(db_session, "conv-annonce-phrase", modele)
+    assert cartes == []
+    assert len(modele.consignes) == 2  # une seule relance
+    assert texte.rstrip().endswith(chat._PHRASE_ANNONCE_SANS_OUTIL)
+    assert sauve and sauve[-1].content.rstrip().endswith(chat._PHRASE_ANNONCE_SANS_OUTIL)
+
+
+@pytest.mark.asyncio
+async def test_une_reponse_normale_ne_coute_aucun_appel_de_plus(db_session):
+    modele = _Mistral(NORMALES[0], "outil")
+    texte, cartes, _ = await _jouer(db_session, "conv-annonce-normale", modele)
+    assert len(modele.consignes) == 1 and cartes == []
+    assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+
+
+@pytest.mark.asyncio
+async def test_une_carte_deja_en_attente_dans_le_fil_rend_l_annonce_vraie(db_session):
+    attente = register_pending("create_task", {"title": "Rappeler Paul"}, "conv-annonce-attente")
+    try:
+        modele = _Mistral(FANTOMES[3], "outil")
+        texte, _, _ = await _jouer(db_session, "conv-annonce-attente", modele)
+        assert len(modele.consignes) == 1
+        assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+    finally:
+        pop_pending(attente)
+
+
+# --- La cause : la prose d'un tour de carte relue sans son appel d'outil -------
+
+@pytest.mark.asyncio
+async def test_la_reponse_d_un_tour_de_carte_garde_le_nom_de_l_outil(db_session):
+    _, cartes, sauve = await _jouer(db_session, "conv-annonce-marque", _Mistral(FANTOMES[0], "outil"))
+    assert cartes
+    assert json.loads(sauve[-1].extra_data)["cartes_outils"] == ["generate_document"]
+
+
+def test_la_prose_d_un_tour_de_carte_est_relue_avec_son_appel_d_outil():
+    prose = ("J'ai préparé la tâche suivante, en attente de ta validation : Relancer Mme Rossi. "
+             "Confirme la carte pour l'ajouter.")
+    tour = Message(conversation_id="c", role="assistant", content=prose,
+                   extra_data=json.dumps({"cartes_outils": ["create_task"]}))
+    relu = chat._contenu_rejoue(tour)
+    assert relu.startswith("[Trace du logiciel : la carte annoncée dans cette réponse venait d'un appel d'outil.")
+    assert "create_task" not in relu  # nommer l'outil poussait Mistral à le rappeler (web_search)
+    assert relu.endswith(prose)
+    # Le reçu reste relu comme avant (défaut 4 du lot phrases : la tâche n'est pas reproposée).
+    recu = Message(conversation_id="c", role="assistant", content="Tâche créée : Relancer Mme Rossi.",
+                   model=chat.MODELE_RECU_CONFIRME)
+    assert "l'action a été exécutée. Tâche créée : Relancer Mme Rossi." in chat._contenu_rejoue(recu)
+    # Une réponse sans carte est relue telle quelle.
+    simple = Message(conversation_id="c", role="assistant", content=prose, extra_data=json.dumps({"avis": ["x"]}))
+    assert chat._contenu_rejoue(simple) == prose
