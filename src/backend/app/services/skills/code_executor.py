@@ -191,6 +191,26 @@ class LivrableInexploitable(CodeExecutionError):
     """
 
 
+# Repère du refus d'un livrable faux, lu par le message adressé au modèle.
+MARQUE_LIVRABLE_FAUX = "n'a pas été créé, il serait faux"
+
+
+class LivrableFaux(CodeExecutionError):
+    """Le fichier a été produit mais il est faux : on ne l'annonce pas.
+
+    0.91 (testeurs du 06/12) : des classeurs aux formules décalées ou en
+    français (#NOM?) étaient annoncés « Document XLSX créé ». Le message
+    dit à l'utilisateur, et au modèle qui peut corriger, ce qui est faux.
+    """
+
+    def __init__(self, erreurs: list[str], nature: str = "Le classeur") -> None:
+        self.erreurs = list(erreurs)
+        visibles = self.erreurs[:6]
+        reste = len(self.erreurs) - len(visibles)
+        detail = " ; ".join(visibles) + (f" ; et {reste} autre(s)" if reste > 0 else "")
+        super().__init__(f"{nature} {MARQUE_LIVRABLE_FAUX} : {detail}")
+
+
 # Seuils minimum de contenu pour valider un document généré par code-execution.
 # Comptés hors coquille : titre, en-têtes inventés, slide Merci, pied de page.
 MIN_CONTENT_ELEMENTS = {
@@ -279,6 +299,9 @@ def _contenu_repli_exploitable(texte: str) -> bool:
     return bool(
         re.search(r"(?m)^#{1,3} ", texte)
         or re.search(r"(?m)^\s*\|.+\|", texte)
+        # 0.91 : un tableau sans « | » en début de ligne (« Poste | Montant »)
+        # est un tableau ; il ne produisait aucun fichier.
+        or re.search(r"(?m)^[^|\n]*\S[^|\n]*\|[^\n]*\S.*\n[^|\n]*\S[^|\n]*\|", texte)
         or re.search(r"(?m)^[-*]\s+\S", texte)
         or len(texte.strip()) >= 120
     )
@@ -357,15 +380,18 @@ def _xlsx_lignes_de_donnees(ws: Any) -> int:
     return len(donnees)
 
 
-def _validate_document_content(output_path: str, format_type: str) -> bool:
+def _validate_document_content(
+    output_path: str, format_type: str, minimum: int | None = None
+) -> bool:
     """
     Vérifie qu'un document généré contient assez de contenu.
 
     Retourne True si le document est suffisamment riche, False sinon.
     Une erreur de lecture refuse le fichier (fail-closed, revue 30/08) :
-    on ne livre pas un objet qu'on n'a pas pu relire.
+    on ne livre pas un objet qu'on n'a pas pu relire. `minimum` remplace le
+    seuil du format (repli Word, voir `CodeGenSkill._minimum_du_repli`).
     """
-    min_elements = MIN_CONTENT_ELEMENTS.get(format_type, 1)
+    min_elements = minimum if minimum is not None else MIN_CONTENT_ELEMENTS.get(format_type, 1)
     path = Path(output_path)
 
     try:
@@ -1315,6 +1341,7 @@ class CodeGenSkill(BaseSkill):
         """
         file_id = self.generate_file_id()
         output_path = self.get_output_path(file_id, params.title)
+        erreurs_du_code: list[str] = []
 
         # Tenter l'extraction du code Python
         code = extract_python_code(params.content)
@@ -1379,6 +1406,14 @@ class CodeGenSkill(BaseSkill):
                             f"[{self.skill_id}] Code exécuté mais document quasi vide "
                             f"(contenu insuffisant), fallback vers parser legacy"
                         )
+                    elif erreurs_du_code := self._controler(output_path, du_code=True):
+                        # 0.91 : un fichier faux n'est pas un succès. Le
+                        # repli Markdown tente sa chance s'il reste du fond.
+                        logger.warning(
+                            f"[{self.skill_id}] Code exécuté mais livrable faux "
+                            f"({len(erreurs_du_code)} défaut(s)), fallback vers parser legacy"
+                        )
+                        output_path.unlink(missing_ok=True)
                     else:
                         file_size = output_path.stat().st_size
                         logger.info(
@@ -1419,6 +1454,8 @@ class CodeGenSkill(BaseSkill):
         # au lieu d'un échec franc.
         contenu_repli = retirer_code_python(params.content)
         if not _contenu_repli_exploitable(contenu_repli):
+            if erreurs_du_code:
+                raise LivrableFaux(erreurs_du_code)
             raise LivrableInexploitable(
                 "le contenu produit n'est pas exploitable"
             )
@@ -1437,14 +1474,40 @@ class CodeGenSkill(BaseSkill):
             not result.file_path.exists()
             or result.file_path.stat().st_size == 0
             or not _validate_document_content(
-                str(result.file_path), self.output_format.value
+                str(result.file_path),
+                self.output_format.value,
+                minimum=self._minimum_du_repli(params.content),
             )
         ):
             raise LivrableInexploitable(
                 "le document de repli n'est pas exploitable"
             )
+        erreurs = self._controler(result.file_path, du_code=False)
+        if erreurs:
+            result.file_path.unlink(missing_ok=True)
+            raise LivrableFaux(erreurs)
         result.gabarit_standard = True
         return result
+
+    def _controler(self, chemin: Path, *, du_code: bool) -> list[str]:
+        """Défauts du fichier produit ; une panne du contrôle ne bloque pas."""
+        try:
+            return self.controler_livrable(chemin, du_code=du_code)
+        except Exception as e:  # noqa: BLE001 - le contrôle ne doit pas tout casser
+            logger.warning(f"[{self.skill_id}] Contrôle du livrable impossible : {e}")
+            return []
+
+    def _minimum_du_repli(self, contenu: str) -> int | None:
+        """Seuil « quasi vide » du fichier de repli ; None = celui du format."""
+        return None
+
+    def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
+        """Crochet 0.91 : réparer puis lister ce qui est faux dans le fichier.
+
+        Appelé avant toute annonce, sur le fichier du code comme sur celui
+        du repli. Liste vide : rien de faux. Par défaut, aucun contrôle.
+        """
+        return []
 
     def get_markdown_prompt_addition(self) -> str:
         """

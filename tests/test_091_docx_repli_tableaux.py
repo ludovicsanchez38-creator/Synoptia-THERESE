@@ -207,3 +207,28 @@ def test_export_atelier_en_tete_de_tableau_sans_asterisques(tmp_path: Path):
     entete = doc.tables[0].cell(0, 0).paragraphs[0]
     assert entete.text == "Poste"
     assert all(run.bold for run in entete.runs if run.text.strip())
+
+
+@pytest.mark.asyncio
+async def test_un_titre_et_une_phrase_restent_un_document(tmp_path: Path):
+    """Le titre n'est plus posé deux fois : le seuil « quasi vide » ne doit
+    pas pour autant refuser ce qu'il acceptait (contrat de
+    `_contenu_repli_exploitable` : `# Doc` + un paragraphe est un livrable)."""
+    doc = await _produire(
+        tmp_path, "Mot d'excuse", "# Mot d'excuse\n\nJe serai absent demain matin."
+    )
+
+    assert [p.text for p in doc.paragraphs if p.style.name == "Title"] == ["Mot d'excuse"]
+    assert "Je serai absent demain matin." in [p.text for p in doc.paragraphs]
+
+
+@pytest.mark.asyncio
+async def test_une_phrase_seule_sans_titre_reste_refusee(tmp_path: Path):
+    """Le seuil n'est pas abaissé pour un contenu qui n'a pas de titre."""
+    from app.services.skills.code_executor import LivrableInexploitable
+
+    with pytest.raises(LivrableInexploitable):
+        await DocxSkill(output_dir=tmp_path).execute(
+            _params("Mot", "Je serai absent demain matin, merci de prévenir l'équipe "
+                    "et de décaler la réunion de chantier à jeudi.")
+        )

@@ -11,7 +11,11 @@ from pathlib import Path
 
 from app.services.export_profile import ExportProfile
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
-from app.services.skills.code_executor import CodeGenSkill, retirer_code_python
+from app.services.skills.code_executor import (
+    MIN_CONTENT_ELEMENTS,
+    CodeGenSkill,
+    retirer_code_python,
+)
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -254,6 +258,14 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             run.font.size = Pt(28)
             run.font.bold = True
             run.font.color.rgb = SYNOPTIA_COLORS["heading"]
+
+    def _minimum_du_repli(self, contenu: str) -> int | None:
+        """0.91 : quand le Markdown porte son titre, il n'est plus posé deux
+        fois ; le seuil compte donc ce doublon en moins, pour accepter
+        exactement les contenus d'avant (« # Doc » + un paragraphe)."""
+        if self._titre_en_tete(retirer_code_python(contenu)) is not None:
+            return MIN_CONTENT_ELEMENTS["docx"] - 1
+        return None
 
     @staticmethod
     def _titre_en_tete(contenu: str) -> str | None:
