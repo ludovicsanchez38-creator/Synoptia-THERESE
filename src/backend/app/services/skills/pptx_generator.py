@@ -47,7 +47,7 @@ _TITRE_NUMEROTE_RE = re.compile(
     r"(?:\*\*|__)?\s*:?\s*$",
     re.IGNORECASE,
 )
-_PUCES_PAR_DIAPOSITIVE = 6
+_SOURCE_EN_CLAIR_RE = re.compile(r"^(?P<titre>[^\n]*?\w[^\n]*?)\s*:\s*(?P<url>https?://[^\s)\]]+)\s*$")
 # 0.91 (personas du 07/12) : « Sources », « 7. Sources », « Sources et points
 # de vigilance » sont la diapositive des sources.
 _TITRE_SOURCES_RE = re.compile(r"^\s*(?:\d+\s*[.)]\s*)?sources?\b", re.IGNORECASE)
@@ -117,21 +117,23 @@ def _titre_de_diapositive(ligne: str) -> str | None:
 
 
 def _en_lots(titre: str, points: list[str]) -> list[dict[str, Any]]:
-    """0.91 : au-delà de six puces, la suite ouvre « Titre (suite) ».
+    """Une diapositive par titre, toutes ses puces (avant, `points[:6]` les
+    jetait au-delà de six).
 
-    Avant, `points[:6]` jetait les puces suivantes sans rien dire.
+    Seconde vague (07/12) : la coupe à six puces ajoutait une « (suite) »
+    d'une ligne que le modèle n'avait pas annoncée (Synthetic, 9 pour 8). Seule
+    la hauteur réelle coupe désormais (`_tenir_dans_les_diapositives`).
+    Dans les Sources, « Titre : https://… » devient un lien qui n'affiche que
+    son titre (Camille : dix adresses en clair sortaient par le bas).
     """
-    # 0.91 (personas du 07/12) : la diapositive Sources ne se coupe plus en
-    # « Sources (suite) » ; ses liens n'affichent que leur titre.
-    if len(points) <= _PUCES_PAR_DIAPOSITIVE or _TITRE_SOURCES_RE.match(titre):
-        return [{"title": titre, "points": points}]
-    lots = []
-    for debut in range(0, len(points), _PUCES_PAR_DIAPOSITIVE):
-        lots.append({
-            "title": titre if debut == 0 else _titre_de_suite(titre),
-            "points": points[debut:debut + _PUCES_PAR_DIAPOSITIVE],
-        })
-    return lots
+    if _TITRE_SOURCES_RE.match(titre):
+        points = [
+            _SOURCE_EN_CLAIR_RE.sub(
+                lambda m: f"[{m['titre'].replace('[', '(').replace(']', ')')}]({m['url']})", p)
+            if "](" not in p else p
+            for p in points
+        ]
+    return [{"title": titre, "points": points}]
 
 
 def _titre_de_suite(titre: str) -> str:
@@ -174,7 +176,11 @@ def _separer_titre(
         # Mistral (essai du 07/12) : « Diapositive 1 — Titre » suivi du titre
         # en première ligne ; Synthetic : « en France — 2026 » pour « — France, 2026 ».
         titre_contenu = bool(mots and mots_demandes) and (mots <= mots_demandes or mots_demandes <= mots)
-        if _TITRE_DE_COUVERTURE_RE.match(premiere["title"]) and len(points) <= 3:
+        # Seconde vague (Camille, Mistral, 07/12) : « # Diapositive 1 — Titre »,
+        # puis le titre en gras et trois lignes : quatre lignes dont l'une est
+        # le titre. Le titre se retire avant de compter les lignes.
+        if _TITRE_DE_COUVERTURE_RE.match(premiere["title"]) and len([p for p in points if not (
+                {m.casefold() for m in _MOT_DE_TITRE_RE.findall(p)} <= mots_demandes and titre)]) <= 3:
             points = [p for p in points if not (
                 {m.casefold() for m in _MOT_DE_TITRE_RE.findall(p)} <= mots_demandes and titre)]
             premiere = {**premiere, "title": titre or (points[0] if points else premiere["title"])}
@@ -192,7 +198,7 @@ def _separer_titre(
                 if not (titre_contenu and {m.casefold() for m in _MOT_DE_TITRE_RE.findall(p)} <= mots_demandes)
             ) or None
             if not titre:
-                return premiere["title"], sous_titre, slides[1:]
+                return _sans_seconde_couverture(premiere["title"], sous_titre, slides[1:])
             if titre_contenu:
                 # Le plus complet des deux, une seule fois.
                 titre = titre if len(mots_demandes) >= len(mots) else premiere["title"]
@@ -200,8 +206,28 @@ def _separer_titre(
                 sous_titre = premiere["title"]
             elif sous_titre:
                 sous_titre = f"{premiere['title']} - {sous_titre}"
-            return titre, sous_titre, slides[1:]
+            return _sans_seconde_couverture(titre, sous_titre, slides[1:])
     return titre or "Présentation", None, slides
+
+
+def _sans_seconde_couverture(
+    titre: str, sous_titre: str | None, reste: list[dict[str, Any]]
+) -> tuple[str, str | None, list[dict[str, Any]]]:
+    """Seconde vague (Camille, Mistral, 07/12) : « # Diapositive 1 — Titre »
+    seul, puis le titre en gras suivi de trois lignes : ce second bloc
+    devenait la diapositive 2, sous le même titre. Une diapositive qui suit
+    la couverture sous le titre de la présentation, avec au plus trois lignes
+    sans lien, est la fin de la couverture : ses lignes vont en sous-titre."""
+    if not reste or sous_titre:
+        return titre, sous_titre, reste
+    suivante = reste[0]
+    mots = {m.casefold() for m in _MOT_DE_TITRE_RE.findall(suivante["title"])}
+    mots_du_titre = {m.casefold() for m in _MOT_DE_TITRE_RE.findall(titre)}
+    points = suivante.get("points", [])
+    if (mots and mots_du_titre and (mots <= mots_du_titre or mots_du_titre <= mots)
+            and len(points) <= 3 and not any("://" in p for p in points)):
+        return titre, "\n".join(_sans_italique(p) for p in points) or None, reste[1:]
+    return titre, sous_titre, reste
 
 
 # --- 0.91 : géométrie des diapositives de contenu -----------------------------
@@ -220,6 +246,7 @@ _ECART_TRAIT_CORPS_IN = 0.4
 _TAILLES_DU_TITRE = ((36, 1), (30, 2), (26, 2), (22, 3))
 _TAILLES_DU_CORPS = (24, 22, 20, 18, 16)
 _TAILLE_MINIMUM_DU_CORPS = 14
+_INTERLIGNE_DU_TITRE = 1.4
 
 
 def _retirer_prefixe_du_paragraphe(paragraphe: Any) -> bool:
@@ -277,8 +304,41 @@ def _mise_en_page_du_titre(titre: str) -> tuple[int, float, float]:
             break
     if taille == 36:
         return 36, 0.85, 1.4
-    hauteur = lignes * taille * 1.2 / 72 + 0.15
+    # Seconde vague : Outfit manque souvent, Noto Sans Bold le remplace et
+    # prend 1,36 em par ligne (mesuré) ; 1,4 em pour les titres.
+    hauteur = lignes * taille * _INTERLIGNE_DU_TITRE / 72 + 0.15
     return taille, hauteur, _HAUT_DU_TITRE_IN + hauteur + 0.05
+
+
+_TAILLES_DU_TITRE_DE_COUVERTURE = ((54, 1), (44, 2), (36, 3), (30, 3), (26, 4))
+_TAILLES_DU_SOUS_TITRE = ((24, 18), (20, 16), (18, 14))
+
+
+def _mise_en_page_de_couverture(titre: str, sous_titre: str | None) -> dict[str, float]:
+    """Seconde vague (Karim, Synthetic, 07/12) : un titre de 64 caractères à
+    54 pt passait sur trois lignes et recouvrait le sous-titre, posé à une
+    hauteur fixe. Titre réduit selon sa longueur, sous-titre posé sous lui,
+    l'ensemble centré au-dessus de la mention (6,6 pouces)."""
+    for taille, maximum in _TAILLES_DU_TITRE_DE_COUVERTURE:
+        lignes = _lignes(titre, taille, 0.6)
+        if lignes <= maximum:
+            break
+    hauteur_titre = max(lignes * taille * _INTERLIGNE_DU_TITRE / 72 + 0.15, 1.0)
+    lignes_sous_titre = (sous_titre or "").split("\n") if sous_titre else []
+    for premiere, suivantes in _TAILLES_DU_SOUS_TITRE:
+        hauteur_sous_titre = (sum(
+            _lignes(ligne, premiere if rang == 0 else suivantes, 0.55) * (premiere if rang == 0 else suivantes)
+            for rang, ligne in enumerate(lignes_sous_titre)
+        ) * 1.2 / 72 + 0.15) if lignes_sous_titre else 0.0
+        total = hauteur_titre + (0.3 + hauteur_sous_titre if lignes_sous_titre else 0.0)
+        if total <= 6.0:
+            break
+    haut_titre = 0.5 + max(0.0, (6.0 - total) / 2)
+    return {
+        "taille_titre": taille, "haut_titre": haut_titre, "hauteur_titre": hauteur_titre,
+        "taille_sous_titre": premiere, "taille_sous_titre_suite": suivantes,
+        "haut_sous_titre": haut_titre + hauteur_titre + 0.3, "hauteur_sous_titre": hauteur_sous_titre,
+    }
 
 
 def _hauteur_du_corps_pt(points: list[str], taille: int) -> float:
@@ -294,9 +354,13 @@ def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
     taille_titre, hauteur_titre, haut_trait = _mise_en_page_du_titre(slide_data["title"])
     haut_corps = haut_trait + _ECART_TRAIT_CORPS_IN
     hauteur_corps = _HAUTEUR_DIAPO_IN - _MARGE_BAS_IN - haut_corps
+    # Seconde vague (Camille, 07/12) : neuf liens et une note tiennent à
+    # 14 pt ; la diapositive des sources descend jusque-là avant de se couper.
+    tailles = (*_TAILLES_DU_CORPS, _TAILLE_MINIMUM_DU_CORPS) if _TITRE_SOURCES_RE.match(
+        slide_data["title"]) else _TAILLES_DU_CORPS
     taille_corps = next(
         (
-            taille for taille in _TAILLES_DU_CORPS
+            taille for taille in tailles
             if _hauteur_du_corps_pt(slide_data.get("points", []), taille) <= hauteur_corps * 72
         ),
         None,
@@ -310,9 +374,12 @@ def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
 
 def _tenir_dans_les_diapositives(slide_data: dict[str, Any]) -> list[dict[str, Any]]:
     """Découpe une diapositive trop chargée en « (suite) » plutôt que couper."""
+    # Seconde vague (Camille, 07/12) : les Sources ne se coupaient jamais et
+    # tombaient à 14 pt, dernière ligne sous le bas de la diapositive. Elles se
+    # coupent comme le reste quand rien ne tient à 16 pt ; le compte annoncé
+    # est celui du fichier (compté par `_generate_document`).
     points = slide_data.get("points", [])
-    if (_geometrie(slide_data)["taille_corps"] is not None or len(points) < 2
-            or _TITRE_SOURCES_RE.match(slide_data["title"])):
+    if _geometrie(slide_data)["taille_corps"] is not None or len(points) < 2:
         return [slide_data]
     milieu = math.ceil(len(points) / 2)
     return [
@@ -399,7 +466,7 @@ pptx (Presentation), pptx.util (Inches, Pt, Cm, Emu), pptx.dml.color (RGBColor),
    - Slide chiffres clés : 2-4 gros chiffres avec labels
    - Slide citation : texte centré en italique avec guillemets
    - Slide tableau : grille de données
-8. **Texte** : Inter 24pt pour le corps, `word_wrap = True`, boîte qui commence 0.4 pouce sous la barre et s'arrête 0.45 pouce avant le bas. Points longs : 20pt puis 18pt. Au-delà de 6 points, ou si le texte ne tient pas, continue sur une slide « Titre (suite) » : ne coupe jamais le texte, ne le laisse jamais déborder en bas
+8. **Texte** : Inter 24pt pour le corps, `word_wrap = True`, boîte qui commence 0.4 pouce sous la barre et s'arrête 0.45 pouce avant le bas. Points longs : 20pt, 18pt puis 16pt. Seulement si le texte ne tient pas à 16pt (jamais pour un simple nombre de points), continue sur une slide « Titre (suite) » : ne coupe jamais le texte, ne le laisse jamais déborder en bas
 9. **Pas de slide de fin « Merci »** : le nombre de slides est celui annoncé à l'utilisateur. "Rédigé avec l’IA de THÉRÈSE" en 12pt muted, centré en bas de la slide titre. Une seule slide titre (le titre n'apparaît qu'une fois)
 10. **Finir par** : `prs.save(output_path)`
 
@@ -675,14 +742,16 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         # Fond sombre
         self._set_background(slide, SYNOPTIA_COLORS["background"])
 
-        # Titre centré
+        # Titre centré (seconde vague : taille et place calculées, sans chevauchement)
+        mise = _mise_en_page_de_couverture(title, sous_titre)
         title_box = slide.shapes.add_textbox(
-            Inches(0.5), Inches(2.5), Inches(12.333), Inches(1.5)
+            Inches(0.5), Inches(mise["haut_titre"]), Inches(12.333), Inches(mise["hauteur_titre"])
         )
         title_frame = title_box.text_frame
+        title_frame.auto_size = MSO_AUTO_SIZE.NONE
         _ecrire_texte_formate(title_frame.paragraphs[0], title)
         title_frame.paragraphs[0].font.name = "Outfit"
-        title_frame.paragraphs[0].font.size = Pt(54)
+        title_frame.paragraphs[0].font.size = Pt(mise["taille_titre"])
         title_frame.paragraphs[0].font.bold = True
         title_frame.paragraphs[0].font.color.rgb = SYNOPTIA_COLORS["text"]
         title_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
@@ -693,15 +762,17 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         # 0.91 : le sous-titre écrit par le modèle, s'il y en a un.
         if sous_titre:
             boite = slide.shapes.add_textbox(
-                Inches(0.5), Inches(4.4), Inches(12.333), Inches(1)
+                Inches(0.5), Inches(mise["haut_sous_titre"]), Inches(12.333),
+                Inches(mise["hauteur_sous_titre"]),
             )
             cadre = boite.text_frame
             cadre.word_wrap = True
+            cadre.auto_size = MSO_AUTO_SIZE.NONE
             for rang, ligne in enumerate(sous_titre.split("\n")):
                 paragraphe = cadre.paragraphs[0] if rang == 0 else cadre.add_paragraph()
                 _ecrire_texte_formate(paragraphe, ligne)
                 paragraphe.font.name = "Inter"
-                paragraphe.font.size = Pt(24 if rang == 0 else 18)
+                paragraphe.font.size = Pt(mise["taille_sous_titre"] if rang == 0 else mise["taille_sous_titre_suite"])
                 paragraphe.font.color.rgb = SYNOPTIA_COLORS["muted"]
                 paragraphe.alignment = PP_ALIGN.CENTER
 

@@ -141,7 +141,10 @@ class BaseSkill(ABC):
         if len(safe_title) > 60:
             coupe = safe_title[:61].rsplit(" ", 1)[0]
             safe_title = coupe if len(coupe) >= 30 else safe_title[:60]
-        safe_title = safe_title.strip(" .-") or "Document"
+        # Seconde vague (Camille, 07/12) : la coupe tombait après « 2026 — »
+        # et ne retirait que « - » : « …en 2026 —_8a875a27.pptx ». Tout tiret,
+        # trait ou ponctuation qui pend en fin de nom part avec l'espace.
+        safe_title = safe_title.rstrip(" .,;:-_\u2010\u2011\u2012\u2013\u2014\u2015\u2212'\u2019").lstrip(" .-") or "Document"
 
         filename = f"{safe_title}_{file_id[:8]}.{self.output_format.value}"
         return self.output_dir / filename
