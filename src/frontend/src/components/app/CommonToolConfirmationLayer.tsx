@@ -65,7 +65,14 @@ export function CommonToolConfirmationLayer() {
       style={basDuCalque === null ? undefined : { bottom: `${basDuCalque}px` }}
       data-testid="common-tool-confirmation-layer"
     >
-      <div ref={carteRef} className="pointer-events-auto w-full max-w-2xl">
+      {/* 0.91 (cartes empilées) : six cartes sortaient de la fenêtre, sans
+          barre de défilement. La pile est bornée et défile ; la hauteur
+          publiée au fil est celle du bloc borné. */}
+      <div
+        ref={carteRef}
+        data-testid="pile-de-cartes"
+        className="pointer-events-auto max-h-[min(32rem,calc(100vh-16rem))] w-full max-w-2xl overflow-y-auto overscroll-contain"
+      >
         <ToolConfirmationCard />
       </div>
     </div>

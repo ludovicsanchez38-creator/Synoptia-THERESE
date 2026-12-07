@@ -127,6 +127,16 @@ def register_pending(
     return confirmation_id
 
 
+def en_attente_du_fil(conversation_id: str | None) -> list[dict[str, Any]]:
+    """Outils dont une action attend encore l'accord dans ce fil (0.91).
+
+    Même forme que les `pending_confirmations` envoyées par l'interface :
+    la reprise après recherche n'a pas de requête de chat, elle lit donc la
+    file du serveur pour ne pas reproposer une action déjà en carte.
+    """
+    return [{"tool_name": nom} for nom, _, fil in _pending.values() if fil == conversation_id]
+
+
 def pop_pending(
     confirmation_id: str, *, fil: str | None = None,
 ) -> tuple[str, dict[str, Any], str | None] | None:
