@@ -384,6 +384,34 @@ PROMOTIONS: dict[str, PromotionTarif] = {
 # ============================================================
 
 
+#: 0.91 : ancien défaut de la limite quotidienne en jetons. Atteint en
+#: 50 minutes par une testrice le 06/12/2026, pour 0,46 $ dépensés. Une valeur
+#: enregistrée égale à ce nombre vient du bouton « Sauver », pas d'un choix.
+ANCIEN_DEFAUT_JETONS_DU_JOUR = 500_000
+
+#: 0.91 : le plafond du jour se compte en dollars. La limite en jetons reste
+#: réglable, mais son défaut ne bloque plus une journée de travail.
+DEFAUT_JETONS_DU_JOUR = 20_000_000
+DEFAUT_DOLLARS_DU_JOUR = 5.0
+
+
+def _dollars(montant: float) -> str:
+    """Montant lisible dans une phrase française : 4,99 $."""
+    return f"{montant:.2f}".replace(".", ",") + " $"
+
+
+def _jetons(nombre: int) -> str:
+    """Nombre de jetons lisible : 1 000, 20 000 000."""
+    return f"{nombre:,}".replace(",", "\u202f")
+
+
+#: Où relever un plafond. L'onglet Limites complet vit dans Avancé, visible
+#: en mode Contributeur (SettingsModal) ; le mode standard le montre en lecture.
+CHEMIN_DES_LIMITES = (
+    "Paramètres, onglet Avancé (mode Contributeur), rubrique Limites & Consommation"
+)
+
+
 @dataclass
 class TokenLimits:
     """Token limit configuration."""
@@ -393,12 +421,16 @@ class TokenLimits:
     max_output_tokens: int = 4000
 
     # Daily limits
-    daily_input_limit: int = 500000  # 500K tokens/day
+    daily_input_limit: int = DEFAUT_JETONS_DU_JOUR
     daily_output_limit: int = 100000  # 100K tokens/day
 
     # Plafond mensuel, en USD (tarifs fournisseurs en dollars ; le nom du
     # champ reste historique - dette de renommage actée en 0.48.1)
     monthly_budget_eur: float = 50.0
+
+    # 0.91 : plafond du jour, en USD. C'est lui qui arrête une journée
+    # coûteuse ; le mois reste le second verrou.
+    daily_budget_usd: float = DEFAUT_DOLLARS_DU_JOUR
 
     # Warnings
     warn_at_percentage: int = 80  # Warn when usage reaches 80%
@@ -410,17 +442,22 @@ class TokenLimits:
             "daily_input_limit": self.daily_input_limit,
             "daily_output_limit": self.daily_output_limit,
             "monthly_budget_eur": self.monthly_budget_eur,
+            "daily_budget_usd": self.daily_budget_usd,
             "warn_at_percentage": self.warn_at_percentage,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "TokenLimits":
+        jetons_du_jour = data.get("daily_input_limit", DEFAUT_JETONS_DU_JOUR)
+        if jetons_du_jour == ANCIEN_DEFAUT_JETONS_DU_JOUR:
+            jetons_du_jour = DEFAUT_JETONS_DU_JOUR
         return cls(
             max_input_tokens=data.get("max_input_tokens", 8000),
             max_output_tokens=data.get("max_output_tokens", 4000),
-            daily_input_limit=data.get("daily_input_limit", 500000),
+            daily_input_limit=jetons_du_jour,
             daily_output_limit=data.get("daily_output_limit", 100000),
             monthly_budget_eur=data.get("monthly_budget_eur", 50.0),
+            daily_budget_usd=data.get("daily_budget_usd", DEFAUT_DOLLARS_DU_JOUR),
             warn_at_percentage=data.get("warn_at_percentage", 80),
         )
 
@@ -775,7 +812,7 @@ class TokenTracker:
         if model and not local and not self.tarif_connu(model):
             result["warnings"].append(
                 f"Modèle hors grille tarifaire ({model}) : son coût n'est pas compté "
-                "dans le budget mensuel."
+                "dans les plafonds du jour et du mois."
             )
 
         # Contrôles de sortie (B-486)
@@ -820,8 +857,11 @@ class TokenTracker:
 
         if daily_input_pct >= 100:
             result["errors"].append(
-                "La limite quotidienne de THÉRÈSE bloque ce message. "
-                "Le compteur repart à zéro à minuit, heure de Paris."
+                "La limite quotidienne de THÉRÈSE bloque ce message : "
+                f"{_jetons(projected_daily_input)} jetons d'entrée aujourd'hui pour une limite de "
+                f"{_jetons(self._limits.daily_input_limit)}. "
+                "Le compteur repart à zéro à minuit, heure de Paris. "
+                f"Pour la relever : {CHEMIN_DES_LIMITES}."
             )
             result["allowed"] = False
         elif daily_input_pct >= self._limits.warn_at_percentage:
@@ -829,6 +869,29 @@ class TokenTracker:
                 f"THÉRÈSE estime que ce message portera ton utilisation à {daily_input_pct:.0f} % "
                 "de sa limite quotidienne."
             )
+
+        # 0.91 : le plafond du jour en dollars. Un modèle local ne coûte rien
+        # et n'est jamais arrêté par lui.
+        if not local and self._limits.daily_budget_usd > 0:
+            depense_du_jour = self._today_cost + self.estimate_cost(
+                model or "default", input_tokens, output_tokens or 0
+            )
+            jour_pct = depense_du_jour / self._limits.daily_budget_usd * 100
+            if jour_pct >= 100:
+                result["errors"].append(
+                    f"Plafond du jour atteint : ce message porterait la dépense d'aujourd'hui à "
+                    f"{_dollars(depense_du_jour)}, pour un plafond de "
+                    f"{_dollars(self._limits.daily_budget_usd)}. "
+                    "Le compteur repart à zéro à minuit, heure de Paris. "
+                    f"Pour continuer dès maintenant, relève le plafond du jour : {CHEMIN_DES_LIMITES}."
+                )
+                result["allowed"] = False
+            elif jour_pct >= self._limits.warn_at_percentage:
+                result["warnings"].append(
+                    f"THÉRÈSE estime que ce message portera ta dépense du jour à {jour_pct:.0f} % "
+                    f"de son plafond du jour ({_dollars(depense_du_jour)} sur "
+                    f"{_dollars(self._limits.daily_budget_usd)})."
+                )
 
         # Check monthly budget
         # B-007 : le plafond ne pouvait jamais se declencher. Deux verrous
@@ -878,6 +941,8 @@ class TokenTracker:
             "output_limit": self._limits.daily_output_limit,
             "input_usage_pct": (self._today_input / self._limits.daily_input_limit * 100) if self._limits.daily_input_limit > 0 else 0.0,
             "output_usage_pct": (self._today_output / self._limits.daily_output_limit * 100) if self._limits.daily_output_limit > 0 else 0.0,
+            "daily_budget_usd": self._limits.daily_budget_usd,
+            "cost_usage_pct": (self._today_cost / self._limits.daily_budget_usd * 100) if self._limits.daily_budget_usd > 0 else 0.0,
         }
 
     # ------------------------------------------------------------------
