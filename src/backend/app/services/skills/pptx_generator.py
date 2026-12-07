@@ -201,6 +201,23 @@ def _retirer_prefixe_du_paragraphe(paragraphe: Any) -> bool:
     return True
 
 
+def _liens_du_theme_en_cyan(prs: Any) -> None:
+    """Relance 0.91 : PowerPoint colore un lien d'après le thème (`a:hlink`),
+    bleu par défaut, illisible sur le fond marine. Rien ne change si le
+    thème n'a pas la forme attendue."""
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    try:
+        theme = prs.slide_master.part.part_related_by(RT.THEME)
+        xml = theme.blob.decode("utf-8")
+        cyan = '<a:hlink><a:srgbClr val="22D3EE"/></a:hlink>'
+        nouveau, n = re.subn(r"<a:hlink>.*?</a:hlink>", cyan, xml, count=1, flags=re.S)
+        if n:
+            theme._blob = nouveau.encode("utf-8")
+    except Exception:  # noqa: BLE001 - un thème inattendu ne bloque pas le fichier
+        logger.debug("Thème PowerPoint : couleur des liens non modifiée", exc_info=True)
+
+
 def _lignes(texte: str, taille: float, chasse: float) -> int:
     par_ligne = max(1, int(_LARGEUR_UTILE_PT / (taille * chasse)))
     return sum(max(1, math.ceil(len(morceau) / par_ligne)) for morceau in texte.split("\n"))
@@ -460,6 +477,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         prs = Presentation()
         prs.slide_width = Inches(13.333)  # 16:9
         prs.slide_height = Inches(7.5)
+        _liens_du_theme_en_cyan(prs)
 
         slides_content = self._parse_content(params.content)
         if not slides_content:

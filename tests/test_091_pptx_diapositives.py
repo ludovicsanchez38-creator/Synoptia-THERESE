@@ -444,3 +444,15 @@ async def test_les_liens_sont_lisibles_sur_le_fond_sombre(tmp_path: Path):
     liens = [r for f in diapo.shapes if f.has_text_frame for p in f.text_frame.paragraphs
              for r in p.runs if r.hyperlink.address]
     assert liens and all(r.font.color.rgb == SYNOPTIA_COLORS["accent_cyan"] for r in liens)
+
+
+@pytest.mark.asyncio
+async def test_le_theme_donne_aux_liens_le_cyan_de_la_palette(tmp_path: Path):
+    """PowerPoint colore un lien d'après le thème (`a:hlink`), pas le run."""
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    skill = PptxSkill(output_dir=tmp_path)
+    result = await skill.execute(_params("Élevage", "## Sources\n- [FAO](https://www.fao.org)\n\n---\n\n## Fin\n- Z"))
+    prs = Presentation(str(result.file_path))
+    theme = prs.slide_master.part.part_related_by(RT.THEME).blob.decode("utf-8")
+    assert '<a:hlink><a:srgbClr val="22D3EE"/></a:hlink>' in theme, theme[:300]
