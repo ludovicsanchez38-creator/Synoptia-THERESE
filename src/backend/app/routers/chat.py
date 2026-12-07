@@ -5116,15 +5116,19 @@ def _requete_publique(arguments: dict[str, Any]) -> dict[str, Any]:
 def _carte_de_recherches(lot: list[dict[str, Any]]) -> dict[str, Any]:
     """Une carte pour les recherches d'un tour ; une seule garde l'ancien format."""
     requetes: list[dict[str, Any]] = []
+    retenus: list[dict[str, Any]] = []
     vues: set[str] = set()
     for arguments in lot:
         requete = _requete_publique(arguments)
+        if not (isinstance(requete.get("query"), str) and requete["query"].strip()):
+            continue  # une requête vide ne part pas : la carte ne l'annonce pas
         cle = json.dumps(requete, sort_keys=True, ensure_ascii=False, default=str)
         if cle not in vues:
             vues.add(cle)
             requetes.append(requete)
-    if len(requetes) == 1:
-        return lot[0]
+            retenus.append(arguments)
+    if len(requetes) <= 1:
+        return (retenus or lot)[0]
     internes = {k: v for k, v in lot[0].items() if k.startswith("_")}
     return {"recherches": requetes, **internes}
 

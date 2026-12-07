@@ -88,6 +88,7 @@ async def test_deux_recherches_du_meme_tour_donnent_une_seule_carte():
         ToolCall(id="r1", name="web_search", arguments={"query": "élevage bovin Brésil"}),
         ToolCall(id="r2", name="web_search", arguments={"query": "cheptel Brésil 2025"}),
         ToolCall(id="r3", name="web_search", arguments={"query": "élevage bovin Brésil"}),
+        ToolCall(id="r4", name="web_search", arguments={"query": "  "}),
     ]
     outils = [_outil("web_search"), _outil("generate_document")]
     contexte = ContextWindow(messages=[Message(role="user", content=QUESTION)])

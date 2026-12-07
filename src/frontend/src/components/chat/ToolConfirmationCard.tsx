@@ -271,7 +271,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       ? 'Confirmer l’envoi de l’email'
       : isDocument
         ? 'Confirmer la création du document'
-        : requetesDuLotDeRecherches
+        : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
           ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
         : estOutilDeConnecteur(confirmation.tool_name)
           ? `Confirmer l’outil « ${toolName} » d’un connecteur`
