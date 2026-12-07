@@ -31,6 +31,8 @@ import { LLMStep } from './LLMStep';
 
 async function saisir(cle = 'sk-ant-api03-fausse-cle') {
   await act(async () => { render(<LLMStep onNext={vi.fn()} onBack={vi.fn()} />); });
+  // 0.91 : Mistral est présélectionné ; la clé vérifiée ici est une clé Claude.
+  await act(async () => { fireEvent.click(screen.getByRole('radio', { name: /Claude \(Anthropic\)/ })); });
   const champ = document.querySelector<HTMLInputElement>('input#llm-api-key');
   if (!champ) throw new Error('champ de clé introuvable');
   fireEvent.change(champ, { target: { value: cle } });

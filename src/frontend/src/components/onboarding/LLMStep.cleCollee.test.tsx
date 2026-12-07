@@ -48,6 +48,8 @@ describe('Une clé collée avec des blancs autour est acceptée telle qu’elle 
   async function coller(valeur: string) {
     const { container } = render(<LLMStep onNext={vi.fn()} onBack={vi.fn()} />);
     await act(async () => { await Promise.resolve(); });
+    // 0.91 : Mistral est présélectionné ; la clé collée ici est une clé Claude.
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: /Claude \(Anthropic\)/ })); });
     const champ = container.querySelector<HTMLInputElement>('input#llm-api-key');
     if (!champ) throw new Error('champ de clé API introuvable');
     fireEvent.change(champ, { target: { value: valeur } });

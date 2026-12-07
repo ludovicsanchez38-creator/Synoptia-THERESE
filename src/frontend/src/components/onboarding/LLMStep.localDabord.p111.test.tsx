@@ -75,19 +75,19 @@ describe('P-111 : le choix local proposé d’abord', () => {
     const radios = screen.getAllByRole('radio');
     expect(radios[0]).toHaveAccessibleName(/Ollama \(Local\)/);
     expect(radios[0]).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByRole('radio', { name: /Claude \(Anthropic\)/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: /Mistral AI/ })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('Ollama absent : la liste garde son ordre, rien ne change', async () => {
     await ouvrir({ available: false, models: [] });
     const radios = screen.getAllByRole('radio');
-    expect(radios[0]).toHaveAccessibleName(/Claude \(Anthropic\)/);
+    expect(radios[0]).toHaveAccessibleName(/Mistral AI/);
     expect(radios[radios.length - 1]).toHaveAccessibleName(/Ollama \(Local\)/);
     expect(radios[radios.length - 1]).toBeDisabled();
     fireEvent.click(screen.getByText('Sur ton ordinateur : installer Ollama gratuitement'));
     await waitFor(() => expect(screen.getByRole('link', { name: 'Télécharger Ollama' })).toBeVisible());
     expect(screen.getByText('ollama run qwen3.5:4b')).toBeVisible();
-    expect((screen.getByLabelText('Modèle') as HTMLSelectElement).value).toMatch(/^claude-opus/);
+    expect((screen.getByLabelText('Modèle') as HTMLSelectElement).value).toBe('mistral-large-4-0');
 
   });
 

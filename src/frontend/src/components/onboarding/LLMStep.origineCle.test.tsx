@@ -12,7 +12,7 @@
  * d'API laisserait passer un écran qui reçoit l'origine et continue d'écrire la
  * mauvaise phrase.
  */
-import { render, screen, waitForElementToBeRemoved } from '@testing-library/react';
+import { fireEvent, render, screen, waitForElementToBeRemoved } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LLMStep } from './LLMStep';
@@ -50,6 +50,11 @@ function poserOrigine(origine: string) {
   });
 }
 
+/** 0.91 : Mistral est présélectionné ; la clé décrite ici est celle de Claude. */
+async function choisirClaude() {
+  fireEvent.click(await screen.findByRole('radio', { name: /Claude \(Anthropic\)/ }));
+}
+
 /** Le pas affiche d'abord « Vérification des modèles disponibles… » : sans
  *  cette attente, une assertion d'absence passerait sur un écran encore vide. */
 async function ecranCharge() {
@@ -79,6 +84,7 @@ describe("B-239 : l'écran dit d'où vient la clé", () => {
     // Le défaut d'abord : l'écran ne doit plus affirmer un chiffrement qui
     // n'a pas eu lieu. L'assertion suivante vérifie qu'il dit la vérité.
     await ecranCharge();
+    await choisirClaude();
     expect(screen.queryByText(/chiffrée localement/i)).not.toBeInTheDocument();
 
     const mention = await screen.findByTestId('llm-origine-cle');
@@ -88,6 +94,7 @@ describe("B-239 : l'écran dit d'où vient la clé", () => {
   it('garde la mention du chiffrement pour une clé confiée au coffre', async () => {
     poserOrigine('coffre');
     render(<LLMStep onNext={vi.fn()} onBack={vi.fn()} />);
+    await choisirClaude();
 
     const mention = await screen.findByTestId('llm-origine-cle');
     expect(mention).toHaveTextContent(/chiffrée localement/i);
@@ -101,6 +108,7 @@ describe("B-239 : l'écran dit d'où vient la clé", () => {
       sources: {},
     });
     render(<LLMStep onNext={vi.fn()} onBack={vi.fn()} />);
+    await choisirClaude();
 
     const mention = await screen.findByTestId('llm-origine-cle');
     expect(mention).not.toHaveTextContent(/chiffrée localement/i);
@@ -114,5 +122,6 @@ it('R1-9 : propose le même défaut que le catalogue, même hors ligne', async (
   apiMocks.getSystemResources.mockResolvedValue(null);
   catalogueMocks.chargerCatalogue.mockResolvedValue(null);
   render(<LLMStep onNext={vi.fn()} onBack={vi.fn()} />);
-  expect(await screen.findByLabelText('Modèle')).toHaveValue('claude-opus-5-5');
+  // 0.91 : le fournisseur proposé d'abord est Mistral, tête de son catalogue.
+  expect(await screen.findByLabelText('Modèle')).toHaveValue('mistral-large-4-0');
 });
