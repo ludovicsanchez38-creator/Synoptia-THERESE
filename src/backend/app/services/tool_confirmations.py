@@ -22,7 +22,9 @@ from app.services.contexte_execution import LECTURE_SEULE, classe_de
 
 AUTORISER_DOSSIER = "autoriser_dossier_local"
 CREER_DOSSIER = "creer_dossier_local"
-OUTILS_DOSSIER_LOCAL = frozenset({AUTORISER_DOSSIER, CREER_DOSSIER})
+# 0.91 (point 17 quinquies) : le dossier du volet devient le dossier de travail.
+OUVRIR_DOSSIER = "ouvrir_dossier_volet"
+OUTILS_DOSSIER_LOCAL = frozenset({AUTORISER_DOSSIER, CREER_DOSSIER, OUVRIR_DOSSIER})
 
 
 # confirmation_id -> (tool_name, arguments, conversation_id)

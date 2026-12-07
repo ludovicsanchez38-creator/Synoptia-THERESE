@@ -1385,11 +1385,7 @@ async def set_working_directory(
 
     Validates that the path exists and is a directory.
     """
-    from app.services.path_security import (
-        _dans_le_dossier_temporaire,
-        _racines_interdites,
-        _sous_une_racine,
-    )
+    from app.services.path_security import refuse_comme_dossier_de_travail
 
     if not (request.path or "").strip():
         raise HTTPException(status_code=400, detail="Indique un chemin de dossier.")
@@ -1417,13 +1413,7 @@ async def set_working_directory(
     # dossier personnel entier sont refusés : il faut un dossier dédié.
     resolu = path.resolve()
     refus = "Choisis un dossier de travail dédié (par exemple un sous-dossier de ton dossier personnel) : ni la racine du disque, ni un dossier système, ni ton dossier personnel entier."
-    if resolu == Path(resolu.anchor) or resolu == Path.home().resolve():
-        raise HTTPException(status_code=400, detail=refus)
-    # Même exception que validate_file_path : le dossier temporaire du processus
-    # (sous /private/var sur macOS) reste permis, /var/log ne l'est pas.
-    if not _dans_le_dossier_temporaire(resolu) and _sous_une_racine(
-        resolu, [Path(racine) for racine in _racines_interdites()]
-    ):
+    if refuse_comme_dossier_de_travail(resolu):
         raise HTTPException(status_code=400, detail=refus)
 
     avertissement = await run_in_threadpool(_avertissement_facturation, resolu)
@@ -1446,6 +1436,11 @@ async def set_working_directory(
         session.add(pref)
 
     await session.commit()
+    # 0.91 (point 17 quinquies) : le connecteur Fichiers suit le dossier de
+    # travail. Figé à l'installation, il restait sur Documents (03/12, 06/12).
+    from app.routers import mcp as routeur_mcp
+
+    await routeur_mcp.recadrer_connecteur_fichiers(str(resolu))
 
     return WorkingDirectoryResponse(
         path=str(resolu),

@@ -259,10 +259,15 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const requetesDuLotDeRecherches = toolName === 'web_search' ? requetesDuLot(confirmation.arguments) : null;
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
+  // 0.91 (point 17 quinquies) : le dossier du volet devient le dossier de travail.
+  const ouvrirDossier = confirmation.tool_name === 'ouvrir_dossier_volet';
   const choixEnCours = choisirDossier && busy === 'approve';
-  const gesteLocal = choisirDossier || creerDossier;
+  const gesteLocal = choisirDossier || creerDossier || ouvrirDossier;
   const libelleDossier = value(confirmation.arguments, 'libelle');
-  const titreDossier = choisirDossier ? 'Autoriser ce dossier' : 'Confirmer la création du dossier';
+  const nomACreer = ouvrirDossier ? value(confirmation.arguments, 'nom') : '';
+  const titreDossier = choisirDossier
+    ? 'Autoriser ce dossier'
+    : ouvrirDossier ? 'Ouvrir ce dossier à THÉRÈSE ?' : 'Confirmer la création du dossier';
   const Titre = creerDossier ? 'h2' : 'span';
   const idChemin = creerDossier ? `chemin-confirmation-${confirmation.confirmation_id}` : undefined;
   const title = isCalendar
@@ -300,6 +305,12 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         conversation_id: confirmation.conversationId,
         dossier_choisi: dossierChoisi,
       });
+      if (!approved && ouvrirDossier) {
+        addMessage({
+          role: 'assistant', gesteLocal,
+          content: response.result || 'Rien n’a changé : THÉRÈSE n’a pas accès à ce dossier.',
+        }, confirmation.conversationId);
+      }
       if (approved) {
         // 0.91 : la reprise après recherche peut préparer plusieurs actions
         // (document, mail, tâche) ; chacune attend son propre accord.
@@ -359,6 +370,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       {gesteLocal ? (
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
           <Detail label="Dossier">{choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}</Detail>
+          {nomACreer && <Detail label="Dossier à créer">{nomACreer}</Detail>}
         </dl>
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
       <div className="flex gap-2">
@@ -372,7 +384,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         >
           {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
-          {choisirDossier ? 'Choisir le dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
+          {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
         </Button>
         <Button variant="ghost" size="sm" onClick={() => void handle(false)} disabled={busy !== null}>
           <X className="mr-1 h-4 w-4" />

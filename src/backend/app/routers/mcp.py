@@ -526,6 +526,38 @@ def _verifier_dossier_signale(argument: str, contenu: str) -> str | None:
     return None
 
 
+async def recadrer_connecteur_fichiers(dossier: str) -> Literal["aucun", "inchange", "recadre", "relance", "echec"]:
+    """0.91 (point 17 quinquies) : le préréglage Fichiers reçoit son dossier à
+    l'installation et le gardait (cause du défaut du 03/12). Quand le dossier
+    de travail change, son dernier argument suit, la configuration est
+    enregistrée, et un connecteur qui tournait est relancé sur ce périmètre.
+    Les autres connecteurs ne bougent pas."""
+    service = get_mcp_service()
+    etat: Literal["aucun", "inchange", "recadre", "relance", "echec"] = "aucun"
+    for server_id, serveur in list(service.servers.items()):
+        arguments = tuple(serveur.args)
+        if serveur.command != FICHIERS_COMMANDE or arguments[:-1] != FICHIERS_ARGUMENTS:
+            continue
+        if arguments[-1] == dossier:
+            etat = "inchange" if etat == "aucun" else etat
+            continue
+        tournait = serveur.status == MCPServerStatus.RUNNING
+        if tournait:
+            await service.stop_server(server_id)
+        serveur.args = [*FICHIERS_ARGUMENTS, dossier]
+        await service._save_config()
+        if not tournait:
+            etat = "recadre" if etat in ("aucun", "inchange") else etat
+            continue
+        try:
+            relance = await service.start_server(server_id)
+        except Exception:
+            logger.exception("Relance du connecteur Fichiers impossible")
+            relance = False
+        etat = "relance" if relance and etat != "echec" else "echec"
+    return etat
+
+
 @router.get("/servers/{server_id}/access")
 async def acces_fichiers(server_id: str) -> dict[str, str | None]:
     """Interroge le seul préréglage Fichiers reconnu, sans appel du modèle."""
