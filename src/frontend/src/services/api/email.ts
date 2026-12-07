@@ -608,6 +608,30 @@ export async function generateEmailResponse(
   return response.json();
 }
 
+// 0.91, point 17 septies : rédaction d'un nouveau mail par Thérèse (objet et
+// corps à partir d'une consigne). Rien n'est envoyé : le résultat revient dans
+// la fenêtre de rédaction.
+export async function generateNewEmail(
+  accountId: string | null,
+  demande: {
+    intent: string;
+    tone?: 'formal' | 'friendly' | 'neutral';
+    length?: 'short' | 'medium' | 'detailed';
+    to?: string[];
+    subject?: string;
+  },
+): Promise<{ subject: string; body: string; ai_generation_id?: string | null; tone?: string; length?: string }> {
+  const requete = accountId ? `?account_id=${encodeURIComponent(accountId)}` : '';
+  const response = await apiFetch(`${API_BASE}/api/email/compose/generate${requete}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(demande),
+    timeoutMs: null, // génération LLM du mail
+  });
+  if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || d.message || `Erreur ${response.status}`); }
+  return response.json();
+}
+
 export async function updateEmailPriority(
   messageId: string,
   accountId: string,
