@@ -182,6 +182,22 @@ _TAILLES_DU_CORPS = (24, 22, 20, 18, 16)
 _TAILLE_MINIMUM_DU_CORPS = 14
 
 
+def _retirer_prefixe_du_paragraphe(paragraphe: Any) -> bool:
+    """Retire « Slide 2 — » en tête d'un paragraphe, même à cheval sur deux runs."""
+    texte = "".join(run.text for run in paragraphe.runs)
+    trouve = _PREFIXE_DIAPO_RE.match(texte)
+    if not trouve or not texte[trouve.end():].strip():
+        return False
+    a_retirer = trouve.end()
+    for run in paragraphe.runs:
+        if a_retirer <= 0:
+            break
+        coupe = min(a_retirer, len(run.text))
+        run.text = run.text[coupe:]
+        a_retirer -= coupe
+    return True
+
+
 def _lignes(texte: str, taille: float, chasse: float) -> int:
     par_ligne = max(1, int(_LARGEUR_UTILE_PT / (taille * chasse)))
     return sum(max(1, math.ceil(len(morceau) / par_ligne)) for morceau in texte.split("\n"))
@@ -304,10 +320,14 @@ pptx (Presentation), pptx.util (Inches, Pt, Cm, Emu), pptx.dml.color (RGBColor),
    fill.solid()
    fill.fore_color.rgb = RGBColor(0x0B, 0x12, 0x26)
    ```
-5. **Titre de slide** : Outfit, 36pt, bold, couleur RGBColor(0xE6, 0xED, 0xF7) (text_primary #E6EDF7), position top-left
-6. **Barre accent cyan** sous chaque titre :
+5. **Titre de slide** : Outfit, 36pt, bold, couleur RGBColor(0xE6, 0xED, 0xF7) (text_primary #E6EDF7), position top-left, avec retour à la ligne. Un titre de plus de 40 caractères passe à 30pt sur deux lignes, dans une boîte de 1.35 pouce de haut. Jamais de préfixe « Slide 2 — » ou « Diapo 3 : » dans un titre : le titre seul.
    ```python
-   bar = slide.shapes.add_shape(1, Inches(0.75), Inches(1.4), Inches(2), Inches(0.05))
+   title_box = slide.shapes.add_textbox(Inches(0.75), Inches(0.5), Inches(11.833), Inches(0.85))  # Inches(1.35) sur deux lignes
+   title_box.text_frame.word_wrap = True
+   ```
+6. **Barre accent cyan** SOUS la boîte du titre, jamais dedans (sinon elle barre un titre de deux lignes) :
+   ```python
+   bar = slide.shapes.add_shape(1, Inches(0.75), title_box.top + title_box.height + Inches(0.05), Inches(2), Inches(0.05))
    bar.fill.solid()
    bar.fill.fore_color.rgb = RGBColor(0x22, 0xD3, 0xEE)
    bar.line.fill.background()
@@ -319,7 +339,7 @@ pptx (Presentation), pptx.util (Inches, Pt, Cm, Emu), pptx.dml.color (RGBColor),
    - Slide chiffres clés : 2-4 gros chiffres avec labels
    - Slide citation : texte centré en italique avec guillemets
    - Slide tableau : grille de données
-8. **Texte** : Inter 24pt pour le corps, ne pas dépasser 6 lignes par slide
+8. **Texte** : Inter 24pt pour le corps, `word_wrap = True`, boîte qui commence 0.4 pouce sous la barre et s'arrête 0.45 pouce avant le bas. Points longs : 20pt puis 18pt. Au-delà de 6 points, ou si le texte ne tient pas, continue sur une slide « Titre (suite) » : ne coupe jamais le texte, ne le laisse jamais déborder en bas
 9. **Slide de fin** : "Merci" en 48pt cyan centré + "Rédigé avec l’IA de THÉRÈSE" en muted
 10. **Finir par** : `prs.save(output_path)`
 
@@ -374,6 +394,8 @@ Génère UNIQUEMENT le bloc ```python``` avec le code complet. Pas d'explication
 Génère le contenu de la présentation, slide par slide.
 Sépare chaque slide par --- (trois tirets sur une ligne seule).
 Chaque slide commence par ## Titre de la slide, suivi de 3-5 points clés.
+Le titre seul, sans préfixe « Diapo 2 — » ni « Slide 3 : ».
+Reprends TOUT le contenu déjà montré à l'utilisateur dans la conversation : une slide par titre, aucun résumé.
 
 ### Structure attendue
 1. Slide titre : ## Titre de la présentation (+ sous-titre en italique)
@@ -394,6 +416,28 @@ Chaque slide commence par ## Titre de la slide, suivi de 3-5 points clés.
 
 NE génère PAS de code Python. Écris directement le contenu textuel des slides.
 """
+
+    def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
+        """0.91 : le préfixe « Slide 2 — » laissé par le code est retiré.
+
+        Le repli ne le pose plus (`_titre_de_diapositive`) ; le chemin code
+        (macOS et Windows) écrit ses titres lui-même. python-pptx réenregistre
+        sans rien perdre (images et graphiques gardés), contrairement à
+        openpyxl pour le classeur.
+        """
+        if not du_code:
+            return []
+        prs = Presentation(str(chemin))
+        modifie = False
+        for slide in prs.slides:
+            for forme in slide.shapes:
+                if forme.has_text_frame and _retirer_prefixe_du_paragraphe(
+                    forme.text_frame.paragraphs[0]
+                ):
+                    modifie = True
+        if modifie:
+            prs.save(str(chemin))
+        return []
 
     async def _fallback_execute(
         self, params: SkillParams, file_id: str, output_path: Path

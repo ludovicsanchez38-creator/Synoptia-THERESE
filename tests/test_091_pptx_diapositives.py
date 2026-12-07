@@ -336,3 +336,30 @@ async def test_trop_de_texte_pour_une_diapositive_ouvre_une_suite(tmp_path: Path
     assert titres[0] == "Cerrado" and "Cerrado (suite)" in titres, titres
     tout = "\n".join(t for d in _textes(prs) for t in d)
     assert all(p.strip() in tout for p in points)
+
+
+# --- Chemin « code » (python-pptx, macOS et Windows) ----------------------------
+
+
+def test_un_pptx_du_code_perd_son_prefixe_diapo(tmp_path: Path):
+    from pptx.util import Inches
+
+    chemin = tmp_path / "code.pptx"
+    prs = Presentation()
+    for texte in ("Slide 2 — Le Brésil, premier troupeau", "Diapo 3 : Les races", "Slide de fin"):
+        diapo = prs.slides.add_slide(prs.slide_layouts[6])
+        boite = diapo.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(1))
+        boite.text_frame.paragraphs[0].add_run().text = texte
+    prs.save(str(chemin))
+
+    assert PptxSkill(output_dir=tmp_path).controler_livrable(chemin, du_code=True) == []
+    textes = [t for d in _textes(Presentation(str(chemin))) for t in d]
+    assert textes == ["Le Brésil, premier troupeau", "Les races", "Slide de fin"]
+
+
+def test_le_prompt_de_code_pose_le_trait_sous_le_titre():
+    prompt = PptxSkill(output_dir=Path("/tmp")).get_system_prompt_addition()
+    assert "Inches(1.4)" not in prompt, "le prompt dictait un trait dans la boîte du titre"
+    assert "word_wrap" in prompt
+    assert "(suite)" in prompt
+    assert "Diapo" in prompt and "Diapo" in PptxSkill(output_dir=Path("/tmp")).get_markdown_prompt_addition()
