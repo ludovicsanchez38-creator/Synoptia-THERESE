@@ -805,9 +805,10 @@ async def _contact_deja_present(
 
     try:
         perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
-        return await contact_deja_present(
+        reponse: str | None = await contact_deja_present(
             session, arguments, scope=perimetre, scope_id=perimetre_id, conversation_id=conversation_id,
         )
+        return reponse
     except Exception:
         logger.debug("Recherche du contact existant impossible : la carte reste proposée")
         return None
