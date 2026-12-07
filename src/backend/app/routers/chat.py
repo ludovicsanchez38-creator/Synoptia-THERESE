@@ -5943,6 +5943,10 @@ def _contenu_rejoue(message: Message) -> str:
     relu comme une trace du logiciel.
     """
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME:
+        # Lot reçu : le refus du contrôle d'un document est aussi un reçu.
+        if any(marque in (message.content or "").replace("’", "'").lower() for marque in _MARQUES_DE_REFUS):
+            return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
+                    f"et le logiciel a refusé l'action. {message.content}]")
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
                 f"et l'action a été exécutée. {message.content}]")
     # 0.91 (lot mistral-outil) : la prose d'un tour de carte (« en attente de
@@ -6211,6 +6215,20 @@ async def _executer_action_confirmee(
         recu = Message(conversation_id=conversation_id, role="assistant", content=texte_recu,
                        model=MODELE_RECU_CONFIRME)
         if await _ecrire_reponse(session, recu, False):
+            payload["message_id"] = recu.id
+    elif conversation_id is not None and tool_name == "generate_document":
+        # 0.91 (lot reçu, Karim, Camille, Bruno) : sans reçu écrit ici,
+        # l'interface importait sa copie (« Document XLSX créé », refus du
+        # contrôle) par /cache-migration, sans provenance : « inconnue »,
+        # retirée au tour suivant, d'où l'avis sans aucun document. Le reçu
+        # est celui de l'écran, mot pour mot, avec son fichier ; il prend la
+        # provenance de la carte (inconnue si elle n'en dit rien) et le
+        # filtre décide comme avant.
+        origine = str(arguments.get("_provenance_documents") or "")
+        recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
+                       model=MODELE_RECU_CONFIRME,
+                       extra_data=json.dumps({"skill_files": fichiers}, ensure_ascii=False) if fichiers else None)
+        if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine)):
             payload["message_id"] = recu.id
     if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):
         suite = _confirmation_tache_apres_contact(tache, result, conversation_id)
