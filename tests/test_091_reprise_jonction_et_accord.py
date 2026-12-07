@@ -135,3 +135,34 @@ def test_bloc_questions_vide_retire_a_l_export():
 
     contenu = 'Voici les infos demandées.\n\n```questions\n{"questions": []}\n```\n\nJ\'ai préparé le classeur.'
     assert questions_en_texte(contenu) == "Voici les infos demandées.\n\nJ'ai préparé le classeur."
+
+
+async def test_reprise_apres_recherche_ne_colle_pas_le_texte_d_apres_un_outil(client, monkeypatch):
+    """Camille (« PowerPoint.J'ai lancé ») : même jonction dans la reprise après une recherche confirmée."""
+    from unittest.mock import AsyncMock
+
+    from app.routers import chat
+    from app.services.llm import StreamEvent, ToolCall
+    from app.services.tool_confirmations import register_pending
+
+    from tests.test_091_reprise_apres_recherche import FIL, MESSAGES_DIFFERES, ModeleScenarise, _brancher, _fil
+
+    await _fil(client)
+    lecture = ToolCall(id="lec000001", name="read_contact", arguments={"name": "Ferme Boa Vista"})
+    modele = ModeleScenarise([
+        [StreamEvent(type="text", content="Je relis la fiche du contact."),
+         StreamEvent(type="tool_call", tool_call=lecture), StreamEvent(type="done", stop_reason="tool_calls")],
+        [StreamEvent(type="text", content="J'ai lancé la préparation."), StreamEvent(type="done", stop_reason="end_turn")],
+    ])
+    _brancher(monkeypatch, modele)
+    monkeypatch.setattr(chat, "_perimetre_de_conversation", AsyncMock(return_value=("global", None)))
+    monkeypatch.setattr(chat, "execute_memory_tool", AsyncMock(return_value='{"found": false}'))
+    cid = register_pending("web_search", {
+        "query": "cheptel Brésil", "_provenance_documents": "sans_document",
+        "_web_messages": MESSAGES_DIFFERES, "_outils_du_tour": ["read_contact", "generate_document"],
+    }, FIL)
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["result"] == "Je relis la fiche du contact.\n\nJ'ai lancé la préparation."
