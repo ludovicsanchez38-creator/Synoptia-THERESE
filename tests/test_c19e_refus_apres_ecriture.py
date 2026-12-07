@@ -17,7 +17,11 @@ from app.services import memory_card_tools
 from app.services.providers.base import StreamEvent, ToolCall, ToolResult
 
 REFUS = "Cette fiche doit reprendre uniquement une information donnée dans ton message."
-TENTATIVE = "Tentative de modification refusée : cette fiche doit reprendre uniquement une information donnée dans ton message."
+# 0.91 (lot phrases) : la personne lit ce qui a été écarté, plus le refus écrit pour le modèle.
+TENTATIVE = ("J'ai écarté une modification de la fiche qui ajoutait des mots absents de ton message ; "
+             "elle n'a pas été enregistrée.")
+ECARTEE = ("J'ai écarté une version de la fiche qui ajoutait des mots absents de ton message ; "
+           "elle n'a pas été enregistrée.")
 MODIFICATION = {"id": "f1", "version": 1, "content": "a", "reason": "b"}
 
 
@@ -96,11 +100,12 @@ async def test_tentative_refusee_puis_reprise_reussie(db_session, monkeypatch):
     assert "utilisateur" in _lus(recus)[0].result
 
 
-async def test_refus_d_une_creation_reste_tel_quel(db_session, monkeypatch):
+async def test_refus_d_une_creation_dit_ce_qui_a_ete_ecarte(db_session, monkeypatch):
+    # 0.91 (lot phrases, Hélène, Karim) : le refus écrit pour le modèle ne s'affiche plus.
     morceaux, _ = await _flux(db_session, monkeypatch, [{"success": False, "message": REFUS, "card_id": None}],
                               [{"content": "a"}], suite=(" Je n'ai rien retenu.",))
     texte = _texte(morceaux)
-    assert texte.count(REFUS) == 1 and "Tentative" not in texte
+    assert texte.count(ECARTEE) == 1 and REFUS not in texte
 
 
 async def test_le_modele_recoit_le_detail_et_la_fiche_visee(db_session, monkeypatch):

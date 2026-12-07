@@ -6,9 +6,13 @@ from app.models.entities import Message
 from app.services.memory_card_context import documents_autorises
 from app.services.providers.base import Message as LLMMessage
 
+# 0.91 (lot phrases) : la garde reste entière (filtrer_historique), seule la
+# phrase lue par l'utilisateur change. L'ancienne parlait au développeur
+# (« contexte transmis », « provenance documentaire ») ; une gérante n'en
+# tirait rien. Celle-ci dit ce qui manque à THÉRÈSE et pourquoi.
 AVIS_HISTORIQUE = (
-    "Certains messages de ton historique ont été retirés du contexte transmis, "
-    "car leur provenance documentaire est connue ou incertaine et ton accord documents manque."
+    "Je n'ai pas relu une partie de cette conversation : elle peut contenir des extraits "
+    "de tes documents, et tu n'as pas autorisé leur envoi à ce service d'IA."
 )
 
 

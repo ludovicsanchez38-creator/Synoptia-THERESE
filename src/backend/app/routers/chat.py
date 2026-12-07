@@ -4441,6 +4441,34 @@ def _mention_agenda_sans_lecture(message: str, reponse: str) -> str:
 _ATTENTE_CONFIRMATION = "en attente de confirmation utilisateur"
 
 
+# 0.91 (lot phrases, Hélène, Nadia, Karim) : ces refus de la garde mémoire
+# sont écrits pour le modèle, qui reprend souvent la fiche et réussit.
+# Affichés tels quels en tête de réponse, ils sonnaient comme un reproche à
+# la personne. Ce qu'elle lit dit ce qui a été écarté, vrai que la reprise
+# réussisse ou non ; le refus lui-même ne change pas.
+_REFUS_FICHE_ECRAN = {
+    "Cette fiche doit reprendre uniquement une information donnée dans ton message.":
+        "J'ai écarté {objet} qui ajoutait des mots absents de ton message ; "
+        "elle n'a pas été enregistrée.",
+    "Une source utilisateur vérifiable est nécessaire.":
+        "J'ai écarté {objet} : je ne retrouvais pas ton message dans cette conversation. "
+        "Elle n'a pas été enregistrée.",
+    "Les métadonnées de la fiche sont réservées au serveur.":
+        "J'ai écarté {objet} qui était mal formée ; elle n'a pas été enregistrée.",
+    "Les champs de la fiche doivent être du texte.":
+        "J'ai écarté {objet} qui était mal formée ; elle n'a pas été enregistrée.",
+    "Cette fiche est invalide. Aucune fiche écrite.":
+        "J'ai écarté {objet} qui était mal formée ; elle n'a pas été enregistrée.",
+}
+
+
+def _refus_de_fiche_pour_l_ecran(message: str, modification: bool) -> str | None:
+    modele = _REFUS_FICHE_ECRAN.get(message)
+    if modele is None:
+        return None
+    return modele.format(objet="une modification de la fiche" if modification else "une version de la fiche")
+
+
 def _fallback_from_tool_outcomes(
     tool_outcomes: list[tuple[str, str, bool]],
 ) -> str | None:
@@ -4528,11 +4556,26 @@ def _messages_recherche_partielle(nom: str, resultat: str) -> list[str]:
         )
     contenu_non_consulte = valeur.get("contenu_non_consulte")
     if contenu_non_consulte:
-        messages.append(
-            contenu_non_consulte if isinstance(contenu_non_consulte, str)
-            else "Le contenu des fichiers n'a pas pu être consulté."
-        )
+        messages.append(_contenu_non_consulte_pour_l_ecran(contenu_non_consulte))
     return messages
+
+
+# 0.91 (lot phrases) : le retour de search_files garde sa consigne pour le
+# modèle (accord « documents », « Autoriser et envoyer ») ; la personne lit
+# ce que THÉRÈSE a fait et ce qu'elle peut faire, en mots de tous les jours.
+_ECRAN_CONTENU_NON_CONSULTE = (
+    "J'ai cherché dans le nom de tes fichiers, pas dans leur contenu : "
+    "pour que je lise un fichier, joins-le à la conversation."
+)
+_ECRAN_INDEX_INDISPONIBLE = (
+    "Je n'ai pas pu chercher dans le contenu de tes fichiers pour l'instant, seulement dans leur nom."
+)
+
+
+def _contenu_non_consulte_pour_l_ecran(valeur: Any) -> str:
+    if isinstance(valeur, str) and valeur.startswith("Le contenu des fichiers n'a pas été consulté"):
+        return _ECRAN_CONTENU_NON_CONSULTE
+    return _ECRAN_INDEX_INDISPONIBLE
 
 
 def _recherche_partielle_sans_documents(nom: str, resultat: str) -> bool:
@@ -4767,6 +4810,13 @@ async def _execute_tools_and_continue(
                         pending_arguments["_compte_ecran"] = destination["account_id"]
                 except Exception:
                     logger.debug("Expéditeur illisible pour la carte")
+            if (outil_base in ("create_invoice", "create_task") and session is not None
+                    and isinstance(pending_arguments.get("contact_id"), str)):
+                # 0.91 (lot phrases, Hélène) : la carte montrait l'identifiant
+                # du client. Le nom, lu dans le carnet local, ne sert qu'à l'écran.
+                contact_carte = await session.get(Contact, pending_arguments["contact_id"])
+                if contact_carte is not None:
+                    pending_arguments["_contact_ecran"] = contact_carte.display_name
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
@@ -4916,7 +4966,13 @@ async def _execute_tools_and_continue(
             if not resultat_fiche['success'] and resultat_fiche['message'] not in refus_fiches_affiches:
                 refus_fiches_affiches.add(resultat_fiche['message'])
                 affiche = resultat_fiche['message']
-                if isinstance(tc.arguments.get('id'), str):
+                pour_l_ecran = _refus_de_fiche_pour_l_ecran(affiche, isinstance(tc.arguments.get('id'), str))
+                if pour_l_ecran is not None:
+                    # 0.91 (lot phrases) : le modèle garde le refus et son
+                    # détail ; la personne lit ce que THÉRÈSE a écarté.
+                    affiche = pour_l_ecran
+                    refus_fiches_affiches.add(affiche)
+                elif isinstance(tc.arguments.get('id'), str):
                     # B-1115 : le modèle reprend souvent la modification refusée et
                     # réussit. Annoncé comme une tentative, le refus reste affiché
                     # tout de suite (rien ne se perd) sans contredire la réussite
@@ -5075,6 +5131,12 @@ async def _execute_tools_and_continue(
     # BUG-124 : mémoriser les résultats d'outils pour l'appelant, comme filet si
     # le modèle enchaîne des outils sans jamais produire de texte final.
     resultat_precedent_exploitable = any(_resultat_exploitable(*r) for r in tool_outcomes)
+    # 0.91 (lot phrases, Hélène) : une limite de recherche déjà dite dans
+    # cette réponse ne se répète pas au tour d'outils suivant.
+    limites_deja_dites = {
+        message for nom, resultat, erreur in tool_outcomes if not erreur
+        for message in _messages_recherche_partielle(nom, resultat)
+    }
     tool_outcomes.extend(exec_records)
 
     # Résumé DÉTERMINISTE de ce qui a réellement été créé (indépendant de la prose du LLM)
@@ -5105,10 +5167,11 @@ async def _execute_tools_and_continue(
         message for nom, resultat, erreur in exec_records if not erreur
         for message in _messages_recherche_partielle(nom, resultat)
     ]
-    if limites:
+    limites_nouvelles = [m for m in dict.fromkeys(limites) if m not in limites_deja_dites]
+    if limites_nouvelles:
         yield "data: " + json.dumps(
             StreamChunk(
-                type="text", content="\n".join(dict.fromkeys(limites)) + "\n\n",
+                type="text", content="\n".join(limites_nouvelles) + "\n\n",
                 conversation_id=conversation_id,
             ).model_dump() | {"limite_recherche": True},
             ensure_ascii=False,
@@ -5713,6 +5776,31 @@ async def confirm_tool(
     return dict(json.loads(await _proteger_le_geste(geste())))
 
 
+#: Reçus fixes des créations natives confirmées, écrits dans le fil.
+_RECUS_DE_CREATION: dict[str, str] = {
+    "create_contact": "Contact créé.",
+    "create_project": "Projet créé.",
+    "create_task": "Tâche créée.",
+    "create_invoice": "Brouillon créé dans Devis et factures.",
+}
+
+
+def _recu_de_creation(tool_name: str, resultat: Any, arguments: dict[str, Any], ecran: str) -> str | None:
+    """Le reçu d'une création réussie à garder dans le fil, sinon None."""
+    if tool_name not in _RECUS_DE_CREATION:
+        return None
+    try:
+        donnees = json.loads(resultat) if isinstance(resultat, str) else resultat
+    except (ValueError, TypeError):
+        return None
+    if (not isinstance(donnees, dict) or donnees.get("success") is not True
+            or donnees.get("error") or donnees.get("already_existed")):
+        return None
+    if arguments.get("_provenance_documents") == "sans_document" and ecran:
+        return ecran
+    return _RECUS_DE_CREATION[tool_name]
+
+
 async def _executer_action_confirmee(
     tool_name: str, arguments: dict[str, Any], conversation_id: str | None,
     session: AsyncSession, trace_id: str,
@@ -5853,6 +5941,15 @@ async def _executer_action_confirmee(
     if cartes_suivantes:
         # 0.91 : les actions préparées pendant la reprise, une carte chacune.
         payload["confirmations"] = cartes_suivantes
+    if conversation_id is not None and (texte_recu := _recu_de_creation(tool_name, result, arguments, payload["result"])):
+        # 0.91 (lot phrases, Nadia) : le reçu d'une création confirmée n'était
+        # que dans l'interface. Au tour suivant, le modèle relisait sa
+        # proposition sans sa suite et reproposait la tâche déjà créée. Le
+        # reçu rejoint le fil, comme celui d'un dossier ; il ne porte un nom
+        # que si les arguments de la carte étaient sans document.
+        recu = Message(conversation_id=conversation_id, role="assistant", content=texte_recu)
+        if await _ecrire_reponse(session, recu, False):
+            payload["message_id"] = recu.id
     if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):
         suite = _confirmation_tache_apres_contact(tache, result, conversation_id)
         if suite is not None:
