@@ -124,5 +124,6 @@ async def test_pas_de_carte_pour_un_contact_deja_cree(monkeypatch, existe):
         assert cartes == []
         recu = json.loads(llm.received_tool_results[0].result)
         assert recu["already_existed"] is True and recu["contact_id"] == "baecb114"
+        assert "sans annoncer de carte" in recu["message"]
     else:
         assert len(cartes) == 1 and cartes[0]["confirmation"]["tool_name"] == "create_contact"

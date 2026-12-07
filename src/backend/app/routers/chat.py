@@ -4743,6 +4743,15 @@ async def _execute_tools_and_continue(
             if tc.name == "create_contact" and (
                 deja := await _contact_deja_present(session, tc.arguments, conversation_id)
             ):
+                # Banc du lot : sans cette phrase, le modèle annonçait « une
+                # carte de mise à jour est proposée » alors qu'aucune n'existait.
+                recu = json.loads(deja)
+                recu["message"] += (
+                    " Aucune carte n'est affichée et rien n'attend de validation : dis à "
+                    "l'utilisateur que ce contact existe déjà, sans annoncer de carte ni de mise à jour."
+                )
+                deja = json.dumps(recu, ensure_ascii=False)
+                logger.info("create_contact : contact déjà présent, aucune carte proposée")
                 tool_results.append(ToolResult(tool_call_id=tc.id, result=deja, is_error=False))
                 exec_records.append((tc.name, deja, False))
                 continue
