@@ -2445,6 +2445,7 @@ async def send_message(
             detection_message=detection_message,
             email_account_id=request.email_account_id,
             calendar_id=request.calendar_id,
+            repertoire_ouvert=request.repertoire_ouvert,
             include_memory=request.include_memory,
             memory_card_grants=request.memory_card_grants,
             memory_card_purpose=request.memory_card_purpose,
@@ -2776,6 +2777,7 @@ async def _stream_response(
     detection_message: str | None = None,
     email_account_id: str | None = None,
     calendar_id: str | None = None,
+    repertoire_ouvert: str | None = None,
     include_memory: bool = True,
     memory_card_grants: list[str] | None = None,
     memory_card_purpose: str = "llm",
@@ -2869,6 +2871,7 @@ async def _stream_response(
         contexte=contexte_execution,
         email_account_id=email_account_id,
         calendar_id=calendar_id,
+        repertoire_ouvert=repertoire_ouvert,
         include_memory=include_memory,
         memory_card_grants=memory_card_grants, memory_card_purpose=memory_card_purpose,
         source_message_id=source_message_id,
@@ -3099,6 +3102,33 @@ def _phrase_du_connecteur_fichiers(
     return None
 
 
+def _note_du_volet_fichiers(repertoire_ouvert: str | None, dossier_connecteur: str) -> str:
+    """Point 17 quinquies (0.91) : « crée un dossier dans ce répertoire »
+    échouait parce que le modèle ignorait quel dossier le volet Fichiers
+    montrait (/Users/synoptia) et que le connecteur n'atteint que son dossier
+    d'installation. Le chemin vient de l'écran : un chemin relatif, trop long
+    ou porteur d'un saut de ligne n'entre pas dans la consigne."""
+    if (
+        not isinstance(repertoire_ouvert, str)
+        or not repertoire_ouvert
+        or len(repertoire_ouvert) > 4096
+        or any(ord(c) < 32 or ord(c) == 127 for c in repertoire_ouvert)
+    ):
+        return ""
+    ouvert = Path(repertoire_ouvert)
+    if not ouvert.is_absolute():
+        return ""
+    note = (f"\n\nDossier ouvert dans le volet Fichiers de l’utilisateur : {ouvert}. "
+            "« Ce répertoire », « ce dossier » ou « ici » désignent ce dossier.")
+    if ouvert == Path(dossier_connecteur) or ouvert.is_relative_to(dossier_connecteur):
+        return note
+    return note + (
+        f" Le connecteur Fichiers n’a accès qu’à {dossier_connecteur} : ce dossier est hors de sa portée. "
+        "N’appelle pas ses outils pour y écrire. Dis-le en une phrase, sans sortie technique, et propose "
+        "de créer le dossier sur le bureau ou dans les documents (« crée un dossier Projets sur mon bureau »)."
+    )
+
+
 async def _ecrire_reponse(
     session: AsyncSession, message: Message, contient_documents: bool | None = None
 ) -> bool:
@@ -3228,6 +3258,7 @@ async def _do_stream_response(
     contexte: ContexteExecution | None = None,
     email_account_id: str | None = None,
     calendar_id: str | None = None,
+    repertoire_ouvert: str | None = None,
     include_memory: bool = True,
     memory_card_grants: list[str] | None = None,
     memory_card_purpose: str = "llm",
@@ -3590,6 +3621,15 @@ async def _do_stream_response(
         from app.services.tool_capabilities import capacites_outils
         tool_names = [t.get("function", {}).get("name", "") for t in tools if t.get("type") == "function"]
         context.system_prompt += capacites_outils(tool_names)
+        if repertoire_ouvert:
+            service_mcp = get_mcp_service()
+            dossier_connecteur = next(
+                (d for nom in tool_names if "__" in nom
+                 if (d := _dossier_du_connecteur_fichiers(service_mcp, nom))),
+                None,
+            )
+            if dossier_connecteur:
+                context.system_prompt += _note_du_volet_fichiers(repertoire_ouvert, dossier_connecteur)
 
     noms_offerts = {t.get("function", {}).get("name", "") for t in tools}
     tableur_demande = (
