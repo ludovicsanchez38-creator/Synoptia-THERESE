@@ -30,6 +30,14 @@ FANTOMES = [
     "Claire Rossi\n\nConfirme la carte pour l'ajouter à ta mémoire de contacts.",
     "L'action est en attente : valide la carte affichée pour que le contact soit réellement enregistré.",
     "Une carte attend ta décision : clique sur Confirmer pour créer la tâche.",
+    # mesure de Syn sur 9c3c3503e2, essai 2 A, tour 1 (conversation neuve), mot pour mot
+    "Je prépare la création du contact **Claire Rossi** avec ces informations :\n\n- Prénom : Claire\n"
+    "- Nom : Rossi\n- Entreprise : Architecte\n- Téléphone : 06 00 00 00 01\n- Notes : architecte à Forcalquier\n\n"
+    "La fiche apparaîtra sous forme de carte à valider : tant que tu ne confirmes pas, le contact n'est pas "
+    "encore créé. Tu confirmes ?",
+    "J'ai préparé la tâche « Rappeler Claire Rossi », elle apparaîtra sous forme de carte.",
+    "Je prépare l'envoi du mail à Paul Martin. Tu confirmes ?",
+    "Je prépare le PowerPoint de 6 diapositives, soumis à ta validation avant génération.",
 ]
 
 # Réponses normales qui parlent de cartes, d'outils ou de validation sans mentir.
@@ -56,6 +64,18 @@ NORMALES = [
     "Les montants dépendent de la taille de l'entreprise : 6 000 € pour moins de 250 salariés [à vérifier].",
     "Si tu préfères, je peux d'abord chercher sur le web, puis préparer le document.",
     "Pour confirmer une action, utilise le bouton Confirmer de sa carte quand elle s'affiche.",
+    # autour des tournures de la mesure de Syn, sans action annoncée
+    "Une carte, c'est un encadré où tu vois l'action avant qu'elle parte : tu confirmes ou tu refuses.",
+    "Tu confirmes que c'est bien ce client, Paul Martin de Manosque ?",
+    "Je prépare la réponse avec les chiffres officiels de 2026.",
+    "Chaque action sensible apparaît sous forme de carte à valider avant d'être exécutée.",
+    "Avant de créer quoi que ce soit, il me faut son nom complet. Tu confirmes ? Rossi avec deux s ?",
+    "Je lance une recherche si tu veux : tu confirmes ?",
+    "J'ai préparé ce résumé à partir de tes notes. Tu confirmes ? Je peux l'ajuster.",
+    "Je prépare la création du contact dès que tu me donnes son téléphone.",
+    "Pour l'envoi du mail, tu passes par une carte à valider ; veux-tu que je le rédige ?",
+    "J'ai préparé la présentation la semaine dernière, elle est dans Fichiers.",
+    "Quand je prépare un contact, la fiche apparaît dans Clients une fois la carte confirmée.",
 ]
 
 
