@@ -309,6 +309,28 @@ def reste_des_phases_heritees(conn: Any) -> bool:
     )
 
 
+def reporter_les_modeles_retires(conn: Any) -> int:
+    """0.91 : la préférence qui vise un modèle retiré passe sur son remplaçant.
+
+    Seule la ligne `llm_model` change : fournisseur et effort restent ceux que
+    l'utilisateur a choisis. Idempotente (la clause WHERE ne trouve plus rien
+    au deuxième démarrage). Rend le nombre de préférences reportées.
+    """
+    from app.services.modeles_catalogue import MODELES_RETIRES
+
+    if not MODELES_RETIRES or not _table_presente(conn, "preferences"):
+        return 0
+    reportees = 0
+    for retire, remplacant in MODELES_RETIRES.items():
+        curseur = conn.execute(
+            "UPDATE preferences SET value = ? WHERE key = 'llm_model' AND value = ?",
+            (remplacant, retire),
+        )
+        reportees += int(curseur.rowcount or 0)
+    conn.commit()
+    return reportees
+
+
 def migrer_les_phases_de_prestation(conn: Any) -> int:
     """P-132 : réécrit les phases héritées en étapes du pipeline. Idempotente.
 
@@ -505,6 +527,10 @@ def apply_adhoc_migrations(db_path) -> None:
                 "ON prestations(statut_financement)"
             )
         conn.commit()
+        # 0.91 : un modèle retiré par son fournisseur ne bloque personne.
+        reportees = reporter_les_modeles_retires(conn)
+        if reportees:
+            logger.info("Migration auto : modèle retiré remplacé par le défaut du fournisseur")
         # P-132 : les prestations parlent la langue du pipeline.
         reecrites = migrer_les_phases_de_prestation(conn)
         if reecrites:
