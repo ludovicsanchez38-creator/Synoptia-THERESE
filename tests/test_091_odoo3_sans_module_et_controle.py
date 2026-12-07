@@ -281,7 +281,7 @@ async def _demarrer(tmp_path, monkeypatch, args_en_plus, mode):
         etat = service.servers[serveur.id].to_dict()
     finally:
         await service.shutdown()
-    appels = [json.loads(ligne) for ligne in journal.read_text().splitlines()] if journal.exists() else []
+    appels = [json.loads(ligne) for ligne in journal.read_text(encoding="utf-8").splitlines()] if journal.exists() else []
     return demarre, etat, appels
 
 
