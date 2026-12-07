@@ -56,6 +56,23 @@ def test_carte_consommee_n_est_plus_rendue():
     assert cartes_du_fil("fil-a") == []
 
 
+def test_carte_reprise_garde_le_nom_du_client():
+    """Intégration 0.91 (lots cartes et phrases) : la carte d'une tâche liée à un
+    client montre son nom (`_contact_ecran`, lot phrases) ; reprise après un
+    rechargement (lot cartes), elle le montre encore. Les autres clés internes
+    restent dans le moteur."""
+    from app.services.tool_confirmations import _pending, cartes_du_fil, register_pending
+
+    _pending.clear()
+    register_pending("create_task", {
+        "title": "Rappeler", "contact_id": "c-42", "_contact_ecran": "Hélène Martin",
+        "_provenance_documents": "sans_document", "_web_messages": [{"role": "user", "content": "x"}],
+    }, "fil-a")
+    assert cartes_du_fil("fil-a")[0]["arguments"] == {
+        "title": "Rappeler", "contact_id": "c-42", "_contact_ecran": "Hélène Martin",
+    }
+
+
 @pytest.mark.asyncio
 async def test_route_des_cartes_en_attente(client):
     from app.services.tool_confirmations import _pending, register_pending

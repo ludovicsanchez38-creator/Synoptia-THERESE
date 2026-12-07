@@ -162,8 +162,10 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
         return {cle: arguments[cle] for cle in ("chemin", "nom") if cle in arguments}
     publics = getattr(arguments, "publics", None)
     source = publics if isinstance(publics, dict) else arguments
+    # `_contact_ecran` (lot phrases) : le nom du client que la carte en direct
+    # montre déjà ; sans lui, la carte reprise disait « un contact de ton carnet ».
     carte = {cle: deepcopy(valeur) for cle, valeur in source.items()
-             if not cle.startswith("_") or cle == "_confirmation_destination"}
+             if not cle.startswith("_") or cle in ("_confirmation_destination", "_contact_ecran")}
     if isinstance(carte.get("recherches"), list):
         carte["recherches"] = [
             {cle: valeur for cle, valeur in recherche.items() if not str(cle).startswith("_")}
