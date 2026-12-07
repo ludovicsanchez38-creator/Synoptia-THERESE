@@ -111,6 +111,9 @@ class MCPServerResponse(BaseModel):
     status: str
     tools: list[dict]
     error: str | None
+    # Lot odoo3 : phrase lisible d'un refus connu, utilisateur lu au contrôle.
+    aide: str | None = None
+    connecte_en_tant_que: str | None = None
     created_at: str
 
     @field_validator("env")

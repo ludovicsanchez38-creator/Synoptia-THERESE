@@ -538,20 +538,22 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
     await doInstallPreset(preset.id, {});
   }
 
-  async function handleEnvVarSubmit(envVars: Record<string, string>) {
+  async function handleEnvVarSubmit(envVars: Record<string, string>, variante?: string) {
     if (!presetToConfig) return;
     setPresetToConfig(null);
-    await doInstallPreset(presetToConfig.id, envVars);
+    await doInstallPreset(presetToConfig.id, envVars, variante);
   }
 
-  async function doInstallPreset(presetId: string, envVars: Record<string, string>) {
+  async function doInstallPreset(presetId: string, envVars: Record<string, string>, variante?: string) {
     if (demandesInstallation.current.has(presetId)) return;
     demandesInstallation.current.add(presetId);
     setInstallationsEnCours(new Set(demandesInstallation.current));
 
     try {
       // Install preset
-      const installed = await api.installMCPPreset(presetId, envVars);
+      const installed = variante
+        ? await api.installMCPPreset(presetId, envVars, variante)
+        : await api.installMCPPreset(presetId, envVars);
       // Repartir du catalogue avant que la carte installée devienne inactive.
       if (document.activeElement?.getAttribute('data-preset-installation') === presetId) {
         catalogueRef.current?.focus();
@@ -565,7 +567,8 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
       if (installed.status === 'error') {
         // Lot odoo2 : une phrase qui dit quoi vérifier quand le préréglage en
         // a une ; la trace reste dans la fiche du connecteur, repliée.
-        const aide = presets.find((p) => p.id === presetId)?.aide_demarrage;
+        // Lot odoo3 : la phrase du moteur (refus connu traduit) passe d'abord.
+        const aide = installed.aide ?? presets.find((p) => p.id === presetId)?.aide_demarrage;
         onError(aide ?? installed.name + ' installé mais erreur au démarrage : ' + (installed.error || 'Consulte les détails du connecteur, puis réessaie de le démarrer.'));
       } else if (installed.status !== 'running') {
         // Auto-start seulement si pas deja running (le backend demarre deja)
@@ -828,6 +831,8 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
                       {etat !== null && id === 'fichiers' ? <AccesFichiers serveur={server} /> : (
                         <p className="text-xs text-text-muted">
                           {etat === null ? 'Accès à vérifier'
+                            // Lot odoo3 : l'utilisateur lu au contrôle de connexion d'Odoo.
+                            : etat === 'running' && server.connecte_en_tant_que ? `Connecté en tant que ${server.connecte_en_tant_que}`
                             : etat === 'running' ? 'Droits à vérifier dans le service d’origine' : 'Accès indisponible'}
                         </p>
                       )}
@@ -884,9 +889,9 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
                         {etat === 'error' && server.error && (
                           <div className="flex items-center gap-2 px-3 py-2 bg-[var(--color-error-tint)] border border-error/40 rounded-md">
                             <AlertCircle className="w-4 h-4 text-error shrink-0" />
-                            {entree?.aide_demarrage ? (
+                            {(server.aide ?? entree?.aide_demarrage) ? (
                               <div className="min-w-0 space-y-1 text-xs text-error">
-                                <p>{entree.aide_demarrage}</p>
+                                <p>{server.aide ?? entree?.aide_demarrage}</p>
                                 <details>
                                   <summary className="cursor-pointer">Détail technique</summary>
                                   <p className="[overflow-wrap:anywhere]">{server.error}</p>
