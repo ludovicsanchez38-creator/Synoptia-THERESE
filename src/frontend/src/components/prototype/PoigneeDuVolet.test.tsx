@@ -16,6 +16,7 @@ import {
   VARIABLE_LARGEUR_DU_VOLET,
 } from '../../lib/largeurDuVolet';
 import { PoigneeDuVolet } from './PoigneeDuVolet';
+import { EnTeteDuVolet } from './VoletDeVue';
 import { classeDuCadre } from './surfacesDeLaCoque';
 
 function rect(largeur: number): DOMRect {
@@ -142,5 +143,36 @@ describe('la poignée du volet', () => {
     localStorage.setItem(CLE_LARGEUR_DU_VOLET, '640');
     monterDansUnVolet();
     expect(variable()).toBe('640px');
+  });
+});
+
+describe('l’en-tête du volet porte la poignée', () => {
+  const monter = (agrandi: boolean, pleinePage: boolean) =>
+    render(
+      <aside className={classeDuCadre(agrandi || pleinePage)}>
+        <EnTeteDuVolet vue="email" titreId="t" agrandi={agrandi} pleinePage={pleinePage} onBasculerAgrandi={() => {}} onFermer={() => {}} />
+      </aside>,
+    );
+
+  it('à côté de la conversation, la poignée est là', () => {
+    monter(false, false);
+    expect(screen.getByRole('separator', { name: /largeur du volet/i })).toBeInTheDocument();
+  });
+
+  it('agrandi, pas de poignée : le volet prend toute la largeur', () => {
+    monter(true, false);
+    expect(screen.queryByRole('separator', { name: /largeur du volet/i })).toBeNull();
+  });
+
+  it('en pleine page (fenêtre étroite), pas de poignée', () => {
+    monter(false, true);
+    expect(screen.queryByRole('separator', { name: /largeur du volet/i })).toBeNull();
+  });
+
+  it('la poignée vient après Fermer dans l’ordre de tabulation', () => {
+    monter(false, false);
+    const fermer = screen.getByRole('button', { name: /fermer mail/i });
+    const poignee = screen.getByRole('separator', { name: /largeur du volet/i });
+    expect(fermer.compareDocumentPosition(poignee) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
