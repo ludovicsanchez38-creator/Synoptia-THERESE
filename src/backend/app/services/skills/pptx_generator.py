@@ -116,6 +116,12 @@ def _titre_de_diapositive(ligne: str) -> str | None:
     return None
 
 
+def _niveau_de_diese(ligne: str) -> int:
+    """2 pour « ## Titre », 3 pour « ### Titre », 0 pour un titre en gras."""
+    trouve = re.match(r"\s*(#{1,6})\s", ligne)
+    return len(trouve.group(1)) if trouve else 0
+
+
 def _en_lots(titre: str, points: list[str]) -> list[dict[str, Any]]:
     """Une diapositive par titre, toutes ses puces (avant, `points[:6]` les
     jetait au-delà de six).
@@ -649,6 +655,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
 
             lines = block.split('\n')
             title = None
+            niveau_du_titre = 0
             points: list[str] = []
 
             for line in lines:
@@ -668,11 +675,23 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                     # dans le premier bloc d'un contenu découpé en `---` : le
                     # sous-titre de la couverture, pas une diapositive de plus.
                     points.append(titre_lu)
+                elif (
+                    titre_lu is not None
+                    and title
+                    and not points
+                    and niveau_du_titre >= 2
+                    and _niveau_de_diese(line) > niveau_du_titre
+                ):
+                    # Karim (Synthetic, 08/12) : « ## 6. Calendrier 2026 » puis
+                    # « ### Séquence indicative… » donnait une diapositive au
+                    # titre seul, sans corps. Le sous-titre ouvre le corps.
+                    points.append(f"**{titre_lu}**")
                 elif titre_lu is not None:
                     if title or points:
                         slides.extend(_en_lots(self._titre_ou_suite(title, slides), points))
                         points = []
                     title = titre_lu
+                    niveau_du_titre = _niveau_de_diese(line)
                 # Points
                 elif line.startswith('- ') or line.startswith('* '):
                     points.append(line[2:].strip().removeprefix("> "))
