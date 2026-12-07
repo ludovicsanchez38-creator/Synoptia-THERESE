@@ -108,6 +108,18 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
         return;
       }
 
+      // Point 15 (0.91) : Cmd+D - Décision, aussi depuis une zone de texte.
+      // B-1376 ignore les raccourcis dans un champ pour qu'une frappe ne
+      // change pas d'écran ; ⌘D n'en change pas (la Décision s'ouvre dans le
+      // volet de droite, la conversation et son texte restent en place) et
+      // Ctrl+4, même geste, marche déjà depuis un champ. Sans ⇧ seulement :
+      // ⌘⇧D (mode démo) garde la règle.
+      if (key === 'd' && !event.shiftKey) {
+        event.preventDefault();
+        handlers.onToggleBoardPanel?.();
+        return;
+      }
+
       // Skip other shortcuts when in inputs
       if (isInput) return;
 
@@ -164,13 +176,6 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
       if (key === 'b') {
         event.preventDefault();
         handlers.onToggleConversationSidebar?.();
-        return;
-      }
-
-      // Cmd+D - Toggle board panel
-      if (key === 'd' && !event.shiftKey) {
-        event.preventDefault();
-        handlers.onToggleBoardPanel?.();
         return;
       }
 

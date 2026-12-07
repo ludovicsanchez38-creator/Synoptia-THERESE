@@ -162,7 +162,8 @@ export function TodayDashboardCard({
 
   // Corps, par priorité (inchangée) : la liste gagne dès qu'elle n'est pas
   // vide ; sinon la messagerie absente ; sinon la panne ; sinon le vide.
-  const sansMessagerie = items.length === 0 && setup?.has_email === false && !modulesMasques.includes('email');
+  const messagerieAbsente = setup?.has_email === false && !modulesMasques.includes('email');
+  const sansMessagerie = items.length === 0 && messagerieAbsente;
   const videNonConstate = items.length === 0 && !sansMessagerie && sourcesEnPanne.length > 0;
   const nbRetards = items.filter((item) => item.urgent).length;
   const nonAffiches = donnees ? nombreNonAffiche(donnees) : 0;
@@ -337,6 +338,24 @@ export function TodayDashboardCard({
             >
               {libelleDuRepli(replies.length, retardsReplies)}
             </Button>
+          )}
+          {/* Point 14 (0.91) : la liste gagne le corps, mais l'invitation à
+              brancher la messagerie ne doit pas disparaître pour autant. Sans
+              elle, une seule tâche du jour retirait de l'accueil le seul
+              chemin vers « Brancher mes mails ». Ligne discrète, sous la
+              liste : « Commencer » reste le geste principal. */}
+          {messagerieAbsente && (
+            <div
+              data-testid="today-dashboard-invite-email"
+              className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5"
+            >
+              <span className="text-sm text-text-muted">
+                Sans boîte connectée, le brief ne voit pas les messages à traiter.
+              </span>
+              <Button variant="secondary" size="md" onClick={onSetupEmail}>
+                Brancher mes mails
+              </Button>
+            </div>
           )}
         </div>
       ) : sansMessagerie ? (
