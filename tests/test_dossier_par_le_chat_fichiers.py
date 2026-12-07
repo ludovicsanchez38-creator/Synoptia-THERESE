@@ -167,3 +167,10 @@ async def test_le_flux_transmet_le_dossier_ouvert(monkeypatch):
         pass
 
     assert recu.get("repertoire_ouvert") == "/Users/synoptia"
+
+
+def test_creation_avec_un_chemin_relatif_ne_dit_pas_dans_point():
+    phrase = chat_mod._phrase_du_connecteur_fichiers(
+        "fichiers__create_directory", {"path": "TEST THERESE"}, DOSSIER, reussi=True, erreur=None,
+    )
+    assert phrase == "Dossier « TEST THERESE » créé."

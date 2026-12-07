@@ -3098,6 +3098,8 @@ def _phrase_du_connecteur_fichiers(
     chemin = arguments.get("path")
     if outil == "create_directory" and isinstance(chemin, str) and chemin.strip():
         cible = Path(chemin)
+        if not cible.is_absolute():
+            return f"Dossier « {cible.name} » créé."
         return f"Dossier « {cible.name} » créé dans {cible.parent}."
     return None
 
