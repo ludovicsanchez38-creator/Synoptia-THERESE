@@ -4169,6 +4169,9 @@ async def _do_stream_response(
         finally:
             context.system_prompt = consigne_sauvee
         echec_relance: dict[str, bool] = {}
+        # Fil 3 (Bruno) : le séparateur se pose devant le premier morceau de la
+        # suite, pas devant chacun (texte haché en une quarantaine de lignes).
+        reprise_relance = True
         if appels_relance:
             async for evenement in _execute_tools_and_continue(
                 llm_service, mcp_service, context, texte_relance, appels_relance, tools,
@@ -4180,8 +4183,13 @@ async def _do_stream_response(
                     donnees = json.loads(evenement[6:].strip()) if evenement.startswith("data:") else {}
                 except json.JSONDecodeError:
                     donnees = {}
+                if donnees.get("type") in ("status", "tool_result"):
+                    reprise_relance = True
                 if donnees.get("type") == "text" and donnees.get("content"):
-                    contenu = ("\n\n" if not full_content.endswith("\n\n") else "") + donnees["content"]
+                    contenu = donnees["content"]
+                    if reprise_relance:
+                        reprise_relance = False
+                        contenu = ("\n\n" if not full_content.endswith("\n\n") else "") + contenu
                     full_content += contenu
                     evenement = "data: " + json.dumps(donnees | {"content": contenu}) + "\n\n"
                 yield evenement

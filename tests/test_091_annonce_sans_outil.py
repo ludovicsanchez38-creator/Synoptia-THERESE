@@ -226,3 +226,29 @@ def test_la_prose_d_un_tour_de_carte_est_relue_avec_son_appel_d_outil():
     # Une réponse sans carte est relue telle quelle.
     simple = Message(conversation_id="c", role="assistant", content=prose, extra_data=json.dumps({"avis": ["x"]}))
     assert chat._contenu_rejoue(simple) == prose
+
+
+# --- Fil 3 (Bruno, Mistral) : la suite d'une relance arrive en morceaux --------
+
+class _MistralEnMorceaux(_Mistral):
+    """Relance avec appel d'outil, puis une suite rendue en plusieurs morceaux."""
+
+    MORCEAUX = ["La carte ", "du **PowerPoint** ", "est prête :\n", "- 6 diapositives\n", "- confirme-la."]
+
+    async def continue_with_tool_results(self, *a, **k):
+        from app.services.providers.base import StreamEvent
+
+        for morceau in self.MORCEAUX:
+            yield StreamEvent(type="text", content=morceau)
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+
+@pytest.mark.asyncio
+async def test_la_suite_d_une_relance_n_est_pas_hachee(db_session):
+    modele = _MistralEnMorceaux(FANTOMES[0], "outil")
+    texte, cartes, sauve = await _jouer(db_session, "conv-annonce-morceaux", modele)
+    assert [c["tool_name"] for c in cartes] == ["generate_document"]
+    suite = "".join(_MistralEnMorceaux.MORCEAUX)
+    # Un seul séparateur, devant le premier morceau ; la suite recollée est celle du modèle.
+    assert texte == FANTOMES[0] + "\n\n" + suite
+    assert sauve[-1].content == texte
