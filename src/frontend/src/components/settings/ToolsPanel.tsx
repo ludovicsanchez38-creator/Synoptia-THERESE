@@ -563,7 +563,10 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
 
       // Verifier si le serveur a demarre correctement
       if (installed.status === 'error') {
-        onError(installed.name + ' installé mais erreur au démarrage : ' + (installed.error || 'Consulte les détails du connecteur, puis réessaie de le démarrer.'));
+        // Lot odoo2 : une phrase qui dit quoi vérifier quand le préréglage en
+        // a une ; la trace reste dans la fiche du connecteur, repliée.
+        const aide = presets.find((p) => p.id === presetId)?.aide_demarrage;
+        onError(aide ?? installed.name + ' installé mais erreur au démarrage : ' + (installed.error || 'Consulte les détails du connecteur, puis réessaie de le démarrer.'));
       } else if (installed.status !== 'running') {
         // Auto-start seulement si pas deja running (le backend demarre deja)
         try {
@@ -798,7 +801,7 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
                   : 'Aucun connecteur Fichiers identifié. Retrouve-le dans le catalogue.'}
               </p>
             )}
-            {groupe.map(({ serveur: server, etat }) => (
+            {groupe.map(({ serveur: server, etat, preset: entree }) => (
               <div
                 key={server.id}
                 className="bg-background/40 rounded-md border border-border/30 overflow-hidden"
@@ -881,7 +884,17 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
                         {etat === 'error' && server.error && (
                           <div className="flex items-center gap-2 px-3 py-2 bg-[var(--color-error-tint)] border border-error/40 rounded-md">
                             <AlertCircle className="w-4 h-4 text-error shrink-0" />
-                            <span className="text-xs text-error">{server.error}</span>
+                            {entree?.aide_demarrage ? (
+                              <div className="min-w-0 space-y-1 text-xs text-error">
+                                <p>{entree.aide_demarrage}</p>
+                                <details>
+                                  <summary className="cursor-pointer">Détail technique</summary>
+                                  <p className="[overflow-wrap:anywhere]">{server.error}</p>
+                                </details>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-error">{server.error}</span>
+                            )}
                           </div>
                         )}
 

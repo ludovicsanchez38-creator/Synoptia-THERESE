@@ -49,6 +49,10 @@ export interface MCPPreset {
   command: string;
   args: string[];
   env_required?: string[];
+  /** Ce qu'il faut côté service avant de saisir les réglages (Odoo : module « MCP Server »). */
+  prerequis?: string;
+  /** Ce qu'il faut vérifier quand le connecteur ne démarre pas, à la place de la trace technique. */
+  aide_demarrage?: string;
   installed: boolean;
 }
 

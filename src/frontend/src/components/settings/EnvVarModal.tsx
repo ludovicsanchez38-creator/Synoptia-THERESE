@@ -13,6 +13,7 @@ interface PresetMCP {
   env_required?: string[];
   risk_level?: string;
   risk_warning?: string;
+  prerequis?: string;
 }
 
 interface EnvVarModalProps {
@@ -93,7 +94,8 @@ export function EnvVarModal({ preset, onSubmit, onCancel }: EnvVarModalProps) {
         <div className="flex items-start gap-3 p-3 bg-accent-cyan/10 border border-accent-cyan/20 rounded-md mb-6">
           <AlertCircle className="w-5 h-5 text-accent-cyan-ink shrink-0 mt-0.5" />
           <div className="text-sm text-text-muted">
-            <p>Ce serveur nécessite des clés API pour fonctionner.</p>
+            {/* Lot odoo2 : ce qu'il faut côté service, lu avant de coller la clé. */}
+            <p>{preset.prerequis ?? 'Ce serveur nécessite des clés API pour fonctionner.'}</p>
             <p className="mt-1">Tes clés seront chiffrées et stockées localement.</p>
           </div>
         </div>

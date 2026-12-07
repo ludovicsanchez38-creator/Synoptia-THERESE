@@ -431,14 +431,36 @@ PRESET_SERVERS = [
         "category": "crm",
         "url": "https://www.odoo.com",
         "risk_level": "high",
+        # Lot odoo2 : texte et prérequis lus dans le README de mcp-server-odoo
+        # 0.9.0 (outils `delete_record`, `read_attachment`, `upload_attachment` ;
+        # « Setting up Odoo » ; « Troubleshooting »).
         "risk_warning": (
-            "Peut lire et modifier les données de ton Odoo (clients, devis, factures, stocks), "
-            "avec les droits de l'utilisateur à qui appartient la clé API. "
+            "Peut lire, créer, modifier et supprimer des données de ton Odoo "
+            "(clients, devis, factures, stocks), pièces jointes comprises, dans la "
+            "limite de ce que le module MCP Server autorise et des droits de "
+            "l'utilisateur à qui appartient la clé API. "
             "THÉRÈSE te demandera ton accord avant chaque appel."
         ),
+        "prerequis": (
+            "Avant de coller ta clé : ton Odoo (version 16 ou plus) doit avoir le module "
+            "« MCP Server » installé, les données à partager activées dans ses réglages "
+            "(rubrique MCP Server), et l'utilisateur de la clé dans le groupe « MCP User ». "
+            "Ton administrateur Odoo peut le vérifier."
+        ),
+        "aide_demarrage": (
+            "THÉRÈSE n'a pas pu ouvrir ton Odoo. Vérifie avec ton administrateur que le "
+            "module « MCP Server » est installé et que l'utilisateur de la clé est dans le "
+            "groupe « MCP User », puis le nom de la base et la clé (sur Odoo 20, la clé "
+            "doit avoir la portée « rpc »)."
+        ),
         "command": "uvx",
-        "args": ["mcp-server-odoo"],
+        # Version épinglée comme les préréglages npx : lue sur PyPI, essayée
+        # par `uvx mcp-server-odoo==0.9.0 --version` (« odoo-mcp-server v0.9.0 »).
+        "args": ["mcp-server-odoo==0.9.0"],
         # L'ordre du mail au client : l'adresse, le nom de la base, la clé.
+        # ODOO_DB reste requis : le README le dit facultatif (détecté seul),
+        # mais requis dès que la liste des bases est fermée ; le rendre
+        # facultatif demanderait un champ facultatif dans la fenêtre.
         "env_required": ["ODOO_URL", "ODOO_DB", "ODOO_API_KEY"],
         # Réponses du serveur en français ; une valeur envoyée la remplace.
         "env_defaults": {"ODOO_LOCALE": "fr_FR"},

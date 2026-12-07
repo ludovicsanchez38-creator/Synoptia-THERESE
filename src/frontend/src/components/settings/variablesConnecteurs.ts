@@ -140,7 +140,9 @@ export const ENV_VAR_CONFIG: Record<string, ConfigVariable> = {
   ODOO_API_KEY: {
     consoleUrl: '',
     label: 'Clé API Odoo',
-    aide: "À créer dans Odoo : ton avatar en haut à droite, Préférences, onglet Sécurité du compte, Nouvelle clé API. THÉRÈSE aura les mêmes droits que cet utilisateur.",
+    // Chemin du README de mcp-server-odoo (Settings > Users & Companies >
+    // Users, onglet « API Keys ») ; aucun libellé français d'Odoo inventé.
+    aide: "À créer dans Odoo, sur la fiche de l'utilisateur (réglages d'Odoo, utilisateurs), onglet des clés API ; sur Odoo 20, donne-lui la portée « rpc ». THÉRÈSE aura les mêmes droits que cet utilisateur.",
   },
 };
 
