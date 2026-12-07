@@ -5861,6 +5861,8 @@ def _conversation_to_markdown(conversation: Conversation, messages: list[Message
     """Assemble le markdown lisible d'une conversation (export unitaire)."""
     from datetime import UTC, datetime
 
+    from app.services.questions_cliquables import questions_en_texte
+
     lines = [
         f"# {conversation.title or 'Conversation'}",
         "",
@@ -5876,7 +5878,9 @@ def _conversation_to_markdown(conversation: Conversation, messages: list[Message
         suffix = f" ({msg.model})" if msg.role == "assistant" and msg.model else ""
         lines.append(f"## {who}{suffix} - {stamp}")
         lines.append("")
-        lines.append(msg.content or "")
+        # 17 octies : les questions de Thérèse s'exportent en texte lisible.
+        contenu = msg.content or ""
+        lines.append(questions_en_texte(contenu) if msg.role == "assistant" else contenu)
         lines.append("")
     return "\n".join(lines).strip() + "\n"
 

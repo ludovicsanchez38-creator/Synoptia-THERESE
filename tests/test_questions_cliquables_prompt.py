@@ -82,3 +82,26 @@ async def test_le_chat_transmet_le_bloc_au_modele(client, db_session, monkeypatc
     assert reponse.status_code == 200, reponse.text
     assert len(prompts) == 1, reponse.text
     assert BLOC in prompts[0]
+
+
+def test_l_export_rend_les_questions_en_texte_lisible():
+    """Relance 19h40 : l'export Markdown/Word ne montre jamais le JSON du bloc."""
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from app.routers.chat import _conversation_to_markdown
+
+    instant = datetime(2026, 12, 7, 19, 40)
+    conversation = SimpleNamespace(title='Document', created_at=instant)
+    contenu = ('Il me faut une précision.\n\n```questions\n'
+               '[{"intitule": "Quel format ?", "choix": ["Word", "PowerPoint", "Excel"]}, {"intitule": "Quel titre ?"}]\n```')
+    messages = [
+        SimpleNamespace(role='user', content='Aide-moi à produire un document', created_at=instant, model=None),
+        SimpleNamespace(role='assistant', content=contenu, created_at=instant, model='mistral-large'),
+        SimpleNamespace(role='assistant', content='```questions\n{pas du json}\n```', created_at=instant, model=None),
+    ]
+    markdown = _conversation_to_markdown(conversation, messages)
+    assert '"intitule"' not in markdown
+    assert 'Il me faut une précision.\n\n- Quel format ? (Word, PowerPoint, Excel)\n- Quel titre ?' in markdown
+    # Bloc invalide : rendu tel quel, comme dans la conversation.
+    assert '```questions\n{pas du json}\n```' in markdown
