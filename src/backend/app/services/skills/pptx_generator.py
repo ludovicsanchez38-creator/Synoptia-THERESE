@@ -111,7 +111,9 @@ def _en_lots(titre: str, points: list[str]) -> list[dict[str, Any]]:
 
     Avant, `points[:6]` jetait les puces suivantes sans rien dire.
     """
-    if len(points) <= _PUCES_PAR_DIAPOSITIVE:
+    # 0.91 (personas du 07/12) : la diapositive Sources ne se coupe plus en
+    # « Sources (suite) » ; ses liens n'affichent que leur titre.
+    if len(points) <= _PUCES_PAR_DIAPOSITIVE or _cle_de_titre(titre) in ("sources", "source"):
         return [{"title": titre, "points": points}]
     lots = []
     for debut in range(0, len(points), _PUCES_PAR_DIAPOSITIVE):
@@ -151,17 +153,29 @@ def _separer_titre(
     if len(slides) > 1:
         premiere = slides[0]
         points = premiere["points"]
-        meme_titre = bool(titre) and _cle_de_titre(premiere["title"]) == _cle_de_titre(titre)
+        cle, cle_demandee = _cle_de_titre(premiere["title"]), _cle_de_titre(titre)
+        meme_titre = bool(titre) and cle == cle_demandee
+        # 0.91 (personas du 07/12) : « Aides à l'embauche… » pour un titre
+        # demandé « Aides à l'embauche… - Réunion des associés », suivi de
+        # deux lignes de couverture, sortait en diapositive 2 sous le même
+        # titre ; un titre contenu dans l'autre est le même titre.
+        titre_contenu = bool(cle and cle_demandee) and (cle in cle_demandee or cle_demandee in cle)
         sous_titre_italique = len(points) == 1 and _sans_italique(points[0]) != points[0].strip()
+        couverture = titre_contenu and len(points) <= 3
         if premiere["title"] and (
-            not points or (len(points) == 1 and (meme_titre or sous_titre_italique or not titre))
+            couverture
+            or not points
+            or (len(points) == 1 and (meme_titre or sous_titre_italique or not titre))
         ):
-            sous_titre = _sans_italique(points[0]) if points else None
+            sous_titre = "\n".join(_sans_italique(p) for p in points) or None
             if not titre:
                 return premiere["title"], sous_titre, slides[1:]
-            if not meme_titre and not points:
+            if titre_contenu:
+                # Le plus complet des deux, une seule fois.
+                titre = titre if len(cle_demandee) >= len(cle) else premiere["title"]
+            elif not points:
                 sous_titre = premiere["title"]
-            elif not meme_titre and sous_titre:
+            elif sous_titre:
                 sous_titre = f"{premiere['title']} - {sous_titre}"
             return titre, sous_titre, slides[1:]
     return titre or "Présentation", None, slides
@@ -245,8 +259,10 @@ def _mise_en_page_du_titre(titre: str) -> tuple[int, float, float]:
 
 
 def _hauteur_du_corps_pt(points: list[str], taille: int) -> float:
+    # Un lien « [titre](url) » n'affiche que son titre.
     return sum(
-        _lignes(f"  {point}", taille, 0.55) * taille * 1.2 + _espace_avant(taille)
+        _lignes("  " + re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", point), taille, 0.55)
+        * taille * 1.2 + _espace_avant(taille)
         for point in points
     ) + 0.1 * 72
 
@@ -360,7 +376,7 @@ pptx (Presentation), pptx.util (Inches, Pt, Cm, Emu), pptx.dml.color (RGBColor),
    - Slide citation : texte centré en italique avec guillemets
    - Slide tableau : grille de données
 8. **Texte** : Inter 24pt pour le corps, `word_wrap = True`, boîte qui commence 0.4 pouce sous la barre et s'arrête 0.45 pouce avant le bas. Points longs : 20pt puis 18pt. Au-delà de 6 points, ou si le texte ne tient pas, continue sur une slide « Titre (suite) » : ne coupe jamais le texte, ne le laisse jamais déborder en bas
-9. **Slide de fin** : "Merci" en 48pt cyan centré + "Rédigé avec l’IA de THÉRÈSE" en muted
+9. **Pas de slide de fin « Merci »** : le nombre de slides est celui annoncé à l'utilisateur. "Rédigé avec l’IA de THÉRÈSE" en 12pt muted, centré en bas de la slide titre. Une seule slide titre (le titre n'apparaît qu'une fois)
 10. **Finir par** : `prs.save(output_path)`
 
 **INTERDIT** : Ne jamais mettre de balises Markdown (`**`, `*`, `~~`, `_`) dans le texte des slides. Texte brut uniquement.
@@ -395,10 +411,7 @@ set_bg(slide)
 # Slides de contenu
 # ... variété de layouts ...
 
-# Slide finale
-slide = prs.slides.add_slide(blank)
-set_bg(slide)
-# ... "Merci" + footer "Rédigé avec l’IA de THÉRÈSE" ...
+# Pas de slide finale : la dernière slide est celle du plan (souvent Sources)
 
 prs.save(output_path)
 ```
@@ -418,9 +431,9 @@ Le titre seul, sans préfixe « Diapo 2 — » ni « Slide 3 : ».
 Reprends TOUT le contenu déjà montré à l'utilisateur dans la conversation : une slide par titre, aucun résumé.
 
 ### Structure attendue
-1. Slide titre : ## Titre de la présentation (+ sous-titre en italique)
+1. Slide titre : ## Titre de la présentation (+ sous-titre en italique), une seule fois
 2. Slides de contenu : ## Titre + liste de points clés (- point)
-3. Slide de fin : ## Merci
+3. Pas de slide « Merci » : le nombre de slides est celui annoncé à l'utilisateur
 
 ### Exemple de format
 ## Introduction au sujet
@@ -498,9 +511,6 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 slide_data = {**slide_data, "title": titre}
             for morceau in _tenir_dans_les_diapositives(slide_data):
                 self._add_content_slide(prs, morceau)
-
-        # Slide de fin
-        self._add_end_slide(prs)
 
         # Sauvegarder
         prs.save(str(output_path))
@@ -658,11 +668,24 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
             )
             cadre = boite.text_frame
             cadre.word_wrap = True
-            _ecrire_texte_formate(cadre.paragraphs[0], sous_titre)
-            cadre.paragraphs[0].font.name = "Inter"
-            cadre.paragraphs[0].font.size = Pt(24)
-            cadre.paragraphs[0].font.color.rgb = SYNOPTIA_COLORS["muted"]
-            cadre.paragraphs[0].alignment = PP_ALIGN.CENTER
+            for rang, ligne in enumerate(sous_titre.split("\n")):
+                paragraphe = cadre.paragraphs[0] if rang == 0 else cadre.add_paragraph()
+                _ecrire_texte_formate(paragraphe, ligne)
+                paragraphe.font.name = "Inter"
+                paragraphe.font.size = Pt(24 if rang == 0 else 18)
+                paragraphe.font.color.rgb = SYNOPTIA_COLORS["muted"]
+                paragraphe.alignment = PP_ALIGN.CENTER
+
+        # 0.91 (personas du 07/12) : plus de diapositive « Merci » ajoutée
+        # d'office, elle faussait le nombre annoncé ; la mention reste ici.
+        mention = slide.shapes.add_textbox(
+            Inches(0.5), Inches(6.6), Inches(12.333), Inches(0.5)
+        )
+        mention.text_frame.paragraphs[0].text = "Rédigé avec l’IA de THÉRÈSE"
+        mention.text_frame.paragraphs[0].font.name = "Inter"
+        mention.text_frame.paragraphs[0].font.size = Pt(12)
+        mention.text_frame.paragraphs[0].font.color.rgb = SYNOPTIA_COLORS["muted"]
+        mention.text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
 
     def _add_content_slide(self, prs: Presentation, slide_data: dict[str, Any]) -> None:
         """Ajoute une slide de contenu."""
@@ -722,35 +745,6 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
             p.font.color.rgb = SYNOPTIA_COLORS["text"]
             p.space_before = Pt(_espace_avant(taille))
             p.level = 0
-
-    def _add_end_slide(self, prs: Presentation) -> None:
-        """Ajoute la slide de fin."""
-        blank_layout = prs.slide_layouts[6]
-        slide = prs.slides.add_slide(blank_layout)
-
-        # Fond sombre
-        self._set_background(slide, SYNOPTIA_COLORS["background"])
-
-        # Texte de fin
-        text_box = slide.shapes.add_textbox(
-            Inches(0.5), Inches(3), Inches(12.333), Inches(1.5)
-        )
-        text_frame = text_box.text_frame
-
-        text_frame.paragraphs[0].text = "Merci"
-        text_frame.paragraphs[0].font.name = "Outfit"
-        text_frame.paragraphs[0].font.size = Pt(48)
-        text_frame.paragraphs[0].font.bold = True
-        text_frame.paragraphs[0].font.color.rgb = SYNOPTIA_COLORS["accent_cyan"]
-        text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
-
-        # Sous-texte
-        p = text_frame.add_paragraph()
-        p.text = "Rédigé avec l’IA de THÉRÈSE"
-        p.font.name = "Inter"
-        p.font.size = Pt(14)
-        p.font.color.rgb = SYNOPTIA_COLORS["muted"]
-        p.alignment = PP_ALIGN.CENTER
 
     def _set_background(self, slide, color: RGBColor) -> None:
         """Définit la couleur de fond d'une slide."""
@@ -896,8 +890,17 @@ def _avec_sources_vues(contenu: str, textes_vus: list[str]) -> str:
     sources = _sources_vues(textes_vus)
     if not sources:
         return contenu
-    if any(_cle_de_titre(s["title"]) in ("sources", "source") for s in _diapositives_de(contenu)):
-        return contenu
-    lignes = [ligne for ligne in contenu.rstrip().split("\n") if not _LIGNE_SOURCES_RE.match(ligne)]
+    # 0.91 (personas du 07/12) : la diapositive « Sources » écrite par le
+    # modèle (« site, titre », sans adresse) était gardée telle quelle ; elle
+    # cède la place aux liens vus, dans l'ordre où ils ont été montrés.
+    lignes, dans_sources = [], False
+    for ligne in contenu.rstrip().split("\n"):
+        titre_lu = _titre_de_diapositive(ligne.strip())
+        if titre_lu is not None:
+            dans_sources = _cle_de_titre(titre_lu) in ("sources", "source")
+        if not dans_sources and not _LIGNE_SOURCES_RE.match(ligne):
+            lignes.append(ligne)
+    while lignes and (not lignes[-1].strip() or re.fullmatch(r"\s*-{3,}\s*", lignes[-1])):
+        lignes.pop()
     puces = "\n".join(f"- {source}" for source in sources)
     return "\n".join(lignes).rstrip() + f"\n\n---\n\n## Sources\n{puces}\n"
