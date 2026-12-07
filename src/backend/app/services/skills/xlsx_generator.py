@@ -85,7 +85,7 @@ Le code sera exécuté dans un environnement sandboxé avec les variables suivan
 openpyxl (Workbook, Font, PatternFill, Alignment, Border, Side, BarChart, LineChart, PieChart, Reference, get_column_letter), datetime, json, re, math, Decimal
 
 ### Règles impératives
-1. **Formules Excel** : utilise des formules Excel natives (=SUM, =AVERAGE, =IF, =VLOOKUP). Ne JAMAIS calculer en Python et écrire le résultat. Excel doit pouvoir recalculer.
+1. **Formules Excel** : utilise des formules Excel natives (=SUM, =AVERAGE, =IF, =VLOOKUP), en anglais et avec des virgules (=SUM(B2:B5), jamais =SOMME(B2;B5)). Ne JAMAIS calculer en Python et écrire le résultat. Excel doit pouvoir recalculer.
 2. **Multi-onglets** : crée plusieurs feuilles si le contenu le justifie (ex: Données, Résumé, Graphiques)
 3. **Graphiques** : utilise openpyxl.chart (BarChart, LineChart, PieChart) pour visualiser les données quand c'est pertinent
 4. **Formatage nombres** :
@@ -149,6 +149,8 @@ Utilise le format tableau Markdown standard :
 - Les nombres doivent être écrits sans formatage (ex: 1500, pas 1 500 €)
 - Tu peux créer plusieurs tableaux (= plusieurs onglets)
 - Ajoute un tableau de résumé si pertinent
+- Une formule s'écrit en anglais avec des virgules : =SUM(B2:B5), =IF(C2>0,B2/C2,0), jamais =SOMME(B2;B5)
+- Dans une formule, la ligne d'en-tête du tableau est la ligne 1 et la première ligne de données la ligne 2 ; une ligne vide entre deux tableaux d'un même onglet compte aussi pour une ligne
 
 NE génère PAS de code Python. Écris directement les tableaux de données.
 """

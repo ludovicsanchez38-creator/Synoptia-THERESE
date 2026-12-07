@@ -447,3 +447,12 @@ async def test_une_date_a_la_francaise_devient_une_date(tmp_path: Path):
     assert valeurs[date].number_format == "DD/MM/YYYY"
     assert "31/02/2026" in valeurs, "une date impossible reste un texte"
     assert "07/10" in valeurs, "une date sans année reste un texte"
+
+
+def test_les_prompts_disent_formules_en_anglais_et_numerotation(tmp_path: Path):
+    """Le recalage s'en passe, mais le modèle doit le savoir (relance 0.91)."""
+    skill = XlsxSkill(tmp_path)
+    markdown = skill.get_markdown_prompt_addition()
+    assert "=SUM(" in markdown and "SOMME" in markdown
+    assert "ligne 1" in markdown and "ligne vide" in markdown
+    assert "SOMME" in skill.get_system_prompt_addition()
