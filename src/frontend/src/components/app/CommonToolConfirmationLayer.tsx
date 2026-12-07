@@ -45,26 +45,52 @@ export function CommonToolConfirmationLayer() {
   // donc la colonne de la conversation.
   const [basDuCalque, setBasDuCalque] = useState<number | null>(null);
   const [colonne, setColonne] = useState<{ gauche: number; largeur: number } | null>(null);
+  // Banc du lot dossier2 : passer par l'Accueil puis revenir au fil laissait
+  // la pile calée sur le composeur démonté (bord haut 0), donc hors de
+  // l'écran ; la carte en attente était invisible. Le calque se rebranche sur
+  // le composeur vivant ; sans composeur, repli à 96 px, et il guette le
+  // retour d'un composeur.
   useEffect(() => {
     if (pending.length === 0) return;
-    const composeur = document.querySelector<HTMLElement>('[data-zone-composeur]');
-    if (!composeur) {
-      setBasDuCalque(null);
-      setColonne(null);
-      return;
-    }
+    let composeur: HTMLElement | null = null;
+    let observateur: ResizeObserver | null = null;
+    let guetteur: MutationObserver | null = null;
     const placer = () => {
+      if (!composeur?.isConnected) {
+        brancher();
+        return;
+      }
       const zone = composeur.getBoundingClientRect();
       setBasDuCalque(Math.max(0, window.innerHeight - zone.top + 8));
       setColonne(zone.width > 0 ? { gauche: zone.left, largeur: zone.width } : null);
     };
-    placer();
+    function brancher() {
+      observateur?.disconnect();
+      observateur = null;
+      composeur = document.querySelector<HTMLElement>('[data-zone-composeur]');
+      if (!composeur) {
+        setBasDuCalque(null);
+        setColonne(null);
+        if (!guetteur && typeof MutationObserver !== 'undefined') {
+          guetteur = new MutationObserver(() => {
+            if (document.querySelector('[data-zone-composeur]')) brancher();
+          });
+          guetteur.observe(document.body, { childList: true, subtree: true });
+        }
+        return;
+      }
+      guetteur?.disconnect();
+      guetteur = null;
+      observateur = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placer);
+      observateur?.observe(composeur);
+      placer();
+    }
+    brancher();
     window.addEventListener('resize', placer);
-    const observateur = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placer);
-    observateur?.observe(composeur);
     return () => {
       window.removeEventListener('resize', placer);
       observateur?.disconnect();
+      guetteur?.disconnect();
     };
   }, [pending]);
 

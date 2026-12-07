@@ -102,3 +102,36 @@ describe('la pile suit la colonne du chat (lot dossier2)', () => {
     expect(calque.className).not.toMatch(/inset-x-0/);
   });
 });
+
+describe('la pile retrouve le composeur après un passage par l’Accueil (banc lot dossier2)', () => {
+  const composeurA = (top: number) => {
+    const z = document.createElement('div');
+    z.setAttribute('data-zone-composeur', '');
+    z.getBoundingClientRect = () => ({ top, bottom: 900, left: 240, right: 1440, width: 1200, height: 900 - top, x: 240, y: top, toJSON: () => ({}) });
+    return z;
+  };
+  beforeEach(() => {
+    useChatStore.setState({ currentConversationId: 'fil-test' });
+    useToolConfirmationStore.setState({ pending: [], hauteurCalque: 0 });
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(900);
+  });
+  afterEach(() => { document.querySelectorAll('[data-zone-composeur]').forEach((z) => z.remove()); vi.restoreAllMocks(); });
+
+  it('se recale sur le nouveau composeur, jamais sur celui qui a été démonté', async () => {
+    const premier = composeurA(724);
+    document.body.appendChild(premier);
+    render(<CommonToolConfirmationLayer />);
+    act(() => { useToolConfirmationStore.getState().add(autoriser('martin', 'Bureau', 'Chantier Martin')); });
+    const calque = screen.getByTestId('common-tool-confirmation-layer');
+    expect(calque.style.bottom).toBe('184px');
+
+    premier.remove();
+    window.dispatchEvent(new Event('resize'));
+    await waitFor(() => expect(calque.style.bottom).toBe(''));
+    expect(calque.className).toMatch(/inset-x-0/);
+
+    document.body.appendChild(composeurA(700));
+    await waitFor(() => expect(calque.style.bottom).toBe('208px'));
+    expect(calque.style.left).toBe('240px');
+  });
+});
