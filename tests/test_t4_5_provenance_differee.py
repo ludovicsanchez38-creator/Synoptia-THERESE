@@ -102,12 +102,17 @@ async def test_copie_web_filtree_et_revalidee(client, monkeypatch, trace, retrai
     )
     assert reponse.status_code == 200
     assert "EXTRAIT_DIFFERE" not in str(envois)
-    assert "accord" in reponse.text
     if retrait_tardif:
+        assert "accord" in reponse.text
         assert not envois
     else:
         assert len(envois) == 1
-        assert "historique" in reponse.text
+        # 0.91 (lot phrases) : l'avis lu ne parle plus d'« accord » ni
+        # d'« historique » mais dit ce qui manque et pourquoi ; on attend
+        # la phrase entière.
+        from app.services.provenance_documents import AVIS_HISTORIQUE
+
+        assert AVIS_HISTORIQUE in reponse.json()["result"]
 
 
 async def test_extraction_differee_conserve_provenance(client, monkeypatch):
