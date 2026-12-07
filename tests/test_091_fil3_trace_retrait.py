@@ -3,9 +3,9 @@
 Après une confirmation, l'interface importe son reçu (« Document XLSX créé »,
 refus du contrôle) par `/api/chat/cache-migration`, sans provenance : il est
 « inconnue », donc retiré du contexte sans accord « documents ». Le modèle
-relisait une carte annoncée, sous une trace qui sonnait comme un reproche
-(« Écrire qu'une carte attend ne crée aucune carte »), et plus aucune suite :
-Kimi écrivait que le classeur « n'a en réalité jamais été généré ».
+relisait une carte annoncée, sous la trace « Écrire qu'une carte attend ne
+crée aucune carte », et plus aucune suite : Kimi écrivait que le classeur
+« n'a en réalité jamais été généré », « aucune carte n'avait été créée ».
 
 Maintenant : le filtre décide seul, rien du message retiré ne part, et une
 trace fixe du logiciel dit ce qui s'est passé à sa place.
@@ -101,9 +101,8 @@ async def test_un_recu_retire_laisse_une_trace_fixe_et_rien_de_son_contenu(clien
     roles_contenus = [(r, c) for r, c in fil if r != "system"]
     assert roles_contenus[2] == ("assistant", chat.TRACES_DE_RETRAIT[trace])
     assert roles_contenus[-1][1] == "Oui, mets-le dans un classeur Excel avec les formules."
-    # La trace du tour de carte est un constat, sans la règle qui sonnait comme un reproche.
+    # La trace du tour de carte reste celle mesurée chez Mistral (9 sur 10).
     assert roles_contenus[1] == ("assistant", f"{chat.TRACE_TOUR_DE_CARTE}\n{PROSE_CARTE}")
-    assert "ne crée aucune carte" not in contenus
     # L'avis à l'écran reste dû : une partie du fil n'a pas été relue.
     assert AVIS_HISTORIQUE in rep.text or json.dumps(AVIS_HISTORIQUE)[1:-1] in rep.text
 

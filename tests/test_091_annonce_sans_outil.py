@@ -216,8 +216,7 @@ def test_la_prose_d_un_tour_de_carte_est_relue_avec_son_appel_d_outil():
     tour = Message(conversation_id="c", role="assistant", content=prose,
                    extra_data=json.dumps({"cartes_outils": ["create_task"]}))
     relu = chat._contenu_rejoue(tour)
-    # Fil 3 : un constat, sans la règle « Écrire qu'une carte attend ne crée aucune carte ».
-    assert relu.startswith("[Trace du logiciel : la carte de cette réponse a été produite par un appel d'outil.]")
+    assert relu.startswith("[Trace du logiciel : la carte annoncée dans cette réponse venait d'un appel d'outil.")
     assert "create_task" not in relu  # nommer l'outil poussait Mistral à le rappeler (web_search)
     assert relu.endswith(prose)
     # Le reçu reste relu comme avant (défaut 4 du lot phrases : la tâche n'est pas reproposée).

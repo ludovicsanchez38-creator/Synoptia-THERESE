@@ -5953,16 +5953,18 @@ def _contenu_rejoue(message: Message) -> str:
         if noms:
             # Sans le nom de l'outil : nommer web_search poussait Mistral à
             # relancer une recherche au lieu de l'action demandée ensuite.
-            # Fil 3 (Karim, Camille, Kimi) : la règle « Écrire qu'une carte
-            # attend ne crée aucune carte » se lisait comme un reproche, et
-            # Kimi en concluait que la carte n'avait jamais existé. Un constat.
+            # Fil 3 : un constat seul (« la carte de cette réponse a été
+            # produite par un appel d'outil. ») a fait 7 essais propres sur 10
+            # chez Mistral, contre 9 sur 10 pour ce texte : il reste. Ce qui
+            # manquait à Kimi, c'était la suite (`_trace_si_retire`).
             return f"{TRACE_TOUR_DE_CARTE}\n{message.content}"
     contenu: str = message.content
     return contenu
 
 
-#: Fil 3 : la trace d'un tour de carte, un constat sans règle ni reproche.
-TRACE_TOUR_DE_CARTE = "[Trace du logiciel : la carte de cette réponse a été produite par un appel d'outil.]"
+#: La trace d'un tour de carte (lot mistral-outil), mesurée chez Mistral.
+TRACE_TOUR_DE_CARTE = ("[Trace du logiciel : la carte annoncée dans cette réponse venait d'un appel d'outil. "
+                       "Écrire qu'une carte attend ne crée aucune carte : seul un appel d'outil en crée une.]")
 
 #: Fil 3 : ce qui remplace un message que le filtre de provenance retire.
 #: Textes fixes du logiciel, sans un mot du message retiré.
