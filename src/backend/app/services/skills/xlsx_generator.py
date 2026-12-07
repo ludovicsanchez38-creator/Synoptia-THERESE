@@ -384,7 +384,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._ecrire_feuille(ws, [data], title)
 
     def _ecrire_feuille(
-        self, ws, tables: list[dict[str, Any]], title: str
+        self, ws: Any, tables: list[dict[str, Any]], title: str
     ) -> list["_Pose"]:
         """
         Pose les tableaux d'un onglet avec le style Synoptia.
@@ -513,7 +513,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         return poses
 
     @staticmethod
-    def _poser_valeur(cell, value: Any) -> bool:
+    def _poser_valeur(cell: Any, value: Any) -> bool:
         """Écrit une valeur ; True si c'est une formule active.
 
         Une formule dangereuse (lien DDE, autre classeur, appel réseau)
@@ -530,7 +530,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         cell.value = value
         return False
 
-    def _recaler_formules(self, wb, poses: list["_Pose"]) -> None:
+    def _recaler_formules(self, wb: Any, poses: list["_Pose"]) -> None:
         """Choisit le décalage des formules Markdown : 0 ou +2 lignes.
 
         Le modèle compte d'ordinaire la ligne d'en-tête du Markdown comme
@@ -566,7 +566,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             for _ws, cell in formules:
                 cell.value = decaler_lignes(cell.value, choisi)
 
-    def _formules_pour_les_totaux(self, wb, poses: list["_Pose"]) -> None:
+    def _formules_pour_les_totaux(self, wb: Any, poses: list["_Pose"]) -> None:
         """Un total chiffré égal à la somme de sa colonne devient =SUM(...).
 
         Les testeurs recevaient des totaux figés que le tableur ne
@@ -698,7 +698,7 @@ def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
     return nombre.valeur, style
 
 
-def _cellules_de_donnees(wb, poses: list[_Pose]) -> set[tuple[str, int, int]]:
+def _cellules_de_donnees(wb: Any, poses: list[_Pose]) -> set[tuple[str, int, int]]:
     """Cellules qui portent une donnée : non vides d'une ligne de données,
     ou nombres d'une ligne d'en-tête (« | TJM HT | 750 | »)."""
     donnees: set[tuple[str, int, int]] = set()

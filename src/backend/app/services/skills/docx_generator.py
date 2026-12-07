@@ -9,6 +9,7 @@ import copy
 import logging
 import re
 from pathlib import Path
+from typing import Any
 
 from app.services.export_profile import ExportProfile
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
@@ -43,7 +44,7 @@ _GRAS_LITTERAL_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
 _SEPARATEUR_LITTERAL_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 
 
-def _gras_litteral_repare(paragraphe) -> bool:
+def _gras_litteral_repare(paragraphe: Any) -> bool:
     """« Le prix est **1 500 €** » -> « 1 500 € » en gras, mise en forme du
     premier run gardée. Un paragraphe avec lien est laissé tel quel."""
     texte = paragraphe.text
@@ -329,7 +330,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         fois ; le seuil compte donc ce doublon en moins, pour accepter
         exactement les contenus d'avant (« # Doc » + un paragraphe)."""
         if self._titre_en_tete(retirer_code_python(contenu)) is not None:
-            return MIN_CONTENT_ELEMENTS["docx"] - 1
+            return int(MIN_CONTENT_ELEMENTS["docx"]) - 1
         return None
 
     @staticmethod
@@ -345,7 +346,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         return None
 
     def _add_content(
-        self, doc: Document, content: str, *, titre_deja_pose: bool = True
+        self, doc: Any, content: str, *, titre_deja_pose: bool = True
     ) -> None:
         """
         Parse le contenu Markdown et l'ajoute au document.

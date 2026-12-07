@@ -354,12 +354,13 @@ class ContexteFichier(str):
 async def _identifiant_indexe(session: AsyncSession, path: Path) -> str | None:
     """L'identifiant d'index d'un document, pour que le modèle lise la suite."""
     try:
-        return (await session.execute(
+        identifiant: str | None = (await session.execute(
             select(FileMetadata.id).where(FileMetadata.path == str(path))
         )).scalar_one_or_none()
     except Exception:
         logger.info("Identifiant d'index introuvable pour %s", path.name)
         return None
+    return identifiant
 
 
 def avis_des_documents(retenus: list[str], tous: list[str]) -> list[str]:
@@ -5390,7 +5391,7 @@ async def _outils_de_reprise(
     vus: set[str] = set()
     for outil in candidats:
         nom = outil.get("function", {}).get("name") if outil.get("type") == "function" else None
-        if nom in voulus and nom not in vus:
+        if isinstance(nom, str) and nom in voulus and nom not in vus:
             vus.add(nom)
             outils.append(outil)
     outils = retirer_outils_deja_en_attente(outils, en_attente_du_fil(conversation_id))
@@ -5525,7 +5526,8 @@ async def _repondre_apres_recherches(
     if not verdict["allowed"]:
         return "Recherche effectuée, mais la réponse est suspendue : " + " ".join(verdict["errors"]), []
     usage = {"input_tokens": 0, "output_tokens": 0}
-    texte, cartes, motif, erreur = "", [], None, False
+    cartes: list[dict[str, Any]] = []
+    texte, motif, erreur = "", None, False
     try:
         for essai in range(2):
             if essai:

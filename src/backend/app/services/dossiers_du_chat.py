@@ -210,7 +210,7 @@ def demande_de_dossier(
     if lieu_en_attente in ("bureau", "documents", "ici") and "?" not in texte and not _PAS_UN_NOM.fullmatch(texte):
         reponse = _NOM_EN_REPONSE.fullmatch(texte)
         nom = reponse["nom"].strip() if reponse else ""
-        if nom and len(nom) <= 120 and (reponse["annonce"] or len(nom.split()) <= 6):
+        if reponse is not None and nom and len(nom) <= 120 and (reponse["annonce"] or len(nom.split()) <= 6):
             return lieu_en_attente, nom
     return None
 

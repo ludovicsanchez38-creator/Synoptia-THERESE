@@ -1020,8 +1020,8 @@ def reparer_classeur(chemin: Path | str) -> list[str]:
 
 
 def colonne(lettre: str) -> int:
-    return column_index_from_string(lettre)
+    return int(column_index_from_string(lettre))
 
 
 def lettre(colonne_index: int) -> str:
-    return get_column_letter(colonne_index)
+    return str(get_column_letter(colonne_index))

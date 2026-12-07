@@ -2606,7 +2606,7 @@ async def generate_new_email(
     request: GenerateNewEmailRequest,
     account_id: str | None = Query(None),
     session: AsyncSession = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     """Rédige un nouveau mail (objet et corps) à partir d'une consigne.
 
     0.91, point 17 septies (Ludo, 06/12) : depuis « Nouveau message », on dit

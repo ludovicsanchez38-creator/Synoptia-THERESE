@@ -529,7 +529,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         Returns:
             Liste de dictionnaires avec titre et points pour chaque slide
         """
-        slides = []
+        slides: list[dict[str, Any]] = []
 
         # Découper par délimiteurs --- ou par titres #
         blocks = re.split(r'\n---\n|\n-{3,}\n', content)
@@ -627,7 +627,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         return slides
 
     def _add_title_slide(
-        self, prs: Presentation, title: str, sous_titre: str | None = None
+        self, prs: Any, title: str, sous_titre: str | None = None
     ) -> None:
         """Ajoute la slide de titre."""
         blank_layout = prs.slide_layouts[6]  # Blank layout

@@ -7,7 +7,7 @@ API endpoints for managing MCP servers and tools.
 import asyncio
 import logging
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 
 from app.models.schemas_mcp import (
     MCPServerCreate,
@@ -725,7 +725,7 @@ async def install_preset(preset_id: str, env: dict[str, str] | None = None) -> M
     # Check required env vars
     # 0.91 (Odoo) : un préréglage peut fixer une valeur par défaut
     # (`env_defaults`), qu'une valeur envoyée par l'écran remplace.
-    env_vars = {**preset.get("env_defaults", {}), **(env or {})}
+    env_vars = {**cast(dict[str, Any], preset).get("env_defaults", {}), **(env or {})}
     # Le corps est un dictionnaire libre : même règle de noms que l'ajout manuel.
     try:
         verifier_noms_de_variables(env_vars)
