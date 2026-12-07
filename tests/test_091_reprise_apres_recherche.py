@@ -21,6 +21,14 @@ QUESTION = "Fais-moi un PPT sur l'élevage des vaches au Brésil"
 MESSAGES_DIFFERES = [{"role": "user", "content": QUESTION, "contient_documents": False}]
 
 
+@pytest.fixture(autouse=True)
+def _file_de_cartes_isolee(monkeypatch):
+    """La file des cartes est globale : chaque test part d'une file vide."""
+    from app.services import tool_confirmations
+
+    monkeypatch.setattr(tool_confirmations, "_pending", {})
+
+
 def _outil(nom: str) -> dict:
     return {"type": "function", "function": {"name": nom, "parameters": {"type": "object", "properties": {}}}}
 
@@ -271,3 +279,75 @@ async def test_un_lot_dont_toutes_les_recherches_sont_vides_ne_relance_pas_le_mo
     assert "Inventé" not in reponse.json()["result"]
     assert "aucun résultat" in reponse.json()["result"].lower()
     assert modele.appels == []
+
+
+@pytest.mark.asyncio
+async def test_une_nouvelle_recherche_pendant_la_reprise_est_refusee_sans_carte(client, monkeypatch):
+    """Pas de recherche en chaîne : chaque carte de recherche relancerait une reprise."""
+    await _fil(client)
+    relance = ToolCall(id="web000001", name="web_search", arguments={"query": "encore plus"})
+    modele = ModeleScenarise([
+        [StreamEvent(type="tool_call", tool_call=relance), StreamEvent(type="done", stop_reason="tool_calls")],
+        [StreamEvent(type="text", content="Les résultats suffisent pour le plan."),
+         StreamEvent(type="done", stop_reason="end_turn")],
+    ])
+    recherche = _brancher(monkeypatch, modele)
+    cid = register_pending("web_search", {
+        "query": "cheptel Brésil", "_provenance_documents": "sans_document",
+        "_web_messages": MESSAGES_DIFFERES, "_outils_du_tour": ["web_search", "generate_document"],
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["result"] == "Les résultats suffisent pour le plan."
+    assert not reponse.json().get("confirmations")
+    assert recherche.await_count == 1
+    refus = modele.appels[1]["tool_results"][0]
+    assert refus.is_error and "n'est pas disponible" in refus.result
+
+
+@pytest.mark.asyncio
+async def test_une_action_deja_en_carte_n_est_pas_reproposee(client, monkeypatch):
+    await _fil(client)
+    register_pending("create_task", {"title": "Relancer le fournisseur", "_provenance_documents": "sans_document"}, FIL)
+    modele = ModeleScenarise([[StreamEvent(type="text", content="Voici."), StreamEvent(type="done")]])
+    _brancher(monkeypatch, modele)
+    cid = register_pending("web_search", {
+        "query": "cheptel Brésil", "_provenance_documents": "sans_document",
+        "_web_messages": MESSAGES_DIFFERES, "_outils_du_tour": ["create_task", "generate_document"],
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    assert [t["function"]["name"] for t in modele.appels[0]["tools"]] == ["generate_document"]
+
+
+@pytest.mark.asyncio
+async def test_la_boucle_d_outils_de_la_reprise_reste_courte(client, monkeypatch):
+    """Un modèle qui relit sans fin finit sur le message clair, en peu d'appels."""
+    await _fil(client)
+    lecture = ToolCall(id="lec000001", name="read_contact", arguments={"name": "Ferme Boa Vista"})
+    modele = ModeleScenarise([[StreamEvent(type="tool_call", tool_call=lecture),
+                               StreamEvent(type="done", stop_reason="tool_calls")]])
+    _brancher(monkeypatch, modele)
+    monkeypatch.setattr(chat, "_perimetre_de_conversation", AsyncMock(return_value=("global", None)))
+    monkeypatch.setattr(chat, "execute_memory_tool", AsyncMock(return_value='{"found": false}'))
+    cid = register_pending("web_search", {
+        "query": "cheptel Brésil", "_provenance_documents": "sans_document",
+        "_web_messages": MESSAGES_DIFFERES, "_outils_du_tour": ["read_contact", "generate_document"],
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    assert "Renvoie ta demande" in reponse.json()["result"]
+    # Deux essais, chacun : la suite sur les résultats puis trois tours d'outils au plus.
+    assert len(modele.appels) <= 2 * (1 + chat._ITERATIONS_REPRISE)
