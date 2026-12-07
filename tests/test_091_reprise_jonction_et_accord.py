@@ -93,14 +93,16 @@ async def test_souviens_toi_sans_accord_rien_n_est_ecrit_puis_une_seule_fiche(cl
     enregistrer_accord("llm", "openai", True, "3", [])
     usages: list[dict] = []
 
-    suivi = chat.get_token_tracker()
-    enregistrer = suivi.record_usage
+    # Espion posé sur la classe : sur l'instance, la restauration laisserait une
+    # méthode liée qui masquerait les patchs de classe des autres tests.
+    classe = type(chat.get_token_tracker())
+    enregistrer = classe.record_usage
 
-    def espion(**kwargs):
+    def espion(self, **kwargs):
         usages.append(kwargs)
-        return enregistrer(**kwargs)
+        return enregistrer(self, **kwargs)
 
-    monkeypatch.setattr(suivi, "record_usage", espion)
+    monkeypatch.setattr(classe, "record_usage", espion)
     envois: list[str] = []
     reponses = [_texte_puis_outil("", "upsert_memory_card", FICHE),
                 _texte_puis_outil("", "upsert_memory_card", FICHE), texte_sse("C'est noté.")]
