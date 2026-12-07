@@ -193,6 +193,10 @@ async def _sonder_un(fournisseur: str, cle: str, client: Any) -> None:
     modele = frontier(fournisseur)
     if not modele:
         return
+    if not _verifiable(fournisseur, modele, ids):
+        # Rien à conclure : ni dérive, ni présence vérifiée.
+        _etat_catalogue.pop(fournisseur, None)
+        return
     _etat_catalogue[fournisseur] = modele not in ids
     if _etat_catalogue[fournisseur]:
         logger.warning(
@@ -245,6 +249,19 @@ def derives_connues() -> dict[str, bool]:
     return {nom: True for nom, etat in _etat_catalogue.items() if etat is True}
 
 
+def _verifiable(fournisseur: str, modele: str, ids: set[str]) -> bool:
+    """Un modèle se vérifie-t-il dans cette liste ?
+
+    0.91 : les alias ``syn:`` de Synthetic ne sont pas prouvés présents dans
+    sa liste publique (rien dans le dépôt ne le montre). Si la liste ne porte
+    aucun alias, leur absence ne dit rien : sinon la sonde annoncerait chaque
+    jour une fausse dérive de la tête de liste.
+    """
+    if fournisseur == "synthetic" and modele.startswith("syn:"):
+        return any(i.startswith("syn:") for i in ids)
+    return True
+
+
 def derives_des_modeles(choisis: dict[str, list[str]]) -> dict[str, list[str]]:
     """Les modèles choisis ABSENTS de la liste de leur fournisseur.
 
@@ -260,7 +277,10 @@ def derives_des_modeles(choisis: dict[str, list[str]]) -> dict[str, list[str]]:
         if ids is None:
             continue
         tete = frontier(fournisseur)
-        absents = [m for m in dict.fromkeys(modeles) if m and m != tete and m not in ids]
+        absents = [
+            m for m in dict.fromkeys(modeles)
+            if m and m != tete and _verifiable(fournisseur, m, ids) and m not in ids
+        ]
         if absents:
             derives[fournisseur] = absents
     return derives
@@ -419,9 +439,30 @@ def resoudre_les_fournisseurs(
     return resolus
 
 
+async def modeles_du_board(fournisseur: str) -> list[str]:
+    """Les modèles qu'un conseiller peut recevoir chez ce fournisseur.
+
+    0.91 (réponse de Ludo du 07/12, carte val-2026-12-07-14) : chez Synthetic,
+    la liste en ligne, lue comme le sélecteur du chat (même fonction), avec
+    repli sur le catalogue. Ailleurs, le catalogue. THERESE_SONDE_CATALOGUE=off
+    coupe la lecture en ligne, comme la sonde (les tests le posent).
+    """
+    if fournisseur == "synthetic" and os.environ.get("THERESE_SONDE_CATALOGUE", "on") != "off":
+        from app.services import http_client
+        from app.services.providers.synthetic import modeles_synthetic_en_ligne
+
+        try:
+            client = await http_client.get_http_client()
+        except Exception:  # noqa: BLE001 - sans client, le catalogue
+            return modeles_ordonnes(fournisseur)
+        return await modeles_synthetic_en_ligne(client)
+    return modeles_ordonnes(fournisseur)
+
+
 def resoudre_les_modeles(
     demandes: dict[str, str] | None,
     fournisseurs: dict[AdvisorRole, str],
+    listes: dict[str, list[str]] | None = None,
 ) -> dict[AdvisorRole, str | None]:
     """Le modèle que recevra chaque conseiller chez son fournisseur.
 
@@ -431,6 +472,7 @@ def resoudre_les_modeles(
     précédents, choix gardés des testeurs). Un modèle que le fournisseur ne
     propose pas arrête le Board AVANT tout appel, en nommant le conseiller,
     le modèle et le fournisseur : jamais de remplacement silencieux.
+    ``listes`` : les listes lues en ligne (Synthetic), en plus du catalogue.
     """
     resolus: dict[AdvisorRole, str | None] = {}
     refus: list[str] = []
@@ -439,7 +481,8 @@ def resoudre_les_modeles(
         if not demande:
             resolus[role] = frontier(fournisseur)
             continue
-        if demande not in modeles_ordonnes(fournisseur):
+        proposes = (listes or {}).get(fournisseur) or modeles_ordonnes(fournisseur)
+        if demande not in proposes and demande not in modeles_ordonnes(fournisseur):
             refus.append(
                 f"{ADVISOR_CONFIG[role]['name']} : « {libelle_modele(demande)} » "
                 f"({demande}) n’est pas proposé par {libelle_du_fournisseur(fournisseur)}"
@@ -510,16 +553,17 @@ def _service_principal() -> str | None:
         return None
 
 
-def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
+async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     disponibles = fournisseurs_avec_cle()
     principal = _service_principal()
+    listes = {f: await modeles_du_board(f) for f in disponibles}
     return FournisseursDuBoard(
         synthese=principal,
         disponibles=[
             FournisseurDuBoard(
                 fournisseur=f,
                 modele=frontier(f),
-                modeles=[ModeleDuBoard(id=m, nom=libelle_modele(m)) for m in modeles_ordonnes(f)],
+                modeles=[ModeleDuBoard(id=m, nom=libelle_modele(m)) for m in listes[f]],
             )
             for f in disponibles
         ],
@@ -756,7 +800,19 @@ class BoardService:
                 request.fournisseurs, advisors, disponibles,
                 principal=default_llm.config.provider.value,
             )
-            modeles_resolus = resoudre_les_modeles(request.modeles, fournisseurs_resolus)
+            # La liste en ligne n'est lue que pour un modèle hors catalogue.
+            listes_en_ligne: dict[str, list[str]] = {}
+            for role_demande, fournisseur_demande in fournisseurs_resolus.items():
+                modele_demande = (request.modeles or {}).get(role_demande.value)
+                if (
+                    modele_demande
+                    and modele_demande not in modeles_ordonnes(fournisseur_demande)
+                    and fournisseur_demande not in listes_en_ligne
+                ):
+                    listes_en_ligne[fournisseur_demande] = await modeles_du_board(fournisseur_demande)
+            modeles_resolus = resoudre_les_modeles(
+                request.modeles, fournisseurs_resolus, listes_en_ligne,
+            )
             for role in advisors:
                 config = ADVISOR_CONFIG[role]
                 preferred_provider = fournisseurs_resolus[role]

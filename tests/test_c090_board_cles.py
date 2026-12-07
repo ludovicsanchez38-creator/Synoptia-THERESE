@@ -230,7 +230,7 @@ class TestLaDeliberation:
         from app.services.error_handler import ErreurPourEcran
 
         _poser_les_cles(monkeypatch, ["openai", "mistral"])
-        choix_de_l_ecran = fournisseurs_pour_l_ecran().par_defaut
+        choix_de_l_ecran = (await fournisseurs_pour_l_ecran()).par_defaut
         assert choix_de_l_ecran["strategist"] == "openai"
 
         _poser_les_cles(monkeypatch, ["mistral"])

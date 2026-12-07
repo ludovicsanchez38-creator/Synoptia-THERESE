@@ -15,7 +15,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Literal
 
-import httpx
 from app.config import settings
 from app.models.database import get_session
 from app.models.entities import Preference
@@ -1493,32 +1492,10 @@ async def _available_models_for(provider_value: str) -> list[str]:
     elif provider_value == "minimax":
         available_models = modeles_ordonnes("minimax")
     elif provider_value == "synthetic":
-        from app.services.providers.synthetic import SYNTHETIC_MODELS_URL, est_identifiant_synthetic
+        # 0.91 : la lecture vit dans le fournisseur, partagée avec le Board.
+        from app.services.providers.synthetic import modeles_synthetic_en_ligne
 
-        repli = modeles_ordonnes("synthetic")
-        try:
-            client = await get_http_client()
-            reponse = await client.get(SYNTHETIC_MODELS_URL, timeout=3.0)
-            reponse.raise_for_status()
-            lignes = reponse.json().get("data")
-            if isinstance(lignes, list):
-                identifiants = dict.fromkeys(
-                    identifiant
-                    for ligne in lignes
-                    if isinstance(ligne, dict)
-                    and isinstance(identifiant := ligne.get("id"), str)
-                    and est_identifiant_synthetic(identifiant)
-                    and ("supported_features" not in ligne or (
-                        isinstance(ligne["supported_features"], list) and "tools" in ligne["supported_features"]
-                    ))
-                )
-                if identifiants:
-                    # Les alias connus restent en tête et les modèles tournants
-                    # suivent les entrées connues encore servies.
-                    return list(dict.fromkeys([m for m in repli if m in identifiants] + list(identifiants)))
-        except (httpx.HTTPError, ValueError, AttributeError) as erreur:
-            logger.debug("Catalogue Synthetic indisponible (%s)", type(erreur).__name__)
-        available_models = repli
+        return await modeles_synthetic_en_ligne(await get_http_client())
     elif provider_value == "deepseek":
         available_models = modeles_ordonnes("deepseek")
     elif provider_value == "openrouter":

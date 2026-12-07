@@ -36,14 +36,15 @@ def _tous_chez(fournisseur: str) -> dict[str, str]:
 
 
 class TestLEcranRecoitLesModeles:
-    def test_chaque_fournisseur_liste_ses_modeles_tete_en_premier(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_chaque_fournisseur_liste_ses_modeles_tete_en_premier(self, monkeypatch):
         from app.services import board as board_module
         from app.services.modeles_catalogue import frontier, libelle_modele, modeles_ordonnes
 
         _poser_les_cles(monkeypatch, ["mistral", "synthetic"])
         monkeypatch.setattr(board_module, "_service_principal", lambda: "mistral")
 
-        info = board_module.fournisseurs_pour_l_ecran()
+        info = await board_module.fournisseurs_pour_l_ecran()
 
         par_fournisseur = {d.fournisseur: d for d in info.disponibles}
         synthetic = par_fournisseur["synthetic"]
