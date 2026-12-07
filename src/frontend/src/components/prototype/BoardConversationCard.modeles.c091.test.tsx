@@ -156,16 +156,21 @@ describe('17 quindecies : plusieurs modèles chez un même fournisseur', () => {
     expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ modeles: {} }));
   });
 
-  it('un modèle gardé que le fournisseur ne propose plus : signalé, rien ne part', async () => {
+  it('un modèle gardé que la liste ne propose plus retombe sur la tête de liste, et l’écran le dit', async () => {
+    // Suite du 07/12 (Ludo, carte val-2026-12-07-14, q3) : les modèles
+    // tournants de Synthetic vont et viennent ; un choix devenu absent ne
+    // bloque pas le Board, il retombe proprement sur le défaut.
     stockage.set(CLE_DU_CHOIX, JSON.stringify({ analyst: 'synthetic' }));
     stockage.set(CLE_DES_MODELES, JSON.stringify({ analyst: { fournisseur: 'synthetic', modele: 'hf:retire/Ancien-1' } }));
     const { onStart } = canevas();
-    await waitFor(() => expect(selectDe("L'Analyste")).toHaveAttribute('aria-invalid', 'true'));
-    expect(screen.getByText(/Ancien-1 n’est plus proposé par Synthetic/)).toBeInTheDocument();
+    await waitFor(() => expect(selectDe("L'Analyste").value).toBe('synthetic'));
+    expect(selectDe("L'Analyste")).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByText(/Ancien-1 n’est plus proposé par Synthetic : L'Analyste reçoit Synthetic Large\./)).toBeInTheDocument();
     preparer();
-    expect(await screen.findByText(/n’est plus proposé par Synthetic/, { selector: '#board-form-error' })).toBeInTheDocument();
-    expect(screen.queryByTestId('board-confirmation')).toBeNull();
-    expect(onStart).not.toHaveBeenCalled();
+    const confirmation = await screen.findByTestId('board-confirmation');
+    expect(confirmation).toHaveTextContent("L'Analyste : Synthetic · Synthetic Large");
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Confirmer et lancer' }));
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ modeles: {} }));
   });
 });
 

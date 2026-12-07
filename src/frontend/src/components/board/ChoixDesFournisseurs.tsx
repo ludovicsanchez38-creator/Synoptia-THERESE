@@ -17,7 +17,7 @@ import {
   NOMS_DES_CONSEILLERS,
   libelleDuChoix,
   modelesDuFournisseur,
-  phraseDuModeleRetire,
+  phraseDuModeleRetombe,
   valeurDuCouple,
   type ChoixDuConseiller,
 } from '../../lib/fournisseursDuBoard';
@@ -71,7 +71,6 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
             {choix.map((c) => {
               const idChamp = `${id}-${c.role}`;
               const valeur = c.fournisseur ? valeurDuCouple(c.fournisseur, c.modeleChoisi ?? null, null) : '';
-              const modeleRetire = c.disponible && c.modeleDisponible === false;
               const options = info.disponibles.flatMap((d) => {
                 const modeles = modelesDuFournisseur(info, d.fournisseur);
                 if (modeles.length === 0) return [{ value: d.fournisseur, label: libelleDuChoix(d.fournisseur, null) }];
@@ -82,10 +81,8 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
               });
               if (!c.disponible && c.fournisseur) {
                 options.unshift({ value: valeur, label: `${libelleDuFournisseur(c.fournisseur)}, clé absente` });
-              } else if (modeleRetire && c.fournisseur) {
-                options.unshift({ value: valeur, label: `${libelleDuChoix(c.fournisseur, c.modeleChoisi ?? null)}, plus proposé` });
               }
-              const enErreur = !c.disponible || modeleRetire;
+              const enErreur = !c.disponible;
               return (
                 <li key={c.role} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <label htmlFor={idChamp} className="text-sm text-text">{NOMS_DES_CONSEILLERS[c.role]}</label>
@@ -104,10 +101,8 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
                       La clé {libelleDuFournisseur(c.fournisseur)} n’est plus saisie : choisis un autre fournisseur.
                     </p>
                   )}
-                  {modeleRetire && (
-                    <p id={`${idChamp}-manque`} className="w-full text-sm text-error-ink">
-                      {phraseDuModeleRetire(c)} : choisis un autre modèle.
-                    </p>
+                  {c.disponible && c.modeleRetombe && (
+                    <p className="w-full text-sm text-text-muted">{phraseDuModeleRetombe(c)}</p>
                   )}
                 </li>
               );
