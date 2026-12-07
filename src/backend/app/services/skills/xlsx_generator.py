@@ -320,7 +320,12 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if self._ligne_de_separation(ligne):
                 # La ligne d'au-dessus était l'en-tête d'un tableau collé au
                 # précédent : elle quitte les données de celui-ci.
-                if dans_tableau and courant is not None and courant["rows"]:
+                if (
+                    dans_tableau
+                    and courant is not None
+                    and courant["rows"]
+                    and courant["rows"][-1] is not _LIGNE_VIDE
+                ):
                     brute = courant.pop("_derniere_brute")
                     courant["rows"].pop()
                     courant["_styles"].pop()
@@ -333,6 +338,16 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 continue
             cellules = _decouper_ligne(ligne)
             if not cellules or not any(cellules):
+                # Camille, 08/12 : Synthetic sépare ses lignes de dépenses de
+                # son bloc de totaux par une ligne `| | | |` et la compte
+                # dans ses formules. Sautée, elle décalait d'une ligne tout
+                # ce qui suit : critères des SUMIF sur la ligne voisine,
+                # totaux qui s'incluaient eux-mêmes. Elle garde sa place,
+                # vide, sans compter comme une donnée.
+                if dans_tableau and courant is not None:
+                    courant["rows"].append(_LIGNE_VIDE)
+                    courant["_styles"].append([])
+                    courant["_derniere_brute"] = cellules
                 continue
             if not dans_tableau or courant is None:
                 courant = _ouvrir(
@@ -472,6 +487,10 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             # Données
             styles_lignes = data.get("_styles") or []
             for indice, row in enumerate(data.get("rows", [])):
+                if row is _LIGNE_VIDE:
+                    poses.append(_Pose(ws.title, ligne, "vide", numero, markdown))
+                    ligne += 1
+                    continue
                 styles = styles_lignes[indice] if indice < len(styles_lignes) else []
                 for col_idx, value in enumerate(row, start=1):
                     cell = ws.cell(row=ligne, column=col_idx)
@@ -723,9 +742,13 @@ class _Pose:
 
     feuille: str
     ligne: int
-    genre: str  # "entete" ou "donnee"
+    genre: str  # "entete", "donnee" ou "vide" (ligne `| | |` gardée)
     table: int
     markdown: bool
+
+
+# Ligne de tableau sans aucun contenu : posée vide, jamais lue comme donnée.
+_LIGNE_VIDE: list[Any] = []
 
 
 def _decouper_ligne(ligne: str) -> list[str]:
@@ -839,7 +862,7 @@ def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[i
         entete, lignes = tableaux.setdefault((pose.feuille, pose.table), ([None], []))
         if pose.genre == "entete":
             entete[0] = pose.ligne
-        else:
+        elif pose.genre == "donnee":
             lignes.append(pose.ligne)
     return [(feuille, e[0], lignes) for (feuille, _), (e, lignes) in tableaux.items()]
 
