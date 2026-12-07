@@ -165,6 +165,10 @@ export function erreurVariable(nom: string, valeur: string): string | null {
 const VARIABLES_RESERVEES = new Set([
   'PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT',
   'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'DYLD_FRAMEWORK_PATH',
+  // 0.91 (persona Bruno, D2) : code chargé au démarrage ou paquet pris ailleurs.
+  'NODE_OPTIONS', 'NODE_PATH', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONSTARTUP',
+  'UV_INDEX', 'UV_INDEX_URL', 'UV_EXTRA_INDEX_URL', 'UV_DEFAULT_INDEX',
+  'PIP_INDEX_URL', 'PIP_EXTRA_INDEX_URL', 'NPM_CONFIG_REGISTRY',
 ]);
 const NOM_DE_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 

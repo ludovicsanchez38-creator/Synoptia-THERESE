@@ -23,6 +23,21 @@ VARIABLES_RESERVEES = frozenset({
     "DYLD_INSERT_LIBRARIES",
     "DYLD_LIBRARY_PATH",
     "DYLD_FRAMEWORK_PATH",
+    # 0.91 (persona Bruno, D2) : même effet pour les programmes permis.
+    # Code chargé au démarrage de node ou de python, ou paquet pris sur un
+    # autre dépôt par uvx, pip ou npx. NODE_PATH est déjà fixé par THÉRÈSE.
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "UV_INDEX",
+    "UV_INDEX_URL",
+    "UV_EXTRA_INDEX_URL",
+    "UV_DEFAULT_INDEX",
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "NPM_CONFIG_REGISTRY",
 })
 _NOM_DE_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
