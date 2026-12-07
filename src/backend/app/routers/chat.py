@@ -41,6 +41,7 @@ from app.services.chat_actions import (
 )
 from app.services.cloisonnement import souvenirs_globaux_visibles
 from app.services.contexte_execution import ContexteExecution
+from app.services.jonction_texte import separateur_de_reprise
 from app.services.entity_extractor import (
     get_entity_extractor,
 )
@@ -3888,6 +3889,8 @@ async def _do_stream_response(
                 if tool_calls_collected and event.stop_reason in ("tool_calls", "tool_use"):
                     # Execute tools and continue
                     echec_suite: dict[str, bool] = {}
+                    # 0.91 : le premier texte après chaque outil reçoit un séparateur.
+                    reprise_apres_outil = True
                     async for continued_event in _execute_tools_and_continue(
                         llm_service,
                         mcp_service,
@@ -3908,8 +3911,16 @@ async def _do_stream_response(
                             # Parse the content to accumulate full response
                             try:
                                 event_data = json.loads(continued_event[6:].strip())
+                                if event_data.get("type") in ("status", "tool_result"):
+                                    reprise_apres_outil = True
                                 if event_data.get("type") == "text":
                                     contenu = event_data.get("content", "")
+                                    if contenu and reprise_apres_outil:
+                                        reprise_apres_outil = False
+                                        separateur = separateur_de_reprise(full_content, contenu)
+                                        if separateur:
+                                            contenu = separateur + contenu
+                                            continued_event = "data: " + json.dumps(event_data | {"content": contenu}) + "\n\n"
                                     if contenu and not first_token_recorded:
                                         stream_metrics.record_first_token()
                                         first_token_recorded = True
@@ -4031,6 +4042,14 @@ async def _do_stream_response(
     except Exception as e:
         from app.services.memory_card_context import AccordFichesRequis
         if isinstance(e, AccordFichesRequis):
+            if usage_totals["appels"] or tool_calls_collected or full_content:
+                # 0.91 (Bruno) : l'appel qui a précédé la demande est payé.
+                fournisseur, modele = _attribution(llm_service)
+                entree, sortie, appels_accord = _usage_du_tour(usage_totals, user_message, full_content)
+                get_token_tracker().record_usage(
+                    conversation_id=conversation_id, model=modele, provider=fournisseur,
+                    input_tokens=entree, output_tokens=sortie, appels=appels_accord,
+                )
             yield 'data: ' + json.dumps({
                 'type': 'memory_consent_required', 'content': str(e),
                 'conversation_id': conversation_id, 'message_id': source_message_id,
@@ -4875,7 +4894,10 @@ async def _execute_tools_and_continue(
         elif tc.name == "upsert_memory_card":
             from types import SimpleNamespace
 
+            from app.services.memory_card_context import exiger_accord_avant_ecriture
             from app.services.memory_card_tools import executer_outil, texte_resultat
+            if isinstance(getattr(context, 'memory_request', None), dict):
+                exiger_accord_avant_ecriture(context, getattr(context, 'config_effective', None) or llm_service.config)
             perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
             # Tour 10 : trois niveaux ; une fiche écrite pendant un tour
             # seulement incertain reste « inconnue », donc attestable.
@@ -5447,6 +5469,7 @@ async def _jouer_la_reprise(
             r.result[:4000] + " [...tronqué]" if isinstance(r.result, str) and len(r.result) > 4000 else r.result))
         for r in resultats
     ])
+    apres_outil = True
     async for bloc in _execute_tools_and_continue(
         llm, get_mcp_service(), context, texte, appels_suivants, outils, conversation_id,
         _ITERATIONS_REPRISE, session=session, prior_turns=[tour_recherche],
@@ -5457,7 +5480,12 @@ async def _jouer_la_reprise(
             evenement = json.loads(bloc.removeprefix("data: "))
         except ValueError:
             continue
+        if evenement.get("type") in ("status", "tool_result"):
+            apres_outil = True
         if evenement.get("type") == "text" and evenement.get("content"):
+            if apres_outil:
+                apres_outil = False
+                texte += separateur_de_reprise(texte, evenement["content"])
             texte += evenement["content"]
         elif evenement.get("type") == "confirmation_required" and isinstance(evenement.get("confirmation"), dict):
             cartes.append(evenement["confirmation"])

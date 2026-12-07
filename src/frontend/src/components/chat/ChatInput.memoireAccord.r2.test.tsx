@@ -92,12 +92,17 @@ describe('R2 : accord mémoire sur le payload effectif', () => {
     const accord = await screen.findByTestId('chat-cloud-consent');
     expect(accord).toHaveTextContent('tes fiches mémoire');
     expect(accord).not.toHaveTextContent(MEMORY_CARDS_CATEGORY);
+    // 0.91 (Bruno) : la demande dit que le message attend et ce que font les boutons.
+    expect(accord).toHaveTextContent('Ta demande n’est pas encore partie et rien n’est enregistré dans ta mémoire');
+    expect(input).toHaveValue('Aide-moi à rédiger.');
     expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Autoriser et envoyer' }));
     await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(2));
     expect(apiMocks.streamMessage.mock.calls[1][0]).toMatchObject({ resume_message_id: 'source-serveur', memory_card_grants: ['llm:openai'] });
     expect(hasCloudConsent('llm', 'openai', [MEMORY_CARDS_CATEGORY])).toBe(true);
     expect(useChatStore.getState().currentConversation()?.messages.filter(m => m.role === 'user')).toHaveLength(1);
+    await waitFor(() => expect(input).toHaveValue(''));
+    await waitFor(() => expect(useChatStore.getState().currentConversation()?.messages.filter(m => m.role === 'assistant').map(m => m.content)).toEqual(['Réponse factice.']));
   });
 });
 

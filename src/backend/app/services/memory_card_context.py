@@ -22,6 +22,19 @@ class AccordFichesRequis(ErreurPourEcran):
         self.provider, self.purpose = provider, purpose
 
 
+def exiger_accord_avant_ecriture(context: Any, config: Any) -> None:
+    """0.91 (Bruno, Karim) : une fiche écrite pendant le tour repart chez le
+    fournisseur à la suite de ce tour. L'accord se demande donc AVANT de
+    l'écrire : demandé après, la fiche existait déjà, le tour s'arrêtait sans
+    réponse ni coût compté, et la reprise après accord la réécrivait."""
+    demande = getattr(context, 'memory_request', None)
+    destination = destination_cloud(config) if config is not None else None
+    if not isinstance(demande, dict) or destination is None:
+        return
+    from app.services.consentements import accord_valide
+    if not accord_valide(demande['purpose'], destination, (CATEGORIE,)):
+        raise AccordFichesRequis(destination, demande['purpose'])
+
 
 def avis_fiches_retirees(nombre: int) -> str:
     """Tour 9 : la fiche retirée se dit, sans être citée (l'avis reste dans l'historique)."""

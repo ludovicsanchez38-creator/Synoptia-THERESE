@@ -46,7 +46,8 @@ def questions_en_texte(contenu: str) -> str:
     except ValueError:
         return contenu
     liste = donnees if isinstance(donnees, list) else (donnees.get("questions") if isinstance(donnees, dict) else None)
-    if not isinstance(liste, list) or not liste or len(liste) > _MAX_QUESTIONS:
+    # 0.91 (Karim) : une liste vide retire le bloc, comme à l'écran.
+    if not isinstance(liste, list) or len(liste) > _MAX_QUESTIONS:
         return contenu
     lignes = []
     for brute in liste:

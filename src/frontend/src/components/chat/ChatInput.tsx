@@ -92,8 +92,13 @@ interface RepriseFournisseur {
   disponibleÀ: number;
 }
 
+const EXPLICATION_ACCORD_FICHES =
+  'Ta demande n’est pas encore partie et rien n’est enregistré dans ta mémoire : elle t’attend dans la saisie. « Autoriser et envoyer » l’envoie une seule fois ; « Annuler » la laisse dans la saisie, sans rien envoyer.';
+
 interface PendingCloudConsent {
   memoryOrigin?: string;
+  /** 0.91 (Bruno) : ce que devient la demande en attente de l’accord. */
+  explication?: string;
   action: 'message' | 'deep-research';
   dossier?: AccordDossier;
   // Revue Soso : la finalité fait partie de la demande. Un accord donné pour
@@ -958,6 +963,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           setPendingCloudConsent({ action: 'message', purpose: chunk.purpose ?? 'llm',
             provider: chunk.provider, providerLabel: libelleDuFournisseur(chunk.provider),
             memoryOrigin: `${currentProvider}:${currentModel}`,
+            explication: EXPLICATION_ACCORD_FICHES,
             dataCategories: [...responseDataCategories(),
               'tes fiches mémoire utiles avec chaque échange où la mémoire est activée',
               'ton profil et tes consignes personnelles, s’ils sont renseignés',
@@ -1840,6 +1846,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           testId="chat-cloud-consent"
           title={`${pendingCloudConsent.memoryOrigin ? 'Autoriser l’envoi de tes fiches mémoire' : pendingCloudConsent.purpose === 'documents' ? 'Autoriser le premier envoi de documents' : pendingCloudConsent.action === 'deep-research' ? 'Autoriser cette recherche approfondie' : 'Autoriser ce premier envoi'} à ${pendingCloudConsent.providerLabel} ?`}
           dataCategories={pendingCloudConsent.dataCategories}
+          explication={pendingCloudConsent.explication}
           onCancel={() => setPendingCloudConsent(null)}
           onConfirm={confirmCloudConsent}
         />
