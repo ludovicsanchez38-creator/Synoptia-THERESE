@@ -241,3 +241,15 @@ def test_ce_qui_n_est_pas_un_nom_n_est_pas_pris_pour_un_nom(reponse):
     from app.services.dossiers_du_chat import demande_de_dossier
 
     assert demande_de_dossier(reponse, "bureau") is None
+
+
+@pytest.mark.parametrize(("phrase", "attendu"), [
+    ("Crée un dossier TEST ici.", ("ici", "TEST")),
+    ("Peux-tu créer un dossier TEST THERESE dans ce répertoire ?", ("ici", "TEST THERESE")),
+    ("Crée un dossier dans ce dossier", ("ici", None)),
+])
+def test_ici_est_reconnu(phrase, attendu):
+    from app.services.dossiers_du_chat import demande_de_dossier
+
+    assert demande_de_dossier(phrase, None) == attendu
+    assert demande_de_dossier("Clients 2027", "ici") == ("ici", "Clients 2027")

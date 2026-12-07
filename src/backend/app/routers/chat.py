@@ -2026,11 +2026,17 @@ async def send_message(
         demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
         if demande:
             lieu, nom = demande
-            contenu, carte = await dossiers_du_chat.preparer(session, lieu, nom, conversation.id)
-            return await _reponse_premier_geste(
-                session, user_message, contenu, request.stream,
-                carte=carte, lieu_en_attente=lieu if contenu.endswith(dossiers_du_chat.DEMANDE_NOM) else None,
+            # 0.91 : « ici » n'est local que si le volet montre le dossier autorisé.
+            prepare = (
+                await dossiers_du_chat.preparer_ici(session, nom, conversation.id, request.repertoire_ouvert)
+                if lieu == "ici" else await dossiers_du_chat.preparer(session, lieu, nom, conversation.id)
             )
+            if prepare is not None:
+                contenu, carte = prepare
+                return await _reponse_premier_geste(
+                    session, user_message, contenu, request.stream,
+                    carte=carte, lieu_en_attente=lieu if contenu.endswith(dossiers_du_chat.DEMANDE_NOM) else None,
+                )
     if request.locale_seulement:
         raise HTTPException(422, "Cette demande ne correspond pas à une action locale.")
 
