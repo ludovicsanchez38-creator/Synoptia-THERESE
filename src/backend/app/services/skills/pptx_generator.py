@@ -74,6 +74,9 @@ def _ecrire_texte_formate(paragraphe: Any, texte: str) -> None:
             run.font.italic = True
         if groupes["url"] is not None:
             run.hyperlink.address = groupes["url"]
+            # Relance 0.91 : le bleu des liens par défaut est illisible sur
+            # le fond marine ; cyan de la palette.
+            run.font.color.rgb = SYNOPTIA_COLORS["accent_cyan"]
         debut = occurrence.end()
     if debut < len(texte):
         paragraphe.add_run().text = texte[debut:]

@@ -430,3 +430,17 @@ async def test_le_powerpoint_finit_par_ses_sources_cliquables(tmp_path: Path):
         r.hyperlink.address for p in boites[1].text_frame.paragraphs for r in p.runs if r.hyperlink.address
     }
     assert adresses == URLS_VUES
+
+
+@pytest.mark.asyncio
+async def test_les_liens_sont_lisibles_sur_le_fond_sombre(tmp_path: Path):
+    """Rendu du 07/12 : bleu des liens par défaut, illisible sur le fond marine."""
+    from app.services.skills.pptx_generator import SYNOPTIA_COLORS
+
+    skill = PptxSkill(output_dir=tmp_path)
+    contenu = "## Sources\n- [FAO](https://www.fao.org/brasil)\n\n---\n\n## Fin\n- Z"
+    result = await skill.execute(_params("Élevage", contenu))
+    diapo = Presentation(str(result.file_path)).slides[1]
+    liens = [r for f in diapo.shapes if f.has_text_frame for p in f.text_frame.paragraphs
+             for r in p.runs if r.hyperlink.address]
+    assert liens and all(r.font.color.rgb == SYNOPTIA_COLORS["accent_cyan"] for r in liens)
