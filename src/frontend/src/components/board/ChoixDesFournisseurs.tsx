@@ -65,7 +65,7 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
       {info && info.disponibles.length > 0 && choix && (
         <>
           <p className="text-sm text-text-muted">
-            Chaque conseiller interroge le fournisseur et le modèle choisis. Le premier modèle de chaque fournisseur est le plus avancé. Ton choix est gardé pour la prochaine délibération.
+            Chaque conseiller interroge le fournisseur et le modèle choisis, le plus avancé en tête. Ton choix est gardé pour la prochaine délibération.
           </p>
           <ul className="space-y-2">
             {choix.map((c) => {
