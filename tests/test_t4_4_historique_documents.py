@@ -8,8 +8,15 @@ from app.models.database import get_sync_session
 from app.models.entities import Conversation, Message, Preference
 from app.services.consentements import accord_valide, enregistrer_accord
 from app.services.llm import LLMConfig, LLMProvider, LLMService
+from app.services.provenance_documents import AVIS_HISTORIQUE
 from app.services.providers.base import StreamEvent
 from sqlmodel import select
+
+
+def _avis_historique_lu(texte: str) -> bool:
+    """0.91 (lot phrases) : l'avis lu ne parle plus d'« historique » ni
+    d'« accord » ; on attend la phrase entière, brute ou échappée en JSON."""
+    return AVIS_HISTORIQUE in texte or json.dumps(AVIS_HISTORIQUE)[1:-1] in texte
 
 
 @pytest.mark.parametrize('stream', [False, True])
@@ -67,7 +74,7 @@ async def test_citation_deux_tours(client, monkeypatch, stream, retrait, destina
     recherche.assert_not_called()
     if retrait:
         assert extrait not in envois[1], 'La citation enregistrée est repartie sans accord documents'
-        assert 'historique' in second.text and 'accord' in second.text
+        assert _avis_historique_lu(second.text)
     else:
         assert extrait in envois[1]
     assert provenance == 'documents'
@@ -114,7 +121,7 @@ async def test_historique_ancien_sans_accord_documents(client, monkeypatch, stre
     assert len(envois) == 1
     assert (extrait in envois[0]) == (attendu == 'sans_document')
     if attendu != 'sans_document':
-        assert 'historique' in response.text and 'accord' in response.text
+        assert _avis_historique_lu(response.text)
     with get_sync_session() as session:
         assert json.loads(session.get(Message, identifiant).extra_data)['provenance_documents'] == attendu
 

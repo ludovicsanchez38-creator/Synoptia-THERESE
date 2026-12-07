@@ -9,8 +9,16 @@ from app.models.database import get_sync_session
 from app.models.entities import Message, Preference
 from app.services.consentements import enregistrer_accord
 from app.services.llm import LLMConfig, LLMProvider, LLMService
+from app.services.provenance_documents import AVIS_HISTORIQUE
 from app.services.providers.openai import OpenAIProvider
 from sqlmodel import select
+
+
+def _avis_historique_lu(texte: str) -> bool:
+    """0.91 (lot phrases) : l'avis lu ne parle plus d'« historique » ni
+    d'« accord » ; on attend la phrase entière, brute ou échappée en JSON."""
+    return AVIS_HISTORIQUE in texte or json.dumps(AVIS_HISTORIQUE)[1:-1] in texte
+
 
 EXTRAIT = "TEMOIN_DOCUMENTAIRE_RELECTURE_QUATRE"
 
@@ -107,4 +115,4 @@ async def test_piece_ancienne_ecartee_question_ordinaire(
             )
         assert "Réponse au message" in body
         if demande != "accord_maintenu":
-            assert "historique" in body and "accord" in body
+            assert _avis_historique_lu(body)

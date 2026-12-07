@@ -15,10 +15,18 @@ import pytest
 from app.models.database import get_sync_session
 from app.models.entities import Conversation, MemoryCard, Message
 from app.services.consentements import enregistrer_accord
+from app.services.provenance_documents import AVIS_HISTORIQUE
 from sqlmodel import select
 
 from tests.test_t4_5_chemins_differes import texte_sse
 from tests.test_t4_7_rfc import evenements, preparer
+
+
+def _avis_historique_lu(texte: str) -> bool:
+    """0.91 (lot phrases) : l'avis lu ne parle plus d'« historique » ni
+    d'« accord » ; on attend la phrase entière, brute ou échappée en JSON."""
+    return AVIS_HISTORIQUE in texte or json.dumps(AVIS_HISTORIQUE)[1:-1] in texte
+
 
 NOTE = "# Horaires d’été\n\nLe bureau ouvre de 8 h à 16 h."
 
@@ -129,7 +137,7 @@ async def test_avis_d_historique_retire_hors_du_contenu(client, monkeypatch, flu
         else:
             assert r.json()["content"] == "Réponse ordinaire."
             avis = r.json()["avis"]
-        assert any("historique" in a for a in avis)
+        assert _avis_historique_lu(" ".join(avis))
         contenu, extra = derniere_reponse()
         assert contenu == "Réponse ordinaire." and extra.get("avis") == avis
 
