@@ -422,3 +422,28 @@ def test_lire_nombre(texte: str, valeur: float):
 @pytest.mark.parametrize("texte", ["04100", "Atelier", "TVA 20 %", "07/10/2026"])
 def test_lire_nombre_laisse_le_texte(texte: str):
     assert lire_nombre(texte) is None
+
+
+# --- Relance du 07/12 : les dates du repli sont des dates ---------------------
+
+
+@pytest.mark.asyncio
+async def test_une_date_a_la_francaise_devient_une_date(tmp_path: Path):
+    import datetime
+
+    contenu = (
+        "| Échéance | Client | Montant |\n|---|---|---|\n"
+        "| 07/10/2026 | Ménard | 1 500 € |\n"
+        "| 31/02/2026 | Martin | 200 € |\n"
+        "| 07/10 | Durand | 300 € |\n"
+    )
+    chemin = await _classeur(tmp_path, "Échéancier", contenu)
+    ws = load_workbook(chemin).active
+    valeurs = {
+        c.value: c for row in ws.iter_rows() for c in row if c.value is not None
+    }
+    date = next(v for v in valeurs if isinstance(v, datetime.datetime))
+    assert date.date() == datetime.date(2026, 10, 7)
+    assert valeurs[date].number_format == "DD/MM/YYYY"
+    assert "31/02/2026" in valeurs, "une date impossible reste un texte"
+    assert "07/10" in valeurs, "une date sans année reste un texte"

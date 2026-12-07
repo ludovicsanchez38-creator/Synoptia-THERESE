@@ -5,6 +5,7 @@ Génère des fichiers Excel (.xlsx) avec le style Synoptia.
 Approche code-execution avec fallback parser legacy.
 """
 
+import datetime
 import json
 import logging
 import re
@@ -653,6 +654,20 @@ def _decouper_ligne(ligne: str) -> list[str]:
     return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", ligne)]
 
 
+def _date_a_la_francaise(texte: str) -> datetime.datetime | None:
+    """« 07/10/2026 » -> 7 octobre 2026 (relance 0.91 : restait un texte,
+    impossible à trier ni à soustraire). Date impossible ou sans année :
+    texte, inchangé."""
+    trouve = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", texte)
+    if not trouve:
+        return None
+    jour, mois, annee = (int(g) for g in trouve.groups())
+    try:
+        return datetime.datetime(annee, mois, jour)
+    except ValueError:
+        return None
+
+
 def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
     """Valeur et style d'une cellule Markdown.
 
@@ -669,6 +684,10 @@ def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
     brut = re.sub(r"\*\*(.+?)\*\*", r"\1", brut)
     if brut.startswith("=") and len(brut) > 1:
         return brut, style
+    date = _date_a_la_francaise(brut)
+    if date is not None:
+        style["format"] = "DD/MM/YYYY"
+        return date, style
     nombre = lire_nombre(brut)
     if nombre is None:
         return brut, style
