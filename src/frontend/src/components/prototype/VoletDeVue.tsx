@@ -17,6 +17,7 @@ import { ArrowLeft, Calendar, FolderOpen, Mail, Maximize2, Minimize2, PanelRight
 import { usePanelStore } from '../../stores/panelStore';
 import type { OuvrirOrigineEcheance } from '../calendar/CalqueEcheances';
 import { DansLeVolet } from '../../lib/dansLeVolet';
+import { PoigneeDuVolet } from './PoigneeDuVolet';
 import { isMacPlatform } from '../../lib/platform';
 import { handleRovingFocus } from '../../lib/rovingFocus';
 import { CLASSES_SEGMENTS, classeSegment } from '../ui/segments.classes';
@@ -174,6 +175,11 @@ export function EnTeteDuVolet({
           </button>
         )}
       </div>
+      {/* 0.91 (17 ter) : la poignée de largeur, à côté de la conversation
+          seulement. Elle est en `absolute` : elle se place sur le bord gauche
+          du cadre `relative` (`classeDuCadre`), pas dans l'en-tête, et couvre
+          toute la hauteur du volet. Après Fermer dans l'ordre de tabulation. */}
+      {!agrandi && !pleinePage && <PoigneeDuVolet />}
     </div>
   );
 }
