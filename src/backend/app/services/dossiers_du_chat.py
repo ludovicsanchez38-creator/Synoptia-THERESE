@@ -6,6 +6,7 @@ import shlex
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -308,7 +309,7 @@ async def preparer_ici(
             racine = verifier_dossier(Path(pref.value)) if pref else None
         except (OSError, RuntimeError, ValueError):
             racine = None
-        autorise = racine if racine is not None and str(racine) == pref.value and racine == ouvert else None
+        autorise = racine if racine is not None and pref is not None and str(racine) == pref.value and racine == ouvert else None
         return ouvert, autorise
 
     ouvert, autorise = await run_in_threadpool(examiner)
@@ -399,7 +400,8 @@ async def executer(
 
 
 async def _ouvrir_le_dossier_du_volet(
-    session: AsyncSession, pref: Preference | None, arguments: dict[str, Any], refus: Any,
+    session: AsyncSession, pref: Preference | None, arguments: dict[str, Any],
+    refus: Callable[[str], dict[str, Any]],
 ) -> dict[str, Any]:
     """Le oui à « Ouvrir ce dossier à THÉRÈSE ? » : dossier de travail,
     connecteur Fichiers recadré, puis la création demandée, sans redemande."""

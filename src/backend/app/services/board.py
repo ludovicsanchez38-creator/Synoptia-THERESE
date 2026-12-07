@@ -466,9 +466,12 @@ async def modeles_du_board(fournisseur: str) -> list[str]:
         try:
             client = await http_client.get_http_client()
         except Exception:  # noqa: BLE001 - sans client, le catalogue
-            return modeles_ordonnes(fournisseur)
-        return await modeles_synthetic_en_ligne(client)
-    return modeles_ordonnes(fournisseur)
+            catalogue: list[str] = modeles_ordonnes(fournisseur)
+            return catalogue
+        en_ligne: list[str] = await modeles_synthetic_en_ligne(client)
+        return en_ligne
+    ordonnes: list[str] = modeles_ordonnes(fournisseur)
+    return ordonnes
 
 
 def resoudre_les_modeles(

@@ -1490,7 +1490,8 @@ async def _available_models_for(provider_value: str) -> list[str]:
         # 0.91 : la lecture vit dans le fournisseur, partagée avec le Board.
         from app.services.providers.synthetic import modeles_synthetic_en_ligne
 
-        return await modeles_synthetic_en_ligne(await get_http_client())
+        en_ligne: list[str] = await modeles_synthetic_en_ligne(await get_http_client())
+        return en_ligne
     elif provider_value == "deepseek":
         available_models = modeles_ordonnes("deepseek")
     elif provider_value == "openrouter":

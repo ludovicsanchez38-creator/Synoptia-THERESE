@@ -35,7 +35,7 @@ async def modeles_synthetic_en_ligne(client: Any) -> list[str]:
     """
     from app.services.modeles_catalogue import modeles_ordonnes
 
-    repli = modeles_ordonnes("synthetic")
+    repli: list[str] = modeles_ordonnes("synthetic")
     try:
         reponse = await client.get(SYNTHETIC_MODELS_URL, timeout=3.0)
         reponse.raise_for_status()
