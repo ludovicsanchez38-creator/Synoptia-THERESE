@@ -21,6 +21,7 @@ export type DemandeBot = {
     daily_input_limit: number;
     daily_output_limit: number;
     monthly_budget_eur: number;
+    daily_budget_usd?: number;
   } | null;
 };
 

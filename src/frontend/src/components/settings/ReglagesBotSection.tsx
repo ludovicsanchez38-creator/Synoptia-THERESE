@@ -206,7 +206,8 @@ function Apercu({
         <p className="text-text-muted">
           Plafonds du chat{' '}
           {nombre.format(plafonds.max_input_tokens)} jetons en entrée et {nombre.format(plafonds.max_output_tokens)} en sortie
-          par message, {nombre.format(plafonds.daily_input_limit)} et {nombre.format(plafonds.daily_output_limit)} par jour,
+          par message, {nombre.format(plafonds.daily_input_limit)} et {nombre.format(plafonds.daily_output_limit)} par jour,{' '}
+          {typeof plafonds.daily_budget_usd === 'number' && <>plafond de {nombre.format(plafonds.daily_budget_usd)} USD par jour, </>}
           budget de {nombre.format(plafonds.monthly_budget_eur)} USD par mois.
         </p>
       )}

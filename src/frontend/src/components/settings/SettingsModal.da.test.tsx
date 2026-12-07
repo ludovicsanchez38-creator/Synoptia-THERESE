@@ -649,7 +649,7 @@ it('P-004 : montre le total mensuel et son détail sans passer en mode Contribut
     monthly_usage: { month: '2026-11', input_tokens: 3000, output_tokens: 1200, total_tokens: 4200, cost_eur: 0.1234,
       budget_eur: 10, budget_usage_pct: 1.234 },
     limits: { max_input_tokens: 2000, max_output_tokens: 1000, daily_input_limit: 2000, daily_output_limit: 1000,
-      monthly_budget_eur: 10, warn_at_percentage: 80 },
+      monthly_budget_eur: 10, daily_budget_usd: 5, warn_at_percentage: 80 },
     recent_history_count: 4,
   });
   usePersonalisationStore.setState({ uxMode: 'standard' });
