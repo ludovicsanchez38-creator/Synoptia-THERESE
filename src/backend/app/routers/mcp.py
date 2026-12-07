@@ -707,7 +707,7 @@ def choisir_variante(preset: dict[str, Any], variante: str | None) -> dict[str, 
     Un préréglage sans variantes refuse un nom de variante ; un nom inconnu
     est refusé aussi, plutôt que de retomber en silence sur un autre mode.
     """
-    variantes = preset.get("variantes") or []
+    variantes: list[dict[str, Any]] = preset.get("variantes") or []
     if not variantes:
         if variante:
             raise HTTPException(status_code=422, detail=f"Variante inconnue : {variante}")
@@ -877,7 +877,7 @@ async def install_preset(
         **(env or {}),
         **(choix or {}).get("env_fixes", {}),
     }
-    env_required = (choix or {}).get("env_required", preset.get("env_required", []))
+    env_required = (choix or {}).get("env_required", cast(dict[str, Any], preset).get("env_required", []))
     # Le corps est un dictionnaire libre : même règle de noms que l'ajout manuel.
     try:
         verifier_noms_de_variables(env_vars)
