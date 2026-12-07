@@ -89,6 +89,7 @@ export function ConnecteursServices({ ouvrirAgendas }: { ouvrirAgendas: boolean 
       <FicheConnecteur nom="Odoo">
         <p className="text-sm text-text-muted">Accéder aux fiches clients avec les droits de ton compte Odoo.</p>
         <p className="text-xs text-text-muted">Connexion à vérifier dans le pont Odoo.</p>
+        <p className="text-xs text-text-muted">Le pont ne vaut que pour Odoo 19 ; pour une autre version, installe le connecteur Odoo complet du catalogue ci-dessous.</p>
         <Button variant="secondary" size="sm" onClick={ouvrirOdoo}>Ouvrir le pont Odoo</Button>
       </FicheConnecteur>
     </div>

@@ -191,6 +191,7 @@ import { CAPACITES_DES_CONNECTEURS, CAPACITES_DES_OUTILS } from '../../lib/point
 import { actionsAuRepos, sansLesDestinationsDesCapacites } from '../../lib/paletteAuRepos';
 import { fetchSetupStatus, type SetupStatus } from '../../services/api/dashboard';
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
+import { ouvrirLeConnecteurOdooComplet } from '../../lib/connecteurOdooComplet';
 
 type Scenario = 'today' | 'memory' | 'email' | 'meeting' | 'invoice' | 'board' | 'atelier';
 
@@ -2347,6 +2348,8 @@ export function ConversationCanvasPrototype() {
         openSettings('services', 'agendas');
       } else if (service === 'odoo') {
         if (openEmbeddedView('crm')) useCRMStore.getState().setActiveTab('odoo');
+      } else if (service === 'odoo-complet') {
+        ouvrirLeConnecteurOdooComplet();
       } else if (openEmbeddedView('email')) {
         demanderLaConnexionEmail(service);
       }

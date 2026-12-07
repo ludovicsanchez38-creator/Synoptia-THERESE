@@ -14,7 +14,8 @@ import { CARTES, carteIds } from './cartes';
 import { POINTS_ENTREE } from './manifeste';
 
 const SCENARIOS_CONNUS = ['today', 'memory', 'email', 'meeting', 'invoice', 'board', 'atelier'];
-const SERVICES_CONNEXION_CONNUS = ['microsoft', 'gmail', 'agenda', 'odoo'];
+// 0.91 : « Odoo, connecteur complet » ouvre le catalogue sur le préréglage Odoo.
+const SERVICES_CONNEXION_CONNUS = ['microsoft', 'gmail', 'agenda', 'odoo', 'odoo-complet'];
 const KINDS_SPECIALISES = [
   'prompt', 'calculator', 'deliverables', 'images', 'follow-ups', 'voice', 'competences',
 ];

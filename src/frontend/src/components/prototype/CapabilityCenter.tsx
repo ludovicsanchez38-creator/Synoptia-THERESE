@@ -55,7 +55,7 @@ export type CapabilityGroupId = 'organize' | 'business' | 'create' | 'decide' | 
 export type PrototypeScenario = 'today' | 'memory' | 'email' | 'meeting' | 'invoice' | 'board' | 'atelier';
 export type CapabilityDestination =
   | { kind: 'view'; view: AppView }
-  | { kind: 'connexion'; service: 'microsoft' | 'gmail' | 'agenda' | 'odoo' }
+  | { kind: 'connexion'; service: 'microsoft' | 'gmail' | 'agenda' | 'odoo' | 'odoo-complet' }
   | { kind: 'action'; action: DeepLinkAction; settingsTab?: SettingsTab }
   | { kind: 'prompt' }
   | { kind: 'calculator' }
@@ -199,6 +199,15 @@ export const capabilities: CapabilityItem[] = [
     description: 'Ouvre le Pont Odoo pour saisir l’adresse et la clé de ton serveur.',
     features: ['Fiche client Odoo'], keywords: ['odoo', 'pont odoo', 'erp'],
     prompt: '', destination: { kind: 'connexion', service: 'odoo' },
+  },
+  {
+    // 0.91 (Ludo, carte val-2026-12-07-14, q2) : le Pont ne vaut que pour
+    // Odoo 19 ; « Odoo » dans Rechercher propose aussi le préréglage du
+    // catalogue (`uvx mcp-server-odoo`).
+    id: 'connecter-odoo-complet', group: 'business', title: 'Odoo, connecteur complet', icon: Plug,
+    description: 'Ouvre le catalogue des connecteurs sur Odoo, pour une autre version qu’Odoo 19, avec les droits de ta clé API.',
+    features: ['Connecteur Odoo du catalogue'], keywords: ['odoo', 'erp', 'connecteur odoo', 'odoo 18'],
+    prompt: '', destination: { kind: 'connexion', service: 'odoo-complet' },
   },
   {
     id: 'projects', group: 'business', title: 'Projets', icon: Briefcase,
