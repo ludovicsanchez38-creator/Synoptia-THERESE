@@ -473,7 +473,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
 
         <div className="border-b border-border px-6 py-2">
           {!draftReply && (
-            <Button variant="ghost" size="sm" disabled={sending} onClick={() => setRedactionOuverte(true)}>
+            <Button variant="ghost" size="sm" className="mr-2" disabled={sending} onClick={() => setRedactionOuverte(true)}>
               <Sparkles className="w-4 h-4" />
               Rédiger avec Thérèse
             </Button>
