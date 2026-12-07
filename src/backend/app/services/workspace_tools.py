@@ -257,7 +257,11 @@ GENERATE_DOCUMENT_TOOL = {
             "ou discuter d'un document ne suffit pas : en cas de doute, demande confirmation. "
             "Ne fabrique JAMAIS de lien : l'outil renvoie l'URL reelle. Fournis tout le "
             "contenu dans content. Pour un PDF, fournis du texte ou du Markdown "
-            "(titres, paragraphes, listes et tableaux simples), sans code Python."
+            "(titres, paragraphes, listes et tableaux simples), sans code Python. "
+            "Pour un Excel, des tableaux Markdown dont les formules sont gardées : "
+            "écris en formule anglaise toute valeur calculée (=D2+E2, =SUM(D2:D7), "
+            "=EDATE(C2,1), =TODAY()-C2), la ligne d'en-tête étant la ligne 1, et "
+            "les dates en jj/mm/aaaa."
         ),
         "parameters": {
             "type": "object",
@@ -512,6 +516,23 @@ def texte_du_document_pour_l_ecran(texte: str) -> str:
             trouve = _BASE_DU_DOCUMENT_RE.match(texte[: -len(consigne)])
             if trouve:
                 return f"Document {trouve['fmt']} créé : {trouve['nom']}."
+    # Karim, 07/12 : après « Confirmer », un refus montrait la consigne
+    # écrite pour le modèle (« Corrige ces formules… rappelle cet outil »),
+    # que personne ne relit à ce moment-là. L'écran garde le constat et dit
+    # à la personne quoi faire.
+    if texte.endswith(_CONSIGNE_FORMULES_FAUSSES):
+        constat = texte[: -len(_CONSIGNE_FORMULES_FAUSSES)].rstrip(" .")
+        return (
+            f"{constat}.\n\nAucun fichier n'a été créé. Redemande le classeur "
+            "dans la conversation en citant cette erreur : THÉRÈSE corrigera "
+            "les formules avant de le créer."
+        )
+    if texte.endswith(_CONSIGNE_CONTENU_INSUFFISANT):
+        constat = texte[: -len(_CONSIGNE_CONTENU_INSUFFISANT)].rstrip(" .")
+        return (
+            f"{constat}.\n\nDonne dans la conversation les informations qui "
+            "manquent, puis redemande le document."
+        )
     return texte
 
 
@@ -850,6 +871,22 @@ async def _search_invoices(
     return f"{len(rows)} document(s) trouvé(s) :\n{listing}{guidance}"
 
 
+_CONSIGNE_FORMULES_FAUSSES = (
+    " Corrige ces formules dans ton contenu (noms anglais "
+    "SUM, AVERAGE, IF ; virgule entre les arguments ; chaque "
+    "référence vers la cellule qui porte la donnée, la ligne "
+    "d'en-tête d'un tableau Markdown étant la ligne 1), puis "
+    "rappelle cet outil. Dis à l'utilisateur ce qui était faux ; si "
+    "tu n'y arrives pas, dis-lui ce qui bloque, sans annoncer de "
+    "fichier."
+)
+_CONSIGNE_CONTENU_INSUFFISANT = (
+    " Demande à l'utilisateur les informations manquantes, puis "
+    "rappelle cet outil avec le contenu complet. Ne le rappelle pas "
+    "avec le même contenu."
+)
+
+
 def _message_de_refus(erreur: str | None) -> str:
     """Dit la cause ET la suite, au lecteur comme au modèle.
 
@@ -870,22 +907,9 @@ def _message_de_refus(erreur: str | None) -> str:
     if MARQUE_LIVRABLE_FAUX in detail:
         # 0.91 : le fichier est faux (formules), pas incomplet. Ce n'est
         # pas à l'utilisateur de fournir des chiffres : le modèle corrige.
-        return (
-            f"{detail}. Corrige ces formules dans ton contenu (noms anglais "
-            "SUM, AVERAGE, IF ; virgule entre les arguments ; chaque "
-            "référence vers la cellule qui porte la donnée, la ligne "
-            "d'en-tête d'un tableau Markdown étant la ligne 1), puis "
-            "rappelle cet outil. Dis à l'utilisateur ce qui était faux ; si "
-            "tu n'y arrives pas, dis-lui ce qui bloque, sans annoncer de "
-            "fichier."
-        )
+        return f"{detail}.{_CONSIGNE_FORMULES_FAUSSES}"
     if "exploitable" in detail.lower():
-        return (
-            f"Le document n'a pas été créé : {detail}. "
-            "Demande à l'utilisateur les informations manquantes, puis "
-            "rappelle cet outil avec le contenu complet. Ne le rappelle pas "
-            "avec le même contenu."
-        )
+        return f"Le document n'a pas été créé : {detail}.{_CONSIGNE_CONTENU_INSUFFISANT}"
     return f"Échec de génération du document : {detail}"
 
 
