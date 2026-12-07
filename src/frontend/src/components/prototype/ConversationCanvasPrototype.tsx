@@ -142,6 +142,7 @@ import type { AgentTaskResponse, DiffResponse } from '../../services/api/agents'
 import type { CalendarEvent, CreateEventRequest } from '../../services/api/calendar';
 import type { ActivityResponse } from '../../services/api/crm-extended';
 import { getProfile, type UserProfile } from '../../services/api/config';
+import { entreeEnvoieLeMessage } from '../../lib/entreeEnvoieLeMessage';
 import { useChatStore } from '../../stores/chatStore';
 import {
   EVENEMENT_OUVRIR_TRAVAIL,
@@ -3145,9 +3146,13 @@ export function ConversationCanvasPrototype() {
                         value={composerValue}
                         onChange={(event) => setComposerValue(event.target.value)}
                         onKeyDown={(event) => {
-                          if (event.key === 'Enter' && !event.shiftKey) {
+                          // Point 13 (0.91) : même règle que le composeur de
+                          // la conversation (composition, Entrée maintenue).
+                          if (entreeEnvoieLeMessage(event)) {
                             event.preventDefault();
                             submitComposer();
+                          } else if (event.key === 'Enter' && !event.shiftKey && event.repeat) {
+                            event.preventDefault();
                           }
                         }}
                         rows={2}

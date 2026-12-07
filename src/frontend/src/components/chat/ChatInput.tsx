@@ -20,6 +20,7 @@ import { demandeLocale } from '../../lib/premiersGestes';
 import { handleClientActionChunk, runNavigationAction } from '../../lib/clientActions';
 import { ActionChips } from './ActionChips';
 import { InlineDropZone, FileChip } from '../files/DropZone';
+import { entreeEnvoieLeMessage } from '../../lib/entreeEnvoieLeMessage';
 import { useChatStore, type Message } from '../../stores/chatStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useStatusStore } from '../../stores/statusStore';
@@ -218,6 +219,11 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   // d'arrêt encore en vol. L'arrêt vise cette génération précise ; la file
   // attend que la demande soit traitée avant de partir.
   const envoiEnPreparationRef = useRef(false);
+  // Plan 0.91, point 13 : le texte de l'envoi en cours tant qu'il reste dans
+  // le champ (avant le premier octet du flux). Un second appel pour ce même
+  // texte (seconde Entrée, double clic, file rejouée par un double montage)
+  // ne le remet pas en file : il serait reparti à la fin de la réponse.
+  const texteEnVolRef = useRef<string | null>(null);
   const generationEnCoursRef = useRef<string | null>(null);
   const annulationEnVolRef = useRef<Promise<unknown> | null>(null);
   const showKeyboardHints = useAccessibilityStore((state) => state.showKeyboardHints);
@@ -657,6 +663,10 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     }
     unknownConfirmedRef.current = false;
 
+    // Point 13 (0.91) : ce texte est déjà en train de partir ; le champ le
+    // montre encore parce que le premier octet n'est pas arrivé.
+    if (texteEnVolRef.current !== null && texteEnVolRef.current === trimmed) return;
+
     // Si streaming en cours, mettre en file d'attente (1 seul)
     if (isStreaming) {
       setQueuedPrompt(trimmed);
@@ -672,6 +682,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     // envoyaient le message deux fois. Un seul envoi en préparation à la fois.
     if (envoiEnPreparationRef.current) return;
     envoiEnPreparationRef.current = true;
+    texteEnVolRef.current = trimmed;
     try {
     await (async () => {
     // Sans accord documents, le moteur retire l'historique documentaire et
@@ -761,6 +772,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     let refusFournisseur: RepriseFournisseur | null = null;
     const accepterMessage = () => {
       if (assistantMessageId) return;
+      // Point 13 : le texte quitte le champ, un nouvel envoi redevient possible.
+      texteEnVolRef.current = null;
     // Add user message
     // Revue Soso, passe 3 : le message ajouté localement doit porter le drapeau,
     // sinon changer de fournisseur en cours de conversation ne redemande pas le
@@ -1125,6 +1138,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     })();
     } finally {
       envoiEnPreparationRef.current = false;
+      texteEnVolRef.current = null;
     }
   }, [destinationAccord, consentLabel, input, envoiLocal, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
 
@@ -1272,8 +1286,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
 
   // Auto-send du prompt en file d'attente quand le streaming finit
   useEffect(() => {
-    if (!isStreaming && queuedPrompt) {
-      setInput(queuedPrompt);
+    // Point 13 (0.91) : la file se lit dans le store au moment de la
+    // consommer, pas dans la valeur du rendu. Le double montage de React
+    // (mode strict) rejouait cet effet avec la même valeur et programmait
+    // deux envois de la demande posée par l'accueil.
+    const enFile = useChatStore.getState().queuedPrompt;
+    if (!isStreaming && queuedPrompt && enFile) {
+      setInput(enFile);
       setQueuedPrompt(null);
       // B-1514 : un arrêt encore en vol viserait sinon la réponse du message
       // en file ; on attend qu'il soit traité.
@@ -1378,9 +1397,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       }
 
       // Send on Enter (without Shift)
-      if (e.key === 'Enter' && !e.shiftKey) {
+      // Point 13 (0.91) : ni la composition (méthode de saisie) ni une
+      // Entrée maintenue n'envoient ; Maj+Entrée reste un retour à la ligne.
+      if (entreeEnvoieLeMessage(e)) {
         e.preventDefault();
         sendMessage();
+      } else if (e.key === 'Enter' && !e.shiftKey) {
+        // Pas de retour à la ligne parasite non plus.
+        if (e.repeat) e.preventDefault();
       }
     },
     [sendMessage, showSlashMenu, onOpenCommandPalette]
