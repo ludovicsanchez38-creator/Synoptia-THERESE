@@ -2,6 +2,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { QuestionTherese } from '../../lib/questionsTherese';
+
+// Relance 19h40 : la dictée du chat, réutilisée dans chaque champ libre.
+vi.mock('./VoiceDictationButton', () => ({
+  VoiceDictationButton: ({ onTranscript, disabled, testId }: { onTranscript: (t: string) => void; disabled?: boolean; testId?: string }) => (
+    <button type="button" data-testid={testId} disabled={disabled} onClick={() => onTranscript('dicté au micro')}>Dicter</button>
+  ),
+}));
+
 import { CarteQuestions } from './CarteQuestions';
 
 const FORMAT: QuestionTherese = { intitule: 'Quel format ?', choix: ['Word', 'PowerPoint', 'Excel'], multiple: false, libre: true };
@@ -66,5 +74,18 @@ describe('CarteQuestions (17 octies)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Word' }));
     expect(onRepondre).toHaveBeenCalledWith('Word');
     expect(screen.getByRole('button', { name: 'Word' })).not.toBeDisabled();
+  });
+
+  it('chaque champ libre a sa dictée, qui complète le texte sans l’écraser', () => {
+    const onRepondre = vi.fn();
+    render(<CarteQuestions questions={[FORMAT, TITRE, PARTIES]} onRepondre={onRepondre} />);
+    // PARTIES n'a pas de champ libre : pas de micro pour elle.
+    expect(screen.getAllByRole('button', { name: 'Dicter' })).toHaveLength(2);
+    const titre = screen.getByRole('textbox', { name: /Quel titre \?/ });
+    fireEvent.change(titre, { target: { value: 'Bilan' } });
+    fireEvent.click(screen.getByTestId('question-1-dictee'));
+    expect(titre).toHaveValue('Bilan dicté au micro');
+    fireEvent.click(screen.getByTestId('question-0-dictee'));
+    expect(screen.getByRole('textbox', { name: /Quel format \? .*autre réponse/i })).toHaveValue('dicté au micro');
   });
 });

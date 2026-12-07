@@ -10,6 +10,8 @@
 import { useState } from 'react';
 import { cn } from '../../lib/utils';
 import { formaterReponses, type QuestionTherese, type ReponseQuestion } from '../../lib/questionsTherese';
+import { useStatusStore } from '../../stores/statusStore';
+import { VoiceDictationButton } from './VoiceDictationButton';
 
 interface CarteQuestionsProps {
   questions: QuestionTherese[];
@@ -86,6 +88,7 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
                 </div>
               )}
               {q.libre && (
+                <div className="mt-1.5 flex items-center gap-1.5">
                 <input
                   id={idChamp}
                   type="text"
@@ -100,8 +103,16 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
                       envoyer(texte);
                     }
                   }}
-                  className="mt-1.5 w-full rounded-md border border-border bg-surface px-2 py-1.5 text-text disabled:opacity-60"
+                  className="w-full rounded-md border border-border bg-surface px-2 py-1.5 text-text disabled:opacity-60"
                 />
+                {/* Relance 19h40 : la dictée du chat, qui complète le champ sans l'écraser. */}
+                <VoiceDictationButton
+                  testId={`question-${index}-dictee`}
+                  disabled={fige}
+                  onTranscript={(dicte) => modifier(index, (r) => ({ ...r, libre: r.libre.trim() ? `${r.libre.trimEnd()} ${dicte}` : dicte }))}
+                  onError={(erreur) => useStatusStore.getState().addNotification({ type: 'error', title: 'Dictée impossible', message: erreur })}
+                />
+                </div>
               )}
             </div>
           );
