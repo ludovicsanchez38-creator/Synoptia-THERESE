@@ -70,7 +70,10 @@ export function raccourciDeLaBarre(): string {
 export function classeDuCadre(plein: boolean): string {
   return plein
     ? 'relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-bg'
-    : 'relative flex h-full w-[min(720px,50%)] min-w-[420px] shrink-0 flex-col overflow-hidden border-l border-border bg-bg';
+    // 0.91 (17 ter) : la largeur choisie à la poignée (`lib/largeurDuVolet`),
+    // la largeur de la 0.90 sans réglage ; jamais plus que la rangée moins la
+    // conversation (480 px), jamais moins de 420 px.
+    : 'relative flex h-full w-[var(--largeur-du-volet,min(720px,50%))] max-w-[calc(100%-480px)] min-w-[420px] shrink-0 flex-col overflow-hidden border-l border-border bg-bg';
 }
 
 /**
