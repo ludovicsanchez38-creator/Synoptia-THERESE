@@ -172,10 +172,15 @@ def creer_dossier(racine: Path, nom: str, identite: tuple[int, int]) -> Path:
 
 DEMANDE_NOM = "Quel nom veux-tu donner au dossier ?"
 
+# 0.91 (lot banc, 07/12) : « Crée-moi », « Fais », « le » ou « nouveau »
+# dossier, « me créer », « stp » et « dans Documents » partaient au modèle ;
+# « appelé » ou « nommé » entrait dans le nom. Motif jumeau côté écran :
+# DEMANDE_DOSSIER dans src/frontend/src/lib/premiersGestes.ts.
 _DEMANDE_DOSSIER = re.compile(
-    r"^(?:(?:tu peux|peux[- ]tu)\s+)?cr[ée][ée](?:r)?\s+"
-    r"(?:un\s+)?dossier(?:\s+(?P<nom>.+?))?\s+"
-    r"(?P<lieu>sur\s+(?:mon|le)\s+bureau|dans\s+(?:mes|les)\s+documents)[ .?!]*$",
+    r"^(?:(?:tu peux|peux[- ]tu)\s+(?:me\s+)?)?(?:cr[ée][ée]r?|fais|faire)(?:[- ]moi)?\s+"
+    r"(?:(?:un|le)\s+)?(?:nouveau\s+)?dossier(?:\s+(?:appel[ée]|nomm[ée])(?=\s))?(?:\s+(?P<nom>.+?))?\s+"
+    r"(?P<lieu>sur\s+(?:mon|le)\s+bureau|dans\s+(?:(?:mes|les)\s+)?documents)"
+    r"(?:\s+(?:stp|svp|s['’]il te pla[iî]t))?[ .?!]*$",
     re.IGNORECASE,
 )
 _NOM_EN_REPONSE = re.compile(r"^(?:(?:ok[, ]+)?dossier\s+|ok[, ]+)(?P<nom>.+)$", re.IGNORECASE)

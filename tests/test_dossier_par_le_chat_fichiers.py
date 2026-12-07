@@ -174,3 +174,42 @@ def test_creation_avec_un_chemin_relatif_ne_dit_pas_dans_point():
         "fichiers__create_directory", {"path": "TEST THERESE"}, DOSSIER, reussi=True, erreur=None,
     )
     assert phrase == "Dossier « TEST THERESE » créé."
+
+
+# Lot banc, 07/12 à 19h27 : formulations courantes non reconnues par le motif
+# local (elles partaient au modèle, chemin qui échouait en 0.88), et
+# « appelé » ou « nommé » qui entrait dans le nom du dossier. Phrases recopiées
+# de /data/wt-091-banc/tests/test_banc_quatorze_gestes.py (branche syn/091-banc).
+VARIANTES_DU_BANC = (
+    ("Peux-tu créer un dossier TEST sur mon Bureau ?", ("bureau", "TEST")),
+    ("Créer un dossier TEST sur le Bureau", ("bureau", "TEST")),
+    ("Crée-moi un dossier TEST sur le bureau.", ("bureau", "TEST")),
+    ("Crée un nouveau dossier TEST sur mon bureau.", ("bureau", "TEST")),
+    ("Fais un dossier TEST sur mon bureau.", ("bureau", "TEST")),
+    ("Crée le dossier TEST sur mon bureau.", ("bureau", "TEST")),
+    ("Tu peux me créer un dossier TEST sur mon bureau ?", ("bureau", "TEST")),
+    ("Crée un dossier TEST sur mon bureau stp", ("bureau", "TEST")),
+    ("Crée un dossier Essai-Vitrail dans Documents.", ("documents", "Essai-Vitrail")),
+    ("Crée un dossier appelé TEST sur mon bureau.", ("bureau", "TEST")),
+    ("Crée un dossier nommé TEST sur mon bureau.", ("bureau", "TEST")),
+    ("Crée un dossier sur mon bureau.", ("bureau", None)),
+    ("Crée un dossier Essai-Vitrail dans mes Documents.", ("documents", "Essai-Vitrail")),
+)
+
+
+@pytest.mark.parametrize(("phrase", "attendu"), VARIANTES_DU_BANC)
+def test_variantes_courantes_en_voie_locale(phrase, attendu):
+    from app.services.dossiers_du_chat import demande_de_dossier
+
+    assert demande_de_dossier(phrase, None) == attendu
+
+
+@pytest.mark.parametrize("phrase", [
+    "Crée un dossier TEST",
+    "Quel temps fait-il sur mon bureau ?",
+    "Range mes documents",
+])
+def test_ce_qui_n_est_pas_une_creation_reste_au_modele(phrase):
+    from app.services.dossiers_du_chat import demande_de_dossier
+
+    assert demande_de_dossier(phrase, None) is None
