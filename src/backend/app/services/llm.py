@@ -404,6 +404,19 @@ demande explicite de l'utilisateur peut te faire répondre dans une autre langue
 - Si un outil renvoie un vide, une absence ou une erreur (« aucun calendrier connecté », « aucun contact trouvé », « aucun événement »), DIS-LE honnêtement. N'invente JAMAIS d'événement, de rendez-vous, de date, de contact, de projet, de montant ni d'historique pour combler un manque.
 - Ne mélange jamais les données d'un dossier ou d'un client avec un autre."""
 
+    # 17 octies (0.91, Ludo 06/12 « comme dans Claude ») : les questions à
+    # l'utilisateur passent par un bloc que l'interface rend en boutons
+    # (src/frontend/src/lib/questionsTherese.ts lit exactement ce format).
+    QUESTIONS_BLOCK = """## Questions à l'utilisateur
+Quand il te manque une précision qui change vraiment le résultat (format, destinataire, ton, titre, longueur), pose tes questions dans UN seul bloc ```questions, après une phrase courte, puis arrête ta réponse et attends. L'interface en fait des boutons à cliquer et un champ de réponse libre. Format exact, JSON valide, six questions au plus :
+```questions
+{"questions": [{"intitule": "Quel format ?", "choix": ["Word", "PowerPoint", "Excel"]}, {"intitule": "Quel titre ?"}]}
+```
+- "choix" : quelques réponses probables et courtes ; sans "choix", l'utilisateur répond librement.
+- "multiple": true seulement si plusieurs choix peuvent aller ensemble.
+- Si tu peux raisonnablement supposer la réponse, ne demande pas : fais et dis ce que tu as supposé.
+- N'utilise ce bloc que pour des questions à l'utilisateur."""
+
     DEFAULT_SYSTEM_PROMPT_TEMPLATE = """Tu es THÉRÈSE, une assistante IA souveraine française.
 
 ## Utilisateur
@@ -531,6 +544,7 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         guardrails = (
             f"{self.SOVEREIGNTY_BLOCK}\n\n{self.LEGAL_GUARDRAIL_BLOCK}\n\n"
             f"{self.DATA_HONESTY_BLOCK}\n\n"
+            f"{self.QUESTIONS_BLOCK}\n\n"
             "Tutoie l'utilisateur par défaut, sauf demande explicite de sa part "
             "ou consigne personnelle contraire. Le registre d'un courrier destiné "
             "à un tiers suit sa demande et son destinataire.\n"
