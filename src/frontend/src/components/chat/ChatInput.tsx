@@ -95,11 +95,17 @@ interface RepriseFournisseur {
 const EXPLICATION_ACCORD_FICHES =
   'Ta demande n’est pas encore partie et rien n’est enregistré dans ta mémoire : elle t’attend dans la saisie. « Autoriser et envoyer » l’envoie une seule fois ; « Annuler » la laisse dans la saisie, sans rien envoyer.';
 
+/** 0.91 (Nadia) : la demande est partie (une carte en est née) ; seule la fiche
+ *  attend l’accord. Rien n’est remis dans la saisie, rien n’est renvoyé. */
+export const EXPLICATION_FICHE_APRES_CARTE =
+  'Ta demande est bien partie : sa carte t’attend dans la conversation. Seule la fiche que THÉRÈSE voulait garder dans ta mémoire n’est pas enregistrée, faute de ton accord. « Autoriser » donne ton accord pour la suite, sans renvoyer ta demande ; « Annuler » ne change rien à ta demande.';
+
 interface PendingCloudConsent {
   memoryOrigin?: string;
   /** 0.91 (Bruno) : ce que devient la demande en attente de l’accord. */
   explication?: string;
-  action: 'message' | 'deep-research';
+  /** « accord-seul » : l’accord s’enregistre, aucune demande n’est renvoyée. */
+  action: 'message' | 'deep-research' | 'accord-seul';
   dossier?: AccordDossier;
   // Revue Soso : la finalité fait partie de la demande. Un accord donné pour
   // les messages ne vaut pas pour l'envoi de documents.
@@ -949,6 +955,17 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         } else if (chunk.type === 'tool_result') {
           // Tool execution result - show in activity indicator
           setActivity('thinking', `🔧 ${chunk.content || 'Outil exécuté'}`);
+        } else if (chunk.type === 'memory_consent_required' && chunk.demande_partie && chunk.provider) {
+          // 0.91 (Nadia) : la demande est partie et sa carte est affichée ; le
+          // fil continue, la saisie reste vide, seule la fiche attend l’accord.
+          setPendingCloudConsent({ action: 'accord-seul', purpose: chunk.purpose ?? 'llm',
+            provider: chunk.provider, providerLabel: libelleDuFournisseur(chunk.provider),
+            memoryOrigin: `${currentProvider}:${currentModel}`,
+            explication: EXPLICATION_FICHE_APRES_CARTE,
+            dataCategories: [...responseDataCategories(),
+              'tes fiches mémoire utiles avec chaque échange où la mémoire est activée',
+              'ton profil et tes consignes personnelles, s’ils sont renseignés',
+              MEMORY_CARDS_CATEGORY] });
         } else if (chunk.type === 'memory_consent_required' && chunk.provider && chunk.message_id && chunk.conversation_id) {
           accordMemoireEnAttente = true;
           repriseMemoireRef.current = { message: trimmed, id: chunk.message_id, conversationId: chunk.conversation_id };
@@ -1290,7 +1307,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     setPendingCloudConsent(null);
     window.setTimeout(() => {
       if (action === 'message') void sendMessageRef.current(dossier);
-      else void deepResearchRef.current();
+      else if (action === 'deep-research') void deepResearchRef.current();
     }, 0);
   }, [destinationAccord, currentProvider, currentModel, pendingCloudConsent]);
 
@@ -1847,6 +1864,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           title={`${pendingCloudConsent.memoryOrigin ? 'Autoriser l’envoi de tes fiches mémoire' : pendingCloudConsent.purpose === 'documents' ? 'Autoriser le premier envoi de documents' : pendingCloudConsent.action === 'deep-research' ? 'Autoriser cette recherche approfondie' : 'Autoriser ce premier envoi'} à ${pendingCloudConsent.providerLabel} ?`}
           dataCategories={pendingCloudConsent.dataCategories}
           explication={pendingCloudConsent.explication}
+          libelleConfirmer={pendingCloudConsent.action === 'accord-seul' ? 'Autoriser' : undefined}
           onCancel={() => setPendingCloudConsent(null)}
           onConfirm={confirmCloudConsent}
         />

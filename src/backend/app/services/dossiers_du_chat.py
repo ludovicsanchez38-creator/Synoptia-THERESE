@@ -193,6 +193,9 @@ DEMANDE_NOM = "Quel nom veux-tu donner au dossier ?"
 # reste obligatoire, et « fais » ou « il me faut » ne valent qu'avec « un
 # dossier » (« fais le dossier Martin » est une tâche, pas un dossier à créer).
 # Un faux déclenchement coûte plus qu'un raté : sans lieu, le modèle répond.
+# 0.91 (lot écran3, Hélène) : « … sur le bureau, » (virgule, point-virgule,
+# deux-points, points de suspension en fin de phrase) partait au modèle, qui
+# répondait « je n'ai pas accès au système de fichiers ».
 _DEMANDE_DOSSIER = re.compile(
     r"^(?:est[- ]ce\s+que\s+)?(?:"
     r"(?:(?:tu\s+(?:peux|pourrais)|peux[- ]tu|pourrais[- ]tu|vous\s+(?:pouvez|pourriez)"
@@ -205,7 +208,7 @@ _DEMANDE_DOSSIER = re.compile(
     r")(?:nouveau\s+)?dossier(?:[\s,:;]+(?P<nom>.+?))?[\s,;:]+"
     r"(?P<lieu>sur\s+(?:mon|le)\s+bureau|dans\s+(?:(?:mes|les)\s+)?documents"
     r"|ici|dans\s+ce\s+(?:r[ée]pertoire|dossier))"
-    r"(?:[\s,]+(?:stp|svp|s['’]il\s+(?:te|vous)\s+pla[iî]t|merci(?:\s+(?:beaucoup|bien))?))?[ .?!]*$",
+    r"(?:[\s,]+(?:stp|svp|s['’]il\s+(?:te|vous)\s+pla[iî]t|merci(?:\s+(?:beaucoup|bien))?))?[\s.,;:?!…]*$",
     re.IGNORECASE,
 )
 # Ce qui précède le nom dans la phrase n'en fait pas partie : « pour le

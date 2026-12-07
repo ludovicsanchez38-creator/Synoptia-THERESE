@@ -1195,6 +1195,13 @@ def _changement_d_etape_lisible(activite: Any) -> tuple[str, str] | None:
     )
 
 
+def _iso_local(instant: Any) -> str | None:
+    """Heure donnée au modèle : locale et avec son fuseau, jamais l'UTC nu de la base."""
+    from app.services.civil_time import heure_locale
+    locale = heure_locale(instant)
+    return locale.isoformat(timespec="minutes") if locale else None
+
+
 def _traces_du_contact(contact: Any, activites: list[Any]) -> list[dict[str, Any]]:
     """Tout ce qui a ete ecrit sur cette fiche, a egalite et date.
 
@@ -1218,7 +1225,7 @@ def _traces_du_contact(contact: Any, activites: list[Any]) -> list[dict[str, Any
             titre, texte = _changement_d_etape_lisible(a) or (titre, texte)
         trace = {
             "origine": f"activite ({a.type})",
-            "date": a.created_at.isoformat() if a.created_at else None,
+            "date": _iso_local(a.created_at),
             "titre": titre,
             "texte": texte,
             "statut": getattr(a, "statut", "en_vigueur"),
@@ -1691,7 +1698,7 @@ async def execute_search_files(
             "chemin": await _chemin_lisible(session, f),
             "extension": f.extension,
             "taille": f.size,
-            "indexe_le": f.indexed_at.isoformat() if f.indexed_at else None,
+            "indexe_le": _iso_local(f.indexed_at),
             **({"trouve_dans": rapproches[f.id]} if f.id in rapproches else {}),
         }
         for f in fichiers
