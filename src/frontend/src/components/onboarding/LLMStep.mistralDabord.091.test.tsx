@@ -34,8 +34,11 @@ function modele(name: string, taille: number, gereLesOutils = true) {
   return { name, size: taille * gib, modified_at: null, digest: null, gere_les_outils: gereLesOutils, motif_indisponible: null };
 }
 
-async function ouvrir(ollama: { available: boolean; models: Array<Record<string, unknown>> }) {
-  apiMocks.getApiKeysWithCorrupted.mockResolvedValue({ keys: {}, corrupted: [], sources: {} });
+async function ouvrir(
+  ollama: { available: boolean; models: Array<Record<string, unknown>> },
+  keys: Record<string, boolean> = {},
+) {
+  apiMocks.getApiKeysWithCorrupted.mockResolvedValue({ keys, corrupted: [], sources: {} });
   apiMocks.getOllamaStatus.mockResolvedValue({ base_url: 'http://ollama.test', error: null, ...ollama });
   apiMocks.getSystemResources.mockResolvedValue({
     total_ram_bytes: 16 * gib,
@@ -81,5 +84,45 @@ describe('0.91 : Mistral proposé en premier à la mise en route', () => {
     const options = Array.from((screen.getByLabelText('Modèle') as HTMLSelectElement).options).map((o) => o.value);
     expect(options).toContain('mistral-large-4-0');
     expect(options).not.toContain('codestral-2508');
+  });
+});
+
+// Ludo, carte val-2026-12-07-14 q5 : « Proposer d'abord le fournisseur dont
+// la clé existe, Mistral sinon ». L'ordre d'affichage, lui, ne bouge pas.
+describe('0.91 : le fournisseur dont la clé existe est proposé d’abord', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const coche = (nom: RegExp) => screen.getByRole('radio', { name: nom }).getAttribute('aria-checked');
+
+  it('une clé Claude enregistrée : Claude présélectionné, Mistral reste en tête et recommandé', async () => {
+    await ouvrir({ available: false, models: [] }, { anthropic: true });
+    const radios = screen.getAllByRole('radio');
+    expect(radios[0]).toHaveAccessibleName(/Mistral AI/);
+    expect(radios[0]).toHaveTextContent('Recommandé');
+    expect(coche(/Claude \(Anthropic\)/)).toBe('true');
+    expect(coche(/Mistral AI/)).toBe('false');
+    expect((screen.getByLabelText('Modèle') as HTMLSelectElement).value).toMatch(/^claude-/);
+  });
+
+  it('plusieurs clés dont Mistral : Mistral présélectionné', async () => {
+    await ouvrir({ available: false, models: [] }, { anthropic: true, mistral: true });
+    expect(coche(/Mistral AI/)).toBe('true');
+  });
+
+  it('plusieurs clés sans Mistral : le premier dans l’ordre affiché', async () => {
+    await ouvrir({ available: false, models: [] }, { gemini: true, openai: true });
+    expect(coche(/GPT \(OpenAI\)/)).toBe('true');
+  });
+
+  it('une clé enregistrée passe devant Ollama détecté, qui garde sa place en tête', async () => {
+    await ouvrir({ available: true, models: [modele('qwen3:8b', 4.9)] }, { anthropic: true });
+    expect(screen.getAllByRole('radio')[0]).toHaveAccessibleName(/Ollama \(Local\)/);
+    expect(coche(/Claude \(Anthropic\)/)).toBe('true');
   });
 });
