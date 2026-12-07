@@ -2399,10 +2399,22 @@ export function ConversationCanvasPrototype() {
     // B-626 (Karim) : Entrée depuis l'accueil ENVOIE (file d'attente du chat),
     // au lieu de recopier le texte dans un composeur qu'il fallait revalider.
     if (composerValue.trim()) {
-      useChatStore.getState().setQueuedPrompt(composerValue.trim());
+      // 0.91 (Nadia) : une demande tapée à l'accueil ouvre une conversation
+      // NEUVE ; elle partait dans la dernière conversation ouverte. Une
+      // conversation locale encore vierge (« Nouvelle conversation » juste
+      // créée) sert telle quelle, sans en empiler une seconde.
+      if (blockStreamingNavigation(estCoteACote() ? horsDuVolet : undefined)) return;
+      const chat = useChatStore.getState();
+      const courante = chat.currentConversation();
+      const vierge = courante && !courante.synced && !courante.ephemeral && courante.messages.length === 0;
+      if (!vierge) createConversation();
+      chat.setQueuedPrompt(composerValue.trim());
       setComposerValue('');
       openChat();
-      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid="chat-message-input"]')?.focus());
+      // Le champ de la conversation est désactivé le temps de vérifier le
+      // modèle et de vider la file : la demande de focus attend qu'il soit
+      // actif (un focus posé à l'image suivante tombait sur la page).
+      setFocusDuComposeurDemande((n) => n + 1);
     }
   }
 

@@ -1295,7 +1295,13 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     // (mode strict) rejouait cet effet avec la même valeur et programmait
     // deux envois de la demande posée par l'accueil.
     const enFile = useChatStore.getState().queuedPrompt;
-    if (!isStreaming && queuedPrompt && enFile) {
+    // 0.91 (Nadia) : la file attend que le modèle soit vérifié. Le composeur
+    // monté par l'accueil la trouve pleine AVANT la réponse de getLLMConfig ;
+    // consommée tout de suite, elle partait 50 ms plus tard dans un envoi qui
+    // rendait la main sans rien dire (modèle encore inconnu) : la demande
+    // restait dans le champ, aucun appel. Course perdue d'office en
+    // développement, gagnée de 3 ms dans l'application construite.
+    if (!isStreaming && queuedPrompt && enFile && modelAvailable !== null) {
       setInput(enFile);
       setQueuedPrompt(null);
       // B-1514 : un arrêt encore en vol viserait sinon la réponse du message
@@ -1306,7 +1312,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         void attente.then(() => sendMessageRef.current?.());
       }, 50);
     }
-  }, [isStreaming, queuedPrompt, setQueuedPrompt]);
+  }, [isStreaming, queuedPrompt, setQueuedPrompt, modelAvailable]);
 
   // Interrompre le streaming en cours
   const stopStreaming = useCallback(() => {
