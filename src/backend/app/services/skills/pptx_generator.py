@@ -48,6 +48,16 @@ _TITRE_NUMEROTE_RE = re.compile(
     re.IGNORECASE,
 )
 _PUCES_PAR_DIAPOSITIVE = 6
+# 0.91 (personas du 07/12) : « Sources », « 7. Sources », « Sources et points
+# de vigilance » sont la diapositive des sources.
+_TITRE_SOURCES_RE = re.compile(r"^\s*(?:\d+\s*[.)]\s*)?sources?\b", re.IGNORECASE)
+_TITRE_DE_COUVERTURE_RE = re.compile(
+    r"^\s*(?:page de )?(?:titre|couverture)(?: de la présentation)?\s*$", re.IGNORECASE
+)
+_MOT_DE_TITRE_RE = re.compile(r"[^\W_]{3,}")
+_ENTREE_DE_SOURCE_RE = re.compile(
+    r"https?://|\b[\w-]+\.(?:gouv\.fr|fr|com|org|net|eu|io)\b|^\s*(?:[-*]\s*)?sources?\b", re.IGNORECASE
+)
 _MISE_EN_FORME_RE = re.compile(
     r"\*\*(?P<gras>[^*\n]+)\*\*|__(?P<gras_s>[^_\n]+)__"
     r"|(?<!\*)\*(?P<italique>\S(?:[^*\n]*?\S)?)\*(?!\*)"
@@ -113,7 +123,7 @@ def _en_lots(titre: str, points: list[str]) -> list[dict[str, Any]]:
     """
     # 0.91 (personas du 07/12) : la diapositive Sources ne se coupe plus en
     # « Sources (suite) » ; ses liens n'affichent que leur titre.
-    if len(points) <= _PUCES_PAR_DIAPOSITIVE or _cle_de_titre(titre) in ("sources", "source"):
+    if len(points) <= _PUCES_PAR_DIAPOSITIVE or _TITRE_SOURCES_RE.match(titre):
         return [{"title": titre, "points": points}]
     lots = []
     for debut in range(0, len(points), _PUCES_PAR_DIAPOSITIVE):
@@ -155,11 +165,21 @@ def _separer_titre(
         points = premiere["points"]
         cle, cle_demandee = _cle_de_titre(premiere["title"]), _cle_de_titre(titre)
         meme_titre = bool(titre) and cle == cle_demandee
+        mots = {m.casefold() for m in _MOT_DE_TITRE_RE.findall(premiere["title"])}
+        mots_demandes = {m.casefold() for m in _MOT_DE_TITRE_RE.findall(titre)}
         # 0.91 (personas du 07/12) : « Aides à l'embauche… » pour un titre
         # demandé « Aides à l'embauche… - Réunion des associés », suivi de
         # deux lignes de couverture, sortait en diapositive 2 sous le même
         # titre ; un titre contenu dans l'autre est le même titre.
-        titre_contenu = bool(cle and cle_demandee) and (cle in cle_demandee or cle_demandee in cle)
+        # Mistral (essai du 07/12) : « Diapositive 1 — Titre » suivi du titre
+        # en première ligne ; Synthetic : « en France — 2026 » pour « — France, 2026 ».
+        titre_contenu = bool(mots and mots_demandes) and (mots <= mots_demandes or mots_demandes <= mots)
+        if _TITRE_DE_COUVERTURE_RE.match(premiere["title"]) and len(points) <= 3:
+            points = [p for p in points if not (
+                {m.casefold() for m in _MOT_DE_TITRE_RE.findall(p)} <= mots_demandes and titre)]
+            premiere = {**premiere, "title": titre or (points[0] if points else premiere["title"])}
+            mots = mots_demandes or mots
+            titre_contenu = True
         sous_titre_italique = len(points) == 1 and _sans_italique(points[0]) != points[0].strip()
         couverture = titre_contenu and len(points) <= 3
         if premiere["title"] and (
@@ -167,12 +187,15 @@ def _separer_titre(
             or not points
             or (len(points) == 1 and (meme_titre or sous_titre_italique or not titre))
         ):
-            sous_titre = "\n".join(_sans_italique(p) for p in points) or None
+            sous_titre = "\n".join(
+                _sans_italique(p) for p in points
+                if not (titre_contenu and {m.casefold() for m in _MOT_DE_TITRE_RE.findall(p)} <= mots_demandes)
+            ) or None
             if not titre:
                 return premiere["title"], sous_titre, slides[1:]
             if titre_contenu:
                 # Le plus complet des deux, une seule fois.
-                titre = titre if len(cle_demandee) >= len(cle) else premiere["title"]
+                titre = titre if len(mots_demandes) >= len(mots) else premiere["title"]
             elif not points:
                 sous_titre = premiere["title"]
             elif sous_titre:
@@ -288,7 +311,8 @@ def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
 def _tenir_dans_les_diapositives(slide_data: dict[str, Any]) -> list[dict[str, Any]]:
     """Découpe une diapositive trop chargée en « (suite) » plutôt que couper."""
     points = slide_data.get("points", [])
-    if _geometrie(slide_data)["taille_corps"] is not None or len(points) < 2:
+    if (_geometrie(slide_data)["taille_corps"] is not None or len(points) < 2
+            or _TITRE_SOURCES_RE.match(slide_data["title"])):
         return [slide_data]
     milieu = math.ceil(len(points) / 2)
     return [
@@ -562,7 +586,12 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 # gras (« **Contexte** ») ou en `###` ; chaque titre ouvre sa
                 # diapositive, même sans séparateur `---`.
                 titre_lu = _titre_de_diapositive(line)
-                if titre_lu is not None:
+                if titre_lu is not None and title and not points and not slides and len(blocks) > 1:
+                    # Synthetic (essai du 07/12) : « # Titre » puis « ## Sous-titre »
+                    # dans le premier bloc d'un contenu découpé en `---` : le
+                    # sous-titre de la couverture, pas une diapositive de plus.
+                    points.append(titre_lu)
+                elif titre_lu is not None:
                     if title or points:
                         slides.extend(_en_lots(self._titre_ou_suite(title, slides), points))
                         points = []
@@ -856,7 +885,10 @@ def _plan_le_plus_riche(
 _LIEN_MARKDOWN_RE = re.compile(r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)")
 _URL_NUE_RE = re.compile(r"(?<![(\[/])\bhttps?://[^\s)\]>,;]+")
 _LIGNE_SOURCES_RE = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*|__)?sources?(?:\*\*|__)?\s*:", re.IGNORECASE)
-_SOURCES_PAR_DIAPOSITIVE_MAX = 12
+# 0.91 (essai Mistral du 07/12) : douze liens et les notes de vigilance
+# débordaient en bas ; huit tiennent avec les notes, dans l'ordre où ils ont été montrés.
+_SOURCES_PAR_DIAPOSITIVE_MAX = 8
+_MARQUE_SOURCES = "\x00sources\x00"
 
 
 def _sources_vues(textes: list[str]) -> list[str]:
@@ -893,14 +925,27 @@ def _avec_sources_vues(contenu: str, textes_vus: list[str]) -> str:
     # 0.91 (personas du 07/12) : la diapositive « Sources » écrite par le
     # modèle (« site, titre », sans adresse) était gardée telle quelle ; elle
     # cède la place aux liens vus, dans l'ordre où ils ont été montrés.
-    lignes, dans_sources = [], False
+    lignes, gardees, dans_sources, titre_sources = [], [], False, "Sources"
     for ligne in contenu.rstrip().split("\n"):
         titre_lu = _titre_de_diapositive(ligne.strip())
         if titre_lu is not None:
-            dans_sources = _cle_de_titre(titre_lu) in ("sources", "source")
-        if not dans_sources and not _LIGNE_SOURCES_RE.match(ligne):
+            dans_sources = bool(_TITRE_SOURCES_RE.match(titre_lu))
+            if dans_sources:
+                # Elle reste à sa place dans le plan (« 7. Sources » avant « 8. »).
+                if titre_sources == "Sources" and _MARQUE_SOURCES not in lignes:
+                    lignes.append(_MARQUE_SOURCES)
+                titre_sources = titre_lu
+                continue
+        if dans_sources:
+            # Une note de la diapositive (« points de vigilance ») reste.
+            if ligne.strip() and not re.fullmatch(r"\s*-{3,}\s*", ligne) and not _ENTREE_DE_SOURCE_RE.search(ligne):
+                gardees.append(ligne.strip() if ligne.lstrip().startswith(("- ", "* ")) else f"- {ligne.strip()}")
+        elif not _LIGNE_SOURCES_RE.match(ligne):
             lignes.append(ligne)
     while lignes and (not lignes[-1].strip() or re.fullmatch(r"\s*-{3,}\s*", lignes[-1])):
         lignes.pop()
-    puces = "\n".join(f"- {source}" for source in sources)
-    return "\n".join(lignes).rstrip() + f"\n\n---\n\n## Sources\n{puces}\n"
+    puces = "\n".join([*(f"- {source}" for source in sources), *gardees])
+    diapositive = f"## {titre_sources}\n{puces}\n"
+    if _MARQUE_SOURCES in lignes:
+        return "\n".join(lignes).replace(_MARQUE_SOURCES, diapositive.rstrip())
+    return "\n".join(lignes).rstrip() + f"\n\n---\n\n{diapositive}"
