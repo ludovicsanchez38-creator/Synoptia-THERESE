@@ -170,7 +170,10 @@ class TestCliquetMypy:
         # sept diagnostics, les annotations des lots en retirent quatre ; aucune
         # erreur neuve. Banc Linux à froid : base d9e9103454 à 913, candidate
         # 1e3ec198bf à 902, même commande. Confirmation sur le runner à venir.
-        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "902"
+        # 07/12/2026, 22h30 (lots des personas 0.91) : le lot ppt retire la
+        # diapositive « Merci » et ses trois diagnostics ; les deux retours neufs
+        # du lot excel sont typés. Banc Linux à froid : 899, même commande.
+        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "899"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")

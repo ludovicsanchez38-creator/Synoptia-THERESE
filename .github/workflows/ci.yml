@@ -436,7 +436,8 @@ jobs:
           # 915 après typage du middleware d’authentification raccordé au Bot (j-bot-001).
           # 913 après typage de la boucle du rappel courrier (j-metier-022).
           # 902 à l'intégration 0.91 (lot fichiers : repli Word par markdown_docx, annotations des lots).
-          MYPY_BASELINE: "902"
+          # 899 après les lots des personas 0.91 (PowerPoint sans diapositive « Merci », retours Excel typés).
+          MYPY_BASELINE: "899"
         run: |
           # `--no-sync` est indispensable : sans lui, `uv run` resynchronise
           # le projet complet et réintroduit les dépendances CUDA évitées à
