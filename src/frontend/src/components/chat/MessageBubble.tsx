@@ -91,7 +91,7 @@ import { messageVariants } from '../../lib/animations';
 import { estModeleOllamaCloud } from '../../lib/ollamaCloud';
 import type { Message } from '../../stores/chatStore';
 import { useChatStore } from '../../stores/chatStore';
-import { extraireQuestions, repondreAuxQuestions } from '../../lib/questionsTherese';
+import { extraireQuestions, masquerBlocQuestionsEnCours, repondreAuxQuestions } from '../../lib/questionsTherese';
 import { CarteQuestions } from './CarteQuestions';
 import { useStatusStore } from '../../stores/statusStore';
 
@@ -475,7 +475,7 @@ export const MessageBubble = memo(function MessageBubble({
         >
           {message.isStreaming ? (
             <div className="whitespace-pre-wrap break-words leading-relaxed text-text">
-              {message.content}
+              {masquerBlocQuestionsEnCours(message.content)}
             </div>
           ) : isUser ? (
             <div className="whitespace-pre-wrap break-words leading-relaxed text-text">

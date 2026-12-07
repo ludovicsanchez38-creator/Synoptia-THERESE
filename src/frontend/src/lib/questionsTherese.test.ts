@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extraireQuestions, formaterReponses } from './questionsTherese';
+import { extraireQuestions, formaterReponses, masquerBlocQuestionsEnCours } from './questionsTherese';
 
 // 17 octies (0.91) : Thérèse pose ses questions dans un bloc ```questions
 // (JSON) ; l'interface en fait une carte à boutons. Sans bloc valide, rien ne
@@ -80,5 +80,16 @@ describe('formaterReponses', () => {
     expect(formaterReponses(questions, [{ choix: [], libre: ' ' }, { choix: [], libre: 'X' }, { choix: [], libre: '' }]))
       .toBe('Quel titre ? X');
     expect(formaterReponses(questions, [{ choix: [], libre: '' }, { choix: [], libre: '' }, { choix: [], libre: '' }])).toBe('');
+  });
+});
+
+describe('masquerBlocQuestionsEnCours', () => {
+  it('pendant le flux, le JSON du bloc ne s’affiche pas', () => {
+    expect(masquerBlocQuestionsEnCours('Une précision.\n\n```questions\n{"questions": [{"intit'))
+      .toBe('Une précision.');
+  });
+
+  it('sans bloc, le texte en cours reste intact', () => {
+    expect(masquerBlocQuestionsEnCours('Voici ```python\nprint(1)')).toBe('Voici ```python\nprint(1)');
   });
 });

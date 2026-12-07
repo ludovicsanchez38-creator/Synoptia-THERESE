@@ -111,3 +111,9 @@ export const EVENEMENT_REPONDRE_QUESTIONS = 'therese:repondre-questions';
 export function repondreAuxQuestions(texte: string): void {
   window.dispatchEvent(new CustomEvent<string>(EVENEMENT_REPONDRE_QUESTIONS, { detail: texte }));
 }
+
+/** Pendant le flux : le bloc questions en cours d'écriture ne s'affiche pas en JSON brut. */
+export function masquerBlocQuestionsEnCours(contenu: string): string {
+  const debut = contenu.indexOf('```questions');
+  return debut < 0 ? contenu : contenu.slice(0, debut).trimEnd();
+}

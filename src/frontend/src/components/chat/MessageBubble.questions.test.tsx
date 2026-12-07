@@ -45,3 +45,10 @@ it('la carte se fige quand la conversation a continué', () => {
   render(<MessageBubble message={message} />);
   expect(screen.getByRole('button', { name: 'Word' })).toBeDisabled();
 });
+
+it('pendant le flux, le bloc en cours d’écriture ne s’affiche pas en JSON brut', () => {
+  const message = { ...messageAssistant(BLOC), isStreaming: true };
+  render(<MessageBubble message={message} />);
+  expect(screen.getByText('Il me faut une précision.')).toBeInTheDocument();
+  expect(screen.queryByText(/intitule/)).toBeNull();
+});
