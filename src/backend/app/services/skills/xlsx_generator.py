@@ -936,7 +936,7 @@ def _cellule_date(cell: Any) -> bool:
         return False
     if _est_date(cell.value):
         return True
-    return cell.data_type == "f" and cell.number_format == _FORMAT_DATE
+    return bool(cell.data_type == "f" and cell.number_format == _FORMAT_DATE)
 
 
 def _format_du_resultat(wb: Any, feuille: str, formule: str) -> str | None:
@@ -964,7 +964,7 @@ def _format_du_resultat(wb: Any, feuille: str, formule: str) -> str | None:
         return None
     for cell in references:
         if "€" in cell.number_format:
-            return cell.number_format
+            return str(cell.number_format)
     return None
 
 
