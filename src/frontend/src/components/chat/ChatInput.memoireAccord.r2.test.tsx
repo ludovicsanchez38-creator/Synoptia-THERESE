@@ -104,6 +104,32 @@ describe('R2 : accord mémoire sur le payload effectif', () => {
     await waitFor(() => expect(input).toHaveValue(''));
     await waitFor(() => expect(useChatStore.getState().currentConversation()?.messages.filter(m => m.role === 'assistant').map(m => m.content)).toEqual(['Réponse factice.']));
   });
+
+  it('0.91 (Nadia) : demande partie avec sa carte, seule la fiche attend, rien n’est renvoyé', async () => {
+    apiMocks.streamMessage.mockImplementation(() => (async function* () {
+      yield { type: 'memory_consent_required', conversation_id: 'conv-serveur', message_id: null, demande_partie: true,
+        provider: 'openai', purpose: 'llm', content: 'Accord requis.' };
+      yield { type: 'text', conversation_id: 'conv-serveur', content: 'Confirme la carte pour créer le contact.' };
+      yield { type: 'done', conversation_id: 'conv-serveur' };
+    })());
+    render(<ChatInput />);
+    const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    await waitFor(() => expect(apiMocks.getLLMConfig).toHaveBeenCalled());
+    fireEvent.change(input, { target: { value: 'Ajoute un contact : Claire Rossi.' } });
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    const accord = await screen.findByTestId('chat-cloud-consent');
+    expect(accord).not.toHaveTextContent('pas encore partie');
+    expect(accord).toHaveTextContent('Ta demande est bien partie');
+    await waitFor(() => expect(useChatStore.getState().currentConversation()?.messages
+      .filter(m => m.role === 'assistant').map(m => m.content)).toEqual(['Confirme la carte pour créer le contact.']));
+    expect(input).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Autoriser' }));
+    await waitFor(() => expect(screen.queryByTestId('chat-cloud-consent')).toBeNull());
+    expect(hasCloudConsent('llm', 'openai', [MEMORY_CARDS_CATEGORY])).toBe(true);
+    await new Promise(r => setTimeout(r, 20));
+    expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue('');
+  });
 });
 
 it('R2 : permet de choisir explicitement un échange sans fiches', async () => {

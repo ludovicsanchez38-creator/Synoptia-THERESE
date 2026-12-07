@@ -69,6 +69,7 @@ from app.services.audit import (
     AuditService,
     log_activity,
 )
+from app.services.civil_time import heure_locale
 from app.services.consignes import (
     DOSSIER_HISTORIQUE,
     FICHIERS_CONSIGNES,
@@ -892,12 +893,12 @@ async def export_conversations(
     if format == "markdown":
         # Export Markdown
         content = "# Export Conversations THERESE\n\n"
-        content += f"*Exporte le {datetime.now(UTC).strftime('%d/%m/%Y a %H:%M')}*\n\n"
+        content += f"*Exporte le {datetime.now().astimezone().strftime('%d/%m/%Y a %H:%M')}*\n\n"
         content += "---\n\n"
 
         for conv in conversations:
             content += f"## {conv.title or 'Sans titre'}\n\n"
-            content += f"*ID: {conv.id} - Cree le {conv.created_at.strftime('%d/%m/%Y')}*\n\n"
+            content += f"*ID: {conv.id} - Cree le {(heure_locale(conv.created_at) or conv.created_at).strftime('%d/%m/%Y')}*\n\n"
 
             conv_messages = [m for m in messages if m.conversation_id == conv.id]
             conv_messages.sort(key=lambda m: m.created_at)

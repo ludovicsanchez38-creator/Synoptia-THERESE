@@ -36,6 +36,53 @@ def exiger_accord_avant_ecriture(context: Any, config: Any) -> None:
         raise AccordFichesRequis(destination, demande['purpose'])
 
 
+FICHE_EN_ATTENTE_D_ACCORD = (
+    "Fiche NON enregistrée : l'utilisateur n'a pas encore autorisé l'envoi de ses fiches mémoire "
+    "à ce fournisseur ; l'accord lui est demandé à l'écran. Ne dis pas que c'est noté en mémoire. "
+    "Le reste de sa demande suit son cours normalement."
+)
+
+
+def accord_fiches_apres_carte(context: Any, config: Any, carte_proposee: bool) -> AccordFichesRequis | None:
+    """0.91 (Nadia) : le modèle propose une carte (contact, document) puis veut
+    écrire une fiche dans le même tour. Arrêter le tour faisait dire « ta
+    demande n'est pas encore partie » sous une carte déjà née, et « Autoriser
+    et envoyer » renvoyait toute la demande. Après une carte, l'écriture de la
+    fiche seule attend l'accord (rendu à l'appelant) ; sans carte, la demande
+    d'accord arrête le tour comme avant. La garde ne change pas : sans accord,
+    rien n'est écrit."""
+    try:
+        exiger_accord_avant_ecriture(context, config)
+    except AccordFichesRequis as refus:
+        if not carte_proposee:
+            raise
+        return refus
+    return None
+
+
+class RefusDeFiches(set[str]):
+    """Refus de fiche d'une réponse (dédoublonnés et retirés du texte du modèle),
+    avec ce que la personne lira à la fin.
+
+    0.91 (lot écran3 : Hélène, Karim, Bruno) : chaque refus s'affichait tout de
+    suite en tête de réponse, même quand la fiche était enregistrée ensuite
+    (« écartée », puis « une fiche correspond déjà », puis « enregistrée
+    (version 2) »). Le refus attend désormais la fin de la réponse : il ne se
+    dit que si aucune fiche n'a été enregistrée, et seul le dernier, qui dit
+    l'état final. La garde ne change pas : le modèle reçoit chaque refus.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.differes: list[str] = []
+        self.enregistree = False
+
+    def a_dire(self) -> str | None:
+        if self.enregistree or not self.differes:
+            return None
+        return self.differes[-1]
+
+
 def avis_fiches_retirees(nombre: int) -> str:
     """Tour 9 : la fiche retirée se dit, sans être citée (l'avis reste dans l'historique)."""
     sujet = ('Une fiche mémoire ancienne, ou issue d’un document, n’a pas été transmise'

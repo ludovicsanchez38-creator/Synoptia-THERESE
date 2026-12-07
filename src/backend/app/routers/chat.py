@@ -72,6 +72,7 @@ from app.services.llm import (
     Message as LLMMessage,
 )
 from app.services.mcp_service import get_mcp_service
+from app.services.memory_card_context import RefusDeFiches
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
@@ -4585,6 +4586,15 @@ _REFUS_FICHE_ECRAN = {
 }
 
 
+def _accord_fiches_apres_carte(context: ContextWindow, llm_service: LLMService, carte_dans_ce_tour: bool,
+                               tool_outcomes: list[tuple[str, str, bool]]) -> Any:
+    """Refus d'accord rendu (et non levé) quand une carte de cette réponse attend déjà."""
+    from app.services.memory_card_context import accord_fiches_apres_carte
+    carte = carte_dans_ce_tour or any(
+        not erreur and _ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes)
+    return accord_fiches_apres_carte(context, getattr(context, 'config_effective', None) or llm_service.config, carte)
+
+
 def _refus_de_fiche_pour_l_ecran(message: str, modification: bool) -> str | None:
     modele = _REFUS_FICHE_ECRAN.get(message)
     if modele is None:
@@ -4721,7 +4731,49 @@ def _resultat_exploitable(nom: str, resultat: str, erreur: bool) -> bool:
     )
 
 
-async def _execute_tools_and_continue(
+async def _execute_tools_and_continue(*args: Any, **kwargs: Any) -> AsyncGenerator[str, None]:
+    """Enveloppe de la boucle d'outils (0.91, lot écran3) : la réponse entière
+    finie, un refus de fiche se dit s'il reste vrai (aucune fiche enregistrée).
+    Une erreur en cours de route le dit aussi avant de remonter : rien ne se
+    perd (B-1115). Les appels imbriqués partagent le même suivi."""
+    racine = kwargs.get("refus_fiches_affiches") is None
+    if racine:
+        kwargs["refus_fiches_affiches"] = RefusDeFiches()
+    suivi = kwargs["refus_fiches_affiches"]
+    lie = inspect.signature(_executer_outils_et_continuer).bind_partial(*args, **kwargs)
+    fil = lie.arguments.get("conversation_id")
+
+    def refus_restant() -> list[str]:
+        phrase = suivi.a_dire() if racine and isinstance(suivi, RefusDeFiches) else None
+        if phrase is None:
+            return []
+        suivi.differes.clear()
+        return ['data: ' + json.dumps({'type': 'text', 'conversation_id': fil,
+                                       'content': '\n\n' + phrase + '\n\n'}, ensure_ascii=False) + '\n\n']
+    try:
+        async for bloc in _executer_outils_et_continuer(*args, **kwargs):
+            if racine and suivi.differes and _type_du_bloc(bloc) == 'error':
+                # Revue Astra c19e : le refus se dit avant toute erreur du tour.
+                for refus in refus_restant():
+                    yield refus
+            yield bloc
+    except Exception:
+        for bloc in refus_restant():
+            yield bloc
+        raise
+    for bloc in refus_restant():
+        yield bloc
+
+
+def _type_du_bloc(bloc: str) -> str | None:
+    try:
+        type_du_bloc = json.loads(bloc.removeprefix('data: ')).get('type')
+    except (ValueError, AttributeError):
+        return None
+    return type_du_bloc if isinstance(type_du_bloc, str) else None
+
+
+async def _executer_outils_et_continuer(
     llm_service: LLMService,
     mcp_service,
     context: ContextWindow,
@@ -5081,6 +5133,23 @@ async def _execute_tools_and_continue(
                         self.execution_time_ms = exec_time
 
                 result = BrowserError(str(e), execution_time)
+        elif tc.name == "upsert_memory_card" and isinstance(getattr(context, 'memory_request', None), dict) and (
+            refus_apres_carte := _accord_fiches_apres_carte(context, llm_service, sensitive_pending, tool_outcomes)
+        ) is not None:
+            # 0.91 (Nadia) : une carte est née de cette demande ; seule la fiche
+            # attend l'accord, rien n'est écrit, la demande n'est pas renvoyée.
+            from types import SimpleNamespace
+
+            from app.services.memory_card_context import FICHE_EN_ATTENTE_D_ACCORD
+            result = SimpleNamespace(success=False, result=FICHE_EN_ATTENTE_D_ACCORD,
+                                     error=FICHE_EN_ATTENTE_D_ACCORD, execution_time_ms=0)
+            if FICHE_EN_ATTENTE_D_ACCORD not in refus_fiches_affiches:
+                refus_fiches_affiches.add(FICHE_EN_ATTENTE_D_ACCORD)
+                yield 'data: ' + json.dumps({
+                    'type': 'memory_consent_required', 'content': str(refus_apres_carte),
+                    'conversation_id': conversation_id, 'message_id': None, 'demande_partie': True,
+                    'provider': refus_apres_carte.provider, 'purpose': refus_apres_carte.purpose,
+                }, ensure_ascii=False) + '\n\n'
         elif tc.name == "upsert_memory_card":
             from types import SimpleNamespace
 
@@ -5118,10 +5187,16 @@ async def _execute_tools_and_continue(
                     # tout de suite (rien ne se perd) sans contredire la réussite
                     # qui suit (trois essais de report, trois NO GO d'Astra).
                     affiche = 'Tentative de modification refusée : ' + affiche[:1].lower() + affiche[1:]
-                yield 'data: ' + json.dumps({
-                    'type': 'text', 'conversation_id': conversation_id,
-                    'content': '\n\n' + affiche + '\n\n',
-                }, ensure_ascii=False) + '\n\n'
+                if isinstance(refus_fiches_affiches, RefusDeFiches):
+                    # 0.91 (lot écran3) : dit à la fin, et seulement si rien n'a été enregistré.
+                    refus_fiches_affiches.differes.append(affiche)
+                else:
+                    yield 'data: ' + json.dumps({
+                        'type': 'text', 'conversation_id': conversation_id,
+                        'content': '\n\n' + affiche + '\n\n',
+                    }, ensure_ascii=False) + '\n\n'
+            if resultat_fiche.get('receipt') and isinstance(refus_fiches_affiches, RefusDeFiches):
+                refus_fiches_affiches.enregistree = True
             if resultat_fiche.get('receipt'):
                 yield "data: " + json.dumps({
                     "type": "memory_receipt", "conversation_id": conversation_id,
@@ -6598,22 +6673,25 @@ async def delete_conversation(
 
 def _conversation_to_markdown(conversation: Conversation, messages: list[Message]) -> str:
     """Assemble le markdown lisible d'une conversation (export unitaire)."""
-    from datetime import UTC, datetime
+    from datetime import datetime
 
+    from app.services.civil_time import heure_locale
     from app.services.questions_cliquables import questions_en_texte
 
+    # 0.91 (Karim) : l'export disait « 07/12/2026 à 23:04 » le 08 à 0 h 04
+    # (heure UTC) ; toutes ses heures sont à l'heure locale de la machine.
     lines = [
         f"# {conversation.title or 'Conversation'}",
         "",
-        f"*Conversation du {conversation.created_at.strftime('%d/%m/%Y')} - "
-        f"exportée le {datetime.now(UTC).strftime('%d/%m/%Y à %H:%M')} depuis THÉRÈSE*",
+        f"*Conversation du {(heure_locale(conversation.created_at) or conversation.created_at).strftime('%d/%m/%Y')} - "
+        f"exportée le {datetime.now().astimezone().strftime('%d/%m/%Y à %H:%M')} depuis THÉRÈSE*",
         "",
         "---",
         "",
     ]
     for msg in messages:
         who = "Vous" if msg.role == "user" else "THÉRÈSE"
-        stamp = msg.created_at.strftime("%d/%m/%Y %H:%M")
+        stamp = (heure_locale(msg.created_at) or msg.created_at).strftime("%d/%m/%Y %H:%M")
         suffix = f" ({msg.model})" if msg.role == "assistant" and msg.model else ""
         lines.append(f"## {who}{suffix} - {stamp}")
         lines.append("")

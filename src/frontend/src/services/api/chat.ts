@@ -86,6 +86,8 @@ export interface StreamChunk {
   entities?: DetectedEntities;
   receipt?: { id: string; version: number; operation: string };
   purpose?: "llm" | "documents";
+  /** 0.91 (Nadia) : une carte est née de la demande ; seule la fiche attend l’accord. */
+  demande_partie?: boolean;
   memory_used?: string[];
   references_dossier?: string[];
   /** RFC : réponses référencées puis supprimées, ignorées par le moteur. */

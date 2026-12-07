@@ -17,7 +17,7 @@ const DEMANDE_DOSSIER = new RegExp(
   + "|je\\s+(?:voudrais|veux|souhaite|souhaiterais))\\s*un\\s+"
   + ")(?:nouveau\\s+)?dossier(?:[\\s,:;]+(?<nom>.+?))?[\\s,;:]+"
   + "(?:sur\\s+(?:mon|le)\\s+bureau|dans\\s+(?:(?:mes|les)\\s+)?documents)"
-  + "(?:[\\s,]+(?:stp|svp|s['’]il\\s+(?:te|vous)\\s+pla[iî]t|merci(?:\\s+(?:beaucoup|bien))?))?[ .?!]*$",
+  + "(?:[\\s,]+(?:stp|svp|s['’]il\\s+(?:te|vous)\\s+pla[iî]t|merci(?:\\s+(?:beaucoup|bien))?))?[\\s.,;:?!…]*$",
   'iu',
 );
 const DOSSIER_DOCUMENT = /(?:^|\s)sur\s|(?<![\p{L}\p{N}_])(?:presse|candidature|word|excel|pdf|powerpoint|docx|xlsx|pptx|document|r[ée]sum[ée]|synth[èe]se|pr[ée]sentation|existant)(?![\p{L}\p{N}_])/iu;

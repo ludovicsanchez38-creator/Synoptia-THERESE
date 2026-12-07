@@ -83,7 +83,9 @@ async def test_refus_d_une_modification_annonce_une_tentative(db_session, monkey
                               [MODIFICATION], suite=(" Je n'ai pas pu la modifier.",))
     texte = _texte(morceaux)
     assert texte.count(TENTATIVE) == 1
-    assert texte.index(TENTATIVE) < texte.index("Je n'ai pas pu")
+    # 0.91 (lot écran3) : rien n'est enregistré au bout du compte, le refus se dit
+    # à la fin de la réponse (avant, en tête, même quand la reprise réussissait).
+    assert texte.index(TENTATIVE) > texte.index("Je n'ai pas pu")
 
 
 async def test_tentative_refusee_puis_reprise_reussie(db_session, monkeypatch):
@@ -93,8 +95,9 @@ async def test_tentative_refusee_puis_reprise_reussie(db_session, monkeypatch):
         {"success": True, "receipt": {"id": "f1", "version": 2, "operation": "modification"}},
     ], [MODIFICATION], relance={"id": "f1", "version": 1, "content": "a"}, suite=(REFUS, " C'est mis à jour."))
     texte = _texte(morceaux)
-    # La tentative est annoncée une fois ; la reprise verbatim du modèle est retirée.
-    assert texte.count(TENTATIVE) == 1 and texte.count(REFUS) == 0
+    # 0.91 (lot écran3, Hélène, Karim, Bruno) : la fiche est enregistrée au bout du
+    # compte, la tentative écartée ne se dit plus ; la reprise verbatim du modèle reste retirée.
+    assert texte.count(TENTATIVE) == 0 and texte.count(REFUS) == 0
     assert texte.strip().endswith("C'est mis à jour.")
     assert [m["receipt"]["id"] for m in morceaux if m["type"] == "memory_receipt"] == ["f1"]
     assert "utilisateur" in _lus(recus)[0].result

@@ -50,7 +50,10 @@ export function PrototypeChatSurface({
             <MessageSquare className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-text [overflow-wrap:anywhere]">{conversation?.title || 'Nouvelle conversation'}</h2>
+            {/* 0.91 (Nadia) : la police des titres de globals.css (Plus Jakarta Sans, -0,01 em)
+                colle les mots à cette taille (« Prépare-moiun compte rendude visite ») ; le titre
+                du fil garde celle du texte, comme la carte de dossier (j89-opus-001). */}
+            <h2 className="text-sm font-semibold text-text [overflow-wrap:anywhere] [font-family:var(--font-family-sans)] tracking-normal" data-testid="titre-du-fil">{conversation?.title || 'Nouvelle conversation'}</h2>
             <p className="text-xs text-text-muted">Conversation réelle, historique et fichiers conservés</p>
           </div>
         </div>

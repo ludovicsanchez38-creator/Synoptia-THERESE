@@ -19,6 +19,20 @@ def instant_pour_ecran(valeur: date | datetime | None) -> str | None:
     return valeur.isoformat()
 
 
+def heure_locale(instant: datetime | None) -> datetime | None:
+    """0.91 (Hélène, Karim) : un instant enregistré par THÉRÈSE (UTC, rendu sans
+    fuseau par la base) ramené à l'heure locale de la machine, fuseau compris.
+
+    Donné tel quel, « 2026-12-07T23:02 » se lisait comme une heure locale : la
+    création de 0 h 02 le 8 devenait « hier soir, le 7 à 23 h 02 ».
+    """
+    if not isinstance(instant, datetime):
+        return None
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=UTC)
+    return instant.astimezone()
+
+
 def date_civile_paris(instant: datetime | None = None) -> date:
     """Retourne le jour métier à Paris pour un instant absolu."""
     valeur = instant or datetime.now(UTC)

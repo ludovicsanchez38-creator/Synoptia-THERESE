@@ -46,3 +46,16 @@ describe('0.91 : nom libre en réponse à la question du nom', () => {
     },
   );
 });
+
+describe('0.91 (lot écran3, Hélène) : ponctuation de fin', () => {
+  it.each([',', ' ,', ';', ':', '...', '…', ' '])('« Crée un dossier chantier Garnier sur le bureau%s » part en voie locale', (fin) => {
+    expect(demandeLocale(`Crée un dossier chantier Garnier sur le bureau${fin}`)).toBe(true);
+  });
+
+  it.each(['Crée un dossier TEST,', 'Range mes documents,', 'Quel temps fait-il sur mon bureau ;'])(
+    '« %s » reste au modèle',
+    (phrase) => {
+      expect(demandeLocale(phrase)).toBe(false);
+    },
+  );
+});

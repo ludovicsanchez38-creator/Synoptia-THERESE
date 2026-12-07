@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional
 from app.models.processing import EtatTache
 from app.services import task_registry
 from app.services import traitements as traitements_service
+from app.services.civil_time import heure_locale
 from app.services.error_handler import message_pour_ecran
 from sqlmodel import col
 
@@ -361,7 +362,8 @@ async def _gather_local_context(
                             f"prochaine relance : {prochaine_relance}"
                         )
                         for activite in activites_par_contact[c.id]:
-                            date_activite = activite.created_at.strftime("%d/%m/%Y")
+                            # 0.91 : jour local, pas le jour UTC (une activité de 0 h 30 restait « hier »).
+                            date_activite = (heure_locale(activite.created_at) or activite.created_at).strftime("%d/%m/%Y")
                             lines.append(
                                 f"  - activité [{date_activite}] {activite.type} : "
                                 f"{activite.title}"
