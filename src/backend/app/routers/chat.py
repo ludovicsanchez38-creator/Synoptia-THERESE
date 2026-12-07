@@ -53,6 +53,11 @@ from app.services.file_parser import (
     extract_text,
 )
 from app.services.indexation import IndexationAbandonnee
+from app.services.lecture_documents import (
+    BUDGET_LOCAL_DOCUMENT,
+    budget_bloc_documents,
+    budget_documents,
+)
 from app.services.llm import (
     ContextWindow,
     LLMService,
@@ -332,6 +337,50 @@ async def _rattraper_perimetre(
             )
 
 
+class ContexteFichier(str):
+    """Le bloc d'un document, et ce qu'il faut dire à l'écran de sa lecture."""
+
+    nom: str
+    avis_lecture: str | None
+
+    def __new__(cls, texte: str, *, nom: str = "", avis_lecture: str | None = None) -> "ContexteFichier":
+        bloc = super().__new__(cls, texte)
+        bloc.nom = nom
+        bloc.avis_lecture = avis_lecture
+        return bloc
+
+
+async def _identifiant_indexe(session: AsyncSession, path: Path) -> str | None:
+    """L'identifiant d'index d'un document, pour que le modèle lise la suite."""
+    try:
+        return (await session.execute(
+            select(FileMetadata.id).where(FileMetadata.path == str(path))
+        )).scalar_one_or_none()
+    except Exception:
+        logger.info("Identifiant d'index introuvable pour %s", path.name)
+        return None
+
+
+def avis_des_documents(retenus: list[str], tous: list[str]) -> list[str]:
+    """Plan 0.91 : ce que l'utilisateur doit savoir de la lecture des documents.
+
+    Une phrase par document lu en partie, une par document écarté faute de
+    place dans le contexte du tour.
+    """
+    avis = [
+        bloc.avis_lecture for bloc in retenus
+        if isinstance(bloc, ContexteFichier) and bloc.avis_lecture
+    ]
+    gardes = {id(bloc) for bloc in retenus}
+    for bloc in tous:
+        if id(bloc) not in gardes and isinstance(bloc, ContexteFichier) and bloc.nom:
+            avis.append(
+                f"Je n'ai pas relu « {bloc.nom} » pour ce message : les documents de "
+                "la conversation dépassent ce que le modèle peut recevoir d'un coup."
+            )
+    return avis
+
+
 async def _get_file_context(
     file_path: str,
     session: AsyncSession,
@@ -341,9 +390,16 @@ async def _get_file_context(
     contexte: ContexteExecution | None = None,
     *,
     autoriser_indexation: bool = True,
+    plafond: int = BUDGET_LOCAL_DOCUMENT,
 ) -> tuple[str | None, str | None]:
     """
     Get file content for context injection.
+
+    Plan 0.91 (point 17 duodecies bis) : `plafond` suit la fenêtre du modèle
+    (`lecture_documents.budget_documents`). Un document qui le dépasse est
+    coupé entre deux pages ; le contexte rendu (`ContexteFichier`) porte
+    l'avis à montrer (« J'ai lu les pages 1 à N sur T ») et, hors de
+    l'enveloppe, la consigne de reprise par `read_file`.
 
     Args:
         file_path: Path to the file
@@ -445,10 +501,18 @@ async def _get_file_context(
             else f"{file_size / (1024 * 1024):.1f} MB"
         )
 
-        # Truncate content if too long
-        max_chars = 15000
-        if len(text_content) > max_chars:
-            text_content = text_content[:max_chars] + f"\n\n[... contenu tronque, {len(text_content)} caracteres au total ...]"
+        # Plan 0.91 : la coupe tombe entre deux pages et se dit (plus de
+        # 15 000 caractères fixes, soit 8 pages d'un accord de 33).
+        from app.services.lecture_documents import (
+            avis_de_lecture,
+            couper_document,
+            marque_pour_le_modele,
+        )
+
+        extrait = couper_document(text_content, plafond)
+        avis_lecture = avis_de_lecture(extrait, file_name)
+        if extrait.reste:
+            text_content = extrait.contenu + f"\n\n[... contenu tronque, {len(text_content)} caracteres au total ...]"
 
         # Finding 1 (30/08) : le gabarit `--- FICHIER ---` / `--- FIN DU
         # FICHIER ---` était recopiable. Un consigne.txt refermait le closer
@@ -467,7 +531,13 @@ async def _get_file_context(
             )
             return None, None
 
-        return context, None
+        if avis_lecture is None:
+            return ContexteFichier(context, nom=file_name), None
+        identifiant = existing.id if existing else await _identifiant_indexe(session, path)
+        return ContexteFichier(
+            f"{context}\n{marque_pour_le_modele(extrait, identifiant)}",
+            nom=file_name, avis_lecture=avis_lecture,
+        ), None
 
     except IndexationAbandonnee:
         # 0.47 : l'utilisateur a retiré sa demande - la déguiser en
@@ -509,7 +579,12 @@ _PERIMETRE_INDETERMINE = "__perimetre_indetermine__"
 # limité, et un plafond de caractères. `trim_to_fit` ne rogne que les messages
 # et jamais le prompt système — un bloc de fichiers qui enfle sacrifierait donc
 # l'historique de la conversation en silence.
-TOURS_AVEC_PIECES_JOINTES = 3
+#
+# Plan 0.91 (point 17 duodecies bis) : trois tours seulement faisaient
+# disparaître en silence, au quatrième message, l'accord joint au premier
+# (Bernard, 06/12). La pièce jointe suit désormais la conversation ; le
+# plafond de caractères, calé sur la fenêtre du modèle, reste la borne.
+TOURS_AVEC_PIECES_JOINTES = 200
 PLAFOND_PIECES_JOINTES_REJOUEES = 4
 
 # Revue Soso : un plafond en NOMBRE de fichiers ne borne rien. Chaque pièce
@@ -533,7 +608,9 @@ N'affirme JAMAIS que tu n'as pas accès à un fichier qui figure dans ce context
 Si un bloc porte la mention « contenu tronqué » ou « extrait », tu n'en as reçu
 qu'une partie : dis-le clairement à l'utilisateur au lieu de présenter ta
 lecture comme complète, et indique-lui que le document dépasse ce que tu peux
-recevoir d'un coup."""
+recevoir d'un coup. Quand une ligne « Document ci-dessus incomplet » suit le
+bloc, elle dit quelles pages tu as reçues et comment lire la suite avec
+read_file : fais-le avant de répondre sur une page que tu n'as pas lue."""
 
 
 def separer_images_et_documents(
@@ -687,7 +764,9 @@ async def _pieces_jointes_autorisees(
     return pieces, ''
 
 
-def borner_bloc_fichiers(contextes: list[str]) -> tuple[list[str], int]:
+def borner_bloc_fichiers(
+    contextes: list[str], plafond: int = PLAFOND_CARACTERES_FICHIERS,
+) -> tuple[list[str], int]:
     """Coupe le bloc des fichiers au plafond global, sans jamais couper un bloc.
 
     Renvoie les contextes retenus et le nombre de documents écartés, pour que
@@ -699,7 +778,7 @@ def borner_bloc_fichiers(contextes: list[str]) -> tuple[list[str], int]:
     total = 0
     ecartes = 0
     for contexte in contextes:
-        if retenus and total + len(contexte) > PLAFOND_CARACTERES_FICHIERS:
+        if retenus and total + len(contexte) > plafond:
             # Revue Soso, passe 2 : `continue` et non `break`. Un premier gros
             # document ne doit pas faire tomber tous les suivants : un document
             # court qui tient encore garde toutes ses chances, et l'ordre
@@ -2547,6 +2626,7 @@ async def send_message(
         file_ctx, error = await _get_file_context(
             path, session, cmd, scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
             autoriser_indexation=accord_documents,
+            plafond=budget_documents(config_tour),
         )
         if file_ctx:
             file_contexts.append(file_ctx)
@@ -2569,6 +2649,7 @@ async def send_message(
                 fp, session, "analyse",
                 scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
                 autoriser_indexation=accord_documents,
+                plafond=budget_documents(config_tour),
             )
             if file_ctx:
                 file_contexts.append(file_ctx)
@@ -2588,6 +2669,7 @@ async def send_message(
             fp, session, "analyse",
             scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
             autoriser_indexation=accord_documents,
+            plafond=budget_documents(config_tour),
         )
         if file_ctx:
             file_contexts.append(file_ctx)
@@ -2602,7 +2684,12 @@ async def send_message(
         # Revue Soso : borner le bloc ENTIER, sinon quatre documents rejoués à
         # 15 000 caractères chacun évincent l'historique de la conversation
         # sans que rien ne le signale.
-        file_contexts, ecartes = borner_bloc_fichiers(file_contexts)
+        tous_les_documents = list(file_contexts)
+        file_contexts, ecartes = borner_bloc_fichiers(
+            file_contexts, budget_bloc_documents(config_tour)
+        )
+        # Plan 0.91 : une partie non lue se dit à l'écran, pas seulement au modèle.
+        avis_reponse.extend(avis_des_documents(file_contexts, tous_les_documents))
         if ecartes:
             logger.info("%d document(s) écarté(s) du contexte : plafond atteint", ecartes)
             file_contexts.append(
@@ -3350,6 +3437,7 @@ async def _do_stream_response(
             path, session, cmd, scope=perimetre_fichiers,
             scope_id=perimetre_fichiers_id, contexte=contexte,
             autoriser_indexation=accord_documents,
+            plafond=budget_documents(config_tour),
         )
         if file_ctx:
             file_contexts.append(file_ctx)
@@ -3368,6 +3456,7 @@ async def _do_stream_response(
                 fp, session, "analyse",
                 scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
                 autoriser_indexation=accord_documents,
+                plafond=budget_documents(config_tour),
                 contexte=contexte,
             )
             if file_ctx:
@@ -3390,6 +3479,7 @@ async def _do_stream_response(
             fp, session, "analyse",
             scope=perimetre_fichiers, scope_id=perimetre_fichiers_id,
             autoriser_indexation=accord_documents,
+            plafond=budget_documents(config_tour),
             contexte=contexte,
         )
         if file_ctx:
@@ -3420,7 +3510,12 @@ async def _do_stream_response(
         # Revue Soso : borner le bloc ENTIER, sinon quatre documents rejoués à
         # 15 000 caractères chacun évincent l'historique de la conversation
         # sans que rien ne le signale.
-        file_contexts, ecartes = borner_bloc_fichiers(file_contexts)
+        tous_les_documents = list(file_contexts)
+        file_contexts, ecartes = borner_bloc_fichiers(
+            file_contexts, budget_bloc_documents(config_tour)
+        )
+        # Plan 0.91 : une partie non lue se dit à l'écran, pas seulement au modèle.
+        avis_tour.extend(avis_des_documents(file_contexts, tous_les_documents))
         if ecartes:
             logger.info("%d document(s) écarté(s) du contexte : plafond atteint", ecartes)
             file_contexts.append(
