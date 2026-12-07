@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { extraireQuestions, formaterReponses } from './questionsTherese';
+
+// 17 octies (0.91) : Thérèse pose ses questions dans un bloc ```questions
+// (JSON) ; l'interface en fait une carte à boutons. Sans bloc valide, rien ne
+// change : le message s'affiche comme avant.
+
+const BLOC = [
+  'Pour préparer ton document, il me faut trois précisions.',
+  '',
+  '```questions',
+  '{"questions": [',
+  '  {"intitule": "Quel format ?", "choix": ["Word", "PowerPoint", "Excel"]},',
+  '  {"intitule": "Quel titre ?"},',
+  '  {"intitule": "Quelles parties ?", "choix": ["Contexte", "Chiffres", "Conclusion"], "multiple": true}',
+  ']}',
+  '```',
+  '',
+  'Tu peux aussi répondre librement.',
+].join('\n');
+
+describe('extraireQuestions', () => {
+  it('lit les questions et retire le bloc du texte affiché', () => {
+    const r = extraireQuestions(BLOC);
+    expect(r).not.toBeNull();
+    expect(r!.questions).toHaveLength(3);
+    expect(r!.questions[0]).toEqual({
+      intitule: 'Quel format ?', choix: ['Word', 'PowerPoint', 'Excel'], multiple: false, libre: true,
+    });
+    expect(r!.questions[1]).toEqual({ intitule: 'Quel titre ?', choix: [], multiple: false, libre: true });
+    expect(r!.questions[2].multiple).toBe(true);
+    expect(r!.texte).toContain('il me faut trois précisions.');
+    expect(r!.texte).toContain('Tu peux aussi répondre librement.');
+    expect(r!.texte).not.toContain('```');
+  });
+
+  it('accepte un tableau nu', () => {
+    const r = extraireQuestions('```questions\n[{"intitule": "Pour qui ?", "choix": ["Client", "Équipe"]}]\n```');
+    expect(r?.questions[0].choix).toEqual(['Client', 'Équipe']);
+  });
+
+  it('ne touche à rien sans bloc', () => {
+    expect(extraireQuestions('1. Quel format ?\n2. Quel titre ?')).toBeNull();
+    expect(extraireQuestions('```json\n{"questions": []}\n```')).toBeNull();
+  });
+
+  it('ne touche à rien si le bloc est invalide (repli sur l’affichage actuel)', () => {
+    expect(extraireQuestions('```questions\n{pas du json}\n```')).toBeNull();
+    expect(extraireQuestions('```questions\n{"questions": []}\n```')).toBeNull();
+    expect(extraireQuestions('```questions\n{"questions": [{"choix": ["A"]}]}\n```')).toBeNull();
+  });
+
+  it('nettoie les choix et garde le champ libre sauf refus explicite avec des choix', () => {
+    const r = extraireQuestions(
+      '```questions\n[{"intitule": " Ton ? ", "choix": [" Chaleureux ", "", 3, "Chaleureux", "Sobre"], "libre": false}, {"intitule": "Titre ?", "libre": false}]\n```',
+    );
+    expect(r!.questions[0]).toEqual({ intitule: 'Ton ?', choix: ['Chaleureux', 'Sobre'], multiple: false, libre: false });
+    // Sans choix, le champ libre reste : sinon la question n'aurait pas de réponse possible.
+    expect(r!.questions[1].libre).toBe(true);
+  });
+});
+
+describe('formaterReponses', () => {
+  const questions = extraireQuestions(BLOC)!.questions;
+
+  it('compose un message lisible, une ligne par question répondue', () => {
+    const texte = formaterReponses(questions, [
+      { choix: ['Word'], libre: '' },
+      { choix: [], libre: 'Bilan 2026' },
+      { choix: ['Contexte', 'Chiffres'], libre: 'et une annexe' },
+    ]);
+    expect(texte).toBe('Quel format ? Word\nQuel titre ? Bilan 2026\nQuelles parties ? Contexte, Chiffres, et une annexe');
+  });
+
+  it('une seule question : la réponse seule, comme si l’utilisateur l’avait tapée', () => {
+    expect(formaterReponses([questions[0]], [{ choix: ['Excel'], libre: '' }])).toBe('Excel');
+  });
+
+  it('saute les questions sans réponse et rend une chaîne vide si rien n’est répondu', () => {
+    expect(formaterReponses(questions, [{ choix: [], libre: ' ' }, { choix: [], libre: 'X' }, { choix: [], libre: '' }]))
+      .toBe('Quel titre ? X');
+    expect(formaterReponses(questions, [{ choix: [], libre: '' }, { choix: [], libre: '' }, { choix: [], libre: '' }])).toBe('');
+  });
+});
