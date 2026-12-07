@@ -147,7 +147,13 @@ async def test_reprise_apres_recherche_ne_colle_pas_le_texte_d_apres_un_outil(cl
     from app.services.llm import StreamEvent, ToolCall
     from app.services.tool_confirmations import register_pending
 
-    from tests.test_091_reprise_apres_recherche import FIL, MESSAGES_DIFFERES, ModeleScenarise, _brancher, _fil
+    from tests.test_091_reprise_apres_recherche import (
+        FIL,
+        MESSAGES_DIFFERES,
+        ModeleScenarise,
+        _brancher,
+        _fil,
+    )
 
     await _fil(client)
     lecture = ToolCall(id="lec000001", name="read_contact", arguments={"name": "Ferme Boa Vista"})

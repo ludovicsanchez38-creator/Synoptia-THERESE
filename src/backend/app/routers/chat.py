@@ -41,7 +41,6 @@ from app.services.chat_actions import (
 )
 from app.services.cloisonnement import souvenirs_globaux_visibles
 from app.services.contexte_execution import ContexteExecution
-from app.services.jonction_texte import separateur_de_reprise
 from app.services.entity_extractor import (
     get_entity_extractor,
 )
@@ -54,6 +53,7 @@ from app.services.file_parser import (
     extract_text,
 )
 from app.services.indexation import IndexationAbandonnee
+from app.services.jonction_texte import separateur_de_reprise
 from app.services.lecture_documents import (
     BUDGET_LOCAL_DOCUMENT,
     budget_bloc_documents,
