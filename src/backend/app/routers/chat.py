@@ -2635,6 +2635,8 @@ async def send_message(
         await llm_service.actualiser_fenetre_locale(dossier.config if dossier else None)
     messages_avant_coupe = [copy(m) for m in messages]
     context = llm_service.prepare_context(messages, memory_context=memory_context)
+    # 17 octies : questions cliquables, consigne réservée au chat.
+    context.system_prompt = LLMService.avec_questions_cliquables(context.system_prompt)
     context.contient_documents = bool(file_contexts) or any(m.images or m.contient_documents for m in messages) or documents_recuperes
     context.documents_averes = bool(
         file_contexts or any(m.images for m in messages) or documents_recuperes or documents_averes
@@ -3454,6 +3456,8 @@ async def _do_stream_response(
         await llm_service.actualiser_fenetre_locale(dossier.config if dossier else None)
     messages_avant_coupe = [copy(m) for m in messages]
     context = llm_service.prepare_context(messages, memory_context=memory_context)
+    # 17 octies : questions cliquables, consigne réservée au chat.
+    context.system_prompt = LLMService.avec_questions_cliquables(context.system_prompt)
     context.contient_documents = bool(file_contexts) or any(m.images or m.contient_documents for m in messages) or documents_recuperes
     context.documents_averes = bool(
         file_contexts or any(m.images for m in messages) or documents_recuperes or documents_averes

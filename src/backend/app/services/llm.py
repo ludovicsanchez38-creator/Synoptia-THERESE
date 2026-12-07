@@ -544,7 +544,6 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         guardrails = (
             f"{self.SOVEREIGNTY_BLOCK}\n\n{self.LEGAL_GUARDRAIL_BLOCK}\n\n"
             f"{self.DATA_HONESTY_BLOCK}\n\n"
-            f"{self.QUESTIONS_BLOCK}\n\n"
             "Tutoie l'utilisateur par défaut, sauf demande explicite de sa part "
             "ou consigne personnelle contraire. Le registre d'un courrier destiné "
             "à un tiers suit sa demande et son destinataire.\n"
@@ -832,6 +831,21 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         # L'accord désigne un destinataire : une panne ne l'élargit jamais.
         # Les appelants, Board compris, ne changent pas non plus la destination.
         return self.config
+
+    @classmethod
+    def avec_questions_cliquables(cls, system_prompt: str | None) -> str | None:
+        """17 octies : la consigne du bloc questions, pour le chat seulement.
+
+        Insérée avant la date pour rester dans le préfixe stable du cache ;
+        idempotente. Hors du chat (documents, recherche), le bloc n'a pas de
+        carte pour le lire : il n'y est pas.
+        """
+        if not system_prompt or cls.QUESTIONS_BLOCK in system_prompt:
+            return system_prompt
+        repere = "## Date et heure actuelles"
+        if repere in system_prompt:
+            return system_prompt.replace(repere, f"{cls.QUESTIONS_BLOCK}\n\n{repere}", 1)
+        return f"{system_prompt}\n\n{cls.QUESTIONS_BLOCK}"
 
     @staticmethod
     def _avec_consigne_de_langue(system_prompt: str | None) -> str:

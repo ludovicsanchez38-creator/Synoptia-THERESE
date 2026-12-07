@@ -1,16 +1,24 @@
-"""17 octies (0.91) : le prompt système apprend au modèle le bloc ```questions.
+"""17 octies (0.91) : le chat apprend au modèle le bloc ```questions.
 
 L'interface (lib/questionsTherese.ts) transforme ce bloc en carte à boutons.
 Le format montré au modèle doit donc être exactement celui que l'interface lit.
+La consigne ne vaut que pour le chat : le prompt par défaut sert aussi à
+produire des documents (generate_content, documents.py), où un bloc de
+questions finirait dans le fichier sans carte pour le lire.
 """
 import json
 import re
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from app.services import llm, user_profile
 from app.services.modeles_catalogue import CATALOGUE
-from app.services.providers.base import LLMConfig, LLMProvider
+from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent
 from app.services.user_profile import UserProfile
+
+from tests.test_p159_contexte_transmis import _fil
+
+BLOC = llm.LLMService.QUESTIONS_BLOCK
 
 
 @pytest.fixture
@@ -20,21 +28,57 @@ def service(monkeypatch):
 
 
 @pytest.mark.parametrize('avec_profil', [False, True])
-def test_le_prompt_systeme_enseigne_le_bloc_questions(service, monkeypatch, avec_profil):
+def test_le_prompt_par_defaut_ne_porte_pas_le_bloc(service, monkeypatch, avec_profil):
     profil = UserProfile(name='Camille Fictive', context='Plomberie fictive.') if avec_profil else None
     monkeypatch.setattr(user_profile, 'get_cached_profile', lambda: profil)
     prompt = service._get_system_prompt_with_identity()
-    assert service.QUESTIONS_BLOCK in prompt
+    assert BLOC not in prompt
+    avec = llm.LLMService.avec_questions_cliquables(prompt)
     # Avant la date : le bloc reste dans le préfixe stable (cache Anthropic).
-    assert prompt.index(service.QUESTIONS_BLOCK) < prompt.index('## Date et heure actuelles')
+    assert avec.index(BLOC) < avec.index('## Date et heure actuelles')
+    assert llm.LLMService.avec_questions_cliquables(avec) == avec
+    assert llm.LLMService.avec_questions_cliquables(None) is None
 
 
 def test_l_exemple_du_bloc_est_au_format_lu_par_l_interface():
-    bloc = llm.LLMService.QUESTIONS_BLOCK
-    trouve = re.search(r'```questions[^\S\n]*\n([\s\S]*?)\n?```', bloc)
+    trouve = re.search(r'```questions[^\S\n]*\n([\s\S]*?)\n?```', BLOC)
     assert trouve, 'le bloc doit montrer un exemple ```questions'
-    donnees = json.loads(trouve.group(1))
-    questions = donnees['questions']
+    questions = json.loads(trouve.group(1))['questions']
     assert questions and all(isinstance(q['intitule'], str) and q['intitule'] for q in questions)
     assert any(q.get('choix') for q in questions)
     assert any('choix' not in q for q in questions)
+
+
+@pytest.mark.asyncio
+async def test_le_chat_transmet_le_bloc_au_modele(client, db_session, monkeypatch):
+    from app.routers import chat
+
+    conv = await _fil(db_session, 1)
+    prompts = []
+
+    class Fournisseur:
+        async def stream(self, system_prompt, messages, tools, **kwargs):
+            prompts.append(system_prompt)
+            yield StreamEvent(type='text', content='Quel format ?')
+            yield StreamEvent(type='done', stop_reason='end_turn')
+
+    monkeypatch.setattr(llm, '_cle_depuis_environnement', lambda _: None)
+    monkeypatch.setattr(llm.LLMService, '_get_system_prompt_with_identity',
+                        lambda _: 'Tu es Thérèse.\n\n## Date et heure actuelles\nlundi')
+    monkeypatch.setattr(llm.LLMService, '_resolve_with_circuit_breaker', lambda self: self.config)
+    mcp = MagicMock()
+    mcp.get_tools_for_llm.return_value = []
+    monkeypatch.setattr(chat, 'get_mcp_service', lambda: mcp)
+    monkeypatch.setattr(chat, '_extract_entities_background', AsyncMock())
+    monkeypatch.setattr(chat, 'web_tools', lambda: [])
+    monkeypatch.setattr(llm, '_llm_service', None)
+    selection = await client.post('/api/config/llm', json={'provider': 'ollama', 'model': 'modele-factice'})
+    assert selection.status_code == 200, selection.text
+    llm.get_llm_service()._provider = Fournisseur()
+    reponse = await client.post('/api/chat/send', json={
+        'conversation_id': conv, 'message': 'Aide-moi à produire un document', 'stream': True,
+        'include_memory': False, 'disable_tools': True,
+    })
+    assert reponse.status_code == 200, reponse.text
+    assert len(prompts) == 1, reponse.text
+    assert BLOC in prompts[0]
