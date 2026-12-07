@@ -196,3 +196,21 @@ async def test_la_phrase_de_fin_donne_le_nombre_du_fichier(tmp_path: Path, monke
     nombre = len(Presentation(str(next(tmp_path.glob("*.pptx")))).slides)
     assert f"({nombre} diapositives)" in texte, texte
     assert f"({nombre} diapositives)." in workspace_tools.texte_du_document_pour_l_ecran(texte)
+
+
+@pytest.mark.asyncio
+async def test_synthetic_banc_sans_separateurs_le_sous_titre_reste_sur_la_couverture(tmp_path: Path):
+    """Arguments réels de la carte (banc Synthetic du 07/12, « 6 diapositives ») :
+    « # titre », « ## sous-titre » et trois lignes, sections en « # », aucun
+    `---`. Le modèle annonçait une page de titre et six pages ; le fichier en
+    comptait huit, le sous-titre faisant une diapositive à lui seul."""
+    _, prs = await _fichier(tmp_path, **DONNEES["synthetic_banc"])
+    titres = _titres(prs)
+    assert len(prs.slides) == 7, titres
+    couverture = " ".join(f.text_frame.text for f in prs.slides[0].shapes if f.has_text_frame)
+    assert "Ce qu'il faut savoir avant de signer" in couverture
+    assert not any(t.startswith("Ce qu'il faut savoir") for t in titres[1:]), titres
+    assert "> " not in couverture
+    assert not any(t.startswith(">") for d in prs.slides for f in d.shapes if f.has_text_frame
+                   for t in (p.text.strip() for p in f.text_frame.paragraphs))
+    assert _aucun_debordement(prs) == []

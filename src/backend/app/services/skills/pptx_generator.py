@@ -187,7 +187,9 @@ def _separer_titre(
             mots = mots_demandes or mots
             titre_contenu = True
         sous_titre_italique = len(points) == 1 and _sans_italique(points[0]) != points[0].strip()
-        couverture = titre_contenu and len(points) <= 3
+        # Quatre lignes au plus sous le titre de la présentation (Synthetic,
+        # banc du 07/12 : sous-titre, date, sources, avertissement).
+        couverture = titre_contenu and len(points) <= 4
         if premiere["title"] and (
             couverture
             or not points
@@ -634,6 +636,11 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
 
         # Découper par délimiteurs --- ou par titres #
         blocks = re.split(r'\n---\n|\n-{3,}\n', content)
+        # Seconde vague (Synthetic, banc du 07/12) : sans `---`, « # titre »,
+        # « ## sous-titre », puis des sections en « # » : le « ## » est le
+        # sous-titre, au même titre que dans un contenu découpé en `---`.
+        niveaux = [len(m.group(1)) for m in re.finditer(r"^\s*(#{1,3})\s", content, re.M)]
+        sous_titre_en_diese = len(niveaux) > 2 and niveaux[:3] == [1, 2, 1]
 
         for block in blocks:
             block = block.strip()
@@ -653,7 +660,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 # gras (« **Contexte** ») ou en `###` ; chaque titre ouvre sa
                 # diapositive, même sans séparateur `---`.
                 titre_lu = _titre_de_diapositive(line)
-                if titre_lu is not None and title and not points and not slides and len(blocks) > 1:
+                if line.startswith("> "):
+                    line = line[2:].strip()
+                if titre_lu is not None and title and not points and not slides and (
+                        len(blocks) > 1 or sous_titre_en_diese):
                     # Synthetic (essai du 07/12) : « # Titre » puis « ## Sous-titre »
                     # dans le premier bloc d'un contenu découpé en `---` : le
                     # sous-titre de la couverture, pas une diapositive de plus.
@@ -665,7 +675,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                     title = titre_lu
                 # Points
                 elif line.startswith('- ') or line.startswith('* '):
-                    points.append(line[2:].strip())
+                    points.append(line[2:].strip().removeprefix("> "))
                 elif re.match(r'^\d+\.\s', line):
                     points.append(re.sub(r'^\d+\.\s', '', line).strip())
                 # Texte normal (traiter comme point si pas de titre encore)
