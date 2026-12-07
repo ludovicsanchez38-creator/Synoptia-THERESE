@@ -30,6 +30,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../ui/Button';
 import { EnvVarModal } from './EnvVarModal';
+import { libelleVariable } from './variablesConnecteurs';
 import * as api from '../../services/api';
 import { Z_LAYER } from '../../styles/z-layers';
 import { Spinner } from '../ui/Spinner';
@@ -247,7 +248,8 @@ function PresetCategory({
                     )}
                     {preset.env_required && preset.env_required.length > 0 && (
                       <p className="pointer-events-none relative z-10 text-xs text-warning mt-1">
-                        Requiert: {preset.env_required.join(', ')}
+                        {/* 0.91 : « Adresse de ton Odoo », pas « ODOO_URL ». */}
+                        Requiert: {preset.env_required.map(libelleVariable).join(', ')}
                       </p>
                     )}
                   </div>
