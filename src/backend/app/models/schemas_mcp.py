@@ -4,9 +4,43 @@ THÉRÈSE v2 - Schemas MCP
 Request/Response models pour la gestion des serveurs et outils MCP.
 """
 
+import re
 from typing import Any
 
 from pydantic import BaseModel, field_validator
+
+# 0.91 : l'écran laisse saisir des variables à l'ajout manuel. `start_server`
+# les fusionne dans l'environnement AVANT de résoudre la commande : une
+# variable PATH choisirait quel binaire « npx » ou « uvx » est lancé, ce que
+# B-142 a fermé pour la commande donnée par chemin ; les chargeurs de
+# bibliothèques injectent du code dans n'importe quel binaire permis.
+# Comparaison sans la casse (Windows ne la distingue pas).
+VARIABLES_RESERVEES = frozenset({
+    "PATH",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "LD_AUDIT",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+})
+_NOM_DE_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def verifier_noms_de_variables(env: dict[str, str]) -> dict[str, str]:
+    """Refuse un nom qui n'est pas un nom de variable ou qui est réservé."""
+    for nom in env:
+        if not _NOM_DE_VARIABLE.fullmatch(nom):
+            raise ValueError(
+                f"« {nom} » n'est pas un nom de variable : lettres, chiffres et _ "
+                "seulement, sans commencer par un chiffre."
+            )
+        if nom.upper() in VARIABLES_RESERVEES:
+            raise ValueError(
+                f"La variable {nom} est réservée : THÉRÈSE la fixe elle-même "
+                "pour choisir le programme lancé."
+            )
+    return env
 
 
 class MCPServerCreate(BaseModel):
@@ -18,6 +52,11 @@ class MCPServerCreate(BaseModel):
     env: dict[str, str] = {}
     enabled: bool = True
 
+    @field_validator("env")
+    @classmethod
+    def noms_de_variables(cls, env: dict[str, str]) -> dict[str, str]:
+        return verifier_noms_de_variables(env)
+
 
 class MCPServerUpdate(BaseModel):
     """Update MCP server request."""
@@ -27,6 +66,11 @@ class MCPServerUpdate(BaseModel):
     args: list[str] | None = None
     env: dict[str, str] | None = None
     enabled: bool | None = None
+
+    @field_validator("env")
+    @classmethod
+    def noms_de_variables(cls, env: dict[str, str] | None) -> dict[str, str] | None:
+        return None if env is None else verifier_noms_de_variables(env)
 
 
 class MCPToolCall(BaseModel):

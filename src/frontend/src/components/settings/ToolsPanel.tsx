@@ -26,10 +26,13 @@ import {
   Star,
   ExternalLink,
   ShieldAlert,
+  Eye,
+  EyeOff,
 } from '../../lib/icones';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../ui/Button';
 import { EnvVarModal } from './EnvVarModal';
+import { erreurDesVariables, libelleVariable, variablesAEnvoyer, type VariableSaisie } from './variablesConnecteurs';
 import * as api from '../../services/api';
 import { Z_LAYER } from '../../styles/z-layers';
 import { Spinner } from '../ui/Spinner';
@@ -247,7 +250,8 @@ function PresetCategory({
                     )}
                     {preset.env_required && preset.env_required.length > 0 && (
                       <p className="pointer-events-none relative z-10 text-xs text-warning mt-1">
-                        Requiert: {preset.env_required.join(', ')}
+                        {/* 0.91 : « Adresse de ton Odoo », pas « ODOO_URL ». */}
+                        Requiert: {preset.env_required.map(libelleVariable).join(', ')}
                       </p>
                     )}
                   </div>
@@ -324,6 +328,10 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
     args: '',
     enabled: true,
   });
+  // 0.91 (point 17 quater) : un serveur réglé par variables (Odoo : ODOO_URL,
+  // ODOO_API_KEY...) s'ajoute aussi à la main ; le moteur chiffre les valeurs.
+  const [variables, setVariables] = useState<(VariableSaisie & { visible: boolean })[]>([]);
+  const erreurVariables = erreurDesVariables(variables);
   const [addingServer, setAddingServer] = useState(false);
 
   const actualisation = useRef<AbortController | null>(null);
@@ -447,6 +455,10 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
       onError('Nom et commande requis');
       return;
     }
+    if (erreurVariables) {
+      onError(erreurVariables);
+      return;
+    }
 
     setAddingServer(true);
     try {
@@ -454,10 +466,12 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
         name: newServer.name,
         command: newServer.command,
         args: newServer.args.split(' ').filter((a) => a.trim()),
+        env: variablesAEnvoyer(variables),
         enabled: newServer.enabled,
       });
       setServers((prev) => [...prev, created]);
       setNewServer({ name: '', command: '', args: '', enabled: true });
+      setVariables([]);
       setShowAddServer(false);
       await refreshStatus();
     } catch (err) {
@@ -993,6 +1007,66 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                     />
                   </div>
 
+                  <fieldset className="space-y-2">
+                    <legend className="text-xs text-text-muted mb-1">Variables d’environnement (adresse, clé API…)</legend>
+                    {variables.map((variable, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <input
+                          aria-label={`Nom de la variable ${index + 1}`}
+                          type="text"
+                          value={variable.nom}
+                          onChange={(e) => setVariables((prev) => prev.map((v, i) => i === index ? { ...v, nom: e.target.value } : v))}
+                          placeholder="ODOO_URL"
+                          className="flex-1 min-w-0 px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring/50"
+                        />
+                        <div className="relative flex-1 min-w-0">
+                          <input
+                            aria-label={`Valeur de la variable ${index + 1}`}
+                            type={variable.visible ? 'text' : 'password'}
+                            value={variable.valeur}
+                            onChange={(e) => setVariables((prev) => prev.map((v, i) => i === index ? { ...v, valeur: e.target.value } : v))}
+                            placeholder="Valeur"
+                            className="w-full px-3 py-2 pr-9 bg-background/60 border border-border/50 rounded-md text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-ring/50"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setVariables((prev) => prev.map((v, i) => i === index ? { ...v, visible: !v.visible } : v))}
+                            aria-label={`Afficher la valeur de la variable ${index + 1}`}
+                            aria-pressed={variable.visible}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-border/30 rounded-sm transition-colors"
+                          >
+                            {variable.visible
+                              ? <EyeOff className="w-4 h-4 text-text-muted" />
+                              : <Eye className="w-4 h-4 text-text-muted" />}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setVariables((prev) => prev.filter((_, i) => i !== index))}
+                          aria-label={`Retirer la variable ${index + 1}`}
+                          title="Retirer"
+                          className="p-1 rounded-sm hover:bg-[var(--color-error-tint)] transition-colors"
+                        >
+                          <Trash2 className="w-3 h-3 text-error" />
+                        </button>
+                      </div>
+                    ))}
+                    {erreurVariables && (
+                      <p role="alert" className="text-xs text-error">{erreurVariables}</p>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setVariables((prev) => [...prev, { nom: '', valeur: '', visible: false }])}
+                    >
+                      <Plus className="w-4 h-4 mr-2" />
+                      Ajouter une variable
+                    </Button>
+                    {variables.length > 0 && (
+                      <p className="text-xs text-text-muted">Les valeurs sont chiffrées et rangées sur cet ordinateur.</p>
+                    )}
+                  </fieldset>
+
                   <div className="flex items-center justify-between pt-2">
                     <label className="flex items-center gap-2 text-sm text-text">
                       <input
@@ -1011,7 +1085,7 @@ export function ToolsPanel({ onError }: ToolsPanelProps) {
                         variant="primary"
                         size="sm"
                         onClick={handleAddServer}
-                        disabled={addingServer || !newServer.name.trim() || !newServer.command.trim()}
+                        disabled={addingServer || !newServer.name.trim() || !newServer.command.trim() || Boolean(erreurVariables)}
                       >
                         {addingServer ? <Spinner taille="bouton" /> : 'Ajouter'}
                       </Button>
