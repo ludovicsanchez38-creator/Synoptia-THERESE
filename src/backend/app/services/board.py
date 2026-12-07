@@ -11,6 +11,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any, AsyncGenerator
 from uuid import uuid4
 
@@ -296,15 +297,25 @@ def fournisseurs_avec_cle() -> list[str]:
 
 
 def choix_par_defaut(
-    disponibles: list[str], conseillers: list[AdvisorRole] | None = None,
+    disponibles: list[str],
+    conseillers: list[AdvisorRole] | None = None,
+    principal: str | None = None,
 ) -> dict[AdvisorRole, str | None]:
     """Le fournisseur proposé à chaque conseiller.
 
-    Son fournisseur historique s'il a sa clé ; sinon les fournisseurs
-    disponibles, en tourniquet, en commençant par ceux qu'aucun conseiller
-    n'occupe déjà (étaler la charge, garder des regards différents).
+    0.91 (testeurs du 06/12) : le service principal pour les cinq quand sa
+    clé est saisie. Le tourniquet envoyait deux conseillers chez un service
+    que la personne n'avait jamais choisi ; l'écran Décision change toujours
+    un conseiller à la main.
+
+    Sans clé pour le service principal (0.90, lot B) : son fournisseur
+    historique s'il a sa clé ; sinon les fournisseurs disponibles, en
+    tourniquet, en commençant par ceux qu'aucun conseiller n'occupe déjà
+    (étaler la charge, garder des regards différents).
     """
     roles = conseillers or list(AdvisorRole)
+    if principal and principal in disponibles:
+        return {role: principal for role in roles}
     choix: dict[AdvisorRole, str | None] = {}
     sans_le_sien: list[AdvisorRole] = []
     for role in roles:
@@ -326,6 +337,7 @@ def resoudre_les_fournisseurs(
     demandes: dict[str, str] | None,
     conseillers: list[AdvisorRole],
     disponibles: list[str],
+    principal: str | None = None,
 ) -> dict[AdvisorRole, str]:
     """Le fournisseur qui recevra la question, conseiller par conseiller.
 
@@ -335,7 +347,7 @@ def resoudre_les_fournisseurs(
     if not disponibles:
         raise ErreurPourEcran(AUCUNE_CLE_POUR_LE_BOARD)
     connus = set(fournisseurs_du_board())
-    defauts = choix_par_defaut(disponibles, conseillers)
+    defauts = choix_par_defaut(disponibles, conseillers, principal)
     resolus: dict[AdvisorRole, str] = {}
     sans_cle: dict[str, list[str]] = {}
     for role in conseillers:
@@ -384,6 +396,42 @@ def _verifier_la_synthese(principal: str, disponibles: list[str]) -> None:
     )
 
 
+_JOURS_FR = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+_MOIS_FR = (
+    "janvier", "février", "mars", "avril", "mai", "juin",
+    "juillet", "août", "septembre", "octobre", "novembre", "décembre",
+)
+
+
+def _maintenant_du_poste() -> datetime:
+    """L'heure du poste avec son décalage, comme la date du chat (B-1528)."""
+    return datetime.now().astimezone()
+
+
+def _consigne_du_conseiller(consigne: str, user_context: str) -> str:
+    """La consigne d'un conseiller, avec la date du jour puis le profil.
+
+    0.91 (testeurs du 06/12) : sans date, des conseillers proposaient des
+    échéances déjà passées. Seule la synthèse la recevait (prepare_context
+    sans consigne propre) ; elle n'est donc pas ajoutée une seconde fois là.
+    """
+    maintenant = _maintenant_du_poste()
+    date_du_jour = (
+        f"{_JOURS_FR[maintenant.weekday()]} {maintenant.day} "
+        f"{_MOIS_FR[maintenant.month - 1]} {maintenant.year}"
+    )
+    bloc_date = (
+        f"## Date du jour\nNous sommes le {date_du_jour} "
+        f"(date ISO : {maintenant.date().isoformat()}, heure du poste). Les dates "
+        "relatives partent de ce jour ; une échéance, un calendrier ou une "
+        "prévision que tu proposes commence aujourd'hui ou plus tard, jamais avant."
+    )
+    morceaux = [consigne, bloc_date]
+    if user_context:
+        morceaux.append(user_context)
+    return "\n\n".join(morceaux)
+
+
 def _service_principal() -> str | None:
     try:
         return str(get_llm_service().config.provider.value)
@@ -393,10 +441,13 @@ def _service_principal() -> str | None:
 
 def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     disponibles = fournisseurs_avec_cle()
+    principal = _service_principal()
     return FournisseursDuBoard(
-        synthese=_service_principal(),
+        synthese=principal,
         disponibles=[FournisseurDuBoard(fournisseur=f, modele=frontier(f)) for f in disponibles],
-        par_defaut={role.value: f for role, f in choix_par_defaut(disponibles).items()},
+        par_defaut={
+            role.value: f for role, f in choix_par_defaut(disponibles, principal=principal).items()
+        },
         historiques={
             role.value: str(ADVISOR_CONFIG[role].get("preferred_provider") or "")
             for role in AdvisorRole
@@ -623,6 +674,7 @@ class BoardService:
             disponibles = fournisseurs_avec_cle()
             fournisseurs_resolus = resoudre_les_fournisseurs(
                 request.fournisseurs, advisors, disponibles,
+                principal=default_llm.config.provider.value,
             )
             for role in advisors:
                 config = ADVISOR_CONFIG[role]
@@ -773,9 +825,7 @@ class BoardService:
                     provider=actual_provider,
                 )
 
-                advisor_system = config["system_prompt"]
-                if user_context:
-                    advisor_system = f"{config['system_prompt']}\n\n{user_context}"
+                advisor_system = _consigne_du_conseiller(config["system_prompt"], user_context)
 
                 messages = [LLMMessage(role="user", content=context_msg)]
                 context = llm_service.prepare_context(messages, system_prompt=advisor_system)
@@ -865,9 +915,7 @@ class BoardService:
                     provider=actual_provider,
                 ))
 
-                advisor_system = config["system_prompt"]
-                if user_context:
-                    advisor_system = f"{config['system_prompt']}\n\n{user_context}"
+                advisor_system = _consigne_du_conseiller(config["system_prompt"], user_context)
 
                 messages = [LLMMessage(role="user", content=context_msg)]
                 context = llm_service.prepare_context(messages, system_prompt=advisor_system)

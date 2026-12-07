@@ -2,8 +2,9 @@
  * 0.90, lot B : le Board choisit ses fournisseurs parmi les clés saisies.
  *
  * Promesse de l'annonce du 05/12 : le Board marche dès une seule clé. Le
- * moteur propose un fournisseur par conseiller (le sien s'il a sa clé, sinon
- * un fournisseur disponible) ; l'écran le montre AVANT le lancement, la
+ * moteur propose un fournisseur par conseiller (0.91 : le service principal
+ * pour les cinq quand sa clé est saisie ; sinon le sien s'il a sa clé, ou un
+ * fournisseur disponible) ; l'écran le montre AVANT le lancement, la
  * personne peut le changer, et son choix est gardé pour la fois suivante.
  *
  * Seul un choix fait à la main est mémorisé : les propositions du moteur

@@ -206,6 +206,9 @@ class TestLeBoardPrechargeEnFrontier:
             question="Faut-il lancer ce pilote maintenant ?",
             mode=BoardMode.CLOUD,
             advisors=[AdvisorRole.ANALYST, AdvisorRole.STRATEGIST],
+            # 0.91 : par défaut, le service principal prend tout le Board ; le
+            # choix de l'écran garde un fournisseur par conseiller.
+            fournisseurs={"analyst": "anthropic", "strategist": "openai"},
         )
         async for _chunk in service.deliberate(request):
             pass
@@ -411,7 +414,10 @@ class TestLeBoardNeBasculePasEnSilence:
         request = BoardRequest(
             question="Faut-il lancer ce pilote maintenant ?",
             mode=BoardMode.CLOUD,
-            advisors=[AdvisorRole.ANALYST],  # préféré : anthropic (circuit ouvert)
+            advisors=[AdvisorRole.ANALYST],  # choisi : anthropic (circuit ouvert)
+            # 0.91 : par défaut, le service principal prend tout le Board ;
+            # l'écran choisit ici Anthropic pour l'Analyste.
+            fournisseurs={"analyst": "anthropic"},
         )
         from app.services.error_handler import ErreurPourEcran
         try:
