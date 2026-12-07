@@ -58,7 +58,8 @@ import { Aide } from '../Aide';
 import { Spinner } from '../ui/Spinner';
 import { Z_LAYER } from '../../styles/z-layers';
 import { isMacPlatform } from '../../lib/platform';
-import { raccourciDeLaBarre } from './surfacesDeLaCoque';
+import { classeDeLaBarre, raccourciDeLaBarre } from './surfacesDeLaCoque';
+import { PoigneeDeLaBarre } from './PoigneeDuVolet';
 import { rubriquesDeplieesAuLancement } from '../../lib/rubriquesAuPremierLancement';
 
 export interface EntreeDeBarre {
@@ -498,9 +499,7 @@ export function BarreLaterale({
       aria-label="Navigation principale"
       data-testid="barre-laterale"
       data-repliee={repliee ? 'true' : 'false'}
-      className={`flex shrink-0 flex-col border-r border-border bg-surface py-2 transition-[width] duration-200 ${
-        repliee ? 'w-14 items-center px-2' : 'w-60 px-2'
-      }`}
+      className={classeDeLaBarre(repliee)}
     >
       <div className={`mb-1 flex w-full ${repliee ? 'justify-center' : 'justify-end'}`}>
         <button
@@ -605,6 +604,9 @@ export function BarreLaterale({
           )}
         </button>
       </div>
+      {/* 0.91 (17 ter) : la poignée de largeur, sur le bord droit, dépliée
+          seulement ; en dernier pour garder l'ordre de tabulation de la 0.90. */}
+      {!repliee && <PoigneeDeLaBarre />}
     </nav>
   );
 }

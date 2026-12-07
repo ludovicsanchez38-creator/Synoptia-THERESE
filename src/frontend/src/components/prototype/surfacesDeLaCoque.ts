@@ -67,6 +67,18 @@ export function raccourciDeLaBarre(): string {
 }
 
 /** La largeur du cadre : à côté de la colonne, ou toute la zone. */
+/**
+ * 0.91 (17 ter) : le cadre de la barre de gauche. Dépliée, elle lit la largeur
+ * choisie à sa poignée (`lib/largeurReglable`, `REGLAGE_DE_LA_BARRE`), avec en
+ * repli les 240 px (`w-60`) de la 0.90 ; `relative` porte la poignée. Repliée,
+ * elle garde ses 56 px.
+ */
+export function classeDeLaBarre(repliee: boolean): string {
+  return `relative flex shrink-0 flex-col border-r border-border bg-surface py-2 transition-[width] duration-200 ${
+    repliee ? 'w-14 items-center px-2' : 'w-[var(--largeur-de-la-barre,15rem)] px-2'
+  }`;
+}
+
 export function classeDuCadre(plein: boolean): string {
   return plein
     ? 'relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-bg'
