@@ -2085,10 +2085,12 @@ async def send_message(
         and msg.role in ("user", "assistant")
     ]
     origines_historique = [memoriser_provenance(msg) for msg in history_rejouee]
-    history = rfc_historique + [
-        LLMMessage(role=msg.role, content=_contenu_rejoue(msg), contient_documents=origine != "sans_document")
-        for msg, origine in zip(history_rejouee, origines_historique, strict=True)
-    ]
+    history = list(rfc_historique)
+    for msg, origine in zip(history_rejouee, origines_historique, strict=True):
+        relu = LLMMessage(role=msg.role, content=_contenu_rejoue(msg), contient_documents=origine != "sans_document")
+        # Fil 3 : texte fixe qui le remplace si le filtre le retire.
+        setattr(relu, "trace_si_retire", _trace_si_retire(msg))  # noqa: B010
+        history.append(relu)
     # Un document avéré dans l'historique (pas seulement une origine inconnue).
     historique_documents_averes = rfc_origine == "documents" or "documents" in origines_historique
 
@@ -2613,7 +2615,7 @@ async def send_message(
 
     llm_service = get_llm_service()
     config_tour = dossier.config if dossier else llm_service.config
-    history, avis_historique = filtrer_historique(history, config_tour)
+    history, avis_historique = _historique_transmis(history, config_tour)
     if avis_historique:
         avis_reponse.append(avis_historique)
     documents_averes = source_documents_averes or (historique_documents_averes and not avis_historique)
@@ -3500,7 +3502,7 @@ async def _do_stream_response(
     first_token_recorded = False
 
     # Build context with conversation history
-    messages, avis_historique = filtrer_historique(history or [], config_tour)
+    messages, avis_historique = _historique_transmis(history or [], config_tour)
     # Tour 11 : les avis du tour, émis à part et conservés hors du contenu.
     avis_tour: list[str] = list(avis or [])
     if avis_historique:
@@ -5951,11 +5953,73 @@ def _contenu_rejoue(message: Message) -> str:
         if noms:
             # Sans le nom de l'outil : nommer web_search poussait Mistral à
             # relancer une recherche au lieu de l'action demandée ensuite.
-            return ("[Trace du logiciel : la carte annoncée dans cette réponse venait d'un appel d'outil. "
-                    "Écrire qu'une carte attend ne crée aucune carte : seul un appel d'outil en crée une.]\n"
-                    f"{message.content}")
+            # Fil 3 (Karim, Camille, Kimi) : la règle « Écrire qu'une carte
+            # attend ne crée aucune carte » se lisait comme un reproche, et
+            # Kimi en concluait que la carte n'avait jamais existé. Un constat.
+            return f"{TRACE_TOUR_DE_CARTE}\n{message.content}"
     contenu: str = message.content
     return contenu
+
+
+#: Fil 3 : la trace d'un tour de carte, un constat sans règle ni reproche.
+TRACE_TOUR_DE_CARTE = "[Trace du logiciel : la carte de cette réponse a été produite par un appel d'outil.]"
+
+#: Fil 3 : ce qui remplace un message que le filtre de provenance retire.
+#: Textes fixes du logiciel, sans un mot du message retiré.
+TRACES_DE_RETRAIT: dict[str, str] = {
+    "fichier": ("[Trace du logiciel : à ce tour, l'utilisateur a confirmé une carte et le fichier a été créé ; "
+                "son détail n'est pas transmis.]"),
+    "refus": ("[Trace du logiciel : à ce tour, l'utilisateur a confirmé une carte et le logiciel a refusé l'action ; "
+              "rien n'a été créé ; son détail n'est pas transmis.]"),
+    "assistant": "[Trace du logiciel : une réponse de ce tour n'est pas transmise ; son détail reste sur l'écran de l'utilisateur.]",
+    "user": "[Trace du logiciel : un message de l'utilisateur n'est pas transmis ; son détail reste sur son écran.]",
+}
+
+#: Refus écrits par le logiciel (contrôle du livrable, garde d'écriture).
+_MARQUES_DE_REFUS = ("n'a pas été créé", "rien n'a été créé", "rien n'a été enregistré",
+                     "aucun fichier n'a été créé", "rien n'a été envoyé")
+
+
+def _trace_si_retire(message: Message) -> str:
+    """La trace fixe qui remplacera ce message si le filtre de provenance le retire.
+
+    Fil 3 : après une confirmation, l'interface importe son reçu (« Document
+    XLSX créé », refus du contrôle) par `/cache-migration`, sans provenance :
+    il est « inconnue », donc retiré. Le modèle voyait une carte annoncée et
+    plus aucune suite, et Kimi écrivait que le fichier n'avait jamais existé.
+    La catégorie se lit en local ; seul le texte fixe part.
+    """
+    if message.role != "assistant":
+        return TRACES_DE_RETRAIT["user"]
+    try:
+        donnees = json.loads(message.extra_data or "{}")
+    except (TypeError, ValueError):
+        donnees = {}
+    if isinstance(donnees, dict) and donnees.get("skill_files"):
+        return TRACES_DE_RETRAIT["fichier"]
+    texte = (message.content or "").replace("’", "'").lower()
+    if any(marque in texte for marque in _MARQUES_DE_REFUS):
+        return TRACES_DE_RETRAIT["refus"]
+    return TRACES_DE_RETRAIT["assistant"]
+
+
+def _historique_transmis(messages: list[LLMMessage], config: Any) -> tuple[list[LLMMessage], str]:
+    """`filtrer_historique`, puis une trace fixe à la place de chaque message retiré.
+
+    Le filtre décide seul de ce qui part : un message retiré ne transmet
+    aucun de ses mots, seulement le texte fixe posé à sa construction.
+    """
+    gardes, avis = filtrer_historique(messages, config)
+    if not avis:
+        return gardes, avis
+    gardes_ids = {id(m) for m in gardes}
+    rendu: list[LLMMessage] = []
+    for m in messages:
+        if id(m) in gardes_ids:
+            rendu.append(m)
+        elif isinstance(trace := getattr(m, "trace_si_retire", None), str) and m.role in ("user", "assistant"):
+            rendu.append(LLMMessage(role=m.role, content=trace, contient_documents=False))
+    return rendu, avis
 
 
 #: Reçus fixes des créations natives confirmées, écrits dans le fil.
