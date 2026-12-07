@@ -24,8 +24,9 @@ function differee<T>() {
   return { promise, resolve, reject };
 }
 
-// 0.91 : Mistral est présélectionné ; ces scénarios portent sur Claude,
-// choisi à la main comme le ferait l'utilisatrice.
+// 0.91 : sans clé enregistrée, Mistral est présélectionné ; ces scénarios
+// partent d'un coffre vide et portent sur Claude, choisi à la main. Quand une
+// clé Claude existe déjà, Claude est présélectionné : pas de clic.
 async function afficher(onNext = vi.fn(), choisirClaude = true) {
   await act(async () => { render(<LLMStep onNext={onNext} onBack={vi.fn()} />); });
   if (choisirClaude) await choisir(/Claude \(Anthropic\)/);
@@ -275,18 +276,16 @@ describe('B-2058 : chaque réponse reste liée à son fournisseur et à sa deman
   it('une sonde Ollama ne change pas automatiquement le fournisseur pendant sa configuration', async () => {
     const configuration = differee<void>();
     const onNext = vi.fn();
-    // Le fournisseur présélectionné (Mistral depuis la 0.91), sans clic : la
-    // seule garde en jeu est celle de la configuration en cours.
-    apiMocks.getApiKeysWithCorrupted.mockResolvedValue({ keys: { mistral: true }, sources: {} });
+    apiMocks.getApiKeysWithCorrupted.mockResolvedValue({ keys: { anthropic: true }, sources: {} });
     apiMocks.setLLMConfig.mockReturnValue(configuration.promise);
     await afficher(onNext, false);
     await act(async () => { fireEvent.click(screen.getByTestId('onboarding-next-btn')); });
     apiMocks.getOllamaStatus.mockResolvedValue({ available: true, models: [{ name: 'qwen3.5:4b' }] });
     await act(async () => { fireEvent.click(screen.getByText('Vérifier Ollama après l’installation')); });
-    expect(screen.getByRole('radio', { name: /Mistral AI/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: /Claude \(Anthropic\)/ })).toHaveAttribute('aria-checked', 'true');
     expect(apiMocks.getOllamaStatus).toHaveBeenCalledTimes(1);
     await act(async () => { configuration.resolve(); });
-    expect(onNext).toHaveBeenCalledExactlyOnceWith('mistral');
+    expect(onNext).toHaveBeenCalledExactlyOnceWith('anthropic');
   });
 });
 
@@ -294,7 +293,7 @@ it('P-003 : annonce le service et le modèle avant la procédure quand la clé e
   apiMocks.getApiKeysWithCorrupted.mockResolvedValue({ keys: { anthropic: true }, corrupted: [], sources: { anthropic: 'env' } });
   apiMocks.getOllamaStatus.mockResolvedValue({ available: false, models: [] });
   apiMocks.getSystemResources.mockResolvedValue(null);
-  await afficher();
+  await afficher(vi.fn(), false);
 
   const resume = screen.getByText(/Service d’IA configuré/).closest('p')!;
   expect(resume).toHaveTextContent(/Claude.*Opus 5\.5/);
