@@ -259,7 +259,10 @@ async def test_ici_sans_nom_demande_le_nom_puis_cree(client, profil_fictif):
 
 
 @pytest.mark.parametrize("ouvert", [None, "autre", "domicile"])
-async def test_ici_hors_du_dossier_autorise_n_est_pas_local(client, profil_fictif, ouvert):
+async def test_ici_hors_du_dossier_autorise(client, profil_fictif, ouvert):
+    """Sans volet : le modèle répond. Autre dossier : carte « Ouvrir ce dossier
+    à THÉRÈSE ? » (oui de Ludo du 07/12, carte val-2026-12-07-14 q4). Dossier
+    personnel entier : refus en clair (B-513). Rien n'est créé ni autorisé."""
     from app.models.database import get_session_context
     from app.services import dossiers_du_chat
 
@@ -270,5 +273,13 @@ async def test_ici_hors_du_dossier_autorise_n_est_pas_local(client, profil_ficti
         await _autoriser_le_bureau(client, base)
     chemin = {None: None, "autre": str(profil_fictif / "Autre"), "domicile": str(profil_fictif)}[ouvert]
     async with get_session_context() as session:
-        assert await dossiers_du_chat.preparer_ici(session, "Clients", "fil", chemin) is None
+        prepare = await dossiers_du_chat.preparer_ici(session, "Clients", "fil", chemin)
+    if ouvert is None:
+        assert prepare is None
+    elif ouvert == "autre":
+        assert prepare[1]["tool_name"] == "ouvrir_dossier_volet"
+        assert prepare[1]["arguments"] == {"chemin": chemin, "nom": "Clients"}
+    else:
+        assert prepare == (dossiers_du_chat.REFUS_DOSSIER_DE_TRAVAIL, None)
     assert not (profil_fictif / "Autre" / "Clients").exists()
+    assert (await client.get("/api/config/working-directory")).json()["path"] == str(base)

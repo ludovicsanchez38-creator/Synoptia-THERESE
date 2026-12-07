@@ -12,8 +12,13 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.models.entities import Preference
-from app.services.path_security import validate_file_path
-from app.services.tool_confirmations import AUTORISER_DOSSIER, CREER_DOSSIER, register_pending
+from app.services.path_security import refuse_comme_dossier_de_travail, validate_file_path
+from app.services.tool_confirmations import (
+    AUTORISER_DOSSIER,
+    CREER_DOSSIER,
+    OUVRIR_DOSSIER,
+    register_pending,
+)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -266,38 +271,74 @@ async def preparer(
     return f"{libelle} doit être autorisé. Choisis ce dossier dans la fenêtre qui s’ouvrira.", carte
 
 
+REFUS_DOSSIER_DE_TRAVAIL = (
+    "Ce dossier ne peut pas être ouvert à THÉRÈSE : ni la racine du disque, ni un dossier système, "
+    "ni ton dossier personnel entier. Ouvre dans le volet Fichiers un de ses sous-dossiers "
+    "(le Bureau, Documents ou un dossier de projet), puis redemande."
+)
+NON_A_L_OUVERTURE = "Rien n’a changé : THÉRÈSE n’a pas accès à ce dossier et aucun dossier n’a été créé."
+
+
+def _dossier_ouvrable(chemin: str) -> Path:
+    """Le dossier du volet, s'il peut devenir le dossier de travail (B-513)."""
+    ouvert = verifier_dossier(Path(chemin))
+    if refuse_comme_dossier_de_travail(ouvert):
+        raise PermissionError("Ce dossier ne peut pas devenir le dossier de travail.")
+    return ouvert
+
+
 async def preparer_ici(
     session: AsyncSession, texte_du_nom: str | None, fil: str, repertoire_ouvert: str | None,
 ) -> tuple[str, dict[str, Any] | None] | None:
-    """0.91 (point 17 quinquies) : « ici » ou « dans ce répertoire » se crée
-    en voie locale seulement si le volet Fichiers montre le dossier déjà
-    autorisé (préférence working_directory, revérifiée). Sinon None : le
-    modèle répond, avec la note du volet. Le dossier de travail ne change pas."""
+    """0.91 (point 17 quinquies) : « ici » ou « dans ce répertoire » désigne le
+    dossier du volet Fichiers. Déjà autorisé : carte de création. Hors du
+    périmètre : carte « Ouvrir ce dossier à THÉRÈSE ? » (oui de Ludo, carte
+    val-2026-12-07-14 q4). Racine, dossier système ou dossier personnel entier :
+    une phrase de refus. Sans dossier ouvert : None, le modèle répond."""
+    if not repertoire_ouvert:
+        return None
     pref = await _dossier_de_travail(session)
-    if pref is None or not repertoire_ouvert:
-        return None
 
-    def racine_montree() -> Path | None:
+    def examiner() -> tuple[Path | None, Path | None]:
         try:
-            racine = verifier_dossier(Path(pref.value))
-            if str(racine) != pref.value:
-                return None
-            return racine if verifier_dossier(Path(repertoire_ouvert)) == racine else None
+            ouvert = _dossier_ouvrable(repertoire_ouvert)
         except (OSError, RuntimeError, ValueError):
-            return None
+            return None, None
+        try:
+            racine = verifier_dossier(Path(pref.value)) if pref else None
+        except (OSError, RuntimeError, ValueError):
+            racine = None
+        autorise = racine if racine is not None and str(racine) == pref.value and racine == ouvert else None
+        return ouvert, autorise
 
-    racine = await run_in_threadpool(racine_montree)
-    if racine is None:
-        return None
-    if not texte_du_nom:
-        return f"J’ai vérifié l’accès au dossier ouvert, {racine}. {DEMANDE_NOM}", None
+    ouvert, autorise = await run_in_threadpool(examiner)
+    if ouvert is None:
+        return REFUS_DOSSIER_DE_TRAVAIL, None
+    nom: str | None = None
     try:
-        nom = nom_de_dossier(texte_du_nom)
-        return f"Confirme la création du dossier « {nom} ».", _carte_ecriture(racine, nom, fil, lieu="ici")
+        if texte_du_nom:
+            nom = nom_de_dossier(texte_du_nom)
     except ValueError as exc:
         return f"{exc} {DEMANDE_NOM}", None
+    try:
+        if autorise is not None:
+            if nom is None:
+                return f"J’ai vérifié l’accès au dossier ouvert, {autorise}. {DEMANDE_NOM}", None
+            return f"Confirme la création du dossier « {nom} ».", _carte_ecriture(autorise, nom, fil, lieu="ici")
+        identite = identite_du_dossier(ouvert)
     except OSError:
         return "Le dossier a changé. Redemande sa création pour vérifier l’accès.", None
+    arguments: dict[str, Any] = {"chemin": str(ouvert)}
+    if nom:
+        arguments["nom"] = nom
+    carte = {
+        "confirmation_id": register_pending(OUVRIR_DOSSIER, {**arguments, "identite": identite}, fil),
+        "tool_name": OUVRIR_DOSSIER,
+        "arguments": arguments,
+    }
+    suite = f" puis j’y créerai le dossier « {nom} »." if nom else "."
+    return (f"Ouvrir ce dossier à THÉRÈSE ? {ouvert} deviendra son dossier de travail, celui du "
+            f"connecteur Fichiers{suite} Tu pourras le changer dans les réglages."), carte
 
 
 async def executer(
@@ -312,6 +353,8 @@ async def executer(
     # rouvre pas un accès remplacé dans les réglages ou dans un autre fil.
     await session.execute(text("BEGIN IMMEDIATE"))
     pref = await _dossier_de_travail(session)
+    if outil == OUVRIR_DOSSIER:
+        return await _ouvrir_le_dossier_du_volet(session, pref, arguments, refus)
     if outil == AUTORISER_DOSSIER:
         lieu = arguments["lieu"]
         racine = await run_in_threadpool(_racine_verifiee, lieu, choix)
@@ -352,6 +395,50 @@ async def executer(
     return {
         "status": "executed", "tool_name": outil,
         "result": f"Dossier « {cible.name} » créé et vérifié sur le disque.", "dossier_cree": str(cible),
+    }
+
+
+async def _ouvrir_le_dossier_du_volet(
+    session: AsyncSession, pref: Preference | None, arguments: dict[str, Any], refus: Any,
+) -> dict[str, Any]:
+    """Le oui à « Ouvrir ce dossier à THÉRÈSE ? » : dossier de travail,
+    connecteur Fichiers recadré, puis la création demandée, sans redemande."""
+    from app.routers import mcp as routeur_mcp
+
+    chemin = arguments["chemin"]
+    try:
+        ouvert = await run_in_threadpool(_dossier_ouvrable, chemin)
+        if str(ouvert) != chemin or identite_du_dossier(ouvert) != tuple(arguments["identite"]):
+            return refus("Le dossier a changé depuis la demande. Rien n’a été modifié : redemande l’action.")
+    except (OSError, RuntimeError, ValueError):
+        return refus(REFUS_DOSSIER_DE_TRAVAIL)
+    if pref:
+        pref.value = chemin
+        pref.updated_at = datetime.now(UTC)
+    else:
+        session.add(Preference(key="working_directory", value=chemin, category="files"))
+    await session.commit()
+    etat = await routeur_mcp.recadrer_connecteur_fichiers(chemin)
+    ouverture = f"{chemin} est maintenant le dossier de travail de THÉRÈSE."
+    if etat == "echec":
+        ouverture += " Le connecteur Fichiers n’a pas redémarré : relance-le dans Réglages, Connecteurs."
+    nom = arguments.get("nom")
+    if not nom:
+        return {"status": "executed", "tool_name": OUVRIR_DOSSIER,
+                "result": f"{ouverture} {DEMANDE_NOM}", "_dossier_a_nommer": "ici"}
+    try:
+        cible = await run_in_threadpool(creer_dossier, ouvert, nom, tuple(arguments["identite"]))
+    except FileExistsError:
+        return {**refus(f"{ouverture} Un fichier ou un dossier porte déjà ce nom. {DEMANDE_NOM}"),
+                "_dossier_a_nommer": "ici"}
+    except PermissionError:
+        return refus(f"{ouverture} La création a été refusée par le système.")
+    except (OSError, RuntimeError, ValueError):
+        return refus(f"{ouverture} La présence du dossier n’a pas pu être vérifiée. Regarde sur le disque.")
+    return {
+        "status": "executed", "tool_name": OUVRIR_DOSSIER,
+        "result": f"{ouverture} Dossier « {cible.name} » créé et vérifié sur le disque.",
+        "dossier_cree": str(cible),
     }
 
 

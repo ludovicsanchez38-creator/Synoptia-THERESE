@@ -329,3 +329,17 @@ def validate_indexable_file(file_path: str | Path, allowed_base: Path | None = N
         )
 
     return path
+
+
+def refuse_comme_dossier_de_travail(resolu: Path) -> bool:
+    """B-513 (05/09/2026, décision de Ludo) : le dossier de travail est une
+    frontière de confiance (racine du connecteur Fichiers). La racine du
+    disque, un dossier système et le dossier personnel entier sont refusés.
+    Règle commune aux réglages et au chat (0.91, point 17 quinquies)."""
+    if resolu == Path(resolu.anchor) or resolu == Path.home().resolve():
+        return True
+    # Le dossier temporaire du processus (sous /private/var sur macOS) reste
+    # permis, /var/log ne l'est pas.
+    return not _dans_le_dossier_temporaire(resolu) and _sous_une_racine(
+        resolu, [Path(racine) for racine in _racines_interdites()]
+    )

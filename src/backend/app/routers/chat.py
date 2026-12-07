@@ -97,6 +97,7 @@ from app.services.slash_commands import (
 from app.services.token_tracker import AppelModele, detect_uncertainty, get_token_tracker
 from app.services.tool_confirmations import (
     OUTILS_DOSSIER_LOCAL,
+    OUVRIR_DOSSIER,
     _base_tool_name,
     canoniser_arguments,
     canoniser_pour_connecteur,
@@ -5316,6 +5317,10 @@ async def confirm_tool(
             return json.dumps({"status": "cancelled", "tool_name": tool_name})
         trace_id = await commencer(request.confirmation_id, arguments, conversation_id, request.approved, tool_name)
         if not request.approved:
+            if tool_name == OUVRIR_DOSSIER:
+                # 0.91 : le non à « Ouvrir ce dossier à THÉRÈSE ? » se dit.
+                return json.dumps({"status": "cancelled", "tool_name": tool_name,
+                                   "result": dossiers_du_chat.NON_A_L_OUVERTURE})
             return json.dumps({"status": "cancelled", "tool_name": tool_name})
         try:
             if tool_name in OUTILS_DOSSIER_LOCAL and conversation_id is not None:
