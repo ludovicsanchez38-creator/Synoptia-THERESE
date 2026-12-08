@@ -822,7 +822,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         plus un délai fixe. Sinon le chiffre du modèle reste.
         """
         aujourdhui = datetime.datetime.combine(datetime.date.today(), datetime.time())
-        for feuille, _entete, lignes in _tableaux_du_repli(poses):
+        for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
             lignes = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
             if len(lignes) < 2:
@@ -837,12 +837,22 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 cible: _relation_de_colonne(valeurs, cible, aujourdhui)
                 for cible in range(2, ws.max_column + 1)
             }
+            # Camille, sixième vague : TVA à 20 % et 10 % selon les lignes,
+            # écrite en chiffres ; une ligne à la fois, quand c'est certain.
+            par_ligne = {
+                cible: _tva_par_ligne(ws, entete, lignes, valeurs, cible)
+                for cible, modele in modeles.items() if modele is None
+            }
             for cible, modele in modeles.items():
-                if modele is None:
+                formules = (
+                    [modele.format(l=ligne) for ligne in lignes] if modele is not None
+                    else par_ligne.get(cible)
+                )
+                if formules is None:
                     continue
-                for ligne in lignes:
+                for ligne, formule in zip(lignes, formules, strict=True):
                     cell = ws.cell(row=ligne, column=cible)
-                    cell.value = modele.format(l=ligne)
+                    cell.value = formule
                     cell.alignment = Alignment(horizontal='right', vertical='center')
 
     def _formule_isolee_qui_lit_une_autre_ligne(self, wb: Any, poses: list["_Pose"]) -> None:
@@ -1344,6 +1354,55 @@ def _entete_monetaire(entete: Any) -> bool:
     return bool(re.search(
         r"\b(HT|TTC|TVA|montants?|prix|co[uû]ts?|honoraires|CA)\b", texte, re.IGNORECASE
     ))
+
+
+#: Taux de TVA français, pour une TVA dont le taux change d'une ligne à l'autre.
+_TAUX_FRANCAIS = (0.2, 0.1, 0.055, 0.021)
+
+
+def _tva_par_ligne(
+    ws: Any, entete: int | None, lignes: list[int], valeurs: dict[int, list[Any]], cible: int
+) -> list[str] | None:
+    """Une formule par ligne pour une colonne « TVA » écrite en chiffres.
+
+    Camille, sixième vague (Synthetic, essai 3) : 20 % et 10 % selon les
+    lignes, `E4=12.48`, `E5=4.8` en nombres ; à taux unique le repli pose
+    déjà `=D4*0.2`. Seulement quand c'est certain : en-tête « TVA » (sans
+    « taux » ni « % ») ; une seule colonne « HT » à gauche où, sur chaque
+    ligne, la valeur est au centime le HT fois un seul des taux 20, 10, 5,5
+    ou 2,1 %. `ROUND(…,2)` quand le produit n'est pas déjà au centime, pour
+    que le résultat recalculé reste celui du modèle. Sinon None.
+    """
+    if entete is None:
+        return None
+
+    def texte(colonne: int) -> str:
+        return str(ws.cell(row=entete, column=colonne).value or "")
+
+    titre = texte(cible)
+    if not re.search(r"\bTVA\b", titre, re.IGNORECASE) or re.search(r"taux|%", titre, re.IGNORECASE):
+        return None
+    cibles = valeurs[cible]
+    if not all(_est_nombre(v) and v > 0 and abs(v - round(v, 2)) < 1e-9 for v in cibles):
+        return None
+    trouvees: list[list[str]] = []
+    for source in range(1, cible):
+        if not re.search(r"\bHT\b", texte(source)):
+            continue
+        hts = valeurs[source]
+        if not all(_est_nombre(x) and x > 0 for x in hts):
+            continue
+        lettre = get_column_letter(source)
+        formules: list[str] = []
+        for ligne, x, v in zip(lignes, hts, cibles, strict=True):
+            taux = [t for t in _TAUX_FRANCAIS if round(x * t + 1e-9, 2) == round(v, 2)]
+            if len(taux) != 1:
+                break
+            produit = f"{lettre}{ligne}*{taux[0]}"
+            formules.append(f"={produit}" if abs(x * taux[0] - v) < 1e-9 else f"=ROUND({produit},2)")
+        else:
+            trouvees.append(formules)
+    return trouvees[0] if len(trouvees) == 1 else None
 
 
 def _relation_de_colonne(
