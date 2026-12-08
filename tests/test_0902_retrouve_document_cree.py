@@ -93,6 +93,7 @@ async def test_document_cree_puis_recherche_vide_cite_le_document(monkeypatch, d
     assert "« Fichier généré »" in texte and "« Télécharger »" in texte
     assert "« Afficher dans le dossier »" in texte
     assert "T5 imaginaire" not in texte
+    assert "joins-le" not in texte  # un seul document : il est relu d'office
     assert modele.continuations == 0
 
 
@@ -114,6 +115,8 @@ async def test_deux_documents_crees_sont_cites_tous_les_deux(monkeypatch, db_ses
     assert "aucun fichier" not in texte.lower()
     assert NOM_CR in texte and NOM_TABLEUR in texte
     assert texte.index(NOM_CR) < texte.index(NOM_TABLEUR)
+    # Karim : seul le dernier document est relu d'office, la phrase le dit.
+    assert "que le dernier" in texte and "joins-le" in texte
     assert modele.continuations == 0
 
 

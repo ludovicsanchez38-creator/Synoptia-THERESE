@@ -4776,7 +4776,12 @@ def _message_documents_crees(fichiers: list[dict[str, Any]]) -> str:
     gestes = "« Télécharger » enregistre une copie où tu veux"
     if any(f.get("local_dir") for f in cites):
         gestes += " et « Afficher dans le dossier » ouvre le dossier des fichiers générés"
-    return (f"{debut} {carte}, plus haut dans la conversation : {gestes}. "
+    # Karim (paquet, Mistral) : « relis le tout premier classeur » tombait ici
+    # sans dire que seul le dernier document créé est relu d'office.
+    relire = ("" if un_seul else
+              "Je ne relis de moi-même que le dernier ; pour un plus ancien, "
+              "télécharge-le puis joins-le à ton message. ")
+    return (f"{debut} {carte}, plus haut dans la conversation : {gestes}. {relire}"
             "La recherche, elle, ne regarde que les fichiers de tes projets, ceux ajoutés à la mémoire "
             "et tes pièces jointes, d'où son résultat vide.")
 
