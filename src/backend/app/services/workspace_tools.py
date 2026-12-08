@@ -843,6 +843,8 @@ async def _search_invoices(
             "Vérifie la référence dans la vue Facturation."
         )
 
+    from app.services.invoice_pdf import libelle_statut_pdf
+
     types = {"facture": "Facture", "devis": "Devis", "avoir": "Avoir"}
     lines = []
     for invoice, contact in rows:
@@ -853,7 +855,10 @@ async def _search_invoices(
             f"- {types.get(invoice.document_type, invoice.document_type)} "
             f"{invoice.invoice_number} : {client}, "
             f"{invoice.total_ttc:.2f} {invoice.currency} TTC, "
-            f"statut {invoice.status}, émise le {invoice.issue_date.date().isoformat()}"
+            # 0.91 (Hélène, vague 4) : « brouillon (statut draft) » ; le statut
+            # part dans le mot de l'écran et du PDF, jamais l'identifiant.
+            f"statut : {libelle_statut_pdf(invoice.status, invoice.document_type).lower()}, "
+            f"émise le {invoice.issue_date.date().isoformat()}"
         )
     # F9 revue : les noms/sociétés des contacts sont des données NON FIABLES
     # réinjectées dans la boucle LLM - mêmes délimiteurs que les emails.

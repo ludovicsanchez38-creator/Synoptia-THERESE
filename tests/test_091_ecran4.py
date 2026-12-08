@@ -168,3 +168,39 @@ async def test_la_route_des_taches_rend_un_instant_avec_son_fuseau(client, paris
     assert cree.endswith("+01:00"), cree
     lue = next(t for t in (await client.get("/api/tasks")).json() if t["title"] == "Appeler le notaire")
     assert lue["created_at"] == cree
+
+
+# Point 4 (Hélène, vague 4) : « brouillon (statut draft) », « un score de 65 »,
+# « (le champ est vide) » dans « Où en est le dossier Martin ? ».
+
+from app.models.entities import Contact, Invoice  # noqa: E402
+
+
+async def test_la_fiche_du_contact_donne_le_potentiel_en_mots(db_session):
+    from app.services.memory_tools import CONSIGNE_DE_LECTURE, execute_memory_tool
+
+    db_session.add(Contact(first_name="Paul", last_name="Martin", score=65, stage="contact"))
+    await db_session.commit()
+    rendu = json.loads(await execute_memory_tool("read_contact", {"query": "Martin"}, db_session))
+    fiche = rendu["contacts"][0]
+    assert "score" not in fiche
+    assert fiche["potentiel_commercial"].startswith("65 : repère calculé par l'application")
+    assert "plus le prospect est chaud" in fiche["potentiel_commercial"]
+    # État vide : la consigne demande des mots de gérante, pas « le champ est vide ».
+    assert fiche["etat_courant"] is None
+    assert "aucune prestation en cours n'est enregistree" in CONSIGNE_DE_LECTURE
+    assert "sans parler de champ" in CONSIGNE_DE_LECTURE
+
+
+async def test_la_recherche_de_factures_dit_le_statut_en_francais(db_session):
+    from app.services.workspace_tools import execute_workspace_tool
+
+    db_session.add(Contact(id="contact-martin-091", first_name="Paul", last_name="Martin"))
+    db_session.add(Invoice(invoice_number="DEV-2026-091", contact_id="contact-martin-091",
+                           document_type="devis", status="draft", client_name="Paul Martin",
+                           issue_date=datetime(2026, 12, 7), due_date=datetime(2027, 1, 6),
+                           subtotal_ht=1000.0, total_tax=200.0, total_ttc=1200.0))
+    await db_session.commit()
+    rendu = await execute_workspace_tool("search_invoices", {"query": "DEV-2026-091"}, db_session)
+    assert "statut : brouillon" in rendu, rendu
+    assert "draft" not in rendu
