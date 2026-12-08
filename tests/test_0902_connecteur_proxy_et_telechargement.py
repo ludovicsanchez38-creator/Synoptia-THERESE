@@ -12,6 +12,7 @@
 import asyncio
 import json
 import logging
+import os
 import sys
 
 import pytest
@@ -62,8 +63,12 @@ async def test_le_proxy_et_les_certificats_passent_au_connecteur(tmp_path, monke
 
     recu = await _env_recu(tmp_path, monkeypatch)
 
+    # Sous Windows, le nom d'une variable ne distingue pas la casse : le
+    # connecteur reçoit une seule écriture, que Python lui rend en majuscules.
+    sans_casse = os.name == "nt"
+    recus = {nom.upper() for nom in recu} if sans_casse else set(recu)
     for nom in NOMS_RESEAU:
-        assert nom in recu, f"{nom} n'est pas transmis au connecteur"
+        assert (nom.upper() if sans_casse else nom) in recus, f"{nom} n'est pas transmis au connecteur"
     assert recu["HTTPS_PROXY"] == PROXY_TEMOIN
     assert recu["SSL_CERT_FILE"] == CERTS_TEMOIN
     # SEC-005 tient : aucune clé de service d'IA ne passe.
@@ -91,6 +96,53 @@ async def test_le_reglage_propre_au_connecteur_garde_la_priorite(tmp_path, monke
     monkeypatch.setenv("HTTPS_PROXY", PROXY_TEMOIN)
     recu = await _env_recu(tmp_path, monkeypatch, env_serveur={"HTTPS_PROXY": "http://propre.invalid:8080"})
     assert recu["HTTPS_PROXY"] == "http://propre.invalid:8080"
+
+
+# Tests Windows du 08/12/2026 (run 48094210717) : `https_proxy` et `HTTPS_PROXY`
+# y sont la même variable. Le connecteur recevait les deux écritures, et le
+# réglage propre au connecteur perdait sa priorité.
+class _EnvironDeWindows(dict):
+    """`os.environ` de Windows : les noms ne distinguent pas la casse."""
+
+    def __init__(self, valeurs):
+        super().__init__({nom.upper(): valeur for nom, valeur in valeurs.items()})
+
+    def __contains__(self, nom):
+        return super().__contains__(str(nom).upper())
+
+    def __getitem__(self, nom):
+        return super().__getitem__(str(nom).upper())
+
+
+def test_sous_windows_une_seule_ecriture_par_variable():
+    from app.services.mcp_service import ajouter_variables_reseau
+
+    env: dict[str, str] = {}
+    environ = _EnvironDeWindows({"HTTPS_PROXY": PROXY_TEMOIN, "NO_PROXY": "localhost"})
+    ajouter_variables_reseau(env, environ, insensible=True)
+    assert env == {"HTTPS_PROXY": PROXY_TEMOIN, "NO_PROXY": "localhost"}
+
+
+@pytest.mark.parametrize("nom_propre", ["HTTPS_PROXY", "https_proxy", "Https_Proxy"])
+def test_sous_windows_le_reglage_propre_garde_la_priorite(nom_propre):
+    from app.services.mcp_service import ajouter_variables_reseau, appliquer_env_propre
+
+    env: dict[str, str] = {}
+    ajouter_variables_reseau(env, _EnvironDeWindows({"HTTPS_PROXY": PROXY_TEMOIN}), insensible=True)
+    appliquer_env_propre(env, {nom_propre: "http://propre.invalid:8080"}, insensible=True)
+    assert [nom for nom in env if nom.upper() == "HTTPS_PROXY"] == [nom_propre]
+    assert env[nom_propre] == "http://propre.invalid:8080"
+    assert PROXY_TEMOIN not in env.values()
+
+
+def test_hors_windows_les_deux_ecritures_restent_distinctes():
+    from app.services.mcp_service import ajouter_variables_reseau, appliquer_env_propre
+
+    env: dict[str, str] = {}
+    ajouter_variables_reseau(env, {"HTTPS_PROXY": "a", "https_proxy": "b"}, insensible=False)
+    assert env == {"HTTPS_PROXY": "a", "https_proxy": "b"}
+    appliquer_env_propre(env, {"HTTPS_PROXY": "c"}, insensible=False)
+    assert env == {"HTTPS_PROXY": "c", "https_proxy": "b"}
 
 
 # ------------------------------------------------ 2. l'échec de téléchargement

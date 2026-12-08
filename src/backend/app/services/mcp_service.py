@@ -13,6 +13,7 @@ import subprocess
 import sys
 import uuid
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
@@ -56,6 +57,49 @@ VARIABLES_RESEAU_TRANSMISES = (
     "http_proxy", "https_proxy", "all_proxy", "no_proxy",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
 )
+
+
+
+def ajouter_variables_reseau(
+    env: dict[str, str], environ: Mapping[str, str], *, insensible: bool | None = None
+) -> None:
+    """Ajoute à `env` les variables réseau présentes dans `environ`.
+
+    Sous Windows, le nom d'une variable ne distingue pas la casse :
+    `https_proxy` y est la même variable que `HTTPS_PROXY`. Une seule des deux
+    écritures est alors transmise (la première de la liste, en majuscules),
+    sinon le connecteur recevrait deux fois la même variable.
+    """
+    if insensible is None:
+        insensible = os.name == "nt"
+    deja = {nom.upper() for nom in env} if insensible else set()
+    for nom in VARIABLES_RESEAU_TRANSMISES:
+        if nom not in environ:
+            continue
+        if insensible:
+            if nom.upper() in deja:
+                continue
+            deja.add(nom.upper())
+        env[nom] = environ[nom]
+
+
+def appliquer_env_propre(
+    env: dict[str, str], propre: Mapping[str, str], *, insensible: bool | None = None
+) -> None:
+    """Pose le réglage propre au connecteur par-dessus `env` : il garde la priorité.
+
+    Sous Windows, une variable de `env` écrite dans une autre casse que celle
+    du réglage propre est retirée d'abord : sans cela le connecteur recevrait
+    les deux, et Windows n'en garderait qu'une, pas forcément la bonne.
+    """
+    if insensible is None:
+        insensible = os.name == "nt"
+    if insensible:
+        propres = {nom.upper() for nom in propre}
+        for nom in [n for n in env if n.upper() in propres]:
+            del env[nom]
+    env.update(propre)
+
 
 # Operateurs shell dangereux dans les arguments (SEC-001)
 SHELL_OPERATORS = {";", "|", "&&", "||", "`", "$", ">", "<"}
@@ -588,9 +632,7 @@ class MCPService:
             # 0.90.2 (B1) : proxy et certificats d'entreprise, pour que uvx et
             # npx téléchargent le connecteur derrière un proxy. Noms seuls,
             # jamais journalisés (une adresse de proxy peut porter un mot de passe).
-            for key in VARIABLES_RESEAU_TRANSMISES:
-                if key in os.environ:
-                    env[key] = os.environ[key]
+            ajouter_variables_reseau(env, os.environ)
             decrypted_env = {}
             for key, value in server.env.items():
                 if is_value_encrypted(value):
@@ -601,7 +643,7 @@ class MCPService:
                         decrypted_env[key] = value
                 else:
                     decrypted_env[key] = value
-            env.update(decrypted_env)
+            appliquer_env_propre(env, decrypted_env)
 
             # Build command - résoudre le chemin complet avec le PATH enrichi
             resolved_cmd = resolve_mcp_command(server.command, env.get("PATH")) or server.command
