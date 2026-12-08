@@ -345,7 +345,11 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   confirmation: PendingConfirmation;
   passerAuSecondAccord: (id: string, bouton: HTMLButtonElement) => void;
 }) {
-  const [busy, setBusy] = useState<'approve' | 'cancel' | null>(null);
+  const [busyLocal, setBusy] = useState<'approve' | 'cancel' | null>(null);
+  // 0.91 (Camille, vague 4) : l'accord déjà parti survit au retour dans la
+  // conversation (carte démontée puis remontée) ; le bouton reste inactif.
+  const enCoursAuMagasin = useToolConfirmationStore((state) => state.enCours[confirmation.confirmation_id] ?? null);
+  const busy = busyLocal ?? enCoursAuMagasin;
   const remove = useToolConfirmationStore((state) => state.remove);
   const addMessage = useChatStore((state) => state.addMessage);
   const toolName = baseToolName(confirmation.tool_name);
@@ -381,8 +385,13 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
   async function handle(approved: boolean, bouton?: HTMLButtonElement) {
-    if (busy !== null) return;
+    const magasin = useToolConfirmationStore.getState();
+    if (busy !== null || magasin.enCours[confirmation.confirmation_id]) return;
     setBusy(approved ? 'approve' : 'cancel');
+    // Le dossier à choisir n'est pas encore un accord parti : seul le geste
+    // envoyé au moteur est retenu hors de la carte.
+    const marquer = () => magasin.marquerEnCours(confirmation.confirmation_id, approved ? 'approve' : 'cancel');
+    if (!choisirDossier || !approved) marquer();
     let retirerLaCarte = !choisirDossier || !approved;
     try {
       let dossierChoisi: string | undefined;
@@ -398,6 +407,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           || useChatStore.getState().currentConversationId !== confirmation.conversationId) return;
         dossierChoisi = selection;
         retirerLaCarte = true;
+        marquer();
       }
       const response = await confirmTool(confirmation.confirmation_id, approved, {
         conversation_id: confirmation.conversationId,
@@ -448,6 +458,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       }, confirmation.conversationId);
     } finally {
       if (retirerLaCarte) remove(confirmation.confirmation_id);
+      useToolConfirmationStore.getState().marquerEnCours(confirmation.confirmation_id, null);
       setBusy(null);
     }
   }

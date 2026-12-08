@@ -12,10 +12,21 @@ from datetime import UTC, datetime
 from app.models.database import get_session
 from app.models.entities import Contact, Project, Task
 from app.models.schemas import CreateTaskRequest, TaskResponse, UpdateTaskRequest
+from app.services.civil_time import heure_locale
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
+
+
+def _instant(instant: datetime | None) -> str | None:
+    """0.91 (Hélène, vague 4) : « À quelle heure j'ai créé la tâche ? » donnait
+    0 h 15 pour 1 h 15. La base rend l'instant UTC sans fuseau, que le modèle
+    lisait comme une heure locale. Rendu à l'heure de la machine, fuseau
+    compris. L'échéance (`due_date`) est une date civile : elle ne passe pas ici."""
+    locale = heure_locale(instant)
+    return locale.isoformat(timespec="seconds") if locale else None
+
 
 # B-346 : rangs métier des colonnes texte, pour un tri qui ne dépende pas de
 # l'alphabet (voir list_tasks).
@@ -122,9 +133,9 @@ async def list_tasks(
             project_id=task.project_id,
             contact_id=task.contact_id,
             tags=json.loads(task.tags) if task.tags else None,
-            completed_at=task.completed_at.isoformat() if task.completed_at else None,
-            created_at=task.created_at.isoformat(),
-            updated_at=task.updated_at.isoformat(),
+            completed_at=_instant(task.completed_at),
+            created_at=_instant(task.created_at) or '',
+            updated_at=_instant(task.updated_at) or '',
         )
         for task in tasks
     ]
@@ -150,9 +161,9 @@ async def get_task(
         project_id=task.project_id,
         contact_id=task.contact_id,
         tags=json.loads(task.tags) if task.tags else None,
-        completed_at=task.completed_at.isoformat() if task.completed_at else None,
-        created_at=task.created_at.isoformat(),
-        updated_at=task.updated_at.isoformat(),
+        completed_at=_instant(task.completed_at),
+        created_at=_instant(task.created_at) or '',
+        updated_at=_instant(task.updated_at) or '',
     )
 
 
@@ -201,9 +212,9 @@ async def create_task(
         project_id=task.project_id,
         contact_id=task.contact_id,
         tags=json.loads(task.tags) if task.tags else None,
-        completed_at=task.completed_at.isoformat() if task.completed_at else None,
-        created_at=task.created_at.isoformat(),
-        updated_at=task.updated_at.isoformat(),
+        completed_at=_instant(task.completed_at),
+        created_at=_instant(task.created_at) or '',
+        updated_at=_instant(task.updated_at) or '',
     )
 
 
@@ -274,9 +285,9 @@ async def update_task(
         project_id=task.project_id,
         contact_id=task.contact_id,
         tags=json.loads(task.tags) if task.tags else None,
-        completed_at=task.completed_at.isoformat() if task.completed_at else None,
-        created_at=task.created_at.isoformat(),
-        updated_at=task.updated_at.isoformat(),
+        completed_at=_instant(task.completed_at),
+        created_at=_instant(task.created_at) or '',
+        updated_at=_instant(task.updated_at) or '',
     )
 
 
@@ -329,9 +340,9 @@ async def complete_task(
         project_id=task.project_id,
         contact_id=task.contact_id,
         tags=json.loads(task.tags) if task.tags else None,
-        completed_at=task.completed_at.isoformat() if task.completed_at else None,
-        created_at=task.created_at.isoformat(),
-        updated_at=task.updated_at.isoformat(),
+        completed_at=_instant(task.completed_at),
+        created_at=_instant(task.created_at) or '',
+        updated_at=_instant(task.updated_at) or '',
     )
 
 
@@ -363,7 +374,7 @@ async def uncomplete_task(
         project_id=task.project_id,
         contact_id=task.contact_id,
         tags=json.loads(task.tags) if task.tags else None,
-        completed_at=task.completed_at.isoformat() if task.completed_at else None,
-        created_at=task.created_at.isoformat(),
-        updated_at=task.updated_at.isoformat(),
+        completed_at=_instant(task.completed_at),
+        created_at=_instant(task.created_at) or '',
+        updated_at=_instant(task.updated_at) or '',
     )

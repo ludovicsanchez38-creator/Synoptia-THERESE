@@ -1015,7 +1015,14 @@ async def fiche_selon_le_contrat(
         "stage": contact.stage,
         "etape": libelle_d_etape(contact.stage),
         "definition_de_l_etape": DEFINITIONS_ETAPES.get(contact.stage),
-        "score": contact.score,
+        # 0.91 (Hélène, vague 4) : « la fiche indique un score de 65 » ; le
+        # nombre seul ne dit rien à une gérante. Il voyage avec son sens, dans
+        # les mots de l'aide de l'écran (pipelineEtapes.SCORE_AIDE).
+        "potentiel_commercial": (
+            f"{contact.score} : repère calculé par l'application depuis la fiche et "
+            "son étape, plus il est haut, plus le prospect est chaud. Ce n'est ni une "
+            "note ni un pourcentage : n'en parle que si on te le demande."
+        ) if contact.score is not None else None,
         "last_interaction": contact.last_interaction.isoformat()
         if contact.last_interaction
         else None,
@@ -1143,8 +1150,9 @@ async def execute_read_contact(
 CONSIGNE_DE_LECTURE = (
     "etat_courant est ce que l'application a REELLEMENT enregistre. traces est "
     "ce qui a ete ecrit a un moment donne, sans garantie d'actualite. "
-    "N'affirme QUE ce qui est dans etat_courant. S'il est vide, dis que tu n'as "
-    "pas d'etat enregistre et cite les traces en les datant. Pour une note datee, "
+    "N'affirme QUE ce qui est dans etat_courant. S'il est vide, dis simplement "
+    "qu'aucune prestation en cours n'est enregistree, sans parler de champ ni "
+    "de nom technique, et cite les traces en les datant. Pour une note datee, "
     "date_metier indique le jour de l'echange. Si deux traces sont "
     "contradictoires, dis-le et ne tranche pas : la plus recente n'a pas "
     "forcement raison. Une trace de statut annulee a ete retiree par son "

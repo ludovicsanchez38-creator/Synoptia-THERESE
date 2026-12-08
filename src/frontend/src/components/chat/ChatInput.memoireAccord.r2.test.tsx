@@ -20,6 +20,7 @@ const apiMocks = vi.hoisted(() => ({
   streamDeepResearch: vi.fn(),
   indexFile: vi.fn(),
   createConversation: vi.fn().mockResolvedValue({ id: 'conv-serveur', title: 'Nouvelle conversation' }),
+  retirerMessageSansReponse: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('../../services/api', () => ({
@@ -129,6 +130,57 @@ describe('R2 : accord mémoire sur le payload effectif', () => {
     await new Promise(r => setTimeout(r, 20));
     expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
     expect(input).toHaveValue('');
+  });
+
+  it('0.91 (Bruno, vague 4) : la demande déjà partie au service ne se dit plus « pas encore partie »', async () => {
+    apiMocks.streamMessage.mockImplementation(() => (async function* () {
+      yield { type: 'memory_consent_required', conversation_id: 'conv-serveur', message_id: 'source-serveur',
+        demande_envoyee: true, provider: 'openai', purpose: 'llm', content: 'Accord requis.' };
+    })());
+    render(<ChatInput />);
+    const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    await waitFor(() => expect(apiMocks.getLLMConfig).toHaveBeenCalled());
+    fireEvent.change(input, { target: { value: 'Souviens-toi que notre Odoo est en version 18.' } });
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    const accord = await screen.findByTestId('chat-cloud-consent');
+    expect(accord).not.toHaveTextContent('pas encore partie');
+    expect(accord).toHaveTextContent('Ta demande est déjà partie une fois chez OpenAI');
+    expect(accord).toHaveTextContent('Rien n’y est enregistré');
+    expect(accord).toHaveTextContent('la renvoie une seconde fois');
+    expect(input).toHaveValue('Souviens-toi que notre Odoo est en version 18.');
+  });
+
+  it('0.91 (Karim, vague 4) : « Annuler » retire le message sans réponse, le renvoi n’en fait pas un doublon', async () => {
+    let appels = 0;
+    apiMocks.streamMessage.mockImplementation(() => (async function* () {
+      appels++;
+      if (appels === 1) yield { type: 'memory_consent_required', conversation_id: 'conv-serveur', message_id: 'source-serveur',
+        demande_envoyee: false, provider: 'openai', purpose: 'llm', content: 'Accord requis.' };
+      else { yield { type: 'text', conversation_id: 'conv-serveur', content: 'C’est noté.' };
+        yield { type: 'done', conversation_id: 'conv-serveur' }; }
+    })());
+    const messagesDe = (role: string) => useChatStore.getState().currentConversation()?.messages
+      .filter(m => m.role === role).map(m => m.content);
+    render(<ChatInput />);
+    const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    await waitFor(() => expect(apiMocks.getLLMConfig).toHaveBeenCalled());
+    fireEvent.change(input, { target: { value: 'Souviens-toi que mon TJM est de 650 €.' } });
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    await screen.findByTestId('chat-cloud-consent');
+    expect(messagesDe('user')).toEqual(['Souviens-toi que mon TJM est de 650 €.']);
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    await waitFor(() => expect(screen.queryByTestId('chat-cloud-consent')).toBeNull());
+    // Le fil ne garde pas le message resté sans réponse ; la saisie le garde.
+    expect(messagesDe('user')).toEqual([]);
+    expect(apiMocks.retirerMessageSansReponse).toHaveBeenCalledWith('conv-serveur', 'source-serveur');
+    expect(input).toHaveValue('Souviens-toi que mon TJM est de 650 €.');
+    // Renvoi (accord donné entre-temps) : un seul message, une demande neuve.
+    grantCloudConsent('llm', 'openai', [MEMORY_CARDS_CATEGORY]);
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(2));
+    expect(apiMocks.streamMessage.mock.calls[1][0].resume_message_id).toBeUndefined();
+    await waitFor(() => expect(messagesDe('assistant')).toEqual(['C’est noté.']));
+    expect(messagesDe('user')).toEqual(['Souviens-toi que mon TJM est de 650 €.']);
   });
 });
 

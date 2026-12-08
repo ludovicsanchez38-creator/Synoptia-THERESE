@@ -40,6 +40,7 @@ export {
   renameConversation,
   getConversationMessages,
   deleteConversation,
+  retirerMessageSansReponse,
   exportConversation,
   type ChatMessage,
   type ChatRequest,

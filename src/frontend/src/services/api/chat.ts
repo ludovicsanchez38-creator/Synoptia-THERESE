@@ -88,6 +88,8 @@ export interface StreamChunk {
   purpose?: "llm" | "documents";
   /** 0.91 (Nadia) : une carte est née de la demande ; seule la fiche attend l’accord. */
   demande_partie?: boolean;
+  /** 0.91 (Bruno, vague 4) : la demande est déjà partie une fois au service avant l’arrêt du tour. */
+  demande_envoyee?: boolean;
   memory_used?: string[];
   references_dossier?: string[];
   /** RFC : réponses référencées puis supprimées, ignorées par le moteur. */
@@ -385,6 +387,16 @@ export async function getConversationMessages(
 ): Promise<MessageResponse[]> {
   return request<MessageResponse[]>(
     `/api/chat/conversations/${conversationId}/messages?limit=${limit}${aroundMessageId ? `&around_message_id=${encodeURIComponent(aroundMessageId)}` : ''}`
+  );
+}
+
+/** 0.91 (Karim, vague 4) : retire du fil le dernier message de la personne,
+ *  resté sans réponse (« Annuler » sur l’accord des fiches). Le moteur refuse
+ *  (409) tout message qui a déjà une suite. */
+export async function retirerMessageSansReponse(conversationId: string, messageId: string): Promise<void> {
+  await request<{ deleted: boolean }>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/sans-reponse`,
+    { method: 'DELETE' },
   );
 }
 

@@ -4066,7 +4066,12 @@ async def _do_stream_response(
     except Exception as e:
         from app.services.memory_card_context import AccordFichesRequis
         if isinstance(e, AccordFichesRequis):
-            if usage_totals["appels"] or tool_calls_collected or full_content:
+            # 0.91 (Bruno, vague 4) : la demande est déjà partie au service
+            # quand le modèle a répondu en voulant écrire une fiche ; la carte
+            # ne peut plus dire « pas encore partie ». Rien n'est écrit, aucune
+            # fiche n'est partie (relecture retenue avant le premier envoi).
+            demande_envoyee = bool(usage_totals["appels"] or tool_calls_collected or full_content)
+            if demande_envoyee:
                 # 0.91 (Bruno) : l'appel qui a précédé la demande est payé.
                 fournisseur, modele = _attribution(llm_service)
                 entree, sortie, appels_accord = _usage_du_tour(usage_totals, user_message, full_content)
@@ -4077,7 +4082,7 @@ async def _do_stream_response(
             yield 'data: ' + json.dumps({
                 'type': 'memory_consent_required', 'content': str(e),
                 'conversation_id': conversation_id, 'message_id': source_message_id,
-                'provider': e.provider, 'purpose': e.purpose,
+                'provider': e.provider, 'purpose': e.purpose, 'demande_envoyee': demande_envoyee,
             }, ensure_ascii=False) + '\n\n'
             return
         logger.error(f"LLM streaming error: {e}", exc_info=True)
@@ -6782,6 +6787,31 @@ async def delete_conversation(
     get_search_index().remove_conversation(conversation_id)
 
     return {"deleted": True, "id": conversation_id}
+
+
+@router.delete("/conversations/{conversation_id}/messages/{message_id}/sans-reponse")
+async def retirer_message_sans_reponse(
+    conversation_id: str,
+    message_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """0.91 (Karim, vague 4) : « Annuler » sur la demande d'accord des fiches
+    remet la demande dans la saisie ; le message restait pourtant dans le fil,
+    sans réponse, et au rechargement, puis en double au renvoi. Seul le
+    DERNIER message du fil, écrit par la personne et resté sans réponse, peut
+    être retiré ainsi : rien d'autre n'est jamais effacé par cette route."""
+    message = await session.get(Message, message_id)
+    if message is None or message.conversation_id != conversation_id:
+        raise HTTPException(status_code=404, detail="Message introuvable")
+    dernier = (await session.execute(
+        select(Message).where(Message.conversation_id == conversation_id)
+        .order_by(Message.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    if message.role != "user" or dernier is None or dernier.id != message.id:
+        raise HTTPException(status_code=409, detail="Ce message a déjà une suite : il reste dans la conversation.")
+    await session.delete(message)
+    await session.commit()
+    return {"deleted": True, "id": message_id}
 
 
 def _conversation_to_markdown(conversation: Conversation, messages: list[Message]) -> str:
