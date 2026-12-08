@@ -45,6 +45,26 @@ def extra_du_recu(fichiers: list[dict[str, Any]], arguments: dict[str, Any]) -> 
     return json.dumps(donnees, ensure_ascii=False)
 
 
+#: 0.90.2 (rejeu du 08/12, Mistral, geste 5) : « retrouve-le » juste après un
+#: document créé recevait parfois « le fichier se trouve dans tes
+#: téléchargements », sans recherche. Le reçu dit où le fichier se retrouve.
+OU_RETROUVER_LE_FICHIER = (
+    "\n[Où l'utilisateur retrouve ce fichier : sur sa carte « Fichier généré » dans cette "
+    "conversation (« Télécharger », « Afficher dans le dossier »). Il n'est pas dans "
+    "Téléchargements tant qu'il ne l'y a pas enregistré.]"
+)
+
+
+def ou_retrouver_le_fichier(extra_data: str | None) -> str:
+    """La phrase d'emplacement, seulement si le reçu porte un fichier créé."""
+    try:
+        donnees = json.loads(extra_data or "{}")
+    except (TypeError, ValueError):
+        return ""
+    fichiers = donnees.get("skill_files") if isinstance(donnees, dict) else None
+    return OU_RETROUVER_LE_FICHIER if isinstance(fichiers, list) and fichiers else ""
+
+
 def _contenu_garde(extra_data: str | None) -> str:
     try:
         donnees = json.loads(extra_data or "{}")
