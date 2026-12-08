@@ -108,14 +108,17 @@ from app.services.slash_commands import (
 )
 from app.services.token_tracker import AppelModele, detect_uncertainty, get_token_tracker
 from app.services.tool_confirmations import (
+    CARTE_REMPLACEE,
     OUTILS_DOSSIER_LOCAL,
     OUVRIR_DOSSIER,
     _base_tool_name,
     canoniser_arguments,
     canoniser_pour_connecteur,
+    carte_retiree,
     cartes_du_fil,
     empreinte_action,
     en_attente_du_fil,
+    nouveau_tour,
     pop_pending,
     refus_de_document,
     register_pending,
@@ -2040,6 +2043,10 @@ async def send_message(
         conversation = Conversation(title="Création de commande" if rfc_origine != "sans_document" else request.message[:50])
         session.add(conversation)
         await session.flush()
+    # 0.90.2 (décision de Ludo du 08/12) : chaque envoi ouvre un tour ; une
+    # carte née à ce tour retirera les cartes encore en attente des tours
+    # précédents de ce fil (tool_confirmations.register_pending).
+    nouveau_tour(conversation.id)
 
     dossier: dossier_projet.DossierConfirme | None = None
     if analyse_dossier:
@@ -5950,9 +5957,13 @@ def _confirmation_tache_apres_contact(
     nom = recu.get("display_name")
     if not isinstance(contact_id, str) or not contact_id or not isinstance(nom, str) or not nom:
         return None
+    tache = dict(tache)
+    tour = tache.pop("_tour", None)
     arguments = {**tache, "contact_id": contact_id, "_provenance_documents": "sans_document"}
     return {
-        "confirmation_id": register_pending("create_task", arguments, conversation_id),
+        "confirmation_id": register_pending(
+            "create_task", arguments, conversation_id, tour=tour if isinstance(tour, int) else None,
+        ),
         "tool_name": "create_task",
         "arguments": {**tache, "contact_name": nom},
     }
@@ -5986,6 +5997,11 @@ async def confirm_tool(
     explicite de l'utilisateur dans le fil d'origine. La boucle d'outils met
     l'action en attente avant toute exécution (US-002)."""
     action = pop_pending(request.confirmation_id, fil=request.conversation_id)
+    if action is None and carte_retiree(request.confirmation_id, fil=request.conversation_id):
+        # 0.90.2 (décision de Ludo du 08/12) : une demande plus récente a
+        # retiré cette carte ; son accord tardif (ancien onglet, double clic,
+        # rechargement) n'exécute rien.
+        raise HTTPException(status_code=409, detail=CARTE_REMPLACEE)
     if action is None:
         raise HTTPException(
             status_code=404, detail="Action introuvable ou déjà traitée"

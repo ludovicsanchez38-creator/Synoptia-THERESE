@@ -30,6 +30,57 @@ OUTILS_DOSSIER_LOCAL = frozenset({AUTORISER_DOSSIER, CREER_DOSSIER, OUVRIR_DOSSI
 # confirmation_id -> (tool_name, arguments, conversation_id)
 _pending: dict[str, tuple[str, dict[str, Any], str | None]] = {}
 
+# 0.90.2 (décision de Ludo du 08/12) : une nouvelle demande retire les cartes
+# plus anciennes. Un « tour » est un message envoyé par la personne dans un
+# fil ; chaque carte garde le tour qui l'a fait naître.
+# conversation_id -> numéro du dernier tour ouvert dans ce fil
+_tour_du_fil: dict[str, int] = {}
+# confirmation_id -> tour de naissance de la carte
+_tour_des_cartes: dict[str, int] = {}
+# confirmation_id -> fil, pour les cartes retirées par une demande plus récente
+_retirees: dict[str, str | None] = {}
+_RETIREES_GARDEES = 500
+
+#: Ce que l'écran et le moteur disent d'une carte retirée.
+CARTE_REMPLACEE = (
+    "Cette demande a été remplacée par ta demande plus récente. "
+    "Rien n'a été fait ; confirme la nouvelle carte."
+)
+
+
+def nouveau_tour(conversation_id: str | None) -> int:
+    """Ouvre un tour dans ce fil : la personne vient d'envoyer un message.
+
+    Ne retire rien à lui seul : une question posée pendant qu'une carte
+    attend la laisse confirmable. Le retrait n'a lieu qu'à la naissance d'une
+    carte d'un tour plus récent (`register_pending`)."""
+    if conversation_id is None:
+        return 0
+    _tour_du_fil[conversation_id] = _tour_du_fil.get(conversation_id, 0) + 1
+    return _tour_du_fil[conversation_id]
+
+
+def tour_de_la_carte(confirmation_id: str) -> int | None:
+    """Tour de naissance d'une carte encore en attente (None si inconnue)."""
+    if confirmation_id not in _pending:
+        return None
+    return _tour_des_cartes.get(confirmation_id, 0)
+
+
+def carte_retiree(confirmation_id: str, *, fil: str | None = None) -> bool:
+    """Vrai si la carte a été retirée par une demande plus récente de ce fil."""
+    return confirmation_id in _retirees and _retirees[confirmation_id] == fil
+
+
+def _retirer(confirmation_id: str) -> None:
+    action = _pending.pop(confirmation_id, None)
+    _tour_des_cartes.pop(confirmation_id, None)
+    if action is None:
+        return
+    _retirees[confirmation_id] = action[2]
+    while len(_retirees) > _RETIREES_GARDEES:
+        del _retirees[next(iter(_retirees))]
+
 
 def _base_tool_name(tool_name: str) -> str:
     """Nom d'outil sans le préfixe serveur MCP.
@@ -109,6 +160,7 @@ def register_pending(
     tool_name: str, arguments: dict[str, Any], conversation_id: str | None = None,
     *, public_arguments: dict[str, Any] | None = None,
     tache_apres_contact: dict[str, Any] | None = None,
+    tour: int | None = None,
 ) -> str:
     """Enregistre une action en attente et renvoie son identifiant.
 
@@ -117,22 +169,38 @@ def register_pending(
     cette information, l'evenement se creait sans dossier et reapparaissait
     chez Ruiz. Cloisonner le flux sans cloisonner la confirmation ne couvrirait
     pas le cas qui a produit le constat.
+
+    `tour` : tour de naissance imposé (la tâche qui suit l'accord d'un contact
+    hérite du tour du contact). Par défaut, le tour ouvert dans le fil.
     """
     confirmation_id = uuid.uuid4().hex
-    if tool_name in OUTILS_DOSSIER_LOCAL and conversation_id is not None:
+    if tour is None:
+        tour = _tour_du_fil.get(conversation_id, 0) if conversation_id is not None else 0
+    if conversation_id is not None:
         # 0.91 (lot dossier2, personas Bruno et Hélène) : une carte de dossier
         # restée sans réponse ne se confirme plus par mégarde quand une
         # nouvelle demande de dossier arrive dans le même fil. Elle est
         # remplacée ; son accord ancien rendrait « introuvable ».
+        # 0.90.2 (décision de Ludo du 08/12) : généralisé. Toute carte née à
+        # un tour plus ancien du même fil est retirée quand une nouvelle carte
+        # naît : après avoir corrigé un destinataire, l'ancienne carte
+        # enverrait encore à la mauvaise personne. Les cartes du même tour
+        # restent toutes confirmables (contact puis tâche, Odoo).
+        dossier = tool_name in OUTILS_DOSSIER_LOCAL
         for ancien in [cle for cle, (outil, _, fil) in _pending.items()
-                       if outil in OUTILS_DOSSIER_LOCAL and fil == conversation_id]:
-            del _pending[ancien]
+                       if fil == conversation_id
+                       and ((dossier and outil in OUTILS_DOSSIER_LOCAL)
+                            or _tour_des_cartes.get(cle, 0) < tour)]:
+            _retirer(ancien)
+    _tour_des_cartes[confirmation_id] = tour
     copie = (ArgumentsConfirmes(arguments, public_arguments)
              if public_arguments is not None else deepcopy(arguments))
     if tool_name == "create_contact":
         copie.pop("_tache_apres_contact", None)
         if tache_apres_contact is not None:
-            copie["_tache_apres_contact"] = deepcopy(tache_apres_contact)
+            # La tâche naîtra après l'accord du contact : elle hérite de son
+            # tour, sinon elle retirerait les cartes du même tour.
+            copie["_tache_apres_contact"] = {**deepcopy(tache_apres_contact), "_tour": tour}
     _pending[confirmation_id] = (tool_name, copie, conversation_id)
     return confirmation_id
 
@@ -200,6 +268,7 @@ def pop_pending(
         return None
     if fil is None and action[0] in OUTILS_DOSSIER_LOCAL:
         return None
+    _tour_des_cartes.pop(confirmation_id, None)
     return _pending.pop(confirmation_id, None)
 
 
