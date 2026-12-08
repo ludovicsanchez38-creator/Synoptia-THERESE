@@ -20,7 +20,7 @@ import pytest
 from app.models import database as db
 from app.models.entities import Invoice
 from app.routers import invoices as factures
-from app.services import invoice_pdf
+from app.services import invoice_pdf, invoice_status
 from app.services.user_profile import UserProfile
 from httpx import AsyncClient
 from pypdf import PdfReader
@@ -77,6 +77,10 @@ def horloge(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(factures, "datetime", Horloge)
     monkeypatch.setattr(invoice_pdf, "datetime", Horloge)
+    # Le statut « en retard » se calcule sur la date du jour : sans cette ligne,
+    # le test lisait la vraie date et virait au rouge le 08/12/2026, lendemain
+    # de l'échéance du scénario (07/12/2026).
+    monkeypatch.setattr(invoice_status, "datetime", Horloge)
     return Horloge
 
 
