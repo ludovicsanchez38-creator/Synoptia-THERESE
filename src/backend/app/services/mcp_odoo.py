@@ -493,6 +493,28 @@ def _donnees(resultat: Any) -> dict[str, Any] | None:
     return None
 
 
+def erreur_du_resultat(resultat: Any) -> str | None:
+    """0.91 (lot ecran6, Bruno) : un refus rendu DANS un résultat réussi.
+
+    Le serveur Odoo attrape certaines erreurs (« Failed to query models »,
+    ir.model) et rend un résultat normal qui porte `error`, ou `isError`.
+    Sans ce repérage, l'écran affichait le texte brut d'Odoo. Rend la trace,
+    qui sert seulement à choisir la phrase (`phrase_d_echec`).
+    """
+    if isinstance(resultat, dict) and resultat.get("isError") is True:
+        return " ".join(_textes(resultat)) or "erreur"
+    donnees = _donnees(resultat)
+    if donnees is None or donnees.get("success") is True:
+        return None
+    erreur = donnees.get("error")
+    if isinstance(erreur, str) and erreur.strip():
+        return erreur
+    if isinstance(erreur, dict):
+        message = erreur.get("message")
+        return message if isinstance(message, str) and message.strip() else json.dumps(erreur, ensure_ascii=False)
+    return None
+
+
 def presenter_resultat(outil: str, resultat: Any) -> str | None:
     """Le résultat d'une lecture Odoo présenté par le logiciel, ou None.
 

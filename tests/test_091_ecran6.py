@@ -159,3 +159,55 @@ def test_la_reprise_apres_recherche_passe_par_le_filet():
     from app.routers import chat
 
     assert "sans_paragraphe_redit(texte)" in inspect.getsource(chat._jouer_la_reprise)
+
+
+# Point 4 (Bruno, Mistral) : « L'action n'a pas abouti : Vous n'êtes pas autorisé
+# à accéder aux enregistrements 'Modèles' (ir.model). … Contactez votre
+# administrateur », affiché brut. Le serveur Odoo attrape ce refus (list_models,
+# « Failed to query models in YOLO mode ») et rend un résultat réussi qui porte
+# `error` : le chemin du lot odoo4 ne voyait que les échecs de transport.
+
+import pytest  # noqa: E402
+from app.routers import chat as routeur_chat  # noqa: E402
+from app.services import mcp_odoo  # noqa: E402
+from app.services.mcp_service import ToolCallResult  # noqa: E402
+
+from tests.test_091_odoo4_conversation import _confirmer  # noqa: E402
+
+REFUS_IR_MODEL = ("Vous n'êtes pas autorisé à accéder aux enregistrements 'Modèles' (ir.model).' \n\nCette opération "
+                  "est autorisée pour les groupes suivants :\n\t- Administration/Droits d'accès\n\nContactez votre "
+                  "administrateur pour demander l'accès si nécessaire.")
+
+
+def _resultat_mcp(donnees):
+    return {"content": [{"type": "text", "text": json.dumps(donnees, ensure_ascii=False)}]}
+
+
+@pytest.mark.parametrize("donnees", [
+    {"error": REFUS_IR_MODEL},
+    {"success": False, "error": REFUS_IR_MODEL, "models": []},
+])
+async def test_un_refus_d_odoo_rendu_dans_un_resultat_est_traduit_comme_celui_des_achats(monkeypatch, donnees):
+    assert routeur_chat is not None
+    payload, ecrits = await _confirmer(
+        monkeypatch, ToolCallResult("list_models", "0fc69b51", True, result=_resultat_mcp(donnees)),
+        outil="0fc69b51__list_models")
+    assert payload["status"] == "refused"
+    assert payload["result"] == mcp_odoo.ECHEC_ACCES_REFUSE
+    assert "autorisé" not in payload["result"] and "administrateur pour demander" not in payload["result"]
+    # Le message d'Odoo reste sous « Détail technique », jamais dans le fil.
+    assert payload["detail_technique"].startswith("Vous n'êtes pas autorisé")
+    assert ecrits == [mcp_odoo.ECHEC_ACCES_REFUSE]
+
+
+async def test_un_refus_marque_is_error_est_traduit_aussi(monkeypatch):
+    resultat = {"isError": True, "content": [{"type": "text", "text": REFUS_IR_MODEL}]}
+    payload, _ = await _confirmer(monkeypatch, ToolCallResult("list_models", "0fc69b51", True, result=resultat),
+                                  outil="0fc69b51__list_models")
+    assert payload["result"] == mcp_odoo.ECHEC_ACCES_REFUSE
+
+
+def test_un_resultat_normal_n_est_pas_pris_pour_un_refus():
+    assert mcp_odoo.erreur_du_resultat(_resultat_mcp({"success": True, "records": []})) is None
+    assert mcp_odoo.erreur_du_resultat(_resultat_mcp({"records": [{"name": "Gemini"}], "total": 1})) is None
+    assert mcp_odoo.erreur_du_resultat({"content": [{"type": "text", "text": "texte libre"}]}) is None

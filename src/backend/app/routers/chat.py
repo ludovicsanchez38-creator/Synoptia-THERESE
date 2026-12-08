@@ -6273,11 +6273,15 @@ async def _executer_action_confirmee(
             reussi=bool(mcp_result.success), erreur=getattr(mcp_result, "error", None),
         ) if dossier_fichiers else None
         odoo = mcp_odoo.est_outil_odoo(mcp_service, tool_name)
-        if not mcp_result.success:
+        # 0.91 (lot ecran6, Bruno) : un refus d'Odoo rendu dans un résultat
+        # « réussi » (list_models, ir.model) suit le même chemin qu'un échec.
+        erreur_odoo = mcp_odoo.erreur_du_resultat(mcp_result.result) if odoo and mcp_result.success else None
+        if not mcp_result.success or erreur_odoo:
             await terminer(trace_id, tool_name, '{"success":false}')
+            trace_echec = mcp_result.error or erreur_odoo
             # Lot odoo4 : pour Odoo, une phrase fixe choisie d'après la cause ;
             # la trace du serveur ne va qu'à l'écran (detail_technique).
-            refus = phrase_fichiers or (mcp_odoo.phrase_d_echec(mcp_result.error) if odoo else None) or (
+            refus = phrase_fichiers or (mcp_odoo.phrase_d_echec(trace_echec) if odoo else None) or (
                 "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
             )
             if conversation_id is not None:
@@ -6287,7 +6291,7 @@ async def _executer_action_confirmee(
                     conversation_id=conversation_id, role="assistant", content=refus,
                 ), False)
             refuse: dict[str, Any] = {"status": "refused", "tool_name": tool_name, "result": refus}
-            if odoo and (detail := mcp_odoo.detail_technique(mcp_result.error)):
+            if odoo and (detail := mcp_odoo.detail_technique(trace_echec)):
                 refuse["detail_technique"] = detail
             return refuse
         resultat_journal = json.dumps(mcp_result.result)
