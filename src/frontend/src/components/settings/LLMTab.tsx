@@ -250,7 +250,8 @@ export function LLMTab({
    */
   function etiquettesDe(id: string): { ton: TonEtiquette; texte: string }[] {
     const pilules: { ton: TonEtiquette; texte: string }[] = [];
-    if (id === 'anthropic') pilules.push({ ton: 'info', texte: 'Recommandé' });
+    // 0.90.2 : le même service que la mise en route (LLMStep, FOURNISSEUR_PROPOSE_D_ABORD).
+    if (id === 'mistral') pilules.push({ ton: 'info', texte: 'Recommandé' });
 
     const ollamaEnPanne = id === 'ollama' && !ollamaStatus?.available;
     if (id === selectedProvider && !ollamaEnPanne) pilules.push({ ton: 'succes', texte: 'Actif' });

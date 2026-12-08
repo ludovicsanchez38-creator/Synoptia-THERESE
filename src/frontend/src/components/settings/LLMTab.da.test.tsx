@@ -110,7 +110,18 @@ describe('lot 9, garde 2 : la grille des fournisseurs', () => {
     const anthropic = carte(/Anthropic/);
     expect(anthropic).toHaveTextContent('Actif');
     expect(anthropic).toHaveTextContent('Sans clé');
-    expect(anthropic).toHaveTextContent('Recommandé');
+  });
+
+  it('0.90.2 : « Recommandé » suit la mise en route, donc Mistral et lui seul', () => {
+    rendre({ selectedProvider: 'anthropic', apiKeys: {} });
+
+    expect(carte(/Mistral AI/)).toHaveTextContent('Recommandé');
+    expect(carte(/Anthropic/)).not.toHaveTextContent('Recommandé');
+    const groupe = carte(/Mistral AI/).parentElement as HTMLElement;
+    const porteurs = Array.from(groupe.querySelectorAll('button[aria-pressed]')).filter((c) =>
+      /Recommandé/.test(c.textContent ?? ''),
+    );
+    expect(porteurs).toHaveLength(1);
   });
 
   it('une clé corrompue prend la place de l’état de clé', () => {
