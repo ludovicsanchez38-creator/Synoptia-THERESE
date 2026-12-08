@@ -20,8 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from app.services.mcp_odoo import (
+    AIDE_TELECHARGEMENT_GENERIQUE,
     OUTIL_DE_CONTROLE,
     OUTILS_LECTURE_ODOO,
+    est_echec_de_telechargement,
     est_lecture_seule,
     est_serveur_odoo,
     lire_controle,
@@ -42,6 +44,18 @@ BLOCKED_COMMANDS = {
     "curl", "wget", "nc", "ncat", "telnet", "ssh", "scp",
     "chmod", "chown", "sudo", "su", "kill", "killall",
 }
+
+# Variables réseau transmises au programme d'un connecteur, en plus de la liste
+# fermée de SEC-005 (0.90.2, B1 de la campagne Bruno) : derrière un proxy
+# d'entreprise, uv et npm en ont besoin pour télécharger le connecteur, à
+# l'installation comme à chaque relance. Seulement ces noms, seulement s'ils
+# existent dans l'environnement du moteur ; les clés des services d'IA ne
+# passent toujours pas, et `server.env` garde la priorité.
+VARIABLES_RESEAU_TRANSMISES = (
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+)
 
 # Operateurs shell dangereux dans les arguments (SEC-001)
 SHELL_OPERATORS = {";", "|", "&&", "||", "`", "$", ">", "<"}
@@ -571,6 +585,12 @@ class MCPService:
             for key in ["NVM_DIR", "NVM_BIN", "NPM_CONFIG_PREFIX"]:
                 if key in os.environ:
                     env[key] = os.environ[key]
+            # 0.90.2 (B1) : proxy et certificats d'entreprise, pour que uvx et
+            # npx téléchargent le connecteur derrière un proxy. Noms seuls,
+            # jamais journalisés (une adresse de proxy peut porter un mot de passe).
+            for key in VARIABLES_RESEAU_TRANSMISES:
+                if key in os.environ:
+                    env[key] = os.environ[key]
             decrypted_env = {}
             for key, value in server.env.items():
                 if is_value_encrypted(value):
@@ -639,8 +659,15 @@ class MCPService:
                 return False
             server.status = MCPServerStatus.ERROR
             server.error = f"Commande introuvable : {server.command}" if isinstance(e, FileNotFoundError) else str(e)
-            if est_serveur_odoo(server.args) and not isinstance(e, FileNotFoundError):
-                server.aide = traduire_erreur_odoo(server.error, _odoo_sans_module(server.env))
+            if not isinstance(e, FileNotFoundError):
+                # Le détail n'affiche que les trois dernières lignes : le
+                # classement lit toute la sortie gardée (l'adresse de pypi est
+                # plus haut dans celle de uv).
+                trace = "\n".join([server.error, *self._dernieres_erreurs.get(server_id, ())])
+                if est_serveur_odoo(server.args):
+                    server.aide = traduire_erreur_odoo(trace, _odoo_sans_module(server.env))
+                elif est_echec_de_telechargement(trace):
+                    server.aide = AIDE_TELECHARGEMENT_GENERIQUE
             logger.error(f"Failed to start {server.name}: {server.error}")
             return False
 

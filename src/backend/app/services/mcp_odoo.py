@@ -51,6 +51,48 @@ AIDE_IDENTIFIANT_MANQUANT = (
     "connexion de l'utilisateur de la clé. Réinstalle Odoo en le renseignant."
 )
 AIDE_GENERIQUE = "THÉRÈSE n'a pas pu ouvrir ton Odoo."
+# 0.90.2 (B1) : c'est le programme du connecteur qui n'a pas pu être
+# téléchargé (uv ou npm), pas Odoo qui a refusé.
+AIDE_TELECHARGEMENT = (
+    "THÉRÈSE n'a pas pu télécharger le connecteur Odoo. Vérifie ta connexion à "
+    "Internet ; au bureau, demande à ton informaticien si un proxy bloque les "
+    "téléchargements."
+)
+AIDE_TELECHARGEMENT_GENERIQUE = (
+    "THÉRÈSE n'a pas pu télécharger ce connecteur. Vérifie ta connexion à "
+    "Internet ; au bureau, demande à ton informaticien si un proxy bloque les "
+    "téléchargements."
+)
+
+# Signatures de uv (client Rust : « Caused by: », reqwest) et de npm quand le
+# dépôt de paquets ne répond pas. Le serveur Odoo, lui, est en Python : il
+# n'écrit ni « Caused by: » ni « error sending request for url ». Formes uv
+# relevées dans le journal du moteur (campagne Bruno, 08/12/2026) ; formes npm
+# lues dans le code d'erreur réseau de npm, non rejouées ici.
+_DEPOTS_DE_PAQUETS = ("pypi.org", "files.pythonhosted.org", "registry.npmjs.org")
+_SIGNATURES_TELECHARGEMENT = (
+    "error sending request for url",
+    "caused by: client error (connect)",
+    "caused by: dns error",
+    "caused by: invalid peer certificate",
+    "failed to fetch: `http",
+)
+_CODES_RESEAU_NPM = (
+    "enotfound", "etimedout", "econnrefused", "econnreset", "eai_again",
+    "self_signed_cert_in_chain", "unable_to_get_issuer_cert_locally",
+)
+
+
+def est_echec_de_telechargement(trace: str | None) -> bool:
+    """Le programme du connecteur (uvx, npx) n'a pas pu être téléchargé."""
+    texte = (trace or "").lower()
+    if any(signature in texte for signature in _SIGNATURES_TELECHARGEMENT):
+        return True
+    npm = "npm err" in texte or "npm error" in texte
+    return npm and (
+        any(code in texte for code in _CODES_RESEAU_NPM)
+        or ("network" in texte and any(depot in texte for depot in _DEPOTS_DE_PAQUETS))
+    )
 
 
 def est_serveur_odoo(args: list[str] | None) -> bool:
@@ -69,6 +111,9 @@ def traduire_erreur_odoo(trace: str | None, sans_module: bool) -> str:
     Odoo, identifiant de connexion requis).
     """
     texte = (trace or "").lower()
+    # Avant les causes Odoo : un DNS qui échoue sur pypi n'est pas ton Odoo.
+    if est_echec_de_telechargement(texte):
+        return AIDE_TELECHARGEMENT
     if (
         "cannot connect to odoo" in texte
         or "does not resolve" in texte
