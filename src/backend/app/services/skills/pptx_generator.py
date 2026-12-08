@@ -65,27 +65,38 @@ _MISE_EN_FORME_RE = re.compile(
     r"|(?<!\*)\*(?P<italique>\S(?:[^*\n]*?\S)?)\*(?!\*)"
     r"|(?<!\w)_(?P<italique_s>\S(?:[^_\n]*?\S)?)_(?!\w)"
     r"|`(?P<code>[^`\n]+)`|\[(?P<lien>[^\]\n]+)\]\((?P<url>https?://[^\s)]+)\)"
+    # Cinquième vague (Karim, Mistral ; Camille, Kimi, 08/12) : une adresse
+    # écrite en clair restait du texte (0 lien dans le fichier). Elle devient
+    # un lien vers elle-même ; la ponctuation qui la suit n'en fait pas partie.
+    r"|(?P<url_nue>https?://[^\s<>()\[\]«»\"]*[^\s<>()\[\]«»\".,;:!?'])"
 )
 
 
-def _ecrire_texte_formate(paragraphe: Any, texte: str) -> None:
-    """Convertit les marques usuelles en styles et liens PowerPoint."""
+def _ecrire_texte_formate(paragraphe: Any, texte: str, adresses_nues: bool = False) -> None:
+    """Convertit les marques usuelles en styles et liens PowerPoint.
+
+    `adresses_nues` : une adresse « https://… » écrite en clair devient un
+    lien (corps des diapositives). Pas sur la couverture : centrée, une
+    longue adresse en lien sort de sa zone au rendu LibreOffice (vu le 08/12).
+    """
     paragraphe.clear()
     debut = 0
     for occurrence in _MISE_EN_FORME_RE.finditer(texte):
+        if occurrence.group("url_nue") is not None and not adresses_nues:
+            continue
         if occurrence.start() > debut:
             paragraphe.add_run().text = texte[debut:occurrence.start()]
         run = paragraphe.add_run()
         groupes = occurrence.groupdict()
         run.text = next(groupes[cle] for cle in (
-            "gras", "gras_s", "italique", "italique_s", "code", "lien"
+            "gras", "gras_s", "italique", "italique_s", "code", "lien", "url_nue"
         ) if groupes[cle] is not None)
         if groupes["gras"] is not None or groupes["gras_s"] is not None:
             run.font.bold = True
         if groupes["italique"] is not None or groupes["italique_s"] is not None:
             run.font.italic = True
-        if groupes["url"] is not None:
-            run.hyperlink.address = groupes["url"]
+        if groupes["url"] is not None or groupes["url_nue"] is not None:
+            run.hyperlink.address = groupes["url"] or groupes["url_nue"]
             # Relance 0.91 : le bleu des liens par défaut est illisible sur
             # le fond marine ; cyan de la palette.
             run.font.color.rgb = SYNOPTIA_COLORS["accent_cyan"]
@@ -222,6 +233,22 @@ def _en_lots(titre: str, points: list[str]) -> list[dict[str, Any]]:
             for p in points
         ]
         points = [_adresse_nue_en_lien(p) for p in points]
+    else:
+        # Cinquième vague : la liste « Sources : » écrite dans une diapositive
+        # de contenu ; une entrée qui est une adresse devient un lien.
+        dans_une_liste = False
+        sortie: list[str] = []
+        for p in points:
+            if _LIBELLE_DE_LIENS_RE.match(p):
+                dans_une_liste = True
+                sortie.append(p)
+                continue
+            lien = _adresse_en_tete_en_lien(p)
+            if lien == p and dans_une_liste and "://" not in p:
+                lien = _adresse_nue_en_lien(p)
+            dans_une_liste = dans_une_liste and (lien != p or "://" in p)
+            sortie.append(lien)
+        points = sortie
     return [{"title": titre, "points": points}]
 
 
@@ -234,6 +261,40 @@ _ADRESSE_NUE_RE = re.compile(
 )
 
 
+_TLD = r"(?:gouv\.fr|fr|com|org|net|eu|io|info|be|ch|ai|co)"
+# « bpifrance.fr/catalogue-offres/pret-vert », « ademe.fr / Catalogue des aides » :
+# l'entrée commence par l'adresse, seule ou suivie d'un titre.
+_ADRESSE_EN_TETE_RE = re.compile(
+    rf"^\s*(?P<adresse>(?:www\.)?(?:[a-z0-9-]+\.)+{_TLD}(?:/[^\s)\]]*)?)"
+    r"\s*(?:(?:\s[/\u2014\u2013:-]|,)\s+\S.*)?$",
+    re.IGNORECASE,
+)
+_LIBELLE_DE_LIENS_RE = re.compile(
+    r"^\s*(?:\*\*|__)?(?:sources?|liens?(?: utiles)?|références?|pour aller plus loin)"
+    r"\s*:?\s*(?:\*\*|__)?\s*:?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _adresse_en_tete_en_lien(point: str) -> str:
+    """Cinquième vague : une entrée qui commence par une adresse sans
+    « https:// » (seule, ou « domaine.fr / titre ») devient un lien vers elle ;
+    tout le texte de l'entrée reste affiché."""
+    if "](" in point or "://" in point:
+        return point
+    trouve = _ADRESSE_EN_TETE_RE.match(point)
+    if not trouve:
+        return point
+    texte = point.strip().replace("[", "(").replace("]", ")")
+    return f"[{texte}](https://{_hote_en_minuscules(trouve.group('adresse').rstrip('.,;:/'))})"
+
+
+def _hote_en_minuscules(adresse: str) -> str:
+    """« Service-Public.fr/x » -> « service-public.fr/x » (le chemin garde sa casse)."""
+    hote, barre, chemin = adresse.partition("/")
+    return hote.lower() + barre + chemin
+
+
 def _adresse_nue_en_lien(point: str) -> str:
     """Une entrée de Sources qui porte une adresse sans « https:// » devient
     un lien vers cette adresse ; l'entrée garde son texte. L'adresse doit
@@ -242,11 +303,13 @@ def _adresse_nue_en_lien(point: str) -> str:
     (« Légifrance »). Aucune adresse inventée."""
     if "](" in point or "://" in point:
         return point
+    if _adresse_en_tete_en_lien(point) != point:
+        return _adresse_en_tete_en_lien(point)
     trouve = _ADRESSE_NUE_RE.search(point)
     if not trouve:
         return point
     texte = point.strip().replace("[", "(").replace("]", ")")
-    return f"[{texte}](https://{trouve.group(1).rstrip('.,;:')})"
+    return f"[{texte}](https://{_hote_en_minuscules(trouve.group(1).rstrip('.,;:'))})"
 
 
 def _titre_de_suite(titre: str) -> str:
@@ -387,6 +450,7 @@ _TAILLES_DU_CORPS = (24, 22, 20, 18, 16)
 _TAILLE_MINIMUM_DU_CORPS = 14
 _TAILLES_DES_SOURCES = (13, 12)
 _INTERLIGNE_DU_TITRE = 1.4
+_CHASSE_SERREE = 0.51
 
 
 def _retirer_prefixe_du_paragraphe(paragraphe: Any) -> bool:
@@ -427,8 +491,10 @@ def _lignes(texte: str, taille: float, chasse: float) -> int:
     return sum(max(1, math.ceil(len(morceau) / par_ligne)) for morceau in texte.split("\n"))
 
 
-def _espace_avant(taille: int) -> int:
-    return round(taille * 2 / 3)
+def _espace_avant(taille: int, serre: bool = False) -> int:
+    # Cinquième vague : au plus petit corps, l'écart entre deux paragraphes
+    # passe des deux tiers au tiers de la taille avant toute « (suite) ».
+    return round(taille / 3) if serre else round(taille * 2 / 3)
 
 
 def _mise_en_page_du_titre(titre: str) -> tuple[int, float, float]:
@@ -481,13 +547,31 @@ def _mise_en_page_de_couverture(titre: str, sous_titre: str | None) -> dict[str,
     }
 
 
-def _hauteur_du_corps_pt(points: list[str], taille: int) -> float:
-    # Un lien « [titre](url) » n'affiche que son titre.
-    return sum(
-        _lignes("  " + re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", point), taille, 0.55)
-        * taille * 1.2 + _espace_avant(taille)
-        for point in points
-    ) + 0.1 * 72
+def _hauteur_du_corps_pt(points: list[str], taille: int, serre: bool = False) -> float:
+    # Un lien « [titre](url) » n'affiche que son titre. Cinquième vague : au
+    # dernier pas avant une « (suite) », la chasse est celle de la police la
+    # plus large mesurée sur les textes de la nuit (DejaVu Sans, 0,51 em ;
+    # Inter 0,47 à 0,49, Arial et Helvetica 0,44) au lieu de 0,55.
+    chasse = _CHASSE_SERREE if serre else 0.55
+    total = 0.1 * 72
+    for point in points:
+        corps = _taille_du_point(point, taille, serre)
+        total += _lignes(
+            "  " + re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", point), corps, chasse
+        ) * corps * 1.2 + _espace_avant(taille, serre)
+    return total
+
+
+_REFERENCE_RE = re.compile(r"^\s*(?:https?://\S+|\[[^\]\n]+\]\(https?://[^\s)]+\))\s*$")
+
+
+def _taille_du_point(point: str, taille: int, serre: bool) -> int:
+    """Cinquième vague : au dernier pas, une ligne qui n'est qu'une adresse
+    (la liste « Sources : » d'une diapositive) passe à 12 pt, la taille
+    admise pour la diapositive des Sources ; le texte reste à 14 pt."""
+    if serre and _REFERENCE_RE.match(point):
+        return min(taille, _TAILLES_DES_SOURCES[-1])
+    return taille
 
 
 def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
@@ -499,25 +583,37 @@ def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
     # Quatrième vague (Camille, Mistral, 08/12) : treize liens et une note
     # tenaient à 12 pt, ils sortaient coupés en « Sources (suite) ». Une liste
     # de références se lit à 12 pt ; elle ne se coupe qu'au-delà.
-    tailles: tuple[int, ...] = (*_TAILLES_DU_CORPS, _TAILLE_MINIMUM_DU_CORPS, *_TAILLES_DES_SOURCES) if _TITRE_SOURCES_RE.match(
-        slide_data["title"]) else _TAILLES_DU_CORPS
-    if tailles == _TAILLES_DU_CORPS and any(_ligne_de_sous_titre(p) for p in slide_data.get("points", [])[1:]):
-        # Quatrième vague (Karim, Kimi) : une partie qui regroupe ses
-        # sous-titres descend à 14 pt avant de se couper (trois « (suite) »
-        # de moins sur 7 parties, rien qui déborde à la planche).
-        tailles = (*_TAILLES_DU_CORPS, _TAILLE_MINIMUM_DU_CORPS)
-    taille_corps = next(
+    # Quatrième vague (Karim, Kimi) : une partie qui regroupe ses sous-titres
+    # descendait à 14 pt avant de se couper. Cinquième vague (Karim, 08/12) :
+    # toute diapositive fait de même, puis resserre l'écart entre ses
+    # paragraphes, avant de naître en « (suite) » (Mistral 10 pour 8, Kimi
+    # 9 pour 8). 14 pt reste le plus petit corps d'une diapositive de
+    # contenu ; seule la liste des Sources descend à 12.
+    tailles: tuple[tuple[int, bool], ...] = (
+        *((taille, False) for taille in (*_TAILLES_DU_CORPS, _TAILLE_MINIMUM_DU_CORPS)),
+        (_TAILLE_MINIMUM_DU_CORPS, True),
+    )
+    if _TITRE_SOURCES_RE.match(slide_data["title"]):
+        tailles = (*tailles, *((taille, True) for taille in _TAILLES_DES_SOURCES))
+    taille_corps, serre = next(
         (
-            taille for taille in tailles
-            if _hauteur_du_corps_pt(slide_data.get("points", []), taille) <= hauteur_corps * 72
+            (taille, serre) for taille, serre in tailles
+            if _hauteur_du_corps_pt(slide_data.get("points", []), taille, serre) <= hauteur_corps * 72
         ),
-        None,
+        (None, True),
     )
     return {
         "taille_titre": taille_titre, "hauteur_titre": hauteur_titre,
         "haut_trait": haut_trait, "haut_corps": haut_corps,
         "hauteur_corps": hauteur_corps, "taille_corps": taille_corps,
+        "espace_avant": _espace_avant(taille_corps or _TAILLE_MINIMUM_DU_CORPS, serre), "serre": serre,
     }
+
+
+def _libelle_d_introduction(point: str) -> bool:
+    """« Sources : », « Décisions du CODIR : », « **Sous 30 jours :** »."""
+    texte = re.sub(r"\*\*|__", "", point).strip()
+    return texte.endswith(":") and len(texte) <= 80 and "://" not in texte
 
 
 def _tenir_dans_les_diapositives(slide_data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -535,6 +631,11 @@ def _tenir_dans_les_diapositives(slide_data: dict[str, Any]) -> list[dict[str, A
     coupes = [rang for rang, point in enumerate(points) if rang and _ligne_de_sous_titre(point)]
     if coupes:
         milieu = min(coupes, key=lambda rang: abs(rang - milieu))
+    # Cinquième vague (Karim, Mistral, 08/12) : « Sources : » restait seul en
+    # bas de la diapositive 4, ses liens sur la 5. Un libellé qui introduit
+    # la suite passe avec ce qu'il introduit.
+    while milieu > 1 and _libelle_d_introduction(points[milieu - 1]):
+        milieu -= 1
     return [
         *_tenir_dans_les_diapositives({**slide_data, "points": points[:milieu]}),
         *_tenir_dans_les_diapositives({
@@ -1035,11 +1136,11 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 p = content_frame.add_paragraph()
 
             # Bullet avec accent
-            _ecrire_texte_formate(p, f"  {point}")
+            _ecrire_texte_formate(p, f"  {point}", adresses_nues=True)
             p.font.name = "Inter"
-            p.font.size = Pt(taille)
+            p.font.size = Pt(_taille_du_point(point, taille, geometrie["serre"]))
             p.font.color.rgb = SYNOPTIA_COLORS["text"]
-            p.space_before = Pt(_espace_avant(taille))
+            p.space_before = Pt(geometrie["espace_avant"])
             p.level = 0
             if _ligne_de_sous_titre(point):
                 # Quatrième vague : le sous-titre d'une partie, en cyan.

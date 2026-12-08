@@ -18,6 +18,7 @@ Compte : le produit compte la couverture et la diapositive Sources (le reçu
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -29,9 +30,9 @@ DONNEES = json.loads((Path(__file__).parent / "data_091_ppt4_quatrieme_vague.jso
 MENTION = "Rédigé avec l’IA de THÉRÈSE"
 
 
-async def _produire(nom: str, dossier: Path) -> list[dict]:
+async def _produire(nom: str, dossier: Path, contenu: str | None = None) -> list[dict]:
     cas = DONNEES[nom]
-    args = {"format": "pptx", "title": cas["titre"], "content": cas["contenu"]}
+    args = {"format": "pptx", "title": cas["titre"], "content": contenu or cas["contenu"]}
     args = reprendre_plan_vu(args, cas["vus"][0], cas["vus"][1:], "")
     resultat = await PptxSkill(output_dir=dossier).execute(
         SkillParams(title=args["title"], content=args["content"]))
@@ -53,12 +54,13 @@ def _sans_corps(diapositives: list[dict]) -> list[str]:
 async def test_kimi_un_titre_de_partie_ne_fait_plus_une_diapositive(tmp_path):
     d = await _produire("karim-kimi", tmp_path)
     assert _sans_corps(d) == []
-    # Huit demandées : couverture et sept parties. Une seule partie, trop
-    # longue même à 14 pt, se coupe en « (suite) » (21 avant).
-    assert len(d) == 9
+    # Huit demandées : couverture et sept parties (21 avant). Cinquième vague :
+    # la partie 3, coupée en « (suite) » à 14 pt, tient à 14 pt resserré
+    # (planche lot-ppt5, rien ne déborde) ; huit pour huit.
+    assert len(d) == 8
     titres = [x["titre"] for x in d]
     assert titres[1] == "1. L’essentiel pour le CODIR"
-    assert titres.count("3. ADEME / France 2030 : cibler les projets industriels (suite)") == 1
+    assert not any(t.endswith("(suite)") for t in titres)
     # Les sous-titres de la partie sont dans son corps, rien n'est perdu.
     assert "Trois messages" in d[1]["corps"][0] and "Décision recommandée" in d[1]["corps"][0]
     assert sum(len(x["liens"]) for x in d) == 17
@@ -66,9 +68,18 @@ async def test_kimi_un_titre_de_partie_ne_fait_plus_une_diapositive(tmp_path):
 
 @pytest.mark.asyncio
 async def test_kimi_la_coupe_tombe_entre_deux_sous_titres(tmp_path):
-    d = await _produire("karim-kimi", tmp_path)
+    # Cinquième vague : la partie 3 de Karim tient désormais sur une
+    # diapositive ; la règle de coupe se vérifie sur une partie deux fois plus
+    # longue (la sienne, sous-titres répétés), qui ne tient pas.
+    cas = DONNEES["karim-kimi"]
+    debut = cas["contenu"].index("# 3. ADEME")
+    fin = cas["contenu"].index("\n---", debut)
+    partie = cas["contenu"][debut:fin]
+    sous_parties = partie.split("\n", 1)[1]
+    contenu = cas["contenu"][:fin] + "\n" + sous_parties.replace("## ", "## Bis : ") + cas["contenu"][fin:]
+    d = await _produire("karim-kimi", tmp_path, contenu)
     suite = next(x for x in d if x["titre"].endswith("(suite)"))
-    assert suite["corps"][0].lstrip().startswith("Pour une PME : comment se positionner")
+    assert re.sub(r"\s+", " ", suite["corps"][0]).lstrip().startswith(("Pour une PME", "Bis : "))
 
 
 @pytest.mark.asyncio
