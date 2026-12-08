@@ -15,10 +15,14 @@ from pathlib import Path
 import pytest
 from app.services.skills import xlsx_generator
 from app.services.skills.base import SkillParams
-from app.services.skills.formules_tableur import valeurs_des_formules, verifier_classeur
+from app.services.skills.formules_tableur import (
+    reparer_classeur,
+    valeurs_des_formules,
+    verifier_classeur,
+)
 from app.services.skills.taux_en_fraction import reecrire_lecteur, reecrire_taux_calcule
 from app.services.skills.xlsx_generator import XlsxSkill
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 TVA_UN_TAUX = """| Article | HT (€) | TVA (%) | TVA (€) | TTC (€) |
 |---|---|---|---|---|
@@ -48,6 +52,15 @@ PARTS = """| Associé | Part (%) | Bénéfice (€) |
 """
 
 # Une comparaison lit le taux sans « /100 » : sens incertain, rien ne change.
+KARIM = """| Poste | Montant (€) | Part du budget (%) |
+|---|---|---|
+| Transport | 8130 | =B2/$B$6*100 |
+| Hébergement | 16260 | =B3/$B$6*100 |
+| Repas | 7810 | =B4/$B$6*100 |
+| Divers | 4000 | =B5/$B$6*100 |
+| Total | =SUM(B2:B5) | =SUM(C2:C5) |
+"""
+
 INCOMPRIS = """| Bien | Prix (€) | Taux (%) | Honoraires (€) |
 |---|---|---|---|
 | T3 | 285000 | 5 | =IF(C2>4,B2*C2/100,0) |
@@ -78,7 +91,7 @@ async def test_tva_a_un_taux(tmp_path: Path) -> None:
 async def test_tva_a_plusieurs_taux_selon_la_ligne(tmp_path: Path) -> None:
     wb, ws = await _classeur(tmp_path, TVA_PLUSIEURS_TAUX)
     assert [ws.cell(row=r, column=3).value for r in (4, 5, 6)] == [0.2, 0.1, 0.055]
-    assert [ws.cell(row=r, column=3).number_format for r in (4, 5, 6)] == ["0%", "0%", "0.0%"]
+    assert [ws.cell(row=r, column=3).number_format for r in (4, 5, 6)] == ["0%", "0%", "0.0 %"]
     assert ws["D6"].value == "=B6*(1+C6)"
     valeurs = valeurs_des_formules(wb)
     assert [valeurs[(ws.title, r, 4)] for r in (4, 5, 6)] == pytest.approx([1200, 165, 42.2])
@@ -97,7 +110,7 @@ async def test_commission_a_5_pour_cent(tmp_path: Path) -> None:
 async def test_part_a_22_5_pour_cent_et_son_total(tmp_path: Path) -> None:
     wb, ws = await _classeur(tmp_path, PARTS)
     assert [ws["B4"].value, ws["B5"].value] == [0.225, 0.775]
-    assert ws["B4"].number_format == "0.0%"
+    assert ws["B4"].number_format == "0.0 %"
     assert ws["C4"].value == "=B4*40000"
     assert ws["B6"].value == "=SUM(B4:B5)"
     valeurs = valeurs_des_formules(wb)
@@ -106,11 +119,16 @@ async def test_part_a_22_5_pour_cent_et_son_total(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_lecture_incomprise_garde_l_ancien_affichage(tmp_path: Path) -> None:
-    _wb, ws = await _classeur(tmp_path, INCOMPRIS)
+async def test_lecture_incomprise_garde_5_sans_signe(tmp_path: Path) -> None:
+    """Retouche du 08/12 : le repli n'affiche plus « 5 % » sur le nombre 5,
+    qui inviterait à taper « 6 % » (0,06). « 5 » sous « Taux (%) » se change
+    en tapant 6."""
+    wb, ws = await _classeur(tmp_path, INCOMPRIS)
     assert ws["C4"].value == 5
-    assert ws["C4"].number_format == '0" %"'
+    assert ws["C4"].number_format == "0"
+    assert "%" not in ws["C5"].number_format
     assert ws["D4"].value == "=IF(C4>4,B4*C4/100,0)"
+    assert valeurs_des_formules(wb)[(ws.title, 4, 4)] == pytest.approx(14250)
 
 
 @pytest.mark.asyncio
@@ -129,8 +147,45 @@ async def test_un_recalcul_qui_bouge_annule_la_conversion(
     monkeypatch.setattr(xlsx_generator, "fractions_des_taux", fausse)
     _wb, ws = await _classeur(tmp_path, COMMISSION)
     assert ws["C4"].value == 5
-    assert ws["C4"].number_format == '0" %"'
+    assert ws["C4"].number_format == "0"
     assert ws["D4"].value == "=C4*B4/100"
+
+
+@pytest.mark.asyncio
+async def test_repli_d_une_part_calculee_garde_sa_decimale_sans_signe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conversion non tentée : `=B4/$B$8*100` affiché 22,4 sans « % »."""
+    monkeypatch.setattr(xlsx_generator, "fractions_des_taux", lambda wb, cibles: None)
+    _wb, ws = await _classeur(tmp_path, KARIM)
+    assert ws["C4"].value == "=B4/$B$8*100"
+    assert {ws.cell(row=r, column=3).number_format for r in range(4, 9)} == {"0.0"}
+
+
+def test_chemin_code_le_signe_ecrit_tombe_sur_un_taux_en_centiemes(tmp_path: Path) -> None:
+    """Classeur écrit par le code du modèle : 5 au format `0" %"` perd son
+    signe écrit ; un vrai pourcentage (0,05 au format `0%`) ne change pas ;
+    aucune valeur ni formule ne bouge."""
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Bien", "Prix", "Taux (%)", "Honoraires", "Vrai taux"])
+    ws.append(["T3", 285000, 5, "=B2*C2/100", 0.05])
+    ws.append(["Studio", 145000, 22.5, "=B3*C3/100", 0.225])
+    ws.append(["Part", 1, "=B3/B2*100", None, None])
+    ws["C2"].number_format = '0" %"'
+    ws["C3"].number_format = '0.0" %"'
+    ws["C4"].number_format = '0.0\\ \\%'
+    ws["E2"].number_format = "0%"
+    ws["E3"].number_format = "0.0%"
+    chemin = tmp_path / "code.xlsx"
+    wb.save(chemin)
+    assert reparer_classeur(chemin) == []
+    ws = load_workbook(chemin).active
+    assert [ws["C2"].value, ws["C3"].value, ws["D2"].value] == [5, 22.5, "=B2*C2/100"]
+    assert [ws["C2"].number_format, ws["C3"].number_format, ws["C4"].number_format] == [
+        "0", "0.0", "0.0"
+    ]
+    assert [ws["E2"].number_format, ws["E3"].number_format] == ["0%", "0.0%"]
 
 
 @pytest.mark.parametrize(
@@ -167,3 +222,21 @@ def test_reecriture_des_lecteurs(formule: str, attendue: str | None) -> None:
 )
 def test_reecriture_des_taux_calcules(formule: str, attendue: str | None) -> None:
     assert reecrire_taux_calcule(formule) == attendue
+
+
+def test_chemin_code_avec_graphique_le_signe_seul_ne_refuse_rien(tmp_path: Path) -> None:
+    """Réenregistrer perdrait le graphique : le signe reste, sans refus."""
+    from openpyxl.chart import BarChart, Reference
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Bien", "Taux (%)"])
+    ws.append(["T3", 5])
+    ws["B2"].number_format = '0" %"'
+    graphique = BarChart()
+    graphique.add_data(Reference(ws, min_col=2, min_row=1, max_row=2), titles_from_data=True)
+    ws.add_chart(graphique, "D2")
+    chemin = tmp_path / "graphique.xlsx"
+    wb.save(chemin)
+    assert reparer_classeur(chemin) == []
+    assert load_workbook(chemin).active["B2"].number_format == '0" %"'

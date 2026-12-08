@@ -1015,7 +1015,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         # le taux devient une vraie fraction et ses lecteurs
                         # perdent leur `/100`, pour qu'une saisie « 6 % »
                         # reste juste. Si une lecture n'est pas comprise, le
-                        # signe reste écrit entre guillemets, sans multiplier.
+                        # nombre reste en centièmes, affiché sans signe « % ».
                         totaux = [
                             ws.cell(row=ligne, column=colonne)
                             for ligne in lignes
@@ -1393,12 +1393,17 @@ def _taux_deja_en_centiemes(entete: Any, cellules: list[Any]) -> bool:
 
 
 def _format_centiemes(cellules: list[Any]) -> str:
-    """« 5 % » pour 5, « 5,5 % » pour 5,5, « 22,5 % » pour 22,456… (formule)."""
+    """« 5 » pour 5, « 5,5 » pour 5,5, « 22,5 » pour 22,456… (formule).
+
+    Repli du taux en centièmes (conversion annulée ou non tentée) : aucun
+    signe « % » sur le nombre 5, qui inviterait à taper « 6 % » (le tableur
+    enregistre 0,06). L'en-tête « (%) » dit l'unité ; on tape 6.
+    """
     decimales = 1 if any(c.data_type == "f" for c in cellules) else 0
     for cell in cellules:
         if _est_nombre(cell.value) and cell.value != round(cell.value):
             decimales = max(decimales, 1 if round(cell.value, 1) == cell.value else 2)
-    return ("0" if decimales == 0 else "0." + "0" * decimales) + '" %"'
+    return "0" if decimales == 0 else "0." + "0" * decimales
 
 
 def _format_pourcentage(cellules: list[Any]) -> str:
@@ -1409,7 +1414,9 @@ def _format_pourcentage(cellules: list[Any]) -> str:
             centiemes = round(cell.value * 100, 6)
             if centiemes != round(centiemes):
                 decimales = max(decimales, 1 if round(centiemes, 1) == centiemes else 2)
-    return "0%" if decimales == 0 else "0." + "0" * decimales + "%"
+    # « 0.0 % » : LibreOffice met l'espace de « 5 % » aussi à « 22,5 % »
+    # (avec « 0.0% », il écrit « 22,5% »). Affichage seul, valeur inchangée.
+    return "0%" if decimales == 0 else "0." + "0" * decimales + " %"
 
 
 def _entete_monetaire(entete: Any) -> bool:
