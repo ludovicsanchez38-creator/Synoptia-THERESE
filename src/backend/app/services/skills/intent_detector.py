@@ -103,6 +103,59 @@ def demande_explicite_de_tableur(message: str) -> bool:
     )
 
 
+# 0.90.2 (lot premiere, Camille) : une demande de création se suffit à
+# elle-même. Une recherche vide faite par précaution ne doit pas clore le tour.
+# Ancrée en tête de message (après une formule de politesse) ; dans le doute, non.
+_OBJET_A_CREER = (
+    r"(?:un|une|le|la|mon|ma|ce|cette|des)\s+(?:(?:nouveau|nouvelle|petit|petite)\s+)?"
+    r"(?:tableur|classeur|tableau|fichier|document|power\s*point|pptx|docx|xlsx|pr[ée]sentation|"
+    r"diaporama|note|compte[- ]rendu|courrier|lettre|rapport)\b"
+)
+# Une gérante écrit rarement à l'impératif sec : « Bonjour, peux-tu me faire
+# un tableau… », « Je voudrais un courrier… », « J'ai besoin d'une note… ».
+_POLITESSE = r"(?:(?:bonjour|bonsoir|salut|coucou|hello|merci|s['’]il te pla[iî]t|stp)\b[\s,!.]*)*"
+_A_L_IMPERATIF = (
+    r"(?:cr[ée]e|g[ée]n[èe]re|fais|produis|pr[ée]pare|r[ée]dige|[ée]labore|construis)"
+    r"(?:[- ](?:moi|nous))?\s+"
+)
+_A_L_INFINITIF = (
+    r"(?:(?:peux|pourrais|veux|voudrais)[- ]tu|tu (?:peux|pourrais|veux)|est-ce que tu (?:peux|pourrais)"
+    r"|merci de|il faudrait)\s+(?:(?:me|nous|bien)\s+|m['’])*"
+    r"(?:cr[ée]er|g[ée]n[ée]rer|faire|produire|pr[ée]parer|r[ée]diger|[ée]laborer|construire)\s+"
+)
+_AU_SUBJONCTIF = (
+    r"(?:je (?:voudrais|veux|souhaite)|j['’]aimerais) que tu\s+(?:(?:me|nous)\s+|m['’])?"
+    r"(?:cr[ée]es|g[ée]n[èe]res|fasses|produises|pr[ée]pares|r[ée]diges|[ée]labores|construises)\s+"
+)
+_EN_BESOIN = (
+    r"(?:(?:je (?:voudrais|veux|souhaite)|j['’]aimerais|il me (?:faut|faudrait))\s+"
+    r"|j['’]ai besoin (?:d['’]|de\s+))"
+)
+_DEMANDE_DE_CREATION = re.compile(
+    r"^\s*" + _POLITESSE
+    + r"(?:" + _A_L_IMPERATIF + r"|" + _A_L_INFINITIF + r"|" + _AU_SUBJONCTIF + r"|" + _EN_BESOIN + r")"
+    + _OBJET_A_CREER,
+    re.IGNORECASE,
+)
+# Lire, retrouver ou résumer une source existante n'est pas créer.
+_DEMANDE_SUR_UNE_SOURCE = re.compile(
+    r"r[ée]sum|synth[èe]se|\bretrouve|\bouvre|\brelis|\blis\b|\breprend|\bque dit"
+    r"|\bà partir d|\bd'apr[èe]s\b|\ben te basant|\ben t'appuyant|\bdepuis (?:mon|ma|le|la|ce|cette)\b",
+    re.IGNORECASE,
+)
+
+
+def demande_explicite_de_creation(message: str) -> bool:
+    """Classeur, document ou présentation à créer, sans fichier source à lire."""
+    if not isinstance(message, str) or _DEMANDE_SUR_UNE_SOURCE.search(message):
+        return False
+    return demande_explicite_de_tableur(message) or (
+        bool(_DEMANDE_DE_CREATION.match(message))
+        and not re.search(r"\b(?:pour plus tard|sans (?:le )?(?:cr[ée]er|g[ée]n[ée]rer))\b",
+                          message, re.IGNORECASE)
+    )
+
+
 def parse_action_syntax(message: str) -> tuple[str | None, str]:
     """
     Parse la syntaxe {{action: skill_id}} dans le message.
