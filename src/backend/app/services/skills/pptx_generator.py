@@ -314,7 +314,11 @@ def _separer_titre(
         sous_titre_italique = len(points) == 1 and _sans_italique(points[0]) != points[0].strip()
         # Quatre lignes au plus sous le titre de la présentation (Synthetic,
         # banc du 07/12 : sous-titre, date, sources, avertissement).
-        couverture = titre_contenu and len(points) <= 4
+        # Quatrième vague, banc du 08/12 (Kimi) : « # Diapositive 1 — Décarbonation… »,
+        # son « ## » et cinq lignes : la couverture du modèle sortait en diapositive 2
+        # sous le même titre. Au-delà de quatre lignes, elle reste la couverture si
+        # tout tient au-dessus de la mention, sans lien.
+        couverture = titre_contenu and (len(points) <= 4 or _tient_en_couverture(titre or premiere["title"], points))
         if premiere["title"] and (
             couverture
             or not points
@@ -335,6 +339,14 @@ def _separer_titre(
                 sous_titre = f"{premiere['title']} - {sous_titre}"
             return _sans_seconde_couverture(titre, sous_titre, slides[1:])
     return titre or "Présentation", None, slides
+
+
+def _tient_en_couverture(titre: str, lignes: list[str]) -> bool:
+    """Huit lignes au plus, aucune adresse, et le tout au-dessus de la mention."""
+    if not titre or len(lignes) > 8 or any("://" in ligne for ligne in lignes):
+        return False
+    mise = _mise_en_page_de_couverture(titre, "\n".join(_sans_italique(ligne) for ligne in lignes))
+    return bool(mise["haut_sous_titre"] + mise["hauteur_sous_titre"] <= 6.5)
 
 
 def _sans_seconde_couverture(

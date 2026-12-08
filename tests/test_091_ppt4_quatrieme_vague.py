@@ -120,3 +120,22 @@ def test_une_vraie_premiere_partie_n_avale_pas_la_couverture():
 
     d = _diapositives_de("# Mon titre\n\n---\n\n## Contexte\n- a\n\n---\n\n## Offre\n- b\n")
     assert [x["title"] for x in d] == ["Mon titre", "Contexte", "Offre"]
+
+
+@pytest.mark.asyncio
+async def test_banc_kimi_la_couverture_du_modele_n_est_pas_doublee(tmp_path):
+    """Entrée exacte (carte du banc du lot, 08/12) : « # Diapositive 1 — Décarbonation… »,
+    son « ## » et cinq lignes sortaient en diapositive 2 sous le titre de la couverture."""
+    d = await _produire("banc-kimi", tmp_path)
+    titres = [x["titre"] for x in d]
+    assert "Décarbonation des PME industrielles en 2026" not in titres
+    assert titres[1] == "Le message clé pour le comité de direction"
+    assert "Objectif" in " ".join(d[0]["corps"])
+    assert _sans_corps(d) == []
+
+
+@pytest.mark.asyncio
+async def test_banc_mistral_huit_diapositives_et_les_sources(tmp_path):
+    d = await _produire("banc-mistral", tmp_path)
+    assert _sans_corps(d) == []
+    assert [x["titre"] for x in d][-1] == "Sources" and len(d) == 9
