@@ -258,6 +258,9 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
     # Lot odoo4 : la phrase de la carte d'Odoo, posée par le moteur à côté des arguments publics.
     if isinstance(arguments.get("_resume_ecran"), str):
         carte["_resume_ecran"] = arguments["_resume_ecran"]
+    # 0.90.2 (Nadia, défaut 4) : l'aperçu du classeur survit au retour dans le fil.
+    if isinstance(arguments.get("_apercu_ecran"), str):
+        carte["_apercu_ecran"] = arguments["_apercu_ecran"]
     if isinstance(carte.get("recherches"), list):
         carte["recherches"] = [
             {cle: valeur for cle, valeur in recherche.items() if not str(cle).startswith("_")}

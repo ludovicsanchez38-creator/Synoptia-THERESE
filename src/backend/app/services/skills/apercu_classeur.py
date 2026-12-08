@@ -1,0 +1,137 @@
+"""Aperçu d'un classeur sur la carte de confirmation (THÉRÈSE 0.90.2).
+
+Campagne Nadia du 08/12, défaut 4 : la carte montrait les arguments du
+modèle (`5`, `=C2*D2/100`) alors que le fichier contenait 0,05 affiché
+« 5 % » et `=C4*D4`. Deux écarts : la conversion des taux en fraction
+(`taux_en_fraction.py`) et les lignes de titre posées au-dessus du tableau.
+
+L'aperçu lit donc le classeur construit en mémoire par le même code que
+l'exécution (`XlsxSkill.construire_classeur`), sans écrire de fichier,
+cellule par cellule : valeurs telles que le tableur les affichera, formules
+telles qu'elles seront écrites. Si la construction échoue, ou si le contenu
+part par la voie du code Python, aucun aperçu : la carte garde le contenu
+écrit par le modèle, jamais une carte cassée.
+"""
+
+from __future__ import annotations
+
+import datetime
+import logging
+import re
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+CLE_APERCU = "_apercu_ecran"
+_LITTERAL = re.compile(r'"([^"]*)"')
+
+
+def _nombre_a_la_francaise(valeur: float, decimales: int, groupes: bool) -> str:
+    texte = f"{valeur:,.{decimales}f}" if groupes else f"{valeur:.{decimales}f}"
+    return texte.replace(",", " ").replace(".", ",")
+
+
+def _decimales(section: str) -> int:
+    partie = section.split(".", 1)
+    return len(re.match(r"0*", partie[1]).group(0)) if len(partie) == 2 else 0  # type: ignore[union-attr]
+
+
+def valeur_affichee(valeur: Any, format_: str | None) -> str:
+    """La cellule telle que le tableur l'affichera (format simple compris)."""
+    if valeur is None:
+        return ""
+    if isinstance(valeur, bool):
+        return "VRAI" if valeur else "FAUX"
+    if isinstance(valeur, (datetime.datetime, datetime.date)):
+        return valeur.strftime("%d/%m/%Y")
+    if isinstance(valeur, str):
+        return valeur
+    if not isinstance(valeur, (int, float)):
+        return str(valeur)
+    section = (format_ or "General").split(";", 1)[0]
+    litteraux = "".join(_LITTERAL.findall(section))
+    nu = _LITTERAL.sub("", section)
+    if nu.strip().lower() == "general" or not re.search(r"[0#]", nu):
+        if float(valeur).is_integer():
+            return str(int(valeur)) + litteraux
+        return str(valeur).replace(".", ",") + litteraux
+    if "%" in nu:
+        texte = _nombre_a_la_francaise(valeur * 100, _decimales(nu.replace("%", "").strip()), False)
+        return f"{texte} %"
+    # Ce qui suit le dernier chiffre du format, espaces compris (`#,##0.00 "€"`).
+    fin = max(section.rfind("0"), section.rfind("#"))
+    suffixe = section[fin + 1:].replace('"', "").replace("\\", "")
+    texte = _nombre_a_la_francaise(float(valeur), _decimales(nu.replace("€", "").strip()), "," in nu)
+    return texte + suffixe
+
+
+def _texte_du_classeur(wb: Any) -> str:
+    blocs: list[str] = []
+    plusieurs = len(wb.worksheets) > 1
+    for feuille in wb.worksheets:
+        lignes: list[str] = []
+        for rangee in feuille.iter_rows():
+            cellules = [valeur_affichee(c.value, c.number_format) for c in rangee]
+            while cellules and cellules[-1] == "":
+                cellules.pop()
+            if cellules:
+                lignes.append(" | ".join(cellules))
+        if lignes:
+            blocs.append((f"Onglet « {feuille.title} » :\n" if plusieurs else "") + "\n".join(lignes))
+    return "\n\n".join(blocs)
+
+
+def _merite_un_apercu(wb: Any) -> bool:
+    """Une formule ou un pourcentage : là seulement le fichier peut différer
+    de ce que le modèle a écrit. Sinon la carte garde son contenu actuel."""
+    for feuille in wb.worksheets:
+        for rangee in feuille.iter_rows():
+            for c in rangee:
+                if isinstance(c.value, str) and c.value.startswith("=") and len(c.value) > 1:
+                    return True
+                if isinstance(c.value, (int, float)) and "%" in (c.number_format or ""):
+                    return True
+    return False
+
+
+def apercu_du_classeur(content: str, title: str | None = None) -> str | None:
+    """Ce que le classeur contiendra, ou None pour garder l'aperçu actuel."""
+    try:
+        from app.services.skills.base import SkillParams
+        from app.services.skills.code_executor import extract_python_code
+        from app.services.skills.registry import get_skills_registry
+        from app.services.skills.xlsx_generator import XlsxSkill
+
+        contenu = (content or "").strip()
+        if not contenu or extract_python_code(contenu):
+            return None
+        registre = get_skills_registry()
+        # Même titre que l'exécution (`_generate_document` puis le registre).
+        titre = (
+            title
+            or registre._extract_title_from_content(contenu)
+            or registre._extract_title(title or contenu[:120])
+        )
+        skill = registre.get("xlsx-pro")
+        if not isinstance(skill, XlsxSkill):
+            skill = XlsxSkill(registre.output_dir)
+        wb = skill.construire_classeur(SkillParams(title=titre, content=contenu))
+        if not _merite_un_apercu(wb):
+            return None
+        return _texte_du_classeur(wb) or None
+    except Exception:  # noqa: BLE001 - jamais de carte cassée : l'aperçu actuel reste
+        logger.debug("Aperçu du classeur impossible, la carte garde le contenu", exc_info=True)
+        return None
+
+
+def poser_apercu_du_classeur(arguments: dict[str, Any]) -> None:
+    """Ajoute l'aperçu aux arguments d'une carte de classeur (clé interne,
+    ignorée à l'exécution)."""
+    if str(arguments.get("format") or "").lower() != "xlsx":
+        return
+    title = arguments.get("title")
+    apercu = apercu_du_classeur(str(arguments.get("content") or ""), title if isinstance(title, str) else None)
+    if apercu:
+        arguments[CLE_APERCU] = apercu
+    else:
+        arguments.pop(CLE_APERCU, None)

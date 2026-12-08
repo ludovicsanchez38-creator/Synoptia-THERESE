@@ -1855,6 +1855,9 @@ def _preparer_tableur_local(
         )
 
     arguments = {"format": "xlsx", "content": tableau}
+    from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+
+    poser_apercu_du_classeur(arguments)
     confirmation_id = register_pending("generate_document", arguments, conversation_id)
     return SlashCommandOutcome(
         "Confirme la création du classeur Excel à partir du tableau précédent."
@@ -4346,6 +4349,9 @@ async def _do_stream_response(
             "_ai_provenance": provenance_ia(config_effective.provider.value, config_effective.model),
             "_provenance_documents": origine_contexte(context),
         }
+        from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+
+        poser_apercu_du_classeur(arguments)
         confirmation_id = register_pending("generate_document", arguments, conversation_id)
         confirmation_tableur = StreamChunk(
             type="confirmation_required", conversation_id=conversation_id, tool_name="generate_document",
@@ -5066,6 +5072,11 @@ async def _executer_outils_et_continuer(
                 contact_carte = await session.get(Contact, pending_arguments["contact_id"])
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
+            if tc.name == "generate_document":
+                # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
+                from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+
+                poser_apercu_du_classeur(pending_arguments)
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
