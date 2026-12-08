@@ -126,7 +126,7 @@ export function CommonToolConfirmationLayer() {
 
   return (
     <div
-      className={`pointer-events-none fixed ${colonne ? '' : 'inset-x-0'} bottom-24 ${Z_LAYER.WIZARD} flex justify-center ${colonne ? '' : 'px-4'}`}
+      className={`pointer-events-none fixed ${colonne ? '' : 'inset-x-0'} bottom-24 ${Z_LAYER.CONFIRMATIONS} flex justify-center ${colonne ? '' : 'px-4'}`}
       style={{
         ...(basDuCalque === null ? {} : { bottom: `${basDuCalque}px` }),
         ...(colonne ? { left: `${colonne.gauche}px`, width: `${colonne.largeur}px` } : {}),

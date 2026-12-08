@@ -38,6 +38,8 @@ export interface PendingConfirmation {
   tour?: number;
   /** Retirée par une demande plus récente : elle ne se confirme plus. */
   retiree?: boolean;
+  /** La carte dont la naissance l'a retirée (absent si le moteur l'a dit seul). */
+  remplaceePar?: string;
 }
 
 let dernierTourEcran = 0;
@@ -114,7 +116,8 @@ export const useToolConfirmationStore = create<ToolConfirmationStore>((set) => (
       return {
         pending: [
           ...state.pending.filter((p) => !remplace(p))
-            .map((p) => (!p.retiree && retiree(p) ? { ...p, retiree: true } : p)),
+            .map((p) => (!p.retiree && retiree(p)
+              ? { ...p, retiree: true, remplaceePar: confirmation.confirmation_id } : p)),
           confirmation,
         ],
       };
@@ -124,9 +127,21 @@ export const useToolConfirmationStore = create<ToolConfirmationStore>((set) => (
       pending: state.pending.map((p) => (p.confirmation_id === confirmationId ? { ...p, retiree: true } : p)),
     })),
   remove: (confirmationId) =>
-    set((state) => ({
-      pending: state.pending.filter((p) => p.confirmation_id !== confirmationId),
-    })),
+    set((state) => {
+      const fil = state.pending.find((p) => p.confirmation_id === confirmationId)?.conversationId;
+      // 0.90.2 (Hélène, défaut 1) : une carte retirée qui restait après la
+      // confirmation de la nouvelle disait encore « confirme la nouvelle
+      // carte ». Elle s'en va quand la carte qui l'a remplacée est tranchée,
+      // ou quand il ne reste plus rien à confirmer dans son fil.
+      const restantes = state.pending.filter((p) => p.confirmation_id !== confirmationId
+        && !(p.retiree && p.remplaceePar === confirmationId));
+      const rienAConfirmer = !restantes.some((p) => p.conversationId === fil && !p.retiree);
+      return {
+        pending: rienAConfirmer
+          ? restantes.filter((p) => !(p.retiree && p.conversationId === fil))
+          : restantes,
+      };
+    }),
   clear: () => set({ pending: [], enCours: {} }),
   // Une mesure identique ne doit pas réveiller les abonnés : le fil se
   // réabonnerait à chaque passage du ResizeObserver.

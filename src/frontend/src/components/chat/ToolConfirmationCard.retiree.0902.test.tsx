@@ -139,4 +139,68 @@ describe('0.90.2 : une nouvelle demande retire les cartes plus anciennes', () =>
     expect(useChatStore.getState().conversations.find((c) => c.id === fil)?.messages ?? []).toEqual([]);
     expect(useToolConfirmationStore.getState().enCours).toEqual({});
   });
+
+  describe('la carte retirée s’en va quand la nouvelle est tranchée (Hélène, défaut 1)', () => {
+    it('confirmer la nouvelle carte fait partir l’ancienne, retirée', async () => {
+      const { add } = useToolConfirmationStore.getState();
+      add({ confirmation_id: 'vendredi', conversationId: fil, tool_name: 'create_task', tour: 1,
+        arguments: { title: 'Envoyer le devis à Martin', due_date: '2026-12-11' } });
+      add({ confirmation_id: 'lundi', conversationId: fil, tool_name: 'create_task', tour: 2,
+        arguments: { title: 'Envoyer le devis à Martin', due_date: '2026-12-14' } });
+      vi.mocked(confirmTool).mockResolvedValue({
+        status: 'executed', tool_name: 'create_task', result: 'Tâche créée : Envoyer le devis à Martin.',
+      } as unknown as Reponse);
+      render(<ToolConfirmationCard />);
+      fireEvent.click(screen.getByRole('button', { name: /Confirmer/ }));
+      await waitFor(() => expect(cartes()).toEqual([]));
+      expect(screen.queryByText(CARTE_REMPLACEE)).toBeNull();
+      expect(screen.queryByTestId('tool-confirmation-retiree')).toBeNull();
+    });
+
+    it('refuser la nouvelle carte fait aussi partir l’ancienne', async () => {
+      const { add } = useToolConfirmationStore.getState();
+      add(mail('ancien', fil, 'mauvais@exemple.fr', 1));
+      add(mail('corrige', fil, 'bon@exemple.fr', 2));
+      vi.mocked(confirmTool).mockResolvedValue({ status: 'cancelled', tool_name: 'send_email' } as unknown as Reponse);
+      render(<ToolConfirmationCard />);
+      fireEvent.click(screen.getByRole('button', { name: /Annuler/ }));
+      await waitFor(() => expect(cartes()).toEqual([]));
+    });
+
+    it('tant que la nouvelle attend, l’ancienne reste ; une carte sœur encore en attente ne la retient pas', async () => {
+      const { add } = useToolConfirmationStore.getState();
+      add(mail('ancien', fil, 'mauvais@exemple.fr', 1));
+      add(mail('b', fil, 'b@exemple.fr', 2));
+      add({ confirmation_id: 'c', conversationId: fil, tool_name: 'create_task', tour: 2,
+        arguments: { title: 'Rappeler' } });
+      expect(cartes()).toEqual([['ancien', true], ['b', false], ['c', false]]);
+      vi.mocked(confirmTool).mockResolvedValue({ status: 'executed', tool_name: 'send_email', result: 'Email envoyé.' } as unknown as Reponse);
+      render(<ToolConfirmationCard />);
+      fireEvent.click(screen.getByRole('button', { name: /Envoyer/ }));
+      // « b » l'a remplacée et vient d'être tranchée : l'ancienne part, « c » attend encore.
+      await waitFor(() => expect(cartes()).toEqual([['c', false]]));
+    });
+
+    it('plus aucune carte à confirmer dans le fil : les retirées partent, celles d’un autre fil restent', () => {
+      const magasin = useToolConfirmationStore.getState();
+      magasin.add(mail('a1', fil, 'a@exemple.fr', 1));
+      magasin.add(mail('a2', fil, 'b@exemple.fr', 2));
+      magasin.add(mail('x1', 'autre-fil', 'c@exemple.fr', 1));
+      magasin.add(mail('x2', 'autre-fil', 'd@exemple.fr', 2));
+      // La carte qui a remplacé « a1 » disparaît sans être tranchée ici
+      // (remplacée à son tour par une carte de dossier, par exemple) : il ne
+      // reste rien à confirmer dans le fil, la retirée s'en va aussi.
+      useToolConfirmationStore.getState().remove('a2');
+      expect(cartes()).toEqual([['x1', true], ['x2', false]]);
+    });
+
+    it('fermer à la main reste possible pendant que la nouvelle attend', () => {
+      const { add } = useToolConfirmationStore.getState();
+      add(mail('ancien', fil, 'mauvais@exemple.fr', 1));
+      add(mail('corrige', fil, 'bon@exemple.fr', 2));
+      render(<ToolConfirmationCard />);
+      fireEvent.click(screen.getByRole('button', { name: /Fermer/ }));
+      expect(cartes()).toEqual([['corrige', false]]);
+    });
+  });
 });

@@ -11,6 +11,13 @@ export const Z_LAYER = {
   DROPDOWN: 'z-20',
   /** Sidebars et panels coulissants */
   SIDEBAR: 'z-30',
+  /**
+   * Cartes de confirmation du chat, posées au-dessus du composeur. 0.90.2
+   * (Bruno) : au niveau WIZARD, elles se dessinaient par-dessus Paramètres et
+   * toute fenêtre modale ; elles restent désormais sous le voile des fenêtres,
+   * au-dessus des volets et des menus.
+   */
+  CONFIRMATIONS: 'z-[35]',
   /** Backdrops des modaux (overlay sombre) */
   BACKDROP: 'z-40',
   /** Modaux principaux (DialogShell, Settings, Email, Calendar, Board, CRM) */
