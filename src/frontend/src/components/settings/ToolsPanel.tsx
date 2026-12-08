@@ -415,9 +415,12 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
     try {
       const updated = await api.startMCPServer(serverId);
       setServers((prev) => prev.map((s) => (s.id === serverId ? updated : s)));
-      await refreshStatus();
     } catch (err) {
       onError(`Erreur: ${err instanceof Error ? err.message : 'Impossible de démarrer le serveur'}`);
+    } finally {
+      // 0.90.2 : en échec, la route répond 500 ; la fiche relit quand même
+      // l'état du moteur pour montrer la phrase et le détail à jour.
+      await refreshStatus();
     }
   }
 
@@ -435,9 +438,10 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
     try {
       const updated = await api.restartMCPServer(serverId);
       setServers((prev) => prev.map((s) => (s.id === serverId ? updated : s)));
-      await refreshStatus();
     } catch (err) {
       onError(`Erreur: ${err instanceof Error ? err.message : 'Impossible de redémarrer le serveur'}`);
+    } finally {
+      await refreshStatus();
     }
   }
 
