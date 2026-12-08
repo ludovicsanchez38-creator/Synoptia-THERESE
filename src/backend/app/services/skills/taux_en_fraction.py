@@ -237,8 +237,8 @@ def _agregat_des_taux(formule: str, feuille: Any, cibles: set[Cle]) -> bool:
     if not m:
         return False
     c1, l1, c2, l2 = range_boundaries(m.group(2).replace("$", ""))
-    for ligne in range(int(l1), int(l2) + 1):  # type: ignore[arg-type]
-        for colonne in range(int(c1), int(c2) + 1):  # type: ignore[arg-type]
+    for ligne in range(int(l1), int(l2) + 1):
+        for colonne in range(int(c1), int(c2) + 1):
             if (feuille.title, ligne, colonne) in cibles:
                 continue
             if feuille.cell(row=ligne, column=colonne).value not in (None, ""):

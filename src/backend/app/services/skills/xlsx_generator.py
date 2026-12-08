@@ -1095,8 +1095,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if _est_nombre(a) and cle in ensemble:
                 a = a / 100
             if _est_nombre(a) and _est_nombre(b):
-                return abs(a - b) <= 1e-9 * max(1.0, abs(a))
-            return a == b and not (a is None and cle in nouvelles)
+                return bool(abs(a - b) <= 1e-9 * max(1.0, abs(a)))
+            return bool(a == b) and not (a is None and cle in nouvelles)
 
         if apres is None or set(avant) != set(apres) or not all(pareil(c) for c in avant):
             logger.info("Taux en centièmes gardés tels quels (%s) : recalcul différent", feuille)
