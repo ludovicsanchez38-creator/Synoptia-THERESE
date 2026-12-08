@@ -168,6 +168,28 @@ def _ligne_de_sous_titre(point: str) -> bool:
     return bool(re.fullmatch(r"\*\*[^*\n]+\*\*", point.strip()))
 
 
+_LIGNE_NUMEROTEE_RE = re.compile(
+    rf"^\s*(?:#{{1,6}}\s+)?(?:\*\*|__)?\s*(?:\d{{1,2}}\s*[.)](?!\d)|{_PREFIXE_DIAPO})", re.IGNORECASE
+)
+
+
+def _ligne_numerotee(ligne: str) -> bool:
+    """« ## 5. France 2030 », « # Diapositive 3 — … », « **2) Offre** »."""
+    return bool(_LIGNE_NUMEROTEE_RE.match(ligne))
+
+
+def _ligne_de_couverture_en_gras(ligne: str) -> bool:
+    """Sixième vague : « **KB Conseil — 8 décembre 2026** », une ligne courte
+    entièrement en gras, sans numéro, qui n'ouvre pas les Sources."""
+    trouve = _TITRE_GRAS_RE.match(ligne.strip())
+    return bool(
+        trouve
+        and len(trouve.group(1)) <= 100
+        and not _ligne_numerotee(ligne)
+        and not _TITRE_SOURCES_RE.match(trouve.group(1))
+    )
+
+
 def _rattacher_les_titres_de_partie(slides: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Quatrième vague (Karim, 08/12) : un titre de partie sans corps ne fait
     plus une diapositive. Kimi écrivait sept parties (« 1. L'essentiel pour le
@@ -232,7 +254,7 @@ def _en_lots(titre: str, points: list[str]) -> list[dict[str, Any]]:
             if "](" not in p else p
             for p in points
         ]
-        points = [_adresse_nue_en_lien(p) for p in points]
+        points = [_adresses_longues_en_site(_adresse_nue_en_lien(p)) for p in points]
     else:
         # Cinquième vague : la liste « Sources : » écrite dans une diapositive
         # de contenu ; une entrée qui est une adresse devient un lien.
@@ -310,6 +332,25 @@ def _adresse_nue_en_lien(point: str) -> str:
         return point
     texte = point.strip().replace("[", "(").replace("]", ")")
     return f"[{texte}](https://{_hote_en_minuscules(trouve.group(1).rstrip('.,;:'))})"
+
+
+_ADRESSE_DANS_UNE_ENTREE_RE = re.compile(r"(?<![(\[])\bhttps?://[^\s<>()\[\]«»\"]*[^\s<>()\[\]«»\".,;:!?']")
+
+
+def _adresses_longues_en_site(entree: str) -> str:
+    """Sixième vague (Karim, Mistral, 08/12) : « Relance des appels… :
+    https://www.ademe.fr/presse/… et https://www.economie.gouv.fr/… » prenait
+    quatre lignes de la diapositive Sources. Dans une entrée qui a du texte,
+    l'adresse en clair s'affiche par son site, et reste un lien vers la page.
+    Une entrée qui n'est qu'une adresse la garde entière."""
+    if _REFERENCE_RE.match(entree):
+        return entree
+    hors_liens = _LIEN_MARKDOWN_RE.sub(lambda m: "\x01" * len(m.group(0)), entree)
+    morceaux, debut = [], 0
+    for trouve in _ADRESSE_DANS_UNE_ENTREE_RE.finditer(hors_liens):
+        morceaux += [entree[debut:trouve.start()], f"[{_hote(trouve.group(0))}]({trouve.group(0)})"]
+        debut = trouve.end()
+    return "".join(morceaux) + entree[debut:]
 
 
 def _titre_de_suite(titre: str) -> str:
@@ -448,7 +489,9 @@ _ECART_TRAIT_CORPS_IN = 0.4
 _TAILLES_DU_TITRE = ((36, 1), (30, 2), (26, 2), (22, 3))
 _TAILLES_DU_CORPS = (24, 22, 20, 18, 16)
 _TAILLE_MINIMUM_DU_CORPS = 14
-_TAILLES_DES_SOURCES = (13, 12)
+# La plus petite taille admise : une ligne qui n'est qu'une adresse, sur une
+# diapositive de contenu (cinquième vague). Jamais sur la diapositive des Sources.
+_TAILLE_D_UNE_ADRESSE = 12
 _INTERLIGNE_DU_TITRE = 1.4
 _CHASSE_SERREE = 0.51
 
@@ -486,8 +529,8 @@ def _liens_du_theme_en_cyan(prs: Any) -> None:
         logger.debug("Thème PowerPoint : couleur des liens non modifiée", exc_info=True)
 
 
-def _lignes(texte: str, taille: float, chasse: float) -> int:
-    par_ligne = max(1, int(_LARGEUR_UTILE_PT / (taille * chasse)))
+def _lignes(texte: str, taille: float, chasse: float, largeur: float = _LARGEUR_UTILE_PT) -> int:
+    par_ligne = max(1, int(largeur / (taille * chasse)))
     return sum(max(1, math.ceil(len(morceau) / par_ligne)) for morceau in texte.split("\n"))
 
 
@@ -547,7 +590,10 @@ def _mise_en_page_de_couverture(titre: str, sous_titre: str | None) -> dict[str,
     }
 
 
-def _hauteur_du_corps_pt(points: list[str], taille: int, serre: bool = False) -> float:
+def _hauteur_du_corps_pt(
+    points: list[str], taille: int, serre: bool = False,
+    largeur: float = _LARGEUR_UTILE_PT, sources: bool = False,
+) -> float:
     # Un lien « [titre](url) » n'affiche que son titre. Cinquième vague : au
     # dernier pas avant une « (suite) », la chasse est celle de la police la
     # plus large mesurée sur les textes de la nuit (DejaVu Sans, 0,51 em ;
@@ -555,9 +601,9 @@ def _hauteur_du_corps_pt(points: list[str], taille: int, serre: bool = False) ->
     chasse = _CHASSE_SERREE if serre else 0.55
     total = 0.1 * 72
     for point in points:
-        corps = _taille_du_point(point, taille, serre)
+        corps = _taille_du_point(point, taille, serre, sources)
         total += _lignes(
-            "  " + re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", point), corps, chasse
+            "  " + re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", point), corps, chasse, largeur
         ) * corps * 1.2 + _espace_avant(taille, serre)
     return total
 
@@ -565,13 +611,30 @@ def _hauteur_du_corps_pt(points: list[str], taille: int, serre: bool = False) ->
 _REFERENCE_RE = re.compile(r"^\s*(?:https?://\S+|\[[^\]\n]+\]\(https?://[^\s)]+\))\s*$")
 
 
-def _taille_du_point(point: str, taille: int, serre: bool) -> int:
+def _taille_du_point(point: str, taille: int, serre: bool, sources: bool = False) -> int:
     """Cinquième vague : au dernier pas, une ligne qui n'est qu'une adresse
-    (la liste « Sources : » d'une diapositive) passe à 12 pt, la taille
-    admise pour la diapositive des Sources ; le texte reste à 14 pt."""
-    if serre and _REFERENCE_RE.match(point):
-        return min(taille, _TAILLES_DES_SOURCES[-1])
+    (la liste « Sources : » d'une diapositive) passe à 12 pt ; le texte reste
+    à 14 pt. Sixième vague : pas sur la diapositive des Sources, qui ne
+    descend plus sous 14 pt (elle passe en deux colonnes)."""
+    if serre and not sources and _REFERENCE_RE.match(point):
+        return min(taille, _TAILLE_D_UNE_ADRESSE)
     return taille
+
+
+_ECART_DES_COLONNES_IN = 0.4
+_LARGEUR_D_UNE_COLONNE_PT = ((11.833 - _ECART_DES_COLONNES_IN) / 2 - 0.2) * 72
+
+
+def _coupe_en_colonnes(points: list[str], taille: int, serre: bool) -> tuple[int, float]:
+    """Rang où commence la seconde colonne, et hauteur de la plus haute."""
+    def hauteur(morceau: list[str]) -> float:
+        return _hauteur_du_corps_pt(morceau, taille, serre, _LARGEUR_D_UNE_COLONNE_PT, True)
+
+    return min(
+        ((rang, max(hauteur(points[:rang]), hauteur(points[rang:]))) for rang in range(1, len(points))),
+        key=lambda essai: (essai[1], abs(essai[0] - len(points) / 2)),
+        default=(len(points), hauteur(points)),
+    )
 
 
 def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
@@ -580,33 +643,40 @@ def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
     hauteur_corps = _HAUTEUR_DIAPO_IN - _MARGE_BAS_IN - haut_corps
     # Seconde vague (Camille, 07/12) : neuf liens et une note tiennent à
     # 14 pt ; la diapositive des sources descend jusque-là avant de se couper.
-    # Quatrième vague (Camille, Mistral, 08/12) : treize liens et une note
-    # tenaient à 12 pt, ils sortaient coupés en « Sources (suite) ». Une liste
-    # de références se lit à 12 pt ; elle ne se coupe qu'au-delà.
     # Quatrième vague (Karim, Kimi) : une partie qui regroupe ses sous-titres
     # descendait à 14 pt avant de se couper. Cinquième vague (Karim, 08/12) :
     # toute diapositive fait de même, puis resserre l'écart entre ses
     # paragraphes, avant de naître en « (suite) » (Mistral 10 pour 8, Kimi
-    # 9 pour 8). 14 pt reste le plus petit corps d'une diapositive de
-    # contenu ; seule la liste des Sources descend à 12.
+    # 9 pour 8). 14 pt reste le plus petit corps d'une diapositive.
+    # Sixième vague (Karim, Mistral, 08/12) : seize sources à 12 pt ne se
+    # lisaient pas en réunion. La diapositive des Sources ne descend plus
+    # sous 14 pt : au-delà, elle passe en deux colonnes, puis se coupe.
+    points = slide_data.get("points", [])
+    sources = bool(_TITRE_SOURCES_RE.match(slide_data["title"]))
     tailles: tuple[tuple[int, bool], ...] = (
         *((taille, False) for taille in (*_TAILLES_DU_CORPS, _TAILLE_MINIMUM_DU_CORPS)),
         (_TAILLE_MINIMUM_DU_CORPS, True),
     )
-    if _TITRE_SOURCES_RE.match(slide_data["title"]):
-        tailles = (*tailles, *((taille, True) for taille in _TAILLES_DES_SOURCES))
     taille_corps, serre = next(
         (
             (taille, serre) for taille, serre in tailles
-            if _hauteur_du_corps_pt(slide_data.get("points", []), taille, serre) <= hauteur_corps * 72
+            if _hauteur_du_corps_pt(points, taille, serre, sources=sources) <= hauteur_corps * 72
         ),
         (None, True),
     )
+    colonnes, coupe = 1, len(points)
+    if taille_corps is None and sources and len(points) > 1:
+        for taille, serre_en_colonnes in tailles[2:]:
+            rang, plus_haute = _coupe_en_colonnes(points, taille, serre_en_colonnes)
+            if plus_haute <= hauteur_corps * 72:
+                taille_corps, serre, colonnes, coupe = taille, serre_en_colonnes, 2, rang
+                break
     return {
         "taille_titre": taille_titre, "hauteur_titre": hauteur_titre,
         "haut_trait": haut_trait, "haut_corps": haut_corps,
         "hauteur_corps": hauteur_corps, "taille_corps": taille_corps,
         "espace_avant": _espace_avant(taille_corps or _TAILLE_MINIMUM_DU_CORPS, serre), "serre": serre,
+        "sources": sources, "colonnes": colonnes, "coupe": coupe,
     }
 
 
@@ -893,6 +963,13 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         # sous-titre, au même titre que dans un contenu découpé en `---`.
         niveaux = [len(m.group(1)) for m in re.finditer(r"^\s*(#{1,3})\s", content, re.M)]
         sous_titre_en_diese = len(niveaux) > 2 and niveaux[:3] == [1, 2, 1]
+        # Sixième vague (Karim, Kimi, 08/12) : « # Décarbonation… » puis
+        # « **KB Conseil — 8 décembre 2026** » et deux lignes, sans `---`, les
+        # diapositives en « ## N. … » : la ligne en gras devenait la
+        # diapositive 2. Quand les diapositives s'écrivent en « # », une ligne
+        # courte en gras posée sous le titre de couverture en est le sous-titre.
+        diapositives_en_diese = len(niveaux) > 1
+        titre_numerote = False
 
         for block in blocks:
             block = block.strip()
@@ -919,7 +996,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 if line.startswith("> "):
                     line = line[2:].strip()
                 if titre_lu is not None and title and not points and not slides and (
-                        len(blocks) > 1 or sous_titre_en_diese):
+                        len(blocks) > 1 or sous_titre_en_diese
+                        or (diapositives_en_diese and 1 <= niveau_du_titre <= 2
+                            and _ligne_de_couverture_en_gras(line))):
                     # Synthetic (essai du 07/12) : « # Titre » puis « ## Sous-titre »
                     # dans le premier bloc d'un contenu découpé en `---` : le
                     # sous-titre de la couverture, pas une diapositive de plus.
@@ -946,6 +1025,25 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                     and _plus_profond(line, niveau_de_partie)
                 ):
                     points.append(f"**{titre_lu}**")
+                elif (
+                    titre_lu is not None
+                    and title
+                    and points
+                    and titre_numerote
+                    and niveau_du_titre >= 1
+                    and _plus_profond(line, niveau_du_titre)
+                    and not _ligne_numerotee(line)
+                    and not _TITRE_SOURCES_RE.match(titre_lu)
+                ):
+                    # Sixième vague (Karim, Kimi, 08/12) : « ## 5. France 2030 »,
+                    # une ligne, puis « Dossier à préparer sans attendre » et
+                    # « Vérifications préalables », sous-titres sans numéro :
+                    # deux diapositives de plus (11 pour 8). Les mêmes
+                    # sous-titres placés en tête de la diapositive 4 restaient
+                    # dans son corps. Sous un titre numéroté, un sous-titre plus
+                    # profond et sans numéro reste dans le corps, où qu'il soit.
+                    points.append(f"**{titre_lu}**")
+                    niveau_de_partie = niveau_du_titre
                 elif titre_lu is not None:
                     if title or points:
                         slides.extend(_avec_niveau(
@@ -954,6 +1052,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                         points = []
                     title = titre_lu
                     niveau_du_titre = _niveau_de_titre(line)
+                    titre_numerote = _ligne_numerotee(line)
                     niveau_de_partie = None
                 # Points
                 elif line.startswith('- ') or line.startswith('* '):
@@ -1120,32 +1219,45 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         # Points (0.91 : taille calculée pour tenir dans la boîte. Pas de
         # consigne d'ajustement automatique : LibreOffice la rejoue en plus
         # et réduit le texte bien au-delà du nécessaire, vu au rendu.)
-        content_box = slide.shapes.add_textbox(
-            Inches(0.75), Inches(geometrie["haut_corps"]), Inches(11.833),
-            Inches(geometrie["hauteur_corps"]),
-        )
-        content_frame = content_box.text_frame
-        content_frame.word_wrap = True
-        content_frame.auto_size = MSO_AUTO_SIZE.NONE
         taille = geometrie["taille_corps"] or _TAILLE_MINIMUM_DU_CORPS
+        points = slide_data.get("points", [])
+        # Sixième vague : la diapositive des Sources trop longue pour 14 pt
+        # passe en deux colonnes plutôt qu'en corps minuscule.
+        if geometrie["colonnes"] == 2:
+            largeur = (11.833 - _ECART_DES_COLONNES_IN) / 2
+            colonnes = [
+                (0.75, points[:geometrie["coupe"]]),
+                (0.75 + largeur + _ECART_DES_COLONNES_IN, points[geometrie["coupe"]:]),
+            ]
+        else:
+            largeur, colonnes = 11.833, [(0.75, points)]
 
-        for i, point in enumerate(slide_data.get("points", [])):
-            if i == 0:
-                p = content_frame.paragraphs[0]
-            else:
-                p = content_frame.add_paragraph()
+        for gauche, morceau in colonnes:
+            content_box = slide.shapes.add_textbox(
+                Inches(gauche), Inches(geometrie["haut_corps"]), Inches(largeur),
+                Inches(geometrie["hauteur_corps"]),
+            )
+            content_frame = content_box.text_frame
+            content_frame.word_wrap = True
+            content_frame.auto_size = MSO_AUTO_SIZE.NONE
 
-            # Bullet avec accent
-            _ecrire_texte_formate(p, f"  {point}", adresses_nues=True)
-            p.font.name = "Inter"
-            p.font.size = Pt(_taille_du_point(point, taille, geometrie["serre"]))
-            p.font.color.rgb = SYNOPTIA_COLORS["text"]
-            p.space_before = Pt(geometrie["espace_avant"])
-            p.level = 0
-            if _ligne_de_sous_titre(point):
-                # Quatrième vague : le sous-titre d'une partie, en cyan.
-                for run in p.runs:
-                    run.font.color.rgb = SYNOPTIA_COLORS["accent_cyan"]
+            for i, point in enumerate(morceau):
+                if i == 0:
+                    p = content_frame.paragraphs[0]
+                else:
+                    p = content_frame.add_paragraph()
+
+                # Bullet avec accent
+                _ecrire_texte_formate(p, f"  {point}", adresses_nues=True)
+                p.font.name = "Inter"
+                p.font.size = Pt(_taille_du_point(point, taille, geometrie["serre"], geometrie["sources"]))
+                p.font.color.rgb = SYNOPTIA_COLORS["text"]
+                p.space_before = Pt(geometrie["espace_avant"])
+                p.level = 0
+                if _ligne_de_sous_titre(point):
+                    # Quatrième vague : le sous-titre d'une partie, en cyan.
+                    for run in p.runs:
+                        run.font.color.rgb = SYNOPTIA_COLORS["accent_cyan"]
 
     def _set_background(self, slide, color: RGBColor) -> None:
         """Définit la couleur de fond d'une slide."""
@@ -1266,7 +1378,12 @@ _MARQUE_SOURCES = "\x00sources\x00"
 def _sources_vues(textes: list[str]) -> list[str]:
     """Puces « [titre](url) » des liens que l'utilisateur a vus, dans l'ordre,
     sans doublon. Seuls les textes montrés comptent : aucune source inventée."""
-    puces: list[str] = []
+    return [f"[{titre}]({url})" for titre, url in _liens_vus(textes)][:_SOURCES_PAR_DIAPOSITIVE_MAX]
+
+
+def _liens_vus(textes: list[str]) -> list[tuple[str, str]]:
+    """(titre, adresse) de tous les liens montrés, dans l'ordre, sans doublon."""
+    liens: list[tuple[str, str]] = []
     vues: set[str] = set()
     for texte in textes:
         if not texte:
@@ -1281,8 +1398,89 @@ def _sources_vues(textes: list[str]) -> list[str]:
         for _, titre, url in sorted(trouvailles):
             if url not in vues:
                 vues.add(url)
-                puces.append(f"[{titre}]({url})")
-    return puces[:_SOURCES_PAR_DIAPOSITIVE_MAX]
+                liens.append((titre, url))
+    return liens
+
+
+def _hote(url: str) -> str:
+    return re.sub(r"^https?://", "", url).split("/")[0].lower().removeprefix("www.")
+
+
+def _mots_sans_accents(texte: str) -> set[str]:
+    import unicodedata
+
+    plat = unicodedata.normalize("NFKD", texte).encode("ascii", "ignore").decode().lower()
+    return {mot for mot in re.findall(r"[a-z0-9]{3,}", plat)}
+
+
+_DOMAINE_EN_CLAIR_RE = re.compile(
+    rf"(?<![\w./\[(-])(?:www\.)?(?P<hote>(?:[a-z0-9-]+\.)+{_TLD})(?![\w-]|\.[a-z]|/|\]\()", re.IGNORECASE
+)
+
+
+def _domaines_en_liens(ligne: str, liens: list[tuple[str, str]]) -> str:
+    """Sixième vague (Karim, Mistral, 08/12) : « … (ADEME) — agirpourlatransition.ademe.fr »
+    citait sa source sans lien, et le moteur ajoutait une diapositive Sources de
+    plus. Un domaine écrit en clair devient un lien vers la page montrée de ce
+    site ; s'il y en a plusieurs, celle dont l'adresse partage le plus de mots
+    avec la ligne, et seulement si elle est la seule dans ce cas. Aucune adresse
+    inventée : un domaine sans page montrée reste du texte."""
+    if "://" in ligne and not _LIEN_MARKDOWN_RE.search(ligne):
+        return ligne
+    hors_liens = _LIEN_MARKDOWN_RE.sub(lambda m: "\x01" * len(m.group(0)), ligne)
+    morceaux, debut = [], 0
+    for trouve in _DOMAINE_EN_CLAIR_RE.finditer(hors_liens):
+        hote = trouve.group("hote").lower().removeprefix("www.")
+        candidats = [url for _, url in liens if _hote(url) == hote]
+        if len(candidats) > 1:
+            mots = _mots_sans_accents(ligne)
+            scores = [len(mots & _mots_sans_accents(url.split("/", 3)[-1])) for url in candidats]
+            meilleur = max(scores)
+            candidats = [url for url, score in zip(candidats, scores, strict=True) if score == meilleur]
+            if meilleur == 0:
+                candidats = []
+        if len(candidats) != 1:
+            continue
+        morceaux.append(ligne[debut:trouve.start()])
+        morceaux.append(f"[{trouve.group(0)}]({candidats[0]})")
+        debut = trouve.end()
+    return "".join(morceaux) + ligne[debut:] if morceaux else ligne
+
+
+def _sources_deja_sur_les_diapositives(lignes: list[str], liens: list[tuple[str, str]]) -> bool:
+    """Le plan cite-t-il déjà ses sources, cliquables, sur les diapositives ?
+    Au moins une adresse dans le corps, et chaque page montrée que le corps
+    cite (par son adresse ou par son site) y est un lien."""
+    corps = "\n".join(lignes)
+    if not re.search(r"https?://", corps):
+        return False
+    adresses_liees = {url.rstrip(".") for url in (*(u for _, u in _LIEN_MARKDOWN_RE.findall(corps)),
+                                                    *_URL_NUE_RE.findall(corps))}
+    hors_liens = _URL_NUE_RE.sub(" ", _LIEN_MARKDOWN_RE.sub(" ", corps))
+    for _, url in liens:
+        if url in adresses_liees:
+            continue
+        if any(m.group("hote").lower().removeprefix("www.") == _hote(url)
+               for m in _DOMAINE_EN_CLAIR_RE.finditer(hors_liens)):
+            return False
+    return True
+
+
+_SOURCES_EN_FIN_RE = re.compile(
+    r"\b(?:sources?|liens)\b[^\n]{0,120}?\b(?:en|à la) fin (?:de|du) (?:la |du )?"
+    r"(?:deck|présentation|document|diaporama|support|fichier)",
+    re.IGNORECASE,
+)
+
+
+def _sources_annoncees_ou_ecrites(contenu: str, textes_vus: list[str]) -> bool:
+    """La diapositive Sources est demandée par le plan : une ligne « Sources : »
+    écrite dans le plan (lot ppt, cas des vaches au Brésil), ou des sources
+    annoncées « en fin de deck » par le modèle (Karim, Mistral, quatrième
+    vague). Elle reste ajoutée, même si le plan cite aussi des liens."""
+    if any(_LIGNE_SOURCES_RE.match(ligne) for ligne in contenu.split("\n")):
+        return True
+    return any(_SOURCES_EN_FIN_RE.search(texte or "") for texte in (contenu, *textes_vus))
 
 
 def _avec_sources_vues(contenu: str, textes_vus: list[str]) -> str:
@@ -1314,6 +1512,23 @@ def _avec_sources_vues(contenu: str, textes_vus: list[str]) -> str:
                 gardees.append(ligne.strip() if ligne.lstrip().startswith(("- ", "* ")) else f"- {ligne.strip()}")
         elif not _LIGNE_SOURCES_RE.match(ligne):
             lignes.append(ligne)
+    if _MARQUE_SOURCES not in lignes and not _sources_annoncees_ou_ecrites(contenu, textes_vus):
+        # Sixième vague (Karim, Mistral, 08/12) : 9 pour 8, la neuvième étant
+        # la diapositive Sources ajoutée ici alors que le modèle avait mis ses
+        # liens sur chaque diapositive. Sans diapositive Sources dans le plan,
+        # le moteur n'en ajoute plus quand le plan cite déjà ses sources,
+        # cliquables, là où il s'en sert ; un site cité en clair devient un
+        # lien vers la page montrée. Sans aucune adresse dans le plan (cas des
+        # vaches au Brésil), la diapositive des liens vus reste ajoutée, de
+        # même quand elle est écrite ou annoncée (`_sources_annoncees_ou_ecrites`).
+        liens = _liens_vus(textes_vus)
+        couverture_passee, avec_liens = 0, []
+        for ligne in contenu.rstrip().split("\n"):
+            if ligne.lstrip().startswith("#") or re.fullmatch(r"\s*-{3,}\s*", ligne):
+                couverture_passee += 1
+            avec_liens.append(_domaines_en_liens(ligne, liens) if couverture_passee >= 2 else ligne)
+        if _sources_deja_sur_les_diapositives(avec_liens, liens):
+            return "\n".join(avec_liens)
     while lignes and (not lignes[-1].strip() or re.fullmatch(r"\s*-{3,}\s*", lignes[-1])):
         lignes.pop()
     puces = "\n".join([*(f"- {source}" for source in sources), *gardees])
