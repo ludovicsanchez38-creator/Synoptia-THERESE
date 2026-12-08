@@ -16,7 +16,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from '../ui/Button';
 import { SlashCommandsMenu, detectSlashCommand, type SlashCommand } from './SlashCommandsMenu';
-import { demandeLocale } from '../../lib/premiersGestes';
+import { DEMANDE_LIEU, demandeLocale } from '../../lib/premiersGestes';
 import { handleClientActionChunk, runNavigationAction } from '../../lib/clientActions';
 import { ActionChips } from './ActionChips';
 import { InlineDropZone, FileChip } from '../files/DropZone';
@@ -317,7 +317,9 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const dernierMessage = currentConversation()?.messages.at(-1);
   const dossierÀNommer = dernierMessage?.gesteLocal
     && dernierMessage.content.endsWith('Quel nom veux-tu donner au dossier ?');
-  const envoiLocal = attachedFiles.length === 0 && !pendingSkillId && demandeLocale(input, dossierÀNommer);
+  const dossierÀPlacer = dernierMessage?.gesteLocal && dernierMessage.content === DEMANDE_LIEU;
+  const envoiLocal = attachedFiles.length === 0 && !pendingSkillId
+    && demandeLocale(input, dossierÀNommer, dossierÀPlacer);
   const montrerAbsenceDeModele = modelUnavailable && !envoiLocal
     && (Boolean(input.trim()) || !dernierMessage?.gesteLocal);
   // B-1174 : même règle que la bulle (B-1156) : Ollama Cloud part chez ollama.com.
