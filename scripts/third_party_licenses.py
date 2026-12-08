@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCKS = ['package-lock.json', 'src/frontend/package-lock.json', 'src/frontend/src-tauri/Cargo.lock', 'uv.lock', 'licenses/native-components.lock.json', 'licenses/overrides.json', 'licenses/runtime-wheels.lock.json', 'licenses/attribution-sources.json', 'licenses/system-libraries.lock.json', 'licenses/cpython-components.lock.json']
 INVENTORY = 'licenses/inventory.json'
 OUTPUT = 'THIRD_PARTY_LICENSES'
+CODE_REPRIS = 'licenses/code-repris.json'
 SOURCE_AVAILABILITY = "Sources correspondantes : pièce jointe THERESE-sources-copyleft.tar.gz de la release de la même version, https://github.com/ludovicsanchez38-creator/Synoptia-THERESE/releases. Disponibilité : pendant toute la distribution des binaires, au minimum trois ans après leur dernière distribution et aussi longtemps qu'un support ou des pièces de rechange sont proposés pour cette version (engagement conservateur GPL-3.0, §6b ; fourniture par téléchargement simultané selon §6d)."
 
 
@@ -544,6 +545,29 @@ def render(rows, fingerprint, attribution_sources=(), root=ROOT):
     return '\n'.join(parts) + '\n'
 
 
+def render_code_repris(root=ROOT):
+    """Portions recopiées à la main dans nos sources, hors verrous, avec leur avis d'origine.
+
+    Chaque fichier cité doit exister et porter l'avis (espaces normalisés),
+    sinon generate et check échouent.
+    """
+    path = root / CODE_REPRIS
+    if not path.exists():
+        return ''
+    lines = ['=' * 72, 'Portions de code reprises',
+             'Code tiers recopié dans les sources de THÉRÈSE, hors des verrous ; avis d’origine reproduit tel quel.', '']
+    for portion in json.loads(path.read_text(encoding='utf-8'))['portions']:
+        fichier = root / portion['fichier']
+        if not fichier.is_file():
+            raise ValueError('Code repris : fichier absent : ' + portion['fichier'])
+        if ' '.join(portion['avis'].split()) not in ' '.join(fichier.read_text(encoding='utf-8').split()):
+            raise ValueError('Code repris : avis absent du fichier : ' + portion['fichier'])
+        lines += [f"{portion['projet']} ({portion['auteur']}, {portion['annee']})",
+                  'Licence : ' + portion['licence'], 'Source : ' + portion['source'],
+                  'Fichier chez THÉRÈSE : ' + portion['fichier'], '', portion['avis'].rstrip('\n'), '']
+    return '\n'.join(lines) + '\n'
+
+
 def check_output(path, expected):
     if not path.is_file() or path.read_bytes() != expected.encode('utf-8'):
         raise ValueError(f'{path.name} absent ou périmé ; lancer python scripts/third_party_licenses.py generate')
@@ -609,6 +633,8 @@ def main():
     import nsis_installer
     if (root / nsis_installer.CATALOG).exists():
         expected += '\n' + nsis_installer.render_notices(root)
+    if code_repris := render_code_repris(root):
+        expected += '\n' + code_repris
     if args.command == 'check':
         check_output(root / OUTPUT, expected)
     else:
