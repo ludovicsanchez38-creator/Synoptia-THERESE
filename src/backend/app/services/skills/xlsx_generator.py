@@ -198,7 +198,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 ws.title = nom
             else:
                 ws = wb.create_sheet(nom)
-            poses.extend(self._ecrire_feuille(ws, groupe, params.title))
+            titre = _titre_du_classeur(groupe[0], params.title) if index == 0 else None
+            poses.extend(self._ecrire_feuille(ws, groupe, params.title, titre=titre))
 
         self._recaler_formules(wb, poses)
         self._nommer_l_onglet_des_donnees(wb, poses)
@@ -332,6 +333,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         tables: list[dict[str, Any]] = []
         titre = "Données"
+        de_section = False  # le titre vient d'un intertitre « ## »
+        titre_document = ""  # le « # » écrit par le modèle avant son premier tableau
         onglet_ouvert = False  # un tableau a déjà été posé dans l'onglet
         dans_tableau = False
         ecart = False
@@ -346,6 +349,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 "formulas": {},
                 "_suite": suite,
                 "_ecart": avec_ecart,
+                "_de_section": de_section,
                 "_styles_entete": styles,
                 "_styles": [],
             }
@@ -353,8 +357,12 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             return table
 
         for i, ligne in enumerate(lignes):
+            if ligne.startswith("# ") and not tables and not titre_document:
+                titre_document = ligne[2:].strip()
+                continue
             if ligne.startswith("## "):
                 titre = ligne[3:].strip() or "Données"
+                de_section = True
                 onglet_ouvert = False
                 dans_tableau = False
                 ecart = False
@@ -407,6 +415,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         for table in tables:
             table.pop("_derniere_brute", None)
+        if tables and titre_document:
+            tables[0]["_titre_document"] = titre_document
         return tables
 
     @staticmethod
@@ -445,7 +455,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._ecrire_feuille(ws, [data], title)
 
     def _ecrire_feuille(
-        self, ws: Any, tables: list[dict[str, Any]], title: str
+        self, ws: Any, tables: list[dict[str, Any]], title: str, *, titre: str | None = None
     ) -> list["_Pose"]:
         """
         Pose les tableaux d'un onglet avec le style Synoptia.
@@ -459,6 +469,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             ws: Worksheet
             tables: tableaux de l'onglet, dans l'ordre
             title: Titre du document
+            titre: titre à poser en ligne 1 à la place de celui du premier tableau
         """
         # Styles
         header_fill = PatternFill(start_color=SYNOPTIA_COLORS["header_bg"],
@@ -494,7 +505,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         # B-825 : sans en-tête, len([]) donnait end_column=0 (fusion invalide).
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=largeur)
         title_cell = ws.cell(row=1, column=1)
-        title_cell.value = tables[0].get("title", title) if tables else title
+        title_cell.value = titre or (tables[0].get("title", title) if tables else title)
         title_cell.font = Font(name="Outfit", size=16, bold=True,
                               color=SYNOPTIA_COLORS["header_bg"])
         title_cell.alignment = center_align
@@ -1109,6 +1120,22 @@ def _date_a_la_francaise(texte: str) -> datetime.datetime | None:
         return datetime.datetime(annee, mois, jour)
     except ValueError:
         return None
+
+
+def _titre_du_classeur(premier: dict[str, Any], titre_demande: str) -> str | None:
+    """Le titre de la ligne 1 du premier onglet, ou None pour garder l'actuel.
+
+    Bruno, 08/12 : « # Inventaire des postes informatiques - Hydrosud »
+    devenait « Données » en A1 (le nom d'onglet par défaut, posé comme titre
+    depuis le 30/08, « Tableau » avant). Seul ce titre par défaut, que
+    personne n'a écrit, est remplacé : par le « # » du modèle, sinon par le
+    titre de l'appel. Un intertitre « ## » du premier tableau reste en A1.
+    """
+    if premier.get("_json") or premier.get("_de_section"):
+        return None
+    if premier.get("_titre_document"):
+        return str(premier["_titre_document"])
+    return titre_demande.strip() or None
 
 
 def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
