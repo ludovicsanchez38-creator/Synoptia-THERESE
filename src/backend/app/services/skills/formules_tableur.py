@@ -923,6 +923,27 @@ def _a_des_objets_graphiques(chemin: Path) -> bool:
         return True
 
 
+def valeurs_des_formules(classeur: Any) -> dict[tuple[str, int, int], Any]:
+    """Valeur calculée de chaque formule d'un classeur ouvert : le nombre
+    ou le texte, le code d'erreur, ou None si l'évaluateur ne sait pas."""
+    evaluateur = _Evaluateur(classeur)
+    valeurs: dict[tuple[str, int, int], Any] = {}
+    for feuille in classeur.worksheets:
+        for ligne in feuille.iter_rows():
+            for cellule in ligne:
+                valeur = cellule.value
+                if not (isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1):
+                    continue
+                cle = (feuille.title, cellule.row, cellule.column)
+                try:
+                    valeurs[cle] = evaluateur.cellule(feuille, cellule.row, cellule.column)
+                except _ErreurExcel as erreur:
+                    valeurs[cle] = f"erreur {erreur.code}"
+                except Exception:  # noqa: BLE001 - non évaluable
+                    valeurs[cle] = None
+    return valeurs
+
+
 def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
     """Erreurs du classeur, en français, une par formule fautive.
 

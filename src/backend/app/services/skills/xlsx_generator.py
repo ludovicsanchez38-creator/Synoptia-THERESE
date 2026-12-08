@@ -28,8 +28,10 @@ from app.services.skills.formules_tableur import (
     references_de,
     reparer_classeur,
     traduire_formule,
+    valeurs_des_formules,
     verifier_classeur,
 )
+from app.services.skills.taux_en_fraction import format_du_taux, fractions_des_taux
 from openpyxl import Workbook
 from openpyxl.styles import (
     Alignment,
@@ -1009,9 +1011,23 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         # Nadia, Karim (cinquième vague) : « 5 » sous « Taux
                         # (%) », `=B4/$B$8*100` sous « Part (%) ». Les calculs
                         # divisent déjà par 100 (`=G4*H4/100`) : un format
-                        # pourcentage afficherait 500 %. Le signe est écrit
-                        # entre guillemets, sans multiplier : aucune valeur ni
-                        # formule ne change.
+                        # pourcentage afficherait 500 %. 0.90.2 (Ludo, 08/12) :
+                        # le taux devient une vraie fraction et ses lecteurs
+                        # perdent leur `/100`, pour qu'une saisie « 6 % »
+                        # reste juste. Si une lecture n'est pas comprise, le
+                        # signe reste écrit entre guillemets, sans multiplier.
+                        totaux = [
+                            ws.cell(row=ligne, column=colonne)
+                            for ligne in lignes
+                            if _ligne_de_total(ws, ligne)
+                        ]
+                        totaux = [
+                            c for c in totaux
+                            if c.number_format in _FORMATS_NEUTRES
+                            and (c.data_type == "f" or _est_nombre(c.value))
+                        ]
+                        if self._taux_en_fraction(wb, feuille, donnees + totaux):
+                            continue
                         format_ = _format_centiemes(donnees)
                         for ligne in lignes:
                             cell = ws.cell(row=ligne, column=colonne)
@@ -1043,6 +1059,63 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         and _libelle_de_taux(ws.cell(row=ligne, column=colonne - 1).value)
                     ):
                         cell.number_format = _format_pourcentage([cell])
+
+    @staticmethod
+    def _taux_en_fraction(wb: Any, feuille: str, cellules: list[Any]) -> bool:
+        """5 sous « Taux (%) » devient 0,05 au format pourcentage.
+
+        Les formules qui lisent ces taux perdent leur `/100`. La garde :
+        chaque formule du classeur est calculée avant et après ; tout
+        résultat qui bouge (hors les taux eux-mêmes, divisés par 100)
+        annule la conversion. Rend False quand rien n'a changé.
+        """
+        cibles = [(feuille, c.row, c.column) for c in cellules]
+        nouvelles = fractions_des_taux(wb, cibles)
+        if not nouvelles:
+            return False
+        try:
+            avant = valeurs_des_formules(wb)
+        except Exception:  # noqa: BLE001 - sans preuve, on ne convertit pas
+            return False
+        anciennes = {
+            cle: (wb[cle[0]].cell(row=cle[1], column=cle[2]).value,
+                  wb[cle[0]].cell(row=cle[1], column=cle[2]).number_format)
+            for cle in set(nouvelles) | set(cibles)
+        }
+        for (nom, ligne, colonne), valeur in nouvelles.items():
+            wb[nom].cell(row=ligne, column=colonne).value = valeur
+        try:
+            apres = valeurs_des_formules(wb)
+        except Exception:  # noqa: BLE001
+            apres = None
+        ensemble = set(cibles)
+
+        def pareil(cle: tuple[str, int, int]) -> bool:
+            a, b = avant.get(cle), apres.get(cle) if apres is not None else None
+            if _est_nombre(a) and cle in ensemble:
+                a = a / 100
+            if _est_nombre(a) and _est_nombre(b):
+                return bool(abs(a - b) <= 1e-9 * max(1.0, abs(a)))
+            return bool(a == b) and not (a is None and cle in nouvelles)
+
+        if apres is None or set(avant) != set(apres) or not all(pareil(c) for c in avant):
+            logger.info("Taux en centièmes gardés tels quels (%s) : recalcul différent", feuille)
+            for (nom, ligne, colonne), (valeur, format_) in anciennes.items():
+                cell = wb[nom].cell(row=ligne, column=colonne)
+                cell.value = valeur
+                cell.number_format = format_
+            return False
+        decimales = 1 if any(c.data_type == "f" for c in cellules) else 0
+        for cell in cellules:
+            if _est_nombre(cell.value):
+                centiemes = round(cell.value * 100, 6)
+                if centiemes != round(centiemes):
+                    decimales = max(decimales, 1 if round(centiemes, 1) == centiemes else 2)
+        for cell in cellules:
+            cell.number_format = format_du_taux(
+                cell.value if cell.data_type != "f" else None, decimales
+            )
+        return True
 
     def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
         """Répare (chemin code) puis vérifie le classeur avant l'annonce."""
@@ -1350,6 +1423,10 @@ def _entete_monetaire(entete: Any) -> bool:
     if re.search(r"\btaux\b|\bjours?\b|\bdates?\b|quantit|\bnombre\b", texte, re.IGNORECASE):
         return False
     if "%" in texte and not re.search(r"\bTVA\b", texte, re.IGNORECASE):
+        return False
+    # 0.90.2 : « TVA (%) » annonce un taux (20), pas des euros ; « TVA 20 % »
+    # reste une colonne de montants.
+    if re.search(r"\(\s*%\s*\)", texte):
         return False
     return bool(re.search(
         r"\b(HT|TTC|TVA|montants?|prix|co[uû]ts?|honoraires|CA)\b", texte, re.IGNORECASE
