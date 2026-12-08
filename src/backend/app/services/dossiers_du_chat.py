@@ -224,7 +224,8 @@ _DEMANDE_DOSSIER = re.compile(
 _AVANT_LE_NOM = re.compile(
     r"^(?:(?:(?:au\s+nom\s+|pour\s+|de\s+)l['’]|(?:au\s+nom\s+)?d['’])\s*"
     r"|(?:appel[ée]e?|nomm[ée]e?|intitul[ée]e?|qui\s+s['’]appelle"
-    r"|au\s+nom\s+(?:de(?:\s+la)?|du|des)|pour(?:\s+(?:le|la|les))?|de(?:\s+la)?|du|des)\s+)",
+    r"|au\s+nom\s+(?:de(?:\s+la)?|du|des)|pour(?:\s+(?:le|la|les))?|de(?:\s+la)?|du|des)\s+"
+    r"|nom\s*:?\s+)",
     re.IGNORECASE,
 )
 # Un « dossier » en Word, en PDF ou « sur » un sujet est un document à
@@ -297,10 +298,45 @@ def lieu_en_reponse(message: str) -> str | None:
     return reponse["lieu"].lower() if reponse else None
 
 
+# 0.90.2 (rejeu b, geste 4) : « Crée un dossier ici, nom « Photos » » ou
+# « Crée ici un dossier Photos » partaient au modèle. « ici » placé avant le nom,
+# ou juste après le verbe, est ramené en fin de phrase avant la reconnaissance
+# habituelle. Le nom qui suit doit en être un : annoncé (« nom », « appelé »,
+# « qui s'appelle »...) ou court et sans mot de liaison en tête ; « ici et
+# mets-y le devis » ou « ici pour que je range » restent au modèle.
+_ICI = r"ici|dans\s+ce\s+(?:r[ée]pertoire|dossier)"
+_ICI_APRES_LE_VERBE = re.compile(
+    rf"^(?P<verbe>.+?)\s+(?P<ici>{_ICI})\s+(?P<suite>un\s+(?:nouveau\s+)?dossier\b.*)$", re.IGNORECASE,
+)
+_ICI_AVANT_LE_NOM = re.compile(
+    rf"^(?P<debut>.+?\bdossier)[\s,]+(?P<ici>{_ICI})(?:[\s,;:]+(?P<nom>.+?))?(?P<fin>[\s.,;:?!…]*)$",
+    re.IGNORECASE,
+)
+_NOM_ANNONCE = re.compile(
+    r"^(?:nom\b|appel[ée]e?\b|nomm[ée]e?\b|intitul[ée]e?\b|qui\s+s['’]appelle\b|[«\"“])", re.IGNORECASE,
+)
+_PAS_UN_NOM_APRES_ICI = re.compile(
+    r"^(?:et|ou|puis|pour|avec|afin|mets|range|o[uù]|dans|sur|qui|que|car|mais|stp|svp|merci)\b", re.IGNORECASE,
+)
+
+
+def _ici_en_fin(texte: str) -> str:
+    """« Crée ici un dossier Photos » devient « Crée un dossier Photos ici »."""
+    if avance := _ICI_APRES_LE_VERBE.fullmatch(texte):
+        texte = f"{avance['verbe']} {avance['suite']} {avance['ici']}"
+    place = _ICI_AVANT_LE_NOM.fullmatch(texte)
+    if place is None or not place["nom"]:
+        return texte
+    nom = place["nom"]
+    if not _NOM_ANNONCE.match(nom) and (len(nom.split()) > 4 or _PAS_UN_NOM_APRES_ICI.match(nom)):
+        return texte
+    return f"{place['debut']} {nom} {place['ici']}{place['fin']}"
+
+
 def demande_de_dossier(
     message: str, lieu_en_attente: str | None,
 ) -> tuple[str, str | None] | None:
-    texte = message.strip()
+    texte = _ici_en_fin(message.strip())
     if (demande := _DEMANDE_DOSSIER.fullmatch(texte)) and not _DOSSIER_DOCUMENT.search(demande["nom"] or ""):
         mot = demande["lieu"].lower()
         lieu = "bureau" if mot.endswith("bureau") else "documents" if mot.endswith("documents") else "ici"

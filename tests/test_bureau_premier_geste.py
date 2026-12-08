@@ -342,3 +342,74 @@ def test_lieu_en_reponse(texte, attendu):
     from app.services import dossiers_du_chat
 
     assert dossiers_du_chat.lieu_en_reponse(texte) == attendu
+
+
+# 0.90.2 (rejeu b, geste 4) : « Crée un dossier ici, nom « Photos » » partait au
+# modèle, qui niait savoir créer un dossier. Les tournures où le nom suit
+# « ici », ou « ici » suit le verbe, prennent le même parcours, nom rempli.
+_ICI_AVEC_NOM = [
+    "Crée un dossier ici, nom « Photos »",
+    "Crée un dossier ici, nom \"Photos\"",
+    "Crée un dossier ici, nom Photos",
+    "Crée un dossier Photos ici",
+    "Crée ici un dossier Photos",
+    "Crée ici un dossier « Photos ».",
+    "Crée un dossier ici qui s'appelle Photos",
+    "Crée un dossier ici qui s’appelle « Photos »",
+    "Crée un dossier nommé Photos ici",
+    "Crée un dossier ici nommé Photos",
+    "fais-moi un dossier Photos dans ce dossier",
+    "Crée un dossier dans ce dossier, appelé Photos",
+]
+
+
+@pytest.mark.parametrize("phrase", _ICI_AVEC_NOM)
+def test_ici_avec_le_nom_est_reconnu(phrase):
+    from app.services import dossiers_du_chat
+
+    assert dossiers_du_chat.demande_de_dossier(phrase, None) == ("ici", "Photos")
+
+
+@pytest.mark.parametrize("phrase", [
+    "range ce dossier ici", "ouvre le dossier ici", "Crée un dossier ici et mets-y le devis",
+    "Crée un dossier ici pour que je range les photos du chantier Martin",
+    "Crée ici un dossier de presse en Word",
+])
+def test_ici_qui_parle_d_autre_chose_n_est_pas_pris(phrase):
+    from app.services import dossiers_du_chat
+
+    assert dossiers_du_chat.demande_de_dossier(phrase, None) is None
+
+
+@pytest.mark.parametrize("phrase", _ICI_AVEC_NOM)
+async def test_ici_avec_le_nom_cree_dans_le_dossier_du_volet(client, profil_fictif, phrase):
+    base = profil_fictif / "Desktop"
+    base.mkdir(parents=True)
+    with patch("app.routers.chat.get_llm_service", side_effect=AssertionError("appel modèle")):
+        await _autoriser_le_bureau(client, base)
+        tour = (await client.post("/api/chat/send", json={
+            "message": phrase, "stream": False, "repertoire_ouvert": str(base),
+        })).json()
+        carte = tour["confirmations"][0]
+        assert carte["tool_name"] == "creer_dossier_local"
+        assert carte["arguments"]["nom"] == "Photos"
+        cree = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": carte["confirmation_id"], "approved": True,
+            "conversation_id": tour["conversation_id"],
+        })
+    assert cree.json()["dossier_cree"] == str(base / "Photos")
+    assert (base / "Photos").is_dir()
+
+
+@pytest.mark.parametrize("phrase", ["Crée un dossier ici, nom « Photos »", "Crée ici un dossier Photos"])
+async def test_ici_avec_le_nom_sans_volet_demande_ou_et_garde_le_nom(client, profil_fictif, phrase):
+    from app.services import dossiers_du_chat
+
+    (profil_fictif / "Desktop").mkdir(parents=True)
+    with patch("app.routers.chat.get_llm_service", side_effect=AssertionError("appel modèle")):
+        tour = (await client.post("/api/chat/send", json={"message": phrase, "stream": False})).json()
+        assert tour["content"] == dossiers_du_chat.DEMANDE_LIEU
+        suite = (await client.post("/api/chat/send", json={
+            "message": "Bureau", "conversation_id": tour["conversation_id"], "stream": False,
+        })).json()
+    assert suite["confirmations"][0]["arguments"] == {"libelle": "Bureau", "nom": "Photos"}
