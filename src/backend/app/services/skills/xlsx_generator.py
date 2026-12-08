@@ -23,6 +23,8 @@ from app.services.skills.formules_tableur import (
     decaler_lignes,
     formule_dangereuse,
     lire_nombre,
+    nommer_l_onglet,
+    onglets_manquants,
     references_de,
     reparer_classeur,
     traduire_formule,
@@ -199,6 +201,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             poses.extend(self._ecrire_feuille(ws, groupe, params.title))
 
         self._recaler_formules(wb, poses)
+        self._nommer_l_onglet_des_donnees(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
         self._somme_de_bloc_decalee(wb, poses)
         self._formules_par_ligne(wb, poses)
@@ -636,6 +639,52 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         if choisi:
             for _ws, cell in formules:
                 cell.value = decaler_lignes(cell.value, choisi)
+
+    def _nommer_l_onglet_des_donnees(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Une plage sans nom d'onglet qui vise le tableau d'un autre onglet
+        reçoit le nom de cet onglet, quand c'est certain.
+
+        Camille, cinquième vague (Synthetic) : sur l'onglet « Total par
+        collaborateur », `=SUMIF($B$2:$B$7,"Camille Roux",$D$2:$D$7)`, recalé
+        en `$B$4:$B$9`, se lisait lui-même (référence circulaire, refus deux
+        fois de suite). La section garde son onglet (ses plages ne dépassent
+        pas ce qu'elle occupe, `_sections_du_meme_onglet` ne la déplace pas),
+        mais ses formules visent l'onglet des données. Conditions, toutes
+        requises :
+        - formule posée depuis le Markdown, plage de plusieurs cellules
+          sans nom d'onglet ;
+        - lue sur son propre onglet, une de ses plages est vide ou contient
+          la formule (ou contient une formule déjà retenue sans être un
+          tableau exact de cet onglet : le total des totaux) ;
+        - toutes ses plages sans nom retombent exactement sur les lignes de
+          données d'un tableau d'un autre onglet (en-tête au-dessus, rien ou
+          une ligne de total dessous) ;
+        - un seul onglet candidat pour toutes les formules retenues de
+          l'onglet.
+        Sinon rien ne change et le contrôle refuse avec une phrase qui dit
+        le nom d'onglet manquant.
+        """
+        lignes_markdown = {(p.feuille, p.ligne) for p in poses if p.markdown}
+        par_feuille: dict[str, list[Any]] = {}
+        for manquant in onglets_manquants(wb):
+            par_feuille.setdefault(manquant.feuille, []).append(manquant)
+        for feuille, liste in par_feuille.items():
+            ws = wb[feuille]
+            candidats = {tuple(m.candidats) for m in liste}
+            if len(candidats) != 1:
+                continue
+            (seul,) = candidats
+            if len(seul) != 1:
+                continue
+            cellules = [ws[m.cellule] for m in liste]
+            if not all((feuille, c.row) in lignes_markdown for c in cellules):
+                continue
+            for cellule in cellules:
+                cellule.value = nommer_l_onglet(cellule.value, seul[0])
+            logger.info(
+                "[xlsx-pro] repli : %d formule(s) de l'onglet « %s » lisent l'onglet « %s »",
+                len(cellules), feuille, seul[0],
+            )
 
     def _formules_pour_les_totaux(self, wb: Any, poses: list["_Pose"]) -> None:
         """Un total chiffré égal à la somme de sa colonne devient =SUM(...).

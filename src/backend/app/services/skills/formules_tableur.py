@@ -970,7 +970,42 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
         erreurs.extend(incoherences_des_totaux(classeur, evaluateur))
     except Exception as erreur:  # noqa: BLE001 - un filet ne casse jamais la création
         logger.debug("Contrôle des totaux impossible : %s", erreur)
+    if erreurs:
+        try:
+            erreurs = _dire_l_onglet_manquant(classeur, erreurs)
+        except Exception as erreur:  # noqa: BLE001 - la phrase ne casse jamais le refus
+            logger.debug("Diagnostic d'onglet impossible : %s", erreur)
     return erreurs
+
+
+def _dire_l_onglet_manquant(classeur: Any, erreurs: list[str]) -> list[str]:
+    """Remplace les erreurs dues à un nom d'onglet manquant par une phrase.
+
+    Camille (cinquième vague) lisait « Total par collaborateur!B4
+    =SUMIF(…) donne référence circulaire ; … et 4 autre(s) » et le modèle,
+    qui relit ce refus, refaisait la même faute. Les erreurs des formules
+    fautives, et les références circulaires de leur onglet qui en
+    découlent, laissent la place à une phrase par onglet : ce qui est faux
+    en mots du métier, puis le détail et le geste.
+    """
+    manquants = onglets_manquants(classeur)
+    touchees = {
+        m.feuille for m in manquants if any(e.startswith(f"{m.feuille}!{m.cellule} ") for e in erreurs)
+    }
+    if not touchees:
+        return erreurs
+    retenus = [m for m in manquants if m.feuille in touchees]
+    adresses = {f"{m.feuille}!{m.cellule} " for m in retenus}
+    reste = [
+        e
+        for e in erreurs
+        if not any(e.startswith(a) for a in adresses)
+        and not (
+            e.endswith("donne référence circulaire")
+            and any(e.startswith(f"{feuille}!") for feuille in touchees)
+        )
+    ]
+    return phrases_d_onglet_manquant(retenus) + reste
 
 
 # =SUMIF(plage, critère[, somme]) et ses cousines à un seul critère, seules
@@ -1350,6 +1385,195 @@ def references_de(formule: str, feuille_courante: str) -> list[tuple[str, int, i
             continue
         plages.append((feuille, col_min, lig_min, col_max, lig_max))
     return plages
+
+
+# --------------------------------------------------------------------------
+# Plages sans nom d'onglet qui visent le tableau d'un autre onglet
+# --------------------------------------------------------------------------
+# Camille, cinquième vague (Synthetic) : les totaux par collaborateur posés
+# sur un onglet « Total par collaborateur » écrivaient
+# `=SUMIF($B$4:$B$9,"Camille Roux",$D$4:$D$9)` sans nom d'onglet. Lue sur
+# son propre onglet, la plage se contient elle-même : référence circulaire,
+# classeur refusé deux fois, et le modèle ne savait pas que c'était le nom
+# d'onglet qui manquait.
+
+
+def _plages_sans_onglet(formule: str) -> list[tuple[int, int, int, int]]:
+    """Plages de plusieurs cellules écrites sans nom d'onglet."""
+    plages: list[tuple[int, int, int, int]] = []
+    try:
+        jetons = Tokenizer(formule).items
+    except Exception:  # noqa: BLE001
+        return plages
+    for jeton in jetons:
+        if jeton.type != Token.OPERAND or jeton.subtype != Token.RANGE:
+            continue
+        if "!" in jeton.value or ":" not in jeton.value:
+            continue
+        try:
+            c1, l1, c2, l2 = range_boundaries(jeton.value.replace("$", ""))
+        except (ValueError, TypeError):
+            continue
+        if None in (c1, l1, c2, l2):
+            continue
+        plages.append((int(c1), int(l1), int(c2), int(l2)))
+    return plages
+
+
+def _vide(valeur: Any) -> bool:
+    return valeur is None or (isinstance(valeur, str) and not valeur.strip())
+
+
+def bloc_exact(feuille: Any, c1: int, l1: int, c2: int, l2: int) -> bool:
+    """La plage couvre exactement les lignes de données d'un tableau.
+
+    Au-dessus, une ligne d'en-tête (un texte dans chaque colonne de la
+    plage) ; dedans, aucune ligne vide ni ligne de total ; dessous, rien
+    dans ces colonnes, ou une ligne de total.
+    """
+    if l1 < 2 or l2 < l1:
+        return False
+    for col in range(c1, c2 + 1):
+        entete = feuille.cell(row=l1 - 1, column=col).value
+        if not isinstance(entete, str) or _vide(entete) or entete.startswith("="):
+            return False
+    for lig in range(l1, l2 + 1):
+        if _ligne_de_total(feuille, lig):
+            return False
+        if all(_vide(feuille.cell(row=lig, column=col).value) for col in range(c1, c2 + 1)):
+            return False
+    dessous = l2 + 1
+    return _ligne_de_total(feuille, dessous) or all(
+        _vide(feuille.cell(row=dessous, column=col).value) for col in range(c1, c2 + 1)
+    )
+
+
+@dataclass
+class OngletManquant:
+    """Une formule dont les plages sans nom d'onglet visent un autre onglet."""
+
+    feuille: str
+    cellule: str
+    formule: str
+    plages: list[tuple[int, int, int, int]]
+    candidats: list[str]
+
+
+def onglets_manquants(classeur: Any) -> list[OngletManquant]:
+    """Formules fausses parce qu'il leur manque le nom de l'onglet des données.
+
+    Une formule est retenue quand une de ses plages sans nom d'onglet, lue
+    sur son propre onglet, est vide ou la contient elle-même (ou contient
+    une formule déjà retenue, sans être un tableau exact de son onglet) ;
+    ses candidats sont les autres onglets où TOUTES ses plages sans nom
+    retombent exactement sur les lignes de données d'un tableau.
+    """
+    retenues: dict[tuple[str, int, int], OngletManquant] = {}
+    formules: list[tuple[Any, Any, list[tuple[int, int, int, int]]]] = []
+    for feuille in classeur.worksheets:
+        for ligne in feuille.iter_rows():
+            for cellule in ligne:
+                valeur = cellule.value
+                if not (isinstance(valeur, str) and valeur.startswith("=") and cellule.data_type == "f"):
+                    continue
+                plages = _plages_sans_onglet(valeur)
+                if plages and all((c2 - c1 + 1) * (l2 - l1 + 1) <= 5000 for c1, l1, c2, l2 in plages):
+                    formules.append((feuille, cellule, plages))
+    if len(classeur.worksheets) < 2:
+        return []
+
+    def candidats(feuille: Any, plages: list[tuple[int, int, int, int]]) -> list[str]:
+        return [
+            autre.title
+            for autre in classeur.worksheets
+            if autre.title != feuille.title
+            and all(bloc_exact(autre, *plage) for plage in plages)
+        ]
+
+    change = True
+    while change:
+        change = False
+        for feuille, cellule, plages in formules:
+            cle = (feuille.title, cellule.row, cellule.column)
+            if cle in retenues:
+                continue
+            fautive = False
+            for c1, l1, c2, l2 in plages:
+                cases = [(lig, col) for lig in range(l1, l2 + 1) for col in range(c1, c2 + 1)]
+                se_lit = (cellule.row, cellule.column) in cases
+                vide = all(_vide(feuille.cell(row=lig, column=col).value) for lig, col in cases)
+                lit_une_retenue = any(
+                    (feuille.title, lig, col) in retenues for lig, col in cases
+                ) and not bloc_exact(feuille, c1, l1, c2, l2)
+                if se_lit or vide or lit_une_retenue:
+                    fautive = True
+            if not fautive:
+                continue
+            retenues[cle] = OngletManquant(
+                feuille.title, cellule.coordinate, cellule.value, plages, candidats(feuille, plages)
+            )
+            change = True
+    return list(retenues.values())
+
+
+def nommer_l_onglet(formule: str, onglet: str) -> str:
+    """Préfixe `'onglet'!` à chaque plage de plusieurs cellules sans nom."""
+    try:
+        jetons = Tokenizer(formule).items
+    except Exception:  # noqa: BLE001
+        return formule
+    prefixe = "'" + onglet.replace("'", "''") + "'!"
+    morceaux = []
+    for jeton in jetons:
+        texte = jeton.value
+        if (
+            jeton.type == Token.OPERAND
+            and jeton.subtype == Token.RANGE
+            and "!" not in texte
+            and ":" in texte
+            and _plages_sans_onglet("=" + texte)
+        ):
+            texte = prefixe + texte
+        morceaux.append(texte)
+    return "=" + "".join(morceaux)
+
+
+def _sujet_de_l_onglet(titre: str) -> str:
+    """« Total par collaborateur » -> « les totaux par collaborateur »."""
+    trouve = re.match(r"^\s*(sous[- ]?)?(?:totaux|total(?:es|s)?)\b\s*(.*)$", titre, re.IGNORECASE)
+    if trouve:
+        sous = "sous-" if trouve.group(1) else ""
+        reste = trouve.group(2).strip()
+        return f"les {sous}totaux" + (f" {reste}" if reste else "") + f" (onglet « {titre} »)"
+    return f"les calculs de l'onglet « {titre} »"
+
+
+def phrases_d_onglet_manquant(manquants: list[OngletManquant]) -> list[str]:
+    """Une phrase par onglet fautif : le métier d'abord, le geste à la fin."""
+    phrases: list[str] = []
+    par_feuille: dict[str, list[OngletManquant]] = {}
+    for manquant in manquants:
+        par_feuille.setdefault(manquant.feuille, []).append(manquant)
+    for feuille, liste in par_feuille.items():
+        exemple = liste[0]
+        c1, l1, c2, l2 = exemple.plages[0]
+        plage = f"${lettre(c1)}${l1}:${lettre(c2)}${l2}"
+        candidats = sorted({c for m in liste for c in m.candidats})
+        if len(candidats) == 1:
+            vise = f"le tableau de l'onglet « {candidats[0]} »"
+            geste = f"ajouter le nom de l'onglet : '{candidats[0]}'!{plage}"
+        elif candidats:
+            vise = "le tableau des données (" + " ou ".join(f"« {c} »" for c in candidats) + ")"
+            geste = f"ajouter le nom de l'onglet voulu, par exemple '{candidats[0]}'!{plage}"
+        else:
+            vise = "le tableau des données"
+            geste = "ajouter le nom de l'onglet des données devant chaque plage, par exemple 'Données'!" + plage
+        phrases.append(
+            f"{_sujet_de_l_onglet(feuille)} ne lisent pas {vise} (détail : "
+            f"{len(liste)} formule(s) sans nom d'onglet, comme {exemple.cellule} "
+            f"{exemple.formule}, lisent leur propre onglet ; {geste})"
+        )
+    return phrases
 
 
 def reparer_classeur(chemin: Path | str) -> list[str]:
