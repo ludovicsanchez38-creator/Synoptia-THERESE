@@ -39,6 +39,7 @@ from app.services.chat_actions import (
     available_actions_text,
     parse_action_message,
 )
+from app.services.civilite_contact import ranger_civilite
 from app.services.cloisonnement import souvenirs_globaux_visibles
 from app.services.contexte_execution import ContexteExecution
 from app.services.entity_extractor import (
@@ -5063,10 +5064,19 @@ async def _executer_outils_et_continuer(
             continue
 
         if requires_confirmation(tc.name):
+            arguments_appel = tc.arguments
+            if tc.name == "create_contact":
+                # 0.90.2 (lot civilite, Hélène, défaut 3) : « Prénom : Monsieur ».
+                # Remise en ordre AVANT le doublon et la carte : la carte, la
+                # file et l'enregistrement lisent ces mêmes arguments. L'appel
+                # du modèle (historique, signature) reste tel qu'il l'a émis.
+                arguments_appel = ranger_civilite(tc.arguments, next(
+                    (m.content for m in reversed(context.messages)
+                     if m.role == "user" and isinstance(m.content, str)), ""))
             # 0.91 (lot cartes, persona Hélène) : pas de carte pour un contact
             # qui existe déjà (créé au tour précédent) ; le modèle le dit.
             if tc.name == "create_contact" and (
-                deja := await _contact_deja_present(session, tc.arguments, conversation_id)
+                deja := await _contact_deja_present(session, arguments_appel, conversation_id)
             ):
                 # Banc du lot : sans cette phrase, le modèle annonçait « une
                 # carte de mise à jour est proposée » alors qu'aucune n'existait.
@@ -5089,7 +5099,7 @@ async def _executer_outils_et_continuer(
                                      if t.get("function", {}).get("name") == tc.name), None)
                 arguments_publics = canoniser_pour_connecteur(tc.name, dict(tc.arguments), schema_outil)
             pending_arguments = (dict(arguments_publics) if arguments_publics is not None
-                                 else canoniser_arguments(tc.name, dict(tc.arguments)))
+                                 else canoniser_arguments(tc.name, dict(arguments_appel)))
             if tc.name == "create_contact":
                 pending_arguments.pop("_tache_apres_contact", None)
             # Les arguments générés peuvent eux-mêmes citer le contexte.
