@@ -369,6 +369,7 @@ LIBELLES_DES_CHAMPS: dict[str, str] = {
     "state_id": "Région", "country_id": "Pays", "phone": "Téléphone", "mobile": "Mobile",
     "email": "E-mail", "website": "Site web", "vat": "N° de TVA", "is_company": "Société",
     "company_id": "Entreprise", "parent_id": "Rattaché à", "function": "Fonction",
+    "commercial_company_name": "Société commerciale",
     "partner_id": "Client", "user_id": "Responsable", "date_order": "Date de commande",
     "amount_untaxed": "Montant hors taxes", "amount_tax": "Taxes", "amount_total": "Montant total",
     "amount_residual": "Reste à payer", "state": "État", "payment_state": "Paiement",
@@ -402,6 +403,11 @@ _CHAMPS_TECHNIQUES = {
     "__last_update", "write_uid", "create_uid", "message_ids", "activity_ids",
     # Compteurs internes d'Odoo (vu sur l'essai : « customer_rank : 0 »).
     "customer_rank", "supplier_rank",
+    # 0.91 (lot ecran6, Bruno) : champs de service revenus bruts sur la fiche
+    # de Gemini Furniture. « active » ne s'affiche que vrai (une fiche archivée
+    # rend False, déjà tu) ; « email_normalized » double l'e-mail ;
+    # « autopost_bills » est un réglage de comptabilité, pas une donnée du contact.
+    "active", "email_normalized", "autopost_bills",
 }
 
 
@@ -490,6 +496,28 @@ def _donnees(resultat: Any) -> dict[str, Any] | None:
             continue
         if isinstance(lu, dict):
             return lu
+    return None
+
+
+def erreur_du_resultat(resultat: Any) -> str | None:
+    """0.91 (lot ecran6, Bruno) : un refus rendu DANS un résultat réussi.
+
+    Le serveur Odoo attrape certaines erreurs (« Failed to query models »,
+    ir.model) et rend un résultat normal qui porte `error`, ou `isError`.
+    Sans ce repérage, l'écran affichait le texte brut d'Odoo. Rend la trace,
+    qui sert seulement à choisir la phrase (`phrase_d_echec`).
+    """
+    if isinstance(resultat, dict) and resultat.get("isError") is True:
+        return " ".join(_textes(resultat)) or "erreur"
+    donnees = _donnees(resultat)
+    if donnees is None or donnees.get("success") is True:
+        return None
+    erreur = donnees.get("error")
+    if isinstance(erreur, str) and erreur.strip():
+        return erreur
+    if isinstance(erreur, dict):
+        message = erreur.get("message")
+        return message if isinstance(message, str) and message.strip() else json.dumps(erreur, ensure_ascii=False)
     return None
 
 

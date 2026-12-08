@@ -40,6 +40,12 @@ interface ToolConfirmationStore {
    */
   hauteurCalque: number;
   /**
+   * 0.91 (lot ecran6, Nadia) : distance mesurée entre le bas de la pile et le
+   * bas du fil. Sans mesure, l'ancrage historique de 96 px ; mesurée, la
+   * réserve colle à la pile et ne laisse plus de bande vide au-dessus d'elle.
+   */
+  ancreCalque: number;
+  /**
    * 0.91 (Camille, vague 4) : cartes dont l'accord est parti et dont le moteur
    * n'a pas encore répondu. L'état vivait dans la carte : en quittant la
    * conversation puis en y revenant, la carte remontait avec « Confirmer »
@@ -51,11 +57,13 @@ interface ToolConfirmationStore {
   remove: (confirmationId: string) => void;
   clear: () => void;
   setHauteurCalque: (hauteur: number) => void;
+  setAncreCalque: (ancre: number) => void;
 }
 
 export const useToolConfirmationStore = create<ToolConfirmationStore>((set) => ({
   pending: [],
   hauteurCalque: 0,
+  ancreCalque: ANCRE_CALQUE_CONFIRMATION_PX,
   enCours: {},
   marquerEnCours: (confirmationId, geste) =>
     set((state) => {
@@ -84,7 +92,30 @@ export const useToolConfirmationStore = create<ToolConfirmationStore>((set) => (
   // réabonnerait à chaque passage du ResizeObserver.
   setHauteurCalque: (hauteur) =>
     set((state) => (state.hauteurCalque === hauteur ? state : { hauteurCalque: hauteur })),
+  setAncreCalque: (ancre) =>
+    set((state) => (state.ancreCalque === ancre ? state : { ancreCalque: ancre })),
 }));
+
+/**
+ * 0.91 (lot ecran6, persona Nadia, 1366 x 768) : une grande carte en attente,
+ * plus la bannière d'accord mémoire, réduisait le fil à 100 px, voire à rien.
+ * La pile était bornée sur la fenêtre (32rem ou 100vh - 16rem), sans regarder
+ * la place réellement libre entre le haut du fil et le composeur. Elle l'est
+ * désormais sur cette place : le fil en garde au moins FIL_MIN_PX (ou 40 %),
+ * la pile défile dans le reste, avec un plancher qui montre le titre de la
+ * carte et le début de son contenu.
+ */
+export const FIL_MIN_PX = 200;
+export const PILE_MIN_PX = 140;
+export const PILE_MAX_PX = 512;
+
+export function hauteurMaxDeLaPile(espace: number): number {
+  const fil = Math.max(FIL_MIN_PX, Math.ceil(espace * 0.4));
+  // Place trop courte pour les deux planchers (deux bannières, petit écran) :
+  // le plancher de la pile descend jusqu'à la moitié de la place.
+  const plancher = Math.min(PILE_MIN_PX, Math.floor(espace / 2));
+  return Math.max(plancher, Math.min(PILE_MAX_PX, Math.floor(espace - fil)));
+}
 
 export function useConfirmationsDeLaConversation() {
   const active = useChatStore((state) => state.currentConversationId);

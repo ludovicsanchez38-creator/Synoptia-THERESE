@@ -74,6 +74,11 @@ from app.services.llm import (
 from app.services.mcp_service import get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
+from app.services.notes_du_logiciel import (
+    FiltreNotesDuLogiciel,
+    retirer_notes_du_logiciel,
+    sans_paragraphe_redit,
+)
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
@@ -3843,6 +3848,9 @@ async def _do_stream_response(
     # on remonte alors le résultat plutôt qu'une réponse vide et muette.
     tool_outcomes: list[tuple[str, str, bool]] = []
     reponse_complete = False
+    # 0.91 (lot ecran6, Bruno) : une note interne imitée par le modèle
+    # (« [Trace du logiciel : …] ») ne s'affiche ni ne s'enregistre.
+    filtre_notes = FiltreNotesDuLogiciel()
 
     # B-482 / B-486 : les plafonds s'appliquent AVANT l'appel au modèle.
     # La taille du message et le coût du prompt préparé sont deux mesures.
@@ -3862,14 +3870,16 @@ async def _do_stream_response(
                     stream_metrics.record_first_token()
                     first_token_recorded = True
 
-                full_content += event.content
-                contenu_modele += event.content
-                data = StreamChunk(
-                    type="text",
-                    content=event.content,
-                    conversation_id=conversation_id,
-                )
-                yield f"data: {json.dumps(data.model_dump())}\n\n"
+                texte_montre = filtre_notes.pousser(event.content)
+                if texte_montre:
+                    full_content += texte_montre
+                    contenu_modele += texte_montre
+                    data = StreamChunk(
+                        type="text",
+                        content=texte_montre,
+                        conversation_id=conversation_id,
+                    )
+                    yield f"data: {json.dumps(data.model_dump())}\n\n"
 
             elif event.type == "notice" and event.content:
                 # Tour 11 : affiché à part par l'interface ; déjà noté dans
@@ -3885,6 +3895,11 @@ async def _do_stream_response(
             elif event.type == "done":
                 _noter_usage_d_appel(usage_totals, event)
                 reponse_complete = event.stop_reason in _FIN_TEXTE_COMPLETE
+                retenu = filtre_notes.vider()
+                if retenu:
+                    full_content += retenu
+                    contenu_modele += retenu
+                    yield f"data: {json.dumps(StreamChunk(type='text', content=retenu, conversation_id=conversation_id).model_dump())}\n\n"
 
                 # Une coupe ou un refus n'est pas une réponse terminée.
                 # L'annonce part dans le même texte que le client affiche
@@ -4926,9 +4941,12 @@ async def _executer_outils_et_continuer(
 
         if tc.name not in noms_offerts:
             logger.warning("Outil non proposé pour ce tour, non exécuté : %s", tc.name)
+            # 0.91 (lot ecran6, Karim) : la garde reste. Le résultat dit au
+            # modèle de ne pas annoncer ce qu'il ne peut pas faire à ce tour
+            # (« Je complète sur France 2030… » écrit deux fois, rien complété).
             tool_results.append(ToolResult(
                 tool_call_id=tc.id,
-                result=f"L'outil {tc.name} n'est pas disponible pour ce tour : il n'a pas été exécuté.",
+                result=RESULTAT_OUTIL_NON_PROPOSE.format(nom=tc.name),
                 is_error=True,
             ))
             exec_records.append((tc.name, "outil non proposé pour ce tour", True))
@@ -5463,6 +5481,7 @@ async def _executer_outils_et_continuer(
     new_assistant_brut: list[Any] | None = None
     continued_content = ""
     texte_en_attente = ""
+    filtre_notes = FiltreNotesDuLogiciel()
 
     async for event in llm_service.continue_with_tool_results(
         context,
@@ -5477,7 +5496,8 @@ async def _executer_outils_et_continuer(
     ):
         if event.type == "text" and event.content:
             # Retirer uniquement les refus déjà rendus, même coupés entre deux chunks.
-            texte_en_attente += event.content
+            # 0.91 (lot ecran6) : et les notes internes imitées par le modèle.
+            texte_en_attente += filtre_notes.pousser(event.content)
             for refus in refus_fiches_affiches:
                 texte_en_attente = texte_en_attente.replace(refus, "")
             retenus = max((n for refus in refus_fiches_affiches
@@ -5507,6 +5527,7 @@ async def _executer_outils_et_continuer(
                     tache = arguments_tache_apres_contact(appels_tache_liee[0].arguments)
                 yield evenement_confirmation("create_contact", contact_differe, tache=tache)
                 contact_differe = None
+            texte_en_attente += filtre_notes.vider()
             if texte_en_attente:
                 continued_content += texte_en_attente
                 data = StreamChunk(type="text", content=texte_en_attente, conversation_id=conversation_id)
@@ -5764,6 +5785,7 @@ async def _jouer_la_reprise(
             usage["input_tokens"] += event.input_tokens or 0
             usage["output_tokens"] += event.output_tokens or len(texte) // 4
             motif = event.stop_reason
+    texte = retirer_notes_du_logiciel(texte)
     cartes: list[dict[str, Any]] = []
     if not (appels_suivants and outils and conversation_id and motif in ("tool_calls", "tool_use")):
         return texte, cartes, motif, erreur
@@ -5800,7 +5822,9 @@ async def _jouer_la_reprise(
             texte += "\n\n" + str(evenement.get("content") or "")
     usage["input_tokens"] += int(totaux["input_tokens"] or 0)
     usage["output_tokens"] += int(totaux["output_tokens"] or 0)
-    return texte, cartes, None, erreur
+    # 0.91 (lot ecran6, Karim) : le paragraphe d'avant les outils, redit mot
+    # pour mot après leur refus, ne s'affiche qu'une fois.
+    return sans_paragraphe_redit(texte), cartes, None, erreur
 
 
 async def _repondre_apres_recherches(
@@ -6076,6 +6100,14 @@ def _contenu_rejoue(message: Message) -> str:
     return contenu
 
 
+#: 0.91 (lot ecran6) : ce que reçoit le modèle quand il appelle un outil non
+#: offert à ce tour (par exemple web_search dans la reprise après recherche).
+RESULTAT_OUTIL_NON_PROPOSE = (
+    "L'outil {nom} n'est pas disponible à ce tour : il n'a pas été exécuté et ne le sera pas dans "
+    "cette réponse. N'annonce pas que tu vas l'utiliser ni que tu complètes avec lui : réponds avec "
+    "ce que tu as déjà, et dis simplement ce qui n'a pas pu être vérifié.")
+
+
 #: La trace d'un tour de carte (lot mistral-outil), mesurée chez Mistral.
 TRACE_TOUR_DE_CARTE = ("[Trace du logiciel : la carte annoncée dans cette réponse venait d'un appel d'outil. "
                        "Écrire qu'une carte attend ne crée aucune carte : seul un appel d'outil en crée une.]")
@@ -6242,11 +6274,15 @@ async def _executer_action_confirmee(
             reussi=bool(mcp_result.success), erreur=getattr(mcp_result, "error", None),
         ) if dossier_fichiers else None
         odoo = mcp_odoo.est_outil_odoo(mcp_service, tool_name)
-        if not mcp_result.success:
+        # 0.91 (lot ecran6, Bruno) : un refus d'Odoo rendu dans un résultat
+        # « réussi » (list_models, ir.model) suit le même chemin qu'un échec.
+        erreur_odoo = mcp_odoo.erreur_du_resultat(mcp_result.result) if odoo and mcp_result.success else None
+        if not mcp_result.success or erreur_odoo:
             await terminer(trace_id, tool_name, '{"success":false}')
+            trace_echec = mcp_result.error or erreur_odoo
             # Lot odoo4 : pour Odoo, une phrase fixe choisie d'après la cause ;
             # la trace du serveur ne va qu'à l'écran (detail_technique).
-            refus = phrase_fichiers or (mcp_odoo.phrase_d_echec(mcp_result.error) if odoo else None) or (
+            refus = phrase_fichiers or (mcp_odoo.phrase_d_echec(trace_echec) if odoo else None) or (
                 "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
             )
             if conversation_id is not None:
@@ -6256,7 +6292,7 @@ async def _executer_action_confirmee(
                     conversation_id=conversation_id, role="assistant", content=refus,
                 ), False)
             refuse: dict[str, Any] = {"status": "refused", "tool_name": tool_name, "result": refus}
-            if odoo and (detail := mcp_odoo.detail_technique(mcp_result.error)):
+            if odoo and (detail := mcp_odoo.detail_technique(trace_echec)):
                 refuse["detail_technique"] = detail
             return refuse
         resultat_journal = json.dumps(mcp_result.result)
@@ -6769,7 +6805,9 @@ async def get_conversation_messages(
             id=msg.id,
             conversation_id=msg.conversation_id,
             role=msg.role,
-            content=msg.content,
+            # 0.91 (lot ecran6) : une note interne enregistrée avant le filtre
+            # ne réapparaît pas au rechargement (le texte gardé n'est pas réécrit).
+            content=retirer_notes_du_logiciel(msg.content) if msg.role == "assistant" else msg.content,
             tokens_in=msg.tokens_in,
             tokens_out=msg.tokens_out,
             model=msg.model,
@@ -6873,7 +6911,8 @@ def _conversation_to_markdown(conversation: Conversation, messages: list[Message
         lines.append("")
         # 17 octies : les questions de Thérèse s'exportent en texte lisible.
         contenu = msg.content or ""
-        lines.append(questions_en_texte(contenu) if msg.role == "assistant" else contenu)
+        # 0.91 (lot ecran6) : une note interne enregistrée avant le filtre ne s'exporte pas.
+        lines.append(questions_en_texte(retirer_notes_du_logiciel(contenu)) if msg.role == "assistant" else contenu)
         lines.append("")
     return "\n".join(lines).strip() + "\n"
 
