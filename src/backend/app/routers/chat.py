@@ -74,7 +74,11 @@ from app.services.llm import (
 from app.services.mcp_service import get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
-from app.services.notes_du_logiciel import FiltreNotesDuLogiciel, retirer_notes_du_logiciel
+from app.services.notes_du_logiciel import (
+    FiltreNotesDuLogiciel,
+    retirer_notes_du_logiciel,
+    sans_paragraphe_redit,
+)
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
@@ -4937,9 +4941,12 @@ async def _executer_outils_et_continuer(
 
         if tc.name not in noms_offerts:
             logger.warning("Outil non proposé pour ce tour, non exécuté : %s", tc.name)
+            # 0.91 (lot ecran6, Karim) : la garde reste. Le résultat dit au
+            # modèle de ne pas annoncer ce qu'il ne peut pas faire à ce tour
+            # (« Je complète sur France 2030… » écrit deux fois, rien complété).
             tool_results.append(ToolResult(
                 tool_call_id=tc.id,
-                result=f"L'outil {tc.name} n'est pas disponible pour ce tour : il n'a pas été exécuté.",
+                result=RESULTAT_OUTIL_NON_PROPOSE.format(nom=tc.name),
                 is_error=True,
             ))
             exec_records.append((tc.name, "outil non proposé pour ce tour", True))
@@ -5815,7 +5822,9 @@ async def _jouer_la_reprise(
             texte += "\n\n" + str(evenement.get("content") or "")
     usage["input_tokens"] += int(totaux["input_tokens"] or 0)
     usage["output_tokens"] += int(totaux["output_tokens"] or 0)
-    return texte, cartes, None, erreur
+    # 0.91 (lot ecran6, Karim) : le paragraphe d'avant les outils, redit mot
+    # pour mot après leur refus, ne s'affiche qu'une fois.
+    return sans_paragraphe_redit(texte), cartes, None, erreur
 
 
 async def _repondre_apres_recherches(
@@ -6088,6 +6097,14 @@ def _contenu_rejoue(message: Message) -> str:
             return f"{TRACE_TOUR_DE_CARTE}\n{message.content}"
     contenu: str = message.content
     return contenu
+
+
+#: 0.91 (lot ecran6) : ce que reçoit le modèle quand il appelle un outil non
+#: offert à ce tour (par exemple web_search dans la reprise après recherche).
+RESULTAT_OUTIL_NON_PROPOSE = (
+    "L'outil {nom} n'est pas disponible à ce tour : il n'a pas été exécuté et ne le sera pas dans "
+    "cette réponse. N'annonce pas que tu vas l'utiliser ni que tu complètes avec lui : réponds avec "
+    "ce que tu as déjà, et dis simplement ce qui n'a pas pu être vérifié.")
 
 
 #: La trace d'un tour de carte (lot mistral-outil), mesurée chez Mistral.

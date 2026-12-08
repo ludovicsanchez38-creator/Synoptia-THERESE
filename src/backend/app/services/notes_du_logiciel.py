@@ -14,6 +14,8 @@ non fermée s'arrête au premier saut de paragraphe, pour ne pas avaler la suite
 
 from __future__ import annotations
 
+import re
+
 #: Débuts de note, en minuscules. Le crochet ouvrant en fait partie.
 DEBUTS_DE_NOTE = ("[trace du logiciel", "[note du logiciel")
 
@@ -119,3 +121,33 @@ def retirer_notes_du_logiciel(texte: str) -> str:
         return texte
     filtre = FiltreNotesDuLogiciel()
     return filtre.pousser(texte) + filtre.vider()
+
+
+_TYPO = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u00ab": '"',
+                       "\u00bb": '"', "\u00a0": " ", "\u202f": " "})
+
+
+def _forme(paragraphe: str) -> str:
+    return " ".join(paragraphe.translate(_TYPO).split()).casefold()
+
+
+def sans_paragraphe_redit(texte: str) -> str:
+    """0.91 (lot ecran6, Karim) : un paragraphe identique au précédent, à la
+    typographie près (apostrophes, guillemets, espaces), n'est gardé qu'une fois.
+    Seule une répétition immédiate est visée : un rappel plus loin reste."""
+    if not texte or "\n\n" not in texte:
+        return texte
+    morceaux = re.split(r"(\n\s*\n)", texte)
+    gardes: list[str] = []
+    precedent = None
+    for i in range(0, len(morceaux), 2):
+        paragraphe = morceaux[i]
+        forme = _forme(paragraphe)
+        if forme and forme == precedent:
+            continue
+        if gardes:
+            gardes.append(morceaux[i - 1])
+        gardes.append(paragraphe)
+        if forme:
+            precedent = forme
+    return "".join(gardes)

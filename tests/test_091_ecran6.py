@@ -107,3 +107,55 @@ def test_une_note_non_fermee_n_avale_pas_la_suite():
     sortie = retirer_notes_du_logiciel(texte)
     assert "Trace du logiciel" not in sortie
     assert AVANT in sortie and APRES in sortie
+
+
+# Point 3 (Karim, Synthetic) : dans la reprise après recherche, web_search n'est
+# pas offert (garde voulue : pas de recherche en chaîne). Le modèle l'appelait
+# quand même, recevait « pas disponible pour ce tour », annonçait « Je complète
+# sur France 2030… » et redisait ce paragraphe mot pour mot.
+
+from app.routers.chat import RESULTAT_OUTIL_NON_PROPOSE  # noqa: E402
+from app.services.notes_du_logiciel import sans_paragraphe_redit  # noqa: E402
+
+from tests.test_091_ecran5 import _texte_puis_outil  # noqa: E402
+from tests.test_t4_5_chemins_differes import texte_sse  # noqa: E402
+
+REDIT = "Les premières recherches aboutissent pour l’ADEME et Bpifrance. Je complète sur France 2030 et les échéances 2026."
+
+
+async def test_un_outil_non_propose_reste_refuse_et_le_modele_sait_quoi_ne_pas_annoncer(client, monkeypatch):
+    enregistrer_accord("llm", "openai", True, "3", [])
+    envois: list[str] = []
+    reponses = [_texte_puis_outil("Je cherche.", "outil_fantome", {"query": "France 2030"}),
+                texte_sse("Je n'ai pas pu vérifier France 2030.")]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_transport(reponses, envois))) as http:
+        preparer(monkeypatch, http)
+        ev = evenements(await client.post("/api/chat/send", json={
+            "message": "Quelles aides pour ma PME ?", "include_memory": False, "stream": True}))
+    assert len(envois) == 2, ev
+    resultat = next(m for m in json.loads(envois[1])["messages"] if m["role"] == "tool")
+    # La garde ne bouge pas : rien d'exécuté ; le modèle reçoit une consigne claire.
+    assert "n'a pas été exécuté" in resultat["content"]
+    assert "N'annonce pas" in resultat["content"]
+    # (suivi de la note du lot ecran5 sur le texte déjà affiché)
+    assert resultat["content"].startswith(RESULTAT_OUTIL_NON_PROPOSE.format(nom="outil_fantome"))
+
+
+def test_un_paragraphe_redit_a_la_typographie_pres_n_est_garde_qu_une_fois():
+    double = REDIT.replace("’", "'").replace(" et les", "  et les")
+    texte = f"{REDIT}\n\n{double}\n\nLa recherche n'a pas permis de confirmer un guichet France 2030."
+    assert sans_paragraphe_redit(texte) == (
+        f"{REDIT}\n\nLa recherche n'a pas permis de confirmer un guichet France 2030.")
+
+
+def test_un_rappel_plus_loin_ou_un_paragraphe_voisin_different_reste():
+    assert sans_paragraphe_redit("A.\n\nB.\n\nA.") == "A.\n\nB.\n\nA."
+    assert sans_paragraphe_redit(f"{REDIT}\n\n{REDIT} Et plus.") == f"{REDIT}\n\n{REDIT} Et plus."
+
+
+def test_la_reprise_apres_recherche_passe_par_le_filet():
+    import inspect
+
+    from app.routers import chat
+
+    assert "sans_paragraphe_redit(texte)" in inspect.getsource(chat._jouer_la_reprise)
