@@ -4741,8 +4741,8 @@ def _message_recherche_vide(nom: str, resultat: str) -> str | None:
 #: 0.90.2 (lot premiere, Camille) : ce que lit le modèle relancé après une
 #: recherche vide, quand la demande est une création.
 _CREATION_SANS_SOURCE = (
-    "\nAucun fichier, e-mail ni résultat existant ne correspond : n'en cite aucun. "
-    "La demande est une création : crée-la à partir de la demande seule, et présente "
+    "\nAucun fichier, e-mail ni résultat existant ne correspond : n'en cite aucun, "
+    "et il est inutile de chercher de nouveau. La demande est une création : crée-la à partir de la demande seule, et présente "
     "comme des exemples à remplacer les données que tu ajoutes."
 )
 
@@ -4754,6 +4754,33 @@ def _demande_de_creation(context: Any) -> bool:
     demande = next((m.content for m in reversed(getattr(context, "messages", None) or [])
                     if getattr(m, "role", None) == "user"), "")
     return demande_explicite_de_creation(demande)
+
+
+#: Recherches retirées au modèle relancé sur une création (dans le doute,
+#: seulement les fichiers : c'est la recherche que les modèles font par précaution).
+_RECHERCHES_RETIREES_SUR_CREATION = frozenset({"search_files"})
+
+
+def _nom_d_outil(outil: dict) -> str | None:
+    return (outil.get("function") or {}).get("name") or outil.get("name")
+
+
+def _sans_recherche_de_fichiers(tools: list[dict]) -> list[dict]:
+    return [o for o in tools if _nom_d_outil(o) not in _RECHERCHES_RETIREES_SUR_CREATION]
+
+
+def _repli_creation_sans_source(context: Any) -> str:
+    demande = next((m.content for m in reversed(getattr(context, "messages", None) or [])
+                    if getattr(m, "role", None) == "user"), "")
+    demande = demande.lower() if isinstance(demande, str) else ""
+    if re.search(r"classeur|tableur|tableau|excel|xlsx", demande):
+        objet = "le classeur avec des lignes d'exemple"
+    elif re.search(r"pr[ée]sentation|power\s*point|pptx|diaporama", demande):
+        objet = "la présentation avec des exemples"
+    else:
+        objet = "le document avec des exemples"
+    return ("Je n'ai rien trouvé dans tes fichiers qui corresponde. Dis-moi ce que tu veux y mettre, "
+            f"ou réponds « avec des exemples » et je crée {objet} à remplacer.")
 
 
 def _prevenir_creation_sans_source(tool_calls: list[ToolCall], tool_results: list[ToolResult]) -> None:
@@ -5589,6 +5616,9 @@ async def _executer_outils_et_continuer(
             ensure_ascii=False,
         ) + "\n\n"
 
+    relance_creation = False
+    outils_avant_relance = 0
+    texte_imbrique = False
     sans_resultat = (recherches_vides or limites) and not (
         resultat_precedent_exploitable or any(_resultat_exploitable(*r) for r in exec_records)
     )
@@ -5597,8 +5627,17 @@ async def _executer_outils_et_continuer(
         # frais » cherchait par précaution et s'arrêtait sur « aucun fichier ».
         # Le modèle est relancé une fois, prévenu qu'il crée sans source.
         _prevenir_creation_sans_source(tool_calls, tool_results)
+        # Rejeu du 08/12 : Mistral, relancé, cherchait encore deux fois. Pour
+        # le reste de cette réponse, il ne peut plus que créer, demander ou répondre.
+        tools = _sans_recherche_de_fichiers(tools)
+        relance_creation = True
+        outils_avant_relance = len(tool_outcomes)
         sans_resultat = False
     if sans_resultat:
+        if recherches_vides and _demande_de_creation(context):
+            # Une demande de création ne finit pas sur « aucun fichier ».
+            recherches_vides = [_repli_creation_sans_source(context) if m == _RECHERCHE_DE_FICHIERS_VIDE else m
+                                for m in recherches_vides]
         if recherches_vides:
             # 0.90.2 (lot retrouve, Nadia) : « retrouve-le » juste après un
             # document créé ne dit plus qu'aucun fichier n'existe.
@@ -5754,6 +5793,7 @@ async def _executer_outils_et_continuer(
                         ),
                     ],
                 ):
+                    texte_imbrique = texte_imbrique or '"type": "text"' in nested_event
                     yield nested_event
                 if echec_suite and echec_suite.get("refus"):
                     return
@@ -5793,6 +5833,17 @@ async def _executer_outils_et_continuer(
                 conversation_id=conversation_id,
             )
             yield f"data: {json.dumps(error_data.model_dump())}\n\n"
+
+    if relance_creation and not continued_content.strip() and not texte_imbrique and not any(
+        not erreur for _, _, erreur in tool_outcomes[outils_avant_relance:]
+    ):
+        # Le modèle relancé n'a rien produit (ni texte, ni carte, ni question) :
+        # le repli dit quoi faire.
+        yield "data: " + json.dumps(
+            StreamChunk(type="text", content=_repli_creation_sans_source(context),
+                        conversation_id=conversation_id).model_dump(),
+            ensure_ascii=False,
+        ) + "\n\n"
 
     if contact_differe is not None and not annulation_observee():
         yield evenement_confirmation("create_contact", contact_differe)
