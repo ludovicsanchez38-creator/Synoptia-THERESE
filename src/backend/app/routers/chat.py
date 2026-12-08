@@ -4777,7 +4777,8 @@ def _message_documents_crees(fichiers: list[dict[str, Any]]) -> str:
     if any(f.get("local_dir") for f in cites):
         gestes += " et « Afficher dans le dossier » ouvre le dossier des fichiers générés"
     return (f"{debut} {carte}, plus haut dans la conversation : {gestes}. "
-            "La recherche de fichiers, elle, ne couvre que tes fichiers indexés, d'où son résultat vide.")
+            "La recherche, elle, ne regarde que les fichiers de tes projets, ceux ajoutés à la mémoire "
+            "et tes pièces jointes, d'où son résultat vide.")
 
 
 def _messages_recherche_partielle(nom: str, resultat: str) -> list[str]:
