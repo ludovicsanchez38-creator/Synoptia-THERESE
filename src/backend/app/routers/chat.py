@@ -4753,7 +4753,7 @@ def _demande_de_creation(context: Any) -> bool:
 
     demande = next((m.content for m in reversed(getattr(context, "messages", None) or [])
                     if getattr(m, "role", None) == "user"), "")
-    return demande_explicite_de_creation(demande)
+    return bool(demande_explicite_de_creation(demande))
 
 
 #: Recherches retirées au modèle relancé sur une création (dans le doute,
@@ -4761,11 +4761,11 @@ def _demande_de_creation(context: Any) -> bool:
 _RECHERCHES_RETIREES_SUR_CREATION = frozenset({"search_files"})
 
 
-def _nom_d_outil(outil: dict) -> str | None:
+def _nom_d_outil(outil: dict[str, Any]) -> str | None:
     return (outil.get("function") or {}).get("name") or outil.get("name")
 
 
-def _sans_recherche_de_fichiers(tools: list[dict]) -> list[dict]:
+def _sans_recherche_de_fichiers(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [o for o in tools if _nom_d_outil(o) not in _RECHERCHES_RETIREES_SUR_CREATION]
 
 
