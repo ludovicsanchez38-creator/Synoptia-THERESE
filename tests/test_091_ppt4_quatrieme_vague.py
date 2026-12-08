@@ -25,7 +25,7 @@ from app.services.skills.base import SkillParams
 from app.services.skills.pptx_generator import PptxSkill, reprendre_plan_vu
 from pptx import Presentation
 
-DONNEES = json.loads((Path(__file__).parent / "data_091_ppt4_quatrieme_vague.json").read_text())
+DONNEES = json.loads((Path(__file__).parent / "data_091_ppt4_quatrieme_vague.json").read_text(encoding="utf-8"))
 MENTION = "Rédigé avec l’IA de THÉRÈSE"
 
 
