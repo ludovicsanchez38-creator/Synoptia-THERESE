@@ -4738,6 +4738,32 @@ def _message_recherche_vide(nom: str, resultat: str) -> str | None:
     return None
 
 
+#: 0.90.2 (lot premiere, Camille) : ce que lit le modèle relancé après une
+#: recherche vide, quand la demande est une création.
+_CREATION_SANS_SOURCE = (
+    "\nAucun fichier, e-mail ni résultat existant ne correspond : n'en cite aucun. "
+    "La demande est une création : crée-la à partir de la demande seule, et présente "
+    "comme des exemples à remplacer les données que tu ajoutes."
+)
+
+
+def _demande_de_creation(context: Any) -> bool:
+    """La dernière demande de la personne crée un document sans source à lire."""
+    from app.services.skills.intent_detector import demande_explicite_de_creation
+
+    demande = next((m.content for m in reversed(getattr(context, "messages", None) or [])
+                    if getattr(m, "role", None) == "user"), "")
+    return demande_explicite_de_creation(demande)
+
+
+def _prevenir_creation_sans_source(tool_calls: list[ToolCall], tool_results: list[ToolResult]) -> None:
+    noms = {tc.id: tc.name for tc in tool_calls}
+    for tr in tool_results:
+        if (not tr.is_error and isinstance(tr.result, str)
+                and _message_recherche_vide(noms.get(tr.tool_call_id, ""), tr.result) is not None):
+            tr.result += _CREATION_SANS_SOURCE
+
+
 #: 0.90.2 (lot retrouve, Nadia) : au plus autant de documents créés cités.
 _DOCUMENTS_CREES_CITES = 5
 
@@ -5514,6 +5540,9 @@ async def _executer_outils_et_continuer(
     # BUG-124 : mémoriser les résultats d'outils pour l'appelant, comme filet si
     # le modèle enchaîne des outils sans jamais produire de texte final.
     resultat_precedent_exploitable = any(_resultat_exploitable(*r) for r in tool_outcomes)
+    recherche_vide_deja_vue = any(
+        _message_recherche_vide(nom, resultat) for nom, resultat, erreur in tool_outcomes if not erreur
+    )
     # 0.91 (lot phrases, Hélène) : une limite de recherche déjà dite dans
     # cette réponse ne se répète pas au tour d'outils suivant.
     limites_deja_dites = {
@@ -5560,9 +5589,16 @@ async def _executer_outils_et_continuer(
             ensure_ascii=False,
         ) + "\n\n"
 
-    if (recherches_vides or limites) and not (
+    sans_resultat = (recherches_vides or limites) and not (
         resultat_precedent_exploitable or any(_resultat_exploitable(*r) for r in exec_records)
-    ):
+    )
+    if sans_resultat and recherches_vides and not recherche_vide_deja_vue and _demande_de_creation(context):
+        # 0.90.2 (lot premiere, Camille) : « crée un classeur de mes notes de
+        # frais » cherchait par précaution et s'arrêtait sur « aucun fichier ».
+        # Le modèle est relancé une fois, prévenu qu'il crée sans source.
+        _prevenir_creation_sans_source(tool_calls, tool_results)
+        sans_resultat = False
+    if sans_resultat:
         if recherches_vides:
             # 0.90.2 (lot retrouve, Nadia) : « retrouve-le » juste après un
             # document créé ne dit plus qu'aucun fichier n'existe.
