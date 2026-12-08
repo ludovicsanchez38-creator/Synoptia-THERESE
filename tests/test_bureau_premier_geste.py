@@ -260,7 +260,7 @@ async def test_ici_sans_nom_demande_le_nom_puis_cree(client, profil_fictif):
 
 @pytest.mark.parametrize("ouvert", [None, "autre", "domicile"])
 async def test_ici_hors_du_dossier_autorise(client, profil_fictif, ouvert):
-    """Sans volet : le modèle répond. Autre dossier : carte « Ouvrir ce dossier
+    """Sans volet : le logiciel demande où (0.90.2). Autre dossier : carte « Ouvrir ce dossier
     à THÉRÈSE ? » (oui de Ludo du 07/12, carte val-2026-12-07-14 q4). Dossier
     personnel entier : refus en clair (B-513). Rien n'est créé ni autorisé."""
     from app.models.database import get_session_context
@@ -275,7 +275,7 @@ async def test_ici_hors_du_dossier_autorise(client, profil_fictif, ouvert):
     async with get_session_context() as session:
         prepare = await dossiers_du_chat.preparer_ici(session, "Clients", "fil", chemin)
     if ouvert is None:
-        assert prepare is None
+        assert prepare == (dossiers_du_chat.DEMANDE_LIEU, None)
     elif ouvert == "autre":
         assert prepare[1]["tool_name"] == "ouvrir_dossier_volet"
         assert prepare[1]["arguments"] == {"chemin": chemin, "nom": "Clients"}
@@ -283,3 +283,62 @@ async def test_ici_hors_du_dossier_autorise(client, profil_fictif, ouvert):
         assert prepare == (dossiers_du_chat.REFUS_DOSSIER_DE_TRAVAIL, None)
     assert not (profil_fictif / "Autre" / "Clients").exists()
     assert (await client.get("/api/config/working-directory")).json()["path"] == str(base)
+
+
+# 0.90.2 (persona Hélène, paquet du 08/12, défaut 5) : « Crée un dossier ici »,
+# volet fermé, partait au modèle, qui niait savoir créer un dossier. Le
+# logiciel demande où ; « Bureau » ou « Documents » reprend le parcours.
+@pytest.mark.parametrize("phrase", [
+    "Crée un dossier ici", "Crée un dossier Photos ici.", "peux-tu créer un dossier dans ce répertoire ?",
+])
+async def test_ici_sans_dossier_ouvert_demande_ou_sans_le_modele(client, profil_fictif, phrase):
+    from app.services import dossiers_du_chat
+
+    with patch("app.routers.chat.get_llm_service", side_effect=AssertionError("appel modèle")):
+        tour = (await client.post("/api/chat/send", json={"message": phrase, "stream": False})).json()
+    assert tour["content"] == dossiers_du_chat.DEMANDE_LIEU
+    assert tour["confirmations"] is None
+    assert "Bureau" in tour["content"] and "Documents" in tour["content"]
+    assert "volet Fichiers" in tour["content"]
+    assert "—" not in tour["content"] and "/" not in tour["content"]
+
+
+@pytest.mark.parametrize(("premiere", "reponse", "lieu", "libelle"), [
+    ("Crée un dossier Photos ici", "Bureau", "Desktop", "Bureau"),
+    ("Crée un dossier Photos ici", "sur le bureau.", "Desktop", "Bureau"),
+    ("Crée un dossier Photos ici", "dans mes Documents", "Documents", "Documents"),
+])
+async def test_ici_sans_dossier_ouvert_puis_le_lieu_garde_le_nom(client, profil_fictif, premiere, reponse, lieu, libelle):
+    (profil_fictif / lieu).mkdir(parents=True)
+    with patch("app.routers.chat.get_llm_service", side_effect=AssertionError("appel modèle")):
+        tour = (await client.post("/api/chat/send", json={"message": premiere, "stream": False})).json()
+        suite = (await client.post("/api/chat/send", json={
+            "message": reponse, "conversation_id": tour["conversation_id"], "stream": False,
+        })).json()
+    carte = suite["confirmations"][0]
+    assert carte["tool_name"] == "autoriser_dossier_local"
+    assert carte["arguments"] == {"libelle": libelle, "nom": "Photos"}
+    assert not (profil_fictif / lieu / "Photos").exists()
+
+
+async def test_ici_sans_dossier_ouvert_sans_nom_puis_le_lieu_demande_le_nom(client, profil_fictif):
+    base = profil_fictif / "Desktop"
+    base.mkdir(parents=True)
+    with patch("app.routers.chat.get_llm_service", side_effect=AssertionError("appel modèle")):
+        tour = (await client.post("/api/chat/send", json={"message": "Crée un dossier ici", "stream": False})).json()
+        fil = tour["conversation_id"]
+        lieu = (await client.post("/api/chat/send", json={"message": "Bureau", "conversation_id": fil, "stream": False})).json()
+        assert lieu["confirmations"] is None
+        assert lieu["content"].endswith("Quel nom veux-tu donner au dossier ?")
+        nom = (await client.post("/api/chat/send", json={"message": "Photos", "conversation_id": fil, "stream": False})).json()
+    assert nom["confirmations"][0]["arguments"] == {"libelle": "Bureau", "nom": "Photos"}
+
+
+@pytest.mark.parametrize(("texte", "attendu"), [
+    ("Bureau", "bureau"), ("documents !", "documents"), ("ok, sur mon bureau", "bureau"),
+    ("Le bureau est rangé", None), ("Documents de Martin", None), ("ici", None),
+])
+def test_lieu_en_reponse(texte, attendu):
+    from app.services import dossiers_du_chat
+
+    assert dossiers_du_chat.lieu_en_reponse(texte) == attendu

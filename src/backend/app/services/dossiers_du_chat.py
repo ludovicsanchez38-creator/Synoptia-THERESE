@@ -181,6 +181,14 @@ def creer_dossier(racine: Path, nom: str, identite: tuple[int, int]) -> Path:
 
 
 DEMANDE_NOM = "Quel nom veux-tu donner au dossier ?"
+# 0.90.2 (persona Hélène, paquet du 08/12) : « Crée un dossier ici » sans
+# dossier ouvert partait au modèle, qui répondait « Je n'ai pas d'outil pour
+# créer un dossier ». Le logiciel demande où, comme il demande le nom ; la
+# réponse « Bureau » ou « Documents » reprend le parcours (lieu_en_reponse).
+DEMANDE_LIEU = (
+    "Où veux-tu créer ce dossier ? Ouvre le dossier voulu dans le volet Fichiers "
+    "puis redemande, ou réponds « Bureau » ou « Documents »."
+)
 
 # 0.91 (lot banc, 07/12) : « Crée-moi », « Fais », « le » ou « nouveau »
 # dossier, « me créer », « stp » et « dans Documents » partaient au modèle ;
@@ -274,6 +282,19 @@ _PAS_UN_NOM = re.compile(
     r"^(?:annule[rz]?|non(?:\s+merci)?|stop|laisse[rz]?\s+tomber|rien|pas maintenant)[ .!]*$",
     re.IGNORECASE,
 )
+
+
+# Jumeau côté écran : LIEU_EN_REPONSE dans premiersGestes.ts.
+_LIEU_EN_REPONSE = re.compile(
+    r"^(?:(?:ok|oui)[\s,]+)?(?:(?:sur|dans)\s+(?:(?:mon|le|mes|les)\s+)?)?(?P<lieu>bureau|documents)[\s.!]*$",
+    re.IGNORECASE,
+)
+
+
+def lieu_en_reponse(message: str) -> str | None:
+    """« Bureau », « sur le bureau » ou « dans Documents » en réponse à DEMANDE_LIEU."""
+    reponse = _LIEU_EN_REPONSE.fullmatch(message.strip())
+    return reponse["lieu"].lower() if reponse else None
 
 
 def demande_de_dossier(
@@ -394,9 +415,10 @@ async def preparer_ici(
     dossier du volet Fichiers. Déjà autorisé : carte de création. Hors du
     périmètre : carte « Ouvrir ce dossier à THÉRÈSE ? » (oui de Ludo, carte
     val-2026-12-07-14 q4). Racine, dossier système ou dossier personnel entier :
-    une phrase de refus. Sans dossier ouvert : None, le modèle répond."""
+    une phrase de refus. Sans dossier ouvert : le logiciel demande où
+    (DEMANDE_LIEU), la demande ne part pas au modèle (0.90.2)."""
     if not repertoire_ouvert:
-        return None
+        return DEMANDE_LIEU, None
     pref = await _dossier_de_travail(session)
 
     def examiner() -> tuple[Path | None, Path | None]:
