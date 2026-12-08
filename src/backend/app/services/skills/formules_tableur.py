@@ -364,7 +364,7 @@ def lire_nombre(texte: str) -> Nombre | None:
     if pourcent:
         chiffres = pourcent.group(1).replace(",", ".")
         decimales = len(chiffres.split(".")[1]) if "." in chiffres else 0
-        format_pct = "0%" if decimales == 0 else "0." + "0" * min(decimales, 2) + "%"
+        format_pct = "0%" if decimales == 0 else "0." + "0" * min(decimales, 2) + " %"
         return Nombre(float(chiffres) / 100, format_pct)
     monnaie = _MONNAIE.match(brut)
     corps = monnaie.group(1).strip() if monnaie else brut
@@ -1597,6 +1597,21 @@ def phrases_d_onglet_manquant(manquants: list[OngletManquant]) -> list[str]:
     return phrases
 
 
+# Signe « % » écrit comme du texte dans un format (`0" %"`, `0.0\ \%`) : il
+# s'affiche sans multiplier par 100. Sur un taux en centièmes (5), il invite
+# à taper « 6 % », que le tableur enregistre 0,06.
+_POURCENT_ECRIT = re.compile(r'\s*"[\s\u00a0\u202f]*%[\s\u00a0\u202f]*"|(?:\s*\\[\s\u00a0\u202f])*\s*\\%')
+
+
+def _est_nombre_brut(valeur: Any) -> bool:
+    return isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+
+
+def sans_pourcent_ecrit(format_: str) -> str:
+    """Le format sans son signe « % » écrit en texte ; un vrai « % » reste."""
+    return _POURCENT_ECRIT.sub("", format_)
+
+
 def reparer_classeur(chemin: Path | str) -> list[str]:
     """Répare sur place ce qui se répare sans deviner (chemin « code »).
 
@@ -1609,6 +1624,7 @@ def reparer_classeur(chemin: Path | str) -> list[str]:
     chemin = Path(chemin)
     classeur = load_workbook(str(chemin))
     change = False
+    signe_retire = False
     lues: set[tuple[str, int, int]] = set()
     for feuille in classeur.worksheets:
         for ligne in feuille.iter_rows():
@@ -1629,6 +1645,16 @@ def reparer_classeur(chemin: Path | str) -> list[str]:
     for feuille in classeur.worksheets:
         for ligne in feuille.iter_rows():
             for cellule in ligne:
+                # 0.90.2 (retouche du 08/12) : « 5 % » écrit sur le nombre 5
+                # par le code du modèle. On retire le signe, pas la valeur.
+                format_ = cellule.number_format
+                if isinstance(format_, str) and "%" in format_ and (
+                    cellule.data_type == "f" or _est_nombre_brut(cellule.value)
+                ):
+                    nettoye = sans_pourcent_ecrit(format_)
+                    if nettoye != format_:
+                        cellule.number_format = nettoye or "General"
+                        signe_retire = True
                 valeur = cellule.value
                 if not isinstance(valeur, str) or valeur.startswith("="):
                     continue
@@ -1642,9 +1668,13 @@ def reparer_classeur(chemin: Path | str) -> list[str]:
                 if nombre.format:
                     cellule.number_format = nombre.format
                 change = True
-    if not change:
+    if not change and not signe_retire:
         return []
     if _a_des_objets_graphiques(chemin):
+        if not change:
+            # Le signe seul ne vaut pas un refus : réenregistrer perdrait
+            # les graphiques, on garde l'affichage du modèle.
+            return []
         return [
             "formules en français ou nombres écrits en texte, non réparables "
             "sans perdre les graphiques du classeur"

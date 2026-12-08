@@ -55,7 +55,7 @@ async def test_une_part_deja_multipliee_par_cent_s_affiche_a_une_decimale(tmp_pa
     ws = await _feuille(tmp_path, KARIM)
     assert ws["C4"].value == "=B4/$B$8"
     assert ws["C8"].value == "=SUM(C4:C7)"
-    assert {ws.cell(row=r, column=3).number_format for r in range(4, 9)} == {"0.0%"}
+    assert {ws.cell(row=r, column=3).number_format for r in range(4, 9)} == {"0.0 %"}
 
 
 @pytest.mark.asyncio

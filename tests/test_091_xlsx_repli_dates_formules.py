@@ -133,7 +133,7 @@ async def test_nadia_honoraires_et_jours_sont_des_formules(tmp_path: Path):
     # perd son `/100` (tests/test_0902_taux_en_fraction.py).
     assert ws["F4"].value == "=C4*E4"
     assert [ws["E4"].value, ws["E6"].value] == [0.05, 0.045]
-    assert ws["E6"].number_format == "0.0%"
+    assert ws["E6"].number_format == "0.0 %"
     assert ws["G4"].value == "=TODAY()-D4"
     assert ws["G6"].value == "=TODAY()-D6"
     # Des jours, pas une date ni des euros.
