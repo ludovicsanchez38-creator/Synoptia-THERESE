@@ -215,7 +215,13 @@ class _LLMQuiAppelleAuSecondTour:
             # Second tour : le modèle demande MAINTENANT le document.
             yield StreamEvent(
                 type="tool_call",
-                tool_call=_ToolCall("generate_document", {"format": "xlsx"}),
+                # 0.91 (lot ppt4) : un appel sans contenu est rendu au modèle
+                # sans carte ; ce test vise la carte née au second tour, il
+                # envoie donc un appel bien formé.
+                tool_call=_ToolCall(
+                    "generate_document",
+                    {"format": "xlsx", "content": "Planning en jours ouvrés"},
+                ),
             )
             yield StreamEvent(type="done", stop_reason="tool_calls")
         else:
