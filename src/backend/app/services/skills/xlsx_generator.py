@@ -200,6 +200,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         self._recaler_formules(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
+        self._somme_de_bloc_decalee(wb, poses)
         self._formules_par_ligne(wb, poses)
         self._formule_isolee_qui_lit_une_autre_ligne(wb, poses)
         self._formats_des_montants_et_des_dates(wb, poses)
@@ -677,6 +678,78 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     cell.value = f"=SUM({lettre}{au_dessus[0]}:{lettre}{au_dessus[-1]})"
                     cell.alignment = Alignment(horizontal='right', vertical='center')
 
+    def _somme_de_bloc_decalee(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Le total d'un bloc décalé d'une ligne en entier se recale sur le bloc.
+
+        Camille, 08/12 (Synthetic) : sous « ## Total par collaborateur », le
+        modèle a compté une seule ligne entre ses deux tableaux quand la
+        feuille en pose deux (ligne vide et intertitre) ; « TOTAL » valait
+        `=SUM(B13:B16)` sur un bloc en 14-17 : l'en-tête au lieu de Karim,
+        229,50 au lieu de 327,50. Corrigé seulement si c'est certain :
+        ligne de total d'un tableau du repli, collée sous au moins deux
+        lignes de données du même tableau ; au moins deux colonnes y portent
+        un `=SUM(Xa:Xb)` d'une seule colonne, la leur, sans `$` ni onglet,
+        toutes décalées du même pas (une ligne vers le haut ou vers le bas)
+        par rapport au bloc et de même longueur que lui ; aucune autre
+        colonne de la ligne ne lit le bloc juste ; vers le haut, la ligne
+        prise en trop ne porte aucun nombre. Sinon la formule reste, et le
+        contrôle du classeur la refuse avec une phrase.
+        """
+        for feuille, _entete, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            for ligne in lignes:
+                if not _ligne_de_total(ws, ligne):
+                    continue
+                bloc: list[int] = []
+                precedente = ligne - 1
+                while precedente in lignes and not _ligne_de_total(ws, precedente):
+                    bloc.insert(0, precedente)
+                    precedente -= 1
+                if len(bloc) < 2:
+                    continue
+                debut, fin = bloc[0], bloc[-1]
+                pas: dict[int, int] = {}
+                for colonne in range(1, ws.max_column + 1):
+                    cell = ws.cell(row=ligne, column=colonne)
+                    valeur = cell.value
+                    if cell.data_type != "f" or not isinstance(valeur, str):
+                        continue
+                    trouve = _SOMME_UNE_COLONNE.match(valeur.replace(" ", ""))
+                    if not trouve:
+                        continue
+                    lettre_1, l1, lettre_2, l2 = trouve.groups()
+                    if not lettre_1.upper() == lettre_2.upper() == get_column_letter(colonne):
+                        continue
+                    haut, bas = int(l1) - debut, int(l2) - fin
+                    pas[colonne] = haut if haut == bas else 99
+                decalages = set(pas.values())
+                if len(pas) < 2 or len(decalages) != 1:
+                    continue
+                decalage = decalages.pop()
+                if decalage not in (-1, 1):
+                    continue
+                if decalage == -1 and any(
+                    _est_nombre(ws.cell(row=debut - 1, column=colonne).value) for colonne in pas
+                ):
+                    continue
+                if any(
+                    not any(
+                        ws.cell(row=r, column=colonne).value not in (None, "")
+                        for r in bloc
+                    )
+                    for colonne in pas
+                ):
+                    continue
+                for colonne in pas:
+                    cell = ws.cell(row=ligne, column=colonne)
+                    lettre = get_column_letter(colonne)
+                    corrigee = f"=SUM({lettre}{debut}:{lettre}{fin})"
+                    logger.info(
+                        "[xlsx-pro] repli : %s!%s%d %s ne couvrait pas son bloc, corrigée en %s",
+                        feuille, lettre, ligne, cell.value, corrigee,
+                    )
+                    cell.value = corrigee
+
     def _formules_par_ligne(self, wb: Any, poses: list["_Pose"]) -> None:
         """Une colonne calculée à la main redevient une formule.
 
@@ -1002,6 +1075,9 @@ def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[i
             lignes.append(pose.ligne)
     return [(feuille, e[0], lignes) for (feuille, _), (e, lignes) in tableaux.items()]
 
+
+# `=SUM(B13:B16)` : une seule colonne, sans `$` ni nom d'onglet.
+_SOMME_UNE_COLONNE = re.compile(r"^=SUM\(([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)\)$", re.IGNORECASE)
 
 # Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
 _CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")
