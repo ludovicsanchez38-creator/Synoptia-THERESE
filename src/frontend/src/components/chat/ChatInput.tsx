@@ -46,7 +46,7 @@ import { useFileDrop, type DroppedFile } from '../../hooks/useFileDrop';
 import { SelecteurModele } from './SelecteurModele';
 import { getWorkingDirectory } from '../../services/api/config';
 import { copyToWorkingDirectory } from '../../services/api/files';
-import { streamMessage, streamDeepResearch, indexFile, cancelGeneration, annulerTraitement, ApiError, getLLMConfig, setLLMConfig, type LLMProvider } from '../../services/api';
+import { streamMessage, streamDeepResearch, indexFile, cancelGeneration, annulerTraitement, ApiError, getLLMConfig, setLLMConfig, retirerMessageSansReponse, type LLMProvider } from '../../services/api';
 import type { StreamChunk } from '../../services/api/chat';
 import { useAutosave } from '../../hooks/useAutosave';
 import { cn, isTauri } from '../../lib/utils';
@@ -95,6 +95,12 @@ interface RepriseFournisseur {
 const EXPLICATION_ACCORD_FICHES =
   'Ta demande n’est pas encore partie et rien n’est enregistré dans ta mémoire : elle t’attend dans la saisie. « Autoriser et envoyer » l’envoie une seule fois ; « Annuler » la laisse dans la saisie, sans rien envoyer.';
 
+/** 0.91 (Bruno, vague 4) : la demande est déjà partie une fois au service,
+ *  dont la réponse voulait garder une fiche ; le tour s’est arrêté avant de
+ *  l’écrire. « Autoriser et envoyer » la renvoie une seconde fois. */
+export const explicationFicheDemandeEnvoyee = (service: string) =>
+  `Ta demande est déjà partie une fois chez ${service}, qui a répondu en voulant en garder une fiche dans ta mémoire. Rien n’y est enregistré, faute de ton accord, et ta demande t’attend dans la saisie. « Autoriser et envoyer » donne ton accord et la renvoie une seconde fois, pour que la fiche puisse être enregistrée ; « Annuler » la laisse dans la saisie, sans rien renvoyer.`;
+
 /** 0.91 (Nadia) : la demande est partie (une carte en est née) ; seule la fiche
  *  attend l’accord. Rien n’est remis dans la saisie, rien n’est renvoyé. */
 export const EXPLICATION_FICHE_APRES_CARTE =
@@ -106,6 +112,9 @@ interface PendingCloudConsent {
   explication?: string;
   /** « accord-seul » : l’accord s’enregistre, aucune demande n’est renvoyée. */
   action: 'message' | 'deep-research' | 'accord-seul';
+  /** 0.91 (Karim, vague 4) : message resté sans réponse, retiré du fil sur
+   *  « Annuler » (la demande reste dans la saisie, rien n’est renvoyé). */
+  retirerSiAnnule?: { conversationId: string; messageId: string; bulle?: string };
   dossier?: AccordDossier;
   // Revue Soso : la finalité fait partie de la demande. Un accord donné pour
   // les messages ne vaut pas pour l'envoi de documents.
@@ -282,7 +291,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   // Mémorise le FOURNISSEUR accordé dans la session : changer de fournisseur
   // redemande un accord (consentement par fournisseur, revue 0.40).
   const cloudConsentGrantedRef = useRef<string | null>(null);
-  const repriseMemoireRef = useRef<{ message: string; id: string; conversationId: string } | null>(null);
+  const repriseMemoireRef = useRef<{ message: string; id: string; conversationId: string; bulle?: string } | null>(null);
   const [repriseFournisseur, setRepriseFournisseur] = useState<RepriseFournisseur | null>(null);
   const repriseActive = repriseFournisseur?.conversationId === currentConversationId
     && repriseFournisseur.message === input.trim() ? repriseFournisseur : null;
@@ -782,6 +791,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     setStreaming(true);
     setActivity('thinking', 'Envoi en cours...');
     let assistantMessageId = '';
+    let bulleUtilisateurId = reprise && 'bulle' in reprise ? reprise.bulle ?? '' : '';
     let refusFournisseur: RepriseFournisseur | null = null;
     const accepterMessage = () => {
       if (assistantMessageId) return;
@@ -794,7 +804,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     // Le drapeau n'était posé qu'au rechargement depuis le backend, or la
     // synchronisation préserve les messages locaux et ne recharge pas une
     // conversation déjà remplie.
-    if (!reprise) addMessage({
+    if (!reprise) bulleUtilisateurId = addMessage({
       role: 'user',
       content: messageContent,
       ...(sentFiles.length > 0 ? { hasAttachments: true } : {}),
@@ -968,7 +978,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
               MEMORY_CARDS_CATEGORY] });
         } else if (chunk.type === 'memory_consent_required' && chunk.provider && chunk.message_id && chunk.conversation_id) {
           accordMemoireEnAttente = true;
-          repriseMemoireRef.current = { message: trimmed, id: chunk.message_id, conversationId: chunk.conversation_id };
+          repriseMemoireRef.current = { message: trimmed, id: chunk.message_id, conversationId: chunk.conversation_id,
+            bulle: bulleUtilisateurId || undefined };
           setInput(trimmed);
           // B-1837 : accepterMessage a déjà vidé la liste. Sans remise, la
           // reprise part sans file_paths. Même geste que l'échec d'envoi.
@@ -980,7 +991,11 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           setPendingCloudConsent({ action: 'message', purpose: chunk.purpose ?? 'llm',
             provider: chunk.provider, providerLabel: libelleDuFournisseur(chunk.provider),
             memoryOrigin: `${currentProvider}:${currentModel}`,
-            explication: EXPLICATION_ACCORD_FICHES,
+            retirerSiAnnule: { conversationId: chunk.conversation_id, messageId: chunk.message_id,
+              bulle: bulleUtilisateurId || undefined },
+            explication: chunk.demande_envoyee
+              ? explicationFicheDemandeEnvoyee(libelleDuFournisseur(chunk.provider))
+              : EXPLICATION_ACCORD_FICHES,
             dataCategories: [...responseDataCategories(),
               'tes fiches mémoire utiles avec chaque échange où la mémoire est activée',
               'ton profil et tes consignes personnelles, s’ils sont renseignés',
@@ -1310,6 +1325,18 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       else if (action === 'deep-research') void deepResearchRef.current();
     }, 0);
   }, [destinationAccord, currentProvider, currentModel, pendingCloudConsent]);
+
+  // 0.91 (Karim, vague 4) : « Annuler » laisse la demande dans la saisie ; le
+  // message resté sans réponse quitte le fil, à l'écran et dans l'historique.
+  // Le renvoi crée alors un seul message, au lieu d'un doublon.
+  const annulerCloudConsent = useCallback(() => {
+    const aRetirer = pendingCloudConsent?.retirerSiAnnule;
+    setPendingCloudConsent(null);
+    if (!aRetirer) return;
+    repriseMemoireRef.current = null;
+    if (aRetirer.bulle) removeMessage(aRetirer.bulle);
+    void retirerMessageSansReponse(aRetirer.conversationId, aRetirer.messageId).catch(() => undefined);
+  }, [pendingCloudConsent, removeMessage]);
 
   // Auto-send du prompt en file d'attente quand le streaming finit
   useEffect(() => {
@@ -1865,7 +1892,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           dataCategories={pendingCloudConsent.dataCategories}
           explication={pendingCloudConsent.explication}
           libelleConfirmer={pendingCloudConsent.action === 'accord-seul' ? 'Autoriser' : undefined}
-          onCancel={() => setPendingCloudConsent(null)}
+          onCancel={annulerCloudConsent}
           onConfirm={confirmCloudConsent}
         />
       )}
