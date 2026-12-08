@@ -112,6 +112,7 @@ from app.services.tool_confirmations import (
     empreinte_action,
     en_attente_du_fil,
     pop_pending,
+    refus_de_document,
     register_pending,
     requires_confirmation,
 )
@@ -4946,6 +4947,13 @@ async def _executer_outils_et_continuer(
         # AVANT tout log d'exécution : BUG-121 a été mal lu parce que le log
         # "Executing tool: send_email" laissait croire à un envoi réel alors que
         # l'action était seulement mise en attente.
+        if tc.name == "generate_document" and (refus_doc := refus_de_document(tc.arguments)):
+            # N1 (Karim, Mistral, 08/12) : un appel sans format partait en Word, sans carte lisible.
+            logger.info("generate_document refusé au modèle, sans carte : %s", refus_doc[:160])
+            tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_doc, is_error=True))
+            exec_records.append((tc.name, refus_doc, True))
+            continue
+
         if requires_confirmation(tc.name):
             # 0.91 (lot cartes, persona Hélène) : pas de carte pour un contact
             # qui existe déjà (créé au tour précédent) ; le modèle le dit.

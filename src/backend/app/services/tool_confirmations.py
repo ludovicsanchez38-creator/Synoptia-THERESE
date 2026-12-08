@@ -305,6 +305,40 @@ def empreinte_action(tool_name: str, arguments: dict[str, Any]) -> str | None:
         return None
 
 
+_CLES_DU_DOCUMENT = frozenset({"format", "title", "content"})
+_FORMATS_DU_DOCUMENT = frozenset({"docx", "pptx", "xlsx", "pdf"})
+
+
+def refus_de_document(arguments: dict[str, Any]) -> str | None:
+    """Quatrième vague (Karim, Mistral, 08/12, N1) : un appel de
+    `generate_document` sans `format` ni `title`, avec une clé parasite
+    (« , »), passait en carte sans ligne Format et le Word par défaut sortait
+    pour un PowerPoint demandé. Un appel sans format reconnu, sans contenu ou
+    avec une clé inconnue est rendu au modèle, sans carte, avec une phrase
+    qui lui fait refaire son appel. None : l'appel est bien formé."""
+    problemes: list[str] = []
+    fmt = arguments.get("format")
+    if not isinstance(fmt, str) or fmt.strip().lower() not in _FORMATS_DU_DOCUMENT:
+        problemes.append("« format » manque ou n'est pas docx, pptx, xlsx ou pdf")
+    contenu = arguments.get("content")
+    if not isinstance(contenu, str) or not contenu.strip():
+        problemes.append("« content » est vide")
+    parasites = sorted(repr(str(cle)) for cle in arguments
+                       if not str(cle).startswith("_") and cle not in _CLES_DU_DOCUMENT)
+    if parasites:
+        problemes.append("clés inconnues : " + ", ".join(parasites))
+    if not problemes:
+        return None
+    return (
+        "Appel refusé : aucun document n'a été créé et aucune carte n'a été montrée à "
+        "l'utilisateur (" + " ; ".join(problemes) + "). Refais maintenant l'appel de "
+        "generate_document avec exactement trois arguments : format (pptx pour un "
+        "PowerPoint, docx pour un Word, xlsx pour un Excel, pdf pour un PDF, celui que "
+        "l'utilisateur a demandé), title et content. N'annonce aucun document ni aucune "
+        "carte avant que cet appel soit accepté."
+    )
+
+
 def canoniser_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Ramène les alias d'un outil sensible sur les noms qu'il lit vraiment.
 
