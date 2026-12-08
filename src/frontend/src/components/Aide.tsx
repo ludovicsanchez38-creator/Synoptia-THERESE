@@ -4,23 +4,33 @@ import { open } from '@tauri-apps/plugin-shell';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import guide from '../../../../docs/USER_GUIDE_ALPHA.md?raw';
-import aPropos from '../../../../docs/guide-0.90.1/a-propos.png';
 import barreDeGauche from '../../../../docs/guide-0.90.1/barre-de-gauche.png';
 import demarrage from '../../../../docs/guide-0.90.1/demarrage.png';
 import pictosDuHaut from '../../../../docs/guide-0.90.1/pictos-du-haut.png';
 import reglagesSynthetic from '../../../../docs/guide-0.90.1/reglages-synthetic.png';
 import selecteurModeles from '../../../../docs/guide-0.90.1/selecteur-modeles.png';
+import aPropos from '../../../../docs/guide-0.90.2/a-propos.png';
+import boardModeles from '../../../../docs/guide-0.90.2/board-modeles.png';
+import miseEnRouteMistral from '../../../../docs/guide-0.90.2/mise-en-route-mistral.png';
+import odooDeuxChoix from '../../../../docs/guide-0.90.2/odoo-deux-choix.png';
+import questionsCliquables from '../../../../docs/guide-0.90.2/questions-cliquables.png';
+import redigerAvecTherese from '../../../../docs/guide-0.90.2/rediger-avec-therese.png';
 import { LIEN_SECURITE } from './onboarding/SecurityStep';
 import { Button } from './ui/Button';
 import { DialogShell } from './ui/DialogShell';
 
 const captures: Record<string, string> = {
-  'guide-0.90.1/a-propos.png': aPropos,
   'guide-0.90.1/barre-de-gauche.png': barreDeGauche,
   'guide-0.90.1/demarrage.png': demarrage,
   'guide-0.90.1/pictos-du-haut.png': pictosDuHaut,
   'guide-0.90.1/reglages-synthetic.png': reglagesSynthetic,
   'guide-0.90.1/selecteur-modeles.png': selecteurModeles,
+  'guide-0.90.2/a-propos.png': aPropos,
+  'guide-0.90.2/board-modeles.png': boardModeles,
+  'guide-0.90.2/mise-en-route-mistral.png': miseEnRouteMistral,
+  'guide-0.90.2/odoo-deux-choix.png': odooDeuxChoix,
+  'guide-0.90.2/questions-cliquables.png': questionsCliquables,
+  'guide-0.90.2/rediger-avec-therese.png': redigerAvecTherese,
 };
 
 const composantsGuide: Components = {

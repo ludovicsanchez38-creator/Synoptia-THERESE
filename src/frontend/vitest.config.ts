@@ -14,6 +14,7 @@ export default defineConfig({
         guide,
         `${guide}?raw`,
         resolve(__dirname, '../../docs/guide-0.90.1'),
+        resolve(__dirname, '../../docs/guide-0.90.2'),
       ],
     },
   },

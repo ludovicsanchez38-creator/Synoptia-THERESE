@@ -40,7 +40,7 @@ Le volet de droite et la barre de gauche se règlent en largeur. Glisse la poign
 
 En revanche, le **service d'intelligence artificielle** qui fait tourner les réponses (Anthropic, OpenAI, Google, Mistral...) est payant à l'usage. Le montant dépend du modèle et de la quantité de texte traitée. Dans **Paramètres > Service d’IA**, le mode standard affiche le coût estimé du mois en dollars. Ouvre **Voir le détail de la consommation** pour lire l’usage du jour et du mois. Pour régler les limites et le budget, active le **Mode Contributeur** puis ouvre **Avancé > Limites & Consommation**.
 
-Un **plafond du jour** en dollars protège ta dépense : 5 $ par jour par défaut, réglable dans **Avancé > Limites & Consommation** (champ **Plafond du jour ($)**). THÉRÈSE t’avertit quand la dépense du jour atteint 80 % du plafond. Si un message le dépasse, elle le bloque et te dit le montant, l’heure de reprise (le compteur repart à zéro à minuit, heure de Paris) et où relever le plafond. Un modèle local n’est jamais arrêté par ce plafond.
+Un **plafond du jour** en dollars protège ta dépense : 5 $ par jour par défaut, réglable dans **Avancé > Limites & Consommation** (champ **Plafond du jour ($)**). En mode standard, **Paramètres > Service d’IA > Voir le détail de la consommation** affiche la dépense du jour à côté du plafond. THÉRÈSE t’avertit quand la dépense du jour atteint 80 % du plafond. Si un message le dépasse, elle le bloque et te dit le montant, l’heure de reprise (le compteur repart à zéro à minuit, heure de Paris) et où relever le plafond. Un modèle local n’est jamais arrêté par ce plafond.
 
 Après un arrêt manuel d’une réponse, le coût du début de la réponse n’apparaît pas au compteur.
 
@@ -91,7 +91,10 @@ Au premier lancement, un **assistant de configuration** te guide en cinq étapes
 
 1. **Bienvenue**. Découvre un premier exemple, comme préparer une relance pour un devis.
 2. **Profil**. Renseigne ton nom, ton entreprise et ton rôle. Le choix **Importer un profil existant** donne accès à l’import d’un fichier `THÉRÈSE.md`.
-3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Le service dont tu as déjà saisi la clé est proposé en premier. Sans clé, c’est Mistral, marqué **Recommandé**. Ollama peut arriver en tête si le service Ollama répond : Mistral est alors marqué **Recommandé en ligne**. Pour un service en ligne, renseigne ton code d’accès (clé API), choisis le modèle, puis clique sur **Sauver** et sur **Continuer**. Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
+3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Le service dont tu as déjà saisi la clé est proposé en premier. Sans clé, c’est Mistral, marqué **Recommandé**. Ollama peut arriver en tête si le service Ollama répond : Mistral est alors marqué **Recommandé en ligne**.
+
+   ![Mise en route, étape Service d’IA, avec Mistral AI marqué Recommandé](guide-0.90.2/mise-en-route-mistral.png)
+ Pour un service en ligne, renseigne ton code d’accès (clé API), choisis le modèle, puis clique sur **Sauver** et sur **Continuer**. Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
 4. **Sécurité**. Lis les informations sur les connexions et les risques, ainsi que la demande d’accord avant de transmettre du contenu à un service en ligne. Avec Claude, un exemple détaille le premier « Bonjour » envoyé avec un profil vierge. Si tu as rempli ton profil, il accompagne aussi ton message.
 5. **Terminé**. Relis le résumé de ta configuration.
 
@@ -120,6 +123,8 @@ Dans le menu d’une conversation, dans la barre de gauche ou dans le tiroir des
 Une pression sur Entrée envoie ta demande une seule fois. La demande tapée sur l’accueil ouvre une conversation neuve.
 
 **Questions cliquables**. Quand THÉRÈSE a besoin de précisions, elle les pose dans une carte. Clique un choix, ou écris (ou dicte) ta réponse dans le champ placé sous les choix. Pour une seule question à un choix, un clic suffit à répondre. Sinon, envoie tout d’un coup avec **Envoyer les réponses**.
+
+![Carte de questions de THÉRÈSE, avec des choix à cliquer et un champ Ou ta réponse sous chaque question](guide-0.90.2/questions-cliquables.png)
 
 **Cartes de confirmation**. Une carte en attente se place au-dessus de la saisie. Tu la retrouves en revenant dans la conversation ou après un rechargement, et une carte déjà confirmée ne redevient pas cliquable. Quand une nouvelle carte de confirmation apparaît, elle retire les cartes en attente des demandes précédentes : seule la dernière reste à confirmer. Les cartes se lisent en mots, avec le nom du client plutôt qu’un identifiant.
 
@@ -315,6 +320,8 @@ Une seule clé d’IA suffit. Quand la clé de ton service principal est saisie,
 3. Ajoute un contexte optionnel
 4. Sous **Qui reçoit la question**, vérifie le fournisseur et le modèle de chaque conseiller. Clique sur **Préparer la délibération**, relis le récapitulatif, puis clique sur **Confirmer et lancer**
 5. Observe chaque conseiller répondre progressivement. Chacun connaît la date du jour et dit son modèle pendant la délibération.
+
+![Qui reçoit la question, avec un fournisseur et un modèle par conseiller](guide-0.90.2/board-modeles.png)
 6. Lis la **synthèse** avec les points de consensus, divergences et recommandation finale
 
 Sans aucune clé d’IA, l’écran le dit et propose **Ouvrir Paramètres > Service d’IA**. Si la clé d’un conseiller n’est plus saisie, l’écran le signale et te demande de choisir un autre fournisseur.
@@ -414,7 +421,9 @@ Les préréglages npm proposés dans le catalogue, et celui d’Odoo, utilisent 
 | **Communication** | WhatsApp Business |
 | **Avancé** | Sequential Thinking, Slack, Playwright |
 
-**Odoo** branche ton Odoo par le serveur `mcp-server-odoo`, lancé par uv (à installer sur ton poste, il fournit `uvx`). Le premier lancement télécharge le serveur Odoo. Pour ouvrir directement le catalogue sur ce connecteur, saisis Odoo dans **Rechercher** et choisis **Odoo, connecteur complet**. La fenêtre d’installation propose deux choix : **Mon Odoo a le module « MCP Server »** ou **Mon Odoo n’a pas ce module**, avec une phrase d’aide sous chaque champ. Côté Odoo, en version 16 ou plus, ton administrateur installe d’abord le module **MCP Server**, y active les données que THÉRÈSE pourra voir et ajoute l’utilisateur de la clé au groupe **MCP User**. THÉRÈSE te demande ensuite trois réglages : l’adresse de ton Odoo, le nom de la base et une clé API créée sur la fiche de cet utilisateur (sur Odoo 20, avec la portée « rpc »). Elle agit avec les droits de cet utilisateur, dans la limite de ce que le module autorise, et te demande ton accord avant chaque appel. La carte se lit en une phrase, et le résultat s’affiche en fiche ou en liste courte, en français. Ce résultat n’est pas relu par le modèle au message suivant : pour enchaîner, redonne le nom de la fiche dans ta nouvelle demande. Si ton Odoo n’a pas le module, choisis **Mon Odoo n’a pas ce module** dans la fenêtre d’installation : THÉRÈSE demande en plus l’identifiant de connexion de l’utilisateur de la clé et se connecte en lecture seule, sans rien pouvoir créer, modifier ni supprimer. Dans les deux cas, THÉRÈSE voit tout ce que cet utilisateur voit dans Odoo, factures comprises selon ses droits : pour limiter, crée un utilisateur dédié. À l’installation, THÉRÈSE vérifie la connexion et la fiche du connecteur affiche **Connecté en tant que** suivi du nom de l’utilisateur. Si Odoo refuse la connexion, la fiche dit pourquoi (adresse injoignable, clé, identifiant ou base refusés, module absent) et garde le message d’origine sous **Détail technique**.
+**Odoo** branche ton Odoo par le serveur `mcp-server-odoo`, lancé par uv (à installer sur ton poste, il fournit `uvx`). Le premier lancement télécharge le serveur Odoo. Pour ouvrir directement le catalogue sur ce connecteur, saisis Odoo dans **Rechercher** et choisis **Odoo, connecteur complet**. Après **Installer**, la fenêtre **Configuration Odoo** propose deux choix sous **Ton Odoo** : **Mon Odoo a le module « MCP Server »** ou **Mon Odoo n’a pas ce module**, avec une phrase d’aide sous chaque champ. Côté Odoo, en version 16 ou plus, ton administrateur installe d’abord le module **MCP Server**, y active les données que THÉRÈSE pourra voir et ajoute l’utilisateur de la clé au groupe **MCP User**. THÉRÈSE te demande ensuite trois réglages : l’adresse de ton Odoo, le nom de la base et une clé API créée sur la fiche de cet utilisateur (sur Odoo 20, avec la portée « rpc »). Elle agit avec les droits de cet utilisateur, dans la limite de ce que le module autorise, et te demande ton accord avant chaque appel. La carte se lit en une phrase, et le résultat s’affiche en fiche ou en liste courte, en français. Ce résultat n’est pas relu par le modèle au message suivant : pour enchaîner, redonne le nom de la fiche dans ta nouvelle demande. Si ton Odoo n’a pas le module, choisis **Mon Odoo n’a pas ce module** dans la fenêtre **Configuration Odoo** : THÉRÈSE demande en plus l’identifiant de connexion de l’utilisateur de la clé et se connecte en lecture seule, sans rien pouvoir créer, modifier ni supprimer. Dans les deux cas, THÉRÈSE voit tout ce que cet utilisateur voit dans Odoo, factures comprises selon ses droits : pour limiter, crée un utilisateur dédié. À l’installation, THÉRÈSE vérifie la connexion et la fiche du connecteur affiche **Connecté en tant que** suivi du nom de l’utilisateur. Si Odoo refuse la connexion, la fiche dit pourquoi (adresse injoignable, clé, identifiant ou base refusés, module absent) et garde le message d’origine sous **Détail technique**.
+
+![Fenêtre Configuration Odoo avec les deux choix sous Ton Odoo](guide-0.90.2/odoo-deux-choix.png)
 
 **Comment tester** :
 1. Ouvre **Paramètres > Connecteurs > Catalogue des connecteurs**.
@@ -459,7 +468,9 @@ Dans le composeur, **Joindre des fichiers** accepte jusqu’à 25 Mo au total. L
 
 Pour répondre à un mail avec l’IA, clique sur le picto **Mail** (`Ctrl+1`, `⌘1` sur Mac), ouvre le message, puis clique sur **Générer un brouillon de réponse**. Le modèle qui va rédiger s’affiche à côté du bouton. Dans **Ce que je veux répondre**, écris ou dicte les faits et le geste attendu, puis clique sur **Générer**. Relis et corrige le brouillon, puis clique sur **Utiliser** pour le reprendre dans l’onglet **Rédaction**. Vérifie le compte d’envoi et le destinataire avant de cliquer sur **Envoyer**, puis confirme l’envoi. La dictée est disponible quand la voix locale est active.
 
-Pour écrire un nouveau mail avec l’IA, clique sur **Nouveau message** dans le volet **Mail**, puis sur **Rédiger avec Thérèse**. Dans **Ce que je veux écrire**, tape ou dicte ce que tu veux dire, choisis le **Ton** (Formel, Amical ou Neutre) et la **Longueur** (Court, Moyen ou Détaillé), puis clique sur **Générer**. THÉRÈSE propose un objet et un texte que tu modifies à ta guise. Clique sur **Utiliser** pour les reprendre dans le message. Rien ne part sans toi. Si le destinataire est dans **Clients**, sa fiche sert de contexte.
+Pour écrire un nouveau mail avec l’IA, clique sur **Nouveau message** dans le volet **Mail**, puis sur **Rédiger avec Thérèse** : la fenêtre **Brouillon du mail** s’ouvre. Dans **Ce que je veux écrire**, tape ou dicte ce que tu veux dire, choisis le **Ton** (Formel, Amical ou Neutre) et la **Longueur** (Court, Moyen ou Détaillé), puis clique sur **Générer**. THÉRÈSE propose un objet et un texte que tu modifies à ta guise. Clique sur **Utiliser** pour les reprendre dans le message. Rien ne part sans toi. Si le destinataire est dans **Clients**, sa fiche sert de contexte.
+
+![Fenêtre Brouillon du mail, avec la consigne, le ton et la longueur](guide-0.90.2/rediger-avec-therese.png)
 
 Dans le volet **Mail**, ouvre **En attente**, puis **Paramètres du rappel**, pour activer le rendez-vous du matin et choisir l’heure locale et le délai après un envoi. THÉRÈSE distingue **Envoyés sans réponse** et **Reçus auxquels répondre**. Clique sur **Traité** pour retirer une ligne du suivi ou sur **Préparer la relance** pour relire le brouillon avant de confirmer l’envoi dans le composeur.
 
@@ -588,7 +599,7 @@ Depuis l’accueil, Tab puis Entrée mène directement au contenu principal. Dan
 
 Le lecteur d’écran peut annoncer l’offre automatique depuis l’accueil et le résultat d’une vérification dans **À propos et mise à jour**. Si un contrôle retire une offre pendant que tu la parcours au clavier, le focus suit **THÉRÈSE est à jour**. Tab permet de poursuivre dans le bandeau. Dans **À propos et mise à jour**, Maj+Tab revient à **Vérifier les mises à jour**. Si le résultat propose une nouvelle action, appuie sur Tab pour l’atteindre.
 
-![À propos avec le numéro 0.90.1 et la phase Bêta](guide-0.90.1/a-propos.png)
+![À propos avec le numéro 0.90.2 et la phase Bêta](guide-0.90.2/a-propos.png)
 
 ---
 
