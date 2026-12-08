@@ -440,13 +440,27 @@ export async function exportConversation(
     throw new ApiError(response.status, response.statusText, 'Téléchargement impossible');
   }
   if (typeof window !== 'undefined' && ('__TAURI__' in window || '__TAURI_INTERNALS__' in window)) {
-    const [{ documentDir, join }, { save }, { writeFile }] = await Promise.all([
+    const [chemins, { save }, { writeFile }] = await Promise.all([
       import('@tauri-apps/api/path'),
       import('@tauri-apps/plugin-dialog'),
       import('@tauri-apps/plugin-fs'),
     ]);
+    // 0.90.2 (paquet Linux, Karim) : sur un compte sans dossier Documents
+    // déclaré, documentDir() échoue et l'export affichait « a échoué » alors
+    // que le fichier était prêt. Repli : dossier personnel, puis nom seul ;
+    // la fenêtre d'enregistrement s'ouvre toujours.
+    let defaultPath = exported.file_name;
+    try {
+      defaultPath = await chemins.join(await chemins.documentDir(), exported.file_name);
+    } catch {
+      try {
+        defaultPath = await chemins.join(await chemins.homeDir(), exported.file_name);
+      } catch {
+        /* nom seul : la fenêtre du système choisit son dossier */
+      }
+    }
     const destination = await save({
-      defaultPath: await join(await documentDir(), exported.file_name),
+      defaultPath,
       filters: [{ name: format === 'md' ? 'Markdown' : 'Document Word', extensions: [format] }],
     });
     if (destination) await writeFile(destination, new Uint8Array(await response.arrayBuffer()));
