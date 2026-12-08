@@ -81,30 +81,6 @@ def test_les_cartes_d_un_autre_fil_ne_sont_jamais_touchees():
     assert [c["confirmation_id"] for c in tc.cartes_du_fil(fil_a)] == [dans_a]
 
 
-def test_la_tache_apres_le_contact_herite_du_tour_du_contact():
-    """Odoo : la seconde carte arrive après le premier accord. Si la personne a
-    posé une question entre-temps (tour sans carte), la tâche ne doit pas
-    retirer les cartes nées avec le contact."""
-    fil = _fil("fil")
-    tc.nouveau_tour(fil)
-    contact = tc.register_pending(
-        "create_contact", {"first_name": "Léa"}, fil, tache_apres_contact={"title": "Rappeler Léa"},
-    )
-    soeur = tc.register_pending("send_email", MAIL_ANCIEN, fil)
-    tc.nouveau_tour(fil)
-    _, arguments, _ = tc.pop_pending(contact, fil=fil)
-    suite = chat_mod._confirmation_tache_apres_contact(
-        arguments["_tache_apres_contact"],
-        '{"success": true, "contact_id": "c1", "display_name": "Léa"}', fil,
-    )
-    assert suite is not None
-    assert "_tour" not in suite["arguments"]
-    ids = {c["confirmation_id"] for c in tc.cartes_du_fil(fil)}
-    assert ids == {soeur, suite["confirmation_id"]}
-    _, args_tache, _ = tc.pop_pending(suite["confirmation_id"], fil=fil)
-    assert "_tour" not in args_tache
-
-
 # ------------------------------------------------------------------- route
 
 
@@ -132,6 +108,40 @@ async def test_accord_tardif_de_l_ancienne_carte_refuse_sans_rien_executer(clien
     assert accord.status_code == 200
     executer.assert_awaited_once()
     assert executer.await_args.args[1]["to"] == ["bon@exemple.fr"]
+
+
+@pytest.mark.asyncio
+async def test_la_tache_apres_le_contact_herite_du_tour_du_contact(client, monkeypatch):
+    """Odoo : la seconde carte arrive après le premier accord. Si la personne a
+    posé une question entre-temps (tour sans carte), la carte née de l'accord
+    continue le tour du contact et ne retire pas les cartes nées avec lui."""
+    fil = _fil("fil")
+    tc.nouveau_tour(fil)
+    contact = tc.register_pending(
+        "create_contact", {"first_name": "Léa"}, fil, tache_apres_contact={"title": "Rappeler Léa"},
+    )
+    soeur = tc.register_pending("send_email", MAIL_ANCIEN, fil)
+    tc.nouveau_tour(fil)  # une question sans carte pendant que les cartes attendent
+
+    async def executer(tool_name, arguments, conversation_id, session, trace_id):
+        suite = chat_mod._confirmation_tache_apres_contact(
+            arguments["_tache_apres_contact"],
+            '{"success": true, "contact_id": "c1", "display_name": "Léa"}', conversation_id,
+        )
+        return {"status": "executed", "tool_name": tool_name, "result": "Contact créé.", "confirmation": suite}
+
+    monkeypatch.setattr(chat_mod, "_executer_action_confirmee", executer)
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": contact, "approved": True, "conversation_id": fil,
+    })
+    assert reponse.status_code == 200, reponse.text
+    tache = reponse.json()["confirmation"]["confirmation_id"]
+    assert {c["confirmation_id"] for c in tc.cartes_du_fil(fil)} == {soeur, tache}
+    assert tc.tour_de_la_carte(tache) == tc.tour_de_la_carte(soeur)
+    # La demande suivante qui fait naître une carte retire les deux.
+    tc.nouveau_tour(fil)
+    tc.register_pending("send_email", MAIL_CORRIGE, fil)
+    assert tc.carte_retiree(soeur, fil=fil) and tc.carte_retiree(tache, fil=fil)
 
 
 @pytest.mark.asyncio
@@ -193,3 +203,13 @@ async def test_par_la_route_d_envoi_la_demande_suivante_retire_la_carte(client, 
     })
     assert perimee.status_code == 409
     assert list(bureau.iterdir()) == []
+
+
+def test_le_texte_de_retrait_est_le_meme_a_l_ecran():
+    """L'écran reconnaît le refus d'une carte retirée à ce texte exact."""
+    import re
+
+    racine = Path(__file__).resolve().parents[1]
+    source = (racine / "src/frontend/src/stores/toolConfirmationStore.ts").read_text(encoding="utf-8")
+    bloc = source.split("export const CARTE_REMPLACEE =", 1)[1].split(";\n", 1)[0]
+    assert "".join(re.findall(r"'([^']*)'", bloc)) == tc.CARTE_REMPLACEE

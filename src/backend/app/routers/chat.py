@@ -118,11 +118,13 @@ from app.services.tool_confirmations import (
     cartes_du_fil,
     empreinte_action,
     en_attente_du_fil,
+    heriter_du_tour,
     nouveau_tour,
     pop_pending,
     refus_de_document,
     register_pending,
     requires_confirmation,
+    tour_de_la_carte,
 )
 from app.services.tool_selection import domaines_demandes
 from app.services.web_search import (
@@ -5957,13 +5959,9 @@ def _confirmation_tache_apres_contact(
     nom = recu.get("display_name")
     if not isinstance(contact_id, str) or not contact_id or not isinstance(nom, str) or not nom:
         return None
-    tache = dict(tache)
-    tour = tache.pop("_tour", None)
     arguments = {**tache, "contact_id": contact_id, "_provenance_documents": "sans_document"}
     return {
-        "confirmation_id": register_pending(
-            "create_task", arguments, conversation_id, tour=tour if isinstance(tour, int) else None,
-        ),
+        "confirmation_id": register_pending("create_task", arguments, conversation_id),
         "tool_name": "create_task",
         "arguments": {**tache, "contact_name": nom},
     }
@@ -5996,6 +5994,7 @@ async def confirm_tool(
     """Exécute (ou annule) une action sensible (ex. send_email) après validation
     explicite de l'utilisateur dans le fil d'origine. La boucle d'outils met
     l'action en attente avant toute exécution (US-002)."""
+    tour_de_la_carte_confirmee = tour_de_la_carte(request.confirmation_id)
     action = pop_pending(request.confirmation_id, fil=request.conversation_id)
     if action is None and carte_retiree(request.confirmation_id, fil=request.conversation_id):
         # 0.90.2 (décision de Ludo du 08/12) : une demande plus récente a
@@ -6056,7 +6055,11 @@ async def confirm_tool(
                        "result": "Issue indéterminée. Vérifie avant de réessayer."}
         return json.dumps(payload)
 
-    return dict(json.loads(await _proteger_le_geste(geste())))
+    # 0.90.2 : les cartes nées de cet accord (tâche après le contact, reprise
+    # après recherche) continuent le tour de la carte confirmée ; la tâche
+    # créée dans `geste` copie ce contexte.
+    with heriter_du_tour(tour_de_la_carte_confirmee):
+        return dict(json.loads(await _proteger_le_geste(geste())))
 
 
 #: Marque des reçus écrits par le moteur après un accord sur une carte.

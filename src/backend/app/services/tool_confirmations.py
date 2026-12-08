@@ -15,6 +15,9 @@ import json
 import re
 import unicodedata
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from typing import Any
 
@@ -41,10 +44,12 @@ _tour_des_cartes: dict[str, int] = {}
 _retirees: dict[str, str | None] = {}
 _RETIREES_GARDEES = 500
 
-#: Ce que l'écran et le moteur disent d'une carte retirée.
+#: Ce que l’écran et le moteur disent d’une carte retirée (jumeau exact de
+#: CARTE_REMPLACEE dans src/frontend/src/stores/toolConfirmationStore.ts :
+#: l’écran reconnaît le refus à ce texte).
 CARTE_REMPLACEE = (
     "Cette demande a été remplacée par ta demande plus récente. "
-    "Rien n'a été fait ; confirme la nouvelle carte."
+    "Rien n’a été fait ; confirme la nouvelle carte."
 )
 
 
@@ -58,6 +63,22 @@ def nouveau_tour(conversation_id: str | None) -> int:
         return 0
     _tour_du_fil[conversation_id] = _tour_du_fil.get(conversation_id, 0) + 1
     return _tour_du_fil[conversation_id]
+
+
+# Tour imposé aux cartes nées pendant l'exécution d'un accord (tâche après le
+# contact, reprise après recherche) : elles continuent le tour de la carte
+# confirmée, même si la personne a posé une question entre-temps.
+_tour_herite: ContextVar[int | None] = ContextVar("tour_herite", default=None)
+
+
+@contextmanager
+def heriter_du_tour(tour: int | None) -> Iterator[None]:
+    """Les cartes enregistrées dans ce bloc naissent au tour donné."""
+    jeton = _tour_herite.set(tour)
+    try:
+        yield
+    finally:
+        _tour_herite.reset(jeton)
 
 
 def tour_de_la_carte(confirmation_id: str) -> int | None:
@@ -170,10 +191,12 @@ def register_pending(
     chez Ruiz. Cloisonner le flux sans cloisonner la confirmation ne couvrirait
     pas le cas qui a produit le constat.
 
-    `tour` : tour de naissance imposé (la tâche qui suit l'accord d'un contact
-    hérite du tour du contact). Par défaut, le tour ouvert dans le fil.
+    `tour` : tour de naissance imposé. Sinon, celui de `heriter_du_tour`
+    (cartes nées d'un accord), sinon le tour ouvert dans le fil.
     """
     confirmation_id = uuid.uuid4().hex
+    if tour is None:
+        tour = _tour_herite.get()
     if tour is None:
         tour = _tour_du_fil.get(conversation_id, 0) if conversation_id is not None else 0
     if conversation_id is not None:
@@ -198,9 +221,7 @@ def register_pending(
     if tool_name == "create_contact":
         copie.pop("_tache_apres_contact", None)
         if tache_apres_contact is not None:
-            # La tâche naîtra après l'accord du contact : elle hérite de son
-            # tour, sinon elle retirerait les cartes du même tour.
-            copie["_tache_apres_contact"] = {**deepcopy(tache_apres_contact), "_tour": tour}
+            copie["_tache_apres_contact"] = deepcopy(tache_apres_contact)
     _pending[confirmation_id] = (tool_name, copie, conversation_id)
     return confirmation_id
 
