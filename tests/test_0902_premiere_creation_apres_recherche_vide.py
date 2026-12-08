@@ -163,3 +163,34 @@ def test_reconnaissance_des_demandes():
         assert demande_explicite_de_creation(demande), demande
     for demande in LECTURES + DOUTEUSES + ["Crée un classeur pour plus tard.", "Bonjour", ""]:
         assert not demande_explicite_de_creation(demande), demande
+
+
+# Tournures courantes d'une gérante : la politesse ne doit pas refermer le tour.
+@pytest.mark.parametrize("message", [
+    "Peux-tu me créer un classeur Excel de mes notes de frais ?",
+    "Bonjour, crée un classeur Excel avec mes ventes du mois",
+    "Je voudrais un tableau Excel de suivi de mes chantiers",
+    "Tu peux me faire un document Word pour relancer un client ?",
+    "J'ai besoin d'un courrier de relance pour M. Martin",
+    "J’aimerais que tu me prépares une présentation sur la TVA",
+    "Bonjour ! Pourrais-tu rédiger une note aux associés, s'il te plaît ?",
+    "Il me faudrait un rapport d'activité du mois",
+])
+def test_les_tournures_polies_sont_des_demandes_de_creation(message):
+    from app.services.skills.intent_detector import demande_explicite_de_creation
+    assert demande_explicite_de_creation(message)
+
+
+@pytest.mark.parametrize("message", [
+    "Peux-tu me résumer mon contrat Dupont ?",
+    "Bonjour, peux-tu retrouver le classeur de novembre ?",
+    "Je voudrais un tableau à partir de mon fichier ventes.xlsx",
+    "Tu peux me faire un résumé de mon contrat ?",
+    "Peux-tu ouvrir le fichier devis ?",
+    "Je voudrais savoir ce que dit mon bail",
+    "J'ai besoin d'un conseil sur ma trésorerie",
+    "Peux-tu me dire où est le document envoyé hier ?",
+])
+def test_les_tournures_polies_de_lecture_gardent_la_cloture(message):
+    from app.services.skills.intent_detector import demande_explicite_de_creation
+    assert not demande_explicite_de_creation(message)
