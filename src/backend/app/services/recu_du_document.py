@@ -22,6 +22,16 @@ CLE_CONTENU = "contenu_de_l_appel"
 #: Au-delà, la relecture est coupée, et elle le dit.
 PLAFOND_CARACTERES = 30_000
 
+#: 0.90.2 (décision de Ludo du 08/12) : seul le dernier document créé dans la
+#: conversation est relu, pour le coût des conversations longues. Un plus
+#: ancien garde son reçu et cette mention : sans elle, le modèle inventerait
+#: son contenu, ou nierait le fichier (défaut corrigé le 08/12 au matin).
+MENTION_CONTENU_NON_RELU = (
+    "\n[Le contenu de ce fichier n'est pas relu ici : seul celui du dernier document créé "
+    "dans la conversation l'est. Le fichier existe bien. Ne réécris pas son contenu de mémoire ; "
+    "pour le reprendre, demande à l'utilisateur de le télécharger puis de le joindre à son message.]"
+)
+
 
 def extra_du_recu(fichiers: list[dict[str, Any]], arguments: dict[str, Any]) -> str | None:
     """`extra_data` du reçu d'un document créé : le fichier, et le contenu
@@ -35,15 +45,31 @@ def extra_du_recu(fichiers: list[dict[str, Any]], arguments: dict[str, Any]) -> 
     return json.dumps(donnees, ensure_ascii=False)
 
 
-def contenu_relu(extra_data: str | None) -> str:
-    """La suite à relire après la trace du reçu, ou une chaîne vide."""
+def _contenu_garde(extra_data: str | None) -> str:
     try:
         donnees = json.loads(extra_data or "{}")
     except (TypeError, ValueError):
         return ""
     contenu = donnees.get(CLE_CONTENU) if isinstance(donnees, dict) else None
-    if not isinstance(contenu, str) or not contenu.strip():
+    return contenu if isinstance(contenu, str) and contenu.strip() else ""
+
+
+def a_un_contenu_garde(extra_data: str | None) -> bool:
+    """Vrai si le reçu garde le contenu de l'appel qui a créé son fichier."""
+    return bool(_contenu_garde(extra_data))
+
+
+def contenu_relu(extra_data: str | None, *, relire: bool = True) -> str:
+    """La suite à relire après la trace du reçu, ou une chaîne vide.
+
+    `relire=False` (document plus ancien que le dernier créé) : la mention
+    courte à la place du contenu, seulement si un contenu est gardé.
+    """
+    contenu = _contenu_garde(extra_data)
+    if not contenu:
         return ""
+    if not relire:
+        return MENTION_CONTENU_NON_RELU
     coupe = len(contenu) > PLAFOND_CARACTERES
     texte = contenu[:PLAFOND_CARACTERES]
     fin = "\n[Contenu coupé ici : la suite n'est pas relue.]" if coupe else ""
