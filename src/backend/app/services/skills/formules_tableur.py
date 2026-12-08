@@ -1084,13 +1084,143 @@ def incoherences_des_totaux(classeur: Any, evaluateur: Any | None = None) -> lis
                     groupes.setdefault(
                         (cellule.column, plage.replace("$", "").upper(), cle_somme), []
                     ).append((cellule.row, len(connues)))
-        erreurs.extend(_ecart_au_total_general(feuille, groupes, evaluateur))
+        erreurs.extend(_totaux_de_bloc_decales(feuille, evaluateur, signalees))
+        erreurs.extend(_ecart_au_total_general(feuille, groupes, evaluateur, signalees))
     return erreurs
 
 
-def _ecart_au_total_general(
-    feuille: Any, groupes: dict[tuple[int, str, str], list[tuple[int, Any]]], evaluateur: Any
+def _nombre_ou_formule(valeur: Any) -> bool:
+    if isinstance(valeur, bool) or valeur is None:
+        return False
+    if isinstance(valeur, (int, float)):
+        return True
+    return isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1
+
+
+def bloc_au_dessus(feuille: Any, ligne_total: int, colonne_index: int) -> tuple[int, int] | None:
+    """Lignes (première, dernière) du bloc chiffré collé au-dessus d'un total.
+
+    Le bloc est la suite de cellules qui portent un nombre ou une formule,
+    dans la colonne du total, de la ligne juste au-dessus vers le haut ; il
+    s'arrête sur un texte, une cellule vide ou une autre ligne de total.
+    """
+    fin = ligne_total - 1
+    debut = fin + 1
+    ligne = fin
+    while ligne >= 1:
+        if _ligne_de_total(feuille, ligne):
+            break
+        if not _nombre_ou_formule(feuille.cell(row=ligne, column=colonne_index).value):
+            break
+        debut = ligne
+        ligne -= 1
+    if fin - debut + 1 < 2:
+        return None
+    return debut, fin
+
+
+def _totaux_de_bloc_decales(
+    feuille: Any, evaluateur: Any, signalees: set[tuple[str, int]]
 ) -> list[str]:
+    """Un total de bloc dont la plage ne couvre pas les lignes du bloc.
+
+    Camille, 08/12 (Synthetic) : sous les quatre lignes « Total par
+    collaborateur » (14 à 17), « TOTAL » valait `=SUM(B13:B16)` : l'en-tête
+    au lieu de Karim, 229,50 au lieu de 327,50, annoncé « créé ». Le contrôle
+    des groupes ne le voyait pas, faute d'un `=SUM` dont la plage couvre
+    exactement le bloc. Borné à un `=SUM(Xa:Xb)` d'une seule colonne, la
+    sienne, sans nom d'onglet, sur une ligne de total, collé sous un bloc
+    d'au moins deux lignes chiffrées : refusé quand la plage chevauche le
+    bloc mais en oublie une ligne, et que soit la plage part de la ligne de
+    texte du dessus (l'en-tête), soit le total recalculé n'est plus la somme
+    du bloc.
+    """
+    erreurs: list[str] = []
+    for ligne_cellules in feuille.iter_rows():
+        for cellule in ligne_cellules:
+            valeur = cellule.value
+            if cellule.data_type != "f" or not isinstance(valeur, str):
+                continue
+            trouve = _SOMME_SIMPLE.match(valeur.replace(" ", ""))
+            if not trouve or "!" in valeur:
+                continue
+            c1, l1, c2, l2 = range_boundaries(trouve.group(1).replace("$", ""))
+            if c1 is None or l1 is None or c2 is None or l2 is None:
+                continue
+            if c1 != c2 or c1 != cellule.column or l2 >= cellule.row:
+                continue
+            if not _ligne_de_total(feuille, cellule.row):
+                continue
+            bloc = bloc_au_dessus(feuille, cellule.row, cellule.column)
+            if bloc is None:
+                continue
+            debut, fin = bloc
+            if l2 < debut or l1 > fin or (l1 <= debut and l2 >= fin):
+                continue  # autre plage (total général), ou le bloc entier
+            oubliees = [lig for lig in range(debut, fin + 1) if not l1 <= lig <= l2]
+            prend_le_texte = l1 == debut - 1 and not _nombre_ou_formule(
+                feuille.cell(row=l1, column=cellule.column).value
+            )
+            try:
+                total = _nombre(evaluateur.cellule(feuille, cellule.row, cellule.column))
+                attendu = sum(
+                    _nombre(evaluateur.cellule(feuille, lig, cellule.column))
+                    for lig in range(debut, fin + 1)
+                )
+            except Exception:  # noqa: BLE001 - non évaluable : on ne conclut pas
+                continue
+            ecart = abs(total - attendu) > 0.01 + 1e-9 * abs(attendu)
+            if not (prend_le_texte or ecart):
+                continue
+            cle = (feuille.title, cellule.row)
+            if cle in signalees:
+                continue
+            signalees.add(cle)
+            premiere = oubliees[0]
+            libelle = _libelle_de_ligne(feuille, premiere)
+            phrase = (
+                f"{feuille.title}!{cellule.coordinate} {valeur} : ce total additionne les "
+                f"lignes {l1} à {l2} alors que le bloc qu'il totalise va de la ligne "
+                f"{debut} à la ligne {fin}"
+            )
+            if prend_le_texte:
+                phrase += f" ; il prend la ligne d'en-tête {l1}"
+            phrase += (
+                f" et oublie la ligne {premiere}"
+                + (f" (« {libelle} »)" if libelle else "")
+                + (f" et {len(oubliees) - 1} autre(s)" if len(oubliees) > 1 else "")
+            )
+            if ecart:
+                phrase += f" : il fait {_montant(total)} au lieu de {_montant(attendu)}"
+            erreurs.append(phrase)
+    return erreurs
+
+
+def _libelle_de_ligne(feuille: Any, ligne: int) -> str:
+    for colonne_index in range(1, min(feuille.max_column, 6) + 1):
+        valeur = feuille.cell(row=ligne, column=colonne_index).value
+        if isinstance(valeur, str) and valeur.strip() and not valeur.startswith("="):
+            return valeur.strip()
+    return ""
+
+
+def _ecart_au_total_general(
+    feuille: Any,
+    groupes: dict[tuple[int, str, str], list[tuple[int, Any]]],
+    evaluateur: Any,
+    signalees: set[tuple[str, int]] | None = None,
+) -> list[str]:
+    """Totaux par groupe comparés au total général de ce qu'ils répartissent.
+
+    Deux références, chacune seulement si le classeur la porte : le `=SUM`
+    collé sous le bloc dans sa colonne (le total du bloc), et le `=SUM` de
+    la feuille dont la plage est exactement la plage sommée par les SUMIF
+    (le total général, souvent dans une autre colonne : Camille, 08/12, bloc
+    « Total HT » en B, total général HT en D10). Le total du bloc doit
+    retomber sur le total général ; à défaut de total général, sur la
+    somme de ses lignes.
+    """
+    signalees = signalees if signalees is not None else set()
     erreurs: list[str] = []
     for (colonne, _plage, somme), membres in groupes.items():
         distinctes = membres[0][1]
@@ -1099,31 +1229,97 @@ def _ecart_au_total_general(
             continue
         s1, s_l1, s2, s_l2 = range_boundaries(somme)
         lettre_col = get_column_letter(colonne)
-        couvertes = {
-            f"{get_column_letter(s1)}{s_l1}:{get_column_letter(s2)}{s_l2}",
-            f"{lettre_col}{lignes[0]}:{lettre_col}{lignes[-1]}",
-        }
+        plage_sommee = f"{get_column_letter(s1)}{s_l1}:{get_column_letter(s2)}{s_l2}"
+        bloc = f"{lettre_col}{lignes[0]}:{lettre_col}{lignes[-1]}"
+        try:
+            parts = sum(_nombre(evaluateur.cellule(feuille, lig, colonne)) for lig in lignes)
+        except Exception:  # noqa: BLE001 - non évaluable : on ne conclut pas
+            continue
+
+        general: Any = None
+        total_du_bloc: Any = None
         for ligne in range(lignes[-1] + 1, min(lignes[-1] + 6, feuille.max_row) + 1):
             cellule = feuille.cell(row=ligne, column=colonne)
             if cellule.data_type != "f" or not isinstance(cellule.value, str):
                 continue
             trouve = _SOMME_SIMPLE.match(cellule.value.replace(" ", ""))
-            if not trouve or trouve.group(1).replace("$", "").upper() not in couvertes:
+            if not trouve or "!" in cellule.value:
                 continue
-            try:
-                total = _nombre(evaluateur.cellule(feuille, ligne, colonne))
-                parts = [_nombre(evaluateur.cellule(feuille, lig, colonne)) for lig in lignes]
-            except Exception:  # noqa: BLE001 - non évaluable : on ne conclut pas
+            lue = trouve.group(1).replace("$", "").upper()
+            if lue == plage_sommee:
+                general = cellule
                 break
-            ecart = abs(sum(parts) - total)
-            if ecart > 0.01 + 1e-9 * abs(total):
-                erreurs.append(
-                    f"{feuille.title}!{lettre_col}{lignes[0]}:{lettre_col}{lignes[-1]} : "
-                    f"les totaux par groupe font {_montant(sum(parts))} mais le total général "
-                    f"{feuille.title}!{cellule.coordinate} fait {_montant(total)}"
-                )
-            break
+            c1, l1, c2, l2 = range_boundaries(lue)
+            if (
+                c1 == c2 == colonne
+                and l1 is not None
+                and l2 is not None
+                and l2 >= lignes[0] - 1
+                and l1 <= lignes[-1]
+            ):
+                total_du_bloc = cellule
+                break
+        if general is None and s1 == s2:
+            general = _somme_de_la_plage(feuille, plage_sommee, s1)
+
+        try:
+            valeur_generale = (
+                _nombre(evaluateur.cellule(feuille, general.row, general.column))
+                if general is not None
+                else None
+            )
+            valeur_du_bloc = (
+                _nombre(evaluateur.cellule(feuille, total_du_bloc.row, total_du_bloc.column))
+                if total_du_bloc is not None
+                else None
+            )
+        except Exception:  # noqa: BLE001
+            continue
+
+        def _differe(a: float, b: float) -> bool:
+            return abs(a - b) > 0.01 + 1e-9 * abs(b)
+
+        if valeur_generale is not None and _differe(parts, valeur_generale):
+            erreurs.append(
+                f"{feuille.title}!{bloc} : les totaux par groupe font {_montant(parts)} "
+                f"mais le total général {feuille.title}!{general.coordinate} fait "
+                f"{_montant(valeur_generale)}"
+            )
+            continue
+        if total_du_bloc is None or valeur_du_bloc is None:
+            continue
+        reference = valeur_generale if valeur_generale is not None else parts
+        if not _differe(valeur_du_bloc, reference):
+            continue
+        cle = (feuille.title, total_du_bloc.row)
+        if cle in signalees:
+            continue
+        signalees.add(cle)
+        quoi = (
+            f"le total général {feuille.title}!{general.coordinate}"
+            if general is not None
+            else "la somme des lignes du bloc"
+        )
+        erreurs.append(
+            f"{feuille.title}!{total_du_bloc.coordinate} {total_du_bloc.value} : le total "
+            f"du bloc {bloc} fait {_montant(valeur_du_bloc)}, mais {quoi} fait "
+            f"{_montant(reference)}"
+        )
     return erreurs
+
+
+def _somme_de_la_plage(feuille: Any, plage: str, colonne_index: int) -> Any:
+    """La cellule `=SUM(plage)` de la feuille, dans la colonne de la plage."""
+    for ligne_cellules in feuille.iter_rows(min_col=colonne_index, max_col=colonne_index):
+        for cellule in ligne_cellules:
+            if cellule.data_type != "f" or not isinstance(cellule.value, str):
+                continue
+            trouve = _SOMME_SIMPLE.match(cellule.value.replace(" ", ""))
+            if trouve and "!" not in cellule.value and (
+                trouve.group(1).replace("$", "").upper() == plage
+            ):
+                return cellule
+    return None
 
 
 def _montant(valeur: float) -> str:

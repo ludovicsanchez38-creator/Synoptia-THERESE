@@ -36,7 +36,7 @@ from openpyxl.styles import (
     PatternFill,
     Side,
 )
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +200,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         self._recaler_formules(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
+        self._somme_de_bloc_decalee(wb, poses)
         self._formules_par_ligne(wb, poses)
         self._formule_isolee_qui_lit_une_autre_ligne(wb, poses)
         self._formats_des_montants_et_des_dates(wb, poses)
@@ -677,6 +678,78 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     cell.value = f"=SUM({lettre}{au_dessus[0]}:{lettre}{au_dessus[-1]})"
                     cell.alignment = Alignment(horizontal='right', vertical='center')
 
+    def _somme_de_bloc_decalee(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Le total d'un bloc décalé d'une ligne en entier se recale sur le bloc.
+
+        Camille, 08/12 (Synthetic) : sous « ## Total par collaborateur », le
+        modèle a compté une seule ligne entre ses deux tableaux quand la
+        feuille en pose deux (ligne vide et intertitre) ; « TOTAL » valait
+        `=SUM(B13:B16)` sur un bloc en 14-17 : l'en-tête au lieu de Karim,
+        229,50 au lieu de 327,50. Corrigé seulement si c'est certain :
+        ligne de total d'un tableau du repli, collée sous au moins deux
+        lignes de données du même tableau ; au moins deux colonnes y portent
+        un `=SUM(Xa:Xb)` d'une seule colonne, la leur, sans `$` ni onglet,
+        toutes décalées du même pas (une ligne vers le haut ou vers le bas)
+        par rapport au bloc et de même longueur que lui ; aucune autre
+        colonne de la ligne ne lit le bloc juste ; vers le haut, la ligne
+        prise en trop ne porte aucun nombre. Sinon la formule reste, et le
+        contrôle du classeur la refuse avec une phrase.
+        """
+        for feuille, _entete, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            for ligne in lignes:
+                if not _ligne_de_total(ws, ligne):
+                    continue
+                bloc: list[int] = []
+                precedente = ligne - 1
+                while precedente in lignes and not _ligne_de_total(ws, precedente):
+                    bloc.insert(0, precedente)
+                    precedente -= 1
+                if len(bloc) < 2:
+                    continue
+                debut, fin = bloc[0], bloc[-1]
+                pas: dict[int, int] = {}
+                for colonne in range(1, ws.max_column + 1):
+                    cell = ws.cell(row=ligne, column=colonne)
+                    valeur = cell.value
+                    if cell.data_type != "f" or not isinstance(valeur, str):
+                        continue
+                    trouve = _SOMME_UNE_COLONNE.match(valeur.replace(" ", ""))
+                    if not trouve:
+                        continue
+                    lettre_1, l1, lettre_2, l2 = trouve.groups()
+                    if not lettre_1.upper() == lettre_2.upper() == get_column_letter(colonne):
+                        continue
+                    haut, bas = int(l1) - debut, int(l2) - fin
+                    pas[colonne] = haut if haut == bas else 99
+                decalages = set(pas.values())
+                if len(pas) < 2 or len(decalages) != 1:
+                    continue
+                decalage = decalages.pop()
+                if decalage not in (-1, 1):
+                    continue
+                if decalage == -1 and any(
+                    _est_nombre(ws.cell(row=debut - 1, column=colonne).value) for colonne in pas
+                ):
+                    continue
+                if any(
+                    not any(
+                        ws.cell(row=r, column=colonne).value not in (None, "")
+                        for r in bloc
+                    )
+                    for colonne in pas
+                ):
+                    continue
+                for colonne in pas:
+                    cell = ws.cell(row=ligne, column=colonne)
+                    lettre = get_column_letter(colonne)
+                    corrigee = f"=SUM({lettre}{debut}:{lettre}{fin})"
+                    logger.info(
+                        "[xlsx-pro] repli : %s!%s%d %s ne couvrait pas son bloc, corrigée en %s",
+                        feuille, lettre, ligne, cell.value, corrigee,
+                    )
+                    cell.value = corrigee
+
     def _formules_par_ligne(self, wb: Any, poses: list["_Pose"]) -> None:
         """Une colonne calculée à la main redevient une formule.
 
@@ -777,6 +850,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         continue
                     if cell.data_type == "f" or _est_nombre(cell.value):
                         cell.number_format = FORMAT_EUROS_CENTIMES
+        self._colonnes_de_dates_calculees(wb, poses)
         lignes_du_repli = {(p.feuille, p.ligne) for p in poses}
         # Une formule peut lire une autre formule (=D4+30 sur =B4+C4) : on
         # repasse tant qu'un format se découvre.
@@ -796,6 +870,43 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                                 change = True
             if not change:
                 break
+
+    def _colonnes_de_dates_calculees(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Une colonne de dates calculées garde le format date, même vide.
+
+        Bruno, 08/12 (Synthetic) : modèle d'inventaire sans lignes remplies,
+        « Fin de garantie (3 ans) » en `=IF($E4="","",EDATE($E4,36))` au
+        format Standard ; une fois les dates d'achat saisies, la colonne
+        affichait 46096, 46397… Le calcul ne se reconnaissait pas (la date
+        est dans un IF, la cellule lue est vide). Une colonne dont l'en-tête
+        dit une date ou une échéance, et dont chaque formule de données est
+        un calcul de date (EDATE, EOMONTH, WORKDAY, DATE, ou une colonne de
+        dates plus un délai), éventuellement dans un `IF(…,"",…)` qui rend
+        vide, prend le format date sur ces formules.
+        """
+        for feuille, entete, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            if entete is None:
+                continue
+            colonnes_de_dates = {
+                colonne
+                for colonne in range(1, ws.max_column + 1)
+                if _entete_de_date(ws.cell(row=entete, column=colonne).value)
+            }
+            for colonne in colonnes_de_dates:
+                cellules = [
+                    ws.cell(row=ligne, column=colonne)
+                    for ligne in lignes
+                    if not _ligne_de_total(ws, ligne)
+                ]
+                formules = [c for c in cellules if c.data_type == "f"]
+                if not formules or any(
+                    not _calcul_de_date(ws, str(c.value), colonnes_de_dates) for c in formules
+                ):
+                    continue
+                for cell in formules:
+                    if cell.number_format in _FORMATS_NEUTRES:
+                        cell.number_format = _FORMAT_DATE
 
     def _formats_des_taux(self, wb: Any, poses: list["_Pose"]) -> None:
         """Un taux écrit en fraction s'affiche en pourcentage.
@@ -971,6 +1082,53 @@ _DATE_PLUS_DELAI = re.compile(rf"^=\s*({_REF})((?:{_TERME})*)\s*$", re.IGNORECAS
 _FONCTION_DE_DATE = re.compile(
     r"^=\s*(EDATE|EOMONTH|WORKDAY(\.INTL)?|DATE|TODAY)\s*\(", re.IGNORECASE
 )
+_ENTETE_DE_DATE = re.compile(
+    r"\bdates?\b|[ée]ch[ée]ance|expiration|\bfin de (garantie|contrat|validit[ée]|location)"
+    r"|\brenouvellement\b|\bp[ée]remption\b",
+    re.IGNORECASE,
+)
+# `=IF(condition,"",calcul)` ou `=IF(condition,calcul,"")` : la branche calculée.
+_SI_VIDE_SINON = re.compile(r'^=\s*IF\((.+?),\s*""\s*,\s*(.+)\)\s*$', re.IGNORECASE)
+_SI_CALCUL_SINON_VIDE = re.compile(r'^=\s*IF\((.+?),\s*(.+?)\s*,\s*""\s*\)\s*$', re.IGNORECASE)
+
+
+def _entete_de_date(entete: Any) -> bool:
+    """« Date d'achat », « Fin de garantie (3 ans) », « Échéance » : une date.
+    « Nombre de jours », « Délai (jours) » : non."""
+    if not isinstance(entete, str):
+        return False
+    if re.search(r"\bjours?\b|\bnombre\b|\bdur[ée]e\b|\bd[ée]lai\b", entete, re.IGNORECASE):
+        return False
+    return bool(_ENTETE_DE_DATE.search(entete))
+
+
+def _calcul_de_date(ws: Any, formule: str, colonnes_de_dates: set[int]) -> bool:
+    """Le calcul rend une date : fonction de date, ou une colonne de dates
+    plus un délai en nombre, éventuellement dans un IF qui rend vide."""
+    branche = formule
+    for motif in (_SI_VIDE_SINON, _SI_CALCUL_SINON_VIDE):
+        trouve = motif.match(formule)
+        if trouve:
+            branche = "=" + trouve.group(2).strip()
+            break
+    if re.search(r"DATEDIF|DATEVALUE|NETWORKDAYS|YEARFRAC", branche, re.IGNORECASE):
+        return False
+    if _FONCTION_DE_DATE.match(branche) and not re.match(
+        r"^=\s*TODAY\(\)\s*-", branche, re.IGNORECASE
+    ):
+        return not re.search(r"\)\s*-\s*\$?[A-Z]", branche)
+    delai = _DATE_PLUS_DELAI.match(branche)
+    if not delai or "-" in (delai.group(2) or ""):
+        return False
+    termes = re.findall(_REF, delai.group(2) or "", re.IGNORECASE)
+    if termes:
+        return False
+    premiere = re.match(r"\$?([A-Z]{1,3})\$?\d+", delai.group(1), re.IGNORECASE)
+    if premiere is None or not delai.group(2):
+        return False
+    return column_index_from_string(premiere.group(1).upper()) in colonnes_de_dates
+
+
 _MIN_MAX = re.compile(r"^=\s*(MIN|MAX)\s*\(", re.IGNORECASE)
 
 
@@ -1002,6 +1160,9 @@ def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[i
             lignes.append(pose.ligne)
     return [(feuille, e[0], lignes) for (feuille, _), (e, lignes) in tableaux.items()]
 
+
+# `=SUM(B13:B16)` : une seule colonne, sans `$` ni nom d'onglet.
+_SOMME_UNE_COLONNE = re.compile(r"^=SUM\(([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)\)$", re.IGNORECASE)
 
 # Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
 _CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")
