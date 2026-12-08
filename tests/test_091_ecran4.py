@@ -137,6 +137,8 @@ from app.models.entities import Task  # noqa: E402
 
 @pytest.fixture
 def paris(monkeypatch):
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset n'existe pas sous Windows : le fuseau du processus ne se change pas dans un test")
     monkeypatch.setenv("TZ", "Europe/Paris")
     time.tzset()
     yield

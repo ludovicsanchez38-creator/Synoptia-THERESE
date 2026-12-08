@@ -8,6 +8,8 @@ en français qui dit ce que le connecteur peut atteindre et comment créer
 le dossier ailleurs, jamais la sortie de l'outil.
 """
 
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import app.routers.chat as chat_mod
@@ -15,7 +17,11 @@ import pytest
 from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
 from app.services.tool_confirmations import register_pending
 
-DOSSIER = "/Users/synoptia/Documents"
+# Sous Windows, « /Users/... » n'a pas de lecteur : ce n'est pas un chemin absolu, et le code
+# (Path.is_absolute, Path.parent) le traite comme tel. Les tests prennent donc un chemin absolu du système.
+DOSSIER = str(Path("C:/Users/synoptia/Documents")) if os.name == "nt" else "/Users/synoptia/Documents"
+PARENT = str(Path(DOSSIER).parent)
+SOUS_DOSSIER = str(Path(DOSSIER) / "Clients")
 
 
 def _service(resultat: SimpleNamespace, *, commande: str = FICHIERS_COMMANDE, arguments=None):
@@ -128,9 +134,9 @@ def test_la_requete_porte_le_dossier_ouvert_dans_le_volet():
 
 
 def test_note_du_volet_hors_du_connecteur_dit_la_limite():
-    note = chat_mod._note_du_volet_fichiers("/Users/synoptia", DOSSIER)
+    note = chat_mod._note_du_volet_fichiers(PARENT, DOSSIER)
 
-    assert "/Users/synoptia" in note
+    assert PARENT in note
     assert "ce répertoire" in note.lower()
     assert f"n’a accès qu’à {DOSSIER}" in note
     assert "« crée un dossier Projets ici »" in note
@@ -138,9 +144,9 @@ def test_note_du_volet_hors_du_connecteur_dit_la_limite():
 
 
 def test_note_du_volet_dans_le_connecteur_ne_parle_pas_de_limite():
-    note = chat_mod._note_du_volet_fichiers(f"{DOSSIER}/Clients", DOSSIER)
+    note = chat_mod._note_du_volet_fichiers(SOUS_DOSSIER, DOSSIER)
 
-    assert f"{DOSSIER}/Clients" in note
+    assert SOUS_DOSSIER in note
     assert "n’a accès qu’à" not in note
 
 

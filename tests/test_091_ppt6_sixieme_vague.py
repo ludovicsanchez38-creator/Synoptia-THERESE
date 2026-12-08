@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 import subprocess
 from functools import cache
 from pathlib import Path
@@ -68,6 +69,8 @@ def _texte(prs) -> str:
 
 @cache
 def _police(nom: str, gras: bool) -> ImageFont.FreeTypeFont:
+    if shutil.which("fc-match") is None:
+        pytest.skip("fc-match (fontconfig) absent : la mesure du texte de ces tests demande les polices du système")
     motif = f"{nom}:bold" if gras else nom
     chemin = subprocess.run(["fc-match", "-f", "%{file}", motif], capture_output=True, text=True).stdout
     return ImageFont.truetype(chemin, 100)
