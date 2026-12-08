@@ -133,19 +133,20 @@ describe('lot 9, garde 2 : la grille des fournisseurs', () => {
   });
 
   it('les étiquettes d’une carte ont un parent commun calé à droite', () => {
-    // Anthropic courant et muni d'une clé en porte trois. Posées en enfants
-    // directs de la grille `grid-cols-[1fr_auto]`, la deuxième et la
-    // troisième retomberaient en colonne 1 d'une nouvelle rangée.
-    rendre({ selectedProvider: 'anthropic', apiKeys: { anthropic: true } });
+    // Mistral (« Recommandé » depuis la 0.90.2) courant et muni d'une clé en
+    // porte trois. Posées en enfants directs de la grille
+    // `grid-cols-[1fr_auto]`, la deuxième et la troisième retomberaient en
+    // colonne 1 d'une nouvelle rangée.
+    rendre({ selectedProvider: 'mistral', selectedModel: 'mistral-large-latest', apiKeys: { mistral: true } });
 
-    const anthropic = carte(/Anthropic/);
-    const pilules = Array.from(anthropic.querySelectorAll('[data-etiquette]'));
+    const mistral = carte(/Mistral AI/);
+    const pilules = Array.from(mistral.querySelectorAll('[data-etiquette]'));
     expect(pilules).toHaveLength(3);
 
     const parents = new Set(pilules.map((pilule) => pilule.parentElement));
     expect(parents.size).toBe(1);
     const parent = pilules[0].parentElement;
-    expect(parent).not.toBe(anthropic);
+    expect(parent).not.toBe(mistral);
     expect(parent?.className).toMatch(/justify-self-end/);
   });
 });
