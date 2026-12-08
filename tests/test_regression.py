@@ -1310,7 +1310,14 @@ class TestP0PROD3_ChatTools:
 
         assert data["found"] is True
         fiche = data["contacts"][0]
-        assert fiche["score"] == 85
+        # 0.91 (lot écran4, Hélène) : le nombre voyage avec son sens, sous un
+        # nom du métier ; le champ brut « score » ne part plus au modèle.
+        assert "score" not in fiche
+        assert fiche["potentiel_commercial"] == (
+            "85 : repère calculé par l'application depuis la fiche et son étape, "
+            "plus il est haut, plus le prospect est chaud. Ce n'est ni une note ni "
+            "un pourcentage : n'en parle que si on te le demande."
+        )
         assert fiche["stage"] == "proposition"
         # P-132 : le mot de l'écran voyage à côté de l'identifiant.
         assert fiche["etape"] == "Proposition"
