@@ -99,6 +99,8 @@ interface PresetCategoryProps {
   installationsEnCours: ReadonlySet<string>;
   onInstall: (presetId: string) => void;
   defaultCollapsed?: boolean;
+  /** 0.90.2 : commande absente -> le conseil du bandeau « Prérequis manquants ». */
+  commandesAbsentes?: Readonly<Record<string, string>>;
 }
 
 function PresetCategory({
@@ -111,6 +113,7 @@ function PresetCategory({
   installationsEnCours,
   onInstall,
   defaultCollapsed = false,
+  commandesAbsentes = {},
 }: PresetCategoryProps) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   // B-871 : le repli n'était qu'un état initial ; une recherche saisie après
@@ -172,6 +175,11 @@ function PresetCategory({
                 // B-1193 : le risque se lit avant le clic qui installe et démarre.
                 const risqueSignale = (preset.risk_level === 'high' || preset.risk_level === 'medium') && Boolean(preset.risk_warning);
                 const idRisque = `mcp-risque-${preset.id}`;
+                // 0.90.2 : sans sa commande (uvx, npx), la carte le dit elle-même ;
+                // le message du clic part en haut de Paramètres, hors de la vue.
+                const conseilAbsent = !isInstalled ? commandesAbsentes[preset.command] : undefined;
+                const idAbsent = `mcp-absent-${preset.id}`;
+                const descriptions = [risqueSignale && idRisque, conseilAbsent !== undefined && idAbsent].filter(Boolean).join(' ');
 
                 return (
                   <div
@@ -189,7 +197,7 @@ function PresetCategory({
                     <button
                       type="button"
                       aria-label={actionInstallation}
-                      aria-describedby={risqueSignale ? idRisque : undefined}
+                      aria-describedby={descriptions || undefined}
                       onClick={() => onInstall(preset.id)}
                       disabled={isInstalled}
                       aria-disabled={isInstalling || undefined}
@@ -246,6 +254,11 @@ function PresetCategory({
                         className={`pointer-events-none relative z-10 text-xs mt-1 ${preset.risk_level === 'high' ? 'text-error' : 'text-warning'}`}
                       >
                         {preset.risk_warning}
+                      </p>
+                    )}
+                    {conseilAbsent !== undefined && (
+                      <p id={idAbsent} className="pointer-events-none relative z-10 text-xs text-warning mt-1">
+                        {`Indisponible sur cet ordinateur : ${conseilAbsent}`.trim()}
                       </p>
                     )}
                     {preset.env_required && preset.env_required.length > 0 && (
@@ -334,6 +347,15 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
   }, [presetAOuvrir, presets]);
   // BUG-083 : vérification des prérequis système (npx, etc.)
   const [requirementsCheck, setRequirementsCheck] = useState<api.MCPRequirementsCheck | null>(null);
+  const commandesAbsentes: Record<string, string> = {};
+  if (requirementsCheck && !requirementsCheck.all_satisfied) {
+    for (const [commande, etatCommande] of Object.entries(requirementsCheck.commands)) {
+      if (!etatCommande.available) {
+        commandesAbsentes[commande] = etatCommande.aide || requirementsCheck.help_message
+          || `${commande} n'est pas installé.`;
+      }
+    }
+  }
 
   // New server form
   const [newServer, setNewServer] = useState({
@@ -415,9 +437,12 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
     try {
       const updated = await api.startMCPServer(serverId);
       setServers((prev) => prev.map((s) => (s.id === serverId ? updated : s)));
-      await refreshStatus();
     } catch (err) {
       onError(`Erreur: ${err instanceof Error ? err.message : 'Impossible de démarrer le serveur'}`);
+    } finally {
+      // 0.90.2 : en échec, la route répond 500 ; la fiche relit quand même
+      // l'état du moteur pour montrer la phrase et le détail à jour.
+      await refreshStatus();
     }
   }
 
@@ -435,9 +460,10 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
     try {
       const updated = await api.restartMCPServer(serverId);
       setServers((prev) => prev.map((s) => (s.id === serverId ? updated : s)));
-      await refreshStatus();
     } catch (err) {
       onError(`Erreur: ${err instanceof Error ? err.message : 'Impossible de redémarrer le serveur'}`);
+    } finally {
+      await refreshStatus();
     }
   }
 
@@ -784,6 +810,7 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
                     installationsEnCours={installationsEnCours}
                     onInstall={handleInstallPreset}
                     defaultCollapsed={cat === 'avance' && !filter}
+                    commandesAbsentes={commandesAbsentes}
                   />
                 ));
               })()}
