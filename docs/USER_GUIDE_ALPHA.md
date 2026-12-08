@@ -1,6 +1,6 @@
 # Guide des testeurs de THÉRÈSE
 
-> Les captures d’écran proviennent de la bêta 0.90.1.
+> Guide de la bêta 0.90.2. Les captures d’écran proviennent des bêtas 0.90.1 et 0.90.2.
 > **Éditeur** : Synoptïa (Ludovic Sanchez)
 > **Contact** : ludo@synoptia.fr
 
@@ -18,6 +18,8 @@ Cette bêta te permet d’essayer les fonctionnalités en cours de finition et d
 
 En 0.90.1, THÉRÈSE garde la coque de la 0.90 avec des pictos dessinés, un nouveau portrait et une nouvelle icône. **Plus d’outils** n’existe plus : chacune de ses cartes a sa place dans la barre de gauche, et **Rechercher** (`Ctrl+K` ou `⌘K`) retrouve tout comme avant. La section **Se repérer** ci-dessous montre où sont les choses, et les sections **Chat IA** et **Espace de travail** détaillent les gestes.
 
+En 0.90.2, THÉRÈSE pose ses questions dans des cartes cliquables, soigne les documents Word, Excel et PowerPoint, branche Odoo depuis le **Catalogue des connecteurs** et règle chaque conseiller du Board sur un fournisseur et un modèle. Dans **Nouveau message**, **Rédiger avec Thérèse** prépare un mail. Le volet de droite et la barre de gauche se règlent en largeur, et un **plafond du jour** en dollars protège ta dépense. Tes conversations, tes réglages et tes données restent tels quels.
+
 ### Se repérer
 
 La barre de gauche commence par **Nouvelle conversation** et **Accueil**. Dessous, **Rubriques** regroupe Projets, Tâches, Devis et factures, Documents, Mémoire, Compétences et Connecteurs, et **Outils** regroupe les autres outils, avec **Tout le catalogue** en bas. Viennent ensuite tes conversations récentes, puis, tout en bas, **Travaux**, **Contrôle des données**, **Aide**, **Paramètres** et ton profil. `Ctrl+Maj+S` (`⌘⇧S` sur Mac) replie la barre en icônes.
@@ -28,6 +30,8 @@ En haut à droite, les pictos **Mail**, **Agenda**, **Clients**, **Décision** e
 
 ![Pictos du haut, avec la bulle Mail · Ctrl+1 au survol](guide-0.90.1/pictos-du-haut.png)
 
+Le volet de droite et la barre de gauche se règlent en largeur. Glisse la poignée placée sur leur bord, ou donne-lui le focus avec Tab et utilise les flèches gauche et droite (Début et Fin vont aux deux extrêmes). Un double clic sur la poignée rend la largeur d’origine. THÉRÈSE garde tes largeurs d’une session à l’autre.
+
 ---
 
 ## Combien ça coûte ?
@@ -35,6 +39,8 @@ En haut à droite, les pictos **Mail**, **Agenda**, **Clients**, **Décision** e
 **THÉRÈSE est 100% gratuite**, open source, et le restera.
 
 En revanche, le **service d'intelligence artificielle** qui fait tourner les réponses (Anthropic, OpenAI, Google, Mistral...) est payant à l'usage. Le montant dépend du modèle et de la quantité de texte traitée. Dans **Paramètres > Service d’IA**, le mode standard affiche le coût estimé du mois en dollars. Ouvre **Voir le détail de la consommation** pour lire l’usage du jour et du mois. Pour régler les limites et le budget, active le **Mode Contributeur** puis ouvre **Avancé > Limites & Consommation**.
+
+Un **plafond du jour** en dollars protège ta dépense : 5 $ par jour par défaut, réglable dans **Avancé > Limites & Consommation** (champ **Plafond du jour ($)**). THÉRÈSE t’avertit quand la dépense du jour atteint 80 % du plafond. Si un message le dépasse, elle le bloque et te dit le montant, l’heure de reprise (le compteur repart à zéro à minuit, heure de Paris) et où relever le plafond. Un modèle local n’est jamais arrêté par ce plafond.
 
 Après un arrêt manuel d’une réponse, le coût du début de la réponse n’apparaît pas au compteur.
 
@@ -85,7 +91,7 @@ Au premier lancement, un **assistant de configuration** te guide en cinq étapes
 
 1. **Bienvenue**. Découvre un premier exemple, comme préparer une relance pour un devis.
 2. **Profil**. Renseigne ton nom, ton entreprise et ton rôle. Le choix **Importer un profil existant** donne accès à l’import d’un fichier `THÉRÈSE.md`.
-3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Ollama peut arriver en tête si le service Ollama répond. Pour un service en ligne, renseigne ton code d’accès (clé API), choisis le modèle, puis clique sur **Sauver** et sur **Continuer**. Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
+3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Le service dont tu as déjà saisi la clé est proposé en premier. Sans clé, c’est Mistral, marqué **Recommandé**. Ollama peut arriver en tête si le service Ollama répond : Mistral est alors marqué **Recommandé en ligne**. Pour un service en ligne, renseigne ton code d’accès (clé API), choisis le modèle, puis clique sur **Sauver** et sur **Continuer**. Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
 4. **Sécurité**. Lis les informations sur les connexions et les risques, ainsi que la demande d’accord avant de transmettre du contenu à un service en ligne. Avec Claude, un exemple détaille le premier « Bonjour » envoyé avec un profil vierge. Si tu as rempli ton profil, il accompagne aussi ton message.
 5. **Terminé**. Relis le résumé de ta configuration.
 
@@ -111,6 +117,12 @@ Le cœur de THÉRÈSE est une conversation avec le service d’IA de ton choix.
 
 Dans le menu d’une conversation, dans la barre de gauche ou dans le tiroir des conversations, choisis **Exporter en Markdown** ou **Exporter en Word**, puis l’emplacement du fichier. La boîte d’enregistrement s’ouvre dans Documents.
 
+Une pression sur Entrée envoie ta demande une seule fois. La demande tapée sur l’accueil ouvre une conversation neuve.
+
+**Questions cliquables**. Quand THÉRÈSE a besoin de précisions, elle les pose dans une carte. Clique un choix, ou écris (ou dicte) ta réponse dans le champ placé sous les choix. Pour une seule question à un choix, un clic suffit à répondre. Sinon, envoie tout d’un coup avec **Envoyer les réponses**.
+
+**Cartes de confirmation**. Une carte en attente se place au-dessus de la saisie. Tu la retrouves en revenant dans la conversation ou après un rechargement, et une carte déjà confirmée ne redevient pas cliquable. Quand une nouvelle carte de confirmation apparaît, elle retire les cartes en attente des demandes précédentes : seule la dernière reste à confirmer. Les cartes se lisent en mots, avec le nom du client plutôt qu’un identifiant.
+
 Pour confirmer ou annuler une action, retourne à la conversation qui l’a proposée. Si un connecteur rend un refus, vérifie son accès avant de réessayer. Pour une demande de rappel horaire, Thérèse explique qu’elle ne sait pas encore sonner et te propose une tâche avec une échéance.
 
 Une pièce jointe au chat reste dans son brouillon jusqu’à l’envoi. Pour la rendre retrouvable dans **Fichiers**, ouvre le picto **Fichiers** en haut à droite et utilise **Indexer ce fichier**.
@@ -119,7 +131,9 @@ Si le chat demande un accord pour lire une note, joins la note et choisis **Auto
 
 Si THÉRÈSE bloque un enregistrement après avoir utilisé un document et que toutes les informations viennent de toi, ouvre une nouvelle conversation et décoche **Utiliser les fiches mémoire** avant de retaper la demande.
 
-Quand THÉRÈSE atteint sa limite quotidienne, elle bloque le message. Le compteur repart à zéro à minuit, heure de Paris. Les notifications s’affichent sous l’en-tête et laissent les boutons de navigation et le composeur accessibles.
+Quand THÉRÈSE atteint sa limite quotidienne ou le plafond du jour, elle bloque le message et dit comment continuer. Le compteur repart à zéro à minuit, heure de Paris. Les notifications s’affichent sous l’en-tête et laissent les boutons de navigation et le composeur accessibles.
+
+Une réponse coupée parce qu’elle a atteint sa longueur maximale le dit, et tu peux demander la suite.
 
 Si le service d’IA choisi ne peut pas répondre, le bandeau du chat explique la cause et ouvre **Réglages IA**. Avec Ollama, vérifie qu’il fonctionne et qu’un modèle y est installé.
 
@@ -130,10 +144,12 @@ Si le service d’IA choisi ne peut pas répondre, le bandeau du chat explique l
 | **Anthropic** | Claude Opus 5.5, Sonnet 5.5, Haiku 5.5 | `sk-ant-...` |
 | **OpenAI** | GPT-6.2 Sol par défaut, GPT-6.2 Astra pour les tâches complexes, GPT-6 Sol | `sk-...` |
 | **Gemini** | Gemini 3.8 Flash par défaut, Gemini 4 Hydrogen, Neon et Carbon | `AIza...` |
-| **Mistral** | Mistral Large 4.0 par défaut | Code Mistral |
+| **Mistral** (recommandé à la mise en route) | Mistral Large 4.0 par défaut | Code Mistral |
 | **Grok** | Grok 4.7 par défaut | `xai-...` |
 | **Ollama** | Modèles locaux installés | Aucun pour les modèles locaux |
 | **Synthetic** | Grand modèle texte (`syn:large:text`), Kimi K3.1 Pro (`hf:moonshotai/Kimi-K3.1-Pro`) | Code d’accès Synthetic |
+
+Le modèle Codestral 2508 quitte le catalogue : un réglage qui le visait passe sur Mistral Large 4.0. Le sélecteur indique la date de retrait de Mistral Large 2512.
 
 Si tu avais enregistré GPT-6 Sol, le chat conserve ce choix. Avec GPT-6.2 Sol ou Astra, le réglage **Auto** laisse le modèle choisir l’effort de raisonnement.
 
@@ -194,6 +210,8 @@ THÉRÈSE retient tes contacts, tes projets et les informations importantes.
 
 Si plusieurs contacts portent le même nom, Thérèse te demande quelle fiche utiliser.
 
+THÉRÈSE demande ton accord avant d’enregistrer une fiche, et la carte d’accord dit exactement ce qui est parti. **Annuler** ne laisse ni message fantôme ni conversation vide dans **Récents**. Elle ne propose pas de carte pour un contact déjà enregistré.
+
 **Ce que tu peux tester** :
 - **Ajouter un contact** : clique sur le picto **Clients**, puis sur l’onglet **Contacts** (ou `Cmd+M` sur macOS, `Ctrl+M` sur Windows), puis sur **Nouveau contact**
 - **Ajouter un projet**. Dans la barre de gauche, ouvre **Rubriques > Projets** et clique sur **Nouveau projet**.
@@ -249,6 +267,16 @@ Quand la carte affiche **Créé avec une mise en page standard**, ouvre le fichi
 
 Sur la carte d’un livrable, **Afficher dans le dossier** ouvre le dossier des fichiers générés. Pour choisir où enregistrer une copie, clique sur **Télécharger**.
 
+**Ce qui change en 0.90.2** :
+- **Word** : les tableaux deviennent de vrais tableaux Word. Le gras s’affiche sans astérisques et le titre n’apparaît qu’une fois.
+- **Excel** : THÉRÈSE vérifie les formules avant d’annoncer un classeur. Un classeur faux n’est jamais annoncé comme prêt : THÉRÈSE le fait corriger, ou te dit en mots simples ce qui ne va pas. Les dates sont de vraies dates, les montants sont en euros, et la TVA et le TTC se calculent par formule, y compris avec plusieurs taux.
+- **Taux** : un taux se saisit avec son signe, par exemple « 6 % ».
+- **PowerPoint** : la présentation suit le plan que tu as vu dans la conversation, une diapositive par idée, et le texte s’ajuste à la place disponible. Une diapositive **Sources** reprend les pages consultées, avec des liens cliquables. La phrase de fin dit le nombre de diapositives produites.
+- Un document demandé sans format précis n’est plus fabriqué en Word sans te le dire.
+- Après **Confirmer**, le message qui annonce le fichier apparaît tout de suite dans la conversation, et THÉRÈSE s’en souvient au message suivant.
+- Quand tu lui demandes de relire un document, THÉRÈSE ne relit que le dernier document qu’elle a créé dans la conversation.
+- Un document joint est lu jusqu’au bout quand le modèle a la place de le lire. Sinon, l’écran dit quelles pages ont été lues. Un PDF n’est lu que sur ses 100 premières pages.
+
 Après une réponse en script à une demande de classeur, écris « génère le fichier ». Si le modèle est indisponible et que tu as déjà le tableau, colle-le sous « Convertis ce tableau en Excel : » pour le convertir localement.
 
 ---
@@ -271,7 +299,7 @@ Chaque exemple s’ouvre sur sa situation fictive. Choisis **Retour aux compéte
 
 Pour tes décisions stratégiques, convoque un **board de 5 conseillers IA**. Chaque conseiller a une personnalité et un angle d'analyse distincts :
 
-| Conseiller | Rôle | Provider préféré |
+| Conseiller | Rôle | Fournisseur suggéré |
 |------------|------|-----------------|
 | L'Analyste | Données, chiffres, ROI, métriques | Anthropic (Claude) |
 | Le Stratège | Vision long terme, positionnement | OpenAI (GPT) |
@@ -279,14 +307,14 @@ Pour tes décisions stratégiques, convoque un **board de 5 conseillers IA**. Ch
 | Le Pragmatique | Faisabilité, actions concrètes | Mistral |
 | Le Visionnaire | Innovation, tendances futures | Gemini |
 
-Une seule clé d’IA suffit. Chaque conseiller garde son provider préféré si sa clé est saisie, sinon il en prend un parmi tes clés, et tu peux changer chaque choix.
+Une seule clé d’IA suffit. Quand la clé de ton service principal est saisie, il prend par défaut les cinq conseillers. Sinon, chaque conseiller prend le fournisseur suggéré dans le tableau si sa clé est saisie, ou un autre parmi tes clés. Tu changes un conseiller d’un clic. Chaque conseiller se règle sur un fournisseur **et un modèle** : tu peux, par exemple, confier cinq modèles différents de Synthetic à tes cinq conseillers. La liste des modèles de Synthetic est celle du service, comme dans la conversation. Si un modèle choisi n’est plus proposé, le conseiller reçoit le premier modèle de la liste et l’écran le dit en une phrase. Ton choix reste gardé pour le jour où le modèle revient.
 
 **Comment tester** :
 1. Clique sur le picto **Décision** en haut à droite (`Cmd+4` ou `Cmd+D` sur macOS, `Ctrl+4` ou `Ctrl+D` sur Windows). Le Board s’ouvre dans le volet, à côté de ta conversation.
 2. Pose ta question dans **Question stratégique** (ex: "Dois-je lancer une formation en ligne à 490 euros ?")
 3. Ajoute un contexte optionnel
 4. Sous **Qui reçoit la question**, vérifie le fournisseur et le modèle de chaque conseiller. Clique sur **Préparer la délibération**, relis le récapitulatif, puis clique sur **Confirmer et lancer**
-5. Observe chaque conseiller répondre progressivement
+5. Observe chaque conseiller répondre progressivement. Chacun connaît la date du jour et dit son modèle pendant la délibération.
 6. Lis la **synthèse** avec les points de consensus, divergences et recommandation finale
 
 Sans aucune clé d’IA, l’écran le dit et propose **Ouvrir Paramètres > Service d’IA**. Si la clé d’un conseiller n’est plus saisie, l’écran le signale et te demande de choisir un autre fournisseur.
@@ -316,6 +344,8 @@ Chaque calculateur retourne le résultat chiffré et une **interprétation en fr
 THÉRÈSE peut chercher des informations sur le web pour répondre à tes questions. Les modèles Gemini compatibles utilisent la recherche Google intégrée. Pour les autres services d’IA, l’outil de recherche utilise Brave Search si tu as renseigné sa clé, SearXNG si tu as configuré son adresse, ou DuckDuckGo par défaut.
 
 **Activation**. Ouvre **Paramètres > Services > Recherche Web**. Dans la barre de gauche, **Outils > Recherche web** prépare une demande de recherche dans le chat.
+
+Plusieurs recherches d’un même tour tiennent dans une seule carte, avec la liste des requêtes. Après une recherche que tu as confirmée, THÉRÈSE va au bout de ta demande : par exemple, elle prépare la présentation demandée au lieu de s’arrêter aux résultats.
 
 **Ce que tu peux tester** : pose une question d'actualité (ex: "Quelles sont les dernières annonces d'Apple ?") et observe THÉRÈSE chercher sur le web avant de répondre.
 
@@ -368,7 +398,7 @@ Si **Dossier à vérifier** apparaît ou si le moteur local se coupe, laisse la 
 
 Déplie la fiche d’un connecteur pour l’arrêter, le redémarrer ou demander sa suppression. Les boutons se répartissent sur plusieurs lignes dans une fenêtre étroite. Au clavier, après **Arrêter** ou **Démarrer**, continue avec Tab dans la même fiche.
 
-Dans le **Catalogue des connecteurs**, retrouve aussi les préréglages MCP. La **Configuration avancée** donne accès aux détails et à l’ajout manuel.
+Dans le **Catalogue des connecteurs**, retrouve aussi les préréglages MCP, dont le connecteur **Odoo**. La **Configuration avancée** donne accès aux détails et à l’ajout manuel, qui accepte des variables (un nom et une valeur masquée).
 
 Pendant l’installation au clavier, le focus reste sur la carte. Après une installation ou une suppression confirmée, le focus revient au catalogue si tu es resté sur l’action. Tu peux continuer avec Tab.
 
@@ -384,7 +414,7 @@ Les préréglages npm proposés dans le catalogue, et celui d’Odoo, utilisent 
 | **Communication** | WhatsApp Business |
 | **Avancé** | Sequential Thinking, Slack, Playwright |
 
-**Odoo** branche ton Odoo par le serveur `mcp-server-odoo`, lancé par uv (à installer sur ton poste, il fournit `uvx`). Côté Odoo, en version 16 ou plus, ton administrateur installe d’abord le module **MCP Server**, y active les données que THÉRÈSE pourra voir et ajoute l’utilisateur de la clé au groupe **MCP User**. THÉRÈSE te demande ensuite trois réglages : l’adresse de ton Odoo, le nom de la base et une clé API créée sur la fiche de cet utilisateur (sur Odoo 20, avec la portée « rpc »). Elle agit avec les droits de cet utilisateur, dans la limite de ce que le module autorise, et te demande ton accord avant chaque appel. Si ton Odoo n’a pas le module, choisis **Mon Odoo n’a pas ce module** dans la fenêtre d’installation : THÉRÈSE demande en plus l’identifiant de connexion de l’utilisateur de la clé et se connecte en lecture seule, sans rien pouvoir créer, modifier ni supprimer. Dans les deux cas, THÉRÈSE voit tout ce que cet utilisateur voit dans Odoo, factures comprises selon ses droits : pour limiter, crée un utilisateur dédié. À l’installation, THÉRÈSE vérifie la connexion et la fiche du connecteur affiche **Connecté en tant que** suivi du nom de l’utilisateur. Si Odoo refuse la connexion, la fiche dit pourquoi (adresse injoignable, clé, identifiant ou base refusés, module absent) et garde le message d’origine sous **Détail technique**.
+**Odoo** branche ton Odoo par le serveur `mcp-server-odoo`, lancé par uv (à installer sur ton poste, il fournit `uvx`). Le premier lancement télécharge le serveur Odoo. Pour ouvrir directement le catalogue sur ce connecteur, saisis Odoo dans **Rechercher** et choisis **Odoo, connecteur complet**. La fenêtre d’installation propose deux choix : **Mon Odoo a le module « MCP Server »** ou **Mon Odoo n’a pas ce module**, avec une phrase d’aide sous chaque champ. Côté Odoo, en version 16 ou plus, ton administrateur installe d’abord le module **MCP Server**, y active les données que THÉRÈSE pourra voir et ajoute l’utilisateur de la clé au groupe **MCP User**. THÉRÈSE te demande ensuite trois réglages : l’adresse de ton Odoo, le nom de la base et une clé API créée sur la fiche de cet utilisateur (sur Odoo 20, avec la portée « rpc »). Elle agit avec les droits de cet utilisateur, dans la limite de ce que le module autorise, et te demande ton accord avant chaque appel. La carte se lit en une phrase, et le résultat s’affiche en fiche ou en liste courte, en français. Ce résultat n’est pas relu par le modèle au message suivant : pour enchaîner, redonne le nom de la fiche dans ta nouvelle demande. Si ton Odoo n’a pas le module, choisis **Mon Odoo n’a pas ce module** dans la fenêtre d’installation : THÉRÈSE demande en plus l’identifiant de connexion de l’utilisateur de la clé et se connecte en lecture seule, sans rien pouvoir créer, modifier ni supprimer. Dans les deux cas, THÉRÈSE voit tout ce que cet utilisateur voit dans Odoo, factures comprises selon ses droits : pour limiter, crée un utilisateur dédié. À l’installation, THÉRÈSE vérifie la connexion et la fiche du connecteur affiche **Connecté en tant que** suivi du nom de l’utilisateur. Si Odoo refuse la connexion, la fiche dit pourquoi (adresse injoignable, clé, identifiant ou base refusés, module absent) et garde le message d’origine sous **Détail technique**.
 
 **Comment tester** :
 1. Ouvre **Paramètres > Connecteurs > Catalogue des connecteurs**.
@@ -429,6 +459,8 @@ Dans le composeur, **Joindre des fichiers** accepte jusqu’à 25 Mo au total. L
 
 Pour répondre à un mail avec l’IA, clique sur le picto **Mail** (`Ctrl+1`, `⌘1` sur Mac), ouvre le message, puis clique sur **Générer un brouillon de réponse**. Le modèle qui va rédiger s’affiche à côté du bouton. Dans **Ce que je veux répondre**, écris ou dicte les faits et le geste attendu, puis clique sur **Générer**. Relis et corrige le brouillon, puis clique sur **Utiliser** pour le reprendre dans l’onglet **Rédaction**. Vérifie le compte d’envoi et le destinataire avant de cliquer sur **Envoyer**, puis confirme l’envoi. La dictée est disponible quand la voix locale est active.
 
+Pour écrire un nouveau mail avec l’IA, clique sur **Nouveau message** dans le volet **Mail**, puis sur **Rédiger avec Thérèse**. Dans **Ce que je veux écrire**, tape ou dicte ce que tu veux dire, choisis le **Ton** (Formel, Amical ou Neutre) et la **Longueur** (Court, Moyen ou Détaillé), puis clique sur **Générer**. THÉRÈSE propose un objet et un texte que tu modifies à ta guise. Clique sur **Utiliser** pour les reprendre dans le message. Rien ne part sans toi. Si le destinataire est dans **Clients**, sa fiche sert de contexte.
+
 Dans le volet **Mail**, ouvre **En attente**, puis **Paramètres du rappel**, pour activer le rendez-vous du matin et choisir l’heure locale et le délai après un envoi. THÉRÈSE distingue **Envoyés sans réponse** et **Reçus auxquels répondre**. Clique sur **Traité** pour retirer une ligne du suivi ou sur **Préparer la relance** pour relire le brouillon avant de confirmer l’envoi dans le composeur.
 
 Dans le volet **Mail**, ouvre un message et clique sur **Répondre** : l’onglet **Rédaction** s’ouvre. Dans **Compte d’envoi**, choisis l’adresse du compte connecté qui doit répondre. Tu peux choisir un **Modèle de réponse** pour un devis, une demande d’informations ou un suivi de dossier. Clique sur **Insérer le modèle**, puis adapte le texte dans le brouillon. Clique sur **Envoyer**, relis l’adresse d’envoi, les destinataires et le message, puis clique sur **Confirmer et envoyer**. Avec **Répondre à tous**, vérifie aussi les personnes en copie.
@@ -445,7 +477,7 @@ Pour rouvrir un ancien brouillon référencé dans plusieurs boîtes, ouvre **Ru
 
 Quand tu reviens du volet **Mail** à la carte **Messages reçus**, la carte affiche la boîte que tu as sélectionnée.
 
-Pour brancher Outlook, ouvre dans la barre de gauche **Rubriques > Connecteurs > Connecter Outlook**, ou saisis Outlook dans **Rechercher** et choisis **Connecter Outlook**. Dans le volet **Mail**, **Configurer un compte** ou **Ajouter un compte**, puis **Microsoft 365 et Outlook.com**, mène au même réglage. Renseigne l’**ID d’application (client)** de l’inscription Entra, clique sur **Ouvrir la connexion Microsoft** et autorise ton compte Microsoft dans le navigateur. Dans THÉRÈSE, vérifie l’adresse sous **Compte connecté**, puis clique sur **Terminer** : le volet **Mail** s’ouvre. Tu peux alors lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
+Pour brancher Outlook, ouvre dans la barre de gauche **Rubriques > Connecteurs > Connecter Outlook**, ou saisis Outlook dans **Rechercher** et choisis **Connecter Outlook**. Dans le volet **Mail**, **Configurer un compte** ou **Ajouter un compte**, puis **Microsoft 365 et Outlook.com**, mène au même réglage. Les trois cartes de **Ajouter un compte** (**Gmail OAuth**, **Microsoft 365 et Outlook.com**, **SMTP / IMAP classique**) ont la même forme et chacune son picto. Renseigne l’**ID d’application (client)** de l’inscription Entra, clique sur **Ouvrir la connexion Microsoft** et autorise ton compte Microsoft dans le navigateur. Dans THÉRÈSE, vérifie l’adresse sous **Compte connecté**, puis clique sur **Terminer** : le volet **Mail** s’ouvre. Tu peux alors lire, rechercher, préparer et envoyer tes messages, avec leurs pièces jointes.
 
 Pour une boîte IMAP, demande par exemple dans le chat « Lis les e-mails dont le sujet contient le mot moulin ». Si ton serveur refuse une recherche avec des accents, essaie un terme sans accent ou demande à afficher les messages récents.
 
@@ -473,6 +505,8 @@ Dans **Mon calendrier**, tu peux renommer un rendez-vous importé avec une seule
 
 Dans la barre de gauche, ouvre **Rubriques > Connecteurs > Connecter Odoo**, ou saisis Odoo dans **Rechercher** et choisis **Connecter Odoo** : THÉRÈSE ouvre le volet **Clients** sur l’onglet **Pont Odoo**. Renseigne l’adresse HTTPS de ton serveur Odoo 19 avec accès à l’API externe, ta clé API et la base si nécessaire. Saisis le nom ou l’adresse mail du client, clique sur **Rechercher dans Odoo**, sélectionne la fiche, puis clique sur **Consulter la fiche Odoo**. La fiche est en lecture seule. Elle affiche les coordonnées et, si Odoo les a renseignés, l’entreprise, la fonction, la référence et l’adresse postale.
 
+Le **Pont Odoo** ne vaut que pour Odoo 19. Pour une autre version, branche le connecteur complet **Odoo** du **Catalogue des connecteurs** (section 10).
+
 Si la recherche échoue, vérifie l’adresse du serveur, le nom de la base et la version d’Odoo avec ton administrateur.
 
 Quand le bouton **Rechercher dans Odoo** a le focus, appuie sur **Tab** pour atteindre le premier résultat dès qu’il est affiché.
@@ -493,9 +527,10 @@ En fenêtre étroite, l’état du moteur local peut s’afficher sous le logo T
 À l'ouverture, THÉRÈSE affiche un tableau de bord qui rassemble l'essentiel de ta journée :
 
 - **Créer un dossier sur le Bureau** ouvre la conversation. Donne le nom et sélectionne le Bureau dans la liste si Thérèse te le demande. Vérifie ensuite le chemin présenté dans le fil, puis confirme la création. Au clavier, appuie sur Tab pour atteindre **Créer**, puis sur Entrée pour confirmer. Thérèse montre le dossier après l’avoir vérifié.
+- Dans la conversation, les tournures courantes sont comprises : « Crée un dossier Chantier Martin sur le bureau », « fais-moi un dossier dans Documents ». La carte annonce le nom du dossier avant de le créer. THÉRÈSE sait quel dossier est ouvert dans le volet **Fichiers** : « Crée un dossier ici » vise ce dossier. S’il est hors de son périmètre, une carte te demande **Ouvrir ce dossier à THÉRÈSE ?**. Un refus dit pourquoi et comment ouvrir le dossier.
 - Si le nom existe déjà, donne un autre nom dans le même fil et vérifie le nouveau chemin avant de confirmer. Après avoir annulé le sélecteur au clavier, appuie de nouveau sur Entrée pour rouvrir **Choisir le dossier**.
 - **Ta journée** rassemble les rendez-vous et les éléments qui demandent ton attention, comme les factures en retard, les relances et les tâches urgentes. Clique sur une ligne pour ouvrir l’élément correspondant. Le bouton **Ouvrir Agenda** ouvre le volet **Agenda** si ce module est affiché.
-- **Mise en route** affiche les étapes restantes. Si la messagerie reste à brancher, l’accueil peut proposer sa configuration séparément.
+- **Mise en route** affiche les étapes restantes. Si la messagerie reste à brancher, **Brancher mes mails** reste sur l’accueil, même quand ta journée a déjà des tâches.
 - Dans le tiroir des conversations (**Tout voir** dans la barre de gauche, ou `Ctrl+B`), recherche un mot ou une phrase enregistrés, même si le fil est fermé. Un texte en cours se retrouve sous **Brouillon en attente**. Le premier envoi continue dans ce même fil.
 - Dans **Paramètres > Accessibilité et affichage**, active **Réduire les animations** pour ouvrir et fermer directement le tiroir Conversations.
 
@@ -584,7 +619,7 @@ Le lecteur d’écran peut annoncer l’offre automatique depuis l’accueil et 
 
 | Raccourci macOS | Raccourci Windows | Action |
 |----------------|-------------------|--------|
-| `Cmd+D` | `Ctrl+D` | Décision |
+| `Cmd+D` | `Ctrl+D` | Décision, même pendant que tu écris |
 | `Cmd+E` | `Ctrl+E` | Mail |
 | `Cmd+T` | `Ctrl+T` | Tâches (Kanban) |
 | `Cmd+I` | `Ctrl+I` | Devis et factures |
@@ -750,7 +785,7 @@ R · Dans **Paramètres > Service d’IA**, sélectionne un autre service et ren
 Dans **Paramètres > Sécurité et confidentialité**, choisis **Exporter toutes mes données** pour l’export RGPD. Pour une conversation seule, ouvre son menu dans la barre de gauche ou dans le tiroir des conversations et choisis **Exporter en Markdown** ou **Exporter en Word**.
 
 **Q : Le board de décision utilise plusieurs LLMs en même temps ?**
-En mode cloud, chaque conseiller interroge le fournisseur affiché sous **Qui reçoit la question**. Une seule clé d’IA suffit : un conseiller sans sa clé habituelle en prend une parmi les tiennes, et tu peux changer chaque choix. Le mode souverain utilise un modèle Ollama local.
+En mode cloud, chaque conseiller interroge le fournisseur et le modèle affichés sous **Qui reçoit la question**. Une seule clé d’IA suffit : ton service principal prend par défaut les cinq conseillers, et tu peux changer chaque choix. Le mode souverain utilise un modèle Ollama local.
 
 **Q : Comment mettre à jour THÉRÈSE ?**
 R · Lance la vérification dans **Paramètres > À propos et mise à jour** ou suis le bandeau de mise à jour. L’installeur reste disponible sur la [page de téléchargement bêta](https://synoptia.fr/therese/beta/).
