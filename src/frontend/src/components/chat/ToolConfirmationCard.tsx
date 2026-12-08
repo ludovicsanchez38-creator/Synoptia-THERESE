@@ -325,6 +325,7 @@ const FORMATS_DE_DOCUMENT: Record<string, string> = {
   docx: 'Document Word (.docx)',
   xlsx: 'Tableur Excel (.xlsx)',
   pptx: 'Présentation PowerPoint (.pptx)',
+  pdf: 'Document PDF (.pdf)',
 };
 
 function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }) {
@@ -333,7 +334,8 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
   const apercu = contenu.length > 280 ? `${contenu.slice(0, 280)}…` : contenu;
   return (
     <dl className="mb-3 space-y-1 text-xs text-text-muted">
-      <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? format.toUpperCase()}</Detail>
+      {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}
+      <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
       {apercu && <Detail label="Contenu">{apercu}</Detail>}
     </dl>
   );
