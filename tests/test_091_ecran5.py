@@ -81,3 +81,82 @@ async def test_une_fiche_sans_adresse_le_dit_sans_rien_inventer(db_session):
     await db_session.commit()
     rendu = json.loads(await execute_memory_tool("read_contact", {"query": "Durand"}, db_session))
     assert rendu["contacts"][0]["adresse_postale"] is None
+
+
+# Point 3 (Karim, Hélène, Camille) : annonces dites deux fois. Le texte écrit
+# avant l'appel d'outil ne repartait pas avec le message à tool_calls (BUG-108,
+# contenu forcé à None) : la suite, second appel au modèle, ne savait pas qu'il
+# était déjà affiché et le redisait. Il lui est rendu après les résultats.
+
+import httpx  # noqa: E402
+from app.services.consentements import enregistrer_accord  # noqa: E402
+from app.services.providers.base import BaseProvider, ToolCall, ToolResult  # noqa: E402
+
+from tests.test_091_ecran3 import CONTACT, PHRASE, _transport  # noqa: E402
+from tests.test_t4_5_chemins_differes import texte_sse  # noqa: E402
+from tests.test_t4_7_rfc import evenements, preparer  # noqa: E402
+
+PREAMBULE = "Je te prépare la fiche de Claire Rossi. Voici le contenu envoyé à l'outil :"
+
+
+def _texte_puis_outil(texte, nom, arguments):
+    morceaux = [
+        {"choices": [{"index": 0, "delta": {"content": texte}, "finish_reason": None}]},
+        {"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": 0, "id": "appel-0", "type": "function",
+             "function": {"name": nom, "arguments": json.dumps(arguments)}}]}, "finish_reason": None}]},
+        {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+    ]
+    return "".join("data: " + json.dumps(m) + "\n\n" for m in morceaux) + "data: [DONE]\n\n"
+
+
+async def test_la_suite_d_un_appel_d_outil_sait_ce_qui_est_deja_affiche(client, monkeypatch):
+    enregistrer_accord("llm", "openai", True, "3", [])
+    envois: list[str] = []
+    reponses = [_texte_puis_outil(PREAMBULE, "create_contact", CONTACT),
+                texte_sse("Confirme la carte pour créer la fiche.")]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_transport(reponses, envois))) as http:
+        preparer(monkeypatch, http)
+        ev = evenements(await client.post("/api/chat/send", json={
+            "message": PHRASE, "include_memory": False, "stream": True}))
+    assert [e for e in ev if e.get("type") == "confirmation_required"], ev
+    assert len(envois) == 2, envois
+    suite = json.loads(envois[1])["messages"]
+    appel = next(m for m in suite if m["role"] == "assistant" and m.get("tool_calls"))
+    # BUG-108 tient : le message à tool_calls ne porte toujours pas de texte.
+    assert appel["content"] is None
+    resultat = next(m for m in suite if m["role"] == "tool")
+    assert PREAMBULE in resultat["content"]
+    assert "Ne le redis pas" in resultat["content"]
+    # Ce qui est affiché ne change pas : le préambule une fois, puis la suite.
+    texte = "".join(e.get("content", "") for e in ev if e.get("type") == "text")
+    assert texte.count(PREAMBULE) == 1
+
+
+def test_sans_texte_avant_l_appel_aucune_note():
+    messages: list[dict] = []
+    BaseProvider._append_openai_tool_turn(
+        messages, "", [ToolCall(id="a", name="web_search", arguments={"query": "x"})],
+        [ToolResult(tool_call_id="a", result="ok")])
+    assert messages[-1]["content"] == "ok"
+
+
+def test_texte_rejoue_par_le_fournisseur_aucune_note_en_double():
+    """Mode reasoning de Mistral : le contenu brut est rejoué, le modèle le voit déjà."""
+    messages: list[dict] = []
+    BaseProvider._append_openai_tool_turn(
+        messages, PREAMBULE, [ToolCall(id="a", name="web_search", arguments={})],
+        [ToolResult(tool_call_id="a", result="ok")],
+        assistant_content_brut=[{"type": "text", "text": PREAMBULE}])
+    assert messages[0]["content"] == [{"type": "text", "text": PREAMBULE}]
+    assert messages[-1]["content"] == "ok"
+
+
+def test_plusieurs_resultats_une_seule_note_apres_le_dernier():
+    messages: list[dict] = []
+    BaseProvider._append_openai_tool_turn(
+        messages, PREAMBULE,
+        [ToolCall(id="a", name="web_search", arguments={}), ToolCall(id="b", name="web_search", arguments={})],
+        [ToolResult(tool_call_id="a", result="un"), ToolResult(tool_call_id="b", result="deux")])
+    assert messages[1]["content"] == "un"
+    assert messages[2]["content"].startswith("deux\n\n[Note du logiciel")
