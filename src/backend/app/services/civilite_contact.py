@@ -1,0 +1,119 @@
+"""Civilités dans les arguments de création de contact (0.90.2, lot civilite).
+
+Campagne de personas du 08/12, Hélène, défaut 3 : « Ajoute Monsieur Martin,
+12 rue des Lilas à Manosque, dans mes contacts… ». Mistral rendait
+« Prénom : Monsieur », « Nom : Martin » ; Synthetic rendait « Prénom :
+Martin » sans nom. La carte le montrait, mais une gérante confirme sans relire
+chaque champ, et la fiche gardait l'erreur.
+
+La remise en ordre est faite par le logiciel AVANT la carte : ce que la carte
+montre est ce qui est enregistré. La fiche n'a pas de champ de civilité, la
+civilité tombe donc.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Any
+
+# Formes repliées (minuscules, sans accent, sans point final).
+CIVILITES = frozenset({
+    "monsieur", "madame", "mademoiselle",
+    "m", "mme", "mlle", "mr",
+    "me", "maitre",
+    "dr", "docteur",
+    "pr", "professeur",
+})
+
+_LIENS = frozenset({"et", "&", "ou", "/"})
+
+
+def _replier(mot: str) -> str:
+    sans_accent = "".join(
+        c for c in unicodedata.normalize("NFKD", mot) if not unicodedata.combining(c)
+    )
+    return sans_accent.casefold().rstrip(".")
+
+
+def est_civilite(mot: str) -> bool:
+    """Vrai si le mot, seul, est une civilité (casse et point indifférents)."""
+    return _replier(mot.strip()) in CIVILITES
+
+
+def retirer_civilite(texte: str) -> str:
+    """Retire la ou les civilités placées en tête d'un champ de nom.
+
+    « Monsieur » -> « », « M. Jean » -> « Jean », « Madame Dupont » -> « Dupont ».
+    Un prénom qui commence comme une civilité (« Marc », « Prudence ») ne bouge pas.
+    """
+    mots = texte.split()
+    while mots and est_civilite(mots[0]):
+        mots.pop(0)
+        # Un couple : « M. et Mme », « Monsieur & Madame ».
+        if len(mots) >= 2 and mots[0].casefold() in _LIENS and est_civilite(mots[1]):
+            mots.pop(0)
+    return " ".join(mots)
+
+
+def _civilite_suivie_de(message: str, mot: str) -> bool:
+    """Le message dit-il « <civilité> <mot> », sans autre nom juste après ?
+
+    « Monsieur Martin, 12 rue… » établit que Martin est un nom de famille.
+    « Monsieur Jean Martin » ne l'établit pas pour « Jean » : le mot suivant
+    commence par une majuscule, c'est encore un nom, on ne devine rien.
+    """
+    cible = _replier(mot)
+    # Un mot = lettres, apostrophes, traits d'union, points (M.).
+    jetons = list(re.finditer(r"[^\W\d_][\w'’.-]*", message))
+    for i in range(len(jetons) - 1):
+        civilite = jetons[i].group()
+        if not est_civilite(civilite):
+            continue
+        # « me », « m » en minuscule sont d'abord des pronoms (« tu peux me… ») :
+        # seules les civilités écrites en toutes lettres valent en minuscule.
+        if len(_replier(civilite)) <= 4 and not civilite[:1].isupper():
+            continue
+        suivant = jetons[i + 1]
+        entre = message[jetons[i].end():suivant.start()]
+        if entre.strip() or _replier(suivant.group().rstrip(".")) != cible:
+            continue
+        apres = jetons[i + 2] if i + 2 < len(jetons) else None
+        if apres is not None:
+            separation = message[suivant.end():apres.start()]
+            if not separation.strip() and apres.group()[:1].isupper():
+                continue
+        return True
+    return False
+
+
+def ranger_civilite(arguments: dict[str, Any], message_utilisateur: str = "") -> dict[str, Any]:
+    """Rend une copie des arguments de create_contact sans civilité mal rangée.
+
+    - Une civilité seule ou en tête de `first_name` / `last_name` est retirée ;
+      un champ qui n'était qu'une civilité disparaît.
+    - Prénom sans nom, alors que le message de la personne écrit la civilité
+      immédiatement suivie de ce mot : ce mot est un nom de famille, il passe
+      du prénom au nom. Sans cette preuve, rien n'est deviné.
+    """
+    ranges = dict(arguments)
+    for champ in ("first_name", "last_name"):
+        valeur = ranges.get(champ)
+        if not isinstance(valeur, str):
+            continue
+        nettoye = retirer_civilite(valeur)
+        if nettoye != valeur.strip():
+            if nettoye:
+                ranges[champ] = nettoye
+            else:
+                ranges.pop(champ)
+
+    prenom = ranges.get("first_name")
+    nom = ranges.get("last_name")
+    nom_vide = not (isinstance(nom, str) and nom.strip())
+    if (isinstance(prenom, str) and prenom.strip() and len(prenom.split()) == 1
+            and nom_vide and isinstance(message_utilisateur, str)
+            and _civilite_suivie_de(message_utilisateur, prenom.strip())):
+        ranges["last_name"] = prenom.strip()
+        ranges.pop("first_name")
+    return ranges
