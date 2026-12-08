@@ -39,6 +39,14 @@ interface ToolConfirmationStore {
    * encombrement.
    */
   hauteurCalque: number;
+  /**
+   * 0.91 (Camille, vague 4) : cartes dont l'accord est parti et dont le moteur
+   * n'a pas encore répondu. L'état vivait dans la carte : en quittant la
+   * conversation puis en y revenant, la carte remontait avec « Confirmer »
+   * actif pendant que la reprise tournait encore. Il vit ici, hors du rendu.
+   */
+  enCours: Record<string, 'approve' | 'cancel'>;
+  marquerEnCours: (confirmationId: string, geste: 'approve' | 'cancel' | null) => void;
   add: (confirmation: PendingConfirmation) => void;
   remove: (confirmationId: string) => void;
   clear: () => void;
@@ -48,6 +56,14 @@ interface ToolConfirmationStore {
 export const useToolConfirmationStore = create<ToolConfirmationStore>((set) => ({
   pending: [],
   hauteurCalque: 0,
+  enCours: {},
+  marquerEnCours: (confirmationId, geste) =>
+    set((state) => {
+      const enCours = { ...state.enCours };
+      if (geste) enCours[confirmationId] = geste;
+      else delete enCours[confirmationId];
+      return { enCours };
+    }),
   add: (confirmation) =>
     set((state) => {
       if (state.pending.some((p) => p.confirmation_id === confirmation.confirmation_id)) return state;
@@ -63,7 +79,7 @@ export const useToolConfirmationStore = create<ToolConfirmationStore>((set) => (
     set((state) => ({
       pending: state.pending.filter((p) => p.confirmation_id !== confirmationId),
     })),
-  clear: () => set({ pending: [] }),
+  clear: () => set({ pending: [], enCours: {} }),
   // Une mesure identique ne doit pas réveiller les abonnés : le fil se
   // réabonnerait à chaque passage du ResizeObserver.
   setHauteurCalque: (hauteur) =>
