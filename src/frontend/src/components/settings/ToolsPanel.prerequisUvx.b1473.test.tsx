@@ -52,4 +52,24 @@ describe('B-1473 : sans uvx, l’écran dit d’installer uv', () => {
     expect(onError).toHaveBeenCalledWith(expect.stringContaining('https://docs.astral.sh/uv/'));
     expect(onError).not.toHaveBeenCalledWith(expect.stringContaining('Node.js'));
   });
+
+  // 0.90.2 (campagne Bruno, défaut 4) : la carte elle-même ne disait rien ;
+  // le message du clic part en haut de Paramètres, hors de la vue.
+  it('la carte dit elle-même pourquoi elle ne peut pas s’installer', async () => {
+    render(<ToolsPanel onError={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
+    const carte = await screen.findByRole('button', { name: 'Installer Time' });
+    expect(carte).toHaveAccessibleDescription(`Indisponible sur cet ordinateur : ${CONSEIL_UV}`);
+    expect(screen.getByText(`Indisponible sur cet ordinateur : ${CONSEIL_UV}`)).toBeInTheDocument();
+  });
+
+  it('une carte dont la commande est présente ne porte pas ce mot', async () => {
+    apiMocks.listMCPPresets.mockResolvedValue([
+      { id: 'memo', name: 'Mémo', description: 'Notes', category: 'essentiels', command: 'npx', args: ['memo'] },
+    ]);
+    render(<ToolsPanel onError={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Catalogue des connecteurs' }));
+    await screen.findByRole('button', { name: 'Installer Mémo' });
+    expect(screen.queryByText(/Indisponible sur cet ordinateur/)).not.toBeInTheDocument();
+  });
 });
