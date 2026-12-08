@@ -6797,7 +6797,7 @@ async def retirer_message_sans_reponse(
         raise HTTPException(status_code=404, detail="Message introuvable")
     dernier = (await session.execute(
         select(Message).where(Message.conversation_id == conversation_id)
-        .order_by(Message.created_at.desc()).limit(1)  # type: ignore[attr-defined]
+        .order_by(Message.created_at.desc()).limit(1)
     )).scalar_one_or_none()
     if message.role != "user" or dernier is None or dernier.id != message.id:
         raise HTTPException(status_code=409, detail="Ce message a déjà une suite : il reste dans la conversation.")
