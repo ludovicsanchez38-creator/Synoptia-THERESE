@@ -982,6 +982,24 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         if not _ligne_de_total(ws, ligne)
                     ]
                     donnees = [c for c in donnees if c.value not in (None, "")]
+                    if donnees and _taux_deja_en_centiemes(
+                        ws.cell(row=entete, column=colonne).value, donnees
+                    ):
+                        # Nadia, Karim (cinquième vague) : « 5 » sous « Taux
+                        # (%) », `=B4/$B$8*100` sous « Part (%) ». Les calculs
+                        # divisent déjà par 100 (`=G4*H4/100`) : un format
+                        # pourcentage afficherait 500 %. Le signe est écrit
+                        # entre guillemets, sans multiplier : aucune valeur ni
+                        # formule ne change.
+                        format_ = _format_centiemes(donnees)
+                        for ligne in lignes:
+                            cell = ws.cell(row=ligne, column=colonne)
+                            if cell.number_format in _FORMATS_NEUTRES and (
+                                cell in donnees
+                                or (_ligne_de_total(ws, ligne) and cell.data_type == "f")
+                            ):
+                                cell.number_format = format_
+                        continue
                     if not donnees or not all(_fraction_ou_division(c) for c in donnees):
                         continue
                     if not all(c.number_format in _FORMATS_NEUTRES for c in donnees):
@@ -1236,6 +1254,41 @@ def _fraction_ou_division(cell: Any) -> bool:
     if cell.data_type == "f":
         return bool(_DIVISION.match(str(cell.value).replace(" ", "")))
     return _est_nombre(cell.value) and 0 <= cell.value <= 1
+
+
+# `=B4/$B$8*100`, `=100*B4/B8`, `=ROUND(B4/B8*100,1)` : un taux déjà en centièmes.
+_FOIS_CENT = re.compile(r"^=(?:ROUND\()?(?:100\*.+|.+\*100)(?:,\d+\))?$", re.IGNORECASE)
+
+
+def _taux_deja_en_centiemes(entete: Any, cellules: list[Any]) -> bool:
+    """En-tête qui dit « % » (pas « € ») et données écrites en centièmes :
+    nombres de 0 à 100 dont au moins un dépasse 1, ou formules × 100."""
+    if not isinstance(entete, str) or "€" in entete:
+        return False
+    if "%" not in entete and not re.search(r"\bpourcentage\b", entete, re.IGNORECASE):
+        return False
+    if not all(c.number_format in _FORMATS_NEUTRES for c in cellules):
+        return False
+    au_dela_de_un = False
+    for cell in cellules:
+        if cell.data_type == "f":
+            if not _FOIS_CENT.match(str(cell.value).replace(" ", "")):
+                return False
+            au_dela_de_un = True
+        elif _est_nombre(cell.value) and 0 <= cell.value <= 100:
+            au_dela_de_un = au_dela_de_un or cell.value > 1
+        else:
+            return False
+    return au_dela_de_un
+
+
+def _format_centiemes(cellules: list[Any]) -> str:
+    """« 5 % » pour 5, « 5,5 % » pour 5,5, « 22,5 % » pour 22,456… (formule)."""
+    decimales = 1 if any(c.data_type == "f" for c in cellules) else 0
+    for cell in cellules:
+        if _est_nombre(cell.value) and cell.value != round(cell.value):
+            decimales = max(decimales, 1 if round(cell.value, 1) == cell.value else 2)
+    return ("0" if decimales == 0 else "0." + "0" * decimales) + '" %"'
 
 
 def _format_pourcentage(cellules: list[Any]) -> str:
