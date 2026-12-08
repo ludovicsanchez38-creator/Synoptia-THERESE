@@ -6022,6 +6022,22 @@ async def confirm_tool(
 #: Marque des reçus écrits par le moteur après un accord sur une carte.
 MODELE_RECU_CONFIRME = "recu-confirme"
 
+#: 0.91 (lot écran5, Karim) : marques internes posées dans `Message.model`
+#: à la place d'un modèle (reçu, geste ou commande du logiciel, tour sans
+#: service). Elles servent au moteur, jamais à une personne : l'export
+#: titrait chaque reçu « THÉRÈSE (recu-confirme) ».
+MARQUES_INTERNES_DE_MODELE = frozenset({
+    MODELE_RECU_CONFIRME, "action-deterministe", "commande-deterministe", "unknown",
+})
+
+
+def modele_lisible(message: Message) -> str | None:
+    """Le modèle d'une réponse tel qu'une personne peut le lire, sinon None."""
+    modele = (message.model or "").strip()
+    if message.role != "assistant" or not modele or modele in MARQUES_INTERNES_DE_MODELE:
+        return None
+    return modele
+
 
 def _contenu_rejoue(message: Message) -> str:
     """Ce que le modèle relit d'un message du fil.
@@ -6835,7 +6851,8 @@ def _conversation_to_markdown(conversation: Conversation, messages: list[Message
     for msg in messages:
         who = "Vous" if msg.role == "user" else "THÉRÈSE"
         stamp = (heure_locale(msg.created_at) or msg.created_at).strftime("%d/%m/%Y %H:%M")
-        suffix = f" ({msg.model})" if msg.role == "assistant" and msg.model else ""
+        modele = modele_lisible(msg)
+        suffix = f" ({modele})" if modele else ""
         lines.append(f"## {who}{suffix} - {stamp}")
         lines.append("")
         # 17 octies : les questions de Thérèse s'exportent en texte lisible.
@@ -6914,7 +6931,7 @@ async def export_conversation(
             logger.warning("Export DOCX : %s", profile_warning)
         render_markdown_docx(markdown, output_path, profile=profile)
         from app.services.marquage_ia import marquer_document, provenance_ia
-        generations = [(m.provider, m.model) for m in messages if m.role == 'assistant' and m.provider and m.model]
+        generations = [(m.provider, m.model) for m in messages if m.provider and modele_lisible(m)]
         if generations:
             champs = provenance_ia(*generations[-1])
             champs['fournisseur_modele'] = ','.join(sorted({f'{provider}/{model}' for provider, model in generations}))
