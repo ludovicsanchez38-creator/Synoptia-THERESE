@@ -7,10 +7,13 @@ internes posées dans `Message.model` ne sortent plus vers une personne.
 Point 4 (Hélène, Synthetic) : « pas d'adresse enregistrée sur la fiche »
 alors que l'adresse y était : la fiche lue par le modèle ne la portait pas.
 """
+import json
 from datetime import datetime
 from types import SimpleNamespace
 
+from app.models.entities import Contact
 from app.routers.chat import MODELE_RECU_CONFIRME, _conversation_to_markdown
+from app.services.memory_tools import execute_memory_tool
 
 # Point 2
 
@@ -57,3 +60,24 @@ async def test_la_route_d_export_ne_titre_plus_un_recu_recu_confirme(client, db_
     texte = chemin.read_text(encoding="utf-8")
     assert "recu-confirme" not in texte
     assert "## THÉRÈSE - " in texte and "Document XLSX créé : Suivi.xlsx." in texte
+
+
+# Point 4
+
+
+async def test_la_fiche_lue_par_le_modele_porte_l_adresse_saisie(db_session):
+    db_session.add(Contact(first_name="M. et Mme", last_name="Martin", phone="06 12 34 56 78",
+                           email="martin@example.fr", address="12 rue des Lilas, 04100 Manosque"))
+    await db_session.commit()
+    rendu = json.loads(await execute_memory_tool("read_contact", {"query": "Martin"}, db_session))
+    fiche = rendu["contacts"][0]
+    assert fiche["adresse_postale"] == "12 rue des Lilas, 04100 Manosque"
+    assert fiche["email"] == "martin@example.fr"
+    assert fiche["phone"] == "06 12 34 56 78"
+
+
+async def test_une_fiche_sans_adresse_le_dit_sans_rien_inventer(db_session):
+    db_session.add(Contact(first_name="Paul", last_name="Durand"))
+    await db_session.commit()
+    rendu = json.loads(await execute_memory_tool("read_contact", {"query": "Durand"}, db_session))
+    assert rendu["contacts"][0]["adresse_postale"] is None

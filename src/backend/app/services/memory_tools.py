@@ -1006,6 +1006,10 @@ async def fiche_selon_le_contrat(
         "company": contact.company,
         "email": contact.email,
         "phone": contact.phone,
+        # 0.91 (lot écran5, Hélène) : l'adresse saisie sur la fiche manquait ;
+        # le modèle disait « pas d'adresse enregistrée » alors qu'elle l'était.
+        # Même régime que l'e-mail et le téléphone : relue sous l'accord « llm ».
+        "adresse_postale": contact.address,
         "source": contact.source,
         # P-132 : `stage` reste l'identifiant, comme dans la liste des contacts
         # (`list_contacts` côté MCP) : deux portes, une forme. Le mot de
