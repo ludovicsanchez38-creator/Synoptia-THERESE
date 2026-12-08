@@ -129,7 +129,11 @@ async def test_bruno_edate_affichee_en_date(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_nadia_honoraires_et_jours_sont_des_formules(tmp_path: Path):
     ws = await _classeur(tmp_path, "Mandats", _mandats_nadia())
-    assert ws["F4"].value == "=C4*E4/100"
+    # 0.90.2 : le taux « 5 » devient 0,05 au format pourcentage, la formule
+    # perd son `/100` (tests/test_0902_taux_en_fraction.py).
+    assert ws["F4"].value == "=C4*E4"
+    assert [ws["E4"].value, ws["E6"].value] == [0.05, 0.045]
+    assert ws["E6"].number_format == "0.0%"
     assert ws["G4"].value == "=TODAY()-D4"
     assert ws["G6"].value == "=TODAY()-D6"
     # Des jours, pas une date ni des euros.

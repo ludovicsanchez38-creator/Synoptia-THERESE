@@ -3,8 +3,9 @@
 Nadia (Synthetic) : « Taux honoraires (%) » à 5, 4, 6, honoraires `=G4*H4/100`,
 affiché « 5 » au format Standard. Karim (Kimi) : « Part du budget (%) » en
 `=B4/$B$8*100`, affiché 22,4561403508772. Les calculs divisent déjà par 100 :
-un format pourcentage afficherait 500 %. Le signe s'écrit entre guillemets,
-sans multiplier ; aucune valeur ni formule ne change.
+un format pourcentage afficherait 500 %. 0.90.2 (Ludo, 08/12) : le taux
+devient une vraie fraction au format pourcentage et les formules perdent
+leur `/100` (`tests/test_0902_taux_en_fraction.py`).
 """
 
 from __future__ import annotations
@@ -44,16 +45,17 @@ async def _feuille(tmp_path: Path, contenu: str):  # type: ignore[no-untyped-def
 @pytest.mark.asyncio
 async def test_un_taux_ecrit_5_s_affiche_5_pour_cent_sans_changer_le_calcul(tmp_path: Path) -> None:
     ws = await _feuille(tmp_path, NADIA)
-    assert [ws.cell(row=r, column=3).value for r in (4, 5, 6)] == [5, 4, 6]
-    assert {ws.cell(row=r, column=3).number_format for r in (4, 5, 6)} == {'0" %"'}
-    assert ws["D4"].value == "=B4*C4/100"
+    assert [ws.cell(row=r, column=3).value for r in (4, 5, 6)] == [0.05, 0.04, 0.06]
+    assert {ws.cell(row=r, column=3).number_format for r in (4, 5, 6)} == {"0%"}
+    assert ws["D4"].value == "=B4*C4"
 
 
 @pytest.mark.asyncio
 async def test_une_part_deja_multipliee_par_cent_s_affiche_a_une_decimale(tmp_path: Path) -> None:
     ws = await _feuille(tmp_path, KARIM)
-    assert ws["C4"].value == "=B4/$B$8*100"
-    assert {ws.cell(row=r, column=3).number_format for r in range(4, 9)} == {'0.0" %"'}
+    assert ws["C4"].value == "=B4/$B$8"
+    assert ws["C8"].value == "=SUM(C4:C7)"
+    assert {ws.cell(row=r, column=3).number_format for r in range(4, 9)} == {"0.0%"}
 
 
 @pytest.mark.asyncio
