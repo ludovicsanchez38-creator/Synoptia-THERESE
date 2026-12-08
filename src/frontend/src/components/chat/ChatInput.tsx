@@ -35,7 +35,7 @@ import {
   jetonsMalFormes,
 } from '../../services/api/variables';
 import { FormulaireVariables } from './FormulaireVariables';
-import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
+import { prochainTourEcran, useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { doitAdopterIdentiteServeur } from '../../lib/identiteConversation';
 import { messageDErreurDuFlux } from '../../lib/messageDErreurDuFlux';
 import { arreterLaReponse, inscrireArretDeLaReponse } from '../../lib/arretDeLaReponse';
@@ -888,6 +888,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         syncedConversationId = await assurerConversationPersistee(idCourant);
       }
       let idDeLaCarte = syncedConversationId ?? idCourant;
+      // 0.90.2 : les cartes nées de cet envoi retirent celles des envois précédents.
+      const tourEcran = prochainTourEcran();
 
       if (dossier && syncedConversationId !== dossier.conversationId) return;
 
@@ -1058,6 +1060,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           useToolConfirmationStore.getState().add({
             ...chunk.confirmation,
             conversationId: idDeLaCarte,
+            tour: tourEcran,
           });
         } else if (chunk.type === 'done') {
           if (chunk.memory_used?.length || chunk.references_dossier?.length) {
