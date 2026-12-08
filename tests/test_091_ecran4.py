@@ -122,3 +122,49 @@ async def test_annuler_retire_le_message_sans_reponse_et_rien_d_autre(client, mo
             assert (await client.delete(f"{url}/{m['id']}/sans-reponse")).status_code == 409
         assert (await client.delete(f"/api/chat/conversations/autre/messages/{messages[0]['id']}/sans-reponse")).status_code == 404
         assert len((await client.get(url)).json()) == 2
+
+
+# Point 2 (Hélène, vague 4) : « À quelle heure j'ai créé la tâche des Martin ? »
+# donnait 0 h 15 pour 1 h 15 : l'outil des tâches rendait l'instant UTC sans fuseau.
+
+import json  # noqa: E402
+import time  # noqa: E402
+from datetime import datetime  # noqa: E402
+
+import pytest  # noqa: E402
+from app.models.entities import Task  # noqa: E402
+
+
+@pytest.fixture
+def paris(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+async def test_l_outil_des_taches_donne_l_heure_locale_au_modele(db_session, paris):
+    from app.services.outils_metier import executer_outil_metier
+
+    db_session.add(Task(title="Relancer les Martin", status="todo", priority="medium",
+                        due_date=datetime(2026, 12, 15), created_at=datetime(2026, 12, 8, 0, 15),
+                        updated_at=datetime(2026, 12, 8, 0, 15), completed_at=datetime(2026, 12, 8, 0, 20)))
+    await db_session.commit()
+    rendu = json.loads(await executer_outil_metier("list_tasks", {}, db_session, None))
+    tache = next(t for t in rendu["tasks"] if t["title"] == "Relancer les Martin")
+    # 0 h 15 UTC = 1 h 15 à Manosque, fuseau dit.
+    assert tache["created_at"] == "2026-12-08T01:15:00+01:00"
+    assert tache["updated_at"] == "2026-12-08T01:15:00+01:00"
+    assert tache["completed_at"] == "2026-12-08T01:20:00+01:00"
+    # L'échéance est une date civile : elle ne bouge pas.
+    assert tache["due_date"] == "2026-12-15T00:00:00"
+
+
+async def test_la_route_des_taches_rend_un_instant_avec_son_fuseau(client, paris):
+    rep = await client.post("/api/tasks", json={"title": "Appeler le notaire"})
+    assert rep.status_code in (200, 201), rep.text
+    cree = rep.json()["created_at"]
+    assert cree.endswith("+01:00"), cree
+    lue = next(t for t in (await client.get("/api/tasks")).json() if t["title"] == "Appeler le notaire")
+    assert lue["created_at"] == cree
