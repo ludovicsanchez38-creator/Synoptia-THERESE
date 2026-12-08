@@ -5,7 +5,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import guide from '../../../../docs/USER_GUIDE_ALPHA.md?raw';
 import barreDeGauche from '../../../../docs/guide-0.90.1/barre-de-gauche.png';
-import demarrage from '../../../../docs/guide-0.90.1/demarrage.png';
+import demarrage from '../../../../docs/guide-0.90.2/demarrage.png';
 import pictosDuHaut from '../../../../docs/guide-0.90.1/pictos-du-haut.png';
 import reglagesSynthetic from '../../../../docs/guide-0.90.1/reglages-synthetic.png';
 import selecteurModeles from '../../../../docs/guide-0.90.1/selecteur-modeles.png';
@@ -21,7 +21,7 @@ import { DialogShell } from './ui/DialogShell';
 
 const captures: Record<string, string> = {
   'guide-0.90.1/barre-de-gauche.png': barreDeGauche,
-  'guide-0.90.1/demarrage.png': demarrage,
+  'guide-0.90.2/demarrage.png': demarrage,
   'guide-0.90.1/pictos-du-haut.png': pictosDuHaut,
   'guide-0.90.1/reglages-synthetic.png': reglagesSynthetic,
   'guide-0.90.1/selecteur-modeles.png': selecteurModeles,

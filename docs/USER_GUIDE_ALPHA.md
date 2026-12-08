@@ -73,7 +73,7 @@ Tu as trois options (la première est recommandée) :
    - **Linux (Debian et Ubuntu)** · fichier `.deb`
 2. Ouvre l’installeur. Au démarrage, l’application affiche le numéro de la version installée et le suffixe de la bêta.
 
-![Écran de démarrage avec v0.90.1-beta](guide-0.90.1/demarrage.png)
+![Écran de démarrage avec v0.90.2-beta](guide-0.90.2/demarrage.png)
 
 > **macOS**. Si Gatekeeper bloque l’ouverture, vérifie que le DMG vient de la page officielle et que sa version correspond à celle que tu veux essayer. Consulte la procédure d’Apple pour le message affiché. [Marche à suivre officielle d’Apple](https://support.apple.com/fr-fr/102445)
 
