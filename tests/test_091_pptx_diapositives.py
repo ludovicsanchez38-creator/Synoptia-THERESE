@@ -329,7 +329,8 @@ async def test_un_texte_long_est_ajuste_sans_deborder(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_trop_de_texte_pour_une_diapositive_ouvre_une_suite(tmp_path: Path):
     phrase = "Une phrase longue sur l'élevage extensif dans le Cerrado brésilien. " * 5
-    points = [f"{i}. {phrase}" for i in range(1, 7)]
+    # Cinquième vague : six points tiennent à 14 pt resserré ; dix ne tiennent pas.
+    points = [f"{i}. {phrase}" for i in range(1, 11)]
     skill = PptxSkill(output_dir=tmp_path)
     contenu = "## Cerrado\n" + "\n".join(f"- {p}" for p in points) + "\n\n---\n\n## Fin\n- Z"
     result = await skill.execute(_params("Élevage", contenu))
