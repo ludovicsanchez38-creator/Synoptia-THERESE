@@ -36,7 +36,7 @@ from openpyxl.styles import (
     PatternFill,
     Side,
 )
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 logger = logging.getLogger(__name__)
 
@@ -850,6 +850,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         continue
                     if cell.data_type == "f" or _est_nombre(cell.value):
                         cell.number_format = FORMAT_EUROS_CENTIMES
+        self._colonnes_de_dates_calculees(wb, poses)
         lignes_du_repli = {(p.feuille, p.ligne) for p in poses}
         # Une formule peut lire une autre formule (=D4+30 sur =B4+C4) : on
         # repasse tant qu'un format se découvre.
@@ -869,6 +870,43 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                                 change = True
             if not change:
                 break
+
+    def _colonnes_de_dates_calculees(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Une colonne de dates calculées garde le format date, même vide.
+
+        Bruno, 08/12 (Synthetic) : modèle d'inventaire sans lignes remplies,
+        « Fin de garantie (3 ans) » en `=IF($E4="","",EDATE($E4,36))` au
+        format Standard ; une fois les dates d'achat saisies, la colonne
+        affichait 46096, 46397… Le calcul ne se reconnaissait pas (la date
+        est dans un IF, la cellule lue est vide). Une colonne dont l'en-tête
+        dit une date ou une échéance, et dont chaque formule de données est
+        un calcul de date (EDATE, EOMONTH, WORKDAY, DATE, ou une colonne de
+        dates plus un délai), éventuellement dans un `IF(…,"",…)` qui rend
+        vide, prend le format date sur ces formules.
+        """
+        for feuille, entete, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            if entete is None:
+                continue
+            colonnes_de_dates = {
+                colonne
+                for colonne in range(1, ws.max_column + 1)
+                if _entete_de_date(ws.cell(row=entete, column=colonne).value)
+            }
+            for colonne in colonnes_de_dates:
+                cellules = [
+                    ws.cell(row=ligne, column=colonne)
+                    for ligne in lignes
+                    if not _ligne_de_total(ws, ligne)
+                ]
+                formules = [c for c in cellules if c.data_type == "f"]
+                if not formules or any(
+                    not _calcul_de_date(ws, str(c.value), colonnes_de_dates) for c in formules
+                ):
+                    continue
+                for cell in formules:
+                    if cell.number_format in _FORMATS_NEUTRES:
+                        cell.number_format = _FORMAT_DATE
 
     def _formats_des_taux(self, wb: Any, poses: list["_Pose"]) -> None:
         """Un taux écrit en fraction s'affiche en pourcentage.
@@ -1044,6 +1082,53 @@ _DATE_PLUS_DELAI = re.compile(rf"^=\s*({_REF})((?:{_TERME})*)\s*$", re.IGNORECAS
 _FONCTION_DE_DATE = re.compile(
     r"^=\s*(EDATE|EOMONTH|WORKDAY(\.INTL)?|DATE|TODAY)\s*\(", re.IGNORECASE
 )
+_ENTETE_DE_DATE = re.compile(
+    r"\bdates?\b|[ée]ch[ée]ance|expiration|\bfin de (garantie|contrat|validit[ée]|location)"
+    r"|\brenouvellement\b|\bp[ée]remption\b",
+    re.IGNORECASE,
+)
+# `=IF(condition,"",calcul)` ou `=IF(condition,calcul,"")` : la branche calculée.
+_SI_VIDE_SINON = re.compile(r'^=\s*IF\((.+?),\s*""\s*,\s*(.+)\)\s*$', re.IGNORECASE)
+_SI_CALCUL_SINON_VIDE = re.compile(r'^=\s*IF\((.+?),\s*(.+?)\s*,\s*""\s*\)\s*$', re.IGNORECASE)
+
+
+def _entete_de_date(entete: Any) -> bool:
+    """« Date d'achat », « Fin de garantie (3 ans) », « Échéance » : une date.
+    « Nombre de jours », « Délai (jours) » : non."""
+    if not isinstance(entete, str):
+        return False
+    if re.search(r"\bjours?\b|\bnombre\b|\bdur[ée]e\b|\bd[ée]lai\b", entete, re.IGNORECASE):
+        return False
+    return bool(_ENTETE_DE_DATE.search(entete))
+
+
+def _calcul_de_date(ws: Any, formule: str, colonnes_de_dates: set[int]) -> bool:
+    """Le calcul rend une date : fonction de date, ou une colonne de dates
+    plus un délai en nombre, éventuellement dans un IF qui rend vide."""
+    branche = formule
+    for motif in (_SI_VIDE_SINON, _SI_CALCUL_SINON_VIDE):
+        trouve = motif.match(formule)
+        if trouve:
+            branche = "=" + trouve.group(2).strip()
+            break
+    if re.search(r"DATEDIF|DATEVALUE|NETWORKDAYS|YEARFRAC", branche, re.IGNORECASE):
+        return False
+    if _FONCTION_DE_DATE.match(branche) and not re.match(
+        r"^=\s*TODAY\(\)\s*-", branche, re.IGNORECASE
+    ):
+        return not re.search(r"\)\s*-\s*\$?[A-Z]", branche)
+    delai = _DATE_PLUS_DELAI.match(branche)
+    if not delai or "-" in (delai.group(2) or ""):
+        return False
+    termes = re.findall(_REF, delai.group(2) or "", re.IGNORECASE)
+    if termes:
+        return False
+    premiere = re.match(r"\$?([A-Z]{1,3})\$?\d+", delai.group(1), re.IGNORECASE)
+    if premiere is None or not delai.group(2):
+        return False
+    return column_index_from_string(premiere.group(1).upper()) in colonnes_de_dates
+
+
 _MIN_MAX = re.compile(r"^=\s*(MIN|MAX)\s*\(", re.IGNORECASE)
 
 
