@@ -74,6 +74,7 @@ from app.services.llm import (
 from app.services.mcp_service import get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
+from app.services.notes_du_logiciel import FiltreNotesDuLogiciel, retirer_notes_du_logiciel
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
@@ -3843,6 +3844,9 @@ async def _do_stream_response(
     # on remonte alors le résultat plutôt qu'une réponse vide et muette.
     tool_outcomes: list[tuple[str, str, bool]] = []
     reponse_complete = False
+    # 0.91 (lot ecran6, Bruno) : une note interne imitée par le modèle
+    # (« [Trace du logiciel : …] ») ne s'affiche ni ne s'enregistre.
+    filtre_notes = FiltreNotesDuLogiciel()
 
     # B-482 / B-486 : les plafonds s'appliquent AVANT l'appel au modèle.
     # La taille du message et le coût du prompt préparé sont deux mesures.
@@ -3862,14 +3866,16 @@ async def _do_stream_response(
                     stream_metrics.record_first_token()
                     first_token_recorded = True
 
-                full_content += event.content
-                contenu_modele += event.content
-                data = StreamChunk(
-                    type="text",
-                    content=event.content,
-                    conversation_id=conversation_id,
-                )
-                yield f"data: {json.dumps(data.model_dump())}\n\n"
+                texte_montre = filtre_notes.pousser(event.content)
+                if texte_montre:
+                    full_content += texte_montre
+                    contenu_modele += texte_montre
+                    data = StreamChunk(
+                        type="text",
+                        content=texte_montre,
+                        conversation_id=conversation_id,
+                    )
+                    yield f"data: {json.dumps(data.model_dump())}\n\n"
 
             elif event.type == "notice" and event.content:
                 # Tour 11 : affiché à part par l'interface ; déjà noté dans
@@ -3885,6 +3891,11 @@ async def _do_stream_response(
             elif event.type == "done":
                 _noter_usage_d_appel(usage_totals, event)
                 reponse_complete = event.stop_reason in _FIN_TEXTE_COMPLETE
+                retenu = filtre_notes.vider()
+                if retenu:
+                    full_content += retenu
+                    contenu_modele += retenu
+                    yield f"data: {json.dumps(StreamChunk(type='text', content=retenu, conversation_id=conversation_id).model_dump())}\n\n"
 
                 # Une coupe ou un refus n'est pas une réponse terminée.
                 # L'annonce part dans le même texte que le client affiche
@@ -5463,6 +5474,7 @@ async def _executer_outils_et_continuer(
     new_assistant_brut: list[Any] | None = None
     continued_content = ""
     texte_en_attente = ""
+    filtre_notes = FiltreNotesDuLogiciel()
 
     async for event in llm_service.continue_with_tool_results(
         context,
@@ -5477,7 +5489,8 @@ async def _executer_outils_et_continuer(
     ):
         if event.type == "text" and event.content:
             # Retirer uniquement les refus déjà rendus, même coupés entre deux chunks.
-            texte_en_attente += event.content
+            # 0.91 (lot ecran6) : et les notes internes imitées par le modèle.
+            texte_en_attente += filtre_notes.pousser(event.content)
             for refus in refus_fiches_affiches:
                 texte_en_attente = texte_en_attente.replace(refus, "")
             retenus = max((n for refus in refus_fiches_affiches
@@ -5507,6 +5520,7 @@ async def _executer_outils_et_continuer(
                     tache = arguments_tache_apres_contact(appels_tache_liee[0].arguments)
                 yield evenement_confirmation("create_contact", contact_differe, tache=tache)
                 contact_differe = None
+            texte_en_attente += filtre_notes.vider()
             if texte_en_attente:
                 continued_content += texte_en_attente
                 data = StreamChunk(type="text", content=texte_en_attente, conversation_id=conversation_id)
@@ -5764,6 +5778,7 @@ async def _jouer_la_reprise(
             usage["input_tokens"] += event.input_tokens or 0
             usage["output_tokens"] += event.output_tokens or len(texte) // 4
             motif = event.stop_reason
+    texte = retirer_notes_du_logiciel(texte)
     cartes: list[dict[str, Any]] = []
     if not (appels_suivants and outils and conversation_id and motif in ("tool_calls", "tool_use")):
         return texte, cartes, motif, erreur
@@ -6768,7 +6783,9 @@ async def get_conversation_messages(
             id=msg.id,
             conversation_id=msg.conversation_id,
             role=msg.role,
-            content=msg.content,
+            # 0.91 (lot ecran6) : une note interne enregistrée avant le filtre
+            # ne réapparaît pas au rechargement (le texte gardé n'est pas réécrit).
+            content=retirer_notes_du_logiciel(msg.content) if msg.role == "assistant" else msg.content,
             tokens_in=msg.tokens_in,
             tokens_out=msg.tokens_out,
             model=msg.model,
@@ -6872,7 +6889,8 @@ def _conversation_to_markdown(conversation: Conversation, messages: list[Message
         lines.append("")
         # 17 octies : les questions de Thérèse s'exportent en texte lisible.
         contenu = msg.content or ""
-        lines.append(questions_en_texte(contenu) if msg.role == "assistant" else contenu)
+        # 0.91 (lot ecran6) : une note interne enregistrée avant le filtre ne s'exporte pas.
+        lines.append(questions_en_texte(retirer_notes_du_logiciel(contenu)) if msg.role == "assistant" else contenu)
         lines.append("")
     return "\n".join(lines).strip() + "\n"
 
