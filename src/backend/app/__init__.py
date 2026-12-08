@@ -4,4 +4,4 @@ THÉRÈSE v2 - Backend Application Package
 L'assistante souveraine des entrepreneurs français.
 """
 
-__version__ = "0.90.1"
+__version__ = "0.90.2"
