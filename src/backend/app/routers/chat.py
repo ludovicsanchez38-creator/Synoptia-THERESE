@@ -6318,9 +6318,10 @@ def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
         if any(marque in (message.content or "").replace("’", "'").lower() for marque in _MARQUES_DE_REFUS):
             return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
                     f"et le logiciel a refusé l'action. {message.content}]")
-        from app.services.recu_du_document import contenu_relu
+        from app.services.recu_du_document import contenu_relu, ou_retrouver_le_fichier
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
                 f"et l'action a été exécutée. {message.content}]"
+                f"{ou_retrouver_le_fichier(message.extra_data)}"
                 f"{contenu_relu(message.extra_data, relire=relire_contenu)}")
     # 0.91 (lot mistral-outil) : la prose d'un tour de carte (« en attente de
     # ta validation ») est relue sans l'appel d'outil qui a produit la carte.
