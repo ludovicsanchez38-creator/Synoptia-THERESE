@@ -369,6 +369,7 @@ LIBELLES_DES_CHAMPS: dict[str, str] = {
     "state_id": "Région", "country_id": "Pays", "phone": "Téléphone", "mobile": "Mobile",
     "email": "E-mail", "website": "Site web", "vat": "N° de TVA", "is_company": "Société",
     "company_id": "Entreprise", "parent_id": "Rattaché à", "function": "Fonction",
+    "commercial_company_name": "Société commerciale",
     "partner_id": "Client", "user_id": "Responsable", "date_order": "Date de commande",
     "amount_untaxed": "Montant hors taxes", "amount_tax": "Taxes", "amount_total": "Montant total",
     "amount_residual": "Reste à payer", "state": "État", "payment_state": "Paiement",
@@ -402,6 +403,11 @@ _CHAMPS_TECHNIQUES = {
     "__last_update", "write_uid", "create_uid", "message_ids", "activity_ids",
     # Compteurs internes d'Odoo (vu sur l'essai : « customer_rank : 0 »).
     "customer_rank", "supplier_rank",
+    # 0.91 (lot ecran6, Bruno) : champs de service revenus bruts sur la fiche
+    # de Gemini Furniture. « active » ne s'affiche que vrai (une fiche archivée
+    # rend False, déjà tu) ; « email_normalized » double l'e-mail ;
+    # « autopost_bills » est un réglage de comptabilité, pas une donnée du contact.
+    "active", "email_normalized", "autopost_bills",
 }
 
 

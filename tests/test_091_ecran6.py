@@ -211,3 +211,20 @@ def test_un_resultat_normal_n_est_pas_pris_pour_un_refus():
     assert mcp_odoo.erreur_du_resultat(_resultat_mcp({"success": True, "records": []})) is None
     assert mcp_odoo.erreur_du_resultat(_resultat_mcp({"records": [{"name": "Gemini"}], "total": 1})) is None
     assert mcp_odoo.erreur_du_resultat({"content": [{"type": "text", "text": "texte libre"}]}) is None
+
+
+# Point 5 (Bruno) : « active : oui », « autopost_bills : ask »,
+# « email_normalized : … », « commercial_company_name : … » sur la fiche
+# Gemini Furniture. Texte rendu par notre connecteur (presenter_resultat),
+# pas par le modèle : traité à la source, comme le lot odoo4.
+
+def test_la_fiche_odoo_ne_montre_plus_les_noms_de_champs_de_service():
+    fiche = {"id": 11, "name": "Gemini Furniture", "active": True, "autopost_bills": "ask",
+             "email_normalized": "john.b@tech.info", "street": "317 Fairchild Dr", "city": "Fairfield",
+             "email": "john.b@tech.info", "phone": "+1 312 349 2324", "commercial_company_name": "Gemini Furniture"}
+    texte = mcp_odoo.presenter_resultat("search_records", _resultat_mcp(
+        {"model": "res.partner", "records": [fiche], "total": 1}))
+    for brut in ("active", "autopost_bills", "email_normalized", "commercial_company_name"):
+        assert brut not in texte, texte
+    assert "- Société commerciale : Gemini Furniture" in texte
+    assert "- E-mail : john.b@tech.info" in texte and "- Ville : Fairfield" in texte
