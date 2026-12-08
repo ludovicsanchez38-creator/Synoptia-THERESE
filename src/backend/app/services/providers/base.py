@@ -446,17 +446,43 @@ class BaseProvider(ABC):
                     assistant[champ] = valeur
                     assistant["content"] = assistant_content or None
         messages.append(assistant)
-        for tr in tool_results:
+        # 0.91 (lot écran5, Karim, Hélène, Camille) : le texte écrit avant
+        # l'appel ne repart pas dans le message à tool_calls (BUG-108). La
+        # suite ne savait donc pas qu'il était déjà affiché et le redisait
+        # (« Je te prépare le classeur… » puis « Voilà ce que je prépare
+        # pour toi »), ou laissait « Voici le contenu envoyé à l'outil : »
+        # sans suite. Il lui est rendu, après les résultats, comme un fait.
+        note = BaseProvider._note_deja_affiche(assistant_content) if assistant["content"] is None else None
+        for position, tr in enumerate(tool_results):
             result_content = tr.result
             if isinstance(result_content, dict):
                 result_content = json.dumps(result_content)
             elif not isinstance(result_content, str):
                 result_content = str(result_content)
+            if note and position == len(tool_results) - 1:
+                result_content = f"{result_content}\n\n{note}"
             messages.append({
                 "role": "tool",
                 "tool_call_id": tr.tool_call_id,
                 "content": result_content,
             })
+
+    #: Borne du texte d'avant l'appel rendu à la suite (caractères).
+    LIMITE_DEJA_AFFICHE = 1500
+
+    @staticmethod
+    def _note_deja_affiche(assistant_content: Any) -> str | None:
+        """La note qui dit à la suite ce que l'utilisateur lit déjà, ou None."""
+        texte = assistant_content.strip() if isinstance(assistant_content, str) else ""
+        if not texte:
+            return None
+        if len(texte) > BaseProvider.LIMITE_DEJA_AFFICHE:
+            texte = texte[:BaseProvider.LIMITE_DEJA_AFFICHE].rstrip() + "…"
+        return (
+            "[Note du logiciel : avant cet appel, tu as déjà écrit à l'utilisateur ce texte, "
+            f"qu'il a sous les yeux : « {texte} ». Ne le redis pas et ne l'annonce pas une "
+            "seconde fois : poursuis à partir de là, en ajoutant seulement ce qui manque.]"
+        )
 
     def _parse_sse_line(self, line: str) -> dict | None:
         """Parse an SSE data line to JSON."""

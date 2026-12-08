@@ -159,8 +159,12 @@ describe('R2 : accord mémoire sur le payload effectif', () => {
       else { yield { type: 'text', conversation_id: 'conv-serveur', content: 'C’est noté.' };
         yield { type: 'done', conversation_id: 'conv-serveur' }; }
     })());
+    // 0.91 (lot écran5) : un échange précédent garde la conversation ; vidée
+    // par « Annuler », elle serait retirée (ChatInput.annulerConversationVide.091).
+    useChatStore.getState().addMessage({ role: 'user', content: 'Bonjour.' }, 'conv-serveur');
+    useChatStore.getState().addMessage({ role: 'assistant', content: 'Bonjour Karim.' }, 'conv-serveur');
     const messagesDe = (role: string) => useChatStore.getState().currentConversation()?.messages
-      .filter(m => m.role === role).map(m => m.content);
+      .filter(m => m.role === role).map(m => m.content).slice(1);
     render(<ChatInput />);
     const input = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
     await waitFor(() => expect(apiMocks.getLLMConfig).toHaveBeenCalled());
@@ -172,7 +176,7 @@ describe('R2 : accord mémoire sur le payload effectif', () => {
     await waitFor(() => expect(screen.queryByTestId('chat-cloud-consent')).toBeNull());
     // Le fil ne garde pas le message resté sans réponse ; la saisie le garde.
     expect(messagesDe('user')).toEqual([]);
-    expect(apiMocks.retirerMessageSansReponse).toHaveBeenCalledWith('conv-serveur', 'source-serveur');
+    expect(apiMocks.retirerMessageSansReponse).toHaveBeenCalledWith('conv-serveur', 'source-serveur', false);
     expect(input).toHaveValue('Souviens-toi que mon TJM est de 650 €.');
     // Renvoi (accord donné entre-temps) : un seul message, une demande neuve.
     grantCloudConsent('llm', 'openai', [MEMORY_CARDS_CATEGORY]);

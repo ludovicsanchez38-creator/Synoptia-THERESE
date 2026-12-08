@@ -467,7 +467,10 @@ class TestTransport:
             "output": "rien",
         }
         assert entrees[4]["call_id"] == "call_meteo"
-        assert entrees[5]["output"] == "grand soleil"
+        # 0.91 (lot écran5) : le texte écrit avant l'appel (« Je regarde. »),
+        # absent du function_call, suit le résultat comme une note du logiciel.
+        assert entrees[5]["output"].startswith("grand soleil\n\n[Note du logiciel")
+        assert "« Je regarde. »" in entrees[5]["output"]
         assert [e.content for e in suite if e.type == "text"] == ["Bonjour", " Manosque"]
 
     @pytest.mark.asyncio

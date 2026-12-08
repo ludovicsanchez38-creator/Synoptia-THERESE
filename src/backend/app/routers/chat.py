@@ -6022,6 +6022,22 @@ async def confirm_tool(
 #: Marque des reçus écrits par le moteur après un accord sur une carte.
 MODELE_RECU_CONFIRME = "recu-confirme"
 
+#: 0.91 (lot écran5, Karim) : marques internes posées dans `Message.model`
+#: à la place d'un modèle (reçu, geste ou commande du logiciel, tour sans
+#: service). Elles servent au moteur, jamais à une personne : l'export
+#: titrait chaque reçu « THÉRÈSE (recu-confirme) ».
+MARQUES_INTERNES_DE_MODELE = frozenset({
+    MODELE_RECU_CONFIRME, "action-deterministe", "commande-deterministe", "unknown",
+})
+
+
+def modele_lisible(message: Message) -> str | None:
+    """Le modèle d'une réponse tel qu'une personne peut le lire, sinon None."""
+    modele = (message.model or "").strip()
+    if message.role != "assistant" or not modele or modele in MARQUES_INTERNES_DE_MODELE:
+        return None
+    return modele
+
 
 def _contenu_rejoue(message: Message) -> str:
     """Ce que le modèle relit d'un message du fil.
@@ -6793,6 +6809,7 @@ async def delete_conversation(
 async def retirer_message_sans_reponse(
     conversation_id: str,
     message_id: str,
+    retirer_conversation_vide: bool = False,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """0.91 (Karim, vague 4) : « Annuler » sur la demande d'accord des fiches
@@ -6811,7 +6828,21 @@ async def retirer_message_sans_reponse(
         raise HTTPException(status_code=409, detail="Ce message a déjà une suite : il reste dans la conversation.")
     await session.delete(message)
     await session.commit()
-    return {"deleted": True, "id": message_id}
+    # 0.91 (lot écran5, Nadia, Karim) : une conversation née de cette seule
+    # demande restait vide dans « Récents ». À la demande de l'écran, et
+    # seulement si le moteur n'y trouve plus aucun message, elle est retirée.
+    conversation_retiree = False
+    if retirer_conversation_vide:
+        reste = (await session.execute(
+            select(Message.id).where(Message.conversation_id == conversation_id).limit(1)
+        )).first()
+        conversation = await session.get(Conversation, conversation_id)
+        if reste is None and conversation is not None:
+            await session.delete(conversation)
+            await session.commit()
+            get_search_index().remove_conversation(conversation_id)
+            conversation_retiree = True
+    return {"deleted": True, "id": message_id, "conversation_retiree": conversation_retiree}
 
 
 def _conversation_to_markdown(conversation: Conversation, messages: list[Message]) -> str:
@@ -6835,7 +6866,8 @@ def _conversation_to_markdown(conversation: Conversation, messages: list[Message
     for msg in messages:
         who = "Vous" if msg.role == "user" else "THÉRÈSE"
         stamp = (heure_locale(msg.created_at) or msg.created_at).strftime("%d/%m/%Y %H:%M")
-        suffix = f" ({msg.model})" if msg.role == "assistant" and msg.model else ""
+        modele = modele_lisible(msg)
+        suffix = f" ({modele})" if modele else ""
         lines.append(f"## {who}{suffix} - {stamp}")
         lines.append("")
         # 17 octies : les questions de Thérèse s'exportent en texte lisible.
@@ -6914,7 +6946,7 @@ async def export_conversation(
             logger.warning("Export DOCX : %s", profile_warning)
         render_markdown_docx(markdown, output_path, profile=profile)
         from app.services.marquage_ia import marquer_document, provenance_ia
-        generations = [(m.provider, m.model) for m in messages if m.role == 'assistant' and m.provider and m.model]
+        generations = [(m.provider, m.model) for m in messages if m.provider and modele_lisible(m)]
         if generations:
             champs = provenance_ia(*generations[-1])
             champs['fournisseur_modele'] = ','.join(sorted({f'{provider}/{model}' for provider, model in generations}))
