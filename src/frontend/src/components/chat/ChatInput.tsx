@@ -98,7 +98,7 @@ const EXPLICATION_ACCORD_FICHES =
 /** 0.91 (Bruno, vague 4) : la demande est déjà partie une fois au service,
  *  dont la réponse voulait garder une fiche ; le tour s’est arrêté avant de
  *  l’écrire. « Autoriser et envoyer » la renvoie une seconde fois. */
-export const explicationFicheDemandeEnvoyee = (service: string) =>
+const explicationFicheDemandeEnvoyee =(service: string) =>
   `Ta demande est déjà partie une fois chez ${service}, qui a répondu en voulant en garder une fiche dans ta mémoire. Rien n’y est enregistré, faute de ton accord, et ta demande t’attend dans la saisie. « Autoriser et envoyer » donne ton accord et la renvoie une seconde fois, pour que la fiche puisse être enregistrée ; « Annuler » la laisse dans la saisie, sans rien renvoyer.`;
 
 /** 0.91 (Nadia) : la demande est partie (une carte en est née) ; seule la fiche
