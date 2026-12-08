@@ -4,7 +4,6 @@ import { List } from '../../lib/icones';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useChatStore } from '../../stores/chatStore';
 import {
-  ANCRE_CALQUE_CONFIRMATION_PX,
   useConfirmationsDeLaConversation,
   useToolConfirmationStore,
 } from '../../stores/toolConfirmationStore';
@@ -17,6 +16,9 @@ import { HomeCommands } from '../home';
 import { EntitySuggestion } from './EntitySuggestion';
 import { useDemoMask } from '../../hooks';
 import { computeFollowOutput } from './followOutput';
+
+/** Distance au bas sous laquelle le fil est considéré « en bas » (Virtuoso et recalage). */
+const SEUIL_BAS_PX = 120;
 import { nombreMessagesManquants } from './conversationTronquee';
 import { lireMessagesAvant, PAGE_MESSAGES } from '../../hooks/useConversationSync';
 import type { Conversation, Message } from '../../stores/chatStore';
@@ -125,6 +127,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
   // occupe tant qu'une action attend.
   const confirmationsEnAttente = useConfirmationsDeLaConversation().length;
   const hauteurCalqueConfirmation = useToolConfirmationStore((state) => state.hauteurCalque);
+  const ancreCalqueConfirmation = useToolConfirmationStore((state) => state.ancreCalque);
   const announceMessages = useAccessibilityStore((s) => s.announceMessages);
   const dernierMessageVu = useRef<string | undefined>(undefined);
   const [planOuvert, setPlanOuvert] = useState(false);
@@ -221,6 +224,37 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
     window.addEventListener('therese:scroll-chat-bottom', onScrollBottom);
     return () => window.removeEventListener('therese:scroll-chat-bottom', onScrollBottom);
   }, []);
+
+  // 0.91 (lot ecran6, Nadia) : une carte qui apparaît ou grandit (réserve),
+  // une bannière qui pousse le composeur, réduisent la zone du fil par le bas.
+  // Le haut ne bouge pas, donc le bas s'éloigne d'autant : si l'on était en
+  // bas avant ce rétrécissement, on y reste (bas du dernier message, là où la
+  // réponse se termine) ; si l'on avait remonté le fil, on ne bouge pas.
+  // Référence par état : la zone n'existe qu'une fois le premier message là.
+  const [zone, setZone] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!zone || typeof ResizeObserver === 'undefined') return;
+    let hauteurAvant = zone.getBoundingClientRect().height;
+    const observateur = new ResizeObserver(() => {
+      const hauteur = zone.getBoundingClientRect().height;
+      const perte = hauteurAvant - hauteur;
+      hauteurAvant = hauteur;
+      if (perte <= 0) return;
+      const defil = zone.querySelector<HTMLElement>('[data-virtuoso-scroller="true"]');
+      if (!defil) return;
+      const distanceAuBas = defil.scrollHeight - defil.scrollTop - defil.clientHeight;
+      if (distanceAuBas <= perte + SEUIL_BAS_PX) {
+        // Défilement natif : Virtuoso n'a pas encore pris sa nouvelle hauteur
+        // et calerait la fin sur l'ancienne. Une seconde fois à l'image
+        // suivante, quand il a remesuré.
+        const auBas = () => { defil.scrollTop = defil.scrollHeight; };
+        auBas();
+        requestAnimationFrame(auBas);
+      }
+    });
+    observateur.observe(zone);
+    return () => observateur.disconnect();
+  }, [zone]);
 
   function allerAuMessage(id: string) {
     // L'identifiant reste stable après un ajout en tête. Virtuoso attend un indice
@@ -321,7 +355,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
             allerAuMessage={allerAuMessage}
           />
         )}
-        <div className="min-h-0 min-w-0 flex-1">
+        <div ref={setZone} className="min-h-0 min-w-0 flex-1">
           {/* US-010 : virtualisation - seuls les messages visibles sont montés,
               les longues conversations restent fluides.
               key={conversation.id} : changer de conversation REMONTE la liste,
@@ -336,7 +370,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
             computeItemKey={(index, message) => message.id || String(index)}
             itemContent={itemContent}
             followOutput={followOutput}
-            atBottomThreshold={120}
+            atBottomThreshold={SEUIL_BAS_PX}
             initialTopMostItemIndex={Math.max(0, displayMessages.length - 1)}
             increaseViewportBy={{ top: 400, bottom: 400 }}
             components={{ Header: ListHeader, Footer: ListFooter }}
@@ -344,15 +378,16 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
         </div>
       </div>
       {/* Réserve d'espace, pas un déplacement : la carte doit rester visible
-          quand un canevas remplace le contenu principal. La borne est haute par
-          construction (ancrage + hauteur mesurée, sans retrancher la hauteur du
-          composeur) : mieux vaut une bande vide de trop qu'un message masqué. */}
+          quand un canevas remplace le contenu principal. Hauteur de la pile
+          plus l'écart mesuré entre son bas et celui du fil (96 px tant qu'il
+          n'est pas mesuré). 0.91 (lot ecran6) : l'ancrage fixe de 96 px
+          laissait une bande vide d'environ 90 px au-dessus de la carte. */}
       {confirmationsEnAttente > 0 && (
         <div
           data-testid="reserve-confirmation"
           aria-hidden="true"
           className="shrink-0"
-          style={{ height: `${hauteurCalqueConfirmation + ANCRE_CALQUE_CONFIRMATION_PX}px` }}
+          style={{ height: `${hauteurCalqueConfirmation + ancreCalqueConfirmation}px` }}
         />
       )}
     </div>

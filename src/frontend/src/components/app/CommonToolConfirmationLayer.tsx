@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ToolConfirmationCard } from '../chat/ToolConfirmationCard';
 import {
+  ANCRE_CALQUE_CONFIRMATION_PX,
+  hauteurMaxDeLaPile,
   reprendreLesCartesDuFil,
   useConfirmationsDeLaConversation,
   useToolConfirmationStore,
@@ -23,6 +25,11 @@ import { Z_LAYER } from '../../styles/z-layers';
 export function CommonToolConfirmationLayer() {
   const pending = useConfirmationsDeLaConversation();
   const setHauteurCalque = useToolConfirmationStore((state) => state.setHauteurCalque);
+  const setAncreCalque = useToolConfirmationStore((state) => state.setAncreCalque);
+  // 0.91 (lot ecran6) : borne de la pile calculée sur la place libre entre le
+  // haut du fil et le composeur ; null tant qu'il n'y a pas de fil mesurable
+  // (canevas, accueil) : la borne de la classe s'applique alors seule.
+  const [hauteurMax, setHauteurMax] = useState<number | null>(null);
   const carteRef = useRef<HTMLDivElement>(null);
   const filActif = useChatStore((state) => state.currentConversationId);
 
@@ -46,7 +53,7 @@ export function CommonToolConfirmationLayer() {
     const observateur = new ResizeObserver(mesurer);
     observateur.observe(carte);
     return () => observateur.disconnect();
-  }, [pending, setHauteurCalque]);
+  }, [pending, setHauteurCalque, hauteurMax]);
 
   // B-1437 : fixée à 96 px du bas, la carte recouvrait de 14 à 27 px le
   // composeur, plus haut. Elle se pose 8 px au-dessus de son bord haut réel,
@@ -75,6 +82,15 @@ export function CommonToolConfirmationLayer() {
       const zone = composeur.getBoundingClientRect();
       setBasDuCalque(Math.max(0, window.innerHeight - zone.top + 8));
       setColonne(zone.width > 0 ? { gauche: zone.left, largeur: zone.width } : null);
+      const fil = document.querySelector<HTMLElement>('[data-testid="chat-message-list"]')?.getBoundingClientRect();
+      if (fil && fil.height > 0) {
+        const basDeLaPile = zone.top - 8;
+        setHauteurMax(hauteurMaxDeLaPile(basDeLaPile - fil.top));
+        setAncreCalque(Math.max(0, Math.round(fil.bottom - basDeLaPile)));
+      } else {
+        setHauteurMax(null);
+        setAncreCalque(ANCRE_CALQUE_CONFIRMATION_PX);
+      }
     };
     function brancher() {
       observateur?.disconnect();
@@ -83,6 +99,8 @@ export function CommonToolConfirmationLayer() {
       if (!composeur) {
         setBasDuCalque(null);
         setColonne(null);
+        setHauteurMax(null);
+        setAncreCalque(ANCRE_CALQUE_CONFIRMATION_PX);
         if (!guetteur && typeof MutationObserver !== 'undefined') {
           guetteur = new MutationObserver(() => {
             if (document.querySelector('[data-zone-composeur]')) brancher();
@@ -104,7 +122,7 @@ export function CommonToolConfirmationLayer() {
       observateur?.disconnect();
       guetteur?.disconnect();
     };
-  }, [pending]);
+  }, [pending, setAncreCalque]);
 
   return (
     <div
@@ -122,6 +140,7 @@ export function CommonToolConfirmationLayer() {
         ref={carteRef}
         data-testid="pile-de-cartes"
         className="pointer-events-auto max-h-[min(32rem,calc(100vh-16rem))] w-full max-w-2xl overflow-y-auto overscroll-contain"
+        style={hauteurMax === null ? undefined : { maxHeight: `${hauteurMax}px` }}
       >
         <ToolConfirmationCard />
       </div>
