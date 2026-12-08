@@ -39,8 +39,15 @@ function nomEnReponse(message: string): boolean {
 
 export const DEMANDE_INITIALE_BUREAU = 'Crée un dossier sur mon bureau.';
 
-export function demandeLocale(texte: string, dossierÀNommer = false): boolean {
+// Jumeaux de DEMANDE_LIEU et _LIEU_EN_REPONSE (dossiers_du_chat.py), 0.90.2 :
+// « ici » sans dossier ouvert, le logiciel demande où.
+export const DEMANDE_LIEU = 'Où veux-tu créer ce dossier ? Ouvre le dossier voulu dans le volet Fichiers '
+  + 'puis redemande, ou réponds « Bureau » ou « Documents ».';
+const LIEU_EN_REPONSE = /^(?:(?:ok|oui)[\s,]+)?(?:(?:sur|dans)\s+(?:(?:mon|le|mes|les)\s+)?)?(?:bureau|documents)[\s.!]*$/iu;
+
+export function demandeLocale(texte: string, dossierÀNommer = false, dossierÀPlacer = false): boolean {
   const message = texte.trim();
   return RAPPEL_HORAIRE.test(message) || demandeDeDossier(message)
-    || (dossierÀNommer && nomEnReponse(message));
+    || (dossierÀNommer && nomEnReponse(message))
+    || (dossierÀPlacer && LIEU_EN_REPONSE.test(message));
 }

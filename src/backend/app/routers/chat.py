@@ -1944,12 +1944,18 @@ async def previsualiser_dossier_projet(
 async def _reponse_premier_geste(
     session: AsyncSession, user_message: Message, contenu: str, stream: bool,
     *, carte: dict[str, Any] | None = None, lieu_en_attente: str | None = None,
+    nom_a_placer: str | None = None,
 ) -> ChatResponse | StreamingResponse:
     _marquer_deterministe(user_message)
+    attente: dict[str, str] = {}
+    if lieu_en_attente:
+        attente["dossier_a_nommer"] = lieu_en_attente
+    if nom_a_placer is not None:
+        attente["dossier_a_placer"] = nom_a_placer
     assistant = Message(
         conversation_id=user_message.conversation_id,
         role="assistant", content=contenu, model="action-deterministe",
-        extra_data=json.dumps({"dossier_a_nommer": lieu_en_attente}) if lieu_en_attente else None,
+        extra_data=json.dumps(attente) if attente else None,
     )
     session.add(assistant)
     await session.commit()
@@ -1977,7 +1983,7 @@ async def _reponse_premier_geste(
     )
 
 
-def _dossier_a_nommer(historique: list[Message]) -> str | None:
+def _attente_du_dossier(historique: list[Message], cle: str) -> str | None:
     if historique:
         dernier = historique[-1]
         if dernier.model == "action-deterministe" and dernier.extra_data:
@@ -1986,9 +1992,13 @@ def _dossier_a_nommer(historique: list[Message]) -> str | None:
             except ValueError:
                 return None
             if isinstance(donnees, dict):
-                lieu = donnees.get("dossier_a_nommer")
-                return lieu if isinstance(lieu, str) else None
+                valeur = donnees.get(cle)
+                return valeur if isinstance(valeur, str) else None
     return None
+
+
+def _dossier_a_nommer(historique: list[Message]) -> str | None:
+    return _attente_du_dossier(historique, "dossier_a_nommer")
 
 
 @router.post("/send")
@@ -2149,6 +2159,11 @@ async def send_message(
         if demande_de_rappel_horaire(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
         demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
+        # 0.90.2 : « Bureau » ou « Documents » en réponse à « Où veux-tu créer
+        # ce dossier ? » reprend la demande, avec le nom déjà donné.
+        a_placer = _attente_du_dossier(history_messages, "dossier_a_placer")
+        if demande is None and a_placer is not None and (lieu_dit := dossiers_du_chat.lieu_en_reponse(request.message)):
+            demande = lieu_dit, a_placer or None
         if demande:
             lieu, nom = demande
             # 0.91 : « ici » n'est local que si le volet montre le dossier autorisé.
@@ -2161,6 +2176,7 @@ async def send_message(
                 return await _reponse_premier_geste(
                     session, user_message, contenu, request.stream,
                     carte=carte, lieu_en_attente=lieu if contenu.endswith(dossiers_du_chat.DEMANDE_NOM) else None,
+                    nom_a_placer=(nom or "") if contenu == dossiers_du_chat.DEMANDE_LIEU else None,
                 )
     if request.locale_seulement:
         raise HTTPException(422, "Cette demande ne correspond pas à une action locale.")

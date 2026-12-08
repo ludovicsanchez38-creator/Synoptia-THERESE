@@ -13,6 +13,7 @@ import { confirmTool } from '../../services/api/chat';
 import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
 import { useChatStore } from '../../stores/chatStore';
+import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
 import { Button } from '../ui/Button';
 import { Spinner } from '../ui/Spinner';
 
@@ -455,6 +456,9 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           useToolConfirmationStore.getState().add({
             ...response.confirmation, conversationId: confirmation.conversationId, tour: confirmation.tour,
           });
+        }
+        if (typeof response.dossier_cree === 'string' && response.dossier_cree) {
+          useVoletFichiersStore.getState().signalerDossierCree();
         }
         if (toolName === 'create_contact') {
           void useContactsStore.getState().fetchContacts().catch(() => undefined);

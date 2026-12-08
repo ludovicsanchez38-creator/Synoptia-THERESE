@@ -4,7 +4,7 @@
  * Native file browser using Tauri fs API for navigating local directories.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { readDir, stat } from '@tauri-apps/plugin-fs';
 import { homeDir, resolve } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -181,6 +181,16 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
       setLoading(false);
     }
   }, []);
+
+  // 0.90.2 : un dossier créé depuis le fil apparaît dans le volet ouvert,
+  // sans attendre un clic sur Actualiser. Seule une nouvelle création relit.
+  const versionDuContenu = useVoletFichiersStore((etat) => etat.versionDuContenu);
+  const versionLue = useRef(versionDuContenu);
+  useEffect(() => {
+    if (versionLue.current === versionDuContenu) return;
+    versionLue.current = versionDuContenu;
+    if (currentPath && isTauri()) void loadDirectory(currentPath);
+  }, [versionDuContenu, currentPath, loadDirectory]);
 
   // Volet fermé : « ce répertoire » ne désigne plus aucun dossier.
   useEffect(() => () => useVoletFichiersStore.getState().poserDossierOuvert(null), []);
