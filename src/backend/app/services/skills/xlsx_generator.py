@@ -174,6 +174,29 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         Returns:
             Résultat avec chemin vers le fichier généré
         """
+        wb = self.construire_classeur(params)
+        wb.save(str(output_path))
+
+        # Calculer la taille
+        file_size = output_path.stat().st_size
+
+        logger.info(f"Generated XLSX (fallback): {output_path} ({file_size} bytes)")
+
+        return SkillResult(
+            file_id=file_id,
+            file_path=output_path,
+            file_name=output_path.name,
+            file_size=file_size,
+            mime_type=self.get_mime_type(),
+            format=self.output_format,
+        )
+
+    def construire_classeur(self, params: SkillParams) -> Workbook:
+        """Le classeur du repli, construit en mémoire, prêt à enregistrer.
+
+        0.90.2 (Nadia, défaut 4) : l'aperçu de la carte lit ce même classeur,
+        construit par ce même code, pour montrer ce qui sera écrit.
+        """
         tables = self._parse_markdown_tables(params.content)
         if not tables:
             # Revue 30/08 : sans tableau compris, le repli inventait les
@@ -215,22 +238,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             self._auto_fit_columns(ws)
         # Sans valeur en cache, demander au tableur de tout recalculer.
         wb.calculation.fullCalcOnLoad = True
-
-        wb.save(str(output_path))
-
-        # Calculer la taille
-        file_size = output_path.stat().st_size
-
-        logger.info(f"Generated XLSX (fallback): {output_path} ({file_size} bytes)")
-
-        return SkillResult(
-            file_id=file_id,
-            file_path=output_path,
-            file_name=output_path.name,
-            file_size=file_size,
-            mime_type=self.get_mime_type(),
-            format=self.output_format,
-        )
+        return wb
 
     @staticmethod
     def _sections_du_meme_onglet(tables: list[dict[str, Any]]) -> None:

@@ -333,7 +333,12 @@ const FORMATS_DE_DOCUMENT: Record<string, string> = {
 
 function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const format = String(confirmation.arguments.format ?? '').toLowerCase();
-  const contenu = String(confirmation.arguments.content ?? '');
+  // 0.90.2 (Nadia, défaut 4) : pour un classeur, le moteur lit le classeur
+  // construit en mémoire et rend ce qui sera écrit (« 5 % », `=C4*D4`).
+  const apercuDuMoteur = confirmation.arguments._apercu_ecran;
+  const contenu = typeof apercuDuMoteur === 'string' && apercuDuMoteur.trim()
+    ? apercuDuMoteur
+    : String(confirmation.arguments.content ?? '');
   const apercu = contenu.length > 280 ? `${contenu.slice(0, 280)}…` : contenu;
   return (
     <dl className="mb-3 space-y-1 text-xs text-text-muted">

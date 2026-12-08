@@ -318,7 +318,11 @@ async def test_convertit_le_tableau_de_la_derniere_reponse_sans_fournisseur(
     else:
         confirms = reponse.json()["confirmations"]
     confirmation, = confirms
-    assert confirmation["arguments"] == {"format": "xlsx", "content": TABLEAU_LOCAL.strip()}
+    # 0.90.2 (Nadia, défaut 4) : la carte porte en plus l'aperçu lu dans le
+    # classeur construit en mémoire (formules du tableau) ; aucun fichier écrit.
+    arguments = dict(confirmation["arguments"])
+    assert "=B" in arguments.pop("_apercu_ecran")
+    assert arguments == {"format": "xlsx", "content": TABLEAU_LOCAL.strip()}
     assert set(sorties.glob("*.xlsx")) == avant
 
     decision = {
