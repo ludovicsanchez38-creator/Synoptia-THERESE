@@ -275,7 +275,7 @@ Sur la carte d’un livrable, **Afficher dans le dossier** ouvre le dossier des 
 **Ce qui change en 0.90.2** :
 - **Word** : les tableaux deviennent de vrais tableaux Word. Le gras s’affiche sans astérisques et le titre n’apparaît qu’une fois.
 - **Excel** : THÉRÈSE vérifie les formules avant d’annoncer un classeur. Un classeur faux n’est jamais annoncé comme prêt : THÉRÈSE le fait corriger, ou te dit en mots simples ce qui ne va pas. Les dates sont de vraies dates, les montants sont en euros, et la TVA et le TTC se calculent par formule, y compris avec plusieurs taux.
-- **Taux** : un taux se saisit avec son signe, par exemple « 6 % ».
+- **Taux** : un taux se change comme il est affiché. S’il est écrit « 5 % », tape « 6 % » avec le signe ; s’il est écrit « 5 » sans signe, tape « 6 ».
 - **PowerPoint** : la présentation suit le plan que tu as vu dans la conversation, une diapositive par idée, et le texte s’ajuste à la place disponible. Une diapositive **Sources** reprend les pages consultées, avec des liens cliquables. La phrase de fin dit le nombre de diapositives produites.
 - Un document demandé sans format précis n’est plus fabriqué en Word sans te le dire.
 - Après **Confirmer**, le message qui annonce le fichier apparaît tout de suite dans la conversation, et THÉRÈSE s’en souvient au message suivant.
