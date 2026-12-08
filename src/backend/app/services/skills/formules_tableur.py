@@ -31,6 +31,7 @@ import math
 import re
 import unicodedata
 import zipfile
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -988,6 +989,10 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
                 except Exception as erreur:  # noqa: BLE001 - jamais bloquant
                     logger.debug("Évaluation impossible de %s : %s", adresse, erreur)
     try:
+        erreurs.extend(sommes_hors_de_leur_colonne(classeur, corriger=False))
+    except Exception as erreur:  # noqa: BLE001 - un filet ne casse jamais la création
+        logger.debug("Contrôle des sommes rangées impossible : %s", erreur)
+    try:
         erreurs.extend(incoherences_des_totaux(classeur, evaluateur))
     except Exception as erreur:  # noqa: BLE001 - un filet ne casse jamais la création
         logger.debug("Contrôle des totaux impossible : %s", erreur)
@@ -1597,6 +1602,92 @@ def phrases_d_onglet_manquant(manquants: list[OngletManquant]) -> list[str]:
     return phrases
 
 
+# --------------------------------------------------------------------------
+# La somme d'une colonne se range sous cette colonne
+# --------------------------------------------------------------------------
+# 0.90.2, paquet du 08/12 (Mistral Large 4.0, notes de frais) : la ligne
+# « Total » avait quatre cellules pour un tableau de cinq colonnes.
+# `B9 = =SUM(C4:C8)` (total HT sous « Libellé »), `D9 = =SUM(E4:E8)` (total
+# TTC sous « TVA (%) ») : chiffres justes, rangés une colonne trop à gauche,
+# et le classeur était annoncé prêt.
+
+
+def _en_tete(valeur: Any) -> bool:
+    return isinstance(valeur, str) and not _vide(valeur) and not valeur.startswith("=")
+
+
+def sommes_hors_de_leur_colonne(
+    classeur: Any, *, corriger: bool, deplacees: list[str] | None = None
+) -> list[str]:
+    """Range la somme d'une colonne sous cette colonne, ou dit pourquoi non.
+
+    Retenue seulement une formule faite d'un seul `=SUM(Xa:Xb)` (dollars
+    permis, sans nom d'onglet), plage verticale d'une colonne, posée sur
+    la ligne juste sous la plage, dans une autre colonne que celle qu'elle
+    additionne, quand la ligne du dessus de la plage porte un en-tête dans
+    les deux colonnes (même tableau). Tout le reste ne bouge pas : plage
+    de plusieurs colonnes ou horizontale, autre onglet, bloc récapitulatif
+    plus bas, formule qui contient autre chose que la somme.
+
+    Avec `corriger`, la formule va dans la cellule de sa colonne si elle
+    est vide (format de nombre de la colonne additionnée, cellule quittée
+    vidée). Renvoie une phrase par somme qui reste hors de sa colonne.
+    """
+    erreurs: list[str] = []
+    for feuille in classeur.worksheets:
+        a_ranger: list[tuple[Any, int, int, int]] = []
+        for ligne_cellules in feuille.iter_rows():
+            for cellule in ligne_cellules:
+                valeur = cellule.value
+                if cellule.data_type != "f" or not isinstance(valeur, str) or "!" in valeur:
+                    continue
+                trouve = _SOMME_SIMPLE.match(traduire_formule(valeur).replace(" ", ""))
+                if not trouve:
+                    continue
+                c1, l1, c2, l2 = range_boundaries(trouve.group(1).replace("$", ""))
+                if None in (c1, l1, c2, l2) or c1 != c2 or l2 <= l1:
+                    continue
+                if cellule.column == c1 or cellule.row != l2 + 1 or l1 < 2:
+                    continue
+                if not (
+                    _en_tete(feuille.cell(row=l1 - 1, column=c1).value)
+                    and _en_tete(feuille.cell(row=l1 - 1, column=cellule.column).value)
+                ):
+                    continue
+                a_ranger.append((cellule, c1, l1, l2))
+        restantes = list(a_ranger)
+        if corriger:
+            avance = True
+            while avance and restantes:
+                avance = False
+                for element in list(restantes):
+                    cellule, c1, l1, l2 = element
+                    cible = feuille.cell(row=cellule.row, column=c1)
+                    if not _vide(cible.value):
+                        continue
+                    cible.value = cellule.value
+                    cible.number_format = feuille.cell(row=l1, column=c1).number_format
+                    cible.font = copy(cellule.font)
+                    cellule.value = None
+                    if deplacees is not None:
+                        deplacees.append(f"{feuille.title}!{cellule.coordinate}->{cible.coordinate}")
+                    restantes.remove(element)
+                    avance = True
+        for cellule, c1, l1, _l2 in restantes:
+            en_tete = feuille.cell(row=l1 - 1, column=c1).value
+            ici = feuille.cell(row=l1 - 1, column=cellule.column).value
+            cible = f"{lettre(c1)}{cellule.row}"
+            occupee = not _vide(feuille.cell(row=cellule.row, column=c1).value)
+            erreurs.append(
+                f"{feuille.title}!{cellule.coordinate} {cellule.value} : cette somme de la "
+                f"colonne « {en_tete} » est rangée sous « {ici} »"
+                + (f", et la cellule {cible} est déjà prise" if occupee else "")
+                + f" ; le total de chaque colonne doit être placé sous sa propre colonne"
+                f" (ici en {cible})"
+            )
+    return erreurs
+
+
 # Signe « % » écrit comme du texte dans un format (`0" %"`, `0.0\ \%`) : il
 # s'affiche sans multiplier par 100. Sur un taux en centièmes (5), il invite
 # à taper « 6 % », que le tableur enregistre 0,06.
@@ -1668,6 +1759,11 @@ def reparer_classeur(chemin: Path | str) -> list[str]:
                 if nombre.format:
                     cellule.number_format = nombre.format
                 change = True
+    # 0.90.2 : la somme d'une colonne se range sous cette colonne.
+    deplacees: list[str] = []
+    sommes_hors_de_leur_colonne(classeur, corriger=True, deplacees=deplacees)
+    if deplacees:
+        change = True
     if not change and not signe_retire:
         return []
     if _a_des_objets_graphiques(chemin):
