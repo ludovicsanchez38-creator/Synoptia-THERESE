@@ -27,6 +27,7 @@ from app.services.skills.formules_tableur import (
     onglets_manquants,
     references_de,
     reparer_classeur,
+    sommes_hors_de_leur_colonne,
     traduire_formule,
     valeurs_des_formules,
     verifier_classeur,
@@ -232,6 +233,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._somme_de_bloc_decalee(wb, poses)
         self._formules_par_ligne(wb, poses)
         self._formule_isolee_qui_lit_une_autre_ligne(wb, poses)
+        # 0.90.2 : la somme d'une colonne se range sous cette colonne ; ce
+        # qui ne se range pas est refusé par `verifier_classeur`.
+        sommes_hors_de_leur_colonne(wb, corriger=True)
         self._formats_des_montants_et_des_dates(wb, poses)
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
