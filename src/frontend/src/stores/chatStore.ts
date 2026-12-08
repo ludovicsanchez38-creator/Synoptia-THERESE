@@ -133,6 +133,8 @@ interface ChatStore {
   setFournisseurCourant: (fournisseur: string | null) => void;
   setQueuedPrompt: (prompt: string | null) => void;
   clearCurrentConversation: () => void;
+  /** 0.91 : retire une conversation restée sans message ; ouverte, l'écran revient à l'accueil. */
+  retirerConversationVide: (id: string) => void;
 
   // Rename
   renameConversation: (id: string, title: string) => void;
@@ -410,6 +412,17 @@ export const useChatStore = create<ChatStore>()(
               : c
           ),
         }));
+      },
+
+      retirerConversationVide: (id) => {
+        set((state) => {
+          const cible = state.conversations.find((c) => c.id === id);
+          if (!cible || cible.messages.length > 0) return state;
+          return {
+            conversations: state.conversations.filter((c) => c.id !== id),
+            currentConversationId: state.currentConversationId === id ? null : state.currentConversationId,
+          };
+        });
       },
 
       // Renommer une conversation (local uniquement, pas d'API backend)

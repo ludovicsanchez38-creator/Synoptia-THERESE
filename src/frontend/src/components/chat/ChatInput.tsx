@@ -1334,8 +1334,22 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     setPendingCloudConsent(null);
     if (!aRetirer) return;
     repriseMemoireRef.current = null;
+    const filDeLaBulle = aRetirer.bulle
+      ? useChatStore.getState().conversations.find((c) => c.messages.some((m) => m.id === aRetirer.bulle))?.id
+      : undefined;
     if (aRetirer.bulle) removeMessage(aRetirer.bulle);
-    void retirerMessageSansReponse(aRetirer.conversationId, aRetirer.messageId).catch(() => undefined);
+    // 0.91 (Nadia, Karim, vague 5) : une conversation née de cette seule
+    // demande restait vide dans « Récents », titrée par la demande, et y
+    // revenait au rechargement. Vidée par « Annuler », elle disparaît, ici et
+    // dans le moteur ; l'écran revient à l'accueil et la saisie garde le texte,
+    // qui repartira dans une conversation neuve.
+    const magasin = useChatStore.getState();
+    const ouverte = magasin.currentConversation();
+    // Le moteur ne la retire que s'il n'y trouve plus aucun message.
+    const vide = ouverte !== null && (ouverte.id === aRetirer.conversationId || ouverte.id === filDeLaBulle)
+      && ouverte.messages.length === 0 && !ouverte.anciensNonCharges;
+    if (vide) magasin.retirerConversationVide(ouverte.id);
+    void retirerMessageSansReponse(aRetirer.conversationId, aRetirer.messageId, vide).catch(() => undefined);
   }, [pendingCloudConsent, removeMessage]);
 
   // Auto-send du prompt en file d'attente quand le streaming finit

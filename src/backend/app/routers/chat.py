@@ -6809,6 +6809,7 @@ async def delete_conversation(
 async def retirer_message_sans_reponse(
     conversation_id: str,
     message_id: str,
+    retirer_conversation_vide: bool = False,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """0.91 (Karim, vague 4) : « Annuler » sur la demande d'accord des fiches
@@ -6827,7 +6828,21 @@ async def retirer_message_sans_reponse(
         raise HTTPException(status_code=409, detail="Ce message a déjà une suite : il reste dans la conversation.")
     await session.delete(message)
     await session.commit()
-    return {"deleted": True, "id": message_id}
+    # 0.91 (lot écran5, Nadia, Karim) : une conversation née de cette seule
+    # demande restait vide dans « Récents ». À la demande de l'écran, et
+    # seulement si le moteur n'y trouve plus aucun message, elle est retirée.
+    conversation_retiree = False
+    if retirer_conversation_vide:
+        reste = (await session.execute(
+            select(Message.id).where(Message.conversation_id == conversation_id).limit(1)
+        )).first()
+        conversation = await session.get(Conversation, conversation_id)
+        if reste is None and conversation is not None:
+            await session.delete(conversation)
+            await session.commit()
+            get_search_index().remove_conversation(conversation_id)
+            conversation_retiree = True
+    return {"deleted": True, "id": message_id, "conversation_retiree": conversation_retiree}
 
 
 def _conversation_to_markdown(conversation: Conversation, messages: list[Message]) -> str:

@@ -393,9 +393,13 @@ export async function getConversationMessages(
 /** 0.91 (Karim, vague 4) : retire du fil le dernier message de la personne,
  *  resté sans réponse (« Annuler » sur l’accord des fiches). Le moteur refuse
  *  (409) tout message qui a déjà une suite. */
-export async function retirerMessageSansReponse(conversationId: string, messageId: string): Promise<void> {
+export async function retirerMessageSansReponse(
+  conversationId: string, messageId: string, retirerConversationVide = false,
+): Promise<void> {
+  // 0.91 (lot écran5) : le moteur retire aussi la conversation s'il n'y trouve plus aucun message.
+  const suite = retirerConversationVide ? '?retirer_conversation_vide=true' : '';
   await request<{ deleted: boolean }>(
-    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/sans-reponse`,
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/sans-reponse${suite}`,
     { method: 'DELETE' },
   );
 }

@@ -160,3 +160,49 @@ def test_plusieurs_resultats_une_seule_note_apres_le_dernier():
         [ToolResult(tool_call_id="a", result="un"), ToolResult(tool_call_id="b", result="deux")])
     assert messages[1]["content"] == "un"
     assert messages[2]["content"].startswith("deux\n\n[Note du logiciel")
+
+
+# Point 5 (Nadia, Karim) : « Annuler » sur la carte d'accord des fiches laissait
+# une conversation vide dans « Récents ». À la demande de l'écran, le moteur la
+# retire, et seulement s'il n'y trouve plus aucun message.
+
+
+async def _conversation_avec(db_session, *contenus):
+    from app.models.entities import Conversation, Message
+
+    conversation = Conversation(title="Souviens-toi que l'agence ferme le samedi")
+    db_session.add(conversation)
+    await db_session.commit()
+    ids = []
+    for role, contenu in contenus:
+        message = Message(conversation_id=conversation.id, role=role, content=contenu)
+        db_session.add(message)
+        await db_session.commit()
+        ids.append(message.id)
+    return conversation.id, ids
+
+
+async def test_annuler_retire_la_conversation_restee_vide(client, db_session):
+    conv, (source,) = await _conversation_avec(db_session, ("user", "Souviens-toi que l'agence ferme le samedi."))
+    rep = await client.delete(f"/api/chat/conversations/{conv}/messages/{source}/sans-reponse"
+                              "?retirer_conversation_vide=true")
+    assert rep.status_code == 200 and rep.json()["conversation_retiree"] is True
+    assert conv not in [c["id"] for c in (await client.get("/api/chat/conversations")).json()]
+
+
+async def test_une_conversation_qui_garde_des_messages_n_est_jamais_retiree(client, db_session):
+    conv, (_, _, source) = await _conversation_avec(
+        db_session, ("user", "Bonjour."), ("assistant", "Bonjour Nadia."), ("user", "Souviens-toi…"))
+    rep = await client.delete(f"/api/chat/conversations/{conv}/messages/{source}/sans-reponse"
+                              "?retirer_conversation_vide=true")
+    assert rep.status_code == 200 and rep.json()["conversation_retiree"] is False
+    messages = (await client.get(f"/api/chat/conversations/{conv}/messages")).json()
+    assert [m["content"] for m in messages] == ["Bonjour.", "Bonjour Nadia."]
+
+
+async def test_sans_la_demande_de_l_ecran_la_conversation_vide_reste(client, db_session):
+    """Contrat du lot écran4 inchangé : la route seule ne retire que le message."""
+    conv, (source,) = await _conversation_avec(db_session, ("user", "Souviens-toi…"))
+    rep = await client.delete(f"/api/chat/conversations/{conv}/messages/{source}/sans-reponse")
+    assert rep.status_code == 200 and rep.json()["conversation_retiree"] is False
+    assert conv in [c["id"] for c in (await client.get("/api/chat/conversations")).json()]
