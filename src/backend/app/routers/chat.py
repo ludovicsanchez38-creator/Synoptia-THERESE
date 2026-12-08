@@ -4691,6 +4691,9 @@ class _ResultatOutil(Protocol):
     def execution_time_ms(self) -> float: ...
 
 
+_RECHERCHE_DE_FICHIERS_VIDE = "Je n'ai trouvé aucun fichier pour cette recherche."
+
+
 def _message_recherche_vide(nom: str, resultat: str) -> str | None:
     """Reconnaît les réponses vides explicites des recherches natives."""
     if nom == "search_files":
@@ -4702,7 +4705,7 @@ def _message_recherche_vide(nom: str, resultat: str) -> str | None:
                 and valeur.get("total") == 0 and valeur.get("documents") == []
                 and not valeur.get("error") and "hors_perimetre" not in valeur
                 and "contenu_non_consulte" not in valeur):
-            return "Je n'ai trouvé aucun fichier pour cette recherche."
+            return _RECHERCHE_DE_FICHIERS_VIDE
     elif nom == "search_emails" and resultat.startswith("Aucun email trouve pour la recherche "):
         return "Je n'ai trouvé aucun e-mail pour cette recherche."
     elif nom == "search_invoices" and resultat.startswith("Aucune facture ni devis local ne correspond à "):
@@ -4710,6 +4713,71 @@ def _message_recherche_vide(nom: str, resultat: str) -> str | None:
     elif nom == "web_search" and resultat.startswith("Aucun résultat trouvé pour: "):
         return "Je n'ai trouvé aucun résultat pour cette recherche sur le web."
     return None
+
+
+#: 0.90.2 (lot retrouve, Nadia) : au plus autant de documents créés cités.
+_DOCUMENTS_CREES_CITES = 5
+
+
+async def _documents_crees_dans_la_conversation(session: Any, conversation_id: str) -> list[dict[str, Any]]:
+    """Les fichiers que THÉRÈSE a créés dans cette conversation, du plus ancien au plus récent.
+
+    Lus dans les messages gardés (reçus de carte confirmée, réponses suivies
+    d'un fichier de skill) : ils survivent au rechargement de la conversation.
+    `_nommable` est vrai seulement si le message qui porte le fichier est
+    « sans_document » : la phrase est gardée dans le fil et relue par le
+    modèle, elle ne doit pas lui transmettre le nom d'un fichier que le filtre
+    de provenance retire.
+    """
+    from app.services.provenance_documents import provenance
+
+    if not isinstance(session, AsyncSession) or not conversation_id:
+        return []
+    messages = (await session.execute(
+        select(Message)
+        .where(Message.conversation_id == conversation_id, Message.role == "assistant",
+               col(Message.extra_data).contains('"skill_files"'))
+        .order_by(col(Message.created_at))
+    )).scalars().all()
+    fichiers: dict[str, dict[str, Any]] = {}
+    for message in messages:
+        try:
+            donnees = json.loads(message.extra_data or "{}")
+        except (TypeError, ValueError):
+            continue
+        nommable = provenance(message) == "sans_document"
+        for fichier in (donnees.get("skill_files") or []) if isinstance(donnees, dict) else []:
+            if isinstance(fichier, dict) and isinstance(fichier.get("file_name"), str) and fichier["file_name"]:
+                fichiers.setdefault(str(fichier.get("file_id") or fichier["file_name"]),
+                                    fichier | {"_nommable": nommable})
+    return list(fichiers.values())
+
+
+def _message_documents_crees(fichiers: list[dict[str, Any]]) -> str:
+    """Ce que lit la personne quand la recherche est vide mais qu'un document a été créé ici.
+
+    Le logiciel cite les noms et la carte de l'écran ; il ne dit rien du
+    contenu, que personne n'a relu à ce tour.
+    """
+    cites = fichiers[-_DOCUMENTS_CREES_CITES:]
+    noms = [f"« {f['file_name']} »" for f in cites if f.get("_nommable")]
+    autres = len(fichiers) - len(noms)
+    liste = ", ".join(noms)
+    if noms and autres:
+        liste += f", et {autres} autre{'s' if autres > 1 else ''}"
+    un_seul = len(fichiers) == 1
+    if un_seul:
+        debut = "Le document que j'ai créé dans cette conversation est bien là"
+    else:
+        debut = f"Les {len(fichiers)} documents que j'ai créés dans cette conversation sont bien là"
+    debut += f" : {liste}." if noms else "."
+    carte = ("Tu le retrouves sur sa carte « Fichier généré »" if un_seul
+             else "Tu les retrouves sur leur carte « Fichier généré »")
+    gestes = "« Télécharger » enregistre une copie où tu veux"
+    if any(f.get("local_dir") for f in cites):
+        gestes += " et « Afficher dans le dossier » ouvre le dossier des fichiers générés"
+    return (f"{debut} {carte}, plus haut dans la conversation : {gestes}. "
+            "La recherche de fichiers, elle, ne couvre que tes fichiers indexés, d'où son résultat vide.")
 
 
 def _messages_recherche_partielle(nom: str, resultat: str) -> list[str]:
@@ -5453,6 +5521,12 @@ async def _executer_outils_et_continuer(
         resultat_precedent_exploitable or any(_resultat_exploitable(*r) for r in exec_records)
     ):
         if recherches_vides:
+            # 0.90.2 (lot retrouve, Nadia) : « retrouve-le » juste après un
+            # document créé ne dit plus qu'aucun fichier n'existe.
+            if _RECHERCHE_DE_FICHIERS_VIDE in recherches_vides and (
+                    crees := await _documents_crees_dans_la_conversation(session, conversation_id)):
+                recherches_vides = [_message_documents_crees(crees) if m == _RECHERCHE_DE_FICHIERS_VIDE else m
+                                    for m in recherches_vides]
             texte = "\n".join(dict.fromkeys(recherches_vides))
             yield "data: " + json.dumps(
                 StreamChunk(type="text", content=texte, conversation_id=conversation_id).model_dump(),
