@@ -341,6 +341,21 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
   );
 }
 
+/**
+ * 0.91 (Nadia, Camille, vague 5) : pendant qu'une carte attend, le fil ne garde
+ * qu'une bande étroite au-dessus d'elle et ne suit plus le bas (react-virtuoso
+ * ne suit que si l'on y était déjà). Le reçu ajouté après « Confirmer » restait
+ * donc hors de la vue, sous la réponse, jusqu'au rechargement. Confirmer est un
+ * geste de la personne, comme l'envoi : on ramène le fil en bas, une fois le
+ * reçu rendu (après le prochain affichage), et seulement dans le fil ouvert.
+ */
+function montrerLeRecu(conversationId: string) {
+  if (useChatStore.getState().currentConversationId !== conversationId) return;
+  const ramener = () => window.dispatchEvent(new CustomEvent('therese:scroll-chat-bottom'));
+  if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(ramener);
+  else setTimeout(ramener, 0);
+}
+
 function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   confirmation: PendingConfirmation;
   passerAuSecondAccord: (id: string, bouton: HTMLButtonElement) => void;
@@ -450,6 +465,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           skillFile: fichiers[0],
           skillFiles: fichiers.length > 0 ? fichiers : undefined,
         }, confirmation.conversationId);
+        montrerLeRecu(confirmation.conversationId);
       }
     } catch (error) {
       addMessage({
