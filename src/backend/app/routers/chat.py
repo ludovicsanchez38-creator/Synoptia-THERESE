@@ -108,18 +108,23 @@ from app.services.slash_commands import (
 )
 from app.services.token_tracker import AppelModele, detect_uncertainty, get_token_tracker
 from app.services.tool_confirmations import (
+    CARTE_REMPLACEE,
     OUTILS_DOSSIER_LOCAL,
     OUVRIR_DOSSIER,
     _base_tool_name,
     canoniser_arguments,
     canoniser_pour_connecteur,
+    carte_retiree,
     cartes_du_fil,
     empreinte_action,
     en_attente_du_fil,
+    heriter_du_tour,
+    nouveau_tour,
     pop_pending,
     refus_de_document,
     register_pending,
     requires_confirmation,
+    tour_de_la_carte,
 )
 from app.services.tool_selection import domaines_demandes
 from app.services.web_search import (
@@ -2040,6 +2045,10 @@ async def send_message(
         conversation = Conversation(title="Création de commande" if rfc_origine != "sans_document" else request.message[:50])
         session.add(conversation)
         await session.flush()
+    # 0.90.2 (décision de Ludo du 08/12) : chaque envoi ouvre un tour ; une
+    # carte née à ce tour retirera les cartes encore en attente des tours
+    # précédents de ce fil (tool_confirmations.register_pending).
+    nouveau_tour(conversation.id)
 
     dossier: dossier_projet.DossierConfirme | None = None
     if analyse_dossier:
@@ -5987,7 +5996,13 @@ async def confirm_tool(
     """Exécute (ou annule) une action sensible (ex. send_email) après validation
     explicite de l'utilisateur dans le fil d'origine. La boucle d'outils met
     l'action en attente avant toute exécution (US-002)."""
+    tour_de_la_carte_confirmee = tour_de_la_carte(request.confirmation_id)
     action = pop_pending(request.confirmation_id, fil=request.conversation_id)
+    if action is None and carte_retiree(request.confirmation_id, fil=request.conversation_id):
+        # 0.90.2 (décision de Ludo du 08/12) : une demande plus récente a
+        # retiré cette carte ; son accord tardif (ancien onglet, double clic,
+        # rechargement) n'exécute rien.
+        raise HTTPException(status_code=409, detail=CARTE_REMPLACEE)
     if action is None:
         raise HTTPException(
             status_code=404, detail="Action introuvable ou déjà traitée"
@@ -6042,7 +6057,11 @@ async def confirm_tool(
                        "result": "Issue indéterminée. Vérifie avant de réessayer."}
         return json.dumps(payload)
 
-    return dict(json.loads(await _proteger_le_geste(geste())))
+    # 0.90.2 : les cartes nées de cet accord (tâche après le contact, reprise
+    # après recherche) continuent le tour de la carte confirmée ; la tâche
+    # créée dans `geste` copie ce contexte.
+    with heriter_du_tour(tour_de_la_carte_confirmee):
+        return dict(json.loads(await _proteger_le_geste(geste())))
 
 
 #: Marque des reçus écrits par le moteur après un accord sur une carte.

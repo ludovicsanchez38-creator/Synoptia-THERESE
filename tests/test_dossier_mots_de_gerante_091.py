@@ -142,7 +142,9 @@ async def test_nouvelle_carte_de_dossier_remplace_l_ancienne_du_meme_fil(client,
     perimee = await client.post("/api/chat/confirm-tool", json={
         "confirmation_id": ancienne, "approved": True, "conversation_id": fil, "dossier_choisi": str(bureau),
     })
-    assert perimee.status_code == 404
+    # 0.90.2 : la carte remplacée est refusée en disant pourquoi (409), plus
+    # comme une action « introuvable » (404) ; rien n'est créé, comme avant.
+    assert perimee.status_code == 409
     assert list(bureau.iterdir()) == []
     assert nouvelle["arguments"]["nom"] == "Chantier Martin"
 

@@ -4,11 +4,13 @@ import { Calendar, Check, Folder, Mail, Send, Shield, X } from '../../lib/icones
 import { desktopDir, dirname, documentDir } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
+  CARTE_REMPLACEE,
   useConfirmationsDeLaConversation,
   useToolConfirmationStore,
   type PendingConfirmation,
 } from '../../stores/toolConfirmationStore';
 import { confirmTool } from '../../services/api/chat';
+import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
 import { useChatStore } from '../../stores/chatStore';
 import { Button } from '../ui/Button';
@@ -401,7 +403,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
 
   async function handle(approved: boolean, bouton?: HTMLButtonElement) {
     const magasin = useToolConfirmationStore.getState();
-    if (busy !== null || magasin.enCours[confirmation.confirmation_id]) return;
+    if (confirmation.retiree || busy !== null || magasin.enCours[confirmation.confirmation_id]) return;
     setBusy(approved ? 'approve' : 'cancel');
     // Le dossier à choisir n'est pas encore un accord parti : seul le geste
     // envoyé au moteur est retenu hors de la carte.
@@ -439,7 +441,9 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         // 0.91 : la reprise après recherche peut préparer plusieurs actions
         // (document, mail, tâche) ; chacune attend son propre accord.
         for (const suite of response.confirmations ?? []) {
-          useToolConfirmationStore.getState().add({ ...suite, conversationId: confirmation.conversationId });
+          useToolConfirmationStore.getState().add({
+            ...suite, conversationId: confirmation.conversationId, tour: confirmation.tour,
+          });
         }
         if (response.confirmation) {
           if (choisirDossier && response.confirmation.tool_name === 'creer_dossier_local'
@@ -447,8 +451,9 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
             && useChatStore.getState().currentConversationId === confirmation.conversationId) {
             passerAuSecondAccord(response.confirmation.confirmation_id, bouton);
           }
+          // La suite (tâche après le contact) hérite de l'envoi de sa carte.
           useToolConfirmationStore.getState().add({
-            ...response.confirmation, conversationId: confirmation.conversationId,
+            ...response.confirmation, conversationId: confirmation.conversationId, tour: confirmation.tour,
           });
         }
         if (toolName === 'create_contact') {
@@ -468,6 +473,13 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         montrerLeRecu(confirmation.conversationId);
       }
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409 && error.message === CARTE_REMPLACEE) {
+        // 0.90.2 : le moteur a retiré cette carte (demande plus récente) ;
+        // rien n'a été fait, la carte le dit au lieu d'une erreur.
+        retirerLaCarte = false;
+        useToolConfirmationStore.getState().marquerRetiree(confirmation.confirmation_id);
+        return;
+      }
       addMessage({
         role: 'assistant',
         content: `Erreur lors de l’action : ${error instanceof Error ? error.message : 'inconnue'}`,
@@ -477,6 +489,26 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       useToolConfirmationStore.getState().marquerEnCours(confirmation.confirmation_id, null);
       setBusy(null);
     }
+  }
+
+  if (confirmation.retiree) {
+    // 0.90.2 (décision de Ludo du 08/12) : une demande plus récente a retiré
+    // cette carte. Elle ne se confirme plus et dit pourquoi en une phrase.
+    return (
+      <div className="rounded-md border border-border bg-surface p-3" data-testid="tool-confirmation-retiree">
+        <div className="mb-2 flex items-center gap-2 text-text-muted">
+          <Shield className="h-4 w-4" />
+          <span className="text-sm font-medium [font-family:var(--font-family-sans)] tracking-normal">
+            {gesteLocal ? titreDossier : title}
+          </span>
+        </div>
+        <p role="status" className="mb-3 text-sm text-text">{CARTE_REMPLACEE}</p>
+        <Button variant="ghost" size="sm" onClick={() => remove(confirmation.confirmation_id)}>
+          <X className="mr-1 h-4 w-4" />
+          Fermer
+        </Button>
+      </div>
+    );
   }
 
   return (

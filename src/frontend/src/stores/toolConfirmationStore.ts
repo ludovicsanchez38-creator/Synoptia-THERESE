@@ -21,11 +21,31 @@ export const OUTILS_DOSSIER_LOCAL: ReadonlySet<string> = new Set([
   'autoriser_dossier_local', 'creer_dossier_local', 'ouvrir_dossier_volet',
 ]);
 
+/** Jumeau de CARTE_REMPLACEE (src/backend/app/services/tool_confirmations.py). */
+export const CARTE_REMPLACEE = 'Cette demande a été remplacée par ta demande plus récente. '
+  + 'Rien n’a été fait ; confirme la nouvelle carte.';
+
 export interface PendingConfirmation {
   confirmation_id: string;
   tool_name: string;
   arguments: Record<string, unknown>;
   conversationId: string;
+  /**
+   * 0.90.2 (décision de Ludo du 08/12) : l'envoi qui a fait naître la carte.
+   * Absent pour une carte reprise au rechargement (elle est plus ancienne
+   * que tout envoi qui suit).
+   */
+  tour?: number;
+  /** Retirée par une demande plus récente : elle ne se confirme plus. */
+  retiree?: boolean;
+}
+
+let dernierTourEcran = 0;
+
+/** Numéro de l'envoi qui commence (croissant, partagé entre les fils). */
+export function prochainTourEcran(): number {
+  dernierTourEcran += 1;
+  return dernierTourEcran;
 }
 
 interface ToolConfirmationStore {
@@ -54,6 +74,8 @@ interface ToolConfirmationStore {
   enCours: Record<string, 'approve' | 'cancel'>;
   marquerEnCours: (confirmationId: string, geste: 'approve' | 'cancel' | null) => void;
   add: (confirmation: PendingConfirmation) => void;
+  /** Le moteur a refusé l'accord : une demande plus récente a retiré la carte. */
+  marquerRetiree: (confirmationId: string) => void;
   remove: (confirmationId: string) => void;
   clear: () => void;
   setHauteurCalque: (hauteur: number) => void;
@@ -81,8 +103,26 @@ export const useToolConfirmationStore = create<ToolConfirmationStore>((set) => (
       // retirées aussi) ; les cartes d'un autre genre ne bougent pas.
       const remplace = (p: PendingConfirmation) => OUTILS_DOSSIER_LOCAL.has(confirmation.tool_name)
         && OUTILS_DOSSIER_LOCAL.has(p.tool_name) && p.conversationId === confirmation.conversationId;
-      return { pending: [...state.pending.filter((p) => !remplace(p)), confirmation] };
+      // 0.90.2 (décision de Ludo du 08/12) : une carte née d'un envoi plus
+      // récent retire les cartes encore en attente des envois précédents du
+      // même fil, comme le moteur. Elles restent visibles et disent pourquoi ;
+      // celles du même envoi, et celle dont l'accord est déjà parti, restent.
+      const tour = confirmation.tour;
+      const retiree = (p: PendingConfirmation) => tour !== undefined
+        && p.conversationId === confirmation.conversationId
+        && (p.tour ?? 0) < tour && !state.enCours[p.confirmation_id];
+      return {
+        pending: [
+          ...state.pending.filter((p) => !remplace(p))
+            .map((p) => (!p.retiree && retiree(p) ? { ...p, retiree: true } : p)),
+          confirmation,
+        ],
+      };
     }),
+  marquerRetiree: (confirmationId) =>
+    set((state) => ({
+      pending: state.pending.map((p) => (p.confirmation_id === confirmationId ? { ...p, retiree: true } : p)),
+    })),
   remove: (confirmationId) =>
     set((state) => ({
       pending: state.pending.filter((p) => p.confirmation_id !== confirmationId),
