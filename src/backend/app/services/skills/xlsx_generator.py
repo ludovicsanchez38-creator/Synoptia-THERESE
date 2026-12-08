@@ -198,7 +198,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 ws.title = nom
             else:
                 ws = wb.create_sheet(nom)
-            poses.extend(self._ecrire_feuille(ws, groupe, params.title))
+            titre = _titre_du_classeur(groupe[0], params.title) if index == 0 else None
+            poses.extend(self._ecrire_feuille(ws, groupe, params.title, titre=titre))
 
         self._recaler_formules(wb, poses)
         self._nommer_l_onglet_des_donnees(wb, poses)
@@ -332,6 +333,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         tables: list[dict[str, Any]] = []
         titre = "Données"
+        de_section = False  # le titre vient d'un intertitre « ## »
+        titre_document = ""  # le « # » écrit par le modèle avant son premier tableau
         onglet_ouvert = False  # un tableau a déjà été posé dans l'onglet
         dans_tableau = False
         ecart = False
@@ -346,6 +349,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 "formulas": {},
                 "_suite": suite,
                 "_ecart": avec_ecart,
+                "_de_section": de_section,
                 "_styles_entete": styles,
                 "_styles": [],
             }
@@ -353,8 +357,12 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             return table
 
         for i, ligne in enumerate(lignes):
+            if ligne.startswith("# ") and not tables and not titre_document:
+                titre_document = ligne[2:].strip()
+                continue
             if ligne.startswith("## "):
                 titre = ligne[3:].strip() or "Données"
+                de_section = True
                 onglet_ouvert = False
                 dans_tableau = False
                 ecart = False
@@ -407,6 +415,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         for table in tables:
             table.pop("_derniere_brute", None)
+        if tables and titre_document:
+            tables[0]["_titre_document"] = titre_document
         return tables
 
     @staticmethod
@@ -445,7 +455,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._ecrire_feuille(ws, [data], title)
 
     def _ecrire_feuille(
-        self, ws: Any, tables: list[dict[str, Any]], title: str
+        self, ws: Any, tables: list[dict[str, Any]], title: str, *, titre: str | None = None
     ) -> list["_Pose"]:
         """
         Pose les tableaux d'un onglet avec le style Synoptia.
@@ -459,6 +469,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             ws: Worksheet
             tables: tableaux de l'onglet, dans l'ordre
             title: Titre du document
+            titre: titre à poser en ligne 1 à la place de celui du premier tableau
         """
         # Styles
         header_fill = PatternFill(start_color=SYNOPTIA_COLORS["header_bg"],
@@ -494,7 +505,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         # B-825 : sans en-tête, len([]) donnait end_column=0 (fusion invalide).
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=largeur)
         title_cell = ws.cell(row=1, column=1)
-        title_cell.value = tables[0].get("title", title) if tables else title
+        title_cell.value = titre or (tables[0].get("title", title) if tables else title)
         title_cell.font = Font(name="Outfit", size=16, bold=True,
                               color=SYNOPTIA_COLORS["header_bg"])
         title_cell.alignment = center_align
@@ -811,7 +822,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         plus un délai fixe. Sinon le chiffre du modèle reste.
         """
         aujourdhui = datetime.datetime.combine(datetime.date.today(), datetime.time())
-        for feuille, _entete, lignes in _tableaux_du_repli(poses):
+        for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
             lignes = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
             if len(lignes) < 2:
@@ -826,12 +837,22 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 cible: _relation_de_colonne(valeurs, cible, aujourdhui)
                 for cible in range(2, ws.max_column + 1)
             }
+            # Camille, sixième vague : TVA à 20 % et 10 % selon les lignes,
+            # écrite en chiffres ; une ligne à la fois, quand c'est certain.
+            par_ligne = {
+                cible: _tva_par_ligne(ws, entete, lignes, valeurs, cible)
+                for cible, modele in modeles.items() if modele is None
+            }
             for cible, modele in modeles.items():
-                if modele is None:
+                formules = (
+                    [modele.format(l=ligne) for ligne in lignes] if modele is not None
+                    else par_ligne.get(cible)
+                )
+                if formules is None:
                     continue
-                for ligne in lignes:
+                for ligne, formule in zip(lignes, formules, strict=True):
                     cell = ws.cell(row=ligne, column=cible)
-                    cell.value = modele.format(l=ligne)
+                    cell.value = formule
                     cell.alignment = Alignment(horizontal='right', vertical='center')
 
     def _formule_isolee_qui_lit_une_autre_ligne(self, wb: Any, poses: list["_Pose"]) -> None:
@@ -1111,6 +1132,22 @@ def _date_a_la_francaise(texte: str) -> datetime.datetime | None:
         return None
 
 
+def _titre_du_classeur(premier: dict[str, Any], titre_demande: str) -> str | None:
+    """Le titre de la ligne 1 du premier onglet, ou None pour garder l'actuel.
+
+    Bruno, 08/12 : « # Inventaire des postes informatiques - Hydrosud »
+    devenait « Données » en A1 (le nom d'onglet par défaut, posé comme titre
+    depuis le 30/08, « Tableau » avant). Seul ce titre par défaut, que
+    personne n'a écrit, est remplacé : par le « # » du modèle, sinon par le
+    titre de l'appel. Un intertitre « ## » du premier tableau reste en A1.
+    """
+    if premier.get("_json") or premier.get("_de_section"):
+        return None
+    if premier.get("_titre_document"):
+        return str(premier["_titre_document"])
+    return titre_demande.strip() or None
+
+
 def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
     """Valeur et style d'une cellule Markdown.
 
@@ -1317,6 +1354,55 @@ def _entete_monetaire(entete: Any) -> bool:
     return bool(re.search(
         r"\b(HT|TTC|TVA|montants?|prix|co[uû]ts?|honoraires|CA)\b", texte, re.IGNORECASE
     ))
+
+
+#: Taux de TVA français, pour une TVA dont le taux change d'une ligne à l'autre.
+_TAUX_FRANCAIS = (0.2, 0.1, 0.055, 0.021)
+
+
+def _tva_par_ligne(
+    ws: Any, entete: int | None, lignes: list[int], valeurs: dict[int, list[Any]], cible: int
+) -> list[str] | None:
+    """Une formule par ligne pour une colonne « TVA » écrite en chiffres.
+
+    Camille, sixième vague (Synthetic, essai 3) : 20 % et 10 % selon les
+    lignes, `E4=12.48`, `E5=4.8` en nombres ; à taux unique le repli pose
+    déjà `=D4*0.2`. Seulement quand c'est certain : en-tête « TVA » (sans
+    « taux » ni « % ») ; une seule colonne « HT » à gauche où, sur chaque
+    ligne, la valeur est au centime le HT fois un seul des taux 20, 10, 5,5
+    ou 2,1 %. `ROUND(…,2)` quand le produit n'est pas déjà au centime, pour
+    que le résultat recalculé reste celui du modèle. Sinon None.
+    """
+    if entete is None:
+        return None
+
+    def texte(colonne: int) -> str:
+        return str(ws.cell(row=entete, column=colonne).value or "")
+
+    titre = texte(cible)
+    if not re.search(r"\bTVA\b", titre, re.IGNORECASE) or re.search(r"taux|%", titre, re.IGNORECASE):
+        return None
+    cibles = valeurs[cible]
+    if not all(_est_nombre(v) and v > 0 and abs(v - round(v, 2)) < 1e-9 for v in cibles):
+        return None
+    trouvees: list[list[str]] = []
+    for source in range(1, cible):
+        if not re.search(r"\bHT\b", texte(source)):
+            continue
+        hts = valeurs[source]
+        if not all(_est_nombre(x) and x > 0 for x in hts):
+            continue
+        lettre = get_column_letter(source)
+        formules: list[str] = []
+        for ligne, x, v in zip(lignes, hts, cibles, strict=True):
+            taux = [t for t in _TAUX_FRANCAIS if round(x * t + 1e-9, 2) == round(v, 2)]
+            if len(taux) != 1:
+                break
+            produit = f"{lettre}{ligne}*{taux[0]}"
+            formules.append(f"={produit}" if abs(x * taux[0] - v) < 1e-9 else f"=ROUND({produit},2)")
+        else:
+            trouvees.append(formules)
+    return trouvees[0] if len(trouvees) == 1 else None
 
 
 def _relation_de_colonne(

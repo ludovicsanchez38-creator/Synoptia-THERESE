@@ -6051,8 +6051,9 @@ def _contenu_rejoue(message: Message) -> str:
         if any(marque in (message.content or "").replace("’", "'").lower() for marque in _MARQUES_DE_REFUS):
             return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
                     f"et le logiciel a refusé l'action. {message.content}]")
+        from app.services.recu_du_document import contenu_relu
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
-                f"et l'action a été exécutée. {message.content}]")
+                f"et l'action a été exécutée. {message.content}]{contenu_relu(message.extra_data)}")
     # 0.91 (lot mistral-outil) : la prose d'un tour de carte (« en attente de
     # ta validation ») est relue sans l'appel d'outil qui a produit la carte.
     # Suivie du reçu, elle devenait un modèle à imiter : Mistral annonçait la
@@ -6329,9 +6330,9 @@ async def _executer_action_confirmee(
         # provenance de la carte (inconnue si elle n'en dit rien) et le
         # filtre décide comme avant.
         origine = str(arguments.get("_provenance_documents") or "")
+        from app.services.recu_du_document import extra_du_recu
         recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
-                       model=MODELE_RECU_CONFIRME,
-                       extra_data=json.dumps({"skill_files": fichiers}, ensure_ascii=False) if fichiers else None)
+                       model=MODELE_RECU_CONFIRME, extra_data=extra_du_recu(fichiers, arguments))
         if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine)):
             payload["message_id"] = recu.id
     if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):
