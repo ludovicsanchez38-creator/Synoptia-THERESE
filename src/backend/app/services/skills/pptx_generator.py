@@ -51,8 +51,10 @@ _SOURCE_EN_CLAIR_RE = re.compile(r"^(?P<titre>[^\n]*?\w[^\n]*?)\s*:\s*(?P<url>ht
 # 0.91 (personas du 07/12) : « Sources », « 7. Sources », « Sources et points
 # de vigilance » sont la diapositive des sources.
 _TITRE_SOURCES_RE = re.compile(r"^\s*(?:\d+\s*[.)]\s*)?sources?\b", re.IGNORECASE)
+# Quatrième vague (Karim, Mistral, 08/12) : « Diapositive 1 — Titre et contexte ».
 _TITRE_DE_COUVERTURE_RE = re.compile(
-    r"^\s*(?:page de )?(?:titre|couverture)(?: de la présentation)?\s*$", re.IGNORECASE
+    r"^\s*(?:page de )?(?:titre|couverture)(?: de la présentation)?"
+    r"(?:\s+et\s+(?P<reste>[^\W\d_][\w' -]{2,40}))?\s*$", re.IGNORECASE
 )
 _MOT_DE_TITRE_RE = re.compile(r"[^\W_]{3,}")
 _ENTREE_DE_SOURCE_RE = re.compile(
@@ -122,6 +124,86 @@ def _niveau_de_diese(ligne: str) -> int:
     return len(trouve.group(1)) if trouve else 0
 
 
+def _niveau_de_titre(ligne: str) -> int:
+    """Profondeur d'un titre lu : nombre de « # » ; 4 pour une ligne en gras
+    (un sous-titre, plus profond que tout « # ») ; 0 pour « Diapositive N — … »,
+    qui est toujours une diapositive et jamais un sous-titre."""
+    ligne = ligne.strip()
+    if _TITRE_NUMEROTE_RE.match(ligne):
+        return 0
+    niveau = _niveau_de_diese(ligne)
+    if niveau:
+        return niveau
+    trouve = _TITRE_GRAS_RE.match(ligne)
+    if trouve and not _PREFIXE_DIAPO_RE.match(trouve.group(1).strip()):
+        return 4
+    return 0
+
+
+def _plus_profond(ligne: str, niveau: int) -> bool:
+    """Le titre de cette ligne est-il un sous-titre d'un titre de ce niveau ?"""
+    lu = _niveau_de_titre(ligne)
+    return lu != 0 and lu > niveau
+
+
+def _avec_niveau(lots: list[dict[str, Any]], niveau: int | None) -> list[dict[str, Any]]:
+    for lot in lots:
+        lot["niveau"] = niveau
+    return lots
+
+
+def _ligne_de_sous_titre(point: str) -> bool:
+    """« **Trois messages** » : un sous-titre écrit dans le corps."""
+    return bool(re.fullmatch(r"\*\*[^*\n]+\*\*", point.strip()))
+
+
+def _rattacher_les_titres_de_partie(slides: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Quatrième vague (Karim, 08/12) : un titre de partie sans corps ne fait
+    plus une diapositive. Kimi écrivait sept parties (« 1. L'essentiel pour le
+    CODIR »…) suivies chacune d'une ou deux diapositives : 21 pour 8, dont 7
+    au titre seul. Mistral, « Calendrier indicatif 2026 et recommandations »
+    seul, puis deux diapositives. La partie reprend ce qui la suit : ses
+    sous-titres (plus profonds, ou sa « (suite) ») passent dans son corps, en
+    gras, avec leurs points ; sans sous-titre plus profond, la diapositive
+    suivante seule. La couverture (première diapositive) et les Sources ne
+    sont jamais une partie ; la hauteur coupe ensuite si besoin."""
+    resultat: list[dict[str, Any]] = []
+    i = 0
+    while i < len(slides):
+        partie = slides[i]
+        if (
+            i == 0
+            or partie["points"]
+            or i + 1 >= len(slides)
+            or _TITRE_SOURCES_RE.match(partie["title"])
+            or _TITRE_SOURCES_RE.match(slides[i + 1]["title"])
+        ):
+            resultat.append(partie)
+            i += 1
+            continue
+        niveau = partie.get("niveau")
+        enfants: list[dict[str, Any]] = []
+        j = i + 1
+        while j < len(slides) and not _TITRE_SOURCES_RE.match(slides[j]["title"]):
+            suivante = slides[j]
+            suite = suivante["title"] == _titre_de_suite(partie["title"])
+            lu = suivante.get("niveau")
+            if not suite and not (niveau is not None and lu and lu > niveau):
+                break
+            enfants.append(suivante)
+            j += 1
+        if not enfants:
+            enfants, j = [slides[i + 1]], i + 2
+        points: list[str] = []
+        for enfant in enfants:
+            if enfant["title"] != _titre_de_suite(partie["title"]):
+                points.append(f"**{enfant['title']}**")
+            points.extend(enfant["points"])
+        resultat.append({**partie, "points": points})
+        i = j
+    return resultat
+
+
 def _en_lots(titre: str, points: list[str]) -> list[dict[str, Any]]:
     """Une diapositive par titre, toutes ses puces (avant, `points[:6]` les
     jetait au-delà de six).
@@ -139,7 +221,32 @@ def _en_lots(titre: str, points: list[str]) -> list[dict[str, Any]]:
             if "](" not in p else p
             for p in points
         ]
+        points = [_adresse_nue_en_lien(p) for p in points]
     return [{"title": titre, "points": points}]
+
+
+# Quatrième vague (Camille, Kimi, 08/12) : « Aides à l'embauche… —
+# entreprendre.service-public.gouv.fr/vosdroits/F23556 », écrit sans
+# « https:// » : la diapositive Sources n'avait plus aucun lien cliquable.
+_ADRESSE_NUE_RE = re.compile(
+    r"(?:^|\s)(?:[\u2014\u2013:-]\s*)?((?:[a-z0-9-]+\.)+(?:gouv\.fr|fr|com|org|net|eu|io|info)(?:/[^\s)\]]*)?)\s*[.;]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _adresse_nue_en_lien(point: str) -> str:
+    """Une entrée de Sources qui porte une adresse sans « https:// » devient
+    un lien vers cette adresse ; l'entrée garde son texte. L'adresse doit
+    finir l'entrée (« titre — site.fr/page ») : une note qui cite un site au
+    milieu d'une phrase reste du texte, comme une entrée sans adresse
+    (« Légifrance »). Aucune adresse inventée."""
+    if "](" in point or "://" in point:
+        return point
+    trouve = _ADRESSE_NUE_RE.search(point)
+    if not trouve:
+        return point
+    texte = point.strip().replace("[", "(").replace("]", ")")
+    return f"[{texte}](https://{trouve.group(1).rstrip('.,;:')})"
 
 
 def _titre_de_suite(titre: str) -> str:
@@ -185,10 +292,22 @@ def _separer_titre(
         # Seconde vague (Camille, Mistral, 07/12) : « # Diapositive 1 — Titre »,
         # puis le titre en gras et trois lignes : quatre lignes dont l'une est
         # le titre. Le titre se retire avant de compter les lignes.
-        if _TITRE_DE_COUVERTURE_RE.match(premiere["title"]) and len([p for p in points if not (
-                {m.casefold() for m in _MOT_DE_TITRE_RE.findall(p)} <= mots_demandes and titre)]) <= 3:
-            points = [p for p in points if not (
-                {m.casefold() for m in _MOT_DE_TITRE_RE.findall(p)} <= mots_demandes and titre)]
+        couverture_lue = _TITRE_DE_COUVERTURE_RE.match(premiere["title"])
+        sans_le_titre = [p for p in points if not (
+            {m.casefold() for m in _MOT_DE_TITRE_RE.findall(_sans_italique(p))} <= mots_demandes and titre)]
+        # Quatrième vague (Karim, Mistral, 08/12) : « Titre et contexte », le
+        # titre en gras puis quatre lignes, sortait en couverture PLUS une
+        # diapositive 2 qui la répétait. Quatre lignes sans lien vont sur la
+        # couverture ; au-delà, la couverture garde le titre et la diapositive
+        # devient « Contexte », sans la ligne qui redit le titre.
+        if couverture_lue and couverture_lue.group("reste") and titre and (
+                len(sans_le_titre) > 4 or any("://" in p for p in sans_le_titre)):
+            reste = couverture_lue.group("reste").strip()
+            return _sans_seconde_couverture(
+                titre, None, [{**premiere, "title": reste[:1].upper() + reste[1:], "points": sans_le_titre},
+                              *slides[1:]])
+        if couverture_lue and len(sans_le_titre) <= 4:
+            points = sans_le_titre
             premiere = {**premiere, "title": titre or (points[0] if points else premiere["title"])}
             mots = mots_demandes or mots
             titre_contenu = True
@@ -254,6 +373,7 @@ _ECART_TRAIT_CORPS_IN = 0.4
 _TAILLES_DU_TITRE = ((36, 1), (30, 2), (26, 2), (22, 3))
 _TAILLES_DU_CORPS = (24, 22, 20, 18, 16)
 _TAILLE_MINIMUM_DU_CORPS = 14
+_TAILLES_DES_SOURCES = (13, 12)
 _INTERLIGNE_DU_TITRE = 1.4
 
 
@@ -364,8 +484,16 @@ def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
     hauteur_corps = _HAUTEUR_DIAPO_IN - _MARGE_BAS_IN - haut_corps
     # Seconde vague (Camille, 07/12) : neuf liens et une note tiennent à
     # 14 pt ; la diapositive des sources descend jusque-là avant de se couper.
-    tailles = (*_TAILLES_DU_CORPS, _TAILLE_MINIMUM_DU_CORPS) if _TITRE_SOURCES_RE.match(
+    # Quatrième vague (Camille, Mistral, 08/12) : treize liens et une note
+    # tenaient à 12 pt, ils sortaient coupés en « Sources (suite) ». Une liste
+    # de références se lit à 12 pt ; elle ne se coupe qu'au-delà.
+    tailles: tuple[int, ...] = (*_TAILLES_DU_CORPS, _TAILLE_MINIMUM_DU_CORPS, *_TAILLES_DES_SOURCES) if _TITRE_SOURCES_RE.match(
         slide_data["title"]) else _TAILLES_DU_CORPS
+    if tailles == _TAILLES_DU_CORPS and any(_ligne_de_sous_titre(p) for p in slide_data.get("points", [])[1:]):
+        # Quatrième vague (Karim, Kimi) : une partie qui regroupe ses
+        # sous-titres descend à 14 pt avant de se couper (trois « (suite) »
+        # de moins sur 7 parties, rien qui déborde à la planche).
+        tailles = (*_TAILLES_DU_CORPS, _TAILLE_MINIMUM_DU_CORPS)
     taille_corps = next(
         (
             taille for taille in tailles
@@ -390,6 +518,11 @@ def _tenir_dans_les_diapositives(slide_data: dict[str, Any]) -> list[dict[str, A
     if _geometrie(slide_data)["taille_corps"] is not None or len(points) < 2:
         return [slide_data]
     milieu = math.ceil(len(points) / 2)
+    # Quatrième vague : une partie qui regroupe ses sous-titres se coupe entre
+    # deux sous-titres, le plus près du milieu, jamais sous un sous-titre seul.
+    coupes = [rang for rang, point in enumerate(points) if rang and _ligne_de_sous_titre(point)]
+    if coupes:
+        milieu = min(coupes, key=lambda rang: abs(rang - milieu))
     return [
         *_tenir_dans_les_diapositives({**slide_data, "points": points[:milieu]}),
         *_tenir_dans_les_diapositives({
@@ -656,6 +789,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
             lines = block.split('\n')
             title = None
             niveau_du_titre = 0
+            # Quatrième vague (Karim, 08/12) : niveau du titre de partie dont
+            # les sous-titres s'écrivent dans le corps, None hors d'une partie.
+            niveau_de_partie: int | None = None
             points: list[str] = []
 
             for line in lines:
@@ -679,19 +815,33 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                     titre_lu is not None
                     and title
                     and not points
-                    and niveau_du_titre >= 2
-                    and _niveau_de_diese(line) > niveau_du_titre
+                    and (niveau_du_titre >= 2 or (niveau_du_titre == 1 and slides))
+                    and _plus_profond(line, niveau_du_titre)
                 ):
                     # Karim (Synthetic, 08/12) : « ## 6. Calendrier 2026 » puis
                     # « ### Séquence indicative… » donnait une diapositive au
                     # titre seul, sans corps. Le sous-titre ouvre le corps.
+                    # Quatrième vague (Karim, Kimi et Mistral) : la partie
+                    # s'écrit aussi en « # » (« # 1. L'essentiel », « # Diapositive 8 »),
+                    # et ses sous-titres suivants restent dans son corps. La
+                    # couverture (premier titre « # ») n'est pas concernée.
+                    points.append(f"**{titre_lu}**")
+                    niveau_de_partie = niveau_du_titre
+                elif (
+                    titre_lu is not None
+                    and niveau_de_partie is not None
+                    and _plus_profond(line, niveau_de_partie)
+                ):
                     points.append(f"**{titre_lu}**")
                 elif titre_lu is not None:
                     if title or points:
-                        slides.extend(_en_lots(self._titre_ou_suite(title, slides), points))
+                        slides.extend(_avec_niveau(
+                            _en_lots(self._titre_ou_suite(title, slides), points),
+                            niveau_du_titre if title else None))
                         points = []
                     title = titre_lu
-                    niveau_du_titre = _niveau_de_diese(line)
+                    niveau_du_titre = _niveau_de_titre(line)
+                    niveau_de_partie = None
                 # Points
                 elif line.startswith('- ') or line.startswith('* '):
                     points.append(line[2:].strip().removeprefix("> "))
@@ -703,8 +853,13 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
 
             if title or points:
                 # 0.91 : ni « Slide » ni puces jetées au-delà de six.
-                slides.extend(_en_lots(self._titre_ou_suite(title, slides), points))
+                slides.extend(_avec_niveau(
+                    _en_lots(self._titre_ou_suite(title, slides), points),
+                    niveau_du_titre if title else None))
 
+        slides = _rattacher_les_titres_de_partie(slides)
+        for slide in slides:
+            slide.pop("niveau", None)
         return self._ecraser_cycle_repete(self._retirer_cloture_du_modele(slides))
 
     @staticmethod
@@ -874,6 +1029,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
             p.font.color.rgb = SYNOPTIA_COLORS["text"]
             p.space_before = Pt(_espace_avant(taille))
             p.level = 0
+            if _ligne_de_sous_titre(point):
+                # Quatrième vague : le sous-titre d'une partie, en cyan.
+                for run in p.runs:
+                    run.font.color.rgb = SYNOPTIA_COLORS["accent_cyan"]
 
     def _set_background(self, slide, color: RGBColor) -> None:
         """Définit la couleur de fond d'une slide."""
