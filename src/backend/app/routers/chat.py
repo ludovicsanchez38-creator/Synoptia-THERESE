@@ -2093,8 +2093,10 @@ async def send_message(
     ]
     origines_historique = [memoriser_provenance(msg) for msg in history_rejouee]
     history = list(rfc_historique)
+    dernier_document = _dernier_recu_de_document(history_rejouee)
     for msg, origine in zip(history_rejouee, origines_historique, strict=True):
-        relu = LLMMessage(role=msg.role, content=_contenu_rejoue(msg), contient_documents=origine != "sans_document")
+        relu = LLMMessage(role=msg.role, content=_contenu_rejoue(msg, relire_contenu=msg is dernier_document),
+                          contient_documents=origine != "sans_document")
         # Fil 3 : texte fixe qui le remplace si le filtre le retire.
         setattr(relu, "trace_si_retire", _trace_si_retire(msg))  # noqa: B010
         history.append(relu)
@@ -6063,12 +6065,30 @@ def modele_lisible(message: Message) -> str | None:
     return modele
 
 
-def _contenu_rejoue(message: Message) -> str:
+def _dernier_recu_de_document(messages: list[Message]) -> Message | None:
+    """Le reçu du document créé le plus récemment dont le contenu est gardé.
+
+    0.90.2 (décision de Ludo du 08/12) : lui seul est relu avec son contenu.
+    `messages` est dans l'ordre du fil (le plus ancien d'abord).
+    """
+    from app.services.recu_du_document import a_un_contenu_garde
+
+    for message in reversed(messages):
+        if (message.role == "assistant" and message.model == MODELE_RECU_CONFIRME
+                and a_un_contenu_garde(message.extra_data)):
+            return message
+    return None
+
+
+def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
     """Ce que le modèle relit d'un message du fil.
 
     0.91 (lot phrases, banc Mistral) : un reçu relu comme une réponse
     rédigée s'imite (« Contact créé » écrit sans appel d'outil). Il est
     relu comme une trace du logiciel.
+
+    0.90.2 : `relire_contenu=False` pour le reçu d'un document plus ancien
+    que le dernier créé, relu sans son contenu, avec une mention courte.
     """
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME:
         # Lot reçu : le refus du contrôle d'un document est aussi un reçu.
@@ -6077,7 +6097,8 @@ def _contenu_rejoue(message: Message) -> str:
                     f"et le logiciel a refusé l'action. {message.content}]")
         from app.services.recu_du_document import contenu_relu
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
-                f"et l'action a été exécutée. {message.content}]{contenu_relu(message.extra_data)}")
+                f"et l'action a été exécutée. {message.content}]"
+                f"{contenu_relu(message.extra_data, relire=relire_contenu)}")
     # 0.91 (lot mistral-outil) : la prose d'un tour de carte (« en attente de
     # ta validation ») est relue sans l'appel d'outil qui a produit la carte.
     # Suivie du reçu, elle devenait un modèle à imiter : Mistral annonçait la
