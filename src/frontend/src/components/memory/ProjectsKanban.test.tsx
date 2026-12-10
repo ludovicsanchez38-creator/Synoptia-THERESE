@@ -32,13 +32,13 @@ const projects: Project[] = [
   makeProject({ id: 'p-gamma', name: 'Projet Gamma', status: 'on_hold' }),
 ];
 
-function renderKanban() {
+function renderKanban(projets = projects) {
   const onSelect = vi.fn();
   const onDelete = vi.fn();
   const onStatusChange = vi.fn().mockResolvedValue(undefined);
   render(
     <ProjectsKanban
-      projects={projects}
+      projects={projets}
       onSelect={onSelect}
       onDelete={onDelete}
       onStatusChange={onStatusChange}
@@ -46,6 +46,11 @@ function renderKanban() {
   );
   return { onSelect, onDelete, onStatusChange };
 }
+
+it('affiche les centimes du budget sur la carte du projet', () => {
+  renderKanban([makeProject({ id: 'p-budget', name: 'Projet entretien', status: 'active', budget: 6908.40 })]);
+  expect(screen.getByText(/^6\s908,40\s€$/)).toBeVisible();
+});
 
 /** Le wrapper sortable de la carte (élément portant role + tabIndex posés par useSortable). */
 function getSortableWrapper(projectName: string): HTMLElement {
