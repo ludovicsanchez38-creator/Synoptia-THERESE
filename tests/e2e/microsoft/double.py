@@ -58,7 +58,10 @@ async def autoriser(
             state, "Revenir dans THÉRÈSE", error="invalid_request",
             error_description=f"AADSTS50194: This app only supports its own organization. redirect_uri={RETOUR}",
         )
-    return HTMLResponse(f"<!doctype html><html lang='fr'><h1>Autorisation Microsoft de test</h1>{contenu}</html>")
+    return HTMLResponse(
+        "<!doctype html><html lang='fr'><head><meta charset='utf-8'></head><body>"
+        f"<h1>Autorisation Microsoft de test</h1>{contenu}</body></html>"
+    )
 
 
 @MICROSOFT.get("/{organisation}/v2.0/.well-known/openid-configuration")

@@ -35,6 +35,7 @@ import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
 interface PrototypeConversationDrawerProps {
   onClose: () => void;
   onOpenChat: () => void;
+  onNewConversation?: () => void;
   navigationLocked?: boolean;
   surface?: PrototypeConversationDrawerSurface;
 }
@@ -84,6 +85,7 @@ function apercuDuDernierMessage(conversation: { title?: string; messages?: Array
 export function PrototypeConversationDrawer({
   onClose,
   onOpenChat,
+  onNewConversation,
   navigationLocked = false,
   surface = 'history',
 }: PrototypeConversationDrawerProps) {
@@ -521,7 +523,7 @@ export function PrototypeConversationDrawer({
           variant="primary"
           size="md"
           type="button"
-          onClick={startConversation}
+          onClick={onNewConversation ?? startConversation}
           className="w-full gap-2"
         >
           <Plus className="h-[18px] w-[18px]" />

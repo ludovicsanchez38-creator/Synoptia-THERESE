@@ -118,6 +118,9 @@ test('garde la saisie quand Microsoft affiche AADSTS50194 sans renvoyer le formu
 });
 
 test('connecte le courrier et l’agenda de l’organisation du premier coup', async ({ page }, info) => {
+  const accueil = page.getByTestId('today-dashboard-card');
+  const messagerieAbsente = accueil.getByText('Messagerie non branchée');
+  await expect(messagerieAbsente).toBeVisible();
   await preparerConnexion(page, { organisation: ORGANISATION, info });
   await ouvrirMicrosoft(page, 'Accepter');
   const dialogue = assistant(page);
@@ -130,5 +133,7 @@ test('connecte le courrier et l’agenda de l’organisation du premier coup', a
   await page.screenshot({ path: info.outputPath('courrier.png') });
   await page.keyboard.press('Control+Shift+C');
   await expect(page.getByTestId('calendar-panel').getByRole('option', { name: 'Agenda de Camille' })).toBeAttached();
+  await expect(accueil).toBeVisible();
+  await expect(messagerieAbsente).toBeHidden();
   await page.screenshot({ path: info.outputPath('agenda.png') });
 });

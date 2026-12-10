@@ -4381,6 +4381,10 @@ async def _do_stream_response(
                 "Réponse vide après %d outil(s) : repli sur le résultat réel (BUG-124)",
                 len(tool_outcomes),
             )
+        elif reponse_complete and not skill_id and not pending_confirmations and not full_content.strip():
+            fallback = "Le modèle n’a pas rédigé de réponse. Tu peux renvoyer ta demande."
+            full_content = ""
+        if fallback:
             full_content += fallback
             fallback_chunk = StreamChunk(
                 type="text", content=fallback, conversation_id=conversation_id
