@@ -88,10 +88,39 @@ describe('BUG-129 - activation = intention explicite', () => {
 
     render(<VoiceLocalSection />);
 
-    expect(await screen.findByRole('combobox', { name: 'Modèle de dictée' })).toHaveValue('turbo');
-    expect(screen.getByText(/1700 Mo de mémoire.*6 s pour 10 s de dictée, modèle déjà chargé/)).toBeInTheDocument();
+    expect(await screen.findByRole('radio', { name: 'Turbo' })).toBeChecked();
+    expect(screen.getByText(/1700 Mo de mémoire/)).toBeInTheDocument();
+    expect(screen.getByText('6 s pour 10 s · 1600 Mo')).toBeVisible();
+    expect(screen.getByText(/modèle déjà chargé/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Activer la voix locale' }));
     await waitFor(() => expect(mockedSetup).toHaveBeenCalledWith('turbo'));
+  });
+
+  it('montre ensemble Turbo, Parakeet et Whisper avec leurs repères mesurés', async () => {
+    mockedStatus.mockResolvedValue({
+      ...notReadyStatus(), default_whisper_model: 'turbo',
+      whisper_models: {
+        turbo: { size_mb: 1600, label: 'Turbo', seconds: '6', wer_pct: '6,5' },
+        parakeet: { size_mb: 642, label: 'Parakeet', seconds: '0,4', wer_pct: '8,0' },
+        base: { size_mb: 142, label: 'Whisper Base', seconds: '0,7', wer_pct: '27,8' },
+        tiny: { size_mb: 75, label: 'Whisper Tiny' },
+        small: { size_mb: 464, label: 'Whisper Small' },
+      },
+    });
+
+    render(<VoiceLocalSection />);
+
+    expect(await screen.findByRole('radio', { name: 'Turbo' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Parakeet' })).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Whisper Base' })).toBeVisible();
+    expect(screen.getByText('6,5 % d’erreurs · 6 s pour 10 s · 1600 Mo')).toBeVisible();
+    expect(screen.getByText('8,0 % d’erreurs · 0,4 s pour 10 s · 642 Mo')).toBeVisible();
+    expect(screen.getByText('27,8 % d’erreurs · 0,7 s pour 10 s · 142 Mo')).toBeVisible();
+
+    const autres = screen.getByText('Autres modèles Whisper');
+    autres.closest('details')!.open = true;
+    expect(screen.getByRole('radio', { name: 'Whisper Tiny' })).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Whisper Small' })).toBeVisible();
   });
 
   it('laisse choisir Parakeet après installation, en gardant la préférence micro', async () => {
@@ -106,9 +135,8 @@ describe('BUG-129 - activation = intention explicite', () => {
 
     render(<VoiceLocalSection />);
 
-    const choix = await screen.findByRole('combobox', { name: 'Modèle de dictée' });
-    expect(choix).toHaveValue('base');
-    fireEvent.change(choix, { target: { value: 'parakeet' } });
+    expect(await screen.findByRole('radio', { name: 'Base' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'Parakeet' }));
     fireEvent.click(screen.getByRole('button', { name: 'Utiliser ce modèle' }));
     await waitFor(() => expect(mockedSetup).toHaveBeenCalledWith('parakeet'));
     expect(getVoiceLocalPreference()).toBe(false);

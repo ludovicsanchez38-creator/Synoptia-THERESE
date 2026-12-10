@@ -6,7 +6,7 @@
  * puis plus aucun audio ne quitte la machine.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Mic } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import {
@@ -20,7 +20,10 @@ import {
 import { Spinner } from '../ui/Spinner';
 import { VoiceContactNames } from './VoiceContactNames';
 
+const AUTRES_MODELES_WHISPER = new Set(['tiny', 'small']);
+
 export function VoiceLocalSection() {
+  const groupeModeles = useId();
   const [status, setStatus] = useState<VoiceLocalStatus | null>(null);
   // B-518 : un statut illisible se dit, au lieu d'un rendu null muet.
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -117,6 +120,40 @@ export function VoiceLocalSection() {
   const noDownload = modelDownloaded && (!status.tts_available || status.tts_voice_downloaded);
   const downloadMb = (modelDownloaded ? 0 : (modelInfo?.size_mb ?? 0))
     + (status.tts_available && !status.tts_voice_downloaded ? 65 : 0);
+  const modeles = Object.entries(status.whisper_models);
+  const principaux = modeles.filter(([nom]) => !AUTRES_MODELES_WHISPER.has(nom));
+  const autres = modeles.filter(([nom]) => AUTRES_MODELES_WHISPER.has(nom));
+  const disponibilite = status.models_available;
+
+  function choixModele([nom, info]: (typeof modeles)[number]) {
+    const id = `${groupeModeles}-${nom}`;
+    const indisponible = disponibilite?.[nom] === false;
+    const mesures = [
+      info.wer_pct && `${info.wer_pct} % d’erreurs`,
+      info.seconds && `${info.seconds} s pour 10 s`,
+      `${info.size_mb} Mo`,
+    ].filter(Boolean).join(' · ');
+
+    return (
+      <label key={nom} className="flex items-start gap-2 rounded-md border border-border p-2 text-sm text-text">
+        <input
+          type="radio"
+          name={groupeModeles}
+          value={nom}
+          checked={selectedModel === nom}
+          disabled={indisponible}
+          onChange={() => setModel(nom)}
+          aria-labelledby={`${id}-nom`}
+          aria-describedby={`${id}-mesures`}
+          className="mt-1 h-4 w-4 shrink-0 accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        />
+        <span>
+          <span id={`${id}-nom`}>{info.label}{indisponible ? ' (indisponible)' : ''}</span>
+          <span id={`${id}-mesures`} className="block text-xs text-text-muted">{mesures}</span>
+        </span>
+      </label>
+    );
+  }
 
   return (
     <section className="rounded-md border border-border/50 p-4">
@@ -170,28 +207,28 @@ export function VoiceLocalSection() {
               </div>
             </>
           )}
-          <div className="flex flex-wrap items-center gap-3 mt-3">
-            <label htmlFor="voice-local-model" className="text-xs text-text-muted">
-              Modèle de dictée
-            </label>
-            <select
-              id="voice-local-model"
-              value={selectedModel}
-              onChange={(e) => setModel(e.target.value)}
-              className="px-3 py-1.5 bg-background/60 border border-border/50 rounded-md text-sm text-text focus:outline-none focus:ring-2 focus:ring-ring/50"
-            >
-              {Object.entries(status.whisper_models).map(([key, info]) => (
-                <option key={key} value={key} disabled={status.models_available?.[key] === false}>
-                  {info.label}{status.models_available?.[key] === false ? ' (indisponible)' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
+          <fieldset className="min-w-0 mt-3">
+            <legend className="mb-2 text-sm font-medium text-text">Modèle de dictée</legend>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2">
+              {principaux.map(choixModele)}
+            </div>
+            <p className="mt-2 text-xs text-text-muted">
+              Le taux d’erreurs est mesuré sur environ 14 min d’audio. Le délai mesure le calcul
+              d’un modèle déjà chargé sous Linux à quatre fils.
+            </p>
+            {autres.length > 0 && (
+              <details className="mt-2" open={AUTRES_MODELES_WHISPER.has(selectedModel)}>
+                <summary className="cursor-pointer text-xs text-text-muted">Autres modèles Whisper</summary>
+                <div className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2">
+                  {autres.map(choixModele)}
+                </div>
+              </details>
+            )}
+          </fieldset>
           {modelInfo && (
             <p className="text-xs text-text-muted mt-2">
               {downloadMb > 0 ? `Environ ${downloadMb} Mo à télécharger.` : 'Déjà téléchargé.'}
               {modelInfo.ram_mb && ` Environ ${modelInfo.ram_mb} Mo de mémoire pour le modèle.`}
-              {modelInfo.seconds && ` Environ ${modelInfo.seconds} s pour 10 s de dictée, modèle déjà chargé (mesuré sous Linux à quatre fils).`}
             </p>
           )}
           {selectedModel === 'parakeet' && (

@@ -30,14 +30,14 @@ logger = logging.getLogger(__name__)
 
 # Mesures sur CPU à quatre fils, hors application et système.
 WHISPER_MODELS: dict[str, dict[str, int | str]] = {
-    "turbo": {"size_mb": 1600, "ram_mb": 1700, "label": "Turbo (recommandé pour la précision)", "seconds": "6"},
-    "tiny": {"size_mb": 75, "ram_mb": 1024, "label": "Tiny (le plus léger)"},
-    "base": {"size_mb": 142, "ram_mb": 760, "label": "Base", "seconds": "0,7"},
-    "small": {"size_mb": 464, "ram_mb": 970, "label": "Small", "seconds": "1,8"},
+    "turbo": {"size_mb": 1600, "ram_mb": 1700, "label": "Turbo (par défaut, le plus précis)", "seconds": "6", "wer_pct": "6,5"},
+    "tiny": {"size_mb": 75, "ram_mb": 1024, "label": "Whisper Tiny"},
+    "base": {"size_mb": 142, "ram_mb": 760, "label": "Whisper Base (modèle précédent)", "seconds": "0,7", "wer_pct": "27,8"},
+    "small": {"size_mb": 464, "ram_mb": 970, "label": "Whisper Small", "seconds": "1,8", "wer_pct": "14,1"},
 }
 STT_MODELS = {
     **WHISPER_MODELS,
-    "parakeet": {"size_mb": 642, "ram_mb": 2840, "label": "Parakeet (le plus rapide mesuré)", "seconds": "0,4"},
+    "parakeet": {"size_mb": 642, "ram_mb": 2840, "label": "Parakeet (le plus rapide mesuré)", "seconds": "0,4", "wer_pct": "8,0"},
 }
 _WHISPER_REPOS = {
     "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
