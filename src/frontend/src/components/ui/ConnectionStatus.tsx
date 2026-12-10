@@ -1,4 +1,4 @@
-import { Cpu, PowerOff, Loader, Clock } from '../../lib/icones';
+import { CpuTrait, PowerOff, Loader, Clock } from '../../lib/icones';
 import { useStatusStore } from '../../stores/statusStore';
 import { cn } from '../../lib/utils';
 
@@ -19,7 +19,7 @@ export function ConnectionStatus() {
 
   const stateConfig = {
     connected: {
-      icon: Cpu,
+      icon: CpuTrait,
       color: 'text-success',
       bgColor: 'bg-success/10',
       label: 'Moteur actif',
@@ -65,6 +65,7 @@ export function ConnectionStatus() {
       )}
     >
       <Icon
+        aria-hidden="true"
         className={cn(
           'w-3.5 h-3.5 shrink-0',
           config.color,

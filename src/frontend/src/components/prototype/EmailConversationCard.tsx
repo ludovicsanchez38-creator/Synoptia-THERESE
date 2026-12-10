@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
-  Sparkles,
+  FileEdit,
 } from '../../lib/icones';
 import type { EmailMessage, SendEmailRequest } from '../../services/api/email';
 import {
@@ -467,7 +467,7 @@ export function EmailMessageCanvas({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 id="email-draft-title" className="flex items-center gap-2 text-sm font-bold text-text">
-                  {!nouvelleRedaction && <Sparkles className="h-4 w-4 text-domaine-prospects" />}
+                  {!nouvelleRedaction && <FileEdit className="h-4 w-4 text-domaine-prospects" />}
                   {nouvelleRedaction ? 'Ton message' : 'Brouillon de réponse'}
                 </h3>
                 <p className="mt-1 text-xs text-text-muted">Modifiable avant toute sauvegarde.</p>
@@ -606,7 +606,7 @@ export function EmailMessageCanvas({
                 disabled={generating || dictéeEnCours}
                 className="inline-flex items-center gap-1.5 rounded-md border border-domaine-prospects bg-surface px-3 py-2 text-sm font-semibold text-domaine-prospects disabled:opacity-60"
               >
-                {generating ? <Spinner taille="ligne" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {generating ? <Spinner taille="ligne" /> : <FileEdit className="h-3.5 w-3.5" />}
                 {generating ? 'Génération…' : 'Générer une proposition'}
               </button>
               )}

@@ -20,8 +20,10 @@ import {
   ChevronRight,
   FileText,
   Folder,
+  FolderPlus,
   HardDrive,
   Brain,
+  Keyboard,
   LayoutGrid,
   Mail,
   ListChecks,
@@ -855,8 +857,6 @@ function CommandPalette({
               >
                 {capability.id === 'decision-board' ? (
                   <CharacterPortrait index={1} className="h-8 w-8 rounded-sm" />
-                ) : capability.id === 'agents' ? (
-                  <CharacterPortrait index={6} className="h-8 w-8 rounded-sm" />
                 ) : (
                   <span className="grid h-8 w-8 place-items-center rounded-sm bg-domaine-prospects-tint text-domaine-prospects">
                     <Icon className="h-4 w-4" />
@@ -884,7 +884,7 @@ function CommandPalette({
               {visibleActions.map((action, actionIndex) => {
                 const optionIndex = scenarioCount + nbDonnees + visibleCapabilities.length + actionIndex;
                 return <button key={action.id} id={`prototype-command-option-${optionIndex}`} role="option" aria-selected={activeOption === optionIndex} tabIndex={-1} type="button" onMouseEnter={() => setActiveOption(optionIndex)} onClick={() => choisir(() => onAction(action.id))} className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left hover:bg-bg">
-                  <span className="grid h-8 w-8 place-items-center rounded-sm bg-accent-tint text-accent"><Sparkles className="h-4 w-4" /></span>
+                  <span className="grid h-8 w-8 place-items-center rounded-sm bg-accent-tint text-accent"><Keyboard className="h-4 w-4" /></span>
                   <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-text">{action.label}</span><span className="block truncate text-xs text-text-muted">{action.description}</span></span>
                   {/* B-229 : le registre stocke la lettre SEULE ('I', '⇧C', ','),
                       qui ne déclenche rien sans modificateur (useKeyboardShortcuts
@@ -2849,7 +2849,7 @@ export function ConversationCanvasPrototype() {
                         }}
                         className="mt-3 inline-flex items-center gap-2 rounded-md border border-accent-cyan/40 bg-accent-tint px-3 py-2 text-left text-sm font-semibold text-accent-cyan-ink hover:border-accent-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <Folder aria-hidden="true" className="h-4 w-4 shrink-0" />
+                        <FolderPlus aria-hidden="true" className="h-4 w-4 shrink-0" />
                         Créer un dossier sur le Bureau
                       </button>
                       <p data-testid="accueil-jour" className="mt-3 text-xs font-medium text-text-muted">{ligneDuJour(todayResource.data ?? null, heureDuBrief)}</p>
