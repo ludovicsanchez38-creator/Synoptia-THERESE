@@ -341,16 +341,16 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
   const contenu = texteDuClasseur || String(confirmation.arguments.content ?? '');
   const apercu = contenu.length > 280 ? `${contenu.slice(0, 280)}…` : contenu;
   return (
-    <dl className="mb-3 space-y-1 text-xs text-text-muted">
+    <dl className="space-y-1 text-xs text-text-muted">
       {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}
       <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
       {apercu && (texteDuClasseur ? (
         <Detail label="Contenu">{apercu}</Detail>
       ) : (
         <div>
-          <dt>Contenu :</dt>
-          <dd className="mt-1 overflow-x-auto text-text">
-            <CompactMarkdown className="whitespace-pre-line" liensActifs={false}>{apercu}</CompactMarkdown>
+          <dt className="sr-only">Contenu :</dt>
+          <dd className="overflow-x-auto text-text">
+            <CompactMarkdown className="whitespace-pre-line [&_h3]:mb-1" liensActifs={false}>{apercu}</CompactMarkdown>
           </dd>
         </div>
       ))}
@@ -529,20 +529,44 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
     );
   }
 
+  const choix = (
+    <div className="flex shrink-0 gap-2">
+      {/* Le déclencheur du sélecteur garde le focus si l’utilisateur annule. */}
+      <Button
+        variant="primary"
+        size="sm"
+        onClick={(event) => void handle(true, event.currentTarget)}
+        disabled={busy !== null && !choixEnCours}
+        aria-disabled={choixEnCours || undefined}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+      >
+        {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
+        {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={() => void handle(false)} disabled={busy !== null}>
+        <X className="mr-1 h-4 w-4" />
+        Annuler
+      </Button>
+    </div>
+  );
+
   return (
     <div className="rounded-md border border-accent-cyan/30 bg-surface p-3" data-testid="tool-confirmation">
-      <div className="mb-2 flex items-center gap-2 text-accent-cyan-ink">
-        {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
-        <Titre
-          id={creerDossier ? `titre-confirmation-${confirmation.confirmation_id}` : undefined}
-          tabIndex={creerDossier ? -1 : undefined}
-          aria-describedby={idChemin}
-          // h2 pour le focus du second accord (j89-bureau-006), mais la police des titres de
-          // globals.css colle les mots dans la WebView Linux : le titre garde celle du texte (j89-opus-001).
-          className="text-sm font-medium text-text [font-family:var(--font-family-sans)] tracking-normal"
-        >
-          {gesteLocal ? titreDossier : title}
-        </Titre>
+      <div className={isDocument ? 'mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1' : 'mb-2'}>
+        <div className="flex items-center gap-2 text-accent-cyan-ink">
+          {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
+          <Titre
+            id={creerDossier ? `titre-confirmation-${confirmation.confirmation_id}` : undefined}
+            tabIndex={creerDossier ? -1 : undefined}
+            aria-describedby={idChemin}
+            // h2 pour le focus du second accord (j89-bureau-006), mais la police des titres de
+            // globals.css colle les mots dans la WebView Linux : le titre garde celle du texte (j89-opus-001).
+            className="text-sm font-medium text-text [font-family:var(--font-family-sans)] tracking-normal"
+          >
+            {gesteLocal ? titreDossier : title}
+          </Titre>
+        </div>
+        {isDocument && choix}
       </div>
       {gesteLocal ? (
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
@@ -552,24 +576,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           </Detail>
         </dl>
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
-      <div className="flex gap-2">
-        {/* Le déclencheur du sélecteur garde le focus si l’utilisateur annule. */}
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={(event) => void handle(true, event.currentTarget)}
-          disabled={busy !== null && !choixEnCours}
-          aria-disabled={choixEnCours || undefined}
-          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-        >
-          {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
-          {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => void handle(false)} disabled={busy !== null}>
-          <X className="mr-1 h-4 w-4" />
-          Annuler
-        </Button>
-      </div>
+      {!isDocument && choix}
     </div>
   );
 }
