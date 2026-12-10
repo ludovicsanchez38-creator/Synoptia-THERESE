@@ -3970,6 +3970,7 @@ async def _do_stream_response(
         "estimated": False,
         "appels": [],
     }
+    usage_deja_enregistre = False
     # BUG-124 : résultats réels des outils exécutés (tous tours confondus). Filet
     # quand un modèle faible enchaîne des outils sans jamais produire de texte :
     # on remonte alors le résultat plutôt qu'une réponse vide et muette.
@@ -4132,6 +4133,7 @@ async def _do_stream_response(
                                         output_tokens=sortie,
                                         appels=appels_refus,
                                     )
+                                    usage_deja_enregistre = True
                             except json.JSONDecodeError:
                                 pass
                         yield continued_event
@@ -4203,6 +4205,19 @@ async def _do_stream_response(
         # (fournisseur bloqué, revue jalon F4) - la garde d'écriture plus bas
         # n'est jamais atteinte. Le texte déjà produit survit ici ; aucun
         # effet (skill, outil) n'est lancé.
+        # L'appel interrompu peut manquer de relevé. Les appels terminés qui
+        # ont livré le leur comptent, sauf si un refus de budget les a comptés.
+        if usage_totals["appels"] and not usage_deja_enregistre:
+            fournisseur, modele = _attribution(llm_service)
+            get_token_tracker().record_usage(
+                conversation_id=conversation_id,
+                model=modele,
+                provider=fournisseur,
+                input_tokens=usage_totals["input_tokens"],
+                output_tokens=usage_totals["output_tokens"],
+                appels=usage_totals["appels"],
+            )
+            stream_metrics.record_output_tokens(int(usage_totals["output_tokens"]))
         await _persister_message_partiel(conversation_id, _texte_partiel(), llm_service, marque_reponse(context))
         raise
     except Exception as e:
