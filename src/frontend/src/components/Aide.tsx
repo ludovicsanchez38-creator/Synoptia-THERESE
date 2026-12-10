@@ -64,8 +64,8 @@ export function Aide({ compact = false }: { compact?: boolean }) {
   }
 
   return <>
-    <Button variant="ghost" size={compact ? 'icon' : 'sm'} aria-label="Aide" title="Aide" onClick={() => setVisible(true)}>
-      <CircleHelp className="h-[18px] w-[18px]" />{!compact && <span>Aide</span>}
+    <Button variant="ghost" size={compact ? 'icon' : 'sm'} className="gap-1.5" aria-label="Aide" title="Aide" onClick={() => setVisible(true)}>
+      <CircleHelp className="h-[18px] w-[18px]" aria-hidden="true" />{!compact && <span>Aide</span>}
     </Button>
     <DialogShell open={visible} onClose={fermer} ariaLabel="Aide" className={`w-full ${guideVisible ? 'max-w-3xl' : 'max-w-lg'} rounded-md border border-border bg-surface p-6 space-y-4`}>
       <h2 className="text-xl font-semibold text-text">Aide</h2>
