@@ -15,6 +15,17 @@ const components: Components = {
   h3: ({ children }) => <h3 className="mb-2 mt-3 text-sm font-bold first:mt-0">{children}</h3>,
   strong: ({ children }) => <strong className="font-semibold text-text">{children}</strong>,
   em: ({ children }) => <em className="italic">{children}</em>,
+  table: ({ children }) => (
+    <div className="my-2 max-w-full overflow-x-auto">
+      <table className="w-full border-collapse text-left">{children}</table>
+    </div>
+  ),
+  th: ({ children, style }) => (
+    <th scope="col" style={style} className="border border-border bg-surface-2 px-2 py-1 font-semibold">{children}</th>
+  ),
+  td: ({ children, style }) => (
+    <td style={style} className="border border-border px-2 py-1 align-top">{children}</td>
+  ),
   blockquote: ({ children }) => (
     <blockquote className="my-2 border-l-2 border-border pl-3 text-text-muted">
       {children}
