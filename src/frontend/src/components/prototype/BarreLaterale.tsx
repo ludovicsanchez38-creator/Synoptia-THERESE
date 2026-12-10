@@ -60,6 +60,7 @@ import { Z_LAYER } from '../../styles/z-layers';
 import { isMacPlatform } from '../../lib/platform';
 import { classeDeLaBarre, raccourciDeLaBarre } from './surfacesDeLaCoque';
 import { PoigneeDeLaBarre } from './PoigneeDuVolet';
+import { IndiceDeDefilement } from './IndiceDeDefilement';
 import { rubriquesDeplieesAuLancement } from '../../lib/rubriquesAuPremierLancement';
 
 export interface EntreeDeBarre {
@@ -486,6 +487,7 @@ export function BarreLaterale({
   // Une icône à lui : celle de Projets aurait fait croire à deux Projets.
   const iconeRubriques = <Layers className={ICONE_DE_BARRE} />;
   const [rubriquesOuvertesAuLancement] = useState(rubriquesDeplieesAuLancement);
+  const rubriquesEtFilsRef = useRef<HTMLDivElement>(null);
 
   const libelleProfil = bas.etatDuProfil === 'loading'
     ? 'Chargement du profil…'
@@ -520,46 +522,51 @@ export function BarreLaterale({
       </div>
 
       {/* Le milieu défile quand la fenêtre est basse ; le haut et le bas restent. */}
-      <div className={`mt-2 flex min-h-0 w-full flex-1 flex-col gap-0.5 overflow-y-auto border-t border-border pt-2 ${repliee ? 'items-center' : ''}`}>
-        {/* Q10 de Ludo (05/12) : les rubriques sont repliées par défaut, comme Outils. */}
-        {/* Q6 des personas (05/12) : dépliées au premier lancement seulement. */}
-        <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} ouvertParDefaut={rubriquesOuvertesAuLancement} />
-        <Groupe id="outils" libelle="Outils" icone={<Wrench className={ICONE_DE_BARRE} />} entrees={outils} repliee={repliee} />
+      <div className="relative mt-2 flex min-h-0 w-full flex-1 border-t border-border">
+        <div ref={rubriquesEtFilsRef} className="min-h-0 w-full overflow-y-auto">
+          <div className={`flex flex-col gap-0.5 pt-2 ${repliee ? 'items-center' : ''}`}>
+            {/* Q10 de Ludo (05/12) : les rubriques sont repliées par défaut, comme Outils. */}
+            {/* Q6 des personas (05/12) : dépliées au premier lancement seulement. */}
+            <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} ouvertParDefaut={rubriquesOuvertesAuLancement} />
+            <Groupe id="outils" libelle="Outils" icone={<Wrench className={ICONE_DE_BARRE} />} entrees={outils} repliee={repliee} />
 
-        {repliee ? (
-          <div className="mt-2 flex flex-col items-center gap-0.5 border-t border-border pt-2">
-            <Ligne entree={{ entree: 'conversations.toggle', libelle: 'Conversations', icone: <History className={ICONE_DE_BARRE} />, onClick: onToutesLesConversations }} repliee />
+            {repliee ? (
+              <div className="mt-2 flex flex-col items-center gap-0.5 border-t border-border pt-2">
+                <Ligne entree={{ entree: 'conversations.toggle', libelle: 'Conversations', icone: <History className={ICONE_DE_BARRE} />, onClick: onToutesLesConversations }} repliee />
+              </div>
+            ) : (
+              <section aria-labelledby="barre-recents" className="mt-2 flex flex-col border-t border-border pt-2">
+                <div className="mb-1 flex items-center justify-between px-2.5">
+                  <span id="barre-recents" className="text-xs font-semibold uppercase tracking-[0.06em] text-text-muted">Récents</span>
+                  <button
+                    type="button"
+                    onClick={onToutesLesConversations}
+                    data-entree="conversations.toggle"
+                    aria-label="Tout voir les conversations"
+                    title="Toutes les conversations : rechercher, filtrer par projet"
+                    className="rounded-sm px-1.5 py-0.5 text-sm font-semibold text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    Tout voir
+                  </button>
+                </div>
+                {erreur && <p role="alert" className="mx-1 mb-1 rounded-sm bg-[var(--color-error-tint)] px-2 py-1 text-xs text-error">{erreur}</p>}
+                <ul aria-labelledby="barre-recents" className="flex flex-col">
+                  {fils.length === 0 && <li className="px-2.5 py-1.5 text-sm text-text-muted">Aucune conversation pour l’instant.</li>}
+                  {fils.map((c) => (
+                    <FilDeLaBarre
+                      key={c.id}
+                      conversation={c}
+                      actif={conversationOuverte && courante === c.id}
+                      onOuvrir={() => onOuvrirConversation(c.id)}
+                      onErreur={setErreur}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
-        ) : (
-          <section aria-labelledby="barre-recents" className="mt-2 flex flex-col border-t border-border pt-2">
-            <div className="mb-1 flex items-center justify-between px-2.5">
-              <span id="barre-recents" className="text-xs font-semibold uppercase tracking-[0.06em] text-text-muted">Récents</span>
-              <button
-                type="button"
-                onClick={onToutesLesConversations}
-                data-entree="conversations.toggle"
-                aria-label="Tout voir les conversations"
-                title="Toutes les conversations : rechercher, filtrer par projet"
-                className="rounded-sm px-1.5 py-0.5 text-sm font-semibold text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                Tout voir
-              </button>
-            </div>
-            {erreur && <p role="alert" className="mx-1 mb-1 rounded-sm bg-[var(--color-error-tint)] px-2 py-1 text-xs text-error">{erreur}</p>}
-            <ul aria-labelledby="barre-recents" className="flex flex-col">
-              {fils.length === 0 && <li className="px-2.5 py-1.5 text-sm text-text-muted">Aucune conversation pour l’instant.</li>}
-              {fils.map((c) => (
-                <FilDeLaBarre
-                  key={c.id}
-                  conversation={c}
-                  actif={conversationOuverte && courante === c.id}
-                  onOuvrir={() => onOuvrirConversation(c.id)}
-                  onErreur={setErreur}
-                />
-              ))}
-            </ul>
-          </section>
-        )}
+        </div>
+        {!repliee && <IndiceDeDefilement cible={rubriquesEtFilsRef} variante="fondu" />}
       </div>
 
       <div className={`mt-1 flex w-full flex-col gap-0.5 border-t border-border pt-2 ${repliee ? 'items-center' : ''}`}>

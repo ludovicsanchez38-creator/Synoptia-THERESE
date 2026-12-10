@@ -204,7 +204,7 @@ export function BoardHistoryCard({
        coins arrondis du bas. */
     <Carte
       as="section"
-      className="overflow-hidden"
+      className="@container overflow-hidden"
       aria-labelledby={idTitre}
       data-testid="board-history-card"
     >
@@ -293,6 +293,7 @@ export function BoardHistoryCard({
               titre={decision.question}
               detail={decision.recommendation}
               coupe
+              className="@max-[34rem]:grid-cols-[2rem_minmax(0,1fr)] @max-[34rem]:gap-y-1 @max-[34rem]:[&>div:last-child]:col-start-2 @max-[34rem]:[&>div:last-child]:flex-wrap @max-[34rem]:[&_.truncate]:line-clamp-2 @max-[34rem]:[&_.truncate]:whitespace-normal @max-[34rem]:[&_.truncate]:text-clip"
               droite={
                 <>
                   <span className="text-sm text-text-muted">

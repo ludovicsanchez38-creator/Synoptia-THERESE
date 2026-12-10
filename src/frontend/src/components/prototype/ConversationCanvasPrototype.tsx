@@ -2541,7 +2541,7 @@ export function ConversationCanvasPrototype() {
     const Icone = capacite.icon;
     return [{
       entree: id,
-      libelle: capacite.title,
+      libelle: id === 'office' ? 'Documents Office' : capacite.title,
       icone: icone ?? <Icone className={ICONE_DE_BARRE} />,
       onClick: () => chooseCapability(capacite, document.querySelector<HTMLButtonElement>(`[data-entree="${id}"]`)),
     }];
