@@ -14,12 +14,17 @@ partir vers le fournisseur du tour (même accord que `read_file`).
 """
 import json
 
+import httpx
 import pytest
 from app.config import settings
 from app.models.entities import FileMetadata
-from app.services import memory_tools
+from app.routers import chat, files
+from app.services import indexation, memory_tools, qdrant
+from app.services.llm import LLMService
 from app.services.memory_tools import execute_memory_tool
 from app.services.providers.base import LLMConfig, LLMProvider
+from app.services.providers.base import Message as LLMMessage
+from app.services.providers.ollama import OllamaProvider
 from app.services.qdrant import QdrantService
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
@@ -80,6 +85,80 @@ VEILLE = [
     "VEILLE SUBVENTIONS - relevé automatique. Appel à projets régional Occitanie.",
     "Le dossier concerne la modernisation des bâtiments et l'irrigation économe.",
 ]
+
+
+def test_une_recherche_par_emplacement_ne_change_pas_de_sujet():
+    messages = [LLMMessage(role="user", content="trouve le fichier sur le Bureau")]
+    assert chat._sujet_de_recherche_fichier(messages) == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("requete_outil", "autre_projet"), [
+    ("DRAC", False),
+    ("Direction régionale des affaires culturelles", False),
+    ("Direction régionale des affaires culturelles", True),
+], ids=["sigle", "sigle-developpe", "sigle-developpe-avec-autre-projet"])
+async def test_le_fil_retrouve_drac_meme_si_ollama_developpe_le_sigle(
+    client, db_session, index, monkeypatch, tmp_path, requete_outil, autre_projet,
+):
+    monkeypatch.setattr(qdrant, "embed_texts", lambda textes: [[1.0] for _ in textes])
+    monkeypatch.setattr(indexation, "get_qdrant_service", lambda: index)
+    chemin = tmp_path / "veille-subventions.txt"
+    source = "La DRAC fixe le calendrier de dépôt. " * 40
+    chemin.write_text(source, encoding="utf-8")
+    fichier = await files.index_payload(path=str(chemin))
+    assert fichier.chunk_count > 0
+    if autre_projet:
+        await _fichier(db_session, index, nom="hors-perimetre.txt", textes=[source],
+                       scope="project", scope_id="p-prive")
+    question = "trouve le fichier qui parle de DRAC"
+    for query in ("DRAC", question):
+        resultat = await _chercher(db_session, query, scope="global")
+        trouve, = resultat["documents"]
+        assert (trouve["id"], trouve["trouve_dans"]) == (fichier.id, "contenu")
+
+    consultations = []
+
+    def repondre(requete):
+        if requete.url.path == "/api/show":
+            return httpx.Response(200, json={"model_info": {
+                "general.architecture": "qwen3", "qwen3.context_length": 65536,
+            }})
+        assert requete.url.path == "/api/chat"
+        corps = json.loads(requete.content)
+        messages = corps["messages"]
+        assert next(m["content"] for m in reversed(messages) if m["role"] == "user") == question
+        if messages[-1]["role"] == "tool":
+            resultat = json.loads(messages[-1]["content"])
+            consultations.append(resultat)
+            nom = resultat["documents"][0]["nom"]
+            message = {"content": f"J’ai trouvé {nom}."}
+        else:
+            assert "search_files" in {t["function"]["name"] for t in corps["tools"]}
+            message = {"tool_calls": [{"function": {
+                "name": "search_files", "arguments": {"query": requete_outil},
+            }}]}
+        return httpx.Response(200, json={"message": {"role": "assistant", **message}, "done": True})
+
+    config = LLMConfig(LLMProvider.OLLAMA, "qwen3:4b", base_url="http://127.0.0.1:9")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(repondre)) as transport:
+        service = LLMService(config)
+        service._provider = OllamaProvider(config, client=transport)
+        monkeypatch.setattr(chat, "get_llm_service", lambda: service)
+        reponse = await client.post("/api/chat/send", json={
+            "message": question, "include_memory": False, "stream": True,
+        })
+
+    assert reponse.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in reponse.text.splitlines() if ligne.startswith("data: ")]
+    texte = "".join(e["content"] for e in evenements if e["type"] == "text")
+    assert texte == "J’ai trouvé veille-subventions.txt.", texte
+    recherche, = consultations
+    assert [(d["id"], d["trouve_dans"]) for d in recherche["documents"]] == [(fichier.id, "contenu")]
+    transmis = json.dumps(recherche, ensure_ascii=False)
+    assert "calendrier de dépôt" not in transmis and "hors-perimetre.txt" not in transmis
+    assert not any(e["type"] == "confirmation_required" for e in evenements)
+    assert chemin.read_text(encoding="utf-8") == source
 
 
 @pytest.mark.asyncio
@@ -273,9 +352,6 @@ def test_fichiers_contenant_compte_les_termes_en_un_seul_parcours():
 async def test_chemin_reel_indexation_puis_outil(db_session, tmp_path, monkeypatch):
     """Écriture réelle (découpage, payload, base) puis lecture par l'outil :
     seul le calcul d'embeddings est factice."""
-    from app.routers import files
-    from app.services import indexation, qdrant
-
     service = _index_en_memoire(taille=4)
     monkeypatch.setattr(qdrant, "embed_text", lambda texte: [1.0, 0.0, 0.0, 0.0])
     monkeypatch.setattr(qdrant, "embed_texts", lambda textes: [[1.0, 0.0, 0.0, 0.0] for _ in textes])

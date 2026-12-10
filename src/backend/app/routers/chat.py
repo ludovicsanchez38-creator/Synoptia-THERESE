@@ -15,6 +15,7 @@ import time
 import unicodedata
 from contextvars import copy_context
 from copy import copy
+from functools import partial
 from pathlib import Path
 from typing import Any, AsyncGenerator, Protocol
 
@@ -4841,17 +4842,22 @@ class _ResultatOutil(Protocol):
 _RECHERCHE_DE_FICHIERS_VIDE = "Je n'ai trouvé aucun fichier pour cette recherche."
 
 
+def _fichiers_sans_correspondance(resultat: str) -> dict[str, Any]:
+    try:
+        valeur = json.loads(resultat)
+    except (ValueError, TypeError):
+        return {}
+    if (isinstance(valeur, dict) and valeur.get("found") is False
+            and valeur.get("total") == 0 and valeur.get("documents") == []
+            and not valeur.get("error") and "contenu_non_consulte" not in valeur):
+        return valeur
+    return {}
+
+
 def _message_recherche_vide(nom: str, resultat: str) -> str | None:
     """Reconnaît les réponses vides explicites des recherches natives."""
     if nom == "search_files":
-        try:
-            valeur = json.loads(resultat)
-        except (ValueError, TypeError):
-            return None
-        if (isinstance(valeur, dict) and valeur.get("found") is False
-                and valeur.get("total") == 0 and valeur.get("documents") == []
-                and not valeur.get("error") and "hors_perimetre" not in valeur
-                and "contenu_non_consulte" not in valeur):
+        if (valeur := _fichiers_sans_correspondance(resultat)) and "hors_perimetre" not in valeur:
             return _RECHERCHE_DE_FICHIERS_VIDE
     elif nom == "search_emails" and resultat.startswith("Aucun email trouve pour la recherche "):
         return "Je n'ai trouvé aucun e-mail pour cette recherche."
@@ -4860,6 +4866,19 @@ def _message_recherche_vide(nom: str, resultat: str) -> str | None:
     elif nom == "web_search" and resultat.startswith("Aucun résultat trouvé pour: "):
         return "Je n'ai trouvé aucun résultat pour cette recherche sur le web."
     return None
+
+
+_RECHERCHE_FICHIER_PAR_SUJET = re.compile(
+    r"(?:trouve|retrouve|cherche)(?:-moi)? (?:le|un) (?:fichier|document) "
+    r"qui parle (?:de |d['’])(?P<sujet>[^\n?!]+?)\s*[?!.]?",
+    re.IGNORECASE,
+)
+
+
+def _sujet_de_recherche_fichier(messages: list[LLMMessage]) -> str:
+    demande = next((message.content for message in reversed(messages) if message.role == "user"), "")
+    correspondance = _RECHERCHE_FICHIER_PAR_SUJET.fullmatch(demande.strip())
+    return correspondance["sujet"].strip(" \t«»\"") if correspondance else ""
 
 
 #: 0.90.2 (lot premiere, Camille) : ce que lit le modèle relancé après une
@@ -5641,14 +5660,24 @@ async def _executer_outils_et_continuer(
                     if documents_autorises(context.config_effective or llm_service.config, None):
                         context.contient_documents = True
                         context.documents_averes = True
-                tool_result_str = await execute_memory_tool(
-                    tc.name, tc.arguments, session,
+                executer = partial(
+                    execute_memory_tool,
                     scope=perimetre, scope_id=perimetre_id,
                     conversation_id=conversation_id,
                     contexte=contexte,
                     llm_config=context.config_effective or llm_service.config,
                     document_grants=(context.memory_request or {}).get("grants", []),
                 )
+                tool_result_str = await executer(tc.name, tc.arguments, session)
+                if tc.name == "search_files" and _fichiers_sans_correspondance(tool_result_str):
+                    # Une reformulation du modèle peut perdre le sigle saisi.
+                    # Réessayer dans le même périmètre avant d'annoncer un résultat vide.
+                    sujet = _sujet_de_recherche_fichier(context.messages)
+                    query = (tc.arguments.get("query") or "").strip()
+                    if sujet and sujet.casefold() != query.casefold() and not annulation_observee():
+                        arguments_litteraux = {**tc.arguments, "query": sujet}
+                        tool_result_str = await executer(tc.name, arguments_litteraux, session)
+                        tc.arguments = arguments_litteraux
                 execution_time = (time.time() - start_time) * 1000
 
                 class MemoryToolResult:
