@@ -61,9 +61,6 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: '⌘ + T', description: 'Tâches (Kanban)' },
       { keys: '⌘ + I', description: 'Devis et factures' },
       { keys: '⌘ + P', description: 'Pipeline' },
-      // Personas 0.90 (Romain, 05/12) : l'Agenda est une vue, pas un outil ;
-      // il était rangé dans « Outils ».
-      { keys: '⌘ + ⇧ + C', description: 'Agenda' },
     ],
   },
   {
@@ -82,7 +79,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: 'Volet de droite',
     shortcuts: [
       { keys: '⌘ + 1', description: 'Mail dans le volet' },
-      { keys: '⌘ + 2', description: 'Agenda dans le volet' },
+      { keys: '⌘ + 2', description: 'Agenda' },
       { keys: '⌘ + 3', description: 'Clients dans le volet' },
       { keys: '⌘ + 4', description: 'Décision dans le volet' },
       { keys: '⌘ + 5', description: 'Fichiers dans le volet' },

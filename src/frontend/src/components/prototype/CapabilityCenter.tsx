@@ -302,7 +302,7 @@ export const capabilities: CapabilityItem[] = [
   },
   {
     id: 'agents', group: 'automate', title: 'Améliorer THÉRÈSE', icon: Bot, scenario: 'atelier',
-    description: 'Confier une mission cadrée à Katia et Zézette avec revue avant application.',
+    description: 'Confier une mission à l’Atelier et vérifier le résultat avant de l’appliquer.',
     features: ['Missions', 'Plan', 'Revue de code'], keywords: ['katia', 'zézette', 'agent'],
     prompt: 'Transforme ce besoin en mission cadrée pour l’Atelier et montre-moi le plan.',
   },

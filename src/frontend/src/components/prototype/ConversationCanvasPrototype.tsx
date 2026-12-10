@@ -117,6 +117,7 @@ import {
   ongletClientsDuCRM,
   ONGLET_DU_CRM,
   ONGLETS_DU_MAIL,
+  raccourciDuVolet,
   vueDuVoletVisible,
   type OngletClients,
   type VueDuVolet,
@@ -552,6 +553,10 @@ function ContextCanvas({
   );
 }
 
+const capacitesDeLaPalette = capabilities.map((capacite) => capacite.id === 'crm'
+  ? { ...capacite, title: 'Prospects et opportunités', keywords: [...capacite.keywords, capacite.title] }
+  : capacite);
+
 function CommandPalette({
   onClose,
   onSelect,
@@ -615,7 +620,7 @@ function CommandPalette({
       // puce « Décider » en aurait ajouté un quatrième.
       const dejaEnParcours = new Set<string>(parcoursVisibles.map((a) => a.id));
       return featuredCapabilities
-        .map((id) => capabilities.find((item) => item.id === id))
+        .map((id) => capacitesDeLaPalette.find((item) => item.id === id))
         .filter((item): item is CapabilityItem => Boolean(item))
         .filter((item) => capaciteVisible(item.id, modulesMasques))
         .filter((item) => !item.scenario || !dejaEnParcours.has(item.scenario));
@@ -624,7 +629,7 @@ function CommandPalette({
     // sans classement ; la première passait toujours devant. Le titre prime
     // sur les mots-clés et les fonctions, qui priment sur la description.
     return classerCommandes(
-      capabilities.map((item) => ({ ...item, name: item.title, keywords: [...item.keywords, ...item.features] })),
+      capacitesDeLaPalette.map((item) => ({ ...item, name: item.title, keywords: [...item.keywords, ...item.features] })),
       query,
     ).slice(0, 8);
   }, [query, modulesMasques, parcoursVisibles]);
@@ -883,14 +888,13 @@ function CommandPalette({
               <SectionLabel>Commandes de l’application</SectionLabel>
               {visibleActions.map((action, actionIndex) => {
                 const optionIndex = scenarioCount + nbDonnees + visibleCapabilities.length + actionIndex;
+                const raccourci = action.id === 'calendar.open'
+                  ? raccourciDuVolet('calendar')
+                  : action.shortcut && `${isMac ? '⌘' : 'Ctrl+'}${action.shortcut}`;
                 return <button key={action.id} id={`prototype-command-option-${optionIndex}`} role="option" aria-selected={activeOption === optionIndex} tabIndex={-1} type="button" onMouseEnter={() => setActiveOption(optionIndex)} onClick={() => choisir(() => onAction(action.id))} className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left hover:bg-bg">
                   <span className="grid h-8 w-8 place-items-center rounded-sm bg-accent-tint text-accent"><Keyboard className="h-4 w-4" /></span>
                   <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-text">{action.label}</span><span className="block truncate text-xs text-text-muted">{action.description}</span></span>
-                  {/* B-229 : le registre stocke la lettre SEULE ('I', '⇧C', ','),
-                      qui ne déclenche rien sans modificateur (useKeyboardShortcuts
-                      sort par `if (!modKey) return`). On préfixe au RENDU, plutôt que dans le
-                      registre : ShortcutsModal y compose sa propre forme. */}
-                  {action.shortcut && <kbd className="rounded-sm bg-bg px-1.5 py-0.5 text-xs text-text-muted">{`${isMac ? '⌘' : 'Ctrl+'}${action.shortcut}`}</kbd>}
+                  {raccourci && <kbd className="rounded-sm bg-bg px-1.5 py-0.5 text-xs text-text-muted">{raccourci}</kbd>}
                 </button>;
               })}
             </>

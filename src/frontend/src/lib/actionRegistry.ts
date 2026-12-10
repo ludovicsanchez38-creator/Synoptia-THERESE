@@ -65,10 +65,10 @@ export const APP_ACTIONS: AppAction[] = [
   // #203 (cycle 6) : plus de raccourci annoncé ici, aucune branche ne traite la
   // touche h et Cmd+H est pris par macOS. Un raccourci affiché doit exister.
   { id: 'home.open', label: 'Accueil', description: "Revenir à la page d'accueil", group: 'Navigation', keywords: ['accueil', 'home', 'journée'], run: () => nav().retourAccueil() },
-  { id: 'crm.open', label: 'Ouvrir le Pipeline', description: 'Pipeline commercial', group: 'Navigation', shortcut: 'P', keywords: ['pipeline', 'prospects'], run: () => nav().setView('crm') },
+  { id: 'crm.open', label: 'Ouvrir les Clients', description: 'Prospects et opportunités à suivre', group: 'Navigation', shortcut: 'P', keywords: ['pipeline', 'prospects'], run: () => nav().setView('crm') },
   { id: 'email.open', label: 'Ouvrir Mail', description: 'Boîte mail et rédaction', group: 'Navigation', shortcut: 'E', keywords: ['email', 'courriel', 'e-mail'], run: () => nav().setView('email') },
   { id: 'calendar.open', label: 'Ouvrir l\'Agenda', description: 'Agenda et rendez-vous', group: 'Navigation', shortcut: '⇧C', keywords: ['agenda', 'rdv'], run: () => nav().setView('calendar') },
-  { id: 'tasks.open', label: 'Ouvrir les Tâches', description: 'Tâches et todos', group: 'Navigation', shortcut: 'T', keywords: ['todo'], run: () => nav().setView('tasks') },
+  { id: 'tasks.open', label: 'Ouvrir les Tâches', description: 'Tâches à suivre', group: 'Navigation', shortcut: 'T', keywords: ['todo'], run: () => nav().setView('tasks') },
   { id: 'invoices.open', label: 'Ouvrir les Devis et factures', description: 'Factures et devis', group: 'Navigation', shortcut: 'I', keywords: ['devis'], run: () => nav().setView('invoices') },
   { id: 'projects.open', label: 'Ouvrir les Projets', description: 'Tes projets et leur avancement (kanban par statut)', group: 'Navigation', keywords: ['projets', 'kanban', 'avancement'], run: () => nav().setView('projects') },
   { id: 'files.open', label: 'Ouvrir les Fichiers', description: 'Parcourir et indexer des fichiers locaux', group: 'Navigation', keywords: ['fichiers', 'indexation', 'documents'], run: () => nav().setView('files') },

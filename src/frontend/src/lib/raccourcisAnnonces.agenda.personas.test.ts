@@ -12,13 +12,14 @@ describe('la fiche des raccourcis range l’Agenda avec les vues', () => {
     expect(groupe('Outils')).not.toContain('Agenda');
   });
 
-  it('Agenda est dans « Fonctions principales », avec Mail et Décision', () => {
-    expect(groupe('Fonctions principales')).toEqual(expect.arrayContaining(['Mail', 'Décision', 'Agenda']));
+  it('Mail et Décision restent dans « Fonctions principales »', () => {
+    expect(groupe('Fonctions principales')).toEqual(expect.arrayContaining(['Mail', 'Décision']));
   });
 
-  it('le raccourci de l’Agenda reste annoncé une seule fois hors du volet', () => {
-    const hors = SHORTCUT_GROUPS.filter((g) => g.title !== 'Volet de droite')
-      .flatMap((g) => g.shortcuts).filter((s) => s.description === 'Agenda');
-    expect(hors.map((s) => s.keys)).toEqual(['⌘ + ⇧ + C']);
+  it('seul le raccourci du volet est annoncé pour l’Agenda', () => {
+    const agenda = SHORTCUT_GROUPS.flatMap((g) => g.shortcuts
+      .filter((s) => s.description.includes('Agenda'))
+      .map((s) => [g.title, s.keys]));
+    expect(agenda).toEqual([['Volet de droite', '⌘ + 2']]);
   });
 });
