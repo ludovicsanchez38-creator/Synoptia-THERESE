@@ -52,7 +52,8 @@ export interface VoiceLocalStatus {
   install_hint?: string;
   tts_available: boolean;
   ready: boolean;
-  whisper_models: Record<string, { size_mb: number; ram_mb: number; label: string }>;
+  whisper_models: Record<string, { size_mb: number; ram_mb?: number; label: string; seconds?: string }>;
+  models_available?: Record<string, boolean>;
   default_whisper_model: string;
   active_whisper_model: string | null;
   models_downloaded: Record<string, boolean>;

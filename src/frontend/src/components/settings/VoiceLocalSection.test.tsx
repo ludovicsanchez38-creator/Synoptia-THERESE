@@ -79,6 +79,41 @@ describe('BUG-129 - activation = intention explicite', () => {
     expect(getVoiceLocalPreference()).toBeNull();
   });
 
+  it('propose Turbo à la première activation, selon le choix du moteur', async () => {
+    mockedStatus.mockResolvedValue({
+      ...notReadyStatus(), default_whisper_model: 'turbo',
+      whisper_models: { turbo: { size_mb: 1600, ram_mb: 1700, label: 'Turbo', seconds: '6' } },
+    });
+    mockedSetup.mockResolvedValue(undefined);
+
+    render(<VoiceLocalSection />);
+
+    expect(await screen.findByRole('combobox', { name: 'Modèle de dictée' })).toHaveValue('turbo');
+    expect(screen.getByText(/1700 Mo de mémoire.*6 s pour 10 s de dictée, modèle déjà chargé/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Activer la voix locale' }));
+    await waitFor(() => expect(mockedSetup).toHaveBeenCalledWith('turbo'));
+  });
+
+  it('laisse choisir Parakeet après installation, en gardant la préférence micro', async () => {
+    setVoiceLocalPreferred(false);
+    mockedStatus.mockResolvedValue({
+      ...notReadyStatus(), ready: true, active_whisper_model: 'base',
+      whisper_models: { ...notReadyStatus().whisper_models, parakeet: { size_mb: 642, label: 'Parakeet' } },
+      models_downloaded: { base: true, parakeet: true },
+      tts_voice_downloaded: true,
+    });
+    mockedSetup.mockResolvedValue(undefined);
+
+    render(<VoiceLocalSection />);
+
+    const choix = await screen.findByRole('combobox', { name: 'Modèle de dictée' });
+    expect(choix).toHaveValue('base');
+    fireEvent.change(choix, { target: { value: 'parakeet' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Utiliser ce modèle' }));
+    await waitFor(() => expect(mockedSetup).toHaveBeenCalledWith('parakeet'));
+    expect(getVoiceLocalPreference()).toBe(false);
+  });
+
   it.each([
     'Voix locale non installée. Application installée : vérifie la version de THÉRÈSE.',
     "Voix locale non installée. Depuis les sources : pip install 'therese-backend[voice-local]'.",

@@ -140,6 +140,12 @@ if all(importlib.util.find_spec(p) for p in _VOICE_PKGS):
 else:
     print("backend.spec : voix locale absente de l'env de build, non embarquee")
 
+if importlib.util.find_spec("onnx_asr"):
+    _datas, _binaries, _hidden = collect_all("onnx_asr")
+    datas += _datas
+    binaries += _binaries
+    hidden_imports += _hidden
+
 # Runtime VC++ (msvcp140*, vcomp140) : le dossier de redistribution officiel de
 # Visual Studio passe en tête du PATH, sinon PyInstaller le prenait au hasard du
 # PATH du runner (JDK, ImageMagick ; relevé du 06/11/2026). Vérifié après Analysis.

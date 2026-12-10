@@ -16,23 +16,34 @@ import importlib.util
 import logging
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from threading import Lock
+from typing import TYPE_CHECKING, cast
 
-from app.services.error_handler import ErreurPourEcran
+from app.services import voice_parakeet
+from app.services.error_handler import ErreurPourEcran, message_pour_ecran
 
 if TYPE_CHECKING:
     from faster_whisper import WhisperModel
 
 logger = logging.getLogger(__name__)
 
-# Modèles Whisper supportés (faster-whisper, quantization int8 CPU).
-# ram_mb = RAM approximative nécessaire au modèle chargé (hors OS/app).
+# Mesures sur CPU à quatre fils, hors application et système.
 WHISPER_MODELS: dict[str, dict[str, int | str]] = {
-    "tiny": {"size_mb": 75, "ram_mb": 1024, "label": "Tiny - le plus léger, qualité basique"},
-    "base": {"size_mb": 145, "ram_mb": 1024, "label": "Base - recommandé, bon compromis"},
-    "small": {"size_mb": 480, "ram_mb": 2048, "label": "Small - meilleure qualité, plus lourd"},
+    "turbo": {"size_mb": 1600, "ram_mb": 1700, "label": "Turbo (recommandé pour la précision)", "seconds": "6"},
+    "tiny": {"size_mb": 75, "ram_mb": 1024, "label": "Tiny (le plus léger)"},
+    "base": {"size_mb": 142, "ram_mb": 760, "label": "Base", "seconds": "0,7"},
+    "small": {"size_mb": 464, "ram_mb": 970, "label": "Small", "seconds": "1,8"},
 }
-DEFAULT_WHISPER_MODEL = "base"
+STT_MODELS = {
+    **WHISPER_MODELS,
+    "parakeet": {"size_mb": 642, "ram_mb": 2840, "label": "Parakeet (le plus rapide mesuré)", "seconds": "0,4"},
+}
+_WHISPER_REPOS = {
+    "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "tiny": "Systran/faster-whisper-tiny",
+    "base": "Systran/faster-whisper-base",
+    "small": "Systran/faster-whisper-small",
+}
 
 # Piper TTS : très léger, ~1 voix ONNX (60-110 Mo), faible RAM.
 DEFAULT_PIPER_VOICE = "fr_FR-siwis-medium"
@@ -82,11 +93,58 @@ def whisper_models_dir() -> Path:
     return Path(get_settings().data_dir) / "models" / "whisper"
 
 
+def whisper_snapshot(size: str) -> Path | None:
+    repo = _WHISPER_REPOS.get(size)
+    if not repo:
+        return None
+    cache = whisper_models_dir() / ("models--" + repo.replace("/", "--"))
+    for model in sorted((cache / "snapshots").glob("*/model.bin")):
+        if model.is_file() and all((model.parent / nom).is_file() for nom in ("config.json", "tokenizer.json")):
+            return model.parent
+    return None
+
+
 def stt_model_downloaded(size: str) -> bool:
-    """Le modèle Whisper est-il déjà téléchargé localement ?"""
-    # Convention de cache HuggingFace Hub : models--{org}--{repo}
-    model_dir = whisper_models_dir() / f"models--Systran--faster-whisper-{size}"
-    return model_dir.exists() and any(model_dir.rglob("model.bin"))
+    """Les fichiers requis pour transcrire sans réseau sont-ils présents ?"""
+    if size == "parakeet":
+        return cast(bool, voice_parakeet.telecharge(whisper_models_dir().parent))
+    return whisper_snapshot(size) is not None
+
+
+def stt_model_available(size: str) -> bool:
+    return stt_available() and (size != "parakeet" or voice_parakeet.disponible())
+
+
+def _selection_path() -> Path:
+    return whisper_models_dir().parent / "modele-dictee"
+
+
+def preferred_stt_model() -> str:
+    """Garde la sélection écrite ou le modèle actif d'une installation 0.90.2."""
+    from app.config import get_settings
+
+    path = _selection_path()
+    if path.is_file():
+        selection = path.read_text(encoding="utf-8").strip()
+        if selection in STT_MODELS:
+            return selection
+
+    settings = get_settings()
+    default: str = settings.voice_local_whisper_model
+    if "voice_local_whisper_model" in settings.model_fields_set and stt_model_downloaded(default):
+        return default
+    for size in ("base", "tiny", "small"):
+        if stt_model_downloaded(size):
+            return size
+    return default if default in STT_MODELS else "turbo"
+
+
+def _save_stt_model(size: str) -> None:
+    path = _selection_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    tmp.write_text(f"{size}\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def tts_voice_downloaded(voice: str = "") -> bool:
@@ -175,46 +233,35 @@ def mark_setup_starting() -> None:
 
 
 def run_voice_setup(model_size: str) -> None:
-    """Télécharge le modèle Whisper + la voix Piper (SYNCHRONE, à lancer en executor).
+    """Télécharge le modèle de dictée + la voix française (dans un executor).
 
     Met à jour _setup_state au fil des étapes pour l'UI (polling /local/status).
     """
-    size = model_size if model_size in WHISPER_MODELS else DEFAULT_WHISPER_MODEL
+    size = model_size
     try:
-        _setup_state.update(state="running", step=f"Téléchargement du modèle Whisper « {size} »", error="")
-        if stt_available():
-            from faster_whisper import WhisperModel
-
-            # Instancier = télécharger (si absent) + valider le chargement
-            model = WhisperModel(
-                size, device="cpu", compute_type="int8",
-                download_root=str(whisper_models_dir()),
-            )
-            _whisper_cache[size] = model
+        _setup_state.update(state="running", step=f"Préparation du modèle « {size} »", error="")
+        with _stt_lock:
+            if size == "parakeet":
+                _whisper_cache.clear()
+                voice_parakeet.installer(whisper_models_dir().parent)
+            else:
+                _load_whisper(size, download=True)
 
         _setup_state.update(step="Téléchargement de la voix française")
         if tts_available():
             download_piper_voice(DEFAULT_PIPER_VOICE)
 
+        _save_stt_model(size)
         _setup_state.update(state="done", step="Voix locale prête")
     except Exception as e:  # noqa: BLE001 - l'état d'erreur EST le contrat de l'UI
         logger.exception("Échec du setup voix locale")
-        _setup_state.update(state="error", error=str(e))
+        _setup_state.update(state="error", error=message_pour_ecran(e, ou="pendant le téléchargement du modèle"))
 
 
 def active_whisper_model() -> str | None:
-    """Le modèle Whisper réellement utilisable : le défaut s'il est téléchargé,
-    sinon le premier modèle présent sur disque (l'utilisateur a pu choisir
-    tiny ou small au setup), sinon None."""
-    from app.config import get_settings
-
-    default = getattr(get_settings(), "voice_local_whisper_model", DEFAULT_WHISPER_MODEL)
-    if stt_model_downloaded(default):
-        return default
-    for size in WHISPER_MODELS:
-        if stt_model_downloaded(size):
-            return size
-    return None
+    """Modèle de dictée utilisable, d'après le choix du profil."""
+    size = preferred_stt_model()
+    return size if stt_model_available(size) and stt_model_downloaded(size) else None
 
 
 def voice_local_status() -> dict[str, object]:
@@ -222,18 +269,18 @@ def voice_local_status() -> dict[str, object]:
     from app.config import get_settings
 
     settings = get_settings()
-    default_model = getattr(settings, "voice_local_whisper_model", DEFAULT_WHISPER_MODEL)
     stt_ok = stt_available()
     tts_ok = tts_available()
-    models_downloaded = {size: stt_model_downloaded(size) for size in WHISPER_MODELS}
+    models_downloaded = {size: stt_model_downloaded(size) for size in STT_MODELS}
     active = active_whisper_model()
     voice_ok = tts_voice_downloaded()
     return {
         "enabled": bool(getattr(settings, "voice_local_enabled", False)),
         "stt_available": stt_ok,
         "tts_available": tts_ok,
-        "whisper_models": WHISPER_MODELS,
-        "default_whisper_model": default_model,
+        "whisper_models": STT_MODELS,
+        "models_available": {size: stt_model_available(size) for size in STT_MODELS},
+        "default_whisper_model": preferred_stt_model(),
         "active_whisper_model": active,
         "models_downloaded": models_downloaded,
         "tts_voice": DEFAULT_PIPER_VOICE,
@@ -247,35 +294,51 @@ def voice_local_status() -> dict[str, object]:
 
 
 _whisper_cache: dict[str, WhisperModel] = {}
+_stt_lock = Lock()
+
+
+def _load_whisper(size: str, *, download: bool = False) -> WhisperModel:
+    model = _whisper_cache.get(size)
+    if model is not None:
+        return model
+    from faster_whisper import WhisperModel  # dépendance optionnelle
+
+    snapshot = whisper_snapshot(size)
+    if snapshot is None and not download:
+        raise ErreurPourEcran("Modèle incomplet. Télécharge-le dans Paramètres > Confidentialité.")
+    # Un seul modèle de dictée reste chargé, même après un changement de moteur.
+    voice_parakeet.liberer()
+    _whisper_cache.clear()
+    model = WhisperModel(
+        str(snapshot) if snapshot else _WHISPER_REPOS[size],
+        device="cpu",
+        compute_type="int8",
+        download_root=str(whisper_models_dir()),
+        local_files_only=not download,
+        use_auth_token=False,
+    )
+    _whisper_cache[size] = model
+    return model
 
 
 def transcribe_local(audio_path: str, model_size: str | None = None, language: str = "fr") -> str:
-    """Transcrit un fichier audio en texte, 100% local (faster-whisper).
-
-    Lève RuntimeError si la dépendance optionnelle n'est pas installée.
-    """
-    if not stt_available():
+    """Transcrit un fichier audio avec le modèle choisi, sans réseau."""
+    size = model_size if model_size is not None and model_size in STT_MODELS else preferred_stt_model()
+    if not stt_model_available(size):
         raise ErreurPourEcran(message_voix_locale_absente())
 
-    from faster_whisper import WhisperModel  # import paresseux (dépendance optionnelle)
-
-    size = model_size if model_size in WHISPER_MODELS else DEFAULT_WHISPER_MODEL
-    model = _whisper_cache.get(size)
-    if model is None:
-        logger.info("Chargement du modèle Whisper local '%s' (CPU, int8)", size)
-        model = WhisperModel(
-            size, device="cpu", compute_type="int8",
-            download_root=str(whisper_models_dir()),
+    with _stt_lock:
+        if size == "parakeet":
+            _whisper_cache.clear()
+            return cast(str, voice_parakeet.transcrire(whisper_models_dir().parent, audio_path))
+        model = _load_whisper(size)
+        segments, _info = model.transcribe(
+            audio_path,
+            language=language,
+            vad_filter=True,
+            condition_on_previous_text=False,
         )
-        _whisper_cache[size] = model
-
-    segments, _info = model.transcribe(
-        audio_path,
-        language=language,
-        vad_filter=True,
-        condition_on_previous_text=False,
-    )
-    return " ".join(seg.text.strip() for seg in segments).strip()
+        return " ".join(seg.text.strip() for seg in segments).strip()
 
 
 def synthesize_local(text: str, out_path: str, voice: str = DEFAULT_PIPER_VOICE) -> str:

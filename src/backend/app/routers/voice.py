@@ -187,20 +187,22 @@ async def voice_local_status_route() -> dict[str, object]:
 
 @router.post("/local/setup")
 async def voice_local_setup_route(payload: dict[str, str] | None = None) -> dict[str, object]:
-    """Active la voix locale : télécharge le modèle Whisper + la voix Piper.
+    """Active la voix locale : télécharge le modèle de dictée et la voix française.
 
-    Lancé en tâche de fond (les modèles pèsent ~150-250 Mo) ; l'UI suit la
+    Lancé en tâche de fond ; l'UI suit la
     progression en interrogeant GET /local/status (champ `setup`).
     """
     import asyncio
 
     from app.services.voice_local import (
-        DEFAULT_WHISPER_MODEL,
+        STT_MODELS,
         get_setup_state,
         mark_setup_starting,
         message_voix_locale_absente,
+        preferred_stt_model,
         run_voice_setup,
         stt_available,
+        stt_model_available,
     )
 
     if not stt_available():
@@ -211,7 +213,11 @@ async def voice_local_setup_route(payload: dict[str, str] | None = None) -> dict
     if get_setup_state().get("state") == "running":
         raise HTTPException(status_code=409, detail="Un téléchargement est déjà en cours.")
 
-    model_size = (payload or {}).get("model", DEFAULT_WHISPER_MODEL)
+    model_size = (payload or {}).get("model") or preferred_stt_model()
+    if model_size not in STT_MODELS:
+        raise HTTPException(status_code=400, detail="Ce modèle de dictée locale est inconnu.")
+    if not stt_model_available(model_size):
+        raise HTTPException(status_code=503, detail="Parakeet n’est pas inclus dans cette installation de THÉRÈSE.")
     # Revue 10/07 : poser `running` AVANT de rendre la main - sinon le refresh
     # immédiat de l'UI lit `idle` (pas de polling) et un 2e POST passe le 409
     # pendant la fenêtre de démarrage du thread.
@@ -227,7 +233,7 @@ async def transcribe_audio_local(
     audio: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ) -> TranscriptionResponse:
-    """Transcription 100% locale et souveraine (faster-whisper), sans cloud.
+    """Transcription 100% locale et souveraine, sans cloud.
 
     Nécessite le groupe optionnel `voice-local` installé (sinon 503 + indication).
     """
@@ -251,8 +257,6 @@ async def transcribe_audio_local(
     if not stt_available():
         raise HTTPException(status_code=503, detail=message_voix_locale_absente())
 
-    # Le modèle réellement téléchargé (l'utilisateur a pu choisir tiny/small
-    # au setup) - pas le défaut de config, qui peut ne pas être sur disque.
     model = active_whisper_model()
     if model is None:
         raise HTTPException(
