@@ -460,6 +460,17 @@ def _map_columns(row: dict[str, Any], mapping: dict[str, str]) -> dict[str, Any]
     return result
 
 
+def _lire_instant_crm(value: Any) -> datetime | None:
+    instant = _parse_value(value, "datetime")
+    if not isinstance(instant, datetime):
+        return None
+    # SQLite conserve l'heure en base sans son décalage. Le convertir d'abord
+    # préserve l'instant des exports locaux et accepte les anciens exports UTC.
+    if instant.tzinfo is not None:
+        return instant.astimezone(UTC).replace(tzinfo=None)
+    return instant
+
+
 def _parse_value(value: Any, field_type: str) -> Any:
     """Parse and validate a value based on field type."""
     if value is None or (isinstance(value, str) and not value.strip()):
@@ -854,7 +865,10 @@ class CRMImportService:
                             # remplace rien, et se dit (rgpd_date_expiration
                             # est la date de purge RGPD de la fiche).
                             cellule_date = str(mapped[field_name] or "").strip()
-                            date_lue = _parse_value(mapped[field_name], "datetime")
+                            date_lue = (
+                                _lire_instant_crm(mapped[field_name]) if field_name == "last_interaction"
+                                else _parse_value(mapped[field_name], "datetime")
+                            )
                             if date_lue is None and cellule_date:
                                 result.errors.append(ImportError(
                                     row=idx + 1,
@@ -866,7 +880,7 @@ class CRMImportService:
                                 setattr(existing, field_name, date_lue)
                     # B-1121 : date de création NOT NULL ; vide ou illisible,
                     # elle ne remplace pas celle de la fiche.
-                    cree_le = _parse_value(mapped.get("created_at"), "datetime")
+                    cree_le = _lire_instant_crm(mapped.get("created_at"))
                     if cree_le is not None:
                         existing.created_at = cree_le
                     for field_name in ("rgpd_consentement", "purge_excluded"):
@@ -876,7 +890,7 @@ class CRMImportService:
                                 setattr(existing, field_name, parsed_bool)
 
                     existing.updated_at = (
-                        _parse_value(mapped.get("updated_at"), "datetime") or datetime.now(UTC)
+                        _lire_instant_crm(mapped.get("updated_at")) or datetime.now(UTC)
                     )
                     self.session.add(existing)
                     result.updated += 1
@@ -900,8 +914,8 @@ class CRMImportService:
                         if str(mapped.get(champ_date) or "").strip()
                         and _parse_value(mapped[champ_date], "datetime") is None
                     ]
-                    created_at = _parse_value(mapped.get("created_at"), "datetime")
-                    updated_at = _parse_value(mapped.get("updated_at"), "datetime")
+                    created_at = _lire_instant_crm(mapped.get("created_at"))
+                    updated_at = _lire_instant_crm(mapped.get("updated_at"))
                     perimetre = _perimetre_ou_none(mapped.get("scope")) or "global"
                     contact = Contact(
                         id=contact_id or generate_uuid(),
@@ -917,9 +931,7 @@ class CRMImportService:
                         tags=tags_de_la_ligne,
                         notes=mapped.get("notes"),
                         extra_data=_parse_value(mapped.get("extra_data"), "json"),
-                        last_interaction=_parse_value(
-                            mapped.get("last_interaction"), "datetime"
-                        ),
+                        last_interaction=_lire_instant_crm(mapped.get("last_interaction")),
                         next_follow_up=_parse_value(
                             mapped.get("next_follow_up"), "datetime"
                         ),

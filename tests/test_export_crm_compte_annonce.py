@@ -18,9 +18,13 @@ contact et `name` chez le projet, « Statut » n'existe pas chez le contact).
 
 import csv
 import io
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
+from app.models.entities import Contact
 from httpx import AsyncClient
+from openpyxl import load_workbook
 
 
 async def _peupler(client: AsyncClient) -> None:
@@ -52,6 +56,54 @@ def _lignes_de_donnees(corps: bytes) -> list[dict]:
     """Le CSV part avec un BOM pour Excel : le décoder, sinon la 1re colonne ment."""
     texte = corps.decode("utf-8-sig")
     return list(csv.DictReader(io.StringIO(texte)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("format", ["csv", "xlsx"])
+async def test_l_export_de_contacts_date_le_fichier_et_les_instants_a_l_heure_locale(
+    client, db_session, monkeypatch, format,
+):
+    from app.services import crm_export
+
+    def heure_de_paris(instant):
+        return instant.replace(tzinfo=instant.tzinfo or UTC).astimezone(ZoneInfo("Europe/Paris"))
+
+    monkeypatch.setattr(crm_export, "heure_locale", heure_de_paris, raising=False)
+    instant = datetime(2026, 12, 7, 23, 55, 54)
+    fiche = Contact(id="fiche-tour-horaire", first_name="Alice", created_at=instant,
+                    last_interaction=instant, updated_at=instant,
+                    next_follow_up=datetime(2026, 12, 9, 9))
+    db_session.add(fiche)
+    await db_session.commit()
+
+    debut = heure_de_paris(datetime.now(UTC)).strftime("%Y%m%d_%H%M%S")
+    export = await client.post(f"/api/crm/export/contacts?format={format}")
+    fin = heure_de_paris(datetime.now(UTC)).strftime("%Y%m%d_%H%M%S")
+    assert export.status_code == 200, export.text
+    nom = export.headers["content-disposition"].split('"')[1]
+    assert nom.startswith("contacts_") and nom.endswith(f".{format}")
+    if format == "csv":
+        ligne, = _lignes_de_donnees(export.content)
+    else:
+        classeur = load_workbook(io.BytesIO(export.content), read_only=True)
+        try:
+            entetes, valeurs = classeur.active.values
+            ligne = dict(zip(entetes, valeurs, strict=True))
+        finally:
+            classeur.close()
+    for champ in ("Dernière interaction", "Date creation", "Date modification"):
+        assert ligne[champ] == "2026-12-08T00:55:54+01:00"
+    assert ligne["Prochaine relance"] == "2026-12-09T09:00:00"
+    assert debut <= nom.removeprefix("contacts_").removesuffix(f".{format}") <= fin
+
+    reimport = await client.post(
+        "/api/crm/import/contacts", files={"file": (nom, export.content, export.headers["content-type"])},
+    )
+    assert reimport.status_code == 200, reimport.text
+    assert reimport.json()["updated"] == 1
+    await db_session.refresh(fiche)
+    assert fiche.created_at == fiche.last_interaction == fiche.updated_at == instant
+    assert fiche.next_follow_up == datetime(2026, 12, 9, 9)
 
 
 class TestLeCompteAnnonceEgaleLeContenu:

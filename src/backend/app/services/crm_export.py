@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from app.models.entities import Contact, Deliverable, Project
+from app.services.civil_time import heure_locale
 from app.services.crm_utils import LIBELLES_ETAPES
 from app.services.formules_tableur import neutraliser_formule
 from openpyxl import Workbook
@@ -146,6 +147,11 @@ def _format_value(value: Any) -> str:
     return _sans_caracteres_interdits(str(value))
 
 
+def _horodatage_du_nom() -> str:
+    maintenant = datetime.now(UTC)
+    return (heure_locale(maintenant) or maintenant).strftime("%Y%m%d_%H%M%S")
+
+
 def _parse_tags(tags_json: str | None) -> str:
     """Parse JSON tags to comma-separated string."""
     if not tags_json:
@@ -169,6 +175,10 @@ def _entity_to_row(entity: Any, columns: list[tuple[str, str]]) -> dict[str, Any
         elif attr == "stage" and isinstance(value, str):
             # B-1416 : le libellé de l'écran ; l'import le relit.
             value = LIBELLES_ETAPES.get(value, value)
+        elif isinstance(value, datetime) and attr in {"created_at", "updated_at", "last_interaction", "completed_at"}:
+            # Ces colonnes portent des instants. Les échéances et dates de
+            # collecte gardent leur heure civile telle qu'elle a été saisie.
+            value = heure_locale(value)
         row[header] = _format_value(value)
     return row
 
@@ -373,7 +383,7 @@ class CRMExportService:
         result = await self.session.execute(statement)
         contacts = result.scalars().all()
 
-        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        timestamp = _horodatage_du_nom()
 
         if format == "csv":
             data = await asyncio.to_thread(export_to_csv, contacts, CONTACT_COLUMNS)
@@ -427,7 +437,7 @@ class CRMExportService:
         result = await self.session.execute(statement)
         projects = result.scalars().all()
 
-        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        timestamp = _horodatage_du_nom()
 
         if format == "csv":
             data = await asyncio.to_thread(export_to_csv, projects, PROJECT_COLUMNS)
@@ -481,7 +491,7 @@ class CRMExportService:
         result = await self.session.execute(statement)
         deliverables = result.scalars().all()
 
-        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        timestamp = _horodatage_du_nom()
 
         if format == "csv":
             data = await asyncio.to_thread(export_to_csv, deliverables, DELIVERABLE_COLUMNS)
@@ -538,7 +548,7 @@ class CRMExportService:
         )
         deliverables = deliverables_result.scalars().all()
 
-        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        timestamp = _horodatage_du_nom()
         total_count = len(contacts) + len(projects) + len(deliverables)
 
         if format == "xlsx":
