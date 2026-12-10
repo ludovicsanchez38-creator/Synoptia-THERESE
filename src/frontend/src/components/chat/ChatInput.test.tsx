@@ -243,6 +243,7 @@ describe('ChatInput sans modèle', () => {
       fireEvent.keyDown(saisie, { key: 'o', repeat: true, ...modificateur });
 
       await waitFor(() => expect(ouvrirLeSelecteur).toHaveBeenCalledTimes(1));
+      expect(ouvrirLeSelecteur).toHaveBeenCalledWith(expect.objectContaining({ title: 'Joindre un fichier' }));
       expect(saisie).toHaveValue('Voici mon brouillon.');
       expect(apiMocks.indexFile).not.toHaveBeenCalled();
       expect(apiMocks.streamMessage).not.toHaveBeenCalled();

@@ -277,6 +277,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
     if (!isTauri()) return;
     try {
       const selected = await open({
+        title: 'Choisir un dossier',
         directory: true,
         multiple: false,
         ...(currentPath ? { defaultPath: currentPath } : {}),

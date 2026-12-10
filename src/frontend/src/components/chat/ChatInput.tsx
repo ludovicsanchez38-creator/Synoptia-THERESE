@@ -550,6 +550,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     try {
       const dossier = await getWorkingDirectory().catch(() => null);
       const selected = await open({
+        title: 'Joindre un fichier',
         defaultPath: dossier?.path || undefined,
         multiple: true,
         // Revue du 13/08/2026 : ces filtres étaient une TROISIÈME liste, encore
