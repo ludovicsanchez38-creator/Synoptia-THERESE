@@ -4,7 +4,6 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
-from app.routers import chat
 from app.services import llm
 from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent
 

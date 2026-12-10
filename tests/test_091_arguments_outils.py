@@ -7,7 +7,14 @@ from unittest.mock import AsyncMock
 import pytest
 from app.routers import chat
 from app.services.context import ContextWindow
-from app.services.providers.base import LLMConfig, LLMProvider, Message, StreamEvent, ToolCall, ToolResult
+from app.services.providers.base import (
+    LLMConfig,
+    LLMProvider,
+    Message,
+    StreamEvent,
+    ToolCall,
+    ToolResult,
+)
 from app.services.providers.mistral import MistralProvider
 from app.services.providers.openai import OpenAIProvider
 

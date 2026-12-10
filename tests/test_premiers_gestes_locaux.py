@@ -39,6 +39,7 @@ async def test_briefing_recurrent_ne_devient_pas_un_rendez_vous_unique(client, m
 
     from app.services import llm
     from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
+
     from tests.test_chat_tool_confirmation import _parse_chunks
 
     service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))

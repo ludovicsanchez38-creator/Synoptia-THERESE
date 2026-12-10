@@ -10,10 +10,11 @@ from app.services.skills import registry
 from app.services.skills.xlsx_generator import XlsxSkill
 from openpyxl import load_workbook
 
-from tests.test_chat_dossier_projet import (
-    conversation, demander_apercu, racine,  # noqa: F401
-)
+from tests import test_chat_dossier_projet as dossier_projet
 from tests.test_t4_7_rfc import evenements
+
+conversation = dossier_projet.conversation
+racine = dossier_projet.racine
 
 DEMANDE = (
     "Je veux préparer ma réunion avec un petit outil de suivi. À partir des trois notes du dossier, "
@@ -81,7 +82,7 @@ async def test_filtres_sur_le_classeur_confirme(client, conversation, monkeypatc
         finally:
             classeur.close()
 
-    apercu = await demander_apercu(client, conversation)
+    apercu = await dossier_projet.demander_apercu(client, conversation)
     premier = await produire(DEMANDE, dossier_apercu_id=apercu["id"], dossier_confirme=True)
     relance = await produire(REPRISE)
     print("Première demande après analyse et relance « avec les filtres » :", json.dumps([premier, relance]))

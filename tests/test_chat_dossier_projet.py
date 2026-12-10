@@ -125,7 +125,13 @@ async def test_page_lite_dans_le_projet(
     from app.routers import chat
     from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
     from app.services.llm import get_llm_service
-    from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool, ToolCallResult
+    from app.services.mcp_service import (
+        MCPServer,
+        MCPServerStatus,
+        MCPService,
+        MCPTool,
+        ToolCallResult,
+    )
     from app.services.providers.base import StreamEvent, ToolCall
 
     fichier = racine / chemin
