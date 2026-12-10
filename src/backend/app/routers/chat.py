@@ -5111,11 +5111,12 @@ async def _executer_outils_et_continuer(
 
     # Un appel mal formé garde sa place dans le dialogue avec le modèle.
     # Il ne prépare aucune carte et ne compte pas dans le plafond des créations.
+    # Les appels déjà décodés peuvent ne pas porter l’indicateur du transport.
     valides = []
     tool_results: list[ToolResult] = []
     exec_records: list[tuple[str, str, bool]] = []
     for tc in tool_calls:
-        if tc.arguments_invalides:
+        if getattr(tc, "arguments_invalides", False):
             tool_results.append(ToolResult(
                 tool_call_id=tc.id, result=ARGUMENTS_OUTIL_INVALIDES, is_error=True,
             ))

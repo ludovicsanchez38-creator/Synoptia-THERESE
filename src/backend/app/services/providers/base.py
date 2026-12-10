@@ -458,7 +458,7 @@ class BaseProvider(ABC):
                     "type": "function",
                     "function": {
                         "name": tc.name,
-                        "arguments": "{}" if tc.arguments_invalides else json.dumps(tc.arguments),
+                        "arguments": "{}" if getattr(tc, "arguments_invalides", False) else json.dumps(tc.arguments),
                     },
                 }
                 for tc in tool_calls

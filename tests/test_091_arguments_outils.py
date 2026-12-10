@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from app.routers import chat
 from app.services.context import ContextWindow
-from app.services.providers.base import LLMConfig, LLMProvider, Message, StreamEvent, ToolCall
+from app.services.providers.base import LLMConfig, LLMProvider, Message, StreamEvent, ToolCall, ToolResult
 from app.services.providers.mistral import MistralProvider
 from app.services.providers.openai import OpenAIProvider
 
@@ -88,6 +88,21 @@ async def test_appel_aux_arguments_incomplets_refuse_et_copie_rejouee(transport,
     else:
         copie = next(message for message in corps["messages"] if message.get("tool_calls"))
         assert copie["tool_calls"][0]["function"]["arguments"] == "{}"
+
+
+@pytest.mark.asyncio
+async def test_mistral_rejoue_un_appel_deja_decode_sans_indicateur():
+    appel = SimpleNamespace(id="appel", name="list_tasks", arguments={"status": "todo"})
+    resultat = ToolResult(tool_call_id=appel.id, result='{"tasks": []}', is_error=False)
+    client = _FakeClient(responses=[_FakeStreamResponse(["data: [DONE]"])])
+    fournisseur = MistralProvider(LLMConfig(LLMProvider.MISTRAL, "mistral-large-4-0", api_key="x"), client=client)
+
+    _ = [e async for e in fournisseur.continue_with_tool_results(None, [], "", [appel], [resultat], OUTILS)]
+
+    assistant, outil = client.last_request["json"]["messages"]
+    [appel_rejoue] = assistant["tool_calls"]
+    assert json.loads(appel_rejoue["function"]["arguments"]) == appel.arguments
+    assert outil["tool_call_id"] == appel_rejoue["id"] == appel.id
 
 
 @pytest.mark.parametrize("brut", ["", "[]", "null", '{"valeur": NaN}'])
