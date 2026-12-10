@@ -30,6 +30,31 @@ function Harness({ withEscape = true }: { withEscape?: boolean }) {
 }
 
 describe('useDialogFocusTrap (US-013)', () => {
+  it('boucle sur le résumé d’un guide replié et ignore ses liens', () => {
+    function DialogueAvecGuide() {
+      const ref = useRef<HTMLDivElement>(null);
+      useDialogFocusTrap(ref, { active: true });
+      return (
+        <div ref={ref} role="dialog">
+          <details>
+            <summary>Obtenir une clé</summary>
+            <a href="#guide">Lire le guide</a>
+          </details>
+          <button>Configurer plus tard</button>
+        </div>
+      );
+    }
+
+    render(<DialogueAvecGuide />);
+    const resume = screen.getByText('Obtenir une clé');
+    const dernier = screen.getByRole('button', { name: 'Configurer plus tard' });
+    expect(resume).toHaveFocus();
+    fireEvent.keyDown(resume, { key: 'Tab', shiftKey: true });
+    expect(dernier).toHaveFocus();
+    fireEvent.keyDown(dernier, { key: 'Tab' });
+    expect(resume).toHaveFocus();
+  });
+
   it('focus initial sur le premier élément focusable', () => {
     const { getByTestId } = render(<Harness />);
     fireEvent.click(getByTestId('trigger'));
