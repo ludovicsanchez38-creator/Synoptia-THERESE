@@ -1877,7 +1877,7 @@ def _preparer_tableur_local(
 
 def _filtres_de_classeur_demandes(texte: str) -> bool:
     return bool(re.search(
-        r"\b(?:mets|ajoute|active|applique)\s+(?:des|les|un)\s+filtres?\s+sur\s+(?:les|ces)\s+colonnes\b",
+        r"\b(?:mets|ajoute|active|applique|avec)\s+(?:des|les|un)\s+filtres?\s+sur\s+(?:les|ces)\s+colonnes\b",
         texte, re.IGNORECASE,
     ))
 
