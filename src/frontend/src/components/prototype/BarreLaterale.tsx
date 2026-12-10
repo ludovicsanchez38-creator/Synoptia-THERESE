@@ -503,113 +503,115 @@ export function BarreLaterale({
       data-repliee={repliee ? 'true' : 'false'}
       className={classeDeLaBarre(repliee)}
     >
-      <div className={`mb-1 flex w-full ${repliee ? 'justify-center' : 'justify-end'}`}>
-        <button
-          type="button"
-          onClick={onBasculer}
-          aria-label={repliee ? 'Déplier la barre latérale' : 'Replier la barre latérale'}
-          title={`${repliee ? 'Déplier la barre latérale' : 'Replier la barre latérale'} (${raccourciDeLaBarre()})`}
-          aria-keyshortcuts={isMacPlatform() ? 'Meta+Shift+S' : 'Control+Shift+S'}
-          aria-expanded={!repliee}
-          className="grid h-8 w-8 place-items-center rounded-sm text-text-muted hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {repliee ? <PanelLeftOpen className={ICONE_DE_BARRE} /> : <PanelLeftClose className={ICONE_DE_BARRE} />}
-        </button>
-      </div>
+      <div className="contents [@media(max-height:400px)]:block [@media(max-height:400px)]:overflow-y-auto">
+        <div className={`mb-1 flex w-full ${repliee ? 'justify-center' : 'justify-end'}`}>
+          <button
+            type="button"
+            onClick={onBasculer}
+            aria-label={repliee ? 'Déplier la barre latérale' : 'Replier la barre latérale'}
+            title={`${repliee ? 'Déplier la barre latérale' : 'Replier la barre latérale'} (${raccourciDeLaBarre()})`}
+            aria-keyshortcuts={isMacPlatform() ? 'Meta+Shift+S' : 'Control+Shift+S'}
+            aria-expanded={!repliee}
+            className="grid h-8 w-8 place-items-center rounded-sm text-text-muted hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {repliee ? <PanelLeftOpen className={ICONE_DE_BARRE} /> : <PanelLeftClose className={ICONE_DE_BARRE} />}
+          </button>
+        </div>
 
-      <div className={`flex w-full flex-col gap-0.5 ${repliee ? 'items-center' : ''}`}>
-        {entreesDuHaut.map((e) => <Ligne key={e.entree} entree={e} repliee={repliee} />)}
-      </div>
+        <div className={`flex w-full flex-col gap-0.5 ${repliee ? 'items-center' : ''}`}>
+          {entreesDuHaut.map((e) => <Ligne key={e.entree} entree={e} repliee={repliee} />)}
+        </div>
 
-      {/* Le milieu défile quand la fenêtre est basse ; le haut et le bas restent. */}
-      <div className="relative mt-2 flex min-h-0 w-full flex-1 border-t border-border">
-        <div ref={rubriquesEtFilsRef} className="min-h-0 w-full overflow-y-auto">
-          <div className={`flex flex-col gap-0.5 pt-2 ${repliee ? 'items-center' : ''}`}>
-            {/* Q10 de Ludo (05/12) : les rubriques sont repliées par défaut, comme Outils. */}
-            {/* Q6 des personas (05/12) : dépliées au premier lancement seulement. */}
-            <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} ouvertParDefaut={rubriquesOuvertesAuLancement} />
-            <Groupe id="outils" libelle="Outils" icone={<Wrench className={ICONE_DE_BARRE} />} entrees={outils} repliee={repliee} />
+        {/* La zone centrale défile, sauf lorsque toute la barre doit défiler. */}
+        <div className="relative mt-2 flex min-h-0 w-full flex-1 border-t border-border [@media(max-height:400px)]:flex-none">
+          <div ref={rubriquesEtFilsRef} className="min-h-0 w-full overflow-y-auto [@media(max-height:400px)]:overflow-visible">
+            <div className={`flex flex-col gap-0.5 pt-2 ${repliee ? 'items-center' : ''}`}>
+              {/* Q10 de Ludo (05/12) : les rubriques sont repliées par défaut, comme Outils. */}
+              {/* Q6 des personas (05/12) : dépliées au premier lancement seulement. */}
+              <Groupe id="rubriques" libelle="Rubriques" icone={iconeRubriques} entrees={rubriques} repliee={repliee} ouvertParDefaut={rubriquesOuvertesAuLancement} />
+              <Groupe id="outils" libelle="Outils" icone={<Wrench className={ICONE_DE_BARRE} />} entrees={outils} repliee={repliee} />
 
-            {repliee ? (
-              <div className="mt-2 flex flex-col items-center gap-0.5 border-t border-border pt-2">
-                <Ligne entree={{ entree: 'conversations.toggle', libelle: 'Conversations', icone: <History className={ICONE_DE_BARRE} />, onClick: onToutesLesConversations }} repliee />
-              </div>
-            ) : (
-              <section aria-labelledby="barre-recents" className="mt-2 flex flex-col border-t border-border pt-2">
-                <div className="mb-1 flex items-center justify-between px-2.5">
-                  <span id="barre-recents" className="text-xs font-semibold uppercase tracking-[0.06em] text-text-muted">Récents</span>
-                  <button
-                    type="button"
-                    onClick={onToutesLesConversations}
-                    data-entree="conversations.toggle"
-                    aria-label="Tout voir les conversations"
-                    title="Toutes les conversations : rechercher, filtrer par projet"
-                    className="rounded-sm px-1.5 py-0.5 text-sm font-semibold text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    Tout voir
-                  </button>
+              {repliee ? (
+                <div className="mt-2 flex flex-col items-center gap-0.5 border-t border-border pt-2">
+                  <Ligne entree={{ entree: 'conversations.toggle', libelle: 'Conversations', icone: <History className={ICONE_DE_BARRE} />, onClick: onToutesLesConversations }} repliee />
                 </div>
-                {erreur && <p role="alert" className="mx-1 mb-1 rounded-sm bg-[var(--color-error-tint)] px-2 py-1 text-xs text-error">{erreur}</p>}
-                <ul aria-labelledby="barre-recents" className="flex flex-col">
-                  {fils.length === 0 && <li className="px-2.5 py-1.5 text-sm text-text-muted">Aucune conversation pour l’instant.</li>}
-                  {fils.map((c) => (
-                    <FilDeLaBarre
-                      key={c.id}
-                      conversation={c}
-                      actif={conversationOuverte && courante === c.id}
-                      onOuvrir={() => onOuvrirConversation(c.id)}
-                      onErreur={setErreur}
-                    />
-                  ))}
-                </ul>
-              </section>
-            )}
+              ) : (
+                <section aria-labelledby="barre-recents" className="mt-2 flex flex-col border-t border-border pt-2">
+                  <div className="mb-1 flex items-center justify-between px-2.5">
+                    <span id="barre-recents" className="text-xs font-semibold uppercase tracking-[0.06em] text-text-muted">Récents</span>
+                    <button
+                      type="button"
+                      onClick={onToutesLesConversations}
+                      data-entree="conversations.toggle"
+                      aria-label="Tout voir les conversations"
+                      title="Toutes les conversations : rechercher, filtrer par projet"
+                      className="rounded-sm px-1.5 py-0.5 text-sm font-semibold text-accent hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Tout voir
+                    </button>
+                  </div>
+                  {erreur && <p role="alert" className="mx-1 mb-1 rounded-sm bg-[var(--color-error-tint)] px-2 py-1 text-xs text-error">{erreur}</p>}
+                  <ul aria-labelledby="barre-recents" className="flex flex-col">
+                    {fils.length === 0 && <li className="px-2.5 py-1.5 text-sm text-text-muted">Aucune conversation pour l’instant.</li>}
+                    {fils.map((c) => (
+                      <FilDeLaBarre
+                        key={c.id}
+                        conversation={c}
+                        actif={conversationOuverte && courante === c.id}
+                        onOuvrir={() => onOuvrirConversation(c.id)}
+                        onErreur={setErreur}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
           </div>
+          {!repliee && <IndiceDeDefilement cible={rubriquesEtFilsRef} variante="fondu" />}
         </div>
-        {!repliee && <IndiceDeDefilement cible={rubriquesEtFilsRef} variante="fondu" />}
-      </div>
 
-      <div className={`mt-1 flex w-full flex-col gap-0.5 border-t border-border pt-2 ${repliee ? 'items-center' : ''}`}>
-        <TraitementsIndicator variante="barre" libelleVisible={!repliee} />
-        <Ligne
-          entree={{ entree: 'controle-des-donnees', libelle: 'Contrôle des données', icone: <ShieldCheck className={ICONE_DE_BARRE} />, actif: bas.controleOuvert, onClick: bas.onControleDesDonnees }}
-          repliee={repliee}
-        />
-        <div
-          data-entree="aide"
-          className={repliee ? '' : '[&>button]:h-8 [&>button]:w-full [&>button]:justify-start [&>button]:gap-2.5 [&>button]:px-2.5 [&>button]:font-normal [&>button]:text-text-muted'}
-        >
-          <Aide compact={repliee} />
-        </div>
-        <Ligne entree={{ entree: 'settings.open', libelle: 'Paramètres', icone: <Settings className={ICONE_DE_BARRE} />, onClick: bas.onParametres }} repliee={repliee} />
-        <button
-          type="button"
-          data-testid="shell-profile-button"
-          data-entree="profile"
-          onClick={bas.onProfil}
-          disabled={bas.etatDuProfil === 'loading'}
-          aria-label={libelleProfil}
-          title={bas.etatDuProfil === 'loading' ? 'Chargement du profil…' : 'Ouvrir le profil'}
-          className={`mt-1 flex items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70 ${repliee ? 'justify-center' : 'w-full px-1 py-1 text-left hover:bg-surface-2'}`}
-        >
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-fill text-xs font-bold text-accent-ink">
-            {bas.etatDuProfil === 'loading' ? (
-              <Spinner taille="bouton" />
-            ) : bas.etatDuProfil === 'error' ? (
-              <AlertCircle className="h-4 w-4" aria-hidden="true" />
-            ) : bas.nomAffiche ? (
-              bas.nomAffiche.slice(0, 2).toLocaleUpperCase('fr-FR')
-            ) : (
-              <User className="h-4 w-4" aria-hidden="true" />
-            )}
-          </span>
-          {!repliee && (
-            <span className="min-w-0" aria-hidden="true">
-              <span className="block truncate text-sm font-semibold text-text">{bas.nomAffiche ?? 'Profil'}</span>
-              <span className="block truncate text-xs text-text-muted">{bas.espace}</span>
+        <div className={`mt-1 flex w-full flex-col gap-0.5 border-t border-border pt-2 ${repliee ? 'items-center' : ''}`}>
+          <TraitementsIndicator variante="barre" libelleVisible={!repliee} />
+          <Ligne
+            entree={{ entree: 'controle-des-donnees', libelle: 'Contrôle des données', icone: <ShieldCheck className={ICONE_DE_BARRE} />, actif: bas.controleOuvert, onClick: bas.onControleDesDonnees }}
+            repliee={repliee}
+          />
+          <div
+            data-entree="aide"
+            className={repliee ? '' : '[&>button]:h-8 [&>button]:w-full [&>button]:justify-start [&>button]:gap-2.5 [&>button]:px-2.5 [&>button]:font-normal [&>button]:text-text-muted'}
+          >
+            <Aide compact={repliee} />
+          </div>
+          <Ligne entree={{ entree: 'settings.open', libelle: 'Paramètres', icone: <Settings className={ICONE_DE_BARRE} />, onClick: bas.onParametres }} repliee={repliee} />
+          <button
+            type="button"
+            data-testid="shell-profile-button"
+            data-entree="profile"
+            onClick={bas.onProfil}
+            disabled={bas.etatDuProfil === 'loading'}
+            aria-label={libelleProfil}
+            title={bas.etatDuProfil === 'loading' ? 'Chargement du profil…' : 'Ouvrir le profil'}
+            className={`mt-1 flex items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70 ${repliee ? 'justify-center' : 'w-full px-1 py-1 text-left hover:bg-surface-2'}`}
+          >
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-fill text-xs font-bold text-accent-ink">
+              {bas.etatDuProfil === 'loading' ? (
+                <Spinner taille="bouton" />
+              ) : bas.etatDuProfil === 'error' ? (
+                <AlertCircle className="h-4 w-4" aria-hidden="true" />
+              ) : bas.nomAffiche ? (
+                bas.nomAffiche.slice(0, 2).toLocaleUpperCase('fr-FR')
+              ) : (
+                <User className="h-4 w-4" aria-hidden="true" />
+              )}
             </span>
-          )}
-        </button>
+            {!repliee && (
+              <span className="min-w-0" aria-hidden="true">
+                <span className="block truncate text-sm font-semibold text-text">{bas.nomAffiche ?? 'Profil'}</span>
+                <span className="block truncate text-xs text-text-muted">{bas.espace}</span>
+              </span>
+            )}
+          </button>
+        </div>
       </div>
       {/* 0.91 (17 ter) : la poignée de largeur, sur le bord droit, dépliée
           seulement ; en dernier pour garder l'ordre de tabulation de la 0.90. */}
