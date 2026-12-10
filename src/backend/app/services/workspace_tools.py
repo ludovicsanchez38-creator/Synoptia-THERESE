@@ -37,6 +37,14 @@ logger = logging.getLogger(__name__)
 _PLUSIEURS_AGENDAS = "Plusieurs agendas sont configurés"
 
 
+class ResultatAgendaPourEcran(str):
+    """Première ligne rédigée par le moteur, suivie du contexte destiné au modèle."""
+
+    @property
+    def message(self) -> str:
+        return self.partition("\n")[0]
+
+
 # ============================================================
 # Tool Definitions (OpenAI function calling format)
 # ============================================================
@@ -1687,10 +1695,9 @@ async def _list_calendar_events(
     )
     if isinstance(calendrier, Calendar) and calendrier.provider != "local":
         if calendrier.sync_status == "error":
-            return (
-                "La dernière synchronisation a échoué. Je ne peux pas confirmer ton agenda. "
-                "N'invente AUCUN événement, date ni rendez-vous. "
-                "Dis-le et propose d'ouvrir Agenda pour relancer la synchronisation."
+            return ResultatAgendaPourEcran(
+                "La dernière synchronisation a échoué. Ouvre Agenda pour la relancer.\n"
+                "N'invente AUCUN événement, date ni rendez-vous."
             )
         if calendrier.synced_at is None:
             return (
@@ -1748,7 +1755,7 @@ async def _list_calendar_events(
             supplement["expand_recurring"] = True
             if project_id is not None:
                 supplement["project_id"] = project_id
-        events, _ = await provider.list_events(
+        events, page_suivante = await provider.list_events(
             calendar_id=cal_id,
             time_min=time_min,
             time_max=time_max,
@@ -1765,13 +1772,25 @@ async def _list_calendar_events(
 
         avertissements = provider.recurrence_warnings if isinstance(provider, LocalCalendarProvider) else []
         if not events and not avertissements:
-            if isinstance(calendrier, Calendar) and calendrier.provider == "local":
-                return (
-                    f"Aucun événement dans {periode} du calendrier local. "
-                    "N'invente AUCUN événement, date ni rendez-vous. "
-                    "Dis que cette période est vide. Les événements de ce calendrier sont enregistrés sur ce poste."
+            if page_suivante:
+                return ResultatAgendaPourEcran(
+                    "La lecture de ce calendrier est incomplète. Ouvre Agenda pour consulter la suite.\n"
+                    "Le calendrier a renvoyé une page vide et signale une suite. "
+                    "N'invente AUCUN événement, date ni rendez-vous."
                 )
-            return f"Aucun événement dans {periode}. {etat_sync} N'invente AUCUN autre événement."
+            local = isinstance(calendrier, Calendar) and calendrier.provider == "local"
+            cible = "ce calendrier local" if local else "ce calendrier"
+            if args.get("time_min") or args.get("time_max"):
+                debut = time_min.astimezone().strftime("%d/%m/%Y à %H h %M")
+                fin = time_max.astimezone().strftime("%d/%m/%Y à %H h %M")
+                moment = f"du {debut} au {fin}"
+            else:
+                moment = "dans les prochaines 24 heures" if days == 1 else f"pour {periode}"
+            return ResultatAgendaPourEcran(
+                f"Aucun événement dans {cible} {moment}.\n"
+                "La lecture a réussi et la période consultée est vide. "
+                "N'invente AUCUN événement, date ni rendez-vous."
+            )
 
         lines = [etat_sync] if etat_sync else []
         if isinstance(calendrier, Calendar) and cal_id and cal_id in (calendrier.id, calendrier.remote_id):
@@ -1816,15 +1835,16 @@ async def _list_calendar_events(
     except Exception:
         logger.exception("Erreur lecture calendrier")
         if isinstance(calendrier, Calendar) and calendrier.provider == "local":
-            return (
-                "La lecture du calendrier local est impossible. N'invente AUCUN événement, date ni rendez-vous. "
-                "Propose d'ouvrir Agenda et de réessayer la lecture locale."
+            return ResultatAgendaPourEcran(
+                "La lecture du calendrier local est impossible. Ouvre Agenda pour réessayer.\n"
+                "N'invente AUCUN événement, date ni rendez-vous."
             )
         # Lire n'est pas synchroniser : ne pas modifier son état, ni valider
         # les autres écritures que l'appelant garde dans sa session.
-        return ("La lecture de cet agenda est impossible. "
-                "N'invente AUCUN événement, date ni rendez-vous. "
-                "Dis que tu ne peux pas confirmer l'agenda et propose d'ouvrir Agenda pour réessayer.")
+        return ResultatAgendaPourEcran(
+            "La lecture de cet agenda est impossible. Ouvre Agenda pour réessayer.\n"
+            "N'invente AUCUN événement, date ni rendez-vous."
+        )
 
 
 def _heure_outil_agenda(texte: str, maintenant: datetime) -> datetime:

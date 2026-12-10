@@ -33,7 +33,9 @@ async def test_retour_outil_interdit_les_inventions(client, db_session, fourniss
             yield StreamEvent(type='done', stop_reason='end_turn')
     fournisseur[0].config = LLMConfig(LLMProvider.OPENAI, 'factice', context_window=128000)
     fournisseur[0]._provider = Factice()
-    demande = {'message': 'Quel est mon agenda du jour ?', 'stream': True}
+    # Une lecture seule peut être rendue directement par le moteur. Ici le
+    # compte rendu garde la continuation pour contrôler ce que reçoit le modèle.
+    demande = {'message': 'Rédige un bref compte rendu de mon agenda du jour.', 'stream': True}
     if etat != 'absent':
         demande['calendar_id'] = 'r4-agenda'
     rep = await client.post('/api/chat/send', json=demande)

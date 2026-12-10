@@ -876,6 +876,13 @@ async def test_apres_appel_de_lecture_aucune_mention(
     from app.routers import chat
 
     db_session.add(Calendar(id="agenda-sans-mention", summary="Agenda", provider="local"))
+    demain = (datetime.now(PARIS) + timedelta(days=1)).replace(tzinfo=None)
+    for heure, titre in [(14, "Premier événement"), (15, "Second événement")]:
+        debut = demain.replace(hour=heure, minute=0, second=0, microsecond=0)
+        db_session.add(CalendarEvent(
+            id=f"sans-mention-{heure}", calendar_id="agenda-sans-mention", summary=titre,
+            start_datetime=debut, end_datetime=debut + timedelta(minutes=30), status="confirmed",
+        ))
     await db_session.commit()
     contenu = "- 14h : Premier événement\n- 15h : Second événement"
     executer = chat.execute_workspace_tool

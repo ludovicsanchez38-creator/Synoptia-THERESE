@@ -261,7 +261,8 @@ async def test_exclusion_date_seule_garde_dtstart(client, db_session, journee, e
     resultat = await _list_calendar_events(_periode(), db_session)
     assert "illisible" not in resultat.lower(), resultat
     depart_exclu = exclusion.endswith("20261026")
-    assert ("26/10" in resultat) == (not depart_exclu), resultat
+    occurrences = [ligne for ligne in resultat.splitlines() if ligne.startswith("- **")]
+    assert any("26/10" in ligne for ligne in occurrences) == (not depart_exclu), resultat
     assert resultat.count("Exclusion seule") == (0 if depart_exclu else 1), resultat
 
 

@@ -146,6 +146,7 @@ from app.services.workspace_tools import (
     GENERATE_DOCUMENT_TOOL,
     WORKSPACE_TOOL_NAMES,
     WORKSPACE_TOOLS,
+    ResultatAgendaPourEcran,
     execute_workspace_tool,
     poser_ecran,
 )
@@ -4075,6 +4076,10 @@ async def _do_stream_response(
                         assistant_content_brut=assistant_brut_collected,
                         echec_suite=echec_suite,
                         page_projet=page_projet,
+                        lecture_agenda_seule=(
+                            not skill_id and not file_paths and not pending_confirmations
+                            and _demande_lecture_agenda(detection_source, repere_obligatoire=False)
+                        ),
                     ):
                         if continued_event.startswith("data:"):
                             # Parse the content to accumulate full response
@@ -4671,8 +4676,8 @@ def _normaliser_demande_agenda(message: str) -> str:
     )
 
 
-def _demande_lecture_agenda(message: str) -> bool:
-    """Reconnaît seulement les formes explicites et datées du tour courant."""
+def _demande_lecture_agenda(message: str, *, repere_obligatoire: bool = True) -> bool:
+    """Reconnaît une consultation explicite de l’agenda dans le tour courant."""
     texte = _normaliser_demande_agenda(message).replace("’", "'")
     if re.search(
         r"\b(?:redig\w*|ecri\w*|reformul\w*|resum\w*|expliqu\w*|"
@@ -4685,6 +4690,14 @@ def _demande_lecture_agenda(message: str) -> bool:
         r"\b(?:mes\s+rendez[ -]?vous|mon\s+agenda|mon\s+planning|"
         r"qu'est[ -]ce\s+que\s+j'ai\s+de\s+prevu|suis[ -]je\s+disponible)\b", texte,
     )
+    if not repere_obligatoire:
+        # Une suite d’instructions peut avoir besoin de la continuation du modèle.
+        demande = demande or re.search(
+            r"\b(?:(?:mon|ce|le) calendrier|cet agenda|l'agenda|mes (?:rdv|evenements))\b", texte,
+        )
+        return bool(demande and not re.search(
+            r"^\s*comment\b|\b(?:et|puis|ensuite)\b|[;\n]|[.?!]\s+\S", texte,
+        ))
     repere = re.search(
         r"\b(?:aujourd.hui|demain|apres.demain|lundi|mardi|mercredi|jeudi|"
         r"vendredi|samedi|dimanche|semaine|mois|annee|matin|apres.midi|soir|"
@@ -5126,6 +5139,7 @@ async def _executer_outils_et_continuer(
     echec_suite: dict[str, bool] | None = None,
     refus_fiches_affiches: set[str] | None = None,
     page_projet: tuple[str, ProjectSyncRoot] | None = None,
+    lecture_agenda_seule: bool = False,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
@@ -5823,6 +5837,14 @@ async def _executer_outils_et_continuer(
     if annulation_observee():
         logger.info("Annulation demandée : pas de nouveau tour après les outils")
         return
+
+    if lecture_agenda_seule and len(tool_calls) == len(tool_results) == 1:
+        resultat_agenda = tool_results[0].result
+        if isinstance(resultat_agenda, ResultatAgendaPourEcran):
+            chunk = StreamChunk(type="text", content=resultat_agenda.message,
+                                conversation_id=conversation_id)
+            yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+            return
 
     # Un modèle faible peut inventer le contenu d'un fichier absent.
     recherches_vides = [
