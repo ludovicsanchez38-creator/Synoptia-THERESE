@@ -49,6 +49,8 @@ import {
 import { CompetencesDialog } from '../competences/CompetencesDialog';
 import { CharacterPortrait } from './DecisionMissionPrototype';
 import { ConnectionStatus } from '../ui/ConnectionStatus';
+import { DialogShell } from '../ui/DialogShell';
+import { Button } from '../ui/Button';
 import { WindowControls } from '../window/WindowControls';
 import { isMacPlatform } from '../../lib/platform';
 import { replierPourRecherche } from '../../lib/replierPourRecherche';
@@ -1265,6 +1267,7 @@ export function ConversationCanvasPrototype() {
   // l'icône des Paramètres en repli du bouton Profil).
   const [profileState, setProfileState] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [chatInitialPrompt, setChatInitialPrompt] = useState<string | null>(null);
+  const [nouvelleConversationEnAttente, setNouvelleConversationEnAttente] = useState(false);
   // B-816 : au retour d'une vue embarquée, le focus revient au déclencheur
   // (comme pour les canevas, le panneau Travaux et les Paramètres).
   // L'accueil est démonté pendant la vue : on ne garde pas le nœud (il sera
@@ -1477,8 +1480,14 @@ export function ConversationCanvasPrototype() {
     setComposerValue('');
   };
   const startConversation = () => {
+    if (useChatStore.getState().isStreaming) {
+      setNouvelleConversationEnAttente(true);
+      return;
+    }
+    setNouvelleConversationEnAttente(false);
     if (blockStreamingNavigation(estCoteACote() ? horsDuVolet : undefined)) return;
     createConversation();
+    if (drawerOpen) closeConversationDrawer();
     openChat();
     // P-124 : le rail « Nouvelle conversation » et ⌘N placent le curseur
     // dans le champ de message, comme le choix d'une conversation (B-1370).
@@ -2799,7 +2808,7 @@ export function ConversationCanvasPrototype() {
             }}
           />
 
-          <AnimatePresence>{drawerOpen && <PrototypeConversationDrawer surface={drawerSurface} navigationLocked={isStreaming} onClose={closeConversationDrawer} onOpenChat={() => { openChat(); setFocusDuComposeurDemande((n) => n + 1); }} />}</AnimatePresence>
+          <AnimatePresence>{drawerOpen && <PrototypeConversationDrawer surface={drawerSurface} navigationLocked={isStreaming} onClose={closeConversationDrawer} onOpenChat={() => { openChat(); setFocusDuComposeurDemande((n) => n + 1); }} onNewConversation={startConversation} />}</AnimatePresence>
 
           <main id="main-content" className="relative flex min-w-0 flex-1 overflow-hidden">
             {/* 0.90 : agrandi, ou en pleine page sous 1 280 px, le volet occupe
@@ -3370,6 +3379,22 @@ export function ConversationCanvasPrototype() {
 
       <PanelContainer onUserCommandsRefresh={setUserSlashCommands} />
       <ShortcutsModal isOpen={showShortcuts} onClose={closeShortcuts} />
+      <DialogShell
+        open={nouvelleConversationEnAttente}
+        onClose={() => setNouvelleConversationEnAttente(false)}
+        ariaLabel="Nouvelle conversation"
+        isolateBackground
+        className="mx-4 max-w-md rounded-lg border border-border bg-surface p-5 shadow-xl"
+      >
+        <h2 className="text-base font-semibold">Nouvelle conversation</h2>
+        <p role="status" className="mt-2 text-sm text-text-muted">
+          {isStreaming ? 'Une réponse est en cours dans ce fil.' : 'La réponse est terminée.'}
+        </p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={() => setNouvelleConversationEnAttente(false)}>Rester dans ce fil</Button>
+          <Button variant="primary" disabled={isStreaming} onClick={startConversation}>Ouvrir la nouvelle conversation</Button>
+        </div>
+      </DialogShell>
 
       <AnimatePresence>
         {commandOpen && (

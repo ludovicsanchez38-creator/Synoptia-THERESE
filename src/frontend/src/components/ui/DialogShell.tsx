@@ -8,15 +8,16 @@ interface DialogShellProps {
   ariaLabel: string;
   children: ReactNode;
   className?: string;
+  isolateBackground?: boolean;
 }
 
-export function DialogShell({ open, onClose, ariaLabel, children, className }: DialogShellProps) {
+export function DialogShell({ open, onClose, ariaLabel, children, className, isolateBackground }: DialogShellProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
 
   // US-013 : focus initial + piège Tab + Escape + restauration du focus,
   // mutualisés dans useDialogFocusTrap (même comportement que les modales
   // artisanales migrées).
-  useDialogFocusTrap(dialogRef, { active: open, onEscape: onClose });
+  useDialogFocusTrap(dialogRef, { active: open, onEscape: onClose, isolateBackground });
 
   if (!open) return null;
 
