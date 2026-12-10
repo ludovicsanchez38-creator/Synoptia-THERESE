@@ -2,7 +2,7 @@
  * B-1932 : le dialogue a déjà un h1, « Configuration initiale de Thérèse ».
  * L'accueil et le récapitulatif en ajoutent un second.
  */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/window', () => ({
@@ -39,4 +39,18 @@ it('P-006 : un exemple métier est lisible dès l’accueil du parcours', () => 
   const accueil = screen.getByTestId('onboarding-step-0');
   expect(accueil).toHaveTextContent(/Préparer une relance pour un devis resté sans réponse/);
   expect(screen.getByRole('button', { name: 'Commencer la configuration' })).toBeEnabled();
+});
+
+it('place le focus sur le titre et annonce la progression à chaque changement d’étape', async () => {
+  render(<OnboardingWizard isOpen onComplete={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Commencer la configuration' }));
+
+  const profil = await screen.findByRole('heading', { name: 'Ton profil' });
+  await waitFor(() => expect(profil).toHaveFocus());
+  expect(profil).toHaveAccessibleDescription('Étape 2 sur 5, Profil');
+
+  fireEvent.keyDown(profil, { key: 'Escape' });
+  const bienvenue = await screen.findByRole('heading', { name: 'Bienvenue sur THÉRÈSE' });
+  await waitFor(() => expect(bienvenue).toHaveFocus());
+  expect(bienvenue).toHaveAccessibleDescription('Étape 1 sur 5, Bienvenue');
 });

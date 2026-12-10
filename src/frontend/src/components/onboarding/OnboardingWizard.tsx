@@ -4,7 +4,7 @@
  * Full-screen modal wizard for first-time setup.
  */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, Minus } from '../../lib/icones';
 import { doitEffacerLeChoixDeServiceIa, etatDeLEtape } from '../../lib/onboardingEtapes';
@@ -47,6 +47,21 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
   const achevementIaEnCoursRef = useRef(false);
   /** B-1342 : le conteneur défilant survit aux étapes ; chacune s'ouvre en haut. */
   const contenuRef = useRef<HTMLDivElement>(null);
+  const etapeMonteeRef = useRef<number | null>(null);
+  const focaliserTitreEtape = useCallback((contenu: HTMLDivElement | null) => {
+    if (!contenu || etapeMonteeRef.current === currentStep) return;
+    const premiereEtape = etapeMonteeRef.current === null;
+    etapeMonteeRef.current = currentStep;
+    // À l’ouverture, le piège de focus présente le dialogue. Ensuite, le
+    // titre de la nouvelle étape prend le relais quand son contenu est monté.
+    if (premiereEtape) return;
+    const titre = contenu.querySelector('h2');
+    if (titre) {
+      titre.tabIndex = -1;
+      titre.setAttribute('aria-describedby', 'onboarding-etape-courante');
+      titre.focus({ preventScroll: true });
+    }
+  }, [currentStep]);
 
   // Window controls
   const handleMinimize = () => getCurrentWindow().minimize();
@@ -78,6 +93,8 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
       setLlmSkipped(false);
       // B-772 : l'avertissement « service d'IA conservé » ne survit pas à une réouverture.
       setServiceIaConserve(null);
+    } else {
+      etapeMonteeRef.current = null;
     }
   }, [isOpen]);
 
@@ -244,7 +261,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
               <div className="mt-1 hidden grid-cols-6 gap-1 text-center text-xs font-medium text-text-muted sm:grid" aria-hidden="true">
                 {STEPS.map((step) => <span key={step.id}>{step.title}</span>)}
               </div>
-              <p className="mt-2 text-center text-xs font-semibold text-text">
+              <p id="onboarding-etape-courante" className="mt-2 text-center text-xs font-semibold text-text">
                 Étape {currentStep + 1} sur {STEPS.length}, {STEPS[currentStep].title}
               </p>
 
@@ -278,6 +295,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
               >
                 <motion.div
                   key={currentStep}
+                  ref={focaliserTitreEtape}
                   custom={direction}
                   initial={{ opacity: 0, x: direction * 50 }}
                   animate={{ opacity: 1, x: 0 }}

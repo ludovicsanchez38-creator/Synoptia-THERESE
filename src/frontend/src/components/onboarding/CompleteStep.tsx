@@ -169,12 +169,12 @@ export function CompleteStep({ onComplete, onBack, llmSkipped = false, serviceIa
         className="mb-8"
       >
         <h2 className="text-3xl font-bold text-text mb-3">
-          {iaManquante ? 'Il reste une étape' : "C'est parti !"}
+          {loading ? 'Récapitulatif de ta configuration' : iaManquante ? 'Il reste une étape' : "C'est parti !"}
         </h2>
         <p className="text-text-muted text-lg max-w-md">
-          {iaManquante
+          {!loading && (iaManquante
             ? "Pour que THÉRÈSE puisse te répondre, choisis un service d'IA : en ligne avec une clé, ou gratuit sur ton ordinateur. Voici où en est ta configuration."
-            : "THÉRÈSE est prête à t'accompagner. Voici un résumé de ta configuration."}
+            : "THÉRÈSE est prête à t'accompagner. Voici un résumé de ta configuration.")}
         </p>
       </motion.div>
 

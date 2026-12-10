@@ -483,15 +483,6 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       }
     : undefined;
 
-  if (loading) {
-    return (
-      <div className="flex h-64 flex-col items-center justify-center gap-3" role="status">
-        <Spinner taille="zone" className="text-accent-cyan-ink" />
-        <p className="text-sm text-text-muted">Vérification des modèles disponibles…</p>
-      </div>
-    );
-  }
-
   return (
     <motion.div
       initial={{ opacity: 0, x: 50 }}
@@ -500,7 +491,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       transition={{ duration: 0.3 }}
       className="flex flex-col px-8 py-6 h-full overflow-y-auto"
     >
-      {catalogueEnChargement && (
+      {!loading && catalogueEnChargement && (
         <p role="status" className="mb-3 flex items-center gap-2 text-sm text-text-muted">
           <Spinner taille="ligne" />
           Actualisation de la liste des modèles…
@@ -518,6 +509,13 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
         </div>
       </div>
 
+      {loading ? (
+        <div className="flex h-64 flex-col items-center justify-center gap-3" role="status">
+          <Spinner taille="zone" className="text-accent-cyan-ink" />
+          <p className="text-sm text-text-muted">Vérification des modèles disponibles…</p>
+        </div>
+      ) : (
+      <>
       <GuidePremierServiceIA
         provider={selectedProvider}
         serviceConfigure={serviceConfigure}
@@ -838,6 +836,8 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
           </Button>
         </div>
       </div>
+      </>
+      )}
     </motion.div>
   );
 }

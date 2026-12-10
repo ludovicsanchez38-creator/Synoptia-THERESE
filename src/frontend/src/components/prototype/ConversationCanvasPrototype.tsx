@@ -2843,7 +2843,7 @@ export function ConversationCanvasPrototype() {
                   <div data-testid="accueil-entete" className="mb-7 grid grid-cols-[2rem_1fr] items-start gap-3">
                     <CharacterPortrait index={0} avatar className="mt-0.5 h-8 w-8" />
                     <div>
-                      <h1 className="font-editorial text-text">Bonjour{displayName ? <>{' '}<em className="not-italic">{displayName}</em></> : null}.</h1>
+                      <h1 tabIndex={-1} className="font-editorial text-text">Bonjour{displayName ? <>{' '}<em className="not-italic">{displayName}</em></> : null}.</h1>
                       <button
                         type="button"
                         onClick={() => {
@@ -2864,7 +2864,7 @@ export function ConversationCanvasPrototype() {
                   <div className="mb-7 flex items-start gap-3">
                     <CharacterPortrait index={0} avatar className="mt-0.5 h-8 w-8" />
                     <div>
-                      <h1 className="text-text">Bonjour{displayName ? ` ${displayName}` : ''}.</h1>
+                      <h1 tabIndex={-1} className="text-text">Bonjour{displayName ? ` ${displayName}` : ''}.</h1>
                       <p className="mt-1 text-sm leading-6 text-text-muted">
                         {scenario === 'memory'
                             ? 'Je consulte les contacts réellement enregistrés et leur contexte local, sans rien modifier.'
