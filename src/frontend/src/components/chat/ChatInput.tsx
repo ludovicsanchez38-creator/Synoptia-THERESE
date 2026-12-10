@@ -1968,7 +1968,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             rows={MIN_ROWS}
             className={cn(
               'w-full resize-none bg-transparent text-text placeholder:text-text-muted',
-              'focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed',
+              'disabled:opacity-50 disabled:cursor-not-allowed',
               'text-sm leading-6 py-1.5 max-h-72 [@media(max-height:560px)]:max-h-[min(5rem,16vh)] [@media(max-height:560px)]:py-0.5'
             )}
           />

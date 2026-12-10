@@ -146,7 +146,7 @@ test.describe('Parcours 01 - Premier lancement', () => {
     await expect(tiroir.getByRole('button', { name: /nouvelle conversation/i })).toBeVisible();
   });
 
-  test('US-017.HP : le champ de saisie du chat est present et focusable', async ({ page }) => {
+  test('US-017.HP : la saisie du chat indique le focus clavier en thème clair', async ({ page }, info) => {
     await ouvrirLeChat(page);
 
     const chatInput = page.getByTestId('chat-message-input');
@@ -154,6 +154,16 @@ test.describe('Parcours 01 - Premier lancement', () => {
 
     await chatInput.click();
     await expect(chatInput).toBeFocused();
+
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await chatInput.press('Shift+Tab');
+    await expect(chatInput).not.toBeFocused();
+    await expect(chatInput).toHaveCSS('outline-style', 'none');
+    await page.keyboard.press('Tab');
+    await expect(chatInput).toBeFocused();
+    await page.screenshot({ path: info.outputPath('focus-saisie.png'), animations: 'disabled' });
+    await expect(chatInput).toHaveCSS('outline-style', 'solid');
+    await expect(chatInput).toHaveCSS('outline-width', '3px');
   });
 
   test('US-017.HP : le bouton envoyer est visible', async ({ page }) => {
