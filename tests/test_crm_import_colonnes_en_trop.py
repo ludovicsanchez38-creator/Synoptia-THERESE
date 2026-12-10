@@ -23,3 +23,25 @@ async def test_apercu_import_accepte_une_ligne_trop_longue(client):
     data = response.json()
     assert data["detected_columns"] == ["first_name", "email"]
     assert data["total_rows"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("colonnes", "valeurs", "note"), [
+    ("Remarques", "Appeler jeudi", "Appeler jeudi"),
+    ("Notes;Remarques", "Appeler jeudi;Rappel vendredi", "Appeler jeudi"),
+    ("Remarques;Notes", "Rappel vendredi;Appeler jeudi", "Appeler jeudi"),
+])
+async def test_remarques_du_tableur_deviennent_les_notes_du_contact(client, colonnes, valeurs, note):
+    contenu = f"Prénom;Nom;{colonnes}\nJeanne;Martin;{valeurs}\n"
+    fichiers = {"file": ("contacts.csv", contenu.encode(), "text/csv")}
+    apercu = await client.post("/api/crm/import/contacts/preview", files=fichiers)
+    assert apercu.status_code == 200, apercu.text
+    assert apercu.json()["column_mapping"]["Remarques"] == "notes"
+    assert apercu.json()["sample_rows"][0]["notes"] == note
+    assert (await client.get("/api/memory/contacts")).json() == []
+
+    importe = await client.post("/api/crm/import/contacts", files=fichiers)
+    assert importe.status_code == 200, importe.text
+    assert importe.json()["created"] == 1
+    contact, = (await client.get("/api/memory/contacts")).json()
+    assert contact["notes"] == note

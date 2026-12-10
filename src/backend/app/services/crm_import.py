@@ -152,6 +152,7 @@ CONTACT_COLUMN_MAPPING = {
     "notes": "notes",
     "Notes": "notes",
     "commentaires": "notes",
+    "remarques": "notes",
     # Long-term state exported by THERESE
     "extra_data": "extra_data",
     "Donnees supplementaires": "extra_data",
@@ -444,13 +445,18 @@ def _colonne_interne(source_col: Any, mapping: dict[str, str]) -> str | None:
     return None
 
 
-def _map_columns(row: dict, mapping: dict[str, str]) -> dict[str, Any]:
+def _map_columns(row: dict[str, Any], mapping: dict[str, str]) -> dict[str, Any]:
     """Map source columns to internal column names and sanitize values (SEC-017)."""
-    result = {}
+    result: dict[str, Any] = {}
     for source_col, value in row.items():
         internal_col = _colonne_interne(source_col, mapping)
         if internal_col is not None:
-            result[internal_col] = _sanitize_field(value, internal_col)
+            valeur = _sanitize_field(value, internal_col)
+            if internal_col == "notes" and _replier_entete(source_col) == "remarques":
+                # Un tableur qui fournit déjà « Notes » garde cette colonne.
+                result.setdefault("notes", valeur)
+            else:
+                result[internal_col] = valeur
     return result
 
 
