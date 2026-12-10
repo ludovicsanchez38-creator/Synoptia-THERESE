@@ -123,7 +123,7 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
     terminerLaLecture();
     const dialogue = await screen.findByRole('dialog', { name: 'Fichiers du dossier à analyser' });
     const annuler = within(dialogue).getByRole('button', { name: 'Annuler' });
-    expect(annuler).toHaveFocus();
+    await waitFor(() => expect(annuler).toHaveFocus());
     fireEvent.click(annuler);
     await waitFor(() => expect(commande).toHaveFocus());
   });
