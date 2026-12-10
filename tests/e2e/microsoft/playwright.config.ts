@@ -1,4 +1,4 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig } from '@playwright/test';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,10 +19,8 @@ export default defineConfig({
   workers: 1,
   reporter: [['list'], ['junit', { outputFile: resolve(traces, 'junit.xml') }]],
   use: {
-    ...devices['Desktop Chrome'],
     baseURL: url,
     viewport: { width: 1280, height: 900 },
-    permissions: ['clipboard-read', 'clipboard-write'],
     screenshot: 'only-on-failure',
   },
   webServer: [
