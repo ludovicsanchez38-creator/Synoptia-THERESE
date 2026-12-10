@@ -168,7 +168,7 @@ function ListView({
 
     return groups;
   }, [events]);
-  const jours = [...new Set([...Object.keys(groupedEvents), ...(calque?.parJour.keys() ?? [])])].sort().reverse();
+  const jours = [...new Set([...Object.keys(groupedEvents), ...(calque?.parJour.keys() ?? [])])].sort();
 
   return (
     <Carte as="section" aria-labelledby="agenda-periode" className="flex-1 min-h-0 overflow-y-auto">
@@ -190,7 +190,7 @@ function ListView({
             {calque?.parJour.has(date) && (
               <div className="px-4 pb-2"><EcheancesDuJour calque={calque} jour={date} /></div>
             )}
-            {(groupedEvents[date] ?? []).map((event) => (
+            {trierLesEvenementsDuJour(groupedEvents[date] ?? []).map((event) => (
               <button
                 key={event.id}
                 type="button"
