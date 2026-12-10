@@ -220,15 +220,17 @@ export function SecurityStep({ provider, onNext, onBack }: SecurityStepProps) {
         <input
           type="checkbox"
           id="security-consent"
+          aria-labelledby="security-consent-titre"
+          aria-describedby="security-consent-details"
           checked={acknowledged}
           onChange={(e) => setAcknowledged(e.target.checked)}
           className="mt-1 w-5 h-5 rounded-sm border-border bg-transparent text-accent-cyan-ink focus:ring-2 focus:ring-ring focus:ring-offset-0"
         />
         <div className="text-sm">
-          <p className="text-text font-medium">
+          <p id="security-consent-titre" className="text-text font-medium">
             Je consens au transfert de mes données vers {providerLabel}
           </p>
-          <p className="text-text-muted mt-1">
+          <p id="security-consent-details" className="text-text-muted mt-1">
             Données transmises : mes messages, le contexte utile et {TOOL_READ_DATA_CATEGORY}. J'accepte que ces données soient envoyées à {providerLabel}{' '}
             pour traitement. Je comprends les risques et m'engage à ne pas partager de données sensibles
             (mots de passe, données clients, informations confidentielles).
