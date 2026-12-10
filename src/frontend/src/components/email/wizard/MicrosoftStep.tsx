@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { open } from '@tauri-apps/plugin-shell';
 import {
   connecterMicrosoft,
@@ -14,6 +14,7 @@ import { ApiError } from '../../../services/api/core';
 import { Button } from '../../ui/Button';
 import { FormField } from '../../ui/FormField';
 import { Input } from '../../ui/Input';
+import { CopierDiagnosticMicrosoft } from '../CopierDiagnosticMicrosoft';
 
 const URI_MICROSOFT = 'http://127.0.0.1:17293/api/email/microsoft/callback';
 const GUIDE_ENTRA = 'https://learn.microsoft.com/fr-fr/entra/identity-platform/reference-microsoft-graph-app-manifest#publicclient-attribute';
@@ -32,6 +33,17 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
   const [adresse, setAdresse] = useState<string | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [compteARetirer, setCompteARetirer] = useState<string | null>(null);
+  const identifiantRef = useRef<HTMLInputElement>(null);
+  const erreurRef = useRef<HTMLParagraphElement>(null);
+  const attendreRef = useRef<HTMLParagraphElement>(null);
+  const terminerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (erreur) erreurRef.current?.focus();
+    else if (adresse) terminerRef.current?.focus();
+    else if (flux) attendreRef.current?.focus();
+    else identifiantRef.current?.focus();
+  }, [adresse, erreur, flux]);
 
   useEffect(() => {
     const controle = new AbortController();
@@ -139,7 +151,9 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
         <p role="status" className="text-sm text-success">Compte connecté. <strong className="break-all">{adresse}</strong></p>
       ) : flux ? (
         <div className="space-y-2">
-          <p role="status" className="text-sm text-text">Termine l’autorisation dans ton navigateur, puis reviens ici.</p>
+          <p ref={attendreRef} role="status" tabIndex={-1} className="text-sm text-text">
+            Termine l’autorisation dans ton navigateur, puis reviens ici.
+          </p>
           <Button variant="secondary" onClick={() => void ouvrirNavigateur(flux.auth_url)}>
             Rouvrir la page Microsoft
           </Button>
@@ -187,7 +201,7 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
               description="Sur la fiche de l’application THÉRÈSE dans Microsoft Entra, ouvre Vue d’ensemble et copie l’ID d’application (client). La personne qui gère Microsoft 365 peut te le donner."
               required
             >
-              <Input id="microsoft-client-id" data-dialog-autofocus value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" />
+              <Input ref={identifiantRef} id="microsoft-client-id" data-dialog-autofocus value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" />
             </FormField>
             <FormField
               label="Identifiant d’organisation (facultatif)"
@@ -210,10 +224,15 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
         </>
       )}
 
-      {erreur && <p role="alert" className="text-sm text-error">{erreur}</p>}
+      {erreur && (
+        <div className="space-y-2">
+          <p ref={erreurRef} role="alert" tabIndex={-1} className="text-sm text-error">{erreur}</p>
+          <CopierDiagnosticMicrosoft key={erreur} message={erreur} />
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button variant="ghost" onClick={onBack}>Retour</Button>
-        {adresse && <Button onClick={onSuccess}>Terminer</Button>}
+        {adresse && <Button ref={terminerRef} onClick={onSuccess}>Terminer</Button>}
       </div>
     </section>
   );

@@ -12,6 +12,7 @@ from app.services.microsoft_auth import (
     connexion_microsoft,
     ensure_microsoft_access_token,
     lire_profil_microsoft,
+    verifier_organisation_microsoft,
 )
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import HTMLResponse
@@ -33,9 +34,10 @@ class DemandeStatut(BaseModel):
 
 @router.post("/connect")
 async def commencer_connexion(demande: DemandeConnexion) -> dict[str, str]:
-    flux: dict[str, str] = connexion_microsoft.commencer(
-        str(demande.client_id), tenant_id=str(demande.tenant_id) if demande.tenant_id is not None else None,
-    )
+    organisation = str(demande.tenant_id) if demande.tenant_id is not None else None
+    if organisation is not None:
+        await verifier_organisation_microsoft(organisation)
+    flux: dict[str, str] = connexion_microsoft.commencer(str(demande.client_id), tenant_id=organisation)
     return flux
 
 

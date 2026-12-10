@@ -706,12 +706,13 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         }
         for err in exc.errors()
     ]
+    details_bruts = settings.debug and request.url.path != MICROSOFT_CALLBACK_PATH
     return JSONResponse(
         status_code=422,
         content={
             "code": "VALIDATION_ERROR",
             "message": "Données invalides dans la requête",
-            "details": exc.errors() if settings.debug else safe_details,
+            "details": exc.errors() if details_bruts else safe_details,
         },
     )
 

@@ -44,6 +44,38 @@ _COMPTE_EN_CONFLIT = (
     "Cette adresse est déjà enregistrée avec une autre connexion dans THÉRÈSE. "
     "Vérifie le compte dans Email avant de poursuivre."
 )
+_CONSENTEMENT_REFUSE = "Le consentement Microsoft a été refusé. Relance la connexion si tu souhaites l’accorder."
+_ACCORD_ORGANISATION = "Ton organisation bloque cet accès Microsoft. Demande à son administrateur."
+_ORGANISATION_INTROUVABLE = (
+    "Microsoft ne trouve pas cette organisation. Vérifie l’identifiant d’organisation dans THÉRÈSE."
+)
+_REFUS_ENTRA = {
+    50011: (400, "Microsoft refuse l’adresse de retour. Vérifie le réglage de l’application dans Microsoft Entra."),
+    50194: (400, "Microsoft indique que cette application est réservée à une seule organisation. "
+                 "Renseigne l’identifiant d’organisation dans THÉRÈSE et relance la connexion."),
+    53002: (403, _ACCORD_ORGANISATION),
+    53003: (403, _ACCORD_ORGANISATION),
+    530035: (403, _ACCORD_ORGANISATION),
+    65001: (403, _ACCORD_ORGANISATION),
+    65004: (400, _CONSENTEMENT_REFUSE),
+    90002: (400, _ORGANISATION_INTROUVABLE),
+    90094: (403, _ACCORD_ORGANISATION),
+    700016: (400, "Microsoft ne trouve pas l’application dans cette organisation. Vérifie les deux identifiants."),
+}
+_REFUS_OAUTH = {
+    "access_denied": (400, _CONSENTEMENT_REFUSE),
+    "consent_required": (403, _ACCORD_ORGANISATION),
+    "unauthorized_client": (403, _ACCORD_ORGANISATION),
+    "invalid_client": (400, "Microsoft refuse l’identifiant de l’application. Vérifie-le dans Microsoft Entra."),
+    "invalid_request": (400, "Microsoft refuse la demande. Vérifie les réglages de l’application dans Microsoft Entra."),
+    "invalid_scope": (400, "Microsoft refuse une autorisation demandée. Vérifie les autorisations dans Microsoft Entra."),
+    "invalid_tenant": (400, _ORGANISATION_INTROUVABLE),
+    "invalid_grant": (400, "Microsoft a refusé la tentative ou elle a expiré. Relance la connexion."),
+    "interaction_required": (400, "Microsoft attend une action de ta part. Relance la connexion dans le navigateur."),
+    "login_required": (400, "Microsoft demande une nouvelle identification. Relance la connexion."),
+    "server_error": (503, _INDISPONIBLE),
+    "temporarily_unavailable": (503, _INDISPONIBLE),
+}
 
 
 def _maintenant() -> datetime:
@@ -55,19 +87,33 @@ def _autorite(tenant_id: str | None) -> str:
     return f"{_LOGIN}/{repertoire}/oauth2/v2.0"
 
 
-def _erreur_microsoft(code: str, description: str = "", *, renouvellement: bool = False) -> HTTPException:
-    codes = set(re.findall(r"\bAADSTS(\d+)\b", description))
-    if codes & {"53002", "53003", "530035", "65001", "90094"} or code in {"consent_required", "unauthorized_client"}:
-        return HTTPException(403, "Ton organisation bloque cet accès Microsoft. Demande à son administrateur.")
-    if "65004" in codes or code == "access_denied":
-        return HTTPException(400, "Le consentement Microsoft a été refusé. Relance la connexion si tu souhaites l’accorder.")
-    if renouvellement and code in {"invalid_grant", "interaction_required", "login_required"}:
+def _code_entra(description: str, codes: object) -> int | None:
+    if isinstance(codes, list):
+        for code in codes:
+            if type(code) is int and 1000 <= code <= 999_999_999:
+                return code
+    resultat = re.search(r"\bAADSTS([0-9]{4,9})\b", description)
+    return int(resultat.group(1)) if resultat else None
+
+
+def _erreur_microsoft(
+    code: str, description: str = "", *, codes: object = None, renouvellement: bool = False,
+) -> HTTPException:
+    # Seul le code est repris. La description peut contenir des données de connexion.
+    code_entra = _code_entra(description, codes)
+    if renouvellement and code_entra not in _REFUS_ENTRA and code in {
+        "invalid_grant", "interaction_required", "login_required",
+    }:
         return HTTPException(401, _RECONNECTER)
-    if code in {"invalid_client", "invalid_request", "invalid_scope"}:
-        return HTTPException(400, "Vérifie l’identifiant d’application, l’URI de retour et les autorisations dans Microsoft Entra.")
-    if code in {"server_error", "temporarily_unavailable"}:
-        return HTTPException(503, _INDISPONIBLE)
-    return HTTPException(400, "Microsoft n’a pas terminé la connexion. Recommence dans THÉRÈSE.")
+    statut, motif = _REFUS_ENTRA.get(
+        code_entra or 0,
+        _REFUS_OAUTH.get(code, (400, "Microsoft n’a pas terminé la connexion. Recommence dans THÉRÈSE.")),
+    )
+    if code_entra is not None:
+        return HTTPException(statut, f"Code Microsoft AADSTS{code_entra}. {motif}")
+    if code in _REFUS_OAUTH:
+        return HTTPException(statut, f"Code Microsoft {code}. {motif}")
+    return HTTPException(statut, motif)
 
 
 def _objet_json(reponse: httpx.Response) -> dict[str, Any]:
@@ -78,6 +124,27 @@ def _objet_json(reponse: httpx.Response) -> dict[str, Any]:
     if not isinstance(corps, dict):
         raise HTTPException(503, _INDISPONIBLE)
     return corps
+
+
+async def verifier_organisation_microsoft(tenant_id: str) -> None:
+    """Relève le refus explicite que Microsoft peut afficher sans retour OAuth."""
+    client = await get_http_client()
+    try:
+        reponse = await client.get(
+            f"{_LOGIN}/{UUID(tenant_id)}/v2.0/.well-known/openid-configuration",
+            timeout=5, follow_redirects=False,
+        )
+        if not reponse.is_client_error:
+            return
+        corps = _objet_json(reponse)
+    except (httpx.HTTPError, HTTPException):
+        # Le navigateur peut atteindre Microsoft par une autre connexion.
+        return
+    code = str(corps.get("error", ""))
+    description = str(corps.get("error_description", ""))
+    codes = corps.get("error_codes")
+    if code == "invalid_tenant" or _code_entra(description, codes) == 90002:
+        raise _erreur_microsoft(code, description, codes=codes)
 
 
 @dataclass(frozen=True)
@@ -101,6 +168,7 @@ async def _echanger(donnees: dict[str, str], tenant_id: str | None) -> _Jetons:
     if reponse.status_code != 200:
         raise _erreur_microsoft(
             str(corps.get("error", "")), str(corps.get("error_description", "")),
+            codes=corps.get("error_codes"),
             renouvellement=donnees["grant_type"] == "refresh_token",
         )
 

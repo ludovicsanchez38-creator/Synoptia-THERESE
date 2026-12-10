@@ -42,6 +42,7 @@ import { useStatusStore } from '../../stores/statusStore';
 import { Z_LAYER } from '../../styles/z-layers';
 import { Spinner } from '../ui/Spinner';
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
+import { CopierDiagnosticMicrosoft } from '../email/CopierDiagnosticMicrosoft';
 
 /** Le type de vue, dérivé du store et non recopié : le jour où la liste des
  *  vues change là-bas, elle change ici sans intervention. */
@@ -643,10 +644,11 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
       sondageReauthRef.current = poll;
     } catch (err) {
       if (annulation.signal.aborted) return;
-      console.error('Reauthorize failed:', err);
       if (microsoft) {
         actualiserReconnexion(false);
         setError(err instanceof Error ? err.message : 'La reconnexion Microsoft a échoué.');
+      } else {
+        console.error('Reauthorize failed:', err);
       }
       setReauthing(false);
     }
@@ -816,10 +818,15 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
     : '';
   const erreurTotale = error && (!requiertReconnexion || (microsoft && error !== reconnexionMicrosoft?.message))
     ? error : null;
+  const copieDiagnostic = microsoft && erreurTotale
+    ? <CopierDiagnosticMicrosoft key={erreurTotale} message={erreurTotale} /> : null;
   const reprise = (variante: 'ghost' | 'secondary') => (
-    <Button variant={variante} size="md" onClick={handleSync} disabled={syncing}>
-      Réessayer
-    </Button>
+    <div className="flex flex-wrap gap-2">
+      <Button variant={variante} size="md" onClick={handleSync} disabled={syncing}>
+        Réessayer
+      </Button>
+      {copieDiagnostic}
+    </div>
   );
 
   let bandeau: React.ReactNode = null;
