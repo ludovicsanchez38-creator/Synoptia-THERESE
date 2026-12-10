@@ -120,6 +120,7 @@ from app.services.tool_confirmations import (
     OUTILS_DOSSIER_LOCAL,
     OUVRIR_DOSSIER,
     _base_tool_name,
+    arguments_de_page_pour_l_ecran,
     canoniser_arguments,
     canoniser_pour_connecteur,
     carte_retiree,
@@ -5199,8 +5200,9 @@ async def _executer_outils_et_continuer(
         identifiant = register_pending(
             nom, arguments, conversation_id, public_arguments=arguments_publics, tache_apres_contact=tache,
         )
+        pour_l_ecran = arguments_de_page_pour_l_ecran(arguments) or arguments
         carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
-                            confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": arguments})
+                            confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": pour_l_ecran})
         return f"data: {json.dumps(carte.model_dump())}\n\n"
 
     def annulation_observee() -> bool:
@@ -5356,6 +5358,8 @@ async def _executer_outils_et_continuer(
                     arguments_publics = {"path": str(cible), "content": contenu}
             pending_arguments = (dict(arguments_publics) if arguments_publics is not None
                                  else canoniser_arguments(tc.name, dict(arguments_appel)))
+            pending_arguments.pop("_page_projet", None)
+            pending_arguments.pop("_chemin_page_projet", None)
             if racine_page is not None:
                 demande_page = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 pending_arguments["_page_projet"] = {

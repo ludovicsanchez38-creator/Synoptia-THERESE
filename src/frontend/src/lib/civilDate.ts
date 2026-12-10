@@ -48,6 +48,18 @@ export function parseLocalDateKey(key: string): Date {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
+/** Calcule sur les clés civiles, indépendamment des changements d’heure. */
+export function ajouterJoursCivils(cle: string, jours: number): string {
+  const date = new Date(`${cle}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + jours);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString().split('T')[0];
+}
+
+export function joursCivilsEntre(debut: string, fin: string): number | null {
+  const jours = (Date.parse(`${fin}T00:00:00Z`) - Date.parse(`${debut}T00:00:00Z`)) / 86_400_000;
+  return Number.isFinite(jours) ? jours : null;
+}
+
 /** B-1487 : le jour d'un rendez-vous daté est celui du poste. Couper la
  * chaîne rendait le jour du décalage écrit (Paris pour l'agenda local, UTC
  * pour certains CalDAV) : 2 h à Paris tombait le lendemain en Martinique.

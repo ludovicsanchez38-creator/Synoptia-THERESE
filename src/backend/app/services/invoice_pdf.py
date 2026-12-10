@@ -497,7 +497,7 @@ class InvoicePDFGenerator:
         info_data = [
             [numero_label, invoice_data["invoice_number"]],
             ["Date d’émission", issue_date],
-            ["Date d’échéance", due_date],
+            ["Valable jusqu’au" if document_type == "devis" else "Date d’échéance", due_date],
             ["Statut", status_label],
         ]
         if invoice_data.get('service_date'):

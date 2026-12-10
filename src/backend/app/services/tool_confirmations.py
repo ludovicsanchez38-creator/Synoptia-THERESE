@@ -239,6 +239,18 @@ def en_attente_du_fil(conversation_id: str | None) -> list[dict[str, Any]]:
 _LIBELLES_DES_LIEUX = {"bureau": "Bureau", "documents": "Documents"}
 
 
+def arguments_de_page_pour_l_ecran(arguments: dict[str, Any]) -> dict[str, Any] | None:
+    """Affiche la destination validée sans transmettre les données de vérification du projet."""
+    page = arguments.get("_page_projet")
+    if not isinstance(page, dict) or not isinstance(chemin := page.get("chemin"), str):
+        return None
+    return {
+        "path": arguments["path"],
+        "content": arguments["content"],
+        "_chemin_page_projet": chemin,
+    }
+
+
 def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Ce que la carte montrait, sans les clés internes du moteur."""
     if nom == AUTORISER_DOSSIER:
@@ -249,6 +261,8 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
         return {"chemin": str(Path(str(arguments["racine"])) / str(arguments["nom"])), "nom": arguments["nom"]}
     if nom == OUVRIR_DOSSIER:
         return {cle: arguments[cle] for cle in ("chemin", "nom") if cle in arguments}
+    if (page := arguments_de_page_pour_l_ecran(arguments)) is not None:
+        return page
     publics = getattr(arguments, "publics", None)
     source = publics if isinstance(publics, dict) else arguments
     # `_contact_ecran` (lot phrases) : le nom du client que la carte en direct

@@ -77,6 +77,25 @@ def test_le_texte_extrait_du_pdf_conserve_accents_et_statut_francais(tmp_path: P
     assert "SENT" not in texte
 
 
+def test_le_pdf_du_devis_nomme_sa_fin_de_validite(tmp_path: Path):
+    donnees = {
+        **donnees_facture(),
+        "document_type": "devis",
+        "invoice_number": "DEV-2026-001",
+        "issue_date": "2026-12-06",
+        "due_date": "2026-12-21",
+        "validite_jours": 15,
+    }
+    chemin = InvoicePDFGenerator(output_dir=str(tmp_path)).generate_invoice_pdf(
+        invoice_data=donnees, contact_data={"name": "Atelier de test"},
+        user_profile={"company": "Entreprise de test"},
+    )
+    texte = "\n".join(page.extract_text() or "" for page in PdfReader(chemin).pages)
+    assert "Valable jusqu’au" in texte
+    assert "21/12/2026" in texte
+    assert "15 jours" in texte
+
+
 class TestB507LesChevronsDUnTexteLibreNeSontPasDesBalises:
     """B-507 (05/09/2026) : aucun échappement XML avant Paragraph. « Réf
     <ABC-12> » disparaissait du PDF sans erreur (pris pour une balise), et

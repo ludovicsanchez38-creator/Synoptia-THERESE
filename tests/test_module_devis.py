@@ -76,6 +76,64 @@ class TestDevisCreation:
         assert devis["validite_jours"] == 60
 
     @pytest.mark.asyncio
+    async def test_date_de_validite_suit_la_duree_et_reste_modifiable(self, client: AsyncClient):
+        contact_id = await _create_contact(client)
+        devis = await _create_devis(client, contact_id, issue_date="2026-12-06", validite_jours=15)
+        assert devis["due_date"][:10] == "2026-12-21"
+
+        chemin = f"/api/invoices/{devis['id']}"
+        rep = await client.put(chemin, json={"issue_date": "2026-12-10"})
+        assert rep.status_code == 200, rep.text
+        assert rep.json()["due_date"][:10] == "2026-12-25"
+
+        rep = await client.put(chemin, json={"due_date": "2027-01-05"})
+        assert rep.status_code == 200, rep.text
+        assert rep.json()["validite_jours"] == 26
+
+    @pytest.mark.asyncio
+    async def test_date_de_validite_avant_emission_refusee(self, client: AsyncClient):
+        contact_id = await _create_contact(client)
+        rep = await client.post("/api/invoices/", json={
+            "contact_id": contact_id,
+            "document_type": "devis",
+            "issue_date": "2026-12-06",
+            "due_date": "2026-11-20",
+            "lines": [{"description": "Intervention", "unit_price_ht": 100}],
+        })
+        assert rep.status_code == 422, rep.text
+        assert "après la date d’émission" in rep.json()["message"]
+
+        devis = await _create_devis(client, contact_id, issue_date="2026-12-06")
+        chemin = f"/api/invoices/{devis['id']}"
+        rep = await client.put(chemin, json={
+            "validite_jours": 15, "due_date": "2027-01-05",
+        })
+        assert rep.status_code == 422, rep.text
+        conserve = (await client.get(chemin)).json()
+        assert conserve["validite_jours"] == 30
+        assert conserve["due_date"][:10] == "2027-01-05"
+
+    @pytest.mark.asyncio
+    async def test_retoucher_un_ancien_devis_conserve_sa_validite_enregistree(self, client, db_session):
+        from app.models.entities import Invoice
+
+        contact_id = await _create_contact(client)
+        devis = await _create_devis(client, contact_id, issue_date="2026-12-06")
+        ancien = await db_session.get(Invoice, devis["id"])
+        assert ancien is not None
+        ancien.validite_jours = 400
+        await db_session.commit()
+
+        rep = await client.put(f"/api/invoices/{devis['id']}", json={
+            "issue_date": "2026-12-06", "due_date": "2027-01-05", "validite_jours": 400,
+            "notes": "Rappeler mardi",
+        })
+        assert rep.status_code == 200, rep.text
+        assert rep.json()["notes"] == "Rappeler mardi"
+        assert rep.json()["validite_jours"] == 400
+        assert rep.json()["due_date"][:10] == "2027-01-05"
+
+    @pytest.mark.asyncio
     async def test_facture_no_validite(self, client: AsyncClient):
         """Une facture n'a pas de validite_jours."""
         contact_id = await _create_contact(client)

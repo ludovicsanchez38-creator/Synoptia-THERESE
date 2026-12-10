@@ -692,6 +692,25 @@ def _date_du_client(valeur: str, champ: str) -> datetime:
         ) from invalide
 
 
+def _validite_du_devis(
+    emission: datetime, echeance: datetime | None, duree: int | None,
+) -> tuple[datetime, int]:
+    if echeance is not None:
+        intervalle = (echeance.date() - emission.date()).days
+        if intervalle < 1:
+            raise HTTPException(422, "La fin de validité doit être après la date d’émission.")
+        if duree is not None and duree != intervalle:
+            raise HTTPException(422, "La durée du devis et sa date de fin de validité ne correspondent pas.")
+        return echeance, intervalle
+    jours = 30 if duree is None else duree
+    if jours < 1:
+        raise HTTPException(422, "La durée de validité du devis doit être positive.")
+    try:
+        return emission + timedelta(days=jours), jours
+    except OverflowError as invalide:
+        raise HTTPException(422, "La date de fin de validité du devis est hors limites.") from invalide
+
+
 def _au_centime(valeur: float) -> float:
     """B-1428 : arrondi commercial au centime, demi-centime vers le haut (en
     valeur absolue), comme l'écran. `round` de Python arrondit au pair sur la
@@ -1007,12 +1026,12 @@ async def create_invoice(
 
     # Dates par défaut
     issue_date = _date_du_client(request.issue_date, "Date d'émission") if request.issue_date else _date_demission()
-    due_date = _date_du_client(request.due_date, "Date d'échéance") if request.due_date else issue_date + timedelta(days=30)
-
-    # Validité par défaut pour les devis
+    echeance_saisie = _date_du_client(request.due_date, "Date d'échéance") if request.due_date else None
     validite_jours = request.validite_jours
-    if document_type == "devis" and validite_jours is None:
-        validite_jours = 30
+    if document_type == "devis":
+        due_date, validite_jours = _validite_du_devis(issue_date, echeance_saisie, validite_jours)
+    else:
+        due_date = echeance_saisie if echeance_saisie is not None else issue_date + timedelta(days=30)
 
     # Le rollback d'une reprise expire les objets chargés : le contact serait
     # relu paresseusement au tour suivant, ce qu'une session async interdit.
@@ -1214,11 +1233,27 @@ async def update_invoice(
     if 'service_date' in request.model_fields_set:
         invoice.service_date = _date_du_client(request.service_date, "Date de livraison ou de prestation") if request.service_date else None
 
+    emission = _date_du_client(request.issue_date, "Date d'émission") if request.issue_date is not None else invoice.issue_date
+    echeance = _date_du_client(request.due_date, "Date d'échéance") if request.due_date is not None else None
+    duree = request.validite_jours
+    if invoice.document_type == "devis":
+        # Un ancien devis peut porter une durée et des dates différentes. Une
+        # retouche sans changement de ces trois valeurs conserve son historique.
+        dates_modifiees = (
+            emission.date() != invoice.issue_date.date()
+            or (echeance is not None and echeance.date() != invoice.due_date.date())
+            or (duree is not None and duree != invoice.validite_jours)
+        )
+        if dates_modifiees:
+            if echeance is None and duree is None:
+                duree = invoice.validite_jours
+            echeance, duree = _validite_du_devis(emission, echeance, duree)
+        else:
+            echeance, duree = None, None
     if request.issue_date is not None:
-        invoice.issue_date = _date_du_client(request.issue_date, "Date d'émission")
-
-    if request.due_date is not None:
-        _poser_echeance(invoice, _date_du_client(request.due_date, "Date d'échéance"))
+        invoice.issue_date = emission
+    if echeance is not None:
+        _poser_echeance(invoice, echeance)
 
     if request.status is not None:
         _dater_le_premier_envoi(invoice, request.status, emission=instant_emission)
@@ -1231,8 +1266,8 @@ async def update_invoice(
     if request.notes is not None:
         invoice.notes = request.notes
 
-    if request.validite_jours is not None:
-        invoice.validite_jours = request.validite_jours
+    if duree is not None:
+        invoice.validite_jours = duree
 
     # Mise à jour des lignes
     if request.lines is not None:

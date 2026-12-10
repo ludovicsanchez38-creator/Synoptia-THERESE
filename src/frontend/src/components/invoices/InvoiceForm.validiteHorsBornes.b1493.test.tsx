@@ -90,4 +90,40 @@ describe('B-1493 : la validité hors bornes', () => {
     expect(await screen.findByText(/entre 1 et 365 jours/)).toBeInTheDocument();
     expect(updateInvoiceMock).not.toHaveBeenCalled();
   });
+
+  it('accorde la durée et les dates du devis dans les deux sens avant de l’enregistrer', async () => {
+    const devis = {
+      ...invoice,
+      invoice_number: 'DEV-2026-007', document_type: 'devis' as const, status: 'draft' as const,
+      issue_date: '2026-12-06', due_date: '2027-01-05', validite_jours: 30,
+    };
+    updateInvoiceMock.mockResolvedValue(devis);
+    render(
+      <PrototypeExternalActionConfirmationProvider>
+        <InvoiceForm invoice={devis} onClose={vi.fn()} onSave={vi.fn()} />
+      </PrototypeExternalActionConfirmationProvider>,
+    );
+
+    const validite = await screen.findByLabelText('Validité (jours)');
+    const echeance = screen.getByLabelText(/Valable jusqu|Date d.échéance/);
+    fireEvent.change(validite, { target: { value: '15' } });
+    expect(echeance).toHaveValue('2026-12-21');
+    expect(screen.getByLabelText(/Valable jusqu/)).toBe(echeance);
+
+    fireEvent.change(screen.getByLabelText(/Date d.émission/), { target: { value: '2026-12-10' } });
+    expect(echeance).toHaveValue('2026-12-25');
+
+    fireEvent.change(echeance, { target: { value: '2026-11-20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
+    expect(await screen.findByText(/après la date d’émission/)).toBeVisible();
+    expect(updateInvoiceMock).not.toHaveBeenCalled();
+
+    fireEvent.change(echeance, { target: { value: '2027-01-05' } });
+    expect(validite).toHaveValue(26);
+    fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
+    await waitFor(() => expect(updateInvoiceMock).toHaveBeenCalledWith(
+      devis.id,
+      expect.objectContaining({ issue_date: '2026-12-10', due_date: '2027-01-05', validite_jours: 26 }),
+    ));
+  });
 });

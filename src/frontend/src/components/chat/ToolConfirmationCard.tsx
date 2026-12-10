@@ -332,6 +332,17 @@ const FORMATS_DE_DOCUMENT: Record<string, string> = {
   pdf: 'Document PDF (.pdf)',
 };
 
+function ContenuMarkdown({ contenu }: { contenu: string }) {
+  return (
+    <div>
+      <dt className="sr-only">Contenu :</dt>
+      <dd className="text-text">
+        <CompactMarkdown className="whitespace-pre-line [&_h3]:mb-1" liensActifs={false}>{contenu}</CompactMarkdown>
+      </dd>
+    </div>
+  );
+}
+
 function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const format = String(confirmation.arguments.format ?? '').toLowerCase();
   // 0.90.2 (Nadia, défaut 4) : pour un classeur, le moteur lit le classeur
@@ -341,19 +352,12 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
   const contenu = texteDuClasseur || String(confirmation.arguments.content ?? '');
   const apercu = contenu.length > 280 ? `${contenu.slice(0, 280)}…` : contenu;
   return (
-    <dl className="mb-3 space-y-1 text-xs text-text-muted">
+    <dl className="space-y-1 text-xs text-text-muted">
       {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}
       <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
       {apercu && (texteDuClasseur ? (
         <Detail label="Contenu">{apercu}</Detail>
-      ) : (
-        <div>
-          <dt>Contenu :</dt>
-          <dd className="mt-1 overflow-x-auto text-text">
-            <CompactMarkdown className="whitespace-pre-line" liensActifs={false}>{apercu}</CompactMarkdown>
-          </dd>
-        </div>
-      ))}
+      ) : <ContenuMarkdown contenu={apercu} />)}
     </dl>
   );
 }
@@ -388,6 +392,9 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const isCalendar = toolName === 'create_calendar_event';
   const isEmail = toolName === 'send_email';
   const isDocument = toolName === 'generate_document';
+  const relatif = confirmation.arguments._chemin_page_projet;
+  const cheminPage = toolName === 'write_file' && typeof relatif === 'string' && relatif ? relatif : null;
+  const choixEnEntete = isDocument || cheminPage !== null;
   const requetesDuLotDeRecherches = toolName === 'web_search' ? requetesDuLot(confirmation.arguments) : null;
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
@@ -403,18 +410,20 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
     : ouvrirDossier ? 'Ouvrir ce dossier à THÉRÈSE ?' : 'Confirmer la création du dossier';
   const Titre = creerDossier ? 'h2' : 'span';
   const idChemin = creerDossier ? `chemin-confirmation-${confirmation.confirmation_id}` : undefined;
-  const title = isCalendar
-    ? 'Confirmer la création du rendez-vous'
-    : isEmail
-      ? 'Confirmer l’envoi de l’email'
-      : isDocument
-        ? 'Confirmer la création du document'
-        : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
-          ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
-        : resumeDeCarte(confirmation)
-          ?? (estOutilDeConnecteur(confirmation.tool_name)
-          ? `Confirmer l’outil « ${toolName} » d’un connecteur`
-          : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
+  const title = cheminPage
+    ? 'Enregistrer la page du projet'
+    : isCalendar
+      ? 'Confirmer la création du rendez-vous'
+      : isEmail
+        ? 'Confirmer l’envoi de l’email'
+        : isDocument
+          ? 'Confirmer la création du document'
+          : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
+            ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
+            : resumeDeCarte(confirmation)
+              ?? (estOutilDeConnecteur(confirmation.tool_name)
+                ? `Confirmer l’outil « ${toolName} » d’un connecteur`
+                : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
   async function handle(approved: boolean, bouton?: HTMLButtonElement) {
     const magasin = useToolConfirmationStore.getState();
@@ -529,20 +538,44 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
     );
   }
 
+  const choix = (
+    <div className="flex shrink-0 gap-2">
+      {/* Le déclencheur du sélecteur garde le focus si l’utilisateur annule. */}
+      <Button
+        variant="primary"
+        size="sm"
+        onClick={(event) => void handle(true, event.currentTarget)}
+        disabled={busy !== null && !choixEnCours}
+        aria-disabled={choixEnCours || undefined}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+      >
+        {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
+        {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={() => void handle(false)} disabled={busy !== null}>
+        <X className="mr-1 h-4 w-4" />
+        Annuler
+      </Button>
+    </div>
+  );
+
   return (
     <div className="rounded-md border border-accent-cyan/30 bg-surface p-3" data-testid="tool-confirmation">
-      <div className="mb-2 flex items-center gap-2 text-accent-cyan-ink">
-        {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
-        <Titre
-          id={creerDossier ? `titre-confirmation-${confirmation.confirmation_id}` : undefined}
-          tabIndex={creerDossier ? -1 : undefined}
-          aria-describedby={idChemin}
-          // h2 pour le focus du second accord (j89-bureau-006), mais la police des titres de
-          // globals.css colle les mots dans la WebView Linux : le titre garde celle du texte (j89-opus-001).
-          className="text-sm font-medium text-text [font-family:var(--font-family-sans)] tracking-normal"
-        >
-          {gesteLocal ? titreDossier : title}
-        </Titre>
+      <div className={choixEnEntete ? 'mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1' : 'mb-2'}>
+        <div className="flex items-center gap-2 text-accent-cyan-ink">
+          {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
+          <Titre
+            id={creerDossier ? `titre-confirmation-${confirmation.confirmation_id}` : undefined}
+            tabIndex={creerDossier ? -1 : undefined}
+            aria-describedby={idChemin}
+            // h2 pour le focus du second accord (j89-bureau-006), mais la police des titres de
+            // globals.css colle les mots dans la WebView Linux : le titre garde celle du texte (j89-opus-001).
+            className="text-sm font-medium text-text [font-family:var(--font-family-sans)] tracking-normal"
+          >
+            {gesteLocal ? titreDossier : title}
+          </Titre>
+        </div>
+        {choixEnEntete && choix}
       </div>
       {gesteLocal ? (
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
@@ -551,25 +584,13 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
             {choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}
           </Detail>
         </dl>
+      ) : cheminPage ? (
+        <dl className="space-y-1 text-xs text-text-muted [overflow-wrap:anywhere]">
+          <Detail label="Dans le projet">{cheminPage}</Detail>
+          <ContenuMarkdown contenu={value(confirmation.arguments, 'content')} />
+        </dl>
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
-      <div className="flex gap-2">
-        {/* Le déclencheur du sélecteur garde le focus si l’utilisateur annule. */}
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={(event) => void handle(true, event.currentTarget)}
-          disabled={busy !== null && !choixEnCours}
-          aria-disabled={choixEnCours || undefined}
-          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-        >
-          {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
-          {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => void handle(false)} disabled={busy !== null}>
-          <X className="mr-1 h-4 w-4" />
-          Annuler
-        </Button>
-      </div>
+      {!choixEnEntete && choix}
     </div>
   );
 }

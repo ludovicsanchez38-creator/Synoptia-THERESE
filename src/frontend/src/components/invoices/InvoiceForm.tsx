@@ -30,7 +30,7 @@ import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Segments } from '../ui/Segments';
 import { Textarea } from '../ui/Textarea';
-import { localDateKey } from '../../lib/civilDate';
+import { ajouterJoursCivils, joursCivilsEntre, localDateKey } from '../../lib/civilDate';
 
 interface InvoiceFormProps {
   invoice: Invoice | null;
@@ -172,7 +172,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
   const [clientBillingAddress, setClientBillingAddress] = useState(invoice?.client_billing_address || '');
   const [serviceDate, setServiceDate] = useState(invoice?.service_date?.split('T')[0] || '');
   const [purchaseOrder, setPurchaseOrder] = useState(invoice?.purchase_order || '');
-  const [validiteJours, setValiditeJours] = useState<number>(
+  const [validiteJours, setValiditeJours] = useState<number | ''>(
     invoice?.validite_jours ?? 30
   );
   const [lines, setLines] = useState<InvoiceLineRequest[]>(
@@ -405,11 +405,19 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       // B-1493 : la borne ne vaut que pour une validité saisie. Les attributs
       // natifs min/max bloquaient aussi un devis existant hors bornes (reçu du
       // moteur, qui les accepte) quand on ne changeait que ses notes.
-      const validiteSaisie = validiteJours !== (invoice?.validite_jours ?? 30);
-      if (documentType === 'devis' && validiteSaisie && (validiteJours < 1 || validiteJours > 365)) {
-        setErreurValidation('Choisis une validité entre 1 et 365 jours.');
-        dialogueRef.current?.querySelector<HTMLElement>('#validiteJours')?.focus();
-        return null;
+      if (documentType === 'devis') {
+        const validiteSaisie = validiteJours !== (invoice?.validite_jours ?? 30);
+        const datesModifiees = issueDate !== invoice?.issue_date.split('T')[0] || dueDate !== invoice?.due_date.split('T')[0];
+        if (datesModifiees && dueDate <= issueDate) {
+          setErreurValidation('La fin de validité doit être après la date d’émission.');
+          dialogueRef.current?.querySelector<HTMLElement>('#dueDate')?.focus();
+          return null;
+        }
+        if (validiteSaisie && (validiteJours === '' || validiteJours < 1 || validiteJours > 365)) {
+          setErreurValidation('Choisis une validité entre 1 et 365 jours.');
+          dialogueRef.current?.querySelector<HTMLElement>('#validiteJours')?.focus();
+          return null;
+        }
       }
 
       // BUG-132 : une ligne par défaut existe mais sans description -> ne pas
@@ -473,7 +481,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
         lines: validLines,
         notes: notes || undefined,
         status: statut,
-        validite_jours: documentType === 'devis' ? validiteJours : undefined,
+        validite_jours: documentType === 'devis' && validiteJours !== '' ? validiteJours : undefined,
         converted_from_id: documentType === 'avoir' ? (factureOrigineId || null) : undefined,
       };
     }
@@ -824,7 +832,10 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                 // B-1370 (Zoé, cycle 13) : le premier champ, pas la croix.
                 focusInitial
                 options={OPTIONS_TYPE_DOCUMENT}
-                onChange={(id) => setDocumentType(id as 'devis' | 'facture' | 'avoir')}
+                onChange={(id) => {
+                  setDocumentType(id as 'devis' | 'facture' | 'avoir');
+                  if (id === 'devis' && validiteJours !== '') setDueDate(ajouterJoursCivils(issueDate, validiteJours));
+                }}
               />
             </div>
           )}
@@ -921,18 +932,26 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                 type="date"
                 id="issueDate"
                 value={issueDate}
-                onChange={(e) => setIssueDate(e.target.value)}
+                onChange={(e) => {
+                  const date = e.target.value;
+                  setIssueDate(date);
+                  if (documentType === 'devis' && validiteJours !== '') setDueDate(ajouterJoursCivils(date, validiteJours));
+                }}
                 disabled={pieceEmise}
                 required
               />
             </FormField>
 
-            <FormField label="Date d'échéance *" htmlFor="dueDate">
+            <FormField label={documentType === 'devis' ? 'Valable jusqu’au *' : "Date d'échéance *"} htmlFor="dueDate">
               <Input
                 type="date"
                 id="dueDate"
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => {
+                  const date = e.target.value;
+                  setDueDate(date);
+                  if (documentType === 'devis') setValiditeJours(joursCivilsEntre(issueDate, date) ?? '');
+                }}
                 disabled={pieceEmise}
                 required
               />
@@ -967,7 +986,12 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                   type="number"
                   id="validiteJours"
                   value={validiteJours}
-                  onChange={(e) => setValiditeJours(parseInt(e.target.value, 10) || 30)}
+                  onChange={(e) => {
+                    const jours = e.target.valueAsNumber;
+                    setValiditeJours(Number.isInteger(jours) ? jours : '');
+                    if (Number.isInteger(jours) && jours > 0) setDueDate(ajouterJoursCivils(issueDate, jours));
+                  }}
+                  disabled={pieceEmise}
                 />
               </FormField>
             )}

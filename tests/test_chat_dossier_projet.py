@@ -212,6 +212,12 @@ async def test_page_lite_dans_le_projet(
     if analyse:
         assert outils_recus == [{"generate_document", outil}]
     assert cartes[0]["arguments"]["path"] == str(fichier)
+    assert cartes[0]["arguments"]["_chemin_page_projet"] == chemin
+    assert cartes[0]["arguments"]["content"] == contenu
+    assert "_page_projet" not in cartes[0]["arguments"]
+    retour = await client.get(f"/api/chat/conversations/{conversation}/confirmations")
+    assert retour.status_code == 200
+    assert retour.json()["confirmations"] == cartes
     appel.assert_not_awaited()
     assert not fichier.exists()
 

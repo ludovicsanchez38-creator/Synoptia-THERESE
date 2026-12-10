@@ -1,6 +1,7 @@
 import { libelleStatutPiece } from '../invoices/statutsFacture';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { auCentime } from '../../lib/auCentime';
+import { ajouterJoursCivils, joursCivilsEntre, localDateKey } from '../../lib/civilDate';
 import { montantAvecDevise } from '../../lib/devise';
 import { BoutonOuvrirLaVue } from './BoutonOuvrirLaVue';
 import {
@@ -58,6 +59,7 @@ function validateDevisSnapshot(snapshot: DevisDraftSnapshot): string | null {
   if (request.lines.some((line) => line.quantity <= 0 || line.unit_price_ht < 0)) return 'Un montant figé est invalide.';
   if (!request.issue_date || !request.due_date || request.due_date < request.issue_date) return 'Les dates figées sont incohérentes.';
   if (!request.validite_jours || request.validite_jours < 1) return 'La validité figée est invalide.';
+  if (joursCivilsEntre(request.issue_date, request.due_date) !== request.validite_jours) return 'La durée et la fin de validité figées ne correspondent pas.';
   return null;
 }
 
@@ -108,21 +110,8 @@ function formatMoney(value: number, currency: string): string {
 }
 
 function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Date inconnue' : date.toLocaleDateString('fr-FR');
-}
-
-function todayIso(): string {
-  const now = new Date();
-  const offset = now.getTimezoneOffset() * 60_000;
-  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
-}
-
-function dueDateIso(): string {
-  const dueDate = new Date();
-  dueDate.setDate(dueDate.getDate() + 30);
-  const offset = dueDate.getTimezoneOffset() * 60_000;
-  return new Date(dueDate.getTime() - offset).toISOString().slice(0, 10);
+  const date = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? 'Date inconnue' : date.toLocaleDateString('fr-FR', { timeZone: 'UTC' });
 }
 
 /**
@@ -266,7 +255,7 @@ function ExistingInvoiceDetail({ data, invoice }: { data: InvoiceWorkspaceData; 
         </div>
         <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
           <div className="rounded-md bg-surface-2 p-2.5"><span className="block text-xs text-text-muted">Émission</span><strong>{formatDate(invoice.issue_date)}</strong></div>
-          <div className="rounded-md bg-surface-2 p-2.5"><span className="block text-xs text-text-muted">Échéance</span><strong>{formatDate(invoice.due_date)}</strong></div>
+          <div className="rounded-md bg-surface-2 p-2.5"><span className="block text-xs text-text-muted">{invoice.document_type === 'devis' ? 'Valable jusqu’au' : 'Échéance'}</span><strong>{formatDate(invoice.due_date)}</strong></div>
         </div>
       </section>
 
@@ -323,8 +312,8 @@ function DevisDraftForm({
      valeur héritée reste modifiable : préremplir n'est pas verrouiller. */
   const [contactId, setContactId] = useState(contactInitial ?? '');
   const [currency, setCurrency] = useState('EUR');
-  const [issueDate, setIssueDate] = useState(todayIso);
-  const [dueDate, setDueDate] = useState(dueDateIso);
+  const [issueDate, setIssueDate] = useState(() => localDateKey(new Date()));
+  const [dueDate, setDueDate] = useState(() => ajouterJoursCivils(issueDate, 30));
   const [validity, setValidity] = useState('30');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([
@@ -373,6 +362,27 @@ function DevisDraftForm({
     setCreated(null);
   }
 
+  function modifierEmission(date: string) {
+    invalidateDraft();
+    setIssueDate(date);
+    const jours = Number(validity);
+    if (Number.isSafeInteger(jours) && jours > 0) setDueDate(ajouterJoursCivils(date, jours));
+  }
+
+  function modifierEcheance(date: string) {
+    invalidateDraft();
+    setDueDate(date);
+    const jours = joursCivilsEntre(issueDate, date);
+    setValidity(jours === null ? '' : String(jours));
+  }
+
+  function modifierValidite(texte: string) {
+    invalidateDraft();
+    setValidity(texte);
+    const jours = Number(texte);
+    if (Number.isSafeInteger(jours) && jours > 0) setDueDate(ajouterJoursCivils(issueDate, jours));
+  }
+
   function updateLine(index: number, updates: Partial<DraftLine>) {
     invalidateDraft();
     setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, ...updates } : line));
@@ -385,7 +395,7 @@ function DevisDraftForm({
       currency,
       issue_date: issueDate,
       due_date: dueDate,
-      validite_jours: Number.parseInt(validity, 10),
+      validite_jours: Number(validity),
       notes: notes.trim() || undefined,
       lines: lines.map((line) => ({
         description: line.description.trim(),
@@ -406,9 +416,9 @@ function DevisDraftForm({
     const priceIndex = lines.findIndex((line) => parseDecimal(line.unitPrice) === null || (parseDecimal(line.unitPrice) || 0) < 0);
     if (priceIndex >= 0) return { message: 'Chaque prix HT doit être un nombre positif ou nul.', fieldId: `devis-price-${priceIndex}` };
     if (!issueDate) return { message: 'La date d’émission est obligatoire.', fieldId: 'devis-issue-date' };
-    if (!dueDate || dueDate < issueDate) return { message: dueDate ? 'L’échéance ne peut pas précéder la date d’émission.' : 'L’échéance est obligatoire.', fieldId: 'devis-due-date' };
-    const validityDays = Number.parseInt(validity, 10);
-    if (!Number.isFinite(validityDays) || validityDays < 1) return { message: 'La durée de validité doit être positive.', fieldId: 'devis-validity' };
+    if (!dueDate || dueDate <= issueDate) return { message: dueDate ? 'La fin de validité doit être après la date d’émission.' : 'Indique une date de fin de validité.', fieldId: 'devis-due-date' };
+    const validityDays = Number(validity);
+    if (!Number.isSafeInteger(validityDays) || validityDays < 1) return { message: 'La durée de validité doit être un nombre entier positif.', fieldId: 'devis-validity' };
     return null;
   }
 
@@ -581,10 +591,10 @@ function DevisDraftForm({
             )}
           </label>
           <label className="text-xs text-text-muted">Date d’émission
-            <input id="devis-issue-date" aria-label="Date d’émission" aria-invalid={errorFieldId === 'devis-issue-date'} aria-describedby={errorFieldId === 'devis-issue-date' ? 'devis-form-error' : undefined} type="date" value={issueDate} onChange={(event) => { invalidateDraft(); setIssueDate(event.target.value); }} className="mt-1.5 w-full rounded-sm border border-border px-2.5 py-2 text-sm text-text" />
+            <input id="devis-issue-date" aria-label="Date d’émission" aria-invalid={errorFieldId === 'devis-issue-date'} aria-describedby={errorFieldId === 'devis-issue-date' ? 'devis-form-error' : undefined} type="date" value={issueDate} onChange={(event) => modifierEmission(event.target.value)} className="mt-1.5 w-full rounded-sm border border-border px-2.5 py-2 text-sm text-text" />
           </label>
-          <label className="text-xs text-text-muted">Échéance
-            <input id="devis-due-date" aria-label="Échéance du devis" aria-invalid={errorFieldId === 'devis-due-date'} aria-describedby={errorFieldId === 'devis-due-date' ? 'devis-form-error' : undefined} type="date" value={dueDate} onChange={(event) => { invalidateDraft(); setDueDate(event.target.value); }} className="mt-1.5 w-full rounded-sm border border-border px-2.5 py-2 text-sm text-text" />
+          <label className="text-xs text-text-muted">Valable jusqu’au
+            <input id="devis-due-date" aria-invalid={errorFieldId === 'devis-due-date'} aria-describedby={errorFieldId === 'devis-due-date' ? 'devis-form-error' : undefined} type="date" value={dueDate} onChange={(event) => modifierEcheance(event.target.value)} className="mt-1.5 w-full rounded-sm border border-border px-2.5 py-2 text-sm text-text" />
           </label>
           <label htmlFor="invoiceconversationcard-devise" className="text-xs text-text-muted">Devise
             <select id="invoiceconversationcard-devise" aria-label="Devise du devis" value={currency} onChange={(event) => { invalidateDraft(); setCurrency(event.target.value); }} className="mt-1.5 w-full rounded-sm border border-border bg-surface px-2.5 py-2 text-sm text-text">
@@ -592,7 +602,7 @@ function DevisDraftForm({
             </select>
           </label>
           <label className="text-xs text-text-muted">Validité en jours
-            <input id="devis-validity" aria-label="Validité du devis" aria-invalid={errorFieldId === 'devis-validity'} aria-describedby={errorFieldId === 'devis-validity' ? 'devis-form-error' : undefined} inputMode="numeric" value={validity} onChange={(event) => { invalidateDraft(); setValidity(event.target.value); }} className="mt-1.5 w-full rounded-sm border border-border px-2.5 py-2 text-sm text-text" />
+            <input id="devis-validity" aria-label="Validité du devis" aria-invalid={errorFieldId === 'devis-validity'} aria-describedby={errorFieldId === 'devis-validity' ? 'devis-form-error' : undefined} inputMode="numeric" value={validity} onChange={(event) => modifierValidite(event.target.value)} className="mt-1.5 w-full rounded-sm border border-border px-2.5 py-2 text-sm text-text" />
           </label>
         </div>
       </section>
@@ -658,7 +668,7 @@ function DevisDraftForm({
                 <strong>{brouillonEnregistre ? `Confirmer la mise à jour de ${numeroAffiche(brouillonEnregistre.invoice_number)}` : 'Confirmer la création du devis brouillon'}</strong>
                 <p className="mt-1">Destinataire : {confirmationSnapshot.recipient}</p>
                 <p>Montant TTC : {formatMoney(confirmationSnapshot.totalTtc, confirmationSnapshot.request.currency)}</p>
-                <p>Échéance : {formatDate(confirmationSnapshot.request.due_date)}</p>
+                <p>Valable jusqu’au {formatDate(confirmationSnapshot.request.due_date)}</p>
                 <p className="mt-1 font-semibold">{brouillonEnregistre
                   ? 'Cette action met à jour le brouillon. Elle ne génère aucun PDF et n’envoie rien.'
                   : 'Cette action crée un document local. Elle ne génère aucun PDF et n’envoie rien.'}</p>
