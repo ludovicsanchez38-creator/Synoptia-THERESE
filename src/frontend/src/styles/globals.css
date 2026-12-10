@@ -656,3 +656,10 @@ html[data-reduce-motion="true"] *::after {
   content: attr(data-bulle);
   content: attr(data-bulle) / "";
 }
+
+/* La position fixe laisse la bulle sortir de la zone défilante de la barre. */
+[data-testid="barre-laterale"][data-repliee="true"] button[title]:focus-visible::after {
+  content: attr(title);
+  content: attr(title) / "";
+  @apply pointer-events-none fixed left-14 z-30 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs font-semibold text-text shadow-sm;
+}

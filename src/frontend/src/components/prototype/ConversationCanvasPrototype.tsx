@@ -2721,7 +2721,10 @@ export function ConversationCanvasPrototype() {
             <b className="max-md:sr-only font-medium text-text">{workspaceName}</b>
           </div>
 
-          <div className="flex flex-1 items-center justify-end gap-1.5 max-md:basis-full">
+          {/* Quand une vue est ouverte, ses commandes occupent l'en-tête sous les boutons. */}
+          <div className={`flex flex-1 items-center justify-end gap-1.5 max-md:basis-full ${
+            vueDuVolet || voletDuParcours ? '[--haut-bulle-entete:calc(100%+3.5rem)]' : ''
+          }`}>
             {/* 0.90 (q1 de la carte 04) : les cinq boutons du volet. */}
             <BoutonsDuVolet
               vues={vuesDuVoletVisibles}
