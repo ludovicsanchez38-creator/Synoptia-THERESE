@@ -222,7 +222,7 @@ export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
               transition={{ duration: 0.2 }}
-              className="relative bg-surface-elevated border border-border rounded-md p-6 shadow-2xl max-w-lg w-full mx-4 max-h-[80vh] overflow-y-auto"
+              className="relative mx-4 flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-md border border-border bg-surface-elevated p-6 shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Bouton fermer */}

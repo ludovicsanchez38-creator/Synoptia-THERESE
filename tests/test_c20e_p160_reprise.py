@@ -29,6 +29,8 @@ async def test_dix_heritages_a_minuit_paris(client, monkeypatch, numero, maximum
             invoice_number=f"FACT-2027-{maximum:03d}", contact_id=piece["contact_id"],
             document_type="facture", status="sent", issue_date=datetime(2027, 1, 1),
             due_date=datetime(2027, 1, 31), sent_at=datetime(2026, 12, 31, 23, tzinfo=UTC),
+            subtotal_ht=piece["subtotal_ht"], total_tax=piece["total_tax"],
+            total_ttc=piece["total_ttc"], currency=piece["currency"],
         )
         session.add(historique)
         brouillon = await session.get(Invoice, piece["id"])

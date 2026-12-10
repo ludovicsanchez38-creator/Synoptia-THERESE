@@ -89,10 +89,10 @@ export function CreateCommandForm({ onSubmit, onBack, initialContent, initialDes
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: -20 }}
       transition={{ duration: 0.2 }}
-      className="w-full max-w-lg"
+      className="flex min-h-0 w-full max-w-lg flex-col"
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center gap-3 mb-6">
+      <div className="mb-6 flex shrink-0 flex-wrap items-center gap-3">
         <Button
           type="button"
           variant="ghost"
@@ -110,7 +110,7 @@ export function CreateCommandForm({ onSubmit, onBack, initialContent, initialDes
       </div>
 
       {/* Form */}
-      <div className="space-y-4">
+      <div className="-mx-1 min-h-0 space-y-4 overflow-y-auto px-1 pb-1">
         {/* Nom */}
         <FormField label="Nom" htmlFor="cmd-name" required>
           <Input
@@ -193,14 +193,13 @@ export function CreateCommandForm({ onSubmit, onBack, initialContent, initialDes
             className="resize-none"
           />
         </FormField>
+      </div>
 
-        {/* Error */}
+      <div className="shrink-0 pt-3">
         {error && (
-          <Alerte titre="Commande non enregistrée">{error}</Alerte>
+          <Alerte titre="Commande non enregistrée" className="mb-3 max-h-[20vh] overflow-y-auto">{error}</Alerte>
         )}
-
-        {/* Submit */}
-        <div className="flex flex-wrap justify-end gap-3 pt-2">
+        <div className="flex flex-wrap justify-end gap-3">
           <Button variant="ghost" onClick={onBack} disabled={isSubmitting}>
             Annuler
           </Button>

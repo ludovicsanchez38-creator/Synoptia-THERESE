@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { authentifierAmorcageNavigateur, BACKEND_URL, lireJetonPriveBackend } from './helpers/backend';
-import { ouvrirLeCatalogue, passerLaMiseEnRoute } from './helpers/surfaces';
+import { boutonDesConversations, ouvrirLeCatalogue, passerLaMiseEnRoute } from './helpers/surfaces';
 
 async function ouvrirLesCompetences(page: Page) {
   // 0.90 : la fenêtre des capacités s'ouvre par Outils, « Tout le catalogue ».
@@ -15,6 +15,64 @@ test.beforeEach(async ({ page, request }) => {
   await passerLaMiseEnRoute(request);
   await authentifierAmorcageNavigateur(page);
 });
+
+for (const [width, height] of [[1440, 900], [800, 600]]) {
+  test(`les choix de la commande capturée restent visibles à ${width} × ${height}`, async ({ page, request }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    const nom = `preparer-reunion-${testInfo.project.name}-${width}`;
+    const titre = `Préparer la réunion à ${width} px`;
+    const demande = 'Propose une méthode réutilisable en séparant la méthode des données de cet exemple.';
+    const methode = '## Partie 1 - La méthode\n\n1. Demande les sources.\n2. Vérifie chaque décision.';
+    const reponse = `Rien n’est enregistré pour l’instant.\n\n${methode}\n\n## Partie 2 - Les données de cet exemple\nMarché de Noël.`;
+    const headers = { 'X-Therese-Token': await lireJetonPriveBackend() };
+    const reprise = await request.post(`${BACKEND_URL}/api/chat/cache-migration`, {
+      headers,
+      data: { conversations: [{ id: nom, title: titre, messages: [
+        { id: `${nom}-question`, role: 'user', content: demande },
+        { id: `${nom}-reponse`, role: 'assistant', content: reponse },
+      ] }] },
+    });
+    expect(reprise.ok()).toBe(true);
+
+    await page.goto('/');
+    await boutonDesConversations(page).click();
+    await page.getByTestId('prototype-conversation-drawer').getByRole('button', { name: new RegExp(`^${titre}`) }).click();
+    const chat = page.getByTestId('prototype-chat-surface');
+    await chat.getByText('Vérifie chaque décision.', { exact: true }).hover();
+    const enregistrer = chat.getByRole('button', { name: 'Enregistrer comme commande' });
+    await enregistrer.click();
+    const dialogue = page.getByRole('dialog', { name: 'Enregistrer comme commande' });
+    const champ = dialogue.getByRole('textbox', { name: /^Nom/ });
+    const annuler = dialogue.getByRole('button', { name: 'Annuler' });
+    const sauvegarder = dialogue.getByRole('button', { name: 'Sauvegarder' });
+    await champ.fill(nom);
+    await page.screenshot({ path: testInfo.outputPath('apres-saisie-du-nom.png'), animations: 'disabled' });
+    await expect(sauvegarder).toBeInViewport({ ratio: 1 });
+    await expect(annuler).toBeInViewport({ ratio: 1 });
+
+    const adresse = `${BACKEND_URL}/api/commands/user/${nom}`;
+    await annuler.click();
+    await expect(dialogue).toBeHidden();
+    expect((await request.get(adresse, { headers })).status()).toBe(404);
+
+    await enregistrer.click();
+    await champ.fill(nom);
+    const contenu = dialogue.getByRole('textbox', { name: /^Prompt \/ Contenu/ });
+    await expect(contenu).toHaveValue(methode);
+    await contenu.focus();
+    await expect(contenu).toBeInViewport();
+    await expect(sauvegarder).toBeInViewport({ ratio: 1 });
+    await contenu.press('Tab');
+    await expect(annuler).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(sauvegarder).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialogue).toBeHidden();
+    const commande = await request.get(adresse, { headers });
+    expect(commande.ok()).toBe(true);
+    expect(await commande.json()).toMatchObject({ name: nom, content: methode, show_on_home: false });
+  });
+}
 
 test('le bouton Fermer tient dans la palette de recherche et rend le focus', async ({ page }, testInfo) => {
   await page.goto('/?prototype=conversation-canvas&scenario=today');
