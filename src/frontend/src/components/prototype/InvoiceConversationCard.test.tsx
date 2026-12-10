@@ -167,10 +167,14 @@ describe('InvoiceWorkspaceCanvas', () => {
     fireEvent.change(screen.getByLabelText('Client du devis'), { target: { value: contact.id } });
     fireEvent.change(screen.getByLabelText('Description ligne 1'), { target: { value: 'Diagnostic IA' } });
     fireEvent.change(screen.getByLabelText('Prix HT ligne 1'), { target: { value: '490' } });
+    fireEvent.change(screen.getByLabelText('Date d’émission'), { target: { value: '2026-12-06' } });
+    fireEvent.change(screen.getByLabelText('Validité du devis'), { target: { value: '15' } });
+    expect(screen.getByLabelText('Valable jusqu’au')).toHaveValue('2026-12-21');
     fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le brouillon' }));
 
     expect(screen.getByTestId('devis-draft-confirmation')).toHaveTextContent('Camille Martin');
     expect(screen.getByTestId('devis-draft-confirmation')).toHaveTextContent('588');
+    expect(screen.getByTestId('devis-draft-confirmation')).toHaveTextContent('21/12/2026');
     expect(screen.getByLabelText('Client du devis')).toBeDisabled();
     expect(screen.getByLabelText('Description ligne 1')).toBeDisabled();
     expect(screen.getByLabelText('Prix HT ligne 1')).toBeDisabled();
@@ -184,6 +188,9 @@ describe('InvoiceWorkspaceCanvas', () => {
       contact_id: contact.id,
       document_type: 'devis',
       currency: 'EUR',
+      issue_date: '2026-12-06',
+      due_date: '2026-12-21',
+      validite_jours: 15,
       lines: [{ description: 'Diagnostic IA', quantity: 1, unit_price_ht: 490, tva_rate: 20 }],
     }));
 
@@ -193,7 +200,7 @@ describe('InvoiceWorkspaceCanvas', () => {
     // rien et l'état « non enregistré » n'apparaît pas. Une date en dur
     // finissait par coïncider avec l'échéance par défaut (J+30) : le test
     // devenait rouge un jour précis, sans rapport avec un défaut du produit.
-    const echeance = screen.getByLabelText('Échéance du devis') as HTMLInputElement;
+    const echeance = screen.getByLabelText('Valable jusqu’au') as HTMLInputElement;
     const autreDate = echeance.value === '2027-01-15' ? '2027-02-20' : '2027-01-15';
     fireEvent.change(echeance, { target: { value: autreDate } });
     expect(screen.queryByTestId('devis-draft-saved')).not.toBeInTheDocument();
