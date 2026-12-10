@@ -56,7 +56,7 @@ import { isMacPlatform } from '../../lib/platform';
 import { replierPourRecherche } from '../../lib/replierPourRecherche';
 import { classerCommandes, indexDeLaMeilleureOption } from '../../lib/classerCommandes';
 import { actionArreterLaReponse } from '../../lib/arretDeLaReponse';
-import { startWindowDrag } from '../../lib/windowChrome';
+import { startWindowDrag, toggleWindowMaximize } from '../../lib/windowChrome';
 import {
   AtelierHistoryCard,
   AtelierWorkspaceCanvas,
@@ -2712,7 +2712,12 @@ export function ConversationCanvasPrototype() {
             passent sur une seconde ligne ; la marque et l'état du moteur
             gardent la première (à 375 px, la pastille était écrasée à 24 px,
             essai de bout en bout `parcours-06-navigation`). */}
-        <header data-dialog-allow onMouseDown={startWindowDrag} className="flex min-h-13 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1 select-none max-md:flex-wrap sm:gap-3 sm:px-4">
+        <header
+          data-dialog-allow
+          onMouseDown={startWindowDrag}
+          onDoubleClick={toggleWindowMaximize}
+          className="flex min-h-13 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1 select-none max-md:flex-wrap sm:gap-3 sm:px-4"
+        >
           <WindowControls side="left" />
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
             <div className="flex shrink-0 items-center gap-2.5">

@@ -100,6 +100,7 @@ export async function downloadSkillFile(fileId: string, fallbackFilename?: strin
   }[ext] || 'Document';
 
   const savePath = await save({
+    title: 'Enregistrer une copie du document',
     defaultPath: filename,
     filters: [{
       name: filterName,
