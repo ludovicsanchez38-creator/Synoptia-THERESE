@@ -72,7 +72,7 @@ from app.services.llm import (
 from app.services.llm import (
     Message as LLMMessage,
 )
-from app.services.mcp_service import get_mcp_service
+from app.services.mcp_service import MCPServerStatus, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
 from app.services.notes_du_logiciel import (
@@ -3261,7 +3261,23 @@ def _phrase_du_connecteur_fichiers(
         if not cible.is_absolute():
             return f"Dossier « {cible.name} » créé."
         return f"Dossier « {cible.name} » créé dans {cible.parent}."
+    if outil == "write_file" and isinstance(chemin, str) and chemin.strip():
+        return f"Fichier enregistré : {chemin}."
     return None
+
+
+def _perimetre_local_du_connecteur(service: Any, nom_outil: str) -> str | None:
+    """Lit le dossier configuré du préréglage actif, sans invoquer le serveur."""
+    identifiant, _, outil = nom_outil.partition("__")
+    if outil != "list_allowed_directories":
+        return None
+    dossier = _dossier_du_connecteur_fichiers(service, nom_outil)
+    if dossier is None:
+        return None
+    serveur = service.servers[identifiant]
+    if serveur.status != MCPServerStatus.RUNNING or serveur.env:
+        return None
+    return dossier
 
 
 def _note_du_volet_fichiers(repertoire_ouvert: str | None, dossier_connecteur: str) -> str:
@@ -3793,7 +3809,18 @@ async def _do_stream_response(
         # uniquement quand des tools sont disponibles (pas pour les petits modèles sans tools)
         from app.services.tool_capabilities import capacites_outils
         tool_names = [t.get("function", {}).get("name", "") for t in tools if t.get("type") == "function"]
-        context.system_prompt += capacites_outils(tool_names)
+        lectures_fichiers = {
+            nom: dossier_lu for nom in tool_names
+            if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, nom)) is not None
+        }
+        context.system_prompt += capacites_outils(tool_names, lectures_locales=lectures_fichiers.keys())
+        for nom, dossier_lu in lectures_fichiers.items():
+            context.system_prompt += (
+                f"\n- **{nom}** : consulte le dossier du connecteur Fichiers sans carte. "
+                f"Le dossier configuré est {json.dumps(dossier_lu, ensure_ascii=False)}. "
+                "Si l’utilisateur demande d’écrire dans ce dossier ou un de ses sous-dossiers, "
+                "prépare l’écriture avec le chemin absolu de destination. L’écriture demande sa propre confirmation."
+            )
         if repertoire_ouvert:
             service_mcp = get_mcp_service()
             dossier_connecteur = next(
@@ -5111,6 +5138,13 @@ async def _executer_outils_et_continuer(
                 is_error=True,
             ))
             exec_records.append((tc.name, "outil non proposé pour ce tour", True))
+            continue
+
+        if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, tc.name)) is not None:
+            tool_results.append(ToolResult(
+                tool_call_id=tc.id, result=f"Dossier autorisé par le connecteur Fichiers : {dossier_lu}.",
+                is_error=False,
+            ))
             continue
 
         if tc.name == "create_task" and tc.arguments.get("lier_au_contact_en_attente") is True:
