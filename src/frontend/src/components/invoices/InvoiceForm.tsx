@@ -568,14 +568,18 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
       }
     };
 
+    const premiereEmission = documentType !== 'devis' && !pieceEmise
+      && (status === 'sent' || status === 'overdue' || status === 'paid');
     const sensitiveStatusChange = invoice
       && invoice.status !== status
-      && (status === 'paid' || status === 'accepted' || status === 'refused');
+      && (premiereEmission || status === 'paid' || status === 'accepted' || status === 'refused');
     if (sensitiveStatusChange) {
       const statusLabel = libelleStatutPiece(status, documentType);
       requestExternalAction({
         title: `Confirmer le passage au statut « ${statusLabel} »`,
-        description: 'La mise à jour du document ne sera enregistrée qu’après ta confirmation.',
+        description: premiereEmission
+          ? 'Après confirmation, la pièce sera émise avec son numéro définitif.'
+          : 'La mise à jour du document ne sera enregistrée qu’après ta confirmation.',
         confirmLabel: 'Confirmer le changement de statut',
         details: [
           { label: 'Document', value: numeroAffiche(invoice.invoice_number) },
