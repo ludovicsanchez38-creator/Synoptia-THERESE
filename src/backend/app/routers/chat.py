@@ -3959,6 +3959,7 @@ async def _do_stream_response(
     # 0.48 : content brut du tour (mode reasoning Mistral), a rejouer tel quel
     assistant_brut_collected: list[Any] | None = None
     max_tool_iterations = 5  # Prevent infinite tool loops
+    echec_suite: dict[str, bool] = {}
     # Usage réel (dette 14/06/2026) : accumulé sur TOUS les tours d'outils (un
     # tour = un appel API = son propre usage). "estimated" passe à True dès
     # qu'un tour n'a pas fourni l'usage réel (provider pas encore migré) - on
@@ -4053,7 +4054,6 @@ async def _do_stream_response(
                 # Check if we have tool calls to execute
                 if tool_calls_collected and event.stop_reason in ("tool_calls", "tool_use"):
                     # Execute tools and continue
-                    echec_suite: dict[str, bool] = {}
                     # 0.91 : le premier texte après chaque outil reçoit un séparateur.
                     reprise_apres_outil = True
                     async for continued_event in _execute_tools_and_continue(
@@ -4319,7 +4319,6 @@ async def _do_stream_response(
             appels_relance = []
         finally:
             context.system_prompt = consigne_sauvee
-        echec_relance: dict[str, bool] = {}
         # Fil 3 (Bruno) : le séparateur se pose devant le premier morceau de la
         # suite, pas devant chacun (texte haché en une quarantaine de lignes).
         reprise_relance = True
@@ -4328,7 +4327,7 @@ async def _do_stream_response(
                 llm_service, mcp_service, context, texte_relance, appels_relance, tools,
                 conversation_id, max_tool_iterations, session=session, usage_totals=usage_totals,
                 tool_outcomes=tool_outcomes, contexte=contexte, assistant_content_brut=brut_relance,
-                echec_suite=echec_relance,
+                echec_suite=echec_suite,
                 page_projet=page_projet,
             ):
                 try:
@@ -4345,7 +4344,7 @@ async def _do_stream_response(
                     full_content += contenu
                     evenement = "data: " + json.dumps(donnees | {"content": contenu}) + "\n\n"
                 yield evenement
-            if echec_relance.get("refus"):
+            if echec_suite.get("refus"):
                 return
         if not any(_ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes if not erreur):
             phrase_vraie = "\n\n" + _PHRASE_ANNONCE_SANS_OUTIL
@@ -4386,6 +4385,12 @@ async def _do_stream_response(
                 type="text", content=fallback, conversation_id=conversation_id
             )
             yield f"data: {json.dumps(fallback_chunk.model_dump())}\n\n"
+
+    if echec_suite.get("limite_outils"):
+        annonce = "\n\nJ’ai atteint la limite d’étapes pour ce message. Tu peux me demander de reprendre."
+        full_content += annonce
+        chunk = StreamChunk(type="text", content=annonce, conversation_id=conversation_id)
+        yield f"data: {json.dumps(chunk.model_dump())}\n\n"
 
     # Save complete assistant message
     fournisseur, modele = _attribution(llm_service, dossier.config if dossier else None)
@@ -5104,6 +5109,8 @@ async def _executer_outils_et_continuer(
     """
     if remaining_iterations <= 0:
         logger.warning("Max tool iterations reached, stopping")
+        if echec_suite is not None:
+            echec_suite["limite_outils"] = True
         return
 
     if tool_outcomes is None:
