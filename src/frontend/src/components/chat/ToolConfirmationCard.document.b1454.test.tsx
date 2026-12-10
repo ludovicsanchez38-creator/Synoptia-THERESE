@@ -30,4 +30,24 @@ describe('B-1454 : la création d’un document se confirme en français', () =>
     expect(screen.queryByText(/generate_document/)).toBeNull();
     expect(screen.queryByText('content')).toBeNull();
   });
+
+  it('met en forme la relance Word avant l’accord, avec des liens et des images inertes', () => {
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'doc-1', conversationId: 'fil-test',
+      tool_name: 'generate_document',
+      arguments: {
+        format: 'docx',
+        content: '# Relance\n\n**Objet :** Devis en attente\n\n[Consulter le devis](https://example.invalid/devis)\n\n![Logo](https://example.invalid/logo.png)',
+      },
+    });
+
+    render(<ToolConfirmationCard />);
+
+    expect(screen.getByRole('heading', { name: 'Relance' })).toBeVisible();
+    expect(screen.getByText('Objet :').tagName).toBe('STRONG');
+    expect(screen.getByText('Consulter le devis')).toBeVisible();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Confirmer' })).toBeEnabled();
+  });
 });

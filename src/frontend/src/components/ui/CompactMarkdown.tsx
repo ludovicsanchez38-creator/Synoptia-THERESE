@@ -52,9 +52,11 @@ function safeUrl(url: string): string {
 export function CompactMarkdown({
   children,
   className,
+  liensActifs = true,
 }: {
   children: string;
   className?: string;
+  liensActifs?: boolean;
 }) {
   return (
     <div className={cn('break-words', className)}>
@@ -62,6 +64,8 @@ export function CompactMarkdown({
         remarkPlugins={[remarkGfm]}
         components={components}
         urlTransform={safeUrl}
+        disallowedElements={liensActifs ? undefined : ['a']}
+        unwrapDisallowed
       >
         {children}
       </ReactMarkdown>
