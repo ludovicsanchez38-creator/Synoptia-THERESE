@@ -61,13 +61,28 @@ async function verifierDiagnostic(page: Page, info: TestInfo, code: string, rais
   await expect(diagnostic).toContainText(action);
   await activer(page, dialogue.getByRole('button', { name: 'Copier le diagnostic' }));
   await expect(dialogue.getByText('Diagnostic copié.')).toBeVisible();
-  const copie = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copie).toBe(await diagnostic.innerText());
+
+  await dialogue.evaluate((element) => {
+    const destination = document.createElement('textarea');
+    destination.setAttribute('aria-label', 'Diagnostic collé');
+    element.append(destination);
+    destination.focus();
+  });
+  const destination = dialogue.getByRole('textbox', { name: 'Diagnostic collé' });
+  await expect(destination).toBeFocused();
+  await page.keyboard.press('Control+v');
+  await expect(destination).toHaveValue(await diagnostic.innerText());
+  const copie = await destination.inputValue();
+  await destination.evaluate((element) => element.remove());
   expect(copie).not.toMatch(/https?:\/\/|acces-microsoft-fictif|renouvellement-microsoft-fictif/);
   await page.screenshot({ path: info.outputPath('diagnostic.png') });
 }
 
-test.beforeEach(async ({ page, context, request, baseURL }) => {
+test.beforeEach(async ({ page, context, request, baseURL, browserName }) => {
+  // Chromium sans fenêtre exige cette autorisation pour écrire dans le presse-papiers.
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-write'], { origin: baseURL });
+  }
   await context.route('**/*', (route) => {
     const origine = new URL(route.request().url()).origin;
     return origine === baseURL || origine === BACKEND_URL ? route.continue() : route.abort();
