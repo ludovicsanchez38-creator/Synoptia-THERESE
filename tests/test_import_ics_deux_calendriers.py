@@ -9,8 +9,12 @@ de l'application n'etait pas reimportable par sa propre route, puisqu'il
 ecrit l'identifiant interne de chaque evenement en UID.
 """
 
+from datetime import UTC, datetime
+
 import pytest
+from dateutil.rrule import rrulestr
 from httpx import AsyncClient
+from icalendar import Calendar
 
 _ICS = (
     "BEGIN:VCALENDAR\r\n"
@@ -96,6 +100,31 @@ class TestB196ImportIcsDansDeuxCalendriers:
         )
         assert reponse.status_code == 200, reponse.text
         assert reponse.json()["imported"] == 1
+
+    @pytest.mark.asyncio
+    async def test_export_ics_garde_dix_heures_de_paris_au_changement_d_heure(self, client):
+        agenda = await _creer_calendrier(client, "Agenda de la tournée")
+        source = _ICS.replace("20260910T090000Z", "20271029T080000Z").replace(
+            "20260910T100000Z", "20271029T090000Z"
+        ).replace("END:VEVENT", "RRULE:FREQ=DAILY;COUNT=5\r\nEND:VEVENT")
+        importee = await client.post(
+            f"/api/calendar/import-ics?calendar_id={agenda}",
+            files={"file": ("tournee.ics", source.encode(), "text/calendar")},
+        )
+        assert importee.status_code == 200, importee.text
+
+        export = await client.get(f"/api/calendar/export-ics?calendar_id={agenda}")
+        assert export.status_code == 200, export.text
+        calendrier = Calendar.from_ical(export.content)
+        evenement, = calendrier.walk("VEVENT")
+        assert [zone["TZID"] for zone in calendrier.walk("VTIMEZONE")] == ["Europe/Paris"]
+        assert evenement["DTSTART"].params["TZID"] == "Europe/Paris"
+        assert evenement["DTEND"].params["TZID"] == "Europe/Paris"
+        assert evenement["DTEND"].dt.hour == 11
+        occurrences = list(rrulestr(evenement["RRULE"].to_ical().decode(), dtstart=evenement["DTSTART"].dt))
+        assert [occurrences[0].hour, occurrences[-1].hour] == [10, 10]
+        assert occurrences[0].astimezone(UTC) == datetime(2027, 10, 29, 8, tzinfo=UTC)
+        assert occurrences[-1].astimezone(UTC) == datetime(2027, 11, 2, 9, tzinfo=UTC)
 
     @pytest.mark.asyncio
     async def test_les_deux_identifiants_candidats_coexistants_ne_font_pas_tomber_la_garde(

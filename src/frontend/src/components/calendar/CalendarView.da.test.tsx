@@ -368,6 +368,28 @@ describe('lot 8 (4) : la grille mois', () => {
 });
 
 describe('lot 8 (5) : la liste', () => {
+  it('présente les jours puis leurs rendez-vous dans l’ordre chronologique', () => {
+    const visiteSamedi = evenement({
+      id: 'visite', summary: 'Visite T3',
+      start_datetime: '2026-12-12T15:30:00', end_datetime: '2026-12-12T16:30:00',
+    });
+    const estimationJeudi = evenement({
+      id: 'estimation', summary: 'Estimation',
+      start_datetime: '2026-12-10T14:00:00', end_datetime: '2026-12-10T15:00:00',
+    });
+    const appelJeudi = evenement({
+      id: 'appel', summary: 'Appel',
+      start_datetime: '2026-12-10T09:00:00', end_datetime: '2026-12-10T10:00:00',
+    });
+    semer({ events: [visiteSamedi, estimationJeudi, appelJeudi], viewMode: 'list' });
+    render(<CalendarView />);
+
+    expect(screen.getAllByRole('heading', { level: 3 }).map((titre) => titre.textContent))
+      .toEqual(['jeudi 10 décembre', 'samedi 12 décembre']);
+    expect(screen.getAllByRole('button').map((bouton) => bouton.textContent))
+      .toEqual(['Appel09:00', 'Estimation14:00', 'Visite T315:30']);
+  });
+
   it('chaque rendez-vous est un bouton dont le nom porte résumé et horaire', () => {
     semer({ events: [SEANCE], viewMode: 'list' });
     const { container } = render(<CalendarView />);

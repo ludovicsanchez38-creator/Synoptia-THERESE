@@ -36,6 +36,24 @@ describe('P-139 : la colonne Envoi dit la date d’envoi quand elle est tracée'
     expect(envoi.texte).toBe('Envoyé le 28/09/2026');
   });
 
+  it.each([
+    ['accepted', 'Accepté'],
+    ['refused', 'Refusé'],
+    ['expired', 'Expiré'],
+  ] as const)('un devis %s garde son statut sans inventer un envoi', (status, libelle) => {
+    const { envoi, paiement } = cellulesStatut(piece({ document_type: 'devis', status, sent_at: null }));
+    expect(envoi).toMatchObject({ texte: 'Envoi non tracé', sous: 'Émis le 25/09/2026', ton: 'neutre' });
+    expect(paiement.texte).toBe(libelle);
+  });
+
+  it('un devis accepté conserve la date de son envoi tracé', () => {
+    const { envoi, paiement } = cellulesStatut(piece({
+      document_type: 'devis', status: 'accepted', sent_at: '2026-09-28T09:00:00+00:00',
+    }));
+    expect(envoi.texte).toBe('Envoyé le 28/09/2026');
+    expect(paiement.texte).toBe('Accepté');
+  });
+
   it('sans date tracée, l’affichage d’avant reste', () => {
     expect(cellulesStatut(piece({ status: 'paid' })).envoi.texte).toBe('Envoi non tracé');
     expect(cellulesStatut(piece({ status: 'sent' })).envoi.texte).toBe('Envoyée le 25/09/2026');

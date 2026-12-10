@@ -1,7 +1,7 @@
 /** B-1537 (RFC P-121 V4, R-121-3) : depuis B-1506, le moteur refuse (409)
  * qu'une facture ou un avoir émis repasse en brouillon ; la modale proposait
  * encore « Brouillon ». Un devis et un brouillon de facture le gardent. */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { InvoiceForm } from './InvoiceForm';
@@ -86,4 +86,33 @@ describe('B-1537 : une pièce émise ne propose plus le brouillon', () => {
   it('témoin : un devis envoyé garde « Brouillon »', async () => {
     expect(await statutsProposes({ ...invoice, document_type: 'devis', status: 'sent' })).toContain('draft');
   });
+});
+
+it.each(['sent', 'overdue'])('demande confirmation avant la première émission au statut %s', async (status) => {
+  updateInvoiceMock.mockReset().mockResolvedValue({ ...invoice, status });
+  useBillingProfileStore.setState({ missing: null });
+  render(
+    <PrototypeExternalActionConfirmationProvider>
+      <InvoiceForm
+        invoice={{ ...invoice, invoice_number: 'PROV-2026-001', status: 'draft' }}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+      />
+    </PrototypeExternalActionConfirmationProvider>,
+  );
+
+  fireEvent.change(await screen.findByLabelText('Statut'), { target: { value: status } });
+  const mettreAJour = screen.getByRole('button', { name: 'Mettre à jour' });
+  fireEvent.click(mettreAJour);
+  const confirmation = within(await screen.findByTestId('external-action-confirmation'));
+  expect(confirmation.getByText(/numéro définitif/i)).toBeInTheDocument();
+  expect(updateInvoiceMock).not.toHaveBeenCalled();
+
+  fireEvent.click(confirmation.getByRole('button', { name: 'Annuler' }));
+  expect(updateInvoiceMock).not.toHaveBeenCalled();
+  fireEvent.click(mettreAJour);
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirmer le changement de statut' }));
+  await waitFor(() => expect(updateInvoiceMock).toHaveBeenCalledExactlyOnceWith(
+    invoice.id, expect.objectContaining({ status }),
+  ));
 });

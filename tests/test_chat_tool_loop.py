@@ -4,6 +4,7 @@ La récursion de _execute_tools_and_continue doit transmettre l'historique
 cumulé des tours (prior_turns) à chaque continuation, sinon le modèle ne
 voit jamais les résultats précédents et re-demande le même outil.
 """
+import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -136,3 +137,56 @@ async def test_tool_outcomes_accumule_les_resultats_reels(client):
 
     assert any((not is_err) and "jd@tictec.fr" in res for _, res, is_err in outcomes)
     assert "jd@tictec.fr" in (_fallback_from_tool_outcomes(outcomes) or "")  # json.dumps échappe le é en \u00e9
+
+
+@pytest.mark.asyncio
+async def test_le_chat_annonce_la_limite_quand_la_note_word_n_a_pas_ete_creee(client, monkeypatch):
+    from app.routers import chat
+    from app.services.context import ContextWindow
+    from app.services.providers.base import LLMConfig, LLMProvider
+
+    class Modele:
+        config = LLMConfig(provider=LLMProvider.MISTRAL, model="mistral-large-4-0")
+
+        def __init__(self):
+            self.suites = 0
+
+        def prepare_context(self, messages, system_prompt=None, memory_context=None):
+            return ContextWindow(messages=messages, system_prompt=system_prompt or "")
+
+        def outil(self):
+            return StreamEvent(type="tool_call", tool_call=ToolCall(
+                id=f"contact{self.suites:03d}", name="read_contact", arguments={"name": "Camille Durand"},
+            ))
+
+        async def stream_response_with_tools(self, context, tools=None):
+            assert "read_contact" in {outil["function"]["name"] for outil in tools or []}
+            yield StreamEvent(type="text", content="Je prépare la note Word.")
+            yield self.outil()
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+        async def continue_with_tool_results(self, *args, **kwargs):
+            self.suites += 1
+            yield self.outil()
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    modele = Modele()
+    lecture = AsyncMock(return_value='{"found": false}')
+    monkeypatch.setattr(chat, "get_llm_service", lambda: modele)
+    monkeypatch.setattr(chat, "filtrer_historique", lambda messages, config: (messages, None))
+    monkeypatch.setattr(chat, "execute_memory_tool", lecture)
+
+    reponse = await client.post("/api/chat/send", json={
+        "message": "Prépare une note au format Word à partir de la fiche de Camille Durand.",
+        "stream": True,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    assert lecture.await_count == modele.suites == 5
+    evenements = [json.loads(ligne[6:]) for ligne in reponse.text.splitlines() if ligne.startswith("data: ")]
+    assert not any(evenement["type"] == "confirmation_required" for evenement in evenements)
+    assert any("limite d’étapes" in evenement["content"] for evenement in evenements if evenement["type"] == "text")
+    fil = next(evenement["conversation_id"] for evenement in evenements if evenement.get("conversation_id"))
+    messages = await client.get(f"/api/chat/conversations/{fil}/messages")
+    assert messages.status_code == 200, messages.text
+    assert "limite d’étapes" in messages.json()[-1]["content"]

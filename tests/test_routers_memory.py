@@ -180,6 +180,17 @@ class TestMemorySearch:
         assert "total" in results
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("recherche", ["helene martin", "06 11 22 33 44"])
+    async def test_recherche_contact_par_nom_complet_ou_telephone(self, client: AsyncClient, recherche):
+        contacte = await client.post("/api/memory/contacts", json={
+            "first_name": "Hélène", "last_name": "Martin", "phone": "06.11.22.33.44",
+        })
+        assert contacte.status_code in (200, 201), contacte.text
+        reponse = await client.post("/api/memory/search", json={"query": recherche, "entity_types": ["contact"]})
+        assert reponse.status_code == 200, reponse.text
+        assert [fiche["id"] for fiche in reponse.json()["results"]] == [contacte.json()["id"]]
+
+    @pytest.mark.asyncio
     async def test_search_empty_query(self, client: AsyncClient):
         """Test search with empty query."""
         response = await client.post("/api/memory/search", json={

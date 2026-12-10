@@ -184,6 +184,58 @@ class TestLaGenerationEstUnTraitement:
         assert generation.state == EtatTache.CANCELLED
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arret, attendus", [("premier", []), ("suite", [(100, 20)]), (None, [(220, 25)])])
+async def test_le_suivi_compte_les_appels_deja_mesures_lors_d_un_arret(client, monkeypatch, arret, attendus):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.routers import chat as chat_router
+    from app.services.context import ContextWindow
+    from app.services.providers.base import LLMProvider, StreamEvent, ToolCall
+
+    creation = await client.post("/api/chat/conversations", json={"title": "Arrêt du brouillon"})
+    assert creation.status_code == 200, creation.text
+    fil = creation.json()["id"]
+
+    class Modele:
+        config = SimpleNamespace(provider=LLMProvider.MISTRAL, model="mistral-large-4-0")
+
+        def prepare_context(self, messages, memory_context=None):
+            return ContextWindow(messages=messages, system_prompt="", max_tokens=8000)
+
+        async def stream_response_with_tools(self, context, tools=None):
+            yield StreamEvent(type="text", content="Voici le début du relevé. ")
+            if arret == "premier":
+                chat_router._cancel_generation(fil)
+                await asyncio.Event().wait()
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="lecture-fictive", name="list_tasks", arguments={},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_use", input_tokens=100, output_tokens=20)
+
+        async def continue_with_tool_results(self, *args, **kwargs):
+            yield StreamEvent(type="text", content="Résumé en préparation. ")
+            if arret == "suite":
+                chat_router._cancel_generation(fil)
+                await asyncio.Event().wait()
+            yield StreamEvent(type="text", content="Fin du relevé.")
+            yield StreamEvent(type="done", stop_reason="stop", input_tokens=120, output_tokens=5)
+
+    monkeypatch.setattr(chat_router, "get_llm_service", lambda: Modele())
+    monkeypatch.setattr(chat_router, "execute_workspace_tool", AsyncMock(return_value="[]"))
+    reponse = await client.post("/api/chat/send", json={
+        "message": "Liste mes tâches et fais-moi le relevé.", "stream": True, "conversation_id": fil,
+    })
+    assert reponse.status_code == 200, reponse.text
+    evenements = [json.loads(ligne.removeprefix("data: ")) for ligne in reponse.text.splitlines()
+                  if ligne.startswith("data: ")]
+    assert ("cancelled" if arret else "done") in [e["type"] for e in evenements], evenements
+    historique = chat_router.get_token_tracker().get_usage_history(conversation_id=fil)
+    assert [(e["input_tokens"], e["output_tokens"]) for e in historique] == attendus
+
+
 class TestLAnnulationGagneeAvantLeDemarrage:
     """Passe 2 de revue : AnnuleAvantDemarrage était avalée comme une panne
     de suivi - le producteur travaillait pendant que la ligne disait

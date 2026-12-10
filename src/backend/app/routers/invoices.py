@@ -947,12 +947,12 @@ def _facture_citee_emise(origine: Invoice) -> bool:
 
 async def _verifier_la_facture_d_origine(
     session: AsyncSession, document_type: str, origine_id: str | None,
-    *, obligatoire: bool = False,
+    *, avoir_a_emettre: tuple[float, str] | None = None,
 ) -> None:
     """P-154 : un avoir peut désigner la facture qu'il corrige ; la pièce
     désignée doit exister, être une facture, et être déjà émise."""
     if origine_id is None:
-        if obligatoire and document_type == "avoir":
+        if avoir_a_emettre is not None:
             raise HTTPException(
                 status_code=409,
                 detail="Sélectionne la facture d'origine avant d'émettre cet avoir.",
@@ -965,6 +965,19 @@ async def _verifier_la_facture_d_origine(
         raise HTTPException(status_code=400, detail="La pièce d'origine d'un avoir doit être une facture existante.")
     if not _facture_citee_emise(origine):
         raise HTTPException(status_code=400, detail="Un avoir ne peut citer qu'une facture déjà émise.")
+    if avoir_a_emettre is None:
+        return
+    total_ttc, devise = avoir_a_emettre
+    if devise != origine.currency:
+        raise HTTPException(
+            status_code=409,
+            detail="Pour émettre cet avoir, choisis la même devise que la facture d’origine.",
+        )
+    if _au_centime(total_ttc) > _au_centime(origine.total_ttc):
+        raise HTTPException(
+            status_code=409,
+            detail="Le montant TTC de l’avoir dépasse le montant de la facture d’origine. Corrige ses lignes avant de l’émettre.",
+        )
 
 
 @router.post("", response_model=InvoiceResponse, include_in_schema=False)
@@ -1142,7 +1155,13 @@ async def update_invoice(
             if "converted_from_id" in request.model_fields_set
             else invoice.converted_from_id
         )
-        await _verifier_la_facture_d_origine(session, "avoir", origine_id, obligatoire=True)
+        total_ttc = invoice.total_ttc
+        if request.lines is not None:
+            total_ttc = sum(_montants_de_ligne(ligne, invoice.tva_applicable)[1] for ligne in request.lines)
+        await _verifier_la_facture_d_origine(
+            session, "avoir", origine_id,
+            avoir_a_emettre=(total_ttc, request.currency or invoice.currency),
+        )
     if emet_maintenant:
         adresse = invoice.client_address
         if request.contact_id is not None:
@@ -1407,7 +1426,10 @@ async def mark_invoice_paid(
     emet_maintenant = _premiere_emission(invoice, "paid")
     instant_emission = datetime.now(UTC) if emet_maintenant else None
     if emet_maintenant and invoice.document_type == "avoir":
-        await _verifier_la_facture_d_origine(session, "avoir", invoice.converted_from_id, obligatoire=True)
+        await _verifier_la_facture_d_origine(
+            session, "avoir", invoice.converted_from_id,
+            avoir_a_emettre=(invoice.total_ttc, invoice.currency),
+        )
     if emet_maintenant:
         _verifier_adresse_avant_emission(invoice.client_address)
     invoice = await _attribuer_numero_definitif(session, invoice, "paid", emission=instant_emission)

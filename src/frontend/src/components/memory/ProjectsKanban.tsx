@@ -32,6 +32,7 @@ import { CSS } from '@dnd-kit/utilities';
 import type { Project } from '../../services/api';
 import { useDemoMask } from '../../hooks';
 import { accessibiliteGlisserDeposer } from '../../lib/accessibiliteGlisserDeposer';
+import { montantAvecDevise } from '../../lib/devise';
 import { Button } from '../ui/Button';
 import { EtatVide } from '../ui/EtatVide';
 import { Etiquette, type TonEtiquette } from '../ui/Etiquette';
@@ -390,7 +391,7 @@ function ProjectCard({ project, onSelect, onDelete, isOverlay, isDragging, showD
             <p className="text-sm font-semibold text-text truncate">{nom}</p>
             {project.budget != null && project.budget > 0 && (
               <span className="text-xs text-text-muted flex-shrink-0">
-                {formatCurrency(project.budget)}
+                {montantAvecDevise(project.budget)}
               </span>
             )}
           </div>
@@ -426,16 +427,4 @@ function ProjectCard({ project, onSelect, onDelete, isOverlay, isDragging, showD
       </div>
     </div>
   );
-}
-
-// =============================================================================
-// HELPERS
-// =============================================================================
-
-function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('fr-FR', {
-    style: 'currency',
-    currency: 'EUR',
-    maximumFractionDigits: 0,
-  }).format(amount);
 }
