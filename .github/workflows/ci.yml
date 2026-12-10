@@ -438,6 +438,7 @@ jobs:
           # 902 à l'intégration 0.91 (lot fichiers : repli Word par markdown_docx, annotations des lots).
           # 899 après les lots des personas 0.91 (PowerPoint sans diapositive « Merci », retours Excel typés).
           # 898 après le lot odoo3 (une erreur ancienne de routers/mcp.py retirée).
+          # 897 après j-tour-011 (un diagnostic de crm_import.py retiré, mesuré à froid sous Linux).
           MYPY_BASELINE: "897"
         run: |
           # `--no-sync` est indispensable : sans lui, `uv run` resynchronise
