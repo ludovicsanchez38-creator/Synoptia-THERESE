@@ -18,6 +18,7 @@ import {
   type VoiceLocalStatus,
 } from '../../services/api/voice';
 import { Spinner } from '../ui/Spinner';
+import { VoiceContactNames } from './VoiceContactNames';
 
 export function VoiceLocalSection() {
   const [status, setStatus] = useState<VoiceLocalStatus | null>(null);
@@ -217,6 +218,7 @@ export function VoiceLocalSection() {
             </p>
           )}
           {error && <p role="alert" className="text-xs text-error mt-2">{error}</p>}
+          {status.active_whisper_model === 'turbo' && <VoiceContactNames />}
         </>
       )}
     </section>

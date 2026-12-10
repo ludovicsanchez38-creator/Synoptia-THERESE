@@ -70,6 +70,13 @@ export async function getVoiceLocalStatus(signal?: AbortSignal): Promise<VoiceLo
   return response.json() as Promise<VoiceLocalStatus>;
 }
 
+export async function getVoiceContactNames(signal: AbortSignal): Promise<string[]> {
+  const response = await apiFetch(`${API_BASE}/api/voice/local/contact-names`, { signal });
+  if (!response.ok) throw new ApiError(response.status, response.statusText);
+  const { noms } = (await response.json()) as { noms: string[] };
+  return noms;
+}
+
 export async function setupVoiceLocal(model?: string): Promise<void> {
   const response = await apiFetch(`${API_BASE}/api/voice/local/setup`, {
     method: 'POST',

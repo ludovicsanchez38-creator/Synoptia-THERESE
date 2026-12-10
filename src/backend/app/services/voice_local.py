@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, cast
@@ -321,7 +322,13 @@ def _load_whisper(size: str, *, download: bool = False) -> WhisperModel:
     return model
 
 
-def transcribe_local(audio_path: str, model_size: str | None = None, language: str = "fr") -> str:
+def transcribe_local(
+    audio_path: str,
+    model_size: str | None = None,
+    language: str = "fr",
+    *,
+    contact_names: Sequence[str] = (),
+) -> str:
     """Transcrit un fichier audio avec le modèle choisi, sans réseau."""
     size = model_size if model_size is not None and model_size in STT_MODELS else preferred_stt_model()
     if not stt_model_available(size):
@@ -337,6 +344,7 @@ def transcribe_local(audio_path: str, model_size: str | None = None, language: s
             language=language,
             vad_filter=True,
             condition_on_previous_text=False,
+            hotwords=", ".join(contact_names) if size == "turbo" and contact_names else None,
         )
         return " ".join(seg.text.strip() for seg in segments).strip()
 

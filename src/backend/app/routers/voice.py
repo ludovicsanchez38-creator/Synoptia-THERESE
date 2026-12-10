@@ -228,6 +228,18 @@ async def voice_local_setup_route(payload: dict[str, str] | None = None) -> dict
     return {"started": True, "model": model_size}
 
 
+@router.get("/local/contact-names")
+async def voice_local_contact_names(session: AsyncSession = Depends(get_session)) -> dict[str, list[str]]:
+    """Liste les noms qui aident le moteur de dictée local sélectionné."""
+    from app.services.voice_contacts import noms_recents
+    from app.services.voice_local import active_whisper_model, whisper_snapshot
+
+    if active_whisper_model() == "turbo" and (modele := whisper_snapshot("turbo")):
+        noms: list[str] = await noms_recents(session, modele)
+        return {"noms": noms}
+    return {"noms": []}
+
+
 @router.post("/local/transcribe", response_model=TranscriptionResponse)
 async def transcribe_audio_local(
     audio: UploadFile = File(...),
@@ -237,12 +249,14 @@ async def transcribe_audio_local(
 
     Nécessite le groupe optionnel `voice-local` installé (sinon 503 + indication).
     """
+    from app.services.voice_contacts import noms_recents
     from app.services.voice_local import (
         active_whisper_model,
         get_setup_state,
         message_voix_locale_absente,
         stt_available,
         transcribe_local,
+        whisper_snapshot,
     )
 
     # Revue 10/07 : une dictée PENDANT le téléchargement des modèles recevait
@@ -276,7 +290,11 @@ async def transcribe_audio_local(
 
     try:
         # B-466 : la dictée locale est CPU ; hors de la boucle d'événements.
-        text = await asyncio.to_thread(transcribe_local, tmp_path, model_size=model)
+        if model == "turbo" and (modele := whisper_snapshot(model)):
+            noms: list[str] = await noms_recents(session, modele)
+            text = await asyncio.to_thread(transcribe_local, tmp_path, model_size=model, contact_names=noms)
+        else:
+            text = await asyncio.to_thread(transcribe_local, tmp_path, model_size=model)
         return TranscriptionResponse(text=text, language="fr")
     except RuntimeError as e:
         # Cycle 6 : un message écrit pour l'écran (ErreurPourEcran) passe ; un
