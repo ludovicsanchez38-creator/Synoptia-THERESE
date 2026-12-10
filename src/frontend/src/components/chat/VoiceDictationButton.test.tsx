@@ -191,6 +191,29 @@ describe('VoiceDictationButton - consentement dictée cloud (revue 0.40)', () =>
     expect(screen.queryByText(/envoie ton audio à Groq/)).not.toBeInTheDocument();
   });
 
+  it('place le focus sur le refus et revient au micro après Échap', async () => {
+    vi.mocked(needsVoiceCloudConsent).mockResolvedValue(true);
+    render(<VoiceDictationButton onTranscript={vi.fn()} onError={vi.fn()} />);
+
+    const micro = screen.getByRole('button', { name: 'Message vocal' });
+    micro.focus();
+    fireEvent.click(micro);
+    const refus = await screen.findByRole('button', { name: 'Pas maintenant' });
+    await waitFor(() => expect(refus).toHaveFocus());
+
+    fireEvent.keyDown(refus, { key: 'Tab', shiftKey: true });
+    const accord = screen.getByRole('button', { name: 'Autoriser et dicter' });
+    expect(accord).toHaveFocus();
+    fireEvent.keyDown(accord, { key: 'Tab' });
+    expect(refus).toHaveFocus();
+
+    fireEvent.keyDown(refus, { key: 'Escape' });
+    expect(refus).not.toBeInTheDocument();
+    expect(micro).toHaveFocus();
+    expect(hasCloudConsent('voice', 'Groq')).toBe(false);
+    expect(toggleRecording).not.toHaveBeenCalled();
+  });
+
   it('voix locale active ou accord déjà donné : dictée directe, sans demande', async () => {
     vi.mocked(needsVoiceCloudConsent).mockResolvedValue(false);
     render(<VoiceDictationButton onTranscript={vi.fn()} onError={vi.fn()} />);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Mic, MicOff } from '../../lib/icones';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
 import {
@@ -8,6 +9,7 @@ import { grantCloudConsent } from '../../lib/consent';
 import { TOUCHES_DICTEE_CHAT, TOUCHES_DICTEE_CHAT_ARIA } from '../../lib/raccourcisAnnonces';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/Button';
+import { DialogShell } from '../ui/DialogShell';
 import { Spinner } from '../ui/Spinner';
 
 interface VoiceDictationButtonProps {
@@ -132,6 +134,7 @@ export function VoiceDictationButton({
     setConsentAsk(false);
     void basculerLaDictee('accord');
   }, [basculerLaDictee]);
+  const closeVoiceConsent = useCallback(() => setConsentAsk(false), []);
 
   const label = !pluginReady
     ? 'Chargement du micro...'
@@ -145,35 +148,26 @@ export function VoiceDictationButton({
 
   return (
     <div className="relative flex shrink-0 items-center">
-      {consentAsk && (
-        <div
-          role="dialog"
-          aria-label="Consentement dictée cloud"
-          className="absolute bottom-full right-0 z-30 mb-2 w-64 rounded-md border border-border bg-surface px-3 py-2 text-xs text-text shadow-lg"
-          data-testid={`${testId}-consent`}
+      {consentAsk && createPortal(
+        <DialogShell
+          open={consentAsk}
+          onClose={closeVoiceConsent}
+          ariaLabel="Consentement dictée cloud"
+          className="mx-4 w-full max-w-sm rounded-md border border-border bg-surface p-4 text-sm text-text shadow-lg"
         >
-          <p className="font-semibold">Autoriser la dictée cloud ?</p>
-          <p className="mt-1 text-text-muted">
-            La transcription envoie ton audio à {VOICE_CLOUD_PROVIDER}. Tu peux aussi activer la
-            voix 100 % locale dans Paramètres &gt; Confidentialité.
-          </p>
-          <div className="mt-2 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setConsentAsk(false)}
-              className="rounded-sm border border-border px-2 py-1 font-semibold text-text-muted"
-            >
-              Pas maintenant
-            </button>
-            <button
-              type="button"
-              onClick={confirmVoiceConsent}
-              className="rounded-sm bg-accent-fill px-2 py-1 font-semibold text-accent-ink"
-            >
-              Autoriser et dicter
-            </button>
+          <div data-testid={`${testId}-consent`}>
+            <p className="font-semibold">Autoriser la dictée cloud ?</p>
+            <p className="mt-1 text-text-muted">
+              La transcription envoie ton audio à {VOICE_CLOUD_PROVIDER}. Tu peux aussi activer la
+              voix 100 % locale dans Paramètres &gt; Confidentialité.
+            </p>
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={closeVoiceConsent}>Pas maintenant</Button>
+              <Button type="button" variant="primary" onClick={confirmVoiceConsent}>Autoriser et dicter</Button>
+            </div>
           </div>
-        </div>
+        </DialogShell>,
+        document.body,
       )}
       <div
         role="status"
