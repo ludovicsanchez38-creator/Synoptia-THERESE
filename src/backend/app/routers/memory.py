@@ -10,7 +10,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
-from app.models.database import get_session
+from app.models.database import get_session, replier_texte_pour_recherche
 from app.models.entities import Contact, Conversation, FileMetadata, Project
 from app.models.schemas import (
     MESSAGE_FICHE_SANS_IDENTITE,
@@ -47,7 +47,7 @@ from app.services.projet_ensemble import (
 from app.services.qdrant import get_qdrant_service
 from app.services.scoring import update_contact_score
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from sqlalchemy import func, or_
+from sqlalchemy import ColumnElement, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -66,17 +66,23 @@ PLAFOND_ILIKE_MEMOIRE = 200
 
 def _requete_contacts_mot_cle(query: str, plafond: int = PLAFOND_ILIKE_MEMOIRE) -> Any:
     like_pattern = f"%{query}%"
-    return (
-        select(Contact)
-        .where(
-            (Contact.first_name.ilike(like_pattern))
-            | (Contact.last_name.ilike(like_pattern))
-            | (Contact.company.ilike(like_pattern))
-            | (Contact.email.ilike(like_pattern))
-            | (Contact.notes.ilike(like_pattern))
-        )
-        .limit(plafond)
-    )
+    nom_complet = func.coalesce(Contact.first_name, "").concat(" ").concat(func.coalesce(Contact.last_name, ""))
+    criteres = [
+        Contact.first_name.ilike(like_pattern),
+        Contact.last_name.ilike(like_pattern),
+        Contact.company.ilike(like_pattern),
+        Contact.email.ilike(like_pattern),
+        Contact.notes.ilike(like_pattern),
+        func.instr(func.replier_texte(nom_complet), replier_texte_pour_recherche(query)) > 0,
+    ]
+    separateurs = " .+-()\u00a0\u202f"
+    chiffres = query.translate(str.maketrans("", "", separateurs))
+    if chiffres.isascii() and chiffres.isdigit():
+        telephone: ColumnElement[str] = func.coalesce(Contact.phone, "")
+        for separateur in separateurs:
+            telephone = func.replace(telephone, separateur, "")
+        criteres.append(telephone.contains(chiffres))
+    return select(Contact).where(or_(*criteres)).limit(plafond)
 
 
 def _requete_projets_mot_cle(query: str, plafond: int = PLAFOND_ILIKE_MEMOIRE) -> Any:

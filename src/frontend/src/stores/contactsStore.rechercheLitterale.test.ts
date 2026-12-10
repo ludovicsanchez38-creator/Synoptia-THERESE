@@ -30,7 +30,7 @@ const hit = (id: string, score: number) => ({
   id, entity_type: 'contact', title: '', content: '', score,
 });
 
-const helene = fiche('h', 'Hélène', 'Ménard-Lefèvre');
+const helene = { ...fiche('h', 'Hélène', 'Ménard-Lefèvre'), phone: '06.11.22.33.44' };
 const julien = fiche('j', 'Julien', 'Garnier');
 const sophie = fiche('s', 'Sophie', 'Durand');
 
@@ -65,6 +65,12 @@ describe('recherche de contacts par nom (B-1350)', () => {
   it('« Hélène » avec accent ne rend que Hélène', async () => {
     vi.mocked(searchMemory).mockResolvedValueOnce(reponseSemantique('Hélène'));
     await useContactsStore.getState().search('Hélène');
+    expect(idsAffiches()).toEqual(['h']);
+  });
+
+  it.each(['helene menard-lefevre', '06 11 22 33 44'])('retrouve Hélène avec la saisie « %s »', async (query) => {
+    vi.mocked(searchMemory).mockResolvedValueOnce({ query, total: 0, search_time_ms: 1, results: [] });
+    await useContactsStore.getState().search(query);
     expect(idsAffiches()).toEqual(['h']);
   });
 

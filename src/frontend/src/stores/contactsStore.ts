@@ -49,12 +49,19 @@ interface ContactsStore {
 }
 
 /**
- * Vrai si le contact matche la requête sur nom/email/entreprise (filtre local).
+ * Correspondance locale sur le nom, les coordonnées ou l’entreprise.
  * B-1350 : casse ET accents repliés, « helene » trouve « Hélène ».
  */
 export function contactMatchesQuery(contact: Contact, query: string): boolean {
   const q = replierPourRecherche(query);
-  return [contact.first_name, contact.last_name, contact.company, contact.email].some(
+  const nomComplet = [contact.first_name, contact.last_name].filter(Boolean).join(' ');
+  const separateursTelephone = /[ .+()\u00a0\u202f-]/g;
+  const chiffres = q.replace(separateursTelephone, '');
+  const telephone = contact.phone?.replace(separateursTelephone, '');
+  if (/^[0-9]+$/.test(chiffres) && telephone?.includes(chiffres)) {
+    return true;
+  }
+  return [contact.first_name, contact.last_name, nomComplet, contact.company, contact.email].some(
     (champ) => replierPourRecherche(champ ?? '').includes(q),
   );
 }
@@ -153,7 +160,7 @@ export const useContactsStore = create<ContactsStore>((set, get) => ({
       return;
     }
     set({ loading: true });
-    // Filtre local immédiat (nom/email/entreprise) : garantit qu'on retrouve TOUJOURS
+    // Filtre local immédiat : garantit qu'on retrouve TOUJOURS
     // par le nom (régression P5 trouvée par Syn : la recherche sémantique pure cachait
     // les contacts au lieu de les trouver).
     const local = get().contacts.filter((c) => contactMatchesQuery(c, q));

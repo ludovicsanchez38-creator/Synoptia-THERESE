@@ -34,7 +34,9 @@ export function chercherDansLesDonnees(
   if (!replie) return AUCUN_RESULTAT_DE_DONNEES;
 
   const contacts = sources.contacts
-    .filter((contact) => contactMatchesQuery(contact, terme))
+    .filter((contact) => (
+      contactMatchesQuery(contact, terme) || replierPourRecherche(contact.notes ?? '').includes(replie)
+    ))
     .slice(0, PLAFONDS.contacts)
     .map((contact): ResultatDeDonnee => ({
       kind: 'contact',
