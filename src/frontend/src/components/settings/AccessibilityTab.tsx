@@ -197,6 +197,7 @@ export function AccessibilityTab() {
               {(['⌘ + N', '⌘ + K', '⌘ + B', '⌘ + M', '⌘ + D'] as const).map((keys) => (
                 <li key={keys}>{mod}+{keys.slice(-1)} : {descriptionDuRaccourci(keys)}</li>
               ))}
+              <li>{mod}+O dans le champ de message pour joindre un fichier</li>
               <li>{TOUCHES_DICTEE_CHAT} · {descriptionDuRaccourci(TOUCHES_DICTEE_CHAT)}</li>
               <li>Tab / Shift+Tab : Navigation</li>
             </ul>

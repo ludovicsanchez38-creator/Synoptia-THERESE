@@ -106,7 +106,8 @@ export function ShortcutsModal({ isOpen, onClose }: ShortcutsModalProps) {
                 {RACCOURCIS_PENDANT_LA_SAISIE.map(adaptKey).join(' · ')}.
               </p>
               <p className="mt-1 text-sm text-text-muted">
-                Dans le champ de message du chat, {TOUCHES_DICTEE_CHAT} fonctionne aussi
+                Dans le champ de message, {adaptKey('⌘ + O')} permet de joindre un fichier
+                et {TOUCHES_DICTEE_CHAT} lance la dictée locale
                 {isMac ? ' (appuie aussi sur Fn si F8 commande le multimédia)' : ''}.
               </p>
             </div>

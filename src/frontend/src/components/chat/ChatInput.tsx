@@ -50,6 +50,7 @@ import { streamMessage, streamDeepResearch, indexFile, cancelGeneration, annuler
 import type { StreamChunk } from '../../services/api/chat';
 import { useAutosave } from '../../hooks/useAutosave';
 import { cn, isTauri } from '../../lib/utils';
+import { isMacPlatform } from '../../lib/platform';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import { estModeleOllamaCloud, FOURNISSEUR_OLLAMA_CLOUD, fournisseurDAccord } from '../../lib/ollamaCloud';
 import { effortRetireParLesOutils } from '../../lib/effortOpenAI';
@@ -534,15 +535,17 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   }, [cancelIndexation]);
 
   const [avisSelecteurFichier, setAvisSelecteurFichier] = useState<string | null>(null);
+  const selecteurFichierOuvert = useRef(false);
 
   const handleAttachClick = useCallback(async () => {
-    if (isDisabled) return;
+    if (isDisabled || selecteurFichierOuvert.current) return;
     // L’indexation du chat demande un chemin accessible au moteur.
     if (!isTauri()) {
       setAvisSelecteurFichier('Pour joindre un fichier au chat, ouvre l’application de bureau THÉRÈSE. Dans le navigateur, tu peux ajouter un fichier à un projet.');
       return;
     }
 
+    selecteurFichierOuvert.current = true;
     setAvisSelecteurFichier(null);
     try {
       const dossier = await getWorkingDirectory().catch(() => null);
@@ -574,6 +577,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       }
     } catch {
       setAvisSelecteurFichier('Impossible d’ouvrir le sélecteur de fichiers. Réessaie ou dépose le fichier dans le chat.');
+    } finally {
+      selecteurFichierOuvert.current = false;
     }
   }, [isDisabled, handleFilesDropped]);
 
@@ -1466,8 +1471,16 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       }
 
       // Cmd+K opens command palette
-      const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+      const isMac = isMacPlatform();
       const modKey = isMac ? e.metaKey : e.ctrlKey;
+
+      if (modKey && e.key.toLowerCase() === 'o' && !e.shiftKey && !e.altKey
+        && !e.defaultPrevented && !e.nativeEvent.isComposing
+        && !document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        e.preventDefault();
+        if (!e.repeat) void handleAttachClick();
+        return;
+      }
 
       if (modKey && e.key === 'k') {
         e.preventDefault();
@@ -1486,7 +1499,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         if (e.repeat) e.preventDefault();
       }
     },
-    [sendMessage, showSlashMenu, onOpenCommandPalette]
+    [sendMessage, showSlashMenu, handleAttachClick, onOpenCommandPalette]
   );
 
   // Focus textarea on mount
@@ -1935,7 +1948,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           className="h-11 w-11 flex-shrink-0"
           disabled={isDisabled}
           onClick={handleAttachClick}
-          title={`Joindre un fichier (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}O)`}
+          title={`Joindre un fichier (${isMacPlatform() ? '⌘' : 'Ctrl+'}O dans la saisie du message)`}
           aria-label="Joindre un fichier"
         >
           <Paperclip className="w-5 h-5" />

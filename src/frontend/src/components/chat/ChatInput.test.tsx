@@ -222,6 +222,35 @@ describe('ChatInput sans modèle', () => {
     expect(apiMocks.indexFile).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Linux x86_64', { ctrlKey: true }],
+    ['MacIntel', { metaKey: true }],
+  ])('ouvre le sélecteur depuis le brouillon sur %s et le conserve après annulation', async (plateforme, modificateur) => {
+    apiMocks.getLLMConfig.mockResolvedValue({
+      provider: 'ollama', model: 'gemma4-tia:latest',
+      available_models: ['gemma4-tia:latest'], available: true,
+    });
+    navigateur.bureau = true;
+    ouvrirLeSelecteur.mockResolvedValue(null);
+    const simulation = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(plateforme);
+    try {
+      render(<ChatInput />);
+      const saisie = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+      saisie.focus();
+      fireEvent.change(saisie, { target: { value: 'Voici mon brouillon.' } });
+
+      fireEvent.keyDown(saisie, { key: 'o', ...modificateur });
+      fireEvent.keyDown(saisie, { key: 'o', repeat: true, ...modificateur });
+
+      await waitFor(() => expect(ouvrirLeSelecteur).toHaveBeenCalledTimes(1));
+      expect(saisie).toHaveValue('Voici mon brouillon.');
+      expect(apiMocks.indexFile).not.toHaveBeenCalled();
+      expect(apiMocks.streamMessage).not.toHaveBeenCalled();
+    } finally {
+      simulation.mockRestore();
+    }
+  });
+
   it('masque immédiatement les indications de raccourcis selon le réglage d’accessibilité', async () => {
     apiMocks.getLLMConfig.mockResolvedValue({
       provider: 'ollama', model: 'gemma4-tia:latest',

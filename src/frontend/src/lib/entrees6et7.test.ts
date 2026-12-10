@@ -31,7 +31,7 @@ describe('Entrée 6 : ⌘O cesse d’être une touche morte', () => {
     // ou du geste doit faire échouer le test, sans assertion conditionnelle.
     const groupe = SHORTCUT_GROUPS.find((g) => g.title === 'Fichiers');
     expect(groupe?.shortcuts).toContainEqual({
-      keys: '⌘ + O', description: 'Ouvrir les Fichiers',
+      keys: '⌘ + O', description: 'Ouvrir le volet Fichiers hors des champs de saisie',
     });
   });
 });

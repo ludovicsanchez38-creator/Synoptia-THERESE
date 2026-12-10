@@ -92,7 +92,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     shortcuts: [
       // Entrée 6 : ce groupe était déclaré VIDE, et le raccourci qu'il aurait
       // dû annoncer n'était branché nulle part. Les deux se répondaient.
-      { keys: '⌘ + O', description: 'Ouvrir les Fichiers' },
+      { keys: '⌘ + O', description: 'Ouvrir le volet Fichiers hors des champs de saisie' },
     ],
   },
 ];
