@@ -1873,6 +1873,13 @@ def _preparer_tableur_local(
     )
 
 
+def _filtres_de_classeur_demandes(texte: str) -> bool:
+    return bool(re.search(
+        r"\b(?:mets|ajoute|active|applique)\s+(?:des|les|un)\s+filtres?\s+sur\s+(?:les|ces)\s+colonnes\b",
+        texte, re.IGNORECASE,
+    ))
+
+
 def bilan_depuis_fenetre(messages_passes: int, contexte: Any) -> dict[str, int]:
     """Lit la fenêtre réellement rendue par prepare_context.
 
@@ -4408,6 +4415,8 @@ async def _do_stream_response(
             "_ai_provenance": provenance_ia(config_effective.provider.value, config_effective.model),
             "_provenance_documents": origine_contexte(context),
         }
+        if _filtres_de_classeur_demandes(detection_source):
+            arguments["_filtres_colonnes"] = True
         from app.services.skills.apercu_classeur import poser_apercu_du_classeur
 
         poser_apercu_du_classeur(arguments)
@@ -5294,6 +5303,12 @@ async def _executer_outils_et_continuer(
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.skills.apercu_classeur import poser_apercu_du_classeur
 
+                demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                pending_arguments.pop("_filtres_colonnes", None)
+                if str(pending_arguments.get("format", "")).strip().lower() == "xlsx" and (
+                    _filtres_de_classeur_demandes(demande_document)
+                ):
+                    pending_arguments["_filtres_colonnes"] = True
                 poser_apercu_du_classeur(pending_arguments)
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "

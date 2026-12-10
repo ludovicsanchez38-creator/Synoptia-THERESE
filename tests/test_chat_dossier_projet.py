@@ -534,6 +534,17 @@ async def test_analyser_puis_creer_sans_redemander_le_document(
     fichier = registre.output_dir / document["file_name"]
     assert document["format"] == format
     assert fichier.read_bytes().startswith(b"%PDF-" if format == "pdf" else b"PK")
+    if format == "xlsx":
+        from openpyxl import load_workbook
+
+        classeur = load_workbook(fichier)
+        try:
+            tableau = classeur.active
+            assert tableau["A3"].value == "Point"
+            assert tableau["D4"].value == "bureau/rapport.txt"
+            assert tableau.auto_filter.ref == "A3:D4"
+        finally:
+            classeur.close()
 
 
 @pytest.mark.asyncio

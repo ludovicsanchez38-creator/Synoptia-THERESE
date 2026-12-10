@@ -225,7 +225,18 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             else:
                 ws = wb.create_sheet(nom)
             titre = _titre_du_classeur(groupe[0], params.title) if index == 0 else None
-            poses.extend(self._ecrire_feuille(ws, groupe, params.title, titre=titre))
+            lignes_posees = self._ecrire_feuille(ws, groupe, params.title, titre=titre)
+            poses.extend(lignes_posees)
+            if params.metadata.get("_filtres_colonnes") is True:
+                # Excel autorise un filtre simple par feuille. Les titres,
+                # sections suivantes et pied de page restent hors de sa plage.
+                lignes_du_tableau = [
+                    pose.ligne for pose in lignes_posees
+                    if pose.table == 0 and pose.genre in ("entete", "donnee")
+                ]
+                colonnes = len(groupe[0].get("headers") or ())
+                if colonnes and len(lignes_du_tableau) > 1:
+                    ws.auto_filter.ref = f"A{lignes_du_tableau[0]}:{get_column_letter(colonnes)}{lignes_du_tableau[-1]}"
 
         self._recaler_formules(wb, poses)
         self._nommer_l_onglet_des_donnees(wb, poses)

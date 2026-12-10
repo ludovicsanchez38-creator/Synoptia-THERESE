@@ -964,8 +964,10 @@ async def _generate_document(
         # produit dans un flux mort ne doit ni rester ni faire une carte).
         geste = asyncio.create_task(registry.execute(
             skill_id,
-            SkillExecuteRequest(prompt=title or content[:120], title=title,
-                                context={"_ai_provenance": args.get('_ai_provenance')}),
+            SkillExecuteRequest(prompt=title or content[:120], title=title, context={
+                "_ai_provenance": args.get("_ai_provenance"),
+                "_filtres_colonnes": args.get("_filtres_colonnes") is True,
+            }),
             content,
         ))
         _generations_en_cours.add(geste)
