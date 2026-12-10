@@ -83,6 +83,158 @@ async def demander_apercu(client: AsyncClient, conversation: str) -> dict:
     return reponse.json()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("phrase", "chemin", "analyse", "decision"), [
+    pytest.param(
+        "À partir de ces trois notes, prépare une petite page qui sépare ce qui est décidé et ce qui reste à faire. "
+        "Enregistre-la dans ce dossier, puis ouvre-la pour vérifier qu’elle s’affiche.",
+        "sortie/decisions.md", True, "confirmer", id="g13",
+    ),
+    pytest.param(
+        "Note dans notes/ce-qui-a-marche.md ce qui nous a permis d’obtenir ce résultat : le format, la vérification, "
+        "les questions que tu m’as posées et les informations à ne pas inventer.",
+        "notes/ce-qui-a-marche.md", False, "confirmer", id="g37",
+    ),
+    pytest.param(
+        "Crée une page wiki/stand-du-marche.md qui rassemble ce que nous savons du stand, avec le document source "
+        "de chaque ligne. Ne modifie pas les sources.",
+        "wiki/stand-du-marche.md", False, "confirmer", id="g42",
+    ),
+    pytest.param(
+        "Prépare mon briefing à partir des fichiers du dossier sources. Dans sortie, crée une synthèse avec les "
+        "décisions confirmées, les questions à trancher et le nom du fichier source pour chaque point. "
+        "Ne complète pas une date ou un responsable absent. N’envoie rien. Si une source manque, indique-le avant de poursuivre.",
+        "sortie/briefing.md", True, "confirmer", id="g56",
+    ),
+    pytest.param(
+        "Écris une synthèse dans sortie/briefing.md.", "sortie/briefing.md", True, "annuler", id="annulation",
+    ),
+    pytest.param(
+        "Écris une synthèse dans sortie/briefing.md.", "sortie/briefing.md", True, "arreter", id="arret-connecteur",
+    ),
+    pytest.param(
+        "Écris une synthèse dans sortie/briefing.md.", "sortie/briefing.md", True, "fichier-existant", id="cible-creee",
+    ),
+    pytest.param(
+        "Écris une synthèse dans sortie/briefing.md.", "sortie/briefing.md", True, "autre-dossier", id="racine-differente",
+    ),
+])
+async def test_page_lite_dans_le_projet(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, phrase, chemin, analyse, decision,
+):
+    from app.routers import chat
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+    from app.services.llm import get_llm_service
+    from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool, ToolCallResult
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    fichier = racine / chemin
+    fichier.parent.mkdir()
+    outil = "fichiers__write_file"
+    contenu = "# Marché de Noël\n\n- Emplacement réservé [marche-de-noel.md].\n"
+    sources = racine / "sources"
+    sources.mkdir()
+    (sources / "marche-de-noel.md").write_text("Emplacement réservé.", encoding="utf-8")
+    (sources / "fournitures.md").write_text("Le houx reste à confirmer.", encoding="utf-8")
+    (sources / "mairie.md").write_text("Le responsable n’est pas encore désigné.", encoding="utf-8")
+    connecteurs = MCPService()
+    connecteurs.servers["fichiers"] = MCPServer(
+        id="fichiers", name="Fichiers", command=FICHIERS_COMMANDE,
+        args=[*FICHIERS_ARGUMENTS, str(racine)],
+        status=MCPServerStatus.RUNNING,
+        tools=[
+            MCPTool("write_file", "", {"properties": {"path": {}, "content": {}}}, "fichiers"),
+            MCPTool("read_text_file", "", {}, "fichiers"),
+        ],
+    )
+    connecteurs.servers["tiers"] = MCPServer(
+        id="tiers", name="Autre connecteur", command="autre", status=MCPServerStatus.RUNNING,
+        tools=[MCPTool("write_file", "", {}, "tiers")],
+    )
+    if decision == "autre-dossier":
+        autre_dossier = racine.parent / "Autre projet"
+        autre_dossier.mkdir()
+        connecteurs.servers["fichiers"].args[-1] = str(autre_dossier)
+    monkeypatch.setattr(chat, "get_mcp_service", lambda: connecteurs)
+
+    async def executer(nom, arguments):
+        assert nom == outil
+        assert Path(arguments["path"]) == fichier
+        fichier.write_text(arguments["content"], encoding="utf-8")
+        return ToolCallResult(tool_name="write_file", server_id="fichiers", success=True, result="OK")
+
+    appel = AsyncMock(side_effect=executer)
+    monkeypatch.setattr(connecteurs, "execute_tool_call", appel)
+    outils_recus = []
+
+    async def flux(contexte, outils):
+        assert contexte.messages[-1].content == phrase
+        noms = {o["function"]["name"] for o in outils or []}
+        outils_recus.append(noms)
+        if analyse:
+            assert "Emplacement réservé." in contexte.system_prompt
+            assert str(racine) not in contexte.system_prompt
+        if outil in noms:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="page", name=outil, arguments={"path": chemin, "content": contenu},
+            ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    service = get_llm_service()
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    apercu = await demander_apercu(client, conversation) if analyse else None
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False,
+        **({"dossier_apercu_id": apercu["id"], "dossier_confirme": True} if apercu else {}),
+    ))
+    assert envoi.status_code == 200
+    cartes = [
+        bloc["confirmation"] for ligne in envoi.text.splitlines() if ligne.startswith("data: ")
+        if (bloc := json.loads(ligne[6:]))["type"] == "confirmation_required"
+    ]
+    if decision == "autre-dossier":
+        assert outils_recus == [{"generate_document"}]
+        assert cartes == []
+        appel.assert_not_awaited()
+        assert not fichier.exists()
+        return
+    assert [carte["tool_name"] for carte in cartes] == [outil]
+    if analyse:
+        assert outils_recus == [{"generate_document", outil}]
+    assert cartes[0]["arguments"]["path"] == str(fichier)
+    appel.assert_not_awaited()
+    assert not fichier.exists()
+
+    if decision == "arreter":
+        connecteurs.servers["fichiers"].status = MCPServerStatus.STOPPED
+    elif decision == "fichier-existant":
+        fichier.write_text("Version rédigée par Camille.", encoding="utf-8")
+    confirmation = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cartes[0]["confirmation_id"], "approved": decision != "annuler",
+        "conversation_id": conversation,
+    })
+    assert confirmation.status_code == 200
+    if decision != "confirmer":
+        assert confirmation.json()["status"] == ("cancelled" if decision == "annuler" else "refused")
+        appel.assert_not_awaited()
+        if decision == "fichier-existant":
+            assert fichier.read_text(encoding="utf-8") == "Version rédigée par Camille."
+        else:
+            assert not fichier.exists()
+        return
+    assert confirmation.json()["status"] == "executed"
+    assert "relue" in confirmation.json()["result"]
+    assert fichier.name in confirmation.json()["result"]
+    assert (contenu in confirmation.json()["result"]) == ("ouvre-la" in phrase)
+    appel.assert_awaited_once()
+    assert fichier.read_text(encoding="utf-8") == contenu
+    assert (sources / "marche-de-noel.md").read_text(encoding="utf-8") == "Emplacement réservé."
+
+
 def demande(conversation: str, stream: bool, **dossier) -> dict:
     return {
         "conversation_id": conversation,

@@ -7,7 +7,7 @@ import os
 import stat
 import time
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -18,6 +18,7 @@ from app.services import project_sync_service
 from app.services.context import ContextWindow
 from app.services.file_parser import extract_text
 from app.services.memory_card_context import destination_cloud, libelle_destination
+from app.services.path_security import validate_file_path
 from app.services.project_sync import REPERTOIRES_EXCLUS
 from app.services.prompt_security import get_prompt_security
 from app.services.providers.base import LLMConfig, LLMProvider
@@ -70,6 +71,7 @@ class Source:
 class DossierConfirme:
     config: LLMConfig
     sources: list[Source]
+    root: ProjectSyncRoot
 
     @property
     def references(self) -> list[str]:
@@ -154,6 +156,37 @@ def _racine_verifiee(root: ProjectSyncRoot) -> Path:
     ):
         raise OSError("Racine indisponible")
     return racine
+
+
+def cible_de_page(root: ProjectSyncRoot, chemin: str) -> Path:
+    """Une page Markdown neuve dans un sous-dossier existant du projet."""
+    relatif = Path(chemin)
+    windows = PureWindowsPath(chemin)
+    if (
+        not relatif.parts or relatif.is_absolute() or windows.anchor or windows.is_reserved()
+        or "\\" in chemin or any(ord(c) < 32 for c in chemin)
+        or any(partie.startswith(".") or ":" in partie for partie in relatif.parts)
+        or relatif.suffix.lower() != ".md"
+    ):
+        raise ValueError("Indique un chemin Markdown relatif au dossier du projet.")
+    racine = _racine_verifiee(root)
+    cible = racine / relatif
+    parent = validate_file_path(cible.parent, racine)
+    if parent != cible.parent or not parent.is_dir():
+        raise ValueError("Choisis un dossier existant du projet.")
+    try:
+        validate_file_path(cible, racine)
+    except FileNotFoundError:
+        if cible.resolve() == cible:
+            return cible
+    raise ValueError("Ce chemin ne désigne pas une nouvelle page.")
+
+
+def page_relue(cible: Path, root: ProjectSyncRoot, contenu: str) -> bool:
+    try:
+        return _lire_fichier(_racine_verifiee(root), cible) == contenu.encode("utf-8")
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _inventorier(root: ProjectSyncRoot) -> tuple[list[Source], list[FichierDossier], bool]:
@@ -298,4 +331,4 @@ async def confirmer(conversation: Conversation, identifiant: str, config: LLMCon
     except (OSError, RuntimeError, project_sync_service.ErreurRacine,
             project_sync_service.OperationRefusee) as exc:
         raise AccordDossierInvalide from exc
-    return DossierConfirme(config, apercu.sources)
+    return DossierConfirme(config, apercu.sources, root)
