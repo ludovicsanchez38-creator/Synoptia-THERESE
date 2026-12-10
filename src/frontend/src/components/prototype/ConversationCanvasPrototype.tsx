@@ -3386,7 +3386,7 @@ export function ConversationCanvasPrototype() {
         onClose={() => setNouvelleConversationEnAttente(false)}
         ariaLabel="Nouvelle conversation"
         isolateBackground
-        className="mx-4 max-w-md rounded-lg border border-border bg-surface p-5 shadow-xl"
+        className="mx-4 max-w-md rounded-md border border-border bg-surface p-5 shadow-xl"
       >
         <h2 className="text-base font-semibold">Nouvelle conversation</h2>
         <p role="status" className="mt-2 text-sm text-text-muted">
