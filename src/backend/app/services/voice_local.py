@@ -269,7 +269,12 @@ def transcribe_local(audio_path: str, model_size: str | None = None, language: s
         )
         _whisper_cache[size] = model
 
-    segments, _info = model.transcribe(audio_path, language=language)
+    segments, _info = model.transcribe(
+        audio_path,
+        language=language,
+        vad_filter=True,
+        condition_on_previous_text=False,
+    )
     return " ".join(seg.text.strip() for seg in segments).strip()
 
 
