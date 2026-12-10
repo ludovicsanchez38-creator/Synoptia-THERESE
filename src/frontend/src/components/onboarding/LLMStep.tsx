@@ -5,7 +5,7 @@ import { GuidePremierServiceIA } from '../llm/GuidePremierServiceIA';
  * Third step of the onboarding wizard - Configure LLM provider and API key.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Cpu, Key, Check, AlertCircle, Eye, EyeOff, AlertTriangle } from '../../lib/icones';
 import * as api from '../../services/api';
@@ -141,6 +141,9 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
     saisie: apiKeyInput, saving, saved, verification, error, erreurDuChampCle,
   } = etatsFournisseurs[selectedProvider] ?? ETAT_FOURNISSEUR_INITIAL;
   const demandesCleRef = useRef<Partial<Record<api.LLMProvider, DemandeCle>>>({});
+  const formulaireCleRef = useRef<HTMLDivElement>(null);
+  const cleConfigureeRef = useRef<HTMLDivElement>(null);
+  const focusCleApresEnregistrement = useRef<api.LLMProvider | null>(null);
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKeys, setApiKeys] = useState<Record<string, boolean>>({});
   // B-239 : d'où sort la clé. Le booléen ci-dessus dit qu'elle existe, jamais
@@ -246,6 +249,12 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
   const hasApiKey = apiKeys[selectedProvider] === true;
   const needsApiKey = selectedProvider !== 'ollama';
 
+  useLayoutEffect(() => {
+    if (focusCleApresEnregistrement.current !== selectedProvider || !hasApiKey) return;
+    focusCleApresEnregistrement.current = null;
+    cleConfigureeRef.current?.focus();
+  }, [hasApiKey, selectedProvider]);
+
   const availableModels: {
     id: string;
     name: string;
@@ -285,6 +294,8 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       return;
     }
 
+    const formulaire = formulaireCleRef.current;
+    const focusDansLeFormulaire = formulaire?.contains(document.activeElement);
     const demande = { numero: (demandesCleRef.current[fournisseur]?.numero ?? 0) + 1, saving: true };
     demandesCleRef.current[fournisseur] = demande;
     modifierEtatFournisseur(fournisseur, {
@@ -294,6 +305,13 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
     try {
       await api.setApiKey(fournisseur, cle);
       if (demandesCleRef.current[fournisseur] !== demande) return;
+      // L'enregistrement fait disparaître la saisie et le bouton. Relayer
+      // leur focus seulement si la personne est restée sur ce formulaire.
+      const actif = document.activeElement;
+      if (focusDansLeFormulaire && formulaire === formulaireCleRef.current
+        && (formulaire?.contains(actif) || actif === document.body)) {
+        focusCleApresEnregistrement.current = fournisseur;
+      }
       modifierEtatFournisseur(fournisseur, { saved: true, saisie: '' }, demande);
       setApiKeys(prev => ({ ...prev, [fournisseur]: true }));
       // Une clé qu'on vient d'enregistrer EST passée par le coffre : sans cette
@@ -629,15 +647,21 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       {needsApiKey && selectedProvider && (
         <div className="space-y-3 mb-6 pt-4 border-t border-border/30">
           {hasApiKey ? (
-            <div className="flex items-center gap-2 px-3 py-2 bg-[var(--color-success-tint)] border border-success/40 rounded-md">
+            <div
+              ref={cleConfigureeRef}
+              tabIndex={-1}
+              role="group"
+              aria-labelledby="llm-cle-configuree"
+              className="flex items-center gap-2 px-3 py-2 bg-[var(--color-success-tint)] border border-success/40 rounded-md"
+            >
               <Check className="w-4 h-4 text-success" />
-              <span className="text-sm text-success" data-testid="llm-origine-cle">
+              <span id="llm-cle-configuree" className="text-sm text-success" data-testid="llm-origine-cle">
                 {mentionOrigineCle(origineDesCles[selectedProvider])}
               </span>
             </div>
           ) : (
             <>
-              <div className="flex gap-2">
+              <div key={selectedProvider} ref={formulaireCleRef} className="flex gap-2">
                 <div className="relative flex-1">
                   <label htmlFor="llm-api-key" className="sr-only">Clé API {currentProviderConfig?.name}</label>
                   <Input

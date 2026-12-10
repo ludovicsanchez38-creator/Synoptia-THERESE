@@ -36,6 +36,7 @@ async function saisir(cle = 'sk-ant-api03-fausse-cle') {
   const champ = document.querySelector<HTMLInputElement>('input#llm-api-key');
   if (!champ) throw new Error('champ de clé introuvable');
   fireEvent.change(champ, { target: { value: cle } });
+  return champ;
 }
 
 async function enregistrer() {
@@ -77,6 +78,15 @@ describe('La clé enregistrée est vérifiée auprès du fournisseur', () => {
     expect(verdict).toHaveTextContent('copié toute la clé');
     expect(apiMocks.verifierCle).toHaveBeenCalledWith('anthropic');
     expect(screen.queryByText('Clé API enregistrée')).toBeNull();
+  });
+
+  it('place le focus sur la confirmation quand la validation au clavier retire le champ', async () => {
+    apiMocks.verifierCle.mockResolvedValue({ provider: 'anthropic', etat: 'acceptee', message: 'Clé acceptée.' });
+    const champ = await saisir();
+    champ.focus();
+    await act(async () => { fireEvent.keyDown(champ, { key: 'Enter' }); });
+
+    expect(screen.getByRole('group', { name: 'Clé API configurée (chiffrée localement)' })).toHaveFocus();
   });
 
   it.each([
