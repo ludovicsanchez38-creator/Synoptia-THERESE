@@ -676,10 +676,10 @@ export type StatutConnexionMicrosoft =
   | { status: 'connected'; email: string }
   | { status: 'failed'; message: string };
 
-export function connecterMicrosoft(clientId: string): Promise<OAuthFlowData> {
+export function connecterMicrosoft(clientId: string, tenantId?: string): Promise<OAuthFlowData> {
   return request('/api/email/microsoft/connect', {
     method: 'POST',
-    body: JSON.stringify({ client_id: clientId }),
+    body: JSON.stringify({ client_id: clientId, tenant_id: tenantId }),
   });
 }
 

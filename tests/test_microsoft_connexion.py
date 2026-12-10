@@ -17,9 +17,11 @@ from sqlmodel import select
 
 BASE = "/api/email/microsoft"
 CLIENT_ID = "3a8dea93-645a-47cd-a3f0-4a28f620bd42"
+TENANT_ID = "19253739-f98e-42d7-82dc-c5c9d37dce3a"
 REDIRECT = "http://127.0.0.1:17293/api/email/microsoft/callback"
 JETON_SESSION = {"X-Therese-Token": "session-synthetique"}
 AUTORITE = "https://login.microsoftonline.com/common/oauth2/v2.0"
+AUTORITE_ORGANISATION = AUTORITE.replace("/common/", f"/{TENANT_ID}/")
 GRAPH = "https://graph.microsoft.com/v1.0/me"
 
 
@@ -50,12 +52,13 @@ def microsoft(monkeypatch):
 
     async def repondre(_transport, requete):
         url = str(requete.url.copy_with(query=None))
-        if url == f"{AUTORITE}/token":
+        if url in {f"{AUTORITE}/token", f"{AUTORITE_ORGANISATION}/token"}:
             formulaire = parse_qs((await requete.aread()).decode())
             appels.append(formulaire)
             grant = formulaire["grant_type"][0]
-            if grant in resultats:
-                code, corps = resultats[grant]
+            resultat = resultats.get((url, grant)) or resultats.get(grant)
+            if resultat:
+                code, corps = resultat
                 return httpx.Response(code, json=corps)
             if grant == "refresh_token":
                 return httpx.Response(200, json={
@@ -83,6 +86,49 @@ async def ouvrir(client):
 
 async def suivre(client, etat):
     return await client.post(f"{BASE}/flow-status", json={"state": etat}, headers=JETON_SESSION)
+
+
+@pytest.mark.asyncio
+async def test_application_reservee_a_une_organisation(api_locale, microsoft):
+    client, sessions = api_locale
+    _, appels, resultats = microsoft
+    resultats[(f"{AUTORITE}/token", "authorization_code")] = (400, {
+        "error": "invalid_request",
+        "error_description": "AADSTS50194: This application only supports a specific tenant.",
+    })
+    resultats[(f"{AUTORITE}/token", "refresh_token")] = resultats[(f"{AUTORITE}/token", "authorization_code")]
+    jetons = {
+        "access_token": "acces-initial", "refresh_token": "renouvellement-initial",
+        "expires_in": 3600, "scope": "User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite",
+    }
+    resultats[(f"{AUTORITE_ORGANISATION}/token", "authorization_code")] = (200, jetons)
+    resultats[(f"{AUTORITE_ORGANISATION}/token", "refresh_token")] = (200, {
+        **jetons, "access_token": "acces-renouvele",
+    })
+
+    reponse = await client.post(
+        f"{BASE}/connect", json={"client_id": CLIENT_ID, "tenant_id": TENANT_ID.upper()},
+        headers=JETON_SESSION,
+    )
+    assert reponse.status_code == 200
+    flux = reponse.json()
+    retour = await client.post(f"{BASE}/callback", data={"state": flux["state"], "code": "code-synthetique"})
+    assert retour.status_code == 200, retour.text
+    assert flux["auth_url"].partition("?")[0] == f"{AUTORITE_ORGANISATION}/authorize"
+    assert (await suivre(client, flux["state"])).json()["status"] == "connected"
+
+    async with sessions() as session:
+        compte = (await session.execute(select(EmailAccount))).scalar_one()
+        compte_id = compte.id
+        compte.token_expiry = (datetime.now(UTC) - timedelta(seconds=1)).replace(tzinfo=None)
+        await session.commit()
+
+    verification = await client.post(f"{BASE}/accounts/{compte_id}/check", headers=JETON_SESSION)
+    assert verification.status_code == 200, verification.text
+    reconnexion = await client.post(f"{BASE}/accounts/{compte_id}/reconnect", headers=JETON_SESSION)
+    assert reconnexion.status_code == 200
+    assert reconnexion.json()["auth_url"].partition("?")[0] == f"{AUTORITE_ORGANISATION}/authorize"
+    assert [formulaire["grant_type"][0] for formulaire in appels] == ["authorization_code", "refresh_token"]
 
 
 @pytest.mark.asyncio

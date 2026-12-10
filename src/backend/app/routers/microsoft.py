@@ -24,6 +24,7 @@ router = APIRouter(prefix="/microsoft")
 
 class DemandeConnexion(BaseModel):
     client_id: UUID
+    tenant_id: UUID | None = None
 
 
 class DemandeStatut(BaseModel):
@@ -32,7 +33,9 @@ class DemandeStatut(BaseModel):
 
 @router.post("/connect")
 async def commencer_connexion(demande: DemandeConnexion) -> dict[str, str]:
-    flux: dict[str, str] = connexion_microsoft.commencer(str(demande.client_id))
+    flux: dict[str, str] = connexion_microsoft.commencer(
+        str(demande.client_id), tenant_id=str(demande.tenant_id) if demande.tenant_id is not None else None,
+    )
     return flux
 
 
@@ -89,7 +92,9 @@ async def reconnecter_compte(account_id: str, session: AsyncSession = Depends(ge
     compte = await _compte_microsoft(account_id, session)
     if not compte.client_id:
         raise HTTPException(400, "Renseigne l’identifiant d’application dans Configuration Email.")
-    flux: dict[str, str] = connexion_microsoft.commencer(decrypt_value(compte.client_id), compte_attendu=compte.id)
+    flux: dict[str, str] = connexion_microsoft.commencer(
+        decrypt_value(compte.client_id), tenant_id=compte.microsoft_tenant_id, compte_attendu=compte.id,
+    )
     return flux
 
 

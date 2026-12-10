@@ -402,6 +402,7 @@ class EmailAccount(SQLModel, table=True):
     # OAuth credentials (encrypted via encryption.py)
     client_id: str | None = None  # Encrypted - needed for token refresh
     client_secret: str | None = None  # Encrypted - needed for token refresh
+    microsoft_tenant_id: str | None = None
 
     # OAuth tokens (for Gmail - encrypted via encryption.py)
     access_token: str | None = None  # Encrypted

@@ -17,7 +17,7 @@ import { Input } from '../../ui/Input';
 
 const URI_MICROSOFT = 'http://127.0.0.1:17293/api/email/microsoft/callback';
 const GUIDE_ENTRA = 'https://learn.microsoft.com/fr-fr/entra/identity-platform/reference-microsoft-graph-app-manifest#publicclient-attribute';
-const ID_APPLICATION = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const FORMAT_IDENTIFIANT = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 function messageErreur(erreur: unknown): string {
   return erreur instanceof Error ? erreur.message : 'La connexion Microsoft a échoué. Réessaie dans un instant.';
@@ -25,6 +25,7 @@ function messageErreur(erreur: unknown): string {
 
 export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuccess: () => void }) {
   const [clientId, setClientId] = useState('');
+  const [tenantId, setTenantId] = useState('');
   const [comptes, setComptes] = useState<CompteMicrosoft[]>([]);
   const [flux, setFlux] = useState<OAuthFlowData | null>(null);
   const [occupe, setOccupe] = useState(false);
@@ -107,11 +108,16 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
   function lancerConnexion(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const id = clientId.trim();
-    if (!ID_APPLICATION.test(id)) {
+    const organisation = tenantId.trim();
+    if (!FORMAT_IDENTIFIANT.test(id)) {
       setErreur('Saisis l’ID d’application (client) copié dans Microsoft Entra.');
       return;
     }
-    void commencer(() => connecterMicrosoft(id));
+    if (organisation && !FORMAT_IDENTIFIANT.test(organisation)) {
+      setErreur('Vérifie l’identifiant d’organisation. Copie l’ID de l’annuaire (locataire) depuis Microsoft Entra.');
+      return;
+    }
+    void commencer(() => connecterMicrosoft(id, organisation || undefined));
   }
 
   function commencer(lancer: () => Promise<OAuthFlowData>) {
@@ -178,16 +184,27 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
             <FormField
               label="ID d’application (client)"
               htmlFor="microsoft-client-id"
-              description="Microsoft Entra affiche cet identifiant dans Vue d’ensemble, sur la fiche de l’application inscrite pour THÉRÈSE. Pour un compte professionnel, demande-le à ton administrateur Microsoft 365. Pour Outlook.com, il faut une inscription qui accepte les comptes Microsoft personnels."
+              description="Sur la fiche de l’application THÉRÈSE dans Microsoft Entra, ouvre Vue d’ensemble et copie l’ID d’application (client). La personne qui gère Microsoft 365 peut te le donner."
               required
             >
               <Input id="microsoft-client-id" data-dialog-autofocus value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" />
             </FormField>
-            <p className="text-sm text-text-muted">
-              Dans le manifeste Microsoft Graph de ton application Entra, ajoute cette URI de retour à publicClient.redirectUris.
-              <code className="mt-1 block break-all text-text">{URI_MICROSOFT}</code>
-            </p>
-            <Button type="button" variant="ghost" size="sm" onClick={() => void ouvrirNavigateur(GUIDE_ENTRA)}>Ouvrir le guide Microsoft Entra</Button>
+            <FormField
+              label="Identifiant d’organisation (facultatif)"
+              htmlFor="microsoft-tenant-id"
+              description="Remplis ce champ si l’application est réservée à ton entreprise. Sur la même fiche, copie l’ID de l’annuaire (locataire). Pour Outlook.com, laisse le champ vide."
+            >
+              <Input id="microsoft-tenant-id" value={tenantId} onChange={(e) => setTenantId(e.target.value)} autoComplete="off" />
+            </FormField>
+            <details className="text-sm text-text-muted">
+              <summary className="cursor-pointer">Préparer l’application dans Microsoft Entra</summary>
+              <p className="mt-2">
+                Dans le manifeste Microsoft Graph de l’application Entra, ajoute cette URI de retour à publicClient.redirectUris.
+                Pour Outlook.com, l’application doit accepter les comptes Microsoft personnels.
+                <code className="mt-1 block break-all text-text">{URI_MICROSOFT}</code>
+              </p>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void ouvrirNavigateur(GUIDE_ENTRA)}>Ouvrir le guide Microsoft Entra</Button>
+            </details>
             <Button type="submit" disabled={occupe || !clientId.trim()}>Ouvrir la connexion Microsoft</Button>
           </form>
         </>
