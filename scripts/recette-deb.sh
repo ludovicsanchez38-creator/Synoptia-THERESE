@@ -9,7 +9,7 @@
 # Le paquet est EXTRAIT (dpkg-deb -x), pas installé : aucun droit administrateur,
 # même arborescence que /usr/lib, rendue non inscriptible (chmod -R a-w) pour
 # reproduire le bundle en lecture seule qu'installe dpkg.
-# Étapes : 1. les dossiers témoins docx/parts, pptx/oxml, pptx/shapes sont dans
+# Étapes : 1. la dépendance ALSA est déclarée et les dossiers témoins docx/parts, pptx/oxml, pptx/shapes sont dans
 # le paquet ; 2. le moteur démarre depuis l'arborescence en lecture seule et
 # annonce la bonne version ; 3. il génère un DOCX avec pied de page (le chemin
 # de B-948). B-949 (LD_LIBRARY_PATH prêté aux outils du poste) reste couvert
@@ -39,6 +39,13 @@ echo "== Recette du paquet : $DEB"
 [ -f "$DEB" ] || { echo "[ÉCHEC] paquet introuvable"; exit 1; }
 
 # 1. Contenu du paquet
+depends="$(dpkg-deb -f "$DEB" Depends)"
+if [[ ", $depends," == *", libasound2t64 | libasound2,"* ]]; then
+  ok "ALSA déclaré pour les distributions actuelles et Ubuntu 22.04"
+else
+  ko "le paquet ne déclare pas les deux noms de la dépendance ALSA (j-integration-004)"
+fi
+
 contenu="$(dpkg-deb -c "$DEB")"
 for requis in docx/parts pptx/oxml pptx/shapes docx/templates/default-footer.xml; do
   # Pas de tube vers grep -q : sous pipefail, la coupure de printf ferait échouer le test.

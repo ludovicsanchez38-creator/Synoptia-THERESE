@@ -1,5 +1,10 @@
 {
   "bundle": {
+    "linux": {
+      "deb": {
+        "depends": ["libasound2t64 | libasound2"]
+      }
+    },
     "resources": {
       "binaries/backend-libs/": "binaries/backend-libs/",
       "binaries/backend-libs/_internal/": "binaries/backend-libs/_internal/",
