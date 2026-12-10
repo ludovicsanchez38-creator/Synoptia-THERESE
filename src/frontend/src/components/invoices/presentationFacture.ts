@@ -150,6 +150,9 @@ export function cellulesStatut(invoice: Invoice): {
   }
 
   if (invoice.document_type === 'devis') {
+    const envoi: CelluleEnvoi = invoice.sent_at || invoice.status === 'sent'
+      ? { ton: 'info', texte: envoye }
+      : { ton: 'neutre', texte: 'Envoi non tracé', sous: emis };
     const paiement: CellulePaiement =
       invoice.status === 'sent'
         ? { ton: 'neutre', texte: "En attente d'accord" }
@@ -163,7 +166,7 @@ export function cellulesStatut(invoice: Invoice): {
                 ? { ton: 'neutre', texte: 'Converti' }
                 : { texte: 'Sans objet' };
     return {
-      envoi: { ton: 'info', texte: envoye },
+      envoi,
       paiement,
       echeance: { texte: `Valable jusqu'au ${due}` },
     };
