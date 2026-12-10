@@ -332,6 +332,17 @@ const FORMATS_DE_DOCUMENT: Record<string, string> = {
   pdf: 'Document PDF (.pdf)',
 };
 
+function ContenuMarkdown({ contenu }: { contenu: string }) {
+  return (
+    <div>
+      <dt className="sr-only">Contenu :</dt>
+      <dd className="text-text">
+        <CompactMarkdown className="whitespace-pre-line [&_h3]:mb-1" liensActifs={false}>{contenu}</CompactMarkdown>
+      </dd>
+    </div>
+  );
+}
+
 function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const format = String(confirmation.arguments.format ?? '').toLowerCase();
   // 0.90.2 (Nadia, défaut 4) : pour un classeur, le moteur lit le classeur
@@ -346,14 +357,7 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
       <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
       {apercu && (texteDuClasseur ? (
         <Detail label="Contenu">{apercu}</Detail>
-      ) : (
-        <div>
-          <dt className="sr-only">Contenu :</dt>
-          <dd className="overflow-x-auto text-text">
-            <CompactMarkdown className="whitespace-pre-line [&_h3]:mb-1" liensActifs={false}>{apercu}</CompactMarkdown>
-          </dd>
-        </div>
-      ))}
+      ) : <ContenuMarkdown contenu={apercu} />)}
     </dl>
   );
 }
@@ -388,6 +392,9 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const isCalendar = toolName === 'create_calendar_event';
   const isEmail = toolName === 'send_email';
   const isDocument = toolName === 'generate_document';
+  const relatif = confirmation.arguments._chemin_page_projet;
+  const cheminPage = toolName === 'write_file' && typeof relatif === 'string' && relatif ? relatif : null;
+  const choixEnEntete = isDocument || cheminPage !== null;
   const requetesDuLotDeRecherches = toolName === 'web_search' ? requetesDuLot(confirmation.arguments) : null;
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
@@ -403,18 +410,20 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
     : ouvrirDossier ? 'Ouvrir ce dossier à THÉRÈSE ?' : 'Confirmer la création du dossier';
   const Titre = creerDossier ? 'h2' : 'span';
   const idChemin = creerDossier ? `chemin-confirmation-${confirmation.confirmation_id}` : undefined;
-  const title = isCalendar
-    ? 'Confirmer la création du rendez-vous'
-    : isEmail
-      ? 'Confirmer l’envoi de l’email'
-      : isDocument
-        ? 'Confirmer la création du document'
-        : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
-          ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
-        : resumeDeCarte(confirmation)
-          ?? (estOutilDeConnecteur(confirmation.tool_name)
-          ? `Confirmer l’outil « ${toolName} » d’un connecteur`
-          : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
+  const title = cheminPage
+    ? 'Enregistrer la page du projet'
+    : isCalendar
+      ? 'Confirmer la création du rendez-vous'
+      : isEmail
+        ? 'Confirmer l’envoi de l’email'
+        : isDocument
+          ? 'Confirmer la création du document'
+          : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
+            ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
+            : resumeDeCarte(confirmation)
+              ?? (estOutilDeConnecteur(confirmation.tool_name)
+                ? `Confirmer l’outil « ${toolName} » d’un connecteur`
+                : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
   async function handle(approved: boolean, bouton?: HTMLButtonElement) {
     const magasin = useToolConfirmationStore.getState();
@@ -552,7 +561,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
 
   return (
     <div className="rounded-md border border-accent-cyan/30 bg-surface p-3" data-testid="tool-confirmation">
-      <div className={isDocument ? 'mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1' : 'mb-2'}>
+      <div className={choixEnEntete ? 'mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1' : 'mb-2'}>
         <div className="flex items-center gap-2 text-accent-cyan-ink">
           {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
           <Titre
@@ -566,7 +575,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
             {gesteLocal ? titreDossier : title}
           </Titre>
         </div>
-        {isDocument && choix}
+        {choixEnEntete && choix}
       </div>
       {gesteLocal ? (
         <dl id={idChemin} className="mb-3 text-sm [overflow-wrap:anywhere]">
@@ -575,8 +584,13 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
             {choisirDossier ? libelleDossier : value(confirmation.arguments, 'chemin')}
           </Detail>
         </dl>
+      ) : cheminPage ? (
+        <dl className="space-y-1 text-xs text-text-muted [overflow-wrap:anywhere]">
+          <Detail label="Dans le projet">{cheminPage}</Detail>
+          <ContenuMarkdown contenu={value(confirmation.arguments, 'content')} />
+        </dl>
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
-      {!isDocument && choix}
+      {!choixEnEntete && choix}
     </div>
   );
 }
