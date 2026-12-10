@@ -14,7 +14,7 @@
  *    réellement écouté ;
  * 3. la palette retrouve chaque capacité et chaque action.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { ConversationCanvasPrototype } from '../components/prototype/ConversationCanvasPrototype';
@@ -152,9 +152,12 @@ describe('Ne rien perdre : chaque point d’entrée annoncé existe', () => {
     // proposée une seconde fois ; la carte de la capacité vaut alors entrée.
     const porteePar = (actionId: string) => capabilities
       .filter((c) => c.destination?.kind === 'action' && c.destination.action === actionId)
-      .map((c) => c.title);
+      .map((c) => c.titrePalette ?? c.title);
     const cherches = [
-      ...capabilities.map((c) => ({ id: c.id, titre: c.title, acceptes: [c.title] })),
+      ...capabilities.flatMap((c) => {
+        const titrePalette = c.titrePalette ?? c.title;
+        return [...new Set([c.title, titrePalette])].map((titre) => ({ id: c.id, titre, acceptes: [titrePalette] }));
+      }),
       ...APP_ACTIONS.map((a) => ({ id: a.id, titre: a.label, acceptes: [a.label, ...porteePar(a.id)] })),
     ];
     for (const { id, titre, acceptes } of cherches) {
@@ -163,5 +166,19 @@ describe('Ne rien perdre : chaque point d’entrée annoncé existe', () => {
       if (!options.some((texte) => acceptes.some((t) => texte.includes(t)))) introuvables.push(`${id} (« ${titre} »)`);
     }
     expect(introuvables, JSON.stringify(introuvables)).toEqual([]);
+  });
+
+  it('« Pipeline » ouvre l’onglet Pipeline depuis le résultat Prospects et opportunités', async () => {
+    window.history.replaceState({}, '', '/?interface=conversation-canvas');
+    render(<ConversationCanvasPrototype />);
+    fireEvent.click(screen.getByRole('button', { name: /^Rechercher(Ctrl\+K|⌘K)$/ }));
+    const champ = screen.getByRole('combobox', {
+      name: 'Rechercher une commande, une capacité, un contact, un projet ou une conversation',
+    });
+    await act(async () => { fireEvent.change(champ, { target: { value: 'Pipeline' } }); });
+    const resultat = screen.getByRole('option', { name: /^Prospects et opportunités/ });
+    fireEvent.click(resultat);
+    const volet = await screen.findByTestId('volet-de-vue');
+    expect(await within(volet).findByRole('tab', { name: 'Pipeline', selected: true })).toBeVisible();
   });
 });

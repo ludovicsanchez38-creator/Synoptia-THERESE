@@ -553,8 +553,8 @@ function ContextCanvas({
   );
 }
 
-const capacitesDeLaPalette = capabilities.map((capacite) => capacite.id === 'crm'
-  ? { ...capacite, title: 'Prospects et opportunités', keywords: [...capacite.keywords, capacite.title] }
+const capacitesDeLaPalette = capabilities.map((capacite) => capacite.titrePalette
+  ? { ...capacite, title: capacite.titrePalette, keywords: [...capacite.keywords, capacite.title] }
   : capacite);
 
 function CommandPalette({

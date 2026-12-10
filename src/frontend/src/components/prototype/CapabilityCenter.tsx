@@ -72,6 +72,7 @@ export interface CapabilityItem {
   id: string;
   group: CapabilityGroupId;
   title: string;
+  titrePalette?: string;
   description: string;
   features: string[];
   keywords: string[];
@@ -192,6 +193,7 @@ export const capabilities: CapabilityItem[] = [
   },
   {
     id: 'crm', group: 'business', title: 'Pipeline', icon: UserCheck,
+    titrePalette: 'Prospects et opportunités',
     description: 'Suivre prospects, activités et étapes commerciales depuis la conversation.',
     features: ['Scoring', 'Pipeline', 'Activités'], keywords: ['crm', 'prospect', 'opportunité', 'importer', 'import', 'vcf', 'csv', 'excel'],
     prompt: 'Analyse mon pipeline et indique les opportunités à faire avancer.', destination: { kind: 'view', view: 'crm' },
