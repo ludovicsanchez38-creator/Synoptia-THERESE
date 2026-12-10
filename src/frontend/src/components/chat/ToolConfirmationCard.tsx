@@ -425,9 +425,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
                 ? `Confirmer l’outil « ${toolName} » d’un connecteur`
                 : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
-  async function handle(approved: boolean, bouton?: HTMLButtonElement) {
+  async function handle(approved: boolean, bouton: HTMLButtonElement) {
     const magasin = useToolConfirmationStore.getState();
     if (confirmation.retiree || busy !== null || magasin.enCours[confirmation.confirmation_id]) return;
+    let composeur = bouton === document.activeElement ? document.getElementById('chat-input') : null;
     setBusy(approved ? 'approve' : 'cancel');
     // Le dossier à choisir n'est pas encore un accord parti : seul le geste
     // envoyé au moteur est retenu hors de la carte.
@@ -473,6 +474,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           if (choisirDossier && response.confirmation.tool_name === 'creer_dossier_local'
             && bouton === document.activeElement
             && useChatStore.getState().currentConversationId === confirmation.conversationId) {
+            composeur = null;
             passerAuSecondAccord(response.confirmation.confirmation_id, bouton);
           }
           // La suite (tâche après le contact) hérite de l'envoi de sa carte.
@@ -512,7 +514,15 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         content: `Erreur lors de l’action : ${error instanceof Error ? error.message : 'inconnue'}`,
       }, confirmation.conversationId);
     } finally {
-      if (retirerLaCarte) remove(confirmation.confirmation_id);
+      if (retirerLaCarte) {
+        // Le navigateur peut déjà avoir déplacé le focus sur la page en désactivant le bouton.
+        if (composeur?.isConnected && bouton.isConnected
+          && useChatStore.getState().currentConversationId === confirmation.conversationId
+          && (document.activeElement === bouton || document.activeElement === document.body)) {
+          composeur.focus({ preventScroll: true });
+        }
+        remove(confirmation.confirmation_id);
+      }
       useToolConfirmationStore.getState().marquerEnCours(confirmation.confirmation_id, null);
       setBusy(null);
     }
@@ -552,7 +562,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
         {choisirDossier ? 'Choisir le dossier' : ouvrirDossier ? 'Ouvrir ce dossier' : isCalendar || creerDossier ? 'Créer' : isEmail ? 'Envoyer' : 'Confirmer'}
       </Button>
-      <Button variant="ghost" size="sm" onClick={() => void handle(false)} disabled={busy !== null}>
+      <Button variant="ghost" size="sm" onClick={(event) => void handle(false, event.currentTarget)} disabled={busy !== null}>
         <X className="mr-1 h-4 w-4" />
         Annuler
       </Button>

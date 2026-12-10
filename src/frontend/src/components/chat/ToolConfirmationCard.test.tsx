@@ -72,6 +72,48 @@ describe('ToolConfirmationCard (US-002)', () => {
     );
   });
 
+  it.each([
+    ['Confirmer', true],
+    ['Annuler', false],
+  ])('rend le focus à la saisie après « %s » au clavier', async (choix, approved) => {
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'word', conversationId: 'fil-test', tool_name: 'generate_document',
+      arguments: { format: 'docx', content: '# Relance' },
+    });
+    render(<><textarea id="chat-input" aria-label="Message à THÉRÈSE" /><ToolConfirmationCard /></>);
+
+    const bouton = screen.getByRole('button', { name: choix });
+    bouton.focus();
+    fireEvent.click(bouton);
+
+    expect(confirmTool).toHaveBeenCalledExactlyOnceWith('word', approved, { conversation_id: 'fil-test' });
+    await waitFor(() => expect(bouton).not.toBeInTheDocument());
+    expect(screen.getByRole('textbox', { name: 'Message à THÉRÈSE' })).toHaveFocus();
+  });
+
+  it('respecte le focus déplacé pendant la réponse du moteur', async () => {
+    let recevoir!: (reponse: Awaited<ReturnType<typeof confirmTool>>) => void;
+    vi.mocked(confirmTool).mockImplementationOnce(() => new Promise(resolve => { recevoir = resolve; }));
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'word', conversationId: 'fil-test', tool_name: 'generate_document',
+      arguments: { format: 'docx', content: '# Relance' },
+    });
+    render(<>
+      <button>Conversations</button><textarea id="chat-input" aria-label="Message à THÉRÈSE" />
+      <ToolConfirmationCard />
+    </>);
+
+    const bouton = screen.getByRole('button', { name: 'Confirmer' });
+    bouton.focus();
+    fireEvent.click(bouton);
+    const conversations = screen.getByRole('button', { name: 'Conversations' });
+    conversations.focus();
+    await act(async () => recevoir({ status: 'executed', tool_name: 'generate_document', result: 'Word créé.' }));
+
+    expect(bouton).not.toBeInTheDocument();
+    expect(conversations).toHaveFocus();
+  });
+
   it('garde le bouton de choix focalisable pendant le sélecteur et reprend après annulation', async () => {
     let annulerLeSelecteur!: (dossier: null) => void;
     vi.mocked(open).mockImplementationOnce(() => new Promise(resolve => { annulerLeSelecteur = resolve; }));
