@@ -20,6 +20,7 @@ from .base import (
     ToolCall,
     ToolResult,
     ToolTurn,
+    lire_arguments_outil,
     message_erreur_http,
     normalize_finish_reason,
     plafond_sortie_a_envoyer,
@@ -50,18 +51,6 @@ def _sortie_responses(modele: str, demande: int) -> int:
 
 def _outils_via_responses(model: str) -> bool:
     return model.lower() in _MODELES_OUTILS_RESPONSES
-
-
-def _arguments_outil(brut: Any) -> dict[str, Any]:
-    if isinstance(brut, dict):
-        return brut
-    if not isinstance(brut, str) or not brut:
-        return {}
-    try:
-        lu = json.loads(brut)
-    except json.JSONDecodeError:
-        return {}
-    return lu if isinstance(lu, dict) else {}
 
 
 def _bloc_chat_vers_responses(bloc: Any) -> Any:
@@ -124,7 +113,19 @@ def _messages_vers_input_responses(messages: list[dict[Any, Any]]) -> list[dict[
         appels = msg.get("tool_calls")
         if role == "assistant" and appels:
             rejoues = _elements_a_rejouer(msg.get("content"))
-            items.extend(rejoues)
+            arguments_par_id = {
+                appel.get("id"): (appel.get("function") or {}).get("arguments") or "{}"
+                for appel in appels
+            }
+            for element in rejoues:
+                brut = element.get("arguments")
+                if element.get("type") == "function_call" and (
+                    not isinstance(brut, str) or lire_arguments_outil(brut) is None
+                ):
+                    # Les arguments canoniques viennent de la copie Chat.
+                    # L’élément brut d’un tour précédent reste intact.
+                    element = {**element, "arguments": arguments_par_id.get(element.get("call_id"), "{}")}
+                items.append(element)
             deja = {
                 element.get("call_id")
                 for element in rejoues
@@ -492,21 +493,14 @@ class OpenAIProvider(BaseProvider):
                             if finish_reason == "tool_calls":
                                 # Emit all collected tool calls
                                 for tc in tool_calls.values():
-                                    try:
-                                        arguments = json.loads(tc["arguments"]) if tc["arguments"] else {}
-                                    except json.JSONDecodeError:
-                                        arguments = {}
-
                                     yield StreamEvent(
                                         type="tool_call",
                                         assistant_content_brut=(
                                             {champ_raisonnement: raisonnement}
                                             if champ_raisonnement and raisonnement else None
                                         ),
-                                        tool_call=ToolCall(
-                                            id=tc["id"],
-                                            name=tc["name"],
-                                            arguments=arguments,
+                                        tool_call=ToolCall.depuis_arguments_json(
+                                            tc["id"], tc["name"], tc["arguments"],
                                         ),
                                     )
                                 pending_stop_reason = "tool_calls"
@@ -669,10 +663,10 @@ class OpenAIProvider(BaseProvider):
         index = event.get("output_index", 0)
         connu = appels.get(index, {})
         brut = item.get("arguments") or connu.get("arguments") or ""
-        return ToolCall(
-            id=item.get("call_id") or connu.get("id") or "",
-            name=item.get("name") or connu.get("name") or "",
-            arguments=_arguments_outil(brut),
+        return ToolCall.depuis_arguments_json(
+            item.get("call_id") or connu.get("id") or "",
+            item.get("name") or connu.get("name") or "",
+            brut,
         )
 
     async def stream(

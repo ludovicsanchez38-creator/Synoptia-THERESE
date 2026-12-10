@@ -100,6 +100,7 @@ from app.services.provenance_documents import (
     reprendre_messages_differes,
 )
 from app.services.providers.base import (
+    ARGUMENTS_OUTIL_INVALIDES,
     CacheAnthropic,
     LLMConfig,
     LLMProvider,
@@ -5108,23 +5109,33 @@ async def _executer_outils_et_continuer(
     if tool_outcomes is None:
         tool_outcomes = []
 
-    # Send status about tool execution
-    tool_names = [tc.name for tc in tool_calls]
-    status_data = StreamChunk(
-        type="status",
-        content=f"Execution des outils: {', '.join(tool_names)}...",
-        conversation_id=conversation_id,
-    )
-    yield f"data: {json.dumps(status_data.model_dump())}\n\n"
-
-    # Execute each tool call
+    # Un appel mal formé garde sa place dans le dialogue avec le modèle.
+    # Il ne prépare aucune carte et ne compte pas dans le plafond des créations.
+    valides = []
     tool_results: list[ToolResult] = []
+    exec_records: list[tuple[str, str, bool]] = []
+    for tc in tool_calls:
+        if tc.arguments_invalides:
+            tool_results.append(ToolResult(
+                tool_call_id=tc.id, result=ARGUMENTS_OUTIL_INVALIDES, is_error=True,
+            ))
+            exec_records.append((tc.name, ARGUMENTS_OUTIL_INVALIDES, True))
+        else:
+            valides.append(tc)
+
+    tool_names = [tc.name for tc in valides]
+    if tool_names:
+        status_data = StreamChunk(
+            type="status",
+            content=f"Execution des outils: {', '.join(tool_names)}...",
+            conversation_id=conversation_id,
+        )
+        yield f"data: {json.dumps(status_data.model_dump())}\n\n"
 
     # Chantier A (vérité d'exécution) : plafonner les créations d'entités par tour
     # (anti rafale de noms hallucinés), en plus de la déduplication par nom.
     from app.services.execution_truth import enforce_create_cap, summarize_executions
-    allowed_calls, blocked_calls = enforce_create_cap(tool_calls)
-    exec_records: list[tuple[str, str, bool]] = []
+    allowed_calls, blocked_calls = enforce_create_cap(valides)
     if refus_fiches_affiches is None:
         refus_fiches_affiches = set()
     # BUG-121 : une fois une action sensible mise en attente de confirmation, on

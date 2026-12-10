@@ -185,6 +185,32 @@ class ToolCall:
     #: premier appel d'une étape en porte une ; None pour tous les autres
     #: fournisseurs et pour Gemini 2.x.
     signature_raisonnement: str | None = None
+    arguments_invalides: bool = False
+
+    @classmethod
+    def depuis_arguments_json(cls, id: str, nom: str, brut: Any) -> "ToolCall":
+        arguments = lire_arguments_outil(brut)
+        return cls(id=id, name=nom, arguments=arguments or {}, arguments_invalides=arguments is None)
+
+
+ARGUMENTS_OUTIL_INVALIDES = (
+    "Les arguments ne forment pas un objet JSON valide. L’outil n’a pas été exécuté. "
+    "Corrige les arguments avant de refaire cet appel."
+)
+
+
+def lire_arguments_outil(brut: Any) -> dict[str, Any] | None:
+    """Un objet JSON utilisable, ou None si le fournisseur a mal formé l’appel."""
+    try:
+        valeur = brut if isinstance(brut, dict) else json.loads(brut)
+        if isinstance(valeur, dict):
+            # json.loads accepte NaN et Infinity par défaut. Ils ne peuvent
+            # figurer dans le JSON d'une requête d'outil.
+            json.dumps(valeur, allow_nan=False)
+            return valeur
+    except (TypeError, ValueError, RecursionError):
+        pass
+    return None
 
 
 @dataclass
@@ -432,7 +458,7 @@ class BaseProvider(ABC):
                     "type": "function",
                     "function": {
                         "name": tc.name,
-                        "arguments": json.dumps(tc.arguments) if tc.arguments else "{}",
+                        "arguments": "{}" if tc.arguments_invalides else json.dumps(tc.arguments),
                     },
                 }
                 for tc in tool_calls
