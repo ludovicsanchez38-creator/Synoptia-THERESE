@@ -2453,9 +2453,11 @@ async def export_ics_file(
                 # stockée est INCLUSIVE -> +1 jour à l'export.
                 ie.add("dtend", allday_end_to_wire(date_type.fromisoformat(evt.end_date)))
         elif evt.start_datetime:
-            ie.add("dtstart", evt.start_datetime)
+            # La base garde une heure murale de Paris. L'agenda qui importe
+            # le fichier doit conserver cette heure, y compris pour les séries.
+            ie.add("dtstart", evt.start_datetime.replace(tzinfo=PARIS))
             if evt.end_datetime:
-                ie.add("dtend", evt.end_datetime)
+                ie.add("dtend", evt.end_datetime.replace(tzinfo=PARIS))
 
         if evt.attendees:
             try:
@@ -2476,6 +2478,7 @@ async def export_ics_file(
 
         ical.add_component(ie)
 
+    ical.add_missing_timezones()
     ics_bytes = ical.to_ical()
 
     return RawResponse(
