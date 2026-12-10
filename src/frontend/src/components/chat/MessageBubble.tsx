@@ -514,7 +514,7 @@ export const MessageBubble = memo(function MessageBubble({
                 );
               },
               p({ children }) {
-                return <p className="mb-3 last:mb-0 leading-relaxed text-text">{children}</p>;
+                return <p className="mb-3 last:mb-0 whitespace-pre-line leading-relaxed text-text">{children}</p>;
               },
               ul({ children }) {
                 return <ul className="list-disc list-inside mb-3 space-y-1">{children}</ul>;
