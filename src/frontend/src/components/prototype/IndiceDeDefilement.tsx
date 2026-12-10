@@ -9,7 +9,13 @@ const MARGE = 24;
  * dessous sans qu'aucun signe ne dise qu'il reste du contenu : cet indice
  * s'affiche tant que le fil n'est pas au bout, et y mène d'un clic.
  */
-export function IndiceDeDefilement({ cible }: { cible: RefObject<HTMLDivElement | null> }) {
+export function IndiceDeDefilement({
+  cible,
+  variante = 'bouton',
+}: {
+  cible: RefObject<HTMLDivElement | null>;
+  variante?: 'bouton' | 'fondu';
+}) {
   const [resteDuContenu, setResteDuContenu] = useState(false);
 
   useEffect(() => {
@@ -30,6 +36,9 @@ export function IndiceDeDefilement({ cible }: { cible: RefObject<HTMLDivElement 
   }, [cible]);
 
   if (!resteDuContenu) return null;
+  if (variante === 'fondu') {
+    return <div data-indice-defilement aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-linear-to-t from-surface to-transparent" />;
+  }
   return (
     // B-1713 : le fil s'arrête avant cette zone réservée au composeur.
     // L'indice n'a plus besoin d'un décalage horizontal lié au contenu.

@@ -724,11 +724,8 @@ async def test_grok_plusieurs_tool_calls_accumules_par_index():
 
 
 @pytest.mark.asyncio
-async def test_grok_arguments_invalides_comportement_fige():
-    """Comportement actuel FIGÉ (hérité d'openai.py, partagé par 6 providers) :
-    des arguments JSON invalides retombent sur {} - l'outil est appelé sans
-    arguments plutôt que de casser le stream. À reconsidérer si un cas réel
-    montre que l'échec explicite serait préférable."""
+async def test_grok_arguments_invalides_signales():
+    """Le parseur OpenAI commun marque un appel mal formé pour son refus."""
     chunk = {
         "choices": [{"delta": {"tool_calls": [
             {"index": 0, "id": "call_x", "function": {"name": "create_contact", "arguments": '{"name": MALFORMED'}},
@@ -740,6 +737,7 @@ async def test_grok_arguments_invalides_comportement_fige():
     tool_events = [e for e in events if e.type == "tool_call"]
     assert len(tool_events) == 1
     assert tool_events[0].tool_call.arguments == {}
+    assert tool_events[0].tool_call.arguments_invalides
 
 
 # ---------------------------------------------------------------------------

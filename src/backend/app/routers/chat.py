@@ -20,7 +20,8 @@ from typing import Any, AsyncGenerator, Protocol
 
 import anyio
 from app.models.database import get_session, replier_texte_pour_recherche
-from app.models.entities import Contact, Conversation, FileMetadata, Message, Project
+from app.models.entities import Contact, Conversation, FileMetadata, Message, Preference, Project
+from app.models.entities_sync import ProjectSyncRoot
 from app.models.processing import EtatTache as EtatTacheTraitement
 from app.models.schemas import (
     ChatRequest,
@@ -33,7 +34,7 @@ from app.models.schemas import (
     MessageResponse,
     StreamChunk,
 )
-from app.services import dossier_projet, dossiers_du_chat, mcp_odoo
+from app.services import dossier_projet, dossiers_du_chat, mcp_odoo, project_sync_service
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -72,7 +73,7 @@ from app.services.llm import (
 from app.services.llm import (
     Message as LLMMessage,
 )
-from app.services.mcp_service import get_mcp_service
+from app.services.mcp_service import MCPServerStatus, MCPService, ToolCallResult, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
 from app.services.notes_du_logiciel import (
@@ -83,7 +84,12 @@ from app.services.notes_du_logiciel import (
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
-from app.services.premiers_gestes import REPONSE_RAPPEL, demande_de_rappel_horaire
+from app.services.premiers_gestes import (
+    REPONSE_BRIEFING_RECURRENCE,
+    REPONSE_RAPPEL,
+    demande_de_briefing_recurrent,
+    demande_de_rappel_horaire,
+)
 from app.services.provenance_documents import (
     AVIS_HISTORIQUE,
     copier_messages_differes,
@@ -94,6 +100,7 @@ from app.services.provenance_documents import (
     reprendre_messages_differes,
 )
 from app.services.providers.base import (
+    ARGUMENTS_OUTIL_INVALIDES,
     CacheAnthropic,
     LLMConfig,
     LLMProvider,
@@ -134,6 +141,7 @@ from app.services.web_search import (
     web_tools,
 )
 from app.services.workspace_tools import (
+    GENERATE_DOCUMENT_TOOL,
     WORKSPACE_TOOL_NAMES,
     WORKSPACE_TOOLS,
     execute_workspace_tool,
@@ -1867,6 +1875,13 @@ def _preparer_tableur_local(
     )
 
 
+def _filtres_de_classeur_demandes(texte: str) -> bool:
+    return bool(re.search(
+        r"\b(?:mets|ajoute|active|applique|avec)\s+(?:des|les|un)\s+filtres?\s+sur\s+(?:les|ces)\s+colonnes\b",
+        texte, re.IGNORECASE,
+    ))
+
+
 def bilan_depuis_fenetre(messages_passes: int, contexte: Any) -> dict[str, int]:
     """Lit la fenêtre réellement rendue par prepare_context.
 
@@ -2080,7 +2095,6 @@ async def send_message(
         except dossier_projet.AccordDossierInvalide as exc:
             raise HTTPException(409, "Cet aperçu n’est plus valable. Refais l’aperçu du dossier.") from exc
         request.include_memory = False
-        request.disable_tools = True
 
     reprise = None
     if request.resume_message_id:
@@ -2161,6 +2175,12 @@ async def send_message(
     if not (dossier or request.rfc_source_ids or request.file_paths or request.skill_id or reprise):
         if demande_de_rappel_horaire(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
+        if demande_de_briefing_recurrent(request.message):
+            return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream)
+        if conversation.project_id is None and (inventaire := await dossiers_du_chat.inventaire_du_volet(
+            session, request.message, request.repertoire_ouvert,
+        )):
+            return await _reponse_premier_geste(session, user_message, inventaire, request.stream)
         demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
         # 0.90.2 : « Bureau » ou « Documents » en réponse à « Où veux-tu créer
         # ce dossier ? » reprend la demande, avec le nom déjà donné.
@@ -2338,7 +2358,7 @@ async def send_message(
             scope=_perim_cmd, scope_id=_perim_cmd_id,
             conversation_id=conversation.id,
         )
-    elif not (request.disable_tools or request.skill_id or request.file_paths or request.rfc_source_ids):
+    elif not (dossier or request.disable_tools or request.skill_id or request.file_paths or request.rfc_source_ids):
         command_outcome = _preparer_tableur_local(
             request.message, conversation.id, history_messages[-1] if history_messages else None,
         )
@@ -3261,7 +3281,47 @@ def _phrase_du_connecteur_fichiers(
         if not cible.is_absolute():
             return f"Dossier « {cible.name} » créé."
         return f"Dossier « {cible.name} » créé dans {cible.parent}."
+    if outil == "write_file" and isinstance(chemin, str) and chemin.strip():
+        return f"Fichier enregistré : {chemin}."
     return None
+
+
+def _perimetre_local_du_connecteur(service: Any, nom_outil: str) -> str | None:
+    """Lit le dossier configuré du préréglage actif, sans invoquer le serveur."""
+    identifiant, _, outil = nom_outil.partition("__")
+    if outil != "list_allowed_directories":
+        return None
+    dossier = _dossier_du_connecteur_fichiers(service, nom_outil)
+    if dossier is None:
+        return None
+    serveur = service.servers[identifiant]
+    if serveur.status != MCPServerStatus.RUNNING or serveur.env:
+        return None
+    return dossier
+
+
+async def _dossier_de_travail_autorise(session: AsyncSession, racine: str) -> bool:
+    dossier_actif = await session.scalar(
+        select(Preference.value).where(Preference.key == "working_directory")
+    )
+    return dossier_actif is None or dossier_actif == racine
+
+
+def _est_ecriture_locale_du_projet(service: MCPService, nom: str, racine: str) -> bool:
+    identifiant, _, outil = nom.partition("__")
+    if outil != "write_file" or _dossier_du_connecteur_fichiers(service, nom) != racine:
+        return False
+    serveur = service.servers[identifiant]
+    return serveur.status == MCPServerStatus.RUNNING and not serveur.env
+
+
+_DESCRIPTION_PAGE_PROJET = (
+    "Prépare une nouvelle page Markdown dans le dossier du projet. Passe dans path un chemin "
+    "relatif au dossier du projet, par exemple sortie/briefing.md, avec des barres obliques. "
+    "Utilise un dossier existant et passe le texte intégral dans content. Prépare la carte dès "
+    "que la demande contient ce qu’il faut. Le moteur vérifie la page sur le disque après l’accord."
+)
+_OUVRIR_LA_PAGE = re.compile(r"\b(?:rouvre|ouvre|affiche)(?:-l[ae]| la page| le fichier)\b", re.IGNORECASE)
 
 
 def _note_du_volet_fichiers(repertoire_ouvert: str | None, dossier_connecteur: str) -> str:
@@ -3745,10 +3805,32 @@ async def _do_stream_response(
         except Exception as e:
             logger.warning(f"Failed to inject skill context for {skill_id}: {e}")
 
+    page_projet: tuple[str, ProjectSyncRoot] | None = None
+    outil_page: dict[str, Any] | None = None
+    outils_mcp = [] if disable_tools else (mcp_service.get_tools_for_llm() or [])
+    if outils_mcp and _perimetre_conv == "project" and _perimetre_conv_id:
+        root = dossier.root if dossier else await session.scalar(
+            select(ProjectSyncRoot).where(ProjectSyncRoot.project_id == _perimetre_conv_id)
+        )
+        if root and not root.detachee and await _dossier_de_travail_autorise(session, root.racine):
+            for outil in outils_mcp:
+                fonction = outil.get("function", {})
+                nom = fonction.get("name", "")
+                if _est_ecriture_locale_du_projet(mcp_service, nom, root.racine):
+                    page_projet = (nom, root)
+                    outil_page = {**outil, "function": {**fonction, "description": _DESCRIPTION_PAGE_PROJET}}
+                    break
+
     # BUG-097 : disable_tools pour le mini-chat RFC (pas d'outils = pas de boucle)
     if disable_tools:
         tools: list[dict] = []
         logger.info("Tools disabled for this request (RFC mini-chat)")
+    elif dossier:
+        # L'accord couvre la lecture du lot et ce modèle. Le seul outil MCP
+        # admis prépare une écriture confirmée dans cette même racine locale.
+        tools = [GENERATE_DOCUMENT_TOOL]
+        if outil_page is not None:
+            tools.append(outil_page)
     else:
         # Check if web search is enabled
         from app.models.entities import Preference
@@ -3760,7 +3842,7 @@ async def _do_stream_response(
 
         # Get available tools: MCP tools + built-in web search + memory tools
         # Note: For Gemini, web search is handled via native grounding (not tool calling)
-        tools = mcp_service.get_tools_for_llm() or []
+        tools = outils_mcp
 
         # Add memory tools (create_contact, create_project)
         tools = MEMORY_TOOLS + tools
@@ -3793,7 +3875,18 @@ async def _do_stream_response(
         # uniquement quand des tools sont disponibles (pas pour les petits modèles sans tools)
         from app.services.tool_capabilities import capacites_outils
         tool_names = [t.get("function", {}).get("name", "") for t in tools if t.get("type") == "function"]
-        context.system_prompt += capacites_outils(tool_names)
+        lectures_fichiers = {
+            nom: dossier_lu for nom in tool_names
+            if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, nom)) is not None
+        }
+        context.system_prompt += capacites_outils(tool_names, lectures_locales=lectures_fichiers.keys())
+        for nom, dossier_lu in lectures_fichiers.items():
+            context.system_prompt += (
+                f"\n- **{nom}** : consulte le dossier du connecteur Fichiers sans carte. "
+                f"Le dossier configuré est {json.dumps(dossier_lu, ensure_ascii=False)}. "
+                "Si l’utilisateur demande d’écrire dans ce dossier ou un de ses sous-dossiers, "
+                "prépare l’écriture avec le chemin absolu de destination. L’écriture demande sa propre confirmation."
+            )
         if repertoire_ouvert:
             service_mcp = get_mcp_service()
             dossier_connecteur = next(
@@ -3805,6 +3898,8 @@ async def _do_stream_response(
                 context.system_prompt += _note_du_volet_fichiers(repertoire_ouvert, dossier_connecteur)
 
     noms_offerts = {t.get("function", {}).get("name", "") for t in tools}
+    if page_projet and page_projet[0] in noms_offerts:
+        context.system_prompt += f"\n- **{page_projet[0]}** : {_DESCRIPTION_PAGE_PROJET}"
     tableur_demande = (
         not skill_id and "generate_document" in noms_offerts
         and (relance_tableur or demande_explicite_de_tableur(detection_source))
@@ -3918,7 +4013,7 @@ async def _do_stream_response(
                 avis_tour.append(event.content)
                 yield f"data: {json.dumps({'type': 'notice', 'content': event.content, 'conversation_id': conversation_id}, ensure_ascii=False)}\n\n"
 
-            elif event.type == "tool_call" and event.tool_call and dossier is None:
+            elif event.type == "tool_call" and event.tool_call and (dossier is None or tools):
                 tool_calls_collected.append(event.tool_call)
                 if event.assistant_content_brut is not None:
                     assistant_brut_collected = event.assistant_content_brut
@@ -3976,6 +4071,7 @@ async def _do_stream_response(
                         contexte=contexte,
                         assistant_content_brut=assistant_brut_collected,
                         echec_suite=echec_suite,
+                        page_projet=page_projet,
                     ):
                         if continued_event.startswith("data:"):
                             # Parse the content to accumulate full response
@@ -4233,6 +4329,7 @@ async def _do_stream_response(
                 conversation_id, max_tool_iterations, session=session, usage_totals=usage_totals,
                 tool_outcomes=tool_outcomes, contexte=contexte, assistant_content_brut=brut_relance,
                 echec_suite=echec_relance,
+                page_projet=page_projet,
             ):
                 try:
                     donnees = json.loads(evenement[6:].strip()) if evenement.startswith("data:") else {}
@@ -4366,6 +4463,8 @@ async def _do_stream_response(
             "_ai_provenance": provenance_ia(config_effective.provider.value, config_effective.model),
             "_provenance_documents": origine_contexte(context),
         }
+        if _filtres_de_classeur_demandes(detection_source):
+            arguments["_filtres_colonnes"] = True
         from app.services.skills.apercu_classeur import poser_apercu_du_classeur
 
         poser_apercu_du_classeur(arguments)
@@ -4982,6 +5081,7 @@ async def _executer_outils_et_continuer(
     assistant_content_brut: Any | None = None,
     echec_suite: dict[str, bool] | None = None,
     refus_fiches_affiches: set[str] | None = None,
+    page_projet: tuple[str, ProjectSyncRoot] | None = None,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
@@ -5009,23 +5109,34 @@ async def _executer_outils_et_continuer(
     if tool_outcomes is None:
         tool_outcomes = []
 
-    # Send status about tool execution
-    tool_names = [tc.name for tc in tool_calls]
-    status_data = StreamChunk(
-        type="status",
-        content=f"Execution des outils: {', '.join(tool_names)}...",
-        conversation_id=conversation_id,
-    )
-    yield f"data: {json.dumps(status_data.model_dump())}\n\n"
-
-    # Execute each tool call
+    # Un appel mal formé garde sa place dans le dialogue avec le modèle.
+    # Il ne prépare aucune carte et ne compte pas dans le plafond des créations.
+    # Les appels déjà décodés peuvent ne pas porter l’indicateur du transport.
+    valides = []
     tool_results: list[ToolResult] = []
+    exec_records: list[tuple[str, str, bool]] = []
+    for tc in tool_calls:
+        if getattr(tc, "arguments_invalides", False):
+            tool_results.append(ToolResult(
+                tool_call_id=tc.id, result=ARGUMENTS_OUTIL_INVALIDES, is_error=True,
+            ))
+            exec_records.append((tc.name, ARGUMENTS_OUTIL_INVALIDES, True))
+        else:
+            valides.append(tc)
+
+    tool_names = [tc.name for tc in valides]
+    if tool_names:
+        status_data = StreamChunk(
+            type="status",
+            content=f"Execution des outils: {', '.join(tool_names)}...",
+            conversation_id=conversation_id,
+        )
+        yield f"data: {json.dumps(status_data.model_dump())}\n\n"
 
     # Chantier A (vérité d'exécution) : plafonner les créations d'entités par tour
     # (anti rafale de noms hallucinés), en plus de la déduplication par nom.
     from app.services.execution_truth import enforce_create_cap, summarize_executions
-    allowed_calls, blocked_calls = enforce_create_cap(tool_calls)
-    exec_records: list[tuple[str, str, bool]] = []
+    allowed_calls, blocked_calls = enforce_create_cap(valides)
     if refus_fiches_affiches is None:
         refus_fiches_affiches = set()
     # BUG-121 : une fois une action sensible mise en attente de confirmation, on
@@ -5113,6 +5224,13 @@ async def _executer_outils_et_continuer(
             exec_records.append((tc.name, "outil non proposé pour ce tour", True))
             continue
 
+        if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, tc.name)) is not None:
+            tool_results.append(ToolResult(
+                tool_call_id=tc.id, result=f"Dossier autorisé par le connecteur Fichiers : {dossier_lu}.",
+                is_error=False,
+            ))
+            continue
+
         if tc.name == "create_task" and tc.arguments.get("lier_au_contact_en_attente") is True:
             valide = peut_preparer_tache and arguments_tache_apres_contact(tc.arguments) is not None
             if valide:
@@ -5140,6 +5258,22 @@ async def _executer_outils_et_continuer(
 
         if requires_confirmation(tc.name):
             arguments_appel = tc.arguments
+            if tc.name == "create_project" and session is not None and conversation_id:
+                fil = await session.get(Conversation, conversation_id)
+                projet = await session.get(Project, fil.project_id) if fil and fil.project_id else None
+                nom = arguments_appel.get("name")
+                if projet and isinstance(nom, str) and nom.strip().casefold() == projet.name.strip().casefold():
+                    avis_projet = "Ce projet est déjà rattaché à cette conversation. Sa fiche n’a pas été modifiée."
+                    demande = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                    if re.search(r"\bconsignes\b|\bmémoire du projet\b", demande, re.IGNORECASE):
+                        avis_projet += " Les consignes restent dans cette conversation."
+                    if len(allowed_calls) == 1 and not blocked_calls:
+                        chunk = StreamChunk(type="text", content=avis_projet, conversation_id=conversation_id)
+                        yield f"data: {chunk.model_dump_json()}\n\n"
+                        return
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=avis_projet, is_error=True))
+                    exec_records.append((tc.name, avis_projet, True))
+                    continue
             if tc.name == "create_contact":
                 # 0.90.2 (lot civilite, Hélène, défaut 3) : « Prénom : Monsieur ».
                 # Remise en ordre AVANT le doublon et la carte : la carte, la
@@ -5173,8 +5307,38 @@ async def _executer_outils_et_continuer(
                 schema_outil = next((t.get("function", {}).get("parameters") for t in tools or []
                                      if t.get("function", {}).get("name") == tc.name), None)
                 arguments_publics = canoniser_pour_connecteur(tc.name, dict(tc.arguments), schema_outil)
+            racine_page: ProjectSyncRoot | None = None
+            if arguments_publics is not None and page_projet and tc.name == page_projet[0]:
+                chemin = arguments_publics.get("path")
+                contenu = arguments_publics.get("content")
+                if context.config_dossier is not None or (
+                    isinstance(chemin, str) and Path(chemin).suffix.lower() == ".md"
+                    and not Path(chemin).is_absolute()
+                ):
+                    racine_page = page_projet[1]
+                    try:
+                        if not isinstance(chemin, str) or not isinstance(contenu, str) or not contenu.strip():
+                            raise ValueError
+                        if len(contenu.encode("utf-8")) > dossier_projet.MAX_FICHIER:
+                            raise ValueError
+                        cible = await asyncio.to_thread(dossier_projet.cible_de_page, racine_page, chemin)
+                    except (OSError, RuntimeError, ValueError):
+                        refus_page = "Choisis le chemin relatif d’une nouvelle page Markdown dans un dossier existant du projet."
+                        tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_page, is_error=True))
+                        exec_records.append((tc.name, refus_page, True))
+                        continue
+                    arguments_publics = {"path": str(cible), "content": contenu}
             pending_arguments = (dict(arguments_publics) if arguments_publics is not None
                                  else canoniser_arguments(tc.name, dict(arguments_appel)))
+            if racine_page is not None:
+                demande_page = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                pending_arguments["_page_projet"] = {
+                    "id": racine_page.project_id,
+                    "generation": racine_page.generation,
+                    "racine": racine_page.racine,
+                    "chemin": chemin,
+                    "afficher": bool(_OUVRIR_LA_PAGE.search(demande_page)),
+                }
             if tc.name == "create_contact":
                 pending_arguments.pop("_tache_apres_contact", None)
             # Les arguments générés peuvent eux-mêmes citer le contexte.
@@ -5229,6 +5393,12 @@ async def _executer_outils_et_continuer(
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.skills.apercu_classeur import poser_apercu_du_classeur
 
+                demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                pending_arguments.pop("_filtres_colonnes", None)
+                if str(pending_arguments.get("format", "")).strip().lower() == "xlsx" and (
+                    _filtres_de_classeur_demandes(demande_document)
+                ):
+                    pending_arguments["_filtres_colonnes"] = True
                 poser_apercu_du_classeur(pending_arguments)
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
@@ -5765,6 +5935,7 @@ async def _executer_outils_et_continuer(
                     contexte=contexte,
                     echec_suite=echec_suite,
                     refus_fiches_affiches=refus_fiches_affiches,
+                    page_projet=page_projet,
                     # Le tour qui vient de se jouer rejoint l'historique :
                     # le prochain continue_with_tool_results rejouera TOUS
                     # les tours dans l'ordre avant le nouveau.
@@ -6440,6 +6611,39 @@ def _recu_de_creation(tool_name: str, resultat: Any, arguments: dict[str, Any], 
     return _RECUS_DE_CREATION[tool_name]
 
 
+async def _ecrire_page_du_projet(
+    service: MCPService, nom: str, arguments: dict[str, Any], conversation_id: str | None,
+    session: AsyncSession,
+) -> tuple[ToolCallResult | None, str | None]:
+    page = arguments["_page_projet"]
+    fil = await session.get(Conversation, conversation_id) if conversation_id else None
+    if not fil or fil.memory_scope != "project" or fil.project_id != page["id"]:
+        return None, None
+    try:
+        async with project_sync_service.racine_pour_lecture(page["id"]) as root:
+            if (
+                root.generation != page["generation"] or root.racine != page["racine"]
+                or not await _dossier_de_travail_autorise(session, root.racine)
+                or not _est_ecriture_locale_du_projet(service, nom, root.racine)
+            ):
+                return None, None
+            cible = await asyncio.to_thread(dossier_projet.cible_de_page, root, page["chemin"])
+            if str(cible) != arguments["path"]:
+                return None, None
+            resultat = await service.execute_tool_call(nom, arguments)
+            if not resultat.success:
+                return resultat, None
+            relue = await asyncio.to_thread(dossier_projet.page_relue, cible, root, arguments["content"])
+    except (OSError, RuntimeError, ValueError, project_sync_service.ErreurRacine,
+            project_sync_service.OperationRefusee):
+        return None, None
+    chemin = page["chemin"]
+    if relue:
+        apercu = f"\n\n{arguments['content']}" if page["afficher"] else ""
+        return resultat, f"Page enregistrée et relue : {chemin}.{apercu}"
+    return resultat, f"Le connecteur indique avoir écrit {chemin}. La relecture a échoué. Vérifie la page dans Fichiers."
+
+
 async def _executer_action_confirmee(
     tool_name: str, arguments: dict[str, Any], conversation_id: str | None,
     session: AsyncSession, trace_id: str,
@@ -6512,7 +6716,19 @@ async def _executer_action_confirmee(
         # BUG-121 : '{server_id}__{tool}' n'existe pas dans les workspace
         # tools. L'exécution confirmée doit suivre le service MCP.
         mcp_service = get_mcp_service()
-        mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
+        phrase_page = None
+        if "_page_projet" in arguments:
+            mcp_result, phrase_page = await _ecrire_page_du_projet(
+                mcp_service, tool_name, arguments, conversation_id, session,
+            )
+            if mcp_result is None:
+                await terminer(trace_id, tool_name, '{"success":false}')
+                return {
+                    "status": "refused", "tool_name": tool_name,
+                    "result": "La cible ou l’accès au dossier a changé. Redemande la création d’une nouvelle page.",
+                }
+        else:
+            mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
         dossier_fichiers = _dossier_du_connecteur_fichiers(mcp_service, tool_name)
         phrase_fichiers = _phrase_du_connecteur_fichiers(
             tool_name, arguments, dossier_fichiers,
@@ -6541,7 +6757,7 @@ async def _executer_action_confirmee(
                 refuse["detail_technique"] = detail
             return refuse
         resultat_journal = json.dumps(mcp_result.result)
-        result = phrase_fichiers or (
+        result = phrase_page or phrase_fichiers or (
             mcp_odoo.presenter_resultat(tool_name.split("__", 1)[1], mcp_result.result) if odoo else None
         ) or _texte_du_resultat_mcp(mcp_result.result)
     elif tool_name == "web_search":
@@ -6615,6 +6831,12 @@ async def _executer_action_confirmee(
         recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
                        model=MODELE_RECU_CONFIRME, extra_data=extra_du_recu(fichiers, arguments))
         if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine)):
+            payload["message_id"] = recu.id
+    elif conversation_id is not None and "_page_projet" in arguments:
+        origine_page = str(arguments.get("_provenance_documents") or "")
+        recu = Message(conversation_id=conversation_id, role="assistant", content=payload["result"],
+                       model=MODELE_RECU_CONFIRME)
+        if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine_page)):
             payload["message_id"] = recu.id
     if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):
         suite = _confirmation_tache_apres_contact(tache, result, conversation_id)

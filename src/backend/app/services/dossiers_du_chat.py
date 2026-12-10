@@ -9,14 +9,17 @@ import sys
 from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any, Iterator
 
 from app.models.entities import Preference
 from app.services.path_security import (
+    INDEXABLE_EXTENSIONS,
     dossier_de_cles,
     refuse_comme_dossier_de_travail,
     validate_file_path,
+    validate_indexable_file,
 )
 from app.services.tool_confirmations import (
     AUTORISER_DOSSIER,
@@ -352,6 +355,59 @@ def demande_de_dossier(
 async def _dossier_de_travail(session: AsyncSession) -> Preference | None:
     resultat = await session.execute(select(Preference).where(Preference.key == "working_directory"))
     return resultat.scalar_one_or_none()
+
+
+_INVENTAIRE_DU_VOLET = re.compile(
+    r"(?:(?:dis[- ]moi|indique[- ]moi)\s+)?quels fichiers (?:tu peux lire|sont lisibles) "
+    r"dans ce dossier[.?!]?(?:\s+ne modifie rien[.?!]?)?",
+    re.IGNORECASE,
+)
+
+
+async def inventaire_du_volet(session: AsyncSession, message: str, ouvert: str | None) -> str | None:
+    """Liste les noms visibles directement dans le dossier déjà autorisé."""
+    if not ouvert or not _INVENTAIRE_DU_VOLET.fullmatch(message.strip()):
+        return None
+    choix = await _dossier_de_travail(session)
+    if choix is None:
+        return "Choisis ce dossier comme dossier de travail dans les réglages pour que je puisse vérifier ses fichiers."
+    return await run_in_threadpool(_lister_fichiers_du_volet, Path(choix.value), Path(ouvert))
+
+
+def _lister_fichiers_du_volet(racine: Path, ouvert: Path) -> str:
+    try:
+        if racine != verifier_dossier(racine) or not ouvert.is_absolute() or not ouvert.is_relative_to(racine):
+            return "Le dossier ouvert est hors de ton dossier de travail."
+        if ouvert.resolve(strict=True) != ouvert or any(
+            morceau.startswith(".") for morceau in ouvert.relative_to(racine).parts
+        ):
+            return "Le dossier ouvert est hors de ton dossier de travail ou n’est pas accessible."
+        noms: list[str] = []
+        verrou = _dossier_windows(ouvert) if os.name == "nt" else _dossier_posix(ouvert)
+        with verrou as fd, os.scandir(ouvert if fd is None else fd) as entrees:
+            plafond = 200
+            compte = 0
+            for compte, entree in enumerate(islice(entrees, plafond + 1), 1):
+                if compte > plafond:
+                    break
+                nom = entree.name
+                if nom.startswith(".") or not nom.isprintable() or not entree.is_file(follow_symlinks=False):
+                    continue
+                if Path(nom).suffix.lower() not in INDEXABLE_EXTENSIONS:
+                    continue
+                try:
+                    validate_indexable_file(ouvert / nom, racine)
+                except (OSError, ValueError):
+                    continue
+                noms.append(nom)
+    except (OSError, RuntimeError, ValueError):
+        return "Le dossier ouvert n’est pas accessible. Vérifie le dossier de travail dans les réglages."
+
+    limite = "\nL’inventaire s’arrête aux 200 premières entrées du dossier." if compte > plafond else ""
+    if not noms:
+        return "Je n’ai vu aucun fichier d’un format lisible dans les entrées parcourues." + limite
+    liste = "\n".join(f"- {nom}" for nom in sorted(noms, key=str.casefold))
+    return f"Voici les fichiers d’un format lisible dans ce dossier. Leur contenu n’a pas été ouvert.\n\n{liste}{limite}"
 
 
 def _carte_ecriture(racine: Path, nom: str, fil: str, *, lieu: str) -> dict[str, Any]:

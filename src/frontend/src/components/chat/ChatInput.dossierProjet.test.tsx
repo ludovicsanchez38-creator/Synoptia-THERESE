@@ -123,7 +123,7 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
     terminerLaLecture();
     const dialogue = await screen.findByRole('dialog', { name: 'Fichiers du dossier à analyser' });
     const annuler = within(dialogue).getByRole('button', { name: 'Annuler' });
-    expect(annuler).toHaveFocus();
+    await waitFor(() => expect(annuler).toHaveFocus());
     fireEvent.click(annuler);
     await waitFor(() => expect(commande).toHaveFocus());
   });
@@ -131,6 +131,7 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
   it('envoie une seule fois après confirmation, même avec un modèle local', async () => {
     const { dialogue } = await afficherApercu();
 
+    expect(within(dialogue).getByText(/les fiches mémoire restent de côté pour cet envoi/i)).toBeVisible();
     expect(api.streamMessage).not.toHaveBeenCalled();
     fireEvent.click(within(dialogue).getByRole('button', { name: 'Confirmer et envoyer' }));
 
@@ -141,6 +142,7 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
       dossier_confirme: true,
       message: 'Résume les mesures du dossier.',
     });
+    expect(api.streamMessage.mock.calls[0][0].disable_tools).not.toBe(true);
     await waitFor(() => {
       const reponse = useChatStore.getState().currentConversation()?.messages.at(-1);
       expect(reponse?.referencesDossier).toEqual(['atelier/mesures.txt']);

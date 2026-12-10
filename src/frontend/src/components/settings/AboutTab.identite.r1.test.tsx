@@ -18,6 +18,11 @@ describe('R1-1 : numéro sans identification de livraison', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('affiche la raison sociale Synoptïa SARL-U', async () => {
+    render(<AboutTab />);
+    expect(await screen.findByText('Synoptïa SARL-U - Manosque, France')).toBeVisible();
+  });
+
   it.each([
     ['0.83.0', 'v0.83.0-alpha.2'],
     ['0.83.0', 'v0.83.0'],

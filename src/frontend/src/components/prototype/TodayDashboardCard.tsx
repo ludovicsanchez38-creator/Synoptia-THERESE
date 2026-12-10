@@ -16,11 +16,11 @@ import { BoutonOuvrirLaVue } from './BoutonOuvrirLaVue';
 import {
   AlertCircle,
   Calendar,
+  CalendarCheck,
   ChevronRight,
   ListTodo,
   Mail,
   Receipt,
-  Sparkles,
   Users,
 } from '../../lib/icones';
 import type { SetupStatus, TodayDashboard } from '../../services/api/dashboard';
@@ -196,9 +196,10 @@ export function TodayDashboardCard({
     <Carte as="section" aria-labelledby="today-dashboard-title" data-testid="today-dashboard-card">
       <CarteTete
         idTitre="today-dashboard-title"
-        icone={<Sparkles className="h-[18px] w-[18px]" />}
+        icone={<CalendarCheck className="h-[18px] w-[18px]" />}
         titre={titre}
         meta={meta}
+        classeTexte="flex-[1_1_min(17rem,calc(100%-2.75rem))]"
         actions={
           <>
             {!modulesMasques.includes('calendar') && (

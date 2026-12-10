@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -80,6 +81,164 @@ async def demander_apercu(client: AsyncClient, conversation: str) -> dict:
     reponse = await client.post(f"/api/chat/conversations/{conversation}/dossier/apercu")
     assert reponse.status_code == 200, f"Aperçu HTTP {reponse.status_code} : {reponse.text}"
     return reponse.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("phrase", "chemin", "analyse", "decision"), [
+    pytest.param(
+        "À partir de ces trois notes, prépare une petite page qui sépare ce qui est décidé et ce qui reste à faire. "
+        "Enregistre-la dans ce dossier, puis ouvre-la pour vérifier qu’elle s’affiche.",
+        "sortie/decisions.md", True, "confirmer", id="g13",
+    ),
+    pytest.param(
+        "Note dans notes/ce-qui-a-marche.md ce qui nous a permis d’obtenir ce résultat : le format, la vérification, "
+        "les questions que tu m’as posées et les informations à ne pas inventer.",
+        "notes/ce-qui-a-marche.md", False, "confirmer", id="g37",
+    ),
+    pytest.param(
+        "Crée une page wiki/stand-du-marche.md qui rassemble ce que nous savons du stand, avec le document source "
+        "de chaque ligne. Ne modifie pas les sources.",
+        "wiki/stand-du-marche.md", False, "confirmer", id="g42",
+    ),
+    pytest.param(
+        "Prépare mon briefing à partir des fichiers du dossier sources. Dans sortie, crée une synthèse avec les "
+        "décisions confirmées, les questions à trancher et le nom du fichier source pour chaque point. "
+        "Ne complète pas une date ou un responsable absent. N’envoie rien. Si une source manque, indique-le avant de poursuivre.",
+        "sortie/briefing.md", True, "confirmer", id="g56",
+    ),
+    pytest.param(
+        "Écris une synthèse dans sortie/briefing.md.", "sortie/briefing.md", True, "annuler", id="annulation",
+    ),
+    pytest.param(
+        "Écris une synthèse dans sortie/briefing.md.", "sortie/briefing.md", True, "arreter", id="arret-connecteur",
+    ),
+    pytest.param(
+        "Écris une synthèse dans sortie/briefing.md.", "sortie/briefing.md", True, "fichier-existant", id="cible-creee",
+    ),
+    pytest.param(
+        "Écris une synthèse dans sortie/briefing.md.", "sortie/briefing.md", True, "autre-dossier", id="racine-differente",
+    ),
+])
+async def test_page_lite_dans_le_projet(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, phrase, chemin, analyse, decision,
+):
+    from app.routers import chat
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+    from app.services.llm import get_llm_service
+    from app.services.mcp_service import (
+        MCPServer,
+        MCPServerStatus,
+        MCPService,
+        MCPTool,
+        ToolCallResult,
+    )
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    fichier = racine / chemin
+    fichier.parent.mkdir()
+    outil = "fichiers__write_file"
+    contenu = "# Marché de Noël\n\n- Emplacement réservé [marche-de-noel.md].\n"
+    sources = racine / "sources"
+    sources.mkdir()
+    (sources / "marche-de-noel.md").write_text("Emplacement réservé.", encoding="utf-8")
+    (sources / "fournitures.md").write_text("Le houx reste à confirmer.", encoding="utf-8")
+    (sources / "mairie.md").write_text("Le responsable n’est pas encore désigné.", encoding="utf-8")
+    connecteurs = MCPService()
+    connecteurs.servers["fichiers"] = MCPServer(
+        id="fichiers", name="Fichiers", command=FICHIERS_COMMANDE,
+        args=[*FICHIERS_ARGUMENTS, str(racine)],
+        status=MCPServerStatus.RUNNING,
+        tools=[
+            MCPTool("write_file", "", {"properties": {"path": {}, "content": {}}}, "fichiers"),
+            MCPTool("read_text_file", "", {}, "fichiers"),
+        ],
+    )
+    connecteurs.servers["tiers"] = MCPServer(
+        id="tiers", name="Autre connecteur", command="autre", status=MCPServerStatus.RUNNING,
+        tools=[MCPTool("write_file", "", {}, "tiers")],
+    )
+    if decision == "autre-dossier":
+        autre_dossier = racine.parent / "Autre projet"
+        autre_dossier.mkdir()
+        connecteurs.servers["fichiers"].args[-1] = str(autre_dossier)
+    monkeypatch.setattr(chat, "get_mcp_service", lambda: connecteurs)
+
+    async def executer(nom, arguments):
+        assert nom == outil
+        assert Path(arguments["path"]) == fichier
+        fichier.write_text(arguments["content"], encoding="utf-8")
+        return ToolCallResult(tool_name="write_file", server_id="fichiers", success=True, result="OK")
+
+    appel = AsyncMock(side_effect=executer)
+    monkeypatch.setattr(connecteurs, "execute_tool_call", appel)
+    outils_recus = []
+
+    async def flux(contexte, outils):
+        assert contexte.messages[-1].content == phrase
+        noms = {o["function"]["name"] for o in outils or []}
+        outils_recus.append(noms)
+        if analyse:
+            assert "Emplacement réservé." in contexte.system_prompt
+            assert str(racine) not in contexte.system_prompt
+        if outil in noms:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="page", name=outil, arguments={"path": chemin, "content": contenu},
+            ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    service = get_llm_service()
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    apercu = await demander_apercu(client, conversation) if analyse else None
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False,
+        **({"dossier_apercu_id": apercu["id"], "dossier_confirme": True} if apercu else {}),
+    ))
+    assert envoi.status_code == 200
+    cartes = [
+        bloc["confirmation"] for ligne in envoi.text.splitlines() if ligne.startswith("data: ")
+        if (bloc := json.loads(ligne[6:]))["type"] == "confirmation_required"
+    ]
+    if decision == "autre-dossier":
+        assert outils_recus == [{"generate_document"}]
+        assert cartes == []
+        appel.assert_not_awaited()
+        assert not fichier.exists()
+        return
+    assert [carte["tool_name"] for carte in cartes] == [outil]
+    if analyse:
+        assert outils_recus == [{"generate_document", outil}]
+    assert cartes[0]["arguments"]["path"] == str(fichier)
+    appel.assert_not_awaited()
+    assert not fichier.exists()
+
+    if decision == "arreter":
+        connecteurs.servers["fichiers"].status = MCPServerStatus.STOPPED
+    elif decision == "fichier-existant":
+        fichier.write_text("Version rédigée par Camille.", encoding="utf-8")
+    confirmation = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cartes[0]["confirmation_id"], "approved": decision != "annuler",
+        "conversation_id": conversation,
+    })
+    assert confirmation.status_code == 200
+    if decision != "confirmer":
+        assert confirmation.json()["status"] == ("cancelled" if decision == "annuler" else "refused")
+        appel.assert_not_awaited()
+        if decision == "fichier-existant":
+            assert fichier.read_text(encoding="utf-8") == "Version rédigée par Camille."
+        else:
+            assert not fichier.exists()
+        return
+    assert confirmation.json()["status"] == "executed"
+    assert "relue" in confirmation.json()["result"]
+    assert fichier.name in confirmation.json()["result"]
+    assert (contenu in confirmation.json()["result"]) == ("ouvre-la" in phrase)
+    appel.assert_awaited_once()
+    assert fichier.read_text(encoding="utf-8") == contenu
+    assert (sources / "marche-de-noel.md").read_text(encoding="utf-8") == "Emplacement réservé."
 
 
 def demande(conversation: str, stream: bool, **dossier) -> dict:
@@ -446,6 +605,104 @@ async def test_transport_du_dossier_garde_le_modele_approuve(
     assert replis == []
     assert transports == [(config.provider, config.model, config.base_url)]
     assert not appel_outil.called
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande_lite", "format", "contenu"), [
+    (
+        "Crée un PDF d’une page qui sépare ce qui est décidé et ce qui reste à faire "
+        "pour le marché de Noël, avec la note d’où vient chaque ligne.",
+        "pdf",
+        "## Décidé\n- Diamètre nominal de 50 mm (bureau/rapport.txt).\n"
+        "## À faire\n- Vérifier la pression (terrain/rapport.txt).",
+    ),
+    (
+        "Je veux préparer ma réunion avec un petit outil de suivi. À partir des trois notes du dossier, "
+        "crée un classeur Excel : une ligne par point, avec les colonnes Point, Statut "
+        "(décision confirmée, proposition ou information manquante), Qui et Source. "
+        "Mets des filtres sur les colonnes pour que je puisse trier par statut.",
+        "xlsx",
+        "| Point | Statut | Qui | Source |\n|---|---|---|---|\n"
+        "| Diamètre nominal de 50 mm | décision confirmée | | bureau/rapport.txt |",
+    ),
+])
+async def test_analyser_puis_creer_sans_redemander_le_document(
+    client, conversation, monkeypatch, tmp_path, demande_lite, format, contenu,
+):
+    from app.services import llm
+    from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
+    from app.services.skills import registry
+    from app.services.skills.pdf_generator import PdfSkill
+    from app.services.skills.xlsx_generator import XlsxSkill
+
+    sorties = tmp_path / "sorties"
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=sorties))
+    registre = registry.SkillsRegistry()
+    registre.register(PdfSkill(registre.output_dir))
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+
+    outils_recus = []
+
+    async def flux(contexte, outils):
+        assert contexte.messages[-1].content == demande_lite
+        assert RAPPORT_BUREAU in contexte.system_prompt
+        outils_recus.append([o["function"]["name"] for o in outils or []])
+        if "generate_document" in outils_recus[-1]:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="document", name="generate_document",
+                arguments={"format": format, "title": "Marché de Noël", "content": contenu},
+            ))
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="imprevu", name="read_emails", arguments={},
+            ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(contexte, texte, appels, resultats, outils, **kwargs):
+        yield StreamEvent(type="text", content="Tu peux confirmer la création du document.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=demande_lite, disable_tools=False,
+        dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert envoi.status_code == 200
+    assert outils_recus == [["generate_document"]]
+    cartes = [
+        evenement["confirmation"] for ligne in envoi.text.splitlines() if ligne.startswith("data: ")
+        if (evenement := json.loads(ligne[6:]))["type"] == "confirmation_required"
+    ]
+    assert [carte["tool_name"] for carte in cartes] == ["generate_document"]
+    assert list(registre.output_dir.iterdir()) == []
+
+    confirmation = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cartes[0]["confirmation_id"], "approved": True,
+        "conversation_id": conversation,
+    })
+    assert confirmation.status_code == 200
+    fiche = confirmation.json()
+    assert fiche["status"] == "executed"
+    [document] = fiche["skill_files"]
+    fichier = registre.output_dir / document["file_name"]
+    assert document["format"] == format
+    assert fichier.read_bytes().startswith(b"%PDF-" if format == "pdf" else b"PK")
+    if format == "xlsx":
+        from openpyxl import load_workbook
+
+        classeur = load_workbook(fichier)
+        try:
+            tableau = classeur.active
+            assert tableau["A3"].value == "Point"
+            assert tableau["D4"].value == "bureau/rapport.txt"
+            assert tableau.auto_filter.ref == "A3:D4"
+        finally:
+            classeur.close()
 
 
 @pytest.mark.asyncio

@@ -384,13 +384,13 @@ export const MessageBubble = memo(function MessageBubble({
       {/* Avatar with glow effect */}
       <div
         className={cn(
-          'w-8 h-8 rounded-md flex items-center justify-center flex-shrink-0 transition-all',
+          'w-8 h-8 flex items-center justify-center flex-shrink-0 transition-all',
           isUser
-            ? 'bg-accent-magenta/20 text-accent-magenta-ink shadow-[0_0_12px_rgba(225,29,141,0.2)]'
-            : 'bg-accent-tint text-accent-cyan-ink shadow-[0_0_12px_rgba(34,211,238,0.2)]'
+            ? 'rounded-md bg-accent-magenta/20 text-accent-magenta-ink shadow-[0_0_12px_rgba(225,29,141,0.2)]'
+            : 'rounded-full bg-accent-tint text-accent-cyan-ink shadow-[0_0_12px_rgba(34,211,238,0.2)]'
         )}
       >
-        {isUser ? <User className="w-4 h-4" /> : <CharacterPortrait index={0} className="h-8 w-8 rounded-md" />}
+        {isUser ? <User className="w-4 h-4" /> : <CharacterPortrait index={0} avatar className="h-8 w-8" />}
       </div>
 
       {/* Content with premium styling */}
@@ -514,7 +514,7 @@ export const MessageBubble = memo(function MessageBubble({
                 );
               },
               p({ children }) {
-                return <p className="mb-3 last:mb-0 leading-relaxed text-text">{children}</p>;
+                return <p className="mb-3 last:mb-0 whitespace-pre-line leading-relaxed text-text">{children}</p>;
               },
               ul({ children }) {
                 return <ul className="list-disc list-inside mb-3 space-y-1">{children}</ul>;

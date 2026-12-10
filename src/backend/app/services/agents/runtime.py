@@ -5,7 +5,6 @@ Boucle agentique : system prompt → LLM → tool calls → continue.
 Réutilise LLMService pour le streaming multi-provider.
 """
 
-import json
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, AsyncGenerator
@@ -16,6 +15,7 @@ if TYPE_CHECKING:
 from app.services.agents.config import AgentConfig
 from app.services.agents.tools import AgentToolExecutor
 from app.services.error_handler import ErreurPourEcran, message_pour_ecran
+from app.services.providers.base import ARGUMENTS_OUTIL_INVALIDES, lire_arguments_outil
 
 logger = logging.getLogger(__name__)
 
@@ -326,6 +326,7 @@ class AgentRuntime:
                                     "id": tc.id,
                                     "name": tc.name,
                                     "arguments": tc.arguments,
+                                    "arguments_invalides": getattr(tc, "arguments_invalides", False),
                                 }
                             )
                         elif event.type == "error":
@@ -371,12 +372,11 @@ class AgentRuntime:
             # Exécuter les appels d'outils
             for tc in tool_calls_raw:
                 tool_name = tc.get("name", "")
-                tool_args = tc.get("arguments", {})
-                if isinstance(tool_args, str):
-                    try:
-                        tool_args = json.loads(tool_args)
-                    except json.JSONDecodeError:
-                        tool_args = {}
+                tool_args = None if tc.get("arguments_invalides") else lire_arguments_outil(tc.get("arguments"))
+                if tool_args is None:
+                    yield AgentEvent(type="tool_result", tool_name=tool_name, tool_result=ARGUMENTS_OUTIL_INVALIDES)
+                    messages.append(_message_de_resultat_d_outil(tool_name, ARGUMENTS_OUTIL_INVALIDES))
+                    continue
 
                 yield AgentEvent(
                     type="tool_call",

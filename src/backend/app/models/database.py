@@ -669,6 +669,9 @@ def apply_adhoc_migrations(db_path) -> None:
             conn.execute("ALTER TABLE email_accounts ADD COLUMN signature_html TEXT")
             conn.commit()
             logger.info("Migration auto : colonne 'signature_html' ajoutée à email_accounts")
+        if ea_columns and "microsoft_tenant_id" not in ea_columns:
+            conn.execute("ALTER TABLE email_accounts ADD COLUMN microsoft_tenant_id VARCHAR(36)")
+            conn.commit()
         # Email Backlog : contact_id sur email_messages
         cursor = conn.execute("PRAGMA table_info(email_messages)")
         em_columns = [row[1] for row in cursor.fetchall()]
@@ -799,7 +802,7 @@ def apply_adhoc_migrations(db_path) -> None:
 # Le test tests/test_alembic_stamp.py vérifie que cette constante suit la
 # vraie tête de src/backend/alembic/versions (épinglée en dur pour que
 # l'app PACKAGÉE puisse estampiller sans embarquer le dossier alembic/).
-ALEMBIC_HEAD_REVISION = "c090epingle"
+ALEMBIC_HEAD_REVISION = "jmicrosoft01organisation"
 
 
 def tables_de_synchronisation() -> tuple[str, ...]:
@@ -956,6 +959,10 @@ def ensure_alembic_stamp(db_path) -> None:
                 and (
                     not _colonnes("conversations")
                     or "pinned_at" in _colonnes("conversations")
+                )
+                and (
+                    not _colonnes("email_accounts")
+                    or "microsoft_tenant_id" in _colonnes("email_accounts")
                 )
                 and any(r[1] == 'contact_id' and not r[3] for r in conn.execute('PRAGMA table_info(activities)'))
                 # P-132 : c9d0e1f2a3b4 n'ajoute aucune colonne ; sa

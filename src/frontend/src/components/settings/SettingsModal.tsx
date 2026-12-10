@@ -3,7 +3,7 @@ import { Aide } from '../Aide';
 // Refonte v0.4.0 : 8 onglets → 6, sidebar verticale, UX simplifiée
 
 import { useState, useEffect, useRef } from 'react';
-import { X, User, Cpu, Layers, Wrench, SlidersHorizontal, Info, Zap, Shield, Accessibility } from '../../lib/icones';
+import { X, User, Cpu, Server, Plug, SlidersHorizontal, Info, Zap, Shield, Accessibility } from '../../lib/icones';
 import { motion, AnimatePresence } from 'framer-motion';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from '../ui/Button';
@@ -54,8 +54,8 @@ type Tab = 'profile' | 'ai' | 'services' | 'accessibility' | 'tools' | 'agents' 
 export const ALL_TABS: { id: Tab; label: string; icon: typeof User; contributeurOnly?: boolean }[] = [
   { id: 'profile', label: 'Profil', icon: User },
   { id: 'ai', label: 'Service d’IA', icon: Cpu },
-  { id: 'tools', label: 'Connecteurs', icon: Wrench },
-  { id: 'services', label: 'Services', icon: Layers },
+  { id: 'tools', label: 'Connecteurs', icon: Plug },
+  { id: 'services', label: 'Services', icon: Server },
   { id: 'accessibility', label: 'Accessibilité et affichage', icon: Accessibility },
   { id: 'agents', label: 'Agents', icon: Zap, contributeurOnly: true },
   { id: 'privacy', label: 'Sécurité et confidentialité', icon: Shield },

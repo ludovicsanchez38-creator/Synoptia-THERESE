@@ -42,6 +42,15 @@ function makeMessage(over: Partial<Message> = {}): Message {
   } as Message;
 }
 
+it('garde les retours à la ligne de la signature dans un paragraphe Markdown', () => {
+  const signature = 'Camille Durand\nPlomberie Durand\nAix-en-Provence\n[Téléphone] · [Email]';
+  render(<MessageBubble message={makeMessage({ content: `Cordialement,\n\n${signature}` })} />);
+
+  const paragraphe = screen.getByText(/Camille Durand/);
+  expect(paragraphe.textContent).toBe(signature);
+  expect(paragraphe).toHaveClass('whitespace-pre-line');
+});
+
 describe('Fichiers générés visibles (suggestion Dr_logic, 10/07)', () => {
   const skillFile = {
     skill_id: 'xlsx-pro',

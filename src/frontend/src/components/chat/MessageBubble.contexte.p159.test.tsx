@@ -21,6 +21,14 @@ function messageDe(over: Partial<Message> = {}): Message {
   };
 }
 
+it('la réponse de Thérèse affiche son visage cadré dans un avatar rond', () => {
+  const { container } = render(<MessageBubble message={messageDe()} />);
+  const portrait = container.querySelector<HTMLElement>('[style*="therese-character-atlas-v1.png"]');
+  expect(portrait).toHaveClass('rounded-full', 'h-8', 'w-8');
+  expect(portrait?.style.backgroundPosition).toBe('4.35% 2.06%');
+  expect(portrait?.style.backgroundSize).toBe('584% 292%');
+});
+
 describe('MessageBubble — contexte transmis (P-159)', () => {
   it('affiche les messages relus, au clavier et pour le lecteur d’écran', () => {
     render(<MessageBubble message={messageDe({

@@ -19,8 +19,10 @@ import type { LucideIcon, LucideProps } from 'lucide-react';
 // Ré-export voulu : ce module sert de point d'entrée unique des icônes.
 // eslint-disable-next-line react-refresh/only-export-components
 export * from 'lucide-react';
-// Signes au trait gardés à côté de leur picto, pour un état « vide » (étoile non marquée).
-export { Star as StarTrait } from 'lucide-react';
+// Signes au trait pour l'étoile non marquée et la pastille d'état du moteur.
+export { Cpu as CpuTrait, Star as StarTrait } from 'lucide-react';
+// Le dessin de Bot représente un crayon. Garder l'assistant reconnaissable au trait.
+export { Bot } from 'lucide-react';
 
 function picto(nom: string): LucideIcon {
   function Picto(props: LucideProps) {
@@ -133,7 +135,6 @@ export const HardDrive = picto('HardDrive');
 export const Cloud = picto('Cloud');
 export const Cpu = picto('Cpu');
 export const Globe = picto('Globe');
-export const Bot = picto('Bot');
 export const Sparkles = picto('Sparkles');
 export const Brain = picto('Brain');
 export const Lightbulb = picto('Lightbulb');

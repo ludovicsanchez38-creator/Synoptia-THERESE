@@ -406,7 +406,7 @@ export function AboutTab() {
 
       {/* Crédits */}
       <div className="text-center text-xs text-text-muted space-y-1">
-        <p>Synoptia SARL-U - Manosque, France</p>
+        <p>Synoptïa SARL-U - Manosque, France</p>
         <p>"Humain d'abord - IA en soutien"</p>
       </div>
     </div>

@@ -81,13 +81,12 @@ describe('B-229 - le badge de la palette désigne la combinaison réelle', () =>
     expect(badge).toBe('⌘I');
   });
 
-  it('sur Mac : le raccourci à deux touches de l’Agenda se lit ⌘⇧C', () => {
+  it('sur Mac : la palette annonce le raccourci du bouton Agenda', () => {
     poserPlateforme('MacIntel');
 
     const badge = badgeDeLaCommande("Ouvrir l'Agenda", 'agenda');
 
-    expect(badge).not.toBe('⇧C');
-    expect(badge).toBe('⌘⇧C');
+    expect(badge).toBe('⌘2');
   });
 
   it('sur Windows : le même badge se lit Ctrl+I, sans glyphe Mac', () => {

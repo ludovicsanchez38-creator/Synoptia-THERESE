@@ -8,6 +8,7 @@
 import { lazy, Suspense, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from '../../lib/icones';
+import { texteSansMarkdown } from '../../lib/texteSansMarkdown';
 import { usePanelStore } from '../../stores/panelStore';
 import { CreateCommandForm } from '../guided/CreateCommandForm';
 import { listUserCommands, createUserCommand, type UserCommand } from '../../services/api/commands';
@@ -76,6 +77,21 @@ interface PanelContainerProps {
   onUserCommandsRefresh: (commands: SlashCommand[]) => void;
 }
 
+function methodeDeLaReponse(reponse: string): string {
+  const lignes = reponse.split(/\r?\n/);
+  const debut = lignes.findIndex(ligne =>
+    /^(?:partie\s+1\s*[-\u2013\u2014:]\s*)?(?:la\s+)?méthode(?:\s+réutilisable)?\s*:?(?:\s*\([^)]*\))?$/i
+      .test(texteSansMarkdown(ligne)),
+  );
+  if (debut < 0) return '';
+  const fin = lignes.findIndex((ligne, index) => index > debut &&
+    /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de|d’)\s*(?:cet\s+)?exemple\b/i
+      .test(texteSansMarkdown(ligne)),
+  );
+  if (fin < 0) return '';
+  return lignes.slice(debut, fin).join('\n').replace(/\n(?:\s*[-*_]{3,})\s*$/, '').trim();
+}
+
 export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
   const commandeRef = useRef<HTMLDivElement>(null);
   const {
@@ -96,6 +112,7 @@ export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
     closeSaveCommand,
     closePromptLibrary,
   } = usePanelStore();
+  const methode = saveCommandData ? methodeDeLaReponse(saveCommandData.assistantContent) : '';
 
   useDialogFocusTrap(commandeRef, { active: showSaveCommand && Boolean(saveCommandData), onEscape: closeSaveCommand, isolateBackground: true });
 
@@ -221,8 +238,8 @@ export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
               <CreateCommandForm
                 onSubmit={handleSaveCommandSubmit}
                 onBack={closeSaveCommand}
-                initialContent={saveCommandData.userPrompt}
-                initialDescription={saveCommandData.assistantContent}
+                initialContent={methode || saveCommandData.userPrompt}
+                initialDescription={methode ? 'Réutilise la méthode de cette conversation.' : saveCommandData.assistantContent}
                 capturedPreview={saveCommandData.assistantContent}
               />
             </motion.div>

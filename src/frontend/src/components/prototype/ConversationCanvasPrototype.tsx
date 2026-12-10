@@ -20,8 +20,10 @@ import {
   ChevronRight,
   FileText,
   Folder,
+  FolderPlus,
   HardDrive,
   Brain,
+  Keyboard,
   LayoutGrid,
   Mail,
   ListChecks,
@@ -115,6 +117,7 @@ import {
   ongletClientsDuCRM,
   ONGLET_DU_CRM,
   ONGLETS_DU_MAIL,
+  raccourciDuVolet,
   vueDuVoletVisible,
   type OngletClients,
   type VueDuVolet,
@@ -550,6 +553,10 @@ function ContextCanvas({
   );
 }
 
+const capacitesDeLaPalette = capabilities.map((capacite) => capacite.titrePalette
+  ? { ...capacite, title: capacite.titrePalette, keywords: [...capacite.keywords, capacite.title] }
+  : capacite);
+
 function CommandPalette({
   onClose,
   onSelect,
@@ -613,7 +620,7 @@ function CommandPalette({
       // puce « Décider » en aurait ajouté un quatrième.
       const dejaEnParcours = new Set<string>(parcoursVisibles.map((a) => a.id));
       return featuredCapabilities
-        .map((id) => capabilities.find((item) => item.id === id))
+        .map((id) => capacitesDeLaPalette.find((item) => item.id === id))
         .filter((item): item is CapabilityItem => Boolean(item))
         .filter((item) => capaciteVisible(item.id, modulesMasques))
         .filter((item) => !item.scenario || !dejaEnParcours.has(item.scenario));
@@ -622,7 +629,7 @@ function CommandPalette({
     // sans classement ; la première passait toujours devant. Le titre prime
     // sur les mots-clés et les fonctions, qui priment sur la description.
     return classerCommandes(
-      capabilities.map((item) => ({ ...item, name: item.title, keywords: [...item.keywords, ...item.features] })),
+      capacitesDeLaPalette.map((item) => ({ ...item, name: item.title, keywords: [...item.keywords, ...item.features] })),
       query,
     ).slice(0, 8);
   }, [query, modulesMasques, parcoursVisibles]);
@@ -855,8 +862,6 @@ function CommandPalette({
               >
                 {capability.id === 'decision-board' ? (
                   <CharacterPortrait index={1} className="h-8 w-8 rounded-sm" />
-                ) : capability.id === 'agents' ? (
-                  <CharacterPortrait index={6} className="h-8 w-8 rounded-sm" />
                 ) : (
                   <span className="grid h-8 w-8 place-items-center rounded-sm bg-domaine-prospects-tint text-domaine-prospects">
                     <Icon className="h-4 w-4" />
@@ -883,14 +888,13 @@ function CommandPalette({
               <SectionLabel>Commandes de l’application</SectionLabel>
               {visibleActions.map((action, actionIndex) => {
                 const optionIndex = scenarioCount + nbDonnees + visibleCapabilities.length + actionIndex;
+                const raccourci = action.id === 'calendar.open'
+                  ? raccourciDuVolet('calendar')
+                  : action.shortcut && `${isMac ? '⌘' : 'Ctrl+'}${action.shortcut}`;
                 return <button key={action.id} id={`prototype-command-option-${optionIndex}`} role="option" aria-selected={activeOption === optionIndex} tabIndex={-1} type="button" onMouseEnter={() => setActiveOption(optionIndex)} onClick={() => choisir(() => onAction(action.id))} className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left hover:bg-bg">
-                  <span className="grid h-8 w-8 place-items-center rounded-sm bg-accent-tint text-accent"><Sparkles className="h-4 w-4" /></span>
+                  <span className="grid h-8 w-8 place-items-center rounded-sm bg-accent-tint text-accent"><Keyboard className="h-4 w-4" /></span>
                   <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-text">{action.label}</span><span className="block truncate text-xs text-text-muted">{action.description}</span></span>
-                  {/* B-229 : le registre stocke la lettre SEULE ('I', '⇧C', ','),
-                      qui ne déclenche rien sans modificateur (useKeyboardShortcuts
-                      sort par `if (!modKey) return`). On préfixe au RENDU, plutôt que dans le
-                      registre : ShortcutsModal y compose sa propre forme. */}
-                  {action.shortcut && <kbd className="rounded-sm bg-bg px-1.5 py-0.5 text-xs text-text-muted">{`${isMac ? '⌘' : 'Ctrl+'}${action.shortcut}`}</kbd>}
+                  {raccourci && <kbd className="rounded-sm bg-bg px-1.5 py-0.5 text-xs text-text-muted">{raccourci}</kbd>}
                 </button>;
               })}
             </>
@@ -2541,7 +2545,7 @@ export function ConversationCanvasPrototype() {
     const Icone = capacite.icon;
     return [{
       entree: id,
-      libelle: capacite.title,
+      libelle: id === 'office' ? 'Documents Office' : capacite.title,
       icone: icone ?? <Icone className={ICONE_DE_BARRE} />,
       onClick: () => chooseCapability(capacite, document.querySelector<HTMLButtonElement>(`[data-entree="${id}"]`)),
     }];
@@ -2721,7 +2725,10 @@ export function ConversationCanvasPrototype() {
             <b className="max-md:sr-only font-medium text-text">{workspaceName}</b>
           </div>
 
-          <div className="flex flex-1 items-center justify-end gap-1.5 max-md:basis-full">
+          {/* Quand une vue est ouverte, ses commandes occupent l'en-tête sous les boutons. */}
+          <div className={`flex flex-1 items-center justify-end gap-1.5 max-md:basis-full ${
+            vueDuVolet || voletDuParcours ? '[--haut-bulle-entete:calc(100%+3.5rem)]' : ''
+          }`}>
             {/* 0.90 (q1 de la carte 04) : les cinq boutons du volet. */}
             <BoutonsDuVolet
               vues={vuesDuVoletVisibles}
@@ -2834,9 +2841,9 @@ export function ConversationCanvasPrototype() {
                   )}
                   {scenario === 'today' ? (
                   <div data-testid="accueil-entete" className="mb-7 grid grid-cols-[2rem_1fr] items-start gap-3">
-                    <CharacterPortrait index={0} className="mt-0.5 h-8 w-8 rounded-full" />
+                    <CharacterPortrait index={0} avatar className="mt-0.5 h-8 w-8" />
                     <div>
-                      <h1 className="font-editorial text-text">Bonjour{displayName ? <>{' '}<em className="not-italic">{displayName}</em></> : null}.</h1>
+                      <h1 tabIndex={-1} className="font-editorial text-text">Bonjour{displayName ? <>{' '}<em className="not-italic">{displayName}</em></> : null}.</h1>
                       <button
                         type="button"
                         onClick={() => {
@@ -2846,7 +2853,7 @@ export function ConversationCanvasPrototype() {
                         }}
                         className="mt-3 inline-flex items-center gap-2 rounded-md border border-accent-cyan/40 bg-accent-tint px-3 py-2 text-left text-sm font-semibold text-accent-cyan-ink hover:border-accent-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <Folder aria-hidden="true" className="h-4 w-4 shrink-0" />
+                        <FolderPlus aria-hidden="true" className="h-4 w-4 shrink-0" />
                         Créer un dossier sur le Bureau
                       </button>
                       <p data-testid="accueil-jour" className="mt-3 text-xs font-medium text-text-muted">{ligneDuJour(todayResource.data ?? null, heureDuBrief)}</p>
@@ -2855,9 +2862,9 @@ export function ConversationCanvasPrototype() {
                   ) : (
                   <>
                   <div className="mb-7 flex items-start gap-3">
-                    <CharacterPortrait index={0} className="mt-0.5 h-8 w-8 rounded-md border border-text shadow-[var(--shadow-card)]" />
+                    <CharacterPortrait index={0} avatar className="mt-0.5 h-8 w-8" />
                     <div>
-                      <h1 className="text-text">Bonjour{displayName ? ` ${displayName}` : ''}.</h1>
+                      <h1 tabIndex={-1} className="text-text">Bonjour{displayName ? ` ${displayName}` : ''}.</h1>
                       <p className="mt-1 text-sm leading-6 text-text-muted">
                         {scenario === 'memory'
                             ? 'Je consulte les contacts réellement enregistrés et leur contexte local, sans rien modifier.'
@@ -2877,7 +2884,7 @@ export function ConversationCanvasPrototype() {
                   </div>
 
                   <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-text-muted">
-                    <CharacterPortrait index={0} className="h-5 w-5 rounded-sm border border-text" />
+                    <CharacterPortrait index={0} avatar className="h-5 w-5" />
                     THÉRÈSE
                     {/* « maintenant » était écrit en dur : il ne changeait
                         jamais et n'apprenait donc rien, tout en occupant une

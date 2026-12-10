@@ -633,6 +633,7 @@ html[data-reduce-motion="true"] *::after {
   h1, h2, h3 {
     font-family: var(--font-family-display);
     letter-spacing: -0.01em;
+    word-spacing: 0.06em;
     line-height: 1.2;
     margin: 0;
   }
@@ -655,4 +656,11 @@ html[data-reduce-motion="true"] *::after {
 [data-bulle]::after {
   content: attr(data-bulle);
   content: attr(data-bulle) / "";
+}
+
+/* La position fixe laisse la bulle sortir de la zone défilante de la barre. */
+[data-testid="barre-laterale"][data-repliee="true"] button[title]:focus-visible::after {
+  content: attr(title);
+  content: attr(title) / "";
+  @apply pointer-events-none fixed left-14 z-30 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs font-semibold text-text shadow-sm;
 }

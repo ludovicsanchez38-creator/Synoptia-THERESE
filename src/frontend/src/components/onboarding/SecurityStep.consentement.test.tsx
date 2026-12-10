@@ -33,6 +33,13 @@ describe('SecurityStep — le consentement sépare le nom du fournisseur du mot 
     expect(texte).toMatch(/envoyées à Mistral pour traitement/);
   });
 
+  it('donne à la case le nom du choix et décrit à part les données transmises', () => {
+    render(<SecurityStep provider="mistral" onNext={vi.fn()} onBack={vi.fn()} />);
+    const consentement = screen.getByRole('checkbox');
+    expect(consentement).toHaveAccessibleName('Je consens au transfert de mes données vers Mistral');
+    expect(consentement).toHaveAccessibleDescription(/Données transmises : mes messages, le contexte utile/);
+  });
+
   it('vaut pour n’importe quel fournisseur cloud', () => {
     render(<SecurityStep provider="anthropic" onNext={vi.fn()} onBack={vi.fn()} />);
 

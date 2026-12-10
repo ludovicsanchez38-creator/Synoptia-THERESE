@@ -129,6 +129,24 @@ function detail(data: BoardDecisionDetail = decision, extra: Partial<PropsCaneva
 const GRILLE_AVIS = '[class*="minmax(16rem,1fr)"]';
 const RANGEE = '[class*="grid-cols-[2rem_1fr_auto]"]';
 
+it('chaque conseiller garde le même portrait dans les réglages, pendant la délibération et dans le détail', () => {
+  const positions = ['33.49% 1.42%', '66.51% 1.42%', '99.52% 1.42%', '0.48% 98.58%', '33.49% 98.58%'];
+  const montages = [
+    () => canevas(),
+    () => canevas({ run: runEnCours(5), target: 'current' }),
+    () => detail({ ...decision, opinions: advisors.map((conseiller) => ({ ...conseiller, content: 'Avis rendu.' })) }),
+  ];
+  for (const monter of montages) {
+    const { container, unmount } = monter();
+    const portraits = Array.from(container.querySelectorAll<HTMLElement>('[style*="therese-character-atlas-v1.png"]'));
+    expect(portraits.map((portrait) => portrait.style.backgroundPosition)).toEqual(positions);
+    for (const [index, portrait] of portraits.entries()) {
+      expect(portrait.parentElement).toHaveTextContent(advisors[index].name);
+    }
+    unmount();
+  }
+});
+
 function classes(n: Element): string {
   const brut = (n as HTMLElement).className;
   if (typeof brut === 'string') return brut;

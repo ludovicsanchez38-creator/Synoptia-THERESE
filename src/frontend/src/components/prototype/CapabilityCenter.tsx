@@ -6,9 +6,11 @@ import { handleRovingFocus } from '../../lib/rovingFocus';
 import {
   Bell,
   Bot,
+  Brain,
   Briefcase,
   Calculator,
   Calendar,
+  CalendarCheck,
   CheckCircle2,
   Database,
   FileText,
@@ -70,6 +72,7 @@ export interface CapabilityItem {
   id: string;
   group: CapabilityGroupId;
   title: string;
+  titrePalette?: string;
   description: string;
   features: string[];
   keywords: string[];
@@ -129,10 +132,10 @@ export const capabilities: CapabilityItem[] = [
   { id: 'agent-memory', group: 'organize', title: 'Mémoire',
     description: 'Les préférences, faits, décisions et corrections que Thérèse retient pour toi.',
     features: ['Relire les fiches', 'Corriger ou effacer', 'Voir la source et la portée'],
-    keywords: ['mémoire', 'fiches', 'préférences', 'corrections'], prompt: '', icon: Database,
+    keywords: ['mémoire', 'fiches', 'préférences', 'corrections'], prompt: '', icon: Brain,
     destination: { kind: 'view', view: 'agent_memory' } },
   {
-    id: 'daily-brief', group: 'organize', title: 'Brief du jour', icon: Sparkles, scenario: 'today',
+    id: 'daily-brief', group: 'organize', title: 'Brief du jour', icon: CalendarCheck, scenario: 'today',
     description: 'Regrouper rendez-vous, urgences, relances et notifications dans une seule vue.',
     features: ['Dashboard', 'Notifications', 'Relances'], keywords: ['aujourd’hui', 'priorités', 'alertes'],
     prompt: "Qu’est-ce qui demande mon attention aujourd’hui ?",
@@ -190,6 +193,7 @@ export const capabilities: CapabilityItem[] = [
   },
   {
     id: 'crm', group: 'business', title: 'Pipeline', icon: UserCheck,
+    titrePalette: 'Prospects et opportunités',
     description: 'Suivre prospects, activités et étapes commerciales depuis la conversation.',
     features: ['Scoring', 'Pipeline', 'Activités'], keywords: ['crm', 'prospect', 'opportunité', 'importer', 'import', 'vcf', 'csv', 'excel'],
     prompt: 'Analyse mon pipeline et indique les opportunités à faire avancer.', destination: { kind: 'view', view: 'crm' },
@@ -300,7 +304,7 @@ export const capabilities: CapabilityItem[] = [
   },
   {
     id: 'agents', group: 'automate', title: 'Améliorer THÉRÈSE', icon: Bot, scenario: 'atelier',
-    description: 'Confier une mission cadrée à Katia et Zézette avec revue avant application.',
+    description: 'Confier une mission à l’Atelier et vérifier le résultat avant de l’appliquer.',
     features: ['Missions', 'Plan', 'Revue de code'], keywords: ['katia', 'zézette', 'agent'],
     prompt: 'Transforme ce besoin en mission cadrée pour l’Atelier et montre-moi le plan.',
   },

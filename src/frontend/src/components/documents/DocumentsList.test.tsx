@@ -115,6 +115,7 @@ describe('DocumentsList', () => {
 
     render(<DocumentsList />);
 
+    expect(screen.getByText('2 documents dans l’atelier')).toBeInTheDocument();
     expect(screen.getByText('Proposition Client X')).toBeInTheDocument();
     expect(screen.getByText('7/12 sections validées')).toBeInTheDocument();
     expect(screen.getByText('Dossier Y')).toBeInTheDocument();
@@ -137,6 +138,14 @@ describe('DocumentsList', () => {
 
     expect(screen.getByText(/Crée ton premier document/i)).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /Nouveau document/i }).length).toBeGreaterThan(0);
+  });
+
+  it('indique où retrouver un fichier généré dans une conversation quand l’atelier est vide', () => {
+    render(<DocumentsList />);
+
+    expect(screen.getByText('Aucun document dans l’atelier')).toBeVisible();
+    expect(screen.queryByText('0 document', { exact: true })).toBeNull();
+    expect(screen.getByText('Retrouve les fichiers générés dans la conversation où ils ont été créés.')).toBeVisible();
   });
 
   it('B-1727 : les boutons d’en-tête et d’état vide ont des identités distinctes et ouvrent la même modale', async () => {

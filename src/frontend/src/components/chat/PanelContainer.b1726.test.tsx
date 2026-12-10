@@ -6,6 +6,10 @@ vi.mock('../memory/ContactModal', () => ({ ContactModal: () => null }));
 vi.mock('../memory/ProjectModal', () => ({ ProjectModal: () => null }));
 vi.mock('../settings/SettingsModal', () => ({ SettingsModal: () => null }));
 vi.mock('../atelier/AtelierPanel', () => ({ AtelierPanel: () => null }));
+vi.mock('../../services/api/commands', () => ({
+  createUserCommand: vi.fn(),
+  listUserCommands: vi.fn(),
+}));
 vi.mock('../prompts/PromptLibrary', () => ({
   PromptLibrary: ({ onClose }: { onClose: () => void }) => (
     <><input aria-label="Rechercher un prompt" /><button onClick={onClose}>Fermer la bibliothèque</button></>
@@ -13,6 +17,7 @@ vi.mock('../prompts/PromptLibrary', () => ({
 }));
 
 import { usePanelStore } from '../../stores/panelStore';
+import { createUserCommand, listUserCommands } from '../../services/api/commands';
 import { PanelContainer } from './PanelContainer';
 
 describe('B-1726 : bibliothèque modale', () => {
@@ -58,4 +63,32 @@ it.each(['Résumer ce courrier', 'Relire le devis', 'Préparer un rendez-vous', 
   expect(screen.getByRole('button', { name: 'Fermer la commande' })).toHaveAttribute('type', 'button');
   fireEvent.keyDown(document, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Enregistrer comme commande' })).toBeNull());
+});
+
+it('enregistre la méthode réutilisable et la prépare pour le menu / (gestes Lite 39 et 41)', async () => {
+  const demande = 'À partir de la démarche que nous venons de valider, propose un skill réutilisable. '
+    + 'Il doit préciser quand l’utiliser, les questions à poser, les sources nécessaires, les étapes, '
+    + 'le format du résultat et les contrôles. Sépare la méthode des données de cet exemple. '
+    + 'Montre-moi le skill avant de l’enregistrer.';
+  const methode = '## Partie 1 - La méthode\n\n1. Demande les sources.\n2. Vérifie chaque décision.';
+  const exemple = '## Partie 2 - Les données de cet exemple (à garder hors du skill)\n\nMarché de Noël.';
+  usePanelStore.getState().openSaveCommand(demande, `Voici le skill proposé. Rien n'est enregistré pour l'instant.\n\n${methode}\n\n---\n\n${exemple}`);
+  const actualiser = vi.fn();
+  vi.mocked(listUserCommands).mockImplementation(async () => [
+    { name: 'preparer-reunion', description: '', category: 'general', icon: '', show_on_home: false,
+      content: vi.mocked(createUserCommand).mock.calls.at(-1)?.[0].content ?? '' },
+  ]);
+  render(<PanelContainer onUserCommandsRefresh={actualiser} />);
+
+  expect(screen.getByLabelText(/^Prompt \/ Contenu/)).toHaveValue(methode);
+  expect(screen.getByLabelText('Description')).toHaveValue('Réutilise la méthode de cette conversation.');
+  fireEvent.change(screen.getByLabelText(/^Nom/), { target: { value: 'preparer-reunion' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sauvegarder' }));
+
+  await waitFor(() => expect(createUserCommand).toHaveBeenCalledWith(expect.objectContaining({
+    name: 'preparer-reunion', content: methode, show_on_home: false,
+  })));
+  await waitFor(() => expect(actualiser).toHaveBeenCalledWith([
+    expect.objectContaining({ name: 'preparer-reunion', prefix: methode }),
+  ]));
 });

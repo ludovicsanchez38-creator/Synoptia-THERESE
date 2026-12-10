@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import urlencode
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import httpx
 from app.models.entities import EmailAccount
@@ -27,7 +27,7 @@ MICROSOFT_CALLBACK_PATH = "/api/email/microsoft/callback"
 MICROSOFT_REDIRECT_URI = f"http://127.0.0.1:17293{MICROSOFT_CALLBACK_PATH}"
 
 # Microsoft Learn : authorization code PKCE et permissions déléguées de GET /me.
-_LOGIN = "https://login.microsoftonline.com/common/oauth2/v2.0"
+_LOGIN = "https://login.microsoftonline.com"
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 PORTEES_COURRIER = frozenset({"mail.readwrite", "mail.send"})
 PORTEES_AGENDA = frozenset({"calendars.readwrite"})
@@ -44,25 +44,76 @@ _COMPTE_EN_CONFLIT = (
     "Cette adresse est déjà enregistrée avec une autre connexion dans THÉRÈSE. "
     "Vérifie le compte dans Email avant de poursuivre."
 )
+_CONSENTEMENT_REFUSE = "Le consentement Microsoft a été refusé. Relance la connexion si tu souhaites l’accorder."
+_ACCORD_ORGANISATION = "Ton organisation bloque cet accès Microsoft. Demande à son administrateur."
+_ORGANISATION_INTROUVABLE = (
+    "Microsoft ne trouve pas cette organisation. Vérifie l’identifiant d’organisation dans THÉRÈSE."
+)
+_REFUS_ENTRA = {
+    50011: (400, "Microsoft refuse l’adresse de retour. Vérifie le réglage de l’application dans Microsoft Entra."),
+    50194: (400, "Microsoft indique que cette application est réservée à une seule organisation. "
+                 "Renseigne l’identifiant d’organisation dans THÉRÈSE et relance la connexion."),
+    53002: (403, _ACCORD_ORGANISATION),
+    53003: (403, _ACCORD_ORGANISATION),
+    530035: (403, _ACCORD_ORGANISATION),
+    65001: (403, _ACCORD_ORGANISATION),
+    65004: (400, _CONSENTEMENT_REFUSE),
+    90002: (400, _ORGANISATION_INTROUVABLE),
+    90094: (403, _ACCORD_ORGANISATION),
+    700016: (400, "Microsoft ne trouve pas l’application dans cette organisation. Vérifie les deux identifiants."),
+}
+_REFUS_OAUTH = {
+    "access_denied": (400, _CONSENTEMENT_REFUSE),
+    "consent_required": (403, _ACCORD_ORGANISATION),
+    "unauthorized_client": (403, _ACCORD_ORGANISATION),
+    "invalid_client": (400, "Microsoft refuse l’identifiant de l’application. Vérifie-le dans Microsoft Entra."),
+    "invalid_request": (400, "Microsoft refuse la demande. Vérifie les réglages de l’application dans Microsoft Entra."),
+    "invalid_scope": (400, "Microsoft refuse une autorisation demandée. Vérifie les autorisations dans Microsoft Entra."),
+    "invalid_tenant": (400, _ORGANISATION_INTROUVABLE),
+    "invalid_grant": (400, "Microsoft a refusé la tentative ou elle a expiré. Relance la connexion."),
+    "interaction_required": (400, "Microsoft attend une action de ta part. Relance la connexion dans le navigateur."),
+    "login_required": (400, "Microsoft demande une nouvelle identification. Relance la connexion."),
+    "server_error": (503, _INDISPONIBLE),
+    "temporarily_unavailable": (503, _INDISPONIBLE),
+}
 
 
 def _maintenant() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-def _erreur_microsoft(code: str, description: str = "", *, renouvellement: bool = False) -> HTTPException:
-    codes = set(re.findall(r"\bAADSTS(\d+)\b", description))
-    if codes & {"53002", "53003", "530035", "65001", "90094"} or code in {"consent_required", "unauthorized_client"}:
-        return HTTPException(403, "Ton organisation bloque cet accès Microsoft. Demande à son administrateur.")
-    if "65004" in codes or code == "access_denied":
-        return HTTPException(400, "Le consentement Microsoft a été refusé. Relance la connexion si tu souhaites l’accorder.")
-    if renouvellement and code in {"invalid_grant", "interaction_required", "login_required"}:
+def _autorite(tenant_id: str | None) -> str:
+    repertoire = str(UUID(tenant_id)) if tenant_id is not None else "common"
+    return f"{_LOGIN}/{repertoire}/oauth2/v2.0"
+
+
+def _code_entra(description: str, codes: object) -> int | None:
+    if isinstance(codes, list):
+        for code in codes:
+            if type(code) is int and 1000 <= code <= 999_999_999:
+                return code
+    resultat = re.search(r"\bAADSTS([0-9]{4,9})\b", description)
+    return int(resultat.group(1)) if resultat else None
+
+
+def _erreur_microsoft(
+    code: str, description: str = "", *, codes: object = None, renouvellement: bool = False,
+) -> HTTPException:
+    # Seul le code est repris. La description peut contenir des données de connexion.
+    code_entra = _code_entra(description, codes)
+    if renouvellement and code_entra not in _REFUS_ENTRA and code in {
+        "invalid_grant", "interaction_required", "login_required",
+    }:
         return HTTPException(401, _RECONNECTER)
-    if code in {"invalid_client", "invalid_request", "invalid_scope"}:
-        return HTTPException(400, "Vérifie l’identifiant d’application, l’URI de retour et les autorisations dans Microsoft Entra.")
-    if code in {"server_error", "temporarily_unavailable"}:
-        return HTTPException(503, _INDISPONIBLE)
-    return HTTPException(400, "Microsoft n’a pas terminé la connexion. Recommence dans THÉRÈSE.")
+    statut, motif = _REFUS_ENTRA.get(
+        code_entra or 0,
+        _REFUS_OAUTH.get(code, (400, "Microsoft n’a pas terminé la connexion. Recommence dans THÉRÈSE.")),
+    )
+    if code_entra is not None:
+        return HTTPException(statut, f"Code Microsoft AADSTS{code_entra}. {motif}")
+    if code in _REFUS_OAUTH:
+        return HTTPException(statut, f"Code Microsoft {code}. {motif}")
+    return HTTPException(statut, motif)
 
 
 def _objet_json(reponse: httpx.Response) -> dict[str, Any]:
@@ -75,6 +126,27 @@ def _objet_json(reponse: httpx.Response) -> dict[str, Any]:
     return corps
 
 
+async def verifier_organisation_microsoft(tenant_id: str) -> None:
+    """Relève le refus explicite que Microsoft peut afficher sans retour OAuth."""
+    client = await get_http_client()
+    try:
+        reponse = await client.get(
+            f"{_LOGIN}/{UUID(tenant_id)}/v2.0/.well-known/openid-configuration",
+            timeout=5, follow_redirects=False,
+        )
+        if not reponse.is_client_error:
+            return
+        corps = _objet_json(reponse)
+    except (httpx.HTTPError, HTTPException):
+        # Le navigateur peut atteindre Microsoft par une autre connexion.
+        return
+    code = str(corps.get("error", ""))
+    description = str(corps.get("error_description", ""))
+    codes = corps.get("error_codes")
+    if code == "invalid_tenant" or _code_entra(description, codes) == 90002:
+        raise _erreur_microsoft(code, description, codes=codes)
+
+
 @dataclass(frozen=True)
 class _Jetons:
     acces: str
@@ -83,10 +155,10 @@ class _Jetons:
     portees: list[str]
 
 
-async def _echanger(donnees: dict[str, str]) -> _Jetons:
+async def _echanger(donnees: dict[str, str], tenant_id: str | None) -> _Jetons:
     client = await get_http_client()
     try:
-        reponse = await client.post(f"{_LOGIN}/token", data=donnees, timeout=20, follow_redirects=False)
+        reponse = await client.post(f"{_autorite(tenant_id)}/token", data=donnees, timeout=20, follow_redirects=False)
     except httpx.HTTPError:
         raise HTTPException(503, _INDISPONIBLE) from None
 
@@ -96,6 +168,7 @@ async def _echanger(donnees: dict[str, str]) -> _Jetons:
     if reponse.status_code != 200:
         raise _erreur_microsoft(
             str(corps.get("error", "")), str(corps.get("error_description", "")),
+            codes=corps.get("error_codes"),
             renouvellement=donnees["grant_type"] == "refresh_token",
         )
 
@@ -158,13 +231,13 @@ async def lire_profil_microsoft(jeton: str) -> tuple[str, str]:
 
 
 async def _enregistrer_compte(
-    session: AsyncSession, client_id: str, jetons: _Jetons, compte_attendu: str | None,
+    session: AsyncSession, flux: "_Flux", jetons: _Jetons,
 ) -> str:
     if not jetons.renouvellement:
         raise HTTPException(400, "Microsoft n’a pas autorisé le renouvellement. Recommence et accepte le maintien de l’accès.")
     identifiant, adresse = await lire_profil_microsoft(jetons.acces)
     compte_id = str(uuid5(NAMESPACE_URL, f"{GRAPH_BASE}/users/{identifiant}"))
-    if compte_attendu is not None and compte_id != compte_attendu:
+    if flux.compte_attendu is not None and compte_id != flux.compte_attendu:
         raise HTTPException(409, "Sélectionne le même compte Microsoft pour le reconnecter.")
     # L’adresse seule ne distingue pas deux identités Graph. Une collision
     # ne doit écraser ni un compte Gmail/IMAP ni une autre identité Microsoft.
@@ -177,7 +250,8 @@ async def _enregistrer_compte(
     maintenant = _maintenant()
     valeurs = {
         "email": adresse,
-        "client_id": encrypt_value(client_id),
+        "client_id": encrypt_value(flux.client_id),
+        "microsoft_tenant_id": flux.tenant_id,
         "access_token": encrypt_value(jetons.acces),
         "refresh_token": encrypt_value(jetons.renouvellement),
         "token_expiry": maintenant + timedelta(seconds=jetons.duree),
@@ -185,7 +259,7 @@ async def _enregistrer_compte(
         "updated_at": maintenant,
     }
     try:
-        if compte_attendu is not None:
+        if flux.compte_attendu is not None:
             resultat = await session.execute(
                 update(EmailAccount)
                 .where(EmailAccount.id == compte_id, EmailAccount.provider == MICROSOFT_PROVIDER)
@@ -237,7 +311,7 @@ async def ensure_microsoft_access_token(
             "grant_type": "refresh_token",
             "refresh_token": decrypt_value(account.refresh_token),
             **({"scope": " ".join(autorisees)} if courrier or agenda else {}),
-        })
+        }, account.microsoft_tenant_id)
         obtenues = _normaliser_portees_graph(jetons.portees)
         if courrier and not obtenues >= PORTEES_COURRIER:
             raise HTTPException(401, RECONNECTER_COURRIER)
@@ -280,6 +354,7 @@ class _Flux:
     client_id: str
     verifier: str
     expiration: float
+    tenant_id: str | None
     compte_attendu: str | None = None
     status: Literal["pending", "processing", "connected", "failed"] = "pending"
     email: str | None = None
@@ -292,7 +367,9 @@ class ConnexionMicrosoft:
     def __init__(self) -> None:
         self._flux: dict[str, _Flux] = {}
 
-    def commencer(self, client_id: str, compte_attendu: str | None = None) -> dict[str, str]:
+    def commencer(
+        self, client_id: str, *, tenant_id: str | None = None, compte_attendu: str | None = None,
+    ) -> dict[str, str]:
         maintenant = time.monotonic()
         self._flux = {
             etat: flux for etat, flux in self._flux.items()
@@ -302,7 +379,8 @@ class ConnexionMicrosoft:
             raise HTTPException(429, "Trop de tentatives Microsoft récentes. Patiente quelques minutes.")
         etat = secrets.token_urlsafe(32)
         verifier = generate_code_verifier()
-        self._flux[etat] = _Flux(client_id, verifier, maintenant + _DUREE_FLUX, compte_attendu)
+        autorite = _autorite(tenant_id)
+        self._flux[etat] = _Flux(client_id, verifier, maintenant + _DUREE_FLUX, tenant_id, compte_attendu)
         params = {
             "client_id": client_id,
             "response_type": "code",
@@ -315,7 +393,7 @@ class ConnexionMicrosoft:
             "prompt": "select_account",
         }
         return {
-            "auth_url": f"{_LOGIN}/authorize?{urlencode(params)}",
+            "auth_url": f"{autorite}/authorize?{urlencode(params)}",
             "state": etat,
             "redirect_uri": MICROSOFT_REDIRECT_URI,
         }
@@ -352,10 +430,10 @@ class ConnexionMicrosoft:
                 "redirect_uri": MICROSOFT_REDIRECT_URI,
                 "code_verifier": verifier,
                 "scope": " ".join(_SCOPES),
-            })
+            }, flux.tenant_id)
             if not _normaliser_portees_graph(jetons.portees) >= PORTEES_COURRIER:
                 raise HTTPException(403, "Microsoft n’a pas accordé les autorisations du courrier. Vérifie l’inscription Entra.")
-            adresse = await _enregistrer_compte(session, flux.client_id, jetons, flux.compte_attendu)
+            adresse = await _enregistrer_compte(session, flux, jetons)
             flux.email = adresse
             flux.status = "connected"
             return adresse

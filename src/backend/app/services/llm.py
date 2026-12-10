@@ -1041,7 +1041,7 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
             from app.services.error_handler import ErreurPourEcran
             from app.services.memory_card_context import compter_payload
 
-            if compter_payload(context, effective_config, None) > (
+            if compter_payload(context, effective_config, tools) > (
                 effective_config.context_window - effective_config.max_tokens
             ):
                 raise ErreurPourEcran("Le dossier dépasse la fenêtre de ce modèle. Choisis un modèle plus grand et refais l’aperçu.")

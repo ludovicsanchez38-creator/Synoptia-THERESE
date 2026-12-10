@@ -15,6 +15,7 @@ import { useContactsStore } from '../../stores/contactsStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
 import { Button } from '../ui/Button';
+import { CompactMarkdown } from '../ui/CompactMarkdown';
 import { Spinner } from '../ui/Spinner';
 
 export function ToolConfirmationCard() {
@@ -336,15 +337,23 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
   // 0.90.2 (Nadia, défaut 4) : pour un classeur, le moteur lit le classeur
   // construit en mémoire et rend ce qui sera écrit (« 5 % », `=C4*D4`).
   const apercuDuMoteur = confirmation.arguments._apercu_ecran;
-  const contenu = typeof apercuDuMoteur === 'string' && apercuDuMoteur.trim()
-    ? apercuDuMoteur
-    : String(confirmation.arguments.content ?? '');
+  const texteDuClasseur = typeof apercuDuMoteur === 'string' && apercuDuMoteur.trim() ? apercuDuMoteur : '';
+  const contenu = texteDuClasseur || String(confirmation.arguments.content ?? '');
   const apercu = contenu.length > 280 ? `${contenu.slice(0, 280)}…` : contenu;
   return (
     <dl className="mb-3 space-y-1 text-xs text-text-muted">
       {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}
       <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
-      {apercu && <Detail label="Contenu">{apercu}</Detail>}
+      {apercu && (texteDuClasseur ? (
+        <Detail label="Contenu">{apercu}</Detail>
+      ) : (
+        <div>
+          <dt>Contenu :</dt>
+          <dd className="mt-1 overflow-x-auto text-text">
+            <CompactMarkdown className="whitespace-pre-line" liensActifs={false}>{apercu}</CompactMarkdown>
+          </dd>
+        </div>
+      ))}
     </dl>
   );
 }

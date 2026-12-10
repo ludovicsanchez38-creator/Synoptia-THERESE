@@ -1,10 +1,12 @@
 """Description des capacités, commune à la sélection et au prompt."""
+from collections.abc import Collection
+
 from app.services.memory_tools import MEMORY_TOOL_NAMES
 from app.services.tool_confirmations import bloc_outils_sous_confirmation
 from app.services.workspace_tools import WORKSPACE_TOOL_NAMES
 
 
-def capacites_outils(tool_names: list[str]) -> str:
+def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str] = ()) -> str:
     capabilities = "\n\n## Tes capacités (outils)\nTu disposes d'outils que tu DOIS utiliser quand c'est pertinent. Ne dis JAMAIS que tu ne peux pas accéder à internet ou que tu ne peux pas faire quelque chose si un outil le permet.\n"
     if "web_search" in tool_names:
         capabilities += "- **web_search** : Recherche sur internet. Utilise-le pour toute question sur l'actualité, analyser un site web, ou trouver des informations récentes.\n"
@@ -88,4 +90,4 @@ def capacites_outils(tool_names: list[str]) -> str:
     mcp_tools = [n for n in tool_names if n not in ("web_search", "browser_navigate", "upsert_memory_card", *MEMORY_TOOL_NAMES, *WORKSPACE_TOOL_NAMES)]
     if mcp_tools:
         capabilities += f"- **Outils externes** : {', '.join(mcp_tools[:10])}{'...' if len(mcp_tools) > 10 else ''}\n"
-    return capabilities + bloc_outils_sous_confirmation(tool_names)
+    return capabilities + bloc_outils_sous_confirmation([nom for nom in tool_names if nom not in lectures_locales])

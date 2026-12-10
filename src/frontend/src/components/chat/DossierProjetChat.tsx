@@ -113,7 +113,8 @@ export function DossierProjetChat({
                 {!apercu.destination && apercu.adresse && ` · ${apercu.adresse}`}
               </p>
               <p className="mt-1 text-sm text-text-muted">
-                {apercu.octets_lus} octets de fichiers retenus. Le modèle reçoit le texte extrait pour cet envoi.
+                {apercu.octets_lus} octets de fichiers retenus. Le modèle reçoit le texte extrait de ces fichiers.
+                {' '}Les fiches mémoire restent de côté pour cet envoi.
               </p>
             </header>
             <div className="min-h-0 space-y-4 overflow-auto p-4">

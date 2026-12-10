@@ -25,9 +25,20 @@ import { useEffect, useRef, type RefObject } from 'react';
 // focalisable après la liste » : le piège laissait Tab partir nativement, et
 // le focus atterrissait sur BODY, hors du dialogue.
 const FOCUSABLE_SELECTOR =
-  'button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not([disabled]), audio[controls]:not([tabindex="-1"]), video[controls]:not([tabindex="-1"])';
+  'button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not([disabled]), audio[controls]:not([tabindex="-1"]), video[controls]:not([tabindex="-1"]), summary:not([tabindex="-1"])';
 // B-463 : un lecteur natif avec commandes prend le focus ; absent du sélecteur,
 // il laissait Tab sortir du dialogue depuis le canevas Voix.
+
+function lireElementsTabulables(dialogue: HTMLElement): HTMLElement[] {
+  return Array.from(dialogue.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((element) => {
+    if (element.closest('[hidden], [inert]')) return false;
+    // Dans un guide replié, seul le résumé et son contenu restent visibles.
+    for (let parent = element.closest('details:not([open])'); parent; parent = parent.parentElement?.closest('details:not([open])') ?? null) {
+      if (!parent.querySelector(':scope > summary')?.contains(element)) return false;
+    }
+    return true;
+  });
+}
 
 // Pile des pièges actifs (même principe que escapeStack) : le dernier
 // enregistré est la modale du dessus, seule autorisée à piloter le clavier.
@@ -200,7 +211,7 @@ export function useDialogFocusTrap(
     if (!dialog.contains(document.activeElement)) {
       declencheurRef.current = document.activeElement as HTMLElement | null;
       const prefere = dialog.querySelector<HTMLElement>('[data-dialog-autofocus]');
-      const premier = dialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      const [premier] = lireElementsTabulables(dialog);
       (prefere ?? premier ?? dialog).focus();
     }
   }, [active, ref]);
@@ -223,7 +234,7 @@ export function useDialogFocusTrap(
       );
       if (focusDansUneZoneIsolee) {
         const prefere = dialog.querySelector<HTMLElement>('[data-dialog-autofocus]');
-        const premier = dialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        const [premier] = lireElementsTabulables(dialog);
         (prefere ?? premier ?? dialog).focus();
       }
       return etat;
@@ -299,9 +310,7 @@ export function useDialogFocusTrap(
       }
       if (e.key !== 'Tab') return;
 
-      // Les commandes masquées ne sont plus dans l'ordre de tabulation.
-      const focusables = Array.from(dialog!.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-        .filter((element) => !element.closest('[hidden]'));
+      const focusables = lireElementsTabulables(dialog!);
       if (focusables.length === 0) return;
 
       const first = focusables[0];

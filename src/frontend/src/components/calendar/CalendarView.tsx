@@ -7,6 +7,7 @@
 
 import { useMemo, useEffect, useRef } from 'react';
 import { clesDeJoursCouverts, localDateKey, parseLocalDateKey } from '../../lib/civilDate';
+import { cn } from '../../lib/utils';
 import { useCalendarStore } from '../../stores/calendarStore';
 import type { CalendarEvent } from '../../services/api';
 import { getVisibleHourRange } from './calendarHours';
@@ -628,7 +629,8 @@ function WeekView({
                         key={event.id}
                         type="button"
                         onClick={() => onEventClick(event.id)}
-                        className={CLASSE_BLOC}
+                        className={cn(CLASSE_BLOC, 'px-1')}
+                        title={`${event.summary} · ${horaireDuBloc(event)}`}
                         style={{
                           top: layout.top,
                           height: Math.max(layout.height, 20),
@@ -636,11 +638,10 @@ function WeekView({
                           width: `${layout.widthPercent}%`,
                         }}
                       >
-                        <div className="text-sm font-semibold truncate">{event.summary}</div>
-                        {/* `truncate` porteur : sans lui « 09:00 à 10:30 · sur
-                            place » replierait sur trois lignes dans une colonne
-                            de 105 px. Le DOM garde la chaîne entière. */}
-                        <div className="text-sm truncate">{horaireDuBloc(event)}</div>
+                        <div className={cn('text-sm font-semibold leading-4', layout.height >= 52 ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate')}>
+                          {event.summary}
+                        </div>
+                        <div className="text-sm leading-4 tracking-tight truncate">{horaireDuBloc(event)}</div>
                       </button>
                     );
                   })}

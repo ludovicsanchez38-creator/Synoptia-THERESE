@@ -31,6 +31,7 @@ def fournisseur(monkeypatch):
                 yield StreamEvent(type='done', stop_reason='end_turn')
 
         async def continue_with_tool_results(self, *args, **kwargs):
+            captures.append({'resultats': deepcopy(args[4])})
             yield StreamEvent(type='text', content='Réponse après outil.')
             yield StreamEvent(type='done', stop_reason='end_turn')
 
@@ -92,3 +93,22 @@ async def test_memoire_desactivee_refus_visible(client, db_session, fournisseur)
     assert not (await lister())['items']
     assert any('mémoire est désactivée' in e.get('content', '') for e in _evenements(rep.text))
     assert not any(e['type'] == 'memory_receipt' for e in _evenements(rep.text))
+
+
+@pytest.mark.asyncio
+async def test_le_recu_d_une_regle_de_briefing_ne_promet_pas_son_application(client, fournisseur):
+    contenu = "mets toujours les questions à trancher en premier, avant les décisions confirmées."
+    fournisseur[1].append(action(subject="briefings", title="Règle pour mes briefings", content=contenu))
+    reponse = await client.post("/api/chat/send", json={
+        "message": f"Retiens cette règle pour mes briefings : {contenu}", "stream": True,
+    })
+    assert reponse.status_code == 200
+    assert any(e["type"] == "memory_receipt" for e in _evenements(reponse.text))
+    premiere_requete, suite = fournisseur[2]
+    outils = premiere_requete["tools"]
+    outil = next(o["function"] for o in outils if o["function"]["name"] == "upsert_memory_card")
+    assert "Ne promets pas" in outil["description"]
+    resultat = json.loads(suite["resultats"][0].result)
+    assert resultat["receipt"]["operation"]
+    assert "Analyser le dossier du projet" in resultat["usage"]
+    assert "sans utiliser les fiches mémoire" in resultat["usage"]

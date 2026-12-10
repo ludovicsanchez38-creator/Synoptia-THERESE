@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 import pytest_asyncio
+from app.config import settings
 from app.main import app
 from app.models.database import get_session
 from app.models.entities import EmailAccount, EmailMessage
@@ -17,10 +18,13 @@ from sqlmodel import select
 
 BASE = "/api/email/microsoft"
 CLIENT_ID = "3a8dea93-645a-47cd-a3f0-4a28f620bd42"
+TENANT_ID = "19253739-f98e-42d7-82dc-c5c9d37dce3a"
 REDIRECT = "http://127.0.0.1:17293/api/email/microsoft/callback"
 JETON_SESSION = {"X-Therese-Token": "session-synthetique"}
 AUTORITE = "https://login.microsoftonline.com/common/oauth2/v2.0"
+AUTORITE_ORGANISATION = AUTORITE.replace("/common/", f"/{TENANT_ID}/")
 GRAPH = "https://graph.microsoft.com/v1.0/me"
+DECOUVERTE = f"https://login.microsoftonline.com/{TENANT_ID}/v2.0/.well-known/openid-configuration"
 
 
 @pytest_asyncio.fixture(name="api_locale")
@@ -50,12 +54,17 @@ def microsoft(monkeypatch):
 
     async def repondre(_transport, requete):
         url = str(requete.url.copy_with(query=None))
-        if url == f"{AUTORITE}/token":
+        if url == DECOUVERTE:
+            assert requete.method == "GET"
+            code, corps = resultats.get("decouverte", (200, {}))
+            return httpx.Response(code, json=corps)
+        if url in {f"{AUTORITE}/token", f"{AUTORITE_ORGANISATION}/token"}:
             formulaire = parse_qs((await requete.aread()).decode())
             appels.append(formulaire)
             grant = formulaire["grant_type"][0]
-            if grant in resultats:
-                code, corps = resultats[grant]
+            resultat = resultats.get((url, grant)) or resultats.get(grant)
+            if resultat:
+                code, corps = resultat
                 return httpx.Response(code, json=corps)
             if grant == "refresh_token":
                 return httpx.Response(200, json={
@@ -83,6 +92,49 @@ async def ouvrir(client):
 
 async def suivre(client, etat):
     return await client.post(f"{BASE}/flow-status", json={"state": etat}, headers=JETON_SESSION)
+
+
+@pytest.mark.asyncio
+async def test_application_reservee_a_une_organisation(api_locale, microsoft):
+    client, sessions = api_locale
+    _, appels, resultats = microsoft
+    resultats[(f"{AUTORITE}/token", "authorization_code")] = (400, {
+        "error": "invalid_request",
+        "error_description": "AADSTS50194: This application only supports a specific tenant.",
+    })
+    resultats[(f"{AUTORITE}/token", "refresh_token")] = resultats[(f"{AUTORITE}/token", "authorization_code")]
+    jetons = {
+        "access_token": "acces-initial", "refresh_token": "renouvellement-initial",
+        "expires_in": 3600, "scope": "User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite",
+    }
+    resultats[(f"{AUTORITE_ORGANISATION}/token", "authorization_code")] = (200, jetons)
+    resultats[(f"{AUTORITE_ORGANISATION}/token", "refresh_token")] = (200, {
+        **jetons, "access_token": "acces-renouvele",
+    })
+
+    reponse = await client.post(
+        f"{BASE}/connect", json={"client_id": CLIENT_ID, "tenant_id": TENANT_ID.upper()},
+        headers=JETON_SESSION,
+    )
+    assert reponse.status_code == 200
+    flux = reponse.json()
+    retour = await client.post(f"{BASE}/callback", data={"state": flux["state"], "code": "code-synthetique"})
+    assert retour.status_code == 200, retour.text
+    assert flux["auth_url"].partition("?")[0] == f"{AUTORITE_ORGANISATION}/authorize"
+    assert (await suivre(client, flux["state"])).json()["status"] == "connected"
+
+    async with sessions() as session:
+        compte = (await session.execute(select(EmailAccount))).scalar_one()
+        compte_id = compte.id
+        compte.token_expiry = (datetime.now(UTC) - timedelta(seconds=1)).replace(tzinfo=None)
+        await session.commit()
+
+    verification = await client.post(f"{BASE}/accounts/{compte_id}/check", headers=JETON_SESSION)
+    assert verification.status_code == 200, verification.text
+    reconnexion = await client.post(f"{BASE}/accounts/{compte_id}/reconnect", headers=JETON_SESSION)
+    assert reconnexion.status_code == 200
+    assert reconnexion.json()["auth_url"].partition("?")[0] == f"{AUTORITE_ORGANISATION}/authorize"
+    assert [formulaire["grant_type"][0] for formulaire in appels] == ["authorization_code", "refresh_token"]
 
 
 @pytest.mark.asyncio
@@ -175,6 +227,78 @@ async def test_refus_remonte_au_bon_parcours(api_locale, microsoft, description,
     assert statut["status"] == "failed"
     assert fragment in statut["message"]
     assert (await suivre(client, second["state"])).json() == {"status": "pending"}
+    assert microsoft[1] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("code", "raison", "action"), [
+    (50194, "réservée à une seule organisation", "Renseigne l’identifiant d’organisation"),
+    (65004, "consentement Microsoft a été refusé", "Relance la connexion"),
+    (90002, "Microsoft ne trouve pas cette organisation", "Vérifie l’identifiant d’organisation"),
+])
+async def test_diagnostic_microsoft_sans_donnees_de_connexion(api_locale, microsoft, caplog, code, raison, action):
+    client, _ = api_locale
+    flux = await ouvrir(client)
+    donnees_privees = ("jeton-diagnostic-fictif", "secret-diagnostic-fictif", REDIRECT)
+    retour = await client.post(f"{BASE}/callback", data={
+        "state": flux["state"],
+        "code": donnees_privees[0],
+        "error": "access_denied",
+        "error_description": f"AADSTS{code}: Motif technique. " + " ".join(donnees_privees),
+    })
+    statut = await suivre(client, flux["state"])
+    assert statut.json()["status"] == "failed"
+    for sortie in (retour.text, statut.json()["message"]):
+        assert f"AADSTS{code}" in sortie
+        assert raison in sortie
+        assert action in sortie
+    for valeur in (*donnees_privees, flux["state"]):
+        assert all(valeur not in sortie for sortie in (retour.text, statut.text, caplog.text))
+    assert microsoft[1] == []
+
+
+@pytest.mark.asyncio
+async def test_diagnostic_microsoft_apres_refus_d_echange(api_locale, microsoft, caplog):
+    client, _ = api_locale
+    _, _, resultats = microsoft
+    resultats["authorization_code"] = (400, {
+        "error": "invalid_request",
+        "error_codes": [50194],
+        "error_description": f"Raison distante, client_secret=faux-secret-echange redirect_uri={REDIRECT}",
+    })
+    flux = await ouvrir(client)
+    retour = await client.post(f"{BASE}/callback", data={"state": flux["state"], "code": "faux-code-echange"})
+    assert retour.status_code == 400
+    statut = await suivre(client, flux["state"])
+    assert "AADSTS50194" in statut.json()["message"]
+    for sortie in (retour.text, statut.text, caplog.text):
+        assert all(valeur not in sortie for valeur in (REDIRECT, "faux-secret-echange", "faux-code-echange"))
+
+
+@pytest.mark.asyncio
+async def test_retour_microsoft_invalide_garde_les_donnees_privees_en_mode_debug(api_locale, monkeypatch, caplog):
+    client, _ = api_locale
+    monkeypatch.setattr(settings, "debug", True)
+    retour = await client.post(f"{BASE}/callback", data={
+        "state": "x" * 129,
+        "code": "code-invalide-fictif",
+        "error_description": f"secret-invalide-fictif {REDIRECT}" + " " * 8192,
+    })
+    assert retour.status_code == 422
+    for sortie in (retour.text, caplog.text):
+        assert all(valeur not in sortie for valeur in (REDIRECT, "code-invalide-fictif", "secret-invalide-fictif"))
+
+
+@pytest.mark.asyncio
+async def test_organisation_introuvable_avant_ouverture_du_navigateur(api_locale, microsoft):
+    client, _ = api_locale
+    microsoft[2]["decouverte"] = (400, {"error": "invalid_tenant", "error_codes": [90002]})
+    reponse = await client.post(
+        f"{BASE}/connect", json={"client_id": CLIENT_ID, "tenant_id": TENANT_ID}, headers=JETON_SESSION,
+    )
+    assert reponse.status_code == 400
+    assert "AADSTS90002" in reponse.json()["message"]
+    assert "auth_url" not in reponse.json()
     assert microsoft[1] == []
 
 

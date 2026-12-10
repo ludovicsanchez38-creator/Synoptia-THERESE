@@ -12,6 +12,7 @@ import { useHealthCheck } from './hooks/useHealthCheck';
 import { useAvisReglagesBot } from './hooks/useAvisReglagesBot';
 import { useRappelCourrier } from './hooks/useRappelCourrier';
 import { useFontSize, useAccessibilityStore } from './stores/accessibilityStore';
+import { usePanelStore } from './stores/panelStore';
 import { prefersReducedMotion, onReducedMotionChange } from './lib/accessibility';
 import * as api from './services/api';
 import { AuthentificationNavigateurImpossible } from './services/api/core';
@@ -51,6 +52,7 @@ function ApplicationBootstrap() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [checkingOnboarding, setCheckingOnboarding] = useState(true);
   const lienEvitement = useRef<HTMLAnchorElement>(null);
+  const focusAccueilApresConfiguration = useRef(false);
   // B-517 : un cloisonnement de profil impossible bloque le démarrage.
   const [erreurDeCloisonnement, setErreurDeCloisonnement] = useState<string | null>(null);
   const [erreurDAuthentification, setErreurDAuthentification] = useState<string | null>(null);
@@ -227,6 +229,7 @@ function ApplicationBootstrap() {
   }, [checkingOnboarding]);
 
   function handleOnboardingComplete() {
+    focusAccueilApresConfiguration.current = true;
     setShowOnboarding(false);
     localStorage.setItem('therese-onboarding-done', 'true');
     // B-214 : le canevas d'accueil est monté À CÔTÉ de l'assistant, pas à sa
@@ -236,6 +239,14 @@ function ApplicationBootstrap() {
     // profil d'avant — vide — jusqu'au prochain rechargement de la fenêtre.
     window.dispatchEvent(new CustomEvent('therese:profile-updated'));
   }
+
+  useEffect(() => {
+    if (showOnboarding || !focusAccueilApresConfiguration.current) return;
+    focusAccueilApresConfiguration.current = false;
+    // Le dialogue des réglages reçoit son propre focus si la personne l'a ouvert.
+    if (usePanelStore.getState().showSettings) return;
+    document.querySelector<HTMLElement>('#main-content h1')?.focus({ preventScroll: true });
+  }, [showOnboarding]);
 
   // Fallback de chargement pour les composants lazy
   const lazyFallback = <EcranDeChargement />;
