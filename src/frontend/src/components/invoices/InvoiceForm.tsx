@@ -637,7 +637,11 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
         onSave(updatedInvoice);
       } catch (error) {
         console.error('Failed to mark paid:', error);
-        addNotification({ type: 'error', title: 'Erreur', message: estAvoir ? 'Impossible de marquer comme remboursé' : 'Impossible de marquer comme payée' });
+        addNotification({
+          type: 'error',
+          title: estAvoir ? 'Impossible de marquer comme remboursé' : 'Impossible de marquer comme payée',
+          message: error instanceof Error ? error.message : undefined,
+        });
       }
     });
   }

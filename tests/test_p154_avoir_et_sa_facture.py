@@ -112,3 +112,56 @@ async def test_la_piece_d_origine_d_un_avoir_est_une_facture(client: AsyncClient
     assert avoir["http"] == 400, avoir
     inconnue = await _piece(client, "avoir", converted_from_id="facture-fantome")
     assert inconnue["http"] == 400, inconnue
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["statut", "lignes_et_statut", "remboursement"])
+async def test_un_avoir_superieur_a_sa_facture_reste_en_brouillon(client: AsyncClient, action: str):
+    facture = await _piece(client, "facture")
+    emis = await client.put(f"/api/invoices/{facture['id']}", json={"status": "sent"})
+    assert emis.status_code == 200, emis.text
+    lignes_excessives = [{**LIGNES[0], "unit_price_ht": 900.01}]
+    avoir = await _piece(
+        client, "avoir", converted_from_id=facture["id"],
+        **({"lines": lignes_excessives} if action != "lignes_et_statut" else {}),
+    )
+    assert avoir["http"] == 200, avoir
+    url = f"/api/invoices/{avoir['id']}"
+
+    if action == "remboursement":
+        reponse = await client.patch(f"{url}/mark-paid", json={})
+    else:
+        reponse = await client.put(url, json={
+            "status": "sent",
+            **({"lines": lignes_excessives} if action == "lignes_et_statut" else {}),
+        })
+
+    assert reponse.status_code == 409, reponse.text
+    assert "dépasse le montant" in reponse.json()["message"]
+    relu = (await client.get(url)).json()
+    assert relu["status"] == "draft"
+    assert relu["invoice_number"] == avoir["invoice_number"]
+    assert relu["total_ttc"] == avoir["total_ttc"]
+
+    corrige = await client.put(url, json={"status": "sent", "lines": LIGNES})
+    assert corrige.status_code == 200, corrige.text
+    assert corrige.json()["total_ttc"] == emis.json()["total_ttc"]
+    assert corrige.json()["invoice_number"].startswith("FACT-")
+
+
+@pytest.mark.asyncio
+async def test_un_avoir_dans_une_autre_devise_reste_en_brouillon(client: AsyncClient):
+    facture = await _piece(client, "facture", currency="CHF")
+    emis = await client.put(f"/api/invoices/{facture['id']}", json={"status": "sent"})
+    assert emis.status_code == 200, emis.text
+    avoir = await _piece(client, "avoir", converted_from_id=facture["id"])
+    assert avoir["http"] == 200, avoir
+    url = f"/api/invoices/{avoir['id']}"
+
+    reponse = await client.put(url, json={"status": "sent"})
+    assert reponse.status_code == 409, reponse.text
+    assert "même devise" in reponse.json()["message"]
+
+    corrige = await client.put(url, json={"status": "sent", "currency": "CHF"})
+    assert corrige.status_code == 200, corrige.text
+    assert corrige.json()["invoice_number"].startswith("FACT-")
