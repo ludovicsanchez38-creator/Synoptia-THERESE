@@ -32,3 +32,40 @@ async def test_demande_locale_inconnue_ne_part_pas_au_modele(client):
             "message": "Rédige un texte", "locale_seulement": True,
         })
     assert reponse.status_code == 422
+
+
+async def test_briefing_recurrent_ne_devient_pas_un_rendez_vous_unique(client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.services import llm
+    from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
+    from tests.test_chat_tool_confirmation import _parse_chunks
+
+    service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+
+    async def rendez_vous_unique(*args, **kwargs):
+        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+            id="rdv", name="create_calendar_event", arguments={
+                "summary": "Briefing", "start": "2026-12-11T08:00:00", "end": "2026-12-11T08:15:00",
+                "description": "Récurrence souhaitée : tous les matins à 8 h.",
+            },
+        ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(service, "stream_response_with_tools", rendez_vous_unique)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+
+    reponse = await client.post("/api/chat/send", json={
+        "message": "Programme ce briefing tous les matins à 8 heures.",
+        "stream": True, "include_memory": False,
+    })
+    assert reponse.status_code == 200
+    evenements = _parse_chunks(reponse.text.splitlines())
+    assert [e["tool_name"] for e in evenements if e["type"] == "confirmation_required"] == []
+    assert [e["type"] for e in evenements] == ["text", "done"]
+    assert "générer ce briefing automatiquement" in evenements[0]["content"]

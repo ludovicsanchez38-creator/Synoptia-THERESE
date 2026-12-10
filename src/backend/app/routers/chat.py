@@ -83,7 +83,12 @@ from app.services.notes_du_logiciel import (
 from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
-from app.services.premiers_gestes import REPONSE_RAPPEL, demande_de_rappel_horaire
+from app.services.premiers_gestes import (
+    REPONSE_BRIEFING_RECURRENCE,
+    REPONSE_RAPPEL,
+    demande_de_briefing_recurrent,
+    demande_de_rappel_horaire,
+)
 from app.services.provenance_documents import (
     AVIS_HISTORIQUE,
     copier_messages_differes,
@@ -2161,6 +2166,8 @@ async def send_message(
     if not (dossier or request.rfc_source_ids or request.file_paths or request.skill_id or reprise):
         if demande_de_rappel_horaire(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
+        if demande_de_briefing_recurrent(request.message):
+            return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream)
         demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
         # 0.90.2 : « Bureau » ou « Documents » en réponse à « Où veux-tu créer
         # ce dossier ? » reprend la demande, avec le nom déjà donné.

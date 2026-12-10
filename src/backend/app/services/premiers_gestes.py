@@ -18,3 +18,21 @@ REPONSE_RAPPEL = (
 
 def demande_de_rappel_horaire(message: str) -> bool:
     return _RAPPEL_HORAIRE.fullmatch(message.strip()) is not None
+
+
+_BRIEFING_RECURRENCE = re.compile(
+    r"^(?:(?:peux[- ]tu|tu peux)\s+)?(?:programm\w*|planifi\w*|automatis\w*)"
+    r"\s+(?:ce|mon|un|le)\s+briefing\s+"
+    r"(?:tous les (?:matins|soirs|jours)|chaque (?:matin|soir|jour|semaine)|"
+    r"quotidiennement|hebdomadairement)\b[^.!?\n]*[.!?]?$",
+    re.IGNORECASE,
+)
+
+REPONSE_BRIEFING_RECURRENCE = (
+    "Je ne peux pas générer ce briefing automatiquement à intervalles réguliers. "
+    "Tu peux me le demander quand tu en as besoin."
+)
+
+
+def demande_de_briefing_recurrent(message: str) -> bool:
+    return _BRIEFING_RECURRENCE.fullmatch(message.strip()) is not None
