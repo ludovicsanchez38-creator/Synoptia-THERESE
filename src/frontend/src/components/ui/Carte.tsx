@@ -40,9 +40,10 @@ export interface CarteTeteProps {
   meta?: string;
   actions?: ReactNode;
   className?: string;
+  classeTexte?: string;
 }
 
-export function CarteTete({ icone, titre, niveau = 'h2', idTitre, meta, actions, className }: CarteTeteProps) {
+export function CarteTete({ icone, titre, niveau = 'h2', idTitre, meta, actions, className, classeTexte }: CarteTeteProps) {
   const Titre = niveau;
   return (
     // Lot 2 : `flex-wrap`, et sous 840 px les actions prennent une ligne
@@ -56,7 +57,7 @@ export function CarteTete({ icone, titre, niveau = 'h2', idTitre, meta, actions,
           {icone}
         </span>
       )}
-      <div className="min-w-0 flex-1">
+      <div className={cn('min-w-0 flex-1', classeTexte)}>
         <Titre id={idTitre}>{titre}</Titre>
         {meta ? <p className="text-xs font-medium text-text-muted">{meta}</p> : null}
       </div>

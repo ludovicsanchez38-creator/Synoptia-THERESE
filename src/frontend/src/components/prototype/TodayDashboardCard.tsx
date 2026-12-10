@@ -199,6 +199,7 @@ export function TodayDashboardCard({
         icone={<Sparkles className="h-[18px] w-[18px]" />}
         titre={titre}
         meta={meta}
+        classeTexte="flex-[1_1_min(17rem,calc(100%-2.75rem))]"
         actions={
           <>
             {!modulesMasques.includes('calendar') && (
