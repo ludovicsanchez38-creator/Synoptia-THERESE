@@ -910,7 +910,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         stream: true,
         ...(envoyerLocalement && { locale_seulement: true }),
         ...(!dossier && pendingSkillId && { skill_id: pendingSkillId }),
-        ...(dossier && { dossier_apercu_id: dossier.id, dossier_confirme: true, disable_tools: true }),
+        ...(dossier && { dossier_apercu_id: dossier.id, dossier_confirme: true }),
         ...(filePaths && { file_paths: filePaths }),
         // Finding 1-2 (30/08) : le compte / l'agenda de l'écran. Sans eux
         // le backend refuse s'il y en a plusieurs, plutôt que de parler au

@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -446,6 +447,93 @@ async def test_transport_du_dossier_garde_le_modele_approuve(
     assert replis == []
     assert transports == [(config.provider, config.model, config.base_url)]
     assert not appel_outil.called
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande_lite", "format", "contenu"), [
+    (
+        "Crée un PDF d’une page qui sépare ce qui est décidé et ce qui reste à faire "
+        "pour le marché de Noël, avec la note d’où vient chaque ligne.",
+        "pdf",
+        "## Décidé\n- Diamètre nominal de 50 mm (bureau/rapport.txt).\n"
+        "## À faire\n- Vérifier la pression (terrain/rapport.txt).",
+    ),
+    (
+        "Je veux préparer ma réunion avec un petit outil de suivi. À partir des trois notes du dossier, "
+        "crée un classeur Excel : une ligne par point, avec les colonnes Point, Statut "
+        "(décision confirmée, proposition ou information manquante), Qui et Source. "
+        "Mets des filtres sur les colonnes pour que je puisse trier par statut.",
+        "xlsx",
+        "| Point | Statut | Qui | Source |\n|---|---|---|---|\n"
+        "| Diamètre nominal de 50 mm | décision confirmée | | bureau/rapport.txt |",
+    ),
+])
+async def test_analyser_puis_creer_sans_redemander_le_document(
+    client, conversation, monkeypatch, tmp_path, demande_lite, format, contenu,
+):
+    from app.services import llm
+    from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
+    from app.services.skills import registry
+    from app.services.skills.pdf_generator import PdfSkill
+    from app.services.skills.xlsx_generator import XlsxSkill
+
+    sorties = tmp_path / "sorties"
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=sorties))
+    registre = registry.SkillsRegistry()
+    registre.register(PdfSkill(registre.output_dir))
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+
+    outils_recus = []
+
+    async def flux(contexte, outils):
+        assert contexte.messages[-1].content == demande_lite
+        assert RAPPORT_BUREAU in contexte.system_prompt
+        outils_recus.append([o["function"]["name"] for o in outils or []])
+        if "generate_document" in outils_recus[-1]:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="document", name="generate_document",
+                arguments={"format": format, "title": "Marché de Noël", "content": contenu},
+            ))
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="imprevu", name="read_emails", arguments={},
+            ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(contexte, texte, appels, resultats, outils, **kwargs):
+        yield StreamEvent(type="text", content="Tu peux confirmer la création du document.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=demande_lite, disable_tools=False,
+        dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert envoi.status_code == 200
+    assert outils_recus == [["generate_document"]]
+    cartes = [
+        evenement["confirmation"] for ligne in envoi.text.splitlines() if ligne.startswith("data: ")
+        if (evenement := json.loads(ligne[6:]))["type"] == "confirmation_required"
+    ]
+    assert [carte["tool_name"] for carte in cartes] == ["generate_document"]
+    assert list(registre.output_dir.iterdir()) == []
+
+    confirmation = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cartes[0]["confirmation_id"], "approved": True,
+        "conversation_id": conversation,
+    })
+    assert confirmation.status_code == 200
+    fiche = confirmation.json()
+    assert fiche["status"] == "executed"
+    [document] = fiche["skill_files"]
+    fichier = registre.output_dir / document["file_name"]
+    assert document["format"] == format
+    assert fichier.read_bytes().startswith(b"%PDF-" if format == "pdf" else b"PK")
 
 
 @pytest.mark.asyncio

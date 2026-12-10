@@ -141,6 +141,7 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
       dossier_confirme: true,
       message: 'Résume les mesures du dossier.',
     });
+    expect(api.streamMessage.mock.calls[0][0].disable_tools).not.toBe(true);
     await waitFor(() => {
       const reponse = useChatStore.getState().currentConversation()?.messages.at(-1);
       expect(reponse?.referencesDossier).toEqual(['atelier/mesures.txt']);

@@ -134,6 +134,7 @@ from app.services.web_search import (
     web_tools,
 )
 from app.services.workspace_tools import (
+    GENERATE_DOCUMENT_TOOL,
     WORKSPACE_TOOL_NAMES,
     WORKSPACE_TOOLS,
     execute_workspace_tool,
@@ -2080,7 +2081,6 @@ async def send_message(
         except dossier_projet.AccordDossierInvalide as exc:
             raise HTTPException(409, "Cet aperçu n’est plus valable. Refais l’aperçu du dossier.") from exc
         request.include_memory = False
-        request.disable_tools = True
 
     reprise = None
     if request.resume_message_id:
@@ -2338,7 +2338,7 @@ async def send_message(
             scope=_perim_cmd, scope_id=_perim_cmd_id,
             conversation_id=conversation.id,
         )
-    elif not (request.disable_tools or request.skill_id or request.file_paths or request.rfc_source_ids):
+    elif not (dossier or request.disable_tools or request.skill_id or request.file_paths or request.rfc_source_ids):
         command_outcome = _preparer_tableur_local(
             request.message, conversation.id, history_messages[-1] if history_messages else None,
         )
@@ -3765,6 +3765,10 @@ async def _do_stream_response(
     if disable_tools:
         tools: list[dict] = []
         logger.info("Tools disabled for this request (RFC mini-chat)")
+    elif dossier:
+        # L’accord couvre le dossier pour ce modèle et ce tour. Il ne couvre
+        # ni un connecteur externe, ni la lecture d'autres fichiers.
+        tools = [GENERATE_DOCUMENT_TOOL]
     else:
         # Check if web search is enabled
         from app.models.entities import Preference
@@ -3945,7 +3949,7 @@ async def _do_stream_response(
                 avis_tour.append(event.content)
                 yield f"data: {json.dumps({'type': 'notice', 'content': event.content, 'conversation_id': conversation_id}, ensure_ascii=False)}\n\n"
 
-            elif event.type == "tool_call" and event.tool_call and dossier is None:
+            elif event.type == "tool_call" and event.tool_call and (dossier is None or tools):
                 tool_calls_collected.append(event.tool_call)
                 if event.assistant_content_brut is not None:
                     assistant_brut_collected = event.assistant_content_brut
