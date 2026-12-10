@@ -1039,6 +1039,8 @@ export function ConversationCanvasPrototype() {
   // à leur fermeture.
   // Audit bêta 27/10 (A2-34) : la fin de la mise en route règle aussi la clé
   // IA ; elle émet `therese:profile-updated`, qu'on écoute pour relire l'état.
+  // Le volet Mail actualise les comptes après une connexion ou une déconnexion.
+  const nombreDeComptesMail = useEmailStore((state) => state.accounts.length);
   const parametresOuverts = usePanelStore((state) => state.showSettings);
   useEffect(() => {
     if (parametresOuverts) return;
@@ -1054,7 +1056,7 @@ export function ConversationCanvasPrototype() {
       annule = true;
       window.removeEventListener('therese:profile-updated', relire);
     };
-  }, [parametresOuverts]);
+  }, [parametresOuverts, nombreDeComptesMail]);
   const { resource: contactsResource, refresh: refreshContacts } = useContactsResource();
   const [scenario, setScenario] = useState<Scenario>(initialScenario);
   // 0.90, lot 1 : UN état des surfaces (colonne, droite, agrandi) à la place
