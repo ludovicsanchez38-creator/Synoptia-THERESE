@@ -2,7 +2,7 @@
   "bundle": {
     "linux": {
       "deb": {
-        "depends": ["libasound2t64 | libasound2"]
+        "depends": ["libasound2t64 | libasound2", "tzdata"]
       }
     },
     "resources": {

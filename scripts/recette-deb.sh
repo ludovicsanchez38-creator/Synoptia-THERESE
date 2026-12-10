@@ -9,8 +9,9 @@
 # Le paquet est EXTRAIT (dpkg-deb -x), pas installé : aucun droit administrateur,
 # même arborescence que /usr/lib, rendue non inscriptible (chmod -R a-w) pour
 # reproduire le bundle en lecture seule qu'installe dpkg.
-# Étapes : 1. la dépendance ALSA est déclarée et les dossiers témoins docx/parts, pptx/oxml, pptx/shapes sont dans
-# le paquet ; 2. le moteur démarre depuis l'arborescence en lecture seule et
+# Étapes : 1. les dépendances ALSA et tzdata sont déclarées et les dossiers
+# témoins docx/parts, pptx/oxml, pptx/shapes sont dans le paquet ; 2. le moteur
+# démarre depuis l'arborescence en lecture seule et
 # annonce la bonne version ; 3. il génère un DOCX avec pied de page (le chemin
 # de B-948). B-949 (LD_LIBRARY_PATH prêté aux outils du poste) reste couvert
 # par tests/test_b949_environnement_sous_processus.py, pas par cette recette.
@@ -44,6 +45,11 @@ if [[ ", $depends," == *", libasound2t64 | libasound2,"* ]]; then
   ok "ALSA déclaré pour les distributions actuelles et Ubuntu 22.04"
 else
   ko "le paquet ne déclare pas les deux noms de la dépendance ALSA (j-integration-004)"
+fi
+if [[ ", $depends," == *", tzdata,"* ]]; then
+  ok "données de fuseau horaire déclarées (tzdata)"
+else
+  ko "le paquet ne déclare pas la dépendance tzdata (j-integration-005)"
 fi
 
 contenu="$(dpkg-deb -c "$DEB")"
