@@ -37,6 +37,7 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
   const erreurRef = useRef<HTMLParagraphElement>(null);
   const attendreRef = useRef<HTMLParagraphElement>(null);
   const terminerRef = useRef<HTMLButtonElement>(null);
+  const sansOrganisationCiblee = flux?.auth_url.includes('/common/oauth2/');
 
   useEffect(() => {
     if (erreur) erreurRef.current?.focus();
@@ -154,9 +155,19 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
           <p ref={attendreRef} role="status" tabIndex={-1} className="text-sm text-text">
             Termine l’autorisation dans ton navigateur, puis reviens ici.
           </p>
-          <Button variant="secondary" onClick={() => void ouvrirNavigateur(flux.auth_url)}>
-            Rouvrir la page Microsoft
-          </Button>
+          {sansOrganisationCiblee && (
+            <p className="text-sm text-text-muted">
+              Si Microsoft affiche AADSTS50194 dans le navigateur, utilise « Modifier les identifiants » pour ajouter l’identifiant d’organisation.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => void ouvrirNavigateur(flux.auth_url)}>
+              Rouvrir la page Microsoft
+            </Button>
+            {sansOrganisationCiblee && (
+              <Button variant="ghost" onClick={() => setFlux(null)}>Modifier les identifiants</Button>
+            )}
+          </div>
         </div>
       ) : (
         <>
