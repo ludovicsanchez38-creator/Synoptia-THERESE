@@ -61,7 +61,7 @@ class Settings(BaseSettings):
 
     # Voix locale souveraine (STT/TTS) - OPTIONNELLE (groupe pip 'voice-local')
     voice_local_enabled: bool = False
-    voice_local_whisper_model: str = "base"  # tiny | base | small
+    voice_local_whisper_model: str = "turbo"  # tiny | base | small | turbo | parakeet
 
     def model_post_init(self, __context: Any) -> None:
         """Initialize paths after settings are loaded."""

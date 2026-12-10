@@ -52,7 +52,8 @@ export interface VoiceLocalStatus {
   install_hint?: string;
   tts_available: boolean;
   ready: boolean;
-  whisper_models: Record<string, { size_mb: number; ram_mb: number; label: string }>;
+  whisper_models: Record<string, { size_mb: number; ram_mb?: number; label: string; seconds?: string; wer_pct?: string }>;
+  models_available?: Record<string, boolean>;
   default_whisper_model: string;
   active_whisper_model: string | null;
   models_downloaded: Record<string, boolean>;
@@ -67,6 +68,13 @@ export async function getVoiceLocalStatus(signal?: AbortSignal): Promise<VoiceLo
     throw new ApiError(response.status, response.statusText);
   }
   return response.json() as Promise<VoiceLocalStatus>;
+}
+
+export async function getVoiceContactNames(signal: AbortSignal): Promise<string[]> {
+  const response = await apiFetch(`${API_BASE}/api/voice/local/contact-names`, { signal });
+  if (!response.ok) throw new ApiError(response.status, response.statusText);
+  const { noms } = (await response.json()) as { noms: string[] };
+  return noms;
 }
 
 export async function setupVoiceLocal(model?: string): Promise<void> {

@@ -516,7 +516,23 @@ def render(rows, fingerprint, attribution_sources=(), root=ROOT):
              'La présence dans ce document ne signifie pas que le composant est embarqué.',
              'Les notices des roues natives sélectionnées complètent celles des sources.',
              'Code THÉRÈSE : https://github.com/ludovicsanchez38-creator/Synoptia-THERESE (tag de la version installée).',
-             'Les modèles de voix téléchargés séparément ne sont pas couverts par les verrous.', '']
+             'Les modèles de voix téléchargés séparément ne sont pas couverts par les verrous.',
+             '',
+             'Attributions des modèles de dictée téléchargés par THÉRÈSE',
+             'Whisper large-v3-turbo, OpenAI, licence MIT.',
+             'https://huggingface.co/openai/whisper-large-v3-turbo',
+             'Conversion CTranslate2, Mobius Labs, licence MIT.',
+             'https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo',
+             'Parakeet TDT 0.6B v3, NVIDIA, licence CC BY 4.0.',
+             'https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3',
+             'Conversion ONNX et quantification int8 par Ilya Stupakov, licence CC BY 4.0.',
+             'https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/tree/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce',
+             'https://creativecommons.org/licenses/by/4.0/',
+             'Silero VAD 6.3, Silero Team, licence MIT.',
+             'https://github.com/snakers4/silero-vad/blob/v6.3/LICENSE',
+             'Conversion ONNX par Ilya Stupakov, licence MIT.',
+             'https://huggingface.co/istupakov/silero-vad-onnx/tree/97001b57f56c1d04527594beeeafa6f5f21466dc',
+             '']
     if missing:
         parts += ['Attributions à compléter : ' + ', '.join(missing), '']
     texts = {}
