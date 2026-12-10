@@ -131,6 +131,7 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
   it('envoie une seule fois après confirmation, même avec un modèle local', async () => {
     const { dialogue } = await afficherApercu();
 
+    expect(within(dialogue).getByText(/les fiches mémoire restent de côté pour cet envoi/i)).toBeVisible();
     expect(api.streamMessage).not.toHaveBeenCalled();
     fireEvent.click(within(dialogue).getByRole('button', { name: 'Confirmer et envoyer' }));
 
