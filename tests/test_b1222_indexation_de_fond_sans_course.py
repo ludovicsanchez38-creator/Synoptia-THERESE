@@ -5,6 +5,7 @@ réécrits dans Qdrant APRÈS la réponse 200. Test de la revue adverse du diff.
 import asyncio
 import time
 
+import httpx
 import pytest
 
 
@@ -208,17 +209,29 @@ async def test_une_interruption_pendant_l_attente_ne_laisse_pas_une_purge_a_moit
 
 
 @pytest.mark.asyncio
-async def test_la_purge_n_attend_que_la_fiche_en_vol(client, monkeypatch):
+async def test_la_purge_n_attend_que_la_fiche_en_vol(db_session, monkeypatch):
     """B-1255 : rien ne prouvait l'arrêt ENTRE deux fiches (B-1234). Depuis
     B-1249, l'attente précède les suppressions : sans la demande d'arrêt, la
     purge attendait l'indexation du carnet entier, un vecteur par fiche."""
     import app.services.qdrant as mq
+    from app.main import app
+    from app.routers import memory
 
-    def ecrire_dans_le_fil(entity_id):
-        time.sleep(1.0)
+    indexation_demarree = asyncio.Event()
+    terminer_la_fiche = asyncio.Event()
+    arret_demande = asyncio.Event()
+    fiches_tentees = []
+
+    demander_l_arret = memory._ARRET_DES_INDEXATIONS.set
+
+    def signaler_l_arret():
+        demander_l_arret()
+        arret_demande.set()
 
     async def ajout(**kw):
-        await asyncio.to_thread(ecrire_dans_le_fil, kw.get("entity_id"))
+        fiches_tentees.append(kw["entity_id"])
+        indexation_demarree.set()
+        await terminer_la_fiche.wait()
         return "p"
 
     async def suppr(entity_id):
@@ -226,14 +239,26 @@ async def test_la_purge_n_attend_que_la_fiche_en_vol(client, monkeypatch):
 
     monkeypatch.setattr(mq._qdrant_service, "async_add_memory", ajout)
     monkeypatch.setattr(mq._qdrant_service, "async_delete_by_entity", suppr)
-    resp = await client.post("/api/memory/contacts/import", files={"file": ("c.vcf", _carnet(6), "text/vcard")})
-    assert resp.status_code == 200, resp.text
-    time.sleep(0.3)  # la première fiche est en vol dans son fil
-    debut = time.monotonic()
-    r = await client.delete("/api/data/all?confirm=true")
-    duree = time.monotonic() - debut
+    monkeypatch.setattr(memory._ARRET_DES_INDEXATIONS, "set", signaler_l_arret)
+    # L'ASGI et le test partagent la boucle des événements de synchronisation.
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/api/memory/contacts/import", files={"file": ("c.vcf", _carnet(6), "text/vcard")})
+        assert resp.status_code == 200, resp.text
+        try:
+            await asyncio.wait_for(indexation_demarree.wait(), timeout=5)
+        except TimeoutError:
+            terminer_la_fiche.set()
+            raise
+        purge = asyncio.create_task(client.delete("/api/data/all?confirm=true"))
+        try:
+            await asyncio.wait_for(arret_demande.wait(), timeout=5)
+            assert not purge.done(), "la purge a répondu avec une fiche encore en vol"
+        finally:
+            terminer_la_fiche.set()
+            r = await purge
+
     assert r.status_code == 200, r.text
-    assert duree < 3.5, f"la purge a attendu {duree:.1f} s : le carnet entier, pas la seule fiche en vol"
+    assert len(fiches_tentees) == 1, f"la purge a attendu {len(fiches_tentees)} fiches"
 
 
 @pytest.mark.asyncio
