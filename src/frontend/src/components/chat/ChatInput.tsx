@@ -1585,7 +1585,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
 
   return (
     // B-1437 : repère du bord haut du composeur, pour la carte de confirmation.
-    <div className="@container/composeur relative p-4" data-zone-composeur="">
+    <div className="@container/composeur relative p-4 [@media(max-height:560px)]:py-2" data-zone-composeur="">
       {/* Slash commands menu */}
       <SlashCommandsMenu
         isOpen={showSlashMenu}
@@ -1835,54 +1835,63 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         )}
       </AnimatePresence>
 
-      {/* F-12/F-14/F-15 : sélecteur de modèle actif (pill interactif) */}
-      {currentModel && !modelUnavailable && (
-        <div className="flex items-center px-2 mb-2">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-sm bg-accent-cyan/10 border border-accent-cyan/20 hover:border-accent-cyan/40 transition-all">
-            <Cpu className="w-3.5 h-3.5 text-accent-cyan-ink" />
-            {availableModels.length > 1 ? (
-              <SelecteurModele modeles={availableModels} modele={currentModel} fournisseur={currentProvider ?? undefined}
-                onChange={(modele) => void handleModelChange(modele)}
-                description={DECORATIONS[currentModel]?.badge === 'Préversion' ? 'chat-model-preview' : undefined} />
-            ) : (
-              <span className="text-xs font-medium text-text">{decorer([currentModel], currentProvider ?? undefined)[0].name}</span>
-            )}
-            {currentProvider && (
-              <span
-                className={`text-xs px-1.5 py-0.5 rounded-sm ${
-                  traitementLocal
-                    ? 'bg-[var(--color-success-tint)] text-success'
-                    : 'bg-[var(--color-warning-tint)] text-warning'
-                }`}
-                title={
-                  traitementLocal
-                    ? 'Modèle local (Ollama) : le traitement reste sur ta machine'
-                    : consentLabel
-                      ? `Le traitement part vers ${consentLabel}`
-                    : ollamaCloud
-                      ? 'Modèle Ollama Cloud : le traitement part chez ollama.com'
-                      : 'Modèle cloud : le traitement sort vers le fournisseur'
-                }
-              >
-                {traitementLocal ? 'local' : 'cloud'}
-              </span>
-            )}
-            {DECORATIONS[currentModel]?.badge === 'Préversion' && (
-              <span id="chat-model-preview" className="text-xs px-1.5 py-0.5 rounded-sm bg-[var(--color-warning-tint)] text-warning">
-                Préversion
-              </span>
-            )}
-            {texteEffort && (
-              <span
-                className="text-xs text-text-muted"
-                title={titreEffortPuce(texteEffort)}
-              >
-                {texteEffort}
-              </span>
-            )}
+      <div className="[@media(max-height:560px)]:mb-2 [@media(max-height:560px)]:flex [@media(max-height:560px)]:flex-wrap [@media(max-height:560px)]:items-center [@media(max-height:560px)]:gap-x-3 [@media(max-height:560px)]:gap-y-1">
+        {/* F-12/F-14/F-15 : sélecteur de modèle actif (pill interactif) */}
+        {currentModel && !modelUnavailable && (
+          <div className="mb-2 flex items-center px-2 [@media(max-height:560px)]:mb-0 [@media(max-height:560px)]:px-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-sm bg-accent-cyan/10 border border-accent-cyan/20 hover:border-accent-cyan/40 transition-all [@media(max-height:560px)]:py-1">
+              <Cpu className="w-3.5 h-3.5 text-accent-cyan-ink" />
+              {availableModels.length > 1 ? (
+                <SelecteurModele modeles={availableModels} modele={currentModel} fournisseur={currentProvider ?? undefined}
+                  onChange={(modele) => void handleModelChange(modele)}
+                  description={DECORATIONS[currentModel]?.badge === 'Préversion' ? 'chat-model-preview' : undefined} />
+              ) : (
+                <span className="text-xs font-medium text-text">{decorer([currentModel], currentProvider ?? undefined)[0].name}</span>
+              )}
+              {currentProvider && (
+                <span
+                  className={`text-xs px-1.5 py-0.5 rounded-sm ${
+                    traitementLocal
+                      ? 'bg-[var(--color-success-tint)] text-success'
+                      : 'bg-[var(--color-warning-tint)] text-warning'
+                  }`}
+                  title={
+                    traitementLocal
+                      ? 'Modèle local (Ollama) : le traitement reste sur ta machine'
+                      : consentLabel
+                        ? `Le traitement part vers ${consentLabel}`
+                      : ollamaCloud
+                        ? 'Modèle Ollama Cloud : le traitement part chez ollama.com'
+                        : 'Modèle cloud : le traitement sort vers le fournisseur'
+                  }
+                >
+                  {traitementLocal ? 'local' : 'cloud'}
+                </span>
+              )}
+              {DECORATIONS[currentModel]?.badge === 'Préversion' && (
+                <span id="chat-model-preview" className="text-xs px-1.5 py-0.5 rounded-sm bg-[var(--color-warning-tint)] text-warning">
+                  Préversion
+                </span>
+              )}
+              {texteEffort && (
+                <span
+                  className="text-xs text-text-muted"
+                  title={titreEffortPuce(texteEffort)}
+                >
+                  {texteEffort}
+                </span>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+        <label className="mb-2 flex items-center gap-2 text-sm text-text-muted [@media(max-height:560px)]:mb-0">
+          <input type="checkbox" checked={includeMemory} disabled={isStreaming} onChange={event => {
+            setIncludeMemory(event.target.checked);
+            if (!event.target.checked && pendingCloudConsent?.memoryOrigin) setPendingCloudConsent(null);
+          }} />
+          Utiliser les fiches mémoire
+        </label>
+      </div>
 
       {modelChangeError && (
         <div role="alert" className="mb-2 flex items-center gap-2 rounded-md border border-error/40 bg-[var(--color-error-tint)] px-3 py-2 text-xs text-error">
@@ -1895,14 +1904,6 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           )}
         </div>
       )}
-
-      <label className="mb-2 flex items-center gap-2 text-sm text-text-muted">
-        <input type="checkbox" checked={includeMemory} disabled={isStreaming} onChange={event => {
-          setIncludeMemory(event.target.checked);
-          if (!event.target.checked && pendingCloudConsent?.memoryOrigin) setPendingCloudConsent(null);
-        }} />
-        Utiliser les fiches mémoire
-      </label>
 
       {pendingCloudConsent && (
         <CloudConsentDialog
@@ -1919,7 +1920,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       <div
         ref={containerRef}
         className={cn(
-          'flex items-center gap-2 p-3 rounded-md',
+          'flex items-center gap-2 p-3 rounded-md [@media(max-height:560px)]:py-1.5',
           'bg-surface-elevated/80 backdrop-blur-sm border border-border',
           'focus-within:border-accent-cyan/50 focus-within:shadow-[0_0_20px_rgba(34,211,238,0.1)]',
           'hover:border-border/80 transition-all duration-200',
@@ -1968,9 +1969,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             className={cn(
               'w-full resize-none bg-transparent text-text placeholder:text-text-muted',
               'focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed',
-              'text-sm leading-6 py-1.5'
+              'text-sm leading-6 py-1.5 max-h-72 [@media(max-height:560px)]:max-h-[min(5rem,16vh)] [@media(max-height:560px)]:py-0.5'
             )}
-            style={{ maxHeight: `${24 * MAX_ROWS}px` }}
           />
         </div>
 
