@@ -2837,7 +2837,7 @@ export function ConversationCanvasPrototype() {
                   )}
                   {scenario === 'today' ? (
                   <div data-testid="accueil-entete" className="mb-7 grid grid-cols-[2rem_1fr] items-start gap-3">
-                    <CharacterPortrait index={0} className="mt-0.5 h-8 w-8 rounded-full" />
+                    <CharacterPortrait index={0} avatar className="mt-0.5 h-8 w-8" />
                     <div>
                       <h1 className="font-editorial text-text">Bonjour{displayName ? <>{' '}<em className="not-italic">{displayName}</em></> : null}.</h1>
                       <button
@@ -2858,7 +2858,7 @@ export function ConversationCanvasPrototype() {
                   ) : (
                   <>
                   <div className="mb-7 flex items-start gap-3">
-                    <CharacterPortrait index={0} className="mt-0.5 h-8 w-8 rounded-md border border-text shadow-[var(--shadow-card)]" />
+                    <CharacterPortrait index={0} avatar className="mt-0.5 h-8 w-8" />
                     <div>
                       <h1 className="text-text">Bonjour{displayName ? ` ${displayName}` : ''}.</h1>
                       <p className="mt-1 text-sm leading-6 text-text-muted">
@@ -2880,7 +2880,7 @@ export function ConversationCanvasPrototype() {
                   </div>
 
                   <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-text-muted">
-                    <CharacterPortrait index={0} className="h-5 w-5 rounded-sm border border-text" />
+                    <CharacterPortrait index={0} avatar className="h-5 w-5" />
                     THÉRÈSE
                     {/* « maintenant » était écrit en dur : il ne changeait
                         jamais et n'apprenait donc rien, tout en occupant une

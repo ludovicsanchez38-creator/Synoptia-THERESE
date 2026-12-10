@@ -16,19 +16,22 @@ const portraitPositions = [
 export function CharacterPortrait({
   index,
   className = 'h-10 w-10 rounded-md',
+  avatar = false,
 }: {
   index: number;
   className?: string;
+  avatar?: boolean;
 }) {
   const [x, y] = portraitPositions[index] ?? portraitPositions[0];
+  const portraitRapproche = index === 0 && avatar;
   return (
     <span
       aria-hidden="true"
-      className={`block shrink-0 overflow-hidden bg-text bg-no-repeat ${className}`}
+      className={`block shrink-0 overflow-hidden bg-text bg-no-repeat ${avatar ? 'rounded-full' : ''} ${className}`}
       style={{
         backgroundImage: "url('/prototype/therese-character-atlas-v1.png')",
-        backgroundPosition: `${x} ${y}`,
-        backgroundSize: '412% 206%',
+        backgroundPosition: portraitRapproche ? '4.35% 2.06%' : `${x} ${y}`,
+        backgroundSize: portraitRapproche ? '584% 292%' : '412% 206%',
       }}
     />
   );
