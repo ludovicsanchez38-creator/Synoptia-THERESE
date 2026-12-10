@@ -102,9 +102,10 @@ CREATE_PROJECT_TOOL = {
     "function": {
         "name": "create_project",
         "description": (
-            "Cree un projet dans la memoire de THERESE (ou le reutilise s'il existe deja). "
-            "Utilise cet outil UNE SEULE FOIS par projet mentionne. "
-            "Ne cree jamais de doublon : si un projet du meme nom existe deja, il est reutilise."
+            "Prépare la création d'un nouveau projet explicitement demandé. "
+            "Appelle cet outil une seule fois par projet à créer. "
+            "Les consignes d'un projet se rédigent dans la conversation. "
+            "La création ne peut ni modifier la fiche d'un projet existant ni y enregistrer des consignes."
         ),
         "parameters": {
             "type": "object",

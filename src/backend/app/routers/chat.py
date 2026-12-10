@@ -5189,6 +5189,22 @@ async def _executer_outils_et_continuer(
 
         if requires_confirmation(tc.name):
             arguments_appel = tc.arguments
+            if tc.name == "create_project" and session is not None and conversation_id:
+                fil = await session.get(Conversation, conversation_id)
+                projet = await session.get(Project, fil.project_id) if fil and fil.project_id else None
+                nom = arguments_appel.get("name")
+                if projet and isinstance(nom, str) and nom.strip().casefold() == projet.name.strip().casefold():
+                    avis_projet = "Ce projet est déjà rattaché à cette conversation. Sa fiche n’a pas été modifiée."
+                    demande = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                    if re.search(r"\bconsignes\b|\bmémoire du projet\b", demande, re.IGNORECASE):
+                        avis_projet += " Les consignes restent dans cette conversation."
+                    if len(allowed_calls) == 1 and not blocked_calls:
+                        chunk = StreamChunk(type="text", content=avis_projet, conversation_id=conversation_id)
+                        yield f"data: {chunk.model_dump_json()}\n\n"
+                        return
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=avis_projet, is_error=True))
+                    exec_records.append((tc.name, avis_projet, True))
+                    continue
             if tc.name == "create_contact":
                 # 0.90.2 (lot civilite, Hélène, défaut 3) : « Prénom : Monsieur ».
                 # Remise en ordre AVANT le doublon et la carte : la carte, la
