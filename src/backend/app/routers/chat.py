@@ -2168,6 +2168,10 @@ async def send_message(
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
         if demande_de_briefing_recurrent(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream)
+        if conversation.project_id is None and (inventaire := await dossiers_du_chat.inventaire_du_volet(
+            session, request.message, request.repertoire_ouvert,
+        )):
+            return await _reponse_premier_geste(session, user_message, inventaire, request.stream)
         demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
         # 0.90.2 : « Bureau » ou « Documents » en réponse à « Où veux-tu créer
         # ce dossier ? » reprend la demande, avec le nom déjà donné.
