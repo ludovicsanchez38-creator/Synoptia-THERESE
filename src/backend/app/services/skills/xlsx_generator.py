@@ -258,6 +258,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._recaler_les_parts_sous_le_total(wb, poses)
         self._formats_des_montants_et_des_dates(
             wb, poses, echeance_30_jours=params.metadata.get("_echeance_30_jours") is True,
+            dates_facturation=params.metadata.get("_dates_facturation"),
         )
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
@@ -1042,7 +1043,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     cellule.number_format = format_
 
     def _formats_des_montants_et_des_dates(
-        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool,
+        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool, dates_facturation: Any,
     ) -> None:
         """Montant au format monétaire, résultat de date affiché en date.
 
@@ -1066,7 +1067,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         continue
                     if cell.data_type == "f" or _est_nombre(cell.value):
                         cell.number_format = FORMAT_EUROS_CENTIMES
-        self._colonnes_de_dates_calculees(wb, poses, echeance_30_jours=echeance_30_jours)
+        self._colonnes_de_dates_calculees(
+            wb, poses, echeance_30_jours=echeance_30_jours, dates_facturation=dates_facturation,
+        )
         lignes_du_repli = {(p.feuille, p.ligne) for p in poses}
         # Une formule peut lire une autre formule (=D4+30 sur =B4+C4) : on
         # repasse tant qu'un format se découvre.
@@ -1088,7 +1091,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 break
 
     def _colonnes_de_dates_calculees(
-        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool,
+        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool, dates_facturation: Any,
     ) -> None:
         """Une colonne de dates calculées garde le format date, même vide.
 
@@ -1130,7 +1133,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 }
                 if delai_dans_entete or delai_dans_demande:
                     for cellule in cellules:
-                        _recaler_echeance_a_30_jours(cellule, titres, dates_facture, delai_dans_entete)
+                        _recaler_echeance_a_30_jours(
+                            cellule, titres, dates_facture, delai_dans_entete, dates_facturation,
+                        )
                 formules = [c for c in cellules if c.data_type == "f"]
                 if not formules or any(
                     not _calcul_de_date(ws, str(c.value), colonnes_de_dates) for c in formules
@@ -1479,6 +1484,10 @@ _ECHEANCE_A_RECALER = re.compile(
     rf"(?P<jours>{_REF})\s*\+\s*30)\s*$",
     re.IGNORECASE,
 )
+_ECHEANCE_SUR_DATE_FIXE = re.compile(
+    r"^=\s*DATE\(\s*\d{4}\s*,\s*\d{1,2}\s*,\s*\d{1,2}\s*\)\s*\+\s*30\s*$",
+    re.IGNORECASE,
+)
 _ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
 _TERME = rf"\s*[+-]\s*(?:\d+(?:\.\d+)?|{_REF})"
 _DATE_PLUS_DELAI = re.compile(rf"^=\s*({_REF})((?:{_TERME})*)\s*$", re.IGNORECASE)
@@ -1519,8 +1528,12 @@ def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:
 
 def _recaler_echeance_a_30_jours(
     cellule: Any, titres: dict[int, str], dates_facture: list[int], delai_dans_entete: bool,
+    dates_facturation: Any,
 ) -> None:
     if cellule.data_type != "f":
+        return
+    if _ECHEANCE_SUR_DATE_FIXE.fullmatch(cellule.value):
+        _recaler_echeance_sur_date_saisie(cellule, titres, dates_facture, dates_facturation)
         return
     formule = _ECHEANCE_A_RECALER.fullmatch(cellule.value)
     if formule is None:
@@ -1544,6 +1557,24 @@ def _recaler_echeance_a_30_jours(
     )
     if origine_incompatible and _est_date(date_facture.value):
         cellule.value = f"={date_facture.coordinate}+30"
+
+
+def _recaler_echeance_sur_date_saisie(
+    cellule: Any, titres: dict[int, str], dates_facture: list[int], dates_facturation: Any,
+) -> None:
+    """Une date de livraison sert de base si elle reprend la date donnée pour la mission."""
+    if not isinstance(dates_facturation, dict) or not dates_facturation:
+        return
+    colonnes_libelle = [colonne for colonne, titre in titres.items() if titre in _ENTETES_LIBELLE_FACTURE]
+    colonnes_date = dates_facture or [colonne for colonne, titre in titres.items() if titre == "date de livraison"]
+    if len(colonnes_libelle) != 1 or len(colonnes_date) != 1:
+        return
+    feuille, ligne = cellule.parent, cellule.row
+    libelle = _libelle_de_facturation(feuille.cell(ligne, colonnes_libelle[0]).value)
+    date_saisie = dates_facturation.get(libelle)
+    origine = feuille.cell(ligne, colonnes_date[0])
+    if _est_date(origine.value) and origine.value.strftime("%Y-%m-%d") == date_saisie:
+        cellule.value = f"={origine.coordinate}+30"
 
 
 def _calcul_de_date(ws: Any, formule: str, colonnes_de_dates: set[int]) -> bool:

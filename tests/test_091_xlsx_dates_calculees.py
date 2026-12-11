@@ -141,6 +141,32 @@ async def test_facture_a_30_jours_ne_calcule_pas_l_echeance_sur_un_montant(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("dates_saisies", [True, False], ids=["dates-saisies", "dates-non-verifiees"])
+async def test_facture_a_30_jours_utilise_les_dates_saisies_pour_chaque_mission(tmp_path, dates_saisies):
+    contenu = (
+        "| Mission | Date de livraison | Montant HT | TVA 20% | TTC | Échéance |\n"
+        "|:---|:---|:---|:---|:---|:---|\n"
+        "| Mission A | 2026-12-02 | 950,00 | =C2*0,20 | =C2+D2 | =DATE(2026;12;5)+30 |\n"
+        "| Mission B | 2026-12-04 | 1 900,00 | =C3*0,20 | =C3+D3 | =DATE(2026;12;5)+30 |\n"
+        "| **Total TTC** | **-** | **2 850,00** | **570,00** | **3 420,00** | **-** |"
+    )
+    dates = {"mission a": "2026-12-02", "mission b": "2026-12-04"} if dates_saisies else {}
+    resultat = await XlsxSkill(tmp_path).execute(SkillParams(
+        title="Facturation - Missions décembre 2026", content=contenu,
+        metadata={"_echeance_30_jours": True, "_dates_facturation": dates},
+    ))
+    classeur = load_workbook(resultat.file_path)
+    try:
+        for ligne, jour in ((4, 2), (5, 4)):
+            assert classeur.active[f"B{ligne}"].value == datetime(2026, 12, jour)
+            formule = f"=B{ligne}+30" if dates_saisies else "=DATE(2026,12,5)+30"
+            assert classeur.active[f"F{ligne}"].value == formule
+            assert classeur.active[f"F{ligne}"].number_format == "DD/MM/YYYY"
+    finally:
+        classeur.close()
+
+
+@pytest.mark.asyncio
 async def test_edate_sur_un_libelle_ne_livre_pas_un_classeur_faux(tmp_path):
     with pytest.raises(LivrableFaux) as erreur:
         await XlsxSkill(tmp_path).execute(SkillParams(
