@@ -224,15 +224,15 @@ READ_FILE_TOOL = {
             "Lit le CONTENU d'un fichier indexe, identifie par l'id rendu par "
             "search_files. Utilise-le apres search_files des que l'utilisateur "
             "demande ce qu'il y a DANS un fichier : sa structure, un resume, "
-            "une information precise. Un seul fichier par appel, et le contenu "
+            "une information precise. Si le fichier est nommé dans le fil mais "
+            "que son identifiant manque dans ce tour, recherche son nom exact "
+            "avec search_files avant de lire. Un seul fichier par appel, et le contenu "
             "est borne : ne demande pas cinq fichiers d'affilee. Un document "
             "long se lit par parties : 'pages' dit ce que tu as recu et 'suite' "
             "donne la valeur a repasser (page ou debut) pour lire la partie "
             "suivante ; pour une page precise d'un PDF, passe 'page'. Ne "
             "reponds jamais sur une page que tu n'as pas lue. Si l'outil "
-            "refuse, le fichier n'est pas consultable dans cette conversation - "
-            "dis-le et propose de rattacher la conversation au projet, "
-            "n'invente jamais son contenu."
+            "refuse, suis l'indication de son résultat. N'invente jamais d'identifiant ni de contenu."
         ),
         "parameters": {
             "type": "object",
@@ -1761,9 +1761,11 @@ async def execute_search_files(
 # devient un oracle qui révèle, cloison par cloison, le contenu des autres
 # projets. Introuvable et hors de portée se ressemblent exprès.
 _REFUS_LECTURE = (
-    "Ce fichier n'est pas consultable dans cette conversation. S'il appartient "
-    "à un projet, rattache la conversation à ce projet avec le sélecteur en "
-    "haut du chat, puis relance la recherche."
+    "La référence fournie n'a pas permis de lire un fichier dans cette conversation. "
+    "Si le fil donne son nom et que search_files est disponible, recherche ce nom exact "
+    "une fois, puis lis le fichier avec l'identifiant retrouvé. N'invente aucun extrait. "
+    "Si la recherche ne le trouve pas et qu'il appartient à un projet, propose de rattacher "
+    "la conversation à ce projet avec le sélecteur en haut du chat."
 )
 
 _REPRISE_ACCORD_DOCUMENTS = (

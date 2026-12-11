@@ -166,6 +166,77 @@ async def test_le_fil_retrouve_drac_meme_si_ollama_developpe_le_sigle(
 
 
 @pytest.mark.asyncio
+async def test_le_fil_recherche_de_nouveau_le_nom_si_la_reference_de_lecture_est_inconnue(
+    client, index, monkeypatch, tmp_path,
+):
+    monkeypatch.setattr(qdrant, "embed_texts", lambda textes: [[1.0] for _ in textes])
+    monkeypatch.setattr(indexation, "get_qdrant_service", lambda: index)
+    source = "La DRAC finance le diagnostic de conservation du patrimoine fictif. Dossier ZÉPHYR."
+    chemin = tmp_path / "veille-subventions.txt"
+    chemin.write_text(source, encoding="utf-8")
+    fichier = await files.index_payload(path=str(chemin))
+    premier = "trouve le fichier qui parle de DRAC"
+    reprise = "Quel est le nom de notre dossier dans ce fichier ? Ne modifie rien."
+    appels = []
+
+    def outil(nom, arguments):
+        appels.append((nom, arguments))
+        return {"tool_calls": [{"function": {"name": nom, "arguments": arguments}}]}
+
+    def repondre(requete):
+        if requete.url.path == "/api/show":
+            return httpx.Response(200, json={"model_info": {
+                "general.architecture": "qwen3", "qwen3.context_length": 65536,
+            }})
+        messages = json.loads(requete.content)["messages"]
+        dernier = messages[-1]
+        demande = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+        if dernier["role"] != "tool":
+            if demande == premier:
+                message = outil("search_files", {"query": "DRAC"})
+            else:
+                assert demande == reprise
+                message = outil("read_file", {"file_id": "00000000-0000-0000-0000-000000000000"})
+        elif demande == premier:
+            resultat = json.loads(dernier["content"])
+            assert resultat["documents"][0]["id"] == fichier.id
+            message = {"content": f"J’ai trouvé {chemin.name}."}
+        elif "ZÉPHYR" in dernier["content"]:
+            message = {"content": "Notre dossier s’appelle ZÉPHYR."}
+        else:
+            resultat = json.loads(dernier["content"])
+            if resultat.get("found") is True:
+                message = outil("read_file", {"file_id": resultat["documents"][0]["id"]})
+            elif "search_files" in resultat["message"]:
+                message = outil("search_files", {"query": chemin.name})
+            else:
+                message = {"content": "Ce fichier n’est pas consultable ici."}
+        return httpx.Response(200, json={"message": {"role": "assistant", **message}, "done": True})
+
+    config = LLMConfig(LLMProvider.OLLAMA, "qwen3:4b", base_url="http://127.0.0.1:9")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(repondre)) as transport:
+        service = LLMService(config)
+        service._provider = OllamaProvider(config, client=transport)
+        monkeypatch.setattr(chat, "get_llm_service", lambda: service)
+        conversation = (await client.post("/api/chat/conversations", json={"title": "Veille"})).json()
+        textes = []
+        for demande in (premier, reprise):
+            reponse = await client.post("/api/chat/send", json={
+                "message": demande, "conversation_id": conversation["id"],
+                "include_memory": False, "stream": True,
+            })
+            assert reponse.status_code == 200
+            evenements = [json.loads(ligne[6:]) for ligne in reponse.text.splitlines() if ligne.startswith("data: ")]
+            assert not any(e["type"] in {"confirmation_required", "error"} for e in evenements)
+            textes.append("".join(e["content"] for e in evenements if e["type"] == "text"))
+
+    assert textes == ["J’ai trouvé veille-subventions.txt.", "Notre dossier s’appelle ZÉPHYR."]
+    assert [nom for nom, _ in appels] == ["search_files", "read_file", "search_files", "read_file"]
+    assert appels[-1][1] == {"file_id": fichier.id}
+    assert chemin.read_text(encoding="utf-8") == source
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("demande", ["irrigation", "Occitanie", "IRRIGATION", "irrigation econome"])
 async def test_un_mot_du_contenu_retrouve_le_fichier(db_session, index, demande):
     """Le cas du signalement : le mot est dans le fichier, pas dans son nom."""
