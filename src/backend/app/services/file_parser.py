@@ -4,6 +4,7 @@ THÉRÈSE v2 - File Parser Service
 Extracts text content from various file types for indexing.
 """
 
+import json
 import logging
 import mimetypes
 import re
@@ -226,15 +227,17 @@ def _extract_csv(file_path: Path) -> str:
                 continue
     reader = csv.reader(StringIO(text), delimiter=separateur)
 
-    # Convert to readable format
     lines = []
     for i, row in enumerate(reader):
+        # Garder les retours à la ligne et les barres dans leur cellule,
+        # au lieu de les faire passer pour des séparateurs du tableau.
+        cellules = [
+            json.dumps(cellule, ensure_ascii=False) if re.search(r'[|"\r\n\t]', cellule) else cellule
+            for cellule in row
+        ]
+        lines.append(" | ".join(cellules))
         if i == 0:
-            # Header
-            lines.append(" | ".join(row))
             lines.append("-" * 40)
-        else:
-            lines.append(" | ".join(row))
 
         # Limit rows for very large CSVs
         if i > 500:
