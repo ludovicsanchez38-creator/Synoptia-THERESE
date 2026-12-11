@@ -1136,6 +1136,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     for cellule in cellules:
                         _recaler_echeance_a_30_jours(
                             cellule, titres, dates_facture, delai_dans_entete, dates_facturation,
+                            delai_demande=echeance_30_jours,
                         )
                 formules = [c for c in cellules if c.data_type == "f"]
                 if not formules or any(
@@ -1490,6 +1491,7 @@ _ECHEANCE_SUR_DATE_FIXE = re.compile(
     r"^=\s*DATE\(\s*\d{4}\s*,\s*\d{1,2}\s*,\s*\d{1,2}\s*\)\s*\+\s*30\s*$",
     re.IGNORECASE,
 )
+_ECHEANCE_DEPUIS_AUJOURDHUI = re.compile(r"^=\s*TODAY\(\s*\)\s*\+\s*30\s*$", re.IGNORECASE)
 _ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
 _TERME = rf"\s*[+-]\s*(?:\d+(?:\.\d+)?|{_REF})"
 _DATE_PLUS_DELAI = re.compile(rf"^=\s*({_REF})((?:{_TERME})*)\s*$", re.IGNORECASE)
@@ -1530,11 +1532,13 @@ def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:
 
 def _recaler_echeance_a_30_jours(
     cellule: Any, titres: dict[int, str], dates_facture: list[int], delai_dans_entete: bool,
-    dates_facturation: Any,
+    dates_facturation: Any, *, delai_demande: bool,
 ) -> None:
     if cellule.data_type != "f":
         return
-    if _ECHEANCE_SUR_DATE_FIXE.fullmatch(cellule.value):
+    if _ECHEANCE_SUR_DATE_FIXE.fullmatch(cellule.value) or (
+        delai_demande and _ECHEANCE_DEPUIS_AUJOURDHUI.fullmatch(cellule.value)
+    ):
         _recaler_echeance_sur_date_saisie(cellule, titres, dates_facture, dates_facturation)
         return
     formule = _ECHEANCE_A_RECALER.fullmatch(cellule.value)
@@ -1564,7 +1568,7 @@ def _recaler_echeance_a_30_jours(
 def _recaler_echeance_sur_date_saisie(
     cellule: Any, titres: dict[int, str], dates_facture: list[int], dates_facturation: Any,
 ) -> None:
-    """Une date de livraison sert de base si elle reprend la date donnée pour la mission."""
+    """La date de la ligne sert de base si elle reprend celle donnée pour la mission."""
     if not isinstance(dates_facturation, dict) or not dates_facturation:
         return
     colonnes_libelle = [colonne for colonne, titre in titres.items() if titre in _ENTETES_LIBELLE_FACTURE]

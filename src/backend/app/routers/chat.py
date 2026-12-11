@@ -1897,7 +1897,9 @@ def _filtres_de_classeur_demandes(texte: str) -> bool:
 
 def _echeance_de_classeur_a_30_jours(texte: str) -> bool:
     return bool(re.search(
-        r"(?:^|[,.]|\bet)\s*échéance(?: de paiement)?\s+à\s+30\s+jours\b",
+        r"(?:^|[,.]|\bet)\s*échéance(?: de paiement)?\s+à\s+30\s+jours\b"
+        r"(?!\s+(?:(?:à (?:partir|compter) d['’]|depuis\s+)aujourd['’]hui"
+        r"|à (?:partir|compter) du jour de (?:création|génération)))",
         texte, re.IGNORECASE,
     ))
 
