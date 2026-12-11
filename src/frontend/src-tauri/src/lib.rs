@@ -542,6 +542,43 @@ fn emit_sidecar_status(app: &tauri::AppHandle, status: &str, attempt: u32, gener
     }
 }
 
+#[cfg(target_os = "linux")]
+fn fenetre_enregistree_trop_grande(
+    chemin: &std::path::Path,
+    fenetre: &tauri::WebviewWindow,
+) -> bool {
+    #[derive(serde::Deserialize)]
+    struct EtatFenetre {
+        width: u32,
+        height: u32,
+        maximized: bool,
+        fullscreen: bool,
+    }
+
+    let Ok(contenu) = std::fs::read(chemin) else {
+        return false;
+    };
+    let Ok(etats) = serde_json::from_slice::<std::collections::HashMap<String, EtatFenetre>>(&contenu)
+    else {
+        return false;
+    };
+    let Some(etat) = etats.get(fenetre.label()) else {
+        return false;
+    };
+    if etat.maximized || etat.fullscreen {
+        return false;
+    }
+
+    let Ok(moniteurs) = fenetre.available_monitors() else {
+        return false;
+    };
+    !moniteurs.is_empty()
+        && moniteurs.iter().all(|moniteur| {
+            let zone = moniteur.work_area();
+            etat.width > zone.size.width || etat.height > zone.size.height
+        })
+}
+
 /// Initialize Tauri plugins and setup
 pub fn run() {
     let app = tauri::Builder::default()
@@ -599,17 +636,21 @@ pub fn run() {
                     let _ = window.set_title_bar_style(TitleBarStyle::Overlay);
                 }
 
-                // Premier lancement (aucun état window-state sauvegardé) :
-                // dimensionner la fenêtre sur le moniteur courant pour que le
-                // dashboard d'accueil s'affiche en entier, puis centrer.
-                // Les lancements suivants : le plugin window-state restaure la
-                // taille/position laissées par l'utilisateur.
-                let has_saved_state = app
+                // Au premier lancement, dimensionner et centrer la fenêtre.
+                // Sous Linux, faire de même si la taille restaurée ne tient
+                // dans la zone de travail d’aucun des moniteurs présents.
+                let etat_fenetre = app
                     .path()
                     .app_config_dir()
-                    .map(|d| d.join(".window-state.json").exists())
-                    .unwrap_or(false);
-                if !has_saved_state {
+                    .ok()
+                    .map(|d| d.join(".window-state.json"));
+                let ajuster_fenetre = !etat_fenetre.as_ref().is_some_and(|chemin| chemin.exists());
+                #[cfg(target_os = "linux")]
+                let ajuster_fenetre = ajuster_fenetre
+                    || etat_fenetre
+                        .as_deref()
+                        .is_some_and(|chemin| fenetre_enregistree_trop_grande(chemin, &window));
+                if ajuster_fenetre {
                     if let Ok(Some(monitor)) = window.current_monitor() {
                         let scale = monitor.scale_factor();
                         #[cfg(target_os = "linux")]
