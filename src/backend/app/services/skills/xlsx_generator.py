@@ -23,6 +23,7 @@ from app.services.skills.formules_tableur import (
     FORMAT_EUROS_CENTIMES,
     decaler_lignes,
     formule_dangereuse,
+    libelle_montant_facture,
     lire_nombre,
     nommer_l_onglet,
     onglets_manquants,
@@ -877,6 +878,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
             lignes = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
+            _recaler_ttc_circulaires(ws, entete, lignes)
             if len(lignes) < 2:
                 continue
             # Relations lues sur les chiffres du modèle, avant toute écriture :
@@ -1467,6 +1469,7 @@ _FORMAT_DATE = "DD/MM/YYYY"
 _FORMATS_NEUTRES = {"General", "#,##0", "#,##0.00"}
 _TAUX_DE_TVA = (0.2, 0.1, 0.055, 0.021, 1.2, 1.1, 1.055, 1.021)
 _REF = r"\$?[A-Z]{1,3}\$?\d+"
+_ADDITION_DE_CELLULES = re.compile(rf"^=\s*({_REF})\s*\+\s*({_REF})\s*$", re.IGNORECASE)
 # Le repli corrige les mois calendaires et les références simples décalées.
 _ECHEANCE_30_JOURS = re.compile(
     r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+jours\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
@@ -1710,6 +1713,36 @@ def _entete_monetaire(entete: Any) -> bool:
     return bool(re.search(
         r"\b(HT|TTC|TVA|montants?|prix|co[uû]ts?|honoraires|CA)\b", texte, re.IGNORECASE
     ))
+
+
+def _recaler_ttc_circulaires(ws: Any, entete: int | None, lignes: list[int]) -> None:
+    """Un TTC qui additionne le HT et lui-même reprend la TVA de la ligne."""
+    if entete is None:
+        return
+    colonnes: dict[str, list[int]] = {}
+    for cellule in ws[entete]:
+        libelle = libelle_montant_facture(cellule.value)
+        if libelle is not None and _entete_monetaire(cellule.value):
+            colonnes.setdefault(libelle[1].upper(), []).append(cellule.column)
+    if set(colonnes) != {"HT", "TVA", "TTC"} or any(len(indices) != 1 for indices in colonnes.values()):
+        return
+    ht, tva, ttc = (colonnes[nature][0] for nature in ("HT", "TVA", "TTC"))
+    lettre_tva = get_column_letter(tva)
+    lettre_ttc = get_column_letter(ttc)
+    for ligne in lignes:
+        cellule = ws.cell(row=ligne, column=ttc)
+        addition = _ADDITION_DE_CELLULES.fullmatch(str(cellule.value))
+        if cellule.data_type != "f" or addition is None:
+            continue
+        montant_ht = ws.cell(row=ligne, column=ht)
+        montant_tva = ws.cell(row=ligne, column=tva)
+        if any(c.data_type != "f" and not _est_nombre(c.value) for c in (montant_ht, montant_tva)):
+            continue
+        gauche, droite = (reference.upper() for reference in addition.groups())
+        if gauche.replace("$", "") == cellule.coordinate:
+            gauche, droite = droite, gauche
+        if gauche.replace("$", "") == montant_ht.coordinate and droite.replace("$", "") == cellule.coordinate:
+            cellule.value = f"={gauche}+{droite.replace(lettre_ttc, lettre_tva, 1)}"
 
 
 #: Taux de TVA français, pour une TVA dont le taux change d'une ligne à l'autre.

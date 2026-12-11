@@ -58,6 +58,37 @@ async def test_le_recapitulatif_facturation_reprend_les_totaux_des_lignes(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_le_ttc_circulaire_reprend_le_ht_et_la_tva_de_la_ligne(tmp_path: Path) -> None:
+    contenu = """| Description | Date mission | Montant HT | TVA 20% | Montant TTC | Échéance (30 jours) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Mission A | 02/12/2026 | 950.00 | =C2*0.2 | =C2+E2 | =C2+30 |
+| Mission B | 04/12/2026 | 1 900.00 | =C3*0.2 | =C3+E3 | =C3+30 |
+| **Total TTC** | | | | =SUM(E2:E3) | |
+"""
+    resultat = await XlsxSkill(tmp_path).execute(_parametres(contenu))
+    classeur = load_workbook(resultat.file_path)
+    try:
+        feuille = classeur.active
+        assert [feuille[f"E{ligne}"].value for ligne in (4, 5, 6)] == ["=C4+D4", "=C5+D5", "=SUM(E4:E5)"]
+        valeurs = valeurs_des_formules(classeur)
+        assert [valeurs[(feuille.title, ligne, 5)] for ligne in (4, 5, 6)] == [1140, 2280, 3420]
+    finally:
+        classeur.close()
+
+
+@pytest.mark.asyncio
+async def test_un_taux_de_tva_ne_repare_pas_le_ttc_circulaire(tmp_path: Path) -> None:
+    contenu = """| Mission | HT | TVA (%) | TTC |
+|---|---|---|---|
+| Mission A | 950 | 20 | =B2+D2 |
+| Mission B | 1900 | 20 | =B3+D3 |
+"""
+    with pytest.raises(LivrableFaux, match="référence circulaire"):
+        await XlsxSkill(tmp_path).execute(_parametres(contenu))
+    assert not list(tmp_path.glob("*.xlsx"))
+
+
+@pytest.mark.asyncio
 async def test_un_montant_ht_ne_peut_pas_recopier_la_date_de_la_mission(tmp_path: Path) -> None:
     contenu = """| Mission | Date | Montant HT | TVA (20 %) | TTC | Échéance (30 jours) |
 |---|---|---|---|---|---|

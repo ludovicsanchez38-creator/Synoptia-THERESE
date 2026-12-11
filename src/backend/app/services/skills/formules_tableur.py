@@ -1518,6 +1518,11 @@ _MONTANT_FACTURE = re.compile(
 )
 
 
+def libelle_montant_facture(valeur: Any) -> re.Match[str] | None:
+    """Reconnaît les libellés de montants HT, TVA et TTC et leur taux éventuel."""
+    return _MONTANT_FACTURE.fullmatch(valeur) if isinstance(valeur, str) else None
+
+
 def _entete_du_total(feuille: Any, ligne: int, colonne: int) -> str:
     """En-tête de la colonne si la cellule totalise le tableau juste au-dessus."""
     if ligne > feuille.max_row or colonne > feuille.max_column:
@@ -1535,7 +1540,7 @@ def _entete_du_total(feuille: Any, ligne: int, colonne: int) -> str:
 
 def _libelle_du_recapitulatif(valeur: Any) -> re.Match[str] | None:
     if isinstance(valeur, str) and _LIBELLE_DE_TOTAL.match(valeur):
-        return _MONTANT_FACTURE.fullmatch(valeur)
+        return libelle_montant_facture(valeur)
     return None
 
 
@@ -1580,7 +1585,7 @@ def totaux_sans_onglet(classeur: Any) -> list[OngletManquant]:
                 for autre in feuilles:
                     if autre is feuille:
                         continue
-                    nature = _MONTANT_FACTURE.fullmatch(_entete_du_total(autre, l1, c1))
+                    nature = libelle_montant_facture(_entete_du_total(autre, l1, c1))
                     if nature is None or nature[1].casefold() != attendu[1].casefold():
                         continue
                     if nature[2] and attendu[2] and nature[2].replace(",", ".") != attendu[2].replace(",", "."):
