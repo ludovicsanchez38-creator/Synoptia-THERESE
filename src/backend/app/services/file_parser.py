@@ -287,10 +287,11 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
     from docx.opc.constants import RELATIONSHIP_TYPE
     from docx.oxml import parse_xml
     from docx.oxml.ns import qn
+    from docx.oxml.text.hyperlink import CT_Hyperlink
+    from docx.oxml.text.run import CT_R
     from docx.oxml.xmlchemy import BaseOxmlElement
     from docx.parts.hdrftr import FooterPart, HeaderPart
     from docx.table import Table, _Cell
-    from docx.text.paragraph import Paragraph
     from docx.types import ProvidesStoryPart
     from lxml.etree import XMLSyntaxError
 
@@ -311,6 +312,15 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
     cellules_lues = 0
     avis_emis = False
 
+    def fragments_de_paragraphe(element: BaseOxmlElement) -> Iterable[str]:
+        for enfant in element.iterchildren():
+            if isinstance(enfant, (CT_R, CT_Hyperlink)):
+                yield enfant.text
+            elif enfant.tag == qn("w:sdt"):
+                # La valeur affichée du champ est dans son contenu, à la place du champ.
+                for contenu in enfant.iterchildren(qn("w:sdtContent")):
+                    yield from fragments_de_paragraphe(contenu)
+
     def extraire_blocs(
         element: BaseOxmlElement, parent: ProvidesStoryPart, *, lire_notes: bool = False,
     ) -> str:
@@ -318,7 +328,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
         morceaux: list[str] = []
         for enfant in element.iterchildren():
             if enfant.tag == qn("w:p"):
-                texte = Paragraph(enfant, parent).text
+                texte = "".join(fragments_de_paragraphe(enfant))
                 if texte.strip():
                     morceaux.append(texte)
                 if lire_notes:
