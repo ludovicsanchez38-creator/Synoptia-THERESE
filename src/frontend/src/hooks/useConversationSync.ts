@@ -33,6 +33,7 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
   // {skill_file: {...}} conservée pour les messages persistés avant le fix.
   let skillFiles: NonNullable<Message['skillFiles']> = [];
   let contexte: Message['contexte'];
+  let coutReponse: number | undefined;
   let memoryReceipts: Message['memoryReceipts'];
   let memoryUsed: string[] | undefined;
   let referencesDossier: string[] | undefined;
@@ -48,6 +49,10 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
     try {
       const parsed = JSON.parse(msg.extra_data);
       if (parsed && typeof parsed === 'object') {
+        const cout = parsed.cout_reponse_eur;
+        if (typeof cout === 'number' && Number.isFinite(cout) && cout >= 0) {
+          coutReponse = cout;
+        }
         if (Array.isArray(parsed.skill_files)) {
           skillFiles = parsed.skill_files as NonNullable<Message['skillFiles']>;
         } else if (parsed.skill_file) {
@@ -86,6 +91,16 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
       // extra_data non-JSON ou corrompu : on ignore, le message reste affichable.
     }
   }
+  const usage: Message['usage'] = msg.role === 'assistant' && msg.model
+    && typeof msg.tokens_in === 'number' && typeof msg.tokens_out === 'number'
+    ? {
+        input_tokens: msg.tokens_in,
+        output_tokens: msg.tokens_out,
+        cost_eur: coutReponse,
+        model: msg.model,
+        provider: msg.provider ?? undefined,
+      }
+    : undefined;
   return {
     id: msg.id,
     role: msg.role as 'user' | 'assistant' | 'system',
@@ -97,6 +112,7 @@ export function formatMessageFromResponse(msg: MessageResponse): Message {
     ...(imageId ? { imageId } : {}),
     timestamp: new Date(msg.created_at),
     ...(msg.provider ? { provider: msg.provider } : {}),
+    ...(usage ? { usage } : {}),
     ...(skillFiles.length > 0
       ? { skillFile: skillFiles[0], skillFiles }
       : {}),

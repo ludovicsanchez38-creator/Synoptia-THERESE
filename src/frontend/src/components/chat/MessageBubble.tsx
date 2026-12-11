@@ -219,6 +219,7 @@ export const MessageBubble = memo(function MessageBubble({
 }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const isImage = !!message.imageId;
+  const coutReponse = message.usage?.cost_eur;
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [skillDownloading, setSkillDownloading] = useState(false);
@@ -845,13 +846,15 @@ export const MessageBubble = memo(function MessageBubble({
             {message.usage && (
               <div
                 className="flex items-center gap-1.5 px-2 py-1 rounded-sm bg-surface"
-                title="Coût estimé de cette requête API (consommation de tokens). Ce n'est pas une facture."
+                title={coutReponse === undefined
+                  ? 'Jetons utilisés pour cette réponse.'
+                  : "Coût estimé de cette requête API (consommation de tokens). Ce n'est pas une facture."}
               >
                 <Coins className="w-3 h-3" />
                 <span>
                   {message.usage.input_tokens + message.usage.output_tokens} tokens
-                  {message.usage.cost_eur > 0 && (
-                    <> - {formaterCout(message.usage.cost_eur, 4)}</>
+                  {coutReponse !== undefined && coutReponse > 0 && (
+                    <> - {formaterCout(coutReponse, 4)}</>
                   )}
                 </span>
               </div>
