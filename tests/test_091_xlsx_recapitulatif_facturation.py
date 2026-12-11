@@ -187,6 +187,19 @@ async def test_un_montant_ht_ne_peut_pas_recopier_la_date_de_la_mission(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_un_montant_ht_ne_peut_pas_recopier_le_libelle_de_la_mission(tmp_path: Path) -> None:
+    contenu = """Facture ID | Mission | Date de facture | Montant HT | TVA (20%) | Montant TTC | Échéance (30 jours)
+--- | --- | --- | --- | --- | --- | ---
+FA-001 | Mission A | 2/12/2026 | =B2 | =C2*0.2 | =C2+D2 | =DATE(ANNEE(E2);MOIS(E2)+30;JOUR(E2))
+FA-002 | Mission B | 4/12/2026 | =B3 | =C3*0.2 | =C3+D3 | =DATE(ANNEE(E3);MOIS(E3)+30;JOUR(E3))
+TOTAL | | | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(F2:F3) |
+"""
+    with pytest.raises(LivrableFaux, match="recopie un libellé au lieu d’un montant HT"):
+        await XlsxSkill(tmp_path).execute(_parametres(contenu))
+    assert not list(tmp_path.glob("*.xlsx"))
+
+
+@pytest.mark.asyncio
 async def test_le_recapitulatif_horizontal_reprend_les_totaux_des_lignes(tmp_path: Path) -> None:
     resultat = await XlsxSkill(tmp_path).execute(_parametres(LIGNES + RECAPITULATIF_HORIZONTAL))
     classeur = load_workbook(resultat.file_path)

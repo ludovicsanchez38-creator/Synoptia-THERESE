@@ -969,17 +969,17 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
         noms_definis = set()
     vues = 0
     for feuille in classeur.worksheets:
-        colonnes_ht: set[int] = set()
+        colonnes_ht: dict[int, int] = {}
         for ligne in feuille.iter_rows():
             for cellule in ligne:
                 valeur = cellule.value
                 if cellule.data_type != "f":
                     if isinstance(valeur, str) and (entete := _MONTANT_FACTURE.fullmatch(valeur)):
                         if entete[1].casefold() == "ht":
-                            colonnes_ht.add(cellule.column)
+                            colonnes_ht[cellule.column] = cellule.row
                             continue
                     if not _nombre_ou_formule(valeur):
-                        colonnes_ht.discard(cellule.column)
+                        colonnes_ht.pop(cellule.column, None)
                     continue
                 if not (isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1):
                     continue
@@ -989,9 +989,14 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
                 adresse = f"{feuille.title}!{cellule.coordinate}"
                 if cellule.column in colonnes_ht and (reference := _REFERENCE_DIRECTE.fullmatch(valeur)):
                     lue = feuille[reference[1].replace("$", "")]
-                    if lue.row == cellule.row and lue.is_date:
+                    entete_source = feuille.cell(row=colonnes_ht[cellule.column], column=lue.column).value
+                    nature = "une date" if lue.is_date else ""
+                    if (lue.data_type == "s" and isinstance(entete_source, str)
+                            and " ".join(entete_source.casefold().split()) in ENTETES_LIBELLE_FACTURE):
+                        nature = "un libellé"
+                    if lue.row == cellule.row and nature:
                         erreurs.append(
-                            f"{adresse} {valeur} recopie une date au lieu d’un montant HT. "
+                            f"{adresse} {valeur} recopie {nature} au lieu d’un montant HT. "
                             "Renseigne le montant HT de la ligne à partir des données fournies."
                         )
                         continue
@@ -1511,6 +1516,7 @@ class OngletManquant:
 
 
 _REFERENCE_DIRECTE = re.compile(r"^=\s*(\$?[A-Z]{1,3}\$?[1-9]\d{0,6})\s*$", re.IGNORECASE)
+ENTETES_LIBELLE_FACTURE = {"description", "description mission", "désignation", "libellé", "mission", "prestation"}
 _MONTANT_FACTURE = re.compile(
     r"\s*(?:(?:total|montant)\s+)?(HT|TVA|TTC)"
     r"(?:\s*\(?\s*(\d+(?:[.,]\d+)?)\s*%\s*\)?)?(?:\s*(?:\(\s*€\s*\)|€))?\s*",

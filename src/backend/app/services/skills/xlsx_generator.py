@@ -21,6 +21,7 @@ from app.services.skills.code_executor import (
     LivrableInexploitable,
 )
 from app.services.skills.formules_tableur import (
+    ENTETES_LIBELLE_FACTURE,
     FORMAT_EUROS_CENTIMES,
     decaler_lignes,
     formule_dangereuse,
@@ -1363,7 +1364,6 @@ def _date_a_la_francaise(texte: str) -> datetime.datetime | None:
 
 
 _ENTETES_DATE_FACTURE = {"date de facture", "date facturation", "date de facturation"}
-_ENTETES_LIBELLE_FACTURE = {"description", "description mission", "désignation", "libellé", "mission", "prestation"}
 _DATE_SANS_ANNEE = r"\d{1,2}(?:er)?\s+[^\W\d_]+\.?"
 _LIGNE_FACTURATION = re.compile(
     rf"(?P<libelle>[^|\n]{{1,120}}?)\s+le\s+(?P<date>{_DATE_SANS_ANNEE}(?:\s+\d{{4}})?|"
@@ -1440,7 +1440,7 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
         ws = wb[feuille]
         colonnes_libelle = [
             cellule.column for cellule in ws[entete]
-            if _libelle_de_facturation(cellule.value) in _ENTETES_LIBELLE_FACTURE
+            if _libelle_de_facturation(cellule.value) in ENTETES_LIBELLE_FACTURE
         ]
         colonnes_ht = [
             cellule.column for cellule in ws[entete]
@@ -1545,7 +1545,7 @@ def _reprendre_dates_de_facturation(wb: Workbook, poses: list[_Pose], dates: Any
         ws = wb[feuille]
         titres = [_libelle_de_facturation(cellule.value) for cellule in ws[entete]]
         colonnes_date = [i for i, titre in enumerate(titres, 1) if titre in _ENTETES_DATE_FACTURE]
-        colonnes_libelle = [i for i, titre in enumerate(titres, 1) if titre in _ENTETES_LIBELLE_FACTURE]
+        colonnes_libelle = [i for i, titre in enumerate(titres, 1) if titre in ENTETES_LIBELLE_FACTURE]
         if len(colonnes_date) != 1 or len(colonnes_libelle) != 1:
             continue
         libelles = [_libelle_de_facturation(ws.cell(ligne, colonnes_libelle[0]).value) for ligne in lignes]
@@ -1703,7 +1703,7 @@ def _recaler_echeance_sur_date_saisie(
     """La date de la ligne sert de base si elle reprend celle donnée pour la mission."""
     if not isinstance(dates_facturation, dict) or not dates_facturation:
         return
-    colonnes_libelle = [colonne for colonne, titre in titres.items() if titre in _ENTETES_LIBELLE_FACTURE]
+    colonnes_libelle = [colonne for colonne, titre in titres.items() if titre in ENTETES_LIBELLE_FACTURE]
     colonnes_date = dates_facture or [colonne for colonne, titre in titres.items() if titre == "date de livraison"]
     if len(colonnes_libelle) != 1 or len(colonnes_date) != 1:
         return
@@ -1900,7 +1900,7 @@ def _recaler_formules_de_facturation(ws: Any, entete: int | None, lignes: list[i
     lettre_ttc = get_column_letter(ttc)
     colonnes_libelle = [
         cellule.column_letter for cellule in ws[entete]
-        if _libelle_de_facturation(cellule.value) in _ENTETES_LIBELLE_FACTURE
+        if _libelle_de_facturation(cellule.value) in ENTETES_LIBELLE_FACTURE
     ]
     libelle_tva = libelle_montant_facture(ws.cell(row=entete, column=tva).value)
     taux_affiche = libelle_tva[2] if libelle_tva else None
