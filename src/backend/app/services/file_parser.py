@@ -6,8 +6,10 @@ Extracts text content from various file types for indexing.
 
 import logging
 import mimetypes
+import re
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_LE
 from collections.abc import Iterable
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from pathlib import Path
 from typing import BinaryIO, Generator
 
@@ -23,6 +25,9 @@ MAX_PDF_PAGES = 100
 # de plusieurs dizaines de milliers de lignes produisait un texte énorme, lent
 # à découper et coûteux à envoyer, sans que rien ne le signale.
 MAX_XLSX_LIGNES = 2000
+# Formats de pourcentage simples d'Excel et de THÉRÈSE. Un signe entre
+# guillemets ou précédé d'une barre oblique inverse reste du texte.
+_FORMAT_XLSX_POURCENTAGE = re.compile(r"0(?:\.(0+))?\s*%")
 
 # B-1160 : bornes avant toute expansion des fusions de tableaux DOCX.
 MAX_DOCX_COLONNES = 128
@@ -410,6 +415,20 @@ def _extract_pptx(file_path: Path) -> str:
     return "\n\n".join(morceaux)
 
 
+def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
+    if valeur is None:
+        return ""
+    if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
+        format_taux = _FORMAT_XLSX_POURCENTAGE.fullmatch(format_cellule or "")
+        if format_taux:
+            decimales = len(format_taux[1] or "")
+            # Comme dans le tableur, 2,5 % affiché sans décimale donne 3 %.
+            with localcontext(rounding=ROUND_HALF_UP):
+                taux = Decimal(str(valeur)).scaleb(2)
+                return f"{taux:.{decimales}f}".replace(".", ",") + " %"
+    return str(valeur)
+
+
 def _extract_xlsx(file_path: Path) -> str:
     """Extrait le contenu d'un fichier Excel en format texte tabulaire."""
     try:
@@ -426,11 +445,11 @@ def _extract_xlsx(file_path: Path) -> str:
     for sheet in wb.sheetnames:
         ws = wb[sheet]
         output.append(f"## Feuille : {sheet}\n")
-        for row in ws.iter_rows(values_only=True):
+        for row in ws.iter_rows():
             if lignes_lues >= MAX_XLSX_LIGNES:
                 lignes_ignorees += 1
                 continue
-            cells = [str(c) if c is not None else "" for c in row]
+            cells = [_valeur_xlsx(cellule.value, cellule.number_format) for cellule in row]
             output.append(" | ".join(cells))
             lignes_lues += 1
     wb.close()
@@ -455,8 +474,6 @@ def _decouper_les_paves(paragraphs: list[str], chunk_size: int) -> list[str]:
     fragment (ou un fichier sans ligne vide) était émis entier, chevauchement
     en plus, et partait tel quel à l'embedding. Il est découpé à la phrase, au
     mot, puis au caractère, sans jamais dépasser `chunk_size`."""
-    import re
-
     resultat: list[str] = []
     for para in paragraphs:
         if len(para) <= chunk_size:
