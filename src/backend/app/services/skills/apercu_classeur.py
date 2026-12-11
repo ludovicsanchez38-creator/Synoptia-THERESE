@@ -125,6 +125,7 @@ def _merite_un_apercu(wb: Any) -> bool:
 
 def _construire_apercu(
     content: str, title: str | None, *, echeance_30_jours: bool = False,
+    dates_facturation: dict[str, str] | None = None,
 ) -> tuple[str, GrilleApercu] | None:
     try:
         from app.services.skills.base import SkillParams
@@ -146,9 +147,12 @@ def _construire_apercu(
         if not isinstance(skill, XlsxSkill):
             skill = XlsxSkill(registre.output_dir)
         wb = skill.construire_classeur(SkillParams(
-            title=titre, content=contenu, metadata={"_echeance_30_jours": echeance_30_jours},
+            title=titre, content=contenu, metadata={
+                "_echeance_30_jours": echeance_30_jours,
+                "_dates_facturation": dates_facturation,
+            },
         ))
-        if not _merite_un_apercu(wb):
+        if not dates_facturation and not _merite_un_apercu(wb):
             return None
         apercu = _lire_cellules(wb)
         return apercu if apercu[0] else None
@@ -163,14 +167,21 @@ def apercu_du_classeur(content: str, title: str | None = None) -> str | None:
     return apercu[0] if apercu else None
 
 
-def poser_apercu_du_classeur(arguments: dict[str, Any]) -> None:
+def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") -> None:
     """Ajoute les aperçus d'écran aux arguments de la carte de classeur."""
+    arguments.pop("_dates_facturation", None)
     if str(arguments.get("format") or "").lower() != "xlsx":
         return
+    from app.services.skills.xlsx_generator import dates_de_facturation_demandees
+
+    dates = dates_de_facturation_demandees(demande)
+    if dates:
+        arguments["_dates_facturation"] = dates
     title = arguments.get("title")
     apercu = _construire_apercu(
         str(arguments.get("content") or ""), title if isinstance(title, str) else None,
         echeance_30_jours=arguments.get("_echeance_30_jours") is True,
+        dates_facturation=dates,
     )
     if apercu:
         arguments[CLE_APERCU], arguments[CLE_GRILLE] = apercu

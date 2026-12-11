@@ -977,6 +977,7 @@ async def _generate_document(
                 "_ai_provenance": args.get("_ai_provenance"),
                 "_filtres_colonnes": args.get("_filtres_colonnes") is True,
                 "_echeance_30_jours": args.get("_echeance_30_jours") is True,
+                "_dates_facturation": args.get("_dates_facturation"),
             }),
             content,
         ))

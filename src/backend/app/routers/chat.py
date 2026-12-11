@@ -4534,7 +4534,7 @@ async def _do_stream_response(
             arguments["_echeance_30_jours"] = True
         from app.services.skills.apercu_classeur import poser_apercu_du_classeur
 
-        poser_apercu_du_classeur(arguments)
+        poser_apercu_du_classeur(arguments, demande=detection_source)
         confirmation_id = register_pending("generate_document", arguments, conversation_id)
         confirmation_tableur = StreamChunk(
             type="confirmation_required", conversation_id=conversation_id, tool_name="generate_document",
@@ -5523,7 +5523,7 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_filtres_colonnes"] = True
                     if _echeance_de_classeur_a_30_jours(demande_document):
                         pending_arguments["_echeance_30_jours"] = True
-                poser_apercu_du_classeur(pending_arguments)
+                poser_apercu_du_classeur(pending_arguments, demande=demande_document)
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",

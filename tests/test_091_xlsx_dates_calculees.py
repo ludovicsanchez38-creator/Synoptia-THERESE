@@ -22,7 +22,7 @@ from app.services.skills import registry
 from app.services.skills.base import SkillParams
 from app.services.skills.code_executor import LivrableFaux
 from app.services.skills.formules_tableur import verifier_classeur
-from app.services.skills.xlsx_generator import XlsxSkill
+from app.services.skills.xlsx_generator import XlsxSkill, dates_de_facturation_demandees
 from openpyxl import load_workbook
 
 from tests.test_t4_7_rfc import evenements
@@ -147,8 +147,10 @@ async def test_echeance_de_facturation_respecte_l_unite_annoncee(tmp_path: Path,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("delai", "formule"), [("30 jours", "=E4+30"), ("un mois", "=EDATE(E4,1)")])
+@pytest.mark.parametrize("dates_modele", [False, True], ids=["dates-exactes", "dates-recopiees"])
+@pytest.mark.parametrize("via_outil", [True, False], ids=["outil", "tableau-dans-le-fil"])
 async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
-    client, monkeypatch, tmp_path, delai, formule,
+    client, monkeypatch, tmp_path, delai, formule, dates_modele, via_outil,
 ):
     demande = (
         "Crée un classeur Excel de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
@@ -161,6 +163,8 @@ async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
         "| Mission A | 950 | =B2*0.20 | =B2+C2 | 02/12/2026 | =EDATE(E2,1) | =SUM(D2:D3) |\n"
         "| Mission B | 1900 | =B3*0.20 | =B3+C3 | 04/12/2026 | =EDATE(E3,1) | |"
     )
+    if dates_modele:
+        contenu = contenu.replace("02/12/2026", "01/12/2026").replace("04/12/2026", "01/12/2026")
     monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path))
     registre = registry.SkillsRegistry()
     registre.register(XlsxSkill(registre.output_dir))
@@ -171,11 +175,15 @@ async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
 
     async def flux(contexte, outils):
         assert contexte.messages[-1].content == demande
-        yield StreamEvent(type="tool_call", tool_call=ToolCall(
-            id="facturation", name="generate_document",
-            arguments={"format": "xlsx", "title": "Facturation", "content": contenu},
-        ))
-        yield StreamEvent(type="done", stop_reason="tool_calls")
+        if via_outil:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="facturation", name="generate_document",
+                arguments={"format": "xlsx", "title": "Facturation", "content": contenu},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+        else:
+            yield StreamEvent(type="text", content="# Facturation\n\n" + contenu)
+            yield StreamEvent(type="done", stop_reason="end_turn")
 
     async def suite(*args, **kwargs):
         yield StreamEvent(type="text", content="Tu peux confirmer la création du classeur.")
@@ -188,6 +196,10 @@ async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
         "conversation_id": conversation["id"], "message": demande, "stream": True, "include_memory": False,
     })
     [carte] = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    grille = carte["arguments"]["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert {ligne[0]: ligne[4] for ligne in grille if ligne[0] in {"Mission A", "Mission B"}} == {
+        "Mission A": "02/12/2026", "Mission B": "04/12/2026",
+    }
     assert formule in carte["arguments"]["_apercu_ecran"]
     assert not list(registre.output_dir.glob("*.xlsx"))
     accord = await client.post("/api/chat/confirm-tool", json={
@@ -197,7 +209,18 @@ async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
     [document] = accord.json()["skill_files"]
     classeur = load_workbook(registre.output_dir / document["file_name"])
     try:
+        assert classeur.active["E4"].value == datetime(2026, 12, 2)
+        assert classeur.active["E5"].value == datetime(2026, 12, 4)
         assert classeur.active["F4"].value == formule
         assert classeur.active["F5"].value == formule.replace("E4", "E5")
     finally:
         classeur.close()
+
+
+def test_une_date_de_facturation_ambigue_n_est_pas_imposee():
+    demande = (
+        "Crée le classeur de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
+        "mission A le 4 décembre 2026 pour 950 € HT, mission B le 3 janvier pour 1 900 € HT, "
+        "mission C le 13 janvier 2027 pour 880 € HT."
+    )
+    assert dates_de_facturation_demandees(demande) == {"mission c": "2027-01-13"}

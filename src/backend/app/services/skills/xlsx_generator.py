@@ -9,6 +9,7 @@ import datetime
 import json
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -242,6 +243,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 if colonnes and len(lignes_du_tableau) > 1:
                     ws.auto_filter.ref = f"A{lignes_du_tableau[0]}:{get_column_letter(colonnes)}{lignes_du_tableau[-1]}"
 
+        _reprendre_dates_de_facturation(wb, poses, params.metadata.get("_dates_facturation"))
         self._recaler_formules(wb, poses)
         self._nommer_l_onglet_des_donnees(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
@@ -1115,7 +1117,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             dates_facture = [
                 colonne for colonne in colonnes_de_dates
                 if str(ws.cell(row=entete, column=colonne).value).strip().casefold()
-                in {"date de facture", "date facturation", "date de facturation"}
+                in _ENTETES_DATE_FACTURE
             ]
             for colonne in colonnes_de_dates:
                 cellules = [
@@ -1373,6 +1375,73 @@ def _date_a_la_francaise(texte: str) -> datetime.datetime | None:
         return datetime.datetime(annee, mois, jour)
     except ValueError:
         return None
+
+
+_ENTETES_DATE_FACTURE = {"date de facture", "date facturation", "date de facturation"}
+_ENTETES_LIBELLE_FACTURE = {"description", "désignation", "libellé", "mission", "prestation"}
+_DATE_SANS_ANNEE = r"\d{1,2}(?:er)?\s+[^\W\d_]+\.?"
+_LIGNE_FACTURATION = re.compile(
+    rf"(?P<libelle>[^|\n]{{1,120}}?)\s+le\s+(?P<date>{_DATE_SANS_ANNEE}(?:\s+\d{{4}})?|"
+    r"\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{1,2}-\d{1,2})\s+pour\s+[\d\s.,]+\s*€\s+HT",
+    re.IGNORECASE,
+)
+
+
+def _libelle_de_facturation(texte: Any) -> str:
+    return " ".join(texte.casefold().split()) if isinstance(texte, str) else ""
+
+
+def dates_de_facturation_demandees(demande: str) -> dict[str, str]:
+    """Lit les dates associées à des lignes de facturation chiffrées dans la demande."""
+    if not re.search(r"\bfacturation\b", demande, re.IGNORECASE):
+        return {}
+    dates: dict[str, str] = {}
+    libelles_vus: set[str] = set()
+    precedente: datetime.datetime | None = None
+    for morceau in re.split(r"[;\n]|[,.](?=\s+[^\d])", demande):
+        fait = _LIGNE_FACTURATION.fullmatch(morceau.strip().removesuffix("."))
+        if fait is None:
+            precedente = None
+            continue
+        libelle = _libelle_de_facturation(fait["libelle"])
+        texte_date = fait["date"]
+        date = _date_a_la_francaise(texte_date)
+        if date is None and precedente and re.fullmatch(_DATE_SANS_ANNEE, texte_date, re.IGNORECASE):
+            completee = _date_a_la_francaise(f"{texte_date} {precedente.year}")
+            if completee and completee.month == precedente.month:
+                date = completee
+        precedente = date
+        if libelle in libelles_vus:
+            dates.pop(libelle, None)
+        elif date:
+            dates[libelle] = date.date().isoformat()
+        libelles_vus.add(libelle)
+    return dates
+
+
+def _reprendre_dates_de_facturation(wb: Workbook, poses: list[_Pose], dates: Any) -> None:
+    """Rétablit les dates saisies quand l'en-tête et le libellé identifient la cellule."""
+    if not isinstance(dates, dict) or not dates:
+        return
+    for feuille, entete, lignes in _tableaux_du_repli(poses):
+        if entete is None:
+            continue
+        ws = wb[feuille]
+        titres = [_libelle_de_facturation(cellule.value) for cellule in ws[entete]]
+        colonnes_date = [i for i, titre in enumerate(titres, 1) if titre in _ENTETES_DATE_FACTURE]
+        colonnes_libelle = [i for i, titre in enumerate(titres, 1) if titre in _ENTETES_LIBELLE_FACTURE]
+        if len(colonnes_date) != 1 or len(colonnes_libelle) != 1:
+            continue
+        libelles = [_libelle_de_facturation(ws.cell(ligne, colonnes_libelle[0]).value) for ligne in lignes]
+        nombres = Counter(libelles)
+        for ligne, libelle in zip(lignes, libelles, strict=True):
+            texte_date = dates.get(libelle)
+            cellule = ws.cell(ligne, colonnes_date[0])
+            if nombres[libelle] != 1 or not isinstance(texte_date, str) or not _est_date(cellule.value):
+                continue
+            date = _date_a_la_francaise(texte_date)
+            if date is not None:
+                cellule.value = date
 
 
 def _titre_du_classeur(premier: dict[str, Any], titre_demande: str) -> str | None:
