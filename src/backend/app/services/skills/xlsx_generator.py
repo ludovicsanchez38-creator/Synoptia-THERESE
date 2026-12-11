@@ -1102,58 +1102,33 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         Un délai de 30 jours demandé dans le chat s'applique à une échéance
         non qualifiée calculée à partir de la date de facture de la ligne.
-        Si la formule lit un libellé et que la ligne donne une seule date
-        de facturation identifiable, l'échéance utilise cette date.
+        Si la formule lit un libellé ou un montant et que la ligne donne une
+        seule date de facturation identifiable, l'échéance utilise cette date.
         """
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
             if entete is None:
                 continue
-            colonnes_de_dates = {
-                colonne
-                for colonne in range(1, ws.max_column + 1)
-                if _entete_de_date(ws.cell(row=entete, column=colonne).value)
+            titres = {
+                cellule.column: _libelle_de_facturation(cellule.value)
+                for cellule in ws[entete]
             }
-            dates_facture = [
-                colonne for colonne in colonnes_de_dates
-                if str(ws.cell(row=entete, column=colonne).value).strip().casefold()
-                in _ENTETES_DATE_FACTURE
-            ]
+            colonnes_de_dates = {colonne for colonne, titre in titres.items() if _entete_de_date(titre)}
+            dates_facture = _colonnes_date_de_facturation(titres)
             for colonne in colonnes_de_dates:
                 cellules = [
                     ws.cell(row=ligne, column=colonne)
                     for ligne in lignes
                     if not _ligne_de_total(ws, ligne)
                 ]
-                libelle = str(ws.cell(row=entete, column=colonne).value)
+                libelle = titres[colonne]
                 delai_dans_entete = bool(_ECHEANCE_30_JOURS.fullmatch(libelle))
                 delai_dans_demande = echeance_30_jours and libelle.strip().casefold() in {
                     "échéance", "échéance de paiement",
                 }
                 if delai_dans_entete or delai_dans_demande:
                     for cellule in cellules:
-                        formule = _UN_MOIS_CALENDAIRE.fullmatch(str(cellule.value))
-                        if cellule.data_type != "f" or formule is None:
-                            continue
-                        reference = formule["date"]
-                        lettre, ligne = coordinate_from_string(reference.replace("$", ""))
-                        source = column_index_from_string(lettre)
-                        if ligne != cellule.row or source == colonne or source > ws.max_column:
-                            continue
-                        origine = ws.cell(row=ligne, column=source)
-                        if (
-                            len(dates_facture) == 1 and dates_facture[0] < colonne
-                            and origine.data_type == "s" and texte_incompatible_avec_une_date(origine.value)
-                            and _est_date(ws.cell(row=ligne, column=dates_facture[0]).value)
-                        ):
-                            source = dates_facture[0]
-                            reference = f"{get_column_letter(source)}{ligne}"
-                        if (
-                            source < colonne
-                            and _cellule_date(ws.cell(row=ligne, column=source))
-                            and (delai_dans_entete or source in dates_facture)
-                        ):
-                            cellule.value = f"={reference}+30"
+                        _recaler_echeance_a_30_jours(cellule, titres, dates_facture, delai_dans_entete)
                 formules = [c for c in cellules if c.data_type == "f"]
                 if not formules or any(
                     not _calcul_de_date(ws, str(c.value), colonnes_de_dates) for c in formules
@@ -1492,12 +1467,14 @@ _FORMAT_DATE = "DD/MM/YYYY"
 _FORMATS_NEUTRES = {"General", "#,##0", "#,##0.00"}
 _TAUX_DE_TVA = (0.2, 0.1, 0.055, 0.021, 1.2, 1.1, 1.055, 1.021)
 _REF = r"\$?[A-Z]{1,3}\$?\d+"
-# Le repli corrige l'approximation d'un mois quand l'en-tête donne 30 jours.
+# Le repli corrige les mois calendaires et les références simples décalées.
 _ECHEANCE_30_JOURS = re.compile(
     r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+jours\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
 )
-_UN_MOIS_CALENDAIRE = re.compile(
-    r"^=EDATE\(\s*(?P<date>\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})\s*,\s*1\s*\)$", re.IGNORECASE,
+_ECHEANCE_A_RECALER = re.compile(
+    rf"^=\s*(?:EDATE\(\s*(?P<mois>{_REF})\s*,\s*(?:1|30)\s*\)|"
+    rf"(?P<jours>{_REF})\s*\+\s*30)\s*$",
+    re.IGNORECASE,
 )
 _ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
 _TERME = rf"\s*[+-]\s*(?:\d+(?:\.\d+)?|{_REF})"
@@ -1525,6 +1502,45 @@ def _entete_de_date(entete: Any) -> bool:
     if re.search(r"\bjours?\b|\bnombre\b|\bdur[ée]e\b|\bd[ée]lai\b", entete, re.IGNORECASE):
         return False
     return bool(_ENTETE_DE_DATE.search(entete))
+
+
+def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:
+    colonnes = [colonne for colonne, titre in titres.items() if titre in _ENTETES_DATE_FACTURE]
+    if colonnes or not all(
+        any(re.search(rf"\b{mention}\b", titre) for titre in titres.values())
+        for mention in ("ht", "ttc")
+    ):
+        return colonnes
+    return [colonne for colonne, titre in titres.items() if titre in {"date", "date mission", "date de mission"}]
+
+
+def _recaler_echeance_a_30_jours(
+    cellule: Any, titres: dict[int, str], dates_facture: list[int], delai_dans_entete: bool,
+) -> None:
+    if cellule.data_type != "f":
+        return
+    formule = _ECHEANCE_A_RECALER.fullmatch(cellule.value)
+    if formule is None:
+        return
+    reference = formule["mois"] or formule["jours"]
+    lettre, ligne = coordinate_from_string(reference.replace("$", ""))
+    source = column_index_from_string(lettre)
+    if ligne != cellule.row or source == cellule.column or source not in titres:
+        return
+    feuille = cellule.parent
+    origine = feuille.cell(row=ligne, column=source)
+    if _cellule_date(origine):
+        if delai_dans_entete or source in dates_facture:
+            cellule.value = f"={reference}+30"
+        return
+    if len(dates_facture) != 1:
+        return
+    date_facture = feuille.cell(row=ligne, column=dates_facture[0])
+    origine_incompatible = _entete_monetaire(titres[source]) or (
+        origine.data_type == "s" and texte_incompatible_avec_une_date(origine.value)
+    )
+    if origine_incompatible and _est_date(date_facture.value):
+        cellule.value = f"={date_facture.coordinate}+30"
 
 
 def _calcul_de_date(ws: Any, formule: str, colonnes_de_dates: set[int]) -> bool:

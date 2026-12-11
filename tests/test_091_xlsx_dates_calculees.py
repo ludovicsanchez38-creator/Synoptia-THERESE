@@ -106,6 +106,41 @@ async def test_facture_a_30_jours_utilise_sa_date_plutot_que_sa_description(tmp_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("titres", "mission_a", "mission_b", "colonne_date"),
+    [
+        (
+            "Mission | HT | TVA 20% | TTC | Date | Échéance",
+            "Mission A | 950 | =B2*0.20 | =B2+C2 | 02/12/2026 | =EDATE(C2;30)",
+            "Mission B | 1900 | =B3*0.20 | =B3+C3 | 04/12/2026 | =EDATE(C3;30)",
+            "E",
+        ),
+        (
+            "Description | Date mission | Montant HT | TVA 20% | Montant TTC | Échéance (30 jours)",
+            "Mission A | 02/12/2026 | 950.00 | =C2*0.2 | =C2+D2 | =C2+30",
+            "Mission B | 04/12/2026 | 1 900.00 | =C3*0.2 | =C3+D3 | =C3+30",
+            "B",
+        ),
+    ],
+    ids=["edate-sur-tva", "addition-sur-ht"],
+)
+async def test_facture_a_30_jours_ne_calcule_pas_l_echeance_sur_un_montant(
+    tmp_path, titres, mission_a, mission_b, colonne_date,
+):
+    contenu = f"| {titres} |\n|---|---|---|---|---|---|\n| {mission_a} |\n| {mission_b} |"
+    resultat = await XlsxSkill(tmp_path).execute(SkillParams(
+        title="Facturation", content=contenu, metadata={"_echeance_30_jours": True},
+    ))
+    classeur = load_workbook(resultat.file_path)
+    try:
+        for ligne in (4, 5):
+            assert classeur.active[f"F{ligne}"].value == f"={colonne_date}{ligne}+30"
+            assert classeur.active[f"F{ligne}"].number_format == "DD/MM/YYYY"
+    finally:
+        classeur.close()
+
+
+@pytest.mark.asyncio
 async def test_edate_sur_un_libelle_ne_livre_pas_un_classeur_faux(tmp_path):
     with pytest.raises(LivrableFaux) as erreur:
         await XlsxSkill(tmp_path).execute(SkillParams(
