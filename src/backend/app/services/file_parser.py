@@ -298,19 +298,27 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
     from docx.types import ProvidesStoryPart
     from lxml.etree import XMLSyntaxError
 
-    notes: dict[str, BaseOxmlElement] = {}
+    notes_par_renvoi: dict[str, tuple[str, dict[str, BaseOxmlElement]]] = {}
     if inclure_entetes_et_pieds:
-        try:
-            partie_notes = doc.part.part_related_by(RELATIONSHIP_TYPE.FOOTNOTES)
-            racine_notes = parse_xml(partie_notes.blob)
-            for note in racine_notes.iterchildren(qn("w:footnote")):
+        for type_relation, balise, libelle in (
+            (RELATIONSHIP_TYPE.FOOTNOTES, "w:footnote", "Note de bas de page"),
+            (RELATIONSHIP_TYPE.ENDNOTES, "w:endnote", "Note de fin"),
+        ):
+            try:
+                partie_notes = doc.part.part_related_by(type_relation)
+                racine_notes = parse_xml(partie_notes.blob)
+            except KeyError:
+                continue  # Ce type de notes peut être absent du document.
+            except (ValueError, XMLSyntaxError):
+                logger.warning("Impossible de lire la rubrique « %s » du document Word.", libelle)
+                continue
+            notes: dict[str, BaseOxmlElement] = {}
+            for note in racine_notes.iterchildren(qn(balise)):
                 identifiant = note.get(qn("w:id"))
                 if identifiant is not None and note.get(qn("w:type")) in (None, "normal"):
                     notes[identifiant] = note
-        except KeyError:
-            pass  # Le document n’a pas de partie consacrée aux notes.
-        except (ValueError, XMLSyntaxError):
-            logger.warning("Les notes de bas de page du document Word sont illisibles.")
+            if notes:
+                notes_par_renvoi[qn(f"{balise}Reference")] = (libelle, notes)
 
     cellules_lues = 0
     avis_emis = False
@@ -335,10 +343,14 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                 if texte.strip():
                     morceaux.append(texte)
                 if lire_notes:
-                    for renvoi in enfant.xpath("./w:r/w:footnoteReference"):
+                    for renvoi in enfant.xpath("./w:r/w:footnoteReference | ./w:r/w:endnoteReference"):
+                        rubrique = notes_par_renvoi.get(renvoi.tag)
+                        if rubrique is None:
+                            continue
+                        libelle, notes = rubrique
                         note = notes.pop(renvoi.get(qn("w:id"), ""), None)
                         if note is not None and (contenu := extraire_blocs(note, doc)):
-                            morceaux.append(f"[Note de bas de page] {contenu}")
+                            morceaux.append(f"[{libelle}] {contenu}")
             elif enfant.tag in {qn("w:sdt"), qn("w:sdtContent")}:
                 texte = extraire_blocs(enfant, parent, lire_notes=lire_notes)
                 if texte.strip():
@@ -379,7 +391,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                     avis_emis = True
         return "\n\n".join(morceaux)
 
-    corps = extraire_blocs(doc.element.body, doc, lire_notes=bool(notes))
+    corps = extraire_blocs(doc.element.body, doc, lire_notes=bool(notes_par_renvoi))
     if not inclure_entetes_et_pieds:
         return corps
 
