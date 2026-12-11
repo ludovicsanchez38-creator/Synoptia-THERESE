@@ -36,6 +36,7 @@ _CONTROLES_HORS_XML = re.compile(
 )
 _TABLE_SEPARATOR = re.compile(r"^\|?[\s\-:|]+\|?\s*$")
 _HR_PATTERN = re.compile(r"^(-{3,}|\*{3,}|_{3,})\s*$")
+_LISTE_NUMEROTEE = re.compile(r"^(\d{1,9})\.\s+(.+)$")
 
 
 def nettoyer_controles_xml(texte: str) -> str:
@@ -145,6 +146,7 @@ def _render_blocks(
     """Machine à états ligne par ligne - aucune branche ne jette de contenu."""
     in_code = False
     table_buffer: list[str] = []
+    id_liste = None
 
     for raw in markdown.split("\n"):
         line = raw.strip()
@@ -159,13 +161,17 @@ def _render_blocks(
         if not line.startswith("|"):
             _flush_table(doc, table_buffer)
 
+        if not line:
+            continue
+
+        element_numerote = _LISTE_NUMEROTEE.match(line)
+        if element_numerote is None:
+            id_liste = None
+
         if line.startswith("```"):
             # Fence ouvrante : le contenu sera rendu préformaté. Si elle n'est
             # jamais refermée, TOUT le reste sort en préformaté (zéro perte).
             in_code = True
-            continue
-
-        if not line:
             continue
 
         if line.startswith("|"):
@@ -195,14 +201,30 @@ def _render_blocks(
         elif line.startswith("- ") or line.startswith("* "):
             para = doc.add_paragraph(style="List Bullet")
             _add_formatted_text(para, line[2:])
-        elif re.match(r"^\d+\.\s", line):
+        elif element_numerote is not None:
             para = doc.add_paragraph(style="List Number")
-            _add_formatted_text(para, re.sub(r"^\d+\.\s", "", line))
+            if id_liste is None:
+                id_liste = _nouvelle_liste_numerotee(doc, int(element_numerote[1]))
+            numerotation = para._p.get_or_add_pPr().get_or_add_numPr()
+            numerotation.get_or_add_ilvl().val = 0
+            numerotation.get_or_add_numId().val = id_liste
+            _add_formatted_text(para, element_numerote[2])
         else:
             para = doc.add_paragraph()
             _add_formatted_text(para, line)
 
     _flush_table(doc, table_buffer)
+
+
+def _nouvelle_liste_numerotee(doc: DocumentObject, debut: int) -> int:
+    """Reprend la mise en forme du style Word avec un compteur par liste."""
+    numerotation = doc.part.numbering_part.element
+    style = doc.styles["List Number"].element
+    id_modele = int(style.xpath("./w:pPr/w:numPr/w:numId/@w:val")[0])
+    modele = numerotation.num_having_numId(id_modele)
+    liste = numerotation.add_num(modele.abstractNumId.val)
+    liste.add_lvlOverride(0).add_startOverride(debut)
+    return int(liste.numId)
 
 
 def _flush_table(doc: DocumentObject, buffer: list[str]) -> None:
