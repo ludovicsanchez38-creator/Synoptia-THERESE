@@ -5882,8 +5882,22 @@ async def _executer_outils_et_continuer(
             # Tour 10 : trois niveaux ; une fiche écrite pendant un tour
             # seulement incertain reste « inconnue », donc attestable.
             origine_fiche = origine_contexte(context)
+            demande_fiche = next((m.content for m in reversed(getattr(context, "messages", []))
+                                  if m.role == "user"), "")
+            regle_seule = (
+                perimetre == "project" and len(tool_calls) == 1
+                and all(nom == "upsert_memory_card" and erreur for nom, _, erreur in tool_outcomes)
+                and demande_de_regle_seule(demande_fiche)
+            )
+            arguments_fiche = tc.arguments
+            if (regle_seule and origine_fiche == "sans_document" and arguments_fiche.get("kind") == "preference"
+                    and not {"id", "version", "contact_id", "project_id"}.intersection(arguments_fiche)
+                    and isinstance(arguments_fiche.get("content"), str) and arguments_fiche["content"].strip()):
+                # La personne a dicté la règle. Soumettre son texte exact aux
+                # mêmes contrôles de source, de confidentialité et de portée.
+                arguments_fiche = arguments_fiche | {"content": demande_fiche.partition(":")[2].strip(), "reason": ""}
             resultat_fiche = await executer_outil(
-                tc.arguments, scope=perimetre or "global", scope_id=perimetre_id,
+                arguments_fiche, scope=perimetre or "global", scope_id=perimetre_id,
                 conversation_id=conversation_id,
                 include_memory=context.memory_cards_enabled, contexte=contexte,
                 contient_documents=(True if origine_fiche == "documents"
@@ -5921,13 +5935,7 @@ async def _executer_outils_et_continuer(
             if resultat_fiche.get('receipt'):
                 # L'analyse du dossier ignore les fiches. Pour une règle seule,
                 # le reçu suffit, même après correction d'une tentative refusée.
-                regle_du_projet_enregistree = (
-                    perimetre == "project" and len(tool_calls) == 1
-                    and all(nom == "upsert_memory_card" and erreur for nom, _, erreur in tool_outcomes)
-                    and demande_de_regle_seule(next(
-                        (m.content for m in reversed(context.messages) if m.role == "user"), "",
-                    ))
-                )
+                regle_du_projet_enregistree = regle_seule
                 yield "data: " + json.dumps({
                     "type": "memory_receipt", "conversation_id": conversation_id,
                     "receipt": resultat_fiche['receipt'],
