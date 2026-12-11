@@ -28,6 +28,19 @@ MAX_XLSX_LIGNES = 2000
 # Formats de pourcentage simples d'Excel et de THÉRÈSE. Un signe entre
 # guillemets ou précédé d'une barre oblique inverse reste du texte.
 _FORMAT_XLSX_POURCENTAGE = re.compile(r"0(?:\.(0+))?\s*%")
+# Formats monétaires à une section, avec un symbole visible ou une devise Excel
+# entre crochets. Un marqueur de langue sans devise ne rend pas un montant monétaire.
+_SYMBOLE_MONETAIRE_XLSX = r"[$€£¥₹₽₩]"
+_DEVISE_XLSX = (
+    rf'(?:\[\$(?:{_SYMBOLE_MONETAIRE_XLSX}|[A-Z]{{3}})(?:-[A-Za-z0-9-]+)?\]'
+    rf'|"{_SYMBOLE_MONETAIRE_XLSX}"|\\?{_SYMBOLE_MONETAIRE_XLSX})'
+)
+_ESPACE_FORMAT_XLSX = r"(?:\\?[ \u00a0\u202f])*"
+_FORMAT_XLSX_MONETAIRE = re.compile(
+    rf"(?P<prefixe>{_DEVISE_XLSX})?(?P<espace_prefixe>{_ESPACE_FORMAT_XLSX})"
+    r"(?P<groupement>#,##)?0(?:\.(?P<decimales>0{1,30}))?"
+    rf"{_ESPACE_FORMAT_XLSX}(?P<suffixe>{_DEVISE_XLSX})?"
+)
 
 # B-1160 : bornes avant toute expansion des fusions de tableaux DOCX.
 MAX_DOCX_COLONNES = 128
@@ -444,6 +457,28 @@ def _extract_pptx(file_path: Path) -> str:
     return "\n\n".join(morceaux)
 
 
+def _montant_xlsx(valeur: int | float, format_cellule: str) -> str | None:
+    format_montant = _FORMAT_XLSX_MONETAIRE.fullmatch(format_cellule)
+    if not format_montant:
+        return None
+    prefixe, suffixe = format_montant["prefixe"], format_montant["suffixe"]
+    if bool(prefixe) == bool(suffixe):
+        return None
+
+    jeton = prefixe or suffixe
+    devise = jeton.removeprefix("[$").partition("-")[0].strip(']"\\')
+    decimales = len(format_montant["decimales"] or "")
+    groupement = "," if format_montant["groupement"] else ""
+    with localcontext(rounding=ROUND_HALF_UP):
+        montant = Decimal(str(valeur)).copy_abs()
+        nombre = f"{montant:{groupement}.{decimales}f}".replace(",", "\u202f").replace(".", ",")
+    signe = "-" if valeur < 0 else ""
+    if prefixe:
+        espace = " " if format_montant["espace_prefixe"] or len(devise) > 1 else ""
+        return f"{signe}{devise}{espace}{nombre}"
+    return f"{signe}{nombre} {devise}"
+
+
 def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
     if valeur is None:
         return ""
@@ -460,6 +495,8 @@ def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
             entier = int(Decimal(str(valeur)).to_integral_value(rounding=ROUND_HALF_UP))
             signe = "-" if entier < 0 else ""
             return f"{signe}{abs(entier):0{len(format_cellule)}d}"
+        if format_cellule and (montant := _montant_xlsx(valeur, format_cellule)) is not None:
+            return montant
     return str(valeur)
 
 
