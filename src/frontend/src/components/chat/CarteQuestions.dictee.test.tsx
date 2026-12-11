@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
 import type { QuestionTherese } from '../../lib/questionsTherese';
@@ -6,11 +7,16 @@ import { CarteQuestions } from './CarteQuestions';
 
 vi.mock('../../hooks/useVoiceRecorder', () => ({ useVoiceRecorder: vi.fn() }));
 
+vi.mock('../../services/api/voice', () => ({
+  needsVoiceCloudConsent: vi.fn().mockResolvedValue(false),
+  VOICE_CLOUD_PROVIDER: 'Groq',
+}));
+
 const format: QuestionTherese = { intitule: 'Quel format ?', choix: ['Word', 'Excel'], multiple: false, libre: true };
 const titre: QuestionTherese = { intitule: 'Quel titre ?', choix: [], multiple: false, libre: true };
 
-function micro(etat: 'idle' | 'recording' | 'processing') {
-  vi.mocked(useVoiceRecorder).mockReturnValue({
+function etatMicro(etat: 'idle' | 'recording' | 'processing'): ReturnType<typeof useVoiceRecorder> {
+  return {
     state: etat,
     isRecording: etat === 'recording',
     isProcessing: etat === 'processing',
@@ -21,7 +27,11 @@ function micro(etat: 'idle' | 'recording' | 'processing') {
     cancelProcessing: vi.fn(),
     elapsedSeconds: 0,
     error: null,
-  });
+  };
+}
+
+function micro(etat: 'idle' | 'recording' | 'processing') {
+  vi.mocked(useVoiceRecorder).mockReturnValue(etatMicro(etat));
 }
 
 describe('Dictée dans les questions de THÉRÈSE', () => {
@@ -83,5 +93,47 @@ describe('Dictée dans les questions de THÉRÈSE', () => {
     expect(screen.getByTestId('question-0-dictee')).toHaveAccessibleName(nomFormat);
     expect(screen.getByTestId('question-1-dictee')).toHaveAccessibleName(nomTitre);
     expect(screen.getByRole('button', { name: nomTitre })).toHaveAttribute('title', nomTitre);
+  });
+
+  it('réserve le micro au titre dès la demande et le libère pendant la transcription', async () => {
+    let ouvrir!: () => void;
+    const ouverture = new Promise<void>((resolve) => { ouvrir = resolve; });
+    const demarrer = vi.fn(() => ouverture);
+    vi.mocked(useVoiceRecorder).mockImplementation(function useMicroSimule() {
+      const [etat, changer] = useState<'idle' | 'recording' | 'processing'>('idle');
+      return {
+        ...etatMicro(etat),
+        toggleRecording: async () => {
+          if (etat === 'recording') changer('processing');
+          else {
+            await demarrer();
+            changer('recording');
+          }
+        },
+        cancelProcessing: () => changer('idle'),
+      };
+    });
+    const repondre = vi.fn();
+    render(<CarteQuestions questions={[format, titre]} onRepondre={repondre} />);
+    const premier = screen.getByTestId('question-1-dictee');
+    const suivant = screen.getByTestId('question-0-dictee');
+    const envoyer = screen.getByRole('button', { name: 'Envoyer les réponses' });
+    fireEvent.click(screen.getByRole('button', { name: 'Word' }));
+    fireEvent.click(premier);
+    await waitFor(() => expect(demarrer).toHaveBeenCalledTimes(1));
+    expect(suivant).toBeDisabled();
+    expect(envoyer).toBeDisabled();
+    fireEvent.click(suivant);
+    await act(async () => ouvrir());
+    expect(demarrer).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: "Arrêter l'enregistrement" })).toBe(premier);
+    expect(premier).toBeEnabled();
+    expect(suivant).toBeDisabled();
+    fireEvent.click(premier);
+    expect(suivant).toBeEnabled();
+    expect(envoyer).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(envoyer).toBeEnabled();
+    expect(repondre).not.toHaveBeenCalled();
   });
 });

@@ -27,7 +27,8 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
   const [reponses, setReponses] = useState<ReponseQuestion[]>(() => questions.map(() => ({ choix: [], libre: '' })));
   const [envoye, setEnvoye] = useState(false);
   const [dictees, setDictees] = useState<boolean[]>([]);
-  const dicteeEnCours = dictees.some(Boolean);
+  const [microActif, setMicroActif] = useState<number | null>(null);
+  const dicteeEnCours = microActif !== null || dictees.some(Boolean);
   const fige = desactivee || envoye;
   const envoiDirect = questions.length === 1 && !questions[0].multiple;
   const texte = formaterReponses(questions, reponses);
@@ -119,7 +120,11 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
                 <VoiceDictationButton
                   testId={`question-${index}-dictee`}
                   idleLabel={`Dicter la réponse à « ${q.intitule} »`}
-                  disabled={fige}
+                  disabled={fige || (microActif !== null && microActif !== index)}
+                  onCaptureChange={(active) => {
+                    if (active && microActif === null) setMicroActif(index);
+                    if (!active && microActif === index) setMicroActif(null);
+                  }}
                   onBusyChange={(occupe) => {
                     // Chaque micro signale son propre état, y compris au montage.
                     if (occupe === Boolean(dictees[index])) return;

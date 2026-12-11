@@ -23,6 +23,8 @@ interface VoiceDictationButtonProps {
   transcribe?: (audio: Blob, filename: string, signal?: AbortSignal) => Promise<string>;
   idleLabel?: string;
   onBusyChange?: (busy: boolean) => void;
+  /** De la demande d’ouverture du micro à l’arrêt de la prise, hors transcription. */
+  onCaptureChange?: (active: boolean) => void;
 }
 
 /**
@@ -46,6 +48,7 @@ export function VoiceDictationButton({
   transcribe,
   idleLabel,
   onBusyChange,
+  onCaptureChange,
 }: VoiceDictationButtonProps) {
   const transcriptionLocaleAuClavier = useRef(false);
   const commandeEnCours = useRef<AbortController | null>(null);
@@ -76,6 +79,11 @@ export function VoiceDictationButton({
     onBusyChange?.(isRecording || isProcessing);
   }, [isRecording, isProcessing, onBusyChange]);
 
+  const [ouverture, setOuverture] = useState(false);
+  useEffect(() => {
+    onCaptureChange?.(ouverture || isRecording);
+  }, [ouverture, isRecording, onCaptureChange]);
+
   const [consentAsk, setConsentAsk] = useState(false);
 
   useEffect(() => () => commandeEnCours.current?.abort(), []);
@@ -86,6 +94,7 @@ export function VoiceDictationButton({
     commandeEnCours.current = commande;
     try {
       if (!isRecording) {
+        if (onCaptureChange) setOuverture(true);
         if (commandePar === 'clavier') {
           setConsentAsk(false);
           const statut = await getVoiceLocalStatus(commande.signal);
@@ -112,9 +121,10 @@ export function VoiceDictationButton({
     } catch {
       if (!commande.signal.aborted) onError('La dictée est indisponible. Réessaie dans un instant.');
     } finally {
+      if (!isRecording && onCaptureChange) setOuverture(false);
       if (commandeEnCours.current === commande) commandeEnCours.current = null;
     }
-  }, [disabled, isRecording, isProcessing, localOnly, onError, pluginReady, transcribe, toggleRecording]);
+  }, [disabled, isRecording, isProcessing, localOnly, onCaptureChange, onError, pluginReady, transcribe, toggleRecording]);
 
   useEffect(() => {
     if (!raccourciLocal) return;
