@@ -140,7 +140,8 @@ def verify_linux_files(actual, manifest, root=ROOT, package='deb'):
               and posixpath.basename(name) in MAIN_NAMES['Linux']):
             result[name] = {'sha256': digest, 'origin': 'THERESE/Cargo.lock', 'license': 'licence du dépôt'}
         else:
-            row = next((r for r in catalog['libraries'] if r['sha256'] == digest), None)
+            row = next((r for r in system.reviewed_libraries(catalog)
+                        if r['platform'] == 'Linux' and r['sha256'] == digest), None)
             if row is None:
                 refusals.append('Bibliothèque ajoutée par l’empaqueteur hors inventaire : '
                                 + name + ' (SHA-256 ' + digest + ')')

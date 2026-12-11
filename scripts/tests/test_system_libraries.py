@@ -131,6 +131,27 @@ class SystemLibraryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'paquet'):
                 self.m.match_system(Path('/lib/libreadline.so.8'), row['sha256'], self.m.load_catalog(ROOT), 'Linux')
 
+    def test_jammy_image_updated_openssl_and_sqlite_are_recognized(self):
+        catalog = self.m.load_catalog(ROOT)
+        expected = (
+            ('libcrypto.so.3', '338c34b423a37327ae73cf312e77e8407b78c8e66f0bcdbf49a4c0e2d8986818',
+             'libssl3', 'openssl', '3.0.2-0ubuntu1.31', 'Apache-2.0'),
+            ('libssl.so.3', 'c0ff4ac5446ce2a1dda048803894cd9fcb342cb40429838bcbcb137768694a54',
+             'libssl3', 'openssl', '3.0.2-0ubuntu1.31', 'Apache-2.0'),
+            ('libsqlite3.so.0', '80f2dcdb46bca270633ca0438ba5d6a18fea3baa67246c3d7a1cedafd95f6d96',
+             'libsqlite3-0', 'sqlite3', '3.37.2-2ubuntu0.10', 'LicenseRef-Public-Domain'),
+        )
+        for name, digest, package, source, version, license_name in expected:
+            path = Path('/usr/lib/x86_64-linux-gnu') / name
+            with self.subTest(name=name), patch.object(
+                self.m, 'dpkg_identity', return_value=(package, version, source, version)
+            ):
+                row = self.m.match_system(path, digest, catalog, 'Linux')
+                self.assertEqual(row['origin'], f'system:{package}@{version}')
+                self.assertEqual(row['license'], license_name)
+                self.assertEqual(row['source_version'], version)
+                self.assertFalse(row['source_required'])
+
     def test_source_assembly_rejects_corrupted_cached_bytes(self):
         catalog = self.m.load_catalog(ROOT)
         source = catalog['sources'][0]
@@ -334,6 +355,8 @@ class UbuntuSourceDownloadTests(unittest.TestCase):
             self.assertEqual((self.folder / 'assembled/sources' / source['filename']).read_bytes(), self.raw)
         self.assertEqual((self.folder / 'assembled/system-libraries.lock.json').read_bytes(),
                          (ROOT / self.m.CATALOG).read_bytes())
+        proof = self.catalog['linux_update_evidence']['path']
+        self.assertEqual((self.folder / 'assembled' / proof).read_bytes(), (ROOT / proof).read_bytes())
 
     def test_valid_cache_does_not_download(self):
         cache = self.folder / 'cache'

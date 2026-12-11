@@ -119,13 +119,22 @@ def validate_catalog(catalog, root):
     names = {r['name'] for r in rows}
     if len(names) != len(rows) or names != set(originals) | {'libpython3.13.so.1.0'}:
         raise ValueError('Couverture du catalogue différente de la preuve')
-    for row in rows:
-        if (row['license'] != REVIEWED_LICENSES.get(row['source_package']) or
+    update_evidence = json.loads(checked_file(root, catalog['linux_update_evidence']))
+    updates = update_evidence['bibliotheques']
+    updated_rows = catalog['linux_updates']
+    if (len(updated_rows) != len(updates) or {r['name'] for r in updated_rows} != set(updates)
+            or not updates.keys() <= originals.keys()):
+        raise ValueError('Couverture des mises à jour Linux différente de la preuve')
+    with_evidence = [(row, originals.get(row['name'])) for row in rows]
+    with_evidence.extend((row, updates[row['name']]) for row in updated_rows)
+    if len({r['sha256'] for r, _ in with_evidence}) != len(with_evidence):
+        raise ValueError('Empreinte Linux dupliquée')
+    for row, original in with_evidence:
+        if (row['platform'] != 'Linux' or row['license'] != REVIEWED_LICENSES.get(row['source_package']) or
                 row['license'] not in KNOWN) or not re.fullmatch('[0-9a-f]{64}', row['sha256']):
             raise ValueError('Licence/empreinte système inconnue : ' + row['name'])
         checked_file(root, row['notice'])
-        if row['name'] in originals:
-            original = originals[row['name']]
+        if original is not None:
             for key, old in [('sha256', 'sha256_dans_le_deb'), ('package', 'paquet'),
                              ('version', 'version'), ('source_package', 'source'),
                              ('source_version', 'version'), ('binary_package_sha256', 'deb_sha256'),
@@ -264,6 +273,10 @@ def load_catalog(root=ROOT):
     return catalog
 
 
+def reviewed_libraries(catalog):
+    return catalog['libraries'] + catalog['linux_updates'] + catalog['macos_libraries'] + catalog['windows_libraries']
+
+
 def render_notices(root=ROOT):
     catalog = load_catalog(root)
     lines = ['Bibliothèques système — catalogue relu et contrôlé au build',
@@ -272,7 +285,7 @@ def render_notices(root=ROOT):
              'Sources exactes : THERESE-sources-systeme-linux.tar.gz, jointe à la même release.',
              'Les trois composants readline, gdbm et glibc y incluent les correctifs de distribution.', '']
     notices = {}
-    for row in catalog['libraries'] + catalog['macos_libraries'] + catalog['windows_libraries']:
+    for row in reviewed_libraries(catalog):
         lines += [row['name'] + ' — ' + row['package'] + ' ' + row['version'],
                   'Distribution : ' + row['distribution'], 'Licence : ' + row['license'],
                   'SHA-256 : ' + row['sha256'], 'Source : ' + row['source_package'] + ' ' + row['source_version']]
@@ -377,13 +390,13 @@ def assemble_sources(folder, root=ROOT, cache=None):
         target.parent.mkdir(exist_ok=True)
         target.write_bytes(raw)
     windows = json.loads(checked_file(root, catalog['windows_evidence']))
-    for item in [catalog['evidence'], catalog['macos_evidence'], catalog['windows_evidence'],
+    for item in [catalog['evidence'], catalog['linux_update_evidence'], catalog['macos_evidence'], catalog['windows_evidence'],
                  {'path': 'licenses/system-macos/License.rtf',
                   'sha256': json.loads(checked_file(root, catalog['macos_evidence']))['package_notice']['sha256']},
                  windows['package_notice'],
                  windows['visual_studio_redist']['license_terms'],
                  windows['visual_studio_redist']['distributable_list'],
-                 *[r['notice'] for r in catalog['libraries'] + catalog['macos_libraries'] + catalog['windows_libraries']]]:
+                 *[r['notice'] for r in reviewed_libraries(catalog)]]:
         target = folder / item['path']
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(checked_file(root, item))
@@ -475,7 +488,7 @@ def match_system(path, digest, catalog, platform):
     cpython = cpython_components.identify(digest, platform, catalog['cpython'])
     if cpython:
         return cpython
-    rows = [r for r in catalog['libraries'] + catalog['macos_libraries'] + catalog['windows_libraries']
+    rows = [r for r in reviewed_libraries(catalog)
             if r['sha256'] == digest and r['platform'] == platform]
     if not rows:
         raise ValueError('Bibliothèque système hors catalogue : ' + path.name + ' SHA-256 ' + digest)
@@ -643,7 +656,7 @@ def load_build(root=ROOT):
     for record in manifest['files'].values():
         cpython_components.verify_record(record, manifest['platform'], catalog['cpython'])
         if record['origin'].startswith('system:'):
-            row = next((r for r in catalog['libraries'] + catalog['macos_libraries'] + catalog['windows_libraries']
+            row = next((r for r in reviewed_libraries(catalog)
                         if r['sha256'] == record.get('catalog_sha256') and
                         r['platform'] == manifest['platform']), None)
             if (row is None or record['license'] != row['license'] or

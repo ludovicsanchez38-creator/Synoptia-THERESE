@@ -345,6 +345,69 @@
       "source_required": false
     }
   ],
+  "linux_update_evidence": {
+    "path": "licenses/system-linux/evidence-jammy-20261207.json",
+    "sha256": "d5d3bd8c96be7976111c86902d4ef95f4c8663cb7f7c58925aade0f22622b676"
+  },
+  "linux_updates": [
+    {
+      "name": "libcrypto.so.3",
+      "sha256": "338c34b423a37327ae73cf312e77e8407b78c8e66f0bcdbf49a4c0e2d8986818",
+      "platform": "Linux",
+      "distribution": "Ubuntu 22.04 amd64",
+      "package": "libssl3",
+      "version": "3.0.2-0ubuntu1.31",
+      "source_package": "openssl",
+      "source_version": "3.0.2-0ubuntu1.31",
+      "license": "Apache-2.0",
+      "notice": {
+        "path": "licenses/system-linux/openssl.copyright",
+        "sha256": "6a7da622fe0637a334d2a8fc470852d2ffb77d9a2b2f930f854e32a41ad6ef35"
+      },
+      "source_required": false,
+      "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.31_amd64.deb",
+      "binary_package_sha256": "b8ace115e360edf9e1da646a5a3c8f5fa8f721b9db613081a81634039b7a868e",
+      "binary_member": "usr/lib/x86_64-linux-gnu/libcrypto.so.3"
+    },
+    {
+      "name": "libssl.so.3",
+      "sha256": "c0ff4ac5446ce2a1dda048803894cd9fcb342cb40429838bcbcb137768694a54",
+      "platform": "Linux",
+      "distribution": "Ubuntu 22.04 amd64",
+      "package": "libssl3",
+      "version": "3.0.2-0ubuntu1.31",
+      "source_package": "openssl",
+      "source_version": "3.0.2-0ubuntu1.31",
+      "license": "Apache-2.0",
+      "notice": {
+        "path": "licenses/system-linux/openssl.copyright",
+        "sha256": "6a7da622fe0637a334d2a8fc470852d2ffb77d9a2b2f930f854e32a41ad6ef35"
+      },
+      "source_required": false,
+      "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.31_amd64.deb",
+      "binary_package_sha256": "b8ace115e360edf9e1da646a5a3c8f5fa8f721b9db613081a81634039b7a868e",
+      "binary_member": "usr/lib/x86_64-linux-gnu/libssl.so.3"
+    },
+    {
+      "name": "libsqlite3.so.0",
+      "sha256": "80f2dcdb46bca270633ca0438ba5d6a18fea3baa67246c3d7a1cedafd95f6d96",
+      "platform": "Linux",
+      "distribution": "Ubuntu 22.04 amd64",
+      "package": "libsqlite3-0",
+      "version": "3.37.2-2ubuntu0.10",
+      "source_package": "sqlite3",
+      "source_version": "3.37.2-2ubuntu0.10",
+      "license": "LicenseRef-Public-Domain",
+      "notice": {
+        "path": "licenses/system-linux/sqlite3.copyright",
+        "sha256": "78e9df8f8153c91c762ec970b82d224ac4d30f05aa7773e7e17e268141e53873"
+      },
+      "source_required": false,
+      "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sqlite3/libsqlite3-0_3.37.2-2ubuntu0.10_amd64.deb",
+      "binary_package_sha256": "8212df39c047b017e8dc72f7980527087c7e74de83fb9b56093d768058ed2f9a",
+      "binary_member": "usr/lib/x86_64-linux-gnu/libsqlite3.so.0.8.6"
+    }
+  ],
   "sources": [
     {
       "package": "readline",

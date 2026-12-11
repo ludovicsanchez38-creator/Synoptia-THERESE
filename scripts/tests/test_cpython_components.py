@@ -24,13 +24,14 @@ class CPythonComponentsTests(unittest.TestCase):
         # Copier seulement les preuves nécessaires, sans roues ni sources de test.
         catalog = system.load_catalog(ROOT)
         names = [system.CATALOG, components.CATALOG, 'licenses/inventory.json',
-                 catalog['evidence']['path'], catalog['macos_evidence']['path'], catalog['windows_evidence']['path'],
+                 catalog['evidence']['path'], catalog['linux_update_evidence']['path'],
+                 catalog['macos_evidence']['path'], catalog['windows_evidence']['path'],
                  catalog['cpython']['evidence']['path'], catalog['cpython']['macos_evidence']['path'],
                  catalog['cpython']['windows_evidence']['path'],
                  'licenses/system-macos/License.rtf',
                  'licenses/system-windows/python-3.13.17-LICENSE.txt',
                  system.VS_LICENSE_TERMS, system.VS_DISTRIBUTABLE_LIST,
-                 *{r['notice']['path'] for r in catalog['libraries'] + catalog['macos_libraries'] + catalog['windows_libraries']},
+                 *{r['notice']['path'] for r in system.reviewed_libraries(catalog)},
                  *{r['path'] for r in components.notice_files(catalog['cpython'])},
                  'scripts/system_libraries.py', 'scripts/cpython_components.py',
                  'scripts/nsis_installer.py', 'scripts/windows_pe.py', 'scripts/verify_packaged_licenses.py']

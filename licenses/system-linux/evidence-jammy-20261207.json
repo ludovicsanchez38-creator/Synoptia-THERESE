@@ -1,0 +1,39 @@
+{
+  "image_runner": "20261207.385.1",
+  "notice_runner": "https://github.com/actions/runner-images/blob/ubuntu22/20261207.385/images/ubuntu/Ubuntu2204-Readme.md",
+  "index": "jammy-security/main/binary-amd64/Packages",
+  "index_sha256": "268e9cbb2f17c13db6e906aa91c3f67027f285402a91962efa39b771c86a3e3c",
+  "signature_archive": "F6ECB3762474EDA9D21B7022871920D1991BC93C",
+  "bibliotheques": {
+    "libcrypto.so.3": {
+      "paquet": "libssl3",
+      "version": "3.0.2-0ubuntu1.31",
+      "suite": "jammy-security",
+      "source": "openssl",
+      "fichier": "usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+      "deb": "pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.31_amd64.deb",
+      "deb_sha256": "b8ace115e360edf9e1da646a5a3c8f5fa8f721b9db613081a81634039b7a868e",
+      "sha256_dans_le_deb": "338c34b423a37327ae73cf312e77e8407b78c8e66f0bcdbf49a4c0e2d8986818"
+    },
+    "libssl.so.3": {
+      "paquet": "libssl3",
+      "version": "3.0.2-0ubuntu1.31",
+      "suite": "jammy-security",
+      "source": "openssl",
+      "fichier": "usr/lib/x86_64-linux-gnu/libssl.so.3",
+      "deb": "pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.31_amd64.deb",
+      "deb_sha256": "b8ace115e360edf9e1da646a5a3c8f5fa8f721b9db613081a81634039b7a868e",
+      "sha256_dans_le_deb": "c0ff4ac5446ce2a1dda048803894cd9fcb342cb40429838bcbcb137768694a54"
+    },
+    "libsqlite3.so.0": {
+      "paquet": "libsqlite3-0",
+      "version": "3.37.2-2ubuntu0.10",
+      "suite": "jammy-security",
+      "source": "sqlite3",
+      "fichier": "usr/lib/x86_64-linux-gnu/libsqlite3.so.0.8.6",
+      "deb": "pool/main/s/sqlite3/libsqlite3-0_3.37.2-2ubuntu0.10_amd64.deb",
+      "deb_sha256": "8212df39c047b017e8dc72f7980527087c7e74de83fb9b56093d768058ed2f9a",
+      "sha256_dans_le_deb": "80f2dcdb46bca270633ca0438ba5d6a18fea3baa67246c3d7a1cedafd95f6d96"
+    }
+  }
+}
