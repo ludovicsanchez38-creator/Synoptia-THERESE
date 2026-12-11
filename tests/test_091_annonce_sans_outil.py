@@ -459,3 +459,58 @@ async def test_la_suite_d_une_relance_n_est_pas_hachee(db_session):
     # Un seul séparateur, devant le premier morceau ; la suite recollée est celle du modèle.
     assert texte == FANTOMES[0] + "\n\n" + suite
     assert sauve[-1].content == texte
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suite_inexacte", [
+    "Le classeur **Facturation décembre 2026.xlsx** est prêt à télécharger.",
+    "J'ai créé un classeur Excel. Le classeur reste à confirmer.",
+    "Mission A, échéance 2 janvier 2027. Mission B, échéance 4 janvier 2027.",
+    None,
+])
+async def test_facturation_en_attente_sans_seconde_annonce(db_session, suite_inexacte):
+    from app.services.providers.base import StreamEvent
+
+    demande = (
+        "Crée un classeur Excel de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
+        "mission B le 4 décembre pour 1 900 € HT. TVA 20 %, TTC et échéance à 30 jours avec formules, "
+        "plus un total TTC."
+    )
+    question = suite_inexacte is None
+    if question:
+        demande += " Comment se calcule le TTC ?"
+    explication = "Le TTC est la somme du HT et de la TVA."
+    contenu = (
+        "| Mission | Date | HT | TVA (20 %) | TTC | Échéance |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| Mission A | 02/12/2026 | 950 | =C2*20% | =C2+D2 | =B2+30 |\n"
+        "| Mission B | 04/12/2026 | 1900 | =C3*20% | =C3+D3 | =B3+30 |\n"
+        "| Total | | | | =SUM(E2:E3) | |"
+    )
+    debut = "Je prépare le classeur de facturation."
+    relances = []
+
+    class _Facturation(_Mistral):
+        async def stream_response_with_tools(self, context, tools=None):
+            yield StreamEvent(type="text", content=debut)
+            yield StreamEvent(type="tool_call", tool_call=_Appel(
+                "generate_document", {"format": "xlsx", "title": "Facturation", "content": contenu},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+        async def continue_with_tool_results(self, *args, **kwargs):
+            relances.append(True)
+            yield StreamEvent(type="text", content=suite_inexacte or explication)
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    texte, cartes, sauve = await _jouer(db_session, "conv-facturation-attente", _Facturation("", None), demande)
+    [carte] = cartes
+    assert carte["tool_name"] == "generate_document"
+    assert texte.startswith(debut)
+    if question:
+        assert relances == [True] and explication in texte
+    else:
+        assert suite_inexacte not in texte
+        assert "Confirme" in texte and not relances
+    assert sauve[-1].content == texte
+    assert pop_pending(carte["confirmation"]["confirmation_id"], fil="conv-facturation-attente") is not None

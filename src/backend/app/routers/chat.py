@@ -5363,6 +5363,7 @@ async def _executer_outils_et_continuer(
     contact_differe: dict[str, Any] | None = None
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
+    facturation_a_confirmer = False
 
     def evenement_confirmation(
         nom: str, arguments: dict[str, Any], *, arguments_publics: dict[str, Any] | None = None,
@@ -5616,6 +5617,7 @@ async def _executer_outils_et_continuer(
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+                from app.services.skills.intent_detector import demande_de_tableur_de_facturation_seul
 
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 pending_arguments.pop("_filtres_colonnes", None)
@@ -5630,6 +5632,17 @@ async def _executer_outils_et_continuer(
                         " Après confirmation et création du classeur, les filtres seront actifs sur le premier "
                         "tableau de chaque feuille. Inutile de demander de les activer à la main."
                     )
+                # L’aperçu porte les formules recalées. Une seconde rédaction à partir
+                # des arguments bruts peut inventer une livraison ou d’autres échéances.
+                facturation_a_confirmer = (
+                    tableur_demande and len(tool_calls) == 1 and not prior_turns
+                    and bool(pending_arguments.get("_montants_ht_facturation"))
+                    and demande_de_tableur_de_facturation_seul(demande_document)
+                    and not re.search(
+                        r"\?|\b(?:explique|dis|indique|résume|montre|donne|précise|compare|justifie)\b",
+                        demande_document, re.IGNORECASE,
+                    )
+                )
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
@@ -6010,6 +6023,14 @@ async def _executer_outils_et_continuer(
     # alors que l'utilisateur vient d'arrêter pendant le dernier outil.
     if annulation_observee():
         logger.info("Annulation demandée : pas de nouveau tour après les outils")
+        return
+
+    if facturation_a_confirmer:
+        chunk = StreamChunk(
+            type="text", conversation_id=conversation_id,
+            content="Confirme la création du classeur de facturation après avoir vérifié la carte.",
+        )
+        yield f"data: {json.dumps(chunk.model_dump())}\n\n"
         return
 
     if lecture_agenda_seule and len(tool_calls) == len(tool_results) == 1:
