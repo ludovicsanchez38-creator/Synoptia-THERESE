@@ -10,9 +10,9 @@ import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from app.models.entities import Conversation, Message
+from app.models.entities import Contact, Conversation, Message, Task
 from app.routers import chat
-from app.services.tool_confirmations import pop_pending, register_pending
+from app.services.tool_confirmations import carte_retiree, nouveau_tour, pop_pending, register_pending
 from sqlmodel import select
 
 # Réponses réelles de Mistral au banc, sans appel d'outil.
@@ -38,6 +38,8 @@ FANTOMES = [
     "J'ai préparé la tâche « Rappeler Claire Rossi », elle apparaîtra sous forme de carte.",
     "Je prépare l'envoi du mail à Paul Martin. Tu confirmes ?",
     "Je prépare le PowerPoint de 6 diapositives, soumis à ta validation avant génération.",
+    "Valide les deux générations pour obtenir les fichiers.",
+    "Confirme l’action affichée pour générer le fichier PowerPoint.",
 ]
 
 # Réponses normales qui parlent de cartes, d'outils ou de validation sans mentir.
@@ -76,6 +78,8 @@ NORMALES = [
     "Pour l'envoi du mail, tu passes par une carte à valider ; veux-tu que je le rédige ?",
     "J'ai préparé la présentation la semaine dernière, elle est dans Fichiers.",
     "Quand je prépare un contact, la fiche apparaît dans Clients une fois la carte confirmée.",
+    "Valide les deux totaux avant de les reporter dans ton classeur.",
+    "Confirme l’action que tu veux que je prépare.",
 ]
 
 
@@ -116,10 +120,8 @@ class _Mistral:
 
     def prepare_context(self, messages, memory_context=None):
         from app.services.context import ContextWindow
-        from app.services.providers.base import Message as LLMMessage
 
-        return ContextWindow(messages=[LLMMessage(role="user", content="Fais-moi un PowerPoint de 6 diapositives.")],
-                             system_prompt="")
+        return ContextWindow(messages=messages, system_prompt="")
 
     async def stream_response_with_tools(self, context, tools=None):
         from app.services.providers.base import StreamEvent
@@ -144,14 +146,16 @@ class _Mistral:
         yield StreamEvent(type="done", stop_reason="end_turn")
 
 
-async def _jouer(db_session, conv_id: str, modele: _Mistral):
+async def _jouer(db_session, conv_id: str, modele: _Mistral,
+                 demande: str = "Fais-moi un PowerPoint de 6 diapositives.",
+                 outils: tuple[str, ...] = ("generate_document",)):
     db_session.add(Conversation(id=conv_id, title="essai"))
     await db_session.commit()
     brut = ""
     with patch("app.routers.chat.get_llm_service", return_value=modele), \
          patch("app.routers.chat._get_memory_context", AsyncMock(return_value="")), \
-         patch("app.routers.chat.WORKSPACE_TOOL_NAMES", {"generate_document"}):
-        async for morceau in chat._do_stream_response(conv_id, "Fais-moi un PowerPoint de 6 diapositives.", db_session):
+         patch("app.routers.chat.WORKSPACE_TOOL_NAMES", set(outils)):
+        async for morceau in chat._do_stream_response(conv_id, demande, db_session):
             brut += morceau
     evenements = [json.loads(b.strip()[6:]) for b in brut.split("\n\n") if b.strip().startswith("data: ")]
     texte = "".join(e.get("content") or "" for e in evenements if e.get("type") == "text")
@@ -168,6 +172,39 @@ async def test_la_relance_unique_fait_apparaitre_la_vraie_carte(db_session):
     assert [c["tool_name"] for c in cartes] == ["generate_document"]
     assert len(modele.consignes) == 2
     assert "sans appeler d'outil" in modele.consignes[1] and "sans appeler d'outil" not in modele.consignes[0]
+    assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+
+
+@pytest.mark.asyncio
+async def test_une_invitation_a_valider_les_generations_declenche_une_relance(db_session):
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    class _Excel(_Mistral):
+        async def stream_response_with_tools(self, context, tools=None):
+            if not self.consignes:
+                async for evenement in super().stream_response_with_tools(context, tools):
+                    yield evenement
+                return
+            self.consignes.append(context.system_prompt or "")
+            classeurs = [
+                ("Suivi du temps", "| Mission | Heures |\n| --- | --- |\n| Cadrage | 5 |\n| Audit | 12 |"),
+                ("Budget de frais", "| Poste | Montant |\n| --- | --- |\n| Train | 95 |\n| Hôtel | 128 |\n| Repas | 42 |"),
+            ]
+            for index, (titre, contenu) in enumerate(classeurs):
+                yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                    id=f"classeur{index}", name="generate_document",
+                    arguments={"format": "xlsx", "title": titre, "content": contenu},
+                ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    demande = (
+        "Crée deux classeurs Excel : suivi du temps passé (Cadrage 5 h, Audit 12 h, total par formule) "
+        "et budget de frais (Train 95 €, Hôtel 128 €, Repas 42 €, part de chaque poste en % du total avec formules)."
+    )
+    modele = _Excel("Valide les deux générations pour obtenir les fichiers.", "outil")
+    texte, cartes, _ = await _jouer(db_session, "conv-annonce-generations", modele, demande)
+    assert [c["confirmation"]["arguments"]["title"] for c in cartes] == ["Suivi du temps", "Budget de frais"]
+    assert len(modele.consignes) == 2
     assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
 
 
@@ -199,6 +236,69 @@ async def test_une_carte_deja_en_attente_dans_le_fil_rend_l_annonce_vraie(db_ses
         assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
     finally:
         pop_pending(attente)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("variante", "annonce"), [
+    (
+        "prepare",
+        "Je prépare une tâche « Rappeler M. et Mme Martin » pour le lundi 14 décembre 2026 à 10 h 00. "
+        "Valide la carte pour l’enregistrer.",
+    ),
+    (
+        "vais-preparer",
+        "Je vais préparer la tâche suivante, liée au contact Martin :\n"
+        "- **Titre** : Rappeler M. et Mme Martin\n"
+        "- **Échéance** : lundi 14 décembre 2026 à 10 h\n\n"
+        "Valide la carte qui s’affiche pour la créer.",
+    ),
+])
+async def test_la_tache_annoncee_est_proposee_meme_si_un_devis_attend(db_session, variante, annonce):
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    fil = f"conv-annonce-tache-apres-devis-{variante}"
+    martin = Contact(first_name="M. et Mme", last_name="Martin")
+    db_session.add(martin)
+    await db_session.commit()
+    devis = register_pending("create_invoice", {"contact_id": martin.id}, fil)
+    nouveau_tour(fil)
+
+    class _Tache(_Mistral):
+        async def stream_response_with_tools(self, context, tools=None):
+            if not self.consignes:
+                async for evenement in super().stream_response_with_tools(context, tools):
+                    yield evenement
+                return
+            self.consignes.append(context.system_prompt or "")
+            noms = {outil["function"]["name"] for outil in tools}
+            assert "create_task" in noms
+            assert "create_invoice" not in noms
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="rappel-martin", name="create_task", arguments={
+                    "title": "Rappeler M. et Mme Martin",
+                    "contact_id": martin.id,
+                    "due_date": "2026-12-14T10:00:00",
+                },
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    modele = _Tache(annonce, "outil")
+    cartes = []
+    try:
+        texte, cartes, _ = await _jouer(
+            db_session, fil, modele, "Crée une tâche pour rappeler les Martin lundi à 10 heures.",
+            ("create_task", "create_invoice"),
+        )
+        assert [carte["tool_name"] for carte in cartes] == ["create_task"]
+        assert cartes[0]["confirmation"]["arguments"]["_contact_ecran"] == martin.display_name
+        assert len(modele.consignes) == 2
+        assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+        assert carte_retiree(devis, fil=fil)
+        assert (await db_session.execute(select(Task).where(Task.contact_id == martin.id))).scalars().all() == []
+    finally:
+        pop_pending(devis)
+        for carte in cartes:
+            pop_pending(carte["confirmation"]["confirmation_id"])
 
 
 # --- La cause : la prose d'un tour de carte relue sans son appel d'outil -------

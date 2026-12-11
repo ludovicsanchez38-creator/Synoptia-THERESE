@@ -112,9 +112,9 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [indexingFile, setIndexingFile] = useState<string | null>(null);
+  const [indexingFiles, setIndexingFiles] = useState<ReadonlySet<string>>(() => new Set());
   const [indexedFiles, setIndexedFiles] = useState<Record<string, FileMetadata>>({});
-  const [indexStatus, setIndexStatus] = useState<string | null>(null);
+  const [indexStatus, setIndexStatus] = useState<{ succes: boolean; message: string } | null>(null);
   const [pathToAuthorize, setPathToAuthorize] = useState<string | null>(null);
   const [expandedFolders] = useState<Set<string>>(new Set());
   const lectureCourante = useRef<symbol | null>(null);
@@ -307,24 +307,28 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
   const handleIndexFile = useCallback(async (entry: FileEntry) => {
     if (!entry.isFile) return;
 
-    setIndexingFile(entry.path);
+    setIndexingFiles((current) => new Set(current).add(entry.path));
     setIndexStatus(null);
-    setError(null);
     try {
       const metadata = await indexFile(entry.path);
       setIndexedFiles((current) => ({ ...current, [entry.path]: metadata }));
       const fragments = metadata.chunk_count;
-      setIndexStatus(
-        fragments == null
+      setIndexStatus({
+        succes: true,
+        message: fragments == null
           ? `« ${entry.name} » est indexé.`
           : `« ${entry.name} » est indexé · ${fragments} fragment${fragments > 1 ? 's' : ''}.`,
-      );
+      });
       onFileIndex?.(metadata);
     } catch (err) {
       console.error('Failed to index file:', err);
-      setError("Erreur d'indexation: " + entry.name);
+      setIndexStatus({ succes: false, message: `Impossible d’indexer « ${entry.name} ».` });
     } finally {
-      setIndexingFile(null);
+      setIndexingFiles((current) => {
+        const remaining = new Set(current);
+        remaining.delete(entry.path);
+        return remaining;
+      });
     }
   }, [onFileIndex]);
 
@@ -338,6 +342,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
   const pathParts = normalizedPath.split('/').filter(Boolean);
   // B-1037 : en navigateur, les gestes qui exigent l'application sont éteints.
   const natif = isTauri();
+  const dossierLu = Boolean(currentPath) && !loading && pathToAuthorize === null;
   const isWindowsCurrentPath = isWindowsPath(currentPath);
 
   return (
@@ -454,10 +459,15 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
         )}
       </AnimatePresence>
 
-      {indexStatus && (
+      {indexStatus?.succes && (
         <p role="status" className="mx-3 mt-2">
-          <Etiquette ton="succes">{indexStatus}</Etiquette>
+          <Etiquette ton="succes">{indexStatus.message}</Etiquette>
         </p>
+      )}
+      {indexStatus && !indexStatus.succes && (
+        <Alerte className="mx-3 mt-2" icone={<AlertCircle className="w-4 h-4" />}>
+          {indexStatus.message}
+        </Alerte>
       )}
 
       {/* File list */}
@@ -470,6 +480,8 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
           <div className="flex items-center justify-center h-32">
             <Spinner taille="zone" className="text-accent" />
           </div>
+        ) : !dossierLu ? (
+          null
         ) : filteredEntries.length === 0 ? (
           <EtatVide
             titre={searchQuery ? 'Aucun résultat' : 'Dossier vide'}
@@ -487,7 +499,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
                 ? (expandedFolders.has(entry.path) ? FolderOpen : Folder)
                 : getFileIcon(entry.extension);
               const canIndex = entry.isFile && isIndexable(entry.extension);
-              const isIndexing = indexingFile === entry.path;
+              const isIndexing = indexingFiles.has(entry.path);
               const indexed = indexedFiles[entry.path];
 
               return (
@@ -575,7 +587,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
       </div>
 
       {/* Footer stats */}
-      {natif && (
+      {natif && dossierLu && (
         <div className="px-3 py-2 border-t border-border/50 text-xs text-text-muted">
           {/* B-1450 : accents et accord (« 0 élément », « 3 éléments »). */}
           {filteredEntries.length} {filteredEntries.length > 1 ? 'éléments' : 'élément'}

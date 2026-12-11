@@ -260,16 +260,14 @@ GENERATE_DOCUMENT_TOOL = {
     "function": {
         "name": "generate_document",
         "description": (
-            "Génère un fichier PDF, Word/DOCX, PowerPoint/PPTX ou Excel/XLSX téléchargeable, "
-            "UNIQUEMENT si demande EXPLICITEMENT DANS CE MESSAGE. Nommer, preparer, planifier "
-            "ou discuter d'un document ne suffit pas : en cas de doute, demande confirmation. "
-            "Ne fabrique JAMAIS de lien : l'outil renvoie l'URL reelle. Fournis tout le "
-            "contenu dans content. Pour un PDF, fournis du texte ou du Markdown "
-            "(titres, paragraphes, listes et tableaux simples), sans code Python. "
-            "Pour un Excel, des tableaux Markdown dont les formules sont gardées : "
-            "écris en formule anglaise toute valeur calculée (=D2+E2, =SUM(D2:D7), "
-            "=EDATE(C2,1), =TODAY()-C2), la ligne d'en-tête étant la ligne 1, et "
-            "les dates en jj/mm/aaaa."
+            "Crée un PDF, Word/DOCX, PowerPoint/PPTX ou Excel/XLSX téléchargeable seulement "
+            "si demandé EXPLICITEMENT DANS CE MESSAGE. Nommer, préparer, planifier ou discuter "
+            "ne suffit pas. En cas de doute, demande confirmation. Utilise uniquement le lien "
+            "renvoyé. Mets tout le contenu dans content. PDF : texte ou Markdown (titres, "
+            "paragraphes, listes, tableaux simples), sans code Python. Excel : tableau Markdown "
+            "avec | entre colonnes et | --- | --- | après l’en-tête (ligne 1). Ni CSV ni tabulations. "
+            "Donne toute valeur calculée en formule anglaise (=D2+E2, =SUM(D2:D7), =EDATE(C2,1), "
+            "=TODAY()-C2). Dates en jj/mm/aaaa."
         ),
         "parameters": {
             "type": "object",
@@ -282,7 +280,10 @@ GENERATE_DOCUMENT_TOOL = {
                 "title": {"type": "string", "description": "Titre du document"},
                 "content": {
                     "type": "string",
-                    "description": "Contenu complet a mettre dans le document (texte/markdown structure)",
+                    "description": (
+                        "Contenu complet. Pour xlsx : tableau Markdown avec | entre les colonnes "
+                        "et = au début de chaque formule."
+                    ),
                 },
             },
             "required": ["format", "content"],
@@ -975,6 +976,8 @@ async def _generate_document(
             SkillExecuteRequest(prompt=title or content[:120], title=title, context={
                 "_ai_provenance": args.get("_ai_provenance"),
                 "_filtres_colonnes": args.get("_filtres_colonnes") is True,
+                "_echeance_30_jours": args.get("_echeance_30_jours") is True,
+                "_dates_facturation": args.get("_dates_facturation"),
             }),
             content,
         ))

@@ -128,7 +128,10 @@ describe('ToolsPanel - B-875 et j89-connecteurs-005, suivi des serveurs', () => 
   it('attend une lecture retardée avant de relire et l’annule à la fermeture', async () => {
     api.listMCPServers.mockResolvedValueOnce([serveur('running')]).mockImplementation(() => new Promise(() => {}));
     const { unmount } = render(<ToolsPanel onError={vi.fn()} />);
-    await screen.findByText('Actif', { exact: true });
+    await act(async () => {});
+    expect(screen.getByText('Actif', { exact: true })).toBeInTheDocument();
+    expect(api.listMCPServers).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
 
     await act(async () => { vi.advanceTimersByTime(6000); });
     expect(api.listMCPServers).toHaveBeenCalledTimes(2);

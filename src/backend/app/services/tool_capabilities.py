@@ -82,7 +82,10 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "au projet avec le sélecteur en haut du chat.\n"
         )
     if "read_file" in tool_names:
-        capabilities += "- **read_file** : Lire le contenu d'un fichier indexe trouve par search_files, un seul par appel. Utilise-le des qu'on te demande ce qu'il y a DANS un fichier. S'il refuse, le fichier n'est pas consultable ici : ne devine JAMAIS son contenu.\n"
+        capabilities += ("- **read_file** : Lis un fichier indexé par appel avec l'identifiant rendu par search_files. "
+            "Si le fil donne le nom et qu'il te manque l'identifiant, recherche d'abord ce nom exact. "
+            "En cas de refus, suis l'indication de l'outil et n'invente jamais son contenu.\n"
+        )
     if "read_contact" in tool_names:
         capabilities += "- **read_contact** : Lire une fiche de contact. Elle rend des COORDONNEES (des faits), un `etat_courant` (ce que l'application a enregistre, souvent vide) et des `traces` (ce qui a ete ecrit, date, sans garantie d'actualite). N'affirme QUE `etat_courant`. S'il est vide, dis-le et cite les traces avec leur date. Deux traces qui se contredisent : dis-le, ne tranche pas. Utilise-le AU LIEU d'inventer le contexte client.\n"
     if "generate_document" in tool_names:

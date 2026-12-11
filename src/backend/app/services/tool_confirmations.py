@@ -11,6 +11,7 @@ Le stockage est volontairement en mémoire (durée de vie d'une confirmation =
 quelques secondes/minutes). Une confirmation perdue à un redémarrage est sans
 conséquence : l'action n'a tout simplement pas eu lieu (fail-safe).
 """
+import csv
 import json
 import re
 import unicodedata
@@ -418,6 +419,25 @@ _CLES_DU_DOCUMENT = frozenset({"format", "title", "content"})
 _FORMATS_DU_DOCUMENT = frozenset({"docx", "pptx", "xlsx", "pdf"})
 
 
+def _est_un_tableau_delimite(contenu: str) -> bool:
+    """Reconnaît les sorties CSV et tabulées que le générateur Excel ne lit pas."""
+    lignes = [ligne for ligne in contenu.splitlines() if ligne.strip() and not ligne.lstrip().startswith("#")]
+    if lignes and lignes[0].strip().lower() in ("```csv", "```tsv", "```"):
+        lignes = lignes[1:]
+    if len(lignes) < 2 or lignes[0].lstrip().startswith(("|", "```", "{", "[")):
+        return False
+    if any("|" in ligne for ligne in lignes):
+        return False
+    for separateur in (",", "\t", ";"):
+        try:
+            entete, premiere_ligne = csv.reader(lignes[:2], delimiter=separateur)
+        except (csv.Error, ValueError):
+            continue
+        if len(entete) > 1 and len(premiere_ligne) == len(entete):
+            return True
+    return False
+
+
 def refus_de_document(arguments: dict[str, Any]) -> str | None:
     """Quatrième vague (Karim, Mistral, 08/12, N1) : un appel de
     `generate_document` sans `format` ni `title`, avec une clé parasite
@@ -432,6 +452,12 @@ def refus_de_document(arguments: dict[str, Any]) -> str | None:
     contenu = arguments.get("content")
     if not isinstance(contenu, str) or not contenu.strip():
         problemes.append("« content » est vide")
+    elif isinstance(fmt, str) and fmt.strip().lower() == "xlsx" and _est_un_tableau_delimite(contenu):
+        problemes.append(
+            "pour Excel, « content » doit contenir un tableau Markdown, sans CSV ni tabulations. "
+            "Garde les données demandées, sépare les colonnes par |, place une ligne | --- | --- | "
+            "après l’en-tête et commence chaque formule par ="
+        )
     parasites = sorted(repr(str(cle)) for cle in arguments
                        if not str(cle).startswith("_") and cle not in _CLES_DU_DOCUMENT)
     if parasites:

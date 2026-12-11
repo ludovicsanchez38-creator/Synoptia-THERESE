@@ -70,6 +70,38 @@ async def _collect_events(db_session, skill_id="docx-pro", llm=None):
 
 class TestSkillFileAvantDone:
     @pytest.mark.asyncio
+    async def test_le_releve_du_flux_reste_associe_au_document_dans_le_fil(self, client, db_session):
+        from app.services.skills import close_skills, init_skills
+
+        class ModeleAvecUsage(_FakeLLM):
+            class Config(_FakeConfig):
+                model = "claude-sonnet-4-6"
+
+            config = Config()
+
+            async def stream_response_with_tools(self, context, tools=None):
+                yield StreamEvent(type="text", content="# Devis\n\nRévision du budget.")
+                yield StreamEvent(type="done", stop_reason="end_turn", input_tokens=1000, output_tokens=500)
+
+        await init_skills()
+        try:
+            events = await _collect_events(db_session, llm=ModeleAvecUsage())
+        finally:
+            await close_skills()
+
+        fin = next(event for event in events if event["type"] == "done")
+        usage = fin["usage"]
+        assert (usage["input_tokens"], usage["output_tokens"]) == (1000, 500)
+        assert usage["cost_eur"] > 0
+        reponse = await client.get(f"/api/chat/conversations/{fin['conversation_id']}/messages")
+        assert reponse.status_code == 200
+        message = next(msg for msg in reponse.json() if msg["id"] == fin["message_id"])
+        assert (message["tokens_in"], message["tokens_out"]) == (1000, 500)
+        extra = json.loads(message["extra_data"])
+        assert extra["cout_reponse_eur"] == usage["cost_eur"]
+        assert extra["skill_files"][0]["file_name"].endswith(".docx")
+
+    @pytest.mark.asyncio
     async def test_skill_file_emis_avant_done(self, client, db_session):
         """L'événement fichier doit précéder `done`, sinon le client ne le
         voit jamais (il arrête la lecture sur done)."""

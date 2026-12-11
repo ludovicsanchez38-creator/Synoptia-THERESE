@@ -10,13 +10,22 @@ redonne les mêmes formules et le même score de recalage que `moteur.log`
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from app.services import llm
+from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
+from app.services.skills import registry
 from app.services.skills.base import SkillParams
+from app.services.skills.code_executor import LivrableFaux
 from app.services.skills.formules_tableur import verifier_classeur
-from app.services.skills.xlsx_generator import XlsxSkill
+from app.services.skills.xlsx_generator import XlsxSkill, dates_de_facturation_demandees
 from openpyxl import load_workbook
+
+from tests.test_t4_7_rfc import evenements
 
 ENTREE_BRUNO = """# Inventaire postes informatiques - Hydro Garnier
 
@@ -34,6 +43,12 @@ ENTREE_BRUNO = """# Inventaire postes informatiques - Hydro Garnier
 | Total HT Romans |  |  |  |  | =SUMIF($C$2:$C$9,"Romans",$F$2:$F$9) |  |
 | Total général |  |  |  |  | =SUM($F$2:$F$9) |  |
 """
+
+FACTURATION_ECHEANCES_SUR_DESCRIPTION = """| Date facturation | Échéance | Description | Montant HT | TVA (20%) | TTC |
+| --- | --- | --- | --- | --- | --- |
+| 01/12/2026 | =EDATE(C2,1) | Mission A | 950,00 | =D2*0,20 | =D2+E2 |
+| 01/12/2026 | =EDATE(C3,1) | Mission B | 1 900,00 | =D3*0,20 | =D3+E3 |
+| --- | --- | **Total TTC** | =SUM(D2:D3) | =SUM(E2:E3) | =SUM(F2:F3) |"""
 
 
 async def _feuille(tmp_path: Path, contenu: str):
@@ -75,6 +90,33 @@ async def test_un_ecart_de_dates_n_est_pas_une_date(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_facture_a_30_jours_utilise_sa_date_plutot_que_sa_description(tmp_path):
+    resultat = await XlsxSkill(tmp_path).execute(SkillParams(
+        title="Facturation", content=FACTURATION_ECHEANCES_SUR_DESCRIPTION,
+        metadata={"_echeance_30_jours": True},
+    ))
+    classeur = load_workbook(resultat.file_path)
+    try:
+        for ligne in (4, 5):
+            assert classeur.active[f"B{ligne}"].value == f"=A{ligne}+30"
+            assert classeur.active[f"B{ligne}"].number_format == "DD/MM/YYYY"
+            assert classeur.active[f"A{ligne}"].value == datetime(2026, 12, 1)
+    finally:
+        classeur.close()
+
+
+@pytest.mark.asyncio
+async def test_edate_sur_un_libelle_ne_livre_pas_un_classeur_faux(tmp_path):
+    with pytest.raises(LivrableFaux) as erreur:
+        await XlsxSkill(tmp_path).execute(SkillParams(
+            title="Facturation", content=FACTURATION_ECHEANCES_SUR_DESCRIPTION,
+        ))
+    for ligne in (4, 5):
+        assert f"B{ligne} =EDATE(C{ligne},1) donne #VALUE!" in str(erreur.value)
+    assert not list(tmp_path.glob("*.xlsx"))
+
+
+@pytest.mark.asyncio
 async def test_des_jours_avant_echeance_restent_un_nombre(tmp_path: Path):
     contenu = (
         "| Contrat | Fin de contrat | Jours avant échéance |\n|---|---|---|\n"
@@ -82,3 +124,103 @@ async def test_des_jours_avant_echeance_restent_un_nombre(tmp_path: Path):
     )
     ws = await _feuille(tmp_path, contenu)
     assert ws["C4"].number_format == "General"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("echeance", "formule"),
+    [("30 jours", "=B{ligne}+30"), ("1 mois", "=EDATE(B{ligne},1)")],
+)
+async def test_echeance_de_facturation_respecte_l_unite_annoncee(tmp_path: Path, echeance, formule):
+    contenu = (
+        f"| Désignation | Date | Montant HT | TVA 20 % | Montant TTC | Échéance ({echeance}) |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| Mission A | 02/12/2026 | 950 | =C2*0.2 | =C2+D2 | =EDATE(B2,1) |\n"
+        "| Mission B | 04/12/2026 | 1900 | =C3*0.2 | =C3+D3 | =EDATE(B3,1) |\n"
+        "| Total |  | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) |  |\n"
+    )
+    ws = await _feuille(tmp_path, contenu)
+    for ligne in (4, 5):
+        assert ws[f"F{ligne}"].value == formule.format(ligne=ligne)
+        assert ws[f"F{ligne}"].number_format == "DD/MM/YYYY"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("delai", "formule"), [("30 jours", "=E4+30"), ("un mois", "=EDATE(E4,1)")])
+@pytest.mark.parametrize("dates_modele", [False, True], ids=["dates-exactes", "dates-recopiees"])
+@pytest.mark.parametrize("via_outil", [True, False], ids=["outil", "tableau-dans-le-fil"])
+async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
+    client, monkeypatch, tmp_path, delai, formule, dates_modele, via_outil,
+):
+    demande = (
+        "Crée un classeur Excel de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
+        "mission B le 4 décembre pour 1 900 € HT. TVA 20 %, TTC et échéance à "
+        f"{delai} avec formules, plus un total TTC."
+    )
+    contenu = (
+        "| Description | Montant HT | TVA 20 % | Montant TTC | Date de facture | Échéance | Total TTC |\n"
+        "| --- | --- | --- | --- | --- | --- | --- |\n"
+        "| Mission A | 950 | =B2*0.20 | =B2+C2 | 02/12/2026 | =EDATE(E2,1) | =SUM(D2:D3) |\n"
+        "| Mission B | 1900 | =B3*0.20 | =B3+C3 | 04/12/2026 | =EDATE(E3,1) | |"
+    )
+    if dates_modele:
+        contenu = contenu.replace("02/12/2026", "01/12/2026").replace("04/12/2026", "01/12/2026")
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path))
+    registre = registry.SkillsRegistry()
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+
+    async def flux(contexte, outils):
+        assert contexte.messages[-1].content == demande
+        if via_outil:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="facturation", name="generate_document",
+                arguments={"format": "xlsx", "title": "Facturation", "content": contenu},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+        else:
+            yield StreamEvent(type="text", content="# Facturation\n\n" + contenu)
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="text", content="Tu peux confirmer la création du classeur.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    conversation = (await client.post("/api/chat/conversations", json={"title": "Facturation"})).json()
+    reponse = await client.post("/api/chat/send", json={
+        "conversation_id": conversation["id"], "message": demande, "stream": True, "include_memory": False,
+    })
+    [carte] = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    grille = carte["arguments"]["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert {ligne[0]: ligne[4] for ligne in grille if ligne[0] in {"Mission A", "Mission B"}} == {
+        "Mission A": "02/12/2026", "Mission B": "04/12/2026",
+    }
+    assert formule in carte["arguments"]["_apercu_ecran"]
+    assert not list(registre.output_dir.glob("*.xlsx"))
+    accord = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte["confirmation_id"], "conversation_id": conversation["id"], "approved": True,
+    })
+    assert accord.status_code == 200 and accord.json()["status"] == "executed"
+    [document] = accord.json()["skill_files"]
+    classeur = load_workbook(registre.output_dir / document["file_name"])
+    try:
+        assert classeur.active["E4"].value == datetime(2026, 12, 2)
+        assert classeur.active["E5"].value == datetime(2026, 12, 4)
+        assert classeur.active["F4"].value == formule
+        assert classeur.active["F5"].value == formule.replace("E4", "E5")
+    finally:
+        classeur.close()
+
+
+def test_une_date_de_facturation_ambigue_n_est_pas_imposee():
+    demande = (
+        "Crée le classeur de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
+        "mission A le 4 décembre 2026 pour 950 € HT, mission B le 3 janvier pour 1 900 € HT, "
+        "mission C le 13 janvier 2027 pour 880 € HT."
+    )
+    assert dates_de_facturation_demandees(demande) == {"mission c": "2027-01-13"}
