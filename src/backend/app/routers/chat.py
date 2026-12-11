@@ -77,7 +77,12 @@ from app.services.llm import (
 from app.services.mcp_service import MCPServerStatus, MCPService, ToolCallResult, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
 from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE
-from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
+from app.services.memory_tools import (
+    MEMORY_TOOL_NAMES,
+    MEMORY_TOOLS,
+    contact_du_rappel,
+    execute_memory_tool,
+)
 from app.services.notes_du_logiciel import (
     FiltreNotesDuLogiciel,
     FiltreTexteDuClasseur,
@@ -5590,6 +5595,17 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_compte_ecran"] = destination["account_id"]
                 except Exception:
                     logger.debug("Expéditeur illisible pour la carte")
+            if (tc.name == "create_task" and session is not None and "read_contact" in noms_offerts
+                    and not pending_arguments.get("contact_id") and isinstance(pending_arguments.get("title"), str)
+                    and tool_names.count("create_task") == 1 and not peut_preparer_tache):
+                demande_rappel = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
+                if perimetre and perimetre_id != _PERIMETRE_INDETERMINE:
+                    lien = await contact_du_rappel(
+                        demande_rappel, pending_arguments["title"], session, perimetre, perimetre_id, conversation_id,
+                    )
+                    if lien:
+                        pending_arguments["contact_id"] = lien
             if (outil_base in ("create_invoice", "create_task") and session is not None
                     and isinstance(pending_arguments.get("contact_id"), str)):
                 # 0.91 (lot phrases, Hélène) : la carte montrait l'identifiant

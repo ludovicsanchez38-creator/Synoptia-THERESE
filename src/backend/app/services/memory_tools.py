@@ -526,6 +526,43 @@ def _nom_complet_normalise(prenom: str | None, nom: str | None) -> str:
     return " ".join(sans_accents.casefold().replace("-", " ").replace("\u2010", " ").split())
 
 
+async def contact_du_rappel(
+    demande: str, titre: str, session: AsyncSession, scope: str, scope_id: str | None, conversation_id: str,
+) -> str | None:
+    """Complète la carte seulement pour un rappel nominatif sans homonyme visible."""
+    ouverture = re.match(
+        r"^\s*(?:crée|ajoute)(?:-moi)? une tâche(?: pour | *: *)rappeler (les )?(.+)",
+        demande, re.IGNORECASE,
+    )
+    if not ouverture or re.search(r"\b(?:sans|pas|aucun|aucune|ni|ou)\b", demande, re.IGNORECASE):
+        return None
+    cible = re.split(
+        r"\s+(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|demain|à|pour)\b",
+        ouverture[2], maxsplit=1, flags=re.IGNORECASE,
+    )[0].rstrip(".!? ")
+    nom = _nom_complet_normalise(None, cible)
+    famille = bool(ouverture[1])
+    if not nom or (not famille and " " not in nom):
+        return None
+    civilite = r"(?:les |m\. et mme )?" if famille else ""
+    if not re.match(rf"rappeler {civilite}{re.escape(cible)}(?=$|[ .,:])", titre.strip(), re.IGNORECASE):
+        return None
+
+    requete = _cloison_contacts(
+        select(Contact.id, Contact.first_name, Contact.last_name), scope, scope_id, conversation_id,
+    )
+    correspondances = [
+        (identifiant, prenom)
+        for identifiant, prenom, patronyme in (await session.execute(requete)).all()
+        if _nom_complet_normalise(None if famille else prenom, patronyme) == nom
+    ]
+    if len(correspondances) != 1:
+        return None
+    identifiant, prenom = correspondances[0]
+    # « Les Martin » ne désigne pas nécessairement la seule personne prénommée du carnet.
+    return None if famille and prenom else identifiant
+
+
 # ============================================================
 # Tool Execution
 # ============================================================
