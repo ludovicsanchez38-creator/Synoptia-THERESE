@@ -7,6 +7,7 @@ Extracts text content from various file types for indexing.
 import logging
 import mimetypes
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_LE
+from collections.abc import Iterable
 from pathlib import Path
 from typing import BinaryIO, Generator
 
@@ -326,22 +327,33 @@ def _extract_pptx(file_path: Path) -> str:
 
     `python-pptx` est déjà une dépendance du projet (génération de documents) :
     accepter un .pptx à l'indexation sans jamais l'extraire n'avait donc aucune
-    raison technique. Les zones de texte, les tableaux et les notes du
-    présentateur sont inclus.
+    raison technique. Les zones de texte, y compris les formes groupées,
+    les tableaux et les notes du présentateur sont inclus.
     """
     from pptx import Presentation
+    from pptx.shapes.autoshape import Shape
+    from pptx.shapes.base import BaseShape
+    from pptx.shapes.graphfrm import GraphicFrame
+    from pptx.shapes.group import GroupShape
+
+    def formes_de_contenu(formes: Iterable[BaseShape]) -> Generator[BaseShape, None, None]:
+        for forme in formes:
+            if isinstance(forme, GroupShape):
+                yield from formes_de_contenu(forme.shapes)
+            else:
+                yield forme
 
     presentation = Presentation(str(file_path))
     morceaux: list[str] = []
 
     for numero, diapositive in enumerate(presentation.slides, start=1):
         lignes: list[str] = []
-        for forme in diapositive.shapes:
-            if forme.has_text_frame:
+        for forme in formes_de_contenu(diapositive.shapes):
+            if isinstance(forme, Shape):
                 texte = forme.text_frame.text.strip()
                 if texte:
                     lignes.append(texte)
-            elif forme.has_table:
+            elif isinstance(forme, GraphicFrame) and forme.has_table:
                 for ligne in forme.table.rows:
                     cellules: list[str] = []
                     for cellule in ligne.cells:
