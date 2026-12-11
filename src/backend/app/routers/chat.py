@@ -4807,7 +4807,7 @@ _ACTION_EN_PREPARATION = re.compile(
 )
 _CONFIRMATION_DEMANDEE = re.compile(
     r"carte à valider|sous forme (?:de|d'une) carte|\btu confirmes\s*\?|\bconfirmes-tu\s*\?"
-    r"|\bà (?:ta|votre) validation",
+    r"|\bà (?:ta|votre) validation|\bil (?:te|vous) reste à confirmer sa création\b",
     re.IGNORECASE,
 )
 

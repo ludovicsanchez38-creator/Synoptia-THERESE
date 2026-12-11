@@ -257,6 +257,11 @@ async def test_une_carte_deja_en_attente_dans_le_fil_rend_l_annonce_vraie(db_ses
         "- **Échéance** : lundi 14 décembre 2026 à 10 h\n\n"
         "Valide la carte qui s’affiche pour la créer.",
     ),
+    (
+        "reste-a-confirmer",
+        "Je prépare la tâche **« Rappeler les Martin »**, liée à leur fiche contact, "
+        "pour **lundi 14 décembre 2026 à 10 h**. Il te reste à confirmer sa création.",
+    ),
 ])
 async def test_la_tache_annoncee_est_proposee_meme_si_un_devis_attend(db_session, variante, annonce):
     from app.services.providers.base import StreamEvent, ToolCall
