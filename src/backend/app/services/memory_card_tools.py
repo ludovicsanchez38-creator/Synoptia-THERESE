@@ -79,6 +79,12 @@ async def executer_outil(arguments: dict[str, Any], *, scope: str, scope_id: str
 def texte_resultat(resultat: dict[str, Any]) -> str:
     if resultat.get('receipt'):
         resultat = resultat | {
-            'usage': 'Une fiche a été enregistrée dans Mémoire. ' + CONDITIONS_RELECTURE_FICHE,
+            'confirmation': 'La fiche est enregistrée dans Mémoire.',
+            'usage': (
+                'Pour confirmer cet enregistrement, reprends uniquement la phrase du champ confirmation. '
+                'Ne promets aucune application future, même si la règle dit « toujours ». '
+                'Traite aussi les autres demandes éventuelles. Le logiciel affiche lui-même cet avis. '
+                + CONDITIONS_RELECTURE_FICHE
+            ),
         }
     return json.dumps(resultat, ensure_ascii=False)

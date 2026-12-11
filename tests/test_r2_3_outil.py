@@ -116,3 +116,35 @@ async def test_le_recu_d_une_regle_de_briefing_ne_promet_pas_son_application(cli
     assert resultat["receipt"]["operation"]
     assert "Analyser le dossier du projet" in resultat["usage"]
     assert "sans utiliser les fiches mémoire" in resultat["usage"]
+
+
+@pytest.mark.asyncio
+async def test_le_recu_donne_une_confirmation_sans_engagement_sur_le_prochain_briefing(
+    client, db_session, fournisseur, monkeypatch,
+):
+
+    contenu = "mets toujours les questions à trancher en premier, avant les décisions confirmées."
+    fournisseur[1].append(action(subject="briefings", title="Règle pour mes briefings", content=contenu))
+
+    async def suite(*args, **kwargs):
+        [retour] = args[4]
+        recu = json.loads(retour.result)
+        assert recu["receipt"]["operation"]
+        yield StreamEvent(type="text", content=recu.get(
+            "confirmation", "Préférence enregistrée. Je commencerai toujours par les questions à trancher.",
+        ))
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(fournisseur[0]._provider, "continue_with_tool_results", suite)
+    reponse = await client.post("/api/chat/send", json={
+        "message": f"Retiens cette règle pour mes briefings : {contenu}", "stream": True,
+    })
+    assert reponse.status_code == 200
+    evenements = _evenements(reponse.text)
+    assert sum(e["type"] == "memory_receipt" for e in evenements) == 1
+    assert not any(e["type"] == "confirmation_required" for e in evenements)
+    texte = "".join(e["content"] for e in evenements if e["type"] == "text")
+    message = (await db_session.execute(select(Message).where(Message.role == "assistant"))).scalars().one()
+    assert texte == message.content
+    assert texte.splitlines()[0] == "La fiche est enregistrée dans Mémoire."
+    assert texte.count("sans utiliser les fiches mémoire") == 1
