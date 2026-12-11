@@ -1561,6 +1561,50 @@ def _formule_compacte(valeur: Any) -> str:
     return re.sub(r"[\s$]", "", valeur).upper() if isinstance(valeur, str) else ""
 
 
+def _recaler_rappels_sur_echeances(
+    ws: Any, titres: dict[int, str], roles: tuple[list[int], ...], postes: list[int], total: int,
+    lignes_saisies: dict[int, tuple[int | float, str | None]], taux: Decimal,
+) -> None:
+    """Répare ensemble les HT sur le libellé et les deux rappels TTC sur les dates."""
+    (libelle,), (date,), (echeance,), (ht,), (tva,), (ttc, rappel) = roles
+    if titres[rappel] != "total ttc" or titres[ttc] == "total ttc":
+        return
+    entete_tva = libelle_montant_facture(titres[tva])
+    if not entete_tva or not entete_tva[2] or Decimal(entete_tva[2].replace(",", ".")) != taux:
+        return
+
+    def somme(colonne: int) -> str:
+        lettre = get_column_letter(colonne)
+        return f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})"
+
+    rappels = [ws.cell(ligne, rappel) for ligne in (postes[0], total)]
+    if (
+        any(_formule_compacte(cellule.value) != somme(echeance) for cellule in rappels)
+        or any(ws.cell(ligne, rappel).value not in (None, "") for ligne in postes[1:])
+        or ws.cell(total, echeance).value not in (None, "")
+        or any(_formule_compacte(ws.cell(total, c).value) != somme(c) for c in (ht, tva, ttc))
+    ):
+        return
+    for ligne in postes:
+        montant, jour = lignes_saisies[ligne]
+        origine = ws.cell(ligne, date).value
+        montant_ht, montant_tva = ws.cell(ligne, ht), ws.cell(ligne, tva)
+        produit = _PRODUIT_DE_TVA.fullmatch(_formule_compacte(montant_tva.value))
+        if (
+            not _est_date(origine) or origine.isoformat()[:10] != jour
+            or (montant_ht.value != montant
+                and _formule_compacte(montant_ht.value) != f"={ws.cell(ligne, libelle).coordinate}")
+            or not produit or produit[1] != montant_ht.coordinate
+            or Decimal(produit[2]).scaleb(-2 if produit[3] else 0) != taux.scaleb(-2)
+            or _formule_compacte(ws.cell(ligne, ttc).value) != f"={montant_ht.coordinate}+{montant_tva.coordinate}"
+        ):
+            return
+    for ligne in postes:
+        ws.cell(ligne, ht).value = lignes_saisies[ligne][0]
+    for cellule in rappels:
+        cellule.value = f"={ws.cell(total, ttc).coordinate}"
+
+
 def _recaler_facturation_sur_dates(
     ws: Any, entete: int, lignes: list[int], lignes_saisies: dict[int, tuple[int | float, str | None]], taux: Decimal,
 ) -> None:
@@ -1581,7 +1625,12 @@ def _recaler_facturation_sur_dates(
             and (montant := libelle_montant_facture(titre)) and montant[1].upper() == nature
         ] for nature in ("HT", "TVA", "TTC")),
     )
-    if any(len(colonnes) != 1 for colonnes in roles):
+    if any(len(colonnes) != 1 for colonnes in roles[:-1]):
+        return
+    if len(roles[-1]) == 2:
+        _recaler_rappels_sur_echeances(ws, titres, roles, postes, total, lignes_saisies, taux)
+        return
+    if len(roles[-1]) != 1:
         return
     (libelle,), (date,), (echeance,), (ht,), (tva,), (ttc,) = roles
     if not _ligne_de_total(ws, total) and _libelle_de_facturation(ws.cell(total, libelle).value) not in {

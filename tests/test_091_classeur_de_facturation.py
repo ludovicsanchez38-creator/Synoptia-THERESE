@@ -642,3 +642,54 @@ def test_facturation_date_echeance_conserve_le_mois_demande():
     arguments = _carte_de_facturation(contenu, DEMANDE.replace("30 jours", "un mois"))
     lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert [ligne[5] for ligne in lignes[2:4]] == ["=EDATE(A4,1)", "=EDATE(A5,1)"]
+
+
+FACTURATION_RAPPELS_SUR_DATES = """
+| Date | Mission | Montant HT | TVA (20%) | Montant TTC | Échéance | Total TTC |
+| --- | --- | --- | --- | --- | --- | --- |
+| 02/12/2026 | Mission A | =B2 | =C2*0.2 | =C2+D2 | =DATE(YEAR(A2),MONTH(A2),DAY(A2)+30) | =SUM(F2:F3) |
+| 04/12/2026 | Mission B | =B3 | =C3*0.2 | =C3+D3 | =DATE(YEAR(A3),MONTH(A3),DAY(A3)+30) |  |
+|  |  | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) |  | =SUM(F2:F3) |
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ht_saisis", [False, True])
+async def test_facturation_rappels_sur_dates_suivent_le_total_ttc(tmp_path, ht_saisis):
+    contenu = FACTURATION_RAPPELS_SUR_DATES
+    if ht_saisis:
+        contenu = contenu.replace("=B2", "950").replace("=B3", "1900")
+    arguments = _carte_de_facturation(contenu)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[2][6] == "=E6"
+    assert [ligne[2] for ligne in lignes[2:4]] == ["950,00 €", "1\u202f900,00 €"]
+    assert not list(tmp_path.iterdir())
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        feuille = classeur.active
+        assert feuille["G4"].value == feuille["G6"].value == "=E6"
+        assert feuille["F6"].value is None
+        for ht, attendu in ((950, 3420), (1000, 3480)):
+            feuille["C4"] = ht
+            valeurs = valeurs_des_formules(classeur)
+            assert [valeurs["Données", i, j] for i, j in ((6, 5), (4, 7), (6, 7))] == [attendu] * 3
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    FACTURATION_RAPPELS_SUR_DATES.replace("=SUM(E2:E3)", "=SUM(D2:D3)"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("Total TTC", "Autre total"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("Mission B", "Mission C"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("=B3", "2100"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("=C3*0.2", "=C3*0.1"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("TVA (20%)", "TVA (10%)"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("=SUM(F2:F3)", "=SUM(F2:F4)", 1),
+])
+def test_facturation_rappels_sur_dates_sans_concordance(contenu):
+    lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[2][2] == "=B4"
+    assert lignes[2][6] != "=E6"
