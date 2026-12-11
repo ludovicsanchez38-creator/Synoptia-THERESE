@@ -373,6 +373,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 pass
 
         lignes = self._lignes_avec_separateurs_mixtes(content)
+        if self._tableau_entier_repete(lignes):
+            lignes = lignes[:len(lignes) // 2]
         de_tableau = [self._ligne_de_tableau(lignes, i) for i in range(len(lignes))]
 
         # Le modèle emploie parfois le même niveau de titre pour tous ses onglets.
@@ -476,6 +478,30 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         if tables and titre_document:
             tables[0]["_titre_document"] = titre_document
         return tables
+
+    def _tableau_entier_repete(self, lignes: list[str]) -> bool:
+        """Deux copies sans titre dont les deux sommes lisent le premier bloc."""
+        milieu = len(lignes) // 2
+        if milieu < 5 or lignes[milieu] or lignes[:milieu - 1] != lignes[milieu + 1:-1]:
+            return False
+        if not self._ligne_de_separation(lignes[1]) or not all(
+            self._ligne_de_tableau(lignes, i) for i in range(milieu) if i != 1
+        ):
+            return False
+        total = cellules_markdown(lignes[milieu - 1])
+        if not total or total[0].casefold() not in ("total", "total général"):
+            return False
+        # La copie de GLM omet parfois la cellule vide après la somme.
+        copie = cellules_markdown(lignes[-1])
+        if total != copie and total != [*copie, ""]:
+            return False
+        # L’en-tête compte pour une ligne dans le classeur du modèle,
+        # la règle Markdown pour aucune.
+        for colonne, valeur in enumerate(total[1:], 2):
+            lettre = get_column_letter(colonne)
+            if _formule_compacte(valeur) == f"=SUM({lettre}2:{lettre}{milieu - 2})":
+                return True
+        return False
 
     @staticmethod
     def _lignes_avec_separateurs_mixtes(content: str) -> list[str]:
