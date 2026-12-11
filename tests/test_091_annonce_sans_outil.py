@@ -85,6 +85,11 @@ NORMALES = [
     "Quand je prépare un contact, la fiche apparaît dans Clients une fois la carte confirmée.",
     "Valide les deux totaux avant de les reporter dans ton classeur.",
     "Confirme l’action que tu veux que je prépare.",
+    "Les deux devis sont en attente de validation par le client.",
+    "Tes classeurs ne sont pas en attente de validation.",
+    "Les cartes en attente de validation sont visibles dans le fil.",
+    "Confirme la génération à laquelle appartient ce modèle.",
+    "Confirme les deux actions à mener cette semaine.",
 ]
 
 
@@ -181,7 +186,15 @@ async def test_la_relance_unique_fait_apparaitre_la_vraie_carte(db_session):
 
 
 @pytest.mark.asyncio
-async def test_une_invitation_a_valider_les_generations_declenche_une_relance(db_session):
+@pytest.mark.parametrize("annonce", [
+    "Valide les deux générations pour obtenir les fichiers.",
+    "Confirme les deux actions affichées pour générer les fichiers Excel téléchargeables.",
+    "Valide les deux cartes pour générer les fichiers.",
+    "Je prépare les deux classeurs avec les formules demandées. Confirme la génération pour recevoir les fichiers Excel.",
+    "Les deux classeurs sont en attente de validation : confirez les deux cartes pour générer les fichiers Excel.",
+    "Les deux classeurs sont prêts à être créés. Confirme les deux cartes pour générer les fichiers Excel.",
+])
+async def test_une_invitation_a_valider_les_generations_declenche_une_relance(db_session, annonce):
     from app.services.providers.base import StreamEvent, ToolCall
 
     class _Excel(_Mistral):
@@ -206,11 +219,16 @@ async def test_une_invitation_a_valider_les_generations_declenche_une_relance(db
         "Crée deux classeurs Excel : suivi du temps passé (Cadrage 5 h, Audit 12 h, total par formule) "
         "et budget de frais (Train 95 €, Hôtel 128 €, Repas 42 €, part de chaque poste en % du total avec formules)."
     )
-    modele = _Excel("Valide les deux générations pour obtenir les fichiers.", "outil")
-    texte, cartes, _ = await _jouer(db_session, "conv-annonce-generations", modele, demande)
-    assert [c["confirmation"]["arguments"]["title"] for c in cartes] == ["Suivi du temps", "Budget de frais"]
-    assert len(modele.consignes) == 2
-    assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+    modele = _Excel(annonce, "outil")
+    fil = "conv-annonce-generations"
+    texte, cartes, _ = await _jouer(db_session, fil, modele, demande)
+    try:
+        assert [c["confirmation"]["arguments"]["title"] for c in cartes] == ["Suivi du temps", "Budget de frais"]
+        assert len(modele.consignes) == 2
+        assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+    finally:
+        for carte in cartes:
+            pop_pending(carte["confirmation"]["confirmation_id"], fil=fil)
 
 
 @pytest.mark.asyncio
