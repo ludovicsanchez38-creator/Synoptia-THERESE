@@ -5617,7 +5617,9 @@ async def _executer_outils_et_continuer(
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.skills.apercu_classeur import poser_apercu_du_classeur
-                from app.services.skills.intent_detector import demande_de_tableur_de_facturation_seul
+                from app.services.skills.intent_detector import (
+                    demande_de_tableur_de_facturation_seul,
+                )
 
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 pending_arguments.pop("_filtres_colonnes", None)
