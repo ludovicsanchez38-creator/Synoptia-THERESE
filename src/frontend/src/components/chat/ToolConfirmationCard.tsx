@@ -343,11 +343,69 @@ function ContenuMarkdown({ contenu }: { contenu: string }) {
   );
 }
 
+interface FeuilleApercuClasseur {
+  onglet: string | null;
+  lignes: string[][];
+}
+
+interface DonneesApercuClasseur {
+  feuilles: FeuilleApercuClasseur[];
+  tronque: boolean;
+}
+
+function grilleDuClasseur(brut: unknown): DonneesApercuClasseur | null {
+  if (!brut || typeof brut !== 'object') return null;
+  const { feuilles, tronque } = brut as Partial<DonneesApercuClasseur>;
+  if (!Array.isArray(feuilles) || feuilles.length === 0 || typeof tronque !== 'boolean') return null;
+  if (!feuilles.every(feuille => feuille
+    && (feuille.onglet === null || typeof feuille.onglet === 'string')
+    && Array.isArray(feuille.lignes) && feuille.lignes.length > 0
+    && feuille.lignes.every(ligne => Array.isArray(ligne) && ligne.every(cellule => typeof cellule === 'string')))) return null;
+  return { feuilles, tronque };
+}
+
+function ApercuClasseur({ feuilles, tronque }: DonneesApercuClasseur) {
+  const styleCellule = 'border border-border px-2 py-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]';
+  return (
+    <div>
+      <dt className="sr-only">Contenu :</dt>
+      <dd className="space-y-2 text-text">
+        {feuilles.map(({ onglet, lignes }, index) => {
+          const [titre, entetes, ...donnees] = lignes;
+          const nom = onglet ? `Onglet « ${onglet} » : ${titre[0]}` : titre[0];
+          if (!entetes) return <p key={index}>{nom}</p>;
+          const largeur = Math.max(entetes.length, ...donnees.map(ligne => ligne.length));
+          const colonnes = Array.from({ length: largeur }, (_, i) => i);
+          return (
+            <table key={index} className="w-full border-collapse text-left">
+              <caption className="text-left font-semibold">{nom}</caption>
+              <thead>
+                <tr>
+                  {colonnes.map(i => <th key={i} scope="col" className={`${styleCellule} bg-surface-2 font-semibold`}>{entetes[i]}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {donnees.map((ligne, numero) => (
+                  <tr key={numero}>
+                    {colonnes.map(i => <td key={i} className={`${styleCellule} align-top`}>{ligne[i]}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          );
+        })}
+        {tronque && <p>…</p>}
+      </dd>
+    </div>
+  );
+}
+
 function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }) {
   const format = String(confirmation.arguments.format ?? '').toLowerCase();
   // 0.90.2 (Nadia, défaut 4) : pour un classeur, le moteur lit le classeur
   // construit en mémoire et rend ce qui sera écrit (« 5 % », `=C4*D4`).
   const apercuDuMoteur = confirmation.arguments._apercu_ecran;
+  const grille = format === 'xlsx' ? grilleDuClasseur(confirmation.arguments._apercu_classeur) : null;
   const texteDuClasseur = typeof apercuDuMoteur === 'string' && apercuDuMoteur.trim() ? apercuDuMoteur : '';
   const contenu = texteDuClasseur || String(confirmation.arguments.content ?? '');
   const apercu = contenu.length > 280 ? `${contenu.slice(0, 280)}…` : contenu;
@@ -355,7 +413,7 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
     <dl className="space-y-1 text-xs text-text-muted">
       {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}
       <Detail label="Format">{FORMATS_DE_DOCUMENT[format] ?? (format ? format.toUpperCase() : 'non précisé')}</Detail>
-      {apercu && (texteDuClasseur ? (
+      {grille ? <ApercuClasseur {...grille} /> : apercu && (texteDuClasseur ? (
         <Detail label="Contenu">{apercu}</Detail>
       ) : <ContenuMarkdown contenu={apercu} />)}
     </dl>

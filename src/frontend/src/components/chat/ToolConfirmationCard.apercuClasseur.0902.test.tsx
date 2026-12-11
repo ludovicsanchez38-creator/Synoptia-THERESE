@@ -4,7 +4,7 @@
  * « 5 % » et `=C4*D4`. Le moteur joint l'aperçu lu dans le classeur construit
  * en mémoire ; sans lui, la carte garde le contenu écrit par le modèle.
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useChatStore } from '../../stores/chatStore';
@@ -42,5 +42,35 @@ describe('0.90.2 : la carte d’un classeur montre ce qui sera écrit', () => {
     });
     render(<ToolConfirmationCard />);
     expect(screen.getByTestId('tool-confirmation').textContent).toContain('=B2*C2/100');
+  });
+
+  it('garde la cellule vide et celle contenant une barre dans leurs colonnes', () => {
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'xlsx-3', conversationId: 'fil-test', tool_name: 'generate_document',
+      arguments: {
+        format: 'xlsx',
+        content: CONTENU,
+        _apercu_ecran: APERCU,
+        _apercu_classeur: {
+          feuilles: [{
+            onglet: null,
+            lignes: [
+              ['Budget du marché'],
+              ['Point', 'Qui', 'Heures', 'Total'],
+              ['Emplacement | accès secours', '', '4', '=C4*10'],
+            ],
+          }],
+          tronque: false,
+        },
+      },
+    });
+
+    render(<ToolConfirmationCard />);
+
+    const tableau = within(screen.getByRole('table', { name: 'Budget du marché' }));
+    expect(tableau.getAllByRole('columnheader').map(cellule => cellule.textContent))
+      .toEqual(['Point', 'Qui', 'Heures', 'Total']);
+    expect(tableau.getAllByRole('cell').map(cellule => cellule.textContent))
+      .toEqual(['Emplacement | accès secours', '', '4', '=C4*10']);
   });
 });

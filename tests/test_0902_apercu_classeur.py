@@ -9,6 +9,7 @@ mémoire par le code de l'exécution.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -111,6 +112,29 @@ def test_la_carte_reprise_garde_l_apercu():
         assert carte["arguments"][CLE_APERCU] == arguments[CLE_APERCU]
     finally:
         tool_confirmations.pop_pending(ident, fil="fil-apercu")
+
+
+def test_les_cellules_de_l_apercu_restent_distinctes_au_retour_dans_le_fil():
+    contenu = json.dumps({
+        "headers": ["Point", "Qui", "Heures", "Total"],
+        "rows": [["Emplacement | accès secours", "", 4, "=C4*10"]],
+    }, ensure_ascii=False, indent=2)
+    arguments = {"format": "xlsx", "title": "Budget du marché", "content": contenu}
+    poser_apercu_du_classeur(arguments)
+    grille = arguments["_apercu_classeur"]
+    assert grille["feuilles"][0]["lignes"] == [
+        ["Budget du marché"],
+        ["Point", "Qui", "Heures", "Total"],
+        ["Emplacement | accès secours", "", "4", "=C4*10"],
+        ["Rédigé avec l’IA de THÉRÈSE"],
+    ]
+
+    ident = tool_confirmations.register_pending("generate_document", arguments, "fil-grille")
+    try:
+        carte = next(c for c in tool_confirmations.cartes_du_fil("fil-grille") if c["confirmation_id"] == ident)
+        assert carte["arguments"]["_apercu_classeur"] == grille
+    finally:
+        tool_confirmations.pop_pending(ident, fil="fil-grille")
 
 
 def test_la_conversion_locale_porte_l_apercu():

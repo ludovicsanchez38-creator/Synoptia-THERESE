@@ -117,14 +117,32 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
   const [indexStatus, setIndexStatus] = useState<string | null>(null);
   const [pathToAuthorize, setPathToAuthorize] = useState<string | null>(null);
   const [expandedFolders] = useState<Set<string>>(new Set());
+  const lectureCourante = useRef<symbol | null>(null);
+
+  useEffect(() => {
+    lectureCourante.current = Symbol();
+    return () => {
+      lectureCourante.current = null;
+      useVoletFichiersStore.getState().poserDossierOuvert(null);
+    };
+  }, []);
 
   // Load directory contents
   const loadDirectory = useCallback(async (path: string) => {
+    if (lectureCourante.current === null) return;
+    const lecture = Symbol();
+    lectureCourante.current = lecture;
+    setCurrentPath(path);
     setLoading(true);
     setError(null);
+    setPathToAuthorize(null);
+
+    const volet = useVoletFichiersStore.getState();
+    if (volet.dossierOuvert !== path) volet.poserDossierOuvert(null);
 
     try {
       const dirEntries = await readDir(path);
+      if (lectureCourante.current !== lecture) return;
 
       // Map entries and get additional info
       const mappedEntries: FileEntry[] = await Promise.all(
@@ -154,6 +172,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
           };
         })
       );
+      if (lectureCourante.current !== lecture) return;
 
       // Sort: folders first, then files, alphabetically
       mappedEntries.sort((a, b) => {
@@ -166,19 +185,19 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
       const visibleEntries = mappedEntries.filter(e => !e.name.startsWith('.'));
 
       setEntries(visibleEntries);
-      setPathToAuthorize(null);
       // Point 17 quinquies (0.91) : « ce répertoire » dans le chat.
-      useVoletFichiersStore.getState().poserDossierOuvert(path);
+      volet.poserDossierOuvert(path);
     } catch (err) {
+      if (lectureCourante.current !== lecture) return;
       console.error('Failed to read directory:', err);
-      useVoletFichiersStore.getState().poserDossierOuvert(null);
+      volet.poserDossierOuvert(null);
       setError(
         `Le dossier « ${path} » n’est pas accessible. Autorise-le à nouveau pour l’ouvrir.`,
       );
       setPathToAuthorize(path);
       setEntries([]);
     } finally {
-      setLoading(false);
+      if (lectureCourante.current === lecture) setLoading(false);
     }
   }, []);
 
@@ -191,9 +210,6 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
     versionLue.current = versionDuContenu;
     if (currentPath && isTauri()) void loadDirectory(currentPath);
   }, [versionDuContenu, currentPath, loadDirectory]);
-
-  // Volet fermé : « ce répertoire » ne désigne plus aucun dossier.
-  useEffect(() => () => useVoletFichiersStore.getState().poserDossierOuvert(null), []);
 
   // L'état d'indexation survit au spinner et à la réouverture de la vue.
   useEffect(() => {
@@ -218,20 +234,13 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
         setLoading(false);
         return;
       }
+      const ouverture = lectureCourante.current;
       try {
-        // First, try to get the configured working directory
         const workingDir = await getWorkingDirectory().catch(() => null);
-        if (workingDir?.path && workingDir.exists) {
-          setCurrentPath(workingDir.path);
-          await loadDirectory(workingDir.path);
-          return;
-        }
-
-        // Fallback to home directory
-        const home = await homeDir();
-        setCurrentPath(home);
-        await loadDirectory(home);
+        const path = workingDir?.exists && workingDir.path ? workingDir.path : await homeDir();
+        if (lectureCourante.current === ouverture) await loadDirectory(path);
       } catch (err) {
+        if (lectureCourante.current !== ouverture) return;
         console.error('Failed to get home directory:', err);
         setError('Impossible de charger le répertoire personnel');
       }
@@ -239,19 +248,13 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
     init();
   }, [loadDirectory]);
 
-  // Navigate to directory
-  const navigateTo = useCallback(async (path: string) => {
-    setCurrentPath(path);
-    await loadDirectory(path);
-  }, [loadDirectory]);
-
   // Go up one level (BUG-086 : support backslashes Windows)
   const goUp = useCallback(async () => {
     const parentPath = getParentBrowserPath(currentPath);
     if (parentPath) {
-      await navigateTo(parentPath);
+      await loadDirectory(parentPath);
     }
-  }, [currentPath, navigateTo]);
+  }, [currentPath, loadDirectory]);
 
   // Go to home
   // B-1037 : hors application native (navigateur), homeDir() rejette ; sans
@@ -260,12 +263,12 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
     if (!isTauri()) return;
     try {
       const home = await homeDir();
-      await navigateTo(home);
+      await loadDirectory(home);
     } catch (err) {
       console.error('Failed to get home directory:', err);
       setError('Impossible de charger le répertoire personnel');
     }
-  }, [navigateTo]);
+  }, [loadDirectory]);
 
   const actualiser = useCallback(() => {
     if (!isTauri()) return;
@@ -284,21 +287,21 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
       });
 
       if (selected && typeof selected === 'string') {
-        await navigateTo(selected);
+        await loadDirectory(selected);
       }
     } catch (err) {
       console.error('Folder picker error:', err);
     }
-  }, [currentPath, navigateTo]);
+  }, [currentPath, loadDirectory]);
 
   // Handle file click
   const handleEntryClick = useCallback(async (entry: FileEntry) => {
     if (entry.isDirectory) {
-      await navigateTo(entry.path);
+      await loadDirectory(entry.path);
     } else {
       onFileSelect?.(entry);
     }
-  }, [navigateTo, onFileSelect]);
+  }, [loadDirectory, onFileSelect]);
 
   // Index a file
   const handleIndexFile = useCallback(async (entry: FileEntry) => {
@@ -369,7 +372,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
           onClick={actualiser}
           title="Actualiser"
           aria-label="Actualiser"
-          disabled={!natif}
+          disabled={!natif || !currentPath}
         >
           <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} />
         </Button>
@@ -417,7 +420,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => navigateTo(buildBrowserPathFromParts(pathParts.slice(0, index + 1), isWindowsCurrentPath))}
+              onClick={() => loadDirectory(buildBrowserPathFromParts(pathParts.slice(0, index + 1), isWindowsCurrentPath))}
               className="truncate max-w-[120px]"
               title={part}
             >
