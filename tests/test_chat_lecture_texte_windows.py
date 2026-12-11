@@ -18,29 +18,43 @@ REPONSE = "Le bouquet d’hiver coûte 12,50 € frais inclus."
 
 
 @pytest.mark.parametrize(
-    ("extension", "contenu", "ligne_attendue"),
+    ("extension", "encodage", "contenu", "ligne_attendue"),
     [
         (
             "csv",
+            "cp1252",
             'Article,Prix,Note\r\nBouquet d’hiver,"12,50 €",Frais inclus\r\n',
             "Bouquet d’hiver | 12,50 € | Frais inclus",
         ),
         (
             "txt",
+            "cp1252",
             "Bouquet d’hiver : 12,50 € – frais inclus.\r\n",
             "Bouquet d’hiver : 12,50 € – frais inclus.",
         ),
+        (
+            "tsv",
+            "utf-16-le",
+            "\ufeffArticle\tPrix\tNote\r\nBouquet d’hiver\t12,50 €\tFrais inclus\r\n",
+            "Bouquet d’hiver | 12,50 € | Frais inclus",
+        ),
+        (
+            "txt",
+            "utf-16-be",
+            "\ufeffBouquet d’hiver : 12,50 € – frais inclus.\r\n",
+            "Bouquet d’hiver : 12,50 € – frais inclus.",
+        ),
     ],
-    ids=["csv", "texte"],
+    ids=["csv", "texte", "unicode-tableau", "unicode-note"],
 )
 async def test_le_chat_conserve_la_devise_du_fichier_windows_joint(
-    client, monkeypatch, tmp_path, extension, contenu, ligne_attendue,
+    client, monkeypatch, tmp_path, extension, encodage, contenu, ligne_attendue,
 ):
     enregistrer_accord("llm", "openai", True, "3", [])
     enregistrer_accord("documents", "openai", True, "3", [])
     monkeypatch.setattr(indexation, "index_payload", AsyncMock())
     fichier = tmp_path / f"tarifs-fleuriste.{extension}"
-    fichier.write_bytes(contenu.encode("cp1252"))
+    fichier.write_bytes(contenu.encode(encodage))
     contextes = []
 
     async def transport(requete):

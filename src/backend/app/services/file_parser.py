@@ -6,6 +6,10 @@ Extracts text content from various file types for indexing.
 
 import logging
 import mimetypes
+import re
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_LE
+from collections.abc import Iterable
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from pathlib import Path
 from typing import BinaryIO, Generator
 
@@ -21,6 +25,9 @@ MAX_PDF_PAGES = 100
 # de plusieurs dizaines de milliers de lignes produisait un texte énorme, lent
 # à découper et coûteux à envoyer, sans que rien ne le signale.
 MAX_XLSX_LIGNES = 2000
+# Formats de pourcentage simples d'Excel et de THÉRÈSE. Un signe entre
+# guillemets ou précédé d'une barre oblique inverse reste du texte.
+_FORMAT_XLSX_POURCENTAGE = re.compile(r"0(?:\.(0+))?\s*%")
 
 # B-1160 : bornes avant toute expansion des fusions de tableaux DOCX.
 MAX_DOCX_COLONNES = 128
@@ -148,7 +155,7 @@ def extract_text(file_path: Path) -> str | None:
         # C'était la quatorzième extension illisible, celle que l'inventaire
         # avait manquée.
         if ext == ".docx":
-            return _extract_docx(file_path)
+            return _extract_docx(file_path, inclure_entetes_et_pieds=True)
 
         # Excel spreadsheets
         if ext == ".xlsx":
@@ -168,7 +175,14 @@ def extract_text(file_path: Path) -> str | None:
 
 
 def _extract_plain_text(file_path: Path) -> str:
-    """Lit le texte en UTF-8 ou dans un encodage courant des anciens fichiers."""
+    """Lit le texte Unicode et les anciens encodages occidentaux."""
+    with file_path.open("rb") as fichier:
+        debut = fichier.read(4)
+    # L'export « Texte Unicode » indique l'ordre des octets dans le BOM.
+    # Le BOM UTF-32 little-endian commence par les mêmes deux octets.
+    if debut != BOM_UTF32_LE and debut.startswith((BOM_UTF16_LE, BOM_UTF16_BE)):
+        return file_path.read_text(encoding="utf-16")
+
     for encoding in ("utf-8", "cp1252"):
         try:
             return file_path.read_text(encoding=encoding)
@@ -247,8 +261,8 @@ def _extract_pdf(file_path: Path) -> str:
     return result
 
 
-def _extract_docx(file_path: Path | BinaryIO) -> str:
-    """Extract text from Word documents using python-docx."""
+def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool = False) -> str:
+    """Extrait le corps du Word et, pour la lecture de fichiers, ses en-têtes et pieds."""
     try:
         from docx import Document
     except ImportError:
@@ -256,8 +270,10 @@ def _extract_docx(file_path: Path | BinaryIO) -> str:
         return "[DOCX extraction unavailable - install python-docx]"
 
     doc = Document(str(file_path) if isinstance(file_path, Path) else file_path)
+    from docx.enum.section import WD_HEADER_FOOTER
     from docx.oxml.ns import qn
     from docx.oxml.xmlchemy import BaseOxmlElement
+    from docx.parts.hdrftr import FooterPart, HeaderPart
     from docx.table import Table, _Cell
     from docx.text.paragraph import Paragraph
     from docx.types import ProvidesStoryPart
@@ -310,7 +326,39 @@ def _extract_docx(file_path: Path | BinaryIO) -> str:
                     avis_emis = True
         return "\n\n".join(morceaux)
 
-    return extraire_blocs(doc.element.body, doc)
+    corps = extraire_blocs(doc.element.body, doc)
+    if not inclure_entetes_et_pieds:
+        return corps
+
+    blocs = [corps] if corps else []
+    parties_lues: set[str] = set()
+    references_heritees: dict[tuple[str, WD_HEADER_FOOTER], str] = {}
+    pages_paires = doc.settings.odd_and_even_pages_header_footer
+    for numero, section in enumerate(doc.element.sectPr_lst, start=1):
+        variantes = (
+            (WD_HEADER_FOOTER.PRIMARY, "", True),
+            (WD_HEADER_FOOTER.FIRST_PAGE, " de première page", section.titlePg_val),
+            (WD_HEADER_FOOTER.EVEN_PAGE, " de page paire", pages_paires),
+        )
+        for variante, suffixe, active in variantes:
+            references = (
+                ("En-tête", section.get_headerReference(variante)),
+                ("Pied de page", section.get_footerReference(variante)),
+            )
+            for libelle, reference in references:
+                cle = (libelle, variante)
+                # Une définition inactive peut être réutilisée par une section suivante.
+                if reference is not None:
+                    references_heritees[cle] = reference.rId
+                relation = references_heritees.get(cle)
+                if not active or relation is None or relation in parties_lues:
+                    continue
+                partie = doc.part.related_parts.get(relation)
+                if isinstance(partie, (HeaderPart, FooterPart)):
+                    parties_lues.add(relation)
+                    if texte := extraire_blocs(partie.element, partie):
+                        blocs.append(f"[{libelle}{suffixe}, section {numero}]\n{texte}")
+    return "\n\n".join(blocs)
 
 
 def _extract_pptx(file_path: Path) -> str:
@@ -318,22 +366,33 @@ def _extract_pptx(file_path: Path) -> str:
 
     `python-pptx` est déjà une dépendance du projet (génération de documents) :
     accepter un .pptx à l'indexation sans jamais l'extraire n'avait donc aucune
-    raison technique. Les zones de texte, les tableaux et les notes du
-    présentateur sont inclus.
+    raison technique. Les zones de texte, y compris les formes groupées,
+    les tableaux et les notes du présentateur sont inclus.
     """
     from pptx import Presentation
+    from pptx.shapes.autoshape import Shape
+    from pptx.shapes.base import BaseShape
+    from pptx.shapes.graphfrm import GraphicFrame
+    from pptx.shapes.group import GroupShape
+
+    def formes_de_contenu(formes: Iterable[BaseShape]) -> Generator[BaseShape, None, None]:
+        for forme in formes:
+            if isinstance(forme, GroupShape):
+                yield from formes_de_contenu(forme.shapes)
+            else:
+                yield forme
 
     presentation = Presentation(str(file_path))
     morceaux: list[str] = []
 
     for numero, diapositive in enumerate(presentation.slides, start=1):
         lignes: list[str] = []
-        for forme in diapositive.shapes:
-            if forme.has_text_frame:
+        for forme in formes_de_contenu(diapositive.shapes):
+            if isinstance(forme, Shape):
                 texte = forme.text_frame.text.strip()
                 if texte:
                     lignes.append(texte)
-            elif forme.has_table:
+            elif isinstance(forme, GraphicFrame) and forme.has_table:
                 for ligne in forme.table.rows:
                     cellules: list[str] = []
                     for cellule in ligne.cells:
@@ -356,6 +415,25 @@ def _extract_pptx(file_path: Path) -> str:
     return "\n\n".join(morceaux)
 
 
+def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
+    if valeur is None:
+        return ""
+    if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
+        format_taux = _FORMAT_XLSX_POURCENTAGE.fullmatch(format_cellule or "")
+        if format_taux:
+            decimales = len(format_taux[1] or "")
+            # Comme dans le tableur, 2,5 % affiché sans décimale donne 3 %.
+            with localcontext(rounding=ROUND_HALF_UP):
+                taux = Decimal(str(valeur)).scaleb(2)
+                return f"{taux:.{decimales}f}".replace(".", ",") + " %"
+        if format_cellule and re.fullmatch(r"0{2,}", format_cellule):
+            # Un code affiché sur cinq chiffres garde ses zéros en tête.
+            entier = int(Decimal(str(valeur)).to_integral_value(rounding=ROUND_HALF_UP))
+            signe = "-" if entier < 0 else ""
+            return f"{signe}{abs(entier):0{len(format_cellule)}d}"
+    return str(valeur)
+
+
 def _extract_xlsx(file_path: Path) -> str:
     """Extrait le contenu d'un fichier Excel en format texte tabulaire."""
     try:
@@ -372,11 +450,11 @@ def _extract_xlsx(file_path: Path) -> str:
     for sheet in wb.sheetnames:
         ws = wb[sheet]
         output.append(f"## Feuille : {sheet}\n")
-        for row in ws.iter_rows(values_only=True):
+        for row in ws.iter_rows():
             if lignes_lues >= MAX_XLSX_LIGNES:
                 lignes_ignorees += 1
                 continue
-            cells = [str(c) if c is not None else "" for c in row]
+            cells = [_valeur_xlsx(cellule.value, cellule.number_format) for cellule in row]
             output.append(" | ".join(cells))
             lignes_lues += 1
     wb.close()
@@ -401,8 +479,6 @@ def _decouper_les_paves(paragraphs: list[str], chunk_size: int) -> list[str]:
     fragment (ou un fichier sans ligne vide) était émis entier, chevauchement
     en plus, et partait tel quel à l'embedding. Il est découpé à la phrase, au
     mot, puis au caractère, sans jamais dépasser `chunk_size`."""
-    import re
-
     resultat: list[str] = []
     for para in paragraphs:
         if len(para) <= chunk_size:
