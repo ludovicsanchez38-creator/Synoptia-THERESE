@@ -128,7 +128,7 @@ def _construire_apercu(
     dates_facturation: dict[str, str] | None = None,
     montants_ht_facturation: dict[str, int | float] | None = None,
     taux_tva_facturation: str | None = None, formules_facturation: bool = False,
-    filtres_colonnes: bool = False,
+    filtres_colonnes: bool = False, reglement_inconnu: bool = False,
 ) -> tuple[tuple[str, GrilleApercu] | None, bool]:
     try:
         from app.services.skills.base import SkillParams
@@ -157,6 +157,7 @@ def _construire_apercu(
                 "_montants_ht_facturation": montants_ht_facturation,
                 "_taux_tva_facturation": taux_tva_facturation,
                 "_formules_facturation": formules_facturation,
+                "_reglement_inconnu": reglement_inconnu,
             },
         ))
         try:
@@ -178,12 +179,15 @@ def apercu_du_classeur(content: str, title: str | None = None) -> str | None:
     return apercu[0] if apercu else None
 
 
-def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") -> bool:
+def poser_apercu_du_classeur(
+    arguments: dict[str, Any], *, demande: str = "", premiere_demande: bool = False,
+) -> bool:
     """Pose l’aperçu et indique si chaque feuille préparée porte les filtres demandés."""
     arguments.pop("_dates_facturation", None)
     arguments.pop("_montants_ht_facturation", None)
     arguments.pop("_taux_tva_facturation", None)
     arguments.pop("_formules_facturation", None)
+    arguments.pop("_reglement_inconnu", None)
     if str(arguments.get("format") or "").lower() != "xlsx":
         return False
     from app.services.skills.xlsx_generator import faits_de_facturation_demandes
@@ -197,6 +201,13 @@ def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") ->
         arguments["_taux_tva_facturation"] = taux
     if montants and re.search(r"\bavec\s+(?:des\s+)?formules?\b", demande, re.IGNORECASE):
         arguments["_formules_facturation"] = True
+    # Une facture saisie dans un fil neuf n’atteste pas du règlement.
+    # Garder le statut issu d’une pièce, d’un échange ou d’une indication de paiement.
+    if (
+        montants and premiere_demande and arguments.get("_provenance_documents") == "sans_document"
+        and not re.search(r"\b(?:pay|paiement|régl|règl|encaiss|versé|acquitt|sold|impay|virement|reçu)", demande, re.I)
+    ):
+        arguments["_reglement_inconnu"] = True
     title = arguments.get("title")
     apercu, filtres = _construire_apercu(
         str(arguments.get("content") or ""), title if isinstance(title, str) else None,
@@ -206,6 +217,7 @@ def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") ->
         montants_ht_facturation=montants,
         taux_tva_facturation=taux,
         formules_facturation=arguments.get("_formules_facturation") is True,
+        reglement_inconnu=arguments.get("_reglement_inconnu") is True,
     )
     if apercu:
         arguments[CLE_APERCU], arguments[CLE_GRILLE] = apercu

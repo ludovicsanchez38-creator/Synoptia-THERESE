@@ -5363,6 +5363,7 @@ async def _executer_outils_et_continuer(
     contact_differe: dict[str, Any] | None = None
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
+    facturation_a_confirmer = False
 
     def evenement_confirmation(
         nom: str, arguments: dict[str, Any], *, arguments_publics: dict[str, Any] | None = None,
@@ -5616,6 +5617,9 @@ async def _executer_outils_et_continuer(
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+                from app.services.skills.intent_detector import (
+                    demande_de_tableur_de_facturation_seul,
+                )
 
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 pending_arguments.pop("_filtres_colonnes", None)
@@ -5625,11 +5629,25 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_filtres_colonnes"] = True
                     if _echeance_de_classeur_a_30_jours(demande_document):
                         pending_arguments["_echeance_30_jours"] = True
-                if poser_apercu_du_classeur(pending_arguments, demande=demande_document):
+                if poser_apercu_du_classeur(
+                    pending_arguments, demande=demande_document,
+                    premiere_demande=not prior_turns and sum(m.role == "user" for m in context.messages) == 1,
+                ):
                     consigne_suite = (
                         " Après confirmation et création du classeur, les filtres seront actifs sur le premier "
                         "tableau de chaque feuille. Inutile de demander de les activer à la main."
                     )
+                # L’aperçu porte les formules recalées. Une seconde rédaction à partir
+                # des arguments bruts peut inventer une livraison ou d’autres échéances.
+                facturation_a_confirmer = (
+                    tableur_demande and len(tool_calls) == 1 and not prior_turns
+                    and bool(pending_arguments.get("_montants_ht_facturation"))
+                    and demande_de_tableur_de_facturation_seul(demande_document)
+                    and not re.search(
+                        r"\?|\b(?:explique|dis|indique|résume|montre|donne|précise|compare|justifie)\b",
+                        demande_document, re.IGNORECASE,
+                    )
+                )
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
@@ -6012,6 +6030,14 @@ async def _executer_outils_et_continuer(
         logger.info("Annulation demandée : pas de nouveau tour après les outils")
         return
 
+    if facturation_a_confirmer:
+        chunk = StreamChunk(
+            type="text", conversation_id=conversation_id,
+            content="Confirme la création du classeur de facturation après avoir vérifié la carte.",
+        )
+        yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+        return
+
     if lecture_agenda_seule and len(tool_calls) == len(tool_results) == 1:
         resultat_agenda = tool_results[0].result
         if isinstance(resultat_agenda, ResultatAgendaPourEcran):
@@ -6059,6 +6085,22 @@ async def _executer_outils_et_continuer(
         outils_avant_relance = len(tool_outcomes)
         sans_resultat = False
     if sans_resultat:
+        # Un inventaire sans mot-clé ne porte que sur les fichiers déjà
+        # indexés. Le dossier rattaché peut encore contenir toutes les notes.
+        # Le connecteur peut aussi indiquer son périmètre local. Cette
+        # information ne fait pas partie des recherches exécutées.
+        recherches = [appel for appel in allowed_calls if appel.name == "search_files"]
+        if (
+            recherches_vides == [_RECHERCHE_DE_FICHIERS_VIDE]
+            and len(exec_records) == len(recherches) == 1
+            and recherches[0].arguments.get("project_only") is True
+            and not (recherches[0].arguments.get("query") or "").strip()
+        ):
+            recherches_vides = [
+                "Je n’ai trouvé aucun fichier indexé pour ce projet. Dans sa fiche, ouvre « Dossier synchronisé » "
+                "et vérifie le dossier choisi. Clique sur « Préparer la synchronisation », vérifie les fichiers "
+                "puis clique sur « Appliquer ». Une fois la synchronisation terminée, reprends ta demande."
+            ]
         if recherches_vides and _demande_de_creation(context):
             # Une demande de création ne finit pas sur « aucun fichier ».
             recherches_vides = [_repli_creation_sans_source(context) if m == _RECHERCHE_DE_FICHIERS_VIDE else m
