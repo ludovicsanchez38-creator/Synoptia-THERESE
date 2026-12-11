@@ -79,13 +79,15 @@ interface PanelContainerProps {
 
 function methodeDeLaReponse(reponse: string): string {
   const lignes = reponse.split(/\r?\n/);
+  const texteDeRubrique = (ligne: string) => texteSansMarkdown(ligne)
+    .replace(/^\d+[.)]\s+/, '').replace(/’/g, "'");
   const debut = lignes.findIndex(ligne =>
     /^(?:partie\s+1\s*[-\u2013\u2014:]\s*)?(?:la\s+)?méthode(?:\s+réutilisable)?\s*:?(?:\s*\([^)]*\))?$/i
-      .test(texteSansMarkdown(ligne)),
+      .test(texteDeRubrique(ligne)),
   );
   const titreDesDonnees = (ligne: string) =>
     /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de\s+(?:(?:cet|l')\s*)?|d'\s*)exemple\b/i
-      .test(texteSansMarkdown(ligne).replace(/’/g, "'"));
+      .test(texteDeRubrique(ligne));
   if (debut >= 0) {
     const fin = lignes.findIndex((ligne, index) => index > debut && titreDesDonnees(ligne));
     if (fin >= 0) {
@@ -93,8 +95,7 @@ function methodeDeLaReponse(reponse: string): string {
     }
   }
 
-  const intitules = lignes.map(ligne => texteSansMarkdown(ligne)
-    .replace(/’/g, "'").replace(/\s*:\s*$/, '').toLowerCase());
+  const intitules = lignes.map(ligne => texteDeRubrique(ligne).replace(/\s*:\s*$/, '').toLowerCase());
   const titreSkill = intitules.findIndex(ligne => /^(?:skill|compétence)\s*:\s*\S/.test(ligne));
   const debutSkill = titreSkill >= 0 ? titreSkill : intitules.findIndex(ligne => /^quand l'utiliser\b/.test(ligne));
   if (debutSkill < 0) return '';

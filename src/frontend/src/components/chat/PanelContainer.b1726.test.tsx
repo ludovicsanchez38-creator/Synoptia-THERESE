@@ -72,6 +72,8 @@ const rubriquesSkill = '## Quand l’utiliser\n- En préparation d’un marché 
   + '## Étapes\n1. Récolter les informations de base.\n2. Identifier les besoins.\n\n'
   + '## Format du résultat\n- Un document structuré.\n\n'
   + '## Contrôles\n- Vérifier la cohérence entre les sources.';
+let numeroRubrique = 0;
+const rubriquesNumerotees = rubriquesSkill.replace(/^## (.+)$/gm, (_ligne, titre) => `**${++numeroRubrique}. ${titre}**`);
 
 it.each([
   ['méthode en deux parties', methodeEnDeuxParties,
@@ -85,6 +87,8 @@ it.each([
     + rubriquesSkill.replace('## Étapes', '### Étapes de la méthode')
       .replace('## Sources nécessaires', '### Sources nécessaires (à préciser pour chaque projet)'),
     '### Données de l’exemple (marché de Noël)\n- Point : Fournitures à confirmer.'],
+  ['rubriques numérotées en gras par Synthetic', rubriquesNumerotees,
+    '**7. Données de l’exemple**\n- Marché de Noël.'],
 ])('enregistre la méthode et la prépare pour le menu / (%s, gestes Lite 39 et 41)', async (_cas, methode, suite) => {
   const demande = 'À partir de la démarche que nous venons de valider, propose un skill réutilisable. '
     + 'Il doit préciser quand l’utiliser, les questions à poser, les sources nécessaires, les étapes, '
