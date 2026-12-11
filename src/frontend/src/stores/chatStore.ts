@@ -13,7 +13,7 @@ const TITRE_NOUVELLE_CONVERSATION = 'Nouvelle conversation';
 export interface MessageUsage {
   input_tokens: number;
   output_tokens: number;
-  cost_eur: number;
+  cost_eur?: number;
   model: string;
   provider?: string; // P0-IA-3 : badge local/cloud par message
 }

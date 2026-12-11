@@ -87,6 +87,42 @@ describe('formatMessageFromResponse - restauration skillFile (BUG-130)', () => {
   });
 });
 
+describe('formatMessageFromResponse - relevé de consommation', () => {
+  it('restaure les compteurs et le coût relevés lors de la réponse', () => {
+    const message = formatMessageFromResponse(makeResponse({
+      tokens_in: 1000,
+      tokens_out: 500,
+      model: 'mistral-large-4-0',
+      provider: 'mistral',
+      extra_data: JSON.stringify({ cout_reponse_eur: 0.0123 }),
+    }));
+
+    expect(message.usage).toEqual({
+      input_tokens: 1000, output_tokens: 500, cost_eur: 0.0123,
+      model: 'mistral-large-4-0', provider: 'mistral',
+    });
+  });
+
+  it('laisse le coût absent pour une ancienne réponse avec compteurs', () => {
+    const message = formatMessageFromResponse(makeResponse({
+      tokens_in: 300, tokens_out: 0, model: 'mistral-large-4-0',
+    }));
+
+    expect(message.usage).toMatchObject({ input_tokens: 300, output_tokens: 0 });
+    expect(message.usage?.cost_eur).toBeUndefined();
+  });
+
+  it('ne crée pas de relevé à partir d’un coût seul ou de compteurs incomplets', () => {
+    const message = formatMessageFromResponse(makeResponse({
+      tokens_in: 300,
+      model: 'mistral-large-4-0',
+      extra_data: JSON.stringify({ cout_reponse_eur: 0.01 }),
+    }));
+
+    expect(message.usage).toBeUndefined();
+  });
+});
+
 describe('formatConversationFromResponse (0.43)', () => {
   it('restaure le rattachement à un projet', () => {
     // Sans ce mapping, l'en-tête du chat afficherait « Toute la mémoire » alors

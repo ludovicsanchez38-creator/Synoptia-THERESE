@@ -68,6 +68,20 @@ describe('B-318 : dossier configuré hors du home', () => {
     expect(mocks.readDir).not.toHaveBeenCalledWith('/Users/ludo');
   });
 
+  it.each([
+    ['Dossier vide', ''],
+    ['Aucun résultat', 'brief'],
+  ])('n’affiche pas « %s » quand la lecture est refusée', async (etatVide, filtre) => {
+    mocks.readDir.mockRejectedValueOnce(new Error('forbidden path'));
+    render(<FileBrowser />);
+
+    await screen.findByRole('alert');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filtrer les fichiers' }), { target: { value: filtre } });
+
+    expect(screen.queryByText(etatVide)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^0 élément/)).not.toBeInTheDocument();
+  });
+
   it('relit le dossier après sa sélection explicite', async () => {
     mocks.readDir
       .mockRejectedValueOnce(new Error('scope lost'))
@@ -79,6 +93,7 @@ describe('B-318 : dossier configuré hors du home', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Autoriser ce dossier' }));
 
     expect(await screen.findByText('brief.md')).toBeInTheDocument();
+    expect(screen.getByText('1 élément')).toBeInTheDocument();
     expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({
       directory: true,
       defaultPath: dossierConfigure,
@@ -113,6 +128,38 @@ describe('B-319 : retour visible de l’indexation', () => {
     });
     expect(screen.getByText('Indexé · 4 fragments')).toBeInTheDocument();
     expect(screen.getByTitle('Réindexer ce fichier')).toBeInTheDocument();
+  });
+
+  it('garde le refus de lecture associé au dossier quand une indexation précédente échoue', async () => {
+    let refuserIndexation!: (erreur: Error) => void;
+    mocks.indexFile.mockReturnValueOnce(new Promise((_, reject) => {
+      refuserIndexation = reject;
+    }));
+    const dossierInaccessible = '/Volumes/Clients/Archives';
+    let archivesAutorisees = false;
+    mocks.open.mockResolvedValueOnce(dossierInaccessible);
+    mocks.readDir.mockImplementation(async (dossier: string) => {
+      if (dossier === dossierInaccessible && !archivesAutorisees) throw new Error('scope lost');
+      return [{ name: dossier === dossierInaccessible ? 'devis.txt' : 'brief.md', isDirectory: false }];
+    });
+
+    render(<FileBrowser />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Indexer ce fichier' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir un dossier' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(dossierInaccessible);
+
+    refuserIndexation(new Error('indexation indisponible'));
+    expect(await screen.findByText(/index.*brief\.md/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Autoriser ce dossier' }).closest('[role="alert"]'))
+      .toHaveTextContent(dossierInaccessible);
+
+    mocks.open.mockImplementationOnce(async () => {
+      archivesAutorisees = true;
+      return dossierInaccessible;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Autoriser ce dossier' }));
+    expect(await screen.findByRole('button', { name: 'Choisir le fichier devis.txt' })).toBeInTheDocument();
   });
 });
 

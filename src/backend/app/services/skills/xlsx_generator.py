@@ -28,6 +28,8 @@ from app.services.skills.formules_tableur import (
     references_de,
     reparer_classeur,
     sommes_hors_de_leur_colonne,
+    texte_incompatible_avec_une_date,
+    totaux_sans_onglet,
     traduire_formule,
     valeurs_des_formules,
     verifier_classeur,
@@ -43,6 +45,7 @@ from openpyxl.styles import (
     Side,
 )
 from openpyxl.utils import column_index_from_string, get_column_letter
+from openpyxl.utils.cell import coordinate_from_string
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +251,11 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         # 0.90.2 : la somme d'une colonne se range sous cette colonne ; ce
         # qui ne se range pas est refusé par `verifier_classeur`.
         sommes_hors_de_leur_colonne(wb, corriger=True)
-        self._formats_des_montants_et_des_dates(wb, poses)
+        self._recaler_les_parts_du_total(wb, poses)
+        self._recaler_les_parts_sous_le_total(wb, poses)
+        self._formats_des_montants_et_des_dates(
+            wb, poses, echeance_30_jours=params.metadata.get("_echeance_30_jours") is True,
+        )
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
             self._auto_fit_columns(ws)
@@ -329,7 +336,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
     def _parse_markdown_tables(self, content: str) -> list[dict[str, Any]]:
         """Découpe le Markdown en tableaux, dans l'ordre de leurs lignes.
 
-        Un `## Titre` ouvre un onglet (contrat du prompt ; Soso finding 1).
+        Un `## Titre` ouvre un onglet. Plusieurs `# Titre` suivis chacun
+        d'un tableau jouent le même rôle. Un `# Titre` isolé reste le titre
+        du classeur.
         0.91 : le modèle numérote ses formules comme si le Markdown était
         la feuille. Chaque ligne de tableau devient donc une ligne de la
         feuille, et un blanc entre deux tableaux d'un même onglet une ligne
@@ -357,9 +366,23 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         lignes = [ligne.strip() for ligne in content.strip().split("\n")]
         de_tableau = [self._ligne_de_tableau(lignes, i) for i in range(len(lignes))]
 
+        # Le modèle emploie parfois le même niveau de titre pour tous ses onglets.
+        # Ne compter que les titres qui introduisent réellement un tableau.
+        titres_de_tableaux: set[int] = set()
+        titre_en_attente = None
+        for i, ligne in enumerate(lignes):
+            if ligne.startswith("# "):
+                titre_en_attente = i
+            elif ligne.startswith("## "):
+                titre_en_attente = None
+            elif titre_en_attente is not None and de_tableau[i] and any(cellules_markdown(ligne)):
+                titres_de_tableaux.add(titre_en_attente)
+                titre_en_attente = None
+        titres_onglets = titres_de_tableaux if len(titres_de_tableaux) > 1 else set()
+
         tables: list[dict[str, Any]] = []
         titre = "Données"
-        de_section = False  # le titre vient d'un intertitre « ## »
+        de_section = False  # le titre vient d'un titre d'onglet explicite
         titre_document = ""  # le « # » écrit par le modèle avant son premier tableau
         onglet_ouvert = False  # un tableau a déjà été posé dans l'onglet
         dans_tableau = False
@@ -383,16 +406,16 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             return table
 
         for i, ligne in enumerate(lignes):
-            if ligne.startswith("# ") and not tables and not titre_document:
-                titre_document = ligne[2:].strip()
-                continue
-            if ligne.startswith("## "):
-                titre = ligne[3:].strip() or "Données"
+            if ligne.startswith("## ") or i in titres_onglets:
+                titre = ligne.partition(" ")[2].strip() or "Données"
                 de_section = True
                 onglet_ouvert = False
                 dans_tableau = False
                 ecart = False
                 courant = None
+                continue
+            if ligne.startswith("# ") and not tables and not titre_document:
+                titre_document = ligne[2:].strip()
                 continue
             if self._ligne_de_separation(ligne):
                 # La ligne d'au-dessus était l'en-tête d'un tableau collé au
@@ -698,12 +721,13 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
           une ligne de total dessous) ;
         - un seul onglet candidat pour toutes les formules retenues de
           l'onglet.
-        Sinon rien ne change et le contrôle refuse avec une phrase qui dit
-        le nom d'onglet manquant.
+        Le récapitulatif de facturation de Karim suit le même principe pour
+        les références directes à un total HT, TVA ou TTC. Le contrôle
+        signale les références encore ambiguës.
         """
         lignes_markdown = {(p.feuille, p.ligne) for p in poses if p.markdown}
         par_feuille: dict[str, list[Any]] = {}
-        for manquant in onglets_manquants(wb):
+        for manquant in onglets_manquants(wb) + totaux_sans_onglet(wb):
             par_feuille.setdefault(manquant.feuille, []).append(manquant)
         for feuille, liste in par_feuille.items():
             ws = wb[feuille]
@@ -923,7 +947,99 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 )
                 ws.cell(row=ligne, column=colonne).value = corrigee
 
-    def _formats_des_montants_et_des_dates(self, wb: Any, poses: list["_Pose"]) -> None:
+    def _recaler_les_parts_du_total(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Une colonne « % du total » peut lire le dernier poste au lieu du total.
+
+        La correction exige le même diviseur erroné sur toutes les lignes et
+        une somme exacte du bloc à la ligne suivante, dans la colonne des postes.
+        """
+        for feuille, entete, lignes in _tableaux_du_repli(poses):
+            if entete is None or len(lignes) < 3 or lignes != list(range(lignes[0], lignes[-1] + 1)):
+                continue
+            ws = wb[feuille]
+            *postes, total = lignes
+            if not _ligne_de_total(ws, total) or any(_ligne_de_total(ws, r) for r in postes):
+                continue
+            for colonne in range(2, ws.max_column + 1):
+                libelle = str(ws.cell(row=entete, column=colonne).value).strip().casefold()
+                if libelle not in ("% du total", "part du total (%)", "pourcentage du total"):
+                    continue
+                cellules = [ws.cell(row=r, column=colonne) for r in postes]
+                formules = [str(c.value).replace(" ", "") for c in cellules]
+                premiere = _PART_DU_TOTAL.fullmatch(formules[0])
+                if premiere is None:
+                    continue
+                lettre = premiere["colonne"].upper()
+                source = column_index_from_string(lettre)
+                if source == colonne or source > ws.max_column:
+                    continue
+                somme = str(ws.cell(row=total, column=source).value).replace(" ", "").replace("$", "").upper()
+                if somme != f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})":
+                    continue
+                if not all(
+                    (part := _PART_DU_TOTAL.fullmatch(formule)) is not None
+                    and part["colonne"].upper() == lettre and int(part["ligne"]) == ligne
+                    and int(part["diviseur"]) == postes[-1]
+                    for ligne, formule in zip(postes, formules, strict=True)
+                ):
+                    continue
+                for cellule, formule in zip(cellules, formules, strict=True):
+                    cellule.value = _PART_DU_TOTAL.sub(rf"\g<rapport>{total}\g<centiemes>", formule)
+
+    def _recaler_les_parts_sous_le_total(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Relie les lignes « % du poste » au total quand leur diviseur commun est vide."""
+        for feuille, _, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            totaux = [indice for indice, ligne in enumerate(lignes) if _ligne_de_total(ws, ligne)]
+            if len(totaux) != 1:
+                continue
+            indice = totaux[0]
+            postes, total, parts = lignes[:indice], lignes[indice], lignes[indice + 1:]
+            if len(postes) < 2 or len(parts) != len(postes) or postes != list(range(postes[0], total)):
+                continue
+            if any(
+                not (libelle := str(ws.cell(row=poste, column=1).value or "").strip())
+                or str(ws.cell(row=part, column=1).value).strip().casefold() != f"% {libelle.casefold()}"
+                for poste, part in zip(postes, parts, strict=True)
+            ):
+                continue
+            for cellule_total in ws[total][1:]:
+                lettre = cellule_total.column_letter
+                somme = str(cellule_total.value).replace(" ", "").replace("$", "").upper()
+                if somme != f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})":
+                    continue
+                cellules = [ws.cell(row=part, column=cellule_total.column) for part in parts]
+                rapports = [
+                    _PART_SUR_UNE_LIGNE.fullmatch(str(cellule.value).replace(" ", "").upper())
+                    for cellule in cellules
+                ]
+                if any(
+                    rapport is None or rapport["numerateur"].replace("$", "") != f"{lettre}{poste}"
+                    for rapport, poste in zip(rapports, postes, strict=True)
+                ):
+                    continue
+                diviseurs = {rapport["diviseur"] for rapport in rapports if rapport is not None}
+                if len(diviseurs) != 1:
+                    continue
+                diviseur = next(iter(diviseurs))
+                colonne_diviseur, ligne_diviseur = coordinate_from_string(diviseur)
+                if ligne_diviseur != total:
+                    continue
+                if (
+                    column_index_from_string(colonne_diviseur) <= ws.max_column
+                    and ws[diviseur.replace("$", "")].value not in (None, "")
+                ):
+                    continue
+                for cellule, rapport in zip(cellules, rapports, strict=True):
+                    assert rapport is not None
+                    cellule.value = f"={rapport['numerateur']}/{cellule_total.coordinate}"
+                format_ = _format_pourcentage(cellules)
+                for cellule in cellules:
+                    cellule.number_format = format_
+
+    def _formats_des_montants_et_des_dates(
+        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool,
+    ) -> None:
         """Montant au format monétaire, résultat de date affiché en date.
 
         Bruno : `=EDATE(D4,36)` restait au format Général et s'affichait
@@ -946,7 +1062,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         continue
                     if cell.data_type == "f" or _est_nombre(cell.value):
                         cell.number_format = FORMAT_EUROS_CENTIMES
-        self._colonnes_de_dates_calculees(wb, poses)
+        self._colonnes_de_dates_calculees(wb, poses, echeance_30_jours=echeance_30_jours)
         lignes_du_repli = {(p.feuille, p.ligne) for p in poses}
         # Une formule peut lire une autre formule (=D4+30 sur =B4+C4) : on
         # repasse tant qu'un format se découvre.
@@ -967,7 +1083,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if not change:
                 break
 
-    def _colonnes_de_dates_calculees(self, wb: Any, poses: list["_Pose"]) -> None:
+    def _colonnes_de_dates_calculees(
+        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool,
+    ) -> None:
         """Une colonne de dates calculées garde le format date, même vide.
 
         Bruno, 08/12 (Synthetic) : modèle d'inventaire sans lignes remplies,
@@ -979,6 +1097,11 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         un calcul de date (EDATE, EOMONTH, WORKDAY, DATE, ou une colonne de
         dates plus un délai), éventuellement dans un `IF(…,"",…)` qui rend
         vide, prend le format date sur ces formules.
+
+        Un délai de 30 jours demandé dans le chat s'applique à une échéance
+        non qualifiée calculée à partir de la date de facture de la ligne.
+        Si la formule lit un libellé et que la ligne donne une seule date
+        de facturation identifiable, l'échéance utilise cette date.
         """
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
@@ -989,12 +1112,46 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 for colonne in range(1, ws.max_column + 1)
                 if _entete_de_date(ws.cell(row=entete, column=colonne).value)
             }
+            dates_facture = [
+                colonne for colonne in colonnes_de_dates
+                if str(ws.cell(row=entete, column=colonne).value).strip().casefold()
+                in {"date de facture", "date facturation", "date de facturation"}
+            ]
             for colonne in colonnes_de_dates:
                 cellules = [
                     ws.cell(row=ligne, column=colonne)
                     for ligne in lignes
                     if not _ligne_de_total(ws, ligne)
                 ]
+                libelle = str(ws.cell(row=entete, column=colonne).value)
+                delai_dans_entete = bool(_ECHEANCE_30_JOURS.fullmatch(libelle))
+                delai_dans_demande = echeance_30_jours and libelle.strip().casefold() in {
+                    "échéance", "échéance de paiement",
+                }
+                if delai_dans_entete or delai_dans_demande:
+                    for cellule in cellules:
+                        formule = _UN_MOIS_CALENDAIRE.fullmatch(str(cellule.value))
+                        if cellule.data_type != "f" or formule is None:
+                            continue
+                        reference = formule["date"]
+                        lettre, ligne = coordinate_from_string(reference.replace("$", ""))
+                        source = column_index_from_string(lettre)
+                        if ligne != cellule.row or source == colonne or source > ws.max_column:
+                            continue
+                        origine = ws.cell(row=ligne, column=source)
+                        if (
+                            len(dates_facture) == 1 and dates_facture[0] < colonne
+                            and origine.data_type == "s" and texte_incompatible_avec_une_date(origine.value)
+                            and _est_date(ws.cell(row=ligne, column=dates_facture[0]).value)
+                        ):
+                            source = dates_facture[0]
+                            reference = f"{get_column_letter(source)}{ligne}"
+                        if (
+                            source < colonne
+                            and _cellule_date(ws.cell(row=ligne, column=source))
+                            and (delai_dans_entete or source in dates_facture)
+                        ):
+                            cellule.value = f"={reference}+30"
                 formules = [c for c in cellules if c.data_type == "f"]
                 if not formules or any(
                     not _calcul_de_date(ws, str(c.value), colonnes_de_dates) for c in formules
@@ -1266,6 +1423,13 @@ _FORMAT_DATE = "DD/MM/YYYY"
 _FORMATS_NEUTRES = {"General", "#,##0", "#,##0.00"}
 _TAUX_DE_TVA = (0.2, 0.1, 0.055, 0.021, 1.2, 1.1, 1.055, 1.021)
 _REF = r"\$?[A-Z]{1,3}\$?\d+"
+# Le repli corrige l'approximation d'un mois quand l'en-tête donne 30 jours.
+_ECHEANCE_30_JOURS = re.compile(
+    r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+jours\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
+)
+_UN_MOIS_CALENDAIRE = re.compile(
+    r"^=EDATE\(\s*(?P<date>\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})\s*,\s*1\s*\)$", re.IGNORECASE,
+)
 _ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
 _TERME = rf"\s*[+-]\s*(?:\d+(?:\.\d+)?|{_REF})"
 _DATE_PLUS_DELAI = re.compile(rf"^=\s*({_REF})((?:{_TERME})*)\s*$", re.IGNORECASE)
@@ -1287,6 +1451,8 @@ def _entete_de_date(entete: Any) -> bool:
     « Nombre de jours », « Délai (jours) » : non."""
     if not isinstance(entete, str):
         return False
+    if _ECHEANCE_30_JOURS.fullmatch(entete):
+        return True
     if re.search(r"\bjours?\b|\bnombre\b|\bdur[ée]e\b|\bd[ée]lai\b", entete, re.IGNORECASE):
         return False
     return bool(_ENTETE_DE_DATE.search(entete))
@@ -1353,6 +1519,14 @@ def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[i
 
 # `=SUM(B13:B16)` : une seule colonne, sans `$` ni nom d'onglet.
 _SOMME_UNE_COLONNE = re.compile(r"^=SUM\(([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)\)$", re.IGNORECASE)
+
+# `=B4/$B$6*100` : le numérateur et le diviseur sont dans la même colonne.
+_PART_DU_TOTAL = re.compile(
+    r"(?P<rapport>=(?P<colonne>[A-Z]{1,3})(?P<ligne>\d+)/\$(?P=colonne)\$)"
+    r"(?P<diviseur>\d+)(?P<centiemes>\*100)?",
+    re.IGNORECASE,
+)
+_PART_SUR_UNE_LIGNE = re.compile(rf"=(?P<numerateur>{_REF})/(?P<diviseur>\$?[A-Z]{{1,3}}\$?[1-9]\d{{0,6}})")
 
 # Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
 _CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")
