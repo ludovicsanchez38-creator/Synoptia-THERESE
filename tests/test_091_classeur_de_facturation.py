@@ -963,3 +963,46 @@ def test_facturation_statut_de_paiement_conserve_avec_une_autre_source(premiere,
     assert "_reglement_inconnu" not in arguments
     lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert [ligne[6] for ligne in lignes[2:4]] == ["Payée", "Payée"]
+
+
+FACTURATION_SOMMES_SUR_TOTAL = """
+Mission | Date de facturation | HT | TVA (20%) | TTC | Échéance (30 jours) | Statut
+--- | --- | --- | --- | --- | --- | ---
+Mission A | 02/12/2026 | 950,00 | =B3*0,20 | =B3*1,20 | =DATE(27,1,2) | Payée
+Mission B | 04/12/2026 | 1 900,00 | =B4*0,20 | =B4*1,20 | =DATE(27,1,4) | Payée
+--- | --- | --- | --- | --- | --- | ---
+TOTAL | 02/12/2026 | =SUM(C3:C4) | =SUM(D3:D4) | =SUM(E3:E4) | - | -
+
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_exclut_le_total_des_trois_sommes(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_SOMMES_SUR_TOTAL)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[4][1:5] == ["", "=SUM(C4:C5)", "=SUM(D4:D5)", "=SUM(E4:E5)"]
+    for i in (4, 5):
+        assert lignes[i - 2][3:6] == [f"=C{i}*20%", f"=C{i}+D{i}", f"=B{i}+30"]
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        assert [c.value for c in classeur.active[6][2:5]] == lignes[4][2:5]
+        valeurs = valeurs_des_formules(classeur)
+        assert [valeurs["Données", 6, c] for c in (3, 4, 5)] == [2850, 570, 3420]
+        classeur.active["C4"] = 1000
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3480
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize(("demande", "contenu"), [
+    (DEMANDE.replace("avec formules", "sans formules"), FACTURATION_SOMMES_SUR_TOTAL),
+    (DEMANDE.replace("1 900", "1 800"), FACTURATION_SOMMES_SUR_TOTAL),
+    (DEMANDE, FACTURATION_SOMMES_SUR_TOTAL.replace("=B4*1,20", "=B4*1,10")),
+    (DEMANDE, FACTURATION_SOMMES_SUR_TOTAL.replace("=SUM(E3:E4)", "=SUM(E2:E3)")),
+])
+def test_facturation_conserve_les_trois_sommes_sans_decalage_certain(demande, contenu):
+    lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[4][2] == "=SUM(C5:C6)"

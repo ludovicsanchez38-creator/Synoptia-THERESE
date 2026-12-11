@@ -85,7 +85,7 @@ def _separer_missions(
 def _retablir_formules(
     tables: list[dict[str, Any]], dates: dict[str, datetime], montants: dict[str, int | float], taux: str,
 ) -> None:
-    """Remplace les exemples dans les titres par les calculs demandés, sans évaluer ces exemples."""
+    """Rétablit les formules inscrites dans les titres ou décalées sur le total."""
     table = tables[0]
     entete = table["headers"]
     if len(entete) < 6 or not all(isinstance(c, str) for c in entete):
@@ -97,11 +97,13 @@ def _retablir_formules(
     if not ht or ht[1].casefold() != "ht":
         return
     calculs = [re.sub(r"\s*\[=[^\[\]]+\]$", "", titre) for titre in entete[3:6]]
-    if (
-        any(nom == brut for nom, brut in zip(calculs, entete[3:6], strict=True))
-        or not _meme_tva(calculs[0], taux)
-        or calculs[1].casefold() != "ttc" or calculs[2].casefold() != "échéance"
-    ):
+    if not _meme_tva(calculs[0], taux) or calculs[1].casefold() != "ttc":
+        return
+    exemples = all(nom != brut for nom, brut in zip(calculs, entete[3:6], strict=True))
+    if exemples:
+        if calculs[2].casefold() != "échéance":
+            return
+    elif calculs != entete[3:6] or titres[5] != "échéance (30 jours)":
         return
 
     # Une règle Markdown devant le total a pu donner à la dernière mission
@@ -121,9 +123,16 @@ def _retablir_formules(
     if set(noms) != dates.keys() or str(total[0]).casefold() not in {"total", "total ttc"}:
         return
     for ligne, nom in zip(postes, noms, strict=True):
-        if ligne[1] != dates[nom] or ligne[2] != montants[nom] or not isinstance(ligne[5], datetime):
+        if ligne[1] != dates[nom] or ligne[2] != montants[nom]:
             return
-    if not all(isinstance(c, (int, float)) for ligne in lignes for c in ligne[2:5]):
+    if exemples:
+        if not all(isinstance(ligne[5], datetime) for ligne in postes):
+            return
+        if not all(isinstance(c, (int, float)) for ligne in lignes for c in ligne[2:5]):
+            return
+    elif _sommes_sur_total(postes, total, taux):
+        total[1] = ""
+    else:
         return
 
     entete[3:6] = calculs
@@ -133,3 +142,20 @@ def _retablir_formules(
     table["rows"] = lignes
     table["_styles"] = styles
     tables[:] = [table]
+
+
+def _sommes_sur_total(postes: list[list[Any]], total: list[Any], taux: str) -> bool:
+    """Les sommes comprennent le total et les deux produits lisent la date de la ligne suivante."""
+    if len(postes) < 2 or total[1] != postes[0][1] or total[5] not in ("", "-"):
+        return False
+    if total[2:5] != [f"=SUM({c}3:{c}{len(postes) + 2})" for c in "CDE"]:
+        return False
+    taxe = Decimal(taux).scaleb(-2)
+    for i, ligne in enumerate(postes, 3):
+        for valeur, facteur in zip(ligne[3:5], (taxe, 1 + taxe), strict=True):
+            produit = re.fullmatch(rf"=B{i}\*(\d+(?:[.,]\d+)?)", str(valeur))
+            if not produit or Decimal(produit[1].replace(",", ".")) != facteur:
+                return False
+        if not re.fullmatch(r"=DATE\(\d{2},\d{1,2},\d{1,2}\)", str(ligne[5])):
+            return False
+    return True
