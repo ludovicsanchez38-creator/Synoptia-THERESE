@@ -531,6 +531,11 @@ def _scalaire(valeur: Any) -> Any:
     return valeur
 
 
+def texte_incompatible_avec_une_date(valeur: Any) -> bool:
+    """Repère les libellés sans chiffre, en laissant les dates textuelles au tableur."""
+    return isinstance(valeur, str) and bool(valeur.strip()) and not re.search(r"\d", valeur)
+
+
 def _nombre(valeur: Any) -> float:
     valeur = _scalaire(valeur)
     if valeur is None:
@@ -851,6 +856,10 @@ class _Evaluateur:
                 "LEN": float(len(texte)), "UPPER": texte.upper(),
                 "LOWER": texte.lower(), "TRIM": " ".join(texte.split()),
             }[nom]
+        if nom == "EDATE" and len(arguments) == 2:
+            date = _scalaire(self.evaluer(arguments[0], feuille))
+            if texte_incompatible_avec_une_date(date):
+                raise _ErreurExcel("#VALUE!")
         if nom in ("TODAY", "NOW"):
             return 46000.0
         if nom in ("TRUE", "FALSE"):

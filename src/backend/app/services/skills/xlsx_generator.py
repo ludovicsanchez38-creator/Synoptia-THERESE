@@ -28,6 +28,7 @@ from app.services.skills.formules_tableur import (
     references_de,
     reparer_classeur,
     sommes_hors_de_leur_colonne,
+    texte_incompatible_avec_une_date,
     totaux_sans_onglet,
     traduire_formule,
     valeurs_des_formules,
@@ -1099,6 +1100,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         Un délai de 30 jours demandé dans le chat s'applique à une échéance
         non qualifiée calculée à partir de la date de facture de la ligne.
+        Si la formule lit un libellé et que la ligne donne une seule date
+        de facturation identifiable, l'échéance utilise cette date.
         """
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
@@ -1109,6 +1112,11 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 for colonne in range(1, ws.max_column + 1)
                 if _entete_de_date(ws.cell(row=entete, column=colonne).value)
             }
+            dates_facture = [
+                colonne for colonne in colonnes_de_dates
+                if str(ws.cell(row=entete, column=colonne).value).strip().casefold()
+                in {"date de facture", "date facturation", "date de facturation"}
+            ]
             for colonne in colonnes_de_dates:
                 cellules = [
                     ws.cell(row=ligne, column=colonne)
@@ -1128,11 +1136,20 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         reference = formule["date"]
                         lettre, ligne = coordinate_from_string(reference.replace("$", ""))
                         source = column_index_from_string(lettre)
-                        entete_source = str(ws.cell(row=entete, column=source).value).strip().casefold()
+                        if ligne != cellule.row or source == colonne or source > ws.max_column:
+                            continue
+                        origine = ws.cell(row=ligne, column=source)
                         if (
-                            ligne == cellule.row and source < colonne
+                            len(dates_facture) == 1 and dates_facture[0] < colonne
+                            and origine.data_type == "s" and texte_incompatible_avec_une_date(origine.value)
+                            and _est_date(ws.cell(row=ligne, column=dates_facture[0]).value)
+                        ):
+                            source = dates_facture[0]
+                            reference = f"{get_column_letter(source)}{ligne}"
+                        if (
+                            source < colonne
                             and _cellule_date(ws.cell(row=ligne, column=source))
-                            and (delai_dans_entete or entete_source == "date de facture")
+                            and (delai_dans_entete or source in dates_facture)
                         ):
                             cellule.value = f"={reference}+30"
                 formules = [c for c in cellules if c.data_type == "f"]

@@ -10,6 +10,7 @@ redonne les mêmes formules et le même score de recalage que `moteur.log`
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -19,6 +20,7 @@ from app.services import llm
 from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
 from app.services.skills import registry
 from app.services.skills.base import SkillParams
+from app.services.skills.code_executor import LivrableFaux
 from app.services.skills.formules_tableur import verifier_classeur
 from app.services.skills.xlsx_generator import XlsxSkill
 from openpyxl import load_workbook
@@ -41,6 +43,12 @@ ENTREE_BRUNO = """# Inventaire postes informatiques - Hydro Garnier
 | Total HT Romans |  |  |  |  | =SUMIF($C$2:$C$9,"Romans",$F$2:$F$9) |  |
 | Total général |  |  |  |  | =SUM($F$2:$F$9) |  |
 """
+
+FACTURATION_ECHEANCES_SUR_DESCRIPTION = """| Date facturation | Échéance | Description | Montant HT | TVA (20%) | TTC |
+| --- | --- | --- | --- | --- | --- |
+| 01/12/2026 | =EDATE(C2,1) | Mission A | 950,00 | =D2*0,20 | =D2+E2 |
+| 01/12/2026 | =EDATE(C3,1) | Mission B | 1 900,00 | =D3*0,20 | =D3+E3 |
+| --- | --- | **Total TTC** | =SUM(D2:D3) | =SUM(E2:E3) | =SUM(F2:F3) |"""
 
 
 async def _feuille(tmp_path: Path, contenu: str):
@@ -79,6 +87,33 @@ async def test_un_ecart_de_dates_n_est_pas_une_date(tmp_path: Path):
     )
     ws = await _feuille(tmp_path, contenu)
     assert ws["D4"].number_format == "General"
+
+
+@pytest.mark.asyncio
+async def test_facture_a_30_jours_utilise_sa_date_plutot_que_sa_description(tmp_path):
+    resultat = await XlsxSkill(tmp_path).execute(SkillParams(
+        title="Facturation", content=FACTURATION_ECHEANCES_SUR_DESCRIPTION,
+        metadata={"_echeance_30_jours": True},
+    ))
+    classeur = load_workbook(resultat.file_path)
+    try:
+        for ligne in (4, 5):
+            assert classeur.active[f"B{ligne}"].value == f"=A{ligne}+30"
+            assert classeur.active[f"B{ligne}"].number_format == "DD/MM/YYYY"
+            assert classeur.active[f"A{ligne}"].value == datetime(2026, 12, 1)
+    finally:
+        classeur.close()
+
+
+@pytest.mark.asyncio
+async def test_edate_sur_un_libelle_ne_livre_pas_un_classeur_faux(tmp_path):
+    with pytest.raises(LivrableFaux) as erreur:
+        await XlsxSkill(tmp_path).execute(SkillParams(
+            title="Facturation", content=FACTURATION_ECHEANCES_SUR_DESCRIPTION,
+        ))
+    for ligne in (4, 5):
+        assert f"B{ligne} =EDATE(C{ligne},1) donne #VALUE!" in str(erreur.value)
+    assert not list(tmp_path.glob("*.xlsx"))
 
 
 @pytest.mark.asyncio
