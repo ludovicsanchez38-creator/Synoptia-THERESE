@@ -13,8 +13,8 @@
  * n'appellent pas d'outils, et il est gardé tel quel dans l'historique, donc
  * la carte se redessine au rechargement sans rien stocker de plus.
  *
- * Règle de prudence : au moindre écart (JSON invalide, question sans
- * intitulé), on rend `null` et le message s'affiche comme avant. Une liste
+ * Règle de prudence : si la lecture échoue, y compris après la reprise
+ * ciblée de j-tour-102, le message s'affiche comme avant. Une liste
  * vide (0.91, Karim avec Kimi K3.1 Pro) retire le bloc sans carte : il ne
  * s'affiche plus en JSON brut.
  */
@@ -43,6 +43,9 @@ const BLOC_QUESTIONS = /```questions[^\S\n]*\n([\s\S]*?)\n?```[^\S\n]*/;
 const MAX_QUESTIONS = 6;
 const MAX_CHOIX = 12;
 const MAX_LONGUEUR = 300;
+// j-tour-102 : Mistral ferme parfois le dernier choix par "}]} au lieu de "]}.
+// Limiter la reprise à une seule accolade hors des libellés, comme à l'export.
+const ACCOLADE_EN_TROP = /("choix"\s*:\s*\[\s*"(?:[^"\\]|\\.)*"(?:\s*,\s*"(?:[^"\\]|\\.)*")*\s*)\}(?=\s*\]\s*\})/u;
 
 function lireQuestion(brute: unknown): QuestionTherese | null {
   if (!brute || typeof brute !== 'object') return null;
@@ -71,7 +74,13 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
   try {
     donnees = JSON.parse(trouve[1]);
   } catch {
-    return null;
+    const corrige = trouve[1].replace(ACCOLADE_EN_TROP, '$1');
+    if (corrige === trouve[1]) return null;
+    try {
+      donnees = JSON.parse(corrige);
+    } catch {
+      return null;
+    }
   }
   const liste = Array.isArray(donnees)
     ? donnees

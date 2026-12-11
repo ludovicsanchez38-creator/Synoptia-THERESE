@@ -100,6 +100,29 @@ describe('masquerBlocQuestionsEnCours', () => {
 });
 
 describe('questionsEnTexte (copie et export)', () => {
+  it('garde la carte et la copie si une accolade précède la fin des choix de Camille', () => {
+    const bloc = [
+      'Quelques précisions.',
+      '```questions',
+      '{"questions": [{"intitule":"Quel format ?", "choix":["Word","Excel"}]}, {"intitule":"Quel titre ?"}]}',
+      '```',
+    ].join('\n');
+    expect(extraireQuestions(bloc)?.questions).toEqual([
+      { intitule: 'Quel format ?', choix: ['Word', 'Excel'], multiple: false, libre: true },
+      { intitule: 'Quel titre ?', choix: [], multiple: false, libre: true },
+    ]);
+    expect(questionsEnTexte(bloc)).toBe('Quelques précisions.\n\n- Quel format ? (Word, Excel)\n- Quel titre ?');
+  });
+
+  it('ne réinterprète ni un libellé ni un bloc dont une autre erreur subsiste', () => {
+    const choix = ['Avec "titre"', 'Valeur }] et virgule, ici'];
+    const valide = '```questions\n' + JSON.stringify([{ intitule: 'Forme', choix }]) + '\n```';
+    expect(extraireQuestions(valide)?.questions[0].choix).toEqual(choix);
+    const invalide = '```questions\n[{"intitule":"Forme", "choix":["Word"}]}, {}]\n```';
+    expect(extraireQuestions(invalide)).toBeNull();
+    expect(questionsEnTexte(invalide)).toBe(invalide);
+  });
+
   it('rend les questions en texte lisible, jamais le JSON brut', () => {
     expect(questionsEnTexte(BLOC)).toBe([
       'Pour préparer ton document, il me faut trois précisions.',
