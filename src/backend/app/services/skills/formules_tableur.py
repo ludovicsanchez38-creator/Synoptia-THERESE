@@ -954,6 +954,23 @@ def valeurs_des_formules(classeur: Any) -> dict[tuple[str, int, int], Any]:
     return valeurs
 
 
+def _source_ht_invalide(feuille: Any, cellule: Any, formule: str, ligne_entete: int) -> str:
+    reference = _REFERENCE_DE_MONTANT_HT.fullmatch(formule)
+    if reference is None:
+        return ""
+    lue = feuille[reference["adresse"].replace("$", "")]
+    if lue.row != cellule.row:
+        return ""
+    produit = reference["gauche"] or reference["droite"]
+    if lue.is_date:
+        return "convertit une date en nombre" if produit else "recopie une date"
+    entete_source = feuille.cell(row=ligne_entete, column=lue.column).value
+    if (not produit and lue.data_type == "s" and isinstance(entete_source, str)
+            and " ".join(entete_source.casefold().split()) in ENTETES_LIBELLE_FACTURE):
+        return "recopie un libellé"
+    return ""
+
+
 def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
     """Erreurs du classeur, en français, une par formule fautive.
 
@@ -987,16 +1004,11 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
                 if vues > limite:
                     return erreurs
                 adresse = f"{feuille.title}!{cellule.coordinate}"
-                if cellule.column in colonnes_ht and (reference := _REFERENCE_DIRECTE.fullmatch(valeur)):
-                    lue = feuille[reference[1].replace("$", "")]
-                    entete_source = feuille.cell(row=colonnes_ht[cellule.column], column=lue.column).value
-                    nature = "une date" if lue.is_date else ""
-                    if (lue.data_type == "s" and isinstance(entete_source, str)
-                            and " ".join(entete_source.casefold().split()) in ENTETES_LIBELLE_FACTURE):
-                        nature = "un libellé"
-                    if lue.row == cellule.row and nature:
+                if cellule.column in colonnes_ht:
+                    diagnostic = _source_ht_invalide(feuille, cellule, valeur, colonnes_ht[cellule.column])
+                    if diagnostic:
                         erreurs.append(
-                            f"{adresse} {valeur} recopie {nature} au lieu d’un montant HT. "
+                            f"{adresse} {valeur} {diagnostic} au lieu d’un montant HT. "
                             "Renseigne le montant HT de la ligne à partir des données fournies."
                         )
                         continue
@@ -1515,7 +1527,13 @@ class OngletManquant:
     candidats: list[str]
 
 
-_REFERENCE_DIRECTE = re.compile(r"^=\s*(\$?[A-Z]{1,3}\$?[1-9]\d{0,6})\s*$", re.IGNORECASE)
+_ADRESSE_SIMPLE = r"\$?[A-Z]{1,3}\$?[1-9]\d{0,6}"
+_REFERENCE_DIRECTE = re.compile(rf"^=\s*({_ADRESSE_SIMPLE})\s*$", re.IGNORECASE)
+_REFERENCE_DE_MONTANT_HT = re.compile(
+    rf"=\s*(?P<gauche>1(?:\.0+)?\s*\*\s*)?(?P<adresse>{_ADRESSE_SIMPLE})"
+    r"(?:\s*\*\s*(?P<droite>1(?:\.0+)?))?\s*",
+    re.IGNORECASE,
+)
 ENTETES_LIBELLE_FACTURE = {"description", "description mission", "désignation", "libellé", "mission", "prestation"}
 _MONTANT_FACTURE = re.compile(
     r"\s*(?:(?:total|montant)\s+)?(HT|TVA|TTC)"

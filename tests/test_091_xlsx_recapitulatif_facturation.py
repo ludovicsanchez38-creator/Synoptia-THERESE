@@ -187,6 +187,35 @@ async def test_un_montant_ht_ne_peut_pas_recopier_la_date_de_la_mission(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_un_montant_ht_ne_peut_pas_convertir_une_date_en_nombre(tmp_path: Path) -> None:
+    contenu = """| Description | Date de facture | Date d'échéance | Montant HT (€) | TVA 20 % (€) | Montant TTC (€) |
+|---|---|---|---|---|---|
+| Mission A | 02/12/2026 | 02/01/2027 | =B2*1 | =C2*0.20 | =B2*1.20 |
+| Mission B | 04/12/2026 | 04/01/2027 | =1*$B$3 | =C3*0.20 | =B3*1.20 |
+| **Total TTC** | | | =SUM(B2:B3) | =SUM(D2:D3) | =SUM(E2:E3) |
+"""
+    with pytest.raises(LivrableFaux, match="convertit une date en nombre au lieu d’un montant HT") as refus:
+        await XlsxSkill(tmp_path).execute(_parametres(contenu))
+
+    assert "D4" in str(refus.value) and "D5" in str(refus.value)
+    assert not list(tmp_path.glob("*.xlsx"))
+
+
+@pytest.mark.asyncio
+async def test_un_montant_ht_garde_un_produit_qui_lit_un_nombre(tmp_path: Path) -> None:
+    contenu = """| Mission | Prix unitaire (€) | Montant HT (€) |
+|---|---|---|
+| Mission A | 950 | =B2*1 |
+"""
+    resultat = await XlsxSkill(tmp_path).execute(_parametres(contenu))
+    classeur = load_workbook(resultat.file_path)
+    try:
+        assert valeurs_des_formules(classeur)[(classeur.active.title, 4, 3)] == 950
+    finally:
+        classeur.close()
+
+
+@pytest.mark.asyncio
 async def test_un_montant_ht_ne_peut_pas_recopier_le_libelle_de_la_mission(tmp_path: Path) -> None:
     contenu = """Facture ID | Mission | Date de facture | Montant HT | TVA (20%) | Montant TTC | Échéance (30 jours)
 --- | --- | --- | --- | --- | --- | ---
