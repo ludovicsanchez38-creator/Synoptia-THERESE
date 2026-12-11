@@ -4435,15 +4435,7 @@ async def _do_stream_response(
         chunk = StreamChunk(type="text", content=annonce, conversation_id=conversation_id)
         yield f"data: {json.dumps(chunk.model_dump())}\n\n"
 
-    # Save complete assistant message
     fournisseur, modele = _attribution(llm_service, dossier.config if dossier else None)
-    assistant_message = Message(
-        conversation_id=conversation_id,
-        role="assistant",
-        content=full_content,
-        model=modele,
-        provider=fournisseur,
-    )
     # Track token usage and costs (US-ESC-02, US-ESC-04)
     #
     # Contre-vérification Soso (finding 3) : ce suivi précède DÉLIBÉRÉMENT la
@@ -4494,6 +4486,16 @@ async def _do_stream_response(
         )
         return
 
+    assistant_message = Message(
+        conversation_id=conversation_id,
+        role="assistant",
+        content=full_content,
+        tokens_in=input_tokens,
+        tokens_out=output_tokens,
+        model=modele,
+        provider=fournisseur,
+        extra_data=json.dumps({"cout_reponse_eur": usage_record.cost_eur}),
+    )
     memoriser_provenance(assistant_message, marque_reponse(context))
     if dossier:
         dossier.consigner_references(assistant_message)
@@ -4606,9 +4608,9 @@ async def _do_stream_response(
     # outputs/ + download par id). Le contenu du message reste le texte ;
     # le frontend masque le code quand des fichiers sont présents.
     if skill_files_payloads:
-        assistant_message.extra_data = json.dumps(
-            {"skill_files": skill_files_payloads}
-        )
+        extra = json.loads(assistant_message.extra_data or "{}")
+        extra["skill_files"] = skill_files_payloads
+        assistant_message.extra_data = json.dumps(extra)
     bilan_contexte = bilan_depuis_fenetre(_passes_que_le_fournisseur_garde(messages), context)
     _memoriser_contexte(assistant_message, bilan_contexte)
     memoriser_provenance(assistant_message, marque_reponse(context))
