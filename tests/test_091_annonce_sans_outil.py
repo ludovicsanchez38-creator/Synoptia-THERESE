@@ -630,3 +630,93 @@ async def test_la_carte_de_tache_ne_cree_pas_de_lien_avec_le_devis_en_attente(db
         pop_pending(devis)
         for carte in cartes:
             pop_pending(carte["confirmation"]["confirmation_id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suite", [
+    "carte", "sans-appel", "precision", "autre-outil", "lecture-seule", "autre-contact", "homonymes",
+])
+async def test_la_lecture_du_contact_ne_tient_pas_lieu_de_carte_de_tache(db_session, suite):
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    fil = f"contact-avant-tache-{suite}"
+    martin = Contact(last_name="Martin")
+    autre = Contact(last_name="Martin" if suite == "homonymes" else "Durand")
+    db_session.add(autre)
+    db_session.add(martin)
+    await db_session.commit()
+    devis = register_pending("create_invoice", {"document_type": "devis", "contact_id": martin.id}, fil)
+    nouveau_tour(fil)
+    demande = "Crée une tâche pour rappeler les Martin lundi à 10 heures."
+    if suite == "lecture-seule":
+        demande = "Peux-tu afficher la fiche des Martin ?"
+
+    class _Rappel(_Mistral):
+        suites_de_lecture = 0
+
+        async def stream_response_with_tools(self, context, tools=None):
+            yield StreamEvent(type="text", content="Je vais préparer la tâche liée au contact Martin.")
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="lecture", name="read_contact", arguments={"query": "Martin"},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+        async def continue_with_tool_results(self, context, contenu, appels, resultats, tools, **kwargs):
+            [appel], [resultat] = appels, resultats
+            if appel.name == "create_task":
+                yield StreamEvent(type="text", content="Confirme le rappel.")
+            else:
+                fiches = json.loads(resultat.result)["contacts"]
+                assert len(fiches) == (2 if suite == "homonymes" else 1)
+                assert martin.id in {fiche["contact_id"] for fiche in fiches}
+                self.suites_de_lecture += 1
+                if self.suites_de_lecture > 1:
+                    assert [outil["function"]["name"] for outil in tools] == ["create_task"]
+                    if suite in ("carte", "autre-outil", "autre-contact"):
+                        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                            id="tache", name="create_contact" if suite == "autre-outil" else "create_task",
+                            arguments={"title": "Rappeler M. et Mme Martin",
+                                       "contact_id": autre.id if suite == "autre-contact" else martin.id,
+                                       "due_date": "2026-12-14T10:00:00"},
+                        ))
+                        yield StreamEvent(type="done", stop_reason="tool_calls")
+                        return
+                yield StreamEvent(type="text", content=(
+                    "Pour quelle date ?" if suite == "precision" else
+                    "La tâche « Rappeler M. et Mme Martin » est prête. Valide la carte pour l’enregistrer."
+                ))
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    modele = _Rappel("", None)
+    cartes = []
+    try:
+        texte, cartes, sauvegarde = await _jouer(
+            db_session, fil, modele, demande, ("create_task", "create_invoice"),
+        )
+        assert texte == sauvegarde[-1].content
+        assert not (await db_session.execute(select(Task))).scalars().all()
+        if suite in ("precision", "lecture-seule"):
+            assert modele.suites_de_lecture == 1 and not cartes
+            assert not carte_retiree(devis, fil=fil)
+            return
+        assert modele.suites_de_lecture == (1 if suite == "homonymes" else 2)
+        if suite != "carte":
+            assert not cartes and not carte_retiree(devis, fil=fil)
+            assert texte.endswith(chat._PHRASE_ANNONCE_SANS_OUTIL)
+            return
+        [carte] = cartes
+        confirmation = carte["confirmation"]
+        assert carte["tool_name"] == "create_task"
+        assert confirmation["arguments"]["_contact_ecran"] == "Martin"
+        assert carte_retiree(devis, fil=fil)
+        recu = await chat.confirm_tool(chat.ConfirmToolRequest(
+            confirmation_id=confirmation["confirmation_id"], approved=True, conversation_id=fil,
+        ), db_session)
+        assert recu["status"] == "executed"
+        [tache] = (await db_session.execute(select(Task))).scalars().all()
+        assert tache.contact_id == martin.id
+        assert tache.due_date.isoformat() == "2026-12-14T10:00:00"
+    finally:
+        pop_pending(devis)
+        for carte in cartes:
+            pop_pending(carte["confirmation"]["confirmation_id"])

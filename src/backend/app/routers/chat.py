@@ -4916,6 +4916,50 @@ def _outils_pour_relancer_l_annonce(
     return disponibles if any(_nom_d_outil(outil) == "create_task" for outil in disponibles) else []
 
 
+async def _reprendre_rappel_annonce(
+    llm: LLMService, context: ContextWindow, contenu: str, appels: list[ToolCall], lecture: ToolResult,
+    outils: list[dict], brut: Any, usage: dict[str, Any] | None,
+) -> tuple[ToolCall, Any] | None:
+    """Rejouer une seule fois la suite de la lecture, sans rouvrir le carnet."""
+    try:
+        resultat = json.loads(lecture.result)
+    except (ValueError, TypeError):
+        return None
+    contacts = resultat.get("contacts") if isinstance(resultat, dict) else None
+    if not isinstance(contacts, list) or len(contacts) != 1 or not isinstance(contacts[0], dict):
+        return None
+    identifiant = contacts[0].get("contact_id")
+    if not identifiant:
+        return None
+    resultat["consigne_rappel"] = (
+        "Seule la fiche a été lue. Aucune carte de tâche n’existe. "
+        "Si cette fiche correspond à la demande, appelle create_task avec son contact_id et l’échéance demandée."
+    )
+    reprise = ToolResult(tool_call_id=lecture.tool_call_id, result=json.dumps(resultat, ensure_ascii=False))
+    jetons = _jetons_de_continuation(context, contenu, appels, [reprise], None)
+    if not _controle_du_prompt(llm, context, jetons)["allowed"]:
+        return None
+    propositions = []
+    async for evenement in llm.continue_with_tool_results(
+        context, contenu, appels, [reprise], outils, assistant_content_brut=brut,
+    ):
+        if evenement.type == "tool_call" and evenement.tool_call:
+            propositions.append((evenement.tool_call, evenement.assistant_content_brut))
+        elif evenement.type == "error":
+            return None
+        elif evenement.type == "done":
+            if usage is not None:
+                _noter_usage_d_appel(usage, evenement)
+            if evenement.stop_reason not in ("tool_calls", "tool_use") or len(propositions) != 1:
+                return None
+            appel, trace = propositions[0]
+            if (appel.name == "create_task" and not getattr(appel, "arguments_invalides", False)
+                    and appel.arguments.get("contact_id") == identifiant):
+                return appel, trace
+            return None
+    return None
+
+
 # 0.91 (lot phrases, Hélène, Nadia, Karim) : ces refus de la garde mémoire
 # sont écrits pour le modèle, qui reprend souvent la fiche et réussit.
 # Affichés tels quels en tête de réponse, ils sonnaient comme un reproche à
@@ -6259,6 +6303,39 @@ async def _executer_outils_et_continuer(
             if usage_totals is not None:
                 _noter_usage_d_appel(usage_totals, event)
 
+            # La lecture d'une fiche n'est pas la carte de rappel annoncée.
+            # Une éventuelle carte de devis reste intacte si la reprise échoue.
+            fin_outils = event.stop_reason in ("tool_calls", "tool_use")
+            if (
+                not new_tool_calls and event.stop_reason in _FIN_TEXTE_COMPLETE
+                and not prior_turns and len(tool_outcomes) == len(tool_results) == 1
+                and tool_outcomes[0][0] == "read_contact" and not tool_results[0].is_error
+                and "create_task" in noms_offerts and remaining_iterations > 1
+                and _annonce_sans_outil(continued_content)
+                and _ANNONCE_DE_TACHE.search(assistant_content + "\n" + continued_content)
+                and re.match(r"^\s*(?:crée|ajoute)(?:-moi)? une tâche\b", next(
+                    (m.content for m in reversed(context.messages) if m.role == "user"), "",
+                ), re.IGNORECASE)
+                and not annulation_observee()
+            ):
+                outils_rappel = [outil for outil in tools if _nom_d_outil(outil) == "create_task"]
+                proposition = await _reprendre_rappel_annonce(
+                    llm_service, context, assistant_content, tool_calls, tool_results[0],
+                    outils_rappel, assistant_content_brut, usage_totals,
+                )
+                if annulation_observee():
+                    return
+                if proposition is None:
+                    chunk = StreamChunk(type="text", conversation_id=conversation_id,
+                                        content="\n\n" + _PHRASE_ANNONCE_SANS_OUTIL)
+                    yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+                    return
+                appel_rappel, new_assistant_brut = proposition
+                new_tool_calls.append(appel_rappel)
+                tools = outils_rappel
+                continued_content = ""
+                fin_outils = True
+
             # Check if more tools need to be called
             # BUG-121 : si une action sensible attend confirmation, on NE relance
             # PAS la chaîne d'outils. Le modèle a déjà sa carte de confirmation ;
@@ -6266,7 +6343,7 @@ async def _executer_outils_et_continuer(
             # (4 cartes quasi identiques observées, args hallucinés body/content).
             if (
                 new_tool_calls
-                and event.stop_reason in ("tool_calls", "tool_use")
+                and fin_outils
                 and not sensitive_pending
             ):
                 # Recursive call for chained tools
