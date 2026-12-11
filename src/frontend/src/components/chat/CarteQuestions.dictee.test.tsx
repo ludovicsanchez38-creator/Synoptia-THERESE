@@ -75,4 +75,13 @@ describe('Dictée dans les questions de THÉRÈSE', () => {
     fireEvent.click(excel);
     expect(repondre).toHaveBeenCalledExactlyOnceWith('Excel');
   });
+
+  it('identifie le champ correspondant à chaque micro dans la liste des boutons', () => {
+    render(<CarteQuestions questions={[format, titre]} onRepondre={vi.fn()} />);
+    const nomFormat = 'Dicter la réponse à « Quel format ? »';
+    const nomTitre = 'Dicter la réponse à « Quel titre ? »';
+    expect(screen.getByTestId('question-0-dictee')).toHaveAccessibleName(nomFormat);
+    expect(screen.getByTestId('question-1-dictee')).toHaveAccessibleName(nomTitre);
+    expect(screen.getByRole('button', { name: nomTitre })).toHaveAttribute('title', nomTitre);
+  });
 });

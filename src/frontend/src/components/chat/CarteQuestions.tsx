@@ -118,6 +118,7 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
                 {/* Relance 19h40 : la dictée du chat, qui complète le champ sans l'écraser. */}
                 <VoiceDictationButton
                   testId={`question-${index}-dictee`}
+                  idleLabel={`Dicter la réponse à « ${q.intitule} »`}
                   disabled={fige}
                   onBusyChange={(occupe) => {
                     // Chaque micro signale son propre état, y compris au montage.
