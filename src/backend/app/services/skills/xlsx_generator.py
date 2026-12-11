@@ -1769,6 +1769,43 @@ def _recaler_facturation_par_colonne(
     cellule_total.value = f"=SUM(B{ttc}:{derniere}{ttc})"
 
 
+def _recaler_tva_circulaire(
+    ws: Any, postes: list[int], total: int, date: int, ht: int,
+    lignes_saisies: dict[int, tuple[int | float, str | None]], taux: Decimal,
+) -> None:
+    """TVA sur elle-même, TTC sur TVA et TTC, trois totaux décalés vers la droite."""
+    tva, ttc, echeance = ht + 1, ht + 2, ht + 3
+    for ligne in postes:
+        montant, jour = lignes_saisies[ligne]
+        origine = ws.cell(ligne, date).value
+        taxe, prix = ws.cell(ligne, tva), ws.cell(ligne, ttc)
+        produit = _PRODUIT_DE_TVA.fullmatch(_formule_compacte(taxe.value))
+        if (
+            not _est_date(origine) or origine.isoformat()[:10] != jour
+            or ws.cell(ligne, ht).value != montant
+            or not produit or produit[1] != taxe.coordinate
+            or Decimal(produit[2]).scaleb(-2 if produit[3] else 0) != taux.scaleb(-2)
+            or _formule_compacte(prix.value) != f"={taxe.coordinate}+{prix.coordinate}"
+        ):
+            return
+    if ws.cell(total, echeance).value not in (None, ""):
+        return
+    for colonne in (ht, tva, ttc):
+        lettre = get_column_letter(colonne + 1)
+        somme = f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})"
+        addition = "=" + "+".join(f"{lettre}{i}" for i in postes)
+        if _formule_compacte(ws.cell(total, colonne).value) not in (somme, addition):
+            return
+
+    for ligne in postes:
+        montant_ht = ws.cell(ligne, ht).coordinate
+        ws.cell(ligne, tva).value = f"={montant_ht}*{taux}%"
+        ws.cell(ligne, ttc).value = f"={montant_ht}+{ws.cell(ligne, tva).coordinate}"
+    for colonne in (ht, tva, ttc):
+        lettre = get_column_letter(colonne)
+        ws.cell(total, colonne).value = f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})"
+
+
 def _recaler_bloc_de_facturation(
     ws: Any, entete: int, lignes: list[int], lignes_saisies: dict[int, tuple[int | float, str | None]], taux: Decimal,
 ) -> None:
@@ -1792,6 +1829,9 @@ def _recaler_bloc_de_facturation(
     (date,), (echeance,) = dates, echeances
     taux_entete = libelle_montant_facture(titres[tva])
     if taux_entete is None or taux_entete[2] is None or Decimal(taux_entete[2].replace(",", ".")) != taux:
+        return
+    if (tva, ttc, echeance) == (ht + 1, ht + 2, ht + 3):
+        _recaler_tva_circulaire(ws, postes, total, date, ht, lignes_saisies, taux)
         return
     decalage = ttc - ht
     if decalage <= 0 or tva + decalage != date or date + decalage <= ws.max_column:

@@ -731,3 +731,56 @@ async def test_facturation_seules_les_missions_ont_une_echeance(tmp_path):
 def test_facturation_conserve_un_calcul_de_synthese_distinct(demande, contenu, attendu):
     lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[4][5] == attendu
+
+
+FACTURATION_TVA_CIRCULAIRE = """
+| Description | Date de facturation | Montant HT | TVA (20%) | Montant TTC | Échéance (30 jours) |
+| --- | --- | --- | --- | --- | --- |
+| Mission A | 02/12/2026 | 950 | =D2*0.20 | =D2+E2 | =EDATE(B2, 1) |
+| Mission B | 04/12/2026 | 1900 | =D3*0.20 | =D3+E3 | =EDATE(B3, 1) |
+| TOTAL | | =SUM(D2:D3) | =E2+E3 | =F2+F3 | |
+"""
+FACTURATION_TVA_CIRCULAIRE_SOMMES = """
+| Désignation | Date | Montant HT | TVA 20 % | Montant TTC | Échéance (30 j) |
+| --- | --- | --- | --- | --- | --- |
+| Mission A | 02/12/2026 | 950 | =D2*0.2 | =D2+E2 | =EDATE(B2,1) |
+| Mission B | 04/12/2026 | 1900 | =D3*0.2 | =D3+E3 | =EDATE(B3,1) |
+| Total | | =SUM(D2:D3) | =SUM(E2:E3) | =SUM(F2:F3) | |
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contenu", [FACTURATION_TVA_CIRCULAIRE, FACTURATION_TVA_CIRCULAIRE_SOMMES])
+async def test_facturation_recale_les_autoreferences_de_tva_et_les_sommes(tmp_path, contenu):
+    arguments = _carte_de_facturation(contenu)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    for i in (4, 5):
+        assert lignes[i - 2][3:6] == [f"=C{i}*20%", f"=C{i}+D{i}", f"=B{i}+30"]
+    assert lignes[4][2:] == ["=SUM(C4:C5)", "=SUM(D4:D5)", "=SUM(E4:E5)"]
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=contenu, metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        feuille = classeur.active
+        for i in (4, 5):
+            assert [c.value for c in feuille[i][3:6]] == lignes[i - 2][3:6]
+        assert feuille["F6"].value is None
+        valeurs = valeurs_des_formules(classeur)
+        assert [valeurs["Données", 6, c] for c in (3, 4, 5)] == [2850, 570, 3420]
+        feuille["C4"] = 1000
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3480
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    FACTURATION_TVA_CIRCULAIRE.replace("=D3*0.20", "=D3*0.10"),
+    FACTURATION_TVA_CIRCULAIRE.replace("20%", "10%"),
+    FACTURATION_TVA_CIRCULAIRE.replace("1900", "1800"),
+    FACTURATION_TVA_CIRCULAIRE.replace("=F2+F3", "=F2+F4"),
+    FACTURATION_TVA_CIRCULAIRE.replace("=D3+E3", "=C3+E3"),
+])
+def test_facturation_garde_le_refus_si_le_decalage_n_est_pas_etabli(contenu):
+    lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[2][3] == "=D4*0.20"
