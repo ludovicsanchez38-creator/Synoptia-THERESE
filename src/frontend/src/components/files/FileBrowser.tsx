@@ -114,7 +114,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
   const [searchQuery, setSearchQuery] = useState('');
   const [indexingFile, setIndexingFile] = useState<string | null>(null);
   const [indexedFiles, setIndexedFiles] = useState<Record<string, FileMetadata>>({});
-  const [indexStatus, setIndexStatus] = useState<string | null>(null);
+  const [indexStatus, setIndexStatus] = useState<{ succes: boolean; message: string } | null>(null);
   const [pathToAuthorize, setPathToAuthorize] = useState<string | null>(null);
   const [expandedFolders] = useState<Set<string>>(new Set());
   const lectureCourante = useRef<symbol | null>(null);
@@ -309,20 +309,20 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
 
     setIndexingFile(entry.path);
     setIndexStatus(null);
-    setError(null);
     try {
       const metadata = await indexFile(entry.path);
       setIndexedFiles((current) => ({ ...current, [entry.path]: metadata }));
       const fragments = metadata.chunk_count;
-      setIndexStatus(
-        fragments == null
+      setIndexStatus({
+        succes: true,
+        message: fragments == null
           ? `« ${entry.name} » est indexé.`
           : `« ${entry.name} » est indexé · ${fragments} fragment${fragments > 1 ? 's' : ''}.`,
-      );
+      });
       onFileIndex?.(metadata);
     } catch (err) {
       console.error('Failed to index file:', err);
-      setError("Erreur d'indexation: " + entry.name);
+      setIndexStatus({ succes: false, message: `Impossible d’indexer « ${entry.name} ».` });
     } finally {
       setIndexingFile(null);
     }
@@ -455,10 +455,15 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
         )}
       </AnimatePresence>
 
-      {indexStatus && (
+      {indexStatus?.succes && (
         <p role="status" className="mx-3 mt-2">
-          <Etiquette ton="succes">{indexStatus}</Etiquette>
+          <Etiquette ton="succes">{indexStatus.message}</Etiquette>
         </p>
+      )}
+      {indexStatus && !indexStatus.succes && (
+        <Alerte className="mx-3 mt-2" icone={<AlertCircle className="w-4 h-4" />}>
+          {indexStatus.message}
+        </Alerte>
       )}
 
       {/* File list */}

@@ -129,6 +129,38 @@ describe('B-319 : retour visible de l’indexation', () => {
     expect(screen.getByText('Indexé · 4 fragments')).toBeInTheDocument();
     expect(screen.getByTitle('Réindexer ce fichier')).toBeInTheDocument();
   });
+
+  it('garde le refus de lecture associé au dossier quand une indexation précédente échoue', async () => {
+    let refuserIndexation!: (erreur: Error) => void;
+    mocks.indexFile.mockReturnValueOnce(new Promise((_, reject) => {
+      refuserIndexation = reject;
+    }));
+    const dossierInaccessible = '/Volumes/Clients/Archives';
+    let archivesAutorisees = false;
+    mocks.open.mockResolvedValueOnce(dossierInaccessible);
+    mocks.readDir.mockImplementation(async (dossier: string) => {
+      if (dossier === dossierInaccessible && !archivesAutorisees) throw new Error('scope lost');
+      return [{ name: dossier === dossierInaccessible ? 'devis.txt' : 'brief.md', isDirectory: false }];
+    });
+
+    render(<FileBrowser />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Indexer ce fichier' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir un dossier' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(dossierInaccessible);
+
+    refuserIndexation(new Error('indexation indisponible'));
+    expect(await screen.findByText(/index.*brief\.md/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Autoriser ce dossier' }).closest('[role="alert"]'))
+      .toHaveTextContent(dossierInaccessible);
+
+    mocks.open.mockImplementationOnce(async () => {
+      archivesAutorisees = true;
+      return dossierInaccessible;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Autoriser ce dossier' }));
+    expect(await screen.findByRole('button', { name: 'Choisir le fichier devis.txt' })).toBeInTheDocument();
+  });
 });
 
 it('retrouve un nom accentué quelle que soit la casse ou la présence de l’accent', async () => {
