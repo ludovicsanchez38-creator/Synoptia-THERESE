@@ -16,6 +16,7 @@ from app.models.database import get_sync_session
 from app.models.entities import MemoryCard, Message
 from app.services.consentements import enregistrer_accord
 from app.services.jonction_texte import separateur_de_reprise
+from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE
 from sqlmodel import select
 
 from tests.test_t4_5_chemins_differes import texte_sse
@@ -81,7 +82,7 @@ async def test_texte_avant_et_apres_outil_ne_se_collent_plus(client, monkeypatch
         preparer(monkeypatch, http)
         ev = evenements(await client.post("/api/chat/send", json={
             "message": "Souviens-toi que je préfère des devis courts.", "include_memory": True, "stream": True}))
-    attendu = "Je le note.\n\nC'est noté."
+    attendu = "Je le note.\n\nC'est noté.\n\n" + CONDITIONS_RELECTURE_FICHE
     assert _texte(ev) == attendu, ev
     conversation_id = next(e["conversation_id"] for e in ev if e.get("conversation_id"))
     assert [m.content for m in _messages(conversation_id) if m.role == "assistant"] == [attendu]
@@ -124,7 +125,7 @@ async def test_souviens_toi_sans_accord_rien_n_est_ecrit_puis_une_seule_fiche(cl
             "message": phrase, "include_memory": True, "stream": True,
             "conversation_id": accord[0]["conversation_id"], "resume_message_id": accord[0]["message_id"]}))
     assert not [e for e in ev if e.get("type") in ("memory_consent_required", "error")], ev
-    assert _texte(ev) == "C'est noté."
+    assert _texte(ev) == "C'est noté.\n\n" + CONDITIONS_RELECTURE_FICHE
     assert any(e.get("type") == "done" for e in ev)
     assert len(_fiches()) == 1
     messages = _messages(accord[0]["conversation_id"])

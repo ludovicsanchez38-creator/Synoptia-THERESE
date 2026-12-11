@@ -76,6 +76,7 @@ from app.services.llm import (
 )
 from app.services.mcp_service import MCPServerStatus, MCPService, ToolCallResult, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
+from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
 from app.services.notes_du_logiciel import (
     FiltreNotesDuLogiciel,
@@ -4421,21 +4422,20 @@ async def _do_stream_response(
             )
             yield f"data: {json.dumps(fallback_chunk.model_dump())}\n\n"
 
+    if (any(nom == "upsert_memory_card" and not erreur for nom, _, erreur in tool_outcomes)
+            and CONDITIONS_RELECTURE_FICHE not in full_content):
+        notice_fiche = separateur_de_reprise(full_content, CONDITIONS_RELECTURE_FICHE) + CONDITIONS_RELECTURE_FICHE
+        full_content += notice_fiche
+        chunk = StreamChunk(type="text", content=notice_fiche, conversation_id=conversation_id)
+        yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+
     if echec_suite.get("limite_outils"):
         annonce = "\n\nJ’ai atteint la limite d’étapes pour ce message. Tu peux me demander de reprendre."
         full_content += annonce
         chunk = StreamChunk(type="text", content=annonce, conversation_id=conversation_id)
         yield f"data: {json.dumps(chunk.model_dump())}\n\n"
 
-    # Save complete assistant message
     fournisseur, modele = _attribution(llm_service, dossier.config if dossier else None)
-    assistant_message = Message(
-        conversation_id=conversation_id,
-        role="assistant",
-        content=full_content,
-        model=modele,
-        provider=fournisseur,
-    )
     # Track token usage and costs (US-ESC-02, US-ESC-04)
     #
     # Contre-vérification Soso (finding 3) : ce suivi précède DÉLIBÉRÉMENT la
@@ -4486,6 +4486,16 @@ async def _do_stream_response(
         )
         return
 
+    assistant_message = Message(
+        conversation_id=conversation_id,
+        role="assistant",
+        content=full_content,
+        tokens_in=input_tokens,
+        tokens_out=output_tokens,
+        model=modele,
+        provider=fournisseur,
+        extra_data=json.dumps({"cout_reponse_eur": usage_record.cost_eur}),
+    )
     memoriser_provenance(assistant_message, marque_reponse(context))
     if dossier:
         dossier.consigner_references(assistant_message)
@@ -4598,9 +4608,9 @@ async def _do_stream_response(
     # outputs/ + download par id). Le contenu du message reste le texte ;
     # le frontend masque le code quand des fichiers sont présents.
     if skill_files_payloads:
-        assistant_message.extra_data = json.dumps(
-            {"skill_files": skill_files_payloads}
-        )
+        extra = json.loads(assistant_message.extra_data or "{}")
+        extra["skill_files"] = skill_files_payloads
+        assistant_message.extra_data = json.dumps(extra)
     bilan_contexte = bilan_depuis_fenetre(_passes_que_le_fournisseur_garde(messages), context)
     _memoriser_contexte(assistant_message, bilan_contexte)
     memoriser_provenance(assistant_message, marque_reponse(context))

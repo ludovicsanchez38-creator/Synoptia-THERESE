@@ -1,0 +1,72 @@
+"""Le récapitulatif facturation de Karim doit reprendre les totaux des lignes."""
+
+from pathlib import Path
+
+import pytest
+from app.services.skills.base import SkillParams
+from app.services.skills.code_executor import LivrableFaux
+from app.services.skills.formules_tableur import valeurs_des_formules, verifier_classeur
+from app.services.skills.xlsx_generator import XlsxSkill
+from openpyxl import load_workbook
+
+LIGNES = """## Lignes de facturation
+| Date | Mission | Montant HT (€) | TVA 20 % (€) | TTC (€) | Échéance (30 jours) |
+|---|---|---|---|---|---|
+| 02/12/2026 | Mission A | 950 | =C2*0.2 | =C2+D2 | =A2+30 |
+| 04/12/2026 | Mission B | 1900 | =C3*0.2 | =C3+D3 | =A3+30 |
+| Total | | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) | |
+"""
+
+RECAPITULATIF = """
+## Récapitulatif
+| Poste | Montant (€) |
+|---|---|
+| Total HT | =C4 |
+| Total TVA (20 %) | =D4 |
+| Total TTC | =E4 |
+"""
+
+
+def _parametres(contenu: str) -> SkillParams:
+    return SkillParams(title="Classeur de facturation", content=contenu)
+
+
+@pytest.mark.asyncio
+async def test_le_recapitulatif_facturation_reprend_les_totaux_des_lignes(tmp_path: Path) -> None:
+    resultat = await XlsxSkill(tmp_path).execute(_parametres(LIGNES + RECAPITULATIF))
+    classeur = load_workbook(resultat.file_path)
+    assert classeur.sheetnames == ["Lignes de facturation", "Récapitulatif"]
+    valeurs = valeurs_des_formules(classeur)
+    assert [valeurs[("Récapitulatif", ligne, 2)] for ligne in range(4, 7)] == [2850, 570, 3420]
+    assert [classeur["Récapitulatif"][f"B{ligne}"].value for ligne in range(4, 7)] == [
+        "='Lignes de facturation'!C6",
+        "='Lignes de facturation'!D6",
+        "='Lignes de facturation'!E6",
+    ]
+    assert verifier_classeur(resultat.file_path) == []
+
+
+@pytest.mark.asyncio
+async def test_le_recapitulatif_ne_choisit_pas_entre_deux_onglets_de_totaux(tmp_path: Path) -> None:
+    autre = LIGNES.replace("Lignes de facturation", "Autres factures").replace("950", "600")
+    with pytest.raises(LivrableFaux) as refus:
+        await XlsxSkill(tmp_path).execute(_parametres(LIGNES + "\n" + autre + RECAPITULATIF))
+    assert "« Autres factures » ou « Lignes de facturation »" in str(refus.value)
+
+
+@pytest.mark.asyncio
+async def test_le_recapitulatif_garde_les_references_locales_utiles(tmp_path: Path) -> None:
+    recapitulatif = """
+## Récapitulatif
+| Poste | Montant (€) | Prévu (€) | TVA prévue (€) | Comparaison (€) |
+|---|---|---|---|---|
+| Total HT | =C4 | | | |
+| Total TVA (20 %) | =D4 | | | |
+| Total TTC | =E4 | 0 | | 2000 |
+"""
+    resultat = await XlsxSkill(tmp_path).execute(_parametres(LIGNES + recapitulatif))
+    classeur = load_workbook(resultat.file_path)
+    feuille = classeur["Récapitulatif"]
+    assert feuille["B4"].value == "=C6"
+    assert feuille["B6"].value == "=E6"
+    assert valeurs_des_formules(classeur)[("Récapitulatif", 6, 2)] == 2000
