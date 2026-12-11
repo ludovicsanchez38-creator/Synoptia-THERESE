@@ -30,6 +30,10 @@ async def test_facturation_excel_propose_la_carte_demandee(client, monkeypatch, 
     outils_recus = set()
 
     async def flux(contexte, outils):
+        if not contact_demande and "Laisse les champs facultatifs vides" not in contexte.system_prompt:
+            yield StreamEvent(type="text", content="Veux-tu que j’ajoute ton nom et ton adresse professionnelle ?")
+            yield StreamEvent(type="done", stop_reason="end_turn")
+            return
         outils_recus.update(outil["function"]["name"] for outil in outils)
         if "create_contact" in outils_recus:
             yield StreamEvent(type="tool_call", tool_call=ToolCall(

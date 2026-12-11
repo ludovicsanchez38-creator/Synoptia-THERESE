@@ -3936,7 +3936,9 @@ async def _do_stream_response(
     if tableur_demande:
         context.system_prompt += (
             "\nPour ce classeur, y compris un suivi de facturation, fournis les données en tableaux Markdown dans "
-            "generate_document. Si tu ne peux pas appeler l’outil, réponds avec ces tableaux."
+            "generate_document. Si tu ne peux pas appeler l’outil, réponds avec ces tableaux. "
+            "Laisse les champs facultatifs vides si l’utilisateur ne les a pas renseignés. "
+            "Demande une précision seulement si une donnée nécessaire à ce classeur manque."
         )
     if not noms_offerts.intersection({"read_emails", "search_emails", "summarize_emails", "send_email"}):
         context.system_prompt = (context.system_prompt or "") + (
