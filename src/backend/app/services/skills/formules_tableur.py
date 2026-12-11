@@ -1772,7 +1772,9 @@ def sommes_hors_de_leur_colonne(
 
     Avec `corriger`, la formule va dans la cellule de sa colonne si elle
     est vide (format de nombre de la colonne additionnée, cellule quittée
-    vidée). Renvoie une phrase par somme qui reste hors de sa colonne.
+    vidée). Une colonne « Total X » qui répète la même somme déjà sous
+    « X » reprend la valeur de cette cellule. Renvoie une phrase par somme
+    qui reste hors de sa colonne.
     """
     erreurs: list[str] = []
     for feuille in classeur.worksheets:
@@ -1802,9 +1804,24 @@ def sommes_hors_de_leur_colonne(
             while avance and restantes:
                 avance = False
                 for element in list(restantes):
-                    cellule, c1, l1, l2 = element
+                    cellule, c1, l1, _l2 = element
                     cible = feuille.cell(row=cellule.row, column=c1)
                     if not _vide(cible.value):
+                        if (
+                            cible.data_type == "f"
+                            and isinstance(cible.value, str)
+                            and traduire_formule(cible.value).replace(" ", "").upper()
+                            == traduire_formule(cellule.value).replace(" ", "").upper()
+                            and _ligne_de_total(feuille, cellule.row)
+                            and " ".join(feuille.cell(l1 - 1, cellule.column).value.casefold().split())
+                            == "total " + " ".join(feuille.cell(l1 - 1, c1).value.casefold().split())
+                        ):
+                            cellule.value = f"={cible.coordinate}"
+                            cellule.number_format = feuille.cell(l1, c1).number_format
+                            if deplacees is not None:
+                                deplacees.append(f"{feuille.title}!{cellule.coordinate}={cible.coordinate}")
+                            restantes.remove(element)
+                            avance = True
                         continue
                     cible.value = cellule.value
                     cible.number_format = feuille.cell(row=l1, column=c1).number_format

@@ -6,6 +6,8 @@ import pytest
 from app.routers import chat
 from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
 from app.services.skills import registry
+from app.services.skills.base import SkillParams
+from app.services.skills.formules_tableur import valeurs_des_formules
 from app.services.skills.xlsx_generator import XlsxSkill
 from openpyxl import load_workbook
 
@@ -30,6 +32,34 @@ Date | Mission | HT | TVA 20 % | TTC | Échéance
  | | | | | Total TTC
  | | | | =SUM(D2:D3) |
 """
+FACTURATION_TOTAL_DUPLIQUE = """
+| Description de la mission | HT | TVA (20%) | TTC | Date de facturation | Échéance (30 jours) | Total TTC |
+|---|---|---|---|---|---|---|
+| Mission A | 950 | =B2*0.20 | =B2+C2 | 02/12/2026 | =EDATE(E2,1) | =SUM(D2:D3) |
+| Mission B | 1900 | =B3*0.20 | =B3+C3 | 04/12/2026 | =EDATE(E3,1) | - |
+| Total | =SUM(B2:B3) | =SUM(C2:C3) | =SUM(D2:D3) | - | - | =SUM(D2:D3) |
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_excel_livre_le_total_ttc_repete(tmp_path):
+    skill = XlsxSkill(tmp_path)
+    params = SkillParams(
+        title="Suivi de facturation",
+        content=FACTURATION_TOTAL_DUPLIQUE,
+        metadata={"_echeance_30_jours": True},
+    )
+    apercu = skill.construire_classeur(params)
+    assert not list(tmp_path.glob("*.xlsx"))
+    resultat = await skill.execute(params)
+    classeur = load_workbook(resultat.file_path)
+    try:
+        assert apercu.active["G6"].value == classeur.active["G6"].value == "=D6"
+        valeurs = valeurs_des_formules(classeur)
+        assert valeurs["Données", 6, 4] == valeurs["Données", 6, 7] == 3420
+    finally:
+        apercu.close()
+        classeur.close()
 
 
 @pytest.mark.asyncio
