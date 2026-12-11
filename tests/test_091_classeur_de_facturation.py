@@ -114,6 +114,45 @@ async def test_facturation_excel_garde_les_colonnes_avec_separateurs_mixtes(tmp_
         apercu.close()
 
 
+FACTURATION_REFERENCES_AU_TOTAL = """
+Mission | Date | Montant HT | TVA 20 % | Montant TTC | Échéance
+--- | --- | --- | --- | --- | ---
+Mission A | 02/12/2026 | =B2 | =C2*20% | =C2+D2 | =EDATE(B2,1)
+Mission B | 04/12/2026 | =B4 | =C4*20% | =C4+D4 | =EDATE(B4,1)
+Total TTC |  |  |  | =SUM(E2:E3) |
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_excel_relit_la_mission_et_non_la_ligne_du_total(tmp_path):
+    skill = XlsxSkill(tmp_path)
+    dates, montants, taux = faits_de_facturation_demandes(DEMANDE)
+    params = SkillParams(
+        title="Facturation - Missions décembre 2026",
+        content=FACTURATION_REFERENCES_AU_TOTAL,
+        metadata={
+            "_dates_facturation": dates,
+            "_montants_ht_facturation": montants,
+            "_taux_tva_facturation": taux,
+            "_echeance_30_jours": True,
+        },
+    )
+    apercu = skill.construire_classeur(params)
+    try:
+        assert [c.value for c in apercu.active[5][2:6]] == [1900, "=C5*20%", "=C5+D5", "=B5+30"]
+        assert not list(tmp_path.iterdir())
+        resultat = await skill.execute(params)
+        classeur = load_workbook(resultat.file_path)
+        try:
+            assert [c.value for c in classeur.active[4][2:6]] == [950, "=C4*20%", "=C4+D4", "=B4+30"]
+            assert [c.value for c in classeur.active[5][2:6]] == [c.value for c in apercu.active[5][2:6]]
+            assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+        finally:
+            classeur.close()
+    finally:
+        apercu.close()
+
+
 def _facturation_avec_prix_unitaire(demande=DEMANDE):
     dates, montants, taux = faits_de_facturation_demandes(demande)
     return SkillParams(

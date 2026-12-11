@@ -1531,7 +1531,7 @@ def _formule_compacte(valeur: Any) -> str:
 def _recaler_facturation_sur_dates(
     ws: Any, entete: int, lignes: list[int], lignes_saisies: dict[int, tuple[int | float, str | None]], taux: Decimal,
 ) -> None:
-    """Répare le tableau quand les formules de montants lisent la colonne des dates."""
+    """Répare les formules qui prennent une date ou la ligne du total pour un montant."""
     if len(lignes) < 3 or lignes != list(range(entete + 1, lignes[-1] + 1)):
         return
     *postes, total = lignes
@@ -1551,38 +1551,74 @@ def _recaler_facturation_sur_dates(
     if any(len(colonnes) != 1 for colonnes in roles):
         return
     (libelle,), (date,), (echeance,), (ht,), (tva,), (ttc,) = roles
-    if (date, ht, tva, ttc) != tuple(range(date, date + 4)):
-        return
-    if _libelle_de_facturation(ws.cell(total, libelle).value) not in {"total", "total ttc"}:
+    if not _ligne_de_total(ws, total) and _libelle_de_facturation(ws.cell(total, libelle).value) not in {
+        "total", "total ttc",
+    }:
         return
 
     def somme(colonne: int) -> str:
         lettre = get_column_letter(colonne)
         return f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})"
 
-    if any(_formule_compacte(ws.cell(total, c).value) != somme(c - 1) for c in (ht, tva, ttc)):
+    sommes_decalees = (date, ht, tva, ttc) == tuple(range(date, date + 4)) and all(
+        _formule_compacte(ws.cell(total, c).value) == somme(c - 1) for c in (ht, tva, ttc)
+    )
+    somme_ttc_alignee = (
+        _formule_compacte(ws.cell(total, ttc).value) == somme(ttc)
+        and ws.cell(total, date).value in (None, "")
+    )
+    if not (sommes_decalees or somme_ttc_alignee):
         return
+
+    a_corriger = []
     for ligne in postes:
         source = ws.cell(ligne, date)
-        date_suivante = f"{source.column_letter}{ligne + 1}"
-        produit = _PRODUIT_DE_TVA.fullmatch(_formule_compacte(ws.cell(ligne, tva).value))
-        if (
-            not _est_date(source.value) or source.value.isoformat()[:10] != lignes_saisies[ligne][1]
-            or _formule_compacte(ws.cell(ligne, ht).value) != f"={source.coordinate}"
-            or produit is None or produit[1] != source.coordinate
-            or Decimal(produit[2]).scaleb(-2 if produit[3] else 0) != taux.scaleb(-2)
-            or _formule_compacte(ws.cell(ligne, ttc).value) != f"={source.coordinate}+{date_suivante}"
-            or _formule_compacte(ws.cell(ligne, echeance).value) != f"={ws.cell(ligne, libelle).coordinate}+30"
+        if not _est_date(source.value) or source.value.isoformat()[:10] != lignes_saisies[ligne][1]:
+            continue
+        formules = tuple(_formule_compacte(ws.cell(ligne, c).value) for c in (ht, tva, ttc, echeance))
+        produit = _PRODUIT_DE_TVA.fullmatch(formules[1])
+        if produit is None or Decimal(produit[2]).scaleb(-2 if produit[3] else 0) != taux.scaleb(-2):
+            continue
+        if sommes_decalees:
+            montant_ht, _, montant_ttc, fin = formules
+            date_suivante = f"{source.column_letter}{ligne + 1}"
+            if (
+                montant_ht == f"={source.coordinate}" and produit[1] == source.coordinate
+                and montant_ttc == f"={source.coordinate}+{date_suivante}"
+                and fin == f"={ws.cell(ligne, libelle).coordinate}+30"
+            ):
+                a_corriger.append(ligne)
+        elif any(
+            _facturation_sur_une_ligne(ws, formules, produit[1], lue, date, ht, tva)
+            for lue in (ligne, total)
         ):
-            return
-    for ligne in postes:
+            a_corriger.append(ligne)
+
+    if sommes_decalees and a_corriger != postes:
+        return
+    for ligne in a_corriger:
         montant_ht, montant_tva = ws.cell(ligne, ht), ws.cell(ligne, tva)
         montant_ht.value = lignes_saisies[ligne][0]
         montant_tva.value = f"={montant_ht.coordinate}*{taux}%"
         ws.cell(ligne, ttc).value = f"={montant_ht.coordinate}+{montant_tva.coordinate}"
         ws.cell(ligne, echeance).value = f"={ws.cell(ligne, date).coordinate}+30"
-    for colonne in (ht, tva, ttc):
-        ws.cell(total, colonne).value = somme(colonne)
+    if sommes_decalees:
+        for colonne in (ht, tva, ttc):
+            ws.cell(total, colonne).value = somme(colonne)
+
+
+def _facturation_sur_une_ligne(
+    ws: Any, formules: tuple[str, ...], source_tva: str,
+    ligne: int, date: int, ht: int, tva: int,
+) -> bool:
+    """Le HT lit une date et toutes les formules ciblent cette même ligne."""
+    ref_date, ref_ht, ref_tva = (ws.cell(ligne, c).coordinate for c in (date, ht, tva))
+    montant_ht, _, montant_ttc, fin = formules
+    return (
+        montant_ht == f"={ref_date}" and source_tva == ref_ht
+        and montant_ttc == f"={ref_ht}+{ref_tva}"
+        and fin in {f"=EDATE({ref_date},1)", f"={ref_date}+30"}
+    )
 
 
 def _recaler_facturation_par_colonne(
