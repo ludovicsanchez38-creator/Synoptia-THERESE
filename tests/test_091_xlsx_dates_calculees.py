@@ -292,3 +292,45 @@ def test_une_date_de_facturation_ambigue_n_est_pas_imposee():
     assert dates == {"mission c": "2027-01-13"}
     assert montants == {"mission b": 1900, "mission c": 880}
     assert taux is None
+
+
+# Karim, Mistral. La première phase est numérotée 3 dans le Markdown
+# reconstitué à partir du classeur, 4 après la pose du titre et de l’en-tête.
+PLANNING_KARIM = """# Planning, démarrage le 14/12/2026
+
+| Phase | Début | Durée (jours ouvrés) | Fin |
+|---|---|---|---|
+| Cadrage | 14/12/2026 | 2 | =WORKDAY(B3,C3-1) |
+| Audit | =WORKDAY(D3,1) | 3 | =WORKDAY(B4,C4-1) |
+| Restitution | =WORKDAY(D4,1) | 1 | =WORKDAY(B5,C5-1) |
+
+## Récapitulatif
+
+| Élément | Valeur |
+|---|---|
+| Date de démarrage | 14/12/2026 |
+| Date de fin du projet | =D5 |
+| Durée totale (jours ouvrés) | =SUM(C3:C5) |
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("premiere", [2, 3, 4])
+async def test_le_planning_ouvre_lit_la_duree_de_sa_phase_et_la_fin_precedente(tmp_path, premiere):
+    from app.services.skills.apercu_classeur import apercu_du_classeur
+
+    contenu = PLANNING_KARIM
+    for ligne in ([5, 4, 3] if premiere == 4 else [3, 4, 5]):
+        for colonne in "BCD":
+            contenu = contenu.replace(f"{colonne}{ligne}", f"{colonne}{ligne + premiere - 3}")
+    apercu = apercu_du_classeur(contenu, "Planning")
+    assert not list(tmp_path.iterdir())
+    ws = await _feuille(tmp_path, contenu)
+    assert ws["B4"].value == datetime(2026, 12, 14)
+    for ligne in range(4, 7):
+        assert ws[f"D{ligne}"].value == f"=WORKDAY(B{ligne},C{ligne}-1)"
+        assert apercu and ws[f"D{ligne}"].value in apercu
+        assert ws[f"D{ligne}"].number_format == "DD/MM/YYYY"
+        if ligne > 4:
+            assert ws[f"B{ligne}"].value == f"=WORKDAY(D{ligne - 1},1)"
+            assert ws[f"B{ligne}"].value in apercu

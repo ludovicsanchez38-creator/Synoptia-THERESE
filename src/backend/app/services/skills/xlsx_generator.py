@@ -720,7 +720,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         return False
 
     def _recaler_formules(self, wb: Any, poses: list["_Pose"]) -> None:
-        """Choisit le décalage des formules Markdown : 0 ou +2 lignes.
+        """Choisit le décalage des formules Markdown selon les données visées.
 
         Le modèle compte d'ordinaire la ligne d'en-tête du Markdown comme
         ligne 1 (Karim, Hélène, Syn le 06/12) ; la feuille la pose en
@@ -740,8 +740,18 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         if not formules:
             return
         donnees = _cellules_de_donnees(wb, poses)
-        scores = {}
-        for decalage in (2, 0):
+        # Mistral compte parfois le titre mais pas la ligne vide suivante.
+        # Essayer +1 si plusieurs fins de phase lisent systématiquement
+        # le début et la durée de la ligne précédente. En cas d’égalité,
+        # garder la priorité habituelle de +2 puis de 0.
+        fins = [
+            (cell.row, int(fin[1]))
+            for _, cell in formules
+            if (fin := re.fullmatch(r"=WORKDAY\([A-Z]{1,3}(\d{1,7}),[A-Z]{1,3}\1-1\)", _formule_compacte(cell.value)))
+        ]
+        intermediaire = len(fins) >= 2 and all(ligne == cible + 1 for ligne, cible in fins)
+        scores: dict[int, float] = {}
+        for decalage in ((2, 0, 1) if intermediaire else (2, 0)):
             score = 0.0
             for ws, cell in formules:
                 score += _score_des_references(
@@ -749,7 +759,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     donnees, wb.sheetnames,
                 )
             scores[decalage] = score
-        choisi = 0 if scores[0] > scores[2] else 2
+        choisi = max(scores, key=scores.__getitem__)
         logger.info("[xlsx-pro] repli : formules recalées de %d ligne(s) (%s)", choisi, scores)
         if choisi:
             for _ws, cell in formules:
