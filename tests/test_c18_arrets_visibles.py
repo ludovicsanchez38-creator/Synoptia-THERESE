@@ -216,3 +216,52 @@ class TestFluxAnthropicSynthetique:
         finis = [e for e in evenements if e.type == "done"]
         assert len(finis) == 1
         assert finis[0].stop_reason == motif
+
+
+@pytest.mark.asyncio
+async def test_la_relance_coupee_apres_le_premier_des_deux_classeurs_ne_presente_pas_de_carte(
+    client, monkeypatch,
+):
+    """Le premier outil est complet mais le fournisseur signale une réponse inachevée."""
+    import httpx
+    from app.services.consentements import enregistrer_accord
+
+    from tests.test_091_ecran3 import _transport
+    from tests.test_t4_7_rfc import preparer
+
+    def flux(*objets):
+        return "".join(f"data: {json.dumps(objet)}\n\n" for objet in objets) + "data: [DONE]\n\n"
+
+    enregistrer_accord("llm", "openai", True, "3", [])
+    envois: list[str] = []
+    premier = flux(
+        {"type": "response.output_text.delta", "delta": "Confirme la carte pour obtenir les deux fichiers."},
+        {"type": "response.completed"},
+    )
+    relance = flux(
+        {"type": "response.output_item.done", "output_index": 0, "item": {
+            "type": "function_call", "id": "fc_1", "call_id": "appel_1", "name": "generate_document",
+            "arguments": json.dumps({
+                "format": "xlsx", "title": "Suivi du temps",
+                "content": "| Mission | Heures |\n| --- | --- |\n| Cadrage | 5 |\n| Audit | 12 |",
+            }),
+        }},
+        {"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}},
+    )
+    transport = _transport([premier, relance, flux({"type": "response.completed"})], envois)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+        service = preparer(monkeypatch, http)
+        service.config.model = "gpt-6.2-sol"
+        reponse = await client.post("/api/chat/send", json={
+            "message": "Crée deux classeurs Excel pour le suivi du temps et le budget de frais.",
+            "include_memory": False, "stream": True,
+        })
+    assert reponse.status_code == 200
+    evenements = _evenements(reponse.text)
+    assert not [e for e in evenements if e["type"] in ("confirmation_required", "skill_file", "error")]
+    assert len(envois) == 2
+    assert "Réponse coupée" in _texte_affiche(reponse.text)
+    fil = next(e["conversation_id"] for e in evenements if e.get("conversation_id"))
+    assert (await client.get(f"/api/chat/conversations/{fil}/confirmations")).json()["confirmations"] == []
+    historique = (await client.get(f"/api/chat/conversations/{fil}/messages")).json()
+    assert "Réponse coupée" in historique[-1]["content"]

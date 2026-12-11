@@ -4438,6 +4438,7 @@ async def _do_stream_response(
         if base_sauvee is not None:
             context.memory_base_system = base_sauvee + _RELANCE_ANNONCE_SANS_OUTIL
         texte_relance, appels_relance, brut_relance = "", [], None
+        motif_relance: str | None = None
         try:
             async for event in llm_service.stream_response_with_tools(context, outils_relance):
                 if event.type == "text" and event.content:
@@ -4446,8 +4447,11 @@ async def _do_stream_response(
                     appels_relance.append(event.tool_call)
                     if event.assistant_content_brut is not None:
                         brut_relance = event.assistant_content_brut
+                elif event.type == "error":
+                    break
                 elif event.type == "done":
                     _noter_usage_d_appel(usage_totals, event)
+                    motif_relance = event.stop_reason
         except Exception as exc:
             logger.info("Relance après annonce sans outil en échec (%s)", type(exc).__name__)
             appels_relance = []
@@ -4459,7 +4463,9 @@ async def _do_stream_response(
         # Fil 3 (Bruno) : le séparateur se pose devant le premier morceau de la
         # suite, pas devant chacun (texte haché en une quarantaine de lignes).
         reprise_relance = True
-        if appels_relance:
+        # Comme au premier tour, attendre la fin du lot. Un appel complet
+        # peut précéder une coupure de la réponse du fournisseur.
+        if appels_relance and motif_relance in ("tool_calls", "tool_use"):
             try:
                 async for evenement in _execute_tools_and_continue(
                     llm_service, mcp_service, context, texte_relance, appels_relance, outils_relance,
@@ -4489,7 +4495,8 @@ async def _do_stream_response(
             if echec_suite.get("refus"):
                 return
         if not any(_ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes if not erreur):
-            phrase_vraie = "\n\n" + _PHRASE_ANNONCE_SANS_OUTIL
+            arret = _phrase_arret(motif_relance)
+            phrase_vraie = "\n\n" + (f"Aucune carte n’a été préparée. {arret}" if arret else _PHRASE_ANNONCE_SANS_OUTIL)
             full_content += phrase_vraie
             yield f"data: {json.dumps(StreamChunk(type='text', content=phrase_vraie, conversation_id=conversation_id).model_dump())}\n\n"
 
