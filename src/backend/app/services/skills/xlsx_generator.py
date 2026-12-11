@@ -806,6 +806,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if not all((feuille, c.row) in lignes_markdown for c in cellules):
                 continue
             for cellule in cellules:
+                if (feuille, cellule.row - 1) in lignes_markdown:
+                    _relier_la_fin_du_planning(cellule, wb[seul[0]])
                 cellule.value = nommer_l_onglet(cellule.value, seul[0])
             logger.info(
                 "[xlsx-pro] repli : %d formule(s) de l'onglet « %s » lisent l'onglet « %s »",
@@ -2163,6 +2165,35 @@ def _ligne_de_total(ws: Any, ligne: int) -> bool:
     return isinstance(libelle, str) and bool(
         re.match(r"^(sous[- ]?)?total\b", libelle.strip(), re.IGNORECASE)
     )
+
+
+def _relier_la_fin_du_planning(duree: Any, phases: Any) -> None:
+    """La durée a un seul onglet source. La date juste au-dessus peut le viser aussi."""
+    recap = duree.parent
+    if duree.column != 2 or str(recap.cell(duree.row, 1).value).casefold() != "durée totale (jours ouvrés)":
+        return
+    somme = _SOMME_UNE_COLONNE.fullmatch(_formule_compacte(duree.value))
+    if not somme or somme[1] != somme[3] or int(somme[2]) < 2:
+        return
+    fin = recap.cell(duree.row - 1, 2)
+    if str(recap.cell(fin.row, 1).value).casefold() != "date de fin du projet":
+        return
+    cible = re.fullmatch(r"=([A-Z]{1,3})([1-9]\d{0,6})", _formule_compacte(fin.value))
+    if not cible or cible[2] != somme[4]:
+        return
+    ligne, colonne = int(cible[2]), column_index_from_string(cible[1])
+    if colonne > phases.max_column or ligne > phases.max_row:
+        return
+    if colonne <= recap.max_column and ligne <= recap.max_row and recap.cell(ligne, colonne).value is not None:
+        return
+    entete = int(somme[2]) - 1
+    if (
+        str(phases.cell(entete, column_index_from_string(somme[1])).value).casefold() == "durée (jours ouvrés)"
+        and str(phases.cell(entete, colonne).value).casefold() == "fin"
+        and _formule_compacte(phases.cell(ligne, colonne).value).startswith("=WORKDAY(")
+    ):
+        fin.value = nommer_l_onglet(fin.value, phases.title)
+        fin.number_format = _FORMAT_DATE
 
 
 def _completer_parts_absentes(ws: Any, colonne: int, postes: list[int], total: int) -> None:

@@ -334,3 +334,29 @@ async def test_le_planning_ouvre_lit_la_duree_de_sa_phase_et_la_fin_precedente(t
         if ligne > 4:
             assert ws[f"B{ligne}"].value == f"=WORKDAY(D{ligne - 1},1)"
             assert ws[f"B{ligne}"].value in apercu
+
+
+@pytest.mark.asyncio
+async def test_le_recapitulatif_du_planning_lit_la_fin_et_la_duree_des_phases(tmp_path):
+    from app.services.skills.apercu_classeur import apercu_du_classeur
+
+    apercu = apercu_du_classeur(PLANNING_KARIM, "Planning")
+    ws = await _feuille(tmp_path, PLANNING_KARIM)
+    recap = ws.parent["Récapitulatif"]
+    assert recap["B5"].value == "='Données'!D6"
+    assert recap["B5"].number_format == "DD/MM/YYYY"
+    assert recap["B6"].value == "=SUM('Données'!C4:C6)"
+    assert apercu and recap["B5"].value in apercu and recap["B6"].value in apercu
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contenu", [
+    PLANNING_KARIM.replace("Date de fin du projet", "Code de suivi"),
+    PLANNING_KARIM.replace("=D5", "=D4"),
+    PLANNING_KARIM.replace("Durée totale (jours ouvrés)", "Montant à payer"),
+    PLANNING_KARIM.replace("=SUM(C3:C5)", "6"),
+])
+async def test_le_recapitulatif_du_planning_sans_lien_certain_garde_sa_reference(tmp_path, contenu):
+    ws = await _feuille(tmp_path, contenu)
+    valeur = ws.parent["Récapitulatif"]["B5"].value
+    assert "!" not in valeur
