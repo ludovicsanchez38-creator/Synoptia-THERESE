@@ -807,6 +807,14 @@ function NewBoardForm({
     (BoardRequest & { advisorCount: number; choix: ChoixDuConseiller[] | null }) | null
   >(null);
   const [error, setError] = useState<string | null>(null);
+  const titreConfirmation = useId();
+  const annulerRef = useRef<HTMLButtonElement>(null);
+  const preparerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (confirmationSnapshot) annulerRef.current?.focus();
+  }, [confirmationSnapshot]);
+
   // 0.90, lot B : en Cloud, le fournisseur de chaque conseiller parmi les
   // clés saisies, montré avant le lancement (même choix que le panneau).
   const fournisseurs = useFournisseursDuBoard(mode === 'cloud');
@@ -1022,11 +1030,16 @@ function NewBoardForm({
       {error && <p id="board-form-error" className="text-sm font-semibold text-error" role="alert">{error}</p>}
 
       {confirmationSnapshot && (
-        <div className="rounded-md border border-accent-cyan/30 bg-accent-tint p-3" data-testid="board-confirmation">
+        <div
+          className="rounded-md border border-accent-cyan/30 bg-accent-tint p-3"
+          data-testid="board-confirmation"
+          role="group"
+          aria-labelledby={titreConfirmation}
+        >
           <div className="flex items-start gap-2 text-sm text-accent">
             <ShieldCheck aria-hidden="true" className={`${ICONE} shrink-0`} />
             <div>
-              <strong>Confirmer le lancement du Board</strong>
+              <strong id={titreConfirmation}>Confirmer le lancement du Board</strong>
               <p className="mt-1 font-semibold">Question : {confirmationSnapshot.question}</p>
               {confirmationSnapshot.context && <p>Contexte : {confirmationSnapshot.context}</p>}
               <p>Mode : {confirmationSnapshot.mode === 'cloud' ? 'Cloud avec recherche web' : 'Souverain via Ollama local'}</p>
@@ -1053,7 +1066,17 @@ function NewBoardForm({
             </div>
           </div>
           <div className="mt-3 flex justify-end gap-2">
-            <Button variant="secondary" size="md" onClick={() => setConfirmationSnapshot(null)}>Annuler</Button>
+            <Button
+              ref={annulerRef}
+              variant="secondary"
+              size="md"
+              onClick={() => {
+                setConfirmationSnapshot(null);
+                requestAnimationFrame(() => preparerRef.current?.focus());
+              }}
+            >
+              Annuler
+            </Button>
             {/* `disabled` pendant un run : le filet contre un second POST. */}
             <Button
               variant="primary"
@@ -1070,7 +1093,7 @@ function NewBoardForm({
 
       {!confirmationSnapshot && (
         <div className="flex justify-end">
-          <Button variant="primary" size="md" className="gap-1.5" onClick={() => void requestConfirmation()}>
+          <Button ref={preparerRef} variant="primary" size="md" className="gap-1.5" onClick={() => void requestConfirmation()}>
             <Scale className={ICONE} />Préparer la délibération
           </Button>
         </div>

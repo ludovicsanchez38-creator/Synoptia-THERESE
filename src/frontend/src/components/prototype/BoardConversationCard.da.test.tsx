@@ -788,6 +788,25 @@ describe('Lot 7 DA : les primitives portent l’écran', () => {
        sans garde mécanique possible ici, faute de montage qui l'atteigne. */
   });
 
+  it('rend le choix de lancement accessible à partir du bouton de préparation', async () => {
+    const onStart = vi.fn();
+    canevas({ onStart });
+    fireEvent.change(screen.getByLabelText('Question stratégique'), { target: { value: QUESTION } });
+    const preparer = screen.getByRole('button', { name: 'Préparer la délibération' });
+    preparer.focus();
+    fireEvent.click(preparer);
+
+    const bloc = await screen.findByTestId('board-confirmation');
+    const annuler = within(bloc).getByRole('button', { name: /^Annuler$/ });
+    await waitFor(() => expect(annuler).toHaveFocus());
+    fireEvent.click(annuler);
+
+    const preparerDeNouveau = screen.getByRole('button', { name: 'Préparer la délibération' });
+    await waitFor(() => expect(preparerDeNouveau).toHaveFocus());
+    expect(screen.getByLabelText('Question stratégique')).toHaveValue(QUESTION);
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
   it('le bloc d’annulation ne peint pas son bouton de la couleur de son fond', () => {
     canevas({ run: runEnCours(2), target: 'current' });
     fireEvent.click(screen.getByRole('button', { name: 'Annuler la délibération' }));
