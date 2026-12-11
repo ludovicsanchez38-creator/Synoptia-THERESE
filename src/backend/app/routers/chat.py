@@ -4333,15 +4333,19 @@ async def _do_stream_response(
     # 0.91 (lot mistral-outil) : une annonce de carte sans appel d'outil laisse
     # la personne chercher une carte qui n'existe pas. Une relance, une seule,
     # et seulement sur détection ; sinon une phrase vraie à la suite.
+    outils_relance: list[dict[str, Any]] = []
     if (reponse_complete and tools and dossier is None and not tool_calls_collected and not tool_outcomes
-            and not tableur_a_confirmer and not _annulation_observee()
-            and not en_attente_du_fil(conversation_id) and _annonce_sans_outil(contenu_modele)):
+            and not tableur_a_confirmer and not _annulation_observee() and _annonce_sans_outil(contenu_modele)):
+        outils_relance = _outils_pour_relancer_l_annonce(
+            tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
+        )
+    if outils_relance:
         logger.info("Annonce de carte sans appel d'outil : une relance")
         consigne_sauvee = context.system_prompt
         context.system_prompt = (consigne_sauvee or "") + _RELANCE_ANNONCE_SANS_OUTIL
         texte_relance, appels_relance, brut_relance = "", [], None
         try:
-            async for event in llm_service.stream_response_with_tools(context, tools):
+            async for event in llm_service.stream_response_with_tools(context, outils_relance):
                 if event.type == "text" and event.content:
                     texte_relance += event.content
                 elif event.type == "tool_call" and event.tool_call:
@@ -4360,7 +4364,7 @@ async def _do_stream_response(
         reprise_relance = True
         if appels_relance:
             async for evenement in _execute_tools_and_continue(
-                llm_service, mcp_service, context, texte_relance, appels_relance, tools,
+                llm_service, mcp_service, context, texte_relance, appels_relance, outils_relance,
                 conversation_id, max_tool_iterations, session=session, usage_totals=usage_totals,
                 tool_outcomes=tool_outcomes, contexte=contexte, assistant_content_brut=brut_relance,
                 echec_suite=echec_suite,
@@ -4790,6 +4794,28 @@ def _annonce_sans_outil(texte: str) -> bool:
     texte = (texte or "").replace("’", "'")
     return bool(_MOTIFS_ANNONCE_SANS_OUTIL.search(texte)
                 or (_ACTION_EN_PREPARATION.search(texte) and _CONFIRMATION_DEMANDEE.search(texte)))
+
+
+_ANNONCE_DE_TACHE = re.compile(
+    r"\b(?:je prépare|je vais préparer|j['’]ai préparé) (?:la création d['’]une |la |une )tâche\b",
+    re.IGNORECASE,
+)
+
+
+def _outils_pour_relancer_l_annonce(
+    outils: list[dict[str, Any]], cartes: list[dict[str, Any]], texte: str, demande: str,
+) -> list[dict[str, Any]]:
+    if not cartes:
+        return outils
+    # Une annonce générique peut désigner une carte déjà visible. Quand la
+    # personne demande une tâche et que la réponse annonce cette tâche, un
+    # ancien devis ne tient pas lieu de carte de tâche.
+    if not _ANNONCE_DE_TACHE.search(texte) or "taches" not in domaines_demandes(
+        [LLMMessage(role="user", content=demande)]
+    ):
+        return []
+    disponibles = retirer_outils_deja_en_attente(outils, cartes)
+    return disponibles if any(_nom_d_outil(outil) == "create_task" for outil in disponibles) else []
 
 
 # 0.91 (lot phrases, Hélène, Nadia, Karim) : ces refus de la garde mémoire
