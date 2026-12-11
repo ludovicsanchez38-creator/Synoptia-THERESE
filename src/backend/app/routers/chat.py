@@ -3989,6 +3989,12 @@ async def _do_stream_response(
             "Quand tu proposes la création, indique que le classeur reste à confirmer. "
             "L’application affiche le lien dans le reçu après création réussie."
         )
+        if demande_de_tableur_de_facturation_seul(detection_source):
+            context.system_prompt += (
+                "\nEn facturation, sauf demande contraire, garde une ligne par mission avec sa date et son montant HT "
+                "en nombre. Inscris les formules demandées dans les cellules de données, jamais dans les en-têtes. "
+                "Pour un délai en jours, ajoute ce nombre de jours à la date de la ligne."
+            )
     if not noms_offerts.intersection({"read_emails", "search_emails", "summarize_emails", "send_email"}):
         context.system_prompt = (context.system_prompt or "") + (
             "\n## Messagerie disponible pour ce tour\n"

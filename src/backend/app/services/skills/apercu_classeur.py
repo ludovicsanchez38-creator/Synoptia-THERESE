@@ -127,7 +127,7 @@ def _construire_apercu(
     content: str, title: str | None, *, echeance_30_jours: bool = False,
     dates_facturation: dict[str, str] | None = None,
     montants_ht_facturation: dict[str, int | float] | None = None,
-    taux_tva_facturation: str | None = None,
+    taux_tva_facturation: str | None = None, formules_facturation: bool = False,
 ) -> tuple[str, GrilleApercu] | None:
     try:
         from app.services.skills.base import SkillParams
@@ -154,6 +154,7 @@ def _construire_apercu(
                 "_dates_facturation": dates_facturation,
                 "_montants_ht_facturation": montants_ht_facturation,
                 "_taux_tva_facturation": taux_tva_facturation,
+                "_formules_facturation": formules_facturation,
             },
         ))
         if not (dates_facturation or montants_ht_facturation) and not _merite_un_apercu(wb):
@@ -176,6 +177,7 @@ def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") ->
     arguments.pop("_dates_facturation", None)
     arguments.pop("_montants_ht_facturation", None)
     arguments.pop("_taux_tva_facturation", None)
+    arguments.pop("_formules_facturation", None)
     if str(arguments.get("format") or "").lower() != "xlsx":
         return
     from app.services.skills.xlsx_generator import faits_de_facturation_demandes
@@ -187,6 +189,8 @@ def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") ->
         arguments["_montants_ht_facturation"] = montants
     if taux is not None:
         arguments["_taux_tva_facturation"] = taux
+    if montants and re.search(r"\bavec\s+(?:des\s+)?formules?\b", demande, re.IGNORECASE):
+        arguments["_formules_facturation"] = True
     title = arguments.get("title")
     apercu = _construire_apercu(
         str(arguments.get("content") or ""), title if isinstance(title, str) else None,
@@ -194,6 +198,7 @@ def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") ->
         dates_facturation=dates,
         montants_ht_facturation=montants,
         taux_tva_facturation=taux,
+        formules_facturation=arguments.get("_formules_facturation") is True,
     )
     if apercu:
         arguments[CLE_APERCU], arguments[CLE_GRILLE] = apercu

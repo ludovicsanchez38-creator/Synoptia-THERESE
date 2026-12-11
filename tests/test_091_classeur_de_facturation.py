@@ -439,3 +439,87 @@ def test_facturation_garde_le_tableau_groupe_si_les_faits_ne_concordent_pas(dema
     lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[1][1:3] == ["Mission A", "Mission B"]
     assert lignes[2][-1] == "=TODAY()+30"
+
+
+FACTURATION_FIGEE = """
+Mission | Date de facture | HT (€) | TVA (20 %) [=D2*0.2] | TTC [=D2+E2] | Échéance [=EDATE(C2;-30)] | Observations
+--- | --- | --- | ---: | ---: | ---: | ---
+Mission A | 02/12/2026 | 950 | 190 | 1 140 | 01/01/2027 | Prestation
+Mission B | 04/12/2026 | 1 900 | 380 | 2 280 | 03/01/2027 | Prestation
+--- | --- | --- | --- | ---: | --- | ---
+TOTAL | - | 2 850 | 570 | 3 420 | - | TTC global
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_calcule_les_valeurs_figees_sous_les_formules(client, monkeypatch, tmp_path):
+    from app.services import llm
+
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path))
+    registre = registry.SkillsRegistry()
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    simulation = llm.LLMService(LLMConfig(LLMProvider.SYNTHETIC, "syn:small:text"))
+    monkeypatch.setattr(chat, "get_llm_service", lambda: simulation)
+    monkeypatch.setattr(chat, "_get_memory_context", AsyncMock(return_value=""))
+
+    consignes = []
+
+    async def flux(contexte, outils):
+        consignes.append(contexte.system_prompt)
+        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+            id="classeur", name="generate_document", arguments={
+                "format": "xlsx", "title": "Facturation décembre 2026", "content": FACTURATION_FIGEE,
+            },
+        ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(simulation, "stream_response_with_tools", flux)
+    monkeypatch.setattr(simulation, "continue_with_tool_results", suite)
+    fil = (await client.post("/api/chat/conversations", json={"title": "Facturation fictive"})).json()
+    reponse = await client.post("/api/chat/send", json={
+        "conversation_id": fil["id"], "message": DEMANDE, "include_memory": False,
+    })
+    [carte] = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    apercu = carte["arguments"]["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert apercu[1][3:6] == ["TVA (20 %)", "TTC", "Échéance"]
+    assert "dans les cellules de données" in consignes[0]
+    assert not list(registre.output_dir.glob("*.xlsx"))
+    for n in (4, 5):
+        assert apercu[n - 2][3:6] == [f"=C{n}*20%", f"=C{n}+D{n}", f"=B{n}+30"]
+
+    accord = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte["confirmation_id"], "conversation_id": fil["id"], "approved": True,
+    })
+    assert accord.status_code == 200 and accord.json()["status"] == "executed"
+    [document] = accord.json()["skill_files"]
+    classeur = load_workbook(registre.output_dir / document["file_name"])
+    try:
+        feuille = classeur.active
+        for n in (4, 5):
+            assert [c.value for c in feuille[n][3:6]] == apercu[n - 2][3:6]
+            assert is_date_format(feuille[f"F{n}"].number_format)
+            assert feuille[f"G{n}"].value == "Prestation"
+        assert feuille["G6"].value == "TTC global"
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+        feuille["C4"] = 1000
+        valeurs = valeurs_des_formules(classeur)
+        assert [valeurs["Données", 6, c] for c in (3, 4, 5)] == [2900, 580, 3480]
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize(("demande", "contenu"), [
+    (DEMANDE.replace("avec formules", "sans formules"), FACTURATION_FIGEE),
+    (DEMANDE.replace("1 900", "1 800"), FACTURATION_FIGEE),
+    (DEMANDE, FACTURATION_FIGEE.replace("Mission B", "Mission A")),
+    (DEMANDE, FACTURATION_FIGEE.replace("Échéance [=EDATE(C2;-30)]", "Échéance")),
+    (DEMANDE, FACTURATION_FIGEE.replace("2 280", "=C3+D3")),
+])
+def test_facturation_garde_les_valeurs_si_le_calcul_est_ambigu(demande, contenu):
+    lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[1][3] == "TVA (20 %) [=D2*0.2]"
+    assert lignes[2][3] == "190,00 €"
