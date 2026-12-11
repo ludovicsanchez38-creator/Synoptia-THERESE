@@ -584,3 +584,49 @@ async def test_le_rappel_sans_identifiant_ne_propose_que_la_personne_nommee_et_u
         assert tache.contact_id == (contact.id if cas == "unique" else None)
     finally:
         pop_pending(confirmation["confirmation_id"])
+
+
+@pytest.mark.asyncio
+async def test_la_carte_de_tache_ne_cree_pas_de_lien_avec_le_devis_en_attente(db_session):
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    fil = "rappel-sans-lien-devis"
+    martin = Contact(last_name="Martin")
+    db_session.add(martin)
+    await db_session.commit()
+    devis = register_pending("create_invoice", {"document_type": "devis", "contact_id": martin.id}, fil)
+    nouveau_tour(fil)
+
+    class _Tache(_Mistral):
+        async def stream_response_with_tools(self, context, tools=None):
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="rappel", name="create_task", arguments={
+                    "title": "Rappeler les Martin au sujet du devis",
+                    "due_date": "2026-12-14T10:00:00", "contact_id": martin.id,
+                },
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+        async def continue_with_tool_results(self, context, contenu, appels, resultats, tools, **kwargs):
+            [retour] = resultats
+            annonce = "La tâche est prête à confirmer."
+            if "aucun lien" not in retour.result or "devis" not in retour.result:
+                annonce += " Liée au devis pour la pose de la bibliothèque."
+            yield StreamEvent(type="text", content=annonce)
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    cartes = []
+    try:
+        texte, cartes, sauvegarde = await _jouer(
+            db_session, fil, _Tache("", None), "Crée une tâche pour rappeler les Martin lundi à 10 heures.",
+            ("create_task", "create_invoice"),
+        )
+        [carte] = cartes
+        assert carte["confirmation"]["arguments"]["contact_id"] == martin.id
+        assert carte_retiree(devis, fil=fil)
+        assert not (await db_session.execute(select(Task))).scalars().all()
+        assert texte == sauvegarde[-1].content == "La tâche est prête à confirmer."
+    finally:
+        pop_pending(devis)
+        for carte in cartes:
+            pop_pending(carte["confirmation"]["confirmation_id"])

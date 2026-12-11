@@ -5636,6 +5636,14 @@ async def _executer_outils_et_continuer(
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
             consigne_suite = ""
+            if tc.name == "create_task" and any(
+                carte["tool_name"] == "create_invoice" for carte in en_attente_du_fil(conversation_id)
+            ):
+                consigne_suite = (
+                    " Cette tâche ne crée aucun lien avec un devis ou une facture. "
+                    "Le texte peut en préciser le sujet. Le brouillon en attente n’a pas été validé. "
+                    "Présente seulement la tâche à confirmer et le contact si sa fiche est indiquée."
+                )
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.skills.apercu_classeur import poser_apercu_du_classeur
