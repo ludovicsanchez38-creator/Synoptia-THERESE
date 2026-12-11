@@ -173,7 +173,7 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   budget: 'Budget',
   tags: 'Étiquettes',
   query: 'Recherche',
-  max_results: 'Nombre de résultats',
+  max_results: 'Nombre maximal de résultats',
   url: 'Adresse web',
   action: 'Action',
   selector: 'Élément visé',
