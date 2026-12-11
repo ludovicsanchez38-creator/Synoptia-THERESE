@@ -168,17 +168,16 @@ def extract_text(file_path: Path) -> str | None:
 
 
 def _extract_plain_text(file_path: Path) -> str:
-    """Extract text from plain text files."""
-    # Try common encodings
-    encodings = ["utf-8", "latin-1", "cp1252"]
-
-    for encoding in encodings:
+    """Lit le texte en UTF-8 ou dans un encodage courant des anciens fichiers."""
+    for encoding in ("utf-8", "cp1252"):
         try:
             return file_path.read_text(encoding=encoding)
         except UnicodeDecodeError:
             continue
 
-    raise ValueError(f"Could not decode file with any of {encodings}")
+    # Latin-1 accepte tous les octets. En premier, il masquerait notamment
+    # le symbole euro et les apostrophes des exports Windows.
+    return file_path.read_text(encoding="latin-1")
 
 
 def _extract_csv(file_path: Path) -> str:
