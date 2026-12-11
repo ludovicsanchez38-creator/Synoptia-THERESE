@@ -262,7 +262,7 @@ def _extract_pdf(file_path: Path) -> str:
 
 
 def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool = False) -> str:
-    """Extrait le corps du Word et, pour la lecture de fichiers, ses en-têtes et pieds."""
+    """Extrait le corps du Word et, pour la lecture de fichiers, ses notes et ses bandeaux."""
     try:
         from docx import Document
     except ImportError:
@@ -271,17 +271,36 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
 
     doc = Document(str(file_path) if isinstance(file_path, Path) else file_path)
     from docx.enum.section import WD_HEADER_FOOTER
+    from docx.opc.constants import RELATIONSHIP_TYPE
+    from docx.oxml import parse_xml
     from docx.oxml.ns import qn
     from docx.oxml.xmlchemy import BaseOxmlElement
     from docx.parts.hdrftr import FooterPart, HeaderPart
     from docx.table import Table, _Cell
     from docx.text.paragraph import Paragraph
     from docx.types import ProvidesStoryPart
+    from lxml.etree import XMLSyntaxError
+
+    notes: dict[str, BaseOxmlElement] = {}
+    if inclure_entetes_et_pieds:
+        try:
+            partie_notes = doc.part.part_related_by(RELATIONSHIP_TYPE.FOOTNOTES)
+            racine_notes = parse_xml(partie_notes.blob)
+            for note in racine_notes.iterchildren(qn("w:footnote")):
+                identifiant = note.get(qn("w:id"))
+                if identifiant is not None and note.get(qn("w:type")) in (None, "normal"):
+                    notes[identifiant] = note
+        except KeyError:
+            pass  # Le document n’a pas de partie consacrée aux notes.
+        except (ValueError, XMLSyntaxError):
+            logger.warning("Les notes de bas de page du document Word sont illisibles.")
 
     cellules_lues = 0
     avis_emis = False
 
-    def extraire_blocs(element: BaseOxmlElement, parent: ProvidesStoryPart) -> str:
+    def extraire_blocs(
+        element: BaseOxmlElement, parent: ProvidesStoryPart, *, lire_notes: bool = False,
+    ) -> str:
         nonlocal cellules_lues, avis_emis
         morceaux: list[str] = []
         for enfant in element.iterchildren():
@@ -289,8 +308,13 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                 texte = Paragraph(enfant, parent).text
                 if texte.strip():
                     morceaux.append(texte)
+                if lire_notes:
+                    for renvoi in enfant.xpath("./w:r/w:footnoteReference"):
+                        note = notes.pop(renvoi.get(qn("w:id"), ""), None)
+                        if note is not None and (contenu := extraire_blocs(note, doc)):
+                            morceaux.append(f"[Note de bas de page] {contenu}")
             elif enfant.tag in {qn("w:sdt"), qn("w:sdtContent")}:
-                texte = extraire_blocs(enfant, parent)
+                texte = extraire_blocs(enfant, parent, lire_notes=lire_notes)
                 if texte.strip():
                     morceaux.append(texte)
             elif enfant.tag == qn("w:tbl"):
@@ -316,7 +340,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                         # les vMerge : lire chaque w:tc directement évite les deux.
                         if tc.vMerge == "continue":
                             continue
-                        cellules.append(extraire_blocs(tc, _Cell(tc, tableau)))
+                        cellules.append(extraire_blocs(tc, _Cell(tc, tableau), lire_notes=lire_notes))
                     if cellules:
                         morceaux.append("\t".join(cellules))
                     if tronque:
@@ -326,7 +350,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                     avis_emis = True
         return "\n\n".join(morceaux)
 
-    corps = extraire_blocs(doc.element.body, doc)
+    corps = extraire_blocs(doc.element.body, doc, lire_notes=bool(notes))
     if not inclure_entetes_et_pieds:
         return corps
 
