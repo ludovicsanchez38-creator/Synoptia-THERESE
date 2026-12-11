@@ -88,9 +88,11 @@ from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
 from app.services.premiers_gestes import (
     REPONSE_BRIEFING_RECURRENCE,
+    REPONSE_CONSIGNES_PROJET,
     REPONSE_RAPPEL,
     demande_de_briefing_recurrent,
     demande_de_rappel_horaire,
+    demande_de_sauvegarde_des_consignes,
 )
 from app.services.provenance_documents import (
     AVIS_HISTORIQUE,
@@ -2188,6 +2190,8 @@ async def send_message(
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
         if demande_de_briefing_recurrent(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream)
+        if conversation.project_id is not None and demande_de_sauvegarde_des_consignes(request.message):
+            return await _reponse_premier_geste(session, user_message, REPONSE_CONSIGNES_PROJET, request.stream)
         if conversation.project_id is None and (inventaire := await dossiers_du_chat.inventaire_du_volet(
             session, request.message, request.repertoire_ouvert,
         )):
