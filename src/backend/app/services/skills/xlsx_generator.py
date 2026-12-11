@@ -249,6 +249,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         # 0.90.2 : la somme d'une colonne se range sous cette colonne ; ce
         # qui ne se range pas est refusé par `verifier_classeur`.
         sommes_hors_de_leur_colonne(wb, corriger=True)
+        self._recaler_les_parts_du_total(wb, poses)
         self._formats_des_montants_et_des_dates(wb, poses)
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
@@ -925,6 +926,45 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 )
                 ws.cell(row=ligne, column=colonne).value = corrigee
 
+    def _recaler_les_parts_du_total(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Une colonne « % du total » peut lire le dernier poste au lieu du total.
+
+        La correction exige le même diviseur erroné sur toutes les lignes et
+        une somme exacte du bloc à la ligne suivante, dans la colonne des postes.
+        """
+        for feuille, entete, lignes in _tableaux_du_repli(poses):
+            if entete is None or len(lignes) < 3 or lignes != list(range(lignes[0], lignes[-1] + 1)):
+                continue
+            ws = wb[feuille]
+            *postes, total = lignes
+            if not _ligne_de_total(ws, total) or any(_ligne_de_total(ws, r) for r in postes):
+                continue
+            for colonne in range(2, ws.max_column + 1):
+                libelle = str(ws.cell(row=entete, column=colonne).value).strip().casefold()
+                if libelle not in ("% du total", "part du total (%)", "pourcentage du total"):
+                    continue
+                cellules = [ws.cell(row=r, column=colonne) for r in postes]
+                formules = [str(c.value).replace(" ", "") for c in cellules]
+                premiere = _PART_DU_TOTAL.fullmatch(formules[0])
+                if premiere is None:
+                    continue
+                lettre = premiere["colonne"].upper()
+                source = column_index_from_string(lettre)
+                if source == colonne or source > ws.max_column:
+                    continue
+                somme = str(ws.cell(row=total, column=source).value).replace(" ", "").replace("$", "").upper()
+                if somme != f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})":
+                    continue
+                if not all(
+                    (part := _PART_DU_TOTAL.fullmatch(formule)) is not None
+                    and part["colonne"].upper() == lettre and int(part["ligne"]) == ligne
+                    and int(part["diviseur"]) == postes[-1]
+                    for ligne, formule in zip(postes, formules, strict=True)
+                ):
+                    continue
+                for cellule, formule in zip(cellules, formules, strict=True):
+                    cellule.value = _PART_DU_TOTAL.sub(rf"\g<rapport>{total}\g<centiemes>", formule)
+
     def _formats_des_montants_et_des_dates(self, wb: Any, poses: list["_Pose"]) -> None:
         """Montant au format monétaire, résultat de date affiché en date.
 
@@ -1355,6 +1395,13 @@ def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[i
 
 # `=SUM(B13:B16)` : une seule colonne, sans `$` ni nom d'onglet.
 _SOMME_UNE_COLONNE = re.compile(r"^=SUM\(([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)\)$", re.IGNORECASE)
+
+# `=B4/$B$6*100` : le numérateur et le diviseur sont dans la même colonne.
+_PART_DU_TOTAL = re.compile(
+    r"(?P<rapport>=(?P<colonne>[A-Z]{1,3})(?P<ligne>\d+)/\$(?P=colonne)\$)"
+    r"(?P<diviseur>\d+)(?P<centiemes>\*100)?",
+    re.IGNORECASE,
+)
 
 # Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
 _CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")

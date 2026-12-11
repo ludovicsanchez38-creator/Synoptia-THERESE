@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from app.services.skills.base import SkillParams
-from app.services.skills.formules_tableur import verifier_classeur
+from app.services.skills.formules_tableur import valeurs_des_formules, verifier_classeur
 from app.services.skills.xlsx_generator import XlsxSkill
 from openpyxl import load_workbook
 
@@ -38,6 +38,14 @@ BUDGET_KARIM_MISTRAL = """| Poste de dépense | Montant (€) | Part (%) |
 BUDGET_KARIM_SYNTHETIC = BUDGET_KARIM_MISTRAL.replace(
     "Poste de dépense | Montant (€) | Part (%)", "Poste de frais | Budget (€) | Part du poste (%)"
 ).replace("| TOTAL |", "| Total |")
+
+BUDGET_KARIM_GLM = """| Dépense | Montant (€) | % du total |
+|---------|-------------|-----------|
+| Train | 95 | =B2/$B$4*100 |
+| Hôtel | 128 | =B3/$B$4*100 |
+| Repas | 42 | =B4/$B$4*100 |
+| **Total** | **=SUM(B2:B4)** | 100 |
+"""
 
 FACTURATION_KARIM = """| Client | Prestation | Montant HT (€) | TVA 20 % | Montant TTC (€) |
 |---|---|---|---|---|
@@ -77,6 +85,22 @@ async def test_karim_part_en_pourcentage_total_compris(tmp_path: Path, contenu: 
     assert ws["C4"].value == "=B4/$B$8"
     assert [ws[f"C{r}"].number_format for r in range(4, 9)] == ["0.0 %"] * 5
     assert "€" in ws["B4"].number_format
+
+
+@pytest.mark.asyncio
+async def test_karim_les_parts_lisent_le_total_du_budget_et_non_le_dernier_poste(tmp_path: Path):
+    ws = await _classeur(tmp_path, BUDGET_KARIM_GLM)
+    assert [ws[f"C{r}"].value for r in (4, 5, 6)] == [f"=B{r}/$B$7" for r in (4, 5, 6)]
+    valeurs = valeurs_des_formules(ws.parent)
+    assert valeurs[ws.title, 7, 2] == 265
+    assert [valeurs[ws.title, r, 3] for r in (4, 5, 6)] == pytest.approx([95 / 265, 128 / 265, 42 / 265])
+
+
+@pytest.mark.asyncio
+async def test_un_ratio_vers_un_poste_de_reference_est_conserve(tmp_path: Path):
+    contenu = BUDGET_KARIM_GLM.replace("% du total", "% du repas")
+    ws = await _classeur(tmp_path, contenu)
+    assert [ws[f"C{r}"].value for r in (4, 5, 6)] == [f"=B{r}/$B$6" for r in (4, 5, 6)]
 
 
 @pytest.mark.asyncio
