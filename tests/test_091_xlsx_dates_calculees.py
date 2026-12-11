@@ -209,9 +209,9 @@ async def test_echeance_de_facturation_respecte_l_unite_annoncee(tmp_path: Path,
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("delai", "formule"), [("30 jours", "=E4+30"), ("un mois", "=EDATE(E4,1)")])
 @pytest.mark.parametrize("dates_modele", [False, True], ids=["dates-exactes", "dates-recopiees"])
-@pytest.mark.parametrize("via_outil", [True, False], ids=["outil", "tableau-dans-le-fil"])
+@pytest.mark.parametrize("source", ["outil", "tableau-dans-le-fil", "bloc-excel"])
 async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
-    client, monkeypatch, tmp_path, delai, formule, dates_modele, via_outil,
+    client, monkeypatch, tmp_path, delai, formule, dates_modele, source,
 ):
     demande = (
         "Crée un classeur Excel de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
@@ -236,14 +236,15 @@ async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
 
     async def flux(contexte, outils):
         assert contexte.messages[-1].content == demande
-        if via_outil:
+        if source == "outil":
             yield StreamEvent(type="tool_call", tool_call=ToolCall(
                 id="facturation", name="generate_document",
                 arguments={"format": "xlsx", "title": "Facturation", "content": contenu},
             ))
             yield StreamEvent(type="done", stop_reason="tool_calls")
         else:
-            yield StreamEvent(type="text", content="# Facturation\n\n" + contenu)
+            tableau = f"```excel\n{contenu}\n```" if source == "bloc-excel" else contenu
+            yield StreamEvent(type="text", content="# Facturation\n\n" + tableau)
             yield StreamEvent(type="done", stop_reason="end_turn")
 
     async def suite(*args, **kwargs):

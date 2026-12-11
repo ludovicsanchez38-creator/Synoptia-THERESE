@@ -1808,9 +1808,9 @@ async def _repli_tableur(
 def _markdown_de_tableur(texte: str) -> str:
     from app.services.skills.code_executor import extract_python_code, retirer_code_python
 
-    # Un modèle peut encadrer le tableau de balises Markdown. Les blocs de
-    # code restent exclus, de même que le texte et les lignes hors tableau.
-    texte = re.sub(r"(?ms)^```(?:markdown|md)[ \t]*\r?\n(.*?)^```[ \t]*\r?$", r"\1", texte)
+    # Un modèle peut encadrer le tableau de balises Markdown ou Excel. Les
+    # blocs de code et le texte hors tableau restent exclus.
+    texte = re.sub(r"(?ms)^```(?:markdown|md|excel)[ \t]*\r?\n(.*?)^```[ \t]*\r?$", r"\1", texte)
     tableaux = [
         bloc if bloc.startswith("## ") else f"## Tableau {index}\n{bloc}"
         for index, bloc in enumerate(_TABLEAU_MARKDOWN.findall(retirer_code_python(texte)), 1)
