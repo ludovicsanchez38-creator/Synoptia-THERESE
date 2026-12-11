@@ -330,6 +330,9 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
         for enfant in element.iterchildren():
             if isinstance(enfant, (CT_R, CT_Hyperlink)):
                 yield enfant.text
+            elif enfant.tag == qn("w:ins"):
+                # Une insertion suivie fait partie du texte courant du paragraphe.
+                yield from fragments_de_paragraphe(enfant)
             elif enfant.tag == qn("w:sdt"):
                 # La valeur affichée du champ est dans son contenu, à la place du champ.
                 for contenu in enfant.iterchildren(qn("w:sdtContent")):
