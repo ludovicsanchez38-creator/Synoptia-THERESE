@@ -331,6 +331,27 @@ describe('ConversationCanvasPrototype - recette UI 16/07', () => {
     expect(activityHarness.cancelBoard).not.toHaveBeenCalled();
   });
 
+  it('ferme le volet Décision depuis le choix de poursuivre en arrière-plan', () => {
+    activityHarness.boardRun = { status: 'running', phase: 'Synthèse', question: 'Ouvrir un atelier ?', advisors: {} };
+    render(<ConversationCanvasPrototype />);
+
+    const retrouver = screen.getByRole('button', { name: /Board en arrière-plan/ });
+    fireEvent.click(retrouver);
+    const volet = screen.getByTestId('volet-decision');
+    fireEvent.click(within(volet).getByRole('button', { name: 'Annuler la délibération' }));
+    fireEvent.click(within(volet).getByRole('button', { name: 'Continuer en arrière-plan' }));
+
+    expect(volet).not.toBeVisible();
+    expect(retrouver).toBeVisible();
+    expect(activityHarness.cancelBoard).not.toHaveBeenCalled();
+
+    fireEvent.click(retrouver);
+    expect(volet).toBeVisible();
+    expect(within(volet).getByText('Ouvrir un atelier ?')).toBeVisible();
+    expect(within(volet).getByRole('progressbar')).toBeVisible();
+    expect(within(volet).queryByTestId('board-cancel-confirmation')).not.toBeInTheDocument();
+  });
+
   // BUG-157 / BUG-159 (27/07/2026) - L'engrenage affiché à la place des
   // initiales était l'icône de secours du bouton Profil : le testeur l'a pris
   // pour un accès aux Paramètres, qui n'existait nulle part en permanence.

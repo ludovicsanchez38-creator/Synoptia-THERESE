@@ -530,6 +530,7 @@ function ContextCanvas({
           onRetryDecision={onRetryBoardDecision}
           onStart={onStartBoard}
           onCancel={onCancelBoard}
+          onHide={onClose}
           onReset={onResetBoard}
           onOpenClassic={onOpenBoardPanel}
         />
@@ -3362,6 +3363,7 @@ export function ConversationCanvasPrototype() {
                       onRetryDecision={() => void retryBoardDecision()}
                       onStart={startBoardDeliberation}
                       onCancel={cancelBoardDeliberation}
+                      onHide={fermerLeVoletDeVue}
                       onReset={() => {
                         resetBoardRun();
                         setSelectedBoardTarget('new-board');
