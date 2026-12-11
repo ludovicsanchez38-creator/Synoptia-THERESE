@@ -379,3 +379,317 @@ async def test_facturation_excel_recale_tva_et_ttc_avant_accord(
         assert {cellule: classeur.active[cellule].value for cellule in attendues} == attendues
     finally:
         classeur.close()
+
+
+FACTURATION_REGROUPEE = """
+| Date de facturation | Mission A | Mission B | Total HT | TVA 20 % | TTC | Échéance (30 jours) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 01/12/2026 | 950 € | 1 900 € | =C2+B2 | =D2*0.2 | =D2+E2 | =TODAY()+30 |
+| | | | | | | |
+| TOTAL TTC | | | =D2 | | =F2 | |
+"""
+
+
+def _carte_de_facturation(contenu, demande=DEMANDE):
+    from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+
+    arguments = {
+        "format": "xlsx", "title": "Facturation décembre 2026", "content": contenu,
+        "_echeance_30_jours": chat._echeance_de_classeur_a_30_jours(demande),
+    }
+    poser_apercu_du_classeur(arguments, demande=demande)
+    return arguments
+
+
+@pytest.mark.asyncio
+async def test_facturation_separe_les_echeances_regroupees_sur_une_ligne(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_REGROUPEE)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[:2] for ligne in lignes[2:4]] == [["Mission A", "02/12/2026"], ["Mission B", "04/12/2026"]]
+    assert [ligne[5] for ligne in lignes[2:4]] == ["=B4+30", "=B5+30"]
+    assert not list(tmp_path.iterdir())
+
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        feuille = classeur.active
+        for n, montant in ((4, 950), (5, 1900)):
+            assert feuille[f"C{n}"].value == montant
+            assert feuille[f"B{n}"].value.strftime("%d/%m/%Y") == lignes[n - 2][1]
+            assert feuille[f"F{n}"].value == lignes[n - 2][5]
+            assert is_date_format(feuille[f"F{n}"].number_format)
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+        feuille["C4"] = 1000
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3480
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("demande", [
+    DEMANDE.replace("1 900", "1 800"),
+    DEMANDE.replace("4 décembre", "2 décembre"),
+    DEMANDE.replace("20 %", "10 %"),
+    DEMANDE.replace("à 30 jours", "à 30 jours à compter d’aujourd’hui"),
+    DEMANDE.replace("mission B", "mission A"),
+])
+def test_facturation_garde_le_tableau_groupe_si_les_faits_ne_concordent_pas(demande):
+    arguments = _carte_de_facturation(FACTURATION_REGROUPEE, demande)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[1][1:3] == ["Mission A", "Mission B"]
+    assert lignes[2][-1] == "=TODAY()+30"
+
+
+FACTURATION_FIGEE = """
+Mission | Date de facture | HT (€) | TVA (20 %) [=D2*0.2] | TTC [=D2+E2] | Échéance [=EDATE(C2;-30)] | Observations
+--- | --- | --- | ---: | ---: | ---: | ---
+Mission A | 02/12/2026 | 950 | 190 | 1 140 | 01/01/2027 | Prestation
+Mission B | 04/12/2026 | 1 900 | 380 | 2 280 | 03/01/2027 | Prestation
+--- | --- | --- | --- | ---: | --- | ---
+TOTAL | - | 2 850 | 570 | 3 420 | - | TTC global
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_calcule_les_valeurs_figees_sous_les_formules(client, monkeypatch, tmp_path):
+    from app.services import llm
+
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path))
+    registre = registry.SkillsRegistry()
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    simulation = llm.LLMService(LLMConfig(LLMProvider.SYNTHETIC, "syn:small:text"))
+    monkeypatch.setattr(chat, "get_llm_service", lambda: simulation)
+    monkeypatch.setattr(chat, "_get_memory_context", AsyncMock(return_value=""))
+
+    consignes = []
+
+    async def flux(contexte, outils):
+        consignes.append(contexte.system_prompt)
+        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+            id="classeur", name="generate_document", arguments={
+                "format": "xlsx", "title": "Facturation décembre 2026", "content": FACTURATION_FIGEE,
+            },
+        ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(simulation, "stream_response_with_tools", flux)
+    monkeypatch.setattr(simulation, "continue_with_tool_results", suite)
+    fil = (await client.post("/api/chat/conversations", json={"title": "Facturation fictive"})).json()
+    reponse = await client.post("/api/chat/send", json={
+        "conversation_id": fil["id"], "message": DEMANDE, "include_memory": False,
+    })
+    [carte] = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    apercu = carte["arguments"]["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert apercu[1][3:6] == ["TVA (20 %)", "TTC", "Échéance"]
+    assert "dans les cellules de données" in consignes[0]
+    assert not list(registre.output_dir.glob("*.xlsx"))
+    for n in (4, 5):
+        assert apercu[n - 2][3:6] == [f"=C{n}*20%", f"=C{n}+D{n}", f"=B{n}+30"]
+
+    accord = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte["confirmation_id"], "conversation_id": fil["id"], "approved": True,
+    })
+    assert accord.status_code == 200 and accord.json()["status"] == "executed"
+    [document] = accord.json()["skill_files"]
+    classeur = load_workbook(registre.output_dir / document["file_name"])
+    try:
+        feuille = classeur.active
+        for n in (4, 5):
+            assert [c.value for c in feuille[n][3:6]] == apercu[n - 2][3:6]
+            assert is_date_format(feuille[f"F{n}"].number_format)
+            assert feuille[f"G{n}"].value == "Prestation"
+        assert feuille["G6"].value == "TTC global"
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+        feuille["C4"] = 1000
+        valeurs = valeurs_des_formules(classeur)
+        assert [valeurs["Données", 6, c] for c in (3, 4, 5)] == [2900, 580, 3480]
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize(("demande", "contenu"), [
+    (DEMANDE.replace("avec formules", "sans formules"), FACTURATION_FIGEE),
+    (DEMANDE.replace("1 900", "1 800"), FACTURATION_FIGEE),
+    (DEMANDE, FACTURATION_FIGEE.replace("Mission B", "Mission A")),
+    (DEMANDE, FACTURATION_FIGEE.replace("Échéance [=EDATE(C2;-30)]", "Échéance")),
+    (DEMANDE, FACTURATION_FIGEE.replace("2 280", "=C3+D3")),
+])
+def test_facturation_garde_les_valeurs_si_le_calcul_est_ambigu(demande, contenu):
+    lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[1][3] == "TVA (20 %) [=D2*0.2]"
+    assert lignes[2][3] == "190,00 €"
+
+
+FACTURATION_MISSIONS_ABREGEES = """
+| Mission | Date | Description | Montant HT | TVA (20%) | Montant TTC | Échéance |
+| --- | --- | --- | --- | --- | --- | --- |
+| A | 02/12/2026 | Prestation Services | =D2 | =D2*0.20 | =D2+E2 | =EDATE(C2,30) |
+| B | 04/12/2026 | Prestation Services | =D3 | =D3*0.20 | =D3+E3 | =EDATE(C3,30) |
+| Total | - | - | =SUM(D2:D3) | =SUM(E2:E3) | =SUM(F2:F3) | - |
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_identifie_la_mission_abregee_malgre_la_description(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_MISSIONS_ABREGEES)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[3] for ligne in lignes[2:4]] == ["950,00 €", "1\u202f900,00 €"]
+    assert not list(tmp_path.iterdir())
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        for i, montant in ((4, 950), (5, 1900)):
+            assert classeur.active[f"C{i}"].value == "Prestation Services"
+            assert classeur.active[f"D{i}"].value == montant
+            assert classeur.active[f"G{i}"].value == f"=B{i}+30"
+        assert valeurs_des_formules(classeur)["Données", 6, 6] == 3420
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    FACTURATION_MISSIONS_ABREGEES.replace("04/12/2026", "03/12/2026"),
+    FACTURATION_MISSIONS_ABREGEES.replace("| B |", "| A |"),
+    FACTURATION_MISSIONS_ABREGEES.replace("| B |", "| C |"),
+    FACTURATION_MISSIONS_ABREGEES.replace("| Mission |", "| Référence |"),
+])
+def test_facturation_ne_devine_pas_la_mission_abregee(contenu):
+    lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[3] for ligne in lignes[2:4]] == ["=D4", "=D5"]
+
+
+FACTURATION_ECHEANCES_ADDITIONNEES = """
+Date | Mission | Montant HT | TVA (20%) | Total TTC | Échéance
+--- | --- | --- | --- | --- | ---
+02/12/2026 | Mission A | 950 | =C2*0.20 | =C2+E2 | =EDATE(A2,1)
+04/12/2026 | Mission B | 1 900 | =C3*0.20 | =C3+E3 | =EDATE(A3,1)
+--- | **TOTAL** | **2 850** | **=SUM(D2:D3)** | **=SUM(F2:F3)** | ---
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_totalise_les_ttc_et_non_les_echeances(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_ECHEANCES_ADDITIONNEES)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[4][1:6] == ["TOTAL", "=SUM(C4:C5)", "=SUM(D4:D5)", "=SUM(E4:E5)", "---"]
+    assert not list(tmp_path.iterdir())
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        assert [c.value for c in classeur.active[6][1:6]] == lignes[4][1:6]
+        assert [classeur.active[f"F{i}"].value for i in (4, 5)] == ["=A4+30", "=A5+30"]
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+        classeur.active["C5"] = 2000
+        valeurs = valeurs_des_formules(classeur)
+        assert [valeurs["Données", 6, c] for c in (3, 4, 5)] == [2950, 590, 3540]
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    FACTURATION_ECHEANCES_ADDITIONNEES.replace("2 850", "2 500"),
+    FACTURATION_ECHEANCES_ADDITIONNEES.replace("**TOTAL**", "Autre montant"),
+    FACTURATION_ECHEANCES_ADDITIONNEES.replace("Échéance", "Montant remisé"),
+    FACTURATION_ECHEANCES_ADDITIONNEES.replace("=SUM(D2:D3)", "570"),
+])
+def test_facturation_ne_deplace_pas_un_total_non_corrobore(contenu):
+    lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[4][4] == "=SUM(F4:F5)"
+
+
+FACTURATION_DATE_ECHEANCE = """
+Date | Mission | Montant HT | TVA (20%) | Montant TTC | Échéance (en jours) | Date d'échéance
+--- | --- | --- | --- | --- | --- | ---
+02/12/2026 | Mission A | 950 | =C2*0.20 | =C2*1.20 | 30 | =EDATE(A2,1)
+04/12/2026 | Mission B | 1900 | =C3*0.20 | =C3*1.20 | 30 | =EDATE(A3,1)
+--- | TOTAL | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) | | |
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("titre", ["Date d'échéance", "Date d’échéance"])
+async def test_facturation_date_echeance_applique_les_trente_jours_demandes(tmp_path, titre):
+    arguments = _carte_de_facturation(FACTURATION_DATE_ECHEANCE.replace("Date d'échéance", titre))
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[6] for ligne in lignes[2:4]] == ["=A4+30", "=A5+30"]
+    assert not list(tmp_path.iterdir())
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        for i in (4, 5):
+            assert classeur.active[f"F{i}"].value == 30
+            assert not is_date_format(classeur.active[f"F{i}"].number_format)
+            assert classeur.active[f"G{i}"].value == lignes[i - 2][6]
+            assert is_date_format(classeur.active[f"G{i}"].number_format)
+    finally:
+        classeur.close()
+
+
+def test_facturation_date_echeance_conserve_le_mois_demande():
+    contenu = FACTURATION_DATE_ECHEANCE.replace("Échéance (en jours) | ", "").replace("30 | ", "")
+    contenu = contenu.replace("--- | --- | --- | --- | --- | --- | ---", "--- | --- | --- | --- | --- | ---")
+    arguments = _carte_de_facturation(contenu, DEMANDE.replace("30 jours", "un mois"))
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[5] for ligne in lignes[2:4]] == ["=EDATE(A4,1)", "=EDATE(A5,1)"]
+
+
+FACTURATION_RAPPELS_SUR_DATES = """
+| Date | Mission | Montant HT | TVA (20%) | Montant TTC | Échéance | Total TTC |
+| --- | --- | --- | --- | --- | --- | --- |
+| 02/12/2026 | Mission A | =B2 | =C2*0.2 | =C2+D2 | =DATE(YEAR(A2),MONTH(A2),DAY(A2)+30) | =SUM(F2:F3) |
+| 04/12/2026 | Mission B | =B3 | =C3*0.2 | =C3+D3 | =DATE(YEAR(A3),MONTH(A3),DAY(A3)+30) |  |
+|  |  | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) |  | =SUM(F2:F3) |
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ht_saisis", [False, True])
+async def test_facturation_rappels_sur_dates_suivent_le_total_ttc(tmp_path, ht_saisis):
+    contenu = FACTURATION_RAPPELS_SUR_DATES
+    if ht_saisis:
+        contenu = contenu.replace("=B2", "950").replace("=B3", "1900")
+    arguments = _carte_de_facturation(contenu)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[2][6] == "=E6"
+    assert [ligne[2] for ligne in lignes[2:4]] == ["950,00 €", "1\u202f900,00 €"]
+    assert not list(tmp_path.iterdir())
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        feuille = classeur.active
+        assert feuille["G4"].value == feuille["G6"].value == "=E6"
+        assert feuille["F6"].value is None
+        for ht, attendu in ((950, 3420), (1000, 3480)):
+            feuille["C4"] = ht
+            valeurs = valeurs_des_formules(classeur)
+            assert [valeurs["Données", i, j] for i, j in ((6, 5), (4, 7), (6, 7))] == [attendu] * 3
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    FACTURATION_RAPPELS_SUR_DATES.replace("=SUM(E2:E3)", "=SUM(D2:D3)"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("Total TTC", "Autre total"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("Mission B", "Mission C"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("=B3", "2100"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("=C3*0.2", "=C3*0.1"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("TVA (20%)", "TVA (10%)"),
+    FACTURATION_RAPPELS_SUR_DATES.replace("=SUM(F2:F3)", "=SUM(F2:F4)", 1),
+])
+def test_facturation_rappels_sur_dates_sans_concordance(contenu):
+    lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[2][2] == "=B4"
+    assert lignes[2][6] != "=E6"
