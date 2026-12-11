@@ -7,6 +7,7 @@ Generates embeddings for semantic search using sentence-transformers.
 import asyncio
 import logging
 from functools import lru_cache
+from threading import Lock
 from typing import TYPE_CHECKING, Any, Sequence
 
 from app.config import settings
@@ -51,11 +52,14 @@ class EmbeddingsService:
 
     _instance: "EmbeddingsService | None" = None
     _model: "SentenceTransformer | None" = None
+    _verrou_initialisation = Lock()
 
     def __new__(cls) -> "EmbeddingsService":
         """Singleton pattern for embedding model."""
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
+            with cls._verrou_initialisation:
+                if cls._instance is None:
+                    cls._instance = super().__new__(cls)
         return cls._instance
 
     @property
@@ -66,17 +70,20 @@ class EmbeddingsService:
         secondes + centaines de Mo) est différé ICI - importer le module
         embeddings ne coûte plus rien tant qu'on n'embedde pas.
         """
-        if self._model is None:
-            from sentence_transformers import SentenceTransformer
+        # Le préchargement et la première indexation tournent dans des fils
+        # distincts. La première indexation attend le chargement déjà engagé.
+        with self._verrou_initialisation:
+            if self._model is None:
+                from sentence_transformers import SentenceTransformer
 
-            logger.info(f"Loading embedding model: {settings.embedding_model}")
-            self._model = SentenceTransformer(
-                settings.embedding_model,
-                device="cpu",  # Force CPU : MPS (Metal) crash silencieusement sur certains Mac (M4 Max)
-                **_options_de_chargement(settings.embedding_model),
-            )
-            logger.info("Embedding model loaded successfully")
-        return self._model
+                logger.info(f"Loading embedding model: {settings.embedding_model}")
+                self._model = SentenceTransformer(
+                    settings.embedding_model,
+                    device="cpu",  # Force CPU : MPS (Metal) crash silencieusement sur certains Mac (M4 Max)
+                    **_options_de_chargement(settings.embedding_model),
+                )
+                logger.info("Embedding model loaded successfully")
+            return self._model
 
     def embed_text(self, text: str) -> list[float]:
         """
@@ -158,8 +165,6 @@ async def preload_embedding_model() -> None:
     """
     def _load():
         service = get_embeddings_service()
-        # Acces a la property .model pour declencher le lazy loading
-        _ = service.model
         return service.get_dimension()
 
     dim = await asyncio.to_thread(_load)

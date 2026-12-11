@@ -6,6 +6,7 @@ Endpoints for file management and indexing.
 
 import asyncio
 import contextlib
+import errno
 import logging
 import os
 from pathlib import Path
@@ -534,7 +535,6 @@ async def upload_file(
     # Créer le dossier de stockage
     # Revue 0.40.1 (F3) : suit THERESE_DATA_DIR (prod inchangée : ~/.therese)
     therese_dir = Path(settings.data_dir) / "projects" / project_id / "files"
-    therese_dir.mkdir(parents=True, exist_ok=True)
 
     # Sauvegarder le fichier (copie disque hors boucle d'événements - finding F3
     # de la revue du 27/07 : une pièce jointe de projet volumineuse gelait
@@ -552,6 +552,7 @@ async def upload_file(
     temporaire = dest_path.with_name(dest_path.name + ".therese-tmp")
 
     def _copier_vers_temporaire() -> None:
+        therese_dir.mkdir(parents=True, exist_ok=True)
         copier_plafonne(file.file, temporaire, MAX_INDEXABLE_SIZE)
 
     def _remplacer() -> None:
@@ -578,10 +579,15 @@ async def upload_file(
                 raise HTTPException(status_code=413, detail=str(e)) from e
             except Exception as e:
                 logger.error(f"Erreur sauvegarde fichier : {e}")
+                if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+                    raise HTTPException(
+                        status_code=507,
+                        detail="Le fichier n’a pas été déposé. Libère de la place sur le disque, puis réessaie.",
+                    ) from e
                 raise HTTPException(
                     status_code=500,
                     detail="Erreur lors de la sauvegarde du fichier",
-                )
+                ) from e
             finally:
                 temporaire.unlink(missing_ok=True)
 
