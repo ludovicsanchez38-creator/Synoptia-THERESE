@@ -2376,6 +2376,16 @@ def _recaler_total_ttc_decale(ws: Any, entete: int, lignes: list[int], ht: int, 
         for c in ws[total]
         if c.value is not None and str(c.value).strip() not in {"", "-", "–"}
     }
+    # Le libellé a pris la place du HT et poussé sa somme sous la TVA.
+    # Le TTC déjà aligné confirme la plage, la colonne des missions doit être libre.
+    if cellules == {ht: "TOTAL", tva: somme(ht), ttc: somme(ttc)}:
+        libelles = [c.column for c in ws[entete] if _libelle_de_facturation(c.value) in ENTETES_LIBELLE_FACTURE]
+        if len(libelles) == 1 and ws.cell(total, libelles[0]).value in (None, ""):
+            ws.cell(total, libelles[0]).value = ws.cell(total, ht).value
+            ws.cell(total, ht).value = somme(ht)
+            ws.cell(total, tva).value = None
+        return
+
     # Le TTC peut additionner les dates de la colonne suivante. La ligne
     # de total et les deux autres montants doivent confirmer la plage.
     echeance = ttc + 1

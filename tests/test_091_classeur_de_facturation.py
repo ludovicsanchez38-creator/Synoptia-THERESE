@@ -821,3 +821,39 @@ async def test_facturation_retablit_un_ht_qui_reproduit_la_date_de_sa_mission(tm
 def test_facturation_ne_remplace_pas_un_ht_non_corrobore(contenu, attendu):
     lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[2][2] == attendu
+
+
+FACTURATION_LIBELLE_SUR_HT = """
+| Date | Mission | Montant HT | TVA 20 % | Montant TTC | Échéance |
+| --- | --- | --- | --- | --- | --- |
+| 02/12/2026 | Mission A | 950 | =C2*0.20 | =C2+E2 | =EDATE(A2;30) |
+| 04/12/2026 | Mission B | 1 900 | =C3*0.20 | =C3+E3 | =EDATE(A3;30) |
+| | | **TOTAL** | =SUM(C2:C3) | =SUM(E2:E3) | |
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_libere_le_total_ht_occupe_par_le_libelle(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_LIBELLE_SUR_HT)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[4] == ["", "TOTAL", "=SUM(C4:C5)", "", "=SUM(E4:E5)"]
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        assert [c.value for c in classeur.active[6][1:5]] == ["TOTAL", "=SUM(C4:C5)", None, "=SUM(E4:E5)"]
+        valeurs = valeurs_des_formules(classeur)
+        assert [valeurs["Données", 6, c] for c in (3, 5)] == [2850, 3420]
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    FACTURATION_LIBELLE_SUR_HT.replace("| | | **TOTAL**", "| | Rappel | **TOTAL**"),
+    FACTURATION_LIBELLE_SUR_HT.replace("=SUM(C2:C3)", "=SUM(D2:D3)"),
+    FACTURATION_LIBELLE_SUR_HT.replace("=SUM(E2:E3)", "=SUM(E2:E4)"),
+])
+def test_facturation_ne_deplace_pas_le_libelle_si_le_total_est_ambigu(contenu):
+    lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[4][2] == "TOTAL"
