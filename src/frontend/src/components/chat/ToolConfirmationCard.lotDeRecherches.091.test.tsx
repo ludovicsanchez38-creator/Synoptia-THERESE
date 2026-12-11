@@ -53,6 +53,20 @@ describe('0.91 : une carte pour un lot de recherches', () => {
     expect(screen.getByText('aide apprenti 2026')).toBeInTheDocument();
   });
 
+  it('annonce le maximum demandé avant de lancer une recherche', () => {
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'r-maximum', conversationId: 'fil-test', tool_name: 'web_search',
+      arguments: { query: 'aides à la rénovation énergétique', max_results: 5 },
+    });
+    render(<ToolConfirmationCard />);
+
+    const libelle = screen.getByText('Nombre maximal de résultats :');
+    expect(libelle.nextElementSibling).toHaveTextContent(/^5$/);
+    expect(screen.queryByText('Nombre de résultats :')).not.toBeInTheDocument();
+    expect(confirmTool).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Confirmer' })).toBeEnabled();
+  });
+
   it('après l’accord, les actions préparées par la reprise deviennent des cartes', async () => {
     vi.mocked(confirmTool).mockResolvedValueOnce({
       status: 'executed', tool_name: 'web_search',
