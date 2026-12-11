@@ -28,6 +28,7 @@ from app.services.skills.formules_tableur import (
     references_de,
     reparer_classeur,
     sommes_hors_de_leur_colonne,
+    totaux_sans_onglet,
     traduire_formule,
     valeurs_des_formules,
     verifier_classeur,
@@ -698,12 +699,13 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
           une ligne de total dessous) ;
         - un seul onglet candidat pour toutes les formules retenues de
           l'onglet.
-        Sinon rien ne change et le contrôle refuse avec une phrase qui dit
-        le nom d'onglet manquant.
+        Le récapitulatif de facturation de Karim suit le même principe pour
+        les références directes à un total HT, TVA ou TTC. Le contrôle
+        signale les références encore ambiguës.
         """
         lignes_markdown = {(p.feuille, p.ligne) for p in poses if p.markdown}
         par_feuille: dict[str, list[Any]] = {}
-        for manquant in onglets_manquants(wb):
+        for manquant in onglets_manquants(wb) + totaux_sans_onglet(wb):
             par_feuille.setdefault(manquant.feuille, []).append(manquant)
         for feuille, liste in par_feuille.items():
             ws = wb[feuille]
