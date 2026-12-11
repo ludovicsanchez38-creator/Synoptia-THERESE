@@ -35,6 +35,7 @@ from app.services.providers.infomaniak import InfomaniakProvider
 from app.services.providers.mistral import MistralProvider
 from app.services.providers.openai import OpenAIProvider
 from app.services.providers.perplexity import PerplexityProvider
+from app.services.providers.synthetic import SyntheticProvider
 
 # (classe, provider de config, modèle, nom attendu à l'écran)
 FOURNISSEURS = [
@@ -140,3 +141,22 @@ class TestLaClassificationAuCircuitBreakerEstFixee:
         )
         assert "api error" not in contenu.lower()
         assert _is_provider_outage(contenu) is False
+
+
+@pytest.mark.asyncio
+async def test_synthetic_explique_le_delai_de_reponse_en_francais():
+    def attendre(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("diagnostic de transport fictif", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(attendre)) as client:
+        fournisseur = SyntheticProvider(
+            LLMConfig(provider=LLMProvider.SYNTHETIC, model="hf:moonshotai/Kimi-K3.1-Pro", api_key="cle-de-test"),
+            client=client,
+        )
+        contenu = await _contenu_erreur(fournisseur)
+
+    assert "Le service d’IA n’a pas répondu" in contenu
+    assert "Réessaie" in contenu
+    assert "ReadTimeout" not in contenu
+    assert "diagnostic de transport fictif" not in contenu
+    assert _is_provider_outage(contenu) is True
