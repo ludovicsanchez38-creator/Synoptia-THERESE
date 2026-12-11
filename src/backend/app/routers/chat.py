@@ -4002,6 +4002,24 @@ async def _do_stream_response(
         "appels": [],
     }
     usage_deja_enregistre = False
+    from app.services.memory_card_context import AccordFichesRequis
+
+    def _demande_accord_fiches(refus: AccordFichesRequis, *, demande_envoyee: bool) -> str:
+        # La demande peut être déjà partie au fournisseur. La fiche reste
+        # en attente d'un accord d'envoi.
+        if demande_envoyee:
+            fournisseur, modele = _attribution(llm_service)
+            entree, sortie, appels_accord = _usage_du_tour(usage_totals, user_message, full_content)
+            get_token_tracker().record_usage(
+                conversation_id=conversation_id, model=modele, provider=fournisseur,
+                input_tokens=entree, output_tokens=sortie, appels=appels_accord,
+            )
+        return "data: " + json.dumps({
+            "type": "memory_consent_required", "content": str(refus),
+            "conversation_id": conversation_id, "message_id": source_message_id,
+            "provider": refus.provider, "purpose": refus.purpose, "demande_envoyee": demande_envoyee,
+        }, ensure_ascii=False) + "\n\n"
+
     # BUG-124 : résultats réels des outils exécutés (tous tours confondus). Filet
     # quand un modèle faible enchaîne des outils sans jamais produire de texte :
     # on remonte alors le résultat plutôt qu'une réponse vide et muette.
@@ -4255,28 +4273,11 @@ async def _do_stream_response(
             stream_metrics.record_output_tokens(int(usage_totals["output_tokens"]))
         await _persister_message_partiel(conversation_id, _texte_partiel(), llm_service, marque_reponse(context))
         raise
+    except AccordFichesRequis as refus:
+        demande_envoyee = bool(usage_totals["appels"] or tool_calls_collected or full_content)
+        yield _demande_accord_fiches(refus, demande_envoyee=demande_envoyee)
+        return
     except Exception as e:
-        from app.services.memory_card_context import AccordFichesRequis
-        if isinstance(e, AccordFichesRequis):
-            # 0.91 (Bruno, vague 4) : la demande est déjà partie au service
-            # quand le modèle a répondu en voulant écrire une fiche ; la carte
-            # ne peut plus dire « pas encore partie ». Rien n'est écrit, aucune
-            # fiche n'est partie (relecture retenue avant le premier envoi).
-            demande_envoyee = bool(usage_totals["appels"] or tool_calls_collected or full_content)
-            if demande_envoyee:
-                # 0.91 (Bruno) : l'appel qui a précédé la demande est payé.
-                fournisseur, modele = _attribution(llm_service)
-                entree, sortie, appels_accord = _usage_du_tour(usage_totals, user_message, full_content)
-                get_token_tracker().record_usage(
-                    conversation_id=conversation_id, model=modele, provider=fournisseur,
-                    input_tokens=entree, output_tokens=sortie, appels=appels_accord,
-                )
-            yield 'data: ' + json.dumps({
-                'type': 'memory_consent_required', 'content': str(e),
-                'conversation_id': conversation_id, 'message_id': source_message_id,
-                'provider': e.provider, 'purpose': e.purpose, 'demande_envoyee': demande_envoyee,
-            }, ensure_ascii=False) + '\n\n'
-            return
         logger.error(f"LLM streaming error: {e}", exc_info=True)
         # Revue 0.48 (F4) : jamais str(e) brut dans un chunk SSE destiné à
         # l'écran - le détail vit dans les logs ci-dessus.
@@ -4377,27 +4378,31 @@ async def _do_stream_response(
         # suite, pas devant chacun (texte haché en une quarantaine de lignes).
         reprise_relance = True
         if appels_relance:
-            async for evenement in _execute_tools_and_continue(
-                llm_service, mcp_service, context, texte_relance, appels_relance, outils_relance,
-                conversation_id, max_tool_iterations, session=session, usage_totals=usage_totals,
-                tool_outcomes=tool_outcomes, contexte=contexte, assistant_content_brut=brut_relance,
-                echec_suite=echec_suite,
-                page_projet=page_projet,
-            ):
-                try:
-                    donnees = json.loads(evenement[6:].strip()) if evenement.startswith("data:") else {}
-                except json.JSONDecodeError:
-                    donnees = {}
-                if donnees.get("type") in ("status", "tool_result"):
-                    reprise_relance = True
-                if donnees.get("type") == "text" and donnees.get("content"):
-                    contenu = donnees["content"]
-                    if reprise_relance:
-                        reprise_relance = False
-                        contenu = ("\n\n" if not full_content.endswith("\n\n") else "") + contenu
-                    full_content += contenu
-                    evenement = "data: " + json.dumps(donnees | {"content": contenu}) + "\n\n"
-                yield evenement
+            try:
+                async for evenement in _execute_tools_and_continue(
+                    llm_service, mcp_service, context, texte_relance, appels_relance, outils_relance,
+                    conversation_id, max_tool_iterations, session=session, usage_totals=usage_totals,
+                    tool_outcomes=tool_outcomes, contexte=contexte, assistant_content_brut=brut_relance,
+                    echec_suite=echec_suite,
+                    page_projet=page_projet,
+                ):
+                    try:
+                        donnees = json.loads(evenement[6:].strip()) if evenement.startswith("data:") else {}
+                    except json.JSONDecodeError:
+                        donnees = {}
+                    if donnees.get("type") in ("status", "tool_result"):
+                        reprise_relance = True
+                    if donnees.get("type") == "text" and donnees.get("content"):
+                        contenu = donnees["content"]
+                        if reprise_relance:
+                            reprise_relance = False
+                            contenu = ("\n\n" if not full_content.endswith("\n\n") else "") + contenu
+                        full_content += contenu
+                        evenement = "data: " + json.dumps(donnees | {"content": contenu}) + "\n\n"
+                    yield evenement
+            except AccordFichesRequis as refus:
+                yield _demande_accord_fiches(refus, demande_envoyee=True)
+                return
             if echec_suite.get("refus"):
                 return
         if not any(_ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes if not erreur):
