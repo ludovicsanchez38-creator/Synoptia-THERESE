@@ -1698,16 +1698,17 @@ _ADDITION_DE_CELLULES = re.compile(rf"^=\s*({_REF})\s*\+\s*({_REF})\s*$", re.IGN
 _PRODUIT_DE_TVA = re.compile(rf"^=\s*({_REF})\s*\*\s*(\d+(?:\.\d+)?)(%?)\s*$", re.IGNORECASE)
 # Le repli corrige les mois calendaires et les références simples décalées.
 _ECHEANCE_30_JOURS = re.compile(
-    r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+jours\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
+    r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+(?:j\.?|jours)\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
 )
 _ECHEANCE_A_RECALER = re.compile(
     rf"^=\s*(?:EDATE\(\s*(?P<mois>{_REF})\s*,\s*(?:1|30)\s*\)|"
     rf"(?P<jours>{_REF})\s*\+\s*30)\s*$",
     re.IGNORECASE,
 )
+_DATE_EXCEL_LITERAL = r"DATE\([0-9]{4},[0-9]{1,2},[0-9]{1,2}\)"
 _ECHEANCE_SUR_DATE_FIXE = re.compile(
-    r"^=\s*DATE\(\s*\d{4}\s*,\s*\d{1,2}\s*,\s*\d{1,2}\s*\)\s*\+\s*30\s*$",
-    re.IGNORECASE,
+    rf"=(?:{_DATE_EXCEL_LITERAL}|DATE\(YEAR\((?P<date>{_DATE_EXCEL_LITERAL})\),"
+    r"MONTH\((?P=date)\),DAY\((?P=date)\)\))\+30",
 )
 _ECHEANCE_DEPUIS_AUJOURDHUI = re.compile(r"^=\s*TODAY\(\s*\)\s*\+\s*30\s*$", re.IGNORECASE)
 _ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
@@ -1754,7 +1755,7 @@ def _recaler_echeance_a_30_jours(
 ) -> None:
     if cellule.data_type != "f":
         return
-    if _ECHEANCE_SUR_DATE_FIXE.fullmatch(cellule.value) or (
+    if _ECHEANCE_SUR_DATE_FIXE.fullmatch(_formule_compacte(cellule.value)) or (
         delai_demande and _ECHEANCE_DEPUIS_AUJOURDHUI.fullmatch(cellule.value)
     ):
         _recaler_echeance_sur_date_saisie(cellule, titres, dates_facture, dates_facturation)

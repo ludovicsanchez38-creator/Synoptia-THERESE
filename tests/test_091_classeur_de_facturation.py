@@ -10,6 +10,7 @@ from app.services.skills.base import SkillParams
 from app.services.skills.formules_tableur import valeurs_des_formules
 from app.services.skills.xlsx_generator import XlsxSkill, faits_de_facturation_demandes
 from openpyxl import load_workbook
+from openpyxl.styles.numbers import is_date_format
 
 from tests.test_t4_7_rfc import evenements
 
@@ -67,13 +68,9 @@ FACTURATION_PRIX_UNITAIRE = """
 """
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("taux_demande", [True, False])
-async def test_facturation_excel_ne_prend_pas_le_prix_unitaire_pour_la_tva(tmp_path, taux_demande):
-    skill = XlsxSkill(tmp_path)
-    demande = DEMANDE if taux_demande else DEMANDE.replace("TVA 20 %, ", "")
+def _facturation_avec_prix_unitaire(demande=DEMANDE):
     dates, montants, taux = faits_de_facturation_demandes(demande)
-    params = SkillParams(
+    return SkillParams(
         title="Classeur de facturation - Missions décembre 2026",
         content=FACTURATION_PRIX_UNITAIRE,
         metadata={
@@ -83,6 +80,14 @@ async def test_facturation_excel_ne_prend_pas_le_prix_unitaire_pour_la_tva(tmp_p
             "_echeance_30_jours": True,
         },
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("taux_demande", [True, False])
+async def test_facturation_excel_ne_prend_pas_le_prix_unitaire_pour_la_tva(tmp_path, taux_demande):
+    skill = XlsxSkill(tmp_path)
+    demande = DEMANDE if taux_demande else DEMANDE.replace("TVA 20 %, ", "")
+    params = _facturation_avec_prix_unitaire(demande)
     apercu = skill.construire_classeur(params)
     assert not list(tmp_path.glob("*.xlsx"))
     resultat = await skill.execute(params)
@@ -96,6 +101,16 @@ async def test_facturation_excel_ne_prend_pas_le_prix_unitaire_pour_la_tva(tmp_p
             assert classeur.active[adresse].value == apercu.active[adresse].value == formule
     finally:
         apercu.close()
+        classeur.close()
+
+
+def test_facturation_excel_relit_la_date_de_chaque_mission(tmp_path):
+    classeur = XlsxSkill(tmp_path).construire_classeur(_facturation_avec_prix_unitaire())
+    try:
+        cellules = [classeur.active[adresse] for adresse in ("G4", "G5")]
+        assert [cellule.value for cellule in cellules] == ["=H4+30", "=H5+30"]
+        assert all(is_date_format(cellule.number_format) for cellule in cellules)
+    finally:
         classeur.close()
 
 
