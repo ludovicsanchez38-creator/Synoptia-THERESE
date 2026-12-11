@@ -22,6 +22,8 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 from docx.text.paragraph import Paragraph
 
+from .markdown_table import cellules_markdown
+
 # Segments inline **gras**, *italique*, `code` - tout le reste (y compris les
 # * ou ` non appariés) est ajouté tel quel, jamais jeté.
 _INLINE_PATTERN = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`)")
@@ -219,7 +221,7 @@ def _flush_table(doc: DocumentObject, buffer: list[str]) -> None:
     buffer.clear()
 
     avec_entete = len(rows) >= 2 and bool(_TABLE_SEPARATOR.match(rows[1]))
-    lignes = [_split_row(r) for r in rows if not _TABLE_SEPARATOR.match(r)]
+    lignes = [cellules_markdown(r) for r in rows if not _TABLE_SEPARATOR.match(r)]
     if not lignes:
         return
     if not avec_entete and (len(lignes) < 2 or any(len(c) < 2 for c in lignes)):
@@ -242,19 +244,6 @@ def _flush_table(doc: DocumentObject, buffer: list[str]) -> None:
             if avec_entete and indice == 0:
                 for run in paragraphe.runs:
                     run.bold = True
-
-
-def _split_row(line: str) -> list[str]:
-    """Cellules d'une ligne de tableau - tolère l'absence de pipe fermant
-    (l'ancien split('|')[1:-1] perdait la dernière cellule) et respecte les
-    pipes échappés `\\|` dans une cellule (revue 10/07)."""
-    line = line.strip()
-    if line.startswith("|"):
-        line = line[1:]
-    if line.endswith("|") and not line.endswith("\\|"):
-        line = line[:-1]
-    cells = re.split(r"(?<!\\)\|", line)
-    return [c.strip().replace("\\|", "|") for c in cells]
 
 
 def _add_preformatted(doc: DocumentObject, text: str) -> None:

@@ -32,6 +32,7 @@ from app.services.skills.formules_tableur import (
     valeurs_des_formules,
     verifier_classeur,
 )
+from app.services.skills.markdown_table import cellules_markdown
 from app.services.skills.taux_en_fraction import format_du_taux, fractions_des_taux
 from openpyxl import Workbook
 from openpyxl.styles import (
@@ -412,7 +413,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     ecart = True
                 dans_tableau = False
                 continue
-            cellules = _decouper_ligne(ligne)
+            cellules = cellules_markdown(ligne)
             if not cellules or not any(cellules):
                 # Camille, 08/12 : Synthetic sépare ses lignes de dépenses de
                 # son bloc de totaux par une ligne `| | | |` et la compte
@@ -1180,17 +1181,6 @@ class _Pose:
 
 # Ligne de tableau sans aucun contenu : posée vide, jamais lue comme donnée.
 _LIGNE_VIDE: list[Any] = []
-
-
-def _decouper_ligne(ligne: str) -> list[str]:
-    """Cellules d'une ligne de tableau : tolère l'absence de `|` au début
-    comme à la fin, respecte `\\|` dans une cellule."""
-    ligne = ligne.strip()
-    if ligne.startswith("|"):
-        ligne = ligne[1:]
-    if ligne.endswith("|") and not ligne.endswith("\\|"):
-        ligne = ligne[:-1]
-    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", ligne)]
 
 
 # Quatre premières lettres du mois, abréviations courantes comprises.

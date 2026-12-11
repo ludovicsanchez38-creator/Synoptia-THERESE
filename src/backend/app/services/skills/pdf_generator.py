@@ -23,6 +23,7 @@ from reportlab.platypus import (
 )
 
 from .base import BaseSkill, FileFormat, SkillParams, SkillResult
+from .markdown_table import cellules_markdown
 
 
 def _texte(texte: str) -> str:
@@ -73,10 +74,6 @@ def _texte(texte: str) -> str:
         return texte
     resultat.append(texte[position:])
     return "".join(resultat)
-
-
-def _cellules(ligne: str) -> list[str]:
-    return [cellule.strip() for cellule in ligne.strip().strip("|").split("|")]
 
 
 class PdfSkill(BaseSkill):
@@ -196,16 +193,15 @@ class PdfSkill(BaseSkill):
                 ))
             elif (
                 "|" in ligne and i + 1 < len(lignes)
-                and 1 <= len(_cellules(ligne)) <= 12
-                and len(_cellules(lignes[i + 1])) == len(_cellules(ligne))
-                and all(re.fullmatch(r":?-+:?", c) for c in _cellules(lignes[i + 1]))
+                and 1 <= len(entete := cellules_markdown(ligne)) <= 12
+                and len(separateur := cellules_markdown(lignes[i + 1])) == len(entete)
+                and all(re.fullmatch(r":?-+:?", c) for c in separateur)
             ):
                 terminer_paragraphe()
-                entete = _cellules(ligne)
                 donnees = [[Paragraph(_texte(c), styles["cell_header"]) for c in entete]]
                 i += 2
                 while i < len(lignes) and "|" in lignes[i]:
-                    cellules = _cellules(lignes[i])
+                    cellules = cellules_markdown(lignes[i])
                     if len(cellules) != len(entete):
                         break
                     donnees.append([Paragraph(_texte(c), styles["cell"]) for c in cellules])
