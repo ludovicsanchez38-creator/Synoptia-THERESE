@@ -5,7 +5,11 @@ from pathlib import Path
 import pytest
 from app.services.skills.base import SkillParams
 from app.services.skills.code_executor import LivrableFaux
-from app.services.skills.formules_tableur import totaux_sans_onglet, valeurs_des_formules, verifier_classeur
+from app.services.skills.formules_tableur import (
+    totaux_sans_onglet,
+    valeurs_des_formules,
+    verifier_classeur,
+)
 from app.services.skills.xlsx_generator import XlsxSkill
 from openpyxl import load_workbook
 
@@ -51,6 +55,22 @@ async def test_le_recapitulatif_facturation_reprend_les_totaux_des_lignes(tmp_pa
         "='Lignes de facturation'!E6",
     ]
     assert verifier_classeur(resultat.file_path) == []
+
+
+@pytest.mark.asyncio
+async def test_un_montant_ht_ne_peut_pas_recopier_la_date_de_la_mission(tmp_path: Path) -> None:
+    contenu = """| Mission | Date | Montant HT | TVA (20 %) | TTC | Échéance (30 jours) |
+|---|---|---|---|---|---|
+| Mission A | 02/12/2026 | =B2 | =C2*0.20 | =C2*1.20 | =B2+30 |
+| Mission B | 04/12/2026 | =$B$3 | =C3*0.20 | =C3*1.20 | =B3+30 |
+| Total | | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) | |
+"""
+    with pytest.raises(LivrableFaux) as refus:
+        await XlsxSkill(tmp_path).execute(_parametres(contenu))
+
+    message = str(refus.value)
+    assert "C4" in message and "C5" in message
+    assert "recopie une date au lieu d’un montant HT" in message
 
 
 @pytest.mark.asyncio

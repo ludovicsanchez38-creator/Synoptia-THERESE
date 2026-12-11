@@ -960,17 +960,32 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
         noms_definis = set()
     vues = 0
     for feuille in classeur.worksheets:
+        colonnes_ht: set[int] = set()
         for ligne in feuille.iter_rows():
             for cellule in ligne:
                 valeur = cellule.value
-                if not (isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1):
-                    continue
                 if cellule.data_type != "f":
+                    if isinstance(valeur, str) and (entete := _MONTANT_FACTURE.fullmatch(valeur)):
+                        if entete[1].casefold() == "ht":
+                            colonnes_ht.add(cellule.column)
+                            continue
+                    if not _nombre_ou_formule(valeur):
+                        colonnes_ht.discard(cellule.column)
+                    continue
+                if not (isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1):
                     continue
                 vues += 1
                 if vues > limite:
                     return erreurs
                 adresse = f"{feuille.title}!{cellule.coordinate}"
+                if cellule.column in colonnes_ht and (reference := _REFERENCE_DIRECTE.fullmatch(valeur)):
+                    lue = feuille[reference[1].replace("$", "")]
+                    if lue.row == cellule.row and lue.is_date:
+                        erreurs.append(
+                            f"{adresse} {valeur} recopie une date au lieu d’un montant HT. "
+                            "Renseigne le montant HT de la ligne à partir des données fournies."
+                        )
+                        continue
                 statiques = _erreurs_statiques(valeur, noms_definis)
                 if statiques:
                     erreurs.append(f"{adresse} {valeur} : " + " ; ".join(statiques))
