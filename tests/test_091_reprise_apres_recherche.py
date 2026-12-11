@@ -192,6 +192,49 @@ async def test_un_document_demande_pendant_la_reprise_devient_une_carte(client, 
     assert pop_pending(cartes[0]["confirmation_id"], fil=FIL)[0] == "generate_document"
 
 
+@pytest.mark.parametrize("outil_a_la_relance", [True, False])
+@pytest.mark.asyncio
+async def test_apres_la_recherche_une_confirmation_sans_carte_est_reprise(
+    client, monkeypatch, outil_a_la_relance,
+):
+    await _fil(client)
+    annonce = "Confirme l’action affichée pour générer le fichier PowerPoint."
+    sans_outil = [StreamEvent(type="text", content=annonce), StreamEvent(type="done", stop_reason="end_turn")]
+    document = ToolCall(id="doc000001", name="generate_document", arguments={
+        "format": "pptx", "title": "Élevage bovin au Brésil", "content": "# Le cheptel\n- 230 millions de têtes",
+    })
+    suite = [StreamEvent(type="text", content="Confirme la carte pour créer la présentation."),
+             StreamEvent(type="done", stop_reason="end_turn")]
+    avec_outil = [StreamEvent(type="tool_call", tool_call=document),
+                  StreamEvent(type="done", stop_reason="tool_calls")]
+    modele = ModeleScenarise([sans_outil, avec_outil, suite] if outil_a_la_relance else [sans_outil])
+    recherche = _brancher(monkeypatch, modele)
+    ecriture = AsyncMock()
+    monkeypatch.setattr(chat, "execute_workspace_tool", ecriture)
+    cid = register_pending("web_search", {
+        "query": "élevage bovin Brésil", "_provenance_documents": "sans_document",
+        "_web_messages": MESSAGES_DIFFERES, "_outils_du_tour": ["web_search", "generate_document"],
+    }, FIL)
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL,
+    })
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert annonce not in corps["result"]
+    assert "sans appeler d'outil" in modele.appels[1]["system"]
+    assert len(modele.appels) == (3 if outil_a_la_relance else 2)
+    assert recherche.await_count == 1
+    ecriture.assert_not_called()
+    if outil_a_la_relance:
+        assert [c["tool_name"] for c in corps["confirmations"]] == ["generate_document"]
+        assert corps["result"] == "Confirme la carte pour créer la présentation."
+    else:
+        assert not corps.get("confirmations")
+        assert chat._PHRASE_ANNONCE_SANS_OUTIL in corps["result"]
+
+
 @pytest.mark.asyncio
 async def test_une_reprise_vide_est_relancee_une_fois(client, monkeypatch):
     await _fil(client)

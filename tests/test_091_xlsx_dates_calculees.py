@@ -82,3 +82,22 @@ async def test_des_jours_avant_echeance_restent_un_nombre(tmp_path: Path):
     )
     ws = await _feuille(tmp_path, contenu)
     assert ws["C4"].number_format == "General"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("echeance", "formule"),
+    [("30 jours", "=B{ligne}+30"), ("1 mois", "=EDATE(B{ligne},1)")],
+)
+async def test_echeance_de_facturation_respecte_l_unite_annoncee(tmp_path: Path, echeance, formule):
+    contenu = (
+        f"| Désignation | Date | Montant HT | TVA 20 % | Montant TTC | Échéance ({echeance}) |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| Mission A | 02/12/2026 | 950 | =C2*0.2 | =C2+D2 | =EDATE(B2,1) |\n"
+        "| Mission B | 04/12/2026 | 1900 | =C3*0.2 | =C3+D3 | =EDATE(B3,1) |\n"
+        "| Total |  | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) |  |\n"
+    )
+    ws = await _feuille(tmp_path, contenu)
+    for ligne in (4, 5):
+        assert ws[f"F{ligne}"].value == formule.format(ligne=ligne)
+        assert ws[f"F{ligne}"].number_format == "DD/MM/YYYY"

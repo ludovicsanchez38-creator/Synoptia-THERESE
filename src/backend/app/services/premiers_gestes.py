@@ -36,3 +36,20 @@ REPONSE_BRIEFING_RECURRENCE = (
 
 def demande_de_briefing_recurrent(message: str) -> bool:
     return _BRIEFING_RECURRENCE.fullmatch(message.strip()) is not None
+
+
+_SAUVEGARDE_CONSIGNES_PROJET = re.compile(
+    r"(?:Souhaites-tu les enregistrer[ \t]*\?[ \t]*:?[ \t]*)?"
+    r"(?:oui,[ \t]*)?(?:enregistre-les|enregistre (?:ces|les) consignes) dans la mémoire du projet[.!]?"
+    r"(?:\nQuel projet[ \t]*\?[ \t]*:?[ \t]*Rattacher à «[^«»\r\n]+»[.!]?)?",
+    re.IGNORECASE,
+)
+
+REPONSE_CONSIGNES_PROJET = (
+    "Je ne peux pas enregistrer de consignes dans la fiche d’un projet. "
+    "Les consignes restent dans cette conversation."
+)
+
+
+def demande_de_sauvegarde_des_consignes(message: str) -> bool:
+    return _SAUVEGARDE_CONSIGNES_PROJET.fullmatch(message.strip()) is not None

@@ -76,6 +76,7 @@ from app.services.llm import (
 )
 from app.services.mcp_service import MCPServerStatus, MCPService, ToolCallResult, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
+from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
 from app.services.notes_du_logiciel import (
     FiltreNotesDuLogiciel,
@@ -87,9 +88,11 @@ from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
 from app.services.premiers_gestes import (
     REPONSE_BRIEFING_RECURRENCE,
+    REPONSE_CONSIGNES_PROJET,
     REPONSE_RAPPEL,
     demande_de_briefing_recurrent,
     demande_de_rappel_horaire,
+    demande_de_sauvegarde_des_consignes,
 )
 from app.services.provenance_documents import (
     AVIS_HISTORIQUE,
@@ -2187,6 +2190,8 @@ async def send_message(
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
         if demande_de_briefing_recurrent(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream)
+        if conversation.project_id is not None and demande_de_sauvegarde_des_consignes(request.message):
+            return await _reponse_premier_geste(session, user_message, REPONSE_CONSIGNES_PROJET, request.stream)
         if conversation.project_id is None and (inventaire := await dossiers_du_chat.inventaire_du_volet(
             session, request.message, request.repertoire_ouvert,
         )):
@@ -4421,21 +4426,20 @@ async def _do_stream_response(
             )
             yield f"data: {json.dumps(fallback_chunk.model_dump())}\n\n"
 
+    if (any(nom == "upsert_memory_card" and not erreur for nom, _, erreur in tool_outcomes)
+            and CONDITIONS_RELECTURE_FICHE not in full_content):
+        notice_fiche = separateur_de_reprise(full_content, CONDITIONS_RELECTURE_FICHE) + CONDITIONS_RELECTURE_FICHE
+        full_content += notice_fiche
+        chunk = StreamChunk(type="text", content=notice_fiche, conversation_id=conversation_id)
+        yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+
     if echec_suite.get("limite_outils"):
         annonce = "\n\nJ’ai atteint la limite d’étapes pour ce message. Tu peux me demander de reprendre."
         full_content += annonce
         chunk = StreamChunk(type="text", content=annonce, conversation_id=conversation_id)
         yield f"data: {json.dumps(chunk.model_dump())}\n\n"
 
-    # Save complete assistant message
     fournisseur, modele = _attribution(llm_service, dossier.config if dossier else None)
-    assistant_message = Message(
-        conversation_id=conversation_id,
-        role="assistant",
-        content=full_content,
-        model=modele,
-        provider=fournisseur,
-    )
     # Track token usage and costs (US-ESC-02, US-ESC-04)
     #
     # Contre-vérification Soso (finding 3) : ce suivi précède DÉLIBÉRÉMENT la
@@ -4486,6 +4490,16 @@ async def _do_stream_response(
         )
         return
 
+    assistant_message = Message(
+        conversation_id=conversation_id,
+        role="assistant",
+        content=full_content,
+        tokens_in=input_tokens,
+        tokens_out=output_tokens,
+        model=modele,
+        provider=fournisseur,
+        extra_data=json.dumps({"cout_reponse_eur": usage_record.cost_eur}),
+    )
     memoriser_provenance(assistant_message, marque_reponse(context))
     if dossier:
         dossier.consigner_references(assistant_message)
@@ -4598,9 +4612,9 @@ async def _do_stream_response(
     # outputs/ + download par id). Le contenu du message reste le texte ;
     # le frontend masque le code quand des fichiers sont présents.
     if skill_files_payloads:
-        assistant_message.extra_data = json.dumps(
-            {"skill_files": skill_files_payloads}
-        )
+        extra = json.loads(assistant_message.extra_data or "{}")
+        extra["skill_files"] = skill_files_payloads
+        assistant_message.extra_data = json.dumps(extra)
     bilan_contexte = bilan_depuis_fenetre(_passes_que_le_fournisseur_garde(messages), context)
     _memoriser_contexte(assistant_message, bilan_contexte)
     memoriser_provenance(assistant_message, marque_reponse(context))
@@ -4738,6 +4752,7 @@ _MOTIFS_ANNONCE_SANS_OUTIL = re.compile(
     r"en attente de (?:ta|votre) (?:validation|confirmation)"
     r"|\bmise? en attente de (?:ta|votre|l'utilisateur)"
     r"|\b(?:valide|confirme|validez|confirmez)(?:-la|-les| la carte| les cartes)\b"
+    r"|\b(?:valide|confirme|validez|confirmez) (?:l'action affichée|les (?:deux )?générations)\b"
     r"|\bla carte (?:affichée|ci-dessous|dans l'interface|qui (?:s'affiche|apparaît|attend))"
     r"|\bune carte (?:attend|est affichée|s'affiche)"
     r"|\bj'appelle (?:maintenant |donc |directement )?l'outil"
@@ -6372,19 +6387,37 @@ async def _repondre_apres_recherches(
     usage = {"input_tokens": 0, "output_tokens": 0}
     cartes: list[dict[str, Any]] = []
     texte, motif, erreur = "", None, False
+    annonce_sans_carte = False
+    relance = ""
     try:
         for essai in range(2):
             if essai:
-                # Une seule relance : un second vide devient un message clair.
-                context.system_prompt += _RELANCE_REPRISE_VIDE
+                context.system_prompt += relance
             texte, cartes, motif, erreur = await _jouer_la_reprise(
                 llm, context, appels, resultats, outils, conversation_id, session, usage,
             )
+            if (not cartes and not erreur and not _phrase_arret(motif)
+                    and not en_attente_du_fil(conversation_id) and _annonce_sans_outil(texte)):
+                # La carte de recherche est déjà consommée. Une action annoncée
+                # à sa suite doit donner sa propre carte sur les mêmes résultats.
+                logger.info("Annonce de carte sans outil après une recherche confirmée")
+                annonce_sans_carte = True
+                texte = ""
+                if not outils:
+                    break
+                relance = _RELANCE_ANNONCE_SANS_OUTIL
+                continue
             if texte.strip() or cartes or erreur:
                 break
+            relance = _RELANCE_REPRISE_VIDE
     except Exception as exc:
         texte += "\n\nRecherche effectuée, mais la rédaction a échoué : " + message_pour_ecran(exc, ou="pendant la génération")
-    texte = texte.strip() or (_REPRISE_EN_CARTE if cartes else _REPRISE_VIDE)
+    if not texte.strip():
+        texte = _REPRISE_EN_CARTE if cartes else (
+            _PHRASE_ANNONCE_SANS_OUTIL if annonce_sans_carte else _REPRISE_VIDE
+        )
+    else:
+        texte = texte.strip()
     contenu = (avis + "\n\n" if avis else "") + texte
     contenu += _suffixe_arret(contenu, motif)
     fournisseur, modele = _attribution(llm)

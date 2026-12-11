@@ -266,7 +266,8 @@ GENERATE_DOCUMENT_TOOL = {
             "Ne fabrique JAMAIS de lien : l'outil renvoie l'URL reelle. Fournis tout le "
             "contenu dans content. Pour un PDF, fournis du texte ou du Markdown "
             "(titres, paragraphes, listes et tableaux simples), sans code Python. "
-            "Pour un Excel, des tableaux Markdown dont les formules sont gardées : "
+            "Pour un Excel, des tableaux Markdown avec | entre les colonnes et une ligne "
+            "| --- | --- | après l’en-tête. N’utilise ni CSV ni tabulations. "
             "écris en formule anglaise toute valeur calculée (=D2+E2, =SUM(D2:D7), "
             "=EDATE(C2,1), =TODAY()-C2), la ligne d'en-tête étant la ligne 1, et "
             "les dates en jj/mm/aaaa."
@@ -282,7 +283,10 @@ GENERATE_DOCUMENT_TOOL = {
                 "title": {"type": "string", "description": "Titre du document"},
                 "content": {
                     "type": "string",
-                    "description": "Contenu complet a mettre dans le document (texte/markdown structure)",
+                    "description": (
+                        "Contenu complet. Pour xlsx : tableau Markdown avec | entre les colonnes "
+                        "et = au début de chaque formule."
+                    ),
                 },
             },
             "required": ["format", "content"],

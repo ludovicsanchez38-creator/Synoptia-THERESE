@@ -1001,6 +1001,7 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
             erreurs = _dire_l_onglet_manquant(classeur, erreurs)
         except Exception as erreur:  # noqa: BLE001 - la phrase ne casse jamais le refus
             logger.debug("Diagnostic d'onglet impossible : %s", erreur)
+    erreurs.extend(phrases_d_onglet_manquant(totaux_sans_onglet(classeur)))
     return erreurs
 
 
@@ -1476,13 +1477,96 @@ def bloc_exact(feuille: Any, c1: int, l1: int, c2: int, l2: int) -> bool:
 
 @dataclass
 class OngletManquant:
-    """Une formule dont les plages sans nom d'onglet visent un autre onglet."""
+    """Une formule dont une référence sans nom d'onglet vise un autre onglet."""
 
     feuille: str
     cellule: str
     formule: str
     plages: list[tuple[int, int, int, int]]
     candidats: list[str]
+
+
+_REFERENCE_DIRECTE = re.compile(r"^=\s*(\$?[A-Z]{1,3}\$?[1-9]\d{0,6})\s*$", re.IGNORECASE)
+_MONTANT_FACTURE = re.compile(
+    r"\s*(?:(?:total|montant)\s+)?(HT|TVA|TTC)"
+    r"(?:\s*\(?\s*(\d+(?:[.,]\d+)?)\s*%\s*\)?)?(?:\s*(?:\(\s*€\s*\)|€))?\s*",
+    re.IGNORECASE,
+)
+
+
+def _entete_du_total(feuille: Any, ligne: int, colonne: int) -> str:
+    """En-tête de la colonne si la cellule totalise le tableau juste au-dessus."""
+    if ligne > feuille.max_row or colonne > feuille.max_column:
+        return ""
+    valeur = feuille.cell(row=ligne, column=colonne).value
+    somme = _SOMME_SIMPLE.fullmatch(valeur) if isinstance(valeur, str) else None
+    if somme is None or not _ligne_de_total(feuille, ligne):
+        return ""
+    c1, l1, c2, l2 = range_boundaries(somme[1].replace("$", ""))
+    if c1 != colonne or c2 != colonne or l2 != ligne - 1 or l1 is None or l1 < 2 or l1 > l2:
+        return ""
+    entete = feuille.cell(row=l1 - 1, column=colonne).value
+    return entete if isinstance(entete, str) else ""
+
+
+def _libelle_du_recapitulatif(valeur: Any) -> re.Match[str] | None:
+    if isinstance(valeur, str) and _LIBELLE_DE_TOTAL.match(valeur):
+        return _MONTANT_FACTURE.fullmatch(valeur)
+    return None
+
+
+def totaux_sans_onglet(classeur: Any) -> list[OngletManquant]:
+    """Repère les liens de facturation qui lisent une cellule locale vide.
+
+    Un autre onglet est candidat quand la même adresse contient le total
+    de la colonne correspondant au libellé HT, TVA ou TTC du récapitulatif.
+    Les libellés peuvent être à gauche ou groupés au-dessus des formules.
+    Une cellule locale remplie, y compris d'un zéro, garde la priorité.
+    """
+    feuilles = classeur.worksheets
+    if len(feuilles) < 2:
+        return []
+    manquants = []
+    for feuille in feuilles:
+        entetes: list[re.Match[str] | None] = []
+        for ligne in feuille.iter_rows():
+            entetes_precedentes = entetes
+            entetes = [_libelle_du_recapitulatif(cellule.value) for cellule in ligne]
+            libelle_a_gauche = entetes[0] if entetes else None
+            horizontal = sum(libelle is not None for libelle in entetes_precedentes) >= 2
+            for position, cellule in enumerate(ligne):
+                if cellule.data_type != "f" or not isinstance(cellule.value, str):
+                    continue
+                attendu = libelle_a_gauche if position else None
+                if attendu is None and horizontal:
+                    attendu = entetes_precedentes[position]
+                if attendu is None:
+                    continue
+                reference = _REFERENCE_DIRECTE.fullmatch(cellule.value)
+                if reference is None:
+                    continue
+                c1, l1, c2, l2 = range_boundaries(reference[1].replace("$", ""))
+                if c1 is None or l1 is None or c2 is None or l2 is None:
+                    continue
+                if l1 <= feuille.max_row and c1 <= feuille.max_column and not _vide(
+                    feuille.cell(row=l1, column=c1).value
+                ):
+                    continue
+                candidats = []
+                for autre in feuilles:
+                    if autre is feuille:
+                        continue
+                    nature = _MONTANT_FACTURE.fullmatch(_entete_du_total(autre, l1, c1))
+                    if nature is None or nature[1].casefold() != attendu[1].casefold():
+                        continue
+                    if nature[2] and attendu[2] and nature[2].replace(",", ".") != attendu[2].replace(",", "."):
+                        continue
+                    candidats.append(autre.title)
+                if candidats:
+                    manquants.append(
+                        OngletManquant(feuille.title, cellule.coordinate, cellule.value, [(c1, l1, c2, l2)], candidats)
+                    )
+    return manquants
 
 
 def onglets_manquants(classeur: Any) -> list[OngletManquant]:
@@ -1543,12 +1627,14 @@ def onglets_manquants(classeur: Any) -> list[OngletManquant]:
 
 
 def nommer_l_onglet(formule: str, onglet: str) -> str:
-    """Préfixe `'onglet'!` à chaque plage de plusieurs cellules sans nom."""
+    """Préfixe `'onglet'!` à une référence directe ou aux plages sans nom."""
+    prefixe = "'" + onglet.replace("'", "''") + "'!"
+    if directe := _REFERENCE_DIRECTE.fullmatch(formule):
+        return f"={prefixe}{directe[1]}"
     try:
         jetons = Tokenizer(formule).items
     except Exception:  # noqa: BLE001
         return formule
-    prefixe = "'" + onglet.replace("'", "''") + "'!"
     morceaux = []
     for jeton in jetons:
         texte = jeton.value
@@ -1583,7 +1669,9 @@ def phrases_d_onglet_manquant(manquants: list[OngletManquant]) -> list[str]:
     for feuille, liste in par_feuille.items():
         exemple = liste[0]
         c1, l1, c2, l2 = exemple.plages[0]
-        plage = f"${lettre(c1)}${l1}:${lettre(c2)}${l2}"
+        plage = f"${lettre(c1)}${l1}"
+        if (c1, l1) != (c2, l2):
+            plage += f":${lettre(c2)}${l2}"
         candidats = sorted({c for m in liste for c in m.candidats})
         if len(candidats) == 1:
             vise = f"le tableau de l'onglet « {candidats[0]} »"
@@ -1593,7 +1681,7 @@ def phrases_d_onglet_manquant(manquants: list[OngletManquant]) -> list[str]:
             geste = f"ajouter le nom de l'onglet voulu, par exemple '{candidats[0]}'!{plage}"
         else:
             vise = "le tableau des données"
-            geste = "ajouter le nom de l'onglet des données devant chaque plage, par exemple 'Données'!" + plage
+            geste = "ajouter le nom de l'onglet des données devant chaque référence, par exemple 'Données'!" + plage
         phrases.append(
             f"{_sujet_de_l_onglet(feuille)} ne lisent pas {vise} (détail : "
             f"{len(liste)} formule(s) sans nom d'onglet, comme {exemple.cellule} "

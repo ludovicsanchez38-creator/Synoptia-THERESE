@@ -9,6 +9,11 @@ from app.models.entities import Message
 from app.services.memory_cards import RefusMemoire, ecrire
 from sqlmodel import col, select
 
+CONDITIONS_RELECTURE_FICHE = (
+    'La relecture des fiches mémoire dépend du sujet, du périmètre et des accords du prochain échange. '
+    '« Analyser le dossier du projet » traite le dossier sans utiliser les fiches mémoire.'
+)
+
 MEMORY_CARD_TOOL: dict[str, Any] = {
     'type': 'function', 'function': {
         'name': 'upsert_memory_card',
@@ -74,9 +79,6 @@ async def executer_outil(arguments: dict[str, Any], *, scope: str, scope_id: str
 def texte_resultat(resultat: dict[str, Any]) -> str:
     if resultat.get('receipt'):
         resultat = resultat | {
-            'usage': (
-                'Une fiche a été enregistrée dans Mémoire. Sa relecture dépend du sujet, du périmètre et des accords '
-                'du prochain échange. « Analyser le dossier du projet » traite le dossier sans utiliser les fiches mémoire.'
-            ),
+            'usage': 'Une fiche a été enregistrée dans Mémoire. ' + CONDITIONS_RELECTURE_FICHE,
         }
     return json.dumps(resultat, ensure_ascii=False)
