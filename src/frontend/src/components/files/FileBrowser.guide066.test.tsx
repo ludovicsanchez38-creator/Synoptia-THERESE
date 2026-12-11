@@ -107,6 +107,35 @@ describe('B-319 : retour visible de l’indexation', () => {
     mocks.readDir.mockResolvedValue([{ name: 'brief.md', isDirectory: false }]);
   });
 
+  it.each([0, 1])('garde chaque fichier en cours quand l’indexation %i finit la première', async (premierTermine) => {
+    const fichiers = [metadata, { ...metadata, id: 'file-320', name: 'devis.txt', path: `${dossierConfigure}/devis.txt` }];
+    mocks.readDir.mockResolvedValue(fichiers.map(({ name }) => ({ name, isDirectory: false })));
+    const terminer: ((fichier: typeof metadata) => void)[] = [];
+    mocks.indexFile
+      .mockImplementationOnce(() => new Promise<typeof metadata>((resolve) => { terminer[0] = resolve; }))
+      .mockImplementationOnce(() => new Promise<typeof metadata>((resolve) => { terminer[1] = resolve; }));
+
+    render(<FileBrowser />);
+
+    const boutons = await screen.findAllByRole('button', { name: 'Indexer ce fichier' });
+    fireEvent.click(boutons[0]);
+    fireEvent.click(boutons[1]);
+    expect(mocks.indexFile.mock.calls).toEqual(fichiers.map(({ path }) => [path]));
+    expect(boutons[0]).toBeDisabled();
+    expect(boutons[1]).toBeDisabled();
+
+    terminer[premierTermine](fichiers[premierTermine]);
+    expect(await screen.findByRole('button', { name: 'Réindexer ce fichier' })).toBeEnabled();
+    const encoreEnCours = 1 - premierTermine;
+    expect(boutons[encoreEnCours]).toBeDisabled();
+    fireEvent.click(boutons[encoreEnCours]);
+    expect(mocks.indexFile).toHaveBeenCalledTimes(2);
+
+    terminer[encoreEnCours](fichiers[encoreEnCours]);
+    await waitFor(() => expect(boutons[encoreEnCours]).toBeEnabled());
+    expect(screen.getAllByText('Indexé · 3 fragments')).toHaveLength(2);
+  });
+
   it('affiche l’état persistant déjà connu du serveur', async () => {
     mocks.listFiles.mockResolvedValue([metadata]);
 
