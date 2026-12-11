@@ -3989,6 +3989,11 @@ async def _do_stream_response(
             "Quand tu proposes la création, indique que le classeur reste à confirmer. "
             "L’application affiche le lien dans le reçu après création réussie."
         )
+        if _filtres_de_classeur_demandes(detection_source):
+            context.system_prompt += (
+                "\nL’application sait poser les filtres demandés sur le premier tableau de chaque feuille. "
+                "Attends le retour de l’outil pour parler des filtres."
+            )
         if demande_de_tableur_de_facturation_seul(detection_source):
             context.system_prompt += (
                 "\nEn facturation, sauf demande contraire, garde une ligne par mission avec sa date et son montant HT "
@@ -5607,6 +5612,7 @@ async def _executer_outils_et_continuer(
                     contact_carte = await session.get(Contact, identifiant_contact)
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
+            consigne_suite = ""
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.skills.apercu_classeur import poser_apercu_du_classeur
@@ -5619,7 +5625,11 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_filtres_colonnes"] = True
                     if _echeance_de_classeur_a_30_jours(demande_document):
                         pending_arguments["_echeance_30_jours"] = True
-                poser_apercu_du_classeur(pending_arguments, demande=demande_document)
+                if poser_apercu_du_classeur(pending_arguments, demande=demande_document):
+                    consigne_suite = (
+                        " Après confirmation et création du classeur, les filtres seront actifs sur le premier "
+                        "tableau de chaque feuille. Inutile de demander de les activer à la main."
+                    )
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
@@ -5655,12 +5665,11 @@ async def _executer_outils_et_continuer(
                 # 0.91 (17 nonies) : la reprise rend au modèle les outils de
                 # CE tour, jamais davantage, pour que la tâche aille au bout.
                 pending_arguments["_outils_du_tour"] = sorted(n for n in noms_offerts if n)
-            consigne_tache = ""
             if tc.name == "create_contact" and peut_preparer_tache:
                 # La carte ne devient validable qu'une fois le brouillon de la suite connu.
                 contact_differe = pending_arguments
                 if not any(a.name == "create_task" for a in allowed_calls):
-                    consigne_tache = (
+                    consigne_suite = (
                         " Si l’utilisateur a demandé une tâche liée à ce contact, prépare maintenant create_task "
                         "avec lier_au_contact_en_attente=true et sans contact_id. "
                         "Ne demande pas à nouveau la création du contact."
@@ -5675,7 +5684,7 @@ async def _executer_outils_et_continuer(
                 tool_call_id=tc.id,
                 result=(
                     "Action préparée et en attente de validation de l'utilisateur. "
-                    "NE PAS la considérer comme exécutée : l'utilisateur doit confirmer." + consigne_tache
+                    "NE PAS la considérer comme exécutée : l'utilisateur doit confirmer." + consigne_suite
                 ),
                 is_error=False,
             ))

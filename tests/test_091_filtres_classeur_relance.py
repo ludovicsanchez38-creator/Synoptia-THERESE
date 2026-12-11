@@ -90,3 +90,49 @@ async def test_filtres_sur_le_classeur_confirme(client, conversation, monkeypatc
     assert relance == "A3:D5"
     sans_filtres = await produire(REPRISE_SANS_FILTRES)
     assert sans_filtres is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande", "tableau", "attendu"), [
+    (DEMANDE, TABLEAU, True),
+    (REPRISE_SANS_FILTRES, TABLEAU, False),
+    (DEMANDE, "| Point | Statut | Qui | Source |\n|---|---|---|---|", False),
+])
+async def test_annonce_des_filtres_selon_le_classeur_prepare(
+    client, conversation, monkeypatch, tmp_path, demande, tableau, attendu,
+):
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path / "sorties"))
+    registre = registry.SkillsRegistry()
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+    monkeypatch.setattr(llm, "_llm_service", service)
+    retours = []
+
+    async def flux(contexte, outils):
+        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+            id="suivi", name="generate_document", arguments={
+                "format": "xlsx", "title": "Marché fictif", "content": tableau, "_filtres_colonnes": True,
+            },
+        ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(contexte, texte, appels, resultats, *args, **kwargs):
+        retours.append(resultats[0].result)
+        yield StreamEvent(type="text", content="Tu peux confirmer la création du classeur.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    apercu = await dossier_projet.demander_apercu(client, conversation)
+    reponse = await client.post("/api/chat/send", json={
+        "conversation_id": conversation, "message": demande, "stream": True, "include_memory": False,
+        "dossier_apercu_id": apercu["id"], "dossier_confirme": True,
+    })
+    [carte] = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    assert carte["tool_name"] == "generate_document"
+    assert not list(registre.output_dir.glob("*.xlsx"))
+    [retour] = retours
+    assert "en attente de validation" in retour
+    assert ("les filtres seront actifs" in retour) is attendu

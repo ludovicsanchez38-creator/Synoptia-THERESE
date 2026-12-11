@@ -128,7 +128,8 @@ def _construire_apercu(
     dates_facturation: dict[str, str] | None = None,
     montants_ht_facturation: dict[str, int | float] | None = None,
     taux_tva_facturation: str | None = None, formules_facturation: bool = False,
-) -> tuple[str, GrilleApercu] | None:
+    filtres_colonnes: bool = False,
+) -> tuple[tuple[str, GrilleApercu] | None, bool]:
     try:
         from app.services.skills.base import SkillParams
         from app.services.skills.code_executor import extract_python_code
@@ -137,7 +138,7 @@ def _construire_apercu(
 
         contenu = (content or "").strip()
         if not contenu or extract_python_code(contenu):
-            return None
+            return None, False
         registre = get_skills_registry()
         # Même titre que l'exécution (`_generate_document` puis le registre).
         titre = (
@@ -151,35 +152,40 @@ def _construire_apercu(
         wb = skill.construire_classeur(SkillParams(
             title=titre, content=contenu, metadata={
                 "_echeance_30_jours": echeance_30_jours,
+                "_filtres_colonnes": filtres_colonnes,
                 "_dates_facturation": dates_facturation,
                 "_montants_ht_facturation": montants_ht_facturation,
                 "_taux_tva_facturation": taux_tva_facturation,
                 "_formules_facturation": formules_facturation,
             },
         ))
-        if not (dates_facturation or montants_ht_facturation) and not _merite_un_apercu(wb):
-            return None
-        apercu = _lire_cellules(wb)
-        return apercu if apercu[0] else None
+        try:
+            filtres = filtres_colonnes and bool(wb.worksheets) and all(ws.auto_filter.ref for ws in wb.worksheets)
+            if not (dates_facturation or montants_ht_facturation) and not _merite_un_apercu(wb):
+                return None, filtres
+            apercu = _lire_cellules(wb)
+            return (apercu if apercu[0] else None), filtres
+        finally:
+            wb.close()
     except Exception:  # noqa: BLE001 - jamais de carte cassée : l'aperçu actuel reste
         logger.debug("Aperçu du classeur impossible, la carte garde le contenu", exc_info=True)
-        return None
+        return None, False
 
 
 def apercu_du_classeur(content: str, title: str | None = None) -> str | None:
     """Ce que le classeur contiendra, ou None pour garder l'aperçu actuel."""
-    apercu = _construire_apercu(content, title)
+    apercu, _ = _construire_apercu(content, title)
     return apercu[0] if apercu else None
 
 
-def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") -> None:
-    """Ajoute les aperçus d'écran aux arguments de la carte de classeur."""
+def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") -> bool:
+    """Pose l’aperçu et indique si chaque feuille préparée porte les filtres demandés."""
     arguments.pop("_dates_facturation", None)
     arguments.pop("_montants_ht_facturation", None)
     arguments.pop("_taux_tva_facturation", None)
     arguments.pop("_formules_facturation", None)
     if str(arguments.get("format") or "").lower() != "xlsx":
-        return
+        return False
     from app.services.skills.xlsx_generator import faits_de_facturation_demandes
 
     dates, montants, taux = faits_de_facturation_demandes(demande)
@@ -192,9 +198,10 @@ def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") ->
     if montants and re.search(r"\bavec\s+(?:des\s+)?formules?\b", demande, re.IGNORECASE):
         arguments["_formules_facturation"] = True
     title = arguments.get("title")
-    apercu = _construire_apercu(
+    apercu, filtres = _construire_apercu(
         str(arguments.get("content") or ""), title if isinstance(title, str) else None,
         echeance_30_jours=arguments.get("_echeance_30_jours") is True,
+        filtres_colonnes=arguments.get("_filtres_colonnes") is True,
         dates_facturation=dates,
         montants_ht_facturation=montants,
         taux_tva_facturation=taux,
@@ -205,3 +212,4 @@ def poser_apercu_du_classeur(arguments: dict[str, Any], *, demande: str = "") ->
     else:
         arguments.pop(CLE_APERCU, None)
         arguments.pop(CLE_GRILLE, None)
+    return filtres
