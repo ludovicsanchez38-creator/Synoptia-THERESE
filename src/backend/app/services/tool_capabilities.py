@@ -82,8 +82,7 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "au projet avec le sélecteur en haut du chat.\n"
         )
     if "read_file" in tool_names:
-        capabilities += (
-            "- **read_file** : Lis un fichier indexé par appel avec l'identifiant rendu par search_files. "
+        capabilities += ("- **read_file** : Lis un fichier indexé par appel avec l'identifiant rendu par search_files. "
             "Si le fil donne le nom et qu'il te manque l'identifiant, recherche d'abord ce nom exact. "
             "En cas de refus, suis l'indication de l'outil et n'invente jamais son contenu.\n"
         )
