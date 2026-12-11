@@ -3347,6 +3347,17 @@ _DESCRIPTION_PAGE_PROJET = (
     "que la demande contient ce qu’il faut. Le moteur vérifie la page sur le disque après l’accord."
 )
 _OUVRIR_LA_PAGE = re.compile(r"\b(?:rouvre|ouvre|affiche)(?:-l[ae]| la page| le fichier)\b", re.IGNORECASE)
+_CONNECTEUR_FICHIERS = re.compile(r"\bconnecteur\s+fichiers\b", re.IGNORECASE)
+_ACTION_PAGE_FICHIERS = re.compile(r"\b(?:crée|écris|enregistre|rédige|sauvegarde)\b", re.IGNORECASE)
+_FICHIER_MARKDOWN_NOMME = re.compile(r"\b[\w-]+\.md\b", re.IGNORECASE)
+_PREPARATION_PAGE_DEMANDEE = re.compile(
+    r"\b(?:liste[rz]?|énumère|arborescence|inventaire|récursi\w*|taille (?:du|des) fichiers?)\b"
+    r"|\b(?:crée|créer|créez)\s+(?:un|le|ce)\s+(?:sous[- ]?)?dossier\b",
+    re.IGNORECASE,
+)
+_OUTILS_PREPARATOIRES_DE_PAGE = (
+    "directory_tree", "list_directory", "list_directory_with_sizes", "get_file_info", "create_directory",
+)
 
 
 def _note_du_volet_fichiers(repertoire_ouvert: str | None, dossier_connecteur: str) -> str:
@@ -3894,6 +3905,25 @@ async def _do_stream_response(
         if not skill_id and demande_de_tableur_de_facturation_seul(detection_source):
             tools = [outil for outil in tools if _nom_d_outil(outil) not in {"create_contact", "create_invoice"}]
 
+    ecritures_fichiers: set[str] = set()
+    if (
+        _perimetre_conv == "project" and not skill_id and dossier is None
+        and _CONNECTEUR_FICHIERS.search(detection_source)
+        and _ACTION_PAGE_FICHIERS.search(detection_source)
+        and _FICHIER_MARKDOWN_NOMME.search(detection_source)
+        and not _PREPARATION_PAGE_DEMANDEE.search(detection_source)
+    ):
+        ecritures_fichiers = {
+            nom for outil in tools if (nom := _nom_d_outil(outil)) and nom.endswith("__write_file")
+            and _dossier_du_connecteur_fichiers(mcp_service, nom) is not None
+        }
+        # Le fichier nommé a sa carte d’écriture. Les opérations sur le dossier ont leur propre demande.
+        outils_preparatoires = {
+            f"{nom.partition('__')[0]}__{outil}"
+            for nom in ecritures_fichiers for outil in _OUTILS_PREPARATOIRES_DE_PAGE
+        }
+        tools = [outil for outil in tools if _nom_d_outil(outil) not in outils_preparatoires]
+
     from app.services.memory_card_context import alleger_outils_locaux
     outils_avant_borne = len(tools)
     tools = alleger_outils_locaux(context, config_tour, tools)
@@ -3931,6 +3961,19 @@ async def _do_stream_response(
     noms_offerts = {t.get("function", {}).get("name", "") for t in tools}
     if page_projet and page_projet[0] in noms_offerts:
         context.system_prompt += f"\n- **{page_projet[0]}** : {_DESCRIPTION_PAGE_PROJET}"
+    if ecritures_fichiers & noms_offerts:
+        if {"search_files", "read_file"} <= noms_offerts:
+            context.system_prompt += (
+                "\nPour préparer cette page, si tu dois encore lire ses sources, trouve les notes "
+                "indexées du projet avec search_files (project_only=true), puis lis-les avec read_file. "
+                "Si les sources nécessaires manquent, propose « Analyser le dossier du projet »."
+            )
+        context.system_prompt += (
+            "\nPrépare l’écriture de la page nommée dès que son contenu est établi, au chemin demandé. "
+            "Appelle l’outil d’écriture du connecteur Fichiers pour afficher la carte d’accord, "
+            "sans faire examiner ni créer le dossier de destination : l’écriture signalera un dossier indisponible. "
+            "Préserve les fichiers sources et n’annonce l’écriture qu’après confirmation et réussite."
+        )
     tableur_demande = (
         not skill_id and "generate_document" in noms_offerts
         and (relance_tableur or demande_explicite_de_tableur(detection_source))
