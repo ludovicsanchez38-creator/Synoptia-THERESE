@@ -319,8 +319,8 @@ def _extract_pptx(file_path: Path) -> str:
 
     `python-pptx` est déjà une dépendance du projet (génération de documents) :
     accepter un .pptx à l'indexation sans jamais l'extraire n'avait donc aucune
-    raison technique. Les notes du présentateur sont incluses, elles portent
-    souvent l'essentiel du propos.
+    raison technique. Les zones de texte, les tableaux et les notes du
+    présentateur sont inclus.
     """
     from pptx import Presentation
 
@@ -328,11 +328,20 @@ def _extract_pptx(file_path: Path) -> str:
     morceaux: list[str] = []
 
     for numero, diapositive in enumerate(presentation.slides, start=1):
-        lignes = [
-            forme.text_frame.text.strip()
-            for forme in diapositive.shapes
-            if forme.has_text_frame and forme.text_frame.text.strip()
-        ]
+        lignes: list[str] = []
+        for forme in diapositive.shapes:
+            if forme.has_text_frame:
+                texte = forme.text_frame.text.strip()
+                if texte:
+                    lignes.append(texte)
+            elif forme.has_table:
+                for ligne in forme.table.rows:
+                    cellules: list[str] = []
+                    for cellule in ligne.cells:
+                        texte = "" if cellule.is_spanned else cellule.text.replace("\t", " ")
+                        cellules.append(" ".join(texte.splitlines()).strip())
+                    if any(cellules):
+                        lignes.append("\t".join(cellules))
         notes = ""
         if diapositive.has_notes_slide:
             notes = diapositive.notes_slide.notes_text_frame.text.strip()
