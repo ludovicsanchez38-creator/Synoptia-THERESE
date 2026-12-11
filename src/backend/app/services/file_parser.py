@@ -6,6 +6,7 @@ Extracts text content from various file types for indexing.
 
 import logging
 import mimetypes
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_LE
 from pathlib import Path
 from typing import BinaryIO, Generator
 
@@ -168,7 +169,14 @@ def extract_text(file_path: Path) -> str | None:
 
 
 def _extract_plain_text(file_path: Path) -> str:
-    """Lit le texte en UTF-8 ou dans un encodage courant des anciens fichiers."""
+    """Lit le texte Unicode et les anciens encodages occidentaux."""
+    with file_path.open("rb") as fichier:
+        debut = fichier.read(4)
+    # L'export « Texte Unicode » indique l'ordre des octets dans le BOM.
+    # Le BOM UTF-32 little-endian commence par les mêmes deux octets.
+    if debut != BOM_UTF32_LE and debut.startswith((BOM_UTF16_LE, BOM_UTF16_BE)):
+        return file_path.read_text(encoding="utf-16")
+
     for encoding in ("utf-8", "cp1252"):
         try:
             return file_path.read_text(encoding=encoding)
