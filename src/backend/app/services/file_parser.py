@@ -208,6 +208,15 @@ def _extract_plain_text(file_path: Path) -> str:
     return file_path.read_text(encoding="latin-1")
 
 
+def _ligne_de_tableur(cellules: Iterable[str]) -> str:
+    # Garder les retours à la ligne et les barres dans leur cellule,
+    # au lieu de les faire passer pour des séparateurs du tableau.
+    return " | ".join(
+        json.dumps(cellule, ensure_ascii=False) if re.search(r'[|"\r\n\t]', cellule) else cellule
+        for cellule in cellules
+    )
+
+
 def _extract_csv(file_path: Path) -> str:
     """Extract text from CSV files."""
     import csv
@@ -229,13 +238,7 @@ def _extract_csv(file_path: Path) -> str:
 
     lines = []
     for i, row in enumerate(reader):
-        # Garder les retours à la ligne et les barres dans leur cellule,
-        # au lieu de les faire passer pour des séparateurs du tableau.
-        cellules = [
-            json.dumps(cellule, ensure_ascii=False) if re.search(r'[|"\r\n\t]', cellule) else cellule
-            for cellule in row
-        ]
-        lines.append(" | ".join(cellules))
+        lines.append(_ligne_de_tableur(row))
         if i == 0:
             lines.append("-" * 40)
 
@@ -545,8 +548,7 @@ def _extract_xlsx(file_path: Path) -> str:
             if lignes_lues >= MAX_XLSX_LIGNES:
                 lignes_ignorees += 1
                 continue
-            cells = [_valeur_xlsx(cellule.value, cellule.number_format) for cellule in row]
-            output.append(" | ".join(cells))
+            output.append(_ligne_de_tableur(_valeur_xlsx(cellule.value, cellule.number_format) for cellule in row))
             lignes_lues += 1
     wb.close()
 
