@@ -36,6 +36,8 @@ _CONTROLES_HORS_XML = re.compile(
 )
 _TABLE_SEPARATOR = re.compile(r"^\|?[\s\-:|]+\|?\s*$")
 _HR_PATTERN = re.compile(r"^(-{3,}|\*{3,}|_{3,})\s*$")
+_LISTE_NUMEROTEE = re.compile(r"^(\d{1,9})\.\s+(.+)$")
+_DEBUT_BLOC = re.compile(r"^(?:#{1,6}\s|[>+*-]\s|\d{1,9}[.)]\s|```)")
 
 
 def nettoyer_controles_xml(texte: str) -> str:
@@ -145,8 +147,13 @@ def _render_blocks(
     """Machine à états ligne par ligne - aucune branche ne jette de contenu."""
     in_code = False
     table_buffer: list[str] = []
+    id_liste = None
 
-    for raw in markdown.split("\n"):
+    lignes = markdown.split("\n")
+    fin_tableau = 0
+    for position, raw in enumerate(lignes):
+        if position < fin_tableau:
+            continue
         line = raw.strip()
 
         if in_code:
@@ -159,16 +166,30 @@ def _render_blocks(
         if not line.startswith("|"):
             _flush_table(doc, table_buffer)
 
+        if not line:
+            continue
+
+        element_numerote = _LISTE_NUMEROTEE.match(line)
+        if element_numerote is None:
+            id_liste = None
+
         if line.startswith("```"):
             # Fence ouvrante : le contenu sera rendu préformaté. Si elle n'est
             # jamais refermée, TOUT le reste sort en préformaté (zéro perte).
             in_code = True
             continue
 
-        if not line:
-            continue
-
-        if line.startswith("|"):
+        if (
+            position + 1 < len(lignes)
+            and _ligne_de_tableau(line)
+            and _separe_entete(line, lignes[position + 1])
+        ):
+            _flush_table(doc, table_buffer)
+            fin_tableau = position + 2
+            while fin_tableau < len(lignes) and _ligne_de_tableau(lignes[fin_tableau].strip()):
+                fin_tableau += 1
+            _flush_table(doc, [ligne.strip() for ligne in lignes[position:fin_tableau]])
+        elif line.startswith("|"):
             table_buffer.append(line)
         elif line.startswith("#### "):
             doc.add_heading(texte_de_titre(line[5:]), level=4)
@@ -195,9 +216,14 @@ def _render_blocks(
         elif line.startswith("- ") or line.startswith("* "):
             para = doc.add_paragraph(style="List Bullet")
             _add_formatted_text(para, line[2:])
-        elif re.match(r"^\d+\.\s", line):
+        elif element_numerote is not None:
             para = doc.add_paragraph(style="List Number")
-            _add_formatted_text(para, re.sub(r"^\d+\.\s", "", line))
+            if id_liste is None:
+                id_liste = _nouvelle_liste_numerotee(doc, int(element_numerote[1]))
+            numerotation = para._p.get_or_add_pPr().get_or_add_numPr()
+            numerotation.get_or_add_ilvl().val = 0
+            numerotation.get_or_add_numId().val = id_liste
+            _add_formatted_text(para, element_numerote[2])
         else:
             para = doc.add_paragraph()
             _add_formatted_text(para, line)
@@ -205,12 +231,37 @@ def _render_blocks(
     _flush_table(doc, table_buffer)
 
 
+def _ligne_de_tableau(ligne: str) -> bool:
+    return ligne.startswith("|") or (
+        "|" in ligne and not _DEBUT_BLOC.match(ligne) and len(cellules_markdown(ligne)) > 1
+    )
+
+
+def _separe_entete(entete: str, ligne: str) -> bool:
+    cellules = cellules_markdown(ligne)
+    return len(cellules) == len(cellules_markdown(entete)) and all(
+        re.fullmatch(r":?-+:?", cellule) for cellule in cellules
+    )
+
+
+def _nouvelle_liste_numerotee(doc: DocumentObject, debut: int) -> int:
+    """Reprend la mise en forme du style Word avec un compteur par liste."""
+    numerotation = doc.part.numbering_part.element
+    style = doc.styles["List Number"].element
+    id_modele = int(style.xpath("./w:pPr/w:numPr/w:numId/@w:val")[0])
+    modele = numerotation.num_having_numId(id_modele)
+    liste = numerotation.add_num(modele.abstractNumId.val)
+    liste.add_lvlOverride(0).add_startOverride(debut)
+    return int(liste.numId)
+
+
 def _flush_table(doc: DocumentObject, buffer: list[str]) -> None:
-    """Rend un groupe de lignes `|...|` en vrai tableau Word.
+    """Rend un groupe de lignes Markdown en vrai tableau Word.
 
     Avec une ligne de séparation en 2e position, la 1re ligne est l'en-tête
-    (en gras). Sans elle (0.91, devis de Camille), un groupe d'au moins deux
-    lignes de deux cellules ou plus reste un tableau, sans en-tête. Une
+    (en gras), avec ou sans barres latérales. Sans elle (0.91, devis de
+    Camille), un groupe d'au moins deux lignes bordées, chacune de deux
+    cellules ou plus, reste un tableau sans en-tête. Une
     ligne isolée reste un paragraphe. Le gras, l'italique et le code des
     cellules sont interprétés partout, en-tête compris : les astérisques
     ne s'impriment plus (« **Total** », testeurs du 06/12).

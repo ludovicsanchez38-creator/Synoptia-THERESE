@@ -186,8 +186,19 @@ def _extract_csv(file_path: Path) -> str:
     import csv
     from io import StringIO
 
-    text = _extract_plain_text(file_path)
-    reader = csv.reader(StringIO(text))
+    text = _extract_plain_text(file_path).removeprefix("\ufeff")
+    separateur = "\t" if file_path.suffix.lower() == ".tsv" else ","
+    if separateur == ",":
+        # Si les lignes n’ont pas toutes leurs cellules, l’en-tête peut
+        # encore départager un export Excel français et un CSV à virgules.
+        echantillon = text[:8192].lstrip("\n")
+        for extrait in (echantillon, echantillon.partition("\n")[0]):
+            try:
+                separateur = csv.Sniffer().sniff(extrait, delimiters=",;\t").delimiter
+                break
+            except csv.Error:
+                continue
+    reader = csv.reader(StringIO(text), delimiter=separateur)
 
     # Convert to readable format
     lines = []

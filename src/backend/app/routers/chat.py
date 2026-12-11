@@ -726,16 +726,12 @@ async def _pieces_jointes_recentes(
     conversation_id: str | None,
     session: AsyncSession | None,
     deja_fournis: list[str],
-) -> list[str]:
-    """Les pièces jointes des derniers tours, à rejouer dans le contexte.
-
-    Un fichier absent du disque est ignoré sans bruit : il vit hors de THÉRÈSE
-    et peut avoir été déplacé ou supprimé entre deux messages.
-    """
+) -> tuple[list[str], list[str]]:
+    """Les pièces à relire et les noms de celles qui ne sont plus au même endroit."""
     if not conversation_id or session is None:
-        return []
+        return [], []
 
-    from pathlib import Path as _Path
+    from app.services.images_jointes import est_une_image
 
     try:
         resultat = await session.execute(
@@ -752,10 +748,11 @@ async def _pieces_jointes_recentes(
         messages = list(resultat.scalars().all())
     except Exception:
         logger.warning("Pièces jointes des tours précédents illisibles", exc_info=True)
-        return []
+        return [], []
 
     connus = set(deja_fournis)
     rejoues: list[str] = []
+    manquants: list[str] = []
     for message in messages:
         if not message.extra_data:
             continue
@@ -767,30 +764,40 @@ async def _pieces_jointes_recentes(
             chemin = piece.get("path")
             if not chemin or chemin in connus:
                 continue
-            if not _Path(chemin).is_file():
-                logger.info(
-                    "Pièce jointe %s introuvable sur le disque, non rejouée", chemin
-                )
-                connus.add(chemin)
-                continue
             connus.add(chemin)
+            try:
+                # Un chemin interdit ne donne lieu à aucun avis sur son existence.
+                disponible = validate_file_path(chemin).is_file()
+            except FileNotFoundError:
+                disponible = False
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if not disponible:
+                if len(manquants) < PLAFOND_PIECES_JOINTES_REJOUEES and not est_une_image(chemin):
+                    manquants.append(Path(chemin).name)
+                continue
             rejoues.append(chemin)
             if len(rejoues) >= PLAFOND_PIECES_JOINTES_REJOUEES:
-                return rejoues
-    return rejoues
+                return rejoues, manquants
+    return rejoues, manquants
 
 
 async def _pieces_jointes_autorisees(
     conversation_id: str | None, session: AsyncSession | None,
     deja_fournis: list[str], config: Any,
-) -> tuple[list[str], str]:
+) -> tuple[list[str], list[str], str]:
     """Le rappel automatique n'est jamais une nouvelle demande de document."""
     from app.services.memory_card_context import documents_autorises
 
-    pieces = await _pieces_jointes_recentes(conversation_id, session, deja_fournis)
-    if pieces and not documents_autorises(config, None):
-        return [], AVIS_HISTORIQUE
-    return pieces, ''
+    pieces, manquants = await _pieces_jointes_recentes(conversation_id, session, deja_fournis)
+    if (pieces or manquants) and not documents_autorises(config, None):
+        return [], [], AVIS_HISTORIQUE
+    erreurs = [
+        f"Je ne retrouve plus « {nom} » à son ancien emplacement. "
+        "Pour que je puisse le relire, ajoute-le de nouveau."
+        for nom in dict.fromkeys(manquants)
+    ]
+    return pieces, erreurs, ""
 
 
 def borner_bloc_fichiers(
@@ -2754,9 +2761,10 @@ async def send_message(
 
     # BUG-160 : même rappel que sur le chemin streaming. Pas de contexte
     # ici : le chemin non-stream n'a ni génération ni annulation.
-    anciennes_pieces, avis_pieces = ([], "") if dossier else await _pieces_jointes_autorisees(
+    anciennes_pieces, erreurs_pieces, avis_pieces = ([], [], "") if dossier else await _pieces_jointes_autorisees(
         conversation.id, session, list(request.file_paths or []), llm_service.config
     )
+    file_errors.extend(erreurs_pieces)
     if avis_pieces and not avis_historique:
         avis_reponse.append(avis_pieces)
     for fp in anciennes_pieces:
@@ -3684,9 +3692,10 @@ async def _do_stream_response(
     # vide sa liste après l'envoi, donc sans ce rappel la conversation perd le
     # document dès le message suivant et THÉRÈSE répond, à juste titre, qu'elle
     # n'a aucun moyen de le lire.
-    anciennes_pieces, avis_pieces = ([], "") if dossier else await _pieces_jointes_autorisees(
+    anciennes_pieces, erreurs_pieces, avis_pieces = ([], [], "") if dossier else await _pieces_jointes_autorisees(
         conversation_id, session, list(file_paths or []), llm_service.config
     )
+    file_errors.extend(erreurs_pieces)
     if avis_pieces and not avis_historique:
         avis_tour.append(avis_pieces)
     for fp in anciennes_pieces:

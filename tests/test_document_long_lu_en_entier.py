@@ -293,9 +293,10 @@ class TestLaPieceJointeSuitLaConversation:
             db_session.add(Message(conversation_id=conversation.id, role="user", content=f"Question {numero}"))
             await db_session.commit()
 
-        rejoues = await chat._pieces_jointes_recentes(conversation.id, db_session, deja_fournis=[])
+        rejoues, manquants = await chat._pieces_jointes_recentes(conversation.id, db_session, deja_fournis=[])
 
         assert str(fichier) in rejoues, "la pièce jointe disparaît au fil de la conversation"
+        assert not manquants
 
 
 # ---------------------------------------------------------------------------

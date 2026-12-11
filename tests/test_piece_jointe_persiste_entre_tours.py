@@ -81,7 +81,7 @@ class TestUnePieceJointeAppartientALaConversation:
         db_session.add(premier)
         await db_session.commit()
 
-        rejoues = await chat_router._pieces_jointes_recentes(
+        rejoues, manquants = await chat_router._pieces_jointes_recentes(
             conversation.id, db_session, deja_fournis=[]
         )
 
@@ -89,6 +89,7 @@ class TestUnePieceJointeAppartientALaConversation:
             "le fichier joint au tour précédent a disparu du contexte : "
             "THÉRÈSE répondra qu'elle n'a aucun moyen de le lire"
         )
+        assert not manquants
 
     @pytest.mark.asyncio
     async def test_un_fichier_deja_fourni_n_est_pas_rejoue_deux_fois(
@@ -116,11 +117,12 @@ class TestUnePieceJointeAppartientALaConversation:
         )
         await db_session.commit()
 
-        rejoues = await chat_router._pieces_jointes_recentes(
+        rejoues, manquants = await chat_router._pieces_jointes_recentes(
             conversation.id, db_session, deja_fournis=[str(fichier)]
         )
 
         assert rejoues == []
+        assert not manquants
 
     @pytest.mark.asyncio
     async def test_un_fichier_disparu_du_disque_ne_fait_pas_echouer_le_tour(
@@ -149,11 +151,12 @@ class TestUnePieceJointeAppartientALaConversation:
         )
         await db_session.commit()
 
-        rejoues = await chat_router._pieces_jointes_recentes(
+        rejoues, manquants = await chat_router._pieces_jointes_recentes(
             conversation.id, db_session, deja_fournis=[]
         )
 
         assert rejoues == []
+        assert manquants == ["envole.txt"]
 
 
 class TestLeModeleSaitCeQuIlARecu:

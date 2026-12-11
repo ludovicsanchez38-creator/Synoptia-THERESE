@@ -116,3 +116,73 @@ async def test_piece_ancienne_ecartee_question_ordinaire(
         assert "Réponse au message" in body
         if demande != "accord_maintenu":
             assert _avis_historique_lu(body)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["reponse-complete", "flux-chat"])
+async def test_une_piece_deplacee_est_signalee_et_redevient_lisible(
+    client, monkeypatch, tmp_path, stream,
+):
+    from app.routers import chat
+    from app.services import indexation
+
+    for finalite in ("llm", "documents"):
+        enregistrer_accord(finalite, "openai", True, "3", [])
+    with get_sync_session() as session:
+        session.merge(Preference(key="auto_extract_entities", value="false"))
+        session.commit()
+    monkeypatch.setattr(indexation, "index_payload", AsyncMock())
+    document = tmp_path / "Inventaire du stand.txt"
+    document.write_text(EXTRAIT, encoding="utf-8")
+    envois = []
+
+    async def transport(requete):
+        envois.append(requete.content.decode())
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text=texte_sse("Réponse au message"),
+        )
+
+    async def envoyer(message, **champs):
+        reponse = await client.post("/api/chat/send", json={
+            "message": message, "stream": stream, "include_memory": False,
+            "disable_tools": True, **champs,
+        })
+        assert reponse.status_code == 200, reponse.text
+        if not stream:
+            donnees = reponse.json()
+            return donnees["conversation_id"], donnees.get("avis") or []
+        evenements = [
+            json.loads(ligne[6:]) for ligne in reponse.text.splitlines()
+            if ligne.startswith("data: ") and ligne != "data: [DONE]"
+        ]
+        assert not any(e["type"] == "error" for e in evenements), evenements
+        return (
+            next(e["conversation_id"] for e in evenements if e["type"] == "done"),
+            [e["content"] for e in evenements if e["type"] == "notice"],
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+        service = LLMService(LLMConfig(LLMProvider.OPENAI, "gpt-4o", api_key="factice"))
+        service._provider = OpenAIProvider(service.config, http)
+        monkeypatch.setattr(chat, "get_llm_service", lambda: service)
+
+        conversation, avis = await envoyer("Lis cet inventaire.", file_paths=[str(document)])
+        assert EXTRAIT in envois[-1]
+        assert not avis
+
+        deplace = document.rename(tmp_path / "Inventaire déplacé.txt")
+        _, avis = await envoyer("Relis cet inventaire.", conversation_id=conversation)
+        assert EXTRAIT not in envois[-1]
+        assert len(avis) == 1, avis
+        assert document.name in avis[0] and "ajoute-le de nouveau" in avis[0]
+        assert document.name in envois[-1] and "Pièces jointes non transmises" in envois[-1]
+        assert str(tmp_path) not in avis[0] and str(tmp_path) not in envois[-1]
+        with get_sync_session() as session:
+            dernier = session.exec(select(Message).where(
+                Message.conversation_id == conversation, Message.role == "assistant",
+            ).order_by(Message.created_at.desc())).first()
+            assert json.loads(dernier.extra_data)["avis"] == avis
+
+        deplace.rename(document)
+        _, avis = await envoyer("Relis encore cet inventaire.", conversation_id=conversation)
+        assert EXTRAIT in envois[-1]
+        assert not avis
