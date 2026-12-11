@@ -19,7 +19,7 @@
 
 import { expect, test } from '@playwright/test';
 
-import { BACKEND_URL } from './helpers/backend';
+import { BACKEND_URL, lireJetonPriveBackend } from './helpers/backend';
 import { fermerLaSurface, ouvrirLApplication, ouvrirLaSurface } from './helpers/surfaces';
 
 /** Le tiroir des conversations, ouvert. */
@@ -65,10 +65,29 @@ test.describe('Parcours 06 - Navigation', () => {
     await expect(recherche).toHaveValue('recherche test');
   });
 
-  test('US-018.HP : « Nouvelle conversation » mène au composeur', async ({ page }) => {
-    const tiroir = await ouvrirLeTiroir(page);
-    await tiroir.getByRole('button', { name: /nouvelle conversation/i }).click();
+  test('US-018.HP : « Nouvelle conversation » mène au composeur', async ({ page, request }, infos) => {
+    // Un fil homonyme doit être visible dans l’historique avant de cliquer.
+    const id = `navigation-nouvelle-conversation-${infos.project.name}`;
+    const reprise = await request.post(`${BACKEND_URL}/api/chat/cache-migration`, {
+      headers: { 'X-Therese-Token': await lireJetonPriveBackend() },
+      data: {
+        conversations: [{
+          id,
+          title: 'Nouvelle conversation',
+          messages: [{ id: `${id}-message`, role: 'user', content: 'Préparer la réunion.' }],
+        }],
+      },
+    });
+    await expect(reprise).toBeOK();
+    await page.reload();
 
+    const tiroir = await ouvrirLeTiroir(page);
+    const menuDuFil = tiroir.getByTestId('prototype-conversation-list')
+      .locator(`[aria-controls="conversation-menu-${id}"]`);
+    await expect(menuDuFil).toHaveAccessibleName('Actions pour Nouvelle conversation');
+    await tiroir.getByRole('button', { name: 'Nouvelle conversation', exact: true }).click();
+
+    await expect(tiroir).toBeHidden();
     await expect(page.getByTestId('chat-message-input')).toBeVisible({ timeout: 10000 });
   });
 

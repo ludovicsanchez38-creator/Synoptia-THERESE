@@ -728,7 +728,15 @@ class OpenAIProvider(BaseProvider):
             # relayé à l'écran - le détail vit dans le log ci-dessus. La forme
             # dit la CLASSE d'erreur : une panne de transport ouvre le circuit
             # (_is_provider_outage matche « réseau »), un bug local jamais.
-            if isinstance(e, httpx.TransportError):
+            if isinstance(e, httpx.ReadTimeout):
+                yield StreamEvent(
+                    type="error",
+                    content=(
+                        "Le service d’IA n’a pas répondu dans le délai réseau prévu. "
+                        "Réessaie dans un instant."
+                    ),
+                )
+            elif isinstance(e, httpx.TransportError):
                 yield StreamEvent(
                     type="error",
                     content=f"Erreur réseau vers le service d'IA ({type(e).__name__})",
