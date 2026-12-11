@@ -1153,8 +1153,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 ]
                 libelle = titres[colonne]
                 delai_dans_entete = bool(_ECHEANCE_30_JOURS.fullmatch(libelle))
-                delai_dans_demande = echeance_30_jours and libelle.strip().casefold() in {
-                    "échéance", "échéance de paiement",
+                delai_dans_demande = echeance_30_jours and libelle.replace("’", "'") in {
+                    "échéance", "échéance de paiement", "date d'échéance",
                 }
                 if delai_dans_entete or delai_dans_demande:
                     for cellule in cellules:

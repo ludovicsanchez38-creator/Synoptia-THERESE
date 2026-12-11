@@ -604,3 +604,41 @@ async def test_facturation_totalise_les_ttc_et_non_les_echeances(tmp_path):
 def test_facturation_ne_deplace_pas_un_total_non_corrobore(contenu):
     lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[4][4] == "=SUM(F4:F5)"
+
+
+FACTURATION_DATE_ECHEANCE = """
+Date | Mission | Montant HT | TVA (20%) | Montant TTC | Échéance (en jours) | Date d'échéance
+--- | --- | --- | --- | --- | --- | ---
+02/12/2026 | Mission A | 950 | =C2*0.20 | =C2*1.20 | 30 | =EDATE(A2,1)
+04/12/2026 | Mission B | 1900 | =C3*0.20 | =C3*1.20 | 30 | =EDATE(A3,1)
+--- | TOTAL | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) | | |
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("titre", ["Date d'échéance", "Date d’échéance"])
+async def test_facturation_date_echeance_applique_les_trente_jours_demandes(tmp_path, titre):
+    arguments = _carte_de_facturation(FACTURATION_DATE_ECHEANCE.replace("Date d'échéance", titre))
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[6] for ligne in lignes[2:4]] == ["=A4+30", "=A5+30"]
+    assert not list(tmp_path.iterdir())
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        for i in (4, 5):
+            assert classeur.active[f"F{i}"].value == 30
+            assert not is_date_format(classeur.active[f"F{i}"].number_format)
+            assert classeur.active[f"G{i}"].value == lignes[i - 2][6]
+            assert is_date_format(classeur.active[f"G{i}"].number_format)
+    finally:
+        classeur.close()
+
+
+def test_facturation_date_echeance_conserve_le_mois_demande():
+    contenu = FACTURATION_DATE_ECHEANCE.replace("Échéance (en jours) | ", "").replace("30 | ", "")
+    contenu = contenu.replace("--- | --- | --- | --- | --- | --- | ---", "--- | --- | --- | --- | --- | ---")
+    arguments = _carte_de_facturation(contenu, DEMANDE.replace("30 jours", "un mois"))
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[5] for ligne in lignes[2:4]] == ["=EDATE(A4,1)", "=EDATE(A5,1)"]
