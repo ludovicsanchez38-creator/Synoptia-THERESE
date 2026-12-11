@@ -87,8 +87,10 @@ describe('Pont Odoo depuis le Pipeline', () => {
     document.body.removeAttribute('tabindex');
     expect(document.body).toHaveFocus();
 
-    await panneau.findByRole('button', { name: /Pompes Exemple/ });
-    expect(rechercher).toHaveFocus();
+    await waitFor(() => {
+      expect(panneau.getByRole('button', { name: /Pompes Exemple/ })).toBeVisible();
+      expect(rechercher).toHaveFocus();
+    });
   });
 
   it('laisse le focus à l’endroit choisi pendant la recherche', async () => {
