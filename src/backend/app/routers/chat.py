@@ -4431,7 +4431,12 @@ async def _do_stream_response(
     if outils_relance:
         logger.info("Annonce de carte sans appel d'outil : une relance")
         consigne_sauvee = context.system_prompt
+        # La relecture des fiches reconstruit le système à partir de cette
+        # base. La consigne ne vaut que pour la relance, jamais pour la suite.
+        base_sauvee = context.memory_base_system
         context.system_prompt = (consigne_sauvee or "") + _RELANCE_ANNONCE_SANS_OUTIL
+        if base_sauvee is not None:
+            context.memory_base_system = base_sauvee + _RELANCE_ANNONCE_SANS_OUTIL
         texte_relance, appels_relance, brut_relance = "", [], None
         try:
             async for event in llm_service.stream_response_with_tools(context, outils_relance):
@@ -4448,6 +4453,7 @@ async def _do_stream_response(
             appels_relance = []
         finally:
             context.system_prompt = consigne_sauvee
+            context.memory_base_system = base_sauvee
         if tableur_demande:
             texte_relance = filtre_notes.pousser(texte_relance) + filtre_notes.vider()
         # Fil 3 (Bruno) : le séparateur se pose devant le premier morceau de la
