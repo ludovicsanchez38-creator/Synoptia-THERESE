@@ -42,7 +42,7 @@ from app.services.chat_actions import (
     parse_action_message,
 )
 from app.services.civilite_contact import ranger_civilite
-from app.services.cloisonnement import souvenirs_globaux_visibles
+from app.services.cloisonnement import cloison_contacts, souvenirs_globaux_visibles
 from app.services.contexte_execution import ContexteExecution
 from app.services.entity_extractor import (
     get_entity_extractor,
@@ -5522,7 +5522,29 @@ async def _executer_outils_et_continuer(
                     and isinstance(pending_arguments.get("contact_id"), str)):
                 # 0.91 (lot phrases, Hélène) : la carte montrait l'identifiant
                 # du client. Le nom, lu dans le carnet local, ne sert qu'à l'écran.
-                contact_carte = await session.get(Contact, pending_arguments["contact_id"])
+                identifiant_contact = pending_arguments["contact_id"]
+                if tc.name == "create_task":
+                    perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
+                    requete = cloison_contacts(
+                        select(Contact).where(Contact.id == identifiant_contact),
+                        perimetre or "global", perimetre_id, conversation_id,
+                    )
+                    contact_carte = (await session.execute(requete)).scalar_one_or_none()
+                    if contact_carte is None:
+                        refus_contact = "Le contact de cette tâche est introuvable. Aucune carte n’a été préparée. "
+                        if "read_contact" in noms_offerts:
+                            refus_contact += (
+                                "Recherche le contact demandé par son nom avec read_contact, puis rappelle "
+                                "create_task avec le champ contact_id de la fiche. Si plusieurs fiches correspondent, "
+                                "demande laquelle choisir. Ne propose pas la tâche sans le lien demandé."
+                            )
+                        else:
+                            refus_contact += "Demande à l’utilisateur de préciser le contact."
+                        tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_contact, is_error=True))
+                        exec_records.append((tc.name, refus_contact, True))
+                        continue
+                else:
+                    contact_carte = await session.get(Contact, identifiant_contact)
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
             if tc.name == "generate_document":
