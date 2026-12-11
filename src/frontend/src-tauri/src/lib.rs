@@ -612,10 +612,29 @@ pub fn run() {
                 if !has_saved_state {
                     if let Ok(Some(monitor)) = window.current_monitor() {
                         let scale = monitor.scale_factor();
+                        #[cfg(target_os = "linux")]
+                        let zone = monitor.work_area();
+                        #[cfg(target_os = "linux")]
+                        let screen = zone.size.to_logical::<f64>(scale);
+                        #[cfg(not(target_os = "linux"))]
                         let screen = monitor.size().to_logical::<f64>(scale);
                         let width = (screen.width * 0.86).clamp(900.0, 1480.0).min(screen.width);
                         let height = (screen.height * 0.88).clamp(660.0, 1040.0).min(screen.height);
-                        let _ = window.set_size(tauri::LogicalSize::new(width, height));
+                        let taille = tauri::LogicalSize::new(width, height);
+                        let _ = window.set_size(taille);
+                        #[cfg(target_os = "linux")]
+                        {
+                            // GTK actualise la taille après la requête.
+                            // Calculer le centre à partir de la taille demandée.
+                            let taille_physique = taille.to_physical::<u32>(scale);
+                            let decalage_x = zone.size.width.saturating_sub(taille_physique.width) / 2;
+                            let decalage_y = zone.size.height.saturating_sub(taille_physique.height) / 2;
+                            let _ = window.set_position(tauri::PhysicalPosition::new(
+                                zone.position.x.saturating_add(decalage_x as i32),
+                                zone.position.y.saturating_add(decalage_y as i32),
+                            ));
+                        }
+                        #[cfg(not(target_os = "linux"))]
                         let _ = window.center();
                     }
                 }
