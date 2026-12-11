@@ -66,6 +66,52 @@ FACTURATION_PRIX_UNITAIRE = """
 - TVA : 20 %
 - Échéance : 30 jours après la facturation (du 4 décembre 2026)
 """
+FACTURATION_SEPARATEURS_MIXTES = (
+    "Référence\t|\tDescription\t|\tDate\t|\tHT\t|\tTVA 20%\t|\tTTC\t|\tÉchéance\n"
+    "---\t---\t---\t---\t---\t---\t---\t---\n"
+    "MISS-A\t|\tMission A - Décembre 2026\t|\t02/12/2026\t|=C2\t|=C2*0.20\t|=C2+C3\t|=B2+30\n"
+    "MISS-B\t|\tMission B - Décembre 2026\t|\t04/12/2026\t|=C3\t|=C3*0.20\t|=C3+C4\t|=B3+30\n"
+    "---\t---\t---\t---\t---\t---\t---\t---\n"
+    "\t|\tTOTAL\t|\t\t|=SUM(C2:C3)\t|=SUM(D2:D3)\t|=SUM(E2:E3)\t|\t"
+)
+
+
+@pytest.mark.asyncio
+async def test_facturation_excel_garde_les_colonnes_avec_separateurs_mixtes(tmp_path):
+    skill = XlsxSkill(tmp_path)
+    dates, montants, taux = faits_de_facturation_demandes(DEMANDE)
+    params = SkillParams(
+        title="Facturation - Missions décembre 2026",
+        content=FACTURATION_SEPARATEURS_MIXTES,
+        metadata={
+            "_dates_facturation": dates,
+            "_montants_ht_facturation": montants,
+            "_taux_tva_facturation": taux,
+            "_echeance_30_jours": True,
+        },
+    )
+    apercu = skill.construire_classeur(params)
+    try:
+        assert [cellule.value for cellule in apercu.active[3]] == [
+            "Référence", "Description", "Date", "HT", "TVA 20%", "TTC", "Échéance",
+        ]
+        assert not list(tmp_path.iterdir())
+        resultat = await skill.execute(params)
+        classeur = load_workbook(resultat.file_path)
+        try:
+            feuille = classeur.active
+            assert feuille["A6"].value is None
+            assert feuille["B6"].value == "TOTAL"
+            assert feuille["G6"].value is None
+            assert [feuille[adresse].value for adresse in ("G4", "G5")] == ["=C4+30", "=C5+30"]
+            valeurs = valeurs_des_formules(classeur)
+            assert valeurs["Données", 4, 6] == 1140
+            assert valeurs["Données", 5, 6] == 2280
+            assert valeurs["Données", 6, 6] == 3420
+        finally:
+            classeur.close()
+    finally:
+        apercu.close()
 
 
 def _facturation_avec_prix_unitaire(demande=DEMANDE):
