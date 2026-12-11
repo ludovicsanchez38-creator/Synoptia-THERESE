@@ -1453,6 +1453,32 @@ def _libelle_avec_date_de_facturation(texte: Any, dates: dict[str, str]) -> str:
     return libelle
 
 
+def _reconnaitre_missions_abregees(
+    ws: Any, entete: int, lignes: list[int], dates: dict[str, str], montants: dict[str, int | float],
+) -> dict[int, str]:
+    """Dans la colonne Mission, A peut désigner Mission A si les dates confirment chaque libellé."""
+    titres = {c.column: _libelle_de_facturation(c.value) for c in ws[entete]}
+    missions = [c for c, titre in titres.items() if titre == "mission"]
+    sources = _colonnes_date_de_facturation(titres)
+    if len(missions) != 1 or len(sources) != 1 or dates.keys() != montants.keys():
+        return {}
+    noms = {}
+    for ligne in lignes:
+        if _ligne_de_total(ws, ligne):
+            continue
+        nom = _libelle_de_facturation(ws.cell(ligne, missions[0]).value)
+        date = ws.cell(ligne, sources[0]).value
+        if not nom or not _est_date(date):
+            return {}
+        mission = f"mission {nom}"
+        if dates.get(mission) != date.isoformat()[:10]:
+            return {}
+        noms[ligne] = mission
+    if len(noms) != len(dates) or set(noms.values()) != dates.keys():
+        return {}
+    return noms
+
+
 def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], metadata: dict[str, Any]) -> None:
     """Rétablit les montants saisis dans les blocs de facturation mal référencés."""
     montants = metadata.get("_montants_ht_facturation")
@@ -1475,13 +1501,18 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
             cellule.column for cellule in ws[entete]
             if (montant := libelle_montant_facture(cellule.value)) and montant[1].casefold() == "ht"
         ]
-        if len(colonnes_libelle) != 1 or len(colonnes_ht) != 1:
+        missions = _reconnaitre_missions_abregees(ws, entete, lignes, dates, montants)
+        if len(colonnes_ht) != 1 or (not missions and len(colonnes_libelle) != 1):
             if taux_saisi is not None and delai_saisi:
                 _recaler_facturation_par_colonne(ws, entete, lignes, dates, montants, taux_saisi)
             continue
-        libelles = [
-            _libelle_avec_date_de_facturation(ws.cell(ligne, colonnes_libelle[0]).value, dates) for ligne in lignes
-        ]
+        if missions:
+            libelles = [missions.get(ligne, "") for ligne in lignes]
+        else:
+            libelles = [
+                _libelle_avec_date_de_facturation(ws.cell(ligne, colonnes_libelle[0]).value, dates)
+                for ligne in lignes
+            ]
         nombres = Counter(libelles)
         lignes_saisies = {
             ligne: (montants[libelle], dates.get(libelle))

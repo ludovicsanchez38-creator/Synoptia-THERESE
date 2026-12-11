@@ -523,3 +523,43 @@ def test_facturation_garde_les_valeurs_si_le_calcul_est_ambigu(demande, contenu)
     lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[1][3] == "TVA (20 %) [=D2*0.2]"
     assert lignes[2][3] == "190,00 €"
+
+
+FACTURATION_MISSIONS_ABREGEES = """
+| Mission | Date | Description | Montant HT | TVA (20%) | Montant TTC | Échéance |
+| --- | --- | --- | --- | --- | --- | --- |
+| A | 02/12/2026 | Prestation Services | =D2 | =D2*0.20 | =D2+E2 | =EDATE(C2,30) |
+| B | 04/12/2026 | Prestation Services | =D3 | =D3*0.20 | =D3+E3 | =EDATE(C3,30) |
+| Total | - | - | =SUM(D2:D3) | =SUM(E2:E3) | =SUM(F2:F3) | - |
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_identifie_la_mission_abregee_malgre_la_description(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_MISSIONS_ABREGEES)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[3] for ligne in lignes[2:4]] == ["950,00 €", "1\u202f900,00 €"]
+    assert not list(tmp_path.iterdir())
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        for i, montant in ((4, 950), (5, 1900)):
+            assert classeur.active[f"C{i}"].value == "Prestation Services"
+            assert classeur.active[f"D{i}"].value == montant
+            assert classeur.active[f"G{i}"].value == f"=B{i}+30"
+        assert valeurs_des_formules(classeur)["Données", 6, 6] == 3420
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    FACTURATION_MISSIONS_ABREGEES.replace("04/12/2026", "03/12/2026"),
+    FACTURATION_MISSIONS_ABREGEES.replace("| B |", "| A |"),
+    FACTURATION_MISSIONS_ABREGEES.replace("| B |", "| C |"),
+    FACTURATION_MISSIONS_ABREGEES.replace("| Mission |", "| Référence |"),
+])
+def test_facturation_ne_devine_pas_la_mission_abregee(contenu):
+    lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[3] for ligne in lignes[2:4]] == ["=D4", "=D5"]
