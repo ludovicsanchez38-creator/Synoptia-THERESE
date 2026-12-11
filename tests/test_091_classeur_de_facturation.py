@@ -563,3 +563,44 @@ async def test_facturation_identifie_la_mission_abregee_malgre_la_description(tm
 def test_facturation_ne_devine_pas_la_mission_abregee(contenu):
     lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert [ligne[3] for ligne in lignes[2:4]] == ["=D4", "=D5"]
+
+
+FACTURATION_ECHEANCES_ADDITIONNEES = """
+Date | Mission | Montant HT | TVA (20%) | Total TTC | Échéance
+--- | --- | --- | --- | --- | ---
+02/12/2026 | Mission A | 950 | =C2*0.20 | =C2+E2 | =EDATE(A2,1)
+04/12/2026 | Mission B | 1 900 | =C3*0.20 | =C3+E3 | =EDATE(A3,1)
+--- | **TOTAL** | **2 850** | **=SUM(D2:D3)** | **=SUM(F2:F3)** | ---
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_totalise_les_ttc_et_non_les_echeances(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_ECHEANCES_ADDITIONNEES)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[4][1:6] == ["TOTAL", "=SUM(C4:C5)", "=SUM(D4:D5)", "=SUM(E4:E5)", "---"]
+    assert not list(tmp_path.iterdir())
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        assert [c.value for c in classeur.active[6][1:6]] == lignes[4][1:6]
+        assert [classeur.active[f"F{i}"].value for i in (4, 5)] == ["=A4+30", "=A5+30"]
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+        classeur.active["C5"] = 2000
+        valeurs = valeurs_des_formules(classeur)
+        assert [valeurs["Données", 6, c] for c in (3, 4, 5)] == [2950, 590, 3540]
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    FACTURATION_ECHEANCES_ADDITIONNEES.replace("2 850", "2 500"),
+    FACTURATION_ECHEANCES_ADDITIONNEES.replace("**TOTAL**", "Autre montant"),
+    FACTURATION_ECHEANCES_ADDITIONNEES.replace("Échéance", "Montant remisé"),
+    FACTURATION_ECHEANCES_ADDITIONNEES.replace("=SUM(D2:D3)", "570"),
+])
+def test_facturation_ne_deplace_pas_un_total_non_corrobore(contenu):
+    lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[4][4] == "=SUM(F4:F5)"

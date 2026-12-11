@@ -2239,7 +2239,7 @@ def _recaler_total_ttc_sur_deux_lignes(ws: Any, lignes: list[int], tva: int, ttc
 
 
 def _recaler_total_ttc_decale(ws: Any, entete: int, lignes: list[int], ht: int, tva: int, ttc: int) -> None:
-    """Recale la dernière ligne quand le TTC additionne la colonne de TVA voisine."""
+    """Recale la dernière ligne quand le TTC additionne la TVA ou les dates voisines."""
     if len(lignes) < 3 or lignes != list(range(entete + 1, lignes[-1] + 1)):
         return
     *postes, total = lignes
@@ -2258,6 +2258,23 @@ def _recaler_total_ttc_decale(ws: Any, entete: int, lignes: list[int], ht: int, 
         for c in ws[total]
         if c.value is not None and str(c.value).strip() not in {"", "-", "–"}
     }
+    # Le TTC peut additionner les dates de la colonne suivante. La ligne
+    # de total et les deux autres montants doivent confirmer la plage.
+    echeance = ttc + 1
+    if ttc < ws.max_column and cellules.get(ttc) == somme(echeance):
+        libelles = [c.column for c in ws[entete] if _libelle_de_facturation(c.value) in ENTETES_LIBELLE_FACTURE]
+        total_ht = ws.cell(total, ht).value
+        if (
+            len(libelles) == 1 and cellules.get(libelles[0]) in {"TOTAL", "TOTAL TTC"}
+            and _libelle_de_facturation(ws.cell(entete, echeance).value) == "échéance"
+            and cellules.get(echeance, "").strip("-") == ""
+            and _est_nombre(total_ht)
+            and Decimal(str(total_ht)) == sum(Decimal(str(ws.cell(ligne, ht).value)) for ligne in postes)
+            and cellules.get(tva) == somme(tva)
+        ):
+            ws.cell(total, ht).value = somme(ht)
+            ws.cell(total, ttc).value = somme(ttc)
+        return
     if cellules.get(ttc) != somme(tva):
         return
     if len(cellules) == 1:
