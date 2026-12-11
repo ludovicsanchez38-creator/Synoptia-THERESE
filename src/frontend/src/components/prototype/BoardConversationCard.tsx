@@ -620,11 +620,13 @@ function BoardRunView({
   run,
   advisors,
   onCancel,
+  onHide,
   onReset,
 }: {
   run: BoardRunState;
   advisors: AdvisorInfo[];
   onCancel: () => void;
+  onHide?: () => void;
   onReset: () => void;
 }) {
   const completed = Object.values(run.advisors).filter((advisor) => advisor.isComplete).length;
@@ -707,7 +709,7 @@ function BoardRunView({
             Les appels en cours seront interrompus. Tu peux aussi masquer ce panneau et laisser le Board continuer en arrière-plan.
           </p>
           <div className="mt-3 flex justify-end gap-2">
-            <Button variant="secondary" size="md" onClick={() => setCancelConfirmationOpen(false)}>
+            <Button variant="secondary" size="md" onClick={() => { setCancelConfirmationOpen(false); onHide?.(); }}>
               Continuer en arrière-plan
             </Button>
             <Button
@@ -1177,6 +1179,7 @@ export function BoardWorkspaceCanvas({
   onRetryDecision,
   onStart,
   onCancel,
+  onHide,
   onReset,
   onOpenClassic,
   onOpenDecision,
@@ -1190,6 +1193,7 @@ export function BoardWorkspaceCanvas({
   onRetryDecision: () => void;
   onStart: (request: BoardRequest) => Promise<void>;
   onCancel: () => void;
+  onHide?: () => void;
   onReset: () => void;
   onOpenClassic?: () => void;
   /** Q6 : l'écran Décision unique porte aussi l'historique (sous le formulaire). */
@@ -1239,7 +1243,7 @@ export function BoardWorkspaceCanvas({
             action={<Button variant="secondary" size="md" onClick={onRetry}>Réessayer</Button>}
           />
         ) : showRun ? (
-          <BoardRunView run={run} advisors={advisors} onCancel={onCancel} onReset={onReset} />
+          <BoardRunView run={run} advisors={advisors} onCancel={onCancel} onHide={onHide} onReset={onReset} />
         ) : target === 'new-board' || target === 'current' ? (
           <div className="space-y-6">
             <NewBoardForm advisors={advisors} run={run} onStart={onStart} />
