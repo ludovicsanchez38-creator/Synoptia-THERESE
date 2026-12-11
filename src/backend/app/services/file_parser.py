@@ -150,7 +150,7 @@ def extract_text(file_path: Path) -> str | None:
         # C'était la quatorzième extension illisible, celle que l'inventaire
         # avait manquée.
         if ext == ".docx":
-            return _extract_docx(file_path)
+            return _extract_docx(file_path, inclure_entetes_et_pieds=True)
 
         # Excel spreadsheets
         if ext == ".xlsx":
@@ -256,8 +256,8 @@ def _extract_pdf(file_path: Path) -> str:
     return result
 
 
-def _extract_docx(file_path: Path | BinaryIO) -> str:
-    """Extract text from Word documents using python-docx."""
+def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool = False) -> str:
+    """Extrait le corps du Word et, pour la lecture de fichiers, ses en-têtes et pieds."""
     try:
         from docx import Document
     except ImportError:
@@ -265,8 +265,10 @@ def _extract_docx(file_path: Path | BinaryIO) -> str:
         return "[DOCX extraction unavailable - install python-docx]"
 
     doc = Document(str(file_path) if isinstance(file_path, Path) else file_path)
+    from docx.enum.section import WD_HEADER_FOOTER
     from docx.oxml.ns import qn
     from docx.oxml.xmlchemy import BaseOxmlElement
+    from docx.parts.hdrftr import FooterPart, HeaderPart
     from docx.table import Table, _Cell
     from docx.text.paragraph import Paragraph
     from docx.types import ProvidesStoryPart
@@ -319,7 +321,39 @@ def _extract_docx(file_path: Path | BinaryIO) -> str:
                     avis_emis = True
         return "\n\n".join(morceaux)
 
-    return extraire_blocs(doc.element.body, doc)
+    corps = extraire_blocs(doc.element.body, doc)
+    if not inclure_entetes_et_pieds:
+        return corps
+
+    blocs = [corps] if corps else []
+    parties_lues: set[str] = set()
+    references_heritees: dict[tuple[str, WD_HEADER_FOOTER], str] = {}
+    pages_paires = doc.settings.odd_and_even_pages_header_footer
+    for numero, section in enumerate(doc.element.sectPr_lst, start=1):
+        variantes = (
+            (WD_HEADER_FOOTER.PRIMARY, "", True),
+            (WD_HEADER_FOOTER.FIRST_PAGE, " de première page", section.titlePg_val),
+            (WD_HEADER_FOOTER.EVEN_PAGE, " de page paire", pages_paires),
+        )
+        for variante, suffixe, active in variantes:
+            references = (
+                ("En-tête", section.get_headerReference(variante)),
+                ("Pied de page", section.get_footerReference(variante)),
+            )
+            for libelle, reference in references:
+                cle = (libelle, variante)
+                # Une définition inactive peut être réutilisée par une section suivante.
+                if reference is not None:
+                    references_heritees[cle] = reference.rId
+                relation = references_heritees.get(cle)
+                if not active or relation is None or relation in parties_lues:
+                    continue
+                partie = doc.part.related_parts.get(relation)
+                if isinstance(partie, (HeaderPart, FooterPart)):
+                    parties_lues.add(relation)
+                    if texte := extraire_blocs(partie.element, partie):
+                        blocs.append(f"[{libelle}{suffixe}, section {numero}]\n{texte}")
+    return "\n\n".join(blocs)
 
 
 def _extract_pptx(file_path: Path) -> str:
