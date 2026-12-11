@@ -11,6 +11,7 @@ import logging
 import re
 from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -879,7 +880,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
             lignes = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
-            _recaler_ttc_circulaires(ws, entete, lignes)
+            _recaler_formules_de_facturation(ws, entete, lignes)
             if len(lignes) < 2:
                 continue
             # Relations lues sur les chiffres du modèle, avant toute écriture :
@@ -1475,6 +1476,7 @@ _FORMATS_NEUTRES = {"General", "#,##0", "#,##0.00"}
 _TAUX_DE_TVA = (0.2, 0.1, 0.055, 0.021, 1.2, 1.1, 1.055, 1.021)
 _REF = r"\$?[A-Z]{1,3}\$?\d+"
 _ADDITION_DE_CELLULES = re.compile(rf"^=\s*({_REF})\s*\+\s*({_REF})\s*$", re.IGNORECASE)
+_PRODUIT_DE_TVA = re.compile(rf"^=\s*({_REF})\s*\*\s*(\d+(?:\.\d+)?)(%?)\s*$", re.IGNORECASE)
 # Le repli corrige les mois calendaires et les références simples décalées.
 _ECHEANCE_30_JOURS = re.compile(
     r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+jours\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
@@ -1746,8 +1748,8 @@ def _entete_monetaire(entete: Any) -> bool:
     ))
 
 
-def _recaler_ttc_circulaires(ws: Any, entete: int | None, lignes: list[int]) -> None:
-    """Un TTC qui additionne le HT et lui-même reprend la TVA de la ligne."""
+def _recaler_formules_de_facturation(ws: Any, entete: int | None, lignes: list[int]) -> None:
+    """Recale des calculs de TVA et de TTC quand les colonnes sont identifiables."""
     if entete is None:
         return
     colonnes: dict[str, list[int]] = {}
@@ -1760,6 +1762,13 @@ def _recaler_ttc_circulaires(ws: Any, entete: int | None, lignes: list[int]) -> 
     ht, tva, ttc = (colonnes[nature][0] for nature in ("HT", "TVA", "TTC"))
     lettre_tva = get_column_letter(tva)
     lettre_ttc = get_column_letter(ttc)
+    colonnes_libelle = [
+        cellule.column_letter for cellule in ws[entete]
+        if _libelle_de_facturation(cellule.value) in _ENTETES_LIBELLE_FACTURE
+    ]
+    libelle_tva = libelle_montant_facture(ws.cell(row=entete, column=tva).value)
+    taux_affiche = libelle_tva[2] if libelle_tva else None
+    tva_recalee = False
     for ligne in lignes:
         cellule = ws.cell(row=ligne, column=ttc)
         addition = _ADDITION_DE_CELLULES.fullmatch(str(cellule.value))
@@ -1770,10 +1779,62 @@ def _recaler_ttc_circulaires(ws: Any, entete: int | None, lignes: list[int]) -> 
         if any(c.data_type != "f" and not _est_nombre(c.value) for c in (montant_ht, montant_tva)):
             continue
         gauche, droite = (reference.upper() for reference in addition.groups())
+        if len(colonnes_libelle) == 1 and taux_affiche and _recaler_tva_sur_libelle(
+            montant_ht, montant_tva, cellule, colonnes_libelle[0], (gauche, droite), taux_affiche,
+        ):
+            tva_recalee = True
+            continue
         if gauche.replace("$", "") == cellule.coordinate:
             gauche, droite = droite, gauche
         if gauche.replace("$", "") == montant_ht.coordinate and droite.replace("$", "") == cellule.coordinate:
             cellule.value = f"={gauche}+{droite.replace(lettre_ttc, lettre_tva, 1)}"
+    if tva_recalee:
+        _recaler_total_ttc_sur_deux_lignes(ws, lignes, tva, ttc)
+
+
+def _recaler_tva_sur_libelle(
+    ht: Any, tva: Any, ttc: Any, colonne_libelle: str, termes: tuple[str, str], taux_affiche: str,
+) -> bool:
+    """La TVA lit le libellé et le TTC additionne ce même libellé au HT."""
+    produit = _PRODUIT_DE_TVA.fullmatch(str(tva.value))
+    if tva.data_type != "f" or produit is None or not _est_nombre(ht.value):
+        return False
+    source, taux, pourcentage = produit.groups()
+    libelle = f"{colonne_libelle}{ht.row}"
+    references = {terme.replace("$", "") for terme in termes}
+    if source.replace("$", "").upper() != libelle or references != {libelle, ht.coordinate}:
+        return False
+    if Decimal(taux).scaleb(-2 if pourcentage else 0) != Decimal(taux_affiche.replace(",", ".")).scaleb(-2):
+        return False
+    reference_ht = source.upper().replace(colonne_libelle, ht.column_letter, 1)
+    tva.value = f"={reference_ht}*{taux}{pourcentage}"
+    ttc.value = f"={ht.coordinate}+{tva.coordinate}"
+    return True
+
+
+def _recaler_total_ttc_sur_deux_lignes(ws: Any, lignes: list[int], tva: int, ttc: int) -> None:
+    """Un libellé seul « Total TTC » surmonte la somme de la colonne voisine."""
+    if len(lignes) < 4 or lignes != list(range(lignes[0], lignes[-1] + 1)):
+        return
+    *postes, ligne_libelle, ligne_total = lignes
+    libelles = [c.value for c in ws[ligne_libelle] if c.value not in (None, "")]
+    if len(libelles) != 1 or _libelle_de_facturation(libelles[0]) != "total ttc":
+        return
+    cellules = [c for c in ws[ligne_total] if c.value not in (None, "")]
+    if len(cellules) != 1 or cellules[0].column not in (tva, ttc):
+        return
+    (total,) = cellules
+    lettre_tva = get_column_letter(tva)
+    if str(total.value).upper() != f"=SUM({lettre_tva}{postes[0]}:{lettre_tva}{postes[-1]})":
+        return
+    if not all(ws.cell(row=ligne, column=ttc).data_type == "f" for ligne in postes):
+        return
+    lettre_ttc = get_column_letter(ttc)
+    cible = ws.cell(row=ligne_total, column=ttc)
+    if cible is not total:
+        total.value = None
+        cible.alignment = Alignment(horizontal='right', vertical='center')
+    cible.value = f"=SUM({lettre_ttc}{postes[0]}:{lettre_ttc}{postes[-1]})"
 
 
 #: Taux de TVA français, pour une TVA dont le taux change d'une ligne à l'autre.
