@@ -893,3 +893,73 @@ async def test_facturation_echeance_de_la_mission_depuis_sa_date(tmp_path):
 def test_facturation_sans_delai_ou_date_de_la_mission(demande, contenu):
     lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert [ligne[5] for ligne in lignes[2:4]] == ["=EDATE(B4,30)", "=EDATE(B5,30)"]
+
+
+FACTURATION_AVEC_STATUT = """
+Mission | Date de facturation | HT | TVA (20%) | TTC | Échéance (30 jours) | Statut
+--- | --- | --- | --- | --- | --- | ---
+Mission A | 02/12/2026 | 950 | =C2*20% | =C2+D2 | =B2+30 | Payée
+Mission B | 04/12/2026 | 1 900 | =C3*20% | =C3+D3 | =B3+30 | Payée
+TOTAL | | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) | | -
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("precision", "statut"), [
+    ("", "Non renseigné"),
+    (" Les deux missions ont été payées.", "Payée"),
+])
+async def test_facturation_statut_de_paiement_dans_la_carte_et_le_fichier(
+    client, monkeypatch, tmp_path, precision, statut,
+):
+    from app.services import llm
+
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path))
+    registre = registry.SkillsRegistry()
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    simulation = llm.LLMService(LLMConfig(LLMProvider.SYNTHETIC, "syn:small:text"))
+    monkeypatch.setattr(chat, "get_llm_service", lambda: simulation)
+    monkeypatch.setattr(chat, "_get_memory_context", AsyncMock(return_value=""))
+
+    async def flux(contexte, outils):
+        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+            id="classeur", name="generate_document", arguments={
+                "format": "xlsx", "title": "Facturation", "content": FACTURATION_AVEC_STATUT,
+            },
+        ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    monkeypatch.setattr(simulation, "stream_response_with_tools", flux)
+    fil = (await client.post("/api/chat/conversations", json={"title": "Facturation fictive"})).json()
+    reponse = await client.post("/api/chat/send", json={
+        "conversation_id": fil["id"], "message": DEMANDE + precision, "include_memory": False,
+    })
+    [carte] = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    apercu = carte["arguments"]["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[6] for ligne in apercu[2:4]] == [statut, statut]
+    assert not list(registre.output_dir.glob("*.xlsx"))
+    accord = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte["confirmation_id"], "conversation_id": fil["id"], "approved": True,
+    })
+    assert accord.status_code == 200 and accord.json()["status"] == "executed"
+    [chemin] = registre.output_dir.glob("*.xlsx")
+    classeur = load_workbook(chemin)
+    try:
+        assert [classeur.active[f"G{i}"].value for i in (4, 5)] == [statut, statut]
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize(("premiere", "provenance"), [(False, "sans_document"), (True, "documents")])
+def test_facturation_statut_de_paiement_conserve_avec_une_autre_source(premiere, provenance):
+    from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+
+    arguments = {
+        "format": "xlsx", "title": "Facturation", "content": FACTURATION_AVEC_STATUT,
+        "_provenance_documents": provenance, "_reglement_inconnu": True,
+    }
+    poser_apercu_du_classeur(arguments, demande=DEMANDE, premiere_demande=premiere)
+    assert "_reglement_inconnu" not in arguments
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[6] for ligne in lignes[2:4]] == ["Payée", "Payée"]

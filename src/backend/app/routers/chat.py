@@ -5629,7 +5629,10 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_filtres_colonnes"] = True
                     if _echeance_de_classeur_a_30_jours(demande_document):
                         pending_arguments["_echeance_30_jours"] = True
-                if poser_apercu_du_classeur(pending_arguments, demande=demande_document):
+                if poser_apercu_du_classeur(
+                    pending_arguments, demande=demande_document,
+                    premiere_demande=not prior_turns and sum(m.role == "user" for m in context.messages) == 1,
+                ):
                     consigne_suite = (
                         " Après confirmation et création du classeur, les filtres seront actifs sur le premier "
                         "tableau de chaque feuille. Inutile de demander de les activer à la main."

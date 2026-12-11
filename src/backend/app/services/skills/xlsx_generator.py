@@ -1519,6 +1519,14 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
             for ligne, libelle in zip(lignes, libelles, strict=True)
             if nombres[libelle] == 1 and _est_nombre(montants.get(libelle))
         }
+        if metadata.get("_reglement_inconnu") is True:
+            for colonne in ws[entete]:
+                if _libelle_de_facturation(colonne.value) not in {"statut", "statut de paiement", "règlement"}:
+                    continue
+                for ligne in lignes_saisies:
+                    statut = ws.cell(ligne, colonne.column)
+                    if _libelle_de_facturation(statut.value) in {"payé", "payée", "réglé", "réglée"}:
+                        statut.value = "Non renseigné"
         if taux_saisi is not None:
             _recaler_ttc_avec_prix_unitaire(ws, entete, colonnes_ht[0], lignes_saisies, taux_saisi)
             if delai_saisi:

@@ -981,6 +981,7 @@ async def _generate_document(
                 "_montants_ht_facturation": args.get("_montants_ht_facturation"),
                 "_taux_tva_facturation": args.get("_taux_tva_facturation"),
                 "_formules_facturation": args.get("_formules_facturation") is True,
+                "_reglement_inconnu": args.get("_reglement_inconnu") is True,
             }),
             content,
         ))
