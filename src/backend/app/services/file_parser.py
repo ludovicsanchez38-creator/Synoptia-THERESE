@@ -328,6 +328,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                 for ligne in tableau._tbl.iterchildren(qn("w:tr")):
                     cellules: list[str] = []
                     colonnes = 0
+                    colonnes_vides = 0
                     for tc in ligne.iterchildren(qn("w:tc")):
                         span = tc.grid_span
                         colonnes += span
@@ -335,12 +336,14 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                             tronque = True
                             break
                         cellules_lues += 1
-                        # Une continuation verticale a déjà été lue en tête.
-                        # row.cells démultiplie gridSpan et remonte récursivement
-                        # les vMerge : lire chaque w:tc directement évite les deux.
+                        # Décaler la prochaine valeur sans répéter le texte fusionné
+                        # ni ajouter de cases vides en fin de ligne.
                         if tc.vMerge == "continue":
+                            colonnes_vides += span
                             continue
+                        cellules.extend([""] * colonnes_vides)
                         cellules.append(extraire_blocs(tc, _Cell(tc, tableau), lire_notes=lire_notes))
+                        colonnes_vides = span - 1
                     if cellules:
                         morceaux.append("\t".join(cellules))
                     if tronque:
