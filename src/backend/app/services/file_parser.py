@@ -473,9 +473,9 @@ def _extract_xlsx(file_path: Path) -> str:
     lignes_lues = 0
     lignes_ignorees = 0
 
-    for sheet in wb.sheetnames:
-        ws = wb[sheet]
-        output.append(f"## Feuille : {sheet}\n")
+    # Les onglets de graphique ne contiennent pas de cellules à parcourir.
+    for ws in wb.worksheets:
+        output.append(f"## Feuille : {ws.title}\n")
         for row in ws.iter_rows():
             if lignes_lues >= MAX_XLSX_LIGNES:
                 lignes_ignorees += 1
