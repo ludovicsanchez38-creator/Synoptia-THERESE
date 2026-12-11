@@ -777,3 +777,89 @@ async def test_dossier_dimensionne_et_attribue_sur_la_destination_approuvee(
     observe = (fenetres, reponse["provider"], reponse["model"])
     attendu = ([8192], "ollama", "gemma4:4b")
     assert observe == attendu
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phrase", [
+    pytest.param(
+        "Prépare mon briefing à partir des fichiers du dossier sources. Envoie-moi ici les décisions confirmées "
+        "et les questions à trancher, avec le nom du fichier source pour chaque point. Ne complète pas une date "
+        "absente et n’envoie rien à personne d’autre.", id="briefing",
+    ),
+    pytest.param(
+        "Propose des consignes pour ce projet : son objectif, les sources autorisées, le résultat attendu "
+        "et la façon de le vérifier. Demande avant de modifier une source ou de partager quoi que ce soit. "
+        "Présente-les-moi avant de les enregistrer.", id="consignes",
+    ),
+])
+async def test_analyser_puis_repondre_dans_le_fil_sans_proposer_de_fichier(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, phrase,
+):
+    from app.services.llm import get_llm_service
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    proposition = "Contrôler le diamètre de 50 mm [bureau/rapport.txt]."
+    appels = []
+
+    async def flux(contexte, outils):
+        assert contexte.messages[-1].content == phrase
+        assert RAPPORT_BUREAU in contexte.system_prompt
+        appels.append([outil["function"]["name"] for outil in outils or []])
+        if "generate_document" in appels[-1]:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="document", name="generate_document",
+                arguments={"format": "docx" if "consignes" in phrase else "pdf",
+                           "title": "Analyse des sources", "content": proposition},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+        else:
+            yield StreamEvent(type="text", content=proposition)
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="text", content="Confirme le document pour l’envoi.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    service = get_llm_service()
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False,
+        dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert envoi.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in envoi.text.splitlines() if ligne.startswith("data: ")]
+    assert not [e["confirmation"] for e in evenements if e["type"] == "confirmation_required"]
+    assert "".join(e["content"] for e in evenements if e["type"] == "text") == proposition
+    assert appels == [[]]
+    assert (racine / "bureau/rapport.txt").read_text(encoding="utf-8") == RAPPORT_BUREAU
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phrase", [
+    "Envoie-moi ici le PDF des décisions confirmées, avec les sources.",
+    "Réponds ici en deux lignes puis crée aussi un classeur de suivi.",
+    "Propose des consignes pour le projet dans un document Word. Montre-les-moi avant de les enregistrer.",
+])
+async def test_la_demande_de_fichier_dans_le_fil_garde_la_creation(
+    client, conversation, fournisseur_fictif, monkeypatch, phrase,
+):
+    from app.services.llm import get_llm_service
+    from app.services.providers.base import StreamEvent
+
+    outils_recus = []
+
+    async def flux(contexte, outils):
+        outils_recus.append([outil["function"]["name"] for outil in outils or []])
+        yield StreamEvent(type="text", content="Voici le bilan.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False,
+        dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert envoi.status_code == 200
+    assert outils_recus == [["generate_document"]]

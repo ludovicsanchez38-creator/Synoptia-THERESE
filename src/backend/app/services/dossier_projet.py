@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import stat
 import time
 from dataclasses import dataclass
@@ -40,6 +41,24 @@ STATUT_DES_FAITS_SOURCES = (
     "Une proposition reste une proposition. Un responsable non désigné relève des points à traiter. "
     "Réserve « information manquante » aux précisions réellement absentes."
 )
+
+
+def reponse_dans_le_fil(message: str) -> bool:
+    """Pendant l'analyse, distinguer la réponse demandée ici d'un fichier à produire."""
+    demande = " ".join(message.casefold().split())
+    ici = re.search(r"\b(?:envoie-moi|donne-moi|réponds|montre-moi) (?:ici|dans ce fil)\b", demande)
+    proposition = (
+        re.search(r"\bpropose (?:des|les) consignes\b", demande)
+        and re.search(r"\b(?:présente|montre)-les-moi avant de les enregistrer\b", demande)
+    )
+    if not (ici or proposition):
+        return False
+    # Une demande mixte (« réponds ici puis crée un PDF ») conserve les deux possibilités.
+    return not re.search(
+        r"\b(?:pdf|word|excel|powerpoint|docx|xlsx|pptx|classeur|tableur|diaporama|markdown|md|"
+        r"(?:un|le|ce) (?:document|fichier)|page|crée|génère|enregistre|sauvegarde|exporte)\b",
+        demande,
+    )
 
 
 class DossierIndisponible(Exception):

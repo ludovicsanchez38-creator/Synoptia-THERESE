@@ -3864,6 +3864,12 @@ async def _do_stream_response(
     if disable_tools:
         tools: list[dict] = []
         logger.info("Tools disabled for this request (RFC mini-chat)")
+    elif dossier and dossier_projet.reponse_dans_le_fil(detection_source):
+        tools = []
+        context.system_prompt += (
+            "\nRéponds directement dans cette conversation avec les sources autorisées ci-dessus. "
+            "Présente le contenu demandé sans proposer de fichier ni annoncer d’envoi ou d’enregistrement."
+        )
     elif dossier:
         # L'accord couvre la lecture du lot et ce modèle. Le seul outil MCP
         # admis prépare une écriture confirmée dans cette même racine locale.
