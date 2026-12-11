@@ -426,6 +426,11 @@ def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
             with localcontext(rounding=ROUND_HALF_UP):
                 taux = Decimal(str(valeur)).scaleb(2)
                 return f"{taux:.{decimales}f}".replace(".", ",") + " %"
+        if format_cellule and re.fullmatch(r"0{2,}", format_cellule):
+            # Un code affiché sur cinq chiffres garde ses zéros en tête.
+            entier = int(Decimal(str(valeur)).to_integral_value(rounding=ROUND_HALF_UP))
+            signe = "-" if entier < 0 else ""
+            return f"{signe}{abs(entier):0{len(format_cellule)}d}"
     return str(valeur)
 
 
