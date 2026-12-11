@@ -12,7 +12,12 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from app.models.entities import Contact, Conversation, Message, Task
 from app.routers import chat
-from app.services.tool_confirmations import carte_retiree, nouveau_tour, pop_pending, register_pending
+from app.services.tool_confirmations import (
+    carte_retiree,
+    nouveau_tour,
+    pop_pending,
+    register_pending,
+)
 from sqlmodel import select
 
 # Réponses réelles de Mistral au banc, sans appel d'outil.
