@@ -693,3 +693,41 @@ def test_facturation_rappels_sur_dates_sans_concordance(contenu):
     lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[2][2] == "=B4"
     assert lignes[2][6] != "=E6"
+
+
+FACTURATION_TOTAL_DATE = """
+| Date | Mission | HT | TVA (20%) | TTC | Échéance |
+| --- | --- | --- | --- | --- | --- |
+| 02/12/2026 | Mission A | =C2 | =C2*20% | =C2+D2 | =EDATE(A2,1) |
+| 04/12/2026 | Mission B | =C3 | =C3*20% | =C3+D3 | =EDATE(A3,1) |
+| | **TOTAL** | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) | =EDATE(MAX(A2:A3),1) |
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_seules_les_missions_ont_une_echeance(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_TOTAL_DATE)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[5] for ligne in lignes[2:4]] == ["=A4+30", "=A5+30"]
+    assert lignes[4] == ["", "TOTAL", "=SUM(C4:C5)", "=SUM(D4:D5)", "=SUM(E4:E5)"]
+    assert not list(tmp_path.glob("*.xlsx"))
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        assert classeur.active["F6"].value is None
+        assert [classeur.active[f"F{i}"].value for i in (4, 5)] == ["=A4+30", "=A5+30"]
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize(("demande", "contenu", "attendu"), [
+    (DEMANDE.replace("30 jours", "un mois"), FACTURATION_TOTAL_DATE, "=EDATE(MAX(A4:A5),1)"),
+    (DEMANDE, FACTURATION_TOTAL_DATE.replace("EDATE(MAX(A2:A3),1)", "MAX(F2:F3)"), "=MAX(F4:F5)"),
+    (DEMANDE, FACTURATION_TOTAL_DATE.replace("Mission B", "Mission C"), "=EDATE(MAX(A4:A5),1)"),
+])
+def test_facturation_conserve_un_calcul_de_synthese_distinct(demande, contenu, attendu):
+    lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[4][5] == attendu

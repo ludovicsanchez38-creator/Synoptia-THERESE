@@ -1652,6 +1652,22 @@ def _recaler_facturation_sur_dates(
     if not (sommes_decalees or somme_ttc_alignee):
         return
 
+    # Le total des montants n’est pas une troisième facture. Ne pas lui
+    # ajouter un mois calendaire quand les missions sont à trente jours.
+    derniere_date = f"MAX({ws.cell(postes[0], date).coordinate}:{ws.cell(postes[-1], date).coordinate})"
+    echeance_total = ws.cell(total, echeance)
+    if (
+        somme_ttc_alignee and _formule_compacte(echeance_total.value) == f"=EDATE({derniere_date},1)"
+        and all(_formule_compacte(ws.cell(total, c).value) == somme(c) for c in (ht, tva))
+        and all(
+            _est_date(ws.cell(i, date).value)
+            and ws.cell(i, date).value.isoformat()[:10] == lignes_saisies[i][1]
+            and _formule_compacte(ws.cell(i, echeance).value) == f"=EDATE({ws.cell(i, date).coordinate},1)"
+            for i in postes
+        )
+    ):
+        echeance_total.value = None
+
     a_corriger = []
     for ligne in postes:
         source = ws.cell(ligne, date)
