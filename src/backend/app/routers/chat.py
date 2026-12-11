@@ -5702,6 +5702,10 @@ async def _executer_outils_et_continuer(
                 # 0.91 (17 duodecies, cartes empilées) : les recherches d'un
                 # même tour forment un seul lot, une carte et une reprise.
                 lot_recherches.append(pending_arguments)
+                consigne_suite = (
+                    " Toutes les recherches web de ce tour sont regroupées sur une seule carte. "
+                    "Demande à l’utilisateur de confirmer cette carte pour lancer les recherches."
+                )
             else:
                 yield evenement_confirmation(tc.name, pending_arguments, arguments_publics=arguments_publics)
             tool_results.append(ToolResult(
