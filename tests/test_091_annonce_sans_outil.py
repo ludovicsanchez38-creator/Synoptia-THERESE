@@ -214,6 +214,46 @@ async def test_une_invitation_a_valider_les_generations_declenche_une_relance(db
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("avec_outil", [False, True])
+@pytest.mark.parametrize("lien", [
+    "Voici le lien de téléchargement du classeur Excel :\n\n"
+    "https://synoptïa.example/documents/download/4723c3e0-4a9a-4b7a-8e4c-3f5a6b8c9d0e",
+    "[Télécharger le classeur Excel](/api/skills/download/4723c3e0-4a9a-4b7a-8e4c-3f5a6b8c9d0e)",
+])
+async def test_le_lien_de_classeur_ne_vient_pas_du_modele(db_session, lien, avec_outil):
+    from app.services.providers.base import StreamEvent
+
+    source = (
+        "Source : [guide des factures]"
+        "(https://exemple.fr/guides/api/skills/download/0f560c40-3f53-4d55-ad59-538206f955d3)."
+    )
+    tableau = "| Mission | HT |\n| --- | --- |\n| Mission A | 950 |"
+
+    class _Classeur(_Mistral):
+        async def stream_response_with_tools(self, context, tools=None):
+            conclusion = "Confirme la carte pour créer le classeur Excel." if avec_outil else tableau
+            texte = f"{source}\n\n{lien}\n\n{conclusion}"
+            for position in range(0, len(texte), 11):
+                yield StreamEvent(type="text", content=texte[position:position + 11])
+            if avec_outil:
+                yield StreamEvent(type="tool_call", tool_call=_Appel(
+                    "generate_document", {"format": "xlsx", "title": "Facturation", "content": tableau},
+                ))
+            yield StreamEvent(type="done", stop_reason="tool_calls" if avec_outil else "end_turn")
+
+    texte, cartes, sauve = await _jouer(
+        db_session, "conv-lien-classeur", _Classeur("", None),
+        "Crée un classeur Excel de facturation avec la mission A à 950 € HT.",
+    )
+    assert [c["tool_name"] for c in cartes] == ["generate_document"]
+    assert source in texte
+    assert "Confirme" in texte
+    assert "4723c3e0" not in texte
+    assert "lien de téléchargement du classeur" not in texte
+    assert sauve[-1].content == texte
+
+
+@pytest.mark.asyncio
 async def test_sans_outil_apres_la_relance_la_phrase_vraie_et_pas_de_boucle(db_session):
     modele = _Mistral(FANTOMES[2], FANTOMES[3])
     texte, cartes, sauve = await _jouer(db_session, "conv-annonce-phrase", modele)

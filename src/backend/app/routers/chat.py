@@ -80,6 +80,7 @@ from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
 from app.services.notes_du_logiciel import (
     FiltreNotesDuLogiciel,
+    FiltreTexteDuClasseur,
     retirer_notes_du_logiciel,
     sans_paragraphe_redit,
 )
@@ -3984,7 +3985,9 @@ async def _do_stream_response(
             "\nPour ce classeur, y compris un suivi de facturation, fournis les données en tableaux Markdown dans "
             "generate_document. Si tu ne peux pas appeler l’outil, réponds avec ces tableaux. "
             "Laisse les champs facultatifs vides si l’utilisateur ne les a pas renseignés. "
-            "Demande une précision seulement si une donnée nécessaire à ce classeur manque."
+            "Demande une précision seulement si une donnée nécessaire à ce classeur manque. "
+            "Quand tu proposes la création, indique que le classeur reste à confirmer. "
+            "L’application affiche le lien dans le reçu après création réussie."
         )
     if not noms_offerts.intersection({"read_emails", "search_emails", "summarize_emails", "send_email"}):
         context.system_prompt = (context.system_prompt or "") + (
@@ -4073,7 +4076,7 @@ async def _do_stream_response(
     reponse_complete = False
     # 0.91 (lot ecran6, Bruno) : une note interne imitée par le modèle
     # (« [Trace du logiciel : …] ») ne s'affiche ni ne s'enregistre.
-    filtre_notes = FiltreNotesDuLogiciel()
+    filtre_notes = FiltreTexteDuClasseur() if tableur_demande else FiltreNotesDuLogiciel()
 
     # B-482 / B-486 : les plafonds s'appliquent AVANT l'appel au modèle.
     # La taille du message et le coût du prompt préparé sont deux mesures.
@@ -4115,14 +4118,16 @@ async def _do_stream_response(
                 if event.assistant_content_brut is not None:
                     assistant_brut_collected = event.assistant_content_brut
 
-            elif event.type == "done":
-                _noter_usage_d_appel(usage_totals, event)
-                reponse_complete = event.stop_reason in _FIN_TEXTE_COMPLETE
+            if event.type == "done" or (tableur_demande and event.type == "error"):
                 retenu = filtre_notes.vider()
                 if retenu:
                     full_content += retenu
                     contenu_modele += retenu
                     yield f"data: {json.dumps(StreamChunk(type='text', content=retenu, conversation_id=conversation_id).model_dump())}\n\n"
+
+            if event.type == "done":
+                _noter_usage_d_appel(usage_totals, event)
+                reponse_complete = event.stop_reason in _FIN_TEXTE_COMPLETE
 
                 # Une coupe ou un refus n'est pas une réponse terminée.
                 # L'annonce part dans le même texte que le client affiche
@@ -4168,6 +4173,7 @@ async def _do_stream_response(
                         assistant_content_brut=assistant_brut_collected,
                         echec_suite=echec_suite,
                         page_projet=page_projet,
+                        tableur_demande=tableur_demande,
                         lecture_agenda_seule=(
                             not skill_id and not file_paths and not pending_confirmations
                             and _demande_lecture_agenda(detection_source, repere_obligatoire=False)
@@ -4420,6 +4426,8 @@ async def _do_stream_response(
             appels_relance = []
         finally:
             context.system_prompt = consigne_sauvee
+        if tableur_demande:
+            texte_relance = filtre_notes.pousser(texte_relance) + filtre_notes.vider()
         # Fil 3 (Bruno) : le séparateur se pose devant le premier morceau de la
         # suite, pas devant chacun (texte haché en une quarantaine de lignes).
         reprise_relance = True
@@ -4431,6 +4439,7 @@ async def _do_stream_response(
                     tool_outcomes=tool_outcomes, contexte=contexte, assistant_content_brut=brut_relance,
                     echec_suite=echec_suite,
                     page_projet=page_projet,
+                    tableur_demande=tableur_demande,
                 ):
                     try:
                         donnees = json.loads(evenement[6:].strip()) if evenement.startswith("data:") else {}
@@ -5257,6 +5266,7 @@ async def _executer_outils_et_continuer(
     refus_fiches_affiches: set[str] | None = None,
     page_projet: tuple[str, ProjectSyncRoot] | None = None,
     lecture_agenda_seule: bool = False,
+    tableur_demande: bool = False,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
@@ -6084,7 +6094,7 @@ async def _executer_outils_et_continuer(
     new_assistant_brut: list[Any] | None = None
     continued_content = ""
     texte_en_attente = ""
-    filtre_notes = FiltreNotesDuLogiciel()
+    filtre_notes = FiltreTexteDuClasseur() if tableur_demande else FiltreNotesDuLogiciel()
 
     async for event in llm_service.continue_with_tool_results(
         context,
@@ -6166,6 +6176,7 @@ async def _executer_outils_et_continuer(
                     echec_suite=echec_suite,
                     refus_fiches_affiches=refus_fiches_affiches,
                     page_projet=page_projet,
+                    tableur_demande=tableur_demande,
                     # Le tour qui vient de se jouer rejoint l'historique :
                     # le prochain continue_with_tool_results rejouera TOUS
                     # les tours dans l'ordre avant le nouveau.
