@@ -76,6 +76,7 @@ from app.services.llm import (
 )
 from app.services.mcp_service import MCPServerStatus, MCPService, ToolCallResult, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
+from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE
 from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
 from app.services.notes_du_logiciel import (
     FiltreNotesDuLogiciel,
@@ -4420,6 +4421,13 @@ async def _do_stream_response(
                 type="text", content=fallback, conversation_id=conversation_id
             )
             yield f"data: {json.dumps(fallback_chunk.model_dump())}\n\n"
+
+    if (any(nom == "upsert_memory_card" and not erreur for nom, _, erreur in tool_outcomes)
+            and CONDITIONS_RELECTURE_FICHE not in full_content):
+        notice_fiche = separateur_de_reprise(full_content, CONDITIONS_RELECTURE_FICHE) + CONDITIONS_RELECTURE_FICHE
+        full_content += notice_fiche
+        chunk = StreamChunk(type="text", content=notice_fiche, conversation_id=conversation_id)
+        yield f"data: {json.dumps(chunk.model_dump())}\n\n"
 
     if echec_suite.get("limite_outils"):
         annonce = "\n\nJ’ai atteint la limite d’étapes pour ce message. Tu peux me demander de reprendre."

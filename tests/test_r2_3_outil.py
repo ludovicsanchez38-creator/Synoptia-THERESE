@@ -96,7 +96,7 @@ async def test_memoire_desactivee_refus_visible(client, db_session, fournisseur)
 
 
 @pytest.mark.asyncio
-async def test_le_recu_d_une_regle_de_briefing_ne_promet_pas_son_application(client, fournisseur):
+async def test_le_recu_d_une_regle_de_briefing_ne_promet_pas_son_application(client, db_session, fournisseur):
     contenu = "mets toujours les questions à trancher en premier, avant les décisions confirmées."
     fournisseur[1].append(action(subject="briefings", title="Règle pour mes briefings", content=contenu))
     reponse = await client.post("/api/chat/send", json={
@@ -104,6 +104,10 @@ async def test_le_recu_d_une_regle_de_briefing_ne_promet_pas_son_application(cli
     })
     assert reponse.status_code == 200
     assert any(e["type"] == "memory_receipt" for e in _evenements(reponse.text))
+    texte_affiche = "".join(e["content"] for e in _evenements(reponse.text) if e["type"] == "text")
+    assert texte_affiche.count("sans utiliser les fiches mémoire") == 1
+    message = (await db_session.execute(select(Message).where(Message.role == "assistant"))).scalars().one()
+    assert message.content == texte_affiche
     premiere_requete, suite = fournisseur[2]
     outils = premiere_requete["tools"]
     outil = next(o["function"] for o in outils if o["function"]["name"] == "upsert_memory_card")

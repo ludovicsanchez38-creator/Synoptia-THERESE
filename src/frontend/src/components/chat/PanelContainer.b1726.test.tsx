@@ -65,14 +65,33 @@ it.each(['Résumer ce courrier', 'Relire le devis', 'Préparer un rendez-vous', 
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Enregistrer comme commande' })).toBeNull());
 });
 
-it('enregistre la méthode réutilisable et la prépare pour le menu / (gestes Lite 39 et 41)', async () => {
+const methodeEnDeuxParties = '## Partie 1 - La méthode\n\n1. Demande les sources.\n2. Vérifie chaque décision.';
+const rubriquesSkill = '## Quand l’utiliser\n- En préparation d’un marché de Noël.\n\n'
+  + '## Questions à poser\n- Quelle est la date de début et de fin ?\n\n'
+  + '## Sources nécessaires\n- Notes de projet.\n\n'
+  + '## Étapes\n1. Récolter les informations de base.\n2. Identifier les besoins.\n\n'
+  + '## Format du résultat\n- Un document structuré.\n\n'
+  + '## Contrôles\n- Vérifier la cohérence entre les sources.';
+
+it.each([
+  ['méthode en deux parties', methodeEnDeuxParties,
+    '---\n\n## Partie 2 - Les données de cet exemple (à garder hors du skill)\n\nMarché de Noël.'],
+  ['skill intitulé par Synthetic', '# Skill : Démarche de préparation de marché de Noël\n\n' + rubriquesSkill,
+    '---\n\nDès que vous validez, je générerai le document final selon vos choix.'],
+  ['skill sans titre proposé par Synthetic', rubriquesSkill, ''],
+  ['rubriques sans Markdown proposées par Synthetic', rubriquesSkill.replace(/^## /gm, ''),
+    'Exemple (données de la démarche validée)\n- Point : collecte des notes du marché de Noël.'],
+  ['rubriques développées par Synthetic', '## Skill : Préparation du marché\n\n'
+    + rubriquesSkill.replace('## Étapes', '### Étapes de la méthode')
+      .replace('## Sources nécessaires', '### Sources nécessaires (à préciser pour chaque projet)'),
+    '### Données de l’exemple (marché de Noël)\n- Point : Fournitures à confirmer.'],
+])('enregistre la méthode et la prépare pour le menu / (%s, gestes Lite 39 et 41)', async (_cas, methode, suite) => {
   const demande = 'À partir de la démarche que nous venons de valider, propose un skill réutilisable. '
     + 'Il doit préciser quand l’utiliser, les questions à poser, les sources nécessaires, les étapes, '
     + 'le format du résultat et les contrôles. Sépare la méthode des données de cet exemple. '
     + 'Montre-moi le skill avant de l’enregistrer.';
-  const methode = '## Partie 1 - La méthode\n\n1. Demande les sources.\n2. Vérifie chaque décision.';
-  const exemple = '## Partie 2 - Les données de cet exemple (à garder hors du skill)\n\nMarché de Noël.';
-  usePanelStore.getState().openSaveCommand(demande, `Voici le skill proposé. Rien n'est enregistré pour l'instant.\n\n${methode}\n\n---\n\n${exemple}`);
+  const reponse = `Voici le skill proposé. Rien n'est enregistré pour l'instant.\n\n${methode}`;
+  usePanelStore.getState().openSaveCommand(demande, suite ? `${reponse}\n\n${suite}` : reponse);
   const actualiser = vi.fn();
   vi.mocked(listUserCommands).mockImplementation(async () => [
     { name: 'preparer-reunion', description: '', category: 'general', icon: '', show_on_home: false,

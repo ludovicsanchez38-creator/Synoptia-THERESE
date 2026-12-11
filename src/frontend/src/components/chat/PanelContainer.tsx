@@ -83,13 +83,35 @@ function methodeDeLaReponse(reponse: string): string {
     /^(?:partie\s+1\s*[-\u2013\u2014:]\s*)?(?:la\s+)?méthode(?:\s+réutilisable)?\s*:?(?:\s*\([^)]*\))?$/i
       .test(texteSansMarkdown(ligne)),
   );
-  if (debut < 0) return '';
-  const fin = lignes.findIndex((ligne, index) => index > debut &&
-    /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de|d’)\s*(?:cet\s+)?exemple\b/i
-      .test(texteSansMarkdown(ligne)),
-  );
-  if (fin < 0) return '';
-  return lignes.slice(debut, fin).join('\n').replace(/\n(?:\s*[-*_]{3,})\s*$/, '').trim();
+  const titreDesDonnees = (ligne: string) =>
+    /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de\s+(?:(?:cet|l')\s*)?|d'\s*)exemple\b/i
+      .test(texteSansMarkdown(ligne).replace(/’/g, "'"));
+  if (debut >= 0) {
+    const fin = lignes.findIndex((ligne, index) => index > debut && titreDesDonnees(ligne));
+    if (fin >= 0) {
+      return lignes.slice(debut, fin).join('\n').replace(/\n(?:\s*[-*_]{3,})\s*$/, '').trim();
+    }
+  }
+
+  const intitules = lignes.map(ligne => texteSansMarkdown(ligne)
+    .replace(/’/g, "'").replace(/\s*:\s*$/, '').toLowerCase());
+  const titreSkill = intitules.findIndex(ligne => /^(?:skill|compétence)\s*:\s*\S/.test(ligne));
+  const debutSkill = titreSkill >= 0 ? titreSkill : intitules.findIndex(ligne => /^quand l'utiliser\b/.test(ligne));
+  if (debutSkill < 0) return '';
+  const exemple = /^exemple(?:\s*[:(]|\s+de\b|$)/;
+  const finSkill = lignes.findIndex((ligne, index) => index > debutSkill && (
+    /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(ligne) || titreDesDonnees(ligne)
+    || exemple.test(intitules[index])
+  ));
+  const fin = finSkill < 0 ? lignes.length : finSkill;
+  const rubriques = intitules.slice(debutSkill, fin);
+  const attendues = [/^étapes\b/, /^(?:contrôles|vérifications)\b/];
+  if (titreSkill < 0) {
+    attendues.push(/^questions à poser\b/, /^sources nécessaires\b/, /^format du résultat\b/);
+  }
+  return attendues.every(attendue => rubriques.some(ligne => attendue.test(ligne)))
+    ? lignes.slice(debutSkill, fin).join('\n').trim()
+    : '';
 }
 
 export function PanelContainer({ onUserCommandsRefresh }: PanelContainerProps) {
