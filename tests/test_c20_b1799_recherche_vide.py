@@ -465,12 +465,13 @@ async def test_avertissement_partiel_ne_masque_pas_le_repli_des_emails(monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("perimetre_local", [False, True])
 @pytest.mark.parametrize(("arguments", "guider"), [
     ({"project_only": True}, True),
     ({"project_only": True, "query": "stand"}, False),
     ({}, False),
 ])
-async def test_page_sans_fichiers_indexes_du_projet(monkeypatch, arguments, guider):
+async def test_page_sans_fichiers_indexes_du_projet(monkeypatch, arguments, guider, perimetre_local):
     from app.services.llm import Message as LLMMessage
 
     demande = (
@@ -484,10 +485,16 @@ async def test_page_sans_fichiers_indexes_du_projet(monkeypatch, arguments, guid
     monkeypatch.setattr(chat, "execute_memory_tool", recherche)
     appel = ToolCall(id="notes", name="search_files", arguments=arguments)
     outils = [{"type": "function", "function": {"name": nom}} for nom in ("search_files", "fichiers__write_file")]
+    appels = [appel]
+    if perimetre_local:
+        nom = "fichiers__list_allowed_directories"
+        outils.append({"type": "function", "function": {"name": nom}})
+        appels.append(ToolCall(id="perimetre", name=nom, arguments={}))
+        monkeypatch.setattr(chat, "_perimetre_local_du_connecteur", lambda _, n: "Documents" if n == nom else None)
     contexte = ContextWindow(messages=[LLMMessage(role="user", content=demande)])
     evenements = [json.loads(bloc.removeprefix("data: ")) async for bloc in
                   chat._execute_tools_and_continue(
-                      modele, None, contexte, "", [appel], outils, "c-stand", 3, session=object(),
+                      modele, None, contexte, "", appels, outils, "c-stand", 3, session=object(),
                   )]
     texte = "".join(e["content"] for e in evenements if e["type"] == "text")
     assert not any(e["type"] == "confirmation_required" for e in evenements)

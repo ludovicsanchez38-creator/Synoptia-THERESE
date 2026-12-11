@@ -6084,10 +6084,14 @@ async def _executer_outils_et_continuer(
     if sans_resultat:
         # Un inventaire sans mot-clé ne porte que sur les fichiers déjà
         # indexés. Le dossier rattaché peut encore contenir toutes les notes.
+        # Le connecteur peut aussi indiquer son périmètre local. Cette
+        # information ne fait pas partie des recherches exécutées.
+        recherches = [appel for appel in allowed_calls if appel.name == "search_files"]
         if (
-            recherches_vides == [_RECHERCHE_DE_FICHIERS_VIDE] and len(tool_calls) == 1
-            and tool_calls[0].arguments.get("project_only") is True
-            and not (tool_calls[0].arguments.get("query") or "").strip()
+            recherches_vides == [_RECHERCHE_DE_FICHIERS_VIDE]
+            and len(exec_records) == len(recherches) == 1
+            and recherches[0].arguments.get("project_only") is True
+            and not (recherches[0].arguments.get("query") or "").strip()
         ):
             recherches_vides = [
                 "Je n’ai trouvé aucun fichier indexé pour ce projet. Dans sa fiche, ouvre « Dossier synchronisé » "
