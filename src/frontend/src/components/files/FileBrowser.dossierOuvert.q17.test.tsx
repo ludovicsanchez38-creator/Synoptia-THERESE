@@ -5,7 +5,7 @@
  * le transmettre au modèle. Le volet publie le dossier qu'il a pu lire, et
  * la requête du chat le porte dans `repertoire_ouvert`.
  */
-import { render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { champsDuVoletFichiers, useVoletFichiersStore } from '../../stores/voletFichiersStore';
@@ -32,6 +32,17 @@ vi.mock('../../lib/utils', async () => {
   const actual = await vi.importActual<typeof import('../../lib/utils')>('../../lib/utils');
   return { ...actual, isTauri: () => true };
 });
+
+function lectureDifferee() {
+  type Entree = { name: string; isDirectory: boolean };
+  let resolve!: (entrees: Entree[]) => void;
+  let reject!: (erreur: Error) => void;
+  const promise = new Promise<Entree[]>((resoudre, rejeter) => {
+    resolve = resoudre;
+    reject = rejeter;
+  });
+  return { promise, resolve, reject };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -66,5 +77,41 @@ describe('17 quinquies : le dossier du volet suit la demande du chat', () => {
 
     unmount();
     expect(useVoletFichiersStore.getState().dossierOuvert).toBeNull();
+  });
+
+  it.each(['aboutit', 'échoue'])('garde le dossier affiché quand une lecture précédente %s en retard', async (issue) => {
+    const ancienneLecture = lectureDifferee();
+    mocks.getWorkingDirectory.mockResolvedValue({ path: '/profil/Devis', exists: true });
+    mocks.readDir.mockResolvedValueOnce([{ name: 'devis.txt', isDirectory: false }]);
+    render(<FileBrowser />);
+
+    expect(await screen.findByText('devis.txt')).toBeInTheDocument();
+    mocks.readDir.mockReturnValueOnce(ancienneLecture.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Actualiser' }));
+    expect(mocks.readDir).toHaveBeenLastCalledWith('/profil/Devis');
+
+    mocks.readDir.mockResolvedValueOnce([{ name: 'factures.txt', isDirectory: false }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Remonter' }));
+    expect(await screen.findByText('factures.txt')).toBeInTheDocument();
+
+    await act(async () => {
+      if (issue === 'aboutit') ancienneLecture.resolve([{ name: 'devis.txt', isDirectory: false }]);
+      else ancienneLecture.reject(new Error('Lecture interrompue'));
+    });
+    expect(screen.getByText('factures.txt')).toBeInTheDocument();
+    expect(screen.queryByText('devis.txt')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(champsDuVoletFichiers()).toEqual({ repertoire_ouvert: '/profil' });
+  });
+
+  it('un volet fermé ignore une lecture encore en cours', async () => {
+    const lecture = lectureDifferee();
+    mocks.readDir.mockReturnValueOnce(lecture.promise);
+    const { unmount } = render(<FileBrowser />);
+    await waitFor(() => expect(mocks.readDir).toHaveBeenCalled());
+
+    unmount();
+    await act(async () => lecture.resolve([]));
+    expect(champsDuVoletFichiers()).toEqual({});
   });
 });
