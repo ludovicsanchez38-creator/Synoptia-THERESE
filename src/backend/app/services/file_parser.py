@@ -426,7 +426,9 @@ def _extract_pptx(file_path: Path) -> str:
                         lignes.append("\t".join(cellules))
         notes = ""
         if diapositive.has_notes_slide:
-            notes = diapositive.notes_slide.notes_text_frame.text.strip()
+            zone_de_notes = diapositive.notes_slide.notes_text_frame
+            if zone_de_notes is not None:
+                notes = zone_de_notes.text.strip()
         if not lignes and not notes:
             continue
         bloc = f"--- Diapositive {numero} ---"
