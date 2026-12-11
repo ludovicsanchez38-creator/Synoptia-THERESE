@@ -93,13 +93,14 @@ def test_une_recherche_par_emplacement_ne_change_pas_de_sujet():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("requete_outil", "autre_projet"), [
-    ("DRAC", False),
-    ("Direction régionale des affaires culturelles", False),
-    ("Direction régionale des affaires culturelles", True),
-], ids=["sigle", "sigle-developpe", "sigle-developpe-avec-autre-projet"])
+@pytest.mark.parametrize(("requete_outil", "autre_projet", "compte_rendu"), [
+    ("DRAC", False, False),
+    ("Direction régionale des affaires culturelles", False, False),
+    ("Direction régionale des affaires culturelles", True, False),
+    ("Direction régionale des affaires culturelles", False, True),
+], ids=["sigle", "sigle-developpe", "sigle-developpe-avec-autre-projet", "mots-communs"])
 async def test_le_fil_retrouve_drac_meme_si_ollama_developpe_le_sigle(
-    client, db_session, index, monkeypatch, tmp_path, requete_outil, autre_projet,
+    client, db_session, index, monkeypatch, tmp_path, requete_outil, autre_projet, compte_rendu,
 ):
     monkeypatch.setattr(qdrant, "embed_texts", lambda textes: [[1.0] for _ in textes])
     monkeypatch.setattr(indexation, "get_qdrant_service", lambda: index)
@@ -111,6 +112,9 @@ async def test_le_fil_retrouve_drac_meme_si_ollama_developpe_le_sigle(
     if autre_projet:
         await _fichier(db_session, index, nom="hors-perimetre.txt", textes=[source],
                        scope="project", scope_id="p-prive")
+    if compte_rendu:
+        await _fichier(db_session, index, nom="compte-rendu-mairie.txt",
+                       textes=["La direction de la voirie traite les affaires courantes."])
     question = "trouve le fichier qui parle de DRAC"
     for query in ("DRAC", question):
         resultat = await _chercher(db_session, query, scope="global")
