@@ -68,6 +68,20 @@ describe('B-318 : dossier configuré hors du home', () => {
     expect(mocks.readDir).not.toHaveBeenCalledWith('/Users/ludo');
   });
 
+  it.each([
+    ['Dossier vide', ''],
+    ['Aucun résultat', 'brief'],
+  ])('n’affiche pas « %s » quand la lecture est refusée', async (etatVide, filtre) => {
+    mocks.readDir.mockRejectedValueOnce(new Error('forbidden path'));
+    render(<FileBrowser />);
+
+    await screen.findByRole('alert');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filtrer les fichiers' }), { target: { value: filtre } });
+
+    expect(screen.queryByText(etatVide)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^0 élément/)).not.toBeInTheDocument();
+  });
+
   it('relit le dossier après sa sélection explicite', async () => {
     mocks.readDir
       .mockRejectedValueOnce(new Error('scope lost'))
@@ -79,6 +93,7 @@ describe('B-318 : dossier configuré hors du home', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Autoriser ce dossier' }));
 
     expect(await screen.findByText('brief.md')).toBeInTheDocument();
+    expect(screen.getByText('1 élément')).toBeInTheDocument();
     expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({
       directory: true,
       defaultPath: dossierConfigure,

@@ -338,6 +338,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
   const pathParts = normalizedPath.split('/').filter(Boolean);
   // B-1037 : en navigateur, les gestes qui exigent l'application sont éteints.
   const natif = isTauri();
+  const dossierLu = Boolean(currentPath) && !loading && pathToAuthorize === null;
   const isWindowsCurrentPath = isWindowsPath(currentPath);
 
   return (
@@ -470,6 +471,8 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
           <div className="flex items-center justify-center h-32">
             <Spinner taille="zone" className="text-accent" />
           </div>
+        ) : !dossierLu ? (
+          null
         ) : filteredEntries.length === 0 ? (
           <EtatVide
             titre={searchQuery ? 'Aucun résultat' : 'Dossier vide'}
@@ -575,7 +578,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
       </div>
 
       {/* Footer stats */}
-      {natif && (
+      {natif && dossierLu && (
         <div className="px-3 py-2 border-t border-border/50 text-xs text-text-muted">
           {/* B-1450 : accents et accord (« 0 élément », « 3 éléments »). */}
           {filteredEntries.length} {filteredEntries.length > 1 ? 'éléments' : 'élément'}
