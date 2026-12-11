@@ -9,7 +9,10 @@ from app.services.workspace_tools import WORKSPACE_TOOL_NAMES
 def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str] = ()) -> str:
     capabilities = "\n\n## Tes capacités (outils)\nTu disposes d'outils que tu DOIS utiliser quand c'est pertinent. Ne dis JAMAIS que tu ne peux pas accéder à internet ou que tu ne peux pas faire quelque chose si un outil le permet.\n"
     if "web_search" in tool_names:
-        capabilities += "- **web_search** : Recherche sur internet. Utilise-le pour toute question sur l'actualité, analyser un site web, ou trouver des informations récentes.\n"
+        capabilities += (
+            "- **web_search** pour consulter un site, l’actualité ou des informations récentes. "
+            "Une seule carte regroupe les recherches du tour. Elles attendent un seul accord.\n"
+        )
     if "browser_navigate" in tool_names:
         capabilities += "- **browser_navigate** : Navigue sur une page web, extrait le contenu, interagit (clic, formulaire, liens, screenshot). Utilise-le quand l'utilisateur demande d'aller sur un site précis.\n"
     # Une capacité par outil, chacune gardée par SON nom. Les paires

@@ -373,6 +373,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 pass
 
         lignes = self._lignes_avec_separateurs_mixtes(content)
+        if self._tableau_entier_repete(lignes):
+            lignes = lignes[:len(lignes) // 2]
         de_tableau = [self._ligne_de_tableau(lignes, i) for i in range(len(lignes))]
 
         # Le modèle emploie parfois le même niveau de titre pour tous ses onglets.
@@ -476,6 +478,30 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         if tables and titre_document:
             tables[0]["_titre_document"] = titre_document
         return tables
+
+    def _tableau_entier_repete(self, lignes: list[str]) -> bool:
+        """Deux copies sans titre dont les deux sommes lisent le premier bloc."""
+        milieu = len(lignes) // 2
+        if milieu < 5 or lignes[milieu] or lignes[:milieu - 1] != lignes[milieu + 1:-1]:
+            return False
+        if not self._ligne_de_separation(lignes[1]) or not all(
+            self._ligne_de_tableau(lignes, i) for i in range(milieu) if i != 1
+        ):
+            return False
+        total = cellules_markdown(lignes[milieu - 1])
+        if not total or total[0].casefold() not in ("total", "total général"):
+            return False
+        # La copie de GLM omet parfois la cellule vide après la somme.
+        copie = cellules_markdown(lignes[-1])
+        if total != copie and total != [*copie, ""]:
+            return False
+        # L’en-tête compte pour une ligne dans le classeur du modèle,
+        # la règle Markdown pour aucune.
+        for colonne, valeur in enumerate(total[1:], 2):
+            lettre = get_column_letter(colonne)
+            if _formule_compacte(valeur) == f"=SUM({lettre}2:{lettre}{milieu - 2})":
+                return True
+        return False
 
     @staticmethod
     def _lignes_avec_separateurs_mixtes(content: str) -> list[str]:
@@ -694,7 +720,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         return False
 
     def _recaler_formules(self, wb: Any, poses: list["_Pose"]) -> None:
-        """Choisit le décalage des formules Markdown : 0 ou +2 lignes.
+        """Choisit le décalage des formules Markdown selon les données visées.
 
         Le modèle compte d'ordinaire la ligne d'en-tête du Markdown comme
         ligne 1 (Karim, Hélène, Syn le 06/12) ; la feuille la pose en
@@ -714,8 +740,18 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         if not formules:
             return
         donnees = _cellules_de_donnees(wb, poses)
-        scores = {}
-        for decalage in (2, 0):
+        # Mistral compte parfois le titre mais pas la ligne vide suivante.
+        # Essayer +1 si plusieurs fins de phase lisent systématiquement
+        # le début et la durée de la ligne précédente. En cas d’égalité,
+        # garder la priorité habituelle de +2 puis de 0.
+        fins = [
+            (cell.row, int(fin[1]))
+            for _, cell in formules
+            if (fin := re.fullmatch(r"=WORKDAY\([A-Z]{1,3}(\d{1,7}),[A-Z]{1,3}\1-1\)", _formule_compacte(cell.value)))
+        ]
+        intermediaire = len(fins) >= 2 and all(ligne == cible + 1 for ligne, cible in fins)
+        scores: dict[int, float] = {}
+        for decalage in ((2, 0, 1) if intermediaire else (2, 0)):
             score = 0.0
             for ws, cell in formules:
                 score += _score_des_references(
@@ -723,7 +759,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     donnees, wb.sheetnames,
                 )
             scores[decalage] = score
-        choisi = 0 if scores[0] > scores[2] else 2
+        choisi = max(scores, key=scores.__getitem__)
         logger.info("[xlsx-pro] repli : formules recalées de %d ligne(s) (%s)", choisi, scores)
         if choisi:
             for _ws, cell in formules:
@@ -770,6 +806,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if not all((feuille, c.row) in lignes_markdown for c in cellules):
                 continue
             for cellule in cellules:
+                if (feuille, cellule.row - 1) in lignes_markdown:
+                    _relier_la_fin_du_planning(cellule, wb[seul[0]])
                 cellule.value = nommer_l_onglet(cellule.value, seul[0])
             logger.info(
                 "[xlsx-pro] repli : %d formule(s) de l'onglet « %s » lisent l'onglet « %s »",
@@ -980,8 +1018,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
     def _recaler_les_parts_du_total(self, wb: Any, poses: list["_Pose"]) -> None:
         """Une colonne « % du total » peut lire le dernier poste au lieu du total.
 
-        La correction exige le même diviseur erroné sur toutes les lignes et
-        une somme exacte du bloc à la ligne suivante, dans la colonne des postes.
+        Une somme exacte du bloc est requise. Si le modèle n’a calculé
+        que les 100 % du total, son rapport doit viser cette même somme.
+        Sinon, ne corriger que le diviseur erroné commun à tous les postes.
         """
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             if entete is None or len(lignes) < 3 or lignes != list(range(lignes[0], lignes[-1] + 1)):
@@ -995,6 +1034,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 if libelle not in ("% du total", "part du total (%)", "pourcentage du total"):
                     continue
                 cellules = [ws.cell(row=r, column=colonne) for r in postes]
+                if all(c.value in (None, "") for c in cellules):
+                    _completer_parts_absentes(ws, colonne, postes, total)
+                    continue
                 formules = [str(c.value).replace(" ", "") for c in cellules]
                 premiere = _PART_DU_TOTAL.fullmatch(formules[0])
                 if premiere is None:
@@ -2123,6 +2165,52 @@ def _ligne_de_total(ws: Any, ligne: int) -> bool:
     return isinstance(libelle, str) and bool(
         re.match(r"^(sous[- ]?)?total\b", libelle.strip(), re.IGNORECASE)
     )
+
+
+def _relier_la_fin_du_planning(duree: Any, phases: Any) -> None:
+    """La durée a un seul onglet source. La date juste au-dessus peut le viser aussi."""
+    recap = duree.parent
+    if duree.column != 2 or str(recap.cell(duree.row, 1).value).casefold() != "durée totale (jours ouvrés)":
+        return
+    somme = _SOMME_UNE_COLONNE.fullmatch(_formule_compacte(duree.value))
+    if not somme or somme[1] != somme[3] or int(somme[2]) < 2:
+        return
+    fin = recap.cell(duree.row - 1, 2)
+    if str(recap.cell(fin.row, 1).value).casefold() != "date de fin du projet":
+        return
+    cible = re.fullmatch(r"=([A-Z]{1,3})([1-9]\d{0,6})", _formule_compacte(fin.value))
+    if not cible or cible[2] != somme[4]:
+        return
+    ligne, colonne = int(cible[2]), column_index_from_string(cible[1])
+    if colonne > phases.max_column or ligne > phases.max_row:
+        return
+    if colonne <= recap.max_column and ligne <= recap.max_row and recap.cell(ligne, colonne).value is not None:
+        return
+    entete = int(somme[2]) - 1
+    if (
+        str(phases.cell(entete, column_index_from_string(somme[1])).value).casefold() == "durée (jours ouvrés)"
+        and str(phases.cell(entete, colonne).value).casefold() == "fin"
+        and _formule_compacte(phases.cell(ligne, colonne).value).startswith("=WORKDAY(")
+    ):
+        fin.value = nommer_l_onglet(fin.value, phases.title)
+        fin.number_format = _FORMAT_DATE
+
+
+def _completer_parts_absentes(ws: Any, colonne: int, postes: list[int], total: int) -> None:
+    """Complète une colonne vide dont le seul rapport est le total divisé par sa propre somme."""
+    source = colonne - 1
+    lettre = get_column_letter(source)
+    somme = f"SUM({lettre}{postes[0]}:{lettre}{postes[-1]})"
+    if (
+        _formule_compacte(ws.cell(total, source).value) != f"={somme}"
+        or _formule_compacte(ws.cell(total, colonne).value) != f"={lettre}{total}/{somme}"
+    ):
+        return
+    montants = [ws.cell(ligne, source).value for ligne in postes]
+    if not all(_est_nombre(montant) for montant in montants) or sum(montants) == 0:
+        return
+    for ligne in postes:
+        ws.cell(ligne, colonne).value = f"={lettre}{ligne}/${lettre}${total}"
 
 
 def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[int]]]:

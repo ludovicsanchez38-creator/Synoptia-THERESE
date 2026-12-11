@@ -76,8 +76,13 @@ from app.services.llm import (
 )
 from app.services.mcp_service import MCPServerStatus, MCPService, ToolCallResult, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
-from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE
-from app.services.memory_tools import MEMORY_TOOL_NAMES, MEMORY_TOOLS, execute_memory_tool
+from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE, CONFIRMATION_FICHE
+from app.services.memory_tools import (
+    MEMORY_TOOL_NAMES,
+    MEMORY_TOOLS,
+    contact_du_rappel,
+    execute_memory_tool,
+)
 from app.services.notes_du_logiciel import (
     FiltreNotesDuLogiciel,
     FiltreTexteDuClasseur,
@@ -3864,6 +3869,12 @@ async def _do_stream_response(
     if disable_tools:
         tools: list[dict] = []
         logger.info("Tools disabled for this request (RFC mini-chat)")
+    elif dossier and dossier_projet.reponse_dans_le_fil(detection_source):
+        tools = []
+        context.system_prompt += (
+            "\nRéponds directement dans cette conversation avec les sources autorisées ci-dessus. "
+            "Présente le contenu demandé sans proposer de fichier ni annoncer d’envoi ou d’enregistrement."
+        )
     elif dossier:
         # L'accord couvre la lecture du lot et ce modèle. Le seul outil MCP
         # admis prépare une écriture confirmée dans cette même racine locale.
@@ -4420,8 +4431,14 @@ async def _do_stream_response(
     if outils_relance:
         logger.info("Annonce de carte sans appel d'outil : une relance")
         consigne_sauvee = context.system_prompt
+        # La relecture des fiches reconstruit le système à partir de cette
+        # base. La consigne ne vaut que pour la relance, jamais pour la suite.
+        base_sauvee = context.memory_base_system
         context.system_prompt = (consigne_sauvee or "") + _RELANCE_ANNONCE_SANS_OUTIL
+        if base_sauvee is not None:
+            context.memory_base_system = base_sauvee + _RELANCE_ANNONCE_SANS_OUTIL
         texte_relance, appels_relance, brut_relance = "", [], None
+        motif_relance: str | None = None
         try:
             async for event in llm_service.stream_response_with_tools(context, outils_relance):
                 if event.type == "text" and event.content:
@@ -4430,19 +4447,25 @@ async def _do_stream_response(
                     appels_relance.append(event.tool_call)
                     if event.assistant_content_brut is not None:
                         brut_relance = event.assistant_content_brut
+                elif event.type == "error":
+                    break
                 elif event.type == "done":
                     _noter_usage_d_appel(usage_totals, event)
+                    motif_relance = event.stop_reason
         except Exception as exc:
             logger.info("Relance après annonce sans outil en échec (%s)", type(exc).__name__)
             appels_relance = []
         finally:
             context.system_prompt = consigne_sauvee
+            context.memory_base_system = base_sauvee
         if tableur_demande:
             texte_relance = filtre_notes.pousser(texte_relance) + filtre_notes.vider()
         # Fil 3 (Bruno) : le séparateur se pose devant le premier morceau de la
         # suite, pas devant chacun (texte haché en une quarantaine de lignes).
         reprise_relance = True
-        if appels_relance:
+        # Comme au premier tour, attendre la fin du lot. Un appel complet
+        # peut précéder une coupure de la réponse du fournisseur.
+        if appels_relance and motif_relance in ("tool_calls", "tool_use"):
             try:
                 async for evenement in _execute_tools_and_continue(
                     llm_service, mcp_service, context, texte_relance, appels_relance, outils_relance,
@@ -4472,7 +4495,8 @@ async def _do_stream_response(
             if echec_suite.get("refus"):
                 return
         if not any(_ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes if not erreur):
-            phrase_vraie = "\n\n" + _PHRASE_ANNONCE_SANS_OUTIL
+            arret = _phrase_arret(motif_relance)
+            phrase_vraie = "\n\n" + (f"Aucune carte n’a été préparée. {arret}" if arret else _PHRASE_ANNONCE_SANS_OUTIL)
             full_content += phrase_vraie
             yield f"data: {json.dumps(StreamChunk(type='text', content=phrase_vraie, conversation_id=conversation_id).model_dump())}\n\n"
 
@@ -4842,8 +4866,10 @@ _ATTENTE_CONFIRMATION = "en attente de confirmation utilisateur"
 _MOTIFS_ANNONCE_SANS_OUTIL = re.compile(
     r"en attente de (?:ta|votre) (?:validation|confirmation)"
     r"|\bmise? en attente de (?:ta|votre|l'utilisateur)"
-    r"|\b(?:valide|confirme|validez|confirmez)(?:-la|-les| la carte| les cartes)\b"
-    r"|\b(?:valide|confirme|validez|confirmez) (?:l'action affichée|les (?:deux )?générations)\b"
+    r"|\b(?:validez?|confirmez?)(?:-la|-les| la carte| l'action affichée"
+    r"| les (?:deux )?(?:cartes|actions affichées|générations)"
+    r"| la génération pour (?:recevoir|obtenir|télécharger) (?:le|les) fichiers?)\b"
+    r"|\b(?:le classeur est|les (?:deux )?classeurs sont) en attente de (?:validation|confirmation)\b"
     r"|\bla carte (?:affichée|ci-dessous|dans l'interface|qui (?:s'affiche|apparaît|attend))"
     r"|\bune carte (?:attend|est affichée|s'affiche)"
     r"|\bj'appelle (?:maintenant |donc |directement )?l'outil"
@@ -4903,6 +4929,50 @@ def _outils_pour_relancer_l_annonce(
         return []
     disponibles = retirer_outils_deja_en_attente(outils, cartes)
     return disponibles if any(_nom_d_outil(outil) == "create_task" for outil in disponibles) else []
+
+
+async def _reprendre_rappel_annonce(
+    llm: LLMService, context: ContextWindow, contenu: str, appels: list[ToolCall], lecture: ToolResult,
+    outils: list[dict[str, Any]], brut: Any, usage: dict[str, Any] | None,
+) -> tuple[ToolCall, Any] | None:
+    """Rejouer une seule fois la suite de la lecture, sans rouvrir le carnet."""
+    try:
+        resultat = json.loads(lecture.result)
+    except (ValueError, TypeError):
+        return None
+    contacts = resultat.get("contacts") if isinstance(resultat, dict) else None
+    if not isinstance(contacts, list) or len(contacts) != 1 or not isinstance(contacts[0], dict):
+        return None
+    identifiant = contacts[0].get("contact_id")
+    if not identifiant:
+        return None
+    resultat["consigne_rappel"] = (
+        "Seule la fiche a été lue. Aucune carte de tâche n’existe. "
+        "Si cette fiche correspond à la demande, appelle create_task avec son contact_id et l’échéance demandée."
+    )
+    reprise = ToolResult(tool_call_id=lecture.tool_call_id, result=json.dumps(resultat, ensure_ascii=False))
+    jetons = _jetons_de_continuation(context, contenu, appels, [reprise], None)
+    if not _controle_du_prompt(llm, context, jetons)["allowed"]:
+        return None
+    propositions = []
+    async for evenement in llm.continue_with_tool_results(
+        context, contenu, appels, [reprise], outils, assistant_content_brut=brut,
+    ):
+        if evenement.type == "tool_call" and evenement.tool_call:
+            propositions.append((evenement.tool_call, evenement.assistant_content_brut))
+        elif evenement.type == "error":
+            return None
+        elif evenement.type == "done":
+            if usage is not None:
+                _noter_usage_d_appel(usage, evenement)
+            if evenement.stop_reason not in ("tool_calls", "tool_use") or len(propositions) != 1:
+                return None
+            appel, trace = propositions[0]
+            if (appel.name == "create_task" and not getattr(appel, "arguments_invalides", False)
+                    and appel.arguments.get("contact_id") == identifiant):
+                return appel, trace
+            return None
+    return None
 
 
 # 0.91 (lot phrases, Hélène, Nadia, Karim) : ces refus de la garde mémoire
@@ -5364,6 +5434,7 @@ async def _executer_outils_et_continuer(
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
     facturation_a_confirmer = False
+    regle_du_projet_enregistree = False
 
     def evenement_confirmation(
         nom: str, arguments: dict[str, Any], *, arguments_publics: dict[str, Any] | None = None,
@@ -5584,6 +5655,17 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_compte_ecran"] = destination["account_id"]
                 except Exception:
                     logger.debug("Expéditeur illisible pour la carte")
+            if (tc.name == "create_task" and session is not None and "read_contact" in noms_offerts
+                    and not pending_arguments.get("contact_id") and isinstance(pending_arguments.get("title"), str)
+                    and tool_names.count("create_task") == 1 and not peut_preparer_tache):
+                demande_rappel = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
+                if perimetre and perimetre_id != _PERIMETRE_INDETERMINE:
+                    lien = await contact_du_rappel(
+                        demande_rappel, pending_arguments["title"], session, perimetre, perimetre_id, conversation_id,
+                    )
+                    if lien:
+                        pending_arguments["contact_id"] = lien
             if (outil_base in ("create_invoice", "create_task") and session is not None
                     and isinstance(pending_arguments.get("contact_id"), str)):
                 # 0.91 (lot phrases, Hélène) : la carte montrait l'identifiant
@@ -5614,6 +5696,14 @@ async def _executer_outils_et_continuer(
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
             consigne_suite = ""
+            if tc.name == "create_task" and any(
+                carte["tool_name"] == "create_invoice" for carte in en_attente_du_fil(conversation_id)
+            ):
+                consigne_suite = (
+                    " Cette tâche ne crée aucun lien avec un devis ou une facture. "
+                    "Le texte peut en préciser le sujet. Le brouillon en attente n’a pas été validé. "
+                    "Présente seulement la tâche à confirmer et le contact si sa fiche est indiquée."
+                )
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.skills.apercu_classeur import poser_apercu_du_classeur
@@ -5696,6 +5786,10 @@ async def _executer_outils_et_continuer(
                 # 0.91 (17 duodecies, cartes empilées) : les recherches d'un
                 # même tour forment un seul lot, une carte et une reprise.
                 lot_recherches.append(pending_arguments)
+                consigne_suite = (
+                    " Toutes les recherches web de ce tour sont regroupées sur une seule carte. "
+                    "Demande à l’utilisateur de confirmer cette carte pour lancer les recherches."
+                )
             else:
                 yield evenement_confirmation(tc.name, pending_arguments, arguments_publics=arguments_publics)
             tool_results.append(ToolResult(
@@ -5792,15 +5886,33 @@ async def _executer_outils_et_continuer(
             from types import SimpleNamespace
 
             from app.services.memory_card_context import exiger_accord_avant_ecriture
-            from app.services.memory_card_tools import executer_outil, texte_resultat
+            from app.services.memory_card_tools import (
+                demande_de_regle_seule,
+                executer_outil,
+                texte_resultat,
+            )
             if isinstance(getattr(context, 'memory_request', None), dict):
                 exiger_accord_avant_ecriture(context, getattr(context, 'config_effective', None) or llm_service.config)
             perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
             # Tour 10 : trois niveaux ; une fiche écrite pendant un tour
             # seulement incertain reste « inconnue », donc attestable.
             origine_fiche = origine_contexte(context)
+            demande_fiche = next((m.content for m in reversed(getattr(context, "messages", []))
+                                  if m.role == "user"), "")
+            regle_seule = (
+                perimetre == "project" and len(tool_calls) == 1
+                and all(nom == "upsert_memory_card" and erreur for nom, _, erreur in tool_outcomes)
+                and demande_de_regle_seule(demande_fiche)
+            )
+            arguments_fiche = tc.arguments
+            if (regle_seule and origine_fiche == "sans_document" and arguments_fiche.get("kind") == "preference"
+                    and not {"id", "version", "contact_id", "project_id"}.intersection(arguments_fiche)
+                    and isinstance(arguments_fiche.get("content"), str) and arguments_fiche["content"].strip()):
+                # La personne a dicté la règle. Soumettre son texte exact aux
+                # mêmes contrôles de source, de confidentialité et de portée.
+                arguments_fiche = arguments_fiche | {"content": demande_fiche.partition(":")[2].strip(), "reason": ""}
             resultat_fiche = await executer_outil(
-                tc.arguments, scope=perimetre or "global", scope_id=perimetre_id,
+                arguments_fiche, scope=perimetre or "global", scope_id=perimetre_id,
                 conversation_id=conversation_id,
                 include_memory=context.memory_cards_enabled, contexte=contexte,
                 contient_documents=(True if origine_fiche == "documents"
@@ -5836,6 +5948,9 @@ async def _executer_outils_et_continuer(
             if resultat_fiche.get('receipt') and isinstance(refus_fiches_affiches, RefusDeFiches):
                 refus_fiches_affiches.enregistree = True
             if resultat_fiche.get('receipt'):
+                # L'analyse du dossier ignore les fiches. Pour une règle seule,
+                # le reçu suffit, même après correction d'une tentative refusée.
+                regle_du_projet_enregistree = regle_seule
                 yield "data: " + json.dumps({
                     "type": "memory_receipt", "conversation_id": conversation_id,
                     "receipt": resultat_fiche['receipt'],
@@ -6030,6 +6145,11 @@ async def _executer_outils_et_continuer(
         logger.info("Annulation demandée : pas de nouveau tour après les outils")
         return
 
+    if regle_du_projet_enregistree:
+        chunk = StreamChunk(type="text", conversation_id=conversation_id, content=CONFIRMATION_FICHE)
+        yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+        return
+
     if facturation_a_confirmer:
         chunk = StreamChunk(
             type="text", conversation_id=conversation_id,
@@ -6206,6 +6326,39 @@ async def _executer_outils_et_continuer(
             if usage_totals is not None:
                 _noter_usage_d_appel(usage_totals, event)
 
+            # La lecture d'une fiche n'est pas la carte de rappel annoncée.
+            # Une éventuelle carte de devis reste intacte si la reprise échoue.
+            fin_outils = event.stop_reason in ("tool_calls", "tool_use")
+            if (
+                not new_tool_calls and event.stop_reason in _FIN_TEXTE_COMPLETE
+                and not prior_turns and len(tool_outcomes) == len(tool_results) == 1
+                and tool_outcomes[0][0] == "read_contact" and not tool_results[0].is_error
+                and "create_task" in noms_offerts and remaining_iterations > 1
+                and _annonce_sans_outil(continued_content)
+                and _ANNONCE_DE_TACHE.search(assistant_content + "\n" + continued_content)
+                and re.match(r"^\s*(?:crée|ajoute)(?:-moi)? une tâche\b", next(
+                    (m.content for m in reversed(context.messages) if m.role == "user"), "",
+                ), re.IGNORECASE)
+                and not annulation_observee()
+            ):
+                outils_rappel = [outil for outil in tools if _nom_d_outil(outil) == "create_task"]
+                proposition = await _reprendre_rappel_annonce(
+                    llm_service, context, assistant_content, tool_calls, tool_results[0],
+                    outils_rappel, assistant_content_brut, usage_totals,
+                )
+                if annulation_observee():
+                    return
+                if proposition is None:
+                    chunk = StreamChunk(type="text", conversation_id=conversation_id,
+                                        content="\n\n" + _PHRASE_ANNONCE_SANS_OUTIL)
+                    yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+                    return
+                appel_rappel, new_assistant_brut = proposition
+                new_tool_calls.append(appel_rappel)
+                tools = outils_rappel
+                continued_content = ""
+                fin_outils = True
+
             # Check if more tools need to be called
             # BUG-121 : si une action sensible attend confirmation, on NE relance
             # PAS la chaîne d'outils. Le modèle a déjà sa carte de confirmation ;
@@ -6213,7 +6366,7 @@ async def _executer_outils_et_continuer(
             # (4 cartes quasi identiques observées, args hallucinés body/content).
             if (
                 new_tool_calls
-                and event.stop_reason in ("tool_calls", "tool_use")
+                and fin_outils
                 and not sensitive_pending
             ):
                 # Recursive call for chained tools

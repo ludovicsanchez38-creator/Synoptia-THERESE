@@ -85,6 +85,11 @@ NORMALES = [
     "Quand je prépare un contact, la fiche apparaît dans Clients une fois la carte confirmée.",
     "Valide les deux totaux avant de les reporter dans ton classeur.",
     "Confirme l’action que tu veux que je prépare.",
+    "Les deux devis sont en attente de validation par le client.",
+    "Tes classeurs ne sont pas en attente de validation.",
+    "Les cartes en attente de validation sont visibles dans le fil.",
+    "Confirme la génération à laquelle appartient ce modèle.",
+    "Confirme les deux actions à mener cette semaine.",
 ]
 
 
@@ -181,7 +186,15 @@ async def test_la_relance_unique_fait_apparaitre_la_vraie_carte(db_session):
 
 
 @pytest.mark.asyncio
-async def test_une_invitation_a_valider_les_generations_declenche_une_relance(db_session):
+@pytest.mark.parametrize("annonce", [
+    "Valide les deux générations pour obtenir les fichiers.",
+    "Confirme les deux actions affichées pour générer les fichiers Excel téléchargeables.",
+    "Valide les deux cartes pour générer les fichiers.",
+    "Je prépare les deux classeurs avec les formules demandées. Confirme la génération pour recevoir les fichiers Excel.",
+    "Les deux classeurs sont en attente de validation : confirez les deux cartes pour générer les fichiers Excel.",
+    "Les deux classeurs sont prêts à être créés. Confirme les deux cartes pour générer les fichiers Excel.",
+])
+async def test_une_invitation_a_valider_les_generations_declenche_une_relance(db_session, annonce):
     from app.services.providers.base import StreamEvent, ToolCall
 
     class _Excel(_Mistral):
@@ -206,11 +219,16 @@ async def test_une_invitation_a_valider_les_generations_declenche_une_relance(db
         "Crée deux classeurs Excel : suivi du temps passé (Cadrage 5 h, Audit 12 h, total par formule) "
         "et budget de frais (Train 95 €, Hôtel 128 €, Repas 42 €, part de chaque poste en % du total avec formules)."
     )
-    modele = _Excel("Valide les deux générations pour obtenir les fichiers.", "outil")
-    texte, cartes, _ = await _jouer(db_session, "conv-annonce-generations", modele, demande)
-    assert [c["confirmation"]["arguments"]["title"] for c in cartes] == ["Suivi du temps", "Budget de frais"]
-    assert len(modele.consignes) == 2
-    assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+    modele = _Excel(annonce, "outil")
+    fil = "conv-annonce-generations"
+    texte, cartes, _ = await _jouer(db_session, fil, modele, demande)
+    try:
+        assert [c["confirmation"]["arguments"]["title"] for c in cartes] == ["Suivi du temps", "Budget de frais"]
+        assert len(modele.consignes) == 2
+        assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+    finally:
+        for carte in cartes:
+            pop_pending(carte["confirmation"]["confirmation_id"], fil=fil)
 
 
 @pytest.mark.asyncio
@@ -514,3 +532,209 @@ async def test_facturation_en_attente_sans_seconde_annonce(db_session, suite_ine
         assert "Confirme" in texte and not relances
     assert sauve[-1].content == texte
     assert pop_pending(carte["confirmation"]["confirmation_id"], fil="conv-facturation-attente") is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande", "titre", "prenom", "nom", "cas"), [
+    ("Crée une tâche pour rappeler les Martin lundi à 10 heures.", "Rappeler M. et Mme Martin",
+     None, "Martin", "unique"),
+    ("Crée-moi une tâche : rappeler Claire Rossi jeudi 10 décembre avant midi pour la visite.",
+     "Rappeler Claire Rossi pour la visite", "Claire", "Rossi", "unique"),
+    ("Crée une tâche pour rappeler les Martin lundi à 10 heures.", "Rappeler les Martin",
+     None, "Martin", "homonymes"),
+    ("Crée une tâche pour rappeler les Martin lundi à 10 heures.", "Rappeler les Martin",
+     None, "Martin", "autre-projet"),
+    ("Crée une tâche pour rappeler les Martin lundi à 10 heures sans la lier à un contact.",
+     "Rappeler les Martin", None, "Martin", "refus"),
+    ("Crée une tâche pour rappeler les Martin lundi à 10 heures.", "Rappeler les Martinez",
+     None, "Martin", "titre-different"),
+    ("Crée une tâche pour rappeler les Martin lundi à 10 heures.", "Rappeler Louise Martin",
+     None, "Martin", "prenom-ajoute"),
+    ("Crée une tâche pour rappeler les Martin lundi à 10 heures.", "Rappeler les Martin",
+     "Louise", "Martin", "personne-seule"),
+    ("Crée une tâche pour rappeler Claire Rossi jeudi.", "Rappeler Claire Rossi",
+     "Luc", "Rossi", "autre-prenom"),
+    ("Crée une tâche pour rappeler le client lundi à 10 heures.", "Rappeler Claire Rossi",
+     "Claire", "Rossi", "ajout-du-modele"),
+])
+async def test_le_rappel_sans_identifiant_ne_propose_que_la_personne_nommee_et_unique(
+    db_session, demande, titre, prenom, nom, cas,
+):
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    fil = f"rappel-sans-identifiant-{cas}-{nom}"
+    contact = Contact(first_name=prenom, last_name=nom)
+    if cas == "autre-projet":
+        contact.scope, contact.scope_id = "project", "autre-projet"
+    if cas == "homonymes":
+        db_session.add(Contact(first_name="Anne", last_name=nom))
+    db_session.add(contact)
+    await db_session.commit()
+
+    class _Tache(_Mistral):
+        async def stream_response_with_tools(self, context, tools=None):
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="rappel", name="create_task", arguments={"title": titre},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+        async def continue_with_tool_results(self, *args, **kwargs):
+            yield StreamEvent(type="text", content="Tu peux confirmer la tâche.")
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    _, cartes, _ = await _jouer(db_session, fil, _Tache("", None), demande, ("create_task",))
+    [carte] = cartes
+    confirmation = carte["confirmation"]
+    try:
+        assert not (await db_session.execute(select(Task))).scalars().all()
+        arguments = confirmation["arguments"]
+        if cas == "unique":
+            assert arguments.get("contact_id") == contact.id
+            assert arguments["_contact_ecran"] == contact.display_name
+        else:
+            assert not arguments.get("contact_id")
+            assert "_contact_ecran" not in arguments
+        resultat = await chat.confirm_tool(chat.ConfirmToolRequest(
+            confirmation_id=confirmation["confirmation_id"], approved=True, conversation_id=fil,
+        ), db_session)
+        assert resultat["status"] == "executed"
+        [tache] = (await db_session.execute(select(Task))).scalars().all()
+        assert tache.contact_id == (contact.id if cas == "unique" else None)
+    finally:
+        pop_pending(confirmation["confirmation_id"])
+
+
+@pytest.mark.asyncio
+async def test_la_carte_de_tache_ne_cree_pas_de_lien_avec_le_devis_en_attente(db_session):
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    fil = "rappel-sans-lien-devis"
+    martin = Contact(last_name="Martin")
+    db_session.add(martin)
+    await db_session.commit()
+    devis = register_pending("create_invoice", {"document_type": "devis", "contact_id": martin.id}, fil)
+    nouveau_tour(fil)
+
+    class _Tache(_Mistral):
+        async def stream_response_with_tools(self, context, tools=None):
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="rappel", name="create_task", arguments={
+                    "title": "Rappeler les Martin au sujet du devis",
+                    "due_date": "2026-12-14T10:00:00", "contact_id": martin.id,
+                },
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+        async def continue_with_tool_results(self, context, contenu, appels, resultats, tools, **kwargs):
+            [retour] = resultats
+            annonce = "La tâche est prête à confirmer."
+            if "aucun lien" not in retour.result or "devis" not in retour.result:
+                annonce += " Liée au devis pour la pose de la bibliothèque."
+            yield StreamEvent(type="text", content=annonce)
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    cartes = []
+    try:
+        texte, cartes, sauvegarde = await _jouer(
+            db_session, fil, _Tache("", None), "Crée une tâche pour rappeler les Martin lundi à 10 heures.",
+            ("create_task", "create_invoice"),
+        )
+        [carte] = cartes
+        assert carte["confirmation"]["arguments"]["contact_id"] == martin.id
+        assert carte_retiree(devis, fil=fil)
+        assert not (await db_session.execute(select(Task))).scalars().all()
+        assert texte == sauvegarde[-1].content == "La tâche est prête à confirmer."
+    finally:
+        pop_pending(devis)
+        for carte in cartes:
+            pop_pending(carte["confirmation"]["confirmation_id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suite", [
+    "carte", "sans-appel", "precision", "autre-outil", "lecture-seule", "autre-contact", "homonymes",
+])
+async def test_la_lecture_du_contact_ne_tient_pas_lieu_de_carte_de_tache(db_session, suite):
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    fil = f"contact-avant-tache-{suite}"
+    martin = Contact(last_name="Martin")
+    autre = Contact(last_name="Martin" if suite == "homonymes" else "Durand")
+    db_session.add(autre)
+    db_session.add(martin)
+    await db_session.commit()
+    devis = register_pending("create_invoice", {"document_type": "devis", "contact_id": martin.id}, fil)
+    nouveau_tour(fil)
+    demande = "Crée une tâche pour rappeler les Martin lundi à 10 heures."
+    if suite == "lecture-seule":
+        demande = "Peux-tu afficher la fiche des Martin ?"
+
+    class _Rappel(_Mistral):
+        suites_de_lecture = 0
+
+        async def stream_response_with_tools(self, context, tools=None):
+            yield StreamEvent(type="text", content="Je vais préparer la tâche liée au contact Martin.")
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="lecture", name="read_contact", arguments={"query": "Martin"},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+        async def continue_with_tool_results(self, context, contenu, appels, resultats, tools, **kwargs):
+            [appel], [resultat] = appels, resultats
+            if appel.name == "create_task":
+                yield StreamEvent(type="text", content="Confirme le rappel.")
+            else:
+                fiches = json.loads(resultat.result)["contacts"]
+                assert len(fiches) == (2 if suite == "homonymes" else 1)
+                assert martin.id in {fiche["contact_id"] for fiche in fiches}
+                self.suites_de_lecture += 1
+                if self.suites_de_lecture > 1:
+                    assert [outil["function"]["name"] for outil in tools] == ["create_task"]
+                    if suite in ("carte", "autre-outil", "autre-contact"):
+                        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                            id="tache", name="create_contact" if suite == "autre-outil" else "create_task",
+                            arguments={"title": "Rappeler M. et Mme Martin",
+                                       "contact_id": autre.id if suite == "autre-contact" else martin.id,
+                                       "due_date": "2026-12-14T10:00:00"},
+                        ))
+                        yield StreamEvent(type="done", stop_reason="tool_calls")
+                        return
+                yield StreamEvent(type="text", content=(
+                    "Pour quelle date ?" if suite == "precision" else
+                    "La tâche « Rappeler M. et Mme Martin » est prête. Valide la carte pour l’enregistrer."
+                ))
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    modele = _Rappel("", None)
+    cartes = []
+    try:
+        texte, cartes, sauvegarde = await _jouer(
+            db_session, fil, modele, demande, ("create_task", "create_invoice"),
+        )
+        assert texte == sauvegarde[-1].content
+        assert not (await db_session.execute(select(Task))).scalars().all()
+        if suite in ("precision", "lecture-seule"):
+            assert modele.suites_de_lecture == 1 and not cartes
+            assert not carte_retiree(devis, fil=fil)
+            return
+        assert modele.suites_de_lecture == (1 if suite == "homonymes" else 2)
+        if suite != "carte":
+            assert not cartes and not carte_retiree(devis, fil=fil)
+            assert texte.endswith(chat._PHRASE_ANNONCE_SANS_OUTIL)
+            return
+        [carte] = cartes
+        confirmation = carte["confirmation"]
+        assert carte["tool_name"] == "create_task"
+        assert confirmation["arguments"]["_contact_ecran"] == "Martin"
+        assert carte_retiree(devis, fil=fil)
+        recu = await chat.confirm_tool(chat.ConfirmToolRequest(
+            confirmation_id=confirmation["confirmation_id"], approved=True, conversation_id=fil,
+        ), db_session)
+        assert recu["status"] == "executed"
+        [tache] = (await db_session.execute(select(Task))).scalars().all()
+        assert tache.contact_id == martin.id
+        assert tache.due_date.isoformat() == "2026-12-14T10:00:00"
+    finally:
+        pop_pending(devis)
+        for carte in cartes:
+            pop_pending(carte["confirmation"]["confirmation_id"])

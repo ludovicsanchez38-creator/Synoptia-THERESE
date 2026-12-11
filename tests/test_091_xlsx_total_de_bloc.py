@@ -203,3 +203,52 @@ async def test_une_ligne_au_dessus_chiffree_n_est_pas_prise_pour_un_en_tete(tmp_
     chemin = await _classeur(tmp_path, contenu)
     ws = load_workbook(chemin).active
     assert ws["B8"].value == "=SUM(B6:B7)"
+
+
+# Karim, GLM 4.7 Flash. Chacun des deux arguments répète tout le tableau,
+# jusqu’au total qui lit toujours les postes du premier exemplaire.
+SUIVI_KARIM = """| Description | Heures | Formule total |
+| --- | --- | --- |
+| Cadrage | 5 | =SUM(B2:B3) |
+| Audit | 12 | |
+| Total général | =SUM(B2:B3) | |"""
+FRAIS_KARIM = """| Description | Montant | Formule % du total |
+| --- | --- | --- |
+| Train | 95 | =B2/SUM($B$2:$B$4)*100 |
+| Hôtel | 128 | =B3/SUM($B$2:$B$4)*100 |
+| Repas | 42 | =B4/SUM($B$2:$B$4)*100 |
+| Total général | =SUM(B2:B4) | |"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("bloc", "copie", "total", "attendu"), [
+    (SUIVI_KARIM, SUIVI_KARIM, "B6", 17),
+    # La seconde copie du suivi de Karim omet la cellule vide après la somme.
+    (SUIVI_KARIM, SUIVI_KARIM.removesuffix(" |"), "B6", 17),
+    (FRAIS_KARIM, FRAIS_KARIM, "B7", 265),
+])
+async def test_un_tableau_en_double_ne_parait_qu_une_fois_sur_carte_et_disque(
+    tmp_path: Path, bloc: str, copie: str, total: str, attendu: int,
+):
+    from app.services.skills.apercu_classeur import apercu_du_classeur
+
+    contenu = f"{bloc}\n\n{copie}"
+    apercu = apercu_du_classeur(contenu, "Essai")
+    assert not list(tmp_path.glob("*.xlsx"))
+    classeur = load_workbook(await _classeur(tmp_path, contenu))
+    assert [c.value for c in classeur.active["A"]].count("Total général") == 1
+    assert apercu and apercu.count("Total général") == 1
+    assert _valeur(classeur, total) == attendu
+
+
+@pytest.mark.parametrize("contenu", [
+    SUIVI_KARIM + "\n\n" + SUIVI_KARIM + " 18 |",
+    SUIVI_KARIM + "\n\n" + SUIVI_KARIM.replace("12", "13"),
+    SUIVI_KARIM + "\n\n" + SUIVI_KARIM.replace("B2:B3", "B7:B8"),
+    f"## Avril\n{SUIVI_KARIM}\n\n## Mai\n{SUIVI_KARIM}",
+    f"{SUIVI_KARIM}\n\n{SUIVI_KARIM}".replace("=SUM(B2:B3)", "17"),
+    f"{SUIVI_KARIM}\n\n{SUIVI_KARIM}\n\n{FRAIS_KARIM}",
+])
+def test_garder_les_tableaux_distincts_ou_sans_total_calcule(tmp_path: Path, contenu: str):
+    tableaux = XlsxSkill(tmp_path)._parse_markdown_tables(contenu)
+    assert len(tableaux) == contenu.count("Total général")

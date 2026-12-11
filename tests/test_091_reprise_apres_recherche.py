@@ -486,3 +486,31 @@ async def test_le_geste_de_ludo_va_jusqu_au_fichier(client, monkeypatch, registr
     assert produits[0]["format"] == "pptx", produits
     chemin = registre_office.get_file(produits[0]["file_id"]).file_path
     assert chemin.suffix == ".pptx" and chemin.stat().st_size > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("nombre", [2, 4])
+async def test_le_modele_apprend_que_les_recherches_attendent_un_seul_accord(nombre):
+    class Modele:
+        config = None
+
+        async def continue_with_tool_results(self, contexte, texte, appels, resultats, *args, **kwargs):
+            assert [r.tool_call_id for r in resultats] == [a.id for a in appels]
+            groupe = all("une seule carte" in r.result and "en attente" in r.result for r in resultats)
+            yield StreamEvent(type="text", content=(
+                "Confirme la carte pour lancer les recherches." if groupe else "Valide les cartes affichées."
+            ))
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    appels = [ToolCall(id=f"r{i}", name="web_search", arguments={"query": f"Source {i}"})
+              for i in range(nombre)]
+    contexte = ContextWindow(messages=[Message(role="user", content=QUESTION)])
+    chunks = [c async for c in chat._execute_tools_and_continue(
+        Modele(), None, contexte, "", appels, [_outil("web_search")], FIL, 3, session=MagicMock(),
+    )]
+    evenements = _evenements(chunks)
+    [carte] = [e["confirmation"] for e in evenements if e["type"] == "confirmation_required"]
+    assert len(carte["arguments"]["recherches"]) == nombre
+    assert "".join(e["content"] for e in evenements if e["type"] == "text") == (
+        "Confirme la carte pour lancer les recherches."
+    )

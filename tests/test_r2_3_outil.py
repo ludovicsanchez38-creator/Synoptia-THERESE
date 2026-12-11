@@ -116,3 +116,131 @@ async def test_le_recu_d_une_regle_de_briefing_ne_promet_pas_son_application(cli
     assert resultat["receipt"]["operation"]
     assert "Analyser le dossier du projet" in resultat["usage"]
     assert "sans utiliser les fiches mémoire" in resultat["usage"]
+
+
+@pytest.mark.asyncio
+async def test_le_recu_donne_une_confirmation_sans_engagement_sur_le_prochain_briefing(
+    client, db_session, fournisseur, monkeypatch,
+):
+
+    contenu = "mets toujours les questions à trancher en premier, avant les décisions confirmées."
+    fournisseur[1].append(action(subject="briefings", title="Règle pour mes briefings", content=contenu))
+
+    async def suite(*args, **kwargs):
+        [retour] = args[4]
+        recu = json.loads(retour.result)
+        assert recu["receipt"]["operation"]
+        yield StreamEvent(type="text", content=recu.get(
+            "confirmation", "Préférence enregistrée. Je commencerai toujours par les questions à trancher.",
+        ))
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(fournisseur[0]._provider, "continue_with_tool_results", suite)
+    reponse = await client.post("/api/chat/send", json={
+        "message": f"Retiens cette règle pour mes briefings : {contenu}", "stream": True,
+    })
+    assert reponse.status_code == 200
+    evenements = _evenements(reponse.text)
+    assert sum(e["type"] == "memory_receipt" for e in evenements) == 1
+    assert not any(e["type"] == "confirmation_required" for e in evenements)
+    texte = "".join(e["content"] for e in evenements if e["type"] == "text")
+    message = (await db_session.execute(select(Message).where(Message.role == "assistant"))).scalars().one()
+    assert texte == message.content
+    assert texte.splitlines()[0] == "La fiche est enregistrée dans Mémoire."
+    assert texte.count("sans utiliser les fiches mémoire") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suite_demandee", [
+    ".", ". Donne-moi aussi un exemple.", " et donne-moi un exemple.", ", donne-moi un exemple.",
+])
+@pytest.mark.parametrize("apres_refus", [False, True])
+async def test_la_regle_du_projet_seule_se_termine_sur_le_recu(
+    client, db_session, fournisseur, suite_demandee, apres_refus, monkeypatch,
+):
+    projet = (await client.post("/api/memory/projects", json={"name": "Marché de Noël"})).json()["id"]
+    fil = (await client.post("/api/chat/conversations", json={"title": "Briefings"})).json()["id"]
+    liaison = await client.patch(f"/api/chat/conversations/{fil}/project", json={"project_id": projet})
+    assert liaison.status_code == 200
+    contenu = "mets toujours les questions à trancher en premier, avant les décisions confirmées"
+    fiche = action(subject="briefings", title="Règle pour mes briefings", content=contenu)
+    if apres_refus:
+        fournisseur[1].append(fiche | {"champ_inconnu": 1})
+        suite = fournisseur[0]._provider.continue_with_tool_results
+
+        async def corriger(*args, **kwargs):
+            if args[4][0].is_error:
+                fournisseur[2].append({"refus": True})
+                yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                    id="seconde-tentative", name="upsert_memory_card", arguments=fiche,
+                ))
+                yield StreamEvent(type="done", stop_reason="tool_calls")
+            else:
+                async for evenement in suite(*args, **kwargs):
+                    yield evenement
+
+        monkeypatch.setattr(fournisseur[0]._provider, "continue_with_tool_results", corriger)
+    else:
+        fournisseur[1].append(fiche)
+    reponse = await client.post("/api/chat/send", json={
+        "message": f"Retiens cette règle pour mes briefings : {contenu}{suite_demandee}",
+        "conversation_id": fil, "stream": True,
+    })
+    assert reponse.status_code == 200
+    evenements = _evenements(reponse.text)
+    assert sum(e["type"] == "memory_receipt" for e in evenements) == 1
+    assert not any(e["type"] == "confirmation_required" for e in evenements)
+    texte = "".join(e["content"] for e in evenements if e["type"] == "text")
+    message = (await db_session.execute(select(Message).where(Message.role == "assistant"))).scalars().one()
+    assert texte == message.content
+    if suite_demandee != ".":
+        assert len(fournisseur[2]) == 2 + int(apres_refus)
+        assert "Réponse après outil." in texte
+    else:
+        assert len(fournisseur[2]) == 1 + int(apres_refus)
+        assert texte.startswith("La fiche est enregistrée dans Mémoire.")
+    assert texte.count("sans utiliser les fiches mémoire") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cas", [
+    "reformulation", "raison-ajoutee", "deux-demandes", "autre-type", "modification", "sensible", "sans-memoire",
+])
+async def test_la_regle_de_projet_explicite_garde_les_mots_de_la_personne(client, db_session, fournisseur, cas):
+    from app.models.entities import MemoryCard
+
+    projet = (await client.post("/api/memory/projects", json={"name": "Marché de Noël"})).json()["id"]
+    fil = (await client.post("/api/chat/conversations", json={"title": "Briefings"})).json()["id"]
+    liaison = await client.patch(f"/api/chat/conversations/{fil}/project", json={"project_id": projet})
+    assert liaison.status_code == 200
+    regle = "mets toujours les questions à trancher en premier, avant les décisions confirmées."
+    if cas == "sensible":
+        regle = "mentionne que Paul souffre de diabète."
+    demande = f"Retiens cette règle pour mes briefings : {regle}"
+    if cas == "deux-demandes":
+        demande += " Donne-moi aussi un exemple."
+    brouillon = action(subject="briefings", title="Règle de briefing", content="Commencer par les arbitrages.")
+    if cas == "raison-ajoutee":
+        brouillon.update(content=regle, reason="Pour faciliter les réunions du mercredi.")
+    elif cas == "autre-type":
+        brouillon.update(kind="fait")
+    elif cas == "modification":
+        brouillon.update(id="fiche-inexistante", version=1)
+    fournisseur[1].append(brouillon)
+    reponse = await client.post("/api/chat/send", json={
+        "message": demande, "conversation_id": fil, "stream": True, "include_memory": cas != "sans-memoire",
+    })
+    assert reponse.status_code == 200
+    evenements = _evenements(reponse.text)
+    recus = [e["receipt"] for e in evenements if e["type"] == "memory_receipt"]
+    fiches = (await db_session.execute(select(MemoryCard))).scalars().all()
+    if cas in ("reformulation", "raison-ajoutee"):
+        assert len(recus) == len(fiches) == 1
+        [fiche] = fiches
+        assert fiche.id == recus[0]["id"]
+        assert (fiche.scope, fiche.scope_id) == ("project", projet)
+        assert fiche.content == regle and not fiche.reason
+        assert len(fournisseur[2]) == 1
+        assert not any(e["type"] == "confirmation_required" for e in evenements)
+    else:
+        assert not recus and not fiches

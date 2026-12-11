@@ -244,3 +244,38 @@ async def test_la_recherche_de_factures_dit_le_statut_en_francais(db_session):
     rendu = await execute_workspace_tool("search_invoices", {"query": "DEV-2026-091"}, db_session)
     assert "statut : brouillon" in rendu, rendu
     assert "draft" not in rendu
+
+
+async def test_la_relance_du_word_survit_a_la_relecture_des_fiches(client, monkeypatch):
+    """Le fournisseur doit recevoir la consigne corrective une seule fois."""
+    await memory_cards.ecrire(action())
+    enregistrer_accord("llm", "openai", True, "3", ["memory_cards_r2_v1"])
+    envois: list[str] = []
+    annonce = "Je prépare le document Word. Confirme la génération dans la carte affichée."
+    outil = _deux_outils(("generate_document", {
+        "format": "docx", "title": "Visite", "content": "# Visite\n- Claire apprécie la lumière.",
+    }))
+    consigne = "sans appeler d'outil"
+
+    async def transport(requete):
+        envois.append(requete.content.decode())
+        if len(envois) > 2:
+            reponse = texte_sse("Le document attend ton accord.")
+        elif consigne in envois[-1]:
+            reponse = outil
+        else:
+            reponse = texte_sse(annonce)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=reponse)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+        preparer(monkeypatch, http)
+        ev = evenements(await client.post("/api/chat/send", json={
+            "message": "Crée un Word de compte rendu de visite de Claire Rossi. Elle apprécie la lumière.",
+            "include_memory": True, "stream": True,
+        }))
+    assert all("Fiches mémoire utiles" in envoi for envoi in envois)
+    assert [envoi.count(consigne) for envoi in envois] == [0, 1, 0]
+    assert not [e for e in ev if e["type"] in ("error", "skill_file", "memory_consent_required")]
+    [carte] = [e["confirmation"] for e in ev if e["type"] == "confirmation_required"]
+    assert carte["tool_name"] == "generate_document"
+    assert carte["arguments"]["format"] == "docx"

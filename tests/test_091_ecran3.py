@@ -223,3 +223,24 @@ async def test_souviens_toi_jamais_enregistre_dit_une_seule_phrase(db_session, m
     # Seul l'état final se dit : la fiche existante, pas la version écartée avant.
     assert ECARTEE not in texte and texte.count(DEJA) == 1
     assert texte.index("Je n'ai pas pu") < texte.index(DEJA)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("instant", "heure"), [
+    (datetime(2026, 12, 11, 23, 14, 7), "2026-12-12T00:14+01:00"),
+    (datetime(2026, 6, 30, 22, 14, 7), "2026-07-01T00:14+02:00"),
+    (None, None),
+])
+async def test_derniere_interaction_locale_du_contact_sans_deplacer_la_relance(db_session, paris, instant, heure):
+    from app.models.entities import Contact
+    from app.services.memory_tools import execute_memory_tool
+
+    contact = Contact(last_name="Martin", last_interaction=instant, next_follow_up=datetime(2026, 12, 14, 10))
+    db_session.add(contact)
+    await db_session.commit()
+    await db_session.refresh(contact)
+    assert contact.last_interaction == instant
+    reponse = await execute_memory_tool("read_contact", {"query": "Martin"}, db_session)
+    [fiche] = json.loads(reponse)["contacts"]
+    assert fiche["next_follow_up"] == "2026-12-14T10:00:00"
+    assert fiche["last_interaction"] == heure
