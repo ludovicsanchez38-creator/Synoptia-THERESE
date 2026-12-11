@@ -5682,16 +5682,24 @@ async def _executer_outils_et_continuer(
                     llm_config=context.config_effective or llm_service.config,
                     document_grants=(context.memory_request or {}).get("grants", []),
                 )
-                tool_result_str = await executer(tc.name, tc.arguments, session)
-                if tc.name == "search_files" and _fichiers_sans_correspondance(tool_result_str):
-                    # Une reformulation du modèle peut perdre le sigle saisi.
-                    # Réessayer dans le même périmètre avant d'annoncer un résultat vide.
+                arguments = tc.arguments
+                if tc.name == "search_files":
+                    # Les mots accessoires d'un sigle développé peuvent désigner le mauvais fichier.
+                    # Pour une demande explicite par sujet, chercher d'abord les mots saisis.
                     sujet = _sujet_de_recherche_fichier(context.messages)
-                    query = (tc.arguments.get("query") or "").strip()
+                    query = (arguments.get("query") or "").strip()
                     if sujet and sujet.casefold() != query.casefold() and not annulation_observee():
-                        arguments_litteraux = {**tc.arguments, "query": sujet}
-                        tool_result_str = await executer(tc.name, arguments_litteraux, session)
-                        tc.arguments = arguments_litteraux
+                        arguments = {**arguments, "query": sujet}
+
+                tool_result_str = await executer(tc.name, arguments, session)
+                if (arguments is not tc.arguments and not annulation_observee()
+                        and (_fichiers_sans_correspondance(tool_result_str)
+                             or _recherche_partielle_sans_documents(tc.name, tool_result_str))):
+                    resultat_reformule = await executer(tc.name, tc.arguments, session)
+                    if not _fichiers_sans_correspondance(resultat_reformule):
+                        arguments = tc.arguments
+                        tool_result_str = resultat_reformule
+                tc.arguments = arguments
                 execution_time = (time.time() - start_time) * 1000
 
                 class MemoryToolResult:
