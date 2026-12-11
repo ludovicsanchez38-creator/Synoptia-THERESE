@@ -112,7 +112,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [indexingFile, setIndexingFile] = useState<string | null>(null);
+  const [indexingFiles, setIndexingFiles] = useState<ReadonlySet<string>>(() => new Set());
   const [indexedFiles, setIndexedFiles] = useState<Record<string, FileMetadata>>({});
   const [indexStatus, setIndexStatus] = useState<{ succes: boolean; message: string } | null>(null);
   const [pathToAuthorize, setPathToAuthorize] = useState<string | null>(null);
@@ -307,7 +307,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
   const handleIndexFile = useCallback(async (entry: FileEntry) => {
     if (!entry.isFile) return;
 
-    setIndexingFile(entry.path);
+    setIndexingFiles((current) => new Set(current).add(entry.path));
     setIndexStatus(null);
     try {
       const metadata = await indexFile(entry.path);
@@ -324,7 +324,11 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
       console.error('Failed to index file:', err);
       setIndexStatus({ succes: false, message: `Impossible d’indexer « ${entry.name} ».` });
     } finally {
-      setIndexingFile(null);
+      setIndexingFiles((current) => {
+        const remaining = new Set(current);
+        remaining.delete(entry.path);
+        return remaining;
+      });
     }
   }, [onFileIndex]);
 
@@ -495,7 +499,7 @@ export function FileBrowser({ onFileSelect, onFileIndex, className }: FileBrowse
                 ? (expandedFolders.has(entry.path) ? FolderOpen : Folder)
                 : getFileIcon(entry.extension);
               const canIndex = entry.isFile && isIndexable(entry.extension);
-              const isIndexing = indexingFile === entry.path;
+              const isIndexing = indexingFiles.has(entry.path);
               const indexed = indexedFiles[entry.path];
 
               return (
