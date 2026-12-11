@@ -3579,6 +3579,7 @@ async def _do_stream_response(
     # variable ne peut ni forcer {{action:}} ni déclencher un mot-clé. Le
     # tag éventuel est ensuite retiré du texte LLM résolu.
     from app.services.skills.intent_detector import (
+        demande_de_tableur_de_facturation_seul,
         demande_explicite_de_tableur,
         parse_action_syntax,
         resolve_skill_from_message,
@@ -3887,6 +3888,10 @@ async def _do_stream_response(
         # même action (cf. tests/test_chat_outils_deja_en_attente.py).
         tools = retirer_outils_deja_en_attente(tools, pending_confirmations)
 
+        # Un classeur de suivi n’ouvre pas d’opération dans Clients ou Facturation.
+        if not skill_id and demande_de_tableur_de_facturation_seul(detection_source):
+            tools = [outil for outil in tools if _nom_d_outil(outil) not in {"create_contact", "create_invoice"}]
+
     from app.services.memory_card_context import alleger_outils_locaux
     outils_avant_borne = len(tools)
     tools = alleger_outils_locaux(context, config_tour, tools)
@@ -3930,7 +3935,7 @@ async def _do_stream_response(
     )
     if tableur_demande:
         context.system_prompt += (
-            "\nPour ce classeur, fournis les données en tableaux Markdown dans "
+            "\nPour ce classeur, y compris un suivi de facturation, fournis les données en tableaux Markdown dans "
             "generate_document. Si tu ne peux pas appeler l’outil, réponds avec ces tableaux."
         )
     if not noms_offerts.intersection({"read_emails", "search_emails", "summarize_emails", "send_email"}):

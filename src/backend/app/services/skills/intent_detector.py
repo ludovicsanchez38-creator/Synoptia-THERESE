@@ -103,6 +103,18 @@ def demande_explicite_de_tableur(message: str) -> bool:
     )
 
 
+def demande_de_tableur_de_facturation_seul(message: str) -> bool:
+    """Un classeur de facturation peut être demandé sans création dans les modules métier."""
+    ouverture = _DEMANDE_TABLEUR.match(message)
+    if ouverture is None or not demande_explicite_de_tableur(message):
+        return False
+    suite = message[ouverture.end():]
+    return bool(re.match(r"\s+(?:(?:excel|xlsx)\s+)?de facturation\b", suite, re.IGNORECASE)) and not re.search(
+        r"\b(?:annuaire|clients?|contacts?|coordonnées|crm|devis|factures?|fiches?)\b",
+        suite, re.IGNORECASE,
+    )
+
+
 # 0.90.2 (lot premiere, Camille) : une demande de création se suffit à
 # elle-même. Une recherche vide faite par précaution ne doit pas clore le tour.
 # Ancrée en tête de message (après une formule de politesse) ; dans le doute, non.
