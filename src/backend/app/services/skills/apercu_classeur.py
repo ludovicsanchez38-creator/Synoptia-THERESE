@@ -20,6 +20,8 @@ import logging
 import re
 from typing import Any, TypedDict
 
+from app.services.skills.markdown_table import cellules_markdown
+
 logger = logging.getLogger(__name__)
 
 CLE_APERCU = "_apercu_ecran"
@@ -179,6 +181,77 @@ def apercu_du_classeur(content: str, title: str | None = None) -> str | None:
     return apercu[0] if apercu else None
 
 
+def _postes_chiffres(demande: str, noms: list[str], unite: str) -> list[str] | None:
+    """Un seul groupe énumère ces postes dans l’ordre, avec leur unité."""
+    demande = demande.casefold()
+    if any(not re.fullmatch(r"\w[\w ’'-]*", nom) or demande.count(nom.casefold()) != 1 for nom in noms):
+        return None
+    calcul = r"(?:total|somme)" if unite == "h" else r"parts?(?: de chaque poste| par poste)? en (?:%|pourcentage) du total"
+    for groupe in re.findall(r"\(([^()]*)\)", demande):
+        elements = [element.strip() for element in groupe.split(",")]
+        if len(elements) != len(noms) + 1:
+            continue
+        if not re.fullmatch(calcul + r"(?: (?:par|avec) (?:des |une )?formules?)?", elements[-1]):
+            continue
+        valeurs = []
+        for nom, element in zip(noms, elements[:-1], strict=True):
+            chiffre = re.fullmatch(rf"{re.escape(nom.casefold())}\s+([1-9][0-9]{{0,11}})\s*{unite}", element)
+            if not chiffre:
+                break
+            valeurs.append(chiffre[1])
+        else:
+            return valeurs
+    return None
+
+
+def _reprendre_postes_circulaires(contenu: str, demande: str) -> str:
+    """GLM écrit B2 = B2 sur chaque poste chiffré, puis somme ces cellules.
+
+    Ne reprendre les chiffres dictés que si tout le tableau correspond.
+    La carte et l’accord utilisent alors le même contenu rectifié.
+    """
+    if "=B2" not in contenu or not demande:
+        return contenu
+    lignes = contenu.strip().splitlines()
+    if len(lignes) < 5 or not all(ligne.startswith("|") and ligne.endswith("|") for ligne in lignes):
+        return contenu
+    entete = cellules_markdown(lignes[0])
+    if not re.fullmatch(r"\|(?:\s*-{2,}\s*\|)+", lignes[1]):
+        return contenu
+    if entete[1:] == ["Durée (heures)"]:
+        unite = "h"
+    elif entete[1:] == ["Montant (€)", "Part du total (%)"]:
+        unite = "€"
+    else:
+        return contenu
+    donnees = [cellules_markdown(ligne) for ligne in lignes[2:]]
+    if any(len(ligne) != 2 for ligne in donnees):
+        return contenu
+    n = next((i for i, ligne in enumerate(donnees) if ligne[0].casefold() == "total"), 0)
+    if n < 2 or donnees[n][1] != f"=SUM(B2:B{n + 1})":
+        return contenu
+    postes, parts = donnees[:n], donnees[n + 1:]
+    if any(formule != f"=B{i}" for i, (_, formule) in enumerate(postes, 2)):
+        return contenu
+    noms = [nom for nom, _ in postes]
+    if unite == "€":
+        # Le modèle répète sous le total un rapport circulaire pour chaque
+        # poste et laisse vide la colonne des parts annoncée en en-tête.
+        rapport = f"=B{n + 2}/B{n + 3}*100"
+        if parts != [[f"Part {nom} %", rapport] for nom in noms]:
+            return contenu
+    elif parts:
+        return contenu
+    valeurs = _postes_chiffres(demande, noms, unite)
+    if not valeurs:
+        return contenu
+    resultat = lignes[:2]
+    for i, (nom, valeur) in enumerate(zip(noms, valeurs, strict=True), 2):
+        part = f" =B{i}/$B${n + 2} |" if parts else ""
+        resultat.append(f"| {nom} | {valeur} |{part}")
+    return "\n".join([*resultat, lignes[n + 2]])
+
+
 def poser_apercu_du_classeur(
     arguments: dict[str, Any], *, demande: str = "", premiere_demande: bool = False,
 ) -> bool:
@@ -192,6 +265,8 @@ def poser_apercu_du_classeur(
         return False
     from app.services.skills.xlsx_generator import faits_de_facturation_demandes
 
+    if isinstance(arguments.get("content"), str):
+        arguments["content"] = _reprendre_postes_circulaires(arguments["content"], demande)
     dates, montants, taux = faits_de_facturation_demandes(demande)
     if dates:
         arguments["_dates_facturation"] = dates

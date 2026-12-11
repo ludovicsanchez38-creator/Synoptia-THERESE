@@ -147,3 +147,74 @@ def test_la_conversion_locale_porte_l_apercu():
         assert "=C4*D4" in carte["arguments"][CLE_APERCU]
     finally:
         tool_confirmations.pop_pending(carte["confirmation_id"], fil="fil-conversion")
+
+
+DEMANDE_KARIM = (
+    "Crée deux classeurs Excel : suivi du temps passé (Cadrage 5 h, Audit 12 h, total par formule) "
+    "et budget de frais (Train 95 €, Hôtel 128 €, Repas 42 €, part de chaque poste en % du total avec formules)."
+)
+HEURES_CIRCULAIRES = """| Activité | Durée (heures) |
+|---------|----------------|
+| Cadrage | =B2 |
+| Audit | =B3 |
+| Total | =SUM(B2:B3) |"""
+FRAIS_CIRCULAIRES = """| Poste de dépense | Montant (€) | Part du total (%) |
+|------------------|--------------|-------------------|
+| Train | =B2 |
+| Hôtel | =B3 |
+| Repas | =B4 |
+| Total | =SUM(B2:B4) |
+| Part Train % | =B5/B6*100 |
+| Part Hôtel % | =B5/B6*100 |
+| Part Repas % | =B5/B6*100 |"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("contenu", "valeurs"), [(HEURES_CIRCULAIRES, [5, 12]), (FRAIS_CIRCULAIRES, [95, 128, 42])])
+async def test_reprendre_les_postes_chiffres_sur_la_carte_et_dans_le_classeur(tmp_path: Path, contenu, valeurs):
+    from app.services.skills.formules_tableur import valeurs_des_formules, verifier_classeur
+
+    arguments = {"format": "xlsx", "title": "Essai", "content": contenu}
+    poser_apercu_du_classeur(arguments, demande=DEMANDE_KARIM)
+    assert not list(tmp_path.iterdir())
+    apercu = arguments[CLE_APERCU]
+    assert all(f" | {v}" in apercu for v in valeurs)
+    resultat = await XlsxSkill(tmp_path).execute(SkillParams(title="Essai", content=arguments["content"]))
+    chemin = Path(resultat.file_path)
+    assert verifier_classeur(chemin) == []
+    ws = load_workbook(chemin).active
+    assert [ws.cell(r, 2).value for r in range(4, 4 + len(valeurs))] == valeurs
+    calculs = valeurs_des_formules(ws.parent)
+    assert calculs[ws.title, 4 + len(valeurs), 2] == sum(valeurs)
+    if contenu == FRAIS_CIRCULAIRES:
+        for ligne, montant in enumerate(valeurs, 4):
+            part = ws.cell(ligne, 3)
+            assert "%" in part.number_format and part.value in apercu
+            assert calculs[ws.title, ligne, 3] == pytest.approx(montant / sum(valeurs))
+
+
+@pytest.mark.parametrize(("demande", "contenu"), [
+    (DEMANDE_KARIM.replace("12 h", "12 €"), HEURES_CIRCULAIRES),
+    (DEMANDE_KARIM.replace("part de chaque poste en % du total avec formules", "total par formule"), FRAIS_CIRCULAIRES),
+    (DEMANDE_KARIM.replace("Audit 12 h", "Audit prévu"), HEURES_CIRCULAIRES),
+    (DEMANDE_KARIM + " (Cadrage 6 h, Audit 12 h, total par formule)", HEURES_CIRCULAIRES),
+    (DEMANDE_KARIM, HEURES_CIRCULAIRES.replace("=B2", "7")),
+    (DEMANDE_KARIM, HEURES_CIRCULAIRES.replace("B2:B3", "B2:B4")),
+    (DEMANDE_KARIM, FRAIS_CIRCULAIRES.replace("Part Train", "Part Taxi")),
+    (DEMANDE_KARIM, FRAIS_CIRCULAIRES.replace("=B2 |", "=B2 | 40 % |")),
+    (DEMANDE_KARIM, FRAIS_CIRCULAIRES.replace("=B5/B6*100", "=B4/B5")),
+])
+def test_garder_les_postes_sans_correspondance_certaine(demande, contenu):
+    arguments = {"format": "xlsx", "title": "Essai", "content": contenu}
+    poser_apercu_du_classeur(arguments, demande=demande)
+    assert arguments["content"] == contenu
+
+
+def test_reprendre_les_postes_avec_d_autres_libelles_et_montants():
+    contenu = FRAIS_CIRCULAIRES.replace("Train", "Papier").replace("Hôtel", "Encre").replace("Repas", "Port")
+    demande = "Crée mon budget Excel (Papier 15 €, Encre 65 €, Port 9 €, parts en % du total)."
+    arguments = {"format": "xlsx", "title": "Bureau", "content": contenu}
+    poser_apercu_du_classeur(arguments, demande=demande)
+    assert "Papier | 15,00 € | =B4/$B$7" in arguments[CLE_APERCU]
+    assert "Encre | 65,00 € | =B5/$B$7" in arguments[CLE_APERCU]
+    assert "Port | 9,00 € | =B6/$B$7" in arguments[CLE_APERCU]
