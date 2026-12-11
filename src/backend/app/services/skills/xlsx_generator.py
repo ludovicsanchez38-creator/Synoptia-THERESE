@@ -879,8 +879,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         aujourdhui = datetime.datetime.combine(datetime.date.today(), datetime.time())
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
-            lignes = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
             _recaler_formules_de_facturation(ws, entete, lignes)
+            lignes = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
             if len(lignes) < 2:
                 continue
             # Relations lues sur les chiffres du modèle, avant toute écriture :
@@ -1768,8 +1768,9 @@ def _recaler_formules_de_facturation(ws: Any, entete: int | None, lignes: list[i
     ]
     libelle_tva = libelle_montant_facture(ws.cell(row=entete, column=tva).value)
     taux_affiche = libelle_tva[2] if libelle_tva else None
+    lignes_de_donnees = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
     tva_recalee = False
-    for ligne in lignes:
+    for ligne in lignes_de_donnees:
         cellule = ws.cell(row=ligne, column=ttc)
         addition = _ADDITION_DE_CELLULES.fullmatch(str(cellule.value))
         if cellule.data_type != "f" or addition is None:
@@ -1789,7 +1790,8 @@ def _recaler_formules_de_facturation(ws: Any, entete: int | None, lignes: list[i
         if gauche.replace("$", "") == montant_ht.coordinate and droite.replace("$", "") == cellule.coordinate:
             cellule.value = f"={gauche}+{droite.replace(lettre_ttc, lettre_tva, 1)}"
     if tva_recalee:
-        _recaler_total_ttc_sur_deux_lignes(ws, lignes, tva, ttc)
+        _recaler_total_ttc_sur_deux_lignes(ws, lignes_de_donnees, tva, ttc)
+    _recaler_total_ttc_decale(ws, entete, lignes, ht, tva, ttc)
 
 
 def _recaler_tva_sur_libelle(
@@ -1835,6 +1837,51 @@ def _recaler_total_ttc_sur_deux_lignes(ws: Any, lignes: list[int], tva: int, ttc
         total.value = None
         cible.alignment = Alignment(horizontal='right', vertical='center')
     cible.value = f"=SUM({lettre_ttc}{postes[0]}:{lettre_ttc}{postes[-1]})"
+
+
+def _recaler_total_ttc_decale(ws: Any, entete: int, lignes: list[int], ht: int, tva: int, ttc: int) -> None:
+    """Recale la dernière ligne quand le TTC additionne la colonne de TVA voisine."""
+    if len(lignes) < 3 or lignes != list(range(entete + 1, lignes[-1] + 1)):
+        return
+    *postes, total = lignes
+    if not all(
+        _est_nombre(ws.cell(row, ht).value) and ws.cell(row, ttc).data_type == "f"
+        and ws.cell(row, tva).data_type == "f"
+        for row in postes
+    ):
+        return
+    def somme(colonne: int) -> str:
+        lettre = get_column_letter(colonne)
+        return f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})"
+
+    cellules = {
+        c.column: str(c.value).strip().upper()
+        for c in ws[total]
+        if c.value is not None and str(c.value).strip() not in {"", "-", "–"}
+    }
+    if cellules.get(ttc) != somme(tva):
+        return
+    if len(cellules) == 1:
+        ws.cell(total, ttc).value = somme(ttc)
+        return
+
+    # Dans la ligne « Total TTC », les trois sommes sont décalées d'une
+    # colonne et l'échéance lit le total de TVA comme si c'était une date.
+    libelles = [colonne for colonne, valeur in cellules.items() if valeur == "TOTAL TTC"]
+    if len(libelles) != 1 or len(cellules) != 5:
+        return
+    (libelle,) = libelles
+    if cellules.get(ht) != somme(libelle) or cellules.get(tva) != somme(ht):
+        return
+    echeances = [
+        colonne for colonne, valeur in cellules.items()
+        if valeur == f"={get_column_letter(tva)}{total}"
+        and _libelle_de_facturation(ws.cell(entete, colonne).value).startswith("échéance")
+    ]
+    if len(echeances) == 1:
+        for colonne in (ht, tva, ttc):
+            ws.cell(total, colonne).value = somme(colonne)
+        ws.cell(total, echeances[0]).value = None
 
 
 #: Taux de TVA français, pour une TVA dont le taux change d'une ligne à l'autre.

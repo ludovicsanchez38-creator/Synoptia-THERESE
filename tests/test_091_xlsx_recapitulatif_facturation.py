@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from app.services.skills.apercu_classeur import poser_apercu_du_classeur
 from app.services.skills.base import SkillParams
 from app.services.skills.code_executor import LivrableFaux
 from app.services.skills.formules_tableur import (
@@ -40,6 +41,48 @@ RECAPITULATIF_HORIZONTAL = """
 
 def _parametres(contenu: str) -> SkillParams:
     return SkillParams(title="Classeur de facturation", content=contenu)
+
+
+@pytest.mark.parametrize(
+    ("total_propose", "total_attendu"),
+    [
+        (
+            "| | **Total TTC** | **=SUM(B2:B3)** | **=SUM(C2:C3)** | **=SUM(D2:D3)** | **=D4** |",
+            ["", "Total TTC", "=SUM(C4:C5)", "=SUM(D4:D5)", "=SUM(E4:E5)"],
+        ),
+        (
+            "| - | - | - | - | =SUM(D2:D3) | - |",
+            ["-", "-", "-", "-", "=SUM(E4:E5)", "-"],
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_le_total_decale_reprend_les_montants_de_sa_colonne(
+    tmp_path: Path, total_propose: str, total_attendu: list[str],
+) -> None:
+    contenu = """| Date de facturation | Mission | Montant HT (€) | TVA 20% (€) | Montant TTC (€) | Échéance (30 jours) |
+| --- | --- | --- | --- | --- | --- |
+| 02/12/2026 | Mission A | 950 | =B2*0.2 | =B2+C2 | =C2+30 |
+| 04/12/2026 | Mission B | 1900 | =B3*0.2 | =B3+C3 | =C3+30 |
+""" + total_propose
+    parametres = _parametres(contenu)
+    arguments = {"format": "xlsx", "title": parametres.title, "content": contenu}
+    poser_apercu_du_classeur(
+        arguments, demande="Crée un classeur de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
+        "mission B le 4 décembre pour 1 900 € HT.",
+    )
+    assert arguments["_apercu_classeur"]["feuilles"][0]["lignes"][4] == total_attendu
+
+    resultat = await XlsxSkill(tmp_path).execute(parametres)
+    classeur = load_workbook(resultat.file_path)
+    try:
+        valeurs = valeurs_des_formules(classeur)
+        assert valeurs[(classeur.active.title, 6, 5)] == 3420
+        if total_attendu[2] == "=SUM(C4:C5)":
+            assert valeurs[(classeur.active.title, 6, 3)] == 2850
+            assert valeurs[(classeur.active.title, 6, 4)] == 570
+    finally:
+        classeur.close()
 
 
 @pytest.mark.asyncio
