@@ -318,10 +318,22 @@ async def test_convertit_le_tableau_de_la_derniere_reponse_sans_fournisseur(
     else:
         confirms = reponse.json()["confirmations"]
     confirmation, = confirms
-    # 0.90.2 (Nadia, défaut 4) : la carte porte en plus l'aperçu lu dans le
-    # classeur construit en mémoire (formules du tableau) ; aucun fichier écrit.
+    # La carte porte les cellules et les formules du classeur construit en mémoire.
     arguments = dict(confirmation["arguments"])
     assert "=B" in arguments.pop("_apercu_ecran")
+    assert arguments.pop("_apercu_classeur") == {
+        "feuilles": [{
+            "onglet": None,
+            "lignes": [
+                ["Scores"],
+                ["Modèle", "Qualité", "Coût", "Score"],
+                ["Modèle A", "8", "3,00 €", "=B4/C4"],
+                [CELLULES[2][0], "7", "2,00 €", "=B5/C5"],
+                ["Rédigé avec l’IA de THÉRÈSE"],
+            ],
+        }],
+        "tronque": False,
+    }
     assert arguments == {"format": "xlsx", "content": TABLEAU_LOCAL.strip()}
     assert set(sorties.glob("*.xlsx")) == avant
 

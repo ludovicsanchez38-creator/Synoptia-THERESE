@@ -18,12 +18,24 @@ from __future__ import annotations
 import datetime
 import logging
 import re
-from typing import Any
+from typing import Any, TypedDict
 
 logger = logging.getLogger(__name__)
 
 CLE_APERCU = "_apercu_ecran"
+CLE_GRILLE = "_apercu_classeur"
+_LIMITE_APERCU = 280
 _LITTERAL = re.compile(r'"([^"]*)"')
+
+
+class FeuilleApercu(TypedDict):
+    onglet: str | None
+    lignes: list[list[str]]
+
+
+class GrilleApercu(TypedDict):
+    feuilles: list[FeuilleApercu]
+    tronque: bool
 
 
 def _nombre_a_la_francaise(valeur: float, decimales: int, groupes: bool) -> str:
@@ -65,20 +77,37 @@ def valeur_affichee(valeur: Any, format_: str | None) -> str:
     return texte + suffixe
 
 
-def _texte_du_classeur(wb: Any) -> str:
+def _lire_cellules(wb: Any) -> tuple[str, GrilleApercu]:
     blocs: list[str] = []
+    feuilles: list[FeuilleApercu] = []
+    caracteres = 0
+    tronque = False
     plusieurs = len(wb.worksheets) > 1
     for feuille in wb.worksheets:
         lignes: list[str] = []
+        grille: list[list[str]] = []
         for rangee in feuille.iter_rows():
             cellules = [valeur_affichee(c.value, c.number_format) for c in rangee]
             while cellules and cellules[-1] == "":
                 cellules.pop()
             if cellules:
-                lignes.append(" | ".join(cellules))
+                ligne = " | ".join(cellules)
+                lignes.append(ligne)
+                # La limite porte sur les lignes visibles. Une colonne qui
+                # franchit la limite reste dans sa cellule.
+                if caracteres < _LIMITE_APERCU:
+                    grille.append([
+                        cellule if len(cellule) <= _LIMITE_APERCU else cellule[:_LIMITE_APERCU] + "…"
+                        for cellule in cellules
+                    ])
+                else:
+                    tronque = True
+                caracteres += len(ligne) + 1
         if lignes:
             blocs.append((f"Onglet « {feuille.title} » :\n" if plusieurs else "") + "\n".join(lignes))
-    return "\n\n".join(blocs)
+        if grille:
+            feuilles.append({"onglet": feuille.title if plusieurs else None, "lignes": grille})
+    return "\n\n".join(blocs), {"feuilles": feuilles, "tronque": tronque}
 
 
 def _merite_un_apercu(wb: Any) -> bool:
@@ -94,8 +123,7 @@ def _merite_un_apercu(wb: Any) -> bool:
     return False
 
 
-def apercu_du_classeur(content: str, title: str | None = None) -> str | None:
-    """Ce que le classeur contiendra, ou None pour garder l'aperçu actuel."""
+def _construire_apercu(content: str, title: str | None) -> tuple[str, GrilleApercu] | None:
     try:
         from app.services.skills.base import SkillParams
         from app.services.skills.code_executor import extract_python_code
@@ -118,20 +146,27 @@ def apercu_du_classeur(content: str, title: str | None = None) -> str | None:
         wb = skill.construire_classeur(SkillParams(title=titre, content=contenu))
         if not _merite_un_apercu(wb):
             return None
-        return _texte_du_classeur(wb) or None
+        apercu = _lire_cellules(wb)
+        return apercu if apercu[0] else None
     except Exception:  # noqa: BLE001 - jamais de carte cassée : l'aperçu actuel reste
         logger.debug("Aperçu du classeur impossible, la carte garde le contenu", exc_info=True)
         return None
 
 
+def apercu_du_classeur(content: str, title: str | None = None) -> str | None:
+    """Ce que le classeur contiendra, ou None pour garder l'aperçu actuel."""
+    apercu = _construire_apercu(content, title)
+    return apercu[0] if apercu else None
+
+
 def poser_apercu_du_classeur(arguments: dict[str, Any]) -> None:
-    """Ajoute l'aperçu aux arguments d'une carte de classeur (clé interne,
-    ignorée à l'exécution)."""
+    """Ajoute les aperçus d'écran aux arguments de la carte de classeur."""
     if str(arguments.get("format") or "").lower() != "xlsx":
         return
     title = arguments.get("title")
-    apercu = apercu_du_classeur(str(arguments.get("content") or ""), title if isinstance(title, str) else None)
+    apercu = _construire_apercu(str(arguments.get("content") or ""), title if isinstance(title, str) else None)
     if apercu:
-        arguments[CLE_APERCU] = apercu
+        arguments[CLE_APERCU], arguments[CLE_GRILLE] = apercu
     else:
         arguments.pop(CLE_APERCU, None)
+        arguments.pop(CLE_GRILLE, None)
