@@ -90,6 +90,44 @@ async def test_apres_accord_la_seconde_demande_ecrit_la_fiche(client, monkeypatc
     assert len(envois) == 3 and len(_fiches_odoo()) == 1
 
 
+async def test_la_relance_apres_une_annonce_presente_l_accord_memoire(client, monkeypatch):
+    enregistrer_accord("llm", "openai", True, "3", [])
+    demande = "Souviens-toi que mon tarif journalier est de 950 € HT."
+    fiche = {"kind": "fait", "subject": "Tarif journalier", "title": "Tarif journalier",
+             "content": "Mon tarif journalier est de 950 € HT."}
+    annonce = "Je prépare une fiche mémoire sous forme de carte à valider."
+    appel = _deux_outils(("upsert_memory_card", fiche))
+    envois: list[str] = []
+    reponses = [texte_sse(annonce), appel, appel, texte_sse("C'est noté.")]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_transport(reponses, envois))) as http:
+        preparer(monkeypatch, http)
+        ev = evenements(await client.post("/api/chat/send", json={
+            "message": demande, "include_memory": True, "stream": True,
+        }))
+        assert len(envois) == 2
+        accords = [e for e in ev if e.get("type") == "memory_consent_required"]
+        assert len(accords) == 1, ev
+        [accord] = accords
+        assert not [e for e in ev if e.get("type") == "error"], ev
+        assert accord["demande_envoyee"] and not accord.get("demande_partie")
+        assert accord["provider"] == "openai" and accord["purpose"] == "llm"
+        with get_sync_session() as s:
+            assert s.exec(select(MemoryCard).where(MemoryCard.title == fiche["title"])).first() is None
+        url = f"/api/chat/conversations/{accord['conversation_id']}/messages"
+        assert [m["id"] for m in (await client.get(url)).json()] == [accord["message_id"]]
+        enregistrer_accord("llm", "openai", True, "3", ["memory_cards_r2_v1"])
+        reprise = evenements(await client.post("/api/chat/send", json={
+            "message": demande, "include_memory": True, "stream": True,
+            "conversation_id": accord["conversation_id"], "resume_message_id": accord["message_id"],
+            "memory_card_grants": ["llm:openai"],
+        }))
+    assert len(envois) == 4
+    assert any(e.get("type") == "memory_receipt" for e in reprise), reprise
+    assert not [e for e in reprise if e.get("type") in ("memory_consent_required", "error")], reprise
+    with get_sync_session() as s:
+        assert len(s.exec(select(MemoryCard).where(MemoryCard.title == fiche["title"])).all()) == 1
+
+
 async def test_annuler_retire_le_message_sans_reponse_et_rien_d_autre(client, monkeypatch):
     """Karim (vague 4) : après « Annuler », le message sans réponse restait au
     rechargement, puis en double au renvoi. Seul le dernier message de la

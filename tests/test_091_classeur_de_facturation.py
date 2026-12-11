@@ -1,8 +1,13 @@
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from app.routers import chat
 from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
+from app.services.skills import registry
+from app.services.skills.xlsx_generator import XlsxSkill
+from openpyxl import load_workbook
 
 from tests.test_t4_7_rfc import evenements
 
@@ -17,6 +22,14 @@ CONTENU = (
     "| Mission A | 02/12/2026 | 950 | =C2*20% | =C2+D2 | =B2+30 |\n"
     "| Mission B | 04/12/2026 | 1900 | =C3*20% | =C3+D3 | =B3+30 |"
 )
+FACTURATION_SUR_LIBELLE = """
+Date | Mission | HT | TVA 20 % | TTC | Échéance
+--- | --- | --- | --- | --- | ---
+02/12/2026 | Mission A | 950,00 | =B2*0,20 | =B2+C2 | =A2+30
+04/12/2026 | Mission B | 1 900,00 | =B3*0,20 | =B3+C3 | =A3+30
+ | | | | | Total TTC
+ | | | | =SUM(D2:D3) |
+"""
 
 
 @pytest.mark.asyncio
@@ -30,6 +43,10 @@ async def test_facturation_excel_propose_la_carte_demandee(client, monkeypatch, 
     outils_recus = set()
 
     async def flux(contexte, outils):
+        if not contact_demande and "Laisse les champs facultatifs vides" not in contexte.system_prompt:
+            yield StreamEvent(type="text", content="Veux-tu que j’ajoute ton nom et ton adresse professionnelle ?")
+            yield StreamEvent(type="done", stop_reason="end_turn")
+            return
         outils_recus.update(outil["function"]["name"] for outil in outils)
         if "create_contact" in outils_recus:
             yield StreamEvent(type="tool_call", tool_call=ToolCall(
@@ -62,3 +79,52 @@ async def test_facturation_excel_propose_la_carte_demandee(client, monkeypatch, 
     assert [carte["tool_name"] for carte in cartes] == attendu
     assert cartes[-1]["arguments"]["format"] == "xlsx"
     assert ("create_invoice" in outils_recus) is contact_demande
+
+
+@pytest.mark.asyncio
+async def test_facturation_excel_recale_tva_et_ttc_avant_accord(client, monkeypatch, tmp_path: Path):
+    from app.services import llm
+
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path))
+    registre = registry.SkillsRegistry()
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    simulation = llm.LLMService(LLMConfig(LLMProvider.SYNTHETIC, "syn:small:text"))
+    monkeypatch.setattr(chat, "get_llm_service", lambda: simulation)
+    monkeypatch.setattr(chat, "_get_memory_context", AsyncMock(return_value=""))
+
+    async def flux(contexte, outils):
+        assert contexte.messages[-1].content == DEMANDE
+        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+            id="classeur", name="generate_document", arguments={
+                "format": "xlsx", "title": "Facturation décembre 2026", "content": FACTURATION_SUR_LIBELLE,
+            },
+        ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(simulation, "stream_response_with_tools", flux)
+    monkeypatch.setattr(simulation, "continue_with_tool_results", suite)
+    fil = (await client.post("/api/chat/conversations", json={"title": "Facturation fictive"})).json()
+    reponse = await client.post("/api/chat/send", json={
+        "conversation_id": fil["id"], "message": DEMANDE, "include_memory": False,
+    })
+    [carte] = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    apercu = carte["arguments"]["_apercu_classeur"]["feuilles"][0]["lignes"]
+    attendues = {"D4": "=C4*0.20", "E4": "=C4+D4", "D5": "=C5*0.20", "E5": "=C5+D5", "E7": "=SUM(E4:E5)"}
+    assert apercu[2][3:5] == [attendues["D4"], attendues["E4"]]
+    assert apercu[3][3:5] == [attendues["D5"], attendues["E5"]]
+    assert not list(registre.output_dir.glob("*.xlsx"))
+
+    accord = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte["confirmation_id"], "conversation_id": fil["id"], "approved": True,
+    })
+    assert accord.status_code == 200 and accord.json()["status"] == "executed"
+    [document] = accord.json()["skill_files"]
+    classeur = load_workbook(registre.output_dir / document["file_name"])
+    try:
+        assert {cellule: classeur.active[cellule].value for cellule in attendues} == attendues
+    finally:
+        classeur.close()

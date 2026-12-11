@@ -11,6 +11,7 @@ import logging
 import re
 from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from app.services.skills.formules_tableur import (
     FORMAT_EUROS_CENTIMES,
     decaler_lignes,
     formule_dangereuse,
+    libelle_montant_facture,
     lire_nombre,
     nommer_l_onglet,
     onglets_manquants,
@@ -257,6 +259,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._recaler_les_parts_sous_le_total(wb, poses)
         self._formats_des_montants_et_des_dates(
             wb, poses, echeance_30_jours=params.metadata.get("_echeance_30_jours") is True,
+            dates_facturation=params.metadata.get("_dates_facturation"),
         )
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
@@ -877,6 +880,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
             lignes = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
+            _recaler_formules_de_facturation(ws, entete, lignes)
             if len(lignes) < 2:
                 continue
             # Relations lues sur les chiffres du modèle, avant toute écriture :
@@ -1040,7 +1044,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     cellule.number_format = format_
 
     def _formats_des_montants_et_des_dates(
-        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool,
+        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool, dates_facturation: Any,
     ) -> None:
         """Montant au format monétaire, résultat de date affiché en date.
 
@@ -1064,7 +1068,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         continue
                     if cell.data_type == "f" or _est_nombre(cell.value):
                         cell.number_format = FORMAT_EUROS_CENTIMES
-        self._colonnes_de_dates_calculees(wb, poses, echeance_30_jours=echeance_30_jours)
+        self._colonnes_de_dates_calculees(
+            wb, poses, echeance_30_jours=echeance_30_jours, dates_facturation=dates_facturation,
+        )
         lignes_du_repli = {(p.feuille, p.ligne) for p in poses}
         # Une formule peut lire une autre formule (=D4+30 sur =B4+C4) : on
         # repasse tant qu'un format se découvre.
@@ -1086,7 +1092,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 break
 
     def _colonnes_de_dates_calculees(
-        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool,
+        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool, dates_facturation: Any,
     ) -> None:
         """Une colonne de dates calculées garde le format date, même vide.
 
@@ -1102,58 +1108,35 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         Un délai de 30 jours demandé dans le chat s'applique à une échéance
         non qualifiée calculée à partir de la date de facture de la ligne.
-        Si la formule lit un libellé et que la ligne donne une seule date
-        de facturation identifiable, l'échéance utilise cette date.
+        Si la formule lit un libellé ou un montant et que la ligne donne une
+        seule date de facturation identifiable, l'échéance utilise cette date.
         """
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
             if entete is None:
                 continue
-            colonnes_de_dates = {
-                colonne
-                for colonne in range(1, ws.max_column + 1)
-                if _entete_de_date(ws.cell(row=entete, column=colonne).value)
+            titres = {
+                cellule.column: _libelle_de_facturation(cellule.value)
+                for cellule in ws[entete]
             }
-            dates_facture = [
-                colonne for colonne in colonnes_de_dates
-                if str(ws.cell(row=entete, column=colonne).value).strip().casefold()
-                in _ENTETES_DATE_FACTURE
-            ]
+            colonnes_de_dates = {colonne for colonne, titre in titres.items() if _entete_de_date(titre)}
+            dates_facture = _colonnes_date_de_facturation(titres)
             for colonne in colonnes_de_dates:
                 cellules = [
                     ws.cell(row=ligne, column=colonne)
                     for ligne in lignes
                     if not _ligne_de_total(ws, ligne)
                 ]
-                libelle = str(ws.cell(row=entete, column=colonne).value)
+                libelle = titres[colonne]
                 delai_dans_entete = bool(_ECHEANCE_30_JOURS.fullmatch(libelle))
                 delai_dans_demande = echeance_30_jours and libelle.strip().casefold() in {
                     "échéance", "échéance de paiement",
                 }
                 if delai_dans_entete or delai_dans_demande:
                     for cellule in cellules:
-                        formule = _UN_MOIS_CALENDAIRE.fullmatch(str(cellule.value))
-                        if cellule.data_type != "f" or formule is None:
-                            continue
-                        reference = formule["date"]
-                        lettre, ligne = coordinate_from_string(reference.replace("$", ""))
-                        source = column_index_from_string(lettre)
-                        if ligne != cellule.row or source == colonne or source > ws.max_column:
-                            continue
-                        origine = ws.cell(row=ligne, column=source)
-                        if (
-                            len(dates_facture) == 1 and dates_facture[0] < colonne
-                            and origine.data_type == "s" and texte_incompatible_avec_une_date(origine.value)
-                            and _est_date(ws.cell(row=ligne, column=dates_facture[0]).value)
-                        ):
-                            source = dates_facture[0]
-                            reference = f"{get_column_letter(source)}{ligne}"
-                        if (
-                            source < colonne
-                            and _cellule_date(ws.cell(row=ligne, column=source))
-                            and (delai_dans_entete or source in dates_facture)
-                        ):
-                            cellule.value = f"={reference}+30"
+                        _recaler_echeance_a_30_jours(
+                            cellule, titres, dates_facture, delai_dans_entete, dates_facturation,
+                        )
                 formules = [c for c in cellules if c.data_type == "f"]
                 if not formules or any(
                     not _calcul_de_date(ws, str(c.value), colonnes_de_dates) for c in formules
@@ -1492,12 +1475,20 @@ _FORMAT_DATE = "DD/MM/YYYY"
 _FORMATS_NEUTRES = {"General", "#,##0", "#,##0.00"}
 _TAUX_DE_TVA = (0.2, 0.1, 0.055, 0.021, 1.2, 1.1, 1.055, 1.021)
 _REF = r"\$?[A-Z]{1,3}\$?\d+"
-# Le repli corrige l'approximation d'un mois quand l'en-tête donne 30 jours.
+_ADDITION_DE_CELLULES = re.compile(rf"^=\s*({_REF})\s*\+\s*({_REF})\s*$", re.IGNORECASE)
+_PRODUIT_DE_TVA = re.compile(rf"^=\s*({_REF})\s*\*\s*(\d+(?:\.\d+)?)(%?)\s*$", re.IGNORECASE)
+# Le repli corrige les mois calendaires et les références simples décalées.
 _ECHEANCE_30_JOURS = re.compile(
     r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+jours\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
 )
-_UN_MOIS_CALENDAIRE = re.compile(
-    r"^=EDATE\(\s*(?P<date>\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})\s*,\s*1\s*\)$", re.IGNORECASE,
+_ECHEANCE_A_RECALER = re.compile(
+    rf"^=\s*(?:EDATE\(\s*(?P<mois>{_REF})\s*,\s*(?:1|30)\s*\)|"
+    rf"(?P<jours>{_REF})\s*\+\s*30)\s*$",
+    re.IGNORECASE,
+)
+_ECHEANCE_SUR_DATE_FIXE = re.compile(
+    r"^=\s*DATE\(\s*\d{4}\s*,\s*\d{1,2}\s*,\s*\d{1,2}\s*\)\s*\+\s*30\s*$",
+    re.IGNORECASE,
 )
 _ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
 _TERME = rf"\s*[+-]\s*(?:\d+(?:\.\d+)?|{_REF})"
@@ -1525,6 +1516,67 @@ def _entete_de_date(entete: Any) -> bool:
     if re.search(r"\bjours?\b|\bnombre\b|\bdur[ée]e\b|\bd[ée]lai\b", entete, re.IGNORECASE):
         return False
     return bool(_ENTETE_DE_DATE.search(entete))
+
+
+def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:
+    colonnes = [colonne for colonne, titre in titres.items() if titre in _ENTETES_DATE_FACTURE]
+    if colonnes or not all(
+        any(re.search(rf"\b{mention}\b", titre) for titre in titres.values())
+        for mention in ("ht", "ttc")
+    ):
+        return colonnes
+    return [colonne for colonne, titre in titres.items() if titre in {"date", "date mission", "date de mission"}]
+
+
+def _recaler_echeance_a_30_jours(
+    cellule: Any, titres: dict[int, str], dates_facture: list[int], delai_dans_entete: bool,
+    dates_facturation: Any,
+) -> None:
+    if cellule.data_type != "f":
+        return
+    if _ECHEANCE_SUR_DATE_FIXE.fullmatch(cellule.value):
+        _recaler_echeance_sur_date_saisie(cellule, titres, dates_facture, dates_facturation)
+        return
+    formule = _ECHEANCE_A_RECALER.fullmatch(cellule.value)
+    if formule is None:
+        return
+    reference = formule["mois"] or formule["jours"]
+    lettre, ligne = coordinate_from_string(reference.replace("$", ""))
+    source = column_index_from_string(lettre)
+    if ligne != cellule.row or source == cellule.column or source not in titres:
+        return
+    feuille = cellule.parent
+    origine = feuille.cell(row=ligne, column=source)
+    if _cellule_date(origine):
+        if delai_dans_entete or source in dates_facture:
+            cellule.value = f"={reference}+30"
+        return
+    if len(dates_facture) != 1:
+        return
+    date_facture = feuille.cell(row=ligne, column=dates_facture[0])
+    origine_incompatible = _entete_monetaire(titres[source]) or (
+        origine.data_type == "s" and texte_incompatible_avec_une_date(origine.value)
+    )
+    if origine_incompatible and _est_date(date_facture.value):
+        cellule.value = f"={date_facture.coordinate}+30"
+
+
+def _recaler_echeance_sur_date_saisie(
+    cellule: Any, titres: dict[int, str], dates_facture: list[int], dates_facturation: Any,
+) -> None:
+    """Une date de livraison sert de base si elle reprend la date donnée pour la mission."""
+    if not isinstance(dates_facturation, dict) or not dates_facturation:
+        return
+    colonnes_libelle = [colonne for colonne, titre in titres.items() if titre in _ENTETES_LIBELLE_FACTURE]
+    colonnes_date = dates_facture or [colonne for colonne, titre in titres.items() if titre == "date de livraison"]
+    if len(colonnes_libelle) != 1 or len(colonnes_date) != 1:
+        return
+    feuille, ligne = cellule.parent, cellule.row
+    libelle = _libelle_de_facturation(feuille.cell(ligne, colonnes_libelle[0]).value)
+    date_saisie = dates_facturation.get(libelle)
+    origine = feuille.cell(ligne, colonnes_date[0])
+    if _est_date(origine.value) and origine.value.strftime("%Y-%m-%d") == date_saisie:
+        cellule.value = f"={origine.coordinate}+30"
 
 
 def _calcul_de_date(ws: Any, formule: str, colonnes_de_dates: set[int]) -> bool:
@@ -1694,6 +1746,95 @@ def _entete_monetaire(entete: Any) -> bool:
     return bool(re.search(
         r"\b(HT|TTC|TVA|montants?|prix|co[uû]ts?|honoraires|CA)\b", texte, re.IGNORECASE
     ))
+
+
+def _recaler_formules_de_facturation(ws: Any, entete: int | None, lignes: list[int]) -> None:
+    """Recale des calculs de TVA et de TTC quand les colonnes sont identifiables."""
+    if entete is None:
+        return
+    colonnes: dict[str, list[int]] = {}
+    for cellule in ws[entete]:
+        libelle = libelle_montant_facture(cellule.value)
+        if libelle is not None and _entete_monetaire(cellule.value):
+            colonnes.setdefault(libelle[1].upper(), []).append(cellule.column)
+    if set(colonnes) != {"HT", "TVA", "TTC"} or any(len(indices) != 1 for indices in colonnes.values()):
+        return
+    ht, tva, ttc = (colonnes[nature][0] for nature in ("HT", "TVA", "TTC"))
+    lettre_tva = get_column_letter(tva)
+    lettre_ttc = get_column_letter(ttc)
+    colonnes_libelle = [
+        cellule.column_letter for cellule in ws[entete]
+        if _libelle_de_facturation(cellule.value) in _ENTETES_LIBELLE_FACTURE
+    ]
+    libelle_tva = libelle_montant_facture(ws.cell(row=entete, column=tva).value)
+    taux_affiche = libelle_tva[2] if libelle_tva else None
+    tva_recalee = False
+    for ligne in lignes:
+        cellule = ws.cell(row=ligne, column=ttc)
+        addition = _ADDITION_DE_CELLULES.fullmatch(str(cellule.value))
+        if cellule.data_type != "f" or addition is None:
+            continue
+        montant_ht = ws.cell(row=ligne, column=ht)
+        montant_tva = ws.cell(row=ligne, column=tva)
+        if any(c.data_type != "f" and not _est_nombre(c.value) for c in (montant_ht, montant_tva)):
+            continue
+        gauche, droite = (reference.upper() for reference in addition.groups())
+        if len(colonnes_libelle) == 1 and taux_affiche and _recaler_tva_sur_libelle(
+            montant_ht, montant_tva, cellule, colonnes_libelle[0], (gauche, droite), taux_affiche,
+        ):
+            tva_recalee = True
+            continue
+        if gauche.replace("$", "") == cellule.coordinate:
+            gauche, droite = droite, gauche
+        if gauche.replace("$", "") == montant_ht.coordinate and droite.replace("$", "") == cellule.coordinate:
+            cellule.value = f"={gauche}+{droite.replace(lettre_ttc, lettre_tva, 1)}"
+    if tva_recalee:
+        _recaler_total_ttc_sur_deux_lignes(ws, lignes, tva, ttc)
+
+
+def _recaler_tva_sur_libelle(
+    ht: Any, tva: Any, ttc: Any, colonne_libelle: str, termes: tuple[str, str], taux_affiche: str,
+) -> bool:
+    """La TVA lit le libellé et le TTC additionne ce même libellé au HT."""
+    produit = _PRODUIT_DE_TVA.fullmatch(str(tva.value))
+    if tva.data_type != "f" or produit is None or not _est_nombre(ht.value):
+        return False
+    source, taux, pourcentage = produit.groups()
+    libelle = f"{colonne_libelle}{ht.row}"
+    references = {terme.replace("$", "") for terme in termes}
+    if source.replace("$", "").upper() != libelle or references != {libelle, ht.coordinate}:
+        return False
+    if Decimal(taux).scaleb(-2 if pourcentage else 0) != Decimal(taux_affiche.replace(",", ".")).scaleb(-2):
+        return False
+    reference_ht = source.upper().replace(colonne_libelle, ht.column_letter, 1)
+    tva.value = f"={reference_ht}*{taux}{pourcentage}"
+    ttc.value = f"={ht.coordinate}+{tva.coordinate}"
+    return True
+
+
+def _recaler_total_ttc_sur_deux_lignes(ws: Any, lignes: list[int], tva: int, ttc: int) -> None:
+    """Un libellé seul « Total TTC » surmonte la somme de la colonne voisine."""
+    if len(lignes) < 4 or lignes != list(range(lignes[0], lignes[-1] + 1)):
+        return
+    *postes, ligne_libelle, ligne_total = lignes
+    libelles = [c.value for c in ws[ligne_libelle] if c.value not in (None, "")]
+    if len(libelles) != 1 or _libelle_de_facturation(libelles[0]) != "total ttc":
+        return
+    cellules = [c for c in ws[ligne_total] if c.value not in (None, "")]
+    if len(cellules) != 1 or cellules[0].column not in (tva, ttc):
+        return
+    (total,) = cellules
+    lettre_tva = get_column_letter(tva)
+    if str(total.value).upper() != f"=SUM({lettre_tva}{postes[0]}:{lettre_tva}{postes[-1]})":
+        return
+    if not all(ws.cell(row=ligne, column=ttc).data_type == "f" for ligne in postes):
+        return
+    lettre_ttc = get_column_letter(ttc)
+    cible = ws.cell(row=ligne_total, column=ttc)
+    if cible is not total:
+        total.value = None
+        cible.alignment = Alignment(horizontal='right', vertical='center')
+    cible.value = f"=SUM({lettre_ttc}{postes[0]}:{lettre_ttc}{postes[-1]})"
 
 
 #: Taux de TVA français, pour une TVA dont le taux change d'une ligne à l'autre.

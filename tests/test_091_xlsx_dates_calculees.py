@@ -106,6 +106,67 @@ async def test_facture_a_30_jours_utilise_sa_date_plutot_que_sa_description(tmp_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("titres", "mission_a", "mission_b", "colonne_date"),
+    [
+        (
+            "Mission | HT | TVA 20% | TTC | Date | Échéance",
+            "Mission A | 950 | =B2*0.20 | =B2+C2 | 02/12/2026 | =EDATE(C2;30)",
+            "Mission B | 1900 | =B3*0.20 | =B3+C3 | 04/12/2026 | =EDATE(C3;30)",
+            "E",
+        ),
+        (
+            "Description | Date mission | Montant HT | TVA 20% | Montant TTC | Échéance (30 jours)",
+            "Mission A | 02/12/2026 | 950.00 | =C2*0.2 | =C2+D2 | =C2+30",
+            "Mission B | 04/12/2026 | 1 900.00 | =C3*0.2 | =C3+D3 | =C3+30",
+            "B",
+        ),
+    ],
+    ids=["edate-sur-tva", "addition-sur-ht"],
+)
+async def test_facture_a_30_jours_ne_calcule_pas_l_echeance_sur_un_montant(
+    tmp_path, titres, mission_a, mission_b, colonne_date,
+):
+    contenu = f"| {titres} |\n|---|---|---|---|---|---|\n| {mission_a} |\n| {mission_b} |"
+    resultat = await XlsxSkill(tmp_path).execute(SkillParams(
+        title="Facturation", content=contenu, metadata={"_echeance_30_jours": True},
+    ))
+    classeur = load_workbook(resultat.file_path)
+    try:
+        for ligne in (4, 5):
+            assert classeur.active[f"F{ligne}"].value == f"={colonne_date}{ligne}+30"
+            assert classeur.active[f"F{ligne}"].number_format == "DD/MM/YYYY"
+    finally:
+        classeur.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dates_saisies", [True, False], ids=["dates-saisies", "dates-non-verifiees"])
+async def test_facture_a_30_jours_utilise_les_dates_saisies_pour_chaque_mission(tmp_path, dates_saisies):
+    contenu = (
+        "| Mission | Date de livraison | Montant HT | TVA 20% | TTC | Échéance |\n"
+        "|:---|:---|:---|:---|:---|:---|\n"
+        "| Mission A | 2026-12-02 | 950,00 | =C2*0,20 | =C2+D2 | =DATE(2026;12;5)+30 |\n"
+        "| Mission B | 2026-12-04 | 1 900,00 | =C3*0,20 | =C3+D3 | =DATE(2026;12;5)+30 |\n"
+        "| **Total TTC** | **-** | **2 850,00** | **570,00** | **3 420,00** | **-** |"
+    )
+    dates = {"mission a": "2026-12-02", "mission b": "2026-12-04"} if dates_saisies else {}
+    resultat = await XlsxSkill(tmp_path).execute(SkillParams(
+        title="Facturation - Missions décembre 2026", content=contenu,
+        metadata={"_echeance_30_jours": True, "_dates_facturation": dates},
+    ))
+    classeur = load_workbook(resultat.file_path)
+    try:
+        for ligne, jour in ((4, 2), (5, 4)):
+            assert classeur.active[f"B{ligne}"].value == datetime(2026, 12, jour)
+            formule = f"=B{ligne}+30" if dates_saisies else "=DATE(2026,12,5)+30"
+            assert classeur.active[f"F{ligne}"].value == formule
+            assert classeur.active[f"F{ligne}"].number_format == "DD/MM/YYYY"
+    finally:
+        classeur.close()
+
+
+@pytest.mark.asyncio
 async def test_edate_sur_un_libelle_ne_livre_pas_un_classeur_faux(tmp_path):
     with pytest.raises(LivrableFaux) as erreur:
         await XlsxSkill(tmp_path).execute(SkillParams(
@@ -148,9 +209,9 @@ async def test_echeance_de_facturation_respecte_l_unite_annoncee(tmp_path: Path,
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("delai", "formule"), [("30 jours", "=E4+30"), ("un mois", "=EDATE(E4,1)")])
 @pytest.mark.parametrize("dates_modele", [False, True], ids=["dates-exactes", "dates-recopiees"])
-@pytest.mark.parametrize("via_outil", [True, False], ids=["outil", "tableau-dans-le-fil"])
+@pytest.mark.parametrize("source", ["outil", "tableau-dans-le-fil", "bloc-excel"])
 async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
-    client, monkeypatch, tmp_path, delai, formule, dates_modele, via_outil,
+    client, monkeypatch, tmp_path, delai, formule, dates_modele, source,
 ):
     demande = (
         "Crée un classeur Excel de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
@@ -175,14 +236,15 @@ async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
 
     async def flux(contexte, outils):
         assert contexte.messages[-1].content == demande
-        if via_outil:
+        if source == "outil":
             yield StreamEvent(type="tool_call", tool_call=ToolCall(
                 id="facturation", name="generate_document",
                 arguments={"format": "xlsx", "title": "Facturation", "content": contenu},
             ))
             yield StreamEvent(type="done", stop_reason="tool_calls")
         else:
-            yield StreamEvent(type="text", content="# Facturation\n\n" + contenu)
+            tableau = f"```excel\n{contenu}\n```" if source == "bloc-excel" else contenu
+            yield StreamEvent(type="text", content="# Facturation\n\n" + tableau)
             yield StreamEvent(type="done", stop_reason="end_turn")
 
     async def suite(*args, **kwargs):
