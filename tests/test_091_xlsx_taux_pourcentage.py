@@ -47,6 +47,17 @@ BUDGET_KARIM_GLM = """| Dépense | Montant (€) | % du total |
 | **Total** | **=SUM(B2:B4)** | 100 |
 """
 
+BUDGET_KARIM_PARTS_SEPAREES = """| Frais | Montant (€) |
+|---|---|
+| Train | 95 |
+| Hôtel | 128 |
+| Repas | 42 |
+| Total | =SUM(B2:B4) |
+| % Train | =B2/C5 |
+| % Hôtel | =B3/C5 |
+| % Repas | =B4/C5 |
+"""
+
 FACTURATION_KARIM = """| Client | Prestation | Montant HT (€) | TVA 20 % | Montant TTC (€) |
 |---|---|---|---|---|
 | Arvalis Conseil | Mission | 11400 | =C2*0.2 | =C2+D2 |
@@ -94,6 +105,26 @@ async def test_karim_les_parts_lisent_le_total_du_budget_et_non_le_dernier_poste
     valeurs = valeurs_des_formules(ws.parent)
     assert valeurs[ws.title, 7, 2] == 265
     assert [valeurs[ws.title, r, 3] for r in (4, 5, 6)] == pytest.approx([95 / 265, 128 / 265, 42 / 265])
+
+
+@pytest.mark.asyncio
+async def test_karim_les_lignes_de_parts_lisent_le_total_du_budget(tmp_path: Path):
+    ws = await _classeur(tmp_path, BUDGET_KARIM_PARTS_SEPAREES)
+    assert [ws[f"B{r}"].value for r in (8, 9, 10)] == [f"=B{r}/B7" for r in (4, 5, 6)]
+    assert all("%" in ws[f"B{r}"].number_format for r in (8, 9, 10))
+    valeurs = valeurs_des_formules(ws.parent)
+    assert valeurs[ws.title, 7, 2] == 265
+    assert [valeurs[ws.title, r, 2] for r in (8, 9, 10)] == pytest.approx([95 / 265, 128 / 265, 42 / 265])
+
+
+@pytest.mark.asyncio
+async def test_les_lignes_de_parts_gardent_leur_reference_si_elle_est_renseignee(tmp_path: Path):
+    contenu = BUDGET_KARIM_PARTS_SEPAREES.replace("Montant (€) |", "Montant (€) | Plafond (€) |")
+    contenu = contenu.replace("|---|---|", "|---|---|---|").replace("| Total | =SUM(B2:B4) |", "| Total | =SUM(B2:B4) | 500 |")
+    ws = await _classeur(tmp_path, contenu)
+    assert [ws[f"B{r}"].value for r in (8, 9, 10)] == [f"=B{r}/C7" for r in (4, 5, 6)]
+    valeurs = valeurs_des_formules(ws.parent)
+    assert [valeurs[ws.title, r, 2] for r in (8, 9, 10)] == pytest.approx([95 / 500, 128 / 500, 42 / 500])
 
 
 @pytest.mark.asyncio

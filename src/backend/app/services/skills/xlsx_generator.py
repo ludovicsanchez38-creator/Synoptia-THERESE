@@ -44,6 +44,7 @@ from openpyxl.styles import (
     Side,
 )
 from openpyxl.utils import column_index_from_string, get_column_letter
+from openpyxl.utils.cell import coordinate_from_string
 
 logger = logging.getLogger(__name__)
 
@@ -250,6 +251,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         # qui ne se range pas est refusé par `verifier_classeur`.
         sommes_hors_de_leur_colonne(wb, corriger=True)
         self._recaler_les_parts_du_total(wb, poses)
+        self._recaler_les_parts_sous_le_total(wb, poses)
         self._formats_des_montants_et_des_dates(wb, poses)
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
@@ -965,6 +967,57 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 for cellule, formule in zip(cellules, formules, strict=True):
                     cellule.value = _PART_DU_TOTAL.sub(rf"\g<rapport>{total}\g<centiemes>", formule)
 
+    def _recaler_les_parts_sous_le_total(self, wb: Any, poses: list["_Pose"]) -> None:
+        """Relie les lignes « % du poste » au total quand leur diviseur commun est vide."""
+        for feuille, _, lignes in _tableaux_du_repli(poses):
+            ws = wb[feuille]
+            totaux = [indice for indice, ligne in enumerate(lignes) if _ligne_de_total(ws, ligne)]
+            if len(totaux) != 1:
+                continue
+            indice = totaux[0]
+            postes, total, parts = lignes[:indice], lignes[indice], lignes[indice + 1:]
+            if len(postes) < 2 or len(parts) != len(postes) or postes != list(range(postes[0], total)):
+                continue
+            if any(
+                not (libelle := str(ws.cell(row=poste, column=1).value or "").strip())
+                or str(ws.cell(row=part, column=1).value).strip().casefold() != f"% {libelle.casefold()}"
+                for poste, part in zip(postes, parts, strict=True)
+            ):
+                continue
+            for cellule_total in ws[total][1:]:
+                lettre = cellule_total.column_letter
+                somme = str(cellule_total.value).replace(" ", "").replace("$", "").upper()
+                if somme != f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})":
+                    continue
+                cellules = [ws.cell(row=part, column=cellule_total.column) for part in parts]
+                rapports = [
+                    _PART_SUR_UNE_LIGNE.fullmatch(str(cellule.value).replace(" ", "").upper())
+                    for cellule in cellules
+                ]
+                if any(
+                    rapport is None or rapport["numerateur"].replace("$", "") != f"{lettre}{poste}"
+                    for rapport, poste in zip(rapports, postes, strict=True)
+                ):
+                    continue
+                diviseurs = {rapport["diviseur"] for rapport in rapports if rapport is not None}
+                if len(diviseurs) != 1:
+                    continue
+                diviseur = next(iter(diviseurs))
+                colonne_diviseur, ligne_diviseur = coordinate_from_string(diviseur)
+                if ligne_diviseur != total:
+                    continue
+                if (
+                    column_index_from_string(colonne_diviseur) <= ws.max_column
+                    and ws[diviseur.replace("$", "")].value not in (None, "")
+                ):
+                    continue
+                for cellule, rapport in zip(cellules, rapports, strict=True):
+                    assert rapport is not None
+                    cellule.value = f"={rapport['numerateur']}/{cellule_total.coordinate}"
+                format_ = _format_pourcentage(cellules)
+                for cellule in cellules:
+                    cellule.number_format = format_
+
     def _formats_des_montants_et_des_dates(self, wb: Any, poses: list["_Pose"]) -> None:
         """Montant au format monétaire, résultat de date affiché en date.
 
@@ -1402,6 +1455,7 @@ _PART_DU_TOTAL = re.compile(
     r"(?P<diviseur>\d+)(?P<centiemes>\*100)?",
     re.IGNORECASE,
 )
+_PART_SUR_UNE_LIGNE = re.compile(rf"=(?P<numerateur>{_REF})/(?P<diviseur>\$?[A-Z]{{1,3}}\$?[1-9]\d{{0,6}})")
 
 # Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
 _CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")
