@@ -857,3 +857,39 @@ async def test_facturation_libere_le_total_ht_occupe_par_le_libelle(tmp_path):
 def test_facturation_ne_deplace_pas_le_libelle_si_le_total_est_ambigu(contenu):
     lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[4][2] == "TOTAL"
+
+
+FACTURATION_DATE_DE_LA_MISSION = """
+| Date de la mission | Mission | Montant HT | TVA (20%) | TTC | Échéance |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-02 | Mission A | 950 | =C2*20% | =C2+D2 | =EDATE(B2,30) |
+| 2026-12-04 | Mission B | 1900 | =C3*20% | =C3+D3 | =EDATE(B3,30) |
+| | TOTAL | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) | |
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_echeance_de_la_mission_depuis_sa_date(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_DATE_DE_LA_MISSION)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[5] for ligne in lignes[2:4]] == ["=A4+30", "=A5+30"]
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        for i in (4, 5):
+            cellule = classeur.active[f"F{i}"]
+            assert cellule.value == f"=A{i}+30"
+            assert is_date_format(cellule.number_format)
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize(("demande", "contenu"), [
+    (DEMANDE.replace("30 jours", "un mois"), FACTURATION_DATE_DE_LA_MISSION),
+    (DEMANDE, FACTURATION_DATE_DE_LA_MISSION.replace("Date de la mission", "Date de la relance")),
+])
+def test_facturation_sans_delai_ou_date_de_la_mission(demande, contenu):
+    lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[5] for ligne in lignes[2:4]] == ["=EDATE(B4,30)", "=EDATE(B5,30)"]

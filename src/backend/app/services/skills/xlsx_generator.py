@@ -2016,7 +2016,7 @@ def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:
         for mention in ("ht", "ttc")
     ):
         return colonnes
-    return [colonne for colonne, titre in titres.items() if titre in {"date", "date mission", "date de mission"}]
+    return [colonne for colonne, titre in titres.items() if titre in {"date", "date mission", "date de mission", "date de la mission"}]
 
 
 def _recaler_echeance_a_30_jours(
