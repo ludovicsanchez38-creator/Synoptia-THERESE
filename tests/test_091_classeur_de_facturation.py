@@ -784,3 +784,40 @@ async def test_facturation_recale_les_autoreferences_de_tva_et_les_sommes(tmp_pa
 def test_facturation_garde_le_refus_si_le_decalage_n_est_pas_etabli(contenu):
     lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[2][3] == "=D4*0.20"
+
+
+FACTURATION_HT_SUR_DATE = """
+Mission | Date | Montant HT (€) | TVA 20 % (€) | TTC (€) | Échéance
+--- | --- | --- | --- | --- | ---
+Mission A | 02/12/2026 | =B2 | =C2*20% | =C2*1,20 | =DATE(YEAR(B2); MONTH(B2); DAY(B2)) + 30
+Mission B | 04/12/2026 | =B3 | =C3*20% | =C3*1,20 | =DATE(YEAR(B3); MONTH(B3); DAY(B3)) + 30
+Total TTC | - | =SUM(C2:C3) | - | =SUM(E2:E3) | -
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_retablit_un_ht_qui_reproduit_la_date_de_sa_mission(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_HT_SUR_DATE)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[2] for ligne in lignes[2:4]] == ["950,00 €", "1\u202f900,00 €"]
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        assert [classeur.active[f"C{i}"].value for i in (4, 5)] == [950, 1900]
+        valeurs = valeurs_des_formules(classeur)
+        assert [valeurs["Données", i, 5] for i in (4, 5, 6)] == [1140, 2280, 3420]
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize(("contenu", "attendu"), [
+    (FACTURATION_HT_SUR_DATE.replace("02/12/2026", "03/12/2026"), "=B4"),
+    (FACTURATION_HT_SUR_DATE.replace("=B2 |", "=B3 |"), "=B5"),
+    (FACTURATION_HT_SUR_DATE.replace("Mission A", "Mission C"), "=B4"),
+    (FACTURATION_HT_SUR_DATE.replace("=B2 |", "=500+450 |"), "=500+450"),
+])
+def test_facturation_ne_remplace_pas_un_ht_non_corrobore(contenu, attendu):
+    lignes = _carte_de_facturation(contenu)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[2][2] == attendu

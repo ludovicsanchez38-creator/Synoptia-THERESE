@@ -1524,10 +1524,23 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
             if delai_saisi:
                 _recaler_bloc_de_facturation(ws, entete, lignes, lignes_saisies, taux_saisi)
                 _recaler_facturation_sur_dates(ws, entete, lignes, lignes_saisies, taux_saisi)
-        for ligne, (montant_saisi, _) in lignes_saisies.items():
+        colonnes_date = _colonnes_date_de_facturation({
+            c.column: _libelle_de_facturation(c.value) for c in ws[entete]
+        })
+        for ligne, (montant_saisi, jour) in lignes_saisies.items():
             cellule = ws.cell(ligne, colonnes_ht[0])
-            if cellule.data_type == "f" and cellule.value[1:].strip().replace("$", "").upper() == cellule.coordinate:
+            if cellule.data_type != "f":
+                continue
+            reference = cellule.value[1:].strip().replace("$", "").upper()
+            if reference == cellule.coordinate:
                 cellule.value = montant_saisi
+            elif len(colonnes_date) == 1 and jour:
+                # Ne corriger que la copie directe de la date de cette mission,
+                # quand le libellé et le jour confirment tous deux le HT saisi.
+                source = ws.cell(ligne, colonnes_date[0])
+                if (reference == source.coordinate and _est_date(source.value)
+                        and source.value.isoformat()[:10] == jour):
+                    cellule.value = montant_saisi
 
 
 def _recaler_ttc_avec_prix_unitaire(
