@@ -28,6 +28,19 @@ MAX_XLSX_LIGNES = 2000
 # Formats de pourcentage simples d'Excel et de THÉRÈSE. Un signe entre
 # guillemets ou précédé d'une barre oblique inverse reste du texte.
 _FORMAT_XLSX_POURCENTAGE = re.compile(r"0(?:\.(0+))?\s*%")
+# Formats monétaires à une section, avec un symbole visible ou une devise Excel
+# entre crochets. Un marqueur de langue sans devise ne rend pas un montant monétaire.
+_SYMBOLE_MONETAIRE_XLSX = r"[$€£¥₹₽₩]"
+_DEVISE_XLSX = (
+    rf'(?:\[\$(?:{_SYMBOLE_MONETAIRE_XLSX}|[A-Z]{{3}})(?:-[A-Za-z0-9-]+)?\]'
+    rf'|"{_SYMBOLE_MONETAIRE_XLSX}"|\\?{_SYMBOLE_MONETAIRE_XLSX})'
+)
+_ESPACE_FORMAT_XLSX = r"(?:\\?[ \u00a0\u202f])*"
+_FORMAT_XLSX_MONETAIRE = re.compile(
+    rf"(?P<prefixe>{_DEVISE_XLSX})?(?P<espace_prefixe>{_ESPACE_FORMAT_XLSX})"
+    r"(?P<groupement>#,##)?0(?:\.(?P<decimales>0{1,30}))?"
+    rf"{_ESPACE_FORMAT_XLSX}(?P<suffixe>{_DEVISE_XLSX})?"
+)
 
 # B-1160 : bornes avant toute expansion des fusions de tableaux DOCX.
 MAX_DOCX_COLONNES = 128
@@ -262,7 +275,7 @@ def _extract_pdf(file_path: Path) -> str:
 
 
 def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool = False) -> str:
-    """Extrait le corps du Word et, pour la lecture de fichiers, ses en-têtes et pieds."""
+    """Extrait le corps du Word et, pour la lecture de fichiers, ses notes et ses bandeaux."""
     try:
         from docx import Document
     except ImportError:
@@ -271,26 +284,60 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
 
     doc = Document(str(file_path) if isinstance(file_path, Path) else file_path)
     from docx.enum.section import WD_HEADER_FOOTER
+    from docx.opc.constants import RELATIONSHIP_TYPE
+    from docx.oxml import parse_xml
     from docx.oxml.ns import qn
+    from docx.oxml.text.hyperlink import CT_Hyperlink
+    from docx.oxml.text.run import CT_R
     from docx.oxml.xmlchemy import BaseOxmlElement
     from docx.parts.hdrftr import FooterPart, HeaderPart
     from docx.table import Table, _Cell
-    from docx.text.paragraph import Paragraph
     from docx.types import ProvidesStoryPart
+    from lxml.etree import XMLSyntaxError
+
+    notes: dict[str, BaseOxmlElement] = {}
+    if inclure_entetes_et_pieds:
+        try:
+            partie_notes = doc.part.part_related_by(RELATIONSHIP_TYPE.FOOTNOTES)
+            racine_notes = parse_xml(partie_notes.blob)
+            for note in racine_notes.iterchildren(qn("w:footnote")):
+                identifiant = note.get(qn("w:id"))
+                if identifiant is not None and note.get(qn("w:type")) in (None, "normal"):
+                    notes[identifiant] = note
+        except KeyError:
+            pass  # Le document n’a pas de partie consacrée aux notes.
+        except (ValueError, XMLSyntaxError):
+            logger.warning("Les notes de bas de page du document Word sont illisibles.")
 
     cellules_lues = 0
     avis_emis = False
 
-    def extraire_blocs(element: BaseOxmlElement, parent: ProvidesStoryPart) -> str:
+    def fragments_de_paragraphe(element: BaseOxmlElement) -> Iterable[str]:
+        for enfant in element.iterchildren():
+            if isinstance(enfant, (CT_R, CT_Hyperlink)):
+                yield enfant.text
+            elif enfant.tag == qn("w:sdt"):
+                # La valeur affichée du champ est dans son contenu, à la place du champ.
+                for contenu in enfant.iterchildren(qn("w:sdtContent")):
+                    yield from fragments_de_paragraphe(contenu)
+
+    def extraire_blocs(
+        element: BaseOxmlElement, parent: ProvidesStoryPart, *, lire_notes: bool = False,
+    ) -> str:
         nonlocal cellules_lues, avis_emis
         morceaux: list[str] = []
         for enfant in element.iterchildren():
             if enfant.tag == qn("w:p"):
-                texte = Paragraph(enfant, parent).text
+                texte = "".join(fragments_de_paragraphe(enfant))
                 if texte.strip():
                     morceaux.append(texte)
+                if lire_notes:
+                    for renvoi in enfant.xpath("./w:r/w:footnoteReference"):
+                        note = notes.pop(renvoi.get(qn("w:id"), ""), None)
+                        if note is not None and (contenu := extraire_blocs(note, doc)):
+                            morceaux.append(f"[Note de bas de page] {contenu}")
             elif enfant.tag in {qn("w:sdt"), qn("w:sdtContent")}:
-                texte = extraire_blocs(enfant, parent)
+                texte = extraire_blocs(enfant, parent, lire_notes=lire_notes)
                 if texte.strip():
                     morceaux.append(texte)
             elif enfant.tag == qn("w:tbl"):
@@ -304,6 +351,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                 for ligne in tableau._tbl.iterchildren(qn("w:tr")):
                     cellules: list[str] = []
                     colonnes = 0
+                    colonnes_vides = 0
                     for tc in ligne.iterchildren(qn("w:tc")):
                         span = tc.grid_span
                         colonnes += span
@@ -311,12 +359,14 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                             tronque = True
                             break
                         cellules_lues += 1
-                        # Une continuation verticale a déjà été lue en tête.
-                        # row.cells démultiplie gridSpan et remonte récursivement
-                        # les vMerge : lire chaque w:tc directement évite les deux.
+                        # Décaler la prochaine valeur sans répéter le texte fusionné
+                        # ni ajouter de cases vides en fin de ligne.
                         if tc.vMerge == "continue":
+                            colonnes_vides += span
                             continue
-                        cellules.append(extraire_blocs(tc, _Cell(tc, tableau)))
+                        cellules.extend([""] * colonnes_vides)
+                        cellules.append(extraire_blocs(tc, _Cell(tc, tableau), lire_notes=lire_notes))
+                        colonnes_vides = span - 1
                     if cellules:
                         morceaux.append("\t".join(cellules))
                     if tronque:
@@ -326,7 +376,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                     avis_emis = True
         return "\n\n".join(morceaux)
 
-    corps = extraire_blocs(doc.element.body, doc)
+    corps = extraire_blocs(doc.element.body, doc, lire_notes=bool(notes))
     if not inclure_entetes_et_pieds:
         return corps
 
@@ -402,7 +452,9 @@ def _extract_pptx(file_path: Path) -> str:
                         lignes.append("\t".join(cellules))
         notes = ""
         if diapositive.has_notes_slide:
-            notes = diapositive.notes_slide.notes_text_frame.text.strip()
+            zone_de_notes = diapositive.notes_slide.notes_text_frame
+            if zone_de_notes is not None:
+                notes = zone_de_notes.text.strip()
         if not lignes and not notes:
             continue
         bloc = f"--- Diapositive {numero} ---"
@@ -413,6 +465,28 @@ def _extract_pptx(file_path: Path) -> str:
         morceaux.append(bloc)
 
     return "\n\n".join(morceaux)
+
+
+def _montant_xlsx(valeur: int | float, format_cellule: str) -> str | None:
+    format_montant = _FORMAT_XLSX_MONETAIRE.fullmatch(format_cellule)
+    if not format_montant:
+        return None
+    prefixe, suffixe = format_montant["prefixe"], format_montant["suffixe"]
+    if bool(prefixe) == bool(suffixe):
+        return None
+
+    jeton = prefixe or suffixe
+    devise = jeton.removeprefix("[$").partition("-")[0].strip(']"\\')
+    decimales = len(format_montant["decimales"] or "")
+    groupement = "," if format_montant["groupement"] else ""
+    with localcontext(rounding=ROUND_HALF_UP):
+        montant = Decimal(str(valeur)).copy_abs()
+        nombre = f"{montant:{groupement}.{decimales}f}".replace(",", "\u202f").replace(".", ",")
+    signe = "-" if valeur < 0 else ""
+    if prefixe:
+        espace = " " if format_montant["espace_prefixe"] or len(devise) > 1 else ""
+        return f"{signe}{devise}{espace}{nombre}"
+    return f"{signe}{nombre} {devise}"
 
 
 def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
@@ -431,6 +505,8 @@ def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
             entier = int(Decimal(str(valeur)).to_integral_value(rounding=ROUND_HALF_UP))
             signe = "-" if entier < 0 else ""
             return f"{signe}{abs(entier):0{len(format_cellule)}d}"
+        if format_cellule and (montant := _montant_xlsx(valeur, format_cellule)) is not None:
+            return montant
     return str(valeur)
 
 
@@ -447,9 +523,9 @@ def _extract_xlsx(file_path: Path) -> str:
     lignes_lues = 0
     lignes_ignorees = 0
 
-    for sheet in wb.sheetnames:
-        ws = wb[sheet]
-        output.append(f"## Feuille : {sheet}\n")
+    # Les onglets de graphique ne contiennent pas de cellules à parcourir.
+    for ws in wb.worksheets:
+        output.append(f"## Feuille : {ws.title}\n")
         for row in ws.iter_rows():
             if lignes_lues >= MAX_XLSX_LIGNES:
                 lignes_ignorees += 1
