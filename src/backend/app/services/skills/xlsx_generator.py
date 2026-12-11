@@ -247,6 +247,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         _reprendre_dates_de_facturation(wb, poses, params.metadata.get("_dates_facturation"))
         self._recaler_formules(wb, poses)
+        _reprendre_montants_ht_de_facturation(wb, poses, params.metadata.get("_montants_ht_facturation"))
         self._nommer_l_onglet_des_donnees(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
         self._somme_de_bloc_decalee(wb, poses)
@@ -1366,7 +1367,7 @@ _ENTETES_LIBELLE_FACTURE = {"description", "désignation", "libellé", "mission"
 _DATE_SANS_ANNEE = r"\d{1,2}(?:er)?\s+[^\W\d_]+\.?"
 _LIGNE_FACTURATION = re.compile(
     rf"(?P<libelle>[^|\n]{{1,120}}?)\s+le\s+(?P<date>{_DATE_SANS_ANNEE}(?:\s+\d{{4}})?|"
-    r"\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{1,2}-\d{1,2})\s+pour\s+[\d\s.,]+\s*€\s+HT",
+    r"\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{1,2}-\d{1,2})\s+pour\s+(?P<ht>[\d\s.,]+)\s*€\s+HT",
     re.IGNORECASE,
 )
 
@@ -1375,11 +1376,12 @@ def _libelle_de_facturation(texte: Any) -> str:
     return " ".join(texte.casefold().split()) if isinstance(texte, str) else ""
 
 
-def dates_de_facturation_demandees(demande: str) -> dict[str, str]:
-    """Lit les dates associées à des lignes de facturation chiffrées dans la demande."""
+def faits_de_facturation_demandes(demande: str) -> tuple[dict[str, str], dict[str, int | float]]:
+    """Lit les dates et les montants HT associés aux lignes de facturation saisies."""
     if not re.search(r"\bfacturation\b", demande, re.IGNORECASE):
-        return {}
+        return {}, {}
     dates: dict[str, str] = {}
+    montants: dict[str, int | float] = {}
     libelles_vus: set[str] = set()
     precedente: datetime.datetime | None = None
     for morceau in re.split(r"[;\n]|[,.](?=\s+[^\d])", demande):
@@ -1397,10 +1399,44 @@ def dates_de_facturation_demandees(demande: str) -> dict[str, str]:
         precedente = date
         if libelle in libelles_vus:
             dates.pop(libelle, None)
-        elif date:
-            dates[libelle] = date.date().isoformat()
+            montants.pop(libelle, None)
+        else:
+            if date:
+                dates[libelle] = date.date().isoformat()
+            texte_ht = fait["ht"].strip()
+            montant = lire_nombre(texte_ht) if len(texte_ht) <= 32 else None
+            if montant is not None:
+                montants[libelle] = montant.valeur
         libelles_vus.add(libelle)
-    return dates
+    return dates, montants
+
+
+def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], montants: Any) -> None:
+    """Rétablit le montant saisi quand la formule HT relit sa propre cellule."""
+    if not isinstance(montants, dict) or not montants:
+        return
+    for feuille, entete, lignes in _tableaux_du_repli(poses):
+        if entete is None:
+            continue
+        ws = wb[feuille]
+        colonnes_libelle = [
+            cellule.column for cellule in ws[entete]
+            if _libelle_de_facturation(cellule.value) in _ENTETES_LIBELLE_FACTURE
+        ]
+        colonnes_ht = [
+            cellule.column for cellule in ws[entete]
+            if (montant := libelle_montant_facture(cellule.value)) and montant[1].casefold() == "ht"
+        ]
+        if len(colonnes_libelle) != 1 or len(colonnes_ht) != 1:
+            continue
+        libelles = [_libelle_de_facturation(ws.cell(ligne, colonnes_libelle[0]).value) for ligne in lignes]
+        nombres = Counter(libelles)
+        for ligne, libelle in zip(lignes, libelles, strict=True):
+            montant_saisi = montants.get(libelle)
+            cellule = ws.cell(ligne, colonnes_ht[0])
+            if (nombres[libelle] == 1 and _est_nombre(montant_saisi) and cellule.data_type == "f"
+                    and cellule.value[1:].strip().replace("$", "").upper() == cellule.coordinate):
+                cellule.value = montant_saisi
 
 
 def _reprendre_dates_de_facturation(wb: Workbook, poses: list[_Pose], dates: Any) -> None:

@@ -22,7 +22,7 @@ from app.services.skills import registry
 from app.services.skills.base import SkillParams
 from app.services.skills.code_executor import LivrableFaux
 from app.services.skills.formules_tableur import verifier_classeur
-from app.services.skills.xlsx_generator import XlsxSkill, dates_de_facturation_demandees
+from app.services.skills.xlsx_generator import XlsxSkill, faits_de_facturation_demandes
 from openpyxl import load_workbook
 
 from tests.test_t4_7_rfc import evenements
@@ -288,4 +288,6 @@ def test_une_date_de_facturation_ambigue_n_est_pas_imposee():
         "mission A le 4 décembre 2026 pour 950 € HT, mission B le 3 janvier pour 1 900 € HT, "
         "mission C le 13 janvier 2027 pour 880 € HT."
     )
-    assert dates_de_facturation_demandees(demande) == {"mission c": "2027-01-13"}
+    dates, montants = faits_de_facturation_demandes(demande)
+    assert dates == {"mission c": "2027-01-13"}
+    assert montants == {"mission b": 1900, "mission c": 880}
