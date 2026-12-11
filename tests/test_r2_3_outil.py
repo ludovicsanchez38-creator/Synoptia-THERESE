@@ -148,3 +148,55 @@ async def test_le_recu_donne_une_confirmation_sans_engagement_sur_le_prochain_br
     assert texte == message.content
     assert texte.splitlines()[0] == "La fiche est enregistrée dans Mémoire."
     assert texte.count("sans utiliser les fiches mémoire") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suite_demandee", [
+    ".", ". Donne-moi aussi un exemple.", " et donne-moi un exemple.", ", donne-moi un exemple.",
+])
+@pytest.mark.parametrize("apres_refus", [False, True])
+async def test_la_regle_du_projet_seule_se_termine_sur_le_recu(
+    client, db_session, fournisseur, suite_demandee, apres_refus, monkeypatch,
+):
+    projet = (await client.post("/api/memory/projects", json={"name": "Marché de Noël"})).json()["id"]
+    fil = (await client.post("/api/chat/conversations", json={"title": "Briefings"})).json()["id"]
+    liaison = await client.patch(f"/api/chat/conversations/{fil}/project", json={"project_id": projet})
+    assert liaison.status_code == 200
+    contenu = "mets toujours les questions à trancher en premier, avant les décisions confirmées"
+    fiche = action(subject="briefings", title="Règle pour mes briefings", content=contenu)
+    if apres_refus:
+        fournisseur[1].append(fiche | {"champ_inconnu": 1})
+        suite = fournisseur[0]._provider.continue_with_tool_results
+
+        async def corriger(*args, **kwargs):
+            if args[4][0].is_error:
+                fournisseur[2].append({"refus": True})
+                yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                    id="seconde-tentative", name="upsert_memory_card", arguments=fiche,
+                ))
+                yield StreamEvent(type="done", stop_reason="tool_calls")
+            else:
+                async for evenement in suite(*args, **kwargs):
+                    yield evenement
+
+        monkeypatch.setattr(fournisseur[0]._provider, "continue_with_tool_results", corriger)
+    else:
+        fournisseur[1].append(fiche)
+    reponse = await client.post("/api/chat/send", json={
+        "message": f"Retiens cette règle pour mes briefings : {contenu}{suite_demandee}",
+        "conversation_id": fil, "stream": True,
+    })
+    assert reponse.status_code == 200
+    evenements = _evenements(reponse.text)
+    assert sum(e["type"] == "memory_receipt" for e in evenements) == 1
+    assert not any(e["type"] == "confirmation_required" for e in evenements)
+    texte = "".join(e["content"] for e in evenements if e["type"] == "text")
+    message = (await db_session.execute(select(Message).where(Message.role == "assistant"))).scalars().one()
+    assert texte == message.content
+    if suite_demandee != ".":
+        assert len(fournisseur[2]) == 2 + int(apres_refus)
+        assert "Réponse après outil." in texte
+    else:
+        assert len(fournisseur[2]) == 1 + int(apres_refus)
+        assert texte.startswith("La fiche est enregistrée dans Mémoire.")
+    assert texte.count("sans utiliser les fiches mémoire") == 1

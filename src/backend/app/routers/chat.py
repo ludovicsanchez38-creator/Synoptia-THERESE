@@ -76,7 +76,7 @@ from app.services.llm import (
 )
 from app.services.mcp_service import MCPServerStatus, MCPService, ToolCallResult, get_mcp_service
 from app.services.memory_card_context import RefusDeFiches
-from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE
+from app.services.memory_card_tools import CONDITIONS_RELECTURE_FICHE, CONFIRMATION_FICHE
 from app.services.memory_tools import (
     MEMORY_TOOL_NAMES,
     MEMORY_TOOLS,
@@ -5375,6 +5375,7 @@ async def _executer_outils_et_continuer(
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
     facturation_a_confirmer = False
+    regle_du_projet_enregistree = False
 
     def evenement_confirmation(
         nom: str, arguments: dict[str, Any], *, arguments_publics: dict[str, Any] | None = None,
@@ -5826,7 +5827,11 @@ async def _executer_outils_et_continuer(
             from types import SimpleNamespace
 
             from app.services.memory_card_context import exiger_accord_avant_ecriture
-            from app.services.memory_card_tools import executer_outil, texte_resultat
+            from app.services.memory_card_tools import (
+                demande_de_regle_seule,
+                executer_outil,
+                texte_resultat,
+            )
             if isinstance(getattr(context, 'memory_request', None), dict):
                 exiger_accord_avant_ecriture(context, getattr(context, 'config_effective', None) or llm_service.config)
             perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
@@ -5870,6 +5875,15 @@ async def _executer_outils_et_continuer(
             if resultat_fiche.get('receipt') and isinstance(refus_fiches_affiches, RefusDeFiches):
                 refus_fiches_affiches.enregistree = True
             if resultat_fiche.get('receipt'):
+                # L'analyse du dossier ignore les fiches. Pour une règle seule,
+                # le reçu suffit, même après correction d'une tentative refusée.
+                regle_du_projet_enregistree = (
+                    perimetre == "project" and len(tool_calls) == 1
+                    and all(nom == "upsert_memory_card" and erreur for nom, _, erreur in tool_outcomes)
+                    and demande_de_regle_seule(next(
+                        (m.content for m in reversed(context.messages) if m.role == "user"), "",
+                    ))
+                )
                 yield "data: " + json.dumps({
                     "type": "memory_receipt", "conversation_id": conversation_id,
                     "receipt": resultat_fiche['receipt'],
@@ -6062,6 +6076,11 @@ async def _executer_outils_et_continuer(
     # alors que l'utilisateur vient d'arrêter pendant le dernier outil.
     if annulation_observee():
         logger.info("Annulation demandée : pas de nouveau tour après les outils")
+        return
+
+    if regle_du_projet_enregistree:
+        chunk = StreamChunk(type="text", conversation_id=conversation_id, content=CONFIRMATION_FICHE)
+        yield f"data: {json.dumps(chunk.model_dump())}\n\n"
         return
 
     if facturation_a_confirmer:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from app.models.database import get_session_context
@@ -9,6 +10,7 @@ from app.models.entities import Message
 from app.services.memory_cards import RefusMemoire, ecrire
 from sqlmodel import col, select
 
+CONFIRMATION_FICHE = 'La fiche est enregistrée dans Mémoire.'
 CONDITIONS_RELECTURE_FICHE = (
     'La relecture des fiches mémoire dépend du sujet, du périmètre et des accords du prochain échange. '
     '« Analyser le dossier du projet » traite le dossier sans utiliser les fiches mémoire.'
@@ -76,10 +78,22 @@ async def executer_outil(arguments: dict[str, Any], *, scope: str, scope_id: str
         return {'success': False, 'message': 'Cette fiche est invalide. Aucune fiche écrite.'}
 
 
+def demande_de_regle_seule(message: str) -> bool:
+    """En cas de doute sur une autre demande, laisser le modèle poursuivre."""
+    demande, _, regle = message.strip().casefold().partition(":")
+    if not re.fullmatch(r"(?:retiens|mémorise) (?:cette|la) règle(?: pour [^,.!?;\n]+)?", demande.rstrip()):
+        return False
+    if re.search(r"\b(?:et|puis|ensuite|aussi)\b", message, re.IGNORECASE):
+        return False
+    # Une virgule peut introduire une autre consigne. Ne garder que les
+    # compléments d'ordre explicites (« en premier, avant les décisions »).
+    return bool(re.fullmatch(r"[^,:.!?;\n]+(?:, *(?:avant|après) [^,:.!?;\n]+)?[.!]?", regle.strip()))
+
+
 def texte_resultat(resultat: dict[str, Any]) -> str:
     if resultat.get('receipt'):
         resultat = resultat | {
-            'confirmation': 'La fiche est enregistrée dans Mémoire.',
+            'confirmation': CONFIRMATION_FICHE,
             'usage': (
                 'Pour confirmer cet enregistrement, reprends uniquement la phrase du champ confirmation. '
                 'Ne promets aucune application future, même si la règle dit « toujours ». '
