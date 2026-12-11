@@ -112,6 +112,31 @@ async def test_un_tableau_long_repete_son_entete(registre_pdf):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("ligne", "variete", "statut"), [
+    pytest.param("|| Confirmé |", "", "Confirmé", id="cellule-vide-en-debut"),
+    pytest.param("| Lavande ||", "Lavande", "", id="cellule-vide-en-fin"),
+    pytest.param(
+        r"| Lavande \| Sauge | Confirmé |", "Lavande | Sauge", "Confirmé", id="barre-dans-une-cellule",
+    ),
+    pytest.param(
+        r"Lavande | Confirmé \|", "Lavande", "Confirmé |", id="barre-echappee-en-fin-de-ligne",
+    ),
+])
+async def test_le_pdf_garde_les_cellules_et_les_barres_litterales(registre_pdf, ligne, variete, statut):
+    lecteur = await generer(
+        registre_pdf,
+        f"| Variété | Statut |\n| --- | --- |\n{ligne}\n| Menthe | À faire |",
+    )
+    assert len(lecteur.pages) == 1
+    blocs = [bloc.strip() for bloc in lecteur.pages[0].extract_text().splitlines()]
+    valeurs = [cellule for cellule in (variete, statut) if cellule]
+    debut = blocs.index("Variété")
+    assert blocs[debut:debut + 4 + len(valeurs)] == [
+        "Variété", "Statut", *valeurs, "Menthe", "À faire",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_les_balises_restent_du_texte_sans_lecture_externe(registre_pdf, monkeypatch):
     def interdire_ressource(*args, **kwargs):
         pytest.fail("Le PDF a tenté de charger une ressource externe")
