@@ -39,6 +39,14 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
     setReponses((actuelles) => actuelles.map((r, i) => (i === index ? maj(r) : r)));
   };
 
+  const repondreLibrement = (index: number, saisie: string, dictee = false) => {
+    modifier(index, (r) => {
+      const libre = dictee && r.libre.trim() ? `${r.libre.trimEnd()} ${saisie}` : saisie;
+      // À choix unique, « Ou ta réponse » remplace le bouton sélectionné.
+      return { libre, choix: questions[index].multiple || !libre.trim() ? r.choix : [] };
+    });
+  };
+
   const choisir = (index: number, choix: string) => {
     if (fige) return;
     if (envoiDirect) {
@@ -46,7 +54,7 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
       return;
     }
     modifier(index, (r) => {
-      if (!questions[index].multiple) return { ...r, choix: r.choix[0] === choix ? [] : [choix] };
+      if (!questions[index].multiple) return { libre: '', choix: r.choix[0] === choix ? [] : [choix] };
       return { ...r, choix: r.choix.includes(choix) ? r.choix.filter((c) => c !== choix) : [...r.choix, choix] };
     });
   };
@@ -96,7 +104,7 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
                   value={reponses[index].libre}
                   aria-label={q.choix.length > 0 ? `${q.intitule} (autre réponse)` : q.intitule}
                   placeholder={q.choix.length > 0 ? 'Ou ta réponse…' : 'Ta réponse…'}
-                  onChange={(e) => modifier(index, (r) => ({ ...r, libre: e.target.value }))}
+                  onChange={(e) => repondreLibrement(index, e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
@@ -109,7 +117,7 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
                 <VoiceDictationButton
                   testId={`question-${index}-dictee`}
                   disabled={fige}
-                  onTranscript={(dicte) => modifier(index, (r) => ({ ...r, libre: r.libre.trim() ? `${r.libre.trimEnd()} ${dicte}` : dicte }))}
+                  onTranscript={(dicte) => repondreLibrement(index, dicte, true)}
                   onError={(erreur) => useStatusStore.getState().addNotification({ type: 'error', title: 'Dictée impossible', message: erreur })}
                 />
                 </div>

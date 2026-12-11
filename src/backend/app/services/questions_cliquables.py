@@ -3,7 +3,7 @@
 L'interface en fait une carte à boutons (src/frontend/src/lib/questionsTherese.ts).
 Hors de l'interface (export Markdown ou Word d'une conversation), le bloc se
 rend en texte lisible, jamais en JSON brut. Mêmes règles de lecture que
-l'interface : au moindre écart, le contenu est rendu tel quel.
+l'interface, y compris la reprise ciblée de j-tour-102.
 """
 import json
 import re
@@ -12,6 +12,11 @@ _BLOC = re.compile(r"```questions[^\S\n]*\n([\s\S]*?)\n?```[^\S\n]*")
 _MAX_QUESTIONS = 6
 _MAX_CHOIX = 12
 _MAX_LONGUEUR = 300
+# Mistral ferme parfois le dernier choix par "}]} au lieu de "]}.
+# Ne retirer qu'une accolade hors des libellés, comme dans questionsTherese.ts.
+_ACCOLADE_EN_TROP = re.compile(
+    r'("choix"\s*:\s*\[\s*"(?:[^"\\]|\\.)*"(?:\s*,\s*"(?:[^"\\]|\\.)*")*\s*)\}(?=\s*\]\s*\})'
+)
 
 
 def _lire_question(brute: object) -> tuple[str, list[str]] | None:
@@ -44,7 +49,13 @@ def questions_en_texte(contenu: str) -> str:
     try:
         donnees = json.loads(trouve.group(1))
     except ValueError:
-        return contenu
+        corrige, nombre = _ACCOLADE_EN_TROP.subn(r"\1", trouve.group(1), count=1)
+        if not nombre:
+            return contenu
+        try:
+            donnees = json.loads(corrige)
+        except ValueError:
+            return contenu
     liste = donnees if isinstance(donnees, list) else (donnees.get("questions") if isinstance(donnees, dict) else None)
     # 0.91 (Karim) : une liste vide retire le bloc, comme à l'écran.
     if not isinstance(liste, list) or len(liste) > _MAX_QUESTIONS:

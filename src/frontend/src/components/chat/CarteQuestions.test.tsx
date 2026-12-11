@@ -61,6 +61,39 @@ describe('CarteQuestions (17 octies)', () => {
     expect(screen.getByText('Réponses envoyées')).toBeInTheDocument();
   });
 
+  it('remplace le format choisi par la réponse libre, au clavier comme en dictée', () => {
+    const onRepondre = vi.fn();
+    render(<CarteQuestions questions={[FORMAT, TITRE]} onRepondre={onRepondre} />);
+    const word = screen.getByRole('button', { name: 'Word' });
+    const autre = screen.getByRole('textbox', { name: /Quel format \? .*autre réponse/i });
+    fireEvent.change(screen.getByRole('textbox', { name: /Quel titre/ }), { target: { value: 'Budget' } });
+    fireEvent.click(word);
+    fireEvent.change(autre, { target: { value: 'PDF' } });
+    expect(word).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(word);
+    expect(autre).toHaveValue('');
+    expect(word).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('question-0-dictee'));
+    expect(word).toHaveAttribute('aria-pressed', 'false');
+    expect(onRepondre).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer les réponses' }));
+    expect(onRepondre).toHaveBeenCalledTimes(1);
+    expect(onRepondre).toHaveBeenCalledWith('Quel format ? dicté au micro\nQuel titre ? Budget');
+  });
+
+  it('envoie le dernier format seul et conserve les compléments des choix multiples', () => {
+    const onRepondre = vi.fn();
+    render(<CarteQuestions questions={[FORMAT, { ...PARTIES, libre: true }]} onRepondre={onRepondre} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Word' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /Quel format/ }), { target: { value: 'PDF' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Contexte' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /Quelles parties/ }), { target: { value: 'Annexes' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Chiffres' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer les réponses' }));
+    expect(onRepondre).toHaveBeenCalledTimes(1);
+    expect(onRepondre).toHaveBeenCalledWith('Quel format ? PDF\nQuelles parties ? Contexte, Chiffres, Annexes');
+  });
+
   it('carte désactivée (réponse déjà donnée dans la conversation) : rien ne part', () => {
     const onRepondre = vi.fn();
     render(<CarteQuestions questions={[FORMAT]} onRepondre={onRepondre} desactivee />);

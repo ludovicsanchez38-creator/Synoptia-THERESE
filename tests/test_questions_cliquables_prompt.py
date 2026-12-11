@@ -21,6 +21,26 @@ from tests.test_p159_contexte_transmis import _fil
 BLOC = llm.LLMService.QUESTIONS_BLOCK
 
 
+def test_export_des_questions_de_camille_avec_accolade_en_trop():
+    from app.services.questions_cliquables import questions_en_texte
+
+    contenu = (
+        'Quelques précisions.\n```questions\n'
+        '{"questions": [{"intitule":"Quel format ?", "choix":["Word","Excel"}]}, {"intitule":"Quel titre ?"}]}\n```'
+    )
+    assert questions_en_texte(contenu) == 'Quelques précisions.\n\n- Quel format ? (Word, Excel)\n- Quel titre ?'
+
+
+def test_export_des_questions_preserve_les_libelles_et_les_autres_blocs_invalides():
+    from app.services.questions_cliquables import questions_en_texte
+
+    choix = ['Avec "titre"', 'Valeur }] et virgule, ici']
+    contenu = '```questions\n' + json.dumps([{'intitule': 'Forme', 'choix': choix}]) + '\n```'
+    assert questions_en_texte(contenu) == '- Forme (Avec "titre", Valeur }] et virgule, ici)'
+    invalide = '```questions\n[{"intitule":"Forme", "choix":["Word"}]}, {}]\n```'
+    assert questions_en_texte(invalide) == invalide
+
+
 @pytest.fixture
 def service(monkeypatch):
     monkeypatch.setattr(llm, 'load_therese_md', lambda: '')
