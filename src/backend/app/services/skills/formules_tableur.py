@@ -1509,11 +1509,18 @@ def _entete_du_total(feuille: Any, ligne: int, colonne: int) -> str:
     return entete if isinstance(entete, str) else ""
 
 
+def _libelle_du_recapitulatif(valeur: Any) -> re.Match[str] | None:
+    if isinstance(valeur, str) and _LIBELLE_DE_TOTAL.match(valeur):
+        return _MONTANT_FACTURE.fullmatch(valeur)
+    return None
+
+
 def totaux_sans_onglet(classeur: Any) -> list[OngletManquant]:
     """Repère les liens de facturation qui lisent une cellule locale vide.
 
     Un autre onglet est candidat quand la même adresse contient le total
     de la colonne correspondant au libellé HT, TVA ou TTC du récapitulatif.
+    Les libellés peuvent être à gauche ou groupés au-dessus des formules.
     Une cellule locale remplie, y compris d'un zéro, garde la priorité.
     """
     feuilles = classeur.worksheets
@@ -1521,15 +1528,19 @@ def totaux_sans_onglet(classeur: Any) -> list[OngletManquant]:
         return []
     manquants = []
     for feuille in feuilles:
+        entetes: list[re.Match[str] | None] = []
         for ligne in feuille.iter_rows():
-            libelle = ligne[0].value if ligne else None
-            if not isinstance(libelle, str) or not _LIBELLE_DE_TOTAL.match(libelle):
-                continue
-            attendu = _MONTANT_FACTURE.fullmatch(libelle)
-            if attendu is None:
-                continue
-            for cellule in ligne[1:]:
+            entetes_precedentes = entetes
+            entetes = [_libelle_du_recapitulatif(cellule.value) for cellule in ligne]
+            libelle_a_gauche = entetes[0] if entetes else None
+            horizontal = sum(libelle is not None for libelle in entetes_precedentes) >= 2
+            for position, cellule in enumerate(ligne):
                 if cellule.data_type != "f" or not isinstance(cellule.value, str):
+                    continue
+                attendu = libelle_a_gauche if position else None
+                if attendu is None and horizontal:
+                    attendu = entetes_precedentes[position]
+                if attendu is None:
                     continue
                 reference = _REFERENCE_DIRECTE.fullmatch(cellule.value)
                 if reference is None:

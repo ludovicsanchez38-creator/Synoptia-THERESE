@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from app.services.skills.base import SkillParams
 from app.services.skills.code_executor import LivrableFaux
-from app.services.skills.formules_tableur import valeurs_des_formules, verifier_classeur
+from app.services.skills.formules_tableur import totaux_sans_onglet, valeurs_des_formules, verifier_classeur
 from app.services.skills.xlsx_generator import XlsxSkill
 from openpyxl import load_workbook
 
@@ -26,6 +26,13 @@ RECAPITULATIF = """
 | Total TTC | =E4 |
 """
 
+RECAPITULATIF_HORIZONTAL = """
+## Récapitulatif
+| Total HT (€) | Total TVA (€) | Total TTC (€) |
+|---|---|---|
+| =C4 | =D4 | =E4 |
+"""
+
 
 def _parametres(contenu: str) -> SkillParams:
     return SkillParams(title="Classeur de facturation", content=contenu)
@@ -44,6 +51,32 @@ async def test_le_recapitulatif_facturation_reprend_les_totaux_des_lignes(tmp_pa
         "='Lignes de facturation'!E6",
     ]
     assert verifier_classeur(resultat.file_path) == []
+
+
+@pytest.mark.asyncio
+async def test_le_recapitulatif_horizontal_reprend_les_totaux_des_lignes(tmp_path: Path) -> None:
+    resultat = await XlsxSkill(tmp_path).execute(_parametres(LIGNES + RECAPITULATIF_HORIZONTAL))
+    classeur = load_workbook(resultat.file_path)
+    feuille = classeur["Récapitulatif"]
+    assert [feuille.cell(row=4, column=c).value for c in (1, 2, 3)] == [
+        "='Lignes de facturation'!C6",
+        "='Lignes de facturation'!D6",
+        "='Lignes de facturation'!E6",
+    ]
+    valeurs = valeurs_des_formules(classeur)
+    assert [valeurs[("Récapitulatif", 4, c)] for c in (1, 2, 3)] == [2850, 570, 3420]
+    assert verifier_classeur(resultat.file_path) == []
+
+
+@pytest.mark.asyncio
+async def test_le_recapitulatif_horizontal_garde_une_reference_locale_a_zero(tmp_path: Path) -> None:
+    resultat = await XlsxSkill(tmp_path).execute(_parametres(LIGNES + RECAPITULATIF_HORIZONTAL))
+    classeur = load_workbook(resultat.file_path)
+    recapitulatif = classeur["Récapitulatif"]
+    recapitulatif["C4"] = "=E6"
+    recapitulatif["E6"] = 0
+    assert totaux_sans_onglet(classeur) == []
+    assert valeurs_des_formules(classeur)[("Récapitulatif", 4, 3)] == 0
 
 
 @pytest.mark.asyncio
