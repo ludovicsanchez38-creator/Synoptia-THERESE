@@ -152,3 +152,42 @@ async def test_libelle_de_taux_a_gauche(tmp_path: Path):
     ws = await _classeur(tmp_path, "| Paramètre | Valeur |\n|---|---|\n| Taux de TVA | 0.055 |\n| Délai (jours) | 30 |\n")
     assert ws["B4"].number_format == "0.0 %"
     assert "%" not in ws["B5"].number_format
+
+
+BUDGET_SANS_PARTS = """| Poste | Montant | Pourcentage du total |
+| --- | --- | --- |
+| Train | 95 |
+| Hôtel | 128 |
+| Repas | 42 |
+| Total | =SUM(B2:B4) | =B5/SUM(B2:B4) |
+"""
+
+
+@pytest.mark.asyncio
+async def test_les_parts_omises_par_le_modele_figurent_sur_la_carte_et_dans_le_budget(tmp_path: Path):
+    from app.services.skills.apercu_classeur import apercu_du_classeur
+
+    apercu = apercu_du_classeur(BUDGET_SANS_PARTS, "Essai")
+    assert not list(tmp_path.glob("*.xlsx"))
+    ws = await _classeur(tmp_path, BUDGET_SANS_PARTS)
+    assert [ws[f"C{r}"].value for r in (4, 5, 6)] == [f"=B{r}/$B$7" for r in (4, 5, 6)]
+    assert apercu and all(ws[f"C{r}"].value in apercu for r in (4, 5, 6))
+    assert all("%" in ws[f"C{r}"].number_format for r in (4, 5, 6, 7))
+    valeurs = valeurs_des_formules(ws.parent)
+    assert valeurs[ws.title, 7, 2] == 265
+    assert [valeurs[ws.title, r, 3] for r in (4, 5, 6)] == pytest.approx([95 / 265, 128 / 265, 42 / 265])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contenu", [
+    BUDGET_SANS_PARTS.replace("Pourcentage du total", "Part du plafond"),
+    BUDGET_SANS_PARTS.replace("=B5/SUM(B2:B4)", "100 %"),
+    BUDGET_SANS_PARTS.replace("=B5/SUM(B2:B4)", "=B5/SUM(B2:B3)"),
+    BUDGET_SANS_PARTS.replace("| Hôtel | 128 |", "| Hôtel | 128 | 25 % |"),
+    BUDGET_SANS_PARTS.replace("| Hôtel | 128 |", "| Hôtel | |"),
+])
+async def test_ne_pas_completer_des_parts_ambigues_ou_deja_renseignees(tmp_path: Path, contenu: str):
+    ws = await _classeur(tmp_path, contenu)
+    assert ws["C4"].value is None and ws["C6"].value is None
+    if "25 %" in contenu:
+        assert ws["C5"].value == 0.25

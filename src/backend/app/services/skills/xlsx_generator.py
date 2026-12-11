@@ -980,8 +980,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
     def _recaler_les_parts_du_total(self, wb: Any, poses: list["_Pose"]) -> None:
         """Une colonne « % du total » peut lire le dernier poste au lieu du total.
 
-        La correction exige le même diviseur erroné sur toutes les lignes et
-        une somme exacte du bloc à la ligne suivante, dans la colonne des postes.
+        Une somme exacte du bloc est requise. Si le modèle n’a calculé
+        que les 100 % du total, son rapport doit viser cette même somme.
+        Sinon, ne corriger que le diviseur erroné commun à tous les postes.
         """
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             if entete is None or len(lignes) < 3 or lignes != list(range(lignes[0], lignes[-1] + 1)):
@@ -995,6 +996,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 if libelle not in ("% du total", "part du total (%)", "pourcentage du total"):
                     continue
                 cellules = [ws.cell(row=r, column=colonne) for r in postes]
+                if all(c.value in (None, "") for c in cellules):
+                    _completer_parts_absentes(ws, colonne, postes, total)
+                    continue
                 formules = [str(c.value).replace(" ", "") for c in cellules]
                 premiere = _PART_DU_TOTAL.fullmatch(formules[0])
                 if premiere is None:
@@ -2123,6 +2127,23 @@ def _ligne_de_total(ws: Any, ligne: int) -> bool:
     return isinstance(libelle, str) and bool(
         re.match(r"^(sous[- ]?)?total\b", libelle.strip(), re.IGNORECASE)
     )
+
+
+def _completer_parts_absentes(ws: Any, colonne: int, postes: list[int], total: int) -> None:
+    """Complète une colonne vide dont le seul rapport est le total divisé par sa propre somme."""
+    source = colonne - 1
+    lettre = get_column_letter(source)
+    somme = f"SUM({lettre}{postes[0]}:{lettre}{postes[-1]})"
+    if (
+        _formule_compacte(ws.cell(total, source).value) != f"={somme}"
+        or _formule_compacte(ws.cell(total, colonne).value) != f"={lettre}{total}/{somme}"
+    ):
+        return
+    montants = [ws.cell(ligne, source).value for ligne in postes]
+    if not all(_est_nombre(montant) for montant in montants) or sum(montants) == 0:
+        return
+    for ligne in postes:
+        ws.cell(ligne, colonne).value = f"={lettre}{ligne}/${lettre}${total}"
 
 
 def _tableaux_du_repli(poses: list[_Pose]) -> list[tuple[str, int | None, list[int]]]:
