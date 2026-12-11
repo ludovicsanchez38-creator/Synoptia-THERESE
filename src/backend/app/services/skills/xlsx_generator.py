@@ -1434,6 +1434,10 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
     dates = metadata.get("_dates_facturation")
     dates = dates if isinstance(dates, dict) else {}
     taux = metadata.get("_taux_tva_facturation")
+    taux_saisi = None
+    if (metadata.get("_echeance_30_jours") is True and isinstance(taux, str)
+            and re.fullmatch(r"\d{1,3}(?:\.\d{1,3})?", taux)):
+        taux_saisi = Decimal(taux)
     for feuille, entete, lignes in _tableaux_du_repli(poses):
         if entete is None:
             continue
@@ -1447,6 +1451,8 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
             if (montant := libelle_montant_facture(cellule.value)) and montant[1].casefold() == "ht"
         ]
         if len(colonnes_libelle) != 1 or len(colonnes_ht) != 1:
+            if taux_saisi is not None:
+                _recaler_facturation_par_colonne(ws, entete, lignes, dates, montants, taux_saisi)
             continue
         libelles = [
             _libelle_avec_date_de_facturation(ws.cell(ligne, colonnes_libelle[0]).value, dates) for ligne in lignes
@@ -1457,13 +1463,62 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
             for ligne, libelle in zip(lignes, libelles, strict=True)
             if nombres[libelle] == 1 and _est_nombre(montants.get(libelle))
         }
-        if (metadata.get("_echeance_30_jours") is True and isinstance(taux, str)
-                and re.fullmatch(r"\d{1,3}(?:\.\d{1,3})?", taux)):
-            _recaler_bloc_de_facturation(ws, entete, lignes, lignes_saisies, Decimal(taux))
+        if taux_saisi is not None:
+            _recaler_bloc_de_facturation(ws, entete, lignes, lignes_saisies, taux_saisi)
         for ligne, (montant_saisi, _) in lignes_saisies.items():
             cellule = ws.cell(ligne, colonnes_ht[0])
             if cellule.data_type == "f" and cellule.value[1:].strip().replace("$", "").upper() == cellule.coordinate:
                 cellule.value = montant_saisi
+
+
+def _recaler_facturation_par_colonne(
+    ws: Any, entete: int, lignes: list[int], dates: dict[str, str],
+    montants: dict[str, int | float], taux: Decimal,
+) -> None:
+    """Rétablit les formules d'un tableau dont chaque mission occupe une colonne."""
+    if lignes != list(range(entete + 1, entete + 6)):
+        return
+    date, description, ht, tva, ttc = lignes
+    echeance, total = ttc + 1, ttc + 2
+    libelles = [_libelle_de_facturation(ws.cell(ligne, 1).value) for ligne in (*lignes, echeance, total)]
+    if (libelles[0] != "date" or libelles[1] not in ENTETES_LIBELLE_FACTURE
+            or libelles[2] not in {"ht", "montant ht"} or libelles[4] not in {"ttc", "montant ttc"}
+            or libelles[5:] != ["échéance", "total ttc"]):
+        return
+    taux_affiche = libelle_montant_facture(libelles[3])
+    if (taux_affiche is None or taux_affiche[1].casefold() != "tva" or taux_affiche[2] is None
+            or Decimal(taux_affiche[2].replace(",", ".")) != taux):
+        return
+    colonnes = range(2, ws.max_column + 1)
+    missions = [_libelle_de_facturation(ws.cell(description, colonne).value) for colonne in colonnes]
+    if len(missions) < 2 or len(set(missions)) != len(missions) or set(missions) != montants.keys():
+        return
+    derniere = get_column_letter(ws.max_column)
+    cellule_total = ws.cell(total, 2)
+    if (cellule_total.value != f"=SUM(B{ttc - 1}:{derniere}{ttc - 1})"
+            or any(ws.cell(total, colonne).value not in (None, "") for colonne in range(3, ws.max_column + 1))):
+        return
+    for colonne, mission in zip(colonnes, missions, strict=True):
+        lettre = get_column_letter(colonne)
+        origine = ws.cell(date, colonne).value
+        limite = ws.cell(echeance, colonne).value
+        produit = _PRODUIT_DE_TVA.fullmatch(str(ws.cell(tva, colonne).value))
+        if (not _est_date(origine) or origine.isoformat()[:10] != dates.get(mission)
+                or limite != origine + datetime.timedelta(days=30)
+                or ws.cell(ht, colonne).value != f"={lettre}{date}"
+                or produit is None or produit[1] != f"{lettre}{ht - 1}"
+                or Decimal(produit[2]).scaleb(-2 if produit[3] else 0) != taux.scaleb(-2)
+                or ws.cell(ttc, colonne).value != f"={lettre}{ht - 1}+{lettre}{tva - 1}"):
+            return
+
+    for colonne, mission in zip(colonnes, missions, strict=True):
+        lettre = get_column_letter(colonne)
+        ws.cell(ht, colonne).value = montants[mission]
+        ws.cell(ht, colonne).number_format = FORMAT_EUROS_CENTIMES
+        ws.cell(tva, colonne).value = f"={lettre}{ht}*{taux}%"
+        ws.cell(ttc, colonne).value = f"={lettre}{ht}+{lettre}{tva}"
+        ws.cell(echeance, colonne).value = f"={lettre}{date}+30"
+    cellule_total.value = f"=SUM(B{ttc}:{derniere}{ttc})"
 
 
 def _recaler_bloc_de_facturation(

@@ -8,7 +8,7 @@ from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, Too
 from app.services.skills import registry
 from app.services.skills.base import SkillParams
 from app.services.skills.formules_tableur import valeurs_des_formules
-from app.services.skills.xlsx_generator import XlsxSkill
+from app.services.skills.xlsx_generator import XlsxSkill, faits_de_facturation_demandes
 from openpyxl import load_workbook
 
 from tests.test_t4_7_rfc import evenements
@@ -39,6 +39,46 @@ FACTURATION_TOTAL_DUPLIQUE = """
 | Mission B | 1900 | =B3*0.20 | =B3+C3 | 04/12/2026 | =EDATE(E3,1) | - |
 | Total | =SUM(B2:B3) | =SUM(C2:C3) | =SUM(D2:D3) | - | - | =SUM(D2:D3) |
 """
+FACTURATION_PAR_COLONNE = """
+Mission A - 02/12/2026 | Mission B - 04/12/2026
+---|---
+Date | 02/12/2026 | 04/12/2026
+Description | Mission A | Mission B
+Montant HT | =B2 | =C2
+TVA (20%) | =B3*0,2 | =C3*0,2
+Montant TTC | =B3+B4 | =C3+C4
+Échéance | 01/01/2027 | 03/01/2027
+---|---
+TOTAL TTC | =SUM(B5:C5) |
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_excel_recale_les_missions_par_colonne(tmp_path):
+    skill = XlsxSkill(tmp_path)
+    dates, montants, taux = faits_de_facturation_demandes(DEMANDE)
+    params = SkillParams(
+        title="Classeur facturation - Missions A et B",
+        content=FACTURATION_PAR_COLONNE,
+        metadata={
+            "_dates_facturation": dates,
+            "_montants_ht_facturation": montants,
+            "_taux_tva_facturation": taux,
+            "_echeance_30_jours": True,
+        },
+    )
+    resultat = await skill.execute(params)
+    classeur = load_workbook(resultat.file_path)
+    try:
+        valeurs = valeurs_des_formules(classeur)
+        assert [classeur.active[adresse].value for adresse in ("B6", "C6")] == [950, 1900]
+        assert valeurs["Données", 8, 2] == 1140
+        assert valeurs["Données", 8, 3] == 2280
+        assert valeurs["Données", 10, 2] == 3420
+        assert classeur.active["B9"].value == "=B4+30"
+        assert classeur.active["C9"].value == "=C4+30"
+    finally:
+        classeur.close()
 
 
 @pytest.mark.asyncio
