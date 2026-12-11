@@ -979,6 +979,7 @@ async def _generate_document(
                 "_echeance_30_jours": args.get("_echeance_30_jours") is True,
                 "_dates_facturation": args.get("_dates_facturation"),
                 "_montants_ht_facturation": args.get("_montants_ht_facturation"),
+                "_taux_tva_facturation": args.get("_taux_tva_facturation"),
             }),
             content,
         ))

@@ -100,6 +100,45 @@ async def test_le_recapitulatif_facturation_reprend_les_totaux_des_lignes(tmp_pa
     assert verifier_classeur(resultat.file_path) == []
 
 
+@pytest.mark.parametrize("taux_demande", [20, 10])
+@pytest.mark.asyncio
+async def test_facturation_recale_un_bloc_de_formules_decalees(tmp_path: Path, taux_demande: int) -> None:
+    contenu = """| Description mission | HT (€) | TVA (20 %) | TTC (€) | Date de facturation | Échéance (30 jours) |
+| --- | --- | --- | --- | --- | --- |
+| Mission A (2 décembre 2026) | =D2 | =E2*0.2 | =D2+E2 | 02/12/2026 | =EDATE(G2, 1) |
+| Mission B (4 décembre 2026) | =D3 | =E3*0.2 | =D3+E3 | 04/12/2026 | =EDATE(G3, 1) |
+| **Total TTC** | =SUM(D2:D3) | =SUM(E2:E3) | =SUM(F2:F3) | | |
+"""
+    demande = (
+        "Crée un classeur Excel de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
+        f"mission B le 4 décembre pour 1 900 € HT. TVA {taux_demande} %, TTC et échéance à 30 jours avec formules, "
+        "plus un total TTC."
+    )
+    arguments = {"format": "xlsx", "title": "Facturation", "content": contenu, "_echeance_30_jours": True}
+    poser_apercu_du_classeur(arguments, demande=demande)
+    params = SkillParams(title="Facturation", content=contenu, metadata=arguments)
+    skill = XlsxSkill(tmp_path)
+    if taux_demande != 20:
+        with pytest.raises(LivrableFaux, match="référence circulaire"):
+            await skill.execute(params)
+        assert not list(tmp_path.glob("*.xlsx"))
+        return
+
+    apercu = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert apercu[2][1:] == ["950,00 €", "=B4*0.2", "=B4+C4", "02/12/2026", "=E4+30"]
+    assert "Total TTC | =SUM(B4:B5) | =SUM(C4:C5) | =SUM(D4:D5)" in arguments["_apercu_ecran"]
+    resultat = await skill.execute(params)
+    classeur = load_workbook(resultat.file_path)
+    try:
+        valeurs = valeurs_des_formules(classeur)
+        feuille = classeur.active
+        assert [valeurs[(feuille.title, 6, c)] for c in (2, 3, 4)] == [2850, 570, 3420]
+        assert [feuille[f"F{ligne}"].value for ligne in (4, 5)] == ["=E4+30", "=E5+30"]
+        assert [feuille[f"{colonne}6"].value for colonne in "EF"] == [None, None]
+    finally:
+        classeur.close()
+
+
 @pytest.mark.asyncio
 async def test_le_ttc_circulaire_reprend_le_ht_et_la_tva_de_la_ligne(tmp_path: Path) -> None:
     contenu = """| Description | Date mission | Montant HT | TVA 20% | Montant TTC | Échéance (30 jours) |

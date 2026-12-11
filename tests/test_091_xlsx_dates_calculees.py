@@ -288,6 +288,7 @@ def test_une_date_de_facturation_ambigue_n_est_pas_imposee():
         "mission A le 4 décembre 2026 pour 950 € HT, mission B le 3 janvier pour 1 900 € HT, "
         "mission C le 13 janvier 2027 pour 880 € HT."
     )
-    dates, montants = faits_de_facturation_demandes(demande)
+    dates, montants, taux = faits_de_facturation_demandes(demande)
     assert dates == {"mission c": "2027-01-13"}
     assert montants == {"mission b": 1900, "mission c": 880}
+    assert taux is None
