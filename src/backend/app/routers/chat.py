@@ -3968,6 +3968,7 @@ async def _do_stream_response(
                 "indexées du projet avec search_files (project_only=true), puis lis-les avec read_file. "
                 "Si les sources nécessaires manquent, propose « Analyser le dossier du projet »."
             )
+        context.system_prompt += f"\n{dossier_projet.STATUT_DES_FAITS_SOURCES}"
         context.system_prompt += (
             "\nPrépare l’écriture de la page nommée dès que son contenu est établi, au chemin demandé. "
             "Appelle l’outil d’écriture du connecteur Fichiers pour afficher la carte d’accord, "

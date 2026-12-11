@@ -157,6 +157,8 @@ async def test_la_page_du_stand_ne_demande_pas_d_accord_preparatoire(
             outil = ToolCall(id="preparation", name=preparatoire, arguments={"path": str(documents)})
         else:
             assert contexte.messages[-1].content == DEMANDE
+            assert "« Emplacement réservé. » confirme la réservation" in contexte.system_prompt
+            assert "indique séparément l’adresse à préciser" in contexte.system_prompt
             outil = ToolCall(id="page", name=ecriture, arguments={"path": str(page), "content": CONTENU})
         yield StreamEvent(type="tool_call", tool_call=outil)
         yield StreamEvent(type="done", stop_reason="tool_calls")
