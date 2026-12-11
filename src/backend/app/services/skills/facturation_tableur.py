@@ -140,7 +140,8 @@ def _retablir_formules(
     if not ht or ht[1].casefold() != "ht":
         return
     calculs = [re.sub(r"\s*\[=[^\[\]]+\]$", "", titre) for titre in entete[3:6]]
-    if not _meme_tva(calculs[0], taux) or calculs[1].casefold() != "ttc":
+    ttc = libelle_montant_facture(calculs[1])
+    if not _meme_tva(calculs[0], taux) or not ttc or ttc[1].casefold() != "ttc" or ttc[2]:
         return
     exemples = all(nom != brut for nom, brut in zip(calculs, entete[3:6], strict=True))
     if exemples:
@@ -165,23 +166,33 @@ def _retablir_formules(
     noms = [" ".join(str(ligne[0]).casefold().split()) for ligne in postes]
     if set(noms) != dates.keys() or str(total[0]).casefold() not in {"total", "total ttc"}:
         return
-    for ligne, nom in zip(postes, noms, strict=True):
-        if ligne[1] != dates[nom] or ligne[2] != montants[nom]:
-            return
+    missions = list(zip(postes, noms, strict=True))
+    if any(ligne[1] != dates[nom] for ligne, nom in missions):
+        return
+    # Une mission devenue en-tête échappe au recalage par ligne. Reconstituer
+    # le bloc entier si toutes les lignes ont les mêmes références circulaires.
+    circulaires = not exemples and _montants_circulaires(postes, total, taux)
+    if not circulaires and any(ligne[2] != montants[nom] for ligne, nom in missions):
+        return
     if exemples:
         if not all(isinstance(ligne[5], datetime) for ligne in postes):
             return
         if not all(isinstance(c, (int, float)) for ligne in lignes for c in ligne[2:5]):
             return
-    elif _sommes_sur_total(postes, total, taux):
+    elif not circulaires:
+        if not _sommes_sur_total(postes, total, taux):
+            return
         total[1] = ""
-    else:
-        return
 
     entete[3:6] = calculs
-    for i, ligne in enumerate(postes, 2):
+    for i, (ligne, nom) in enumerate(missions, 2):
+        if circulaires:
+            ligne[2] = montants[nom]
         ligne[3:6] = _calculs_de_ligne(i, taux)
-    total[2:5] = _sommes(len(postes))
+    if circulaires:
+        total[4] = _sommes(len(postes))[-1]
+    else:
+        total[2:5] = _sommes(len(postes))
     table["rows"] = lignes
     table["_styles"] = styles
     tables[:] = [table]
@@ -200,5 +211,28 @@ def _sommes_sur_total(postes: list[list[Any]], total: list[Any], taux: str) -> b
             if not produit or Decimal(produit[1].replace(",", ".")) != facteur:
                 return False
         if not re.fullmatch(r"=DATE\(\d{2},\d{1,2},\d{1,2}\)", str(ligne[5])):
+            return False
+    return True
+
+
+def _montants_circulaires(postes: list[list[Any]], total: list[Any], taux: str) -> bool:
+    """HT et TTC se citent eux-mêmes, la somme TTC confirme la plage des missions."""
+    plage = f"E2:E{len(postes) + 1}"
+    if (
+        len(postes) < 2 or total[1:4] != ["", "", ""] or total[5] != ""
+        or total[4] not in (f"=SOMME({plage})", f"=SUM({plage})")
+    ):
+        return False
+    for i, ligne in enumerate(postes, 2):
+        ht, tva, ttc, echeance = (str(c).replace(" ", "").upper() for c in ligne[2:6])
+        taxe = re.fullmatch(rf"=C{i}\*(\d+(?:[.,]\d+)?)%", tva)
+        if (
+            ht != f"=C{i}" or ttc != f"=C{i}+E{i}"
+            or not taxe or Decimal(taxe[1].replace(",", ".")) != Decimal(taux)
+            or echeance not in (
+                f"=DATE(ANNEE(B{i})+1;MOIS(B{i})-1;JOUR(B{i}))+30",
+                f"=DATE(YEAR(B{i})+1,MONTH(B{i})-1,DAY(B{i}))+30",
+            )
+        ):
             return False
     return True

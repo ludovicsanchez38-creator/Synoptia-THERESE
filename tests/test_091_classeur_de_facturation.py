@@ -1052,3 +1052,47 @@ def test_facturation_tabulee_ne_remplace_pas_un_tableau_ambigu(demande, contenu)
     lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[1][0] == "Date"
     assert "=B2*0.20" in lignes[2][1]
+
+
+FACTURATION_DOUBLE_ENTETE = """
+Mission | Date de facturation | Montant HT (€) | TVA 20% (€) | Montant TTC (€) | Échéance (30 jours)
+---|---|---|---|---|---
+Mission A | 02/12/2026 | =C2 | =C2*20% | =C2+E2 | =DATE(ANNEE(B2)+1; MOIS(B2)-1; JOUR(B2)) + 30
+Mission B | 04/12/2026 | =C3 | =C3*20% | =C3+E3 | =DATE(ANNEE(B3)+1; MOIS(B3)-1; JOUR(B3)) + 30
+---|---|---|---|---|---
+TOTAL TTC | | | | =SOMME(E2:E3) | |
+"""
+
+
+@pytest.mark.asyncio
+async def test_facturation_double_entete_reprend_aussi_la_derniere_mission(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_DOUBLE_ENTETE)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[3][2].startswith("1") and lignes[3][4] == "=C5+D5"
+    assert lignes[4][1:] == ["", "", "", "=SUM(E4:E5)"]
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        for i, ht in ((4, 950), (5, 1900)):
+            ligne = classeur.active[i]
+            assert ligne[2].value == ht
+            assert [c.value for c in ligne[3:]] == lignes[i - 2][3:] == [f"=C{i}*20%", f"=C{i}+D{i}", f"=B{i}+30"]
+            assert is_date_format(ligne[5].number_format)
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize(("demande", "contenu"), [
+    (DEMANDE.replace("avec formules", "sans formules"), FACTURATION_DOUBLE_ENTETE),
+    (DEMANDE.replace("20 %", "10 %"), FACTURATION_DOUBLE_ENTETE),
+    (DEMANDE, FACTURATION_DOUBLE_ENTETE.replace("04/12/2026", "05/12/2026")),
+    (DEMANDE, FACTURATION_DOUBLE_ENTETE.replace("=C3*20%", "=C3*10%")),
+    (DEMANDE, FACTURATION_DOUBLE_ENTETE.replace("=C3+E3", "=C3-E3")),
+    (DEMANDE, FACTURATION_DOUBLE_ENTETE.replace("=SOMME(E2:E3)", "=SOMME(E2:E4)")),
+])
+def test_facturation_double_entete_sans_recoupement(demande, contenu):
+    lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[3][2] == "=C5"
