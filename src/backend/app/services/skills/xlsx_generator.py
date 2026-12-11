@@ -1106,6 +1106,20 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     for ligne in lignes
                     if not _ligne_de_total(ws, ligne)
                 ]
+                libelle = str(ws.cell(row=entete, column=colonne).value)
+                if _ECHEANCE_30_JOURS.fullmatch(libelle):
+                    for cellule in cellules:
+                        formule = _UN_MOIS_CALENDAIRE.fullmatch(str(cellule.value))
+                        if cellule.data_type != "f" or formule is None:
+                            continue
+                        reference = formule["date"]
+                        lettre, ligne = coordinate_from_string(reference.replace("$", ""))
+                        source = column_index_from_string(lettre)
+                        if (
+                            ligne == cellule.row and source < colonne
+                            and _cellule_date(ws.cell(row=ligne, column=source))
+                        ):
+                            cellule.value = f"={reference}+30"
                 formules = [c for c in cellules if c.data_type == "f"]
                 if not formules or any(
                     not _calcul_de_date(ws, str(c.value), colonnes_de_dates) for c in formules
@@ -1377,6 +1391,13 @@ _FORMAT_DATE = "DD/MM/YYYY"
 _FORMATS_NEUTRES = {"General", "#,##0", "#,##0.00"}
 _TAUX_DE_TVA = (0.2, 0.1, 0.055, 0.021, 1.2, 1.1, 1.055, 1.021)
 _REF = r"\$?[A-Z]{1,3}\$?\d+"
+# Le repli corrige l'approximation d'un mois quand l'en-tête donne 30 jours.
+_ECHEANCE_30_JOURS = re.compile(
+    r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+jours\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
+)
+_UN_MOIS_CALENDAIRE = re.compile(
+    r"^=EDATE\(\s*(?P<date>\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})\s*,\s*1\s*\)$", re.IGNORECASE,
+)
 _ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
 _TERME = rf"\s*[+-]\s*(?:\d+(?:\.\d+)?|{_REF})"
 _DATE_PLUS_DELAI = re.compile(rf"^=\s*({_REF})((?:{_TERME})*)\s*$", re.IGNORECASE)
@@ -1398,6 +1419,8 @@ def _entete_de_date(entete: Any) -> bool:
     « Nombre de jours », « Délai (jours) » : non."""
     if not isinstance(entete, str):
         return False
+    if _ECHEANCE_30_JOURS.fullmatch(entete):
+        return True
     if re.search(r"\bjours?\b|\bnombre\b|\bdur[ée]e\b|\bd[ée]lai\b", entete, re.IGNORECASE):
         return False
     return bool(_ENTETE_DE_DATE.search(entete))
