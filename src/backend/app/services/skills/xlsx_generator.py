@@ -333,7 +333,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
     def _parse_markdown_tables(self, content: str) -> list[dict[str, Any]]:
         """Découpe le Markdown en tableaux, dans l'ordre de leurs lignes.
 
-        Un `## Titre` ouvre un onglet (contrat du prompt ; Soso finding 1).
+        Un `## Titre` ouvre un onglet. Plusieurs `# Titre` suivis chacun
+        d'un tableau jouent le même rôle. Un `# Titre` isolé reste le titre
+        du classeur.
         0.91 : le modèle numérote ses formules comme si le Markdown était
         la feuille. Chaque ligne de tableau devient donc une ligne de la
         feuille, et un blanc entre deux tableaux d'un même onglet une ligne
@@ -361,9 +363,23 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         lignes = [ligne.strip() for ligne in content.strip().split("\n")]
         de_tableau = [self._ligne_de_tableau(lignes, i) for i in range(len(lignes))]
 
+        # Le modèle emploie parfois le même niveau de titre pour tous ses onglets.
+        # Ne compter que les titres qui introduisent réellement un tableau.
+        titres_de_tableaux: set[int] = set()
+        titre_en_attente = None
+        for i, ligne in enumerate(lignes):
+            if ligne.startswith("# "):
+                titre_en_attente = i
+            elif ligne.startswith("## "):
+                titre_en_attente = None
+            elif titre_en_attente is not None and de_tableau[i] and any(cellules_markdown(ligne)):
+                titres_de_tableaux.add(titre_en_attente)
+                titre_en_attente = None
+        titres_onglets = titres_de_tableaux if len(titres_de_tableaux) > 1 else set()
+
         tables: list[dict[str, Any]] = []
         titre = "Données"
-        de_section = False  # le titre vient d'un intertitre « ## »
+        de_section = False  # le titre vient d'un titre d'onglet explicite
         titre_document = ""  # le « # » écrit par le modèle avant son premier tableau
         onglet_ouvert = False  # un tableau a déjà été posé dans l'onglet
         dans_tableau = False
@@ -387,16 +403,16 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             return table
 
         for i, ligne in enumerate(lignes):
-            if ligne.startswith("# ") and not tables and not titre_document:
-                titre_document = ligne[2:].strip()
-                continue
-            if ligne.startswith("## "):
-                titre = ligne[3:].strip() or "Données"
+            if ligne.startswith("## ") or i in titres_onglets:
+                titre = ligne.partition(" ")[2].strip() or "Données"
                 de_section = True
                 onglet_ouvert = False
                 dans_tableau = False
                 ecart = False
                 courant = None
+                continue
+            if ligne.startswith("# ") and not tables and not titre_document:
+                titre_document = ligne[2:].strip()
                 continue
             if self._ligne_de_separation(ligne):
                 # La ligne d'au-dessus était l'en-tête d'un tableau collé au
