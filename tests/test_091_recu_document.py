@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from app.models.database import get_sync_session
-from app.models.entities import Conversation, Message, Preference
+from app.models.entities import Contact, Conversation, Message, Preference
 from app.routers import chat
 from app.services import provenance_documents
 from app.services.consentements import enregistrer_accord
@@ -180,3 +180,39 @@ async def test_le_refus_du_controle_laisse_son_recu_et_se_relit_comme_un_refus(c
     assert relu.startswith("[Trace du logiciel") and "refusé" in relu and "exécutée" not in relu
     await _sauvegarde_de_l_interface(client, cid, corps)
     assert len(_messages(cid)) == 3
+
+
+async def test_le_rappel_refuse_pour_un_contact_introuvable_est_relu(client, monkeypatch):
+    envois: list = []
+    monkeypatch.setattr(chat, "get_llm_service", lambda: _service(envois))
+    enregistrer_accord("llm", "openai", True, "3", [])
+    with get_sync_session() as session:
+        fil = Conversation(title="Chantier Martin")
+        session.add(fil)
+        session.add(Contact(first_name="M. et Mme", last_name="Martin"))
+        session.merge(Preference(key="auto_extract_entities", value="false"))
+        session.commit()
+        cid = fil.id
+    confirmation = register_pending("create_task", {
+        "title": "Rappeler M. et Mme Martin", "due_date": "2026-12-14T10:00:00",
+        "contact_id": "martin-identifiant-inventé", "_provenance_documents": "sans_document",
+    }, cid)
+    rep = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": confirmation, "approved": True, "conversation_id": cid,
+    })
+    assert rep.status_code == 200
+    assert (await client.get("/api/tasks/")).json() == []
+    corps = rep.json()
+    await _sauvegarde_de_l_interface(client, cid, corps)
+    [recu] = _messages(cid)
+    assert corps.get("message_id") == recu.id
+    assert provenance_documents.provenance(recu) == "sans_document"
+
+    rep = await client.post("/api/chat/send", json={
+        "message": "Où en est le dossier Martin ?", "conversation_id": cid,
+        "include_memory": False, "stream": False, "disable_tools": True,
+    })
+    assert rep.status_code == 200
+    contenus = "\n".join(c for _, c in _fil_envoye(envois[-1]))
+    assert "le logiciel a refusé l'action. La tâche n'a pas été créée. Contact non trouvé." in contenus
+    assert AVIS_HISTORIQUE not in rep.text

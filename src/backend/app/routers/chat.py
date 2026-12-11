@@ -6778,15 +6778,19 @@ _RECUS_DE_CREATION: dict[str, str] = {
 
 
 def _recu_de_creation(tool_name: str, resultat: Any, arguments: dict[str, Any], ecran: str) -> str | None:
-    """Le reçu d'une création réussie à garder dans le fil, sinon None."""
+    """Le reçu d'une création ou d'un rattachement refusé à garder dans le fil."""
     if tool_name not in _RECUS_DE_CREATION:
         return None
     try:
         donnees = json.loads(resultat) if isinstance(resultat, str) else resultat
     except (ValueError, TypeError):
         return None
-    if (not isinstance(donnees, dict) or donnees.get("success") is not True
-            or donnees.get("error") or donnees.get("already_existed")):
+    if not isinstance(donnees, dict):
+        return None
+    if (tool_name == "create_task" and donnees.get("success") is False
+            and donnees.get("rattachement_introuvable") is True):
+        return ecran
+    if donnees.get("success") is not True or donnees.get("error") or donnees.get("already_existed"):
         return None
     if arguments.get("_provenance_documents") == "sans_document" and ecran:
         return ecran
@@ -6994,8 +6998,8 @@ async def _executer_action_confirmee(
         # 0.91 (lot phrases, Nadia) : le reçu d'une création confirmée n'était
         # que dans l'interface. Au tour suivant, le modèle relisait sa
         # proposition sans sa suite et reproposait la tâche déjà créée. Le
-        # reçu rejoint le fil, comme celui d'un dossier ; il ne porte un nom
-        # que si les arguments de la carte étaient sans document.
+        # reçu rejoint le fil, comme celui d'un dossier. Un rattachement de
+        # tâche introuvable y laisse aussi son refus pour le tour suivant.
         recu = Message(conversation_id=conversation_id, role="assistant", content=texte_recu,
                        model=MODELE_RECU_CONFIRME)
         if await _ecrire_reponse(session, recu, False):

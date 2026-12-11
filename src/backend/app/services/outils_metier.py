@@ -100,4 +100,9 @@ async def executer_outil_metier(
     except ValidationError:
         return json.dumps({'success': False, 'message': 'Vérifie les champs obligatoires, les dates et les montants de la carte.'}, ensure_ascii=False)
     except HTTPException as erreur:
+        if nom == 'create_task' and erreur.status_code == 404:
+            return json.dumps({
+                'success': False, 'rattachement_introuvable': True,
+                'message': f"La tâche n'a pas été créée. {erreur.detail}.",
+            }, ensure_ascii=False)
         return json.dumps({'success': False, 'message': str(erreur.detail)}, ensure_ascii=False)
