@@ -22,7 +22,7 @@ from app.services.skills import registry
 from app.services.skills.base import SkillParams
 from app.services.skills.code_executor import LivrableFaux
 from app.services.skills.formules_tableur import verifier_classeur
-from app.services.skills.xlsx_generator import XlsxSkill, dates_de_facturation_demandees
+from app.services.skills.xlsx_generator import XlsxSkill, faits_de_facturation_demandes
 from openpyxl import load_workbook
 
 from tests.test_t4_7_rfc import evenements
@@ -141,13 +141,16 @@ async def test_facture_a_30_jours_ne_calcule_pas_l_echeance_sur_un_montant(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("formule_proposee", ["=DATE(2026;12;5)+30", "=TODAY()+30"])
 @pytest.mark.parametrize("dates_saisies", [True, False], ids=["dates-saisies", "dates-non-verifiees"])
-async def test_facture_a_30_jours_utilise_les_dates_saisies_pour_chaque_mission(tmp_path, dates_saisies):
+async def test_facture_a_30_jours_utilise_les_dates_saisies_pour_chaque_mission(
+    tmp_path, dates_saisies, formule_proposee,
+):
     contenu = (
         "| Mission | Date de livraison | Montant HT | TVA 20% | TTC | Échéance |\n"
         "|:---|:---|:---|:---|:---|:---|\n"
-        "| Mission A | 2026-12-02 | 950,00 | =C2*0,20 | =C2+D2 | =DATE(2026;12;5)+30 |\n"
-        "| Mission B | 2026-12-04 | 1 900,00 | =C3*0,20 | =C3+D3 | =DATE(2026;12;5)+30 |\n"
+        f"| Mission A | 2026-12-02 | 950,00 | =C2*0,20 | =C2+D2 | {formule_proposee} |\n"
+        f"| Mission B | 2026-12-04 | 1 900,00 | =C3*0,20 | =C3+D3 | {formule_proposee} |\n"
         "| **Total TTC** | **-** | **2 850,00** | **570,00** | **3 420,00** | **-** |"
     )
     dates = {"mission a": "2026-12-02", "mission b": "2026-12-04"} if dates_saisies else {}
@@ -159,7 +162,7 @@ async def test_facture_a_30_jours_utilise_les_dates_saisies_pour_chaque_mission(
     try:
         for ligne, jour in ((4, 2), (5, 4)):
             assert classeur.active[f"B{ligne}"].value == datetime(2026, 12, jour)
-            formule = f"=B{ligne}+30" if dates_saisies else "=DATE(2026,12,5)+30"
+            formule = f"=B{ligne}+30" if dates_saisies else formule_proposee.replace(";", ",")
             assert classeur.active[f"F{ligne}"].value == formule
             assert classeur.active[f"F{ligne}"].number_format == "DD/MM/YYYY"
     finally:
@@ -285,4 +288,7 @@ def test_une_date_de_facturation_ambigue_n_est_pas_imposee():
         "mission A le 4 décembre 2026 pour 950 € HT, mission B le 3 janvier pour 1 900 € HT, "
         "mission C le 13 janvier 2027 pour 880 € HT."
     )
-    assert dates_de_facturation_demandees(demande) == {"mission c": "2027-01-13"}
+    dates, montants, taux = faits_de_facturation_demandes(demande)
+    assert dates == {"mission c": "2027-01-13"}
+    assert montants == {"mission b": 1900, "mission c": 880}
+    assert taux is None

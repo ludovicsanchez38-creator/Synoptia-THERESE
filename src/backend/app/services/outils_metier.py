@@ -44,7 +44,7 @@ OUTILS_METIER = [
         'title': {'type': 'string'}, 'description': {'type': 'string'},
         'due_date': {'type': 'string', 'description': 'Échéance ISO 8601 si demandée.'},
         'priority': {'type': 'string', 'enum': ['low', 'medium', 'high', 'urgent']},
-        'contact_id': {'type': 'string'},
+        'contact_id': {'type': 'string', 'description': 'Pour lier un contact existant, reprends son identifiant obtenu avec read_contact.'},
         'lier_au_contact_en_attente': {'type': 'boolean', 'description': (
             'Vrai uniquement si la tâche demandée concerne le contact en cours de création dans ce tour. '
             'Dans ce cas, omets contact_id : la carte de la tâche suivra l’accord sur le contact.'
@@ -100,4 +100,9 @@ async def executer_outil_metier(
     except ValidationError:
         return json.dumps({'success': False, 'message': 'Vérifie les champs obligatoires, les dates et les montants de la carte.'}, ensure_ascii=False)
     except HTTPException as erreur:
+        if nom == 'create_task' and erreur.status_code == 404:
+            return json.dumps({
+                'success': False, 'rattachement_introuvable': True,
+                'message': f"La tâche n'a pas été créée. {erreur.detail}.",
+            }, ensure_ascii=False)
         return json.dumps({'success': False, 'message': str(erreur.detail)}, ensure_ascii=False)

@@ -42,7 +42,7 @@ from app.services.chat_actions import (
     parse_action_message,
 )
 from app.services.civilite_contact import ranger_civilite
-from app.services.cloisonnement import souvenirs_globaux_visibles
+from app.services.cloisonnement import cloison_contacts, souvenirs_globaux_visibles
 from app.services.contexte_execution import ContexteExecution
 from app.services.entity_extractor import (
     get_entity_extractor,
@@ -1897,7 +1897,9 @@ def _filtres_de_classeur_demandes(texte: str) -> bool:
 
 def _echeance_de_classeur_a_30_jours(texte: str) -> bool:
     return bool(re.search(
-        r"(?:^|[,.]|\bet)\s*échéance(?: de paiement)?\s+à\s+30\s+jours\b",
+        r"(?:^|[,.]|\bet)\s*échéance(?: de paiement)?\s+à\s+30\s+jours\b"
+        r"(?!\s+(?:(?:à (?:partir|compter) d['’]|depuis\s+)aujourd['’]hui"
+        r"|à (?:partir|compter) du jour de (?:création|génération)))",
         texte, re.IGNORECASE,
     ))
 
@@ -4805,7 +4807,7 @@ _ACTION_EN_PREPARATION = re.compile(
 )
 _CONFIRMATION_DEMANDEE = re.compile(
     r"carte à valider|sous forme (?:de|d'une) carte|\btu confirmes\s*\?|\bconfirmes-tu\s*\?"
-    r"|\bà (?:ta|votre) validation",
+    r"|\bà (?:ta|votre) validation|\bil (?:te|vous) reste à confirmer sa création\b",
     re.IGNORECASE,
 )
 
@@ -5520,7 +5522,29 @@ async def _executer_outils_et_continuer(
                     and isinstance(pending_arguments.get("contact_id"), str)):
                 # 0.91 (lot phrases, Hélène) : la carte montrait l'identifiant
                 # du client. Le nom, lu dans le carnet local, ne sert qu'à l'écran.
-                contact_carte = await session.get(Contact, pending_arguments["contact_id"])
+                identifiant_contact = pending_arguments["contact_id"]
+                if tc.name == "create_task":
+                    perimetre, perimetre_id = await _perimetre_de_conversation(conversation_id, session)
+                    requete = cloison_contacts(
+                        select(Contact).where(Contact.id == identifiant_contact),
+                        perimetre or "global", perimetre_id, conversation_id,
+                    )
+                    contact_carte = (await session.execute(requete)).scalar_one_or_none()
+                    if contact_carte is None:
+                        refus_contact = "Le contact de cette tâche est introuvable. Aucune carte n’a été préparée. "
+                        if "read_contact" in noms_offerts:
+                            refus_contact += (
+                                "Recherche le contact demandé par son nom avec read_contact, puis rappelle "
+                                "create_task avec le champ contact_id de la fiche. Si plusieurs fiches correspondent, "
+                                "demande laquelle choisir. Ne propose pas la tâche sans le lien demandé."
+                            )
+                        else:
+                            refus_contact += "Demande à l’utilisateur de préciser le contact."
+                        tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_contact, is_error=True))
+                        exec_records.append((tc.name, refus_contact, True))
+                        continue
+                else:
+                    contact_carte = await session.get(Contact, identifiant_contact)
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
             if tc.name == "generate_document":
@@ -6776,15 +6800,19 @@ _RECUS_DE_CREATION: dict[str, str] = {
 
 
 def _recu_de_creation(tool_name: str, resultat: Any, arguments: dict[str, Any], ecran: str) -> str | None:
-    """Le reçu d'une création réussie à garder dans le fil, sinon None."""
+    """Le reçu d'une création ou d'un rattachement refusé à garder dans le fil."""
     if tool_name not in _RECUS_DE_CREATION:
         return None
     try:
         donnees = json.loads(resultat) if isinstance(resultat, str) else resultat
     except (ValueError, TypeError):
         return None
-    if (not isinstance(donnees, dict) or donnees.get("success") is not True
-            or donnees.get("error") or donnees.get("already_existed")):
+    if not isinstance(donnees, dict):
+        return None
+    if (tool_name == "create_task" and donnees.get("success") is False
+            and donnees.get("rattachement_introuvable") is True):
+        return ecran
+    if donnees.get("success") is not True or donnees.get("error") or donnees.get("already_existed"):
         return None
     if arguments.get("_provenance_documents") == "sans_document" and ecran:
         return ecran
@@ -6992,8 +7020,8 @@ async def _executer_action_confirmee(
         # 0.91 (lot phrases, Nadia) : le reçu d'une création confirmée n'était
         # que dans l'interface. Au tour suivant, le modèle relisait sa
         # proposition sans sa suite et reproposait la tâche déjà créée. Le
-        # reçu rejoint le fil, comme celui d'un dossier ; il ne porte un nom
-        # que si les arguments de la carte étaient sans document.
+        # reçu rejoint le fil, comme celui d'un dossier. Un rattachement de
+        # tâche introuvable y laisse aussi son refus pour le tour suivant.
         recu = Message(conversation_id=conversation_id, role="assistant", content=texte_recu,
                        model=MODELE_RECU_CONFIRME)
         if await _ecrire_reponse(session, recu, False):

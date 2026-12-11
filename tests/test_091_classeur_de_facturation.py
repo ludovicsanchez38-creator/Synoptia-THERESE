@@ -82,7 +82,12 @@ async def test_facturation_excel_propose_la_carte_demandee(client, monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_facturation_excel_recale_tva_et_ttc_avant_accord(client, monkeypatch, tmp_path: Path):
+@pytest.mark.parametrize(("origine_echeance", "ht_autoreferent"), [
+    (None, False), ("", False), (" à compter d’aujourd’hui", False), (None, True),
+])
+async def test_facturation_excel_recale_tva_et_ttc_avant_accord(
+    client, monkeypatch, tmp_path: Path, origine_echeance: str | None, ht_autoreferent: bool,
+):
     from app.services import llm
 
     monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path))
@@ -92,12 +97,22 @@ async def test_facturation_excel_recale_tva_et_ttc_avant_accord(client, monkeypa
     simulation = llm.LLMService(LLMConfig(LLMProvider.SYNTHETIC, "syn:small:text"))
     monkeypatch.setattr(chat, "get_llm_service", lambda: simulation)
     monkeypatch.setattr(chat, "_get_memory_context", AsyncMock(return_value=""))
+    demande = DEMANDE
+    contenu = FACTURATION_SUR_LIBELLE
+    if origine_echeance is not None:
+        demande = demande.replace("à 30 jours", "à 30 jours" + origine_echeance)
+        contenu = contenu.replace("=A2+30", "=TODAY()+30").replace("=A3+30", "=TODAY()+30")
+    if ht_autoreferent:
+        contenu = (
+            CONTENU.replace("| 950 |", "| =C2 |").replace("| 1900 |", "| =$C$3 |")
+            + "\n| Total | | =SUM(C2:C3) | =SUM(D2:D3) | =SUM(E2:E3) | |"
+        )
 
     async def flux(contexte, outils):
-        assert contexte.messages[-1].content == DEMANDE
+        assert contexte.messages[-1].content == demande
         yield StreamEvent(type="tool_call", tool_call=ToolCall(
             id="classeur", name="generate_document", arguments={
-                "format": "xlsx", "title": "Facturation décembre 2026", "content": FACTURATION_SUR_LIBELLE,
+                "format": "xlsx", "title": "Facturation décembre 2026", "content": contenu,
             },
         ))
         yield StreamEvent(type="done", stop_reason="tool_calls")
@@ -109,13 +124,22 @@ async def test_facturation_excel_recale_tva_et_ttc_avant_accord(client, monkeypa
     monkeypatch.setattr(simulation, "continue_with_tool_results", suite)
     fil = (await client.post("/api/chat/conversations", json={"title": "Facturation fictive"})).json()
     reponse = await client.post("/api/chat/send", json={
-        "conversation_id": fil["id"], "message": DEMANDE, "include_memory": False,
+        "conversation_id": fil["id"], "message": demande, "include_memory": False,
     })
     [carte] = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
     apercu = carte["arguments"]["_apercu_classeur"]["feuilles"][0]["lignes"]
     attendues = {"D4": "=C4*0.20", "E4": "=C4+D4", "D5": "=C5*0.20", "E5": "=C5+D5", "E7": "=SUM(E4:E5)"}
-    assert apercu[2][3:5] == [attendues["D4"], attendues["E4"]]
-    assert apercu[3][3:5] == [attendues["D5"], attendues["E5"]]
+    if ht_autoreferent:
+        attendues.update({
+            "C4": 950, "C5": 1900, "D4": "=C4*20%", "D5": "=C5*20%",
+            "C6": "=SUM(C4:C5)", "D6": "=SUM(D4:D5)", "E6": "=SUM(E4:E5)", "E7": None,
+        })
+        assert apercu[2][2] == "950,00 €"
+        assert apercu[3][2] == "1\u202f900,00 €"
+    colonne_date = "B" if ht_autoreferent else "A"
+    for ligne in (4, 5):
+        attendues[f"F{ligne}"] = "=TODAY()+30" if origine_echeance else f"={colonne_date}{ligne}+30"
+        assert apercu[ligne - 2][3:6] == [attendues[f"{colonne}{ligne}"] for colonne in "DEF"]
     assert not list(registre.output_dir.glob("*.xlsx"))
 
     accord = await client.post("/api/chat/confirm-tool", json={

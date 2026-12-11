@@ -257,6 +257,11 @@ async def test_une_carte_deja_en_attente_dans_le_fil_rend_l_annonce_vraie(db_ses
         "- **Échéance** : lundi 14 décembre 2026 à 10 h\n\n"
         "Valide la carte qui s’affiche pour la créer.",
     ),
+    (
+        "reste-a-confirmer",
+        "Je prépare la tâche **« Rappeler les Martin »**, liée à leur fiche contact, "
+        "pour **lundi 14 décembre 2026 à 10 h**. Il te reste à confirmer sa création.",
+    ),
 ])
 async def test_la_tache_annoncee_est_proposee_meme_si_un_devis_attend(db_session, variante, annonce):
     from app.services.providers.base import StreamEvent, ToolCall
@@ -304,6 +309,63 @@ async def test_la_tache_annoncee_est_proposee_meme_si_un_devis_attend(db_session
         pop_pending(devis)
         for carte in cartes:
             pop_pending(carte["confirmation"]["confirmation_id"])
+
+
+@pytest.mark.asyncio
+async def test_le_rappel_cherche_la_fiche_avant_de_proposer_la_carte(db_session):
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    fil = "conv-rappel-contact-existant"
+    martin = Contact(last_name="Martin")
+    db_session.add(martin)
+    await db_session.commit()
+    arguments = {
+        "title": "Rappeler les Martin",
+        "due_date": "2026-12-14T10:00:00",
+        "contact_id": "identifiant-inventé",
+    }
+
+    class _Modele(_Mistral):
+        async def stream_response_with_tools(self, context, tools=None):
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="rappel-incorrect", name="create_task", arguments=arguments,
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+        async def continue_with_tool_results(self, context, contenu, appels, resultats, tools, **kwargs):
+            [appel], [resultat] = appels, resultats
+            if appel.id == "rappel-incorrect":
+                assert resultat.is_error and "read_contact" in resultat.result
+                suite = ToolCall(id="fiche-martin", name="read_contact", arguments={"query": "Martin"})
+            elif appel.id == "fiche-martin":
+                [fiche] = json.loads(resultat.result)["contacts"]
+                suite = ToolCall(
+                    id="rappel-corrige", name="create_task",
+                    arguments={**arguments, "contact_id": fiche["contact_id"]},
+                )
+            else:
+                yield StreamEvent(type="text", content="Tu peux confirmer la tâche.")
+                yield StreamEvent(type="done", stop_reason="end_turn")
+                return
+            yield StreamEvent(type="tool_call", tool_call=suite)
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    _, cartes, _ = await _jouer(
+        db_session, fil, _Modele("", None), "Crée une tâche pour rappeler les Martin lundi à 10 heures.",
+        ("create_task",),
+    )
+    [carte] = cartes
+    confirmation = carte["confirmation"]
+    assert confirmation["arguments"]["contact_id"] == martin.id
+    assert confirmation["arguments"]["_contact_ecran"] == "Martin"
+    assert (await db_session.execute(select(Task))).scalars().all() == []
+    recu = await chat.confirm_tool(chat.ConfirmToolRequest(
+        confirmation_id=confirmation["confirmation_id"], approved=True, conversation_id=fil,
+    ), db_session)
+    assert recu["status"] == "executed"
+    [tache] = (await db_session.execute(select(Task))).scalars().all()
+    assert tache.contact_id == martin.id
+    assert tache.due_date.isoformat() == arguments["due_date"]
 
 
 # --- La cause : la prose d'un tour de carte relue sans son appel d'outil -------
