@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from app.services.skills.formules_tableur import libelle_montant_facture
+from app.services.skills.formules_tableur import libelle_montant_facture, lire_nombre
 
 
 def retablir_missions(tables: list[dict[str, Any]], metadata: dict[str, Any]) -> None:
@@ -26,6 +26,8 @@ def retablir_missions(tables: list[dict[str, Any]], metadata: dict[str, Any]) ->
     except (ValueError, TypeError):
         return
     if metadata.get("_formules_facturation") is True:
+        if len(tables) == 1:
+            _separer_cellules_tabulees(tables[0], factures, montants, taux)
         _retablir_formules(tables, factures, montants, taux)
     if len(tables) == 1 and len(set(factures.values())) > 1:
         _separer_missions(tables[0], factures, montants, taux)
@@ -43,6 +45,47 @@ def _calculs_de_ligne(i: int, taux: str) -> list[str]:
 
 def _sommes(nombre: int) -> list[str]:
     return [f"=SUM({c}2:{c}{nombre + 1})" for c in "CDE"]
+
+
+def _separer_cellules_tabulees(
+    table: dict[str, Any], dates: dict[str, datetime], montants: dict[str, int | float], taux: str,
+) -> None:
+    """Retrouve les six cellules entre deux barres quand le nom de la mission les précède."""
+    lignes = table["rows"]
+    if (
+        table["headers"] != ["Date"] + ["---"] * 6 or len(lignes) != len(dates) + 1
+        or any(len(ligne) != 2 or not isinstance(ligne[1], str) for ligne in lignes)
+    ):
+        return
+    *details, total = lignes
+    sommes = [f"=SUM({c}2:{c}{len(details) + 1})" for c in "BCD"]
+    if str(total[0]).casefold() != "total" or re.split(r"\t+", total[1]) != [total[0], *sommes]:
+        return
+    postes = []
+    vus: set[str] = set()
+    for i, (libelle, texte) in enumerate(details, 2):
+        champs = re.split(r"\t+", texte)
+        nom = str(libelle).casefold()
+        if len(champs) != 6 or nom in vus or nom not in dates or champs[1] != libelle:
+            return
+        montant = lire_nombre(champs[2])
+        produit = re.fullmatch(rf"=B{i}\*(\d+(?:[.,]\d+)?)", champs[3])
+        if (
+            champs[0] != dates[nom].strftime("%d/%m/%Y")
+            or montant is None or montant.valeur != montants[nom]
+            or not produit or Decimal(produit[1].replace(",", ".")) != Decimal(taux).scaleb(-2)
+            or champs[4] != f"=B{i}+C{i}" or champs[5].replace(" ", "") != f"=EDATE(A{i},1)"
+        ):
+            return
+        vus.add(nom)
+        postes.append([libelle, dates[nom], montants[nom], *_calculs_de_ligne(i, taux)])
+
+    # Les références tabulées ignorent le nom de la mission. Reconstruire
+    # les calculs à partir des données saisies une fois tout le bloc vérifié.
+    table["headers"] = ["Mission", "Date", "HT", f"TVA {taux} %", "TTC", "Échéance"]
+    table["rows"] = [*postes, [total[0], "", *_sommes(len(postes)), ""]]
+    table["_styles_entete"] = []
+    table["_styles"] = [[{}, {"format": "DD/MM/YYYY"}] for _ in postes]
 
 
 def _separer_missions(

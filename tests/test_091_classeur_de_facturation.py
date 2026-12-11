@@ -1006,3 +1006,49 @@ async def test_facturation_exclut_le_total_des_trois_sommes(tmp_path):
 def test_facturation_conserve_les_trois_sommes_sans_decalage_certain(demande, contenu):
     lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
     assert lignes[4][2] == "=SUM(C5:C6)"
+
+
+FACTURATION_TABULEE = (
+    "Date\t\t\t\t\t\t\t| --- | --- | --- | --- | --- | --- |\n"
+    "Mission A\t\t\t\t\t\t\t\t| 02/12/2026\t\tMission A\t\t950\t\t=B2*0.20\t\t=B2+C2\t\t=EDATE(A2, 1) |\n"
+    "Mission B\t\t\t\t\t\t\t\t| 04/12/2026\t\tMission B\t\t1900\t\t=B3*0.20\t\t=B3+C3\t\t=EDATE(A3, 1) |\n"
+    "\t\tTotal\t\t\t\t\t\t|\t\tTotal\t\t=SUM(B2:B3)\t\t=SUM(C2:C3)\t\t=SUM(D2:D3)\t\t|"
+)
+
+
+@pytest.mark.asyncio
+async def test_facturation_tabulee_retablit_les_formules_de_chaque_mission(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_TABULEE)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[1] == ["Mission", "Date", "HT", "TVA 20 %", "TTC", "Échéance"]
+    assert lignes[4][2:] == ["=SUM(C4:C5)", "=SUM(D4:D5)", "=SUM(E4:E5)"]
+    assert not list(tmp_path.iterdir())
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        for i in (4, 5):
+            ligne = classeur.active[i]
+            assert [c.value for c in ligne[3:]] == lignes[i - 2][3:] == [f"=C{i}*20%", f"=C{i}+D{i}", f"=B{i}+30"]
+            assert is_date_format(ligne[5].number_format)
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+        classeur.active["C5"] = 2000
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3540
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize(("demande", "contenu"), [
+    (DEMANDE.replace("avec formules", "sans formules"), FACTURATION_TABULEE),
+    (DEMANDE.replace("20 %", "10 %"), FACTURATION_TABULEE),
+    (DEMANDE.replace("1 900", "1 800"), FACTURATION_TABULEE),
+    (DEMANDE, FACTURATION_TABULEE.replace("04/12/2026", "05/12/2026")),
+    (DEMANDE, FACTURATION_TABULEE.replace("Mission B", "Mission C", 1)),
+    (DEMANDE, FACTURATION_TABULEE.replace("=B3+C3", "=B3-C3")),
+    (DEMANDE, FACTURATION_TABULEE.replace("=SUM(D2:D3)", "=SUM(D2:D4)")),
+])
+def test_facturation_tabulee_ne_remplace_pas_un_tableau_ambigu(demande, contenu):
+    lignes = _carte_de_facturation(contenu, demande)["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[1][0] == "Date"
+    assert "=B2*0.20" in lignes[2][1]
