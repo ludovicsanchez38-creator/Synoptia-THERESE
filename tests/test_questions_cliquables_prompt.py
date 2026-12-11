@@ -125,3 +125,46 @@ def test_l_export_rend_les_questions_en_texte_lisible():
     assert 'Il me faut une précision.\n\n- Quel format ? (Word, PowerPoint, Excel)\n- Quel titre ?' in markdown
     # Bloc invalide : rendu tel quel, comme dans la conversation.
     assert '```questions\n{pas du json}\n```' in markdown
+
+
+def test_export_du_briefing_avec_six_questions_dans_une_balise_json():
+    from app.services.questions_cliquables import questions_en_texte
+
+    bilan = 'Décisions et points à préciser\n\n- Emplacement réservé [sources/marche-de-noel.md]'
+    questions = [
+        {'intitule': 'Quelles fournitures ?', 'choix': ['Liste détaillée', 'Type d’usage']},
+        {'intitule': 'Où est l’emplacement réservé ?', 'choix': ['Adresse', 'Nom du lieu']},
+        {'intitule': 'Qui sont les participants ?', 'choix': ['Nom, Prénom']},
+        {'intitule': 'Qui est le responsable ?', 'choix': ['Nom, Prénom']},
+        {'intitule': 'Pour quel événement ?', 'choix': ['Marché de Noël', 'Autre']},
+        {'intitule': 'Pour qui sont les fournitures ?', 'choix': ['Interne', 'Externe']},
+    ]
+    code = '```json\n' + json.dumps({'questions': questions}, ensure_ascii=False) + '\n```'
+    lignes = [f"- {q['intitule']} ({', '.join(q['choix'])})" for q in questions]
+    assert questions_en_texte(f'{bilan}\n\n{code}') == '\n'.join([bilan, '', *lignes])
+
+
+def test_export_preserve_les_exemples_json_et_les_donnees_du_briefing():
+    from app.services.questions_cliquables import questions_en_texte
+
+    bilan = '- Emplacement réservé [sources/marche-de-noel.md]'
+    questions = [{'intitule': 'Quel lieu ?', 'choix': ['Interne', 'Externe']}]
+
+    def bloc(objet):
+        return '```json\n' + json.dumps(objet) + '\n```'
+
+    code = bloc({'questions': questions})
+    for contenu in (
+        code,
+        'Voici un exemple JSON.\n\n' + code,
+        bilan + '\n\nVoici le code demandé.\n' + code,
+        bilan + '\n' + code + '\nSuite du tutoriel',
+        bilan + '\n' + code + '\n' + code,
+        bilan + '\n' + bloc({'questions': []}),
+        bilan + '\n' + bloc(questions),
+        bilan + '\n' + bloc({'questions': questions, 'total': 1}),
+        bilan + '\n' + bloc({'questions': [{**questions[0], 'exemple': True}]}),
+        bilan + '\n' + bloc({'questions': [{'intitule': 'Montant ?', 'choix': [42]}]}),
+        bilan + '\n' + code.replace('"Externe"]', '"Externe"}]'),
+    ):
+        assert questions_en_texte(contenu) == contenu

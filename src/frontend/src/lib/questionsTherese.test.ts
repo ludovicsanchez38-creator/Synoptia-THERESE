@@ -140,3 +140,46 @@ describe('questionsEnTexte (copie et export)', () => {
     expect(questionsEnTexte('```questions\n{pas du json}\n```')).toBe('```questions\n{pas du json}\n```');
   });
 });
+
+// j-lite-107 : le modèle renvoie ces six questions après le bilan des sources.
+describe('Questions du briefing sous une balise json', () => {
+  const bilan = 'Décisions et points à préciser\n\n- Emplacement réservé [sources/marche-de-noel.md]';
+  const questions = [
+    { intitule: 'Quelles fournitures ?', choix: ['Liste détaillée', 'Type d’usage'] },
+    { intitule: 'Où est l’emplacement réservé ?', choix: ['Adresse', 'Nom du lieu'] },
+    { intitule: 'Qui sont les participants ?', choix: ['Nom, Prénom'] },
+    { intitule: 'Qui est le responsable ?', choix: ['Nom, Prénom'] },
+    { intitule: 'Pour quel événement ?', choix: ['Marché de Noël', 'Autre'] },
+    { intitule: 'Pour qui sont les fournitures ?', choix: ['Interne', 'Externe'] },
+  ];
+  const bloc = (objet: unknown) => '```json\n' + JSON.stringify(objet) + '\n```';
+  const code = bloc({ questions });
+
+  it('rend le bilan, les six questions et leurs choix dans la carte et la copie', () => {
+    const reponse = `${bilan}\n\n${code}`;
+    expect(extraireQuestions(reponse)).toEqual({
+      texte: bilan, questions: questions.map(q => ({ ...q, libre: true, multiple: false })),
+    });
+    const lignes = questions.map(q => `- ${q.intitule} (${q.choix.join(', ')})`);
+    expect(questionsEnTexte(reponse)).toBe([bilan, '', ...lignes].join('\n'));
+  });
+
+  it('préserve les exemples de code et les données qui ne sont pas un questionnaire de briefing', () => {
+    for (const texte of [
+      code,
+      `Voici un exemple JSON.\n\n${code}`,
+      `${bilan}\n\nVoici le code demandé.\n${code}`,
+      `${bilan}\n${code}\nSuite du tutoriel`,
+      `${bilan}\n${code}\n${code}`,
+      `${bilan}\n${bloc({ questions: [] })}`,
+      `${bilan}\n${bloc(questions)}`,
+      `${bilan}\n${bloc({ questions, total: 6 })}`,
+      `${bilan}\n${bloc({ questions: [{ ...questions[0], exemple: true }] })}`,
+      `${bilan}\n${bloc({ questions: [{ intitule: 'Montant ?', choix: [42] }] })}`,
+      `${bilan}\n${code.replace('"Externe"]', '"Externe"}]')}`,
+    ]) {
+      expect(extraireQuestions(texte)).toBeNull();
+      expect(questionsEnTexte(texte)).toBe(texte);
+    }
+  });
+});
