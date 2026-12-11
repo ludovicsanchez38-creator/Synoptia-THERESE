@@ -7,8 +7,11 @@ avant toute écriture vaut mieux qu'un fichier hors périmètre ou trop gros.
 """
 from __future__ import annotations
 
+import errno
 import io
+import os
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from app.config import settings
@@ -126,3 +129,69 @@ async def test_depot_explique_l_indisponibilite_de_l_indexation(client, monkeypa
     assert 'déposé' in reponse.text
     assert 'absent du cache' not in reponse.text
     assert (settings.data_dir / 'projects' / identifiant / 'files' / nom).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("premier_depot", [True, False], ids=["premier-depot", "remplacement"])
+async def test_depot_disque_plein_explique_comment_reprendre(
+    client, monkeypatch, premier_depot: bool,
+) -> None:
+    from app.services import indexation
+
+    qdrant = AsyncMock()
+    monkeypatch.setattr(indexation, "get_qdrant_service", lambda: qdrant)
+
+    projet = await client.post("/api/memory/projects", json={"name": "Recette de dépôt"})
+    assert projet.status_code in (200, 201), projet.text
+    identifiant = projet.json()["id"]
+    dossier = Path(settings.data_dir) / "projects" / identifiant / "files"
+    destination = dossier / "note.txt"
+
+    async def deposer(contenu: bytes):
+        return await client.post(
+            "/api/files/upload",
+            files={"file": (destination.name, contenu, "text/plain")},
+            data={"project_id": identifiant},
+        )
+
+    ancienne_version = b"Ancienne version de la note."
+    nouvelle_version = b"Nouvelle version de la note."
+    if not premier_depot:
+        initial = await deposer(ancienne_version)
+        assert initial.status_code == 200, initial.text
+
+    creer_dossier = Path.mkdir
+    remplacer_fichier = os.replace
+
+    def creation_disque_plein(path, *args, **kwargs):
+        if path == dossier:
+            raise OSError(errno.ENOSPC, "Disque plein au test")
+        return creer_dossier(path, *args, **kwargs)
+
+    def remplacement_disque_plein(source, cible, *args, **kwargs):
+        if cible == destination:
+            raise OSError(errno.ENOSPC, "Disque plein au test")
+        return remplacer_fichier(source, cible, *args, **kwargs)
+
+    with monkeypatch.context() as panne:
+        if premier_depot:
+            panne.setattr(Path, "mkdir", creation_disque_plein)
+        else:
+            panne.setattr(os, "replace", remplacement_disque_plein)
+        refus = await deposer(nouvelle_version)
+
+    if premier_depot:
+        assert not destination.exists()
+    else:
+        assert destination.read_bytes() == ancienne_version
+    assert not dossier.joinpath("note.txt.therese-tmp").exists()
+    assert refus.status_code == 507, refus.text
+    message = refus.json()["message"]
+    assert "Le fichier n’a pas été déposé" in message
+    assert "Libère de la place sur le disque" in message
+    assert "réessaie" in message
+
+    reprise = await deposer(nouvelle_version)
+    assert reprise.status_code == 200, reprise.text
+    assert reprise.json()["chunk_count"] == 1
+    assert destination.read_bytes() == nouvelle_version
