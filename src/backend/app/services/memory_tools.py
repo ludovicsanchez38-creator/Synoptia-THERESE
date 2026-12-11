@@ -1065,9 +1065,9 @@ async def fiche_selon_le_contrat(
             "son étape, plus il est haut, plus le prospect est chaud. Ce n'est ni une "
             "note ni un pourcentage : n'en parle que si on te le demande."
         ) if contact.score is not None else None,
-        "last_interaction": contact.last_interaction.isoformat()
-        if contact.last_interaction
-        else None,
+        # L’interaction est un instant UTC comme les traces de la fiche.
+        # L’échéance ci-dessous est déjà à l’heure choisie par l’utilisateur.
+        "last_interaction": _iso_local(contact.last_interaction),
         # La date de relance DECIDEE. Sans elle, « qui dois-je relancer ? » se
         # repondait avec le passe, ou s'inventait.
         "next_follow_up": contact.next_follow_up.isoformat()
