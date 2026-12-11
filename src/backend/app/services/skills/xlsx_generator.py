@@ -1434,10 +1434,8 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
     dates = metadata.get("_dates_facturation")
     dates = dates if isinstance(dates, dict) else {}
     taux = metadata.get("_taux_tva_facturation")
-    taux_saisi = None
-    if (metadata.get("_echeance_30_jours") is True and isinstance(taux, str)
-            and re.fullmatch(r"\d{1,3}(?:\.\d{1,3})?", taux)):
-        taux_saisi = Decimal(taux)
+    taux_saisi = Decimal(taux) if isinstance(taux, str) and re.fullmatch(r"\d{1,3}(?:\.\d{1,3})?", taux) else None
+    delai_saisi = metadata.get("_echeance_30_jours") is True
     for feuille, entete, lignes in _tableaux_du_repli(poses):
         if entete is None:
             continue
@@ -1451,7 +1449,7 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
             if (montant := libelle_montant_facture(cellule.value)) and montant[1].casefold() == "ht"
         ]
         if len(colonnes_libelle) != 1 or len(colonnes_ht) != 1:
-            if taux_saisi is not None:
+            if taux_saisi is not None and delai_saisi:
                 _recaler_facturation_par_colonne(ws, entete, lignes, dates, montants, taux_saisi)
             continue
         libelles = [
@@ -1464,11 +1462,44 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
             if nombres[libelle] == 1 and _est_nombre(montants.get(libelle))
         }
         if taux_saisi is not None:
-            _recaler_bloc_de_facturation(ws, entete, lignes, lignes_saisies, taux_saisi)
+            _recaler_ttc_avec_prix_unitaire(ws, entete, colonnes_ht[0], lignes_saisies, taux_saisi)
+            if delai_saisi:
+                _recaler_bloc_de_facturation(ws, entete, lignes, lignes_saisies, taux_saisi)
         for ligne, (montant_saisi, _) in lignes_saisies.items():
             cellule = ws.cell(ligne, colonnes_ht[0])
             if cellule.data_type == "f" and cellule.value[1:].strip().replace("$", "").upper() == cellule.coordinate:
                 cellule.value = montant_saisi
+
+
+def _recaler_ttc_avec_prix_unitaire(
+    ws: Any, entete: int, ht: int, lignes_saisies: dict[int, tuple[int | float, str | None]], taux: Decimal,
+) -> None:
+    """Remplace le prix unitaire utilisé comme taux par la TVA donnée dans la demande."""
+    titres = {c.column: _libelle_de_facturation(c.value) for c in ws[entete]}
+    quantites = [c for c, titre in titres.items() if titre == "quantité"]
+    prix = [c for c, titre in titres.items() if titre in {"prix unitaire ht", "prix unitaire ht (€)"}]
+    ttc = [
+        c for c, titre in titres.items()
+        if (montant := libelle_montant_facture(titre)) and montant[1].casefold() == "ttc"
+    ]
+    if len(quantites) != 1 or len(prix) != 1 or len(ttc) != 1:
+        return
+    for ligne, (montant_saisi, _) in lignes_saisies.items():
+        quantite, unitaire = ws.cell(ligne, quantites[0]), ws.cell(ligne, prix[0])
+        total_ht, total_ttc = ws.cell(ligne, ht), ws.cell(ligne, ttc[0])
+        if not (_est_nombre(quantite.value) and _est_nombre(unitaire.value)):
+            continue
+        if Decimal(str(quantite.value)) * Decimal(str(unitaire.value)) != Decimal(str(montant_saisi)):
+            continue
+        refs_ht = (quantite.coordinate, unitaire.coordinate)
+        if _formule_compacte(total_ht.value) not in {"=" + "*".join(refs_ht), "=" + "*".join(refs_ht[::-1])}:
+            continue
+        if _formule_compacte(total_ttc.value) == f"={total_ht.coordinate}*(1+{unitaire.coordinate})":
+            total_ttc.value = f"={total_ht.coordinate}*(1+{taux}%)"
+
+
+def _formule_compacte(valeur: Any) -> str:
+    return re.sub(r"[\s$]", "", valeur).upper() if isinstance(valeur, str) else ""
 
 
 def _recaler_facturation_par_colonne(

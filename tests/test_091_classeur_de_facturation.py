@@ -51,6 +51,52 @@ Montant TTC | =B3+B4 | =C3+C4
 ---|---
 TOTAL TTC | =SUM(B5:C5) |
 """
+FACTURATION_PRIX_UNITAIRE = """
+| Désignation | Quantité | Prix unitaire HT (€) | TVA (%) | Total HT (€) | Total TTC (€) | Échéance (30 J) | Date de facturation |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Mission A | 1 | 950 | =C2*20% | =B2*C2 | =E2*(1+C2) | =DATE(ANNEE(DATE(2026;12;4)); MOIS(DATE(2026;12;4)); JOUR(DATE(2026;12;4)))+30 | 11/12/2026 |
+| Mission B | 1 | 1900 | =C3*20% | =B3*C3 | =E3*(1+C3) | =DATE(ANNEE(DATE(2026;12;4)); MOIS(DATE(2026;12;4)); JOUR(DATE(2026;12;4)))+30 | 11/12/2026 |
+| --- | --- | --- | --- | =SUM(E2:E3) | =SUM(F2:F3) | | |
+| | | | | | | | |
+| **TOTAL TTC** | | | | | | | |
+| | | | | | =F5 | | |
+
+**Notes**
+- TVA : 20 %
+- Échéance : 30 jours après la facturation (du 4 décembre 2026)
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("taux_demande", [True, False])
+async def test_facturation_excel_ne_prend_pas_le_prix_unitaire_pour_la_tva(tmp_path, taux_demande):
+    skill = XlsxSkill(tmp_path)
+    demande = DEMANDE if taux_demande else DEMANDE.replace("TVA 20 %, ", "")
+    dates, montants, taux = faits_de_facturation_demandes(demande)
+    params = SkillParams(
+        title="Classeur de facturation - Missions décembre 2026",
+        content=FACTURATION_PRIX_UNITAIRE,
+        metadata={
+            "_dates_facturation": dates,
+            "_montants_ht_facturation": montants,
+            "_taux_tva_facturation": taux,
+            "_echeance_30_jours": True,
+        },
+    )
+    apercu = skill.construire_classeur(params)
+    assert not list(tmp_path.glob("*.xlsx"))
+    resultat = await skill.execute(params)
+    classeur = load_workbook(resultat.file_path)
+    try:
+        valeurs = valeurs_des_formules(classeur)
+        assert valeurs["Données", 6, 6] == (3420 if taux_demande else 4515350)
+        for ligne in (4, 5):
+            adresse = f"F{ligne}"
+            formule = f"=E{ligne}*(1+20%)" if taux_demande else f"=E{ligne}*(1+C{ligne})"
+            assert classeur.active[adresse].value == apercu.active[adresse].value == formule
+    finally:
+        apercu.close()
+        classeur.close()
 
 
 @pytest.mark.asyncio
