@@ -20,6 +20,7 @@ from app.services.skills.code_executor import (
     CodeGenSkill,
     LivrableInexploitable,
 )
+from app.services.skills.facturation_tableur import retablir_missions
 from app.services.skills.formules_tableur import (
     ENTETES_LIBELLE_FACTURE,
     FORMAT_EUROS_CENTIMES,
@@ -214,6 +215,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 "le contenu produit n'est pas exploitable (aucun tableau de données)"
             )
 
+        retablir_missions(tables, params.metadata)
         self._sections_du_meme_onglet(tables)
         wb = Workbook()
         noms_pris: set[str] = set()

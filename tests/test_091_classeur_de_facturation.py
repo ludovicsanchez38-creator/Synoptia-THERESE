@@ -379,3 +379,63 @@ async def test_facturation_excel_recale_tva_et_ttc_avant_accord(
         assert {cellule: classeur.active[cellule].value for cellule in attendues} == attendues
     finally:
         classeur.close()
+
+
+FACTURATION_REGROUPEE = """
+| Date de facturation | Mission A | Mission B | Total HT | TVA 20 % | TTC | Échéance (30 jours) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 01/12/2026 | 950 € | 1 900 € | =C2+B2 | =D2*0.2 | =D2+E2 | =TODAY()+30 |
+| | | | | | | |
+| TOTAL TTC | | | =D2 | | =F2 | |
+"""
+
+
+def _carte_de_facturation(contenu, demande=DEMANDE):
+    from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+
+    arguments = {
+        "format": "xlsx", "title": "Facturation décembre 2026", "content": contenu,
+        "_echeance_30_jours": chat._echeance_de_classeur_a_30_jours(demande),
+    }
+    poser_apercu_du_classeur(arguments, demande=demande)
+    return arguments
+
+
+@pytest.mark.asyncio
+async def test_facturation_separe_les_echeances_regroupees_sur_une_ligne(tmp_path):
+    arguments = _carte_de_facturation(FACTURATION_REGROUPEE)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert [ligne[:2] for ligne in lignes[2:4]] == [["Mission A", "02/12/2026"], ["Mission B", "04/12/2026"]]
+    assert [ligne[5] for ligne in lignes[2:4]] == ["=B4+30", "=B5+30"]
+    assert not list(tmp_path.iterdir())
+
+    fichier = await XlsxSkill(tmp_path).execute(SkillParams(
+        title=arguments["title"], content=arguments["content"], metadata=arguments,
+    ))
+    classeur = load_workbook(fichier.file_path)
+    try:
+        feuille = classeur.active
+        for n, montant in ((4, 950), (5, 1900)):
+            assert feuille[f"C{n}"].value == montant
+            assert feuille[f"B{n}"].value.strftime("%d/%m/%Y") == lignes[n - 2][1]
+            assert feuille[f"F{n}"].value == lignes[n - 2][5]
+            assert is_date_format(feuille[f"F{n}"].number_format)
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3420
+        feuille["C4"] = 1000
+        assert valeurs_des_formules(classeur)["Données", 6, 5] == 3480
+    finally:
+        classeur.close()
+
+
+@pytest.mark.parametrize("demande", [
+    DEMANDE.replace("1 900", "1 800"),
+    DEMANDE.replace("4 décembre", "2 décembre"),
+    DEMANDE.replace("20 %", "10 %"),
+    DEMANDE.replace("à 30 jours", "à 30 jours à compter d’aujourd’hui"),
+    DEMANDE.replace("mission B", "mission A"),
+])
+def test_facturation_garde_le_tableau_groupe_si_les_faits_ne_concordent_pas(demande):
+    arguments = _carte_de_facturation(FACTURATION_REGROUPEE, demande)
+    lignes = arguments["_apercu_classeur"]["feuilles"][0]["lignes"]
+    assert lignes[1][1:3] == ["Mission A", "Mission B"]
+    assert lignes[2][-1] == "=TODAY()+30"
