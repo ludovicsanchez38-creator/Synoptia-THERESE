@@ -922,7 +922,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         une formule incohérente. Corrigé seulement si c'est certain : au moins
         trois autres formules de la colonne, toutes sur leur seule ligne, et
         une seule référence de la formule isolée qui vise une autre ligne de
-        données du même tableau, sans `$` ni nom d'onglet.
+        données du même tableau, dans une autre colonne, sans `$` ni nom d'onglet.
         """
         for feuille, _entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
@@ -944,7 +944,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 if len(ailleurs[ligne]) != 1 or "!" in formules[ligne]:
                     continue
                 visee = ailleurs[ligne][0]
-                if int(visee.group(2)) not in donnees:
+                if int(visee.group(2)) not in donnees or visee.group(1).upper() == get_column_letter(colonne):
                     continue
                 corrigee = (
                     formules[ligne][: visee.start(2)] + str(ligne) + formules[ligne][visee.end(2):]
@@ -1980,6 +1980,9 @@ def _recaler_formules_de_facturation(ws: Any, entete: int | None, lignes: list[i
         libelle = libelle_montant_facture(cellule.value)
         if libelle is not None and _entete_monetaire(cellule.value):
             colonnes.setdefault(libelle[1].upper(), []).append(cellule.column)
+    colonnes_ttc = colonnes.get("TTC", [])
+    if len(colonnes_ttc) == 1:
+        _recaler_rappel_du_total_ttc(ws, entete, lignes, colonnes_ttc[0])
     if set(colonnes) != {"HT", "TVA", "TTC"} or any(len(indices) != 1 for indices in colonnes.values()):
         return
     ht, tva, ttc = (colonnes[nature][0] for nature in ("HT", "TVA", "TTC"))
@@ -2015,6 +2018,27 @@ def _recaler_formules_de_facturation(ws: Any, entete: int | None, lignes: list[i
     if tva_recalee:
         _recaler_total_ttc_sur_deux_lignes(ws, lignes_de_donnees, tva, ttc)
     _recaler_total_ttc_decale(ws, entete, lignes, ht, tva, ttc)
+
+
+def _recaler_rappel_du_total_ttc(ws: Any, entete: int, lignes: list[int], ttc: int) -> None:
+    """Relie le rappel « Total TTC » à la somme du tableau qui le précède."""
+    if len(lignes) < 5:
+        return
+    *postes, total, titre, rappel = lignes
+    if postes != list(range(entete + 1, total)) or titre != total + 2 or rappel != titre + 1:
+        return
+    libelles = [_libelle_de_facturation(c.value) for c in ws[titre] if c.value not in (None, "")]
+    if libelles != ["total ttc"] or any(c.value not in (None, "") for c in ws[total + 1]):
+        return
+    cellule = ws.cell(rappel, ttc)
+    if any(c is not cellule and c.value not in (None, "") for c in ws[rappel]):
+        return
+    lettre = cellule.column_letter
+    if _formule_compacte(cellule.value) != f"={lettre}{total + 1}":
+        return
+    somme = ws.cell(total, ttc)
+    if _formule_compacte(somme.value) == f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})":
+        cellule.value = f"={somme.coordinate}"
 
 
 def _recaler_tva_sur_libelle(

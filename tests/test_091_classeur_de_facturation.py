@@ -114,6 +114,17 @@ def test_facturation_excel_relit_la_date_de_chaque_mission(tmp_path):
         classeur.close()
 
 
+def test_facturation_excel_relit_le_total_ttc_dans_le_recapitulatif(tmp_path):
+    classeur = XlsxSkill(tmp_path).construire_classeur(_facturation_avec_prix_unitaire())
+    try:
+        assert classeur.active["F7"].value is None
+        assert classeur.active["F9"].value == "=F6"
+        valeurs = valeurs_des_formules(classeur)
+        assert valeurs["Données", 9, 6] == valeurs["Données", 6, 6] == 3420
+    finally:
+        classeur.close()
+
+
 @pytest.mark.asyncio
 async def test_facturation_excel_recale_les_missions_par_colonne(tmp_path):
     skill = XlsxSkill(tmp_path)
