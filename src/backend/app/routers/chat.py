@@ -4918,7 +4918,7 @@ def _outils_pour_relancer_l_annonce(
 
 async def _reprendre_rappel_annonce(
     llm: LLMService, context: ContextWindow, contenu: str, appels: list[ToolCall], lecture: ToolResult,
-    outils: list[dict], brut: Any, usage: dict[str, Any] | None,
+    outils: list[dict[str, Any]], brut: Any, usage: dict[str, Any] | None,
 ) -> tuple[ToolCall, Any] | None:
     """Rejouer une seule fois la suite de la lecture, sans rouvrir le carnet."""
     try:
