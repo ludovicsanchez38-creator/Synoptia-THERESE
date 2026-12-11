@@ -40,6 +40,10 @@ export interface QuestionsExtraites {
 }
 
 const BLOC_QUESTIONS = /```questions[^\S\n]*\n([\s\S]*?)\n?```[^\S\n]*/;
+// j-lite-107 : Synthetic termine parfois le bilan des fichiers par une carte
+// sous la balise json. Ne pas convertir les exemples de code du reste du fil.
+const FIN_BILAN = /(?:^|\n)[*+-] [^\r\n]*\[[^[\]\r\n]+\.[a-zA-Z0-9]{1,10}\]$/;
+const JSON_FINAL = /\n```json[ \t]*\r?\n([^`]*)```\s*$/;
 const MAX_QUESTIONS = 6;
 const MAX_CHOIX = 12;
 const MAX_LONGUEUR = 300;
@@ -67,13 +71,17 @@ function lireQuestion(brute: unknown): QuestionTherese | null {
 }
 
 export function extraireQuestions(contenu: string): QuestionsExtraites | null {
-  if (!contenu || !contenu.includes('```questions')) return null;
-  const trouve = BLOC_QUESTIONS.exec(contenu);
+  if (!contenu || !contenu.includes('```')) return null;
+  const explicite = BLOC_QUESTIONS.exec(contenu);
+  const trouve = explicite ?? JSON_FINAL.exec(contenu);
   if (!trouve) return null;
+  if (!explicite && (contenu.indexOf('```') !== trouve.index + 1
+    || !FIN_BILAN.test(contenu.slice(0, trouve.index).trimEnd()))) return null;
   let donnees: unknown;
   try {
     donnees = JSON.parse(trouve[1]);
   } catch {
+    if (!explicite) return null;
     const corrige = trouve[1].replace(ACCOLADE_EN_TROP, '$1');
     if (corrige === trouve[1]) return null;
     try {
@@ -86,10 +94,14 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
     ? donnees
     : (donnees && typeof donnees === 'object' ? (donnees as { questions?: unknown }).questions : null);
   if (!Array.isArray(liste) || liste.length > MAX_QUESTIONS) return null;
+  if (!explicite && (!liste.length || Array.isArray(donnees) || Object.keys(donnees as object).length !== 1)) return null;
   const questions: QuestionTherese[] = [];
   for (const brute of liste) {
     const q = lireQuestion(brute);
     if (!q) return null;
+    // Pour du JSON ordinaire, ne perdre aucune donnée en interprétant la carte.
+    if (!explicite && (Object.keys(brute).length !== 2 || !q.intitule.endsWith('?')
+      || !q.choix.length || q.choix.length !== brute.choix.length)) return null;
     questions.push(q);
   }
   const texte = (contenu.slice(0, trouve.index) + contenu.slice(trouve.index + trouve[0].length))

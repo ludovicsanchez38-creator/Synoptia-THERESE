@@ -26,12 +26,15 @@ const PUCE = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-sm border 
 export function CarteQuestions({ questions, onRepondre, desactivee = false }: CarteQuestionsProps) {
   const [reponses, setReponses] = useState<ReponseQuestion[]>(() => questions.map(() => ({ choix: [], libre: '' })));
   const [envoye, setEnvoye] = useState(false);
+  const [dictees, setDictees] = useState<boolean[]>([]);
+  const [microActif, setMicroActif] = useState<number | null>(null);
+  const dicteeEnCours = microActif !== null || dictees.some(Boolean);
   const fige = desactivee || envoye;
   const envoiDirect = questions.length === 1 && !questions[0].multiple;
   const texte = formaterReponses(questions, reponses);
 
   const envoyer = (message: string) => {
-    if (fige || !message.trim()) return;
+    if (fige || dicteeEnCours || !message.trim()) return;
     if (onRepondre(message) !== false) setEnvoye(true);
   };
 
@@ -79,7 +82,7 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
                       <button
                         key={choix}
                         type="button"
-                        disabled={fige}
+                        disabled={fige || (envoiDirect && dicteeEnCours)}
                         aria-pressed={envoiDirect ? undefined : actif}
                         onClick={() => choisir(index, choix)}
                         className={cn(
@@ -116,7 +119,21 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
                 {/* Relance 19h40 : la dictée du chat, qui complète le champ sans l'écraser. */}
                 <VoiceDictationButton
                   testId={`question-${index}-dictee`}
-                  disabled={fige}
+                  idleLabel={`Dicter la réponse à « ${q.intitule} »`}
+                  disabled={fige || (microActif !== null && microActif !== index)}
+                  onCaptureChange={(active) => {
+                    if (active && microActif === null) setMicroActif(index);
+                    if (!active && microActif === index) setMicroActif(null);
+                  }}
+                  onBusyChange={(occupe) => {
+                    // Chaque micro signale son propre état, y compris au montage.
+                    if (occupe === Boolean(dictees[index])) return;
+                    setDictees((actuelles) => {
+                      const suivantes = [...actuelles];
+                      suivantes[index] = occupe;
+                      return suivantes;
+                    });
+                  }}
                   onTranscript={(dicte) => repondreLibrement(index, dicte, true)}
                   onError={(erreur) => useStatusStore.getState().addNotification({ type: 'error', title: 'Dictée impossible', message: erreur })}
                 />
@@ -135,7 +152,7 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
         {!envoye && !desactivee && (!envoiDirect || questions[0].libre) && (
           <button
             type="button"
-            disabled={fige || !texte}
+            disabled={fige || dicteeEnCours || !texte}
             onClick={() => envoyer(texte)}
             className="rounded-md bg-accent-fill px-2.5 py-1 text-sm font-semibold text-accent-ink disabled:opacity-40"
           >

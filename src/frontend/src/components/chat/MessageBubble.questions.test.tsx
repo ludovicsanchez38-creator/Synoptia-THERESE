@@ -70,3 +70,15 @@ it('le bouton Copier rend les questions en texte lisible, jamais le JSON du bloc
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: /copier/i })); });
   expect(writeText).toHaveBeenCalledWith('Il me faut une précision.\n\n- Quel format ? (Word, PowerPoint, Excel)');
 });
+
+it('copie sans interprétation le JSON fourni par l’utilisateur avec ses sources', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  const exemple = '- Emplacement réservé [sources/stand.md]\n\n```json\n'
+    + '{"questions":[{"intitule":"Où ?","choix":["Adresse","Nom"]}]}\n```';
+  const message = { ...messageAssistant(exemple), role: 'user' as const };
+  render(<MessageBubble message={message} />);
+  expect(screen.queryByRole('group', { name: 'Questions de THÉRÈSE' })).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /copier/i })); });
+  expect(writeText).toHaveBeenCalledWith(exemple);
+});

@@ -241,11 +241,11 @@ export const MessageBubble = memo(function MessageBubble({
       }
     } else {
       // 17 octies : les questions de Thérèse se copient en texte lisible.
-      await navigator.clipboard.writeText(questionsEnTexte(message.content));
+      await navigator.clipboard.writeText(message.role === 'assistant' ? questionsEnTexte(message.content) : message.content);
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  }, [message.content, message.imageId, isImage]);
+  }, [message.content, message.imageId, message.role, isImage]);
 
   const handleImageDownload = useCallback(async () => {
     if (!message.imageId) return;

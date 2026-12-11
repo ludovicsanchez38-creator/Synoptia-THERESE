@@ -9,6 +9,10 @@ import json
 import re
 
 _BLOC = re.compile(r"```questions[^\S\n]*\n([\s\S]*?)\n?```[^\S\n]*")
+# j-lite-107 : seul un questionnaire final après une liste de fichiers
+# sources peut emprunter la balise json, comme dans questionsTherese.ts.
+_FIN_BILAN = re.compile(r"(?:^|\n)[*+-] [^\r\n]*\[[^\[\]\r\n]+\.[a-zA-Z0-9]{1,10}\]$")
+_JSON_FINAL = re.compile(r"\n```json[ \t]*\r?\n([^`]*)```\s*$")
 _MAX_QUESTIONS = 6
 _MAX_CHOIX = 12
 _MAX_LONGUEUR = 300
@@ -41,14 +45,22 @@ def _lire_question(brute: object) -> tuple[str, list[str]] | None:
 
 def questions_en_texte(contenu: str) -> str:
     """Le bloc ```questions en liste lisible ; contenu inchangé sinon."""
-    if not contenu or "```questions" not in contenu:
+    if not contenu or "```" not in contenu:
         return contenu
-    trouve = _BLOC.search(contenu)
+    explicite = _BLOC.search(contenu)
+    trouve = explicite or _JSON_FINAL.search(contenu)
     if not trouve:
+        return contenu
+    if not explicite and (
+        contenu.index("```") != trouve.start() + 1
+        or not _FIN_BILAN.search(contenu[:trouve.start()].rstrip())
+    ):
         return contenu
     try:
         donnees = json.loads(trouve.group(1))
     except ValueError:
+        if not explicite:
+            return contenu
         corrige, nombre = _ACCOLADE_EN_TROP.subn(r"\1", trouve.group(1), count=1)
         if not nombre:
             return contenu
@@ -60,12 +72,18 @@ def questions_en_texte(contenu: str) -> str:
     # 0.91 (Karim) : une liste vide retire le bloc, comme à l'écran.
     if not isinstance(liste, list) or len(liste) > _MAX_QUESTIONS:
         return contenu
+    if not explicite and (not liste or not isinstance(donnees, dict) or len(donnees) != 1):
+        return contenu
     lignes = []
     for brute in liste:
         question = _lire_question(brute)
         if question is None:
             return contenu
         intitule, choix = question
+        if not explicite and (
+            len(brute) != 2 or not intitule.endswith("?") or not choix or len(choix) != len(brute["choix"])
+        ):
+            return contenu
         lignes.append(f"- {intitule} ({', '.join(choix)})" if choix else f"- {intitule}")
     texte = re.sub(r"\n{3,}", "\n\n", contenu[: trouve.start()] + contenu[trouve.end():]).strip()
     return "\n\n".join(part for part in (texte, "\n".join(lignes)) if part)
