@@ -4748,6 +4748,7 @@ _MOTIFS_ANNONCE_SANS_OUTIL = re.compile(
     r"en attente de (?:ta|votre) (?:validation|confirmation)"
     r"|\bmise? en attente de (?:ta|votre|l'utilisateur)"
     r"|\b(?:valide|confirme|validez|confirmez)(?:-la|-les| la carte| les cartes)\b"
+    r"|\b(?:valide|confirme|validez|confirmez) (?:l'action affichée|les (?:deux )?générations)\b"
     r"|\bla carte (?:affichée|ci-dessous|dans l'interface|qui (?:s'affiche|apparaît|attend))"
     r"|\bune carte (?:attend|est affichée|s'affiche)"
     r"|\bj'appelle (?:maintenant |donc |directement )?l'outil"
@@ -6382,19 +6383,37 @@ async def _repondre_apres_recherches(
     usage = {"input_tokens": 0, "output_tokens": 0}
     cartes: list[dict[str, Any]] = []
     texte, motif, erreur = "", None, False
+    annonce_sans_carte = False
+    relance = ""
     try:
         for essai in range(2):
             if essai:
-                # Une seule relance : un second vide devient un message clair.
-                context.system_prompt += _RELANCE_REPRISE_VIDE
+                context.system_prompt += relance
             texte, cartes, motif, erreur = await _jouer_la_reprise(
                 llm, context, appels, resultats, outils, conversation_id, session, usage,
             )
+            if (not cartes and not erreur and not _phrase_arret(motif)
+                    and not en_attente_du_fil(conversation_id) and _annonce_sans_outil(texte)):
+                # La carte de recherche est déjà consommée. Une action annoncée
+                # à sa suite doit donner sa propre carte sur les mêmes résultats.
+                logger.info("Annonce de carte sans outil après une recherche confirmée")
+                annonce_sans_carte = True
+                texte = ""
+                if not outils:
+                    break
+                relance = _RELANCE_ANNONCE_SANS_OUTIL
+                continue
             if texte.strip() or cartes or erreur:
                 break
+            relance = _RELANCE_REPRISE_VIDE
     except Exception as exc:
         texte += "\n\nRecherche effectuée, mais la rédaction a échoué : " + message_pour_ecran(exc, ou="pendant la génération")
-    texte = texte.strip() or (_REPRISE_EN_CARTE if cartes else _REPRISE_VIDE)
+    if not texte.strip():
+        texte = _REPRISE_EN_CARTE if cartes else (
+            _PHRASE_ANNONCE_SANS_OUTIL if annonce_sans_carte else _REPRISE_VIDE
+        )
+    else:
+        texte = texte.strip()
     contenu = (avis + "\n\n" if avis else "") + texte
     contenu += _suffixe_arret(contenu, motif)
     fournisseur, modele = _attribution(llm)
