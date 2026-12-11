@@ -10,7 +10,7 @@
  * étiré, largeur des barres de chargement, poids visuel d'un bouton sur son
  * fond) est prouvé par la recette du § 8.3, pas ici.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AdvisorInfo, AdvisorRole, BoardDecisionDetail } from '../../services/api/board';
@@ -796,6 +796,18 @@ describe('Lot 7 DA : les primitives portent l’écran', () => {
     expect(classes(bloc)).not.toMatch(/color-error-tint/);
     expect(within(bloc).getByRole('button', { name: 'Confirmer l’annulation' })).toBeInTheDocument();
     expect(within(bloc).getByRole('button', { name: 'Continuer en arrière-plan' })).toBeInTheDocument();
+  });
+
+  it('place le focus sur la poursuite en arrière-plan en ouvrant la confirmation d’arrêt', async () => {
+    const onCancel = vi.fn();
+    canevas({ run: runEnCours(2), target: 'current', onCancel });
+    const annuler = screen.getByRole('button', { name: 'Annuler la délibération' });
+    annuler.focus();
+    fireEvent.click(annuler);
+
+    const continuer = screen.getByRole('button', { name: 'Continuer en arrière-plan' });
+    await waitFor(() => expect(continuer).toHaveFocus());
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it('les glyphes décoratifs des rangées et des têtes d’avis sont masqués', () => {

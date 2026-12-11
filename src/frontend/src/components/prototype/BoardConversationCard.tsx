@@ -632,6 +632,12 @@ function BoardRunView({
   const completed = Object.values(run.advisors).filter((advisor) => advisor.isComplete).length;
   const [cancelConfirmationOpen, setCancelConfirmationOpen] = useState(false);
   const enCours = run.status === 'running';
+  const titreAnnulation = useId();
+  const continuerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (enCours && cancelConfirmationOpen) continuerRef.current?.focus();
+  }, [enCours, cancelConfirmationOpen]);
 
   return (
     <div className="space-y-4" data-testid="board-run-view">
@@ -703,13 +709,15 @@ function BoardRunView({
         <div
           className="rounded-md border border-error/40 bg-surface p-3 text-sm text-text"
           data-testid="board-cancel-confirmation"
+          role="group"
+          aria-labelledby={titreAnnulation}
         >
-          <strong className="text-error">Annuler la délibération engagée ?</strong>
+          <strong id={titreAnnulation} className="text-error">Annuler la délibération engagée ?</strong>
           <p className="mt-1">
             Les appels en cours seront interrompus. Tu peux aussi masquer ce panneau et laisser le Board continuer en arrière-plan.
           </p>
           <div className="mt-3 flex justify-end gap-2">
-            <Button variant="secondary" size="md" onClick={() => { setCancelConfirmationOpen(false); onHide?.(); }}>
+            <Button ref={continuerRef} variant="secondary" size="md" onClick={() => { setCancelConfirmationOpen(false); onHide?.(); }}>
               Continuer en arrière-plan
             </Button>
             <Button
