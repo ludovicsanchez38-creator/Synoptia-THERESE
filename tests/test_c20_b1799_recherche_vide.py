@@ -462,3 +462,39 @@ async def test_avertissement_partiel_ne_masque_pas_le_repli_des_emails(monkeypat
 
     assert "hors périmètre" in texte.lower()
     assert "Rapport Alpha" in texte and "Rapport Bravo" in texte
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("arguments", "guider"), [
+    ({"project_only": True}, True),
+    ({"project_only": True, "query": "stand"}, False),
+    ({}, False),
+])
+async def test_page_sans_fichiers_indexes_du_projet(monkeypatch, arguments, guider):
+    from app.services.llm import Message as LLMMessage
+
+    demande = (
+        "Avec le connecteur Fichiers, enregistre une petite page stand.md dans "
+        "Documents/Formation/Mon premier projet/sortie : ce qui est décidé et ce qui reste à faire "
+        "pour le stand du marché de Noël, avec la source de chaque ligne. Ne modifie pas les sources."
+    )
+    modele = ModeleInventeur()
+    monkeypatch.setattr(chat, "_perimetre_de_conversation", AsyncMock(return_value=("project", "marche")))
+    recherche = AsyncMock(return_value='{"found": false, "total": 0, "documents": []}')
+    monkeypatch.setattr(chat, "execute_memory_tool", recherche)
+    appel = ToolCall(id="notes", name="search_files", arguments=arguments)
+    outils = [{"type": "function", "function": {"name": nom}} for nom in ("search_files", "fichiers__write_file")]
+    contexte = ContextWindow(messages=[LLMMessage(role="user", content=demande)])
+    evenements = [json.loads(bloc.removeprefix("data: ")) async for bloc in
+                  chat._execute_tools_and_continue(
+                      modele, None, contexte, "", [appel], outils, "c-stand", 3, session=object(),
+                  )]
+    texte = "".join(e["content"] for e in evenements if e["type"] == "text")
+    assert not any(e["type"] == "confirmation_required" for e in evenements)
+    assert modele.continuations == 0
+    recherche.assert_awaited_once()
+    if guider:
+        assert "indexé" in texte and "Préparer la synchronisation" in texte
+        assert "Dossier synchronisé" in texte and "Appliquer" in texte
+    else:
+        assert "aucun fichier" in texte.lower() and "Préparer la synchronisation" not in texte

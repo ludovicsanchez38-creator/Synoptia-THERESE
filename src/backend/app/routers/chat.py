@@ -6082,6 +6082,18 @@ async def _executer_outils_et_continuer(
         outils_avant_relance = len(tool_outcomes)
         sans_resultat = False
     if sans_resultat:
+        # Un inventaire sans mot-clé ne porte que sur les fichiers déjà
+        # indexés. Le dossier rattaché peut encore contenir toutes les notes.
+        if (
+            recherches_vides == [_RECHERCHE_DE_FICHIERS_VIDE] and len(tool_calls) == 1
+            and tool_calls[0].arguments.get("project_only") is True
+            and not (tool_calls[0].arguments.get("query") or "").strip()
+        ):
+            recherches_vides = [
+                "Je n’ai trouvé aucun fichier indexé pour ce projet. Dans sa fiche, ouvre « Dossier synchronisé » "
+                "et vérifie le dossier choisi. Clique sur « Préparer la synchronisation », vérifie les fichiers "
+                "puis clique sur « Appliquer ». Une fois la synchronisation terminée, reprends ta demande."
+            ]
         if recherches_vides and _demande_de_creation(context):
             # Une demande de création ne finit pas sur « aucun fichier ».
             recherches_vides = [_repli_creation_sans_source(context) if m == _RECHERCHE_DE_FICHIERS_VIDE else m
