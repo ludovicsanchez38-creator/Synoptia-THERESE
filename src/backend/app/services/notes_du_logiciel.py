@@ -6,10 +6,9 @@ TRACES_DE_RETRAIT) et « [Note du logiciel : …] » (lot ecran5,
 `providers/base.py`). Persona Bruno, vague 6 : Mistral en a imité une et l'a
 écrite dans sa réponse, affichée telle quelle.
 
-Ce module les retire du texte montré à la personne et enregistré, en flux
-(morceaux coupés n'importe où) comme sur un texte entier. Seules ces deux
-familles sont visées : un autre texte entre crochets passe intact, et une note
-non fermée s'arrête au premier saut de paragraphe, pour ne pas avaler la suite.
+Le filtre de notes les retire du texte montré à la personne et enregistré,
+en flux comme sur un texte entier. Il garde les autres textes entre crochets.
+Une note non fermée s'arrête au premier saut de paragraphe.
 """
 
 from __future__ import annotations
@@ -121,6 +120,46 @@ def retirer_notes_du_logiciel(texte: str) -> str:
         return texte
     filtre = FiltreNotesDuLogiciel()
     return filtre.pousser(texte) + filtre.vider()
+
+
+_ANNONCE_LIEN_CLASSEUR = re.compile(
+    r"^[ \t]*(?:\*\*)?(?:voici )?(?:le )?lien de téléchargement du "
+    r"(?:classeur|fichier Excel)\b[^:\n]*:[ \t]*(?:\*\*)?[ \t]*$", re.IGNORECASE,
+)
+# Les routes de livraison ont un identifiant de fichier. Les URL de source
+# et les liens officiels d’aide restent dans la réponse.
+_URL_LIVRAISON = (
+    r"(?:https?://[^/\s<>()\[\]]+)?/(?:documents|api/skills)/download/"
+    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:[?#][^\s<>()]*)?"
+)
+_LIEN_LIVRAISON = re.compile(
+    rf"\[[^\]\n]+\]\(<?{_URL_LIVRAISON}>?\)|<{_URL_LIVRAISON}>|(?<![\w/]){_URL_LIVRAISON}",
+    re.IGNORECASE,
+)
+
+
+def _retirer_lien_de_classeur(ligne: str) -> str:
+    if _ANNONCE_LIEN_CLASSEUR.fullmatch(ligne.rstrip("\r\n")):
+        return ""
+    nettoyee = _LIEN_LIVRAISON.sub("", ligne)
+    return nettoyee if nettoyee.strip() or nettoyee == ligne else ""
+
+
+class FiltreTexteDuClasseur(FiltreNotesDuLogiciel):
+    """Le reçu logiciel fournit le lien de livraison après la création du classeur."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._ligne = ""
+
+    def pousser(self, morceau: str) -> str:
+        *lignes, self._ligne = (self._ligne + super().pousser(morceau)).split("\n")
+        return "".join(_retirer_lien_de_classeur(ligne + "\n") for ligne in lignes)
+
+    def vider(self) -> str:
+        ligne = self._ligne + super().vider()
+        self._ligne = ""
+        return _retirer_lien_de_classeur(ligne)
 
 
 _TYPO = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u00ab": '"',

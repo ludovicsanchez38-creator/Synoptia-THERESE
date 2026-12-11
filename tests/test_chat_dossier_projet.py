@@ -259,6 +259,27 @@ def demande(conversation: str, stream: bool, **dossier) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_le_dossier_distingue_une_decision_des_precisions_manquantes(
+    client, conversation, racine, fournisseur_fictif,
+):
+    note = racine / "marche-de-noel.md"
+    note.write_text("Emplacement réservé.", encoding="utf-8")
+    apercu = await demander_apercu(client, conversation)
+    requete = demande(conversation, True, dossier_apercu_id=apercu["id"], dossier_confirme=True)
+    requete["message"] = "Prépare le suivi avec les décisions confirmées, les propositions et les informations manquantes."
+
+    reponse = await client.post("/api/chat/send", json=requete)
+
+    assert reponse.status_code == 200, reponse.text
+    prompt, = fournisseur_fictif
+    assert "« Emplacement réservé. » confirme la réservation" in prompt
+    assert "indique séparément l’adresse à préciser" in prompt
+    assert "Une proposition reste une proposition" in prompt
+    assert "Un responsable non désigné relève des points à traiter" in prompt
+    assert note.read_text(encoding="utf-8") == "Emplacement réservé."
+
+
+@pytest.mark.asyncio
 async def test_apercu_decrit_les_fichiers_sans_appeler_le_modele(
     client, conversation, racine, fournisseur_fictif
 ):

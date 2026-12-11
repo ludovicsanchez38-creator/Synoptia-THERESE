@@ -370,7 +370,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             except json.JSONDecodeError:
                 pass
 
-        lignes = [ligne.strip() for ligne in content.strip().split("\n")]
+        lignes = self._lignes_avec_separateurs_mixtes(content)
         de_tableau = [self._ligne_de_tableau(lignes, i) for i in range(len(lignes))]
 
         # Le modèle emploie parfois le même niveau de titre pour tous ses onglets.
@@ -474,6 +474,26 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         if tables and titre_document:
             tables[0]["_titre_document"] = titre_document
         return tables
+
+    @staticmethod
+    def _lignes_avec_separateurs_mixtes(content: str) -> list[str]:
+        """Écarte les règles tabulées des tableaux qui séparent les cellules par des barres."""
+        lignes = []
+        ligne_mixte = False
+        for brute in content.strip(" \r\n").split("\n"):
+            brute = brute.strip(" \r")
+            if ligne_mixte and re.fullmatch(r" *-{2,} *(?:\t *-{2,} *)+", brute):
+                continue
+            ligne_mixte = brute.count("\t|") >= 2
+            if ligne_mixte:
+                # Une tabulation avant la première barre ou après la dernière
+                # appartient à une cellule vide dans cette disposition.
+                if brute.startswith("\t|"):
+                    brute = "|" + brute
+                if brute.endswith("|\t"):
+                    brute += "|"
+            lignes.append(brute.strip())
+        return lignes
 
     @staticmethod
     def _ligne_de_separation(ligne: str) -> bool:
@@ -922,7 +942,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         une formule incohérente. Corrigé seulement si c'est certain : au moins
         trois autres formules de la colonne, toutes sur leur seule ligne, et
         une seule référence de la formule isolée qui vise une autre ligne de
-        données du même tableau, sans `$` ni nom d'onglet.
+        données du même tableau, dans une autre colonne, sans `$` ni nom d'onglet.
         """
         for feuille, _entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
@@ -944,7 +964,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 if len(ailleurs[ligne]) != 1 or "!" in formules[ligne]:
                     continue
                 visee = ailleurs[ligne][0]
-                if int(visee.group(2)) not in donnees:
+                if int(visee.group(2)) not in donnees or visee.group(1).upper() == get_column_letter(colonne):
                     continue
                 corrigee = (
                     formules[ligne][: visee.start(2)] + str(ligne) + formules[ligne][visee.end(2):]
@@ -1423,6 +1443,11 @@ def _libelle_avec_date_de_facturation(texte: Any, dates: dict[str, str]) -> str:
         date = _date_a_la_francaise(suffixe[:-1])
         if date and date.date().isoformat() == dates[mission]:
             return mission
+    mission, _, mois = libelle.rpartition(" - ")
+    if mission in dates and re.fullmatch(r"[^\W\d_]+ \d{4}", mois):
+        date = _date_a_la_francaise(f"1 {mois}")
+        if date and date.strftime("%Y-%m") == dates[mission][:7]:
+            return mission
     return libelle
 
 
@@ -1434,6 +1459,8 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
     dates = metadata.get("_dates_facturation")
     dates = dates if isinstance(dates, dict) else {}
     taux = metadata.get("_taux_tva_facturation")
+    taux_saisi = Decimal(taux) if isinstance(taux, str) and re.fullmatch(r"\d{1,3}(?:\.\d{1,3})?", taux) else None
+    delai_saisi = metadata.get("_echeance_30_jours") is True
     for feuille, entete, lignes in _tableaux_du_repli(poses):
         if entete is None:
             continue
@@ -1447,6 +1474,8 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
             if (montant := libelle_montant_facture(cellule.value)) and montant[1].casefold() == "ht"
         ]
         if len(colonnes_libelle) != 1 or len(colonnes_ht) != 1:
+            if taux_saisi is not None and delai_saisi:
+                _recaler_facturation_par_colonne(ws, entete, lignes, dates, montants, taux_saisi)
             continue
         libelles = [
             _libelle_avec_date_de_facturation(ws.cell(ligne, colonnes_libelle[0]).value, dates) for ligne in lignes
@@ -1457,13 +1486,189 @@ def _reprendre_montants_ht_de_facturation(wb: Workbook, poses: list[_Pose], meta
             for ligne, libelle in zip(lignes, libelles, strict=True)
             if nombres[libelle] == 1 and _est_nombre(montants.get(libelle))
         }
-        if (metadata.get("_echeance_30_jours") is True and isinstance(taux, str)
-                and re.fullmatch(r"\d{1,3}(?:\.\d{1,3})?", taux)):
-            _recaler_bloc_de_facturation(ws, entete, lignes, lignes_saisies, Decimal(taux))
+        if taux_saisi is not None:
+            _recaler_ttc_avec_prix_unitaire(ws, entete, colonnes_ht[0], lignes_saisies, taux_saisi)
+            if delai_saisi:
+                _recaler_bloc_de_facturation(ws, entete, lignes, lignes_saisies, taux_saisi)
+                _recaler_facturation_sur_dates(ws, entete, lignes, lignes_saisies, taux_saisi)
         for ligne, (montant_saisi, _) in lignes_saisies.items():
             cellule = ws.cell(ligne, colonnes_ht[0])
             if cellule.data_type == "f" and cellule.value[1:].strip().replace("$", "").upper() == cellule.coordinate:
                 cellule.value = montant_saisi
+
+
+def _recaler_ttc_avec_prix_unitaire(
+    ws: Any, entete: int, ht: int, lignes_saisies: dict[int, tuple[int | float, str | None]], taux: Decimal,
+) -> None:
+    """Remplace le prix unitaire utilisé comme taux par la TVA donnée dans la demande."""
+    titres = {c.column: _libelle_de_facturation(c.value) for c in ws[entete]}
+    quantites = [c for c, titre in titres.items() if titre == "quantité"]
+    prix = [c for c, titre in titres.items() if titre in {"prix unitaire ht", "prix unitaire ht (€)"}]
+    ttc = [
+        c for c, titre in titres.items()
+        if (montant := libelle_montant_facture(titre)) and montant[1].casefold() == "ttc"
+    ]
+    if len(quantites) != 1 or len(prix) != 1 or len(ttc) != 1:
+        return
+    for ligne, (montant_saisi, _) in lignes_saisies.items():
+        quantite, unitaire = ws.cell(ligne, quantites[0]), ws.cell(ligne, prix[0])
+        total_ht, total_ttc = ws.cell(ligne, ht), ws.cell(ligne, ttc[0])
+        if not (_est_nombre(quantite.value) and _est_nombre(unitaire.value)):
+            continue
+        if Decimal(str(quantite.value)) * Decimal(str(unitaire.value)) != Decimal(str(montant_saisi)):
+            continue
+        refs_ht = (quantite.coordinate, unitaire.coordinate)
+        if _formule_compacte(total_ht.value) not in {"=" + "*".join(refs_ht), "=" + "*".join(refs_ht[::-1])}:
+            continue
+        if _formule_compacte(total_ttc.value) == f"={total_ht.coordinate}*(1+{unitaire.coordinate})":
+            total_ttc.value = f"={total_ht.coordinate}*(1+{taux}%)"
+
+
+def _formule_compacte(valeur: Any) -> str:
+    return re.sub(r"[\s$]", "", valeur).upper() if isinstance(valeur, str) else ""
+
+
+def _recaler_facturation_sur_dates(
+    ws: Any, entete: int, lignes: list[int], lignes_saisies: dict[int, tuple[int | float, str | None]], taux: Decimal,
+) -> None:
+    """Répare les formules qui prennent une date ou la ligne du total pour un montant."""
+    if len(lignes) < 3 or lignes != list(range(entete + 1, lignes[-1] + 1)):
+        return
+    *postes, total = lignes
+    if set(postes) != lignes_saisies.keys():
+        return
+    titres = {c.column: _libelle_de_facturation(c.value) for c in ws[entete]}
+    roles = (
+        [c for c, titre in titres.items() if titre in ENTETES_LIBELLE_FACTURE],
+        _colonnes_date_de_facturation(titres),
+        [c for c, titre in titres.items() if titre in {"échéance", "échéance de paiement"}],
+        *([
+            c for c, titre in titres.items()
+            if _entete_monetaire(titre)
+            and (montant := libelle_montant_facture(titre)) and montant[1].upper() == nature
+        ] for nature in ("HT", "TVA", "TTC")),
+    )
+    if any(len(colonnes) != 1 for colonnes in roles):
+        return
+    (libelle,), (date,), (echeance,), (ht,), (tva,), (ttc,) = roles
+    if not _ligne_de_total(ws, total) and _libelle_de_facturation(ws.cell(total, libelle).value) not in {
+        "total", "total ttc",
+    }:
+        return
+
+    def somme(colonne: int) -> str:
+        lettre = get_column_letter(colonne)
+        return f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})"
+
+    sommes_decalees = (date, ht, tva, ttc) == tuple(range(date, date + 4)) and all(
+        _formule_compacte(ws.cell(total, c).value) == somme(c - 1) for c in (ht, tva, ttc)
+    )
+    somme_ttc_alignee = (
+        _formule_compacte(ws.cell(total, ttc).value) == somme(ttc)
+        and ws.cell(total, date).value in (None, "")
+    )
+    if not (sommes_decalees or somme_ttc_alignee):
+        return
+
+    a_corriger = []
+    for ligne in postes:
+        source = ws.cell(ligne, date)
+        if not _est_date(source.value) or source.value.isoformat()[:10] != lignes_saisies[ligne][1]:
+            continue
+        formules = tuple(_formule_compacte(ws.cell(ligne, c).value) for c in (ht, tva, ttc, echeance))
+        produit = _PRODUIT_DE_TVA.fullmatch(formules[1])
+        if produit is None or Decimal(produit[2]).scaleb(-2 if produit[3] else 0) != taux.scaleb(-2):
+            continue
+        if sommes_decalees:
+            montant_ht, _, montant_ttc, fin = formules
+            date_suivante = f"{source.column_letter}{ligne + 1}"
+            if (
+                montant_ht == f"={source.coordinate}" and produit[1] == source.coordinate
+                and montant_ttc == f"={source.coordinate}+{date_suivante}"
+                and fin == f"={ws.cell(ligne, libelle).coordinate}+30"
+            ):
+                a_corriger.append(ligne)
+        elif any(
+            _facturation_sur_une_ligne(ws, formules, produit[1], lue, date, ht, tva)
+            for lue in (ligne, total)
+        ):
+            a_corriger.append(ligne)
+
+    if sommes_decalees and a_corriger != postes:
+        return
+    for ligne in a_corriger:
+        montant_ht, montant_tva = ws.cell(ligne, ht), ws.cell(ligne, tva)
+        montant_ht.value = lignes_saisies[ligne][0]
+        montant_tva.value = f"={montant_ht.coordinate}*{taux}%"
+        ws.cell(ligne, ttc).value = f"={montant_ht.coordinate}+{montant_tva.coordinate}"
+        ws.cell(ligne, echeance).value = f"={ws.cell(ligne, date).coordinate}+30"
+    if sommes_decalees:
+        for colonne in (ht, tva, ttc):
+            ws.cell(total, colonne).value = somme(colonne)
+
+
+def _facturation_sur_une_ligne(
+    ws: Any, formules: tuple[str, ...], source_tva: str,
+    ligne: int, date: int, ht: int, tva: int,
+) -> bool:
+    """Le HT lit une date et toutes les formules ciblent cette même ligne."""
+    ref_date, ref_ht, ref_tva = (ws.cell(ligne, c).coordinate for c in (date, ht, tva))
+    montant_ht, _, montant_ttc, fin = formules
+    return (
+        montant_ht == f"={ref_date}" and source_tva == ref_ht
+        and montant_ttc == f"={ref_ht}+{ref_tva}"
+        and fin in {f"=EDATE({ref_date},1)", f"={ref_date}+30"}
+    )
+
+
+def _recaler_facturation_par_colonne(
+    ws: Any, entete: int, lignes: list[int], dates: dict[str, str],
+    montants: dict[str, int | float], taux: Decimal,
+) -> None:
+    """Rétablit les formules d'un tableau dont chaque mission occupe une colonne."""
+    if lignes != list(range(entete + 1, entete + 6)):
+        return
+    date, description, ht, tva, ttc = lignes
+    echeance, total = ttc + 1, ttc + 2
+    libelles = [_libelle_de_facturation(ws.cell(ligne, 1).value) for ligne in (*lignes, echeance, total)]
+    if (libelles[0] != "date" or libelles[1] not in ENTETES_LIBELLE_FACTURE
+            or libelles[2] not in {"ht", "montant ht"} or libelles[4] not in {"ttc", "montant ttc"}
+            or libelles[5:] != ["échéance", "total ttc"]):
+        return
+    taux_affiche = libelle_montant_facture(libelles[3])
+    if (taux_affiche is None or taux_affiche[1].casefold() != "tva" or taux_affiche[2] is None
+            or Decimal(taux_affiche[2].replace(",", ".")) != taux):
+        return
+    colonnes = range(2, ws.max_column + 1)
+    missions = [_libelle_de_facturation(ws.cell(description, colonne).value) for colonne in colonnes]
+    if len(missions) < 2 or len(set(missions)) != len(missions) or set(missions) != montants.keys():
+        return
+    derniere = get_column_letter(ws.max_column)
+    cellule_total = ws.cell(total, 2)
+    if (cellule_total.value != f"=SUM(B{ttc - 1}:{derniere}{ttc - 1})"
+            or any(ws.cell(total, colonne).value not in (None, "") for colonne in range(3, ws.max_column + 1))):
+        return
+    for colonne, mission in zip(colonnes, missions, strict=True):
+        lettre = get_column_letter(colonne)
+        origine = ws.cell(date, colonne).value
+        limite = ws.cell(echeance, colonne).value
+        produit = _PRODUIT_DE_TVA.fullmatch(str(ws.cell(tva, colonne).value))
+        if (not _est_date(origine) or origine.isoformat()[:10] != dates.get(mission)
+                or limite != origine + datetime.timedelta(days=30)
+                or ws.cell(ht, colonne).value != f"={lettre}{date}"
+                or produit is None or produit[1] != f"{lettre}{ht - 1}"
+                or Decimal(produit[2]).scaleb(-2 if produit[3] else 0) != taux.scaleb(-2)
+                or ws.cell(ttc, colonne).value != f"={lettre}{ht - 1}+{lettre}{tva - 1}"):
+            return
+
+    for colonne, mission in zip(colonnes, missions, strict=True):
+        lettre = get_column_letter(colonne)
+        ws.cell(ht, colonne).value = montants[mission]
+        ws.cell(ht, colonne).number_format = FORMAT_EUROS_CENTIMES
+        ws.cell(tva, colonne).value = f"={lettre}{ht}*{taux}%"
+        ws.cell(ttc, colonne).value = f"={lettre}{ht}+{lettre}{tva}"
+        ws.cell(echeance, colonne).value = f"={lettre}{date}+30"
+    cellule_total.value = f"=SUM(B{ttc}:{derniere}{ttc})"
 
 
 def _recaler_bloc_de_facturation(
@@ -1612,16 +1817,17 @@ _ADDITION_DE_CELLULES = re.compile(rf"^=\s*({_REF})\s*\+\s*({_REF})\s*$", re.IGN
 _PRODUIT_DE_TVA = re.compile(rf"^=\s*({_REF})\s*\*\s*(\d+(?:\.\d+)?)(%?)\s*$", re.IGNORECASE)
 # Le repli corrige les mois calendaires et les références simples décalées.
 _ECHEANCE_30_JOURS = re.compile(
-    r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+jours\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
+    r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+(?:j\.?|jours)\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
 )
 _ECHEANCE_A_RECALER = re.compile(
     rf"^=\s*(?:EDATE\(\s*(?P<mois>{_REF})\s*,\s*(?:1|30)\s*\)|"
     rf"(?P<jours>{_REF})\s*\+\s*30)\s*$",
     re.IGNORECASE,
 )
+_DATE_EXCEL_LITERAL = r"DATE\([0-9]{4},[0-9]{1,2},[0-9]{1,2}\)"
 _ECHEANCE_SUR_DATE_FIXE = re.compile(
-    r"^=\s*DATE\(\s*\d{4}\s*,\s*\d{1,2}\s*,\s*\d{1,2}\s*\)\s*\+\s*30\s*$",
-    re.IGNORECASE,
+    rf"=(?:{_DATE_EXCEL_LITERAL}|DATE\(YEAR\((?P<date>{_DATE_EXCEL_LITERAL})\),"
+    r"MONTH\((?P=date)\),DAY\((?P=date)\)\))\+30",
 )
 _ECHEANCE_DEPUIS_AUJOURDHUI = re.compile(r"^=\s*TODAY\(\s*\)\s*\+\s*30\s*$", re.IGNORECASE)
 _ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
@@ -1668,7 +1874,7 @@ def _recaler_echeance_a_30_jours(
 ) -> None:
     if cellule.data_type != "f":
         return
-    if _ECHEANCE_SUR_DATE_FIXE.fullmatch(cellule.value) or (
+    if _ECHEANCE_SUR_DATE_FIXE.fullmatch(_formule_compacte(cellule.value)) or (
         delai_demande and _ECHEANCE_DEPUIS_AUJOURDHUI.fullmatch(cellule.value)
     ):
         _recaler_echeance_sur_date_saisie(cellule, titres, dates_facture, dates_facturation)
@@ -1893,6 +2099,9 @@ def _recaler_formules_de_facturation(ws: Any, entete: int | None, lignes: list[i
         libelle = libelle_montant_facture(cellule.value)
         if libelle is not None and _entete_monetaire(cellule.value):
             colonnes.setdefault(libelle[1].upper(), []).append(cellule.column)
+    colonnes_ttc = colonnes.get("TTC", [])
+    if len(colonnes_ttc) == 1:
+        _recaler_rappel_du_total_ttc(ws, entete, lignes, colonnes_ttc[0])
     if set(colonnes) != {"HT", "TVA", "TTC"} or any(len(indices) != 1 for indices in colonnes.values()):
         return
     ht, tva, ttc = (colonnes[nature][0] for nature in ("HT", "TVA", "TTC"))
@@ -1928,6 +2137,27 @@ def _recaler_formules_de_facturation(ws: Any, entete: int | None, lignes: list[i
     if tva_recalee:
         _recaler_total_ttc_sur_deux_lignes(ws, lignes_de_donnees, tva, ttc)
     _recaler_total_ttc_decale(ws, entete, lignes, ht, tva, ttc)
+
+
+def _recaler_rappel_du_total_ttc(ws: Any, entete: int, lignes: list[int], ttc: int) -> None:
+    """Relie le rappel « Total TTC » à la somme du tableau qui le précède."""
+    if len(lignes) < 5:
+        return
+    *postes, total, titre, rappel = lignes
+    if postes != list(range(entete + 1, total)) or titre != total + 2 or rappel != titre + 1:
+        return
+    libelles = [_libelle_de_facturation(c.value) for c in ws[titre] if c.value not in (None, "")]
+    if libelles != ["total ttc"] or any(c.value not in (None, "") for c in ws[total + 1]):
+        return
+    cellule = ws.cell(rappel, ttc)
+    if any(c is not cellule and c.value not in (None, "") for c in ws[rappel]):
+        return
+    lettre = cellule.column_letter
+    if _formule_compacte(cellule.value) != f"={lettre}{total + 1}":
+        return
+    somme = ws.cell(total, ttc)
+    if _formule_compacte(somme.value) == f"=SUM({lettre}{postes[0]}:{lettre}{postes[-1]})":
+        cellule.value = f"={somme.coordinate}"
 
 
 def _recaler_tva_sur_libelle(
