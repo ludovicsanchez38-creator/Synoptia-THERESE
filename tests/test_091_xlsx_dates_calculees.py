@@ -11,12 +11,19 @@ redonne les mêmes formules et le même score de recalage que `moteur.log`
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from app.services import llm
+from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
+from app.services.skills import registry
 from app.services.skills.base import SkillParams
 from app.services.skills.formules_tableur import verifier_classeur
 from app.services.skills.xlsx_generator import XlsxSkill
 from openpyxl import load_workbook
+
+from tests.test_t4_7_rfc import evenements
 
 ENTREE_BRUNO = """# Inventaire postes informatiques - Hydro Garnier
 
@@ -101,3 +108,61 @@ async def test_echeance_de_facturation_respecte_l_unite_annoncee(tmp_path: Path,
     for ligne in (4, 5):
         assert ws[f"F{ligne}"].value == formule.format(ligne=ligne)
         assert ws[f"F{ligne}"].number_format == "DD/MM/YYYY"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("delai", "formule"), [("30 jours", "=E4+30"), ("un mois", "=EDATE(E4,1)")])
+async def test_le_classeur_confirme_garde_l_unite_demandee_si_l_entete_l_omet(
+    client, monkeypatch, tmp_path, delai, formule,
+):
+    demande = (
+        "Crée un classeur Excel de facturation. Mission A le 2 décembre 2026 pour 950 € HT, "
+        "mission B le 4 décembre pour 1 900 € HT. TVA 20 %, TTC et échéance à "
+        f"{delai} avec formules, plus un total TTC."
+    )
+    contenu = (
+        "| Description | Montant HT | TVA 20 % | Montant TTC | Date de facture | Échéance | Total TTC |\n"
+        "| --- | --- | --- | --- | --- | --- | --- |\n"
+        "| Mission A | 950 | =B2*0.20 | =B2+C2 | 02/12/2026 | =EDATE(E2,1) | =SUM(D2:D3) |\n"
+        "| Mission B | 1900 | =B3*0.20 | =B3+C3 | 04/12/2026 | =EDATE(E3,1) | |"
+    )
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path))
+    registre = registry.SkillsRegistry()
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+
+    async def flux(contexte, outils):
+        assert contexte.messages[-1].content == demande
+        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+            id="facturation", name="generate_document",
+            arguments={"format": "xlsx", "title": "Facturation", "content": contenu},
+        ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="text", content="Tu peux confirmer la création du classeur.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    conversation = (await client.post("/api/chat/conversations", json={"title": "Facturation"})).json()
+    reponse = await client.post("/api/chat/send", json={
+        "conversation_id": conversation["id"], "message": demande, "stream": True, "include_memory": False,
+    })
+    [carte] = [e["confirmation"] for e in evenements(reponse) if e["type"] == "confirmation_required"]
+    assert formule in carte["arguments"]["_apercu_ecran"]
+    assert not list(registre.output_dir.glob("*.xlsx"))
+    accord = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": carte["confirmation_id"], "conversation_id": conversation["id"], "approved": True,
+    })
+    assert accord.status_code == 200 and accord.json()["status"] == "executed"
+    [document] = accord.json()["skill_files"]
+    classeur = load_workbook(registre.output_dir / document["file_name"])
+    try:
+        assert classeur.active["F4"].value == formule
+        assert classeur.active["F5"].value == formule.replace("E4", "E5")
+    finally:
+        classeur.close()

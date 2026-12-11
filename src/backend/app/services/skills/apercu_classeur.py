@@ -123,7 +123,9 @@ def _merite_un_apercu(wb: Any) -> bool:
     return False
 
 
-def _construire_apercu(content: str, title: str | None) -> tuple[str, GrilleApercu] | None:
+def _construire_apercu(
+    content: str, title: str | None, *, echeance_30_jours: bool = False,
+) -> tuple[str, GrilleApercu] | None:
     try:
         from app.services.skills.base import SkillParams
         from app.services.skills.code_executor import extract_python_code
@@ -143,7 +145,9 @@ def _construire_apercu(content: str, title: str | None) -> tuple[str, GrilleAper
         skill = registre.get("xlsx-pro")
         if not isinstance(skill, XlsxSkill):
             skill = XlsxSkill(registre.output_dir)
-        wb = skill.construire_classeur(SkillParams(title=titre, content=contenu))
+        wb = skill.construire_classeur(SkillParams(
+            title=titre, content=contenu, metadata={"_echeance_30_jours": echeance_30_jours},
+        ))
         if not _merite_un_apercu(wb):
             return None
         apercu = _lire_cellules(wb)
@@ -164,7 +168,10 @@ def poser_apercu_du_classeur(arguments: dict[str, Any]) -> None:
     if str(arguments.get("format") or "").lower() != "xlsx":
         return
     title = arguments.get("title")
-    apercu = _construire_apercu(str(arguments.get("content") or ""), title if isinstance(title, str) else None)
+    apercu = _construire_apercu(
+        str(arguments.get("content") or ""), title if isinstance(title, str) else None,
+        echeance_30_jours=arguments.get("_echeance_30_jours") is True,
+    )
     if apercu:
         arguments[CLE_APERCU], arguments[CLE_GRILLE] = apercu
     else:

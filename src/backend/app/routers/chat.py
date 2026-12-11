@@ -1895,6 +1895,13 @@ def _filtres_de_classeur_demandes(texte: str) -> bool:
     ))
 
 
+def _echeance_de_classeur_a_30_jours(texte: str) -> bool:
+    return bool(re.search(
+        r"(?:^|[,.]|\bet)\s*échéance(?: de paiement)?\s+à\s+30\s+jours\b",
+        texte, re.IGNORECASE,
+    ))
+
+
 def bilan_depuis_fenetre(messages_passes: int, contexte: Any) -> dict[str, int]:
     """Lit la fenêtre réellement rendue par prepare_context.
 
@@ -4523,6 +4530,8 @@ async def _do_stream_response(
         }
         if _filtres_de_classeur_demandes(detection_source):
             arguments["_filtres_colonnes"] = True
+        if _echeance_de_classeur_a_30_jours(detection_source):
+            arguments["_echeance_30_jours"] = True
         from app.services.skills.apercu_classeur import poser_apercu_du_classeur
 
         poser_apercu_du_classeur(arguments)
@@ -5508,10 +5517,12 @@ async def _executer_outils_et_continuer(
 
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 pending_arguments.pop("_filtres_colonnes", None)
-                if str(pending_arguments.get("format", "")).strip().lower() == "xlsx" and (
-                    _filtres_de_classeur_demandes(demande_document)
-                ):
-                    pending_arguments["_filtres_colonnes"] = True
+                pending_arguments.pop("_echeance_30_jours", None)
+                if str(pending_arguments.get("format", "")).strip().lower() == "xlsx":
+                    if _filtres_de_classeur_demandes(demande_document):
+                        pending_arguments["_filtres_colonnes"] = True
+                    if _echeance_de_classeur_a_30_jours(demande_document):
+                        pending_arguments["_echeance_30_jours"] = True
                 poser_apercu_du_classeur(pending_arguments)
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "

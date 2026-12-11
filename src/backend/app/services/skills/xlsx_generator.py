@@ -252,7 +252,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         sommes_hors_de_leur_colonne(wb, corriger=True)
         self._recaler_les_parts_du_total(wb, poses)
         self._recaler_les_parts_sous_le_total(wb, poses)
-        self._formats_des_montants_et_des_dates(wb, poses)
+        self._formats_des_montants_et_des_dates(
+            wb, poses, echeance_30_jours=params.metadata.get("_echeance_30_jours") is True,
+        )
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
             self._auto_fit_columns(ws)
@@ -1034,7 +1036,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 for cellule in cellules:
                     cellule.number_format = format_
 
-    def _formats_des_montants_et_des_dates(self, wb: Any, poses: list["_Pose"]) -> None:
+    def _formats_des_montants_et_des_dates(
+        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool,
+    ) -> None:
         """Montant au format monétaire, résultat de date affiché en date.
 
         Bruno : `=EDATE(D4,36)` restait au format Général et s'affichait
@@ -1057,7 +1061,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         continue
                     if cell.data_type == "f" or _est_nombre(cell.value):
                         cell.number_format = FORMAT_EUROS_CENTIMES
-        self._colonnes_de_dates_calculees(wb, poses)
+        self._colonnes_de_dates_calculees(wb, poses, echeance_30_jours=echeance_30_jours)
         lignes_du_repli = {(p.feuille, p.ligne) for p in poses}
         # Une formule peut lire une autre formule (=D4+30 sur =B4+C4) : on
         # repasse tant qu'un format se découvre.
@@ -1078,7 +1082,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if not change:
                 break
 
-    def _colonnes_de_dates_calculees(self, wb: Any, poses: list["_Pose"]) -> None:
+    def _colonnes_de_dates_calculees(
+        self, wb: Any, poses: list["_Pose"], *, echeance_30_jours: bool,
+    ) -> None:
         """Une colonne de dates calculées garde le format date, même vide.
 
         Bruno, 08/12 (Synthetic) : modèle d'inventaire sans lignes remplies,
@@ -1090,6 +1096,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         un calcul de date (EDATE, EOMONTH, WORKDAY, DATE, ou une colonne de
         dates plus un délai), éventuellement dans un `IF(…,"",…)` qui rend
         vide, prend le format date sur ces formules.
+
+        Un délai de 30 jours demandé dans le chat s'applique à une échéance
+        non qualifiée calculée à partir de la date de facture de la ligne.
         """
         for feuille, entete, lignes in _tableaux_du_repli(poses):
             ws = wb[feuille]
@@ -1107,7 +1116,11 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     if not _ligne_de_total(ws, ligne)
                 ]
                 libelle = str(ws.cell(row=entete, column=colonne).value)
-                if _ECHEANCE_30_JOURS.fullmatch(libelle):
+                delai_dans_entete = bool(_ECHEANCE_30_JOURS.fullmatch(libelle))
+                delai_dans_demande = echeance_30_jours and libelle.strip().casefold() in {
+                    "échéance", "échéance de paiement",
+                }
+                if delai_dans_entete or delai_dans_demande:
                     for cellule in cellules:
                         formule = _UN_MOIS_CALENDAIRE.fullmatch(str(cellule.value))
                         if cellule.data_type != "f" or formule is None:
@@ -1115,9 +1128,11 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                         reference = formule["date"]
                         lettre, ligne = coordinate_from_string(reference.replace("$", ""))
                         source = column_index_from_string(lettre)
+                        entete_source = str(ws.cell(row=entete, column=source).value).strip().casefold()
                         if (
                             ligne == cellule.row and source < colonne
                             and _cellule_date(ws.cell(row=ligne, column=source))
+                            and (delai_dans_entete or entete_source == "date de facture")
                         ):
                             cellule.value = f"={reference}+30"
                 formules = [c for c in cellules if c.data_type == "f"]

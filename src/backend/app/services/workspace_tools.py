@@ -979,6 +979,7 @@ async def _generate_document(
             SkillExecuteRequest(prompt=title or content[:120], title=title, context={
                 "_ai_provenance": args.get("_ai_provenance"),
                 "_filtres_colonnes": args.get("_filtres_colonnes") is True,
+                "_echeance_30_jours": args.get("_echeance_30_jours") is True,
             }),
             content,
         ))
