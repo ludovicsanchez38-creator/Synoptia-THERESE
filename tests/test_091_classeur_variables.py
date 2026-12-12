@@ -37,8 +37,16 @@ Audit | =WORKDAY("14/12/2026"; 2) + 1 | =WORKDAY("14/12/2026"; 2) + 1 + 3
 Restitution | =WORKDAY("14/12/2026"; 2) + 1 + 3 + 1 | =WORKDAY("14/12/2026"; 2) + 1 + 3 + 1 + 1"""
 
 
+DUREE_DECALEE = """| Phase | Durée (jours ouvrés) | Date de début | Date de fin |
+| --- | --- | --- | --- |
+| Cadrage | 2 | =WORKDAY("2026-12-14"; 0) | =WORKDAY("2026-12-14"; 2; {"6"; "7"}) |
+| Audit | 3 | =WORKDAY("2026-12-14"; 2; {"6"; "7"}) + 1 | =WORKDAY("2026-12-14"; 5; {"6"; "7"}) |
+| Restitution | 1 | =WORKDAY("2026-12-14"; 5; {"6"; "7"}) + 1 | =WORKDAY("2026-12-14"; 6; {"6"; "7"}) |
+| Total | 6 | | |"""
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("proposition", [BRUT, DATES_TEXTE], ids=["variable", "date-texte"])
+@pytest.mark.parametrize("proposition", [BRUT, DATES_TEXTE, DUREE_DECALEE], ids=["variable", "date-texte", "duree"])
 async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch, proposition):
     cartes = []
     retours = []
@@ -138,3 +146,27 @@ def test_redemander_une_vraie_date_de_depart_pour_les_jours_ouvres(valeur):
 def test_conserver_les_dates_non_ambigues_et_les_textes_explicatifs(valeur):
     tableau = f"| Étape | Date |\n|---|---|\n| Audit | {valeur} |"
     assert refus_de_document({"format": "xlsx", "title": "Planning", "content": tableau}) is None
+
+
+@pytest.mark.parametrize(("duree", "debut", "fin"), [
+    (2, '=WORKDAY("2026-12-14",0)', '=WORKDAY("2026-12-14",2)'),
+    (3, "=SERIE.JOUR.OUVRE(DATE(2026;12;14);2)", "=SERIE.JOUR.OUVRE(DATE(2026;12;14);5)"),
+    (1, "=WORKDAY(DATE(2026,12,18),0)", "=WORKDAY(DATE(2026,12,18),1)"),
+])
+def test_la_duree_en_jours_ouvres_compte_le_premier_jour(duree, debut, fin):
+    contenu = f"Début | Fin | Durée (jours ouvrés)\n--- | --- | ---\n{debut} | {fin} | {duree}"
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu})
+    assert refus and "WORKDAY" in refus and "durée" in refus and "moins un" in refus
+
+
+@pytest.mark.parametrize(("libelle", "debut", "fin"), [
+    ("Durée (jours ouvrés)", '=WORKDAY("2026-12-14",0)', '=WORKDAY("2026-12-14",1)'),
+    ("Durée (jours ouvrés)", "=WORKDAY(DATE(2026,12,14),4)", "=WORKDAY(DATE(2026,12,14),5)"),
+    ("Durée (jours ouvrés)", '=WORKDAY("2026-12-14",0)', '=WORKDAY("2026-12-13",2)'),
+    ("Durée (jours ouvrés)", '=WORKDAY("2026-12-13",0)', '=WORKDAY("2026-12-13",2)'),
+    ("Durée (jours ouvrés)", '=WORKDAY("2026-12-14",0)', '=WORKDAY("2026-12-14",2,F2:F8)'),
+    ("Durée (heures)", '=WORKDAY("2026-12-14",0)', '=WORKDAY("2026-12-14",2)'),
+])
+def test_ne_pas_deduire_une_duree_sans_deux_bornes_comparables(libelle, debut, fin):
+    contenu = f"{libelle} | Début | Fin\n--- | --- | ---\n2 | {debut} | {fin}"
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
