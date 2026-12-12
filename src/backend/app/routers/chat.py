@@ -3489,7 +3489,7 @@ _CONSULTATION_PAR_CONNEXION = re.compile(
 _ACTION_PAGE_FICHIERS = re.compile(r"\b(?:crée|écris|enregistre|rédige|sauvegarde)\b", re.IGNORECASE)
 _FICHIER_MARKDOWN_NOMME = re.compile(r"\b[\w-]+\.md\b", re.IGNORECASE)
 _NOTE_DANS_LE_PROJET = re.compile(
-    r"^\s*(?:note|écris|enregistre|sauvegarde|rédige)\s+dans\s+[`«\"]?"
+    r"^\s*(?:note|écris|enregistre|sauvegarde|rédige)\s+(?:cet\s+index\s+)?dans\s+[`«\"]?"
     r"(?P<chemin>(?:[\w-]+/)+[\w.-]+\.md)(?=$|[\s`»\",;:!?]|\.(?:\s|$))",
     re.IGNORECASE,
 )

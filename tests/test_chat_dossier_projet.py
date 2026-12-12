@@ -972,10 +972,13 @@ def test_seules_les_citations_du_lot_lu_sont_controlees():
         "les questions que tu m’as posées et les informations à ne pas inventer.", True, True,
     ),
     ("Écris dans notes/ce-qui-a-marche.md les vérifications faites.", True, True),
+    ("Enregistre cet index dans notes/index.md.", True, True),
+    ("Enregistre cet index dans notes/index.md.", False, False),
+    ("Enregistre cet index dans notes/index.md et crée un dossier Archives.", True, False),
     ("Note dans notes/ce-qui-a-marche.md le point de départ.", False, False),
     ("Crée un dossier Archives puis note dans notes/ce-qui-a-marche.md la méthode.", True, False),
     ("Note dans notes/ce-qui-a-marche.md le résultat et crée un dossier Archives.", True, False),
-], ids=["g37", "ecris", "absent", "dossier-avant", "dossier-apres"])
+], ids=["g37", "ecris", "index", "index-absent", "index-dossier", "absent", "dossier-avant", "dossier-apres"])
 async def test_note_du_projet_sans_creation_superflue(
     client, conversation, racine, fournisseur_fictif, monkeypatch, demande, existe, note_seule,
 ):
@@ -991,7 +994,7 @@ async def test_note_du_projet_sans_creation_superflue(
     )
     from app.services.providers.base import StreamEvent, ToolCall
 
-    relatif = "notes/ce-qui-a-marche.md"
+    relatif = "notes/index.md" if "notes/index.md" in demande else "notes/ce-qui-a-marche.md"
     note = racine / relatif
     if existe:
         note.parent.mkdir()
