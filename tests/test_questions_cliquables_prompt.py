@@ -209,3 +209,28 @@ def test_export_question_eric_avec_faute_dans_intitule():
         bloc([{**question, "autre": "à conserver"}]),
     ):
         assert questions_en_texte(contenu) == contenu
+
+
+def test_export_questions_de_camille_avec_intitue_systematique():
+    from app.services.questions_cliquables import questions_en_texte
+
+    format_ = {"intitue": "Quel format ?", "choix": ["Word", "Excel"]}
+    sujet = {"intitue": "Quel sujet ? (contenu, objectif)"}
+    titre = {"intitue": "Quel titre ?"}
+
+    def bloc(questions, langue="questions", **autres):
+        donnees = json.dumps({"questions": questions, **autres})
+        return "- Source [bilan.md]\n```" + langue + "\n" + donnees + "\n```"
+
+    assert questions_en_texte(bloc([format_, sujet, titre])) == (
+        "- Source [bilan.md]\n\n- Quel format ? (Word, Excel)\n- Quel sujet ? (contenu, objectif)\n- Quel titre ?"
+    )
+    for contenu in (
+        bloc([format_], "json"), bloc([format_, {}]), bloc([format_, {"intitule": "Titre ?"}]),
+        bloc([format_], commentaire="À conserver"), bloc([{**format_, "autre": "À conserver"}]),
+        bloc([{**format_, "choix": ["Word", "Word"]}]), bloc([{**format_, "choix": "Word"}]),
+        bloc([{**format_, "choix": []}]), bloc([{**format_, "choix": ["Word", 2]}]),
+        bloc([{"intitue": "Simple exemple"}]), bloc([{"intitue": 12}]),
+        bloc([format_]).replace('"Excel"]', '"Excel"}]'),
+    ):
+        assert questions_en_texte(contenu) == contenu

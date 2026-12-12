@@ -76,6 +76,12 @@ def questions_en_texte(contenu: str) -> str:
         return contenu
     if not explicite and (not liste or not isinstance(donnees, dict) or len(donnees) != 1):
         return contenu
+    # j-tour-134 : même variante homogène de Camille que dans questionsTherese.ts.
+    intitules_sans_l = (
+        explicite and not accolade_corrigee and isinstance(donnees, dict)
+        and len(donnees) == 1 and len(liste) > 0
+        and all(isinstance(q, dict) and set(q) in ({"intitue"}, {"intitue", "choix"}) for q in liste)
+    )
     # j-parite-020 : même faute de Qwen que dans la carte, sans perdre de choix.
     champ_corrige = (
         explicite and not accolade_corrigee and len(liste) == 1
@@ -88,10 +94,17 @@ def questions_en_texte(contenu: str) -> str:
         liste.pop()
     lignes = []
     for brute in liste:
+        if intitules_sans_l:
+            brute["intitule"] = brute.pop("intitue")
         question = _lire_question(brute)
         if question is None:
             return contenu
         intitule, choix = question
+        if intitules_sans_l:
+            if not re.search(r"\?(?:\s*\([^()\n]+\))?$", intitule):
+                return contenu
+            if "choix" in brute and (not choix or len(choix) != len(brute["choix"])):
+                return contenu
         if (not explicite or champ_corrige) and (
             len(brute) != 2 or not intitule.endswith("?") or not choix or len(choix) != len(brute["choix"])
         ):
