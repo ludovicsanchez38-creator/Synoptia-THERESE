@@ -3458,6 +3458,11 @@ _DESCRIPTION_PAGE_PROJET = (
 )
 _OUVRIR_LA_PAGE = re.compile(r"\b(?:rouvre|ouvre|affiche)(?:-l[ae]| la page| le fichier)\b", re.IGNORECASE)
 _CONNECTEUR_FICHIERS = re.compile(r"\bconnecteur\s+fichiers\b", re.IGNORECASE)
+_CONSULTATION_PAR_CONNEXION = re.compile(
+    r"^\s*(?:(?:retrouve|cherche)\s+(?:le |un )?(?:document|fichier)\b[^.!?\n]+"
+    r"\bavec la connexion choisie\b|avec le connecteur fichiers uniquement,\s*(?:cherche|retrouve)\b)",
+    re.IGNORECASE,
+)
 _ACTION_PAGE_FICHIERS = re.compile(r"\b(?:crée|écris|enregistre|rédige|sauvegarde)\b", re.IGNORECASE)
 _FICHIER_MARKDOWN_NOMME = re.compile(r"\b[\w-]+\.md\b", re.IGNORECASE)
 _NOTE_DANS_LE_PROJET = re.compile(
@@ -4047,6 +4052,30 @@ async def _do_stream_response(
         # Un classeur de suivi n’ouvre pas d’opération dans Clients ou Facturation.
         if not skill_id and demande_de_tableur_de_facturation_seul(detection_source):
             tools = [outil for outil in tools if _nom_d_outil(outil) not in {"create_contact", "create_invoice"}]
+
+        # L’index interne et le dossier du connecteur ne contiennent pas les mêmes fichiers.
+        # Une recherche vide dans l’index arrêtait la consultation demandée au connecteur.
+        if (
+            _perimetre_conv == "global" and not skill_id and _CONSULTATION_PAR_CONNEXION.search(detection_source)
+            and re.search(r"\bne modifie[rz]? (?:rien|aucun)\b", detection_source, re.IGNORECASE)
+            and len(mcp_service.servers) == 1
+        ):
+            prefixe = next(iter(mcp_service.servers)) + "__"
+            racine_connexion = _perimetre_local_du_connecteur(mcp_service, prefixe + "list_allowed_directories")
+            noms_disponibles = {_nom_d_outil(o) for o in tools}
+            if (
+                racine_connexion and {prefixe + "search_files", prefixe + "list_allowed_directories"} <= noms_disponibles
+                and await _dossier_de_travail_autorise(session, racine_connexion)
+            ):
+                lectures = {prefixe + nom for nom in (
+                    "list_allowed_directories", "search_files", "read_text_file", "read_file", "list_directory",
+                )}
+                tools = [outil for outil in tools if _nom_d_outil(outil) in lectures]
+                context.system_prompt += (
+                    "\nLa connexion demandée est Fichiers. Cherche le document par son nom dans le dossier "
+                    "configuré avec le connecteur. La recherche ne donne pas le contenu du document. "
+                    "Attends le résultat de la lecture avant de donner les informations qu’il contient."
+                )
 
     # « Note dans notes/ce-qui-a-marche.md » : si la cible de la page
     # est déjà valide, ne pas proposer la création de son dossier.
