@@ -215,6 +215,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 "le contenu produit n'est pas exploitable (aucun tableau de données)"
             )
 
+        if len(tables) == 1 and not tables[0].get("_json"):
+            _eviter_le_double_total_des_heures(tables[0])
         retablir_missions(tables, params.metadata)
         self._sections_du_meme_onglet(tables)
         wb = Workbook()
@@ -2165,6 +2167,29 @@ def _ligne_de_total(ws: Any, ligne: int) -> bool:
     return isinstance(libelle, str) and bool(
         re.match(r"^(sous[- ]?)?total\b", libelle.strip(), re.IGNORECASE)
     )
+
+
+def _eviter_le_double_total_des_heures(tableau: dict[str, Any]) -> None:
+    """Un suivi isolé peut répéter la somme générale sur chaque tâche."""
+    titres = tableau["headers"]
+    lignes = tableau["rows"]
+    if [str(t).casefold() for t in titres[1:]] != ["durée (heures)", "total (heures)"]:
+        return
+    if len(lignes) < 3 or any(len(ligne) != 3 for ligne in lignes):
+        return
+    somme = f"=SUM(B2:B{len(lignes)})"
+    if (
+        str(lignes[-1][0]).casefold() != "total"
+        or _formule_compacte(lignes[-1][1]) != somme
+        or any(not _est_nombre(ligne[1]) for ligne in lignes[:-1])
+        or any(_formule_compacte(ligne[2]) != somme for ligne in lignes)
+        or any(str(ligne[0]).startswith("=") for ligne in lignes)
+    ):
+        return
+    # La seule somme utile est déjà sous les durées. Aucun autre tableau
+    # ni aucune autre formule ne peut lire la colonne redondante.
+    tableau["headers"] = titres[:2]
+    tableau["rows"] = [ligne[:2] for ligne in lignes]
 
 
 def _relier_la_fin_du_planning(duree: Any, phases: Any) -> None:
