@@ -360,7 +360,7 @@ async def _dossier_de_travail(session: AsyncSession) -> Preference | None:
 _INVENTAIRE_DU_VOLET = re.compile(
     r"(?:(?:(?:dis[- ]moi|indique[- ]moi)\s+)?quels fichiers (?:tu peux lire|sont lisibles) dans"
     r"|(?:présente|montre|liste)(?:[- ]moi)? le contenu de)"
-    r" ce dossier(?: en (?:cinq|5) lignes)?[.?!]?"
+    r" ce dossier(?P<court> en (?:cinq|5) lignes)?[.?!]?"
     r"(?:\s+ne modifie (?:rien|aucun fichier)[.?!]?)?"
     r"(?:\s+indique ce que tu peux lire et ce qui te manque[.?!]?)?",
     re.IGNORECASE,
@@ -369,15 +369,18 @@ _INVENTAIRE_DU_VOLET = re.compile(
 
 async def inventaire_du_volet(session: AsyncSession, message: str, ouvert: str | None) -> str | None:
     """Liste les noms visibles directement dans le dossier déjà autorisé."""
-    if not ouvert or not _INVENTAIRE_DU_VOLET.fullmatch(message.strip()):
+    demande = _INVENTAIRE_DU_VOLET.fullmatch(message.strip())
+    if not ouvert or not demande:
         return None
     choix = await _dossier_de_travail(session)
     if choix is None:
         return "Choisis ce dossier comme dossier de travail dans les réglages pour que je puisse vérifier ses fichiers."
-    return await run_in_threadpool(_lister_fichiers_du_volet, Path(choix.value), Path(ouvert))
+    return await run_in_threadpool(
+        _lister_fichiers_du_volet, Path(choix.value), Path(ouvert), court=bool(demande["court"]),
+    )
 
 
-def _lister_fichiers_du_volet(racine: Path, ouvert: Path) -> str:
+def _lister_fichiers_du_volet(racine: Path, ouvert: Path, *, court: bool = False) -> str:
     try:
         if racine != verifier_dossier(racine) or not ouvert.is_absolute() or not ouvert.is_relative_to(racine):
             return "Le dossier ouvert est hors de ton dossier de travail."
@@ -409,9 +412,17 @@ def _lister_fichiers_du_volet(racine: Path, ouvert: Path) -> str:
     limite = "\nL’inventaire s’arrête aux 200 premières entrées du dossier." if compte > plafond else ""
     if not noms:
         return "Je n’ai vu aucun fichier d’un format lisible dans les entrées parcourues." + limite
-    liste = "\n".join(f"- {nom}" for nom in sorted(noms, key=str.casefold))
+    noms.sort(key=str.casefold)
+    presentation = "Voici les fichiers d’un format lisible dans ce dossier."
+    if court:
+        if len(noms) > 2:
+            presentation = f"J’ai repéré {len(noms)} fichiers d’un format lisible. Voici les deux premiers."
+            noms = noms[:2]
+        presentation += limite.replace("\n", " ")
+        limite = ""
+    liste = "\n".join(f"- {nom}" for nom in noms)
     return (
-        "Voici les fichiers d’un format lisible dans ce dossier. Leur contenu n’a pas été ouvert.\n"
+        f"{presentation} Leur contenu n’a pas été ouvert.\n"
         "Pour une synthèse, tu peux joindre les fichiers à ton message.\n\n"
         f"{liste}{limite}"
     )
