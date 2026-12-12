@@ -1,5 +1,6 @@
 """Présenter les résultats de Fichiers dans le fil, sans les rejouer au modèle."""
 
+import json
 import re
 from typing import Any
 
@@ -76,3 +77,76 @@ def lecture_du_connecteur(outil: str, arguments: dict[str, Any], texte: str) -> 
         contenu = _bloc(texte) if texte else "Aucun texte renvoyé."
         bilan = f"{titre} {cible}\n\n{contenu}\n\nCette lecture n’a créé aucun fichier."
     return f"{bilan} {_SUITE_LECTURE}"
+
+
+_ILLISIBLE = "Je n’ai pas pu présenter le résultat de la consultation. Tu peux réessayer."
+_SANS_REPONSE = "Je n’ai pas pu rédiger la réponse demandée."
+
+
+def _refus_de_lecture(message: str) -> str:
+    """Les explications du moteur peuvent aussi donner des instructions au modèle."""
+    if "non autorisée" in message:
+        return (
+            "La lecture n’est pas autorisée pour ce service d’IA. "
+            "Pour l’autoriser, joins le fichier et choisis « Autoriser et envoyer »."
+        )
+    if "introuvable sur le disque" in message:
+        return "Le fichier est introuvable sur le disque. Vérifie son emplacement dans Fichiers."
+    if "trop volumineux pour être lu ici" in message:
+        return "Le fichier est trop volumineux pour être lu ici. Tu peux joindre un extrait."
+    if "format non pris en charge" in message:
+        return "Je n’ai pas pu lire ce fichier. Vérifie son format, sa taille et son contenu."
+    if "pages : la page" in message or "n'est pas découpé en pages" in message:
+        return "Je n’ai pas pu lire cette page. Indique les mots à retrouver dans le fichier."
+    return (
+        "Je n’ai pas pu consulter ce fichier. Vérifie son nom et, s’il appartient à un projet, "
+        "sélectionne ce projet en haut de la conversation."
+    )
+
+
+def repli_du_fil(outil: str, texte: str) -> str:
+    """Quand le modèle reste muet, ne montrer que les données utiles du dernier outil natif."""
+    if texte.startswith("[Source: fichier]"):
+        if not texte.endswith("[End fichier]"):
+            return _ILLISIBLE
+        texte = texte.removeprefix("[Source: fichier]").removesuffix("[End fichier]")
+    try:
+        resultat = json.loads(texte)
+    except ValueError:
+        return _ILLISIBLE
+    if not isinstance(resultat, dict):
+        return _ILLISIBLE
+    if resultat.get("found") is False:
+        if outil == "search_files" and resultat.get("error"):
+            return "Pour chercher dans les fichiers du projet, sélectionne ce projet en haut de la conversation."
+        return _refus_de_lecture(str(resultat.get("message", "")))
+    if resultat.get("found") is not True:
+        return _ILLISIBLE
+
+    if outil == "search_files":
+        documents = resultat.get("documents")
+        if not isinstance(documents, list):
+            return _ILLISIBLE
+        noms = [
+            _litteral(nom) for document in documents if isinstance(document, dict)
+            and isinstance(nom := document.get("chemin") or document.get("nom"), str) and nom
+        ]
+        if not noms:
+            return _ILLISIBLE
+        total = resultat.get("total")
+        portion = f" ({len(noms)} sur {total})" if isinstance(total, int) and total > len(noms) else ""
+        liste = "\n".join(f"- {nom}" for nom in noms)
+        return (
+            f"{_SANS_REPONSE} Voici les fichiers repérés{portion}.\n\n{liste}\n\n"
+            "Reprends ta demande avec le nom du fichier à lire."
+        )
+
+    chemin = resultat.get("chemin") or resultat.get("nom")
+    contenu = resultat.get("contenu")
+    if not isinstance(chemin, str) or not chemin or not isinstance(contenu, str) or not contenu:
+        return _ILLISIBLE
+    pages = resultat.get("pages")
+    repere = f" (pages {pages})" if isinstance(pages, str) and pages else ""
+    suite = ("Il reste une partie à lire. Tu peux me demander la suite du fichier."
+             if resultat.get("tronque") else "Tu peux reprendre ta demande en précisant le passage utile.")
+    return f"{_SANS_REPONSE} Passage lu dans {_litteral(chemin)}{repere}\n\n{_bloc(contenu)}\n\n{suite}"

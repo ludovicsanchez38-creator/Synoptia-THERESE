@@ -5054,6 +5054,8 @@ def _fallback_from_tool_outcomes(
         if _name == "upsert_memory_card" and not is_error:
             return "Fiche mémoire enregistrée. Tu peux la retrouver dans Mémoire."
         text = (result or "").strip()
+        if _name in {"search_files", "read_file"}:
+            return str(resultats_fichiers.repli_du_fil(_name, text))
         return (
             "Je n'ai pas réussi à rédiger une réponse, mais voici ce que j'ai "
             f"trouvé en consultant tes données :\n\n{text}"
