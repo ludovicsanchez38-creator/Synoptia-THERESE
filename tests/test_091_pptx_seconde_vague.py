@@ -217,3 +217,52 @@ async def test_synthetic_banc_sans_separateurs_le_sous_titre_reste_sur_la_couver
     assert not any(t.startswith(">") for d in prs.slides for f in d.shapes if f.has_text_frame
                    for t in (p.text.strip() for p in f.text_frame.paragraphs))
     assert _aucun_debordement(prs) == []
+
+
+@pytest.mark.asyncio
+async def test_la_ligne_de_sources_de_karim_reste_sur_la_couverture(tmp_path: Path):
+    """j-tour-079. LibreOffice rogne un lien centré quand la ligne déborde."""
+    from pptx.enum.text import PP_ALIGN
+
+    titre = "Choisir en 2026 les aides publiques qui financent la transformation des PME industrielles françaises"
+    libelles = [
+        "Bpifrance et le plan Industrie",
+        "Ministère de l’Économie et France 2030",
+        "ADEME et la décarbonation de l’industrie",
+    ]
+    adresses = [f"https://exemple.fr/sources/financement/{i}/industrie" for i in range(3)]
+    sources = " • ".join(f"[{libelle}]({url})" for libelle, url in zip(libelles, adresses, strict=True))
+    contenu = (
+        f"# {titre}\nPanorama opérationnel et méthode de sélection\n"
+        "PME industrielles • France • Situation des sources consultées au 11 décembre 2026\n"
+        "Partir du projet industriel et vérifier les conditions avant tout chiffrage.\n"
+        f"Sources institutionnelles : {sources}\n\n---\n\n## Préparer son projet\n- Choisir une aide"
+    )
+    _, prs = await _fichier(tmp_path, titre, contenu)
+    assert len(prs.slides) == 2
+    sous_titre = prs.slides[0].shapes[1].text_frame
+    assert sous_titre.paragraphs[0].alignment == PP_ALIGN.CENTER
+    liens = [(r.text, r.hyperlink.address) for p in sous_titre.paragraphs for r in p.runs if r.hyperlink.address]
+    assert liens == list(zip(libelles, adresses, strict=True))
+    assert _aucun_debordement(prs) == []
+    # Les retours entre liens sont explicites, sans couper les noms en deux.
+    lignes = [p for p in sous_titre.paragraphs if any(r.hyperlink.address for r in p.runs)]
+    assert len(lignes) == 2
+    assert all(p.alignment == PP_ALIGN.CENTER for p in lignes)
+    assert all(len(p.text) * p.font.size.pt * 0.55 < 12 * 72 for p in lignes)
+    assert " ".join(p.text for p in lignes) == "Sources institutionnelles : " + " • ".join(libelles)
+
+
+@pytest.mark.asyncio
+async def test_un_lien_court_reste_centre_et_un_libelle_trop_long_reste_entier(tmp_path: Path):
+    from pptx.enum.text import PP_ALIGN
+
+    long = "Présentation de notre méthode " * 5 + "et des résultats"
+    adresse = "https://exemple.fr/" + "dossier/" * 24
+    contenu = f"# Rapport\n[Présentation]({adresse})\n[{long}]({adresse})\n\n---\n\n## Actions\n- Préparer le budget"
+    _, prs = await _fichier(tmp_path, "Rapport", contenu)
+    court, large = prs.slides[0].shapes[1].text_frame.paragraphs
+    assert court.alignment == PP_ALIGN.CENTER
+    assert large.alignment == PP_ALIGN.LEFT
+    assert large.text == long
+    assert court.runs[0].hyperlink.address == large.runs[0].hyperlink.address == adresse

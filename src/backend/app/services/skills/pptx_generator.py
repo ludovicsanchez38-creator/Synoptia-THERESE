@@ -563,6 +563,21 @@ _TAILLES_DU_TITRE_DE_COUVERTURE = ((54, 1), (44, 2), (36, 3), (30, 3), (26, 4))
 _TAILLES_DU_SOUS_TITRE = ((24, 18), (20, 16), (18, 14))
 
 
+def _lignes_de_liens(texte: str, taille: float) -> list[str]:
+    """Couper une liste de liens entre deux libellés, sans compter les adresses."""
+    lignes: list[str] = []
+    largeur = 0
+    for morceau in re.split(r"(?<=\))\s+(?=[•·|]\s+\[)", texte):
+        visible = re.sub(r"\[([^\]\n]+)\]\(https?://[^\s)]+\)", r"\1", morceau)
+        if lignes and (largeur + 1 + len(visible)) * taille * 0.55 <= _LARGEUR_UTILE_PT:
+            lignes[-1] += " " + morceau
+            largeur += 1 + len(visible)
+        else:
+            lignes.append(morceau)
+            largeur = len(visible)
+    return lignes
+
+
 def _mise_en_page_de_couverture(titre: str, sous_titre: str | None) -> dict[str, float]:
     """Seconde vague (Karim, Synthetic, 07/12) : un titre de 64 caractères à
     54 pt passait sur trois lignes et recouvrait le sous-titre, posé à une
@@ -1165,12 +1180,19 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
             cadre.word_wrap = True
             cadre.auto_size = MSO_AUTO_SIZE.NONE
             for rang, ligne in enumerate(sous_titre.split("\n")):
-                paragraphe = cadre.paragraphs[0] if rang == 0 else cadre.add_paragraph()
-                _ecrire_texte_formate(paragraphe, ligne)
-                paragraphe.font.name = "Inter"
-                paragraphe.font.size = Pt(mise["taille_sous_titre"] if rang == 0 else mise["taille_sous_titre_suite"])
-                paragraphe.font.color.rgb = SYNOPTIA_COLORS["muted"]
-                paragraphe.alignment = PP_ALIGN.CENTER
+                taille = mise["taille_sous_titre"] if rang == 0 else mise["taille_sous_titre_suite"]
+                for indice, partie in enumerate(_lignes_de_liens(ligne, taille)):
+                    paragraphe = cadre.add_paragraph() if rang or indice else cadre.paragraphs[0]
+                    _ecrire_texte_formate(paragraphe, partie)
+                    paragraphe.font.name = "Inter"
+                    paragraphe.font.size = Pt(taille)
+                    paragraphe.font.color.rgb = SYNOPTIA_COLORS["muted"]
+                    # LibreOffice décale hors page un lien centré sur plusieurs lignes.
+                    # Quand un seul libellé est trop long, il repart de la marge gauche.
+                    lien_long = _lignes(paragraphe.text, taille, 0.55) > 1 and any(
+                        run.hyperlink.address for run in paragraphe.runs
+                    )
+                    paragraphe.alignment = PP_ALIGN.LEFT if lien_long else PP_ALIGN.CENTER
 
         # 0.91 (personas du 07/12) : plus de diapositive « Merci » ajoutée
         # d'office, elle faussait le nombre annoncé ; la mention reste ici.
