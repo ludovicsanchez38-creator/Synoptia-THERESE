@@ -16,6 +16,51 @@ test.beforeEach(async ({ page, request }) => {
   await authentifierAmorcageNavigateur(page);
 });
 
+test('les boutons de copie et de commande laissent la première ligne lisible au clavier et au survol', async ({ page, request }) => {
+  const titre = 'Rappel de Claire Rossi';
+  const reponse = 'Petite précision avant que je prépare la tâche : nous sommes samedi 12 décembre 2026, donc jeudi 10 décembre est déjà passé. Je pense que tu veux dire jeudi prochain.';
+  const reprise = await request.post(`${BACKEND_URL}/api/chat/cache-migration`, {
+    headers: { 'X-Therese-Token': await lireJetonPriveBackend() },
+    data: { conversations: [{ id: 'rappel-claire', title: titre, messages: [
+      { id: 'rappel-question', role: 'user', content: 'Crée-moi une tâche : rappeler Claire Rossi jeudi 10 décembre avant midi pour la visite.' },
+      { id: 'rappel-reponse', role: 'assistant', content: reponse },
+    ] }] },
+  });
+  expect(reprise.ok()).toBe(true);
+  await page.goto('/');
+  await boutonDesConversations(page).click();
+  await page.getByTestId('prototype-conversation-drawer').getByRole('button', { name: /^Rappel de Claire Rossi/ }).click();
+  const texte = page.getByText(reponse, { exact: true });
+  const bulle = page.getByTestId('chat-message-item').filter({ has: texte });
+  const enregistrer = bulle.getByRole('button', { name: 'Enregistrer comme commande' });
+  const copier = bulle.getByRole('button', { name: 'Copier le message' });
+  await expect(texte).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[800, 600], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    for (const bouton of [enregistrer, copier]) {
+      if (bouton === enregistrer) {
+        await enregistrer.hover();
+      } else {
+        await page.mouse.move(0, 0);
+        await enregistrer.press('Tab');
+        await expect(copier).toBeFocused();
+      }
+      await expect(bouton.locator('..')).toHaveCSS('opacity', '1');
+      // Le bloc du paragraphe peut remplir la bulle. Seules ses lignes de texte comptent.
+      const zone = await bouton.boundingBox();
+      if (!zone) throw new Error('Bouton hors de la conversation');
+      const recouvre = await texte.evaluate((paragraphe, { x, y, width, height }) => {
+        const lignes = document.createRange();
+        lignes.selectNodeContents(paragraphe);
+        return Array.from(lignes.getClientRects()).some(ligne =>
+          ligne.left < x + width && ligne.right > x && ligne.top < y + height && ligne.bottom > y);
+      }, zone);
+      expect(recouvre, `${await bouton.getAttribute('aria-label')} à ${width} px`).toBe(false);
+    }
+  }
+});
+
 for (const [width, height] of [[1440, 900], [800, 600]]) {
   test(`les choix de la commande capturée restent visibles à ${width} × ${height}`, async ({ page, request }, testInfo) => {
     await page.setViewportSize({ width, height });

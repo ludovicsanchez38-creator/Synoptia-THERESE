@@ -154,7 +154,7 @@ function CodeBlock({
   }, [children]);
 
   return (
-    <div className="relative group/code my-3" data-bloc-code>
+    <div className="relative clear-right group/code my-3" data-bloc-code>
       {/* Language badge + Copy button */}
       <div className="absolute top-0 right-0 left-0 flex items-center justify-between px-3 py-1 bg-[#1e1e1e] rounded-t-md border-b border-gray-700">
         <span className="text-xs text-[#B6C7DA] font-mono">{language}</span>
@@ -409,9 +409,9 @@ export const MessageBubble = memo(function MessageBubble({
           minHeight: message.isStreaming ? '56px' : 'auto',
         }}
       >
-        {/* Action buttons (copy + save as shortcut) */}
+        {/* Le texte contourne les boutons, même avant le survol ou le focus. */}
         <div className={cn(
-          'absolute top-2 right-2 flex items-center gap-1 z-10',
+          'relative float-right -mt-1 -mr-2 ml-2 flex items-center gap-1 z-10',
           'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all'
         )}>
           {/* B-1479 : enregistrer la réponse comme commande (assistant uniquement,
@@ -478,7 +478,7 @@ export const MessageBubble = memo(function MessageBubble({
         {/* Markdown content - texte brut pendant le streaming pour éviter les sauts */}
         <div
           ref={contenuReponse}
-          className={cn('prose prose-sm max-w-none text-text', message.gesteLocal && '[overflow-wrap:anywhere]')}
+          className="prose prose-sm max-w-none text-text empty:clear-right [overflow-wrap:anywhere]"
         >
           {message.isStreaming ? (
             <div className="whitespace-pre-wrap break-words leading-relaxed text-text">
