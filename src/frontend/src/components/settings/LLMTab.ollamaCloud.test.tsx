@@ -49,6 +49,9 @@ describe('B-1146 : les modèles Ollama Cloud se disent en ligne', () => {
         onSaveApiKey={vi.fn()}
       />,
     );
+    const service = attendu ? 'Ollama (en ligne)' : 'Ollama (Local)';
+    expect(screen.getByRole('button', { pressed: true, name: /Ollama/ })).toHaveTextContent(service);
+    expect(screen.getByRole('heading', { name: service, level: 3 })).toBeVisible();
     const conseil = screen.queryByText(/Pour autoriser l’envoi de tes messages à/);
     if (!attendu) {
       expect(conseil).toBeNull();

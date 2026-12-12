@@ -206,11 +206,14 @@ export function LLMTab({
   const trajet = selectedProvider === 'ollama' && ollamaStatus
     ? trajetOllama(ollamaStatus.base_url, selectedModel)
     : null;
+  const nomDuService = trajet?.destination && ollamaStatus?.available
+    ? 'Ollama (en ligne)'
+    : currentProviderConfig?.name ?? selectedProvider;
   const destination = selectedProvider === 'ollama'
     ? (trajet?.destination ? FOURNISSEUR_OLLAMA_CLOUD : null)
     : selectedProvider;
   const serviceConfigure = serviceDisponible && selectedModel ? {
-    nom: trajet?.destination ?? currentProviderConfig?.name ?? selectedProvider,
+    nom: trajet?.destination ?? nomDuService,
     modele: availableModels.find((modele) => modele.id === selectedModel)?.name ?? selectedModel,
   } : undefined;
   const accordAuPremierMessage = serviceConfigure && destination && !hasCloudConsent('llm', destination);
@@ -321,7 +324,7 @@ export function LLMTab({
                     : 'border-border hover:bg-surface-2'
                 } ${indisponible ? 'opacity-50 cursor-not-allowed' : ''}`}
               >
-                <span className="min-w-0 font-semibold text-text">{provider.name}</span>
+                <span className="min-w-0 font-semibold text-text">{courant ? nomDuService : provider.name}</span>
                 {/* Les pilules vivent dans un conteneur : posées en enfants
                     directs de la grille, la deuxième retomberait en colonne 1
                     d'une nouvelle rangée, et la carte perdrait sa forme. */}
@@ -370,7 +373,7 @@ export function LLMTab({
         <CarteTete
           niveau="h3"
           idTitre="settings-service-title"
-          titre={currentProviderConfig?.name ?? selectedProvider}
+          titre={nomDuService}
           meta={
             needsApiKey
               ? (hasApiKey
