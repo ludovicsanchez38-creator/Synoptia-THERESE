@@ -30,7 +30,8 @@ export function VoiceLocalSection() {
   const [model, setModel] = useState<string | null>(null);
   const [useLocal, setUseLocal] = useState<boolean>(isVoiceLocalPreferred());
   const [error, setError] = useState<string | null>(null);
-  const pollRef = useRef<number | null>(null);
+  const lecture = useRef(0);
+  const derniereReponse = useRef(0);
 
   // BUG-129 : préférence tri-état. Si elle n'a jamais été posée alors que la
   // voix locale est PRÊTE (modèles installés avant l'existence de la
@@ -44,37 +45,34 @@ export function VoiceLocalSection() {
   }, []);
 
   const refresh = useCallback(async () => {
+    // Une lecture peut durer plus qu’un intervalle. Seule une réponse
+    // déjà reçue rend la précédente caduque, pas le départ du sondage.
+    const numero = ++lecture.current;
     try {
       const s = await getVoiceLocalStatus();
+      if (numero < derniereReponse.current) return;
+      derniereReponse.current = numero;
       setStatus(s);
       setLoadError(null);
       reconcilePreference(s);
-      // Continuer le polling tant que le téléchargement tourne
-      if (s.setup.state === 'running' && pollRef.current === null) {
-        pollRef.current = window.setInterval(async () => {
-          const next = await getVoiceLocalStatus().catch(() => null);
-          if (next) {
-            setStatus(next);
-            reconcilePreference(next);
-            if (next.setup.state !== 'running' && pollRef.current !== null) {
-              window.clearInterval(pollRef.current);
-              pollRef.current = null;
-            }
-          }
-        }, 2000);
-      }
     } catch (err) {
+      if (numero < derniereReponse.current) return;
+      derniereReponse.current = numero;
       console.error('Statut voix locale indisponible:', err);
       setLoadError('Statut de la voix locale illisible : le serveur n’a pas répondu.');
     }
   }, [reconcilePreference]);
 
   useEffect(() => {
-    refresh();
-    return () => {
-      if (pollRef.current !== null) window.clearInterval(pollRef.current);
-    };
+    void refresh();
+    return () => { derniereReponse.current = ++lecture.current; };
   }, [refresh]);
+
+  useEffect(() => {
+    if (status?.setup.state !== 'running') return;
+    const suivi = window.setInterval(() => void refresh(), 2000);
+    return () => window.clearInterval(suivi);
+  }, [status?.setup.state, refresh]);
 
   async function handleActivate() {
     if (!status) return;
