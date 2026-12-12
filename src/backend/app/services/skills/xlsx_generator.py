@@ -2003,7 +2003,8 @@ def correction_de_tableau(contenu: str) -> str | None:
             valeur, _ = _valeur_de_cellule(cellule)
             if not isinstance(valeur, str) or not valeur.startswith("="):
                 continue
-            if conseil := correction_de_formule(valeur):
+            conseil: str | None = correction_de_formule(valeur)
+            if conseil:
                 if re.search(r"\b(?:WORKDAY|SERIE\.JOUR\.OUVRE)(?:\.INTL)?\s*\(", valeur, re.IGNORECASE):
                     conseil += (
                         ". Pour WORKDAY, indique les jours fériés uniquement s’ils sont fournis. "
