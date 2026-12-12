@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useStatusStore } from '../../stores/statusStore';
 import { MessageBubble } from './MessageBubble';
@@ -27,10 +27,27 @@ it.each([
   ]));
   expect(bouton).toHaveFocus();
   expect(screen.queryByText('Copié')).not.toBeInTheDocument();
+  useStatusStore.getState().addNotification({ type: 'info', title: 'Document enregistré', duration: 0 });
   fireEvent.click(bouton);
   await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
   expect(writeText).toHaveBeenNthCalledWith(1, attendu);
   expect(writeText).toHaveBeenNthCalledWith(2, attendu);
   expect(useStatusStore.getState().notifications).toHaveLength(1);
+  expect(useStatusStore.getState().notifications[0].title).toBe('Document enregistré');
   if (nom === 'Copier') expect(await screen.findByText('Copié')).toBeVisible();
+});
+
+it('ignore le refus tardif de la première tentative quand la seconde a réussi', async () => {
+  let refuser!: (raison: Error) => void;
+  const attente = new Promise<void>((_, rejet) => { refuser = rejet; });
+  const writeText = vi.fn().mockReturnValueOnce(attente).mockResolvedValueOnce(undefined);
+  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+  render(<MessageBubble message={{ id: 'm', role: 'assistant', content: contenu, timestamp: new Date() }} />);
+  const bouton = screen.getByRole('button', { name: 'Copier' });
+  fireEvent.click(bouton);
+  fireEvent.click(bouton);
+  expect(await screen.findByText('Copié')).toBeVisible();
+  await act(async () => refuser(new Error('Refus tardif')));
+  expect(screen.getByText('Copié')).toBeVisible();
+  expect(useStatusStore.getState().notifications).toHaveLength(0);
 });

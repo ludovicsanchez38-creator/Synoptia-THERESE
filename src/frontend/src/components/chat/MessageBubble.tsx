@@ -141,21 +141,35 @@ function encadrerDestinationsAEspaces(texte: string): string {
 function useCopie(ecrire: () => Promise<void>) {
   const [copied, setCopied] = useState(false);
   const delai = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const erreur = useRef<string | null>(null);
+  const dernierEssai = useRef(0);
   useEffect(() => () => clearTimeout(delai.current), []);
 
+  function retirerErreur() {
+    if (erreur.current) {
+      useStatusStore.getState().dismissNotification(erreur.current);
+      erreur.current = null;
+    }
+  }
+
   async function copier() {
+    const essai = ++dernierEssai.current;
     clearTimeout(delai.current);
     setCopied(false);
     try {
       await ecrire();
     } catch {
-      useStatusStore.getState().addNotification({
+      if (essai !== dernierEssai.current) return;
+      retirerErreur();
+      erreur.current = useStatusStore.getState().addNotification({
         type: 'error',
         title: 'Copie impossible',
         message: 'Le presse-papiers est indisponible. Réessaie ou sélectionne le texte pour le copier manuellement.',
       });
       return;
     }
+    if (essai !== dernierEssai.current) return;
+    retirerErreur();
     setCopied(true);
     delai.current = setTimeout(() => setCopied(false), 2000);
   }
