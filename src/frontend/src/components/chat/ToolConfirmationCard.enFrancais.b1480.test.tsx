@@ -40,6 +40,29 @@ describe('B-1480 : les actions natives se confirment en français', () => {
     expect(screen.queryByText(/create_project|web_search/)).toBeNull();
   });
 
+  it.each(['/Formation/Mon premier projet', '/Formation/' + 'sous-dossier/'.repeat(20) + 'Mon premier projet'])(
+    'j-parite-058, distingue la liste du dossier de la promesse d’enregistrer une page (%s)',
+    chemin => {
+      useToolConfirmationStore.getState().add({
+        confirmation_id: 'liste', conversationId: 'fil-test', tool_name: 'atelier__list_directory',
+        arguments: { path: chemin },
+      });
+      render(<ToolConfirmationCard />);
+      const titre = screen.getByText('Lister le contenu du dossier');
+      const limite = screen.getByText('Cet accord ne crée aucun fichier.');
+      expect(titre).toBeVisible();
+      expect(limite).toBeVisible();
+      expect(screen.getByText('atelier__list_directory')).toBeVisible();
+      expect(screen.getByText(chemin)).toBeVisible();
+      const confirmation = screen.getByRole('button', { name: 'Confirmer' });
+      expect(confirmation).toHaveAccessibleDescription(/Lister le contenu du dossier.*ne crée aucun fichier/);
+      expect(confirmation).toHaveAccessibleDescription(expect.stringContaining(chemin));
+      for (const bouton of [confirmation, screen.getByRole('button', { name: 'Annuler' })]) {
+        expect(limite.compareDocumentPosition(bouton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+    },
+  );
+
   it('montre le fichier visé et le risque de remplacement avant les choix du connecteur', () => {
     const chemin = '/Formation/mon-agent/essai.txt';
     useToolConfirmationStore.getState().add({
