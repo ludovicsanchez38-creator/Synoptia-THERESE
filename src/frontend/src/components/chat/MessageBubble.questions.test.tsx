@@ -218,8 +218,11 @@ it('préserve le texte à copier avant les deux questions de Jeanne sur le fichi
   window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, ecouteur);
   render(<MessageBubble message={messageAssistant(contenu)} />);
   const envoyer = await screen.findByRole('button', { name: 'Envoyer les réponses' });
-  expect(screen.getByText('Copier', { exact: true })).toBeVisible();
-  expect(screen.getByText(/Comparer chaque ligne à sa source/)).toBeVisible();
+  // La bulle est montée avant que son animation ne la rende visible.
+  await waitFor(() => {
+    expect(screen.getByText('Copier', { exact: true })).toBeVisible();
+    expect(screen.getByText(/Comparer chaque ligne à sa source/)).toBeVisible();
+  });
   expect(screen.getByRole('button', { name: 'Oui, il est bon' })).toBeEnabled();
   expect(envoyer).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Je veux le modifier' }));
