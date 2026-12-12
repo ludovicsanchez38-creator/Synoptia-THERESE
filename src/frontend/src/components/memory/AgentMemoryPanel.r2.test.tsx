@@ -67,9 +67,11 @@ it('corrige avec la version lue puis exige une confirmation pour effacer', async
   fireEvent.click(await screen.findByRole('button', { name: 'Acompte décidé' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Modifier' }));
   fireEvent.change(screen.getByLabelText('Contenu'), { target: { value: 'Demande 40 %.' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' })); });
   await waitFor(() => expect(api.patchMemoryCard).toHaveBeenCalledWith('c', expect.objectContaining({ version: 1, content: 'Demande 40 %.' })));
-  fireEvent.click(screen.getByRole('button', { name: 'Effacer' }));
+  const effacer = screen.getByRole('button', { name: 'Effacer' });
+  expect(effacer).toBeEnabled();
+  fireEvent.click(effacer);
   expect(api.deleteMemoryCard).not.toHaveBeenCalled();
   expect(screen.getByRole('alertdialog')).toHaveTextContent('Effacer cette fiche ?');
   fireEvent.click(screen.getByRole('button', { name: 'Effacer définitivement' }));
