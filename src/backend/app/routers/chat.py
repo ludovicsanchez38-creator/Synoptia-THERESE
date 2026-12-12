@@ -35,7 +35,13 @@ from app.models.schemas import (
     MessageResponse,
     StreamChunk,
 )
-from app.services import dossier_projet, dossiers_du_chat, mcp_odoo, project_sync_service
+from app.services import (
+    dossier_projet,
+    dossiers_du_chat,
+    mcp_odoo,
+    project_sync_service,
+    resultats_fichiers,
+)
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -3297,7 +3303,8 @@ def _dossier_du_connecteur_fichiers(service: Any, nom_outil: str) -> str | None:
 
 
 def _phrase_du_connecteur_fichiers(
-    nom_outil: str, arguments: dict[str, Any], dossier: str, *, reussi: bool, erreur: str | None,
+    nom_outil: str, arguments: dict[str, Any], dossier: str, *,
+    reussi: bool, erreur: str | None, resultat: Any = None,
 ) -> str | None:
     """Point 17 quinquies (0.91) : le 06/12, la bulle affichait « Allowed
     directories: /Users/synoptia/Documents » après le oui. Les sorties du
@@ -3309,6 +3316,8 @@ def _phrase_du_connecteur_fichiers(
             return (f"Je n’ai pas accès à ce dossier : le connecteur Fichiers ne peut lire et écrire "
                     f"que dans {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}")
         return None
+    if outil == "search_files":
+        return resultats_fichiers.recherche_du_connecteur(arguments, _texte_du_resultat_mcp(resultat))
     if outil == "list_allowed_directories":
         return f"Le connecteur Fichiers n’a accès qu’à ce dossier : {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}"
     chemin = arguments.get("path")
@@ -7226,7 +7235,7 @@ async def _executer_action_confirmee(
             mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
         dossier_fichiers = _dossier_du_connecteur_fichiers(mcp_service, tool_name)
         phrase_fichiers = _phrase_du_connecteur_fichiers(
-            tool_name, arguments, dossier_fichiers,
+            tool_name, arguments, dossier_fichiers, resultat=getattr(mcp_result, "result", None),
             reussi=bool(mcp_result.success), erreur=getattr(mcp_result, "error", None),
         ) if dossier_fichiers else None
         odoo = mcp_odoo.est_outil_odoo(mcp_service, tool_name)

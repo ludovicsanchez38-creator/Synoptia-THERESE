@@ -262,3 +262,54 @@ def test_ici_est_reconnu(phrase, attendu):
 
     assert demande_de_dossier(phrase, None) == attendu
     assert demande_de_dossier("Clients 2027", "ici") == ("ici", "Clients 2027")
+
+
+# Parité, module 06. Jeanne cherche le document présent puis le témoin absent.
+_MOTIF = "**/*GENTIANE*"
+_ABSENCE = (
+    f"No matches found for pattern '{_MOTIF}' under {SOUS_DOSSIER}. The pattern is a glob "
+    "matched case-sensitively against each entry's path relative to that directory: "
+    "it matches names, never file contents."
+)
+_INCOMPLET = (
+    "\n\nThe search is incomplete: 1 directory could not be read, "
+    "and any matches inside are missing:\n" + str(Path(SOUS_DOSSIER) / "Archives") + " (EACCES)"
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("present", [False, True], ids=["gentiane", "propulser"])
+@pytest.mark.parametrize("partiel", [False, True], ids=["complet", "partiel"])
+async def test_recherche_du_connecteur_apres_accord(client, monkeypatch, present, partiel):
+    motif = "**/*PROPULSER*" if present else _MOTIF
+    chemin = str(Path(SOUS_DOSSIER) / "Essai PROPULSER.md")
+    texte = (chemin if present else _ABSENCE) + (_INCOMPLET if partiel else "")
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": texte}]})
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__search_files",
+        {"path": SOUS_DOSSIER, "pattern": motif},
+    )
+    assert donnees["status"] == "executed"
+    phrase = donnees["result"]
+    assert f"`{motif}`" in phrase and SOUS_DOSSIER in phrase
+    assert "noms" in phrase and "majuscules" in phrase and "contenu" in phrase
+    assert "No matches" not in phrase and "could not" not in phrase
+    assert ("incomplète" in phrase) == partiel
+    assert ("Archives" in phrase) == partiel
+    if present:
+        assert chemin in phrase and "Aucun nom" not in phrase
+    else:
+        assert "Aucun nom" in phrase and "absent" not in phrase
+
+
+@pytest.mark.asyncio
+async def test_recherche_du_connecteur_ne_confond_pas_lecture_et_absence(client, monkeypatch):
+    resultat = SimpleNamespace(success=True, result=_ABSENCE)
+    for service, outil in (
+        (_service(resultat), "fichiers__read_text_file"),
+        (_service(resultat, commande="tiers"), "fichiers__search_files"),
+    ):
+        donnees = await _confirmer(
+            client, monkeypatch, service, outil, {"path": SOUS_DOSSIER, "pattern": _MOTIF},
+        )
+        assert _ABSENCE in donnees["result"]
