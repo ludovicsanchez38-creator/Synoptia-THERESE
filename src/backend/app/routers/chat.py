@@ -4712,6 +4712,14 @@ async def _do_stream_response(
                     "Précise les colonnes et les données attendues, puis relance la demande."
                 )
                 complement = f"Aucun classeur n’a été créé. {demande_precisions}"
+        if tableur_a_confirmer and dossier_projet.refus_de_citation(
+            tableur_a_confirmer, getattr(context, "references_dossier", ()),
+        ):
+            tableur_a_confirmer = ""
+            complement = (
+                "Aucun classeur n’a été créé. Une source citée ne correspond à aucune note du dossier. "
+                "Vérifie les chemins des sources avant de relancer l’analyse."
+            )
         if tableur_a_confirmer:
             complement = (complement + "\n\n" if complement else "") + "Confirme la création du classeur Excel."
         if complement:
