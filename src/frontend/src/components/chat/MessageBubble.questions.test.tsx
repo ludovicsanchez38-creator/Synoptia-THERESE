@@ -82,3 +82,32 @@ it('copie sans interprétation le JSON fourni par l’utilisateur avec ses sourc
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: /copier/i })); });
   expect(writeText).toHaveBeenCalledWith(exemple);
 });
+
+it('attend la réponse dans le fil avant d’annoncer son envoi et rend les choix si elle est retirée', () => {
+  window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, ecouteur);
+  render(<MessageBubble message={messageAssistant(BLOC)} />);
+  const choix = screen.getByRole('button', { name: 'Excel' });
+  fireEvent.click(choix);
+  expect(ecouteur).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('Réponses envoyées')).toBeNull();
+  expect(choix).toBeEnabled();
+
+  let id = '';
+  act(() => { id = useChatStore.getState().addMessage({ role: 'user', content: 'Excel' }); });
+  expect(screen.getByText('Réponses envoyées')).toBeInTheDocument();
+  expect(choix).toBeDisabled();
+  act(() => useChatStore.getState().removeMessage(id));
+  expect(screen.queryByText('Réponses envoyées')).toBeNull();
+  expect(choix).toBeEnabled();
+});
+
+it('ne confond pas la réponse de la carte et un autre message envoyé à sa place', () => {
+  window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, ecouteur);
+  render(<MessageBubble message={messageAssistant(BLOC)} />);
+  const choix = screen.getByRole('button', { name: 'Excel' });
+  fireEvent.click(choix);
+  act(() => { useChatStore.getState().addMessage({ role: 'user', content: 'Finalement, un PDF.' }); });
+  expect(choix).toBeDisabled();
+  expect(screen.queryByText('Réponses envoyées')).toBeNull();
+  expect(screen.getByText(/La conversation a continué/)).toBeInTheDocument();
+});

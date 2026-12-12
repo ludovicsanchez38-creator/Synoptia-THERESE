@@ -350,13 +350,13 @@ export const MessageBubble = memo(function MessageBubble({
   // ensuite (reprise après une carte confirmée) figeait aussi la carte, et
   // « Envoyer les réponses » restait grisé sans explication alors que les
   // questions attendaient toujours leur réponse.
-  const questionsDepassees = useChatStore((s) => {
-    if (!questionsCarte) return false;
+  const reponseDuFil = useChatStore((s) => {
+    if (!questionsCarte) return null;
     const messages = s.conversations.find((c) => c.id === s.currentConversationId)?.messages ?? [];
     const position = messages.findIndex((m) => m.id === message.id);
-    return position >= 0 && messages.slice(position + 1).some((m) => m.role === 'user');
+    if (position < 0) return null;
+    return messages.slice(position + 1).find((m) => m.role === 'user')?.content ?? null;
   });
-
 
   const sourceId = useAgentMemoryStore(s => s.sourceMessageId);
   const sourceRef = useRef<HTMLDivElement>(null);
@@ -659,7 +659,7 @@ export const MessageBubble = memo(function MessageBubble({
           <CarteQuestions
             questions={questionsCarte.questions}
             onRepondre={repondreAuxQuestions}
-            desactivee={questionsDepassees}
+            reponseDuFil={reponseDuFil}
           />
         )}
         {message.role === 'assistant' && !message.isStreaming && displayContent.trim() && (
