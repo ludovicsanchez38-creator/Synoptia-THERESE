@@ -206,3 +206,30 @@ it('laisse Jeanne demander une modification du plan sans envoyer d’accord à s
     'Approuvez-vous ce plan ? Je veux modifier le plan\n' + precision + ' : Ajouter le statut Reporté.',
   );
 });
+
+it('préserve le texte à copier avant les deux questions de Jeanne sur le fichier du projet (j-parite-048)', async () => {
+  const contenu = '```markdown\n# CLAUDE.md\n\n## Vérification\nComparer chaque ligne à sa source.\n```\n\n'
+    + '```questions\n' + JSON.stringify({
+      questions: [
+        { intitute: 'Approuvez-vous ce CLAUDE.md ?', choix: ['Oui, il est bon', 'Je veux le modifier'] },
+        { intitute: 'Si vous le modifiez, précisez quoi.' },
+      ],
+    }) + '\n```';
+  window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, ecouteur);
+  render(<MessageBubble message={messageAssistant(contenu)} />);
+  const envoyer = await screen.findByRole('button', { name: 'Envoyer les réponses' });
+  expect(screen.getByText('Copier', { exact: true })).toBeVisible();
+  expect(screen.getByText(/Comparer chaque ligne à sa source/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Oui, il est bon' })).toBeEnabled();
+  expect(envoyer).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Je veux le modifier' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Si vous le modifiez, précisez quoi.' }), {
+    target: { value: 'Préciser que la copie reste locale.' },
+  });
+  expect(ecouteur).not.toHaveBeenCalled();
+  fireEvent.click(envoyer);
+  expect(ecouteur).toHaveBeenCalledTimes(1);
+  expect((ecouteur.mock.calls[0][0] as CustomEvent<string>).detail).toBe(
+    'Approuvez-vous ce CLAUDE.md ? Je veux le modifier\nSi vous le modifiez, précisez quoi. : Préciser que la copie reste locale.',
+  );
+});

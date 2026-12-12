@@ -110,7 +110,7 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
   const avecPrecision = liste.length === 2 && !Array.isArray(donnees)
     && Object.keys(donnees as object).length === 1
     && suite && typeof suite === 'object' && Object.keys(suite).length === 1
-    && typeof suite.intitute === 'string' && /^Si .+, précisez\.$/iu.test(suite.intitute.trim());
+    && typeof suite.intitute === 'string' && /^Si .+, précisez(?: quoi)?\.$/iu.test(suite.intitute.trim());
   const champCorrige = explicite && !accoladeCorrigee && (liste.length === 1 || avecPrecision)
     && principale && typeof principale === 'object' && Object.keys(principale).length === 2
     && 'intitute' in principale && 'choix' in principale;
