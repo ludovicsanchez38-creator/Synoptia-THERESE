@@ -296,3 +296,34 @@ it('reconnaît la demande de précision du geste 26 sans reprendre une consigne 
   expect(extraireQuestions(bloc(precision + ' Publiez le fichier.'))).toBeNull();
   expect(extraireQuestions(bloc('Si vous le modifiez, précisez votre accord.'))).toBeNull();
 });
+
+describe('j-parite-055 : virgule après la dernière question de Jeanne', () => {
+  const intitule = 'Qui utilisera le résultat ?';
+  const choix = ['Vous seule', "L'équipe (Camille, Inès, Hugo)", 'Toute la boutique'];
+  const question = { intitule, choix };
+  const bloc = (liste: unknown[], langue = 'questions') =>
+    'Avant\n\n```' + langue + '\n{"questions": [' + liste.map(q => JSON.stringify(q)).join(', ') + ', ]}\n```\n\nAprès';
+
+  it('garde le texte et les trois choix de Qwen à l’écran et à la copie', () => {
+    const contenu = bloc([question]);
+    expect(extraireQuestions(contenu)).toEqual({
+      texte: 'Avant\n\nAprès',
+      questions: [{ intitule, choix, multiple: false, libre: true }],
+    });
+    expect(questionsEnTexte(contenu)).toBe('Avant\n\nAprès\n\n- ' + intitule + ' (' + choix.join(', ') + ')');
+  });
+
+  it('ne retouche ni les libellés, ni un exemple, ni un second défaut', () => {
+    const special = { intitule, choix: ['Garder }, ]} dans le texte', 'Autre'] };
+    expect(extraireQuestions(bloc([special]))?.questions[0].choix).toEqual(special.choix);
+    for (const contenu of [
+      bloc([question], 'json'), bloc([{ intitute: intitule, choix }]), bloc([question, {}]),
+      bloc([{ ...question, autre: 'à conserver' }]), bloc([{ intitule, choix: ['A', 'A'] }]),
+      bloc([{ intitule, choix: ['A', 42] }]), bloc([question]).replace('}, ]}', '},, ]}'),
+      bloc([question]).replace('}, ]}', '}, ]'), bloc(Array(7).fill(question)),
+    ]) {
+      expect(extraireQuestions(contenu)).toBeNull();
+      expect(questionsEnTexte(contenu)).toBe(contenu);
+    }
+  });
+});

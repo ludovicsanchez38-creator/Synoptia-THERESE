@@ -234,3 +234,26 @@ def test_export_questions_de_camille_avec_intitue_systematique():
         bloc([format_]).replace('"Excel"]', '"Excel"}]'),
     ):
         assert questions_en_texte(contenu) == contenu
+
+
+def test_export_question_jeanne_avec_virgule_finale():
+    from app.services.questions_cliquables import questions_en_texte
+
+    intitule = "Qui utilisera le résultat ?"
+    choix = ["Vous seule", "L'équipe (Camille, Inès, Hugo)", "Toute la boutique"]
+    question = {"intitule": intitule, "choix": choix}
+
+    def bloc(liste, langue="questions"):
+        corps = ", ".join(json.dumps(q, ensure_ascii=False) for q in liste)
+        return 'Avant\n\n```' + langue + '\n{"questions": [' + corps + ', ]}\n```\n\nAprès'
+
+    assert questions_en_texte(bloc([question])) == f"Avant\n\nAprès\n\n- {intitule} ({', '.join(choix)})"
+    special = {"intitule": intitule, "choix": ["Garder }, ]} dans le texte", "Autre"]}
+    assert "Garder }, ]} dans le texte, Autre" in questions_en_texte(bloc([special]))
+    for contenu in (
+        bloc([question], "json"), bloc([{"intitute": intitule, "choix": choix}]), bloc([question, {}]),
+        bloc([{**question, "autre": "à conserver"}]), bloc([{"intitule": intitule, "choix": ["A", "A"]}]),
+        bloc([{"intitule": intitule, "choix": ["A", 42]}]), bloc([question]).replace("}, ]}", "},, ]}"),
+        bloc([question]).replace("}, ]}", "}, ]"), bloc([question] * 7),
+    ):
+        assert questions_en_texte(contenu) == contenu

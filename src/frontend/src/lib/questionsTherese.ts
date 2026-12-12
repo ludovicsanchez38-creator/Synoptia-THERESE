@@ -78,16 +78,19 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
   if (!explicite && (contenu.indexOf('```') !== trouve.index + 1
     || !FIN_BILAN.test(contenu.slice(0, trouve.index).trimEnd()))) return null;
   let donnees: unknown;
-  let accoladeCorrigee = false;
+  let correction: 'virgule' | 'accolade' | null = null;
   try {
     donnees = JSON.parse(trouve[1]);
   } catch {
     if (!explicite) return null;
-    const corrige = trouve[1].replace(ACCOLADE_EN_TROP, '$1');
+    // j-parite-055 : Qwen laisse une virgule après la dernière question.
+    // Ne toucher qu'à la fermeture du bloc, jamais au texte d'un choix.
+    const sansVirgule = trouve[1].replace(/\}\s*,(?=\s*\]\s*\}\s*$)/u, '}');
+    correction = sansVirgule !== trouve[1] ? 'virgule' : 'accolade';
+    const corrige = correction === 'virgule' ? sansVirgule : trouve[1].replace(ACCOLADE_EN_TROP, '$1');
     if (corrige === trouve[1]) return null;
     try {
       donnees = JSON.parse(corrige);
-      accoladeCorrigee = true;
     } catch {
       return null;
     }
@@ -96,10 +99,11 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
     ? donnees
     : (donnees && typeof donnees === 'object' ? (donnees as { questions?: unknown }).questions : null);
   if (!Array.isArray(liste) || liste.length > MAX_QUESTIONS) return null;
-  if (!explicite && (!liste.length || Array.isArray(donnees) || Object.keys(donnees as object).length !== 1)) return null;
+  const lectureStricte = !explicite || correction === 'virgule';
+  if (lectureStricte && (!liste.length || Array.isArray(donnees) || Object.keys(donnees as object).length !== 1)) return null;
   // j-tour-134 : Qwen a nommé tous les champs « intitue » chez Camille.
   // N'accepter que cette variante homogène, sans autre correction ni perte.
-  const intituesSansL = explicite && !accoladeCorrigee && !Array.isArray(donnees)
+  const intituesSansL = explicite && !correction && !Array.isArray(donnees)
     && Object.keys(donnees as object).length === 1 && liste.length > 0
     && liste.every(q => q && typeof q === 'object' && 'intitue' in q
       && Object.keys(q).every(cle => cle === 'intitue' || cle === 'choix'));
@@ -111,7 +115,7 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
     && Object.keys(donnees as object).length === 1
     && suite && typeof suite === 'object' && Object.keys(suite).length === 1
     && typeof suite.intitute === 'string' && /^Si .+, précisez(?: quoi)?\.$/iu.test(suite.intitute.trim());
-  const champCorrige = explicite && !accoladeCorrigee && (liste.length === 1 || avecPrecision)
+  const champCorrige = explicite && !correction && (liste.length === 1 || avecPrecision)
     && principale && typeof principale === 'object' && Object.keys(principale).length === 2
     && 'intitute' in principale && 'choix' in principale;
   if (champCorrige) {
@@ -121,7 +125,7 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
   // j-parite-003 : Qwen ajoute parfois un objet vide après les questions.
   // Une seule reprise, uniquement dans un bloc questions explicite.
   const fin = liste.at(-1);
-  if (explicite && !accoladeCorrigee && liste.length > 1 && fin && typeof fin === 'object'
+  if (explicite && !correction && liste.length > 1 && fin && typeof fin === 'object'
     && !Array.isArray(fin) && Object.keys(fin).length === 0) {
     liste.pop();
   }
@@ -134,8 +138,8 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
       if (!/\?(?:\s*\([^()\n]+\))?$/.test(q.intitule)) return null;
       if ('choix' in brute && (!q.choix.length || q.choix.length !== brute.choix.length)) return null;
     }
-    // Pour du JSON ordinaire ou un champ corrigé, ne perdre aucune donnée.
-    if ((!explicite || (champCorrige && brute === liste[0])) && (Object.keys(brute).length !== 2 || !q.intitule.endsWith('?')
+    // Pour du JSON ordinaire ou une virgule ou un champ corrigés, ne perdre aucune donnée.
+    if ((lectureStricte || (champCorrige && brute === liste[0])) && (Object.keys(brute).length !== 2 || !q.intitule.endsWith('?')
       || !q.choix.length || q.choix.length !== brute.choix.length)) return null;
     questions.push(q);
   }
