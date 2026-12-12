@@ -141,4 +141,19 @@ describe('j-mac-008, accord pour les messages', () => {
     profil('gemini', true);
     expect(screen.queryByText(/Autoriser et envoyer/)).toBeNull();
   });
+
+  it.each(['gemini', 'grok', 'openrouter'] as const)(
+    'distingue la clé de l’accord sur le bouton actif de %s',
+    fournisseur => {
+      profil(fournisseur, false);
+      const bouton = screen.getByRole('button', { name: new RegExp('^' + fournisseur, 'i'), pressed: true });
+      expect(bouton).toHaveAccessibleName(/Clé enregistrée.*Accord demandé au premier message/);
+      expect(screen.getAllByText('Accord demandé au premier message.')).toHaveLength(1);
+    },
+  );
+
+  it('ne promet pas de confirmation pour le service déjà autorisé', () => {
+    profil('gemini', true);
+    expect(screen.queryByText('Accord demandé au premier message.')).toBeNull();
+  });
 });

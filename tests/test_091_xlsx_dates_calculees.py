@@ -191,6 +191,37 @@ async def test_des_jours_avant_echeance_restent_un_nombre(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("support", ["carte", "fichier"])
+@pytest.mark.parametrize(("delai", "formule"), [
+    ("+30 jours", "=B{ligne}+30"),
+    ("+ 30 jours", "=B{ligne}+30"),
+    ("+30 mois", "=EDATE(B{ligne},30)"),
+    ("-30 jours", "=EDATE(B{ligne},30)"),
+])
+async def test_echeance_avec_signe_sur_les_factures_de_camille(tmp_path: Path, support, delai, formule):
+    contenu = """| Référence | Date de facture | Montant TTC (€) | Échéance (+30 jours) | Statut |
+|---|---|---|---|---|
+| A101 | 04/12/2026 | 125 | =EDATE(B4,30) | Impayée |
+| A102 | 08/12/2026 | 480 | =EDATE(B5,30) | Impayée |
+| Total TTC | | =SUM(C4:C5) | | |"""
+    params = SkillParams(title="Suivi des factures", content=contenu.replace("+30 jours", delai))
+    outil = XlsxSkill(tmp_path)
+    if support == "carte":
+        livre = outil.construire_classeur(params)
+        assert not list(tmp_path.glob("*.xlsx"))
+    else:
+        livre = load_workbook((await outil.execute(params)).file_path)
+    try:
+        ws = livre.active
+        for ligne in (4, 5):
+            assert ws[f"D{ligne}"].value == formule.format(ligne=ligne)
+            assert ws[f"D{ligne}"].number_format == "DD/MM/YYYY"
+        assert ws["C6"].value == "=SUM(C4:C5)"
+    finally:
+        livre.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("echeance", "formule"),
     [("30 jours", "=B{ligne}+30"), ("1 mois", "=EDATE(B{ligne},1)")],

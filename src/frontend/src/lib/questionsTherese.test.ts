@@ -327,3 +327,33 @@ describe('j-parite-055 : virgule après la dernière question de Jeanne', () => 
     }
   });
 });
+
+it('garde les sept questions complètes de Camille à l’écran et à la copie (j-tour-155)', () => {
+  const questions = [
+    { intitule: 'Quel format ?', choix: ['Word', 'Excel'] },
+    { intitule: 'Quel titre ?' },
+    { intitule: 'Quel contenu ? (points clés, données)' },
+    { intitule: 'Pour qui ?', choix: ['Interne', 'Client'] },
+    { intitule: 'Quelle longueur ?', choix: ['Court', 'Moyen'] },
+    { intitule: 'Quel ton ?', choix: ['Formel', 'Neutre'] },
+    { intitule: 'Des éléments obligatoires ? (logo, chiffres)' },
+  ];
+  const bloc = (liste: unknown[], langue = 'questions') =>
+    'Précisions\n\n```' + langue + '\n' + JSON.stringify({ questions: liste }) + '\n```';
+  const contenu = bloc(questions);
+  expect(extraireQuestions(contenu)?.questions.map(q => q.intitule)).toEqual(questions.map(q => q.intitule));
+  expect(questionsEnTexte(contenu)).toBe([
+    'Précisions', '', '- Quel format ? (Word, Excel)', '- Quel titre ?', '- Quel contenu ? (points clés, données)',
+    '- Pour qui ? (Interne, Client)', '- Quelle longueur ? (Court, Moyen)', '- Quel ton ? (Formel, Neutre)',
+    '- Des éléments obligatoires ? (logo, chiffres)',
+  ].join('\n'));
+  for (const autre of [
+    bloc([...questions, { intitule: 'Quand ?' }]), bloc(questions, 'json'),
+    bloc([...questions.slice(0, 6), {}]), bloc([{ intitule: 'Titre ?', choix: ['Oui', 1] }, ...questions.slice(1)]),
+    bloc([{ intitule: 'Titre ?', note: 'à conserver' }, ...questions.slice(1)]),
+    contenu.replace(']}\n```', ',]}\n```'),
+  ]) {
+    expect(extraireQuestions(autre)).toBeNull();
+    expect(questionsEnTexte(autre)).toBe(autre);
+  }
+});
