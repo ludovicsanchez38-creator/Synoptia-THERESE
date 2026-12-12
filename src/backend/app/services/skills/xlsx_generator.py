@@ -2327,6 +2327,14 @@ _PART_SUR_UNE_LIGNE = re.compile(rf"=(?P<numerateur>{_REF})/(?P<diviseur>\$?[A-Z
 # Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
 _CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")
 
+# Karim, vague 15. Le diviseur additionne les montants de la colonne du poste.
+_PART_SUR_SOMME = re.compile(r"=(?P<col>[A-Z]{1,3})\d+/SUM\((?P=col)\d+:(?P=col)\d+\)")
+
+
+def _part_sur_somme(cellule: Any) -> bool:
+    return cellule.data_type == "f" and _PART_SUR_SOMME.fullmatch(_formule_compacte(cellule.value)) is not None
+
+
 _DIVISION = re.compile(
     rf"^=\s*(?:ROUND\(\s*)?\(?\s*{_REF}\s*\)?\s*/\s*\(?\s*{_REF}\s*\)?\s*(?:,\s*\d+\s*\))?\s*$",
     re.IGNORECASE,
@@ -2345,7 +2353,7 @@ def _libelle_de_taux(texte: Any) -> bool:
 
 def _fraction_ou_division(cell: Any) -> bool:
     if cell.data_type == "f":
-        return bool(_DIVISION.match(str(cell.value).replace(" ", "")))
+        return bool(_DIVISION.match(str(cell.value).replace(" ", ""))) or _part_sur_somme(cell)
     return _est_nombre(cell.value) and 0 <= cell.value <= 1
 
 
@@ -2390,7 +2398,9 @@ def _format_centiemes(cellules: list[Any]) -> str:
 
 
 def _format_pourcentage(cellules: list[Any]) -> str:
-    """« 5 % » pour 0,05 ; « 5,5 % » pour 0,055 ; une division : « 22,5 % »."""
+    """Conserver deux décimales pour les parts dont le diviseur est une somme."""
+    if any(_part_sur_somme(cell) for cell in cellules):
+        return "0.00 %"
     decimales = 1 if any(c.data_type == "f" for c in cellules) else 0
     for cell in cellules:
         if _est_nombre(cell.value):
