@@ -81,6 +81,14 @@ it.each([
   ['skill intitulé par Synthetic', '# Skill : Démarche de préparation de marché de Noël\n\n' + rubriquesSkill,
     '---\n\nDès que vous validez, je générerai le document final selon vos choix.'],
   ['skill sans titre proposé par Synthetic', rubriquesSkill, ''],
+  ['section non réutilisable de Qwen', "**Skill : Synthèse de réunion à partir de notes sources**\n\n"
+    + rubriquesSkill.replace(/^## /gm, ''),
+    "Ce qui n'est pas réutilisable (données de l'exemple)\n- Le marché de Noël, les personnes, les dates.\n\n"
+    + "Proposition d'enregistrement : skills/synthese-reunion.md. Validez ou corrigez, puis je l'enregistre."],
+  ['encadré des données de l’exemple', methodeEnDeuxParties,
+    '## Ce qui n’est pas réutilisable (données de cet exemple)\n- Les personnes et le stand.'],
+  ['consigne de contrôle réutilisable', rubriquesSkill
+    + '\n- Indique ce qui n’est pas réutilisable dans chaque exemple.', ''],
   ['rubriques sans Markdown proposées par Synthetic', rubriquesSkill.replace(/^## /gm, ''),
     'Exemple (données de la démarche validée)\n- Point : collecte des notes du marché de Noël.'],
   ['rubriques développées par Synthetic', '## Skill : Préparation du marché\n\n'

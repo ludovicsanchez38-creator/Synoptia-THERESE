@@ -40,7 +40,12 @@ def demande_de_briefing_recurrent(message: str) -> bool:
 
 _SAUVEGARDE_CONSIGNES_PROJET = re.compile(
     r"(?:Souhaites-tu les enregistrer[ \t]*\?[ \t]*:?[ \t]*)?"
-    r"(?:oui,[ \t]*)?(?:enregistre-les|enregistre (?:ces|les) consignes) dans la mémoire du projet[.!]?"
+    r"(?:oui,[ \t]*)?(?:"
+    r"enregistre-les dans la mémoire du projet"
+    r"|enregistre (?:ces|les) consignes dans (?:la mémoire du projet|(?:ce|le) projet"
+    r'(?: existant)?(?: [«“"][^«»“”"\r\n]+[»”"])?)'
+    r")"
+    r"[.!]?(?:[ \t]+ne crée pas de nouveau projet[.!]?)?"
     r"(?:\nQuel projet[ \t]*\?[ \t]*:?[ \t]*Rattacher à «[^«»\r\n]+»[.!]?)?",
     re.IGNORECASE,
 )

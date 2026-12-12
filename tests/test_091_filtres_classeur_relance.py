@@ -24,6 +24,11 @@ DEMANDE = (
 )
 REPRISE = "Crée maintenant ce classeur Excel avec ce tableau, avec les filtres sur les colonnes."
 REPRISE_SANS_FILTRES = "Crée maintenant ce classeur Excel avec ce tableau, sans les filtres sur les colonnes."
+CORRECTION = (
+    "Pour l’électricité, personne n’est désigné pour demander à la mairie. Dans le classeur, "
+    "précise « à désigner » dans Qui, garde le nombre de couronnes parmi les informations manquantes "
+    "et refais le classeur avec filtres."
+)
 TABLEAU = (
     "| Point | Statut | Qui | Source |\n"
     "|---|---|---|---|\n"
@@ -33,7 +38,8 @@ TABLEAU = (
 
 
 @pytest.mark.asyncio
-async def test_filtres_sur_le_classeur_confirme(client, conversation, monkeypatch, tmp_path):
+@pytest.mark.parametrize("relance_demandee", [REPRISE, CORRECTION], ids=["relance", "correction"])
+async def test_filtres_sur_le_classeur_confirme(client, conversation, monkeypatch, tmp_path, relance_demandee):
     monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path / "sorties"))
     registre = registry.SkillsRegistry()
     registre.register(XlsxSkill(registre.output_dir))
@@ -44,11 +50,14 @@ async def test_filtres_sur_le_classeur_confirme(client, conversation, monkeypatc
     monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
 
     async def flux(contexte, outils):
-        assert contexte.messages[-1].content in (DEMANDE, REPRISE, REPRISE_SANS_FILTRES)
+        assert contexte.messages[-1].content in (DEMANDE, relance_demandee, REPRISE_SANS_FILTRES)
         assert any(outil["function"]["name"] == "generate_document" for outil in outils)
+        tableau = TABLEAU
+        if contexte.messages[-1].content == CORRECTION:
+            tableau = tableau.replace("| | régie.txt", "| à désigner | régie.txt")
         yield StreamEvent(type="tool_call", tool_call=ToolCall(
             id="classeur", name="generate_document",
-            arguments={"format": "xlsx", "title": "Marché fictif", "content": TABLEAU},
+            arguments={"format": "xlsx", "title": "Marché fictif", "content": tableau},
         ))
         yield StreamEvent(type="done", stop_reason="tool_calls")
 
@@ -60,12 +69,14 @@ async def test_filtres_sur_le_classeur_confirme(client, conversation, monkeypatc
     monkeypatch.setattr(service, "continue_with_tool_results", suite)
 
     async def produire(message, **apercu):
+        avant = set(registre.output_dir.glob("*.xlsx"))
         resultat = await client.post("/api/chat/send", json={
             "conversation_id": conversation, "message": message, "stream": True,
             "include_memory": False, **apercu,
         })
         assert resultat.status_code == 200
         [carte] = [e["confirmation"] for e in evenements(resultat) if e["type"] == "confirmation_required"]
+        assert set(registre.output_dir.glob("*.xlsx")) == avant
         reponse = await client.post("/api/chat/confirm-tool", json={
             "confirmation_id": carte["confirmation_id"], "conversation_id": conversation, "approved": True,
         })
@@ -78,13 +89,19 @@ async def test_filtres_sur_le_classeur_confirme(client, conversation, monkeypatc
             feuille = classeur.active
             assert [cellule.value for cellule in feuille[3][:4]] == ["Point", "Statut", "Qui", "Source"]
             assert feuille["D5"].value == "régie.txt"
+            if message == CORRECTION:
+                assert feuille["C5"].value == "à désigner"
             return feuille.auto_filter.ref
         finally:
             classeur.close()
 
     apercu = await dossier_projet.demander_apercu(client, conversation)
     premier = await produire(DEMANDE, dossier_apercu_id=apercu["id"], dossier_confirme=True)
-    relance = await produire(REPRISE)
+    if relance_demandee == CORRECTION:
+        apercu = await dossier_projet.demander_apercu(client, conversation)
+        relance = await produire(CORRECTION, dossier_apercu_id=apercu["id"], dossier_confirme=True)
+    else:
+        relance = await produire(REPRISE)
     print("Première demande après analyse et relance « avec les filtres » :", json.dumps([premier, relance]))
     assert premier == "A3:D5"
     assert relance == "A3:D5"
@@ -95,6 +112,10 @@ async def test_filtres_sur_le_classeur_confirme(client, conversation, monkeypatc
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("demande", "tableau", "attendu"), [
     (DEMANDE, TABLEAU, True),
+    (CORRECTION, TABLEAU, True),
+    ("Refais le classeur avec les filtres.", TABLEAU, True),
+    ("Refais le classeur sans filtres.", TABLEAU, False),
+    ("Crée un classeur de commandes avec filtres à café et tasses.", TABLEAU, False),
     (REPRISE_SANS_FILTRES, TABLEAU, False),
     (DEMANDE, "| Point | Statut | Qui | Source |\n|---|---|---|---|", False),
 ])
