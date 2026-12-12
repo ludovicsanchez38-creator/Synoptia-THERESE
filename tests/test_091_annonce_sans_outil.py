@@ -90,6 +90,11 @@ NORMALES = [
     "Les cartes en attente de validation sont visibles dans le fil.",
     "Confirme la génération à laquelle appartient ce modèle.",
     "Confirme les deux actions à mener cette semaine.",
+    "Confirme la recherche web à inclure dans la bibliographie.",
+    "Je prépare la recherche web pour demain. Tu confirmes la date ?",
+    "La recherche web est prête. Confirme sa date de publication.",
+    "Valide les deux recherches du stagiaire avant de les imprimer.",
+    "Confirme sa carte pour que je puisse créer ce contact.",
 ]
 
 
@@ -183,6 +188,55 @@ async def test_la_relance_unique_fait_apparaitre_la_vraie_carte(db_session):
     assert len(modele.consignes) == 2
     assert "sans appeler d'outil" in modele.consignes[1] and "sans appeler d'outil" not in modele.consignes[0]
     assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande", "annonce"), [
+    (
+        "Cherche sur le web les aides publiques des PME industrielles en France. Prépare huit diapositives "
+        "PowerPoint avec sources liées et le titre « Choisir en 2026 les aides publiques qui financent "
+        "la transformation des PME industrielles françaises ».",
+        "La recherche web est prête à être lancée. Confirme sa carte : j’utiliserai ensuite les résultats "
+        "pour préparer le PowerPoint.",
+    ),
+    (
+        "Cherche sur le web le taux actuel du Livret A et l’inflation actuelle en France. Sur 25 000 €, "
+        "donne-moi les intérêts sur un an et le gain ou la perte de pouvoir d’achat, avec les sources.",
+        "Confirme la recherche web pour que je consulte les sources à jour.",
+    ),
+    (
+        "Fais deux recherches web sur les produits du catalogue. Donne les deux réponses avec leurs sources.",
+        "Valide les deux recherches pour que je puisse te donner les réponses avec leurs sources.",
+    ),
+])
+async def test_la_recherche_annoncee_attend_sur_une_vraie_carte(db_session, demande, annonce):
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    class _Recherche(_Mistral):
+        async def stream_response_with_tools(self, context, tools=None):
+            if not self.consignes:
+                async for evenement in super().stream_response_with_tools(context, tools):
+                    yield evenement
+                return
+            self.consignes.append(context.system_prompt or "")
+            for i in range(2):
+                yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                    id=f"recherche{i}", name="web_search", arguments={"query": f"Source {i}"},
+                ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    modele = _Recherche(annonce, "outil")
+    fil = "conv-recherche-sans-carte"
+    with patch.object(chat, "execute_web_search", new_callable=AsyncMock) as recherche:
+        texte, cartes, _ = await _jouer(db_session, fil, modele, demande)
+    try:
+        assert [c["tool_name"] for c in cartes] == ["web_search"]
+        assert len(modele.consignes) == 2
+        recherche.assert_not_awaited()
+        assert chat._PHRASE_ANNONCE_SANS_OUTIL not in texte
+    finally:
+        for carte in cartes:
+            pop_pending(carte["confirmation"]["confirmation_id"], fil=fil)
 
 
 @pytest.mark.asyncio
