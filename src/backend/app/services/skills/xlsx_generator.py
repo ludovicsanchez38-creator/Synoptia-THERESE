@@ -2162,7 +2162,7 @@ _ADDITION_DE_CELLULES = re.compile(rf"^=\s*({_REF})\s*\+\s*({_REF})\s*$", re.IGN
 _PRODUIT_DE_TVA = re.compile(rf"^=\s*({_REF})\s*\*\s*(\d+(?:\.\d+)?)(%?)\s*$", re.IGNORECASE)
 # Le repli corrige les mois calendaires et les références simples décalées.
 _ECHEANCE_30_JOURS = re.compile(
-    r"^échéance(?: de paiement)?\s*(?:\(\s*30\s+(?:j\.?|jours)\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
+    r"^échéance(?: de paiement)?\s*(?:\(\s*(?:\+\s*)?30\s+(?:j\.?|jours)\s*\)|à\s+30\s+jours)$", re.IGNORECASE,
 )
 _ECHEANCE_A_RECALER = re.compile(
     rf"^=\s*(?:EDATE\(\s*(?P<mois>{_REF})\s*,\s*(?:1|30)\s*\)|"
