@@ -5572,8 +5572,9 @@ def _messages_recherche_partielle(nom: str, resultat: str) -> list[str]:
     if (valeur.get("hors_perimetre") and valeur.get("found") is False
             and valeur.get("documents") == []):
         messages.append(
-            "Des fichiers indexés existent dans des dossiers hors périmètre de cette conversation. "
-            "Pour les consulter, rattache la conversation à un dossier avec le sélecteur en haut du chat."
+            "Des fichiers indexés dans les projets sont hors périmètre de cette conversation. "
+            "Pour y chercher, choisir le projet dans le sélecteur de projet en haut du fil. "
+            "Ce choix ne change pas le dossier du connecteur Fichiers."
         )
     contenu_non_consulte = valeur.get("contenu_non_consulte")
     if contenu_non_consulte:
