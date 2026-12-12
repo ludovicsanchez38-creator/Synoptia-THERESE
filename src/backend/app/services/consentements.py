@@ -173,10 +173,14 @@ def exiger_accord(purpose: str, provider: str) -> None:
             "Relance la restauration de ta sauvegarde pour reprendre cette étape."
         )
     if not accord_valide(purpose, provider):
-        raise AccordEnvoiRequis(
-            f"Ton accord « {purpose} » pour {provider} est nécessaire. "
-            "Autorise cet envoi dans THÉRÈSE avant de réessayer."
-        )
+        conseil = "Autorise cet envoi dans THÉRÈSE avant de réessayer."
+        if purpose == "llm" and provider != "board":
+            conseil = (
+                "Dans Paramètres, choisis ce fournisseur sous « Service d’IA ». "
+                "Ouvre une nouvelle conversation, saisis un message sans pièce jointe et appuie sur Entrée. "
+                "Vérifie le destinataire avant de choisir « Autoriser et envoyer »."
+            )
+        raise AccordEnvoiRequis(f"Ton accord « {purpose} » pour {provider} est nécessaire. {conseil}")
 
 
 def verifier_envoi_llm(config: Any, context: Any) -> None:
