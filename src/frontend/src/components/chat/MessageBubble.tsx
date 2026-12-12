@@ -185,12 +185,15 @@ function CodeBlock({
   children: string;
 }) {
   const [copied, copyCode] = useCopie(() => navigator.clipboard.writeText(children));
+  // Les extraits de documents sans langage gardent leurs sauts de ligne
+  // et se lisent sans défiler à droite. La copie reprend le texte d’origine.
+  const texteBrut = language === 'text' || language === 'plaintext';
 
   return (
     <div className="relative clear-right group/code my-3" data-bloc-code>
       {/* Language badge + Copy button */}
       <div className="absolute top-0 right-0 left-0 flex items-center justify-between px-3 py-1 bg-[#1e1e1e] rounded-t-md border-b border-gray-700">
-        <span className="text-xs text-[#B6C7DA] font-mono">{language}</span>
+        <span className="text-xs text-[#B6C7DA] font-mono">{texteBrut ? 'Texte' : language}</span>
         <button
           onClick={copyCode}
           // Le bandeau vit sur #1e1e1e dans les deux thèmes : l'encre muette
@@ -213,6 +216,7 @@ function CodeBlock({
       <SyntaxHighlighter
         style={atomOneDark}
         language={language}
+        wrapLongLines={texteBrut}
         PreTag="div"
         customStyle={{
           margin: 0,
