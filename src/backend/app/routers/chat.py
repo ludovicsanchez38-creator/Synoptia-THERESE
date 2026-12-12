@@ -4674,7 +4674,14 @@ async def _do_stream_response(
 
         tableur_a_confirmer = _markdown_de_tableur(contenu_modele)
         complement = ""
-        if not tableur_a_confirmer and extract_python_code(contenu_modele):
+        script_seul = not tableur_a_confirmer and extract_python_code(contenu_modele)
+        if script_seul and dossier is not None:
+            # La reprise transmettrait les mêmes fichiers une deuxième fois.
+            complement = (
+                "Aucun classeur n’a été créé. Pour réessayer, relance « Analyser le dossier du projet » "
+                "et précise les colonnes attendues."
+            )
+        elif script_seul:
             reponse_repli = ""
             avis_repli: list[str] = []
             try:
