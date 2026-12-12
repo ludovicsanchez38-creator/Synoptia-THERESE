@@ -32,9 +32,15 @@ export function ToolConfirmationCard() {
   }, [pending]);
 
   if (pending.length === 0) return null;
+  // Les avis de remplacement restent consultables après les décisions.
+  // Garder dans chaque groupe l’ordre des demandes, y compris au clavier.
+  const cartes = [
+    ...pending.filter(carte => !carte.retiree),
+    ...pending.filter(carte => carte.retiree),
+  ];
   return (
     <div className="space-y-2 px-4 py-2">
-      {pending.map((confirmation) => (
+      {cartes.map((confirmation) => (
         <ConfirmationItem
           key={confirmation.confirmation_id}
           confirmation={confirmation}
@@ -452,7 +458,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   const isDocument = toolName === 'generate_document';
   const relatif = confirmation.arguments._chemin_page_projet;
   const cheminPage = toolName === 'write_file' && typeof relatif === 'string' && relatif ? relatif : null;
-  const choixEnEntete = isDocument || cheminPage !== null;
+  // Un chemin long repoussait les choix sous le bord de la pile à 800 × 600.
+  // Garder le nom complet du connecteur et tous ses arguments sous les choix.
+  const rechercheFichiers = confirmation.tool_name.endsWith('__search_files');
+  const choixEnEntete = isDocument || cheminPage !== null || rechercheFichiers;
   const requetesDuLotDeRecherches = toolName === 'web_search' ? requetesDuLot(confirmation.arguments) : null;
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
@@ -479,9 +488,11 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
             ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
             : resumeDeCarte(confirmation)
-              ?? (estOutilDeConnecteur(confirmation.tool_name)
-                ? `Confirmer l’outil « ${toolName} » d’un connecteur`
-                : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
+              ?? (rechercheFichiers
+                ? 'Rechercher des fichiers'
+                : estOutilDeConnecteur(confirmation.tool_name)
+                  ? `Confirmer l’outil « ${toolName} » d’un connecteur`
+                  : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
   async function handle(approved: boolean, bouton: HTMLButtonElement) {
     const magasin = useToolConfirmationStore.getState();

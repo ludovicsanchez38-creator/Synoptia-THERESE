@@ -91,6 +91,37 @@ test.describe('Parcours 06 - Navigation', () => {
     await expect(page.getByTestId('chat-message-input')).toBeVisible({ timeout: 10000 });
   });
 
+  test('Fichiers en pleine page retire du clavier les accords du fil masqué', async ({ page }) => {
+    await page.route('**/api/chat/conversations/*/confirmations', route => route.fulfill({
+      json: { confirmations: [{
+        confirmation_id: 'recherche-bilan',
+        tool_name: 'atelier__search_files',
+        arguments: { pattern: 'bilan.md' },
+      }] },
+    }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const tiroir = await ouvrirLeTiroir(page);
+    await tiroir.getByRole('button', { name: 'Nouvelle conversation', exact: true }).click();
+    const pile = page.getByTestId('pile-de-cartes');
+    const confirmer = pile.getByRole('button', { name: 'Confirmer', exact: true });
+    await expect(confirmer).toBeEnabled();
+    const fichiers = page.getByRole('group', { name: 'Vues' }).getByRole('button', { name: 'Fichiers' });
+    await fichiers.click();
+    const volet = page.getByTestId('volet-de-vue');
+    await expect(volet).toBeVisible();
+    await expect(confirmer).toBeVisible();
+    await volet.getByRole('button', { name: /Agrandir/ }).click();
+    await expect(pile.getByRole('button')).toHaveCount(0);
+    await volet.getByRole('button', { name: /Réduire/ }).click();
+    await expect(confirmer).toBeVisible();
+    await page.setViewportSize({ width: 800, height: 600 });
+    await expect(volet).toBeVisible();
+    await expect(pile.getByRole('button')).toHaveCount(0);
+    await fichiers.click();
+    await expect(pile.getByText('bilan.md', { exact: true })).toBeVisible();
+    await expect(confirmer).toBeEnabled();
+  });
+
   test('L’ouverture directe sur le chat laisse le lien vers Mémoire ouvrir sa vue', async ({ page }) => {
     await ouvrirLaSurface(page, 'settings.open');
     const réglages = page.getByTestId('settings-modal');

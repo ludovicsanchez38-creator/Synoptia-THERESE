@@ -40,6 +40,23 @@ describe('B-1480 : les actions natives se confirment en français', () => {
     expect(screen.queryByText(/create_project|web_search/)).toBeNull();
   });
 
+  it('place les deux choix de la recherche de fichiers en tête et garde le détail exact', () => {
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'recherche', conversationId: 'fil-test', tool_name: 'atelier__search_files',
+      arguments: { path: '/Formation/Connexion', pattern: '**/*GENTIANE*', excludePatterns: ['archives'] },
+    });
+    render(<ToolConfirmationCard />);
+    const nom = screen.getByText('atelier__search_files');
+    expect(screen.getByText('Rechercher des fichiers')).toBeVisible();
+    for (const choix of ['Confirmer', 'Annuler']) {
+      const bouton = screen.getByRole('button', { name: choix });
+      expect(bouton.compareDocumentPosition(nom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getByText('/Formation/Connexion')).toBeVisible();
+    expect(screen.getByText('**/*GENTIANE*')).toBeVisible();
+    expect(screen.getByText('["archives"]')).toBeVisible();
+  });
+
   it('un outil de connecteur : titre lisible, nom complet gardé en détail', () => {
     useToolConfirmationStore.getState().add({
       confirmation_id: 'm-1', conversationId: 'fil-test', tool_name: '43731338__sequentialthinking', arguments: { thought: 'Étape 1' },

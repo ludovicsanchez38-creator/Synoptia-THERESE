@@ -658,6 +658,12 @@ html[data-reduce-motion="true"] *::after {
   content: attr(data-bulle) / "";
 }
 
+/* La pile est montée à côté de la coque. Quand le volet masque le fil,
+   ses accords doivent quitter aussi le parcours clavier et la lecture vocale. */
+[data-volet-plein="true"] ~ [data-testid="common-tool-confirmation-layer"] {
+  display: none;
+}
+
 /* La position fixe laisse la bulle sortir de la zone défilante de la barre. */
 [data-testid="barre-laterale"][data-repliee="true"] button[title]:focus-visible::after {
   content: attr(title);
