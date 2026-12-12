@@ -1,5 +1,9 @@
 const RAPPEL_HORAIRE = /^(?:rappelle[- ]moi|(?:peux[- ]tu|tu peux) me rappeler)(?:\s+(?:demain|aujourd[’']hui|ce soir|le \d{1,2} [a-zéû]+(?: \d{4})?))?\s+[àa]\s+(?:[01]?\d|2[0-3])(?:\s*h(?:\s*[0-5]\d)?|:[0-5]\d)\b(?:[ .?!,;].*)?$/iu;
 
+// Même limite que _BRIEFING_RECURRENCE dans premiers_gestes.py. En JavaScript,
+// la frontière de mot ASCII couperait « journée » après « jour ».
+const BRIEFING_RECURRENT = /^(?:(?:peux[- ]tu|tu peux)\s+)?(?:programm|planifi|automatis)[\p{L}\p{N}_]*\s+(?:ce|mon|un|le)\s+briefing\s+(?:tous les (?:matins|soirs|jours)|chaque (?:matin|soir|jour|semaine)|quotidiennement|hebdomadairement)(?![\p{L}\p{N}_])[^.!?\n]*[.!?]?$/iu;
+
 // Jumeau de _DEMANDE_DOSSIER et _DOSSIER_DOCUMENT (src/backend/app/services/dossiers_du_chat.py).
 // 0.91 (lot cartes) : « ouvre-moi un dossier », « merci de me créer », virgule
 // avant le lieu (Hélène). « Prépare » ne vaut qu'avec « un nouveau dossier ».
@@ -47,7 +51,7 @@ const LIEU_EN_REPONSE = /^(?:(?:ok|oui)[\s,]+)?(?:(?:sur|dans)\s+(?:(?:mon|le|me
 
 export function demandeLocale(texte: string, dossierÀNommer = false, dossierÀPlacer = false): boolean {
   const message = texte.trim();
-  return RAPPEL_HORAIRE.test(message) || demandeDeDossier(message)
+  return RAPPEL_HORAIRE.test(message) || BRIEFING_RECURRENT.test(message) || demandeDeDossier(message)
     || (dossierÀNommer && nomEnReponse(message))
     || (dossierÀPlacer && LIEU_EN_REPONSE.test(message));
 }
