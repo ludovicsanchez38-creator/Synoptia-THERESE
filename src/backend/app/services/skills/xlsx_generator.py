@@ -2836,8 +2836,15 @@ def _relation_de_colonne(
     if not all(_est_nombre(v) for v in cibles):
         return None
 
-    def tient(calcul: Any, *colonnes: list[Any], marge: float = 0.011) -> bool:
-        return all(abs(calcul(*xs) - c) <= marge for *xs, c in zip(*colonnes, cibles, strict=True))
+    def tient(calcul: Any, *colonnes: list[Any], marge: float | None = None) -> bool:
+        for *xs, cible_lue in zip(*colonnes, cibles, strict=True):
+            valeur = calcul(*xs)
+            if marge is not None:
+                if abs(valeur - cible_lue) > marge:
+                    return False
+            elif round(valeur, 2) != round(cible_lue, 2):
+                return False
+        return True
 
     cles = sorted(nombres)
     for i, a in enumerate(cles):
