@@ -445,7 +445,7 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
           Retour
         </Button>
         <div className="flex flex-wrap gap-3 max-[840px]:basis-full">
-          <Button variant="ghost" onClick={handleSkip} disabled={loading || saveState === 'success'} data-testid="onboarding-skip-btn">
+          <Button variant="ghost" onClick={handleSkip} disabled={loading || lectureProfil === 'en_cours' || saveState === 'success'} data-testid="onboarding-skip-btn">
             Passer
           </Button>
           <Button
