@@ -3308,8 +3308,8 @@ def _phrase_du_connecteur_fichiers(
 ) -> str | None:
     """Point 17 quinquies (0.91) : le 06/12, la bulle affichait « Allowed
     directories: /Users/synoptia/Documents » après le oui. Les sorties du
-    connecteur Fichiers qui parlent du périmètre deviennent une phrase en
-    français ; les autres (contenu d'un fichier lu, par exemple) restent."""
+    connecteur Fichiers disent ce qui a été fait après l’accord. Le contenu
+    d’un fichier lu reste distinct du reçu."""
     outil = nom_outil.split("__", 1)[-1]
     if not reussi:
         if erreur and "allowed directories" in erreur.lower():
@@ -3317,10 +3317,12 @@ def _phrase_du_connecteur_fichiers(
                     f"que dans {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}")
         return None
     if outil == "search_files":
-        return resultats_fichiers.recherche_du_connecteur(arguments, _texte_du_resultat_mcp(resultat))
+        return str(resultats_fichiers.recherche_du_connecteur(arguments, _texte_du_resultat_mcp(resultat)))
     if outil == "list_allowed_directories":
         return f"Le connecteur Fichiers n’a accès qu’à ce dossier : {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}"
     chemin = arguments.get("path")
+    if outil in {"list_directory", "read_file", "read_text_file"} and isinstance(chemin, str) and chemin.strip():
+        return str(resultats_fichiers.lecture_du_connecteur(outil, arguments, _texte_du_resultat_mcp(resultat)))
     if outil == "create_directory" and isinstance(chemin, str) and chemin.strip():
         cible = Path(chemin)
         if not cible.is_absolute():
