@@ -20,6 +20,8 @@ ACCORD = (
 
 @pytest.mark.parametrize("choix", [
     "Oui, enregistre-les dans la mémoire du projet.",
+    "Oui, enregistre ces consignes dans le projet existant « Mon premier projet ». Ne crée pas de nouveau projet.",
+    "Enregistre les consignes dans ce projet.",
     "Souhaites-tu les enregistrer ? : Oui, enregistre-les dans la mémoire du projet\n"
     "Quel projet ? : Rattacher à « Mon premier projet »",
 ])
@@ -59,6 +61,7 @@ async def test_la_demande_explicite_de_sauvegarde_explique_la_limite_sans_relire
     assert "fichier" not in texte
     assert envois == [DEMANDE]
     assert not [e for e in evenements if e["type"] == "confirmation_required"]
+    assert not [e for e in evenements if e["type"] == "memory_receipt"]
     fiche = await client.get(f"/api/memory/projects/{identifiant}")
     assert fiche.json()["description"] == projet.json()["description"]
 
@@ -109,3 +112,16 @@ async def test_consignes_du_projet_existant_sans_carte_de_creation(client, monke
     fiche = await client.get(f"/api/memory/projects/{identifiant}")
     assert fiche.status_code == 200
     assert fiche.json()["description"] == projet.json()["description"]
+
+
+@pytest.mark.parametrize("texte", [
+    "Enregistre ces consignes dans le projet de contrat.",
+    "Enregistre-les dans ce projet.",
+    "Enregistre ces consignes dans ce projet sous notes/consignes.md.",
+    "Oui, enregistre ces consignes dans le projet existant « Mon premier projet ». Puis fais un PDF.",
+    "Retiens cette règle pour mes briefings : mets les décisions en tête.",
+])
+def test_la_limite_des_consignes_ne_remplace_pas_une_autre_demande(texte):
+    from app.services.premiers_gestes import demande_de_sauvegarde_des_consignes
+
+    assert not demande_de_sauvegarde_des_consignes(texte)
