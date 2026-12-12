@@ -248,3 +248,40 @@ it('reconnaît « intitue » dans un bloc homogène sans ignorer de données', (
     expect(questionsEnTexte(contenu)).toBe(contenu);
   }
 });
+
+it('conserve la question et la précision libre de Jeanne dans le plan de Qwen (j-parite-048)', () => {
+  const choix = ['Oui, créez le fichier Excel', 'Je veux modifier le plan', 'Changer le format'];
+  const accord = { intitute: 'Approuvez-vous ce plan ?', choix };
+  const suite = { intitute: 'Si vous modifiez le plan ou le format, précisez.' };
+  const bloc = (questions: unknown[], langue = 'questions', autres = {}) =>
+    'Plan proposé.\n```' + langue + '\n' + JSON.stringify({ questions, ...autres }) + '\n```';
+  expect(extraireQuestions(bloc([accord, suite]))).toEqual({
+    texte: 'Plan proposé.',
+    questions: [
+      { intitule: accord.intitute, choix, multiple: false, libre: true },
+      { intitule: suite.intitute, choix: [], multiple: false, libre: true },
+    ],
+  });
+  expect(questionsEnTexte(bloc([accord, suite]))).toBe(
+    'Plan proposé.\n\n- Approuvez-vous ce plan ? (Oui, créez le fichier Excel, Je veux modifier le plan, Changer le format)'
+    + '\n- Si vous modifiez le plan ou le format, précisez.',
+  );
+});
+
+it('ne transforme pas un exemple, une perte de données ou une suite ambiguë en demande d’accord', () => {
+  const accord = { intitute: 'Approuvez-vous ce plan ?', choix: ['Oui', 'Non'] };
+  const suite = { intitute: 'Si vous modifiez le plan, précisez.' };
+  const bloc = (questions: unknown[], langue = 'questions', autres = {}) =>
+    '```' + langue + '\n' + JSON.stringify({ questions, ...autres }) + '\n```';
+  for (const contenu of [
+    bloc([accord, suite], 'json'), bloc([accord, suite], 'questions', { commentaire: 'À conserver' }),
+    bloc([accord, { ...suite, libre: false }]), bloc([accord, { intitute: 'Ce plan est validé.' }]),
+    bloc([accord, { intitule: suite.intitute }]), bloc([suite, accord]), bloc([accord, suite, {}]),
+    bloc([{ ...accord, choix: [] }, suite]), bloc([{ ...accord, choix: ['Oui', 'Oui'] }, suite]),
+    bloc([{ ...accord, choix: ['Oui', 1] }, suite]), bloc([{ ...accord, multiple: true }, suite]),
+    bloc([{ ...accord, intitute: 'Accord reçu.' }, suite]), bloc([accord, { intitute: 3 }]),
+  ]) {
+    expect(extraireQuestions(contenu)).toBeNull();
+    expect(questionsEnTexte(contenu)).toBe(contenu);
+  }
+});

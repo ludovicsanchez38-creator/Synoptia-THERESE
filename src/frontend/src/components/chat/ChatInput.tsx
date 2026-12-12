@@ -1039,7 +1039,10 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           // n'entre jamais dans le contenu copié, exporté ou mis en fichier.
           const message = useChatStore.getState().currentConversation()?.messages.find(m => m.id === assistantMessageId);
           updateMessage(assistantMessageId, accumulatedContent, {
-            isStreaming: true, avis: [...(message?.avis ?? []), chunk.content],
+            isStreaming: true,
+            ...(chunk.temporaire === true
+              ? { avisAttente: chunk.content }
+              : { avis: [...(message?.avis ?? []), chunk.content] }),
           });
         } else if (chunk.type === 'memory_receipt' && chunk.receipt) {
           notifyMemoryChange();

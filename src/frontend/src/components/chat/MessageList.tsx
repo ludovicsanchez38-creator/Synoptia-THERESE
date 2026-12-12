@@ -129,7 +129,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
   const hauteurCalqueConfirmation = useToolConfirmationStore((state) => state.hauteurCalque);
   const ancreCalqueConfirmation = useToolConfirmationStore((state) => state.ancreCalque);
   const announceMessages = useAccessibilityStore((s) => s.announceMessages);
-  const dernierMessageVu = useRef<string | undefined>(undefined);
+  const filPrecedent = useRef<Conversation | null>(null);
   const [planOuvert, setPlanOuvert] = useState(false);
   const idPlan = useId();
 
@@ -148,13 +148,23 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
 
   // US-012 : Annoncer les nouveaux messages assistant au lecteur d'écran
   useEffect(() => {
-    if (!conversation || !announceMessages) return;
+    const avant = filPrecedent.current;
+    filPrecedent.current = conversation;
+    if (!announceMessages || !conversation || avant?.id !== conversation.id) return;
     const dernier = conversation.messages.at(-1);
-    if (dernier && dernier.id !== dernierMessageVu.current && dernier.role === 'assistant' && !dernier.isStreaming) {
-      announceToScreenReader('Nouveau message de Thérèse');
-    }
-    dernierMessageVu.current = dernier?.id;
-  }, [conversation?.messages, announceMessages]);
+    if (dernier?.role !== 'assistant' || dernier.isStreaming) return;
+
+    // La réponse garde son identifiant jusqu’à la fin du flux. Une réponse
+    // immédiate s’ajoute à la suite du fil, contrairement à une relecture.
+    const precedent = avant.messages.at(-1);
+    const finDuFlux = precedent?.id === dernier.id && precedent.isStreaming;
+    const ajout = conversation.messages.length > avant.messages.length && (
+      precedent
+        ? conversation.messages[avant.messages.length - 1].id === precedent.id
+        : !avant.messageCount
+    );
+    if (finDuFlux || ajout) announceToScreenReader('Nouveau message de Thérèse');
+  }, [conversation, announceMessages]);
 
   // Mode démo : masquer le contenu des messages avant rendu
   const displayMessages = useMemo(() => {
@@ -232,32 +242,39 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
   // réponse se termine) ; si l'on avait remonté le fil, on ne bouge pas.
   // Référence par état : la zone n'existe qu'une fois le premier message là.
   const [zone, setZone] = useState<HTMLDivElement | null>(null);
-  // À l’ouverture, Virtuoso masque la liste pendant la mesure des messages.
-  // WebKit peut garder le défilement estimé avant cette mesure. Le corriger
-  // une seule fois à l’affichage, sans suivre les déplacements du lecteur.
+  // WebKit peut tronquer le défilement quand Virtuoso démonte les messages
+  // avant de réserver leur hauteur. Conserver cette hauteur le temps du saut,
+  // à l'ouverture du fil comme lors du choix d'une demande éloignée.
+  const finDuSaut = useRef<() => void>(() => {});
+  const garderLaHauteur = useCallback((liste: HTMLElement) => {
+    finDuSaut.current();
+    const minimum = liste.style.minHeight;
+    liste.style.minHeight = `${liste.offsetHeight}px`;
+    let image = requestAnimationFrame(() => { image = requestAnimationFrame(liberer); });
+    function liberer() {
+      cancelAnimationFrame(image);
+      liste.style.minHeight = minimum;
+      finDuSaut.current = () => {};
+    }
+    finDuSaut.current = liberer;
+  }, []);
+
   useLayoutEffect(() => {
     const defil = zone?.querySelector<HTMLElement>('[data-virtuoso-scroller="true"]');
     const liste = defil?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
-    if (!defil || !liste || liste.style.visibility !== 'hidden') return;
-    const minimum = liste.style.minHeight;
-    let image: number;
-    const liberer = () => { liste.style.minHeight = minimum; };
+    if (!defil || !liste) return;
     const ouverture = new MutationObserver(() => {
       if (liste.style.visibility === 'hidden') return;
       ouverture.disconnect();
-      // Pendant le recalage, les messages du haut sont retirés avant que
-      // leur espace soit réservé. Éviter que WebKit tronque le défilement.
-      liste.style.minHeight = `${liste.offsetHeight}px`;
+      garderLaHauteur(liste);
       defil.scrollTop = defil.scrollHeight - defil.clientHeight;
-      image = requestAnimationFrame(() => { image = requestAnimationFrame(liberer); });
     });
-    ouverture.observe(liste, { attributeFilter: ['style'] });
+    if (liste.style.visibility === 'hidden') ouverture.observe(liste, { attributeFilter: ['style'] });
     return () => {
       ouverture.disconnect();
-      cancelAnimationFrame(image);
-      liberer();
+      finDuSaut.current();
     };
-  }, [zone, currentConversationId]);
+  }, [zone, currentConversationId, garderLaHauteur]);
 
   useEffect(() => {
     if (!zone || typeof ResizeObserver === 'undefined') return;
@@ -283,11 +300,50 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
     return () => observateur.disconnect();
   }, [zone]);
 
+  const demandeChoisie = useRef<string | null>(null);
+  const aRecentrer = useRef<string | null>(null);
+
+  function basculerPlan() {
+    // Mesurer avant que le fil reprenne toute la largeur. Si le lecteur
+    // a déjà quitté cette demande, ne pas le ramener à son ancien choix.
+    if (planOuvert && zone && demandeChoisie.current) {
+      const bulle = Array.from(zone.querySelectorAll<HTMLElement>('[data-message-id]'))
+        .find((element) => element.dataset.messageId === demandeChoisie.current);
+      if (bulle) {
+        const cadre = zone.getBoundingClientRect();
+        const position = bulle.getBoundingClientRect();
+        if (position.bottom > cadre.top && position.top < cadre.bottom) {
+          aRecentrer.current = demandeChoisie.current;
+        }
+      }
+    }
+    demandeChoisie.current = null;
+    setPlanOuvert(!planOuvert);
+  }
+
+  useLayoutEffect(() => {
+    const id = aRecentrer.current;
+    aRecentrer.current = null;
+    if (planOuvert || !id) return;
+    // Laisser Virtuoso remesurer les messages à leur nouvelle largeur.
+    let image = requestAnimationFrame(() => {
+      image = requestAnimationFrame(() => {
+        const index = fenêtreAffichée.current.findIndex((message) => message.id === id);
+        if (index >= 0) virtuosoRef.current?.scrollToIndex({ index, align: 'center', behavior: 'auto' });
+      });
+    });
+    return () => cancelAnimationFrame(image);
+  }, [planOuvert, currentConversationId]);
+
   function allerAuMessage(id: string) {
     // L'identifiant reste stable après un ajout en tête. Virtuoso attend un indice
     // dans les données courantes, indépendamment de firstItemIndex.
     const index = fenêtreAffichée.current.findIndex((message) => message.id === id);
-    if (index >= 0) virtuosoRef.current?.scrollToIndex({ index, align: 'center', behavior: 'auto' });
+    if (index < 0) return;
+    demandeChoisie.current = id;
+    const liste = zone?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
+    if (liste) garderLaHauteur(liste);
+    virtuosoRef.current?.scrollToIndex({ index, align: 'center', behavior: 'auto' });
   }
 
   // Virtuoso requiert un indice positif qui diminue à chaque ajout en tête.
@@ -364,44 +420,48 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
             aria-label="Plan de la conversation"
             aria-expanded={planOuvert}
             aria-controls={idPlan}
-            onClick={() => setPlanOuvert((ouvert) => !ouvert)}
+            onClick={basculerPlan}
           >
             <List aria-hidden="true" className="h-4 w-4" />
             Plan
           </Button>
         )}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col @[44rem]:flex-row">
-        {proposerPlan && (
-          <PlanConversation
-            key={conversation.id}
-            id={idPlan}
-            ouvert={planOuvert}
-            conversation={conversation}
-            demandes={demandes}
-            allerAuMessage={allerAuMessage}
-          />
-        )}
-        <div ref={setZone} className="min-h-0 min-w-0 flex-1">
-          {/* US-010 : virtualisation - seuls les messages visibles sont montés,
-              les longues conversations restent fluides.
-              key={conversation.id} : changer de conversation REMONTE la liste,
-              donc initialTopMostItemIndex repositionne en bas (sinon on héritait
-              d'un offset en pixels arbitraire de la conversation précédente). */}
-          <Virtuoso
-            ref={virtuosoRef}
-            key={conversation.id}
-            style={{ height: '100%' }}
-            data={displayMessages}
-            firstItemIndex={firstItemIndex}
-            computeItemKey={(index, message) => message.id || String(index)}
-            itemContent={itemContent}
-            followOutput={followOutput}
-            atBottomThreshold={SEUIL_BAS_PX}
-            initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
-            increaseViewportBy={{ top: 400, bottom: 400 }}
-            components={{ Header: ListHeader, Footer: ListFooter }}
-          />
+      <div className="min-h-0 flex-1 [container:lecture/size]">
+        <div className="disposition-fil flex h-full flex-col">
+          {proposerPlan && (
+            <PlanConversation
+              key={conversation.id}
+              id={idPlan}
+              ouvert={planOuvert}
+              conversation={conversation}
+              demandes={demandes}
+              allerAuMessage={allerAuMessage}
+            />
+          )}
+          <div ref={setZone} className="min-h-0 min-w-0 flex-1">
+            {/* US-010 : virtualisation - seuls les messages visibles sont montés,
+                les longues conversations restent fluides.
+                key={conversation.id} : changer de conversation REMONTE la liste,
+                donc initialTopMostItemIndex repositionne en bas (sinon on héritait
+                d'un offset en pixels arbitraire de la conversation précédente). */}
+            <Virtuoso
+              ref={virtuosoRef}
+              key={conversation.id}
+              style={{ height: '100%' }}
+              data={displayMessages}
+              firstItemIndex={firstItemIndex}
+              computeItemKey={(index, message) => message.id || String(index)}
+              itemContent={itemContent}
+              // Pendant le choix d'une demande, le recalcul des hauteurs
+              // à l'ouverture du plan ne doit pas ramener en bas du fil.
+              followOutput={planOuvert && !isStreaming ? false : followOutput}
+              atBottomThreshold={SEUIL_BAS_PX}
+              initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
+              increaseViewportBy={{ top: 400, bottom: 400 }}
+              components={{ Header: ListHeader, Footer: ListFooter }}
+            />
+          </div>
         </div>
       </div>
       {/* Réserve d'espace, pas un déplacement : la carte doit rester visible

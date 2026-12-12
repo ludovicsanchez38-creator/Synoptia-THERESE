@@ -58,4 +58,25 @@ describe('ChatInput : avis hors du contenu', () => {
       expect(reponse?.avis).toEqual([AVIS]);
     });
   });
+
+  it('ne range pas une attente temporaire parmi les avis à conserver (j-lite-127)', async () => {
+    apiMocks.streamMessage.mockImplementation(async function* () {
+      yield { type: 'notice', content: AVIS };
+      yield { type: 'notice', temporaire: true, content: 'Le modèle local tarde à répondre.' };
+      yield { type: 'notice', temporaire: false, content: 'Une pièce jointe est illisible.' };
+      yield { type: 'text', content: 'OK.' };
+      yield { type: 'done', content: '' };
+    });
+    render(<ChatInput />);
+    const zone = await screen.findByTestId('chat-message-input');
+    await waitFor(() => expect(zone).not.toBeDisabled());
+    fireEvent.change(zone, { target: { value: 'Test technique : réponds juste OK.' } });
+    fireEvent.keyDown(zone, { key: 'Enter', code: 'Enter' });
+    await waitFor(() => {
+      const reponse = useChatStore.getState().currentConversation()?.messages.at(-1);
+      expect(reponse?.content).toBe('OK.');
+      expect(reponse?.isStreaming).toBeFalsy();
+      expect(reponse?.avis).toEqual([AVIS, 'Une pièce jointe est illisible.']);
+    });
+  });
 });

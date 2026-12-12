@@ -184,3 +184,25 @@ it('laisse Camille choisir le format et remplir les deux champs malgré « intit
     + '\nQuel titre donner au document ? Budget',
   );
 });
+
+it('laisse Jeanne demander une modification du plan sans envoyer d’accord à sa place (j-parite-048)', async () => {
+  const choix = ['Oui, créez le fichier Excel', 'Je veux modifier le plan', 'Changer le format'];
+  const precision = 'Si vous modifiez le plan ou le format, précisez.';
+  const contenu = "Je n'ai pas encore créé de fichier.\n\n```questions\n" + JSON.stringify({
+    questions: [{ intitute: 'Approuvez-vous ce plan ?', choix }, { intitute: precision }],
+  }) + '\n```';
+  window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, ecouteur);
+  render(<MessageBubble message={messageAssistant(contenu)} />);
+  const envoyer = await screen.findByRole('button', { name: 'Envoyer les réponses' });
+  expect(envoyer).toBeDisabled();
+  expect(screen.queryByText(/"intitute"/)).toBeNull();
+  for (const name of choix) expect(screen.getByRole('button', { name })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Je veux modifier le plan' }));
+  fireEvent.change(screen.getByRole('textbox', { name: precision }), { target: { value: 'Ajouter le statut Reporté.' } });
+  expect(ecouteur).not.toHaveBeenCalled();
+  fireEvent.click(envoyer);
+  expect(ecouteur).toHaveBeenCalledTimes(1);
+  expect((ecouteur.mock.calls[0][0] as CustomEvent<string>).detail).toBe(
+    'Approuvez-vous ce plan ? Je veux modifier le plan\n' + precision + ' : Ajouter le statut Reporté.',
+  );
+});
