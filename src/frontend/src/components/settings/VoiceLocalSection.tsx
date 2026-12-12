@@ -100,7 +100,7 @@ export function VoiceLocalSection() {
     setVoiceLocalPreferred(next);
   }
 
-  if (!status) {
+  if (!status || loadError) {
     if (!loadError) return null;
     return (
       <section className="rounded-md border border-border/50 p-4">

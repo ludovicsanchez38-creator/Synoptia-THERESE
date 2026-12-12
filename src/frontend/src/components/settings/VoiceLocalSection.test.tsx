@@ -180,3 +180,28 @@ it('garde le micro prêt si une ancienne lecture du téléchargement arrive apr�
     vi.useRealTimers();
   }
 });
+
+it('permet de relire le statut sans réactiver la voix si la première relecture échoue', async () => {
+  installLocalStorageStub();
+  const journal = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    mockedSetup.mockReset().mockResolvedValue(undefined);
+    mockedStatus.mockReset().mockResolvedValueOnce(notReadyStatus())
+      .mockRejectedValueOnce(new Error('Lecture indisponible'))
+      .mockResolvedValue({
+        ...notReadyStatus(), ready: true, active_whisper_model: 'base',
+        setup: { state: 'done', step: '', error: '' },
+      });
+    render(<VoiceLocalSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Activer la voix locale' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Statut de la voix locale/);
+    expect(screen.queryByRole('button', { name: 'Activer la voix locale' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(await screen.findByRole('switch')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(mockedSetup).toHaveBeenCalledTimes(1);
+    expect(mockedStatus).toHaveBeenCalledTimes(3);
+  } finally {
+    journal.mockRestore();
+  }
+});
