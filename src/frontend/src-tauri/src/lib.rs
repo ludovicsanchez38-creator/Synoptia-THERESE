@@ -13,6 +13,9 @@ use tauri::RunEvent;
 /// IPC Commands module
 mod commands;
 
+#[cfg(target_os = "linux")]
+mod placement_linux;
+
 /// Port fixe du backend THÉRÈSE (port obscur, pas de conflit réaliste)
 const BACKEND_PORT: u16 = 17293;
 
@@ -542,13 +545,16 @@ fn emit_sidecar_status(app: &tauri::AppHandle, status: &str, attempt: u32, gener
     }
 }
 
+/// Rectifie la position restaurée et renvoie vrai si la taille doit aussi changer.
 #[cfg(target_os = "linux")]
-fn fenetre_enregistree_trop_grande(
+fn ajuster_placement_restaure(
     chemin: &std::path::Path,
     fenetre: &tauri::WebviewWindow,
 ) -> bool {
     #[derive(serde::Deserialize)]
     struct EtatFenetre {
+        x: Option<i32>,
+        y: Option<i32>,
         width: u32,
         height: u32,
         maximized: bool,
@@ -572,6 +578,25 @@ fn fenetre_enregistree_trop_grande(
     let Ok(moniteurs) = fenetre.available_monitors() else {
         return false;
     };
+    // Une position mémorisée à droite d’un grand bureau peut cacher Fermer
+    // même si la fenêtre tient sur le nouvel écran. Sur plusieurs écrans,
+    // conserver le placement volontaire à cheval sur deux moniteurs.
+    if let ([moniteur], Some(x), Some(y)) = (moniteurs.as_slice(), etat.x, etat.y) {
+        let zone = moniteur.work_area();
+        let Some((gauche, haut)) = placement_linux::position_visible(
+            (x, y),
+            (etat.width, etat.height),
+            (zone.position.x, zone.position.y),
+            (zone.size.width, zone.size.height),
+        ) else {
+            return true;
+        };
+        if (gauche, haut) != (x, y) {
+            let _ = fenetre.set_position(tauri::PhysicalPosition::new(gauche, haut));
+        }
+        return false;
+    }
+
     !moniteurs.is_empty()
         && moniteurs.iter().all(|moniteur| {
             let zone = moniteur.work_area();
@@ -637,8 +662,8 @@ pub fn run() {
                 }
 
                 // Au premier lancement, dimensionner et centrer la fenêtre.
-                // Sous Linux, faire de même si la taille restaurée ne tient
-                // dans la zone de travail d’aucun des moniteurs présents.
+                // Sous Linux, corriger la position restaurée avant de
+                // redimensionner si aucun écran ne peut accueillir la fenêtre.
                 let etat_fenetre = app
                     .path()
                     .app_config_dir()
@@ -649,7 +674,7 @@ pub fn run() {
                 let ajuster_fenetre = ajuster_fenetre
                     || etat_fenetre
                         .as_deref()
-                        .is_some_and(|chemin| fenetre_enregistree_trop_grande(chemin, &window));
+                        .is_some_and(|chemin| ajuster_placement_restaure(chemin, &window));
                 if ajuster_fenetre {
                     if let Ok(Some(monitor)) = window.current_monitor() {
                         let scale = monitor.scale_factor();
