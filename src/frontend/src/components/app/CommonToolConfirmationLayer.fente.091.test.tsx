@@ -98,6 +98,53 @@ describe('0.91 ecran6 : une grande carte en attente laisse au fil une hauteur li
     expect(reserve - pile).toBe(8);
   });
 
+  it('garde la réserve du fil masqué par Fichiers et reprend les mesures à sa réouverture', () => {
+    const rappels = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private rappel: () => void) {}
+      observe(cible: Element) { rappels.set(cible, this.rappel); }
+      unobserve(cible: Element) { rappels.delete(cible); }
+      disconnect() {}
+    });
+    try {
+      composeur = poserLaScene(510);
+      render(<><MessageList /><CommonToolConfirmationLayer /></>);
+      ajouterLaGrandeCarte();
+      const pile = screen.getByTestId('pile-de-cartes');
+      const fil = screen.getByTestId('chat-message-list');
+      const reserve = screen.getByTestId('reserve-confirmation');
+      const avant = reserve.style.height;
+      expect(parseFloat(avant)).toBeGreaterThan(96);
+
+      // Pleine page : les éléments toujours montés n'ont plus de rectangle.
+      const masqué = rect(0, 0, 0);
+      const mesurerPile = vi.fn(() => masqué);
+      pile.getBoundingClientRect = mesurerPile;
+      const mesurerFil = vi.fn(() => masqué);
+      fil.getBoundingClientRect = mesurerFil;
+      const mesurerComposeur = vi.fn(() => masqué);
+      composeur.getBoundingClientRect = mesurerComposeur;
+      act(() => {
+        rappels.get(pile)!();
+        rappels.get(composeur)!();
+      });
+      expect(reserve.style.height).toBe(avant);
+      expect(useToolConfirmationStore.getState().ancreCalque).toBe(8);
+
+      mesurerComposeur.mockReturnValue(rect(540, 228, 640));
+      mesurerFil.mockReturnValue(rect(100, 440, 640));
+      mesurerPile.mockReturnValue(rect(400, 132, 640));
+      act(() => {
+        rappels.get(composeur)!();
+        rappels.get(pile)!();
+      });
+      expect(reserve.style.height).toBe('140px');
+      expect(screen.getByTestId('common-tool-confirmation-layer').style.width).toBe('640px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('sans fil mesurable (canevas, accueil), la borne de la fenêtre et l’ancrage de 96 px restent', () => {
     composeur = poserLaScene(618);
     vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(() => rect(0, 0, 0));
