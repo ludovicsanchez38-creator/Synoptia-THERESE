@@ -3357,7 +3357,10 @@ async def _aide_ecriture_fichiers(
     elif candidats:
         for nom in candidats:
             serveur = service.servers[nom]
-            if serveur.status == MCPServerStatus.RUNNING and any(o.name == "write_file" for o in serveur.tools):
+            if (
+                serveur.status == MCPServerStatus.RUNNING and (not racine_exacte or not serveur.env)
+                and any(o.name == "write_file" for o in serveur.tools)
+            ):
                 return None  # Garder le parcours habituel, avec sa carte d’accord.
     suite = " Puis redemander le fichier et vérifier son emplacement avant de confirmer l’écriture."
     if candidats:
@@ -3365,7 +3368,7 @@ async def _aide_ecriture_fichiers(
             return "Dans Paramètres, ouvrir Connecteurs et choisir « Démarrer » pour Fichiers." + suite
         return "Dans Paramètres, ouvrir Connecteurs et vérifier l’état de Fichiers et le dossier autorisé." + suite
     etapes = []
-    if not travail or not cible.is_relative_to(travail) or installations:
+    if not travail or hors_perimetre or installations:
         etapes.append(
             "Dans Paramètres, activer le Mode Contributeur si nécessaire. Dans Avancé, sous « Dossier de travail », "
             "choisir « Parcourir » et sélectionner ce dossier."
@@ -3374,6 +3377,9 @@ async def _aide_ecriture_fichiers(
         etapes.append(
             "Dans Paramètres, ouvrir Connecteurs, puis « Catalogue des connecteurs » et choisir « Filesystem »."
         )
+    elif all(service.servers[nom].status == MCPServerStatus.STOPPED for nom in installations):
+        # Changer de dossier recadre le connecteur, mais ne démarre pas un serveur arrêté.
+        etapes.append("Dans Connecteurs, choisir « Démarrer » pour Fichiers.")
     return " ".join(etapes) + suite
 
 

@@ -1175,6 +1175,9 @@ _REPRISE = "Écris dans notes/reprise.md ce qui fonctionne, ce qui reste à fair
 @pytest.mark.parametrize(("phrase", "analyse", "etat"), [
     pytest.param(_PAGE, True, "absent", id="page"),
     pytest.param(_PAGE, True, "parent", id="analyse-avec-perimetre-plus-large"),
+    pytest.param(_PAGE, True, "sans-connecteur", id="parent-avant-installation"),
+    pytest.param(_PAGE, True, "arrêté-ailleurs", id="parent-avant-demarrage"),
+    pytest.param(_PAGE, True, "personnalisé", id="parent-connecteur-avec-environnement"),
     pytest.param(_REPRISE, False, "absent", id="reprise"),
     pytest.param("Enregistre cet index dans notes/index.md.", False, "arrêté", id="index"),
     pytest.param("Crée un PDF et donne-moi le lien.", True, "absent", id="pdf"),
@@ -1192,11 +1195,15 @@ async def test_expliquer_l_acces_pour_ecrire_une_page_du_projet(
     from app.services.providers.base import StreamEvent
 
     connecteurs = MCPService()
-    if etat != "absent":
+    if etat in {"sans-connecteur", "arrêté-ailleurs"}:
+        choix = await client.post("/api/config/working-directory", json={"path": str(racine.parent)})
+        assert choix.status_code == 200
+    if etat not in {"absent", "sans-connecteur"}:
         connecteurs.servers["local"] = MCPServer(
             id="local", name="Fichiers", command=FICHIERS_COMMANDE,
-            args=[*FICHIERS_ARGUMENTS, str(racine.parent if etat == "parent" else racine)],
-            status=MCPServerStatus.STOPPED if etat == "arrêté" else MCPServerStatus.RUNNING,
+            args=[*FICHIERS_ARGUMENTS, str(racine.parent if etat in {"parent", "arrêté-ailleurs"} else racine)],
+            status=MCPServerStatus.STOPPED if etat.startswith("arrêté") else MCPServerStatus.RUNNING,
+            env={"LANG": "fr_FR.UTF-8"} if etat == "personnalisé" else {},
             tools=[MCPTool("write_file", "", {}, "local")],
         )
     monkeypatch.setattr(chat, "get_mcp_service", lambda: connecteurs)
@@ -1230,6 +1237,12 @@ async def test_expliquer_l_acces_pour_ecrire_une_page_du_projet(
     assert "sans proposer de PDF" in appels[0]
     if etat == "absent":
         assert "Catalogue des connecteurs" in avis[0] and "Filesystem" in avis[0]
+    elif etat == "sans-connecteur":
+        assert 0 < avis[0].index("Parcourir") < avis[0].index("Catalogue des connecteurs")
+    elif etat == "arrêté-ailleurs":
+        assert 0 < avis[0].index("Parcourir") < avis[0].index("Démarrer")
+    elif etat == "personnalisé":
+        assert "vérifier" in avis[0] and "Catalogue" not in avis[0]
     elif etat == "arrêté":
         assert "Démarrer" in avis[0] and "Catalogue" not in avis[0]
     else:
