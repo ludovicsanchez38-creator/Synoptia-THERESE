@@ -103,13 +103,21 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
     && Object.keys(donnees as object).length === 1 && liste.length > 0
     && liste.every(q => q && typeof q === 'object' && 'intitue' in q
       && Object.keys(q).every(cle => cle === 'intitue' || cle === 'choix'));
-  // j-parite-020 : dans la question unique d’Éric, Qwen écrit « intitute ».
-  // Accepter cette seule faute si chaque choix peut être conservé.
-  const unique = liste[0];
-  const champCorrige = explicite && !accoladeCorrigee && liste.length === 1
-    && unique && typeof unique === 'object' && Object.keys(unique).length === 2
-    && 'intitute' in unique && 'choix' in unique;
-  if (champCorrige) liste[0] = { intitule: unique.intitute, choix: unique.choix };
+  // j-parite-020 et 048 : Qwen écrit « intitute » pour une question à
+  // choix, parfois suivie d'une demande de précision libre. Ne jamais
+  // supprimer une option ni interpréter un autre champ comme une réponse.
+  const [principale, suite] = liste;
+  const avecPrecision = liste.length === 2 && !Array.isArray(donnees)
+    && Object.keys(donnees as object).length === 1
+    && suite && typeof suite === 'object' && Object.keys(suite).length === 1
+    && typeof suite.intitute === 'string' && /^Si .+, précisez\.$/iu.test(suite.intitute.trim());
+  const champCorrige = explicite && !accoladeCorrigee && (liste.length === 1 || avecPrecision)
+    && principale && typeof principale === 'object' && Object.keys(principale).length === 2
+    && 'intitute' in principale && 'choix' in principale;
+  if (champCorrige) {
+    liste[0] = { intitule: principale.intitute, choix: principale.choix };
+    if (avecPrecision) liste[1] = { intitule: suite.intitute };
+  }
   // j-parite-003 : Qwen ajoute parfois un objet vide après les questions.
   // Une seule reprise, uniquement dans un bloc questions explicite.
   const fin = liste.at(-1);
@@ -127,7 +135,7 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
       if ('choix' in brute && (!q.choix.length || q.choix.length !== brute.choix.length)) return null;
     }
     // Pour du JSON ordinaire ou un champ corrigé, ne perdre aucune donnée.
-    if ((!explicite || champCorrige) && (Object.keys(brute).length !== 2 || !q.intitule.endsWith('?')
+    if ((!explicite || (champCorrige && brute === liste[0])) && (Object.keys(brute).length !== 2 || !q.intitule.endsWith('?')
       || !q.choix.length || q.choix.length !== brute.choix.length)) return null;
     questions.push(q);
   }
