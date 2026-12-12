@@ -275,7 +275,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
 
   // US-007 : Autosave brouillon
   const { saveDraft, restoreDraft, clearDraft, retrySave, lastSavedAt, draftError } = useAutosave(
-    currentConversationId, actualiserLaSauvegardeDuFil,
+    currentConversation()?.ephemeral ? null : currentConversationId, actualiserLaSauvegardeDuFil,
   );
 
   const peutContacterLeMoteur = connectionState === 'connected' || (connectionState === 'slow' && Boolean(lastPing));
@@ -511,16 +511,17 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const [dicteeOccupee, setDicteeOccupee] = useState(false);
   const dicteeEnCours = microActif || dicteeOccupee;
   const handleTranscript = useCallback((text: string) => {
-    // Append transcript to current input
-    setInput((prev) => {
-      const trimmed = prev.trim();
-      return trimmed ? `${trimmed} ${text}` : text;
-    });
-    // Focus textarea
-    textareaRef.current?.focus();
+    // La personne peut continuer à écrire pendant la transcription.
+    const champ = textareaRef.current;
+    if (!champ) return;
+    const debut = champ.value.trim();
+    const message = debut ? `${debut} ${text}` : text;
+    setInput(message);
+    saveDraft(message);
+    champ.focus();
     announceToScreenReader('Dictée ajoutée au message.');
     setVoiceError(null);
-  }, []);
+  }, [saveDraft]);
 
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const handleVoiceError = useCallback((error: string) => {

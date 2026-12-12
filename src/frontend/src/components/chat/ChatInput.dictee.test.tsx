@@ -101,4 +101,29 @@ describe('Dictée dans la saisie de la conversation', () => {
     act(() => { expect(repondreAuxQuestions('Jeudi 17 décembre')).toBe(true); });
     await waitFor(() => expect(api.streamMessage).toHaveBeenCalledTimes(1));
   });
+
+  it.each(['', debut])('retrouve tout le brouillon dicté en revenant dans le fil, début saisi « %s »', async (saisi) => {
+    render(<ChatInput />);
+    await waitFor(() => expect(champ()).toBeEnabled());
+    if (saisi) fireEvent.change(champ(), { target: { value: saisi } });
+    act(() => vi.mocked(useVoiceRecorder).mock.lastCall?.[0]?.onTranscript?.(fin));
+    const complet = [saisi, fin].filter(Boolean).join(' ');
+    expect(champ()).toHaveValue(complet);
+    act(() => useChatStore.setState({ currentConversationId: 'mandats' }));
+    expect(champ()).toHaveValue('');
+    fireEvent.change(champ(), { target: { value: 'Autre mandat' } });
+    act(() => useChatStore.setState({ currentConversationId: 'visite' }));
+    expect(champ()).toHaveValue(complet);
+    expect(api.streamMessage).not.toHaveBeenCalled();
+  });
+
+  it('ne conserve pas la dictée d’une conversation éphémère', async () => {
+    const id = useChatStore.getState().createConversation(true);
+    const { unmount } = render(<ChatInput />);
+    await waitFor(() => expect(champ()).toBeEnabled());
+    act(() => vi.mocked(useVoiceRecorder).mock.lastCall?.[0]?.onTranscript?.(fin));
+    expect(champ()).toHaveValue(fin);
+    unmount();
+    expect(localStorage.getItem('therese-draft-' + id)).toBeNull();
+  });
 });
