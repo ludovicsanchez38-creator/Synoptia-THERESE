@@ -1,11 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { hasCloudConsent, MEMORY_CARDS_CATEGORY } from '../../lib/consent';
 import { formatMessageFromResponse } from '../../hooks/useConversationSync';
 import { ApiError } from '../../services/api/core';
 import { useChatStore } from '../../stores/chatStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useStatusStore } from '../../stores/statusStore';
+import { installLocalStorageStub } from '../../test/localStorage-stub';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './MessageBubble';
 
@@ -127,6 +129,46 @@ describe('Analyse du dossier déjà rattaché à un projet', () => {
     fireEvent.click(annuler);
     await waitFor(() => expect(commande).toHaveFocus());
   });
+
+  it.each(['Annuler', 'Autoriser et envoyer'])(
+    'annonce les documents du dossier, sans accorder les fiches mémoire, puis respecte « %s »',
+    async choix => {
+      installLocalStorageStub();
+      const model = 'hf:Qwen/Qwen3.8-27B';
+      api.getLLMConfig.mockResolvedValue({
+        provider: 'synthetic', model, available_models: [model], available: true,
+        consent_provider: 'synthetic', consent_label: 'Synthetic',
+      });
+      api.previsualiserDossierProjet.mockResolvedValue({
+        ...apercuFictif, fournisseur: 'synthetic', modele: model, adresse: null, destination: 'Synthetic',
+      });
+      const { champ, dialogue } = await afficherApercu();
+      expect(dialogue).toHaveTextContent(/les fiches mémoire restent de côté pour cet envoi/i);
+      fireEvent.click(within(dialogue).getByRole('button', { name: 'Confirmer et envoyer' }));
+
+      const accord = await screen.findByRole('alertdialog');
+      expect(accord).toHaveAccessibleName('Autoriser le premier envoi de documents à Synthetic ?');
+      expect(accord).toHaveTextContent('le texte extrait des fichiers du dossier');
+      expect(accord).not.toHaveTextContent(/fiches mémoire/i);
+      expect(api.streamMessage).not.toHaveBeenCalled();
+      expect(hasCloudConsent('documents', 'synthetic')).toBe(false);
+      fireEvent.click(within(accord).getByRole('button', { name: choix }));
+      await waitFor(() => expect(accord).not.toBeInTheDocument());
+      if (choix === 'Annuler') {
+        expect(api.streamMessage).not.toHaveBeenCalled();
+        expect(champ).toHaveValue('Résume les mesures du dossier.');
+        expect(hasCloudConsent('documents', 'synthetic')).toBe(false);
+      } else {
+        await waitFor(() => expect(api.streamMessage).toHaveBeenCalledTimes(1));
+        expect(api.streamMessage.mock.calls[0][0]).toMatchObject({
+          dossier_apercu_id: 'lot-pompes', dossier_confirme: true,
+          include_memory: false, memory_card_grants: [], memory_card_purpose: 'documents',
+        });
+        expect(hasCloudConsent('documents', 'synthetic')).toBe(true);
+        expect(hasCloudConsent('documents', 'synthetic', [MEMORY_CARDS_CATEGORY])).toBe(false);
+      }
+    },
+  );
 
   it('envoie une seule fois après confirmation, même avec un modèle local', async () => {
     const { dialogue } = await afficherApercu();
