@@ -51,13 +51,48 @@ def _bloc(texte: str) -> str:
     return f"{bord}\n{texte}\n{bord}"
 
 
-_SUITE_LECTURE = (
-    "Pour poursuivre, joins le ou les fichiers utiles à ta demande. "
-    "Toute écriture demande un accord séparé."
-)
+def arborescence_du_connecteur(arguments: dict[str, Any], texte: str) -> str:
+    """Conserver les chemins relatifs du serveur, sans explorer de dossier supplémentaire."""
+    cible = _litteral(str(arguments["path"]))
+    profondeur = arguments.get("depth")
+    lignes: list[str] = []
+
+    def decrire(entrees: Any, parent: str = "", niveau: int = 1) -> None:
+        if not isinstance(entrees, list):
+            raise ValueError
+        for entree in entrees:
+            if not isinstance(entree, dict):
+                raise ValueError
+            nom = entree.get("name")
+            if not isinstance(nom, str) or nom in {"", ".", ".."} or "/" in nom or "\\" in nom:
+                raise ValueError
+            chemin = parent + nom
+            if entree.get("type") == "file" and "children" not in entree:
+                lignes.append(f"- Fichier {_litteral(chemin)}")
+            elif entree.get("type") == "directory":
+                lignes.append(f"- Dossier {_litteral(chemin)}")
+                if niveau != profondeur or "children" in entree:
+                    decrire(entree.get("children"), chemin + "/", niveau + 1)
+            else:
+                raise ValueError
+
+    try:
+        decrire(json.loads(texte))
+    except (ValueError, RecursionError):
+        return f"Impossible de vérifier l’arborescence de {cible}. Consulter ce dossier dans Fichiers."
+    limite = ""
+    if isinstance(profondeur, int):
+        limite = f" La profondeur de consultation est limitée à {profondeur}."
+    if arguments.get("excludePatterns"):
+        limite += " Les exclusions demandées sont appliquées."
+    liste = "\n".join(lignes) or ("Aucune entrée affichée." if limite else "Le dossier est vide.")
+    return (
+        f"Dans {cible}.{limite}\n\n{liste}\n\n"
+        "Cette liste n’a ouvert ni créé aucun fichier. Toute écriture demande un accord séparé."
+    )
 
 
-def lecture_du_connecteur(outil: str, arguments: dict[str, Any], texte: str) -> str:
+def lecture_du_connecteur(outil: str, arguments: dict[str, Any], texte: str, *, ton_neutre: bool = False) -> str:
     """Cet accord porte sur une lecture locale. Le modèle ne reçoit pas le résultat."""
     cible = _litteral(str(arguments["path"]))
     if outil == "list_directory":
@@ -68,7 +103,7 @@ def lecture_du_connecteur(outil: str, arguments: dict[str, Any], texte: str) -> 
             genre, _, nom = entree.partition(" ")
             libelle = {"[FILE]": "Fichier", "[DIR]": "Dossier"}.get(genre)
             if not libelle or not nom:
-                return f"Je n’ai pas pu distinguer les noms dans {cible}. Consulte ce dossier dans Fichiers."
+                return f"Je n’ai pas pu distinguer les noms dans {cible}. Consulter ce dossier dans Fichiers."
             lignes.append(f"- {libelle} {_litteral(nom)}")
         liste = "\n".join(lignes)
         bilan = f"Dans {cible}\n\n{liste}\n\nCette liste n’a ouvert ni créé aucun fichier."
@@ -76,7 +111,12 @@ def lecture_du_connecteur(outil: str, arguments: dict[str, Any], texte: str) -> 
         titre = "Extrait de" if "head" in arguments or "tail" in arguments else "Lecture de"
         contenu = _bloc(texte) if texte else "Aucun texte renvoyé."
         bilan = f"{titre} {cible}\n\n{contenu}\n\nCette lecture n’a créé aucun fichier."
-    return f"{bilan} {_SUITE_LECTURE}"
+    suite = "joindre" if ton_neutre else "joins"
+    return (
+        f"{bilan} Le service d’IA n’a pas reçu ce résultat. Aucune carte ne s’ouvrira automatiquement. "
+        f"Pour poursuivre, {suite} les fichiers utiles à une nouvelle demande. "
+        "Toute écriture demande un accord séparé."
+    )
 
 
 _ILLISIBLE = "Je n’ai pas pu présenter le résultat de la consultation. Tu peux réessayer."

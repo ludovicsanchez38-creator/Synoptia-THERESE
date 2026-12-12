@@ -82,6 +82,31 @@ def refus_de_citation(contenu: str, references: tuple[str, ...]) -> str | None:
     return None
 
 
+_PAGE_NOMMEE = re.compile(
+    r"^\s*(?:crée|écris|note|enregistre|sauvegarde|rédige)\s+"
+    r"(?:(?:une |la )?page |(?:cet index |la note )?dans )?[`«\"]?"
+    r"(?P<chemin>(?:[\w-]+/)+[\w.-]+\.md)(?=$|[\s`»\",;:!?]|\.(?:\s|$))",
+    re.IGNORECASE,
+)
+
+
+def demande_de_page(message: str) -> bool:
+    """Ne pas confondre la page à enregistrer avec une source pour un document."""
+    demande = " ".join(message.casefold().split())
+    if re.search(r"\b(?:pdf|word|excel|powerpoint|docx|xlsx|pptx|classeur|tableur|diaporama)\b", demande):
+        return False
+    return bool(
+        re.search(r"\bpage\b", demande) and re.search(r"\benregistre-la dans ce dossier\b", demande)
+        or _PAGE_NOMMEE.match(demande)
+        or re.search(r"\bdans sortie, crée une synthèse\b|\benregistre le résultat dans sortie\b", demande)
+    )
+
+
+def sans_modification(message: str) -> bool:
+    """Une interdiction autonome, sans confondre « ne modifie rien d’autre »."""
+    return bool(re.search(r"\b(?:ne modifie[rz]? rien|n['’]y touche[rz]? pas)\s*(?:[.!?]|$)", message, re.I))
+
+
 def reponse_dans_le_fil(message: str) -> bool:
     """Pendant l'analyse, distinguer la réponse demandée ici d'un fichier à produire."""
     demande = " ".join(message.casefold().split())
@@ -90,8 +115,12 @@ def reponse_dans_le_fil(message: str) -> bool:
         re.search(r"\bpropose (?:des|les) consignes\b", demande)
         and re.search(r"\b(?:présente|montre)-les-moi avant de les enregistrer\b", demande)
     )
-    if not (ici or proposition):
+    lecture = sans_modification(demande)
+    if not (ici or proposition or lecture):
         return False
+    if lecture:
+        # « Cite le fichier qui justifie chaque point » demande une référence.
+        demande = re.sub(r"\bcite[rz]? (?:le|un|ce) fichier\b", "cite la source", demande)
     # Une demande mixte (« réponds ici puis crée un PDF ») conserve les deux possibilités.
     return not re.search(
         r"\b(?:pdf|word|excel|powerpoint|docx|xlsx|pptx|classeur|tableur|diaporama|markdown|md|"
@@ -249,6 +278,27 @@ def cible_de_page(root: ProjectSyncRoot, chemin: str) -> Path:
         if cible.resolve() == cible:
             return cible
     raise ValueError("Ce chemin ne désigne pas une nouvelle page.")
+
+
+def avis_dossier_de_page(root: ProjectSyncRoot, demande: str) -> str | None:
+    """Une destination précise sans dossier disponible ne se remplace pas par une autre."""
+    page = _PAGE_NOMMEE.match(demande)
+    if not page or re.search(r"\bou\b|\.md\b", demande[page.end():], re.IGNORECASE):
+        return None
+    try:
+        cible_de_page(root, page["chemin"])
+    except FileNotFoundError:
+        # cible_de_page accepte une page neuve. Ici le dossier lui-même manque.
+        dossier = page["chemin"].rsplit("/", 1)[0]
+        return (
+            f"Le dossier « {dossier} » est introuvable dans le projet. "
+            "Pour garder l’emplacement demandé, créer ce dossier dans le projet, puis redemander la page. "
+            "Aucune page n’a été enregistrée."
+        )
+    except (OSError, RuntimeError, ValueError):
+        # Une cible déjà occupée ou un accès incertain conserve ses contrôles habituels.
+        pass
+    return None
 
 
 def page_relue(cible: Path, root: ProjectSyncRoot, contenu: str) -> bool:

@@ -2240,6 +2240,15 @@ async def send_message(
             session, request.message, request.repertoire_ouvert,
         )):
             return await _reponse_premier_geste(session, user_message, inventaire, request.stream)
+        if (
+            conversation.project_id is None and request.repertoire_ouvert and not request.disable_tools
+            and _FICHIER_TEXTE_DANS_LE_VOLET.fullmatch(request.message.strip())
+        ):
+            aide = await _aide_ecriture_fichiers(session, get_mcp_service(), request.repertoire_ouvert)
+            if aide:
+                return await _reponse_premier_geste(
+                    session, user_message, f"Aucun fichier créé. {aide}", request.stream,
+                )
         demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
         # 0.90.2 : « Bureau » ou « Documents » en réponse à « Où veux-tu créer
         # ce dossier ? » reprend la demande, avec le nom déjà donné.
@@ -3320,9 +3329,63 @@ def _dossier_du_connecteur_fichiers(service: Any, nom_outil: str) -> str | None:
     return arguments[-1] if isinstance(arguments[-1], str) and arguments[-1] else None
 
 
+_FICHIER_TEXTE_DANS_LE_VOLET = re.compile(
+    r"(?:crée[rz]?|écris|écrivez) (?:un |le )?fichier [\w-]+\.txt"
+    r"(?: contenant (?:seulement )?(?:«[^»]+»|“[^”]+”|\"[^\"]+\"))?"
+    r" dans ce (?:dossier|répertoire)[.!?]?(?:\s+ne modifie[rz]? rien d['’]autre[.!?]?)?",
+    re.IGNORECASE,
+)
+
+
+async def _aide_ecriture_fichiers(
+    session: AsyncSession, service: MCPService, ouvert: str, *, racine_exacte: bool = False,
+) -> str | None:
+    """Indiquer le prérequis manquant, sans inspecter le disque ni modifier les autorisations."""
+    cible = Path(ouvert)
+    travail = await session.scalar(select(Preference.value).where(Preference.key == "working_directory"))
+    installations = {
+        identifiant: Path(racine) for identifiant in service.servers
+        if (racine := _dossier_du_connecteur_fichiers(service, identifiant))
+    }
+    candidats = [
+        nom for nom, racine in installations.items()
+        if cible == racine or (not racine_exacte and cible.is_relative_to(racine))
+    ]
+    hors_perimetre = travail and (cible != Path(travail) if racine_exacte else not cible.is_relative_to(travail))
+    if not cible.is_absolute() or ".." in cible.parts or hors_perimetre:
+        candidats = []
+    elif candidats:
+        for nom in candidats:
+            serveur = service.servers[nom]
+            if (
+                serveur.status == MCPServerStatus.RUNNING and (not racine_exacte or not serveur.env)
+                and any(o.name == "write_file" for o in serveur.tools)
+            ):
+                return None  # Garder le parcours habituel, avec sa carte d’accord.
+    suite = " Puis redemander le fichier et vérifier son emplacement avant de confirmer l’écriture."
+    if candidats:
+        if all(service.servers[nom].status == MCPServerStatus.STOPPED for nom in candidats):
+            return "Dans Paramètres, ouvrir Connecteurs et choisir « Démarrer » pour Fichiers." + suite
+        return "Dans Paramètres, ouvrir Connecteurs et vérifier l’état de Fichiers et le dossier autorisé." + suite
+    etapes = []
+    if not travail or hors_perimetre or installations:
+        etapes.append(
+            "Dans Paramètres, activer le Mode Contributeur si nécessaire. Dans Avancé, sous « Dossier de travail », "
+            "choisir « Parcourir » et sélectionner ce dossier."
+        )
+    if not installations:
+        etapes.append(
+            "Dans Paramètres, ouvrir Connecteurs, puis « Catalogue des connecteurs » et choisir « Filesystem »."
+        )
+    elif all(service.servers[nom].status == MCPServerStatus.STOPPED for nom in installations):
+        # Changer de dossier recadre le connecteur, mais ne démarre pas un serveur arrêté.
+        etapes.append("Dans Connecteurs, choisir « Démarrer » pour Fichiers.")
+    return " ".join(etapes) + suite
+
+
 def _phrase_du_connecteur_fichiers(
     nom_outil: str, arguments: dict[str, Any], dossier: str, *,
-    reussi: bool, erreur: str | None, resultat: Any = None,
+    reussi: bool, erreur: str | None, resultat: Any = None, ton_neutre: bool = False,
 ) -> str | None:
     """Point 17 quinquies (0.91) : le 06/12, la bulle affichait « Allowed
     directories: /Users/synoptia/Documents » après le oui. Les sorties du
@@ -3346,8 +3409,12 @@ def _phrase_du_connecteur_fichiers(
     if outil == "list_allowed_directories":
         return f"Le connecteur Fichiers n’a accès qu’à ce dossier : {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}"
     chemin = arguments.get("path")
+    if outil == "directory_tree" and isinstance(chemin, str) and chemin.strip():
+        return str(resultats_fichiers.arborescence_du_connecteur(arguments, _texte_du_resultat_mcp(resultat)))
     if outil in {"list_directory", "read_file", "read_text_file"} and isinstance(chemin, str) and chemin.strip():
-        return str(resultats_fichiers.lecture_du_connecteur(outil, arguments, _texte_du_resultat_mcp(resultat)))
+        return str(resultats_fichiers.lecture_du_connecteur(
+            outil, arguments, _texte_du_resultat_mcp(resultat), ton_neutre=ton_neutre,
+        ))
     if outil == "create_directory" and isinstance(chemin, str) and chemin.strip():
         cible = Path(chemin)
         if not cible.is_absolute():
@@ -3395,6 +3462,11 @@ _DESCRIPTION_PAGE_PROJET = (
 )
 _OUVRIR_LA_PAGE = re.compile(r"\b(?:rouvre|ouvre|affiche)(?:-l[ae]| la page| le fichier)\b", re.IGNORECASE)
 _CONNECTEUR_FICHIERS = re.compile(r"\bconnecteur\s+fichiers\b", re.IGNORECASE)
+_CONSULTATION_PAR_CONNEXION = re.compile(
+    r"^\s*(?:(?:retrouve|cherche)\s+(?:le |un )?(?:document|fichier)\b[^.!?\n]+"
+    r"\bavec la connexion choisie\b|avec le connecteur fichiers uniquement,\s*(?:cherche|retrouve)\b)",
+    re.IGNORECASE,
+)
 _ACTION_PAGE_FICHIERS = re.compile(r"\b(?:crée|écris|enregistre|rédige|sauvegarde)\b", re.IGNORECASE)
 _FICHIER_MARKDOWN_NOMME = re.compile(r"\b[\w-]+\.md\b", re.IGNORECASE)
 _NOTE_DANS_LE_PROJET = re.compile(
@@ -3898,7 +3970,8 @@ async def _do_stream_response(
     page_projet: tuple[str, ProjectSyncRoot] | None = None
     outil_page: dict[str, Any] | None = None
     outils_mcp = [] if disable_tools else (mcp_service.get_tools_for_llm() or [])
-    if outils_mcp and _perimetre_conv == "project" and _perimetre_conv_id:
+    page_demandee = not (skill_id or disable_tools) and dossier_projet.demande_de_page(detection_source)
+    if (outils_mcp or page_demandee) and _perimetre_conv == "project" and _perimetre_conv_id:
         root = dossier.root if dossier else await session.scalar(
             select(ProjectSyncRoot).where(ProjectSyncRoot.project_id == _perimetre_conv_id)
         )
@@ -3911,10 +3984,31 @@ async def _do_stream_response(
                     outil_page = {**outil, "function": {**fonction, "description": _DESCRIPTION_PAGE_PROJET}}
                     break
 
+        if page_demandee and root and not root.detachee and not page_projet:
+            # La lecture autorisée du dossier ne donne pas le droit d'y déposer une page.
+            aide = await _aide_ecriture_fichiers(session, mcp_service, root.racine, racine_exacte=dossier is not None)
+            if aide:
+                avis_tour.append(f"Le connecteur Fichiers ne peut pas écrire cette page dans le projet. {aide}")
+                context.system_prompt += (
+                    "\nLe dépôt de cette page dans le dossier du projet est indisponible. "
+                    "Donne le texte dans la conversation, sans proposer de PDF ni annoncer "
+                    "d’enregistrement ou de relecture. Le logiciel indique comment activer le dossier."
+                )
+
     # BUG-097 : disable_tools pour le mini-chat RFC (pas d'outils = pas de boucle)
     if disable_tools:
         tools: list[dict] = []
         logger.info("Tools disabled for this request (RFC mini-chat)")
+    elif dossier and page_projet and page_demandee and (avis_page := await asyncio.to_thread(
+        dossier_projet.avis_dossier_de_page, dossier.root, detection_source,
+    )):
+        # Une analyse n'autorise ni à créer le dossier ni à choisir un autre emplacement.
+        tools = []
+        avis_tour.append(avis_page)
+        context.system_prompt += (
+            "\nLe dossier demandé est indisponible. Donne le texte de la page dans la conversation. "
+            "Ne propose aucun autre emplacement et n’annonce ni écriture ni carte de validation."
+        )
     elif dossier and dossier_projet.reponse_dans_le_fil(detection_source):
         tools = []
         context.system_prompt += (
@@ -3962,6 +4056,30 @@ async def _do_stream_response(
         # Un classeur de suivi n’ouvre pas d’opération dans Clients ou Facturation.
         if not skill_id and demande_de_tableur_de_facturation_seul(detection_source):
             tools = [outil for outil in tools if _nom_d_outil(outil) not in {"create_contact", "create_invoice"}]
+
+        # L’index interne et le dossier du connecteur ne contiennent pas les mêmes fichiers.
+        # Une recherche vide dans l’index arrêtait la consultation demandée au connecteur.
+        if (
+            _perimetre_conv == "global" and not skill_id and _CONSULTATION_PAR_CONNEXION.search(detection_source)
+            and re.search(r"\bne modifie[rz]? (?:rien|aucun)\b", detection_source, re.IGNORECASE)
+            and len(mcp_service.servers) == 1
+        ):
+            prefixe = next(iter(mcp_service.servers)) + "__"
+            racine_connexion = _perimetre_local_du_connecteur(mcp_service, prefixe + "list_allowed_directories")
+            noms_disponibles = {_nom_d_outil(o) for o in tools}
+            if (
+                racine_connexion and {prefixe + "search_files", prefixe + "list_allowed_directories"} <= noms_disponibles
+                and await _dossier_de_travail_autorise(session, racine_connexion)
+            ):
+                lectures = {prefixe + nom for nom in (
+                    "list_allowed_directories", "search_files", "read_text_file", "read_file", "list_directory",
+                )}
+                tools = [outil for outil in tools if _nom_d_outil(outil) in lectures]
+                context.system_prompt += (
+                    "\nLa connexion demandée est Fichiers. Cherche le document par son nom dans le dossier "
+                    "configuré avec le connecteur. La recherche ne donne pas le contenu du document. "
+                    "Attends le résultat de la lecture avant de donner les informations qu’il contient."
+                )
 
     # « Note dans notes/ce-qui-a-marche.md » : si la cible de la page
     # est déjà valide, ne pas proposer la création de son dossier.
@@ -4015,6 +4133,12 @@ async def _do_stream_response(
             if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, nom)) is not None
         }
         context.system_prompt += capacites_outils(tool_names, lectures_locales=lectures_fichiers.keys())
+        if lectures_fichiers:
+            context.system_prompt += (
+                "\nAprès confirmation d’une lecture locale par Fichiers, le résultat est affiché à la personne "
+                "et ne te revient pas. Ne promets ni seconde carte ni écriture automatique après cet accord. "
+                "Pour rédiger à partir du contenu, demande de joindre le fichier à une nouvelle demande."
+            )
         for nom, dossier_lu in lectures_fichiers.items():
             context.system_prompt += (
                 f"\n- **{nom}** : consulte le dossier du connecteur Fichiers sans carte. "
@@ -4485,11 +4609,26 @@ async def _do_stream_response(
     # la personne chercher une carte qui n'existe pas. Une relance, une seule,
     # et seulement sur détection ; sinon une phrase vraie à la suite.
     outils_relance: list[dict[str, Any]] = []
-    if (reponse_complete and tools and dossier is None and not tool_calls_collected and not tool_outcomes
-            and not tableur_a_confirmer and not _annulation_observee() and _annonce_sans_outil(contenu_modele)):
-        outils_relance = _outils_pour_relancer_l_annonce(
-            tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
-        )
+    carte_absente = False
+    if (reponse_complete and not tool_calls_collected and not tool_outcomes
+            and not tableur_a_confirmer and not _annulation_observee()):
+        # Une proposition à relire ne justifie pas un nouvel appel pour écrire.
+        # L’avis reste hors du texte que la personne peut garder comme méthode.
+        apercu_methode = _APERCU_METHODE.search(detection_source)
+        if apercu_methode or dossier_projet.sans_modification(detection_source):
+            if _CARTE_DITE_PRESENTE.search(contenu_modele) and not en_attente_du_fil(conversation_id):
+                carte_absente = True
+                avis_carte = _AVIS_CARTE_ABSENTE + (
+                    " Pour garder la méthode, choisir « Enregistrer comme commande » sous la réponse."
+                    if apercu_methode else " Le texte reste dans le fil. Aucune écriture à confirmer."
+                )
+                avis_tour.append(avis_carte)
+                chunk = StreamChunk(type="notice", content=avis_carte, conversation_id=conversation_id)
+                yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+        elif tools and dossier is None and _annonce_sans_outil(contenu_modele):
+            outils_relance = _outils_pour_relancer_l_annonce(
+                tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
+            )
     if outils_relance:
         logger.info("Annonce de carte sans appel d'outil : une relance")
         consigne_sauvee = context.system_prompt
@@ -4803,7 +4942,11 @@ async def _do_stream_response(
     _memoriser_avis(assistant_message, avis_tour)
     cartes_du_tour = sorted({nom for nom, resultat, erreur in tool_outcomes
                              if not erreur and _ATTENTE_CONFIRMATION in resultat})
-    if cartes_du_tour:
+    if carte_absente:
+        extra = json.loads(assistant_message.extra_data or '{}')
+        extra['carte_absente'] = True
+        assistant_message.extra_data = json.dumps(extra, ensure_ascii=False)
+    elif cartes_du_tour:
         # 0.91 (lot mistral-outil) : relu avec sa trace d'outil (`_contenu_rejoue`).
         extra = json.loads(assistant_message.extra_data or '{}')
         extra['cartes_outils'] = cartes_du_tour
@@ -4920,6 +5063,18 @@ def _mention_agenda_sans_lecture(message: str, reponse: str) -> str:
 
 
 _ATTENTE_CONFIRMATION = "en attente de confirmation utilisateur"
+
+_APERCU_METHODE = re.compile(
+    r"\b(?:montre|présente)-moi (?:le skill|la méthode|la commande) avant de l['’]enregistrer\b",
+    re.IGNORECASE,
+)
+_CARTE_DITE_PRESENTE = re.compile(
+    r"(?:^|[.?!:]\s+)\**la carte (?:de (?:validation|confirmation) est prête"
+    r"|est (?:toujours )?(?:affichée(?=[.,!:*]|$|\s+dans l['’]interface)|en attente))\b"
+    r"|\b(?:validez?|confirmez?) la carte pour\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+_AVIS_CARTE_ABSENTE = "Aucune carte n’est en attente dans cette conversation."
 
 
 # 0.91 (lot mistral-outil) : Mistral écrit parfois « J'appelle l'outil… en
@@ -7069,6 +7224,10 @@ def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
             # chez Mistral, contre 9 sur 10 pour ce texte : il reste. Ce qui
             # manquait à Kimi, c'était la suite (`_trace_si_retire`).
             return f"{TRACE_TOUR_DE_CARTE}\n{message.content}"
+    if message.role == "assistant" and message.extra_data and '"carte_absente"' in message.extra_data:
+        with contextlib.suppress(ValueError, TypeError, AttributeError):
+            if json.loads(message.extra_data).get("carte_absente") is True:
+                return f"[Trace du logiciel, aucune carte créée pour cette réponse.]\n{message.content}"
     contenu: str = message.content
     return contenu
 
@@ -7291,8 +7450,17 @@ async def _executer_action_confirmee(
         else:
             mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
         dossier_fichiers = _dossier_du_connecteur_fichiers(mcp_service, tool_name)
+        ton_neutre = False
+        if dossier_fichiers and mcp_result.success and tool_name.endswith(("__read_file", "__read_text_file", "__list_directory")):
+            from app.services.llm import load_therese_md
+
+            # Comme dans le rappel d’identité, ne pas imposer le tutoiement aux consignes personnelles.
+            try:
+                ton_neutre = bool(await asyncio.to_thread(load_therese_md))
+            except (OSError, ValueError):
+                ton_neutre = True
         phrase_fichiers = _phrase_du_connecteur_fichiers(
-            tool_name, arguments, dossier_fichiers, resultat=getattr(mcp_result, "result", None),
+            tool_name, arguments, dossier_fichiers, resultat=getattr(mcp_result, "result", None), ton_neutre=ton_neutre,
             reussi=bool(mcp_result.success), erreur=getattr(mcp_result, "error", None),
         ) if dossier_fichiers else None
         odoo = mcp_odoo.est_outil_odoo(mcp_service, tool_name)
