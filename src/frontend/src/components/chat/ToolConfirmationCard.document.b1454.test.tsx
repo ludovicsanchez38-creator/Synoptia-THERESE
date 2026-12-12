@@ -31,6 +31,24 @@ describe('B-1454 : la création d’un document se confirme en français', () =>
     expect(screen.queryByText('content')).toBeNull();
   });
 
+  it('montre les destinations de la page avant écriture sans liens cliquables', () => {
+    const adresse = 'https://exemple.test/bilan?q=2&ligne=3#total';
+    const page = 'notes/bilan.md';
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'page', conversationId: 'fil-test',
+      tool_name: 'fichiers__write_file',
+      arguments: {
+        path: '/projet/' + page, _chemin_page_projet: page,
+        content: `[Source](${adresse}) et [Source](../autre.md)\n\n![Logo](https://exemple.test/logo.png)`,
+      },
+    });
+    const { container } = render(<ToolConfirmationCard />);
+    expect(container).toHaveTextContent(adresse);
+    expect(container).toHaveTextContent('../autre.md');
+    expect(container.querySelector('a, [href], dd img, dd [src]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Confirmer' })).toBeEnabled();
+  });
+
   it('met en forme la relance Word avant l’accord, avec des liens et des images inertes', () => {
     useToolConfirmationStore.getState().add({
       confirmation_id: 'doc-1', conversationId: 'fil-test',
