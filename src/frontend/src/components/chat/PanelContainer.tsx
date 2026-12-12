@@ -85,9 +85,12 @@ function methodeDeLaReponse(reponse: string): string {
     /^(?:partie\s+1\s*[-\u2013\u2014:]\s*)?(?:la\s+)?méthode(?:\s+réutilisable)?\s*:?(?:\s*\([^)]*\))?$/i
       .test(texteDeRubrique(ligne)),
   );
-  const titreDesDonnees = (ligne: string) =>
-    /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de\s+(?:(?:cet|l')\s*)?|d'\s*)exemple\b/i
-      .test(texteDeRubrique(ligne));
+  const titreDesDonnees = (ligne: string) => {
+    const titre = texteDeRubrique(ligne)
+      .replace(/^ce qui n'est pas réutilisable\s*\((.+)\)\s*:?$/i, '$1');
+    return /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de\s+(?:(?:cet|l')\s*)?|d'\s*)exemple\b/i
+      .test(titre);
+  };
   if (debut >= 0) {
     const fin = lignes.findIndex((ligne, index) => index > debut && titreDesDonnees(ligne));
     if (fin >= 0) {
