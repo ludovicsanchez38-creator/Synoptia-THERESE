@@ -43,7 +43,14 @@ export function MicrosoftStep({ onBack, onSuccess }: { onBack: () => void; onSuc
     if (erreur) erreurRef.current?.focus();
     else if (adresse) terminerRef.current?.focus();
     else if (flux) attendreRef.current?.focus();
-    else identifiantRef.current?.focus();
+    else {
+      // À l’ouverture directe, le dialogue doit mémoriser le bouton
+      // Reconnecter avant que cette étape déplace le focus.
+      const champ = identifiantRef.current;
+      queueMicrotask(() => {
+        if (champ?.isConnected && document.activeElement !== champ) champ.focus();
+      });
+    }
   }, [adresse, erreur, flux]);
 
   useEffect(() => {
