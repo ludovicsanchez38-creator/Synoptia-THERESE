@@ -1201,6 +1201,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 libelle = titres[colonne]
                 if libelle == "fin de garantie":
                     _retablir_duree_de_garantie(ws, titres, cellules)
+                if expiration := re.fullmatch(r"expiration du mandat \(([1-9]\d*) mois après signature\)", libelle):
+                    _lier_expirations_aux_signatures(ws, titres, cellules, expiration[1])
                 delai_dans_entete = bool(_ECHEANCE_30_JOURS.fullmatch(libelle))
                 delai_dans_demande = echeance_30_jours and libelle.replace("’", "'") in {
                     "échéance", "échéance de paiement", "date d'échéance",
@@ -2064,6 +2066,25 @@ def _entete_de_date(entete: Any) -> bool:
     if re.search(r"\bjours?\b|\bnombre\b|\bdur[ée]e\b|\bd[ée]lai\b", entete, re.IGNORECASE):
         return False
     return bool(_ENTETE_DE_DATE.search(entete))
+
+
+def _lier_expirations_aux_signatures(
+    ws: Any, titres: dict[int, str], cellules: list[Any], mois: str,
+) -> None:
+    """Relie la date de départ à la signature si toute la colonne la reproduit."""
+    signatures = [i for i, t in titres.items() if t == "date de signature"]
+    if len(signatures) != 1 or len(cellules) < 2:
+        return
+    for cellule in cellules:
+        date = ws.cell(cellule.row, signatures[0]).value
+        if not _est_date(date):
+            return
+        attendu = f"=EDATE(DATE({date.year},{date.month},{date.day}),{mois})"
+        if _formule_compacte(cellule.value) != attendu:
+            return
+    for cellule in cellules:
+        signature = ws.cell(cellule.row, signatures[0])
+        cellule.value = f"=EDATE({signature.coordinate},{mois})"
 
 
 def _retablir_duree_de_garantie(ws: Any, titres: dict[int, str], cellules: list[Any]) -> None:

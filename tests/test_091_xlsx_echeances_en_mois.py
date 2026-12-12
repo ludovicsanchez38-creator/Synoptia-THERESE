@@ -120,3 +120,42 @@ def test_un_decalage_incertain_ne_deplace_pas_toute_la_feuille(tmp_path, contenu
         assert livre.active["D4"].value == "=EDATE(B5,24)"
     finally:
         livre.close()
+
+
+MANDATS = """| Bien | Prix de vente (€) | Taux de commission | Commission (€) | Date de signature | Expiration du mandat (3 mois après signature) |
+|---|---|---|---|---|---|
+| Amandiers | 320000 | 5 % | =B4*C4 | 02/11/2026 | =EDATE(DATE(2026,11,2),3) |
+| Peupliers | 498600 | 5 % | =B5*C5 | 05/11/2026 | =EDATE(DATE(2026,11,5),3) |
+| Total | | | =SUM(D4:D5) | | |"""
+
+
+@pytest.mark.asyncio
+async def test_modifier_la_signature_decale_aussi_l_expiration_du_mandat(tmp_path):
+    outil = XlsxSkill(tmp_path)
+    params = SkillParams(title="Suivi des mandats", content=MANDATS)
+    apercu = outil.construire_classeur(params)
+    fichier = (await outil.execute(params)).file_path
+    livre = load_workbook(fichier)
+    try:
+        for ws in (apercu.active, livre.active):
+            assert [ws[f"F{i}"].value for i in (4, 5)] == ["=EDATE(E4,3)", "=EDATE(E5,3)"]
+            assert ws["F4"].number_format == "DD/MM/YYYY"
+            assert ws["D6"].value == "=SUM(D4:D5)"
+    finally:
+        apercu.close()
+        livre.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    MANDATS.replace("Date de signature", "Date de visite"),
+    MANDATS.replace("05/11/2026", "06/11/2026"),
+    MANDATS.replace("Date de signature", "Date de signature initiale"),
+    MANDATS.replace("5),3)", "5),4)"),
+    MANDATS.replace("Expiration du mandat", "Relance"),
+])
+def test_un_delai_ou_une_date_de_depart_ambigus_restent_intacts(tmp_path, contenu):
+    livre = XlsxSkill(tmp_path).construire_classeur(SkillParams(title="Mandats", content=contenu))
+    try:
+        assert livre.active["F4"].value == "=EDATE(DATE(2026,11,2),3)"
+    finally:
+        livre.close()
