@@ -78,8 +78,7 @@ export function grantCloudConsent(
   const store = loadStore();
   const grant: CloudGrant = { purpose, provider, timestamp, dataCategories, textVersion: '3' };
   store.grants[grantKey(purpose, provider)] = grant;
-  saveStore(store);
-  queueConsentDecision(purpose, provider, true, dataCategories, timestamp);
+  queueConsentDecision(purpose, provider, true, dataCategories, timestamp, () => saveStore(store));
   return grant;
 }
 
@@ -102,8 +101,7 @@ export const CLOUD_CONSENT_REVOKED_EVENT = 'therese:cloud-consent-revoked';
 export function revokeCloudConsent(purpose: CloudPurpose, provider: string): void {
   const store = loadStore();
   delete store.grants[grantKey(purpose, provider)];
-  saveStore(store);
-  queueConsentDecision(purpose, provider, false);
+  queueConsentDecision(purpose, provider, false, [], undefined, () => saveStore(store));
   window.dispatchEvent(
     new CustomEvent(CLOUD_CONSENT_REVOKED_EVENT, { detail: { purpose, provider } }),
   );

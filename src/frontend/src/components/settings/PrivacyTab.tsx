@@ -119,6 +119,7 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
   const titreAccords = useRef<HTMLHeadingElement>(null);
   const idAccords = useId();
   const [cloudGrants, setCloudGrants] = useState<CloudGrant[]>(() => listCloudConsents());
+  const [retraitsRefuses, setRetraitsRefuses] = useState<Record<string, boolean>>({});
   const voiceGranted = cloudGrants.some(
     (g) => g.purpose === 'voice' && g.provider.toLowerCase() === 'groq',
   );
@@ -141,7 +142,15 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
   }
 
   function handleRevokeConsent(grant: CloudGrant) {
-    revokeCloudConsent(grant.purpose, grant.provider);
+    const cle = `${grant.purpose}:${grant.provider}`;
+    try {
+      revokeCloudConsent(grant.purpose, grant.provider);
+    } catch {
+      // La décision n'est pas dans la file. Seul un nouveau clic peut la reprendre.
+      setRetraitsRefuses(avant => ({ ...avant, [cle]: true }));
+      return;
+    }
+    setRetraitsRefuses(avant => ({ ...avant, [cle]: false }));
     // Le bouton va disparaître. Éviter qu’une seconde Entrée retire un autre accord.
     titreAccords.current?.focus();
     setCloudGrants(listCloudConsents());
@@ -528,6 +537,11 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
                       : libelleDuFournisseur(grant.provider)}{' '}
                     - accordé le {new Date(grant.timestamp).toLocaleDateString('fr-FR')}
                   </p>
+                  {retraitsRefuses[`${grant.purpose}:${grant.provider}`] && (
+                    <p role="alert" className="mt-1 text-xs font-semibold text-error">
+                      Retrait impossible sur cet appareil. Cet accord reste actif. Réessaie avec « Révoquer ».
+                    </p>
+                  )}
                 </div>
                 <Button
                   variant="ghost"

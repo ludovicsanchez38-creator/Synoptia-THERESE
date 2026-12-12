@@ -61,23 +61,34 @@ export function revokePendingConsentGrants(): void {
 }
 
 export function queueConsentDecision(purpose: CloudPurpose, provider: string, granted: boolean,
-  dataCategories: string[] = [], occurredAt = new Date().toISOString()): void {
+  dataCategories: string[] = [], occurredAt = new Date().toISOString(), enregistrerCache?: () => void): void {
   const id = profile();
+  const file = id ? outbox(id) : CONSENT_OUTBOX_PREFIX;
   const decisions = pending(id);
-  decisions.push({ event_id: crypto.randomUUID(), purpose, provider: provider.trim().toLowerCase(),
-    granted, text_version: '3', data_categories: dataCategories, occurred_at: occurredAt });
-  localStorage.setItem(id ? outbox(id) : CONSENT_OUTBOX_PREFIX, JSON.stringify(decisions));
+  const decision: Decision = { event_id: crypto.randomUUID(), purpose, provider: provider.trim().toLowerCase(),
+    granted, text_version: '3', data_categories: dataCategories, occurred_at: occurredAt };
+  // Invalider une relecture en cours avant la dernière écriture. Si la révision
+  // échoue, aucun accord annoncé en échec ne doit pouvoir partir plus tard.
   const revisionKey = `${outbox(id)}:revision`;
   localStorage.setItem(revisionKey, String(Number(localStorage.getItem(revisionKey) || '0') + 1));
+  // Le cache ne doit jamais annoncer une décision absente de la file. En cas
+  // de manque de place, rétablir la file plus courte avant tout envoi.
+  localStorage.setItem(file, JSON.stringify([...decisions, decision]));
+  try {
+    enregistrerCache?.();
+  } catch (erreur) {
+    localStorage.setItem(file, JSON.stringify(decisions));
+    throw erreur;
+  }
   // La reprise signale son échec, quel que soit le geste qui l’a lancée.
   void flushConsentDecisions().catch(() => undefined);
 }
 
-export function flushConsentDecisions(): Promise<void> {
+export async function flushConsentDecisions(): Promise<void> {
   const id = profile();
   if (inFlight.has(id)) return inFlight.get(id)!;
   const migrationBloquée = Boolean(id && pending('').length);
-  if (!migrationBloquée && !pending(id).length) return Promise.resolve();
+  if (!migrationBloquée && !pending(id).length) return;
   const flight = (async () => {
     if (migrationBloquée) {
       throw new Error('Des accords attendent dans un profil non identifié. Rouvre ton profil habituel pour les synchroniser avant de réessayer.');
