@@ -10,7 +10,7 @@
  * Assainir la seule rehydratation aurait laissé ce chemin ouvert : l'écran
  * serait resté fautif tant que personne ne redémarre.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useInvoiceStore } from '../../stores/invoiceStore';
@@ -38,6 +38,30 @@ describe('B-005 : changer de type de document assainit le statut', () => {
     vi.clearAllMocks();
     mockListInvoices.mockResolvedValue([]);
     useInvoiceStore.setState({ invoices: [], filters: { status: 'all' } });
+  });
+
+  it.each([false, true])('ignore le retour des devis après les factures, erreur = %s', async (erreur) => {
+    let terminer!: () => void;
+    const devis = new Promise<never[]>((resolve, reject) => {
+      terminer = () => erreur ? reject(new Error('Devis indisponibles')) : resolve([]);
+    });
+    const facture = {
+      id: 'f1', document_type: 'facture', invoice_number: 'FACT-2026-001', status: 'sent',
+      issue_date: '2026-01-03', due_date: '2026-02-02', currency: 'EUR', total_ttc: 120,
+    };
+    mockListInvoices.mockImplementation(async ({ document_type }) => {
+      if (document_type === 'devis') return devis;
+      return document_type === 'facture' ? [facture] : [];
+    });
+    render(<InvoicesPanel standalone />);
+    await screen.findByText('Aucun devis ni facture');
+    fireEvent.click(screen.getByRole('button', { name: 'Devis' }));
+    await waitFor(() => expect(mockListInvoices).toHaveBeenCalledWith(expect.objectContaining({ document_type: 'devis' })));
+    fireEvent.click(screen.getByRole('button', { name: 'Factures' }));
+    const ligne = await screen.findByRole('button', { name: /^Facture, FACT-2026-001,/ });
+    await act(async () => terminer());
+    expect(ligne).toBeInTheDocument();
+    expect(useInvoiceStore.getState().invoices).toEqual([facture]);
   });
 
   it("« Payée » ne survit pas au passage sur les devis", async () => {
