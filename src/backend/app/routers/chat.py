@@ -1900,6 +1900,24 @@ def _preparer_tableur_local(
     )
 
 
+# « Place le résultat dans sortie. » Le générateur écrit dans son
+# propre dossier. Distinguer une destination explicite d’une source,
+# d’une colonne ou du nom d’un fichier comme sortie.csv.
+_DEPOT_DANS_SORTIE = re.compile(
+    r"\b(?:place|enregistre|mets|dépose|sauvegarde|copie|range)"
+    r"(?:-le|\s+(?:le|ce|mon)\s+(?:résultat|classeur|document|fichier)(?:\s+Excel)?)?"
+    r"\s+dans\s+(?:(?:le\s+)?dossier\s+)?(?:[«`\"]\s*)?sortie/?(?:\s*[»`\"])?"
+    r"(?=$|\s|[,!?:]|\.(?:\s|$))",
+    re.IGNORECASE,
+)
+
+
+def _noter_sortie_demandee(arguments: dict[str, Any], demande: str) -> None:
+    arguments.pop("_sortie_demandee", None)
+    if _DEPOT_DANS_SORTIE.search(demande):
+        arguments["_sortie_demandee"] = True
+
+
 def _filtres_de_classeur_demandes(texte: str) -> bool:
     return bool(re.search(
         r"\b(?:mets|ajoute|active|applique|avec)\s+(?:des|les|un)\s+filtres?\s+sur\s+(?:les|ces)\s+colonnes\b"
@@ -4674,6 +4692,7 @@ async def _do_stream_response(
             "_ai_provenance": provenance_ia(config_effective.provider.value, config_effective.model),
             "_provenance_documents": origine_contexte(context),
         }
+        _noter_sortie_demandee(arguments, detection_source)
         if _filtres_de_classeur_demandes(detection_source):
             arguments["_filtres_colonnes"] = True
         if _echeance_de_classeur_a_30_jours(detection_source):
@@ -5775,6 +5794,7 @@ async def _executer_outils_et_continuer(
                 )
 
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                _noter_sortie_demandee(pending_arguments, demande_document)
                 pending_arguments.pop("_filtres_colonnes", None)
                 pending_arguments.pop("_echeance_30_jours", None)
                 if str(pending_arguments.get("format", "")).strip().lower() == "xlsx":
@@ -5789,6 +5809,11 @@ async def _executer_outils_et_continuer(
                     consigne_suite = (
                         " Après confirmation et création du classeur, les filtres seront actifs sur le premier "
                         "tableau de chaque feuille. Inutile de demander de les activer à la main."
+                    )
+                if pending_arguments.get("_sortie_demandee"):
+                    consigne_suite += (
+                        " Cette création ne dépose aucune copie dans « sortie ». "
+                        "Après confirmation, l’utilisateur pourra télécharger le document."
                     )
                 # L’aperçu porte les formules recalées. Une seconde rédaction à partir
                 # des arguments bruts peut inventer une livraison ou d’autres échéances.
@@ -7332,6 +7357,12 @@ async def _executer_action_confirmee(
     # B-1448 : ce texte s'affiche à l'utilisatrice, pas au modèle.
     if tool_name == "generate_document":
         result = texte_du_document_pour_l_ecran(result)
+        if fichiers and arguments.get("_sortie_demandee") is True:
+            result += (
+                "\n\nLe document est dans le dossier des fichiers générés. "
+                "Cette création n’a déposé aucune copie dans « sortie ». "
+                "Le bouton « Télécharger » permet d’y enregistrer une copie."
+            )
     from app.services.tool_confirmations import resultat_pour_l_ecran
 
     payload: dict[str, Any] = {

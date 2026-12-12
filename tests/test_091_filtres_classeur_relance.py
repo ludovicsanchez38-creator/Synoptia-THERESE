@@ -157,3 +157,83 @@ async def test_annonce_des_filtres_selon_le_classeur_prepare(
     [retour] = retours
     assert "en attente de validation" in retour
     assert ("les filtres seront actifs" in retour) is attendu
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("fin", "appel", "accord", "cible"), [
+    (" Place le résultat dans sortie.", True, True, True),
+    (" Enregistre-le dans le dossier « sortie ».", False, True, True),
+    (" Place le résultat dans sortie.", True, False, True),
+    ("", True, True, False),
+    (" Ajoute une colonne de sortie.", True, True, False),
+    (" Compte les notes dans sortie.", True, True, False),
+    (" Place le résultat dans sortie.csv.", True, True, False),
+], ids=["eric", "tableau-de-repli", "refus", "sans-cible", "colonne", "sources", "nom-de-fichier"])
+async def test_emplacement_reel_du_classeur(
+    client, conversation, racine, monkeypatch, tmp_path, fin, appel, accord, cible,
+):
+    from app.models.database import get_sync_session
+    from app.models.entities import Message
+    from app.routers import chat
+
+    sortie = racine / "sortie"
+    sortie.mkdir()
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path / "donnees"))
+    registre = registry.SkillsRegistry()
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    moteur = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(moteur, "actualiser_fenetre_locale", AsyncMock())
+    monkeypatch.setattr(llm, "_llm_service", moteur)
+
+    async def flux(contexte, outils):
+        if appel:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="suivi", name="generate_document", arguments={
+                    "format": "xlsx", "title": "Marché fictif", "content": TABLEAU,
+                    "_sortie_demandee": not cible,
+                },
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+        else:
+            yield StreamEvent(type="text", content=TABLEAU)
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="text", content="Tu peux confirmer la création du classeur.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(moteur, "stream_response_with_tools", flux)
+    monkeypatch.setattr(moteur, "continue_with_tool_results", suite)
+    # Demande originale après analyse, puis repli sur tableau avec une demande directe.
+    options = {}
+    if appel:
+        apercu = await dossier_projet.demander_apercu(client, conversation)
+        options = {"dossier_apercu_id": apercu["id"], "dossier_confirme": True}
+    demande = DEMANDE if appel else "Crée un classeur Excel avec ce tableau."
+    envoi = await client.post("/api/chat/send", json={
+        "message": demande + fin, "conversation_id": conversation, "include_memory": False, "stream": True,
+        **options,
+    })
+    [carte] = [e["confirmation"] for e in evenements(envoi) if e["type"] == "confirmation_required"]
+    assert carte["tool_name"] == "generate_document"
+    assert not list(registre.output_dir.glob("*.xlsx")) and not list(sortie.iterdir())
+    retour = await client.post("/api/chat/confirm-tool", json={
+        "conversation_id": conversation, "confirmation_id": carte["confirmation_id"], "approved": accord,
+    })
+    assert retour.status_code == 200 and not list(sortie.iterdir())
+    corps = retour.json()
+    if not accord:
+        assert corps["status"] == "cancelled" and "skill_files" not in corps
+        assert not list(registre.output_dir.glob("*.xlsx"))
+        return
+    [fichier] = corps["skill_files"]
+    assert list(registre.output_dir.glob("*.xlsx")) == [registre.output_dir / fichier["file_name"]]
+    with get_sync_session() as session:
+        recu = session.get(Message, corps["message_id"])
+        assert recu.content == corps["result"]
+        assert ("« sortie »" in recu.content) == cible
+        if cible:
+            assert "dossier des fichiers générés" in recu.content and "« Télécharger »" in recu.content
+            assert "aucune copie" in chat._contenu_rejoue(recu)
+            assert str(tmp_path) not in recu.content
