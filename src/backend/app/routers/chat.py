@@ -4485,11 +4485,26 @@ async def _do_stream_response(
     # la personne chercher une carte qui n'existe pas. Une relance, une seule,
     # et seulement sur détection ; sinon une phrase vraie à la suite.
     outils_relance: list[dict[str, Any]] = []
-    if (reponse_complete and tools and dossier is None and not tool_calls_collected and not tool_outcomes
-            and not tableur_a_confirmer and not _annulation_observee() and _annonce_sans_outil(contenu_modele)):
-        outils_relance = _outils_pour_relancer_l_annonce(
-            tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
-        )
+    carte_absente = False
+    if (reponse_complete and not tool_calls_collected and not tool_outcomes
+            and not tableur_a_confirmer and not _annulation_observee()):
+        # Une proposition à relire ne justifie pas un nouvel appel pour écrire.
+        # L’avis reste hors du texte que la personne peut garder comme méthode.
+        apercu_methode = _APERCU_METHODE.search(detection_source)
+        if apercu_methode or dossier_projet.sans_modification(detection_source):
+            if _CARTE_DITE_PRESENTE.search(contenu_modele) and not en_attente_du_fil(conversation_id):
+                carte_absente = True
+                avis_carte = _AVIS_CARTE_ABSENTE + (
+                    " Pour garder la méthode, choisir « Enregistrer comme commande » sous la réponse."
+                    if apercu_methode else " Le texte reste dans le fil. Aucune écriture à confirmer."
+                )
+                avis_tour.append(avis_carte)
+                chunk = StreamChunk(type="notice", content=avis_carte, conversation_id=conversation_id)
+                yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+        elif tools and dossier is None and _annonce_sans_outil(contenu_modele):
+            outils_relance = _outils_pour_relancer_l_annonce(
+                tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
+            )
     if outils_relance:
         logger.info("Annonce de carte sans appel d'outil : une relance")
         consigne_sauvee = context.system_prompt
@@ -4803,7 +4818,11 @@ async def _do_stream_response(
     _memoriser_avis(assistant_message, avis_tour)
     cartes_du_tour = sorted({nom for nom, resultat, erreur in tool_outcomes
                              if not erreur and _ATTENTE_CONFIRMATION in resultat})
-    if cartes_du_tour:
+    if carte_absente:
+        extra = json.loads(assistant_message.extra_data or '{}')
+        extra['carte_absente'] = True
+        assistant_message.extra_data = json.dumps(extra, ensure_ascii=False)
+    elif cartes_du_tour:
         # 0.91 (lot mistral-outil) : relu avec sa trace d'outil (`_contenu_rejoue`).
         extra = json.loads(assistant_message.extra_data or '{}')
         extra['cartes_outils'] = cartes_du_tour
@@ -4920,6 +4939,18 @@ def _mention_agenda_sans_lecture(message: str, reponse: str) -> str:
 
 
 _ATTENTE_CONFIRMATION = "en attente de confirmation utilisateur"
+
+_APERCU_METHODE = re.compile(
+    r"\b(?:montre|présente)-moi (?:le skill|la méthode|la commande) avant de l['’]enregistrer\b",
+    re.IGNORECASE,
+)
+_CARTE_DITE_PRESENTE = re.compile(
+    r"(?:^|[.?!:]\s+)\**la carte (?:de (?:validation|confirmation) est prête"
+    r"|est (?:toujours )?(?:affichée(?=[.,!:*]|$|\s+dans l['’]interface)|en attente))\b"
+    r"|\b(?:validez?|confirmez?) la carte pour\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+_AVIS_CARTE_ABSENTE = "Aucune carte n’est en attente dans cette conversation."
 
 
 # 0.91 (lot mistral-outil) : Mistral écrit parfois « J'appelle l'outil… en
@@ -7069,6 +7100,10 @@ def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
             # chez Mistral, contre 9 sur 10 pour ce texte : il reste. Ce qui
             # manquait à Kimi, c'était la suite (`_trace_si_retire`).
             return f"{TRACE_TOUR_DE_CARTE}\n{message.content}"
+    if message.role == "assistant" and message.extra_data and '"carte_absente"' in message.extra_data:
+        with contextlib.suppress(ValueError, TypeError, AttributeError):
+            if json.loads(message.extra_data).get("carte_absente") is True:
+                return f"[Trace du logiciel, aucune carte créée pour cette réponse.]\n{message.content}"
     contenu: str = message.content
     return contenu
 

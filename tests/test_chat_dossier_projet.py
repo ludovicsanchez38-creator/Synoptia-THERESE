@@ -840,6 +840,8 @@ async def test_analyser_puis_repondre_dans_le_fil_sans_proposer_de_fichier(
 @pytest.mark.parametrize("phrase", [
     "Envoie-moi ici le PDF des décisions confirmées, avec les sources.",
     "Réponds ici en deux lignes puis crée aussi un classeur de suivi.",
+    "Crée un PDF à part, ne modifie rien.",
+    "Rédige une synthèse dans sortie/stand.md. Ne modifie rien d’autre.",
     "Propose des consignes pour le projet dans un document Word. Montre-les-moi avant de les enregistrer.",
 ])
 async def test_la_demande_de_fichier_dans_le_fil_garde_la_creation(
@@ -1048,3 +1050,115 @@ async def test_note_du_projet_sans_creation_superflue(
         appel.assert_not_awaited()
         assert retour.json()["status"] == "cancelled"
         assert not note.exists() and not (racine / "Archives").exists()
+
+
+_BRIEFING_SANS_ECRITURE = (
+    "Refais le briefing. Mets les décisions en tête et cite le fichier qui justifie chaque point. Ne modifie rien."
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("phrase", "annonce", "suite"), [
+    pytest.param(
+        _BRIEFING_SANS_ECRITURE,
+        "La carte de validation est prête. Elle remplace le fichier sortie/briefing.md. Validez pour l’enregistrer.",
+        "dans le fil", id="jeanne-65",
+    ),
+    pytest.param(
+        _BRIEFING_SANS_ECRITURE,
+        "La carte de validation est prête avec le briefing refait. Validez la carte pour que la page soit écrite.",
+        "dans le fil", id="eric-65",
+    ),
+    pytest.param(
+        "Le mode lecture et brouillon est-il en place chez toi ? Dis-moi ce qu’il t’empêche de faire, et n’y touche pas.",
+        "Le briefing refait : la carte est toujours en attente, aucun fichier n’a été écrit.",
+        "dans le fil", id="eric-65b",
+    ),
+    pytest.param(
+        "À partir de la démarche que nous venons de valider, propose un skill réutilisable. "
+        "Sépare la méthode des données de cet exemple. Montre-moi le skill avant de l’enregistrer.",
+        "Voici la méthode. L’écriture est soumise à votre validation : la carte est affichée, "
+        "rien n’est encore écrit. Voulez-vous que je valide cette écriture ?",
+        "Enregistrer comme commande", id="jeanne-38",
+    ),
+])
+async def test_proposition_sans_carte_signalee_a_part_sans_relance(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, phrase, annonce, suite,
+):
+    from app.models.entities import Message
+    from app.routers import chat
+    from app.services.llm import get_llm_service
+    from app.services.providers.base import StreamEvent
+
+    appels = []
+
+    async def flux(contexte, outils):
+        appels.append([outil["function"]["name"] for outil in outils or []])
+        yield StreamEvent(type="text", content=annonce)
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    options = {}
+    if phrase == _BRIEFING_SANS_ECRITURE:
+        apercu = await demander_apercu(client, conversation)
+        options = {"dossier_apercu_id": apercu["id"], "dossier_confirme": True}
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False, **options,
+    ))
+    assert envoi.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in envoi.text.splitlines() if ligne.startswith("data: ")]
+    assert not [e for e in evenements if e["type"] in {"confirmation_required", "error", "skill_file"}]
+    assert len(appels) == 1
+    assert "".join(e["content"] for e in evenements if e["type"] == "text") == annonce
+    avis = [e["content"] for e in evenements if e["type"] == "notice" and "Aucune carte" in e["content"]]
+    assert len(avis) == 1 and suite in avis[0]
+    if options:
+        assert appels == [[]]
+    historique = await client.get(f"/api/chat/conversations/{conversation}/messages")
+    dernier = historique.json()[-1]
+    assert dernier["content"] == annonce
+    assert avis[0] in json.loads(dernier["extra_data"])["avis"]
+    relu = chat._contenu_rejoue(Message(**dernier))
+    assert "aucune carte" in relu.lower() and annonce in relu
+    assert (racine / "bureau/rapport.txt").read_text(encoding="utf-8") == RAPPORT_BUREAU
+
+
+@pytest.mark.parametrize("texte", [
+    "Si la carte est affichée, elle peut être refusée.",
+    "Quand la carte est en attente, relire son contenu.",
+    "La carte de visite est prête.",
+    "La carte de validation n’est pas prête.",
+    "La carte est affichée sur le mur du bureau.",
+])
+def test_la_documentation_et_les_cartes_ordinaires_ne_sont_pas_des_accords(texte):
+    from app.routers import chat
+
+    assert not chat._annonce_sans_outil(texte)
+    assert not chat._CARTE_DITE_PRESENTE.search(texte)
+
+
+@pytest.mark.asyncio
+async def test_une_carte_reelle_reste_en_attente_pendant_la_lecture(
+    client, conversation, fournisseur_fictif, monkeypatch,
+):
+    from app.services.llm import get_llm_service
+    from app.services.providers.base import StreamEvent
+    from app.services.tool_confirmations import pop_pending, register_pending
+
+    async def flux(contexte, outils):
+        yield StreamEvent(type="text", content="La carte est toujours en attente.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    attente = register_pending("create_task", {"title": "Rappeler Paul"}, conversation)
+    try:
+        envoi = await client.post("/api/chat/send", json=demande(
+            conversation, True, message="Où en sommes-nous ? Ne modifie rien.", disable_tools=False,
+        ))
+        assert envoi.status_code == 200
+        assert "Aucune carte" not in envoi.text
+        dernier = (await client.get(f"/api/chat/conversations/{conversation}/messages")).json()[-1]
+        assert dernier["content"] == "La carte est toujours en attente."
+        assert "carte_absente" not in dernier["extra_data"]
+    finally:
+        assert pop_pending(attente, fil=conversation) is not None

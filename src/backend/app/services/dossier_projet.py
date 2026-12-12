@@ -82,6 +82,11 @@ def refus_de_citation(contenu: str, references: tuple[str, ...]) -> str | None:
     return None
 
 
+def sans_modification(message: str) -> bool:
+    """Une interdiction autonome, sans confondre « ne modifie rien d’autre »."""
+    return bool(re.search(r"\b(?:ne modifie[rz]? rien|n['’]y touche[rz]? pas)\s*(?:[.!?]|$)", message, re.I))
+
+
 def reponse_dans_le_fil(message: str) -> bool:
     """Pendant l'analyse, distinguer la réponse demandée ici d'un fichier à produire."""
     demande = " ".join(message.casefold().split())
@@ -90,8 +95,12 @@ def reponse_dans_le_fil(message: str) -> bool:
         re.search(r"\bpropose (?:des|les) consignes\b", demande)
         and re.search(r"\b(?:présente|montre)-les-moi avant de les enregistrer\b", demande)
     )
-    if not (ici or proposition):
+    lecture = sans_modification(demande)
+    if not (ici or proposition or lecture):
         return False
+    if lecture:
+        # « Cite le fichier qui justifie chaque point » demande une référence.
+        demande = re.sub(r"\bcite[rz]? (?:le|un|ce) fichier\b", "cite la source", demande)
     # Une demande mixte (« réponds ici puis crée un PDF ») conserve les deux possibilités.
     return not re.search(
         r"\b(?:pdf|word|excel|powerpoint|docx|xlsx|pptx|classeur|tableur|diaporama|markdown|md|"
