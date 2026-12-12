@@ -419,8 +419,8 @@ _CLES_DU_DOCUMENT = frozenset({"format", "title", "content"})
 _FORMATS_DU_DOCUMENT = frozenset({"docx", "pptx", "xlsx", "pdf"})
 
 
-def _est_un_tableau_delimite(contenu: str) -> bool:
-    """Reconnaît les sorties CSV et tabulées que le générateur Excel ne lit pas."""
+def _donnees_excel_a_remettre_en_tableau(contenu: str) -> bool:
+    """Repérer les listes, le CSV et les tabulations que le générateur Excel ne lit pas."""
     lignes = [ligne for ligne in contenu.splitlines() if ligne.strip() and not ligne.lstrip().startswith("#")]
     if lignes and lignes[0].strip().lower() in ("```csv", "```tsv", "```"):
         lignes = lignes[1:]
@@ -428,6 +428,8 @@ def _est_un_tableau_delimite(contenu: str) -> bool:
         return False
     if any("|" in ligne for ligne in lignes):
         return False
+    if all(ligne.lstrip().startswith(("- ", "* ", "+ ", "• ")) for ligne in lignes):
+        return True
     for separateur in (",", "\t", ";"):
         try:
             entete, premiere_ligne = csv.reader(lignes[:2], delimiter=separateur)
@@ -452,9 +454,9 @@ def refus_de_document(arguments: dict[str, Any]) -> str | None:
     contenu = arguments.get("content")
     if not isinstance(contenu, str) or not contenu.strip():
         problemes.append("« content » est vide")
-    elif isinstance(fmt, str) and fmt.strip().lower() == "xlsx" and _est_un_tableau_delimite(contenu):
+    elif isinstance(fmt, str) and fmt.strip().lower() == "xlsx" and _donnees_excel_a_remettre_en_tableau(contenu):
         problemes.append(
-            "pour Excel, « content » doit contenir un tableau Markdown, sans CSV ni tabulations. "
+            "pour Excel, « content » doit contenir un tableau Markdown, sans CSV ni tabulations ni liste à puces. "
             "Garde les données demandées, sépare les colonnes par |, place une ligne | --- | --- | "
             "après l’en-tête et commence chaque formule par ="
         )
