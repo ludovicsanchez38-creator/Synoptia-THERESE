@@ -167,10 +167,15 @@ GARANTIES_FIXES = """| Poste | Date d'achat | Prix HT (€) | Durée de garantie
 | Poste B | 03/12/2026 | 960 | 24 | =EDATE(DATE(2026,12,3),24) |
 | Total du parc | | =SUM(C4:C5) | | |"""
 
+GARANTIES_MOIS_FIXES = GARANTIES_FIXES.replace("DATE(2026,12,1)", "B4").replace("DATE(2026,12,3)", "B5")
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("contenu", [
     GARANTIES_FIXES,
+    GARANTIES_MOIS_FIXES,
+    GARANTIES_MOIS_FIXES.replace("Durée de garantie", "Durée garantie").replace("Prix HT", "Prix"),
+    GARANTIES_MOIS_FIXES.replace("B5,24", "B5,12").replace("960 | 24", "960 | 12"),
     GARANTIES_FIXES.replace("Durée de garantie", "Garantie").replace("3),24)", "3),12)").replace("960 | 24", "960 | 12"),
 ])
 async def test_la_garantie_suit_l_achat_et_le_nombre_de_mois(tmp_path, contenu):
@@ -206,5 +211,20 @@ def test_la_garantie_reste_fixe_si_les_colonnes_ne_correspondent_pas(tmp_path, c
     livre = XlsxSkill(tmp_path).construire_classeur(SkillParams(title="Parc", content=contenu))
     try:
         assert livre.active["E4"].value == "=EDATE(DATE(2026,12,1),24)"
+    finally:
+        livre.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    GARANTIES_MOIS_FIXES.replace("B5,24", "B4,24"),
+    GARANTIES_MOIS_FIXES.replace("B5,24", "B5,12"),
+    GARANTIES_MOIS_FIXES.replace("garantie (mois)", "garantie (jours)"),
+    GARANTIES_MOIS_FIXES.replace("Date d'achat", "Date de contrôle"),
+    "\n".join(ligne for ligne in GARANTIES_MOIS_FIXES.splitlines() if "Poste B" not in ligne),
+])
+def test_la_garantie_reste_fixe_si_seuls_certains_mois_concordent(tmp_path, contenu):
+    livre = XlsxSkill(tmp_path).construire_classeur(SkillParams(title="Parc", content=contenu))
+    try:
+        assert livre.active["E4"].value == "=EDATE(B4,24)"
     finally:
         livre.close()

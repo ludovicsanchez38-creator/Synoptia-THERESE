@@ -2203,10 +2203,12 @@ def _lier_expirations_aux_signatures(
 def _retablir_duree_de_garantie(ws: Any, titres: dict[int, str], cellules: list[Any]) -> None:
     """Relier les fins de garantie à la date d’achat et à la durée en mois."""
     achats = [i for i, t in titres.items() if t.replace("’", "'") == "date d'achat"]
-    durees = [i for i, t in titres.items() if t in {"garantie (mois)", "durée de garantie (mois)"}]
+    libelles = {"garantie (mois)", "durée de garantie (mois)", "durée garantie (mois)"}
+    durees = [i for i, t in titres.items() if t in libelles]
     if len(achats) != 1 or len(durees) != 1:
         return
     constantes: list[tuple[Any, str]] = []
+    mois_fixes: list[tuple[Any, str]] = []
     for cellule in cellules:
         achat = ws.cell(cellule.row, achats[0])
         duree = ws.cell(cellule.row, durees[0])
@@ -2220,6 +2222,9 @@ def _retablir_duree_de_garantie(ws: Any, titres: dict[int, str], cellules: list[
             if calcul == fixe:
                 constantes.append((cellule, liee))
                 continue
+            if calcul == f"=EDATE({achat.coordinate},{int(mois)})":
+                mois_fixes.append((cellule, liee))
+                continue
         # Un prix divisé par zéro ne remplace pas la durée de cette ligne.
         formule = re.fullmatch(
             rf"=EDATE\({achat.coordinate},[A-Z]{{1,3}}{cellule.row}/0\+([1-9]\d{{0,3}})\)",
@@ -2228,11 +2233,12 @@ def _retablir_duree_de_garantie(ws: Any, titres: dict[int, str], cellules: list[
         if formule and int(formule[1]) == duree.value:
             cellule.value = liee
 
-    # Comme pour les mandats, exiger la concordance sur toute la colonne
-    # avant de remplacer les dates écrites en dur par des références.
-    if len(constantes) == len(cellules) and len(constantes) >= 2:
-        for cellule, liee in constantes:
-            cellule.value = liee
+    # Ne pas modifier une ligne isolée ni une colonne qui mélange
+    # plusieurs façons de calculer la garantie.
+    for colonne in (constantes, mois_fixes):
+        if len(colonne) == len(cellules) and len(colonne) >= 2:
+            for cellule, liee in colonne:
+                cellule.value = liee
 
 
 def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:
