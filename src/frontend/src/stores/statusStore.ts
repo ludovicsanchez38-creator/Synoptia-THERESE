@@ -41,7 +41,7 @@ interface StatusStore {
   setActivity: (state: ActivityState, message?: string) => void;
   setProgress: (value: number, max: number, label: string) => void;
   clearProgress: () => void;
-  addNotification: (notification: Omit<Notification, 'id' | 'timestamp'>) => void;
+  addNotification: (notification: Omit<Notification, 'id' | 'timestamp'>) => string;
   dismissNotification: (id: string) => void;
 }
 
@@ -91,6 +91,7 @@ export const useStatusStore = create<StatusStore>((set, get) => ({
         get().dismissNotification(id);
       }, notification.duration ?? defaultDurations[notification.type]);
     }
+    return id;
   },
 
   dismissNotification: (id) =>

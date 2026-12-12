@@ -138,6 +138,45 @@ function encadrerDestinationsAEspaces(texte: string): string {
   });
 }
 
+function useCopie(ecrire: () => Promise<void>) {
+  const [copied, setCopied] = useState(false);
+  const delai = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const erreur = useRef<string | null>(null);
+  const dernierEssai = useRef(0);
+  useEffect(() => () => clearTimeout(delai.current), []);
+
+  function retirerErreur() {
+    if (erreur.current) {
+      useStatusStore.getState().dismissNotification(erreur.current);
+      erreur.current = null;
+    }
+  }
+
+  async function copier() {
+    const essai = ++dernierEssai.current;
+    clearTimeout(delai.current);
+    setCopied(false);
+    try {
+      await ecrire();
+    } catch {
+      if (essai !== dernierEssai.current) return;
+      retirerErreur();
+      erreur.current = useStatusStore.getState().addNotification({
+        type: 'error',
+        title: 'Copie impossible',
+        message: 'Le presse-papiers est indisponible. Réessaie ou sélectionne le texte pour le copier manuellement.',
+      });
+      return;
+    }
+    if (essai !== dernierEssai.current) return;
+    retirerErreur();
+    setCopied(true);
+    delai.current = setTimeout(() => setCopied(false), 2000);
+  }
+
+  return [copied, copier] as const;
+}
+
 function CodeBlock({
   language,
   children,
@@ -145,13 +184,7 @@ function CodeBlock({
   language: string;
   children: string;
 }) {
-  const [copied, setCopied] = useState(false);
-
-  const copyCode = useCallback(async () => {
-    await navigator.clipboard.writeText(children);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }, [children]);
+  const [copied, copyCode] = useCopie(() => navigator.clipboard.writeText(children));
 
   return (
     <div className="relative clear-right group/code my-3" data-bloc-code>
@@ -220,11 +253,10 @@ export const MessageBubble = memo(function MessageBubble({
   const isUser = message.role === 'user';
   const isImage = !!message.imageId;
   const coutReponse = message.usage?.cost_eur;
-  const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [skillDownloading, setSkillDownloading] = useState(false);
 
-  const copyToClipboard = useCallback(async () => {
+  const [copied, copyToClipboard] = useCopie(async () => {
     if (isImage && message.imageId) {
       // Copier l'image dans le presse-papier
       try {
@@ -243,9 +275,7 @@ export const MessageBubble = memo(function MessageBubble({
       // 17 octies : les questions de Thérèse se copient en texte lisible.
       await navigator.clipboard.writeText(message.role === 'assistant' ? questionsEnTexte(message.content) : message.content);
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }, [message.content, message.imageId, message.role, isImage]);
+  });
 
   const handleImageDownload = useCallback(async () => {
     if (!message.imageId) return;
