@@ -207,6 +207,11 @@ _DATE_LOCALE_DANS_WORKDAY = re.compile(
     r'\b(?:WORKDAY|SERIE\.JOUR\.OUVRE)(?:\.INTL)?\s*\(\s*"\s*\d{1,2}/\d{1,2}/\d{4}\s*"\s*[,;]',
     re.IGNORECASE,
 )
+_DATE_DIVISEE_DANS_WORKDAY = re.compile(
+    r"\b(?:WORKDAY|SERIE\.JOUR\.OUVRE)(?:\.INTL)?\s*\(\s*"
+    r"(?:0?[1-9]|[12]\d|3[01])\s*/\s*(?:0?[1-9]|1[0-2])\s*/\s*\d{4}\s*[,;]",
+    re.IGNORECASE,
+)
 _DEBUT_WORKDAY = re.compile(r"\b(?:WORKDAY|SERIE\.JOUR\.OUVRE)(?:\.INTL)?\s*\(\s*$", re.IGNORECASE)
 
 
@@ -230,6 +235,13 @@ def correction_de_formule(formule: str) -> str | None:
     # références externes garderait alors tout le calcul sous forme de texte.
     if "[" in formule and re.search(r"[,;]\s*\[\s*\]\s*\)", _code(formule)):
         return "n’utilise pas de crochets vides. Si le dernier argument est facultatif et sans valeur, omets-le"
+    # Sans guillemets, 14/12/2026 signifie deux divisions. Le tableur
+    # accepte cette valeur et affiche une date de janvier 1900.
+    if "/" in formule and _DATE_DIVISEE_DANS_WORKDAY.search(_code(formule)):
+        return (
+            "pour WORKDAY, remplace la date lue comme une division par une référence à la cellule "
+            "du début ou par DATE(année, mois, jour). Garde la date de départ demandée"
+        )
     # « 14/12/2026 » est du texte dont la conversion dépend du poste.
     # Une vraie date de cellule ou DATE fonctionne quelle que soit la langue.
     if '"' in formule and _DATE_LOCALE_DANS_WORKDAY.search(formule):

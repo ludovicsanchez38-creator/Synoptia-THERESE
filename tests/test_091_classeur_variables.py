@@ -66,10 +66,17 @@ FIN_SUR_DUREE = """| Phase | Début | Durée (jours ouvrés) | Fin (WORKDAY) |
 | Restitution | =WORKDAY(D5,1) | 1 | =WORKDAY(B6,C6) |"""
 
 
+DATE_DIVISEE = """| Tâche | Type | Durée (jours ouvrés) | Date de début | Date de fin |
+|-------|------|---------------------|---------------|-------------|
+| Cadrage | Activité principale | 2 | 14/12/2026 | =WORKDAY(14/12/2026; 2) |
+| Audit | Activité principale | 3 | =WORKDAY(14/12/2026; 2;)+TODAY()+1 | =WORKDAY(B3; 3) |
+| Restitution | Activité principale | 1 | =WORKDAY(B4; 3;)+TODAY()+1 | =WORKDAY(B5; 1) |"""
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("proposition", [
-    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES, FIN_SUR_DUREE,
-], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets", "sur-duree"])
+    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES, FIN_SUR_DUREE, DATE_DIVISEE,
+], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets", "sur-duree", "division"])
 async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch, proposition):
     cartes = []
     retours = []
@@ -298,4 +305,31 @@ def test_fin_sur_duree_entiere_depuis_un_jour_ouvre(titres, ligne):
 ])
 def test_fin_sur_duree_inconnue_ou_deja_inclusive(debut, fin):
     contenu = f"Début | Jours ouvrés | Fin (WORKDAY)\n--- | --- | ---\n{debut} | 2 | {fin}"
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(14/12/2026; 2)",
+    "=WORKDAY(WORKDAY( 1 / 2 / 2026 , 1), B2-1)",
+    "**=SERIE.JOUR.OUVRE(14/12/2026;B2-1)**",
+    '=IF(B2>0,WORKDAY.INTL(14/12/2026,B2-1,1),"")',
+])
+def test_redemander_la_date_prise_pour_une_division(formule):
+    contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
+    arguments = {"format": "xlsx", "title": "Planning", "content": contenu}
+    refus = refus_de_document(arguments)
+    assert refus and "division" in refus and "DATE(" in refus and "durée moins un" in refus
+    assert refus_de_document({**arguments, "format": "docx"}) is None
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(C2,B2-1,F2:F8)",
+    '=IF(A2="14/12/2026",WORKDAY(DATE(2026,12,14),1),"")',
+    '="Exemple WORKDAY(14/12/2026,2)"',
+    "Exemple =WORKDAY(14/12/2026,2)",
+    "=WORKDAY(C2,B2/12)",
+    "=WORKDAY(C2+14/12/2026,B2-1)",
+])
+def test_laisser_les_divisions_et_les_exemples_en_texte(formule):
+    contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
     assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None

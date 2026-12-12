@@ -1038,6 +1038,15 @@ async def _generate_document(
 
                 nombre = len(Presentation(str(Path(registry.output_dir) / resp.file_name)).slides)
                 nom_affiche = f"{resp.file_name} ({nombre} diapositive{'s' if nombre > 1 else ''})"
+        elif fmt == "xlsx" and args.get("_filtres_colonnes") is True:
+            # La confirmation peut être différée. Relire le fichier livré
+            # pour le reçu à l'écran et la prochaine demande de la personne.
+            with contextlib.suppress(Exception):
+                from app.services.skills.apercu_classeur import repere_du_fichier_cree
+
+                chemin = Path(registry.output_dir) / resp.file_name
+                if repere := await asyncio.to_thread(repere_du_fichier_cree, chemin):
+                    nom_affiche = f"{resp.file_name} ({repere})"
         return _texte_de_retour_document(
             nom_affiche, fmt, collecte=collecte
         )
