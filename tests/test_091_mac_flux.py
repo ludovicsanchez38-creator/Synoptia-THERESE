@@ -119,3 +119,21 @@ async def test_depart_avant_le_premier_jeton(client, monkeypatch, arret_demande)
     else:
         assert "ollama" in journal and "gemma4-tia" in journal and "premier jeton" in journal
         assert DEMANDE not in journal
+
+
+@pytest.mark.asyncio
+async def test_seul_l_avis_d_attente_est_temporaire(client, monkeypatch):
+    async def flux(*args, **kwargs):
+        yield StreamEvent(type="notice", content="Ce fichier est absent.")
+        await asyncio.sleep(0.65)
+        yield StreamEvent(type="text", content="OK")
+        yield StreamEvent(type="done", stop_reason="stop")
+
+    monkeypatch.setattr(chat, "_ALERTE_PREMIER_JETON_S", 0.50, raising=False)
+    async with httpx.AsyncClient() as http:
+        _modele(monkeypatch, http, flux)
+        recus = await _envoyer(client)
+    avis = [e for e in recus if e["type"] == "notice"]
+    assert len(avis) == 2
+    assert [e["content"] for e in avis if not e.get("temporaire")] == ["Ce fichier est absent."]
+    assert "Arrêter la réponse" in next(e["content"] for e in avis if e.get("temporaire"))

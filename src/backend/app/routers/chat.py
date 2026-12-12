@@ -3218,7 +3218,10 @@ async def _stream_response(
                         attente.fournisseur == "ollama" and attente.etape == "premier jeton"
                     ) else "La réponse tarde."
                     message = f"{debut} Tu peux patienter ou choisir « Arrêter la réponse »."
-                    avis_attente = {"type": "notice", "content": message, "conversation_id": conversation_id}
+                    avis_attente = {
+                        "type": "notice", "content": message,
+                        "conversation_id": conversation_id, "temporaire": True,
+                    }
                     yield f"data: {json.dumps(avis_attente, ensure_ascii=False)}\n\n"
                 termines, _ = await asyncio.wait(
                     {prochain, surveillance}, return_when=asyncio.FIRST_COMPLETED
