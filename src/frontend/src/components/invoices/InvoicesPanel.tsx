@@ -120,6 +120,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     });
   }, [deletingInvoice, isDeleting]);
 
+  const derniereLecture = useRef(0);
   // Lot F : recharger quand le filtre change. Avant, le filtre tournait
   // dans les 50 plus récentes : « Payée » vide alors que mille payées
   // étaient plus anciennes.
@@ -127,9 +128,13 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
     if (effectiveOpen) {
       loadInvoices();
     }
+    return () => { derniereLecture.current += 1; };
   }, [effectiveOpen, filters.status, filters.document_type, filters.contact_id]);
 
   async function loadInvoices() {
+    // Une lecture précédente ne peut ni remplacer la liste du filtre
+    // courant, ni annoncer une erreur ou une fin de chargement à sa place.
+    const lecture = ++derniereLecture.current;
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -141,8 +146,10 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
         document_type: courants.document_type,
         contact_id: courants.contact_id,
       });
+      if (lecture !== derniereLecture.current) return;
       setInvoices(data, data.length >= PLAFOND_FACTURES);
     } catch (error) {
+      if (lecture !== derniereLecture.current) return;
       console.error('Failed to load invoices:', error);
       // B-009 : sans cette ligne, l'échec s'ajoutait aux affirmations du
       // chargement précédent au lieu de les remplacer - « 0+ document », le
@@ -152,7 +159,7 @@ export function InvoicesPanel({ standalone = false }: InvoicesPanelProps) {
       setInvoices([], false);
       setLoadError('Impossible de charger les devis, factures et avoirs pour le moment.');
     } finally {
-      setIsLoading(false);
+      if (lecture === derniereLecture.current) setIsLoading(false);
     }
   }
 

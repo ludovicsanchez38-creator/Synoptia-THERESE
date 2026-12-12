@@ -56,6 +56,18 @@ const components: Components = {
   img: ({ alt }) => <ImageNonAffichee alt={alt} />,
 };
 
+// Sur une carte d’accord, le libellé seul peut masquer la destination.
+// Le lien reste du texte, même pour les chemins relatifs du projet.
+const apercu: Components = {
+  ...components,
+  a: ({ href, children }) => (
+    <span>
+      <span>{children}</span>
+      {href && href !== children && <> (<bdi className="[overflow-wrap:anywhere]">{href}</bdi>)</>}
+    </span>
+  ),
+};
+
 function safeUrl(url: string): string {
   return /^(?:https?:|mailto:|tel:|\/|#)/i.test(url) ? url : '';
 }
@@ -73,10 +85,10 @@ export function CompactMarkdown({
     <div className={cn('break-words', className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        components={components}
-        urlTransform={safeUrl}
-        disallowedElements={liensActifs ? undefined : ['a']}
-        unwrapDisallowed
+        components={liensActifs ? components : apercu}
+        urlTransform={liensActifs ? safeUrl : (url, cle, noeud) => (
+          noeud.tagName === 'a' && cle === 'href' ? url : ''
+        )}
       >
         {children}
       </ReactMarkdown>

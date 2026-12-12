@@ -30,6 +30,19 @@ describe('B-1029 : le panneau des travaux rend le focus à son déclencheur', ()
     return declencheur;
   }
 
+  it('sort les travaux du défilement de la barre quand la fenêtre est basse', () => {
+    render(<TraitementsIndicator variante="barre" />);
+    const bouton = screen.getByRole('button', { name: /Travaux/ });
+    fireEvent.click(bouton);
+    const panneau = screen.getByRole('dialog', { name: 'Travaux en cours' });
+    expect(panneau).toHaveClass('[@media(max-height:400px)]:fixed');
+    expect(panneau).toHaveClass('[@media(max-height:400px)]:overflow-y-auto');
+    const fermer = screen.getByRole('button', { name: 'Fermer les travaux' });
+    fermer.focus();
+    fireEvent.click(fermer);
+    expect(bouton).toHaveFocus();
+  });
+
   it('le déclencheur porte aria-expanded et aria-controls', () => {
     const declencheur = ouvrir();
     expect(declencheur).toHaveAttribute('aria-expanded', 'true');

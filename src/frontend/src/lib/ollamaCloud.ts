@@ -21,3 +21,24 @@ export function fournisseurDAccord(fournisseur: string | null, modele: string | 
   if (fournisseur !== 'ollama') return fournisseur;
   return modele && estModeleOllamaCloud(modele) ? FOURNISSEUR_OLLAMA_CLOUD : null;
 }
+
+/** Dans les réglages, nommer les mêmes étapes que libelle_destination du moteur.
+ * L'adresse de connexion peut contenir des identifiants et des paramètres.
+ */
+export function trajetOllama(adresse: string, modele: string) {
+  let origine = 'adresse inconnue';
+  let distant = true;
+  try {
+    const url = new URL(adresse);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      origine = url.origin;
+      distant = !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    }
+  } catch {
+    // Une adresse illisible ne garantit pas un traitement local.
+  }
+  const etapes = [];
+  if (distant) etapes.push(`Serveur Ollama distant (${origine})`);
+  if (estModeleOllamaCloud(modele)) etapes.push('Ollama Cloud (ollama.com)');
+  return { origine, destination: etapes.join(' puis ') || null };
+}

@@ -31,7 +31,7 @@ export { FOURNISSEURS as PROVIDERS } from '../../lib/catalogueModeles';
 
 import { Spinner } from '../ui/Spinner';
 import { hasCloudConsent } from '../../lib/consent';
-import { estModeleOllamaCloud, fournisseurDAccord } from '../../lib/ollamaCloud';
+import { estModeleOllamaCloud, FOURNISSEUR_OLLAMA_CLOUD, trajetOllama } from '../../lib/ollamaCloud';
 
 /** P-085 : fournisseurs secondaires, regroupés derrière « Autres » dans la grille. */
 const SECONDAIRES = new Set(['deepseek', 'glm', 'kimi', 'qwen', 'minimax', 'infomaniak', 'synthetic']);
@@ -203,9 +203,17 @@ export function LLMTab({
   const serviceDisponible = needsApiKey
     ? hasApiKey && !corruptedKeys.includes(selectedProvider) && (selectedProvider !== 'qwen' || adresseQwenConfiguree)
     : ollamaStatus?.available && ollamaStatus.models.some((modele) => modele.name === selectedModel && modele.gere_les_outils);
-  const destination = fournisseurDAccord(selectedProvider, selectedModel);
+  const trajet = selectedProvider === 'ollama' && ollamaStatus
+    ? trajetOllama(ollamaStatus.base_url, selectedModel)
+    : null;
+  const nomDuService = trajet?.destination && ollamaStatus?.available
+    ? 'Ollama (en ligne)'
+    : currentProviderConfig?.name ?? selectedProvider;
+  const destination = selectedProvider === 'ollama'
+    ? (trajet?.destination ? FOURNISSEUR_OLLAMA_CLOUD : null)
+    : selectedProvider;
   const serviceConfigure = serviceDisponible && selectedModel ? {
-    nom: currentProviderConfig?.name ?? selectedProvider,
+    nom: trajet?.destination ?? nomDuService,
     modele: availableModels.find((modele) => modele.id === selectedModel)?.name ?? selectedModel,
   } : undefined;
   const accordAuPremierMessage = serviceConfigure && destination && !hasCloudConsent('llm', destination);
@@ -316,7 +324,7 @@ export function LLMTab({
                     : 'border-border hover:bg-surface-2'
                 } ${indisponible ? 'opacity-50 cursor-not-allowed' : ''}`}
               >
-                <span className="min-w-0 font-semibold text-text">{provider.name}</span>
+                <span className="min-w-0 font-semibold text-text">{courant ? nomDuService : provider.name}</span>
                 {/* Les pilules vivent dans un conteneur : posées en enfants
                     directs de la grille, la deuxième retomberait en colonne 1
                     d'une nouvelle rangée, et la carte perdrait sa forme. */}
@@ -365,7 +373,7 @@ export function LLMTab({
         <CarteTete
           niveau="h3"
           idTitre="settings-service-title"
-          titre={currentProviderConfig?.name ?? selectedProvider}
+          titre={nomDuService}
           meta={
             needsApiKey
               ? (hasApiKey
@@ -474,7 +482,7 @@ export function LLMTab({
           <div className="flex items-center gap-2 px-4 py-3">
             {ollamaStatus?.available ? (
               <p role="status" className="flex-1 text-sm text-text-muted">
-                Ollama connecté ({ollamaStatus.base_url})
+                Ollama connecté ({trajet?.origine})
               </p>
             ) : (
               <p role="status" className="flex-1 text-sm text-warning">

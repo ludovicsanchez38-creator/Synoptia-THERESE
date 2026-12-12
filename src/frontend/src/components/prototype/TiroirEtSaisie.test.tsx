@@ -62,6 +62,35 @@ describe('B-991 : le tiroir consulte la saisie en cours avant de naviguer', () =
     expect(onOpenChat).not.toHaveBeenCalled();
   });
 
+  it.each(['réponse', 'saisie'])('libère le dialogue de la coque pendant une %s', async (motif) => {
+    useNavigationStore.setState({ activeView: 'chat', history: [] });
+    render(<ConversationCanvasPrototype />);
+    await act(async () => { runAction('conversations.toggle'); });
+    const tiroir = await screen.findByTestId('prototype-conversation-drawer');
+    const garde = vi.fn(() => true);
+    if (motif === 'réponse') {
+      act(() => useChatStore.setState({ isStreaming: true }));
+    } else {
+      inscrireSaisieEnCours(garde);
+    }
+    fireEvent.click(within(tiroir).getByRole('button', { name: 'Nouvelle conversation' }));
+    expect(usePanelStore.getState().showConversationSidebar).toBe(false);
+    await waitFor(() => expect(tiroir).not.toBeInTheDocument());
+    if (motif === 'réponse') {
+      const rester = screen.getByRole('button', { name: 'Rester dans ce fil' });
+      expect(rester.closest('[inert]')).toBeNull();
+      const ouvrir = screen.getByRole('button', { name: 'Ouvrir la nouvelle conversation' });
+      expect(ouvrir).toBeDisabled();
+      act(() => useChatStore.setState({ isStreaming: false }));
+      expect(ouvrir).toBeEnabled();
+      fireEvent.click(rester);
+    } else {
+      expect(garde).toHaveBeenCalledTimes(1);
+    }
+    expect(useChatStore.getState().conversations).toHaveLength(1);
+    expect(useChatStore.getState().currentConversationId).toBeNull();
+  });
+
   it('témoin : sans saisie en cours, la conversation s’ouvre', () => {
     const onOpenChat = vi.fn();
     render(<PrototypeConversationDrawer onClose={vi.fn()} onOpenChat={onOpenChat} />);

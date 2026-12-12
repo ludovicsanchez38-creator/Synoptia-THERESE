@@ -7,7 +7,7 @@
  * Plusieurs questions : on sélectionne, on complète, « Envoyer les réponses »
  * part en un seul message. Après l'envoi la carte se fige.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { cn } from '../../lib/utils';
 import { formaterReponses, type QuestionTherese, type ReponseQuestion } from '../../lib/questionsTherese';
 import { useStatusStore } from '../../stores/statusStore';
@@ -30,6 +30,9 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false, repo
   const [reponse, setReponse] = useState<string | null>(null);
   // Un clic peut simplement remplir la saisie, par exemple si le modèle est indisponible.
   const envoye = reponse !== null && (reponseDuFil === undefined || reponseDuFil === reponse);
+  // Un choix unique fait pendant la dictée remplace cette prise.
+  // Le rappel de transcription peut venir d’un rendu antérieur au clic.
+  const prisesRemplacees = useRef(new Set<number>());
   const [dictees, setDictees] = useState<boolean[]>([]);
   const [microActif, setMicroActif] = useState<number | null>(null);
   const dicteeEnCours = microActif !== null || dictees.some(Boolean);
@@ -59,6 +62,9 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false, repo
     if (envoiDirect) {
       envoyer(choix);
       return;
+    }
+    if (!questions[index].multiple && (dictees[index] || microActif === index)) {
+      prisesRemplacees.current.add(index);
     }
     modifier(index, (r) => {
       if (!questions[index].multiple) return { libre: '', choix: r.choix[0] === choix ? [] : [choix] };
@@ -132,13 +138,16 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false, repo
                   onBusyChange={(occupe) => {
                     // Chaque micro signale son propre état, y compris au montage.
                     if (occupe === Boolean(dictees[index])) return;
+                    if (occupe) prisesRemplacees.current.delete(index);
                     setDictees((actuelles) => {
                       const suivantes = [...actuelles];
                       suivantes[index] = occupe;
                       return suivantes;
                     });
                   }}
-                  onTranscript={(dicte) => repondreLibrement(index, dicte, true)}
+                  onTranscript={(dicte) => {
+                    if (!prisesRemplacees.current.has(index)) repondreLibrement(index, dicte, true);
+                  }}
                   onError={(erreur) => useStatusStore.getState().addNotification({ type: 'error', title: 'Dictée impossible', message: erreur })}
                 />
                 </div>

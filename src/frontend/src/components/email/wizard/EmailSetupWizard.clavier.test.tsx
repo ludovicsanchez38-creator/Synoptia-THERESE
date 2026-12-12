@@ -11,6 +11,7 @@
  *
  * Le fichier ne posait ni `useDialogFocusTrap` ni le moindre handler clavier.
  */
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,11 +23,37 @@ vi.mock('../../../services/api', async () => {
   };
 });
 
+vi.mock('../../../services/api/email', async () => ({
+  ...await vi.importActual<typeof import('../../../services/api/email')>('../../../services/api/email'),
+  listerComptesMicrosoft: vi.fn().mockResolvedValue([]),
+}));
+
 import { EmailSetupWizard } from './EmailSetupWizard';
 
 describe("B-093 : l'assistant Email tient sa promesse de modale", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('rend le focus à Reconnecter après une ouverture directe sur Microsoft', async () => {
+    function Reconnexion() {
+      const [ouvert, ouvrir] = useState(false);
+      return (
+        <>
+          <button onClick={() => ouvrir(true)}>Reconnecter</button>
+          {ouvert && <EmailSetupWizard fournisseurInitial="microsoft" onComplete={vi.fn()} onCancel={() => ouvrir(false)} />}
+        </>
+      );
+    }
+    render(<Reconnexion />);
+    const bouton = screen.getByRole('button', { name: 'Reconnecter' });
+    bouton.focus();
+    fireEvent.click(bouton);
+    const champ = await screen.findByRole('textbox', { name: /ID d’application/ });
+    await waitFor(() => expect(champ).toHaveFocus());
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(bouton).toHaveFocus();
   });
 
   it("à l'ouverture, le focus entre dans le dialogue", async () => {

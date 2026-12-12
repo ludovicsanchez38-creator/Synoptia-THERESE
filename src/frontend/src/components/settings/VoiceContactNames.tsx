@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
+import { useDemoStore } from '../../stores/demoStore';
 import { getVoiceContactNames } from '../../services/api/voice';
 
 export function VoiceContactNames() {
+  const demo = useDemoStore((s) => s.enabled);
+  // Démonter la liste annule la lecture et oublie les noms déjà reçus.
+  return demo
+    ? <p className="mt-3 text-xs text-text-muted">Les noms utilisés par Turbo sont masqués en mode démo.</p>
+    : <ListeNomsTurbo />;
+}
+
+function ListeNomsTurbo() {
   const [noms, setNoms] = useState<string[] | null>(null);
   const [ouvert, setOuvert] = useState(false);
   const [erreur, setErreur] = useState(false);

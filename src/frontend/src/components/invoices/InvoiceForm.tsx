@@ -141,12 +141,36 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
   // P-154 : la facture qu'un avoir corrige, choisie parmi celles du client.
   const [factureOrigineId, setFactureOrigineId] = useState(invoice?.converted_from_id || '');
   const [facturesDuClient, setFacturesDuClient] = useState<Invoice[]>([]);
+  const [facturesIncompletes, setFacturesIncompletes] = useState(false);
   useEffect(() => {
+    setFacturesIncompletes(false);
     if (documentType !== 'avoir' || !contactId) { setFacturesDuClient([]); return; }
     let vivant = true;
-    listInvoices({ contact_id: contactId, document_type: 'facture' })
-      .then((liste) => { if (vivant) setFacturesDuClient(liste); })
-      .catch(() => { if (vivant) setFacturesDuClient([]); });
+    async function lireFactures() {
+      const filtre = { contact_id: contactId, document_type: 'facture' } as const;
+      const factures = new Map<string, Invoice>();
+      // La première lecture de /api/invoices rend au plus 50 pièces.
+      const taillePage = 50;
+      let skip = 0;
+      try {
+        while (vivant) {
+          const page = await listInvoices(skip ? { ...filtre, skip, limit: taillePage } : filtre);
+          if (!vivant) return;
+          const avant = factures.size;
+          for (const piece of page) factures.set(piece.id, piece);
+          if (page.length < taillePage) break;
+          if (factures.size === avant) {
+            setFacturesIncompletes(true);
+            break;
+          }
+          skip += page.length;
+        }
+      } catch {
+        if (vivant) setFacturesIncompletes(true);
+      }
+      if (vivant) setFacturesDuClient([...factures.values()]);
+    }
+    void lireFactures();
     return () => { vivant = false; };
   }, [documentType, contactId]);
   const [currency, setCurrency] = useState(invoice?.currency || 'EUR');
@@ -854,6 +878,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                     setClientAddress(contacts.find((c) => c.id === e.target.value)?.address || '');
                     setClientBillingAddress('');
                     // B-1865 : la facture d'origine appartient au client choisi.
+                    setFacturesDuClient([]);
                     setFactureOrigineId('');
                   }}
                   disabled={pieceEmise}
@@ -977,6 +1002,9 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
                       })),
                   ]}
                 />
+                {facturesIncompletes && (
+                  <p role="alert" className="text-sm text-warning">Impossible de lire toutes les factures. La liste est incomplète.</p>
+                )}
               </FormField>
             )}
 

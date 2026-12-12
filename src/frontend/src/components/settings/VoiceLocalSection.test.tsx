@@ -9,7 +9,7 @@
  * la préférence à true immédiatement.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { VoiceLocalSection } from './VoiceLocalSection';
 import {
@@ -153,4 +153,55 @@ describe('BUG-129 - activation = intention explicite', () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(mockedSetup).not.toHaveBeenCalled();
   });
+});
+
+it('garde le micro prêt si une ancienne lecture du téléchargement arrive après la fin', async () => {
+  installLocalStorageStub();
+  vi.useFakeTimers();
+  try {
+    const enCours: VoiceLocalStatus = {
+      ...notReadyStatus(), setup: { state: 'running', step: 'Installation en cours', error: '' },
+    };
+    let terminer!: (valeur: VoiceLocalStatus) => void;
+    const lente = new Promise<VoiceLocalStatus>((resolve) => { terminer = resolve; });
+    mockedStatus.mockReset().mockResolvedValueOnce(enCours).mockReturnValueOnce(lente).mockResolvedValue({
+      ...notReadyStatus(), ready: true, active_whisper_model: 'base',
+      setup: { state: 'done', step: '', error: '' },
+    });
+    await act(async () => { render(<VoiceLocalSection />); });
+    expect(screen.getByText('Installation en cours')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(screen.getByRole('switch')).toBeVisible();
+    await act(async () => terminer(enCours));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(screen.getByRole('switch')).toBeVisible();
+    expect(mockedStatus).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('permet de relire le statut sans réactiver la voix si la première relecture échoue', async () => {
+  installLocalStorageStub();
+  const journal = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    mockedSetup.mockReset().mockResolvedValue(undefined);
+    mockedStatus.mockReset().mockResolvedValueOnce(notReadyStatus())
+      .mockRejectedValueOnce(new Error('Lecture indisponible'))
+      .mockResolvedValue({
+        ...notReadyStatus(), ready: true, active_whisper_model: 'base',
+        setup: { state: 'done', step: '', error: '' },
+      });
+    render(<VoiceLocalSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Activer la voix locale' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Statut de la voix locale/);
+    expect(screen.queryByRole('button', { name: 'Activer la voix locale' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(await screen.findByRole('switch')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(mockedSetup).toHaveBeenCalledTimes(1);
+    expect(mockedStatus).toHaveBeenCalledTimes(3);
+  } finally {
+    journal.mockRestore();
+  }
 });

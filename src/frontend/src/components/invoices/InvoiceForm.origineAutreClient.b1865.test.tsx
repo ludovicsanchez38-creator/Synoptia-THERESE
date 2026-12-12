@@ -3,7 +3,7 @@
  * Changer de client doit l'oublier, sinon l'enregistrement envoie encore
  * la facture de l'ancien client.
  */
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { InvoiceForm } from './InvoiceForm';
@@ -60,6 +60,35 @@ describe('B-1865 : changer de client oublie la facture d’origine', () => {
       return [{ ...invoice, id: 'facture-1', invoice_number: 'FAC-2026-001', contact_id: 'contact-1', document_type: 'facture', status: 'sent' }];
     });
     updateInvoiceMock.mockImplementation(async (id: string, data: object) => ({ ...invoice, id, ...data }));
+  });
+
+  it('retire les anciennes factures dès le changement de client, même si la suite tarde', async () => {
+    let terminer!: (liste: Invoice[]) => void;
+    const attente = new Promise<Invoice[]>((resolve) => { terminer = resolve; });
+    listInvoicesMock.mockResolvedValueOnce([
+      { ...invoice, id: 'facture-1', document_type: 'facture', invoice_number: 'FAC-1', status: 'sent' },
+    ]).mockReturnValueOnce(attente);
+    render(
+      <PrototypeExternalActionConfirmationProvider>
+        <InvoiceForm invoice={invoice} onClose={vi.fn()} onSave={vi.fn()} />
+      </PrototypeExternalActionConfirmationProvider>,
+    );
+    const origine = screen.getByLabelText('Facture d’origine') as HTMLSelectElement;
+    await waitFor(() => expect(origine.options[1]?.value).toBe('facture-1'));
+    fireEvent.change(origine, { target: { value: 'facture-1' } });
+    fireEvent.change(screen.getByLabelText('Client *'), { target: { value: 'contact-2' } });
+    expect(origine.options).toHaveLength(1);
+    expect(origine).toHaveValue('');
+    await act(async () => terminer([
+      { ...invoice, id: 'facture-2', contact_id: 'contact-2', document_type: 'facture',
+        invoice_number: 'FAC-2', status: 'sent' },
+    ]));
+    expect(origine.options[1].value).toBe('facture-2');
+    fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
+    await waitFor(() => expect(updateInvoiceMock).toHaveBeenCalled());
+    expect(updateInvoiceMock.mock.calls[0][1]).toMatchObject({
+      contact_id: 'contact-2', converted_from_id: null,
+    });
   });
 
   it('envoie un avoir sans la facture de l’ancien client', async () => {

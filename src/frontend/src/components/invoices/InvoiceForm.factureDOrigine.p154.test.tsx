@@ -89,6 +89,34 @@ describe('P-154 : un avoir et sa facture d’origine', () => {
     expect(updateInvoiceMock.mock.calls[0][1]).toMatchObject({ converted_from_id: 'facture-1' });
   });
 
+  it.each([50, 51, 101])('retrouve la plus ancienne de %i factures pour un avoir', async (nombre) => {
+    const pieces = Array.from({ length: nombre }, (_, i) => ({
+      ...invoice, id: `piece-${nombre - i}`, invoice_number: `FAC-${nombre - i}`,
+    }));
+    listInvoicesMock.mockImplementation(async ({ skip = 0, limit = 50 }) => pieces.slice(skip, skip + limit));
+    rendre({ ...invoice, id: 'avoir-1', document_type: 'avoir', status: 'draft', invoice_number: 'PROV-avoir' });
+    const champ = screen.getByLabelText('Facture d’origine') as HTMLSelectElement;
+    await waitFor(() => expect(champ.options).toHaveLength(nombre + 1));
+    expect(champ.options[nombre].value).toBe('piece-1');
+    fireEvent.change(champ, { target: { value: 'piece-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour' }));
+    await waitFor(() => expect(updateInvoiceMock).toHaveBeenCalled());
+    expect(updateInvoiceMock.mock.calls[0][1].converted_from_id).toBe('piece-1');
+  });
+
+  it('annonce une suite illisible en gardant les factures déjà lues', async () => {
+    listInvoicesMock.mockImplementation(async ({ skip = 0 }) => {
+      if (skip > 0) throw new Error('Suite indisponible');
+      return Array.from({ length: 50 }, (_, i) => ({
+        ...invoice, id: `piece-${i}`, invoice_number: `FAC-${i}`,
+      }));
+    });
+    rendre({ ...invoice, document_type: 'avoir', status: 'draft', invoice_number: 'PROV-avoir' });
+    await waitFor(() => expect(screen.getByText(/La liste est incomplète/)).toBeVisible());
+    const champ = screen.getByLabelText('Facture d’origine') as HTMLSelectElement;
+    expect(champ.options).toHaveLength(51);
+  });
+
   it('une facture n’a pas ce champ', () => {
     rendre(invoice);
     expect(screen.queryByLabelText('Facture d’origine')).toBeNull();

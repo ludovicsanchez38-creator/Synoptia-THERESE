@@ -38,6 +38,22 @@ describe('ProfileStep recharge la fiche au montage (B-1840)', () => {
     apiMocks.setProfile.mockResolvedValue(fiche);
   });
 
+  it('attend la fiche avant de permettre de passer sans la réenregistrer', async () => {
+    let terminer!: (valeur: typeof fiche) => void;
+    apiMocks.getProfile.mockReturnValueOnce(new Promise<typeof fiche>((resolve) => { terminer = resolve; }));
+    const suite = vi.fn();
+    render(<ProfileStep onNext={suite} onBack={vi.fn()} />);
+    const passer = screen.getByRole('button', { name: 'Passer' });
+    expect(passer).toBeDisabled();
+    fireEvent.click(passer);
+    expect(suite).not.toHaveBeenCalled();
+    await act(async () => terminer(fiche));
+    expect(passer).toBeEnabled();
+    fireEvent.click(passer);
+    expect(suite).toHaveBeenCalledExactlyOnceWith(true);
+    expect(apiMocks.setProfile).not.toHaveBeenCalled();
+  });
+
   it('Continuer renvoie l’entreprise, l’e-mail, le contexte et le SIRET déjà enregistrés', async () => {
     render(<ProfileStep onNext={vi.fn()} onBack={vi.fn()} />);
 
