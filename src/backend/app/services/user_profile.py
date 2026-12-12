@@ -435,6 +435,22 @@ async def _profil_encore_enregistre() -> bool:
         return result.first() is not None
 
 
+_TITRE_PROFIL = "Personne qui utilise THÉRÈSE : "
+
+
+def texte_du_profil_indexe(texte: str) -> str:
+    """Lire aussi les profils d’avant la 0.91, sans réindexation ni nouvelle saisie."""
+    titre = "Propriétaire de THÉRÈSE: "
+    fin = (
+        "\nL'utilisateur principal de cette application."
+        "\nLa personne qui utilise THÉRÈSE."
+        "\nLe propriétaire du compte."
+    )
+    if texte.startswith(titre) and texte.endswith(fin):
+        return _TITRE_PROFIL + texte.removeprefix(titre).removesuffix(fin)
+    return texte
+
+
 async def _embed_profile(profile: UserProfile) -> None:
     """
     Embed user profile in Qdrant for semantic search.
@@ -446,9 +462,7 @@ async def _embed_profile(profile: UserProfile) -> None:
         qdrant = get_qdrant_service()
 
         # Create a rich text representation for embedding
-        text_parts = [
-            f"Propriétaire de THÉRÈSE: {profile.name}",
-        ]
+        text_parts = [_TITRE_PROFIL + profile.name]
 
         if profile.nickname:
             text_parts.append(f"Surnom: {profile.nickname}")
@@ -460,13 +474,6 @@ async def _embed_profile(profile: UserProfile) -> None:
             text_parts.append(f"Email: {profile.email}")
         if profile.location:
             text_parts.append(f"Localisation: {profile.location}")
-
-        # Add some searchable context
-        text_parts.extend([
-            "L'utilisateur principal de cette application.",
-            "La personne qui utilise THÉRÈSE.",
-            "Le propriétaire du compte.",
-        ])
 
         text = "\n".join(text_parts)
 

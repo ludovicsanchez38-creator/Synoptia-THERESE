@@ -1035,7 +1035,11 @@ async def _get_memory_context(
             score = hit.get("score", 0)
             bloc: str | None = None
 
-            if memory_type == "contact":
+            if memory_type == "owner" and hit.get("entity_id") == "owner_profile" and isinstance(text, str):
+                from app.services.user_profile import texte_du_profil_indexe
+
+                bloc = texte_du_profil_indexe(text)
+            elif memory_type == "contact":
                 name = metadata.get("name", "Inconnu")
                 bloc = f"**Contact**: {name}\n{text}"
             elif memory_type == "project":
