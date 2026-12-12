@@ -215,6 +215,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                 "le contenu produit n'est pas exploitable (aucun tableau de données)"
             )
 
+        if len(tables) == 1 and not tables[0].get("_json"):
+            _eviter_le_double_total_des_heures(tables[0])
         retablir_missions(tables, params.metadata)
         self._sections_du_meme_onglet(tables)
         wb = Workbook()
@@ -750,8 +752,11 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if (fin := re.fullmatch(r"=WORKDAY\([A-Z]{1,3}(\d{1,7}),[A-Z]{1,3}\1-1\)", _formule_compacte(cell.value)))
         ]
         intermediaire = len(fins) >= 2 and all(ligne == cible + 1 for ligne, cible in fins)
+        decalages: tuple[int, ...] = (2, 0, 1) if intermediaire else (2, 0)
+        if _echeances_et_total_une_ligne_trop_bas(formules):
+            decalages = (2, 0, -1)
         scores: dict[int, float] = {}
-        for decalage in ((2, 0, 1) if intermediaire else (2, 0)):
+        for decalage in decalages:
             score = 0.0
             for ws, cell in formules:
                 score += _score_des_references(
@@ -1194,6 +1199,10 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     if not _ligne_de_total(ws, ligne)
                 ]
                 libelle = titres[colonne]
+                if libelle == "fin de garantie":
+                    _retablir_duree_de_garantie(ws, titres, cellules)
+                if expiration := re.fullmatch(r"expiration du mandat \(([1-9]\d*) mois après signature\)", libelle):
+                    _lier_expirations_aux_signatures(ws, titres, cellules, expiration[1])
                 delai_dans_entete = bool(_ECHEANCE_30_JOURS.fullmatch(libelle))
                 delai_dans_demande = echeance_30_jours and libelle.replace("’", "'") in {
                     "échéance", "échéance de paiement", "date d'échéance",
@@ -2059,6 +2068,46 @@ def _entete_de_date(entete: Any) -> bool:
     return bool(_ENTETE_DE_DATE.search(entete))
 
 
+def _lier_expirations_aux_signatures(
+    ws: Any, titres: dict[int, str], cellules: list[Any], mois: str,
+) -> None:
+    """Relie la date de départ à la signature si toute la colonne la reproduit."""
+    signatures = [i for i, t in titres.items() if t == "date de signature"]
+    if len(signatures) != 1 or len(cellules) < 2:
+        return
+    for cellule in cellules:
+        date = ws.cell(cellule.row, signatures[0]).value
+        if not _est_date(date):
+            return
+        attendu = f"=EDATE(DATE({date.year},{date.month},{date.day}),{mois})"
+        if _formule_compacte(cellule.value) != attendu:
+            return
+    for cellule in cellules:
+        signature = ws.cell(cellule.row, signatures[0])
+        cellule.value = f"=EDATE({signature.coordinate},{mois})"
+
+
+def _retablir_duree_de_garantie(ws: Any, titres: dict[int, str], cellules: list[Any]) -> None:
+    """Un prix divisé par zéro ne peut pas servir de durée de garantie."""
+    achats = [i for i, t in titres.items() if t.replace("’", "'") == "date d'achat"]
+    durees = [i for i, t in titres.items() if t == "garantie (mois)"]
+    if len(achats) != 1 or len(durees) != 1:
+        return
+    for cellule in cellules:
+        achat = ws.cell(cellule.row, achats[0])
+        duree = ws.cell(cellule.row, durees[0])
+        if not _est_date(achat.value) or not _est_nombre(duree.value):
+            continue
+        # La formule doit reprendre la bonne date et annoncer exactement
+        # les mois de cette ligne. Sinon le contrôle refuse le livrable.
+        formule = re.fullmatch(
+            rf"=EDATE\({achat.coordinate},[A-Z]{{1,3}}{cellule.row}/0\+([1-9]\d{{0,3}})\)",
+            _formule_compacte(cellule.value),
+        )
+        if formule and int(formule[1]) == duree.value:
+            cellule.value = f"=EDATE({achat.coordinate},{duree.coordinate})"
+
+
 def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:
     colonnes = [colonne for colonne, titre in titres.items() if titre in _ENTETES_DATE_FACTURE]
     if colonnes or not all(
@@ -2165,6 +2214,29 @@ def _ligne_de_total(ws: Any, ligne: int) -> bool:
     return isinstance(libelle, str) and bool(
         re.match(r"^(sous[- ]?)?total\b", libelle.strip(), re.IGNORECASE)
     )
+
+
+def _eviter_le_double_total_des_heures(tableau: dict[str, Any]) -> None:
+    """Un suivi isolé peut répéter la somme générale sur chaque tâche."""
+    titres = tableau["headers"]
+    lignes = tableau["rows"]
+    if [str(t).casefold() for t in titres[1:]] != ["durée (heures)", "total (heures)"]:
+        return
+    if len(lignes) < 3 or any(len(ligne) != 3 for ligne in lignes):
+        return
+    somme = f"=SUM(B2:B{len(lignes)})"
+    if (
+        str(lignes[-1][0]).casefold() != "total"
+        or _formule_compacte(lignes[-1][1]) != somme
+        or any(not _est_nombre(ligne[1]) for ligne in lignes[:-1])
+        or any(_formule_compacte(ligne[2]) != somme for ligne in lignes)
+        or any(str(ligne[0]).startswith("=") for ligne in lignes)
+    ):
+        return
+    # La seule somme utile est déjà sous les durées. Aucun autre tableau
+    # ni aucune autre formule ne peut lire la colonne redondante.
+    tableau["headers"] = titres[:2]
+    tableau["rows"] = [ligne[:2] for ligne in lignes]
 
 
 def _relier_la_fin_du_planning(duree: Any, phases: Any) -> None:
@@ -2695,6 +2767,42 @@ def _cellules_de_donnees(wb: Any, poses: list[_Pose]) -> set[tuple[str, int, int
             ):
                 donnees.add((pose.feuille, pose.ligne, colonne))
     return donnees
+
+
+def _echeances_et_total_une_ligne_trop_bas(formules: list[tuple[Any, Any]]) -> bool:
+    """Inventaire de Bruno, les échéances visent la ligne suivante et le total se lit lui-même."""
+    dates: list[int] = []
+    plages: list[tuple[Any, re.Match[str]]] = []
+    feuille = formules[0][0]
+    for ws, cellule in formules:
+        if ws is not feuille:
+            return False
+        formule = str(cellule.value).replace(" ", "").upper()
+        if date := re.fullmatch(r"=EDATE\(([A-Z]{1,3})(\d{1,7}),\d+\)", formule):
+            colonne = column_index_from_string(date[1])
+            if (int(date[2]) != cellule.row + 1 or colonne > ws.max_column
+                    or not _est_date(ws.cell(cellule.row, colonne).value)):
+                return False
+            dates.append(cellule.row)
+        elif plage := re.fullmatch(r"=(SUM|COUNTA|AVERAGE)\(([A-Z]{1,3})(\d{1,7}):\2(\d{1,7})\)", formule):
+            plages.append((cellule, plage))
+        else:
+            return False
+    if len(dates) < 2 or dates != list(range(dates[0], dates[-1] + 1)):
+        return False
+    total = dates[-1] + 1
+    if not _ligne_de_total(feuille, total):
+        return False
+    # Un indicateur déjà juste interdit de décaler toutes les formules.
+    somme_circulaire = False
+    for cellule, plage in plages:
+        if int(plage[3]) != dates[0] + 1 or int(plage[4]) != total:
+            return False
+        if cellule.row == total and plage[1] == "SUM" and plage[2] == cellule.column_letter:
+            if not all(_est_nombre(feuille.cell(i, cellule.column).value) for i in dates):
+                return False
+            somme_circulaire = True
+    return somme_circulaire
 
 
 def _score_des_references(

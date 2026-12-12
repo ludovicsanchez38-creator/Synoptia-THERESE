@@ -252,3 +252,38 @@ async def test_un_tableau_en_double_ne_parait_qu_une_fois_sur_carte_et_disque(
 def test_garder_les_tableaux_distincts_ou_sans_total_calcule(tmp_path: Path, contenu: str):
     tableaux = XlsxSkill(tmp_path)._parse_markdown_tables(contenu)
     assert len(tableaux) == contenu.count("Total général")
+
+
+SUIVI_TOTAL_REPETE = """| Tâche | Durée (heures) | Total (heures) |
+| :--- | :---: | :---: |
+| Cadrage | 5 | =SUM(B2:B3) |
+| Audit | 12 | =SUM(B2:B3) |
+| Total | =SUM(B2:B3) | =SUM(B2:B3) |"""
+
+
+@pytest.mark.asyncio
+async def test_un_seul_total_des_heures_sur_la_carte_et_dans_le_suivi(tmp_path: Path):
+    from app.services.skills.apercu_classeur import apercu_du_classeur
+
+    apercu = apercu_du_classeur(SUIVI_TOTAL_REPETE, "Suivi")
+    assert not list(tmp_path.iterdir())
+    chemin = await _classeur(tmp_path, SUIVI_TOTAL_REPETE)
+    classeur = load_workbook(chemin)
+    assert verifier_classeur(chemin) == []
+    assert apercu and apercu.count("=SUM(B4:B5)") == 1
+    assert classeur.active.max_column == 2
+    assert [classeur.active[f"B{r}"].value for r in (4, 5, 6)] == [5, 12, "=SUM(B4:B5)"]
+    assert _valeur(classeur, "B6") == 17
+
+
+@pytest.mark.parametrize("contenu", [
+    SUIVI_TOTAL_REPETE.replace("Total (heures)", "Objectif (heures)"),
+    SUIVI_TOTAL_REPETE.replace("=SUM(B2:B3)", "=SUM(B2:B2)", 1),
+    SUIVI_TOTAL_REPETE.replace("=SUM(B2:B3)", "8", 1),
+    SUIVI_TOTAL_REPETE.replace("Durée (heures)", "Durée (minutes)"),
+    SUIVI_TOTAL_REPETE + "\n\n## Rappel\n| Cible | Durée |\n|---|---|\n| Premier | ='Données'!C4 |",
+])
+def test_garder_une_colonne_de_suivi_distincte_ou_lue_ailleurs(tmp_path: Path, contenu: str):
+    classeur = XlsxSkill(tmp_path).construire_classeur(SkillParams(title="Essai", content=contenu))
+    assert classeur.active["C3"].value
+    assert classeur.active["C4"].value
