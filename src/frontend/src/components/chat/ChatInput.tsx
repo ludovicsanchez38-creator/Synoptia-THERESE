@@ -506,7 +506,10 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     disabled: isDisabled,
   });
 
-  // Voice recording
+  // L’ouverture du micro précède l’écoute. L’envoi attend aussi la transcription.
+  const [microActif, setMicroActif] = useState(false);
+  const [dicteeOccupee, setDicteeOccupee] = useState(false);
+  const dicteeEnCours = microActif || dicteeOccupee;
   const handleTranscript = useCallback((text: string) => {
     // Append transcript to current input
     setInput((prev) => {
@@ -645,6 +648,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   }, [input, variablesPreview]);
 
   const sendMessage = useCallback(async (dossier?: AccordDossier) => {
+    if (dicteeEnCours) return;
     const trimmed = input.trim();
     if (dossier && (
       isStreaming || attachedFiles.length > 0
@@ -1193,12 +1197,12 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       envoiEnPreparationRef.current = false;
       texteEnVolRef.current = null;
     }
-  }, [destinationAccord, consentLabel, input, envoiLocal, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
+  }, [dicteeEnCours, destinationAccord, consentLabel, input, envoiLocal, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
 
   // Recherche approfondie
   const handleDeepResearch = useCallback(async () => {
     const trimmed = input.trim();
-    if (!trimmed || isOffline || isStreaming) return;
+    if (dicteeEnCours || !trimmed || isOffline || isStreaming) return;
 
     const destinationRecherche = destinationAccord;
     if (
@@ -1307,7 +1311,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       setStreaming(false);
       setActivity('idle');
     }
-  }, [destinationAccord, consentLabel, input, isOffline, isStreaming, addMessage, updateMessage, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, clearDraft]);
+  }, [dicteeEnCours, destinationAccord, consentLabel, input, isOffline, isStreaming, addMessage, updateMessage, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, clearDraft]);
 
   // Ref stable pour sendMessage (évite dépendances circulaires dans useEffect)
   const sendMessageRef = useRef(sendMessage);
@@ -1569,6 +1573,15 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     const surReponse = (evenement: Event) => {
       const texte = (evenement as CustomEvent<string>).detail;
       if (typeof texte !== 'string' || !texte.trim()) return;
+      if (dicteeEnCours) {
+        evenement.preventDefault();
+        useStatusStore.getState().addNotification({
+          type: 'info',
+          title: 'Dictée en cours',
+          message: 'Termine ta dictée dans la saisie avant de répondre à la question.',
+        });
+        return;
+      }
       // Un brouillon en cours n'est jamais écrasé (B-1509) : la réponse ne
       // part pas, la carte reste active, l'utilisateur est prévenu.
       if ((textareaRef.current?.value ?? '').trim()) {
@@ -1585,7 +1598,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     };
     window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, surReponse as EventListener);
     return () => window.removeEventListener(EVENEMENT_REPONDRE_QUESTIONS, surReponse as EventListener);
-  }, []);
+  }, [dicteeEnCours]);
   useEffect(() => {
     if (envoiQuestions === null || input !== envoiQuestions) return;
     setEnvoiQuestions(null);
@@ -1760,7 +1773,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           brouillon={input}
           modele={currentModel}
           destination={`${destinationAccord}:${currentModel}:${consentLabel}`}
-          indisponible={isDisabled || isStreaming || attachedFiles.length > 0}
+          indisponible={dicteeEnCours || isDisabled || isStreaming || attachedFiles.length > 0}
           onConfirmer={(accord) => void sendMessage(accord)}
         />
       )}
@@ -1992,6 +2005,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         <VoiceDictationButton
           key={currentConversationId}
           raccourciLocal
+          onCaptureChange={setMicroActif}
+          onBusyChange={setDicteeOccupee}
           onTranscript={handleTranscript}
           onError={handleVoiceError}
           disabled={isDisabled}
@@ -2016,7 +2031,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             size="icon"
             className="h-11 w-11 flex-shrink-0 text-accent hover:bg-accent-tint"
             onClick={handleDeepResearch}
-            disabled={isDisabled || attachedFiles.some((file) => file.indexStatus !== 'ready')}
+            disabled={dicteeEnCours || isDisabled || attachedFiles.some((file) => file.indexStatus !== 'ready')}
             title="Recherche approfondie (multi-sources)"
             aria-label="Lancer une recherche approfondie"
           >
@@ -2029,7 +2044,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           data-testid="chat-send-btn"
           className="h-11 w-11 flex-shrink-0"
           onClick={() => void sendMessage()}
-          disabled={(isDisabled && !envoiLocal) || composeurBloque || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
+          disabled={dicteeEnCours || (isDisabled && !envoiLocal) || composeurBloque || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
           title={isStreaming ? 'Envoyer en file d\'attente' : 'Envoyer (↵)'}
           aria-label={isStreaming ? 'Mettre le message en file d’attente' : 'Envoyer le message'}
         >
@@ -2041,7 +2056,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-elevated px-3 py-2">
           <p role="status" className="min-w-0 flex-1 text-sm text-text">{repriseActive.explication}</p>
           <button type="button" onClick={() => void sendMessage()}
-            disabled={isDisabled || Boolean(repriseActive.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
+            disabled={dicteeEnCours || isDisabled || Boolean(repriseActive.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
             className="min-h-11 rounded-sm border border-border px-2 text-sm font-semibold text-text disabled:opacity-50">
             Relancer la réponse
           </button>
