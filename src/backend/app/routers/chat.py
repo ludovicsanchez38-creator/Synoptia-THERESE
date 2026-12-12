@@ -15,6 +15,7 @@ import time
 import unicodedata
 from contextvars import copy_context
 from copy import copy
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any, AsyncGenerator, Protocol
@@ -3021,6 +3022,24 @@ async def send_message(
     return response
 
 
+_ALERTE_PREMIER_JETON_S = 30.0
+
+
+@dataclass
+class _AttenteReponse:
+    """Un suivi par tour, sans le texte de la demande ni les réglages de connexion."""
+
+    fournisseur: str = ""
+    modele: str = ""
+    etape: str = "préparation"
+
+    def signaler(self, motif: str) -> None:
+        logger.error(
+            "%s sans réponse visible, fournisseur=%s modèle=%s étape=%s",
+            motif, self.fournisseur, self.modele, self.etape,
+        )
+
+
 async def _stream_response(
     conversation_id: str,
     user_message: str,
@@ -3119,6 +3138,7 @@ async def _stream_response(
     from app.services.error_handler import ErreurPourEcran
 
     morceaux_relayes: list[str] = []
+    attente = _AttenteReponse()
     producteur = _do_stream_response(
         conversation_id, user_message, session, history,
         skill_id=skill_id, file_paths=file_paths,
@@ -3129,6 +3149,7 @@ async def _stream_response(
         dossier=dossier,
         detection_message=detection_message,
         contexte=contexte_execution,
+        attente=attente,
         email_account_id=email_account_id,
         calendar_id=calendar_id,
         repertoire_ouvert=repertoire_ouvert,
@@ -3165,14 +3186,32 @@ async def _stream_response(
                 })
                 + "\n\n"
             )
+        echeance = time.monotonic() + _ALERTE_PREMIER_JETON_S
+        avis_envoye = False
         while True:
             prochain = asyncio.create_task(producteur.__anext__(), context=contexte_flux)
             surveillance = asyncio.ensure_future(
                 _attendre_annulation(contexte_execution, conversation_id)
             )
+            delai = None if avis_envoye or not attente.etape else max(0.0, echeance - time.monotonic())
             termines, _ = await asyncio.wait(
-                {prochain, surveillance}, return_when=asyncio.FIRST_COMPLETED
+                {prochain, surveillance}, timeout=delai, return_when=asyncio.FIRST_COMPLETED
             )
+            if not termines:
+                # L'alerte laisse le même appel en vol, y compris sur un modèle
+                # local froid. Le bouton d'arrêt reste actif pendant l'attente.
+                avis_envoye = True
+                if attente.etape and not contexte_execution.annulation_observee():
+                    attente.signaler("Délai dépassé")
+                    debut = "Le modèle local tarde à répondre." if (
+                        attente.fournisseur == "ollama" and attente.etape == "premier jeton"
+                    ) else "La réponse tarde."
+                    message = f"{debut} Tu peux patienter ou choisir « Arrêter la réponse »."
+                    avis_attente = {"type": "notice", "content": message, "conversation_id": conversation_id}
+                    yield f"data: {json.dumps(avis_attente, ensure_ascii=False)}\n\n"
+                termines, _ = await asyncio.wait(
+                    {prochain, surveillance}, return_when=asyncio.FIRST_COMPLETED
+                )
 
             if surveillance in termines and not prochain.done():
                 # Annuler l'attente du prochain morceau ET la laisser se
@@ -3242,6 +3281,8 @@ async def _stream_response(
         # (portée anyio annulée par Starlette) ; c'est un arrêt, pas un échec.
         if isinstance(sortie, (GeneratorExit, asyncio.CancelledError)) or contexte_execution.annulation_observee():
             if not reponse_terminee:
+                if attente.fournisseur and attente.etape and not contexte_execution.annulation_observee():
+                    attente.signaler("Départ du client")
                 etat_generation["etat"] = EtatTacheTraitement.CANCELLED
         else:
             etat_generation["etat"] = EtatTacheTraitement.FAILED
@@ -3672,6 +3713,7 @@ async def _do_stream_response(
     avis: list[str] | None = None,
     morceaux_relayes: list[str] | None = None,
     relance_tableur: bool = False,
+    attente: _AttenteReponse | None = None,
 ) -> AsyncGenerator[str, None]:
     """Internal streaming implementation."""
     # Finding 1-2 (30/08) : coller le compte / l'agenda de l'écran AVANT
@@ -3768,6 +3810,9 @@ async def _do_stream_response(
 
     llm_service = get_llm_service()
     config_tour = dossier.config if dossier else llm_service.config
+    attente = attente or _AttenteReponse()
+    attente.fournisseur = config_tour.provider.value
+    attente.modele = config_tour.model
     mcp_service = get_mcp_service()
 
     # Start performance tracking (US-PERF-01)
@@ -3794,10 +3839,12 @@ async def _do_stream_response(
     # B-1495 : include_memory=false n'injecte pas la mémoire.
     from app.services.memory_card_context import documents_autorises
 
+    attente.etape = "recherche en mémoire"
     memory_context = await _get_memory_context(
         user_message, conversation_id=conversation_id, session=session,
         inclure_fichiers=documents_autorises(config_tour, memory_card_grants),
     ) if include_memory else None
+    attente.etape = "préparation"
     documents_recuperes = getattr(memory_context, "contient_documents", bool(memory_context))
 
     # Périmètre de la conversation, appliqué aux pièces jointes qu'elle
@@ -4316,6 +4363,7 @@ async def _do_stream_response(
 
     try:
         # Stream from LLM with tool support
+        attente.etape = "premier jeton"
         async for event in llm_service.stream_response_with_tools(context, tools if tools else None):
             if event.type == "text" and event.content:
                 # Record first token latency (US-PERF-01)
@@ -4325,6 +4373,8 @@ async def _do_stream_response(
 
                 texte_montre = filtre_notes.pousser(event.content)
                 if texte_montre:
+                    if texte_montre.strip():
+                        attente.etape = ""
                     full_content += texte_montre
                     contenu_modele += texte_montre
                     data = StreamChunk(
@@ -4341,6 +4391,7 @@ async def _do_stream_response(
                 yield f"data: {json.dumps({'type': 'notice', 'content': event.content, 'conversation_id': conversation_id}, ensure_ascii=False)}\n\n"
 
             elif event.type == "tool_call" and event.tool_call and (dossier is None or tools):
+                attente.etape = ""
                 tool_calls_collected.append(event.tool_call)
                 if event.assistant_content_brut is not None:
                     assistant_brut_collected = event.assistant_content_brut
@@ -4348,6 +4399,8 @@ async def _do_stream_response(
             if event.type == "done" or (tableur_demande and event.type == "error"):
                 retenu = filtre_notes.vider()
                 if retenu:
+                    if retenu.strip():
+                        attente.etape = ""
                     full_content += retenu
                     contenu_modele += retenu
                     yield f"data: {json.dumps(StreamChunk(type='text', content=retenu, conversation_id=conversation_id).model_dump())}\n\n"
@@ -4476,6 +4529,9 @@ async def _do_stream_response(
                         return
 
             elif event.type == "error":
+                if attente.etape:
+                    attente.signaler("Erreur du fournisseur")
+                    attente.etape = ""
                 # B-1155 : « API error: 529 » (forme gardée pour le disjoncteur)
                 # est traduit avant l'écran et l'historique.
                 error_content = message_fournisseur_pour_ecran(
@@ -4749,7 +4805,14 @@ async def _do_stream_response(
                 "Réponse vide après %d outil(s) : repli sur le résultat réel (BUG-124)",
                 len(tool_outcomes),
             )
-        elif reponse_complete and not skill_id and not pending_confirmations and not full_content.strip():
+        elif (
+            (reponse_complete or not tool_outcomes and not tool_calls_collected)
+            and not skill_id and not pending_confirmations and not tableur_a_confirmer
+            and not full_content.strip() and not _annulation_observee()
+        ):
+            if attente.etape:
+                attente.signaler("Fin du flux")
+                attente.etape = ""
             fallback = "Le modèle n’a pas rédigé de réponse. Tu peux renvoyer ta demande."
             full_content = ""
         if fallback:
