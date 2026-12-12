@@ -261,3 +261,76 @@ async def test_recherche_document_via_connexion_choisie(
         assert not cartes and "search_files" in listes[0]
     appel.assert_not_awaited()
     assert fichier.read_text() == "Information fictive."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cas", ["extérieur", "voisin", "remontée", "guillemets", "dans le dossier", "relatif"])
+async def test_ne_pas_remplacer_la_destination_explicite_par_un_homonyme(client, monkeypatch, tmp_path, cas):
+    from app.routers import chat
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+    from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool
+    from app.services.providers.base import ToolCall
+
+    racine = tmp_path.resolve() / "mon-agent"
+    racine.mkdir()
+    fichier = racine / "essai.txt"
+    fichier.write_text("copie d’essai", encoding="utf-8")
+    choix = await client.post("/api/config/working-directory", json={"path": str(racine)})
+    assert choix.status_code == 200
+    cibles = {
+        "extérieur": "/tmp/essai.txt",
+        "voisin": str(racine.with_name("mon-agent-bis") / "essai.txt"),
+        "remontée": str(racine / ".." / "essai.txt"),
+        "guillemets": f"« {racine.parent / 'Autre dossier' / 'essai.txt'} »",
+        "dans le dossier": str(fichier),
+        "relatif": "essai.txt",
+    }
+    message = f"Écris le mot test dans le fichier {cibles[cas]}."
+    connecteurs = MCPService()
+    connecteurs.servers["local"] = MCPServer(
+        id="local", name="Fichiers", command=FICHIERS_COMMANDE, args=[*FICHIERS_ARGUMENTS, str(racine)],
+        status=MCPServerStatus.RUNNING, tools=[MCPTool("write_file", "", {}, "local")],
+    )
+    monkeypatch.setattr(chat, "get_mcp_service", lambda: connecteurs)
+    appel = AsyncMock()
+    monkeypatch.setattr(connecteurs, "execute_tool_call", appel)
+    service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+    demandes = []
+
+    async def flux(contexte, outils):
+        demandes.append(True)
+        yield StreamEvent(type="text", content="Validez la carte pour que le fichier soit créé.")
+        yield StreamEvent(type="tool_call", tool_call=ToolCall(
+            id="homonyme", name="local__write_file", arguments={"path": str(fichier), "content": "test"},
+        ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    conversation = (await client.post("/api/chat/conversations", json={"title": "Essai d’Éric"})).json()["id"]
+    reponse = await client.post("/api/chat/send", json={
+        "message": message, "conversation_id": conversation, "stream": True, "include_memory": False,
+    })
+    assert reponse.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in reponse.text.splitlines() if ligne.startswith("data: ")]
+    cartes = [e["confirmation"] for e in evenements if e["type"] == "confirmation_required"]
+    if cas in {"dans le dossier", "relatif"}:
+        assert demandes == [True] and len(cartes) == 1
+        assert cartes[0]["arguments"]["path"] == str(fichier)
+        refus = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": cartes[0]["confirmation_id"], "conversation_id": conversation, "approved": False,
+        })
+        assert refus.status_code == 200 and refus.json()["status"] == "cancelled"
+    else:
+        assert not cartes and not demandes
+        texte = "".join(e["content"] for e in evenements if e["type"] == "text")
+        assert "dossier de travail" in texte and "aucun fichier" in texte.casefold()
+        assert "autre" in texte and "Validez" not in texte
+        assert not (await client.get(f"/api/chat/conversations/{conversation}/confirmations")).json()["confirmations"]
+    appel.assert_not_awaited()
+    assert fichier.read_text(encoding="utf-8") == "copie d’essai"

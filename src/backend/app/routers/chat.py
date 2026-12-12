@@ -2236,6 +2236,13 @@ async def send_message(
         # Les confier à la mémoire ici créerait une fiche de portée générale.
         if demande_de_sauvegarde_des_consignes(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_CONSIGNES_PROJET, request.stream)
+        if not request.disable_tools and await dossiers_du_chat.destination_hors_dossier(session, request.message):
+            return await _reponse_premier_geste(
+                session, user_message,
+                "Je ne peux pas utiliser ce chemin tel quel dans le dossier de travail. "
+                "Aucun fichier créé ni modifié. Pour continuer, préciser un autre chemin dans ce dossier.",
+                request.stream,
+            )
         if conversation.project_id is None and (inventaire := await dossiers_du_chat.inventaire_du_volet(
             session, request.message, request.repertoire_ouvert,
         )):
