@@ -88,7 +88,7 @@ function methodeDeLaReponse(reponse: string): string {
   const titreDesDonnees = (ligne: string) => {
     const titre = texteDeRubrique(ligne)
       .replace(/^ce qui n'est pas réutilisable\s*\((.+)\)\s*:?$/i, '$1');
-    if (/^exemple\s+appliqué(?:\s*\([^)]*\))?\s*:?$/i.test(titre)) return true;
+    if (/^(?:exemple\s+appliqué|ce qui est propre à l'exemple)(?:\s*\([^)]*\))?\s*:?$/i.test(titre)) return true;
     return /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de\s+(?:(?:cet|l')\s*)?|d'\s*)exemple\b/i
       .test(titre);
   };

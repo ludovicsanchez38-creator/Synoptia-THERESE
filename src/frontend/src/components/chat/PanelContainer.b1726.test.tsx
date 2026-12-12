@@ -102,6 +102,12 @@ it.each([
     + rubriquesSkill.replace('## Étapes', '### Étapes de la méthode')
       .replace('## Sources nécessaires', '### Sources nécessaires (à préciser pour chaque projet)'),
     '### Données de l’exemple (marché de Noël)\n- Point : Fournitures à confirmer.'],
+  ['rubrique propre à l’exemple de Mistral', '**Skill : Préparer une synthèse**\n\n' + rubriquesSkill,
+    "**Ce qui est propre à l'exemple (à ne pas réutiliser tel quel)**\n- Camille et Inès, 35 euros."],
+  ['données de l’exemple après une méthode', methodeEnDeuxParties,
+    '## Ce qui est propre à l’exemple\n- Camille et Inès, 35 euros.'],
+  ['question sur les données dans une étape', rubriquesSkill
+    + '\n- Ce qui est propre à l’exemple doit être indiqué dans la synthèse.', ''],
   ['rubriques numérotées en gras par Synthetic', rubriquesNumerotees,
     '**7. Données de l’exemple**\n- Marché de Noël.'],
 ])('enregistre la méthode et la prépare pour le menu / (%s, gestes Lite 39 et 41)', async (_cas, methode, suite) => {
