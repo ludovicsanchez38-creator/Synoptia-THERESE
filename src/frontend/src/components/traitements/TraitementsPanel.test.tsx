@@ -35,6 +35,37 @@ describe('TraitementsPanel', () => {
     });
   });
 
+
+  it('distingue la fin de la réponse du résultat de la demande de Jeanne', () => {
+    const label = 'Envoie ce briefing par mail à Inès.';
+    useProcessingTasksStore.setState({
+      traitements: [
+        traitement({ label, conversation_id: 'briefing', state: 'done', can_cancel: false }),
+        traitement({ id: 't-2', type: 'project_sync', label: 'Synchronisation de Sans logistique', state: 'done', can_cancel: false }),
+      ],
+    });
+    render(<TraitementsPanel />);
+    const [reponse, synchro] = screen.getAllByRole('listitem');
+    expect(reponse).toHaveTextContent('Réponse terminée. Vérifie le résultat dans la conversation.');
+    expect(reponse).not.toHaveTextContent(/Terminé|envoyé|livré/);
+    expect(synchro).toHaveTextContent('Terminé');
+    const ouvrir = screen.getByRole('button', { name: 'Ouvrir ' + label });
+    expect(ouvrir).toHaveAccessibleDescription('Réponse terminée. Vérifie le résultat dans la conversation.');
+    const suivre = vi.fn();
+    window.addEventListener('therese:ouvrir-travail', suivre, { once: true });
+    fireEvent.click(ouvrir);
+    expect(suivre).toHaveBeenCalledWith(expect.objectContaining({ detail: { kind: 'conversation', id: 'briefing' } }));
+  });
+
+  it('nomme aussi la réponse sans promettre de lien quand le fil manque', () => {
+    useProcessingTasksStore.setState({
+      traitements: [traitement({ label: 'Envoie ce briefing', state: 'done', can_cancel: false })],
+    });
+    render(<TraitementsPanel />);
+    expect(screen.getByRole('listitem')).toHaveTextContent('Terminé (réponse de THÉRÈSE)');
+    expect(screen.queryByRole('button', { name: /Ouvrir/ })).toBeNull();
+  });
+
   it('affiche Arrêter quand c’est possible, et l’état honnête après le clic', async () => {
     useProcessingTasksStore.setState({
       traitements: [traitement({ id: 't-1', label: 'Synchronisation de projet' })],

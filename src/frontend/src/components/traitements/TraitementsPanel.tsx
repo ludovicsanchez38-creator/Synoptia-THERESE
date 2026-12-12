@@ -84,6 +84,13 @@ export function TraitementsPanel({ position = 'right-0 top-full mt-2' }: { posit
           const arretDemande =
             t.state === 'cancel_requested' || arretsDemandes.has(t.id);
           const destination = destinationDuTravail(t);
+          // Pour le chat, le moteur clôt la réponse, même quand il explique
+          // que l'action demandée n'a pas pu être effectuée.
+          const reponseTerminee = t.type === 'chat' && t.state === 'done';
+          const idEtat = reponseTerminee && destination ? `etat-travail-${t.id}` : undefined;
+          const libelle = reponseTerminee
+            ? (destination ? 'Réponse terminée. Vérifie le résultat dans la conversation.' : 'Terminé (réponse de THÉRÈSE)')
+            : LIBELLES_ETAT[t.state];
           const debut = heureDuServeur(t.started_at ?? t.created_at);
           const fin = heureDuServeur(t.finished_at);
           return (
@@ -105,6 +112,7 @@ export function TraitementsPanel({ position = 'right-0 top-full mt-2' }: { posit
                       fermer();
                     }}
                     aria-label={`Ouvrir ${t.label}`}
+                    aria-describedby={idEtat}
                     title={t.label}
                     className="flex-1 truncate rounded-sm text-left text-sm font-medium text-accent underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
@@ -129,13 +137,13 @@ export function TraitementsPanel({ position = 'right-0 top-full mt-2' }: { posit
                   </Button>
                 )}
               </div>
-              <p className="mt-1 text-xs text-text-muted">
+              <p id={idEtat} className="mt-1 text-xs text-text-muted">
                 {/* B-764 : un traitement terminé, en échec ou interrompu après une
                     demande d'arrêt se dit tel quel ; « Arrêt demandé » ne vaut que
                     tant qu'il tourne encore. */}
                 {arretDemande && (enCours || t.state === 'cancel_requested')
                   ? LIBELLES_ETAT.cancel_requested
-                  : LIBELLES_ETAT[t.state]}
+                  : libelle}
                 {t.step ? ` - ${t.step}` : ''}
                 {t.progress != null && enCours
                   ? ` (${Math.round(t.progress * 100)} %)`
