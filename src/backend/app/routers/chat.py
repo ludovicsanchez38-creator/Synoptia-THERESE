@@ -2208,7 +2208,9 @@ async def send_message(
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
         if demande_de_briefing_recurrent(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream)
-        if conversation.project_id is not None and demande_de_sauvegarde_des_consignes(request.message):
+        # Dans un fil général aussi, ces consignes visent un projet.
+        # Les confier à la mémoire ici créerait une fiche de portée générale.
+        if demande_de_sauvegarde_des_consignes(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_CONSIGNES_PROJET, request.stream)
         if conversation.project_id is None and (inventaire := await dossiers_du_chat.inventaire_du_volet(
             session, request.message, request.repertoire_ouvert,

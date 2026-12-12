@@ -244,3 +244,32 @@ async def test_la_regle_de_projet_explicite_garde_les_mots_de_la_personne(client
         assert not any(e["type"] == "confirmation_required" for e in evenements)
     else:
         assert not recus and not fiches
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choix", [
+    "Oui, enregistre ces consignes dans le projet existant « Mon premier projet ». Ne crée pas de nouveau projet.",
+    "Enregistre les consignes dans la mémoire du projet.",
+])
+@pytest.mark.parametrize("copie", [False, True], ids=["texte-ajoute", "copie"])
+async def test_un_fil_general_ne_cree_pas_de_fiche_generale_pour_un_projet(client, db_session, fournisseur, choix, copie):
+    from app.models.entities import MemoryCard
+
+    projet = (await client.post("/api/memory/projects", json={"name": "Mon premier projet"})).json()
+    fil = (await client.post("/api/chat/conversations", json={"title": "Général"})).json()["id"]
+    fournisseur[1].append(action(
+        title="Consignes AGENTS.md de « Mon premier projet »",
+        content=choix if copie else "Préparer le stand à partir des trois notes.",
+    ))
+    reponse = await client.post("/api/chat/send", json={
+        "message": choix, "conversation_id": fil, "stream": True, "include_memory": True,
+    })
+    assert reponse.status_code == 200
+    fiches = (await db_session.execute(select(MemoryCard))).scalars().all()
+    assert [(fiche.scope, fiche.title) for fiche in fiches] == []
+    evenements = _evenements(reponse.text)
+    assert not any(e["type"] in ("memory_receipt", "confirmation_required") for e in evenements)
+    texte = "".join(e["content"] for e in evenements if e["type"] == "text")
+    assert "fiche d’un projet" in texte and "restent dans cette conversation" in texte
+    assert not fournisseur[2]
+    assert (await client.get(f"/api/memory/projects/{projet['id']}")).json() == projet
