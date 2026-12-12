@@ -445,3 +445,41 @@ async def test_arborescence_bornee_ne_pretend_pas_que_les_dossiers_sont_vides(cl
     phrase = donnees["result"]
     assert "sources" in phrase and "Dossier" in phrase
     assert "profondeur" in phrase and "vide" not in phrase
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("erreur", "outil", "avant"), [
+    ("Server not running", "search_files", True),
+    ("Server not running: fichiers", "read_text_file", True),
+    ("Le serveur s'est arrêté avant de répondre (tools/call, code 1)", "search_files", False),
+    ("Le serveur s'est arrêté avant de répondre (tools/call, code 1)", "write_file", False),
+], ids=["avant", "sans-processus", "pendant-recherche", "pendant-ecriture"])
+async def test_arret_de_fichiers_apres_vouvoyez_moi(client, monkeypatch, erreur, outil, avant):
+    """j-lite-124. Le reçu local ne doit ni tutoyer Jeanne ni inventer un refus d’accès."""
+    from app.services import llm
+
+    monkeypatch.setattr(llm, "load_therese_md", lambda: "Vouvoyez-moi.")
+    resultat = SimpleNamespace(success=False, error=erreur, result=None)
+    arguments = {"path": SOUS_DOSSIER, "pattern": "**/*PROPULSER*"} if outil == "search_files" else {
+        "path": str(Path(SOUS_DOSSIER) / "Essai PROPULSER.md"),
+    }
+    if outil == "write_file":
+        arguments["content"] = "Bilan"
+    recu = await _confirmer(client, monkeypatch, _service(resultat), f"fichiers__{outil}", arguments)
+    assert recu["status"] == "refused"
+    phrase = recu["result"]
+    assert "Vérifie " not in phrase and "accès" not in phrase
+    assert "Fichiers" in phrase and "Connecteurs" in phrase and erreur not in phrase
+    if avant:
+        assert "Démarrer" in phrase and "avant de répondre" not in phrase
+    else:
+        assert "avant de répondre" in phrase
+        assert ("résultat dans le dossier" in phrase) == (outil == "write_file")
+
+
+@pytest.mark.asyncio
+async def test_arret_d_un_autre_connecteur_garde_le_refus_generique(client, monkeypatch):
+    resultat = SimpleNamespace(success=False, error="Server not running", result=None)
+    recu = await _confirmer(client, monkeypatch, _service(resultat, commande="tiers"), "fichiers__search_files", {})
+    assert recu["status"] == "refused"
+    assert recu["result"] == "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."

@@ -3398,14 +3398,22 @@ def _phrase_du_connecteur_fichiers(
     directories: /Users/synoptia/Documents » après le oui. Les sorties du
     connecteur Fichiers disent ce qui a été fait après l’accord. Le contenu
     d’un fichier lu reste distinct du reçu."""
-    outil = nom_outil.split("__", 1)[-1]
+    identifiant, _, outil = nom_outil.partition("__")
     if not reussi:
+        if erreur in ("Server not running", f"Server not running: {identifiant}"):
+            return (
+                "Le connecteur Fichiers n’est pas actif. Dans Paramètres, ouvrir Connecteurs "
+                "et choisir « Démarrer » pour Fichiers avant de réessayer."
+            )
         # La trace de démarrage jointe à un arrêt cite les dossiers autorisés,
         # même si la demande portait bien sur l’un d’eux.
         if erreur and erreur.startswith("Le serveur s'est arrêté avant de répondre"):
+            # Une écriture peut avoir abouti malgré la perte de la réponse.
+            ecriture = outil in {"write_file", "edit_file", "create_directory", "move_file"}
+            precaution = "le résultat dans le dossier, puis " if ecriture else ""
             return (
                 "Le connecteur Fichiers s’est arrêté avant de répondre. "
-                "Vérifie le résultat dans le dossier, puis son état dans Connecteurs avant de réessayer."
+                f"Vérifier {precaution}l’état de Fichiers dans Connecteurs avant de réessayer."
             )
         if erreur and "outside allowed directories" in erreur.lower():
             return (f"Je n’ai pas accès à ce dossier : le connecteur Fichiers ne peut lire et écrire "
