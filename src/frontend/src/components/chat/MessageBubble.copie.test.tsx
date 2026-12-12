@@ -51,3 +51,19 @@ it('ignore le refus tardif de la première tentative quand la seconde a réussi'
   expect(screen.getByText('Copié')).toBeVisible();
   expect(useStatusStore.getState().notifications).toHaveLength(0);
 });
+
+it('renvoie le passage en texte brut à la ligne sans modifier la copie ni le code Python', async () => {
+  const passage = "# Logistique du stand\n\n- Électricité sur le stand : à demander à la mairie, pas de réponse pour l'instant.";
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+  const content = '```\n' + passage + '\n```\n\n```python\nprint(14)\n```';
+  const { container } = render(<MessageBubble message={{ id: 'm', role: 'assistant', content, timestamp: new Date() }} />);
+  const blocs = container.querySelectorAll('[data-bloc-code] code');
+  expect(blocs).toHaveLength(2);
+  expect(screen.getByText('Texte')).toBeInTheDocument();
+  expect(blocs[0]).toHaveStyle({ whiteSpace: 'pre-wrap' });
+  expect(blocs[1]).toHaveStyle({ whiteSpace: 'pre' });
+  await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Copier' })[0]); });
+  expect(writeText).toHaveBeenCalledTimes(1);
+  expect(writeText).toHaveBeenCalledWith(passage);
+});

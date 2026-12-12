@@ -268,6 +268,31 @@ describe('ChatInput sans modèle', () => {
     expect(screen.queryByText(/\brechercher\b/)).not.toBeInTheDocument();
   });
 
+  it('répond localement au briefing récurrent puis demande l’accord pour le premier envoi réel', async () => {
+    apiMocks.getLLMConfig.mockResolvedValue({
+      provider: 'anthropic', model: 'modele-test', available_models: ['modele-test'], available: true,
+    });
+    apiMocks.streamMessage.mockImplementationOnce(async function* () {
+      yield { type: 'text', content: 'Je ne peux pas générer ce briefing automatiquement.' };
+      yield { type: 'done' };
+    });
+    render(<ChatInput />);
+    const saisie = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    const message = 'Programme ce briefing tous les matins à 8 heures.';
+    fireEvent.change(saisie, { target: { value: message } });
+    fireEvent.keyDown(saisie, { key: 'Enter' });
+    expect(screen.queryByTestId('chat-cloud-consent')).not.toBeInTheDocument();
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ message, locale_seulement: true }), expect.any(AbortSignal),
+    ));
+    await waitFor(() => expect(useChatStore.getState().currentConversation()?.messages.at(-1)?.content)
+      .toBe('Je ne peux pas générer ce briefing automatiquement.'));
+    fireEvent.change(saisie, { target: { value: 'Rédige ce briefing pour demain matin.' } });
+    fireEvent.keyDown(saisie, { key: 'Enter' });
+    expect(await screen.findByTestId('chat-cloud-consent')).toHaveTextContent('Anthropic');
+    expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('demande le consentement au premier envoi cloud en nommant le fournisseur et les données', async () => {
     apiMocks.getLLMConfig.mockResolvedValue({
       provider: 'openai', model: 'gpt-test', available_models: ['gpt-test'], available: true,

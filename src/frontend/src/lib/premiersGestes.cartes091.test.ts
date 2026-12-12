@@ -33,3 +33,22 @@ describe('0.91 lot cartes', () => {
     expect(demandeLocale(phrase)).toBe(false);
   });
 });
+
+describe('Briefing récurrent de Jeanne', () => {
+  it.each([
+    'Programme ce briefing tous les matins à 8 heures.',
+    'Peux-tu planifier mon briefing chaque semaine ?',
+    'Tu peux automatiser le briefing quotidiennement',
+  ])('reconnaît la réponse locale pour « %s »', (message) => {
+    expect(demandeLocale(message)).toBe(true);
+  });
+
+  it.each([
+    'Rédige un briefing chaque matin.',
+    'Programme ce briefing demain.',
+    'Programme ce briefing chaque journée.',
+    'Programme ce briefing tous les matins. Ajoute les chiffres.',
+  ])('garde le circuit ordinaire pour « %s »', (message) => {
+    expect(demandeLocale(message)).toBe(false);
+  });
+});

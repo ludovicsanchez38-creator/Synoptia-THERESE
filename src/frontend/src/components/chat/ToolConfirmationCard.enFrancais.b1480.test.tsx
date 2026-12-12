@@ -57,6 +57,24 @@ describe('B-1480 : les actions natives se confirment en français', () => {
     expect(screen.getByText('["archives"]')).toBeVisible();
   });
 
+  it('garde la création du dossier et les deux choix ensemble au-dessus de l’accord mémoire', () => {
+    useToolConfirmationStore.getState().add({
+      confirmation_id: 'notes', conversationId: 'fil-test', tool_name: '202193c6__create_directory',
+      arguments: { path: 'notes', recursive: true },
+    });
+    render(<ToolConfirmationCard />);
+    const titre = screen.getByText('Créer le dossier « notes »');
+    expect(titre).toBeVisible();
+    const entete = titre.closest('.justify-between');
+    expect(entete).not.toBeNull();
+    for (const nom of ['Confirmer', 'Annuler']) {
+      expect(entete).toContainElement(screen.getByRole('button', { name: nom }));
+    }
+    expect(screen.getByText('202193c6__create_directory')).toBeVisible();
+    expect(screen.getByText('notes')).toBeVisible();
+    expect(screen.getByText(/recursive/)).toBeVisible();
+  });
+
   it('un outil de connecteur : titre lisible, nom complet gardé en détail', () => {
     useToolConfirmationStore.getState().add({
       confirmation_id: 'm-1', conversationId: 'fil-test', tool_name: '43731338__sequentialthinking', arguments: { thought: 'Étape 1' },
