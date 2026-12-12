@@ -2055,7 +2055,7 @@ def correction_de_tableau(contenu: str) -> str | None:
         if "|" not in ligne or "=" not in ligne or ligne.lstrip().startswith("#"):
             continue
         for cellule in cellules_markdown(ligne):
-            if "${" not in cellule and '"' not in cellule:
+            if "${" not in cellule and '"' not in cellule and "[" not in cellule:
                 continue
             valeur, _ = _valeur_de_cellule(cellule)
             if not isinstance(valeur, str) or not valeur.startswith("="):

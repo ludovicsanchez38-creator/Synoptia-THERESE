@@ -226,6 +226,10 @@ def correction_de_formule(formule: str) -> str | None:
     """Même diagnostic avant l’accord et lors de la relecture du classeur."""
     if "${" in formule and "${" in _code(formule):
         return "remplace chaque variable par une valeur fournie ou une plage réelle"
+    # GLM passe parfois [] pour une liste absente. La protection des
+    # références externes garderait alors tout le calcul sous forme de texte.
+    if "[" in formule and re.search(r"[,;]\s*\[\s*\]\s*\)", _code(formule)):
+        return "n’utilise pas de crochets vides. Si le dernier argument est facultatif et sans valeur, omets-le"
     # « 14/12/2026 » est du texte dont la conversion dépend du poste.
     # Une vraie date de cellule ou DATE fonctionne quelle que soit la langue.
     if '"' in formule and _DATE_LOCALE_DANS_WORKDAY.search(formule):

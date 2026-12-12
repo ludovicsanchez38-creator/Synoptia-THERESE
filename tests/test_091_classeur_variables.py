@@ -52,10 +52,17 @@ ETAPES_TEXTE = """| Phase | Jours ouvrés | Date de début (formule WORKDAY) | D
 | Restitution | 1 | =WORKDAY("Audit_fin"; 0) | =WORKDAY("Audit_fin"; 1) |"""
 
 
+JOURS_FERIES_VIDES = """| Tâche | Durée (jours ouvrés) | Début | Fin |
+| --- | --- | --- | --- |
+| Cadrage | 2 | =WORKDAY(DATE(2026;12;14); 0; []) | =WORKDAY(DATE(2026;12;14); 2; []) |
+| Audit | 3 | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 1; []) | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 3; []) |
+| Restitution | 1 | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 3; []) | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 4; []) |"""
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("proposition", [
-    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE,
-], ids=["variable", "date-texte", "duree", "etapes-texte"])
+    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES,
+], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets"])
 async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch, proposition):
     cartes = []
     retours = []
@@ -233,4 +240,30 @@ def test_laisser_les_titres_du_planning_ambigus(autre, debut, fin):
         "| --- | --- | --- | --- |\n"
         "| 3 | 2 | =WORKDAY(DATE(2026;12;14); 0) | =WORKDAY(DATE(2026;12;14); 2) |"
     )
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(DATE(2026;12;14); 0; [])",
+    "=WORKDAY(WORKDAY(C2,1,[ ]),B2-1)",
+    "**=SERIE.JOUR.OUVRE(C2;B2-1;[])**",
+    '=IF(B2>0,WORKDAY.INTL(C2,B2-1,1,[]),"")',
+])
+def test_redemander_le_calcul_sans_liste_vide_de_jours_feries(formule):
+    contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
+    arguments = {"format": "xlsx", "title": "Planning", "content": contenu}
+    refus = refus_de_document(arguments)
+    assert refus and "crochets" in refus and "jours fériés" in refus and "durée moins un" in refus
+    assert refus_de_document({**arguments, "format": "docx"}) is None
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(C2,B2-1,F2:F8)",
+    '=IF(A2="[]",WORKDAY(C2,B2-1),"")',
+    '="Exemple WORKDAY(C2,B2-1,[])"',
+    "Exemple =WORKDAY(C2,B2-1,[])",
+    "=WORKDAY(C2,B2-1)",
+])
+def test_conserver_les_calculs_et_les_crochets_dans_le_texte(formule):
+    contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
     assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
