@@ -252,6 +252,49 @@ def _reprendre_postes_circulaires(contenu: str, demande: str) -> str:
     return "\n".join([*resultat, lignes[n + 2]])
 
 
+def _reprendre_planning_ouvre(contenu: str, demande: str) -> str:
+    """Un planning dont WORKDAY lit les noms et dont les débuts comptent les week-ends."""
+    if "WORKDAY(" not in contenu or not re.search(
+        r"\bcalcul(?:e|er)\b[^.?!]*\bdébuts?\b[^.?!]*\bworkday\b", demande, re.IGNORECASE
+    ):
+        return contenu
+    from app.services.skills.xlsx_generator import _date_a_la_francaise
+
+    lignes = contenu.strip().splitlines()
+    if len(lignes) < 4 or not all(ligne.startswith("|") and ligne.endswith("|") for ligne in lignes):
+        return contenu
+    if cellules_markdown(lignes[0]) != ["Tâche", "Durée (jours ouvrés)", "Date de début", "Date de fin"]:
+        return contenu
+    if not re.fullmatch(r"\|(?:\s*-{2,}\s*\|){4}", lignes[1]):
+        return contenu
+    # La demande fournit un seul départ et les durées, sans date imposée
+    # pour les étapes suivantes. Chaque durée doit correspondre à sa tâche.
+    dates = re.findall(r"\b(?:\d{1,2}\s+[^\W\d_]+\s+\d{4}|\d{1,2}/\d{1,2}/\d{4})\b", demande)
+    if len(dates) != 1 or (depart := _date_a_la_francaise(dates[0])) is None:
+        return contenu
+    postes = [cellules_markdown(ligne) for ligne in lignes[2:]]
+    if any(len(poste) != 4 for poste in postes):
+        return contenu
+    if re.findall(r"\d+", demande.replace(dates[0], "")) != [poste[1] for poste in postes]:
+        return contenu
+    resultat = lignes[:2]
+    jours = 0
+    for i, (nom, duree, debut, fin) in enumerate(postes, 2):
+        date = _date_a_la_francaise(debut)
+        if (
+            not re.fullmatch(r"\w[\w ’'-]*", nom)
+            or not re.fullmatch(r"[1-9]\d{0,3}", duree)
+            or not re.search(rf"\b{re.escape(nom)}\s+{duree}\s+jours? ouvrés?\b", demande, re.IGNORECASE)
+            or date is None or (date - depart).days != jours
+            or re.sub(r"\s", "", fin).replace(";", ",") != f"=WORKDAY(A{i},B{i}-1)"
+        ):
+            return contenu
+        jours += int(duree)
+        debut_calcule = debut if i == 2 else f"=WORKDAY(D{i - 1},1)"
+        resultat.append(f"| {nom} | {duree} | {debut_calcule} | =WORKDAY(C{i},B{i}-1) |")
+    return "\n".join(resultat)
+
+
 def poser_apercu_du_classeur(
     arguments: dict[str, Any], *, demande: str = "", premiere_demande: bool = False,
 ) -> bool:
@@ -266,7 +309,8 @@ def poser_apercu_du_classeur(
     from app.services.skills.xlsx_generator import faits_de_facturation_demandes
 
     if isinstance(arguments.get("content"), str):
-        arguments["content"] = _reprendre_postes_circulaires(arguments["content"], demande)
+        contenu = _reprendre_postes_circulaires(arguments["content"], demande)
+        arguments["content"] = _reprendre_planning_ouvre(contenu, demande)
     dates, montants, taux = faits_de_facturation_demandes(demande)
     if dates:
         arguments["_dates_facturation"] = dates

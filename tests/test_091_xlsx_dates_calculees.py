@@ -360,3 +360,48 @@ async def test_le_recapitulatif_du_planning_sans_lien_certain_garde_sa_reference
     ws = await _feuille(tmp_path, contenu)
     valeur = ws.parent["Récapitulatif"]["B5"].value
     assert "!" not in valeur
+
+
+PLANNING_NOMS = """| Tâche | Durée (jours ouvrés) | Date de début | Date de fin |
+|-------|---------------------|---------------|-------------|
+| Cadrage | 2 | 14/12/2026 | =WORKDAY(A2; B2-1) |
+| Audit | 3 | 16/12/2026 | =WORKDAY(A3; B3-1) |
+| Restitution | 1 | 19/12/2026 | =WORKDAY(A4; B4-1) |"""
+DEMANDE_PLANNING = (
+    "Mets dans un classeur Excel un planning qui commence le 14 décembre 2026. Cadrage 2 jours ouvrés, "
+    "audit 3 jours ouvrés, restitution 1 jour ouvré. Calcule les fins et les débuts au moyen de WORKDAY."
+)
+
+
+@pytest.mark.asyncio
+async def test_le_planning_en_jours_ouvres_utilise_les_dates_et_les_fins_precedentes(tmp_path):
+    from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+
+    arguments = {"format": "xlsx", "title": "Planning", "content": PLANNING_NOMS}
+    poser_apercu_du_classeur(arguments, demande=DEMANDE_PLANNING)
+    assert not list(tmp_path.iterdir())
+    ws = await _feuille(tmp_path, arguments["content"])
+    assert ws["C4"].value == datetime(2026, 12, 14)
+    for ligne in range(4, 7):
+        assert ws[f"D{ligne}"].value == f"=WORKDAY(C{ligne},B{ligne}-1)"
+        assert ws[f"D{ligne}"].value in arguments["_apercu_ecran"]
+        if ligne > 4:
+            assert ws[f"C{ligne}"].value == f"=WORKDAY(D{ligne - 1},1)"
+            assert ws[f"C{ligne}"].value in arguments["_apercu_ecran"]
+
+
+@pytest.mark.parametrize(("demande", "contenu"), [
+    (DEMANDE_PLANNING.replace("et les débuts ", ""), PLANNING_NOMS),
+    (DEMANDE_PLANNING.replace("3 jours", "4 jours"), PLANNING_NOMS),
+    (DEMANDE_PLANNING.replace("14 décembre", "15 décembre"), PLANNING_NOMS),
+    (DEMANDE_PLANNING + " La restitution commence le 22 décembre 2026.", PLANNING_NOMS),
+    (DEMANDE_PLANNING, PLANNING_NOMS.replace("16/12", "17/12")),
+    (DEMANDE_PLANNING, PLANNING_NOMS.replace("WORKDAY(A3", "WORKDAY(C3")),
+    (DEMANDE_PLANNING, PLANNING_NOMS.replace("Tâche", "Échéance")),
+])
+def test_garder_les_jours_ouvres_en_cas_de_doute(demande, contenu):
+    from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+
+    arguments = {"format": "xlsx", "title": "Planning", "content": contenu}
+    poser_apercu_du_classeur(arguments, demande=demande)
+    assert arguments["content"] == contenu
