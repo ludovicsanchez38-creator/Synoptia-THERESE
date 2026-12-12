@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { grantCloudConsent, hasCloudConsent } from '../../lib/consent';
-import { flushConsentDecisions } from '../../lib/consentSync';
+import { CONSENT_OUTBOX_PREFIX, flushConsentDecisions, hasPendingConsentDecisions } from '../../lib/consentSync';
 import { request } from '../../services/api/core';
 import { updatePurgeSettings } from '../../services/api/rgpd';
 import { installLocalStorageStub } from '../../test/localStorage-stub';
@@ -72,6 +72,47 @@ describe('n-B-049 : enregistrement des consentements cloud', () => {
     expect(screen.queryByRole('button', { name: 'Révoquer' })).toBeNull();
     expect(titre).toHaveFocus();
   });
+
+  it.each(['documents', 'llm'] as const)(
+    'prévient si le retrait %s échoue sur cet appareil et permet de le reprendre au clavier',
+    async (purpose) => {
+      grantCloudConsent('llm', 'gemini');
+      grantCloudConsent('documents', 'gemini');
+      await flushConsentDecisions();
+      vi.mocked(request).mockClear();
+      render(<PrivacyTab />);
+      const [messages, documents] = await screen.findAllByRole('button', { name: 'Révoquer' });
+      const bouton = purpose === 'documents' ? documents : messages;
+      const autre = purpose === 'documents' ? 'llm' : 'documents';
+      const ecrire = vi.mocked(localStorage.setItem).getMockImplementation()!;
+      bouton.focus();
+      vi.mocked(localStorage.setItem).withImplementation((cle, valeur) => {
+        if (cle.startsWith(CONSENT_OUTBOX_PREFIX) && !cle.endsWith(':revision')) {
+          throw new DOMException('Stockage plein', 'QuotaExceededError');
+        }
+        ecrire(cle, valeur);
+      }, () => { fireEvent.click(bouton); });
+
+      expect(hasCloudConsent(purpose, 'gemini')).toBe(true);
+      expect(hasCloudConsent(autre, 'gemini')).toBe(true);
+      expect(hasPendingConsentDecisions()).toBe(false);
+      expect(request).not.toHaveBeenCalled();
+      expect(bouton).toHaveFocus();
+      const ligne = within(bouton.closest('li')!);
+      expect(ligne.getByRole('alert')).toHaveTextContent(/accord reste actif/);
+      expect(ligne.getByRole('alert')).toHaveTextContent('Révoquer');
+
+      await act(async () => { fireEvent.click(bouton); });
+      expect(hasCloudConsent(purpose, 'gemini')).toBe(false);
+      expect(hasCloudConsent(autre, 'gemini')).toBe(true);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(vi.mocked(request).mock.calls[0][1]!.body as string)).toMatchObject({
+        purpose, provider: 'gemini', granted: false,
+      });
+      expect(section('Consentements cloud').queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Consentements cloud' })).toHaveFocus();
+    },
+  );
 
   it('signale un accord refusé dans la section de l’accord', async () => {
     await refuserUnAccord();
