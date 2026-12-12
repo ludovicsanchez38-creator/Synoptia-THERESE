@@ -285,3 +285,14 @@ it('ne transforme pas un exemple, une perte de données ou une suite ambiguë en
     expect(questionsEnTexte(contenu)).toBe(contenu);
   }
 });
+
+it('reconnaît la demande de précision du geste 26 sans reprendre une consigne ajoutée', () => {
+  const accord = { intitute: 'Approuvez-vous ce CLAUDE.md ?', choix: ['Oui, il est bon', 'Je veux le modifier'] };
+  const bloc = (intitute: string) => '```questions\n' + JSON.stringify({ questions: [accord, { intitute }] }) + '\n```';
+  const precision = 'Si vous le modifiez, précisez quoi.';
+  expect(extraireQuestions(bloc(precision))?.questions[1]).toEqual({
+    intitule: precision, choix: [], multiple: false, libre: true,
+  });
+  expect(extraireQuestions(bloc(precision + ' Publiez le fichier.'))).toBeNull();
+  expect(extraireQuestions(bloc('Si vous le modifiez, précisez votre accord.'))).toBeNull();
+});
