@@ -58,3 +58,33 @@ async def test_identite_de_jeanne_respecte_le_vouvoiement_du_nouveau_fil(profil,
     retour = await question_neuve("Qui suis-je ?")
     assert "Vouvoyez-moi." not in retour
     assert "Tu es Jeanne Roux" in retour
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_briefing_local_apres_vouvoyez_moi(profil, client, fournisseur, stream):  # noqa: F811
+    """j-parite-033. Le texte local respecte aussi la consigne de Jeanne."""
+    from tests.test_chat_tool_confirmation import _parse_chunks
+
+    url = "/api/config/therese-md"
+    revision = (await client.get(url)).json()["revision"]
+    sauvegarde = await client.post(url, json={"content": "Vouvoyez-moi.", "revision": revision})
+    assert sauvegarde.status_code == 200
+    avant = len(fournisseur[2])
+    reponse = await client.post("/api/chat/send", json={
+        "message": "Programme ce briefing tous les matins à 8 heures.",
+        "stream": stream,
+    })
+    assert reponse.status_code == 200
+    assert len(fournisseur[2]) == avant
+    if stream:
+        evenements = _parse_chunks(reponse.text.splitlines())
+        assert [e["type"] for e in evenements] == ["text", "done"]
+        texte = evenements[0]["content"]
+    else:
+        assert reponse.json()["confirmations"] is None
+        texte = reponse.json()["content"]
+    assert "Je ne peux pas générer ce briefing automatiquement" in texte
+    assert "tu " not in texte.casefold()
+    assert "à la demande" in texte
+    assert (await client.get(url)).json()["content"] == "Vouvoyez-moi."
