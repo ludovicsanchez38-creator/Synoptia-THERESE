@@ -5764,6 +5764,7 @@ async def _executer_outils_et_continuer(
     # Les appels déjà décodés peuvent ne pas porter l’indicateur du transport.
     valides = []
     tool_results: list[ToolResult] = []
+    reponse_dossier = ""
     exec_records: list[tuple[str, str, bool]] = []
     for tc in tool_calls:
         if getattr(tc, "arguments_invalides", False):
@@ -5895,11 +5896,12 @@ async def _executer_outils_et_continuer(
             # L’outil peut être appelé après le premier message. Relire l’accord
             # avant de rendre un chemin local à la destination de cette réponse.
             autorise = documents_autorises(context.config_effective or llm_service.config, None)
+            reponse_dossier = (
+                f"Dossier autorisé par le connecteur Fichiers : {dossier_lu}."
+                if autorise else "L’accord pour les documents manque. Le dossier reste sur l’appareil."
+            )
             tool_results.append(ToolResult(
-                tool_call_id=tc.id,
-                result=(f"Dossier autorisé par le connecteur Fichiers : {dossier_lu}."
-                        if autorise else "L’accord pour les documents manque. Le dossier reste sur l’appareil."),
-                is_error=not autorise,
+                tool_call_id=tc.id, result=reponse_dossier, is_error=not autorise,
             ))
             continue
 
@@ -6744,6 +6746,14 @@ async def _executer_outils_et_continuer(
                 texte_en_attente = ""
             if usage_totals is not None:
                 _noter_usage_d_appel(usage_totals, event)
+
+            if (reponse_dossier and len(tool_results) == 1 and not new_tool_calls
+                    and event.stop_reason in _FIN_TEXTE_COMPLETE and not continued_content.strip()
+                    and not annulation_observee()):
+                # L’outil local connaît la réponse. Ne pas solliciter le modèle une deuxième fois.
+                continued_content = reponse_dossier
+                data = StreamChunk(type="text", content=reponse_dossier, conversation_id=conversation_id)
+                yield f"data: {json.dumps(data.model_dump())}\n\n"
 
             # La lecture d'une fiche n'est pas la carte de rappel annoncée.
             # Une éventuelle carte de devis reste intacte si la reprise échoue.
