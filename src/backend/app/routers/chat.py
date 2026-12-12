@@ -3385,7 +3385,7 @@ async def _aide_ecriture_fichiers(
 
 def _phrase_du_connecteur_fichiers(
     nom_outil: str, arguments: dict[str, Any], dossier: str, *,
-    reussi: bool, erreur: str | None, resultat: Any = None,
+    reussi: bool, erreur: str | None, resultat: Any = None, ton_neutre: bool = False,
 ) -> str | None:
     """Point 17 quinquies (0.91) : le 06/12, la bulle affichait « Allowed
     directories: /Users/synoptia/Documents » après le oui. Les sorties du
@@ -3410,7 +3410,9 @@ def _phrase_du_connecteur_fichiers(
         return f"Le connecteur Fichiers n’a accès qu’à ce dossier : {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}"
     chemin = arguments.get("path")
     if outil in {"list_directory", "read_file", "read_text_file"} and isinstance(chemin, str) and chemin.strip():
-        return str(resultats_fichiers.lecture_du_connecteur(outil, arguments, _texte_du_resultat_mcp(resultat)))
+        return str(resultats_fichiers.lecture_du_connecteur(
+            outil, arguments, _texte_du_resultat_mcp(resultat), ton_neutre=ton_neutre,
+        ))
     if outil == "create_directory" and isinstance(chemin, str) and chemin.strip():
         cible = Path(chemin)
         if not cible.is_absolute():
@@ -7440,8 +7442,17 @@ async def _executer_action_confirmee(
         else:
             mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
         dossier_fichiers = _dossier_du_connecteur_fichiers(mcp_service, tool_name)
+        ton_neutre = False
+        if dossier_fichiers and mcp_result.success and tool_name.endswith(("__read_file", "__read_text_file", "__list_directory")):
+            from app.services.llm import load_therese_md
+
+            # Comme dans le rappel d’identité, ne pas imposer le tutoiement aux consignes personnelles.
+            try:
+                ton_neutre = bool(await asyncio.to_thread(load_therese_md))
+            except (OSError, ValueError):
+                ton_neutre = True
         phrase_fichiers = _phrase_du_connecteur_fichiers(
-            tool_name, arguments, dossier_fichiers, resultat=getattr(mcp_result, "result", None),
+            tool_name, arguments, dossier_fichiers, resultat=getattr(mcp_result, "result", None), ton_neutre=ton_neutre,
             reussi=bool(mcp_result.success), erreur=getattr(mcp_result, "error", None),
         ) if dossier_fichiers else None
         odoo = mcp_odoo.est_outil_odoo(mcp_service, tool_name)
