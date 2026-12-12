@@ -276,8 +276,13 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
   );
   const connecteur = estOutilDeConnecteur(confirmation.tool_name);
   if (connecteur) {
+    // Avec l’accord mémoire, la pile de Jeanne ne fait plus que 88 px.
+    // Laisser le chemin à côté du connecteur tant que la largeur le permet.
+    const disposition = confirmation.tool_name.endsWith('__create_directory')
+      ? 'flex flex-wrap gap-x-3 gap-y-1 [overflow-wrap:anywhere]'
+      : 'mb-3 space-y-1';
     const brut = (
-      <dl className="mb-3 space-y-1 text-xs text-text-muted">
+      <dl className={`${disposition} text-xs text-text-muted`}>
         <Detail label="Outil du connecteur">{confirmation.tool_name}</Detail>
         {entries.map(([key, raw]) => (
           <Detail key={key} label={key}>
@@ -461,7 +466,14 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   // Un chemin long repoussait les choix sous le bord de la pile à 800 × 600.
   // Garder le nom complet du connecteur et tous ses arguments sous les choix.
   const rechercheFichiers = confirmation.tool_name.endsWith('__search_files');
-  const choixEnEntete = isDocument || cheminPage !== null || rechercheFichiers;
+  const dossierConnecteur = confirmation.tool_name.endsWith('__create_directory');
+  const cheminDossier = confirmation.arguments.path;
+  const titreConnecteur = dossierConnecteur
+    ? (typeof cheminDossier === 'string' && cheminDossier.trim()
+      ? <span className="[overflow-wrap:anywhere]">Créer le dossier « {cheminDossier} »</span>
+      : 'Créer un dossier')
+    : rechercheFichiers ? 'Rechercher des fichiers' : null;
+  const choixEnEntete = isDocument || cheminPage !== null || titreConnecteur !== null;
   const requetesDuLotDeRecherches = toolName === 'web_search' ? requetesDuLot(confirmation.arguments) : null;
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
@@ -488,11 +500,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           : requetesDuLotDeRecherches && requetesDuLotDeRecherches.length > 1
             ? `Confirmer ${requetesDuLotDeRecherches.length} recherches sur le web`
             : resumeDeCarte(confirmation)
-              ?? (rechercheFichiers
-                ? 'Rechercher des fichiers'
-                : estOutilDeConnecteur(confirmation.tool_name)
-                  ? `Confirmer l’outil « ${toolName} » d’un connecteur`
-                  : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
+              ?? titreConnecteur
+              ?? (estOutilDeConnecteur(confirmation.tool_name)
+                ? `Confirmer l’outil « ${toolName} » d’un connecteur`
+                : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
   async function handle(approved: boolean, bouton: HTMLButtonElement) {
     const magasin = useToolConfirmationStore.getState();
