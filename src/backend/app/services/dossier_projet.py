@@ -43,6 +43,45 @@ STATUT_DES_FAITS_SOURCES = (
 )
 
 
+def refus_de_citation(contenu: str, references: tuple[str, ...]) -> str | None:
+    """Vérifier les citations explicites du lot sans relire le disque ni deviner une source."""
+    if not references:
+        return None
+
+    from app.services.skills.markdown_table import cellules_markdown
+
+    chemins = set(references)
+    dossiers = {chemin.rpartition("/")[0] for chemin in chemins}
+    colonne = None
+    for ligne in contenu.splitlines():
+        # Les crochets sont le format demandé par DossierConfirme.joindre.
+        # Un lien Markdown peut porter le nom d'un document externe.
+        citations = re.findall(r"\[([^\[\]]+)\](?!\()", ligne)
+        if "|" not in ligne:
+            colonne = None
+        else:
+            cellules = cellules_markdown(ligne)
+            if colonne is None:
+                colonne = next((i for i, c in enumerate(cellules) if c.casefold() == "source"), None)
+            elif colonne < len(cellules):
+                # Une cellule libre peut donner plusieurs références ou un commentaire.
+                # Les citations entre crochets ont déjà été isolées.
+                valeur = cellules[colonne]
+                if not re.search(r"[,;\[\]]", valeur):
+                    citations.append(valeur)
+        for citation in citations:
+            chemin = citation.strip().strip("`").removeprefix("./")
+            dossier, _, nom = chemin.rpartition("/")
+            if dossier in dossiers and chemin not in chemins and Path(nom).suffix.lower() in FORMATS:
+                return (
+                    "Un chemin de source cité ne correspond à aucune note du dossier analysé. "
+                    "Aucune carte n’a été créée pour ce document. Refais l’appel de generate_document "
+                    "en recopiant les chemins exacts indiqués après « Fichier » dans les sources du dossier. "
+                    "Ne devine pas le nom d’une note."
+                )
+    return None
+
+
 def reponse_dans_le_fil(message: str) -> bool:
     """Pendant l'analyse, distinguer la réponse demandée ici d'un fichier à produire."""
     demande = " ".join(message.casefold().split())
@@ -114,6 +153,7 @@ class DossierConfirme:
             + "\n\n".join(source.bloc for source in self.sources)
         )
         contexte.config_dossier = self.config
+        contexte.references_dossier = tuple(self.references)
         contexte.contient_documents = contexte.documents_averes = True
 
     def consigner_references(self, message: Message) -> None:

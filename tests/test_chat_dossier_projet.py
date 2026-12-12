@@ -863,3 +863,101 @@ async def test_la_demande_de_fichier_dans_le_fil_garde_la_creation(
     ))
     assert envoi.status_code == 200
     assert outils_recus == [["generate_document"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("extension", "faute", "gabarit"), [
+    ("pdf", "marche-de-nol.md", "## Décidé\n- Emplacement réservé. Source : [sources/NOTE]"),
+    ("xlsx", "marche-de-nouel.md", "| Point | Source |\n|---|---|\n| Réservé | sources/NOTE |"),
+])
+async def test_seule_la_note_du_dossier_confirme_est_citee_sur_la_carte_et_dans_le_fichier(
+    client, conversation, racine, monkeypatch, tmp_path, extension, faute, gabarit,
+):
+    """j-lite-115, gestes 21 et 29. Le premier appel invente le chemin de la note."""
+    from app.services import llm
+    from app.services.providers.base import LLMConfig, LLMProvider, StreamEvent, ToolCall
+    from app.services.skills import registry
+    from app.services.skills.pdf_generator import PdfSkill
+    from app.services.skills.xlsx_generator import XlsxSkill
+
+    note = "marche-de-noel.md"
+    (racine / "sources").mkdir()
+    (racine / "sources" / note).write_text("Emplacement réservé.", encoding="utf-8")
+    monkeypatch.setattr(registry, "settings", SimpleNamespace(data_dir=tmp_path / "sorties"))
+    registre = registry.SkillsRegistry()
+    registre.register(PdfSkill(registre.output_dir))
+    registre.register(XlsxSkill(registre.output_dir))
+    monkeypatch.setattr(registry, "_registry", registre)
+    service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+
+    def document(nom):
+        arguments = {"format": extension, "title": "Marché", "content": gabarit.replace("NOTE", nom)}
+        return StreamEvent(type="tool_call", tool_call=ToolCall(id=nom, name="generate_document", arguments=arguments))
+
+    async def flux(contexte, outils):
+        if outils:
+            yield document(faute)
+        yield StreamEvent(type="done", stop_reason="tool_calls" if outils else "end_turn")
+
+    refus = []
+
+    async def suite(contexte, texte, appels, resultats, outils, **kwargs):
+        if resultats[0].is_error and not refus:
+            refus.append(resultats[0].result)
+            yield document(note)
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+        else:
+            yield StreamEvent(type="text", content="Vérifie la carte.")
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    monkeypatch.setattr(service, "continue_with_tool_results", suite)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=f"Crée un document {extension} avec le nom de la note source.",
+        disable_tools=False, dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert envoi.status_code == 200
+    cartes = [
+        evenement["confirmation"] for ligne in envoi.text.splitlines() if ligne.startswith("data: ")
+        if (evenement := json.loads(ligne[6:]))["type"] == "confirmation_required"
+    ]
+    assert len(cartes) == 1
+    assert cartes[0]["arguments"]["content"] == gabarit.replace("NOTE", note)
+    assert len(refus) == 1 and "chemin" in refus[0]
+    assert list(registre.output_dir.iterdir()) == []
+    accord = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cartes[0]["confirmation_id"], "approved": True, "conversation_id": conversation,
+    })
+    assert accord.json()["status"] == "executed"
+    [fichier] = registre.output_dir.iterdir()
+    if extension == "pdf":
+        from pypdf import PdfReader
+
+        texte = PdfReader(fichier).pages[0].extract_text()
+        assert "sources/" + note in texte and faute not in texte
+    else:
+        from openpyxl import load_workbook
+
+        classeur = load_workbook(fichier)
+        try:
+            assert classeur.active["B4"].value == "sources/" + note
+        finally:
+            classeur.close()
+
+
+def test_seules_les_citations_du_lot_lu_sont_controlees():
+    from app.services.dossier_projet import refus_de_citation
+
+    sources = ("notes/Bilan annuel.md", "notes/rapport.txt", "aide.md")
+    assert refus_de_citation("[notes/bilan.md]", ()) is None
+    assert refus_de_citation("[notes/Bilan annuel.md] et [`notes/rapport.txt`]", sources) is None
+    assert refus_de_citation("[notes/externe.md](https://exemple.fr)", sources) is None
+    assert refus_de_citation("À produire dans notes/synthèse.md.", sources) is None
+    assert refus_de_citation("| Livrable | Source |\n|---|---|\n| notes/bilan.md | notes/rapport.txt |", sources) is None
+    assert refus_de_citation("| Source |\n|---|\n| [notes/rapport.txt] [aide.md] |", sources) is None
+    assert refus_de_citation("| Source |\n|---|\n| notes/rapport.txt, aide.md |", sources) is None
+    assert refus_de_citation("[notes/raport.txt]", sources)
+    assert refus_de_citation("| Source |\n|---|\n| `notes/raport.txt` |", sources)
