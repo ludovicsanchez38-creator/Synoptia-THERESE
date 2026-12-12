@@ -81,6 +81,13 @@ it.each([
   ['skill intitulé par Synthetic', '# Skill : Démarche de préparation de marché de Noël\n\n' + rubriquesSkill,
     '---\n\nDès que vous validez, je générerai le document final selon vos choix.'],
   ['skill sans titre proposé par Synthetic', rubriquesSkill, ''],
+  ['exemple appliqué après les contrôles de Qwen', "**Skill \u2014 Suivi de réunion en Excel**\n\n"
+    + rubriquesSkill.replace(/^## /gm, '').replace('Contrôles', 'Contrôles avant livraison'),
+    "Exemple appliqué (cet échange)\n- Marché de Noël, 11 lignes.\n\nPour l'enregistrement, validez la fiche."],
+  ['exemple appliqué dans une étape', rubriquesSkill + '\n- Conserver un exemple appliqué au devis en cours.', ''],
+  ['exemple appliqué à la suite de la méthode', methodeEnDeuxParties,
+    '## Exemple appliqué (cet échange)\n- Atelier du mardi.'],
+  ['exemple appliqué sous un titre Markdown', rubriquesSkill, '## Exemple appliqué\n- Atelier du mardi.'],
   ['section non réutilisable de Qwen', "**Skill : Synthèse de réunion à partir de notes sources**\n\n"
     + rubriquesSkill.replace(/^## /gm, ''),
     "Ce qui n'est pas réutilisable (données de l'exemple)\n- Le marché de Noël, les personnes, les dates.\n\n"
