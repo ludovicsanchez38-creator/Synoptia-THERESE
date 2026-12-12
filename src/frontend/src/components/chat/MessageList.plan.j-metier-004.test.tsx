@@ -19,14 +19,23 @@ vi.mock('../../services/api/documents', async (importOriginal) => ({
 }));
 
 const scrollToIndex = vi.hoisted(() => vi.fn());
+const positionInitiale = vi.hoisted(() => vi.fn());
+const mesure = vi.hoisted(() => ({ enCours: false }));
 
 vi.mock('react-virtuoso', () => ({
-  Virtuoso: ({ data, ref }: {
+  Virtuoso: ({ data, ref, initialTopMostItemIndex }: {
+    initialTopMostItemIndex?: unknown;
     data: Message[];
     ref: React.Ref<{ scrollToIndex: typeof scrollToIndex }>;
   }) => {
+    positionInitiale(initialTopMostItemIndex);
     useImperativeHandle(ref, () => ({ scrollToIndex }));
-    return <div>{data.at(-1)?.content}</div>;
+    if (!mesure.enCours) return <div>{data.at(-1)?.content}</div>;
+    return (
+      <div data-virtuoso-scroller="true">
+        <div data-testid="virtuoso-item-list" style={{ visibility: 'hidden' }}>{data.at(-1)?.content}</div>
+      </div>
+    );
   },
 }));
 
@@ -62,10 +71,45 @@ function ouvrirPlan() {
 describe('Plan des longues conversations', () => {
   beforeEach(() => {
     scrollToIndex.mockClear();
+    mesure.enCours = false;
     vi.mocked(getConversationMessages).mockReset();
     vi.mocked(createDocument).mockReset();
     useDemoStore.setState({ enabled: false, replacementMap: new Map() });
     useChatStore.setState({ conversations: [fil('atelier', 12)], currentConversationId: 'atelier', isStreaming: false });
+  });
+
+  it('ouvre le fil sur la fin du dernier message, même après un changement de conversation', () => {
+    render(<MessageList />);
+    expect(positionInitiale).toHaveBeenLastCalledWith(expect.objectContaining({ index: 'LAST', align: 'end' }));
+    act(() => useChatStore.setState({ conversations: [fil('visites', 24)], currentConversationId: 'visites' }));
+    expect(positionInitiale).toHaveBeenLastCalledWith(expect.objectContaining({ index: 'LAST', align: 'end' }));
+    expect(scrollToIndex).not.toHaveBeenCalled();
+  });
+
+  it('corrige une estimation trop courte à la révélation du fil, puis laisse remonter la lecture', async () => {
+    mesure.enCours = true;
+    render(<MessageList />);
+    async function reveler() {
+      const liste = screen.getByTestId('virtuoso-item-list');
+      const defil = liste.parentElement!;
+      Object.defineProperty(liste, 'offsetHeight', { value: 2718 });
+      Object.defineProperties(defil, {
+        scrollHeight: { value: 2750 },
+        clientHeight: { value: 501 },
+      });
+      defil.scrollTop = 1115;
+      await act(async () => { liste.style.visibility = ''; });
+      expect(defil.scrollTop).toBe(2249);
+      expect(liste.style.minHeight).toBe('2718px');
+      defil.scrollTop = 900;
+      await act(async () => { liste.style.paddingTop = '400px'; });
+      await waitFor(() => expect(liste.style.minHeight).toBe(''));
+      expect(defil.scrollTop).toBe(900);
+    }
+    await reveler();
+    act(() => useChatStore.setState({ conversations: [fil('visites', 24)], currentConversationId: 'visites' }));
+    await reveler();
+    expect(scrollToIndex).not.toHaveBeenCalled();
   });
 
   it('déplie les demandes dans l’ordre et atteint une demande virtualisée', () => {

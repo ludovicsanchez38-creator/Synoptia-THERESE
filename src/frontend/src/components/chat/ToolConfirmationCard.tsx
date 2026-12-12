@@ -467,13 +467,30 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   // Garder le nom complet du connecteur et tous ses arguments sous les choix.
   const rechercheFichiers = confirmation.tool_name.endsWith('__search_files');
   const dossierConnecteur = confirmation.tool_name.endsWith('__create_directory');
-  const cheminDossier = confirmation.arguments.path;
+  const chemin = confirmation.arguments.path;
+  const cheminConnu = typeof chemin === 'string' && chemin.trim() ? chemin : null;
+  const ecriture = !cheminPage && confirmation.tool_name.endsWith('__write_file');
+  const idEcriture = ecriture ? `ecriture-confirmation-${confirmation.confirmation_id}` : undefined;
   const titreConnecteur = dossierConnecteur
-    ? (typeof cheminDossier === 'string' && cheminDossier.trim()
-      ? <span className="[overflow-wrap:anywhere]">Créer le dossier « {cheminDossier} »</span>
+    ? (cheminConnu
+      ? <span className="[overflow-wrap:anywhere]">Créer le dossier « {cheminConnu} »</span>
       : 'Créer un dossier')
     : rechercheFichiers ? 'Rechercher des fichiers' : null;
-  const choixEnEntete = isDocument || cheminPage !== null || titreConnecteur !== null;
+  // Le connecteur fournit le chemin proposé, pas l’existence de la cible.
+  // À 800 × 600, le chemin entier peut repousser les deux choix hors de
+  // la pile. Il reste dans le détail et dans la description de Confirmer.
+  const segments = ecriture && cheminConnu && cheminConnu.length > 36 ? cheminConnu.split(/[\\/]/) : [];
+  const cible = segments.at(-1) || cheminConnu;
+  const parent = segments.at(-2);
+  const avisEcriture = ecriture && (
+    <span id={idEcriture} className="block [overflow-wrap:anywhere]">
+      <span>{cible ? `Écrire dans « ${cible} »` : 'Écrire un fichier'}</span>
+      {parent && <span className="block text-xs" aria-hidden="true">Dossier « {parent} »</span>}
+      {cible !== cheminConnu && <span className="sr-only">Destination complète : {cheminConnu}</span>}
+      <span className="block text-xs text-text">Si ce fichier existe déjà, son contenu risque d’être remplacé.</span>
+    </span>
+  );
+  const choixEnEntete = isDocument || cheminPage !== null || ecriture || titreConnecteur !== null;
   const requetesDuLotDeRecherches = toolName === 'web_search' ? requetesDuLot(confirmation.arguments) : null;
   const choisirDossier = confirmation.tool_name === 'autoriser_dossier_local';
   const creerDossier = confirmation.tool_name === 'creer_dossier_local';
@@ -637,6 +654,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         onClick={(event) => void handle(true, event.currentTarget)}
         disabled={busy !== null && !choixEnCours}
         aria-disabled={choixEnCours || undefined}
+        aria-describedby={idEcriture}
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       >
         {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
@@ -651,7 +669,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
 
   return (
     <div className="rounded-md border border-accent-cyan/30 bg-surface p-3" data-testid="tool-confirmation">
-      <div className={choixEnEntete ? 'mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1' : 'mb-2'}>
+      <div className={ecriture ? 'mb-1 flex items-center justify-between gap-2'
+        : choixEnEntete ? 'mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1' : 'mb-2'}>
         <div className="flex items-center gap-2 text-accent-cyan-ink">
           {isCalendar ? <Calendar className="h-4 w-4" /> : isEmail ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
           <Titre
@@ -662,7 +681,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
             // globals.css colle les mots dans la WebView Linux : le titre garde celle du texte (j89-opus-001).
             className="text-sm font-medium text-text [font-family:var(--font-family-sans)] tracking-normal"
           >
-            {gesteLocal ? titreDossier : title}
+            {gesteLocal ? titreDossier : avisEcriture || title}
           </Titre>
         </div>
         {choixEnEntete && choix}

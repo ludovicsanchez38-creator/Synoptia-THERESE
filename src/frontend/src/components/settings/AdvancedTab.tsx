@@ -1,7 +1,7 @@
 // Onglet Avancé - Paramètres THÉRÈSE
 // Regroupe : Stockage, Accessibilité, Performance, Limites, CRM Sync
 
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Database, FolderOpen, Check, ChevronDown } from '../../lib/icones';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
@@ -59,6 +59,8 @@ export function AdvancedTab({
   onSelectWorkingDir,
   onRefreshStats,
 }: AdvancedTabProps) {
+  const porteeDuDossier = useId();
+  const reglageDossier = useRef<HTMLDivElement>(null);
   return (
     <div className="space-y-3">
       {/* Comportement au lancement (US-005) */}
@@ -81,10 +83,22 @@ export function AdvancedTab({
           </div>
 
           {/* Dossier de travail */}
-          <div className="space-y-2">
+          <div ref={reglageDossier} className="scroll-mb-2 space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-sm text-text-muted">Dossier de travail</label>
-              <Button variant="ghost" size="sm" onClick={onSelectWorkingDir}>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-describedby={porteeDuDossier}
+                onFocus={(event) => {
+                  // Au clavier, montrer la portée du choix avant d’ouvrir le sélecteur.
+                  // Ne pas déplacer le bouton sous le pointeur pendant un clic.
+                  if (event.currentTarget.matches(':focus-visible')) {
+                    reglageDossier.current?.scrollIntoView?.({ block: 'nearest' });
+                  }
+                }}
+                onClick={onSelectWorkingDir}
+              >
                 <FolderOpen className="w-4 h-4 mr-2" />
                 Parcourir
               </Button>
@@ -94,9 +108,10 @@ export function AdvancedTab({
                 {workingDir || 'Non configuré'}
               </p>
             </div>
-            <p className="text-sm text-text-muted">
-              L’explorateur s’ouvre sur ce dossier. Le connecteur Filesystem, s’il est déjà installé,
-              conserve les dossiers auxquels tu lui as donné accès.
+            <p id={porteeDuDossier} className="text-sm text-text-muted">
+              L’explorateur s’ouvre sur ce dossier. Si tu as installé le connecteur Fichiers
+              (Filesystem) du catalogue, ce dossier remplace le précédent dans ses réglages.
+              Si le connecteur était actif, THÉRÈSE tente de le relancer.
             </p>
             {avertissementFacturation && <Alerte ton="attention">{avertissementFacturation}</Alerte>}
           </div>

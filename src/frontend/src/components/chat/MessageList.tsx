@@ -232,6 +232,33 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
   // réponse se termine) ; si l'on avait remonté le fil, on ne bouge pas.
   // Référence par état : la zone n'existe qu'une fois le premier message là.
   const [zone, setZone] = useState<HTMLDivElement | null>(null);
+  // À l’ouverture, Virtuoso masque la liste pendant la mesure des messages.
+  // WebKit peut garder le défilement estimé avant cette mesure. Le corriger
+  // une seule fois à l’affichage, sans suivre les déplacements du lecteur.
+  useLayoutEffect(() => {
+    const defil = zone?.querySelector<HTMLElement>('[data-virtuoso-scroller="true"]');
+    const liste = defil?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
+    if (!defil || !liste || liste.style.visibility !== 'hidden') return;
+    const minimum = liste.style.minHeight;
+    let image: number;
+    const liberer = () => { liste.style.minHeight = minimum; };
+    const ouverture = new MutationObserver(() => {
+      if (liste.style.visibility === 'hidden') return;
+      ouverture.disconnect();
+      // Pendant le recalage, les messages du haut sont retirés avant que
+      // leur espace soit réservé. Éviter que WebKit tronque le défilement.
+      liste.style.minHeight = `${liste.offsetHeight}px`;
+      defil.scrollTop = defil.scrollHeight - defil.clientHeight;
+      image = requestAnimationFrame(() => { image = requestAnimationFrame(liberer); });
+    });
+    ouverture.observe(liste, { attributeFilter: ['style'] });
+    return () => {
+      ouverture.disconnect();
+      cancelAnimationFrame(image);
+      liberer();
+    };
+  }, [zone, currentConversationId]);
+
   useEffect(() => {
     if (!zone || typeof ResizeObserver === 'undefined') return;
     let hauteurAvant = zone.getBoundingClientRect().height;
@@ -371,7 +398,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
             itemContent={itemContent}
             followOutput={followOutput}
             atBottomThreshold={SEUIL_BAS_PX}
-            initialTopMostItemIndex={Math.max(0, displayMessages.length - 1)}
+            initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
             increaseViewportBy={{ top: 400, bottom: 400 }}
             components={{ Header: ListHeader, Footer: ListFooter }}
           />
