@@ -73,9 +73,16 @@ const rubriquesSkill = '## Quand l’utiliser\n- En préparation d’un marché 
   + '## Format du résultat\n- Un document structuré.\n\n'
   + '## Contrôles\n- Vérifier la cohérence entre les sources.';
 let numeroRubrique = 0;
+const validation = '```questions\n{"questions":[{"intitule":"Validez-vous ce skill tel quel ?","choix":["Oui","Non"]}]}\n```';
 const rubriquesNumerotees = rubriquesSkill.replace(/^## (.+)$/gm, (_ligne, titre) => `**${++numeroRubrique}. ${titre}**`);
 
 it.each([
+  ['carte finale de Jeanne', '**Skill : Synthèse**\n\n' + rubriquesSkill, 'Titre supposé : « Synthèse ».\n\n' + validation],
+  ['carte finale sans titre suggéré', rubriquesSkill, validation],
+  ['exemple de carte dans les étapes', rubriquesSkill.replace('## Étapes', '## Étapes\n' + validation), ''],
+  ['exemple de code incomplet', rubriquesSkill + '\n```questions\n{exemple}\n```', ''],
+  ['question finale sur les sources', rubriquesSkill
+    + '\n```questions\n{"questions":[{"intitule":"Quelles notes faut-il relire ?"}]}\n```', ''],
   ['méthode de Jeanne dans un bloc Markdown', '# Skill : Synthèse de réunion\n\n' + rubriquesSkill
     + '\n## Règles\n- Ne rien écrire sans accord.',
     '```\n\n**Séparation méthode / données**\n- Aucun nom.\n\nPuis-je enregistrer le skill ?',

@@ -8,6 +8,7 @@
 import { lazy, Suspense, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from '../../lib/icones';
+import { extraireQuestions } from '../../lib/questionsTherese';
 import { texteSansMarkdown } from '../../lib/texteSansMarkdown';
 import { usePanelStore } from '../../stores/panelStore';
 import { CreateCommandForm } from '../guided/CreateCommandForm';
@@ -77,8 +78,20 @@ interface PanelContainerProps {
   onUserCommandsRefresh: (commands: SlashCommand[]) => void;
 }
 
+// La carte de validation s'adresse à l'auteur de la commande. Garder les
+// exemples de cartes dans les étapes et les questions sur les données.
+function sansValidationFinale(reponse: string): string {
+  const debut = reponse.lastIndexOf('\n```questions');
+  if (debut < 0) return reponse;
+  const carte = extraireQuestions(reponse.slice(debut));
+  if (!carte || carte.texte || !carte.questions.some(question =>
+    /^(?:validez-vous|valides-tu) (?:ce skill|cette méthode|cette commande)(?:\s|\?|$)/i.test(question.intitule),
+  )) return reponse;
+  return reponse.slice(0, debut).replace(/\nTitre supposé\s*:\s*«[^»\n]+»\.?\s*$/i, '');
+}
+
 function methodeDeLaReponse(reponse: string): string {
-  const lignes = reponse.split(/\r?\n/);
+  const lignes = sansValidationFinale(reponse).split(/\r?\n/);
   const texteDeRubrique = (ligne: string) => texteSansMarkdown(ligne)
     .replace(/^\d+[.)]\s+/, '').replace(/’/g, "'");
   const debut = lignes.findIndex(ligne =>
