@@ -458,6 +458,18 @@ def refus_de_document(arguments: dict[str, Any]) -> str | None:
             "Garde les données demandées, sépare les colonnes par |, place une ligne | --- | --- | "
             "après l’en-tête et commence chaque formule par ="
         )
+    elif isinstance(fmt, str) and fmt.strip().lower() == "xlsx" and "${" in contenu:
+        from app.services.skills.xlsx_generator import formule_avec_variable
+
+        if formule := formule_avec_variable(contenu):
+            conseil = "dans les formules Excel, remplace chaque variable par une valeur fournie ou une plage réelle"
+            if "WORKDAY(" in formule.upper():
+                conseil += (
+                    ". Pour WORKDAY, omets le dernier argument si aucun jour férié n’est fourni. "
+                    "Calcule les fins depuis le début et la durée moins un jour, puis chaque début "
+                    "au premier jour ouvré après la fin précédente si les phases se suivent"
+                )
+            problemes.append(conseil)
     parasites = sorted(repr(str(cle)) for cle in arguments
                        if not str(cle).startswith("_") and cle not in _CLES_DU_DOCUMENT)
     if parasites:

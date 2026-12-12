@@ -203,6 +203,11 @@ def _code(formule: str) -> str:
     return "".join(texte for texte, est_code in _segments(formule) if est_code)
 
 
+def variable_non_remplacee(formule: str) -> bool:
+    """${nom} est une variable de modèle, sauf dans un texte ou un nom d’onglet."""
+    return "${" in formule and "${" in _code(formule)
+
+
 def nom_anglais(nom: str) -> str | None:
     """Nom anglais d'une fonction française, None si le nom n'en est pas une."""
     cle = _sans_accent(nom).upper().replace("'", "")
@@ -903,6 +908,8 @@ def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> li
     if danger:
         erreurs.append(f"formule refusée ({danger})")
         return erreurs
+    if variable_non_remplacee(formule):
+        return ["variable à remplacer par une valeur ou une plage de cellules"]
     for nom in _noms_inconnus(formule, noms_definis or set()):
         erreurs.append(f"nom « {nom} » inconnu (#NOM?)")
     if ";" in re.sub(r"\{[^}]*\}", "", _code(formule)):

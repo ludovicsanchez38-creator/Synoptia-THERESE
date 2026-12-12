@@ -37,6 +37,7 @@ from app.services.skills.formules_tableur import (
     totaux_sans_onglet,
     traduire_formule,
     valeurs_des_formules,
+    variable_non_remplacee,
     verifier_classeur,
 )
 from app.services.skills.markdown_table import cellules_markdown
@@ -1989,6 +1990,19 @@ def _titre_du_classeur(premier: dict[str, Any], titre_demande: str) -> str | Non
     if premier.get("_titre_document"):
         return str(premier["_titre_document"])
     return titre_demande.strip() or None
+
+
+def formule_avec_variable(contenu: str) -> str | None:
+    """Repérer avant la carte une formule que le contrôle du fichier refuserait."""
+    for ligne in contenu.splitlines():
+        if "${" not in ligne or "|" not in ligne or ligne.lstrip().startswith("#"):
+            continue
+        for cellule in cellules_markdown(ligne):
+            if "${" in cellule:
+                valeur, _ = _valeur_de_cellule(cellule)
+                if isinstance(valeur, str) and valeur.startswith("=") and variable_non_remplacee(valeur):
+                    return valeur
+    return None
 
 
 def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
