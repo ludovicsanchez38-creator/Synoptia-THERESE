@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { AgentMemoryPanel } from './AgentMemoryPanel';
 import { MemoryReceipt } from './MemoryReceipt';
@@ -38,7 +38,8 @@ it('place le focus sur le titre du détail à chaque ouverture depuis la liste',
   render(<AgentMemoryPanel />);
   const ouvrir = await screen.findByRole('button', { name: fiche.title });
   ouvrir.focus();
-  fireEvent.click(ouvrir);
+  // L’effet de la première lecture déplace le focus après le rendu du titre.
+  await act(async () => { fireEvent.click(ouvrir); });
   const titre = await screen.findByRole('heading', { name: fiche.title });
   expect(titre).toHaveFocus();
   ouvrir.focus();
