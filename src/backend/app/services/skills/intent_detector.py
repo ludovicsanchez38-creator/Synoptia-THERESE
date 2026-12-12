@@ -96,11 +96,31 @@ _DEMANDE_TABLEUR = re.compile(
 )
 
 
+_TABLEUR_DIFFERE = re.compile(
+    r"\b(?:pour plus tard|sans (?:le )?(?:cr[ée]er|g[ée]n[ée]rer))\b", re.IGNORECASE,
+)
+
+
 def demande_explicite_de_tableur(message: str) -> bool:
-    return bool(_DEMANDE_TABLEUR.match(message)) and not re.search(
-        r"\b(?:pour plus tard|sans (?:le )?(?:cr[ée]er|g[ée]n[ée]rer))\b",
-        message, re.IGNORECASE,
-    )
+    return bool(_DEMANDE_TABLEUR.match(message)) and not _TABLEUR_DIFFERE.search(message)
+
+
+_MENTION_CLIENT_OU_FACTURE = re.compile(
+    r"\b(?:annuaire|clients?|contacts?|coordonnées|crm|devis|factures?|fiches?)\b",
+    re.IGNORECASE,
+)
+
+
+def demande_de_planning_excel_seul(message: str) -> bool:
+    """Un planning dans un classeur ne crée pas de contact au nom d’une phase."""
+    if _MENTION_CLIENT_OU_FACTURE.search(message):
+        return False
+    if re.match(r"^\s*mets\s+dans\s+(?:un|le)\s+classeur\s+excel\s+(?:un|le)\s+planning\b", message, re.IGNORECASE):
+        return not _TABLEUR_DIFFERE.search(message)
+    ouverture = _DEMANDE_TABLEUR.match(message)
+    return bool(ouverture and not _TABLEUR_DIFFERE.search(message) and re.match(
+        r"\s+(?:(?:excel|xlsx)\s+)?(?:de |pour (?:un |le )?)planning\b", message[ouverture.end():], re.IGNORECASE,
+    ))
 
 
 def demande_de_tableur_de_facturation_seul(message: str) -> bool:
@@ -109,9 +129,9 @@ def demande_de_tableur_de_facturation_seul(message: str) -> bool:
     if ouverture is None or not demande_explicite_de_tableur(message):
         return False
     suite = message[ouverture.end():]
-    return bool(re.match(r"\s+(?:(?:excel|xlsx)\s+)?de facturation\b", suite, re.IGNORECASE)) and not re.search(
-        r"\b(?:annuaire|clients?|contacts?|coordonnées|crm|devis|factures?|fiches?)\b",
-        suite, re.IGNORECASE,
+    return bool(
+        re.match(r"\s+(?:(?:excel|xlsx)\s+)?de facturation\b", suite, re.IGNORECASE)
+        and not _MENTION_CLIENT_OU_FACTURE.search(suite)
     )
 
 

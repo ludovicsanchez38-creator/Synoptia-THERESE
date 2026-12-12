@@ -333,3 +333,58 @@ def test_redemander_la_date_prise_pour_une_division(formule):
 def test_laisser_les_divisions_et_les_exemples_en_texte(formule):
     contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
     assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande", "contact"), [
+    (DEMANDE, False),
+    (DEMANDE.replace("Mets dans un classeur Excel un", "Crée un classeur Excel de"), False),
+    (DEMANDE + " Ajoute aussi Claire Essai à mes contacts.", True),
+    ("Crée un contact pour Claire Essai et mets son planning dans un classeur Excel.", True),
+    ("Mets dans un classeur Excel un planning des contacts à créer pour plus tard.", True),
+], ids=["karim", "creation", "contact-apres", "contact-avant", "plus-tard"])
+async def test_le_planning_seul_ne_propose_pas_de_creer_un_contact(client, monkeypatch, demande, contact):
+    from unittest.mock import AsyncMock
+
+    from app.services.llm import LLMService
+    from app.services.providers.base import LLMConfig, LLMProvider
+
+    from tests.test_t4_7_rfc import evenements
+
+    modele = LLMService(LLMConfig(LLMProvider.SYNTHETIC, "hf:zai-org/GLM-4.7-Flash"))
+    monkeypatch.setattr(chat, "get_llm_service", lambda: modele)
+    monkeypatch.setattr(chat, "_get_memory_context", AsyncMock(return_value=""))
+    recus = set()
+
+    async def flux(contexte, outils):
+        recus.update(outil["function"]["name"] for outil in outils)
+        if "create_contact" in recus:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="contact", name="create_contact",
+                arguments={"first_name": "Claire", "last_name": "Essai"}
+                if contact else {"first_name": "Planning", "last_name": "Audit"},
+            ))
+        if contact or "create_contact" not in recus:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="planning", name="generate_document",
+                arguments={"format": "xlsx", "title": "Planning", "content": REPRIS},
+            ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(modele, "stream_response_with_tools", flux)
+    monkeypatch.setattr(modele, "continue_with_tool_results", suite)
+    fil = await client.post("/api/chat/conversations", json={"title": "Planning fictif"})
+    assert fil.status_code in (200, 201)
+    resultat = await client.post("/api/chat/send", json={
+        "message": demande, "conversation_id": fil.json()["id"], "include_memory": False,
+    })
+    assert resultat.status_code == 200
+    cartes = [e["confirmation"] for e in evenements(resultat) if e["type"] == "confirmation_required"]
+    attendu = ["create_contact", "generate_document"] if contact else ["generate_document"]
+    assert [c["tool_name"] for c in cartes] == attendu
+    assert cartes[-1]["arguments"]["format"] == "xlsx"
+    assert ("create_contact" in recus) is contact
+    assert "read_contact" in recus

@@ -3791,6 +3791,7 @@ async def _do_stream_response(
     # variable ne peut ni forcer {{action:}} ni déclencher un mot-clé. Le
     # tag éventuel est ensuite retiré du texte LLM résolu.
     from app.services.skills.intent_detector import (
+        demande_de_planning_excel_seul,
         demande_de_tableur_de_facturation_seul,
         demande_explicite_de_tableur,
         parse_action_syntax,
@@ -3799,6 +3800,7 @@ async def _do_stream_response(
     detection_source = (
         detection_message if detection_message is not None else user_message
     )
+    planning_excel = demande_de_planning_excel_seul(detection_source)
     if dossier is None:
         resolved_skill_id, resolved_format, cleaned_detection = (
             resolve_skill_from_message(detection_source, explicit_skill_id=skill_id)
@@ -4134,7 +4136,7 @@ async def _do_stream_response(
         tools = retirer_outils_deja_en_attente(tools, pending_confirmations)
 
         # Un classeur de suivi n’ouvre pas d’opération dans Clients ou Facturation.
-        if not skill_id and demande_de_tableur_de_facturation_seul(detection_source):
+        if not skill_id and (planning_excel or demande_de_tableur_de_facturation_seul(detection_source)):
             tools = [outil for outil in tools if _nom_d_outil(outil) not in {"create_contact", "create_invoice"}]
 
         # L’index interne et le dossier du connecteur ne contiennent pas les mêmes fichiers.
@@ -4255,7 +4257,7 @@ async def _do_stream_response(
         )
     tableur_demande = (
         not skill_id and "generate_document" in noms_offerts
-        and (relance_tableur or demande_explicite_de_tableur(detection_source))
+        and (relance_tableur or planning_excel or demande_explicite_de_tableur(detection_source))
     )
     if tableur_demande:
         context.system_prompt += (
