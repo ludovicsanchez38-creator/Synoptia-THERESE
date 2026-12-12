@@ -132,3 +132,24 @@ it('laisse Jeanne répondre à la question complète de Qwen malgré un objet vi
   expect(ecouteur).toHaveBeenCalledTimes(1);
   expect((ecouteur.mock.calls[0][0] as CustomEvent<string>).detail).toBe('Moi et mon équipe');
 });
+
+it('présente les cinq choix d’Éric malgré la faute de Qwen dans le nom du champ', async () => {
+  const contenu = 'Bien noté.\n\n```questions\n{"questions":[{"intitute":"Sous quel format se présentent vos comptes rendus ?",'
+    + '"choix":["PDF","Word","E-mail","Notes","Autre"]}]}\n```\n\nUn compte rendu récent.';
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, ecouteur);
+  render(<MessageBubble message={messageAssistant(contenu)} />);
+  await waitFor(() => expect(screen.getByText('Sous quel format se présentent vos comptes rendus ?')).toBeVisible());
+  expect(screen.queryByText(/"intitute"/)).toBeNull();
+  for (const nom of ['PDF', 'Word', 'E-mail', 'Notes', 'Autre']) {
+    expect(screen.getByRole('button', { name: nom })).toBeEnabled();
+  }
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copier le message' })); });
+  expect(writeText).toHaveBeenCalledWith(
+    'Bien noté.\n\nUn compte rendu récent.\n\n- Sous quel format se présentent vos comptes rendus ? (PDF, Word, E-mail, Notes, Autre)',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Word' }));
+  expect(ecouteur).toHaveBeenCalledTimes(1);
+  expect((ecouteur.mock.calls[0][0] as CustomEvent<string>).detail).toBe('Word');
+});
