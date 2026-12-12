@@ -19,6 +19,45 @@ const ollamaStatus: OllamaStatus = {
 };
 
 describe('B-1146 : les modèles Ollama Cloud se disent en ligne', () => {
+  it.each([
+    ['qwen:8b', 'http://[::1]:11434', null],
+    ['kimi-k2.6:cloud', 'http://localhost:11434', 'Ollama Cloud (ollama.com)'],
+    ['qwen:8b', 'https://moteur.example.test:8443/chemin?essai=oui', 'Serveur Ollama distant (https://moteur.example.test:8443)'],
+    ['gpt-oss:120b-cloud', 'https://moteur.example.test', 'Serveur Ollama distant (https://moteur.example.test) puis Ollama Cloud (ollama.com)'],
+  ])('annonce le trajet du premier message pour %s sur %s', (modele, adresse, attendu) => {
+    render(
+      <LLMTab
+        selectedProvider="ollama"
+        selectedModel={modele}
+        apiKeys={{}}
+        apiKeyInput=""
+        setApiKeyInput={vi.fn()}
+        showApiKey={false}
+        setShowApiKey={vi.fn()}
+        ollamaStatus={{
+          ...ollamaStatus, base_url: adresse,
+          models: ollamaStatus.models.map((m) => ({ ...m, gere_les_outils: true })),
+        }}
+        ollamaModels={noms}
+        systemResources={null}
+        saving={false}
+        saved={false}
+        error={null}
+        setError={vi.fn()}
+        onSelectProvider={vi.fn()}
+        onSelectModel={vi.fn()}
+        onSaveApiKey={vi.fn()}
+      />,
+    );
+    const conseil = screen.queryByText(/Pour autoriser l’envoi de tes messages à/);
+    if (!attendu) {
+      expect(conseil).toBeNull();
+      return;
+    }
+    expect(conseil).toHaveTextContent(`à ${attendu}, ouvre`);
+    expect(screen.queryByText(/chemin|essai=oui/)).toBeNull();
+  });
+
   it('seuls les modèles :cloud et -cloud portent la mention en ligne', () => {
     render(
       <LLMTab
