@@ -257,3 +257,34 @@ def test_export_question_jeanne_avec_virgule_finale():
         bloc([question]).replace("}, ]}", "}, ]"), bloc([question] * 7),
     ):
         assert questions_en_texte(contenu) == contenu
+
+
+@pytest.mark.parametrize(
+    ("intitule", "choix", "precision"),
+    [
+        ("Approuvez-vous ce plan ?", ["Oui, créez le fichier Excel", "Je veux modifier le plan", "Changer le format"],
+         "Si vous modifiez le plan ou le format, précisez."),
+        ("Approuvez-vous ce CLAUDE.md ?", ["Oui, il est bon", "Je veux le modifier"],
+         "Si vous le modifiez, précisez quoi."),
+    ],
+)
+def test_export_question_de_jeanne_et_precision_libre(intitule, choix, precision):
+    from app.services.questions_cliquables import questions_en_texte
+
+    accord = {"intitute": intitule, "choix": choix}
+    suite = {"intitute": precision}
+    prefixe = "Proposition à copier\n\n```markdown\n# Projet\n```\n\n"
+
+    def bloc(liste, langue="questions", **autres):
+        return prefixe + "```" + langue + "\n" + json.dumps({"questions": liste, **autres}) + "\n```"
+
+    assert questions_en_texte(bloc([accord, suite])) == (
+        f"{prefixe}- {intitule} ({', '.join(choix)})\n- {precision}"
+    )
+    for contenu in (
+        bloc([accord, suite], "json"), bloc([accord, suite], exemple=True),
+        bloc([accord, {**suite, "libre": False}]), bloc([accord, {"intitute": "Le plan est validé."}]),
+        bloc([accord, {"intitule": precision}]), bloc([suite, accord]), bloc([accord, suite, {}]),
+        bloc([{**accord, "choix": ["Oui", 2]}, suite]), bloc([{**accord, "intitute": "Accord reçu."}, suite]),
+    ):
+        assert questions_en_texte(contenu) == contenu
