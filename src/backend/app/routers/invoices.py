@@ -1225,6 +1225,22 @@ async def update_invoice(
                 ),
             )
 
+    if invoice.document_type == "avoir" and (
+        request.contact_id is not None or "converted_from_id" in request.model_fields_set
+    ):
+        origine_id = (
+            request.converted_from_id
+            if "converted_from_id" in request.model_fields_set
+            else invoice.converted_from_id
+        )
+        if origine_id:
+            origine = await session.get(Invoice, origine_id)
+            if origine and origine.contact_id != (request.contact_id or invoice.contact_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail="La facture d’origine appartient à un autre client. Choisis une facture de ce client.",
+                )
+
     if request.contact_id is not None:
         # Vérifier que le nouveau contact existe
         contact = await session.get(Contact, request.contact_id)
