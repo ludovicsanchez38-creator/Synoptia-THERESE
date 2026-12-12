@@ -4456,7 +4456,17 @@ async def _do_stream_response(
 
                 # Check if we have tool calls to execute
                 if tool_calls_collected and event.stop_reason in ("tool_calls", "tool_use"):
-                    # Execute tools and continue
+                    # La suite de l’outil a besoin des références, pas des notes entières.
+                    # Le préfixe signé d’Anthropic doit rester inchangé dans le tour.
+                    if dossier and dossier.config.provider not in (LLMProvider.OLLAMA, LLMProvider.ANTHROPIC):
+                        from app.services.prompt_security import get_prompt_security
+
+                        securite = get_prompt_security()
+                        for piece in dossier.sources:
+                            reference = securite.sanitize_for_context(
+                                f"Fichier : {piece.fichier.chemin}", source="fichier",
+                            )
+                            context.system_prompt = (context.system_prompt or "").replace(piece.bloc, reference)
                     # 0.91 : le premier texte après chaque outil reçoit un séparateur.
                     reprise_apres_outil = True
                     async for continued_event in _execute_tools_and_continue(
