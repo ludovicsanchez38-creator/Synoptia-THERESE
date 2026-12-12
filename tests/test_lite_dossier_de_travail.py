@@ -77,3 +77,31 @@ async def test_un_inventaire_ne_remplace_pas_une_autre_demande(demande):
     session = AsyncMock()
     assert await inventaire_du_volet(session, demande, "/exemple") is None
     session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("demande", [PRESENTATION, PRESENTATION.replace("cinq", "5"), DEMANDE])
+async def test_un_dossier_plus_fourni_respecte_la_longueur_demandee(client, tmp_path, demande):
+    dossier = tmp_path.resolve() / "Notes"
+    dossier.mkdir()
+    noms = [f"note-{i}.md" for i in range(7)]
+    for nom in reversed(noms):
+        (dossier / nom).write_text("Contenu réservé.")
+    choix = await client.post("/api/config/working-directory", json={"path": str(dossier)})
+    assert choix.status_code == 200
+    reponse = await client.post("/api/chat/send", json={
+        "message": demande, "repertoire_ouvert": str(dossier), "stream": True, "include_memory": False,
+    })
+    assert reponse.status_code == 200
+    texte = "".join(
+        evenement["content"] for ligne in reponse.text.splitlines() if ligne.startswith("data: ")
+        if (evenement := json.loads(ligne[6:]))["type"] == "text"
+    )
+    assert "Contenu réservé" not in texte
+    if demande == DEMANDE:
+        assert all(nom in texte for nom in noms)
+    else:
+        assert len(texte.splitlines()) <= 5
+        assert "7 fichiers" in texte and "joindre" in texte
+        assert noms[0] in texte and noms[1] in texte
+        assert noms[-1] not in texte

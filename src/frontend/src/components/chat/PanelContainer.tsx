@@ -88,6 +88,7 @@ function methodeDeLaReponse(reponse: string): string {
   const titreDesDonnees = (ligne: string) => {
     const titre = texteDeRubrique(ligne)
       .replace(/^ce qui n'est pas réutilisable\s*\((.+)\)\s*:?$/i, '$1');
+    if (/^exemple\s+appliqué(?:\s*\([^)]*\))?\s*:?$/i.test(titre)) return true;
     return /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de\s+(?:(?:cet|l')\s*)?|d'\s*)exemple\b/i
       .test(titre);
   };
@@ -99,7 +100,7 @@ function methodeDeLaReponse(reponse: string): string {
   }
 
   const intitules = lignes.map(ligne => texteDeRubrique(ligne).replace(/\s*:\s*$/, '').toLowerCase());
-  const titreSkill = intitules.findIndex(ligne => /^(?:skill|compétence)\s*:\s*\S/.test(ligne));
+  const titreSkill = intitules.findIndex(ligne => /^(?:skill|compétence)(?:\s*:\s*|\s+[-\u2013\u2014]\s+)\S/.test(ligne));
   const debutSkill = titreSkill >= 0 ? titreSkill : intitules.findIndex(ligne => /^quand l'utiliser\b/.test(ligne));
   if (debutSkill < 0) return '';
   const exemple = /^exemple(?:\s*[:(]|\s+de\b|$)/;

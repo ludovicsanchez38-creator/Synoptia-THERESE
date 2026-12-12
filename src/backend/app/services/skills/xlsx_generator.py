@@ -1992,6 +1992,57 @@ def _titre_du_classeur(premier: dict[str, Any], titre_demande: str) -> str | Non
     return titre_demande.strip() or None
 
 
+# Deux bornes calculées depuis la même date et sans calendrier particulier
+# donnent la durée inclusive par simple différence des décalages. GLM
+# ajoute parfois les numéros des jours de la semaine dans les jours fériés.
+_BORNE_OUVREE = re.compile(
+    r'=WORKDAY\((?:"(\d{4}-\d{2}-\d{2})"|DATE\((\d{4}),(\d{1,2}),(\d{1,2})\)),'
+    r'(\d{1,6})(?:,\{"[1-7]"(?:[;,]"[1-7]")*\})?\)'
+)
+
+
+def _borne_ouvree(cellule: str) -> tuple[datetime.date, int] | None:
+    formule, _ = _valeur_de_cellule(cellule)
+    if not isinstance(formule, str) or not formule.startswith("="):
+        return None
+    borne = _BORNE_OUVREE.fullmatch(_formule_compacte(traduire_formule(formule)))
+    if not borne:
+        return None
+    try:
+        origine = datetime.date.fromisoformat(borne[1]) if borne[1] else datetime.date(
+            int(borne[2]), int(borne[3]), int(borne[4]),
+        )
+    except ValueError:
+        return None
+    if origine.year <= 1900 or origine.weekday() >= 5:
+        return None
+    return origine, int(borne[5])
+
+
+def _duree_decalee(contenu: str) -> bool:
+    colonnes: list[int] = []
+    for ligne in contenu.splitlines():
+        if "|" not in ligne or ligne.lstrip().startswith("#"):
+            colonnes = []
+            continue
+        cellules = cellules_markdown(ligne)
+        if "=" not in ligne:
+            if not XlsxSkill._ligne_de_separation(ligne.strip()):
+                titres = [c.strip(" *").casefold().removeprefix("date de ") for c in cellules]
+                requis = ("durée (jours ouvrés)", "début", "fin")
+                colonnes = [titres.index(t) for t in requis] if all(titres.count(t) == 1 for t in requis) else []
+            continue
+        if not colonnes or len(cellules) <= max(colonnes):
+            continue
+        duree, debut, fin = (cellules[i] for i in colonnes)
+        if not re.fullmatch(r"[1-9]\d{0,5}", duree):
+            continue
+        premiere, derniere = _borne_ouvree(debut), _borne_ouvree(fin)
+        if premiere and derniere and premiere[0] == derniere[0] and derniere[1] - premiere[1] + 1 != int(duree):
+            return True
+    return False
+
+
 def correction_de_tableau(contenu: str) -> str | None:
     """Repérer avant la carte une formule que le contrôle du fichier refuserait."""
     for ligne in contenu.splitlines():
@@ -2012,6 +2063,12 @@ def correction_de_tableau(contenu: str) -> str | None:
                         "au premier jour ouvré après la fin précédente si les phases se suivent"
                     )
                 return conseil
+    if "jours ouvrés" in contenu.casefold() and _duree_decalee(contenu):
+        return (
+            "la durée en jours ouvrés ne correspond pas aux dates. Compte le début comme premier jour. "
+            "Pour la fin, utilise WORKDAY avec le début et la durée moins un jour. "
+            "Enchaîne les phases avec WORKDAY(fin précédente, 1). N’ajoute que les jours fériés fournis"
+        )
     return None
 
 
