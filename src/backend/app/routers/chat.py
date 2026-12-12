@@ -965,6 +965,11 @@ class ContexteMemoire(str):
         return valeur
 
 
+# Un chargement à froid prend habituellement 5 à 10 secondes. Le chat
+# peut continuer sans les résultats de l'index si le modèle reste bloqué.
+_DELAI_RECHERCHE_MEMOIRE_S = 12.0
+
+
 async def _get_memory_context(
     user_message: str,
     limit: int = 8,
@@ -995,23 +1000,27 @@ async def _get_memory_context(
     scope: str | None = None
     try:
         scope, scope_id = await _perimetre_de_conversation(conversation_id, session)
-        qdrant = get_qdrant_service()
-        results = await qdrant.async_search(
-            query=user_message,
-            limit=limit,
-            score_threshold=0.35,  # Lower threshold for broader context
-            scope=scope,
-            scope_id=scope_id,
-            # C3 : en mode cabinet, une conversation rattachée à un dossier ne
-            # reçoit plus les souvenirs généraux. Le défaut (`True`) est
-            # inchangé hors de ce mode. La MÊME politique est lue par
-            # `_cloison_contacts` — fermer ici seulement laisserait l'outil
-            # `read_contact` recracher la fiche par son nom.
-            include_global=souvenirs_globaux_visibles(scope),
-            # Les souvenirs rattachés à CETTE conversation y restent
-            # consultables, comme côté SQL.
-            conversation_id=conversation_id,
-        )
+        from app.services.embeddings import get_embeddings_service
+
+        async with asyncio.timeout(_DELAI_RECHERCHE_MEMOIRE_S):
+            await get_embeddings_service().attendre_chargement_en_cours(_DELAI_RECHERCHE_MEMOIRE_S)
+            qdrant = get_qdrant_service()
+            results = await qdrant.async_search(
+                query=user_message,
+                limit=limit,
+                score_threshold=0.35,  # Lower threshold for broader context
+                scope=scope,
+                scope_id=scope_id,
+                # C3 : en mode cabinet, une conversation rattachée à un dossier ne
+                # reçoit plus les souvenirs généraux. Le défaut (`True`) est
+                # inchangé hors de ce mode. La MÊME politique est lue par
+                # `_cloison_contacts` — fermer ici seulement laisserait l'outil
+                # `read_contact` recracher la fiche par son nom.
+                include_global=souvenirs_globaux_visibles(scope),
+                # Les souvenirs rattachés à CETTE conversation y restent
+                # consultables, comme côté SQL.
+                conversation_id=conversation_id,
+            )
 
         # Un ancien fragment peut garder une portée générale si son
         # reclassement a été interrompu. La base fait foi sur les brouillons.
@@ -1087,6 +1096,8 @@ async def _get_memory_context(
 
             logger.debug(f"Memory context hit: {memory_type} (score={score:.2f})")
 
+    except TimeoutError:
+        logger.warning("Délai de recherche en mémoire dépassé, poursuite sans les résultats de l’index")
     except Exception as e:
         logger.warning(f"Failed to get memory context: {e}")
 
