@@ -129,7 +129,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
   const hauteurCalqueConfirmation = useToolConfirmationStore((state) => state.hauteurCalque);
   const ancreCalqueConfirmation = useToolConfirmationStore((state) => state.ancreCalque);
   const announceMessages = useAccessibilityStore((s) => s.announceMessages);
-  const dernierMessageVu = useRef<string | undefined>(undefined);
+  const filPrecedent = useRef<Conversation | null>(null);
   const [planOuvert, setPlanOuvert] = useState(false);
   const idPlan = useId();
 
@@ -148,13 +148,23 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
 
   // US-012 : Annoncer les nouveaux messages assistant au lecteur d'écran
   useEffect(() => {
-    if (!conversation || !announceMessages) return;
+    const avant = filPrecedent.current;
+    filPrecedent.current = conversation;
+    if (!announceMessages || !conversation || avant?.id !== conversation.id) return;
     const dernier = conversation.messages.at(-1);
-    if (dernier && dernier.id !== dernierMessageVu.current && dernier.role === 'assistant' && !dernier.isStreaming) {
-      announceToScreenReader('Nouveau message de Thérèse');
-    }
-    dernierMessageVu.current = dernier?.id;
-  }, [conversation?.messages, announceMessages]);
+    if (dernier?.role !== 'assistant' || dernier.isStreaming) return;
+
+    // La réponse garde son identifiant jusqu’à la fin du flux. Une réponse
+    // immédiate s’ajoute à la suite du fil, contrairement à une relecture.
+    const precedent = avant.messages.at(-1);
+    const finDuFlux = precedent?.id === dernier.id && precedent.isStreaming;
+    const ajout = conversation.messages.length > avant.messages.length && (
+      precedent
+        ? conversation.messages[avant.messages.length - 1].id === precedent.id
+        : !avant.messageCount
+    );
+    if (finDuFlux || ajout) announceToScreenReader('Nouveau message de Thérèse');
+  }, [conversation, announceMessages]);
 
   // Mode démo : masquer le contenu des messages avant rendu
   const displayMessages = useMemo(() => {
