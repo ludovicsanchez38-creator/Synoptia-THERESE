@@ -19,23 +19,27 @@ interface CarteQuestionsProps {
   onRepondre: (texte: string) => boolean | void;
   /** Figée d'office : la conversation a déjà continué après cette question. */
   desactivee?: boolean;
+  /** Dans le fil, le premier message de la personne après cette carte, ou null en attendant. */
+  reponseDuFil?: string | null;
 }
 
 const PUCE = 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-sm border transition-all disabled:opacity-60 disabled:cursor-default';
 
-export function CarteQuestions({ questions, onRepondre, desactivee = false }: CarteQuestionsProps) {
+export function CarteQuestions({ questions, onRepondre, desactivee = false, reponseDuFil }: CarteQuestionsProps) {
   const [reponses, setReponses] = useState<ReponseQuestion[]>(() => questions.map(() => ({ choix: [], libre: '' })));
-  const [envoye, setEnvoye] = useState(false);
+  const [reponse, setReponse] = useState<string | null>(null);
+  // Un clic peut simplement remplir la saisie, par exemple si le modèle est indisponible.
+  const envoye = reponse !== null && (reponseDuFil === undefined || reponseDuFil === reponse);
   const [dictees, setDictees] = useState<boolean[]>([]);
   const [microActif, setMicroActif] = useState<number | null>(null);
   const dicteeEnCours = microActif !== null || dictees.some(Boolean);
-  const fige = desactivee || envoye;
+  const fige = desactivee || reponseDuFil != null || envoye;
   const envoiDirect = questions.length === 1 && !questions[0].multiple;
   const texte = formaterReponses(questions, reponses);
 
   const envoyer = (message: string) => {
     if (fige || dicteeEnCours || !message.trim()) return;
-    if (onRepondre(message) !== false) setEnvoye(true);
+    if (onRepondre(message) !== false) setReponse(message);
   };
 
   const modifier = (index: number, maj: (r: ReponseQuestion) => ReponseQuestion) => {
@@ -146,10 +150,10 @@ export function CarteQuestions({ questions, onRepondre, desactivee = false }: Ca
       <div className="mt-3 flex items-center justify-end gap-2">
         {envoye && <span className="text-xs text-text-muted">Réponses envoyées</span>}
         {/* 0.91 (lot cartes) : une carte figée dit pourquoi, au lieu d'un bouton grisé. */}
-        {!envoye && desactivee && (
+        {!envoye && fige && (
           <span className="text-xs text-text-muted">La conversation a continué : réponds dans la saisie si besoin.</span>
         )}
-        {!envoye && !desactivee && (!envoiDirect || questions[0].libre) && (
+        {!fige && (!envoiDirect || questions[0].libre) && (
           <button
             type="button"
             disabled={fige || dicteeEnCours || !texte}
