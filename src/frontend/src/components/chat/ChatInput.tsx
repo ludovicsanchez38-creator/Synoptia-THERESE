@@ -16,7 +16,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from '../ui/Button';
 import { SlashCommandsMenu, detectSlashCommand, type SlashCommand } from './SlashCommandsMenu';
-import { DEMANDE_LIEU, demandeLocale } from '../../lib/premiersGestes';
+import { cibleEcritureAbsolue, cibleHorsDossier, DEMANDE_LIEU, demandeLocale } from '../../lib/premiersGestes';
 import { handleClientActionChunk, runNavigationAction } from '../../lib/clientActions';
 import { ActionChips } from './ActionChips';
 import { InlineDropZone, FileChip } from '../files/DropZone';
@@ -320,9 +320,12 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const dossierÀNommer = dernierMessage?.gesteLocal
     && dernierMessage.content.endsWith('Quel nom veux-tu donner au dossier ?');
   const dossierÀPlacer = dernierMessage?.gesteLocal && dernierMessage.content === DEMANDE_LIEU;
-  const envoiLocal = attachedFiles.length === 0 && !pendingSkillId
-    && demandeLocale(input, dossierÀNommer, dossierÀPlacer);
-  const montrerAbsenceDeModele = modelUnavailable && !envoiLocal
+  const texteSeul = attachedFiles.length === 0 && !pendingSkillId;
+  const envoiLocal = texteSeul && demandeLocale(input, dossierÀNommer, dossierÀPlacer);
+  const cibleEcriture = texteSeul && !hasVariableTokens(input) ? cibleEcritureAbsolue(input) : null;
+  const [cibleAvecModele, setCibleAvecModele] = useState<string | null>(null);
+  const localPossible = envoiLocal || (cibleEcriture !== null && cibleEcriture !== cibleAvecModele);
+  const montrerAbsenceDeModele = modelUnavailable && !localPossible
     && (Boolean(input.trim()) || !dernierMessage?.gesteLocal);
   // B-1174 : même règle que la bulle (B-1156) : Ollama Cloud part chez ollama.com.
   const ollamaCloud = currentProvider === 'ollama' && !!currentModel && estModeleOllamaCloud(currentModel);
@@ -608,6 +611,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
   const handleInput = useCallback((e: ChangeEvent<HTMLTextAreaElement>) => {
     const textarea = e.target;
     setInput(textarea.value);
+    setCibleAvecModele(null);
 
     // US-007 : Autosave brouillon (debounced)
     saveDraft(textarea.value);
@@ -657,8 +661,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       || dossier.conversationId !== useChatStore.getState().currentConversationId
       || (textareaRef.current?.value ?? input) !== dossier.brouillon
     )) return;
-    const envoyerLocalement = !dossier && envoiLocal;
-    if (!trimmed || isOffline || (!envoyerLocalement && modelAvailable !== true)) return;
+    if (!trimmed || isOffline || (modelAvailable !== true && (dossier || !localPossible))) return;
     if (attachedFiles.some((file) => file.indexStatus !== 'ready')) return;
     if (repriseActive && Date.now() < repriseActive.disponibleÀ) return;
 
@@ -721,6 +724,17 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
     texteEnVolRef.current = trimmed;
     try {
     await (async () => {
+    let envoyerLocalement = !dossier && envoiLocal;
+    if (!dossier && cibleEcriture && !envoyerLocalement) {
+      const travail = await getWorkingDirectory().catch(() => null);
+      if (textareaRef.current?.value !== input || attachedFilesRef.current.length > 0
+        || currentConversationId !== useChatStore.getState().currentConversationId) return;
+      envoyerLocalement = Boolean(travail?.exists && travail.path && cibleHorsDossier(cibleEcriture, travail.path));
+      if (!envoyerLocalement && modelAvailable !== true) {
+        setCibleAvecModele(cibleEcriture);
+        return;
+      }
+    }
     // Sans accord documents, le moteur retire l'historique documentaire et
     // les anciennes pièces jointes. Seule une nouvelle lecture explicite
     // demande cet accord dans le composeur.
@@ -1199,7 +1213,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       envoiEnPreparationRef.current = false;
       texteEnVolRef.current = null;
     }
-  }, [dicteeEnCours, destinationAccord, consentLabel, input, envoiLocal, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
+  }, [dicteeEnCours, destinationAccord, consentLabel, input, envoiLocal, cibleEcriture, localPossible, isOffline, modelAvailable, isStreaming, includeMemory, currentProvider, currentModel, attachedFiles, addMessage, removeMessage, updateMessage, setMessageEntities, setMessageMetadata, setMessageSkillFile, setStreaming, setActivity, currentConversationId, currentConversation, updateConversationId, deleteConversation, setQueuedPrompt, clearDraft, saveDraft, pendingSkillId, variablesPreview, repriseActive]);
 
   // Recherche approfondie
   const handleDeepResearch = useCallback(async () => {
@@ -2046,7 +2060,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           data-testid="chat-send-btn"
           className="h-11 w-11 flex-shrink-0"
           onClick={() => void sendMessage()}
-          disabled={dicteeEnCours || (isDisabled && !envoiLocal) || composeurBloque || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
+          disabled={dicteeEnCours || (modelUnavailable && !localPossible) || composeurBloque || !input.trim() || Boolean(repriseActive?.disponibleÀ) || attachedFiles.some((file) => file.indexStatus !== 'ready')}
           title={isStreaming ? 'Envoyer en file d\'attente' : 'Envoyer (↵)'}
           aria-label={isStreaming ? 'Mettre le message en file d’attente' : 'Envoyer le message'}
         >
