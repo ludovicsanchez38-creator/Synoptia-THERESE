@@ -159,3 +159,52 @@ def test_un_delai_ou_une_date_de_depart_ambigus_restent_intacts(tmp_path, conten
         assert livre.active["F4"].value == "=EDATE(DATE(2026,11,2),3)"
     finally:
         livre.close()
+
+
+GARANTIES_FIXES = """| Poste | Date d'achat | Prix HT (€) | Durée de garantie (mois) | Fin de garantie |
+|---|---|---|---|---|
+| Poste A | 01/12/2026 | 850 | 24 | =EDATE(DATE(2026,12,1),24) |
+| Poste B | 03/12/2026 | 960 | 24 | =EDATE(DATE(2026,12,3),24) |
+| Total du parc | | =SUM(C4:C5) | | |"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contenu", [
+    GARANTIES_FIXES,
+    GARANTIES_FIXES.replace("Durée de garantie", "Garantie").replace("3),24)", "3),12)").replace("960 | 24", "960 | 12"),
+])
+async def test_la_garantie_suit_l_achat_et_le_nombre_de_mois(tmp_path, contenu):
+    outil = XlsxSkill(tmp_path)
+    params = SkillParams(title="Inventaire du parc", content=contenu)
+    apercu = outil.construire_classeur(params)
+    assert not list(tmp_path.glob("*.xlsx"))
+    fichier = (await outil.execute(params)).file_path
+    livre = load_workbook(fichier)
+    try:
+        for ws in (apercu.active, livre.active):
+            assert [ws[f"E{i}"].value for i in (4, 5)] == ["=EDATE(B4,D4)", "=EDATE(B5,D5)"]
+            assert ws["E4"].number_format == "DD/MM/YYYY"
+            assert ws["C6"].value == "=SUM(C4:C5)"
+        assert verifier_classeur(fichier) == []
+    finally:
+        apercu.close()
+        livre.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    GARANTIES_FIXES.replace("03/12/2026", "04/12/2026"),
+    GARANTIES_FIXES.replace("3),24)", "3),36)"),
+    GARANTIES_FIXES.replace("960 | 24", "960 | 12"),
+    GARANTIES_FIXES.replace("garantie (mois)", "garantie (jours)"),
+    GARANTIES_FIXES.replace("Prix HT (€)", "Garantie (mois)"),
+    GARANTIES_FIXES.replace("Date d'achat", "Date de contrôle"),
+    GARANTIES_FIXES.replace("Fin de garantie", "Date de visite"),
+    GARANTIES_FIXES.replace("DATE(2026,12,3)", "B5"),
+    "\n".join(ligne for ligne in GARANTIES_FIXES.splitlines() if "Poste B" not in ligne),
+])
+def test_la_garantie_reste_fixe_si_les_colonnes_ne_correspondent_pas(tmp_path, contenu):
+    livre = XlsxSkill(tmp_path).construire_classeur(SkillParams(title="Parc", content=contenu))
+    try:
+        assert livre.active["E4"].value == "=EDATE(DATE(2026,12,1),24)"
+    finally:
+        livre.close()

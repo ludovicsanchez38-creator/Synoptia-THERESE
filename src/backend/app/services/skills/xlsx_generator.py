@@ -2201,24 +2201,38 @@ def _lier_expirations_aux_signatures(
 
 
 def _retablir_duree_de_garantie(ws: Any, titres: dict[int, str], cellules: list[Any]) -> None:
-    """Un prix divisé par zéro ne peut pas servir de durée de garantie."""
+    """Relier les fins de garantie à la date d’achat et à la durée en mois."""
     achats = [i for i, t in titres.items() if t.replace("’", "'") == "date d'achat"]
-    durees = [i for i, t in titres.items() if t == "garantie (mois)"]
+    durees = [i for i, t in titres.items() if t in {"garantie (mois)", "durée de garantie (mois)"}]
     if len(achats) != 1 or len(durees) != 1:
         return
+    constantes: list[tuple[Any, str]] = []
     for cellule in cellules:
         achat = ws.cell(cellule.row, achats[0])
         duree = ws.cell(cellule.row, durees[0])
         if not _est_date(achat.value) or not _est_nombre(duree.value):
             continue
-        # La formule doit reprendre la bonne date et annoncer exactement
-        # les mois de cette ligne. Sinon le contrôle refuse le livrable.
+        liee = f"=EDATE({achat.coordinate},{duree.coordinate})"
+        calcul = _formule_compacte(cellule.value)
+        date, mois = achat.value, duree.value
+        if 0 < mois < 10000 and mois == int(mois):
+            fixe = f"=EDATE(DATE({date.year},{date.month},{date.day}),{int(mois)})"
+            if calcul == fixe:
+                constantes.append((cellule, liee))
+                continue
+        # Un prix divisé par zéro ne remplace pas la durée de cette ligne.
         formule = re.fullmatch(
             rf"=EDATE\({achat.coordinate},[A-Z]{{1,3}}{cellule.row}/0\+([1-9]\d{{0,3}})\)",
-            _formule_compacte(cellule.value),
+            calcul,
         )
         if formule and int(formule[1]) == duree.value:
-            cellule.value = f"=EDATE({achat.coordinate},{duree.coordinate})"
+            cellule.value = liee
+
+    # Comme pour les mandats, exiger la concordance sur toute la colonne
+    # avant de remplacer les dates écrites en dur par des références.
+    if len(constantes) == len(cellules) and len(constantes) >= 2:
+        for cellule, liee in constantes:
+            cellule.value = liee
 
 
 def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:
