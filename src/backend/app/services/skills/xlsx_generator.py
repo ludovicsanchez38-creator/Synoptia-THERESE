@@ -2019,8 +2019,29 @@ def _borne_ouvree(cellule: str) -> tuple[datetime.date, int] | None:
     return origine, int(borne[5])
 
 
+def _fin_ajoute_la_duree(debut: str, fin: str, colonnes: list[int], rang: int) -> bool:
+    """WORKDAY(B4,C4) saute le premier jour lorsque B4 est déjà ouvré."""
+    origine = _date_a_la_francaise(debut.strip(" *"))
+    if not origine or origine.weekday() >= 5:
+        return False
+    valeur, _ = _valeur_de_cellule(fin)
+    if not isinstance(valeur, str) or not valeur.startswith("="):
+        return False
+    # Les références doivent viser la même ligne, avant ou après les deux
+    # lignes de présentation que le classeur ajoute au-dessus du tableau.
+    calcul = _formule_compacte(traduire_formule(valeur))
+    refs = re.fullmatch(r"=WORKDAY\(([A-Z]{1,3})([1-9]\d{0,6}),([A-Z]{1,3})\2\)", calcul)
+    duree, depart, _ = colonnes
+    return bool(
+        refs and int(refs[2]) in (rang, rang + 2)
+        and column_index_from_string(refs[1]) == depart + 1
+        and column_index_from_string(refs[3]) == duree + 1
+    )
+
+
 def _duree_decalee(contenu: str) -> bool:
     colonnes: list[int] = []
+    rang = 1
     for ligne in contenu.splitlines():
         if "|" not in ligne or ligne.lstrip().startswith("#"):
             colonnes = []
@@ -2028,21 +2049,26 @@ def _duree_decalee(contenu: str) -> bool:
         cellules = cellules_markdown(ligne)
         if "=" not in ligne:
             if not XlsxSkill._ligne_de_separation(ligne.strip()):
-                # GLM précise parfois la fonction dans les deux titres de dates.
+                rang = 1
+                # GLM et Mistral précisent parfois la fonction dans le titre.
                 # Normaliser avant de contrôler l'unicité de chaque colonne.
                 titres = [
-                    c.strip(" *").casefold().removeprefix("date de ").removesuffix(" (formule workday)")
+                    c.strip(" *").casefold().removeprefix("date de ")
+                    .removesuffix(" (formule workday)").removesuffix(" (workday)")
                     for c in cellules
                 ]
                 titres = ["durée (jours ouvrés)" if t == "jours ouvrés" else t for t in titres]
                 requis = ("durée (jours ouvrés)", "début", "fin")
                 colonnes = [titres.index(t) for t in requis] if all(titres.count(t) == 1 for t in requis) else []
             continue
+        rang += 1
         if not colonnes or len(cellules) <= max(colonnes):
             continue
         duree, debut, fin = (cellules[i] for i in colonnes)
         if not re.fullmatch(r"[1-9]\d{0,5}", duree):
             continue
+        if _fin_ajoute_la_duree(debut, fin, colonnes, rang):
+            return True
         premiere, derniere = _borne_ouvree(debut), _borne_ouvree(fin)
         if premiere and derniere and premiere[0] == derniere[0] and derniere[1] - premiere[1] + 1 != int(duree):
             return True
