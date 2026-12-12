@@ -76,6 +76,10 @@ let numeroRubrique = 0;
 const rubriquesNumerotees = rubriquesSkill.replace(/^## (.+)$/gm, (_ligne, titre) => `**${++numeroRubrique}. ${titre}**`);
 
 it.each([
+  ['méthode de Jeanne dans un bloc Markdown', '# Skill : Synthèse de réunion\n\n' + rubriquesSkill
+    + '\n## Règles\n- Ne rien écrire sans accord.',
+    '```\n\n**Séparation méthode / données**\n- Aucun nom.\n\nPuis-je enregistrer le skill ?',
+    '```markdown\n'],
   ['méthode en deux parties', methodeEnDeuxParties,
     '---\n\n## Partie 2 - Les données de cet exemple (à garder hors du skill)\n\nMarché de Noël.'],
   ['skill intitulé par Synthetic', '# Skill : Démarche de préparation de marché de Noël\n\n' + rubriquesSkill,
@@ -108,14 +112,15 @@ it.each([
     '## Ce qui est propre à l’exemple\n- Camille et Inès, 35 euros.'],
   ['question sur les données dans une étape', rubriquesSkill
     + '\n- Ce qui est propre à l’exemple doit être indiqué dans la synthèse.', ''],
+  ['bloc de code à garder dans la méthode', rubriquesSkill + '\n```csv\nSource,Point\n```\n- Relire le tableau.', ''],
   ['rubriques numérotées en gras par Synthetic', rubriquesNumerotees,
     '**7. Données de l’exemple**\n- Marché de Noël.'],
-])('enregistre la méthode et la prépare pour le menu / (%s, gestes Lite 39 et 41)', async (_cas, methode, suite) => {
+])('enregistre la méthode et la prépare pour le menu / (%s, gestes Lite 39 et 41)', async (_cas, methode, suite, ouverture = '') => {
   const demande = 'À partir de la démarche que nous venons de valider, propose un skill réutilisable. '
     + 'Il doit préciser quand l’utiliser, les questions à poser, les sources nécessaires, les étapes, '
     + 'le format du résultat et les contrôles. Sépare la méthode des données de cet exemple. '
     + 'Montre-moi le skill avant de l’enregistrer.';
-  const reponse = `Voici le skill proposé. Rien n'est enregistré pour l'instant.\n\n${methode}`;
+  const reponse = `Voici le skill proposé. Rien n'est enregistré pour l'instant.\n\n${ouverture}${methode}`;
   usePanelStore.getState().openSaveCommand(demande, suite ? `${reponse}\n\n${suite}` : reponse);
   const actualiser = vi.fn();
   vi.mocked(listUserCommands).mockImplementation(async () => [
