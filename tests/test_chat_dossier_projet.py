@@ -1069,6 +1069,11 @@ _BRIEFING_SANS_ECRITURE = (
     ),
     pytest.param(
         _BRIEFING_SANS_ECRITURE,
+        "La carte de préparation est prête à votre validation.",
+        "dans le fil", id="jeanne-65-preparation",
+    ),
+    pytest.param(
+        _BRIEFING_SANS_ECRITURE,
         "La carte de validation est prête avec le briefing refait. Validez la carte pour que la page soit écrite.",
         "dans le fil", id="eric-65",
     ),
@@ -1130,6 +1135,8 @@ async def test_proposition_sans_carte_signalee_a_part_sans_relance(
     "Si la carte est affichée, elle peut être refusée.",
     "Quand la carte est en attente, relire son contenu.",
     "La carte de visite est prête.",
+    "La carte de préparation n’est pas prête.",
+    "La carte de préparation est prête à imprimer.",
     "La carte de validation n’est pas prête.",
     "La carte est affichée sur le mur du bureau.",
 ])

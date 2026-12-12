@@ -5168,6 +5168,7 @@ _APERCU_METHODE = re.compile(
 )
 _CARTE_DITE_PRESENTE = re.compile(
     r"(?:^|[.?!:]\s+)\**la carte (?:de (?:validation|confirmation) est prête"
+    r"|de préparation est prête à (?:ta|votre) (?:validation|confirmation)"
     r"|est (?:toujours )?(?:affichée(?=[.,!:*]|$|\s+dans l['’]interface)|en attente))\b"
     r"|\b(?:validez?|confirmez?) la carte pour\b",
     re.IGNORECASE | re.MULTILINE,
