@@ -55,6 +55,8 @@ export function AgentMemoryPanel() {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const retourFocus = useRef<HTMLButtonElement>(null);
+  const titreDetail = useRef<HTMLHeadingElement>(null);
+  const lectureDemandee = useRef<{ id: string; origine: Element | null } | null>(null);
   const demo = useDemoMask();
   const afficher = (texte: string) => demo.enabled ? 'Contenu masqué en démonstration' : demo.maskText(texte);
   useEffect(() => listenMemoryChanges(() => { setItems([]); setLoading(true); setCard(null); setRevision(r => r + 1); }), []);
@@ -84,6 +86,28 @@ export function AgentMemoryPanel() {
       .catch(() => { if (actif) { setCard(null); setError('Fiche effacée ou indisponible.'); } });
     return () => { actif = false; };
   }, [selectedId, revision]);
+
+  // Le détail suit la liste et peut commencer sous le bord de la fenêtre.
+  // Seule une ouverture explicite dans la liste doit déplacer le focus.
+  function montrerDetail() {
+    titreDetail.current?.focus();
+    titreDetail.current?.scrollIntoView?.({ block: 'start' });
+  }
+  function ouvrirFiche(id: string) {
+    lectureDemandee.current = null;
+    if (card?.id === id && selectedId === id) {
+      montrerDetail();
+      return;
+    }
+    lectureDemandee.current = { id, origine: document.activeElement };
+    useAgentMemoryStore.setState({ selectedId: id });
+  }
+  useEffect(() => {
+    const demande = lectureDemandee.current;
+    if (!demande || demande.id !== card?.id) return;
+    lectureDemandee.current = null;
+    if (document.activeElement === demande.origine) montrerDetail();
+  }, [card]);
 
   const muter = useCallback(async (action: () => Promise<unknown>, efface = false) => {
     if (gesteBloqueEnDemo()) return;
@@ -131,13 +155,13 @@ export function AgentMemoryPanel() {
       {error && <div role="alert">{error} <button className={classe} onClick={() => setRevision(r => r + 1)}>Réessayer</button></div>}
       {loading ? <p role="status">Lecture de tes fiches…</p> : items.length === 0 && !error ? <p>{query || kind || scope || origine || state !== 'active' ? 'Aucune fiche ne correspond à ta recherche.' : 'Rien de noté pour le moment. Thérèse retiendra tes façons de travailler au fil de tes échanges.'}</p> : <ul className="space-y-2">
         {items.map(f => <li key={f.id} className="rounded-md border border-border p-3">
-          <button type="button" className="font-semibold text-accent-cyan-ink underline" onClick={() => useAgentMemoryStore.setState({ selectedId: f.id })}>{demo.enabled ? 'Fiche de démonstration' : afficher(f.title)}</button>
+          <button type="button" className="font-semibold text-accent-cyan-ink underline" onClick={() => ouvrirFiche(f.id)}>{demo.enabled ? 'Fiche de démonstration' : afficher(f.title)}</button>
           <p className="text-sm text-text-muted">{TYPES[f.kind]} · {afficher(f.scope_name)} · {new Date(f.updated_at).toLocaleDateString('fr-FR')}{f.provenance_documents && f.provenance_documents !== 'sans_document' && ` · ${ORIGINES[f.provenance_documents]}`}</p>
         </li>)}
       </ul>}
       {total > PAGE && <div className="flex gap-2"><button type="button" className={classe} disabled={offset === 0} onClick={() => setOffset(p => Math.max(0, p - PAGE))}>Précédentes</button><span>{offset + 1}–{Math.min(offset + PAGE, total)} sur {total}</span><button type="button" className={classe} disabled={offset + PAGE >= total} onClick={() => setOffset(p => p + PAGE)}>Suivantes</button></div>}
       {card && <article aria-label="Détail de la fiche" className="space-y-3 rounded-md border border-border p-4">
-        <h3 className="font-semibold">{demo.enabled ? 'Fiche de démonstration' : afficher(card.title)}</h3>
+        <h3 ref={titreDetail} tabIndex={-1} className="font-semibold">{demo.enabled ? 'Fiche de démonstration' : afficher(card.title)}</h3>
         <p>{afficher(card.content)}</p>{card.reason && <p>{afficher(card.reason)}</p>}
         <p className="text-sm text-text-muted">{card.author === 'therese' ? 'Écrite par Thérèse' : 'Saisie par toi'} · {new Date(card.created_at).toLocaleString('fr-FR')} · {afficher(card.scope_name)}{card.contact_name && ` · ${afficher(card.contact_name)}`}</p>
         {card.last_author === 'utilisateur' && <p>Corrigée par toi</p>}
