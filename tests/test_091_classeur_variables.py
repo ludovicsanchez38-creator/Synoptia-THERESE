@@ -205,3 +205,32 @@ def test_reprendre_la_date_au_lieu_du_nom_de_la_phase(formule):
     contenu = f"Phase | Début\n--- | ---\nAudit | {formule}"
     refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu})
     assert refus and "WORKDAY" in refus and "cellule" in refus and "durée moins un" in refus
+
+
+@pytest.mark.parametrize(("duree", "suffixe"), [
+    ("Jours ouvrés", " (formule WORKDAY)"),
+    ("Durée (jours ouvrés)", " (formule WORKDAY)"),
+    ("Jours ouvrés", ""),
+])
+def test_reconnaitre_les_titres_du_planning_avant_la_carte(duree, suffixe):
+    contenu = (
+        f"| Phase | {duree} | Date de début{suffixe} | Date de fin{suffixe} |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Cadrage | 2 | =WORKDAY(DATE(2026;12;14); 0) | =WORKDAY(DATE(2026;12;14); 2) |"
+    )
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu})
+    assert refus and "durée" in refus and "moins un" in refus
+
+
+@pytest.mark.parametrize(("autre", "debut", "fin"), [
+    ("Durée (jours ouvrés)", "Début", "Fin"),
+    ("Phase", "Début prévu", "Fin"),
+    ("Phase", "Début", "Fin (hors congés)"),
+])
+def test_laisser_les_titres_du_planning_ambigus(autre, debut, fin):
+    contenu = (
+        f"| {autre} | Jours ouvrés | {debut} | {fin} |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 3 | 2 | =WORKDAY(DATE(2026;12;14); 0) | =WORKDAY(DATE(2026;12;14); 2) |"
+    )
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
