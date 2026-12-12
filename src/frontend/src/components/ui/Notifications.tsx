@@ -33,11 +33,13 @@ export function Notifications() {
     info: Info,
   };
 
+  // WebKit peut laisser le texte du fil traverser le flou. Les teintes
+  // opaques du thème isolent chaque notification de son arrière-plan.
   const colors = {
-    success: 'border-success bg-success/10',
-    error: 'border-error bg-error/10',
-    warning: 'border-warning bg-warning/10',
-    info: 'border-info bg-info/10',
+    success: 'border-success bg-success-tint',
+    error: 'border-error bg-error-tint',
+    warning: 'border-warning bg-warning-tint',
+    info: 'border-info bg-info-tint',
   };
 
   const iconColors = {
@@ -75,7 +77,7 @@ export function Notifications() {
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 50, scale: 0.9 }}
               transition={{ duration: reduceMotion ? 0 : 0.2 }}
               className={cn(
-                'flex items-start gap-3 p-4 rounded-md border shadow-lg backdrop-blur-sm',
+                'flex items-start gap-3 p-4 rounded-md border shadow-lg',
                 colors[notification.type]
               )}
             >

@@ -31,6 +31,18 @@ describe('BUG-134 - toast lisible', () => {
     useStatusStore.setState({ notifications: [] });
   });
 
+  it.each(['info', 'success', 'warning', 'error'] as const)(
+    'isole le texte de la notification %s sur la teinte opaque de son niveau',
+    (type) => {
+      useStatusStore.setState({
+        notifications: [{ id: 'alerte', type, title: 'Brouillon en cours', timestamp: new Date() }],
+      });
+      render(<Notifications />);
+      const fermer = screen.getByRole('button', { name: 'Fermer la notification : Brouillon en cours' });
+      expect(fermer.parentElement).toHaveClass(`bg-${type}-tint`, `border-${type}`);
+    },
+  );
+
   it('le message secondaire utilise le token primaire, pas le muted', () => {
     useStatusStore.setState({
       notifications: [
