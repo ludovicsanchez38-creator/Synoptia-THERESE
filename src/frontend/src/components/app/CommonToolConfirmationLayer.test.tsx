@@ -1,5 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { useNavigationStore } from '../../stores/navigationStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { CommonToolConfirmationLayer } from './CommonToolConfirmationLayer';
@@ -73,4 +74,38 @@ describe('CommonToolConfirmationLayer', () => {
     render(<CommonToolConfirmationLayer />);
     expect(screen.getAllByText('Confirmer la création du projet')).toHaveLength(2);
   });
+});
+
+describe('Accords du fil et pages de la colonne', () => {
+  it.each(['agent_memory', 'projects', 'tasks', 'invoices', 'documents'] as const)(
+    'laisse la page %s libre puis rend les trois demandes à leur fil',
+    vue => {
+      const navigation = useNavigationStore.getState();
+      navigation.resetToChat();
+      useChatStore.setState({ currentConversationId: 'fil-jeanne' });
+      const cartes = ['PROPULSER', 'GENTIANE', 'bilan.md'].map((pattern, index) => ({
+        confirmation_id: 'recherche-' + index,
+        conversationId: 'fil-jeanne',
+        tool_name: 'atelier__search_files',
+        arguments: { pattern },
+        retiree: index < 2,
+      }));
+      useToolConfirmationStore.setState({ pending: cartes });
+      render(<CommonToolConfirmationLayer />);
+      expect(screen.getAllByRole('button', { name: 'Fermer' })).toHaveLength(2);
+      expect(screen.getByRole('button', { name: 'Confirmer' })).toBeVisible();
+
+      act(() => navigation.setView(vue));
+      expect(screen.queryAllByRole('button')).toHaveLength(0);
+      expect(screen.getByTestId('common-tool-confirmation-layer')).not.toBeVisible();
+      expect(useToolConfirmationStore.getState().pending).toEqual(cartes);
+
+      act(() => navigation.goBack());
+      expect(screen.getAllByRole('button', { name: 'Fermer' })).toHaveLength(2);
+      expect(screen.getByRole('button', { name: 'Confirmer' })).toBeEnabled();
+      expect(screen.getByText('bilan.md')).toBeVisible();
+      act(() => useChatStore.setState({ currentConversationId: 'autre-fil' }));
+      expect(screen.queryAllByRole('button')).toHaveLength(0);
+    },
+  );
 });
