@@ -207,6 +207,19 @@ _DATE_LOCALE_DANS_WORKDAY = re.compile(
     r'\b(?:WORKDAY|SERIE\.JOUR\.OUVRE)(?:\.INTL)?\s*\(\s*"\s*\d{1,2}/\d{1,2}/\d{4}\s*"\s*[,;]',
     re.IGNORECASE,
 )
+_DEBUT_WORKDAY = re.compile(r"\b(?:WORKDAY|SERIE\.JOUR\.OUVRE)(?:\.INTL)?\s*\(\s*$", re.IGNORECASE)
+
+
+def _nom_entre_guillemets_dans_workday(formule: str) -> bool:
+    """Un nom comme "Audit_fin" passé tel quel est du texte, pas une référence."""
+    morceaux = _segments(formule)
+    for i, (texte, code) in enumerate(morceaux):
+        if code or not i or i + 1 == len(morceaux) or not re.fullmatch(r'"\s*[^\W\d]\w*_\w+\s*"', texte):
+            continue
+        avant, apres = morceaux[i - 1], morceaux[i + 1]
+        if avant[1] and apres[1] and _DEBUT_WORKDAY.search(avant[0]) and apres[0].lstrip().startswith((",", ";")):
+            return True
+    return False
 
 
 def correction_de_formule(formule: str) -> str | None:
@@ -219,6 +232,11 @@ def correction_de_formule(formule: str) -> str | None:
         return (
             "pour WORKDAY, remplace la date entre guillemets par une cellule de date ou DATE(année, mois, jour). "
             "Garde la date de départ demandée pour la première étape"
+        )
+    if '"' in formule and "_" in formule and _nom_entre_guillemets_dans_workday(formule):
+        return (
+            "pour WORKDAY, remplace le nom entre guillemets par la cellule contenant la date. "
+            "Pour une phase qui suit une autre, utilise la cellule de fin de la phase précédente"
         )
     return None
 

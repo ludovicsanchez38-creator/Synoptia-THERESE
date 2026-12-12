@@ -45,8 +45,17 @@ DUREE_DECALEE = """| Phase | Durée (jours ouvrés) | Date de début | Date de f
 | Total | 6 | | |"""
 
 
+ETAPES_TEXTE = """| Phase | Jours ouvrés | Date de début (formule WORKDAY) | Date de fin (formule WORKDAY) |
+|-------|---------------|---------------------------------|-------------------------------|
+| Cadrage | 2 | =WORKDAY(DATE(2026;12;14); 0) | =WORKDAY(DATE(2026;12;14); 2) |
+| Audit | 3 | =WORKDAY("Cadrage_fin"; 0) | =WORKDAY("Cadrage_fin"; 3) |
+| Restitution | 1 | =WORKDAY("Audit_fin"; 0) | =WORKDAY("Audit_fin"; 1) |"""
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("proposition", [BRUT, DATES_TEXTE, DUREE_DECALEE], ids=["variable", "date-texte", "duree"])
+@pytest.mark.parametrize("proposition", [
+    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE,
+], ids=["variable", "date-texte", "duree", "etapes-texte"])
 async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch, proposition):
     cartes = []
     retours = []
@@ -170,3 +179,29 @@ def test_la_duree_en_jours_ouvres_compte_le_premier_jour(duree, debut, fin):
 def test_ne_pas_deduire_une_duree_sans_deux_bornes_comparables(libelle, debut, fin):
     contenu = f"{libelle} | Début | Fin\n--- | --- | ---\n2 | {debut} | {fin}"
     assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+def test_un_nom_de_phase_entre_guillemets_ne_fournit_pas_une_date(tmp_path):
+    classeur = Workbook()
+    feuille = classeur.active
+    feuille["C5"] = '=WORKDAY("Cadrage_fin", 0)'
+    feuille["D6"] = '=IF(B6>0,WORKDAY.INTL("Étape_fin",B6,1),"")'
+    feuille["E6"] = '=WORKDAY(INDIRECT("Audit_fin"),1)'
+    feuille["F6"] = '=WORKDAY("2026-12-14",1)'
+    feuille["G6"] = '="Exemple WORKDAY(""Audit_fin"",1)"'
+    classeur.save(tmp_path / "planning.xlsx")
+    erreurs = verifier_classeur(tmp_path / "planning.xlsx")
+    assert len(erreurs) == 2
+    assert all("date" in e and "cellule" in e for e in erreurs)
+    assert "C5" in erreurs[0] and "D6" in erreurs[1]
+
+
+@pytest.mark.parametrize("formule", [
+    '=WORKDAY("Cadrage_fin"; 0)',
+    '=SERIE.JOUR.OUVRE( "Prise_en_main" ; 1)',
+    '=IF(A1="","",WORKDAY("Audit_fin",B3))',
+])
+def test_reprendre_la_date_au_lieu_du_nom_de_la_phase(formule):
+    contenu = f"Phase | Début\n--- | ---\nAudit | {formule}"
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu})
+    assert refus and "WORKDAY" in refus and "cellule" in refus and "durée moins un" in refus
