@@ -44,7 +44,7 @@ const BLOC_QUESTIONS = /```questions[^\S\n]*\n([\s\S]*?)\n?```[^\S\n]*/;
 // sous la balise json. Ne pas convertir les exemples de code du reste du fil.
 const FIN_BILAN = /(?:^|\n)[*+-] [^\r\n]*\[[^[\]\r\n]+\.[a-zA-Z0-9]{1,10}\]$/;
 const JSON_FINAL = /\n```json[ \t]*\r?\n([^`]*)```\s*$/;
-const MAX_QUESTIONS = 6;
+const MAX_QUESTIONS = 7;
 const MAX_CHOIX = 12;
 const MAX_LONGUEUR = 300;
 // j-tour-102 : Mistral ferme parfois le dernier choix par "}]} au lieu de "]}.
@@ -99,6 +99,13 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
     ? donnees
     : (donnees && typeof donnees === 'object' ? (donnees as { questions?: unknown }).questions : null);
   if (!Array.isArray(liste) || liste.length > MAX_QUESTIONS) return null;
+  // j-tour-155 : accepter la septième question de Camille uniquement dans
+  // un bloc explicite complet, sans correction ni perte à la lecture.
+  const auPlafond = liste.length === MAX_QUESTIONS;
+  if (auPlafond && (!explicite || correction || Array.isArray(donnees)
+    || Object.keys(donnees as object).length !== 1
+    || !liste.every(q => q && typeof q === 'object' && 'intitule' in q
+      && Object.keys(q).every(cle => cle === 'intitule' || cle === 'choix')))) return null;
   const lectureStricte = !explicite || correction === 'virgule';
   if (lectureStricte && (!liste.length || Array.isArray(donnees) || Object.keys(donnees as object).length !== 1)) return null;
   // j-tour-134 : Qwen a nommé tous les champs « intitue » chez Camille.
@@ -133,7 +140,7 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
   for (const brute of liste) {
     const q = lireQuestion(intituesSansL ? { intitule: brute.intitue, choix: brute.choix } : brute);
     if (!q) return null;
-    if (intituesSansL) {
+    if (intituesSansL || auPlafond) {
       // La question sur le sujet finit par « ? (contenu, objectif) ».
       if (!/\?(?:\s*\([^()\n]+\))?$/.test(q.intitule)) return null;
       if ('choix' in brute && (!q.choix.length || q.choix.length !== brute.choix.length)) return null;

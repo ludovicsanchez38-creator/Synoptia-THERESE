@@ -288,3 +288,34 @@ def test_export_question_de_jeanne_et_precision_libre(intitule, choix, precision
         bloc([{**accord, "choix": ["Oui", 2]}, suite]), bloc([{**accord, "intitute": "Accord reçu."}, suite]),
     ):
         assert questions_en_texte(contenu) == contenu
+
+
+def test_export_sept_questions_completes_de_camille():
+    from app.services.questions_cliquables import questions_en_texte
+
+    questions = [
+        {"intitule": "Quel format ?", "choix": ["Word", "Excel"]},
+        {"intitule": "Quel titre ?"},
+        {"intitule": "Quel contenu ? (points clés, données)"},
+        {"intitule": "Pour qui ?", "choix": ["Interne", "Client"]},
+        {"intitule": "Quelle longueur ?", "choix": ["Court", "Moyen"]},
+        {"intitule": "Quel ton ?", "choix": ["Formel", "Neutre"]},
+        {"intitule": "Des éléments obligatoires ? (logo, chiffres)"},
+    ]
+
+    def bloc(liste, langue="questions"):
+        return "Précisions\n\n```" + langue + "\n" + json.dumps({"questions": liste}) + "\n```"
+
+    contenu = bloc(questions)
+    assert questions_en_texte(contenu) == (
+        "Précisions\n\n- Quel format ? (Word, Excel)\n- Quel titre ?\n- Quel contenu ? (points clés, données)\n"
+        "- Pour qui ? (Interne, Client)\n- Quelle longueur ? (Court, Moyen)\n- Quel ton ? (Formel, Neutre)\n"
+        "- Des éléments obligatoires ? (logo, chiffres)"
+    )
+    for autre in (
+        bloc([*questions, {"intitule": "Quand ?"}]), bloc(questions, "json"),
+        bloc([*questions[:6], {}]), bloc([{"intitule": "Titre ?", "choix": ["Oui", 1]}, *questions[1:]]),
+        bloc([{"intitule": "Titre ?", "note": "à conserver"}, *questions[1:]]),
+        contenu.replace("]}\n```", ",]}\n```"),
+    ):
+        assert questions_en_texte(autre) == autre

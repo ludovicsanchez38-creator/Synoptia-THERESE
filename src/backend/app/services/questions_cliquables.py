@@ -13,7 +13,7 @@ _BLOC = re.compile(r"```questions[^\S\n]*\n([\s\S]*?)\n?```[^\S\n]*")
 # sources peut emprunter la balise json, comme dans questionsTherese.ts.
 _FIN_BILAN = re.compile(r"(?:^|\n)[*+-] [^\r\n]*\[[^\[\]\r\n]+\.[a-zA-Z0-9]{1,10}\]$")
 _JSON_FINAL = re.compile(r"\n```json[ \t]*\r?\n([^`]*)```\s*$")
-_MAX_QUESTIONS = 6
+_MAX_QUESTIONS = 7
 _MAX_CHOIX = 12
 _MAX_LONGUEUR = 300
 # Mistral ferme parfois le dernier choix par "}]} au lieu de "]}.
@@ -78,6 +78,13 @@ def questions_en_texte(contenu: str) -> str:
     # 0.91 (Karim) : une liste vide retire le bloc, comme à l'écran.
     if not isinstance(liste, list) or len(liste) > _MAX_QUESTIONS:
         return contenu
+    # j-tour-155 : même septième question complète que sur la carte de Camille.
+    au_plafond = len(liste) == _MAX_QUESTIONS
+    if au_plafond and not (
+        explicite and not correction and isinstance(donnees, dict) and len(donnees) == 1
+        and all(isinstance(q, dict) and set(q) in ({"intitule"}, {"intitule", "choix"}) for q in liste)
+    ):
+        return contenu
     lecture_stricte = not explicite or correction == "virgule"
     if lecture_stricte and (not liste or not isinstance(donnees, dict) or len(donnees) != 1):
         return contenu
@@ -113,7 +120,7 @@ def questions_en_texte(contenu: str) -> str:
         if question is None:
             return contenu
         intitule, choix = question
-        if intitules_sans_l:
+        if intitules_sans_l or au_plafond:
             if not re.search(r"\?(?:\s*\([^()\n]+\))?$", intitule):
                 return contenu
             if "choix" in brute and (not choix or len(choix) != len(brute["choix"])):
