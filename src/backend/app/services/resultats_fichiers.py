@@ -51,6 +51,47 @@ def _bloc(texte: str) -> str:
     return f"{bord}\n{texte}\n{bord}"
 
 
+def arborescence_du_connecteur(arguments: dict[str, Any], texte: str) -> str:
+    """Conserver les chemins relatifs du serveur, sans explorer de dossier supplémentaire."""
+    cible = _litteral(str(arguments["path"]))
+    profondeur = arguments.get("depth")
+    lignes: list[str] = []
+
+    def decrire(entrees: Any, parent: str = "", niveau: int = 1) -> None:
+        if not isinstance(entrees, list):
+            raise ValueError
+        for entree in entrees:
+            if not isinstance(entree, dict):
+                raise ValueError
+            nom = entree.get("name")
+            if not isinstance(nom, str) or nom in {"", ".", ".."} or "/" in nom or "\\" in nom:
+                raise ValueError
+            chemin = parent + nom
+            if entree.get("type") == "file" and "children" not in entree:
+                lignes.append(f"- Fichier {_litteral(chemin)}")
+            elif entree.get("type") == "directory":
+                lignes.append(f"- Dossier {_litteral(chemin)}")
+                if niveau != profondeur or "children" in entree:
+                    decrire(entree.get("children"), chemin + "/", niveau + 1)
+            else:
+                raise ValueError
+
+    try:
+        decrire(json.loads(texte))
+    except (ValueError, RecursionError):
+        return f"Impossible de vérifier l’arborescence de {cible}. Consulter ce dossier dans Fichiers."
+    limite = ""
+    if isinstance(profondeur, int):
+        limite = f" La profondeur de consultation est limitée à {profondeur}."
+    if arguments.get("excludePatterns"):
+        limite += " Les exclusions demandées sont appliquées."
+    liste = "\n".join(lignes) or ("Aucune entrée affichée." if limite else "Le dossier est vide.")
+    return (
+        f"Dans {cible}.{limite}\n\n{liste}\n\n"
+        "Cette liste n’a ouvert ni créé aucun fichier. Toute écriture demande un accord séparé."
+    )
+
+
 def lecture_du_connecteur(outil: str, arguments: dict[str, Any], texte: str, *, ton_neutre: bool = False) -> str:
     """Cet accord porte sur une lecture locale. Le modèle ne reçoit pas le résultat."""
     cible = _litteral(str(arguments["path"]))

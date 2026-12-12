@@ -398,3 +398,50 @@ async def test_la_lecture_ne_declenche_pas_de_seconde_carte(client, monkeypatch,
     assert "aucune carte" in texte.casefold() and "automatiquement" in texte
     assert "nouvelle demande" in texte and "service d’IA" in texte
     assert "confirmation" not in donnees
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("brut", "chemins"), [
+    ('[{"name":"notes","type":"directory","children":[]},'
+     '{"name":"sortie","type":"directory","children":[{"name":"décisions.md","type":"file"},'
+     '{"name":"reunion.md","type":"file"}]},'
+     '{"name":"sources","type":"directory","children":[{"name":"01-cadrage.md","type":"file"},'
+     '{"name":"02-compte-rendu.md","type":"file"},{"name":"03-note-logistique.md","type":"file"}]}]',
+     ["notes", "sortie/décisions.md", "sortie/reunion.md", "sources/01-cadrage.md",
+      "sources/02-compte-rendu.md", "sources/03-note-logistique.md"]),
+    ('[{"name":"frais 2026","type":"directory","children":[{"name":"`bilan`.md","type":"file"}]}]',
+     ["frais 2026/`bilan`.md"]),
+    ("[]", []),
+    ('[{"name":"notes","type":"directory"}]', None),
+    ('[{"name":"notes","type":"directory","children":[{"name":"../ailleurs.md","type":"file"}]}]', None),
+    ('[{"name":"texte","type":"inconnu"}]', None),
+    ('[{"name":"notes","type":"directory","children":[', None),
+], ids=["index-jeanne", "nom-markdown", "vide", "incomplet", "traversee", "type-inconnu", "coupe"])
+async def test_arborescence_du_connecteur_apres_accord(client, monkeypatch, brut, chemins):
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": brut}]})
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__directory_tree", {"path": SOUS_DOSSIER},
+    )
+    phrase = donnees["result"]
+    assert SOUS_DOSSIER in phrase
+    assert not any(mot in phrase for mot in ("Children", "children", "directory", "Name", "Type", "ailleurs.md"))
+    if chemins is None:
+        assert "vérifier" in phrase and "Fichiers" in phrase and "vide" not in phrase
+    elif not chemins:
+        assert "vide" in phrase and "aucun fichier" in phrase
+    else:
+        assert "Dossier" in phrase and "Fichier" in phrase
+        assert all(any(ligne.startswith("- ") and c in ligne for ligne in phrase.splitlines()) for c in chemins)
+        assert "aucun fichier" in phrase and "accord" in phrase
+
+
+@pytest.mark.asyncio
+async def test_arborescence_bornee_ne_pretend_pas_que_les_dossiers_sont_vides(client, monkeypatch):
+    brut = '[{"name":"sources","type":"directory"}]'
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": brut}]})
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__directory_tree", {"path": SOUS_DOSSIER, "depth": 1},
+    )
+    phrase = donnees["result"]
+    assert "sources" in phrase and "Dossier" in phrase
+    assert "profondeur" in phrase and "vide" not in phrase

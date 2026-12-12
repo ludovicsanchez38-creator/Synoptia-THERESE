@@ -3409,6 +3409,8 @@ def _phrase_du_connecteur_fichiers(
     if outil == "list_allowed_directories":
         return f"Le connecteur Fichiers n’a accès qu’à ce dossier : {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}"
     chemin = arguments.get("path")
+    if outil == "directory_tree" and isinstance(chemin, str) and chemin.strip():
+        return str(resultats_fichiers.arborescence_du_connecteur(arguments, _texte_du_resultat_mcp(resultat)))
     if outil in {"list_directory", "read_file", "read_text_file"} and isinstance(chemin, str) and chemin.strip():
         return str(resultats_fichiers.lecture_du_connecteur(
             outil, arguments, _texte_du_resultat_mcp(resultat), ton_neutre=ton_neutre,
