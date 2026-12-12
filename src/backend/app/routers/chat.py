@@ -3379,6 +3379,11 @@ _OUVRIR_LA_PAGE = re.compile(r"\b(?:rouvre|ouvre|affiche)(?:-l[ae]| la page| le 
 _CONNECTEUR_FICHIERS = re.compile(r"\bconnecteur\s+fichiers\b", re.IGNORECASE)
 _ACTION_PAGE_FICHIERS = re.compile(r"\b(?:crée|écris|enregistre|rédige|sauvegarde)\b", re.IGNORECASE)
 _FICHIER_MARKDOWN_NOMME = re.compile(r"\b[\w-]+\.md\b", re.IGNORECASE)
+_NOTE_DANS_LE_PROJET = re.compile(
+    r"^\s*(?:note|écris|enregistre|sauvegarde|rédige)\s+dans\s+[`«\"]?"
+    r"(?P<chemin>(?:[\w-]+/)+[\w.-]+\.md)(?=$|[\s`»\",;:!?]|\.(?:\s|$))",
+    re.IGNORECASE,
+)
 _PREPARATION_PAGE_DEMANDEE = re.compile(
     r"\b(?:liste[rz]?|énumère|arborescence|inventaire|récursi\w*|taille (?:du|des) fichiers?)\b"
     r"|\b(?:crée|créer|créez)\s+(?:un|le|ce)\s+(?:sous[- ]?)?dossier\b",
@@ -3939,6 +3944,22 @@ async def _do_stream_response(
         # Un classeur de suivi n’ouvre pas d’opération dans Clients ou Facturation.
         if not skill_id and demande_de_tableur_de_facturation_seul(detection_source):
             tools = [outil for outil in tools if _nom_d_outil(outil) not in {"create_contact", "create_invoice"}]
+
+    # « Note dans notes/ce-qui-a-marche.md » : si la cible de la page
+    # est déjà valide, ne pas proposer la création de son dossier.
+    if (
+        page_projet and not skill_id and dossier is None
+        and (note := _NOTE_DANS_LE_PROJET.match(detection_source))
+        and not re.search(r"\b(?:dossier|répertoire)s?\b", detection_source, re.IGNORECASE)
+        and any(_nom_d_outil(outil) == page_projet[0] for outil in tools)
+    ):
+        try:
+            await asyncio.to_thread(dossier_projet.cible_de_page, page_projet[1], note["chemin"])
+        except (OSError, RuntimeError, ValueError):
+            pass  # Dossier manquant ou cible incertaine, conserver les outils habituels.
+        else:
+            creation = page_projet[0].partition("__")[0] + "__create_directory"
+            tools = [outil for outil in tools if _nom_d_outil(outil) != creation]
 
     ecritures_fichiers: set[str] = set()
     if (
