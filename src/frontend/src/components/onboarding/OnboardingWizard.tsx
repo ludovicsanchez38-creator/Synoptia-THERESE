@@ -39,6 +39,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
   const [direction, setDirection] = useState(1); // 1 = forward, -1 = backward
   const [configuredProvider, setConfiguredProvider] = useState<LLMProvider | null>(null);
   // B-199 : « Configurer plus tard » est un choix distinct de « rien encore ».
+  const [profilConfigure, setProfilConfigure] = useState(false);
   const [llmSkipped, setLlmSkipped] = useState(false);
   /** #162 : « plus tard » choisi, mais l'effacement au serveur a échoué : le fournisseur reste actif. */
   const [serviceIaConserve, setServiceIaConserve] = useState<LLMProvider | null>(null);
@@ -90,6 +91,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
       setCurrentStep(0);
       setDirection(1);
       setConfiguredProvider(null);
+      setProfilConfigure(false);
       setLlmSkipped(false);
       // B-772 : l'avertissement « service d'IA conservé » ne survit pas à une réouverture.
       setServiceIaConserve(null);
@@ -106,6 +108,12 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
   function goBack() {
     setDirection(-1);
     setCurrentStep((prev) => Math.max(prev - 1, 0));
+  }
+
+  function terminerProfil(enregistre: boolean) {
+    // Revenir puis passer ne supprime pas un profil déjà enregistré.
+    if (enregistre) setProfilConfigure(true);
+    goNext();
   }
 
   async function completeLlmStep(provider: LLMProvider | null) {
@@ -138,6 +146,11 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
   }
 
   if (!isOpen) return null;
+
+  const etapesPassees: number[] = [];
+  if (!profilConfigure) etapesPassees.push(1);
+  if (llmSkipped) etapesPassees.push(2);
+  const etats = STEPS.map((_, index) => etatDeLEtape(index, currentStep, etapesPassees));
 
   return (
     <AnimatePresence>
@@ -228,20 +241,20 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
                     {/* Step Circle */}
                     <div
                       className={`flex h-7 w-7 items-center justify-center rounded-full border-2 sm:h-8 sm:w-8 ${
-                        etatDeLEtape(index, currentStep, llmSkipped ? [2] : []) === 'faite'
+                        etats[index] === 'faite'
                           ? 'border-accent-fill bg-accent-fill text-accent-ink'
-                          : etatDeLEtape(index, currentStep, llmSkipped ? [2] : []) === 'passee'
+                          : etats[index] === 'passee'
                           ? 'border-border bg-surface-2 text-text-muted'
                           : index === currentStep
                           ? 'border-accent bg-accent-tint text-text'
                           : 'border-border bg-surface-2 text-text-muted'
                       }`}
-                      data-etat={etatDeLEtape(index, currentStep, llmSkipped ? [2] : [])}
+                      data-etat={etats[index]}
                     >
                       {/* B-612 : une étape passée par « Configurer plus tard » n'est pas faite. */}
-                      {etatDeLEtape(index, currentStep, llmSkipped ? [2] : []) === 'faite' ? (
+                      {etats[index] === 'faite' ? (
                         <Check className="w-4 h-4" />
-                      ) : etatDeLEtape(index, currentStep, llmSkipped ? [2] : []) === 'passee' ? (
+                      ) : etats[index] === 'passee' ? (
                         <Minus className="w-4 h-4" aria-label="Étape passée" />
                       ) : (
                         <span className="text-xs font-medium">{index + 1}</span>
@@ -307,7 +320,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
                       pied « épinglé » d'une étape en colonne h-full défilait
                       avec le contenu (« Commencer » sous le bas du dialogue). */}
                   {currentStep === 0 && <div className="h-full" data-testid="onboarding-step-0"><WelcomeStep onNext={goNext} /></div>}
-                  {currentStep === 1 && <div className="h-full" data-testid="onboarding-step-1"><ProfileStep onNext={goNext} onBack={goBack} /></div>}
+                  {currentStep === 1 && <div className="h-full" data-testid="onboarding-step-1"><ProfileStep onNext={terminerProfil} onBack={goBack} /></div>}
                   {currentStep === 2 && <div className="h-full" data-testid="onboarding-step-2"><LLMStep onNext={completeLlmStep} onBack={goBack} choixPrecedent={configuredProvider} /></div>}
                   {currentStep === 3 && <div className="h-full" data-testid="onboarding-step-3"><SecurityStep provider={configuredProvider} onNext={goNext} onBack={goBack} /></div>}
                   {currentStep === 4 && <div className="h-full" data-testid="onboarding-step-4"><CompleteStep onComplete={handleComplete} onBack={goBack} llmSkipped={llmSkipped} serviceIaConserve={serviceIaConserve} /></div>}

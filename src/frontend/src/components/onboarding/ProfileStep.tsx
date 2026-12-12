@@ -17,7 +17,7 @@ import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
 
 interface ProfileStepProps {
-  onNext: () => void;
+  onNext: (profilEnregistre: boolean) => void;
   onBack: () => void;
 }
 
@@ -56,6 +56,8 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
   // B-198 : distinct de `error`, qui porte aussi les échecs d'enregistrement.
   // Un champ ne se déclare pas en faute parce que le serveur a refusé.
   const [nomEnFaute, setNomEnFaute] = useState(false);
+  // Un nom saisi puis abandonné avec « Passer » ne configure pas le profil.
+  const profilEnregistre = useRef(false);
   const savingRef = useRef(false);
   const champNomRef = useRef<HTMLInputElement>(null);
   const continueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -96,6 +98,7 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
           if (!vivant) return;
           setLectureProfil('terminee');
           if (!profil) return;
+          profilEnregistre.current = !!profil.name;
           facturationHorsFormulaire.current = donneesDeFacturationHorsFormulaire(profil);
           if (!choixFacturation.current && (profil.address || profil.siret || profil.tva_intra)) {
             setFactureAvecTherese(true);
@@ -152,6 +155,7 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
         setLoading(true);
         setError(null);
         const importedProfile = await api.importClaudeMd(selected);
+        profilEnregistre.current = !!importedProfile.name;
         facturationHorsFormulaire.current = donneesDeFacturationHorsFormulaire(importedProfile);
         setProfileForm((prev) => ({
           name: importedProfile.name || '',
@@ -218,7 +222,7 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
       });
       saved = true;
       setSaveState('success');
-      continueTimerRef.current = setTimeout(onNext, 650);
+      continueTimerRef.current = setTimeout(() => onNext(true), 650);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde');
       setSaveState('error');
@@ -229,7 +233,7 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
   }
 
   function handleSkip() {
-    onNext();
+    onNext(profilEnregistre.current);
   }
 
   return (
