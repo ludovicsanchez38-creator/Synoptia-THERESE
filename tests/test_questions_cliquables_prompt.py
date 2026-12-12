@@ -191,3 +191,21 @@ def test_export_de_la_question_de_jeanne_suivie_d_un_objet_vide():
         bloc([question, {}], 'json'), bloc([question] * 6 + [{}]),
     ):
         assert questions_en_texte(contenu) == contenu
+
+
+def test_export_question_eric_avec_faute_dans_intitule():
+    from app.services.questions_cliquables import questions_en_texte
+
+    question = {"intitute": "Quel format ?", "choix": ["PDF", "Word"]}
+
+    def bloc(questions, langue="questions"):
+        return "- Source [bilan.md]\n```" + langue + "\n" + json.dumps({"questions": questions}) + "\n```"
+
+    assert questions_en_texte(bloc([question])) == "- Source [bilan.md]\n\n- Quel format ? (PDF, Word)"
+    for contenu in (
+        bloc([question], "json"), bloc([question, {}]), bloc([question, question]),
+        bloc([{**question, "intitule": ""}]), bloc([{**question, "choix": []}]),
+        bloc([{**question, "choix": ["PDF", 2]}]), bloc([{**question, "intitute": "Simple exemple"}]),
+        bloc([{**question, "autre": "à conserver"}]),
+    ):
+        assert questions_en_texte(contenu) == contenu

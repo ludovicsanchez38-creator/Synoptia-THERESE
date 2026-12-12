@@ -76,6 +76,13 @@ def questions_en_texte(contenu: str) -> str:
         return contenu
     if not explicite and (not liste or not isinstance(donnees, dict) or len(donnees) != 1):
         return contenu
+    # j-parite-020 : même faute de Qwen que dans la carte, sans perdre de choix.
+    champ_corrige = (
+        explicite and not accolade_corrigee and len(liste) == 1
+        and isinstance(liste[0], dict) and set(liste[0]) == {"intitute", "choix"}
+    )
+    if champ_corrige:
+        liste[0]["intitule"] = liste[0].pop("intitute")
     # j-parite-003 : même reprise que la carte, sans cumuler deux corrections.
     if explicite and not accolade_corrigee and len(liste) > 1 and liste[-1] == {}:
         liste.pop()
@@ -85,7 +92,7 @@ def questions_en_texte(contenu: str) -> str:
         if question is None:
             return contenu
         intitule, choix = question
-        if not explicite and (
+        if (not explicite or champ_corrige) and (
             len(brute) != 2 or not intitule.endswith("?") or not choix or len(choix) != len(brute["choix"])
         ):
             return contenu

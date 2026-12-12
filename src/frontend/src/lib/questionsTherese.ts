@@ -97,6 +97,13 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
     : (donnees && typeof donnees === 'object' ? (donnees as { questions?: unknown }).questions : null);
   if (!Array.isArray(liste) || liste.length > MAX_QUESTIONS) return null;
   if (!explicite && (!liste.length || Array.isArray(donnees) || Object.keys(donnees as object).length !== 1)) return null;
+  // j-parite-020 : dans la question unique d’Éric, Qwen écrit « intitute ».
+  // Accepter cette seule faute si chaque choix peut être conservé.
+  const unique = liste[0];
+  const champCorrige = explicite && !accoladeCorrigee && liste.length === 1
+    && unique && typeof unique === 'object' && Object.keys(unique).length === 2
+    && 'intitute' in unique && 'choix' in unique;
+  if (champCorrige) liste[0] = { intitule: unique.intitute, choix: unique.choix };
   // j-parite-003 : Qwen ajoute parfois un objet vide après les questions.
   // Une seule reprise, uniquement dans un bloc questions explicite.
   const fin = liste.at(-1);
@@ -108,8 +115,8 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
   for (const brute of liste) {
     const q = lireQuestion(brute);
     if (!q) return null;
-    // Pour du JSON ordinaire, ne perdre aucune donnée en interprétant la carte.
-    if (!explicite && (Object.keys(brute).length !== 2 || !q.intitule.endsWith('?')
+    // Pour du JSON ordinaire ou un champ corrigé, ne perdre aucune donnée.
+    if ((!explicite || champCorrige) && (Object.keys(brute).length !== 2 || !q.intitule.endsWith('?')
       || !q.choix.length || q.choix.length !== brute.choix.length)) return null;
     questions.push(q);
   }

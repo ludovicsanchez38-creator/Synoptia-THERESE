@@ -214,3 +214,18 @@ describe('Question de Jeanne suivie d’un objet vide dans la réponse de Qwen',
     }
   });
 });
+
+it('limite la reprise de la faute de Qwen au bloc explicite avec une question complète', () => {
+  const q = { intitute: 'Quel format ?', choix: ['PDF', 'Word'] };
+  const bloc = (questions: unknown[], langue = 'questions') =>
+    '- Source [bilan.md]\n```' + langue + '\n' + JSON.stringify({ questions }) + '\n```';
+  expect(questionsEnTexte(bloc([q]))).toBe('- Source [bilan.md]\n\n- Quel format ? (PDF, Word)');
+  for (const contenu of [
+    bloc([q], 'json'), bloc([q, {}]), bloc([q, q]), bloc([{ ...q, intitule: '' }]),
+    bloc([{ ...q, choix: [] }]), bloc([{ ...q, choix: ['PDF', 2] }]),
+    bloc([{ ...q, intitute: 'Simple exemple' }]), bloc([{ ...q, autre: 'à conserver' }]),
+  ]) {
+    expect(extraireQuestions(contenu)).toBeNull();
+    expect(questionsEnTexte(contenu)).toBe(contenu);
+  }
+});
