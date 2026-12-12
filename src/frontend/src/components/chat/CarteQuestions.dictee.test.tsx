@@ -40,6 +40,31 @@ describe('Dictée dans les questions de THÉRÈSE', () => {
     micro('idle');
   });
 
+  it('respecte le choix fait pendant la transcription et accepte la dictée suivante', () => {
+    const repondre = vi.fn();
+    const carte = () => <CarteQuestions questions={[format, { ...titre, libre: false, choix: ['Bilan'] }]} onRepondre={repondre} />;
+    micro('processing');
+    const { rerender } = render(carte());
+    const premiere = vi.mocked(useVoiceRecorder).mock.calls.at(-1)?.[0];
+    const excel = screen.getByRole('button', { name: 'Excel' });
+    fireEvent.click(excel);
+    expect(excel).toHaveAttribute('aria-pressed', 'true');
+    act(() => premiere?.onTranscript?.('Word'));
+    micro('idle');
+    rerender(carte());
+    expect(excel).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Bilan' }));
+    micro('recording');
+    rerender(carte());
+    const suivante = vi.mocked(useVoiceRecorder).mock.calls.at(-1)?.[0];
+    act(() => suivante?.onTranscript?.('PDF'));
+    micro('idle');
+    rerender(carte());
+    expect(excel).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer les réponses' }));
+    expect(repondre).toHaveBeenCalledExactlyOnceWith('Quel format ? PDF\nQuel titre ? Bilan');
+  });
+
   it('attend la fin de la dictée du titre avant de laisser partir le format et le titre', () => {
     const repondre = vi.fn();
     const carte = () => <CarteQuestions questions={[{ ...format, libre: false }, titre]} onRepondre={repondre} />;
