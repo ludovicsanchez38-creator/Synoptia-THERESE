@@ -1948,7 +1948,7 @@ def _echeance_de_classeur_a_30_jours(texte: str) -> bool:
     return bool(re.search(
         r"(?:^|[,.]|\bet)\s*échéance(?: de paiement)?\s+à\s+30\s+jours\b"
         r"(?!\s+(?:(?:à (?:partir|compter) d['’]|depuis\s+)aujourd['’]hui"
-        r"|à (?:partir|compter) du jour de (?:création|génération)))",
+        r"|à (?:partir|compter) (?:du jour de (?:création|génération)|de (?:la date du jour|ce jour)\b)))",
         texte, re.IGNORECASE,
     ))
 
