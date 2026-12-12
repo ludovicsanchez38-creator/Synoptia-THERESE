@@ -142,8 +142,12 @@ export function AgentMemoryPanel() {
       {branch === 0 ? <MemoryProfileBranch /> : branch === 2 ? <ActivityMemoryBranch /> : branch === 3 ? <MemoryDraftsBranch /> : branch === 4 ? <MemoryMeetingNotesBranch /> : <>
       <p className="text-sm text-text-muted">Thérèse écrit tes fiches ; tu peux les corriger ou les effacer. Elles restent dans ta base chiffrée. Dans le chat, tes fiches mémoire utiles sont envoyées avec chaque échange où la mémoire est activée, avec ton accord pour un service en ligne. Une fiche « Origine à confirmer » (antérieure à la mise à jour) ou « Issue d’un document » ne sert que si elle concerne ta demande, et seulement avec ton accord « documents ».</p>
       {aConfirmer > 0 && <div role="status" aria-label="Anciennes fiches à confirmer" className="flex flex-wrap items-center gap-2 rounded-sm border border-border p-3 text-sm">
-        <span>{aConfirmer === 1 ? '1 fiche ancienne attend ta confirmation' : `${aConfirmer} fiches anciennes attendent ta confirmation`} : antérieures à la mise à jour, elles ne s’appliquent que lorsqu’elles concernent ta demande.</span>
-        <button type="button" className={classe} onClick={() => { setOrigine('inconnue'); setState('active'); setOffset(0); }}>Les afficher</button>
+        <span>{aConfirmer === 1
+          ? '1 fiche ancienne attend ta confirmation. Elle date d’avant la mise à jour et ne sert que si elle concerne ta demande.'
+          : `${aConfirmer} fiches anciennes attendent ta confirmation. Elles datent d’avant la mise à jour et ne servent que si elles concernent ta demande.`}</span>
+        <button type="button" className={classe} onClick={() => { setOrigine('inconnue'); setState('active'); setOffset(0); }}>
+          {aConfirmer === 1 ? 'L’afficher' : 'Les afficher'}
+        </button>
       </div>}
       <div className="flex flex-wrap gap-2">
         <label>Rechercher<input className={classe} value={demo.enabled ? '' : query} disabled={demo.enabled} onChange={e => { setQuery(e.target.value); setOffset(0); }} /></label>
