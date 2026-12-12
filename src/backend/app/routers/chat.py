@@ -1896,7 +1896,10 @@ def _preparer_tableur_local(
 
 def _filtres_de_classeur_demandes(texte: str) -> bool:
     return bool(re.search(
-        r"\b(?:mets|ajoute|active|applique|avec)\s+(?:des|les|un)\s+filtres?\s+sur\s+(?:les|ces)\s+colonnes\b",
+        r"\b(?:mets|ajoute|active|applique|avec)\s+(?:des|les|un)\s+filtres?\s+sur\s+(?:les|ces)\s+colonnes\b"
+        # Une correction peut se terminer par « refais le classeur avec filtres ».
+        # Borner la forme courte pour ne pas confondre « avec filtres à café ».
+        r"|\bavec\s+(?:(?:des|les)\s+)?filtres(?=\s*(?:[.!?,]|$))",
         texte, re.IGNORECASE,
     ))
 
