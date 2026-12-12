@@ -3337,7 +3337,9 @@ _FICHIER_TEXTE_DANS_LE_VOLET = re.compile(
 )
 
 
-async def _aide_ecriture_fichiers(session: AsyncSession, service: MCPService, ouvert: str) -> str | None:
+async def _aide_ecriture_fichiers(
+    session: AsyncSession, service: MCPService, ouvert: str, *, racine_exacte: bool = False,
+) -> str | None:
     """Indiquer le prérequis manquant, sans inspecter le disque ni modifier les autorisations."""
     cible = Path(ouvert)
     travail = await session.scalar(select(Preference.value).where(Preference.key == "working_directory"))
@@ -3345,8 +3347,12 @@ async def _aide_ecriture_fichiers(session: AsyncSession, service: MCPService, ou
         identifiant: Path(racine) for identifiant in service.servers
         if (racine := _dossier_du_connecteur_fichiers(service, identifiant))
     }
-    candidats = [nom for nom, racine in installations.items() if cible.is_relative_to(racine)]
-    if not cible.is_absolute() or ".." in cible.parts or (travail and not cible.is_relative_to(travail)):
+    candidats = [
+        nom for nom, racine in installations.items()
+        if cible == racine or (not racine_exacte and cible.is_relative_to(racine))
+    ]
+    hors_perimetre = travail and (cible != Path(travail) if racine_exacte else not cible.is_relative_to(travail))
+    if not cible.is_absolute() or ".." in cible.parts or hors_perimetre:
         candidats = []
     elif candidats:
         for nom in candidats:
@@ -3949,7 +3955,8 @@ async def _do_stream_response(
     page_projet: tuple[str, ProjectSyncRoot] | None = None
     outil_page: dict[str, Any] | None = None
     outils_mcp = [] if disable_tools else (mcp_service.get_tools_for_llm() or [])
-    if outils_mcp and _perimetre_conv == "project" and _perimetre_conv_id:
+    page_demandee = not (skill_id or disable_tools) and dossier_projet.demande_de_page(detection_source)
+    if (outils_mcp or page_demandee) and _perimetre_conv == "project" and _perimetre_conv_id:
         root = dossier.root if dossier else await session.scalar(
             select(ProjectSyncRoot).where(ProjectSyncRoot.project_id == _perimetre_conv_id)
         )
@@ -3961,6 +3968,17 @@ async def _do_stream_response(
                     page_projet = (nom, root)
                     outil_page = {**outil, "function": {**fonction, "description": _DESCRIPTION_PAGE_PROJET}}
                     break
+
+        if page_demandee and root and not root.detachee and not page_projet:
+            # La lecture autorisée du dossier ne donne pas le droit d'y déposer une page.
+            aide = await _aide_ecriture_fichiers(session, mcp_service, root.racine, racine_exacte=dossier is not None)
+            if aide:
+                avis_tour.append(f"Le connecteur Fichiers ne peut pas écrire cette page dans le projet. {aide}")
+                context.system_prompt += (
+                    "\nLe dépôt de cette page dans le dossier du projet est indisponible. "
+                    "Donne le texte dans la conversation, sans proposer de PDF ni annoncer "
+                    "d’enregistrement ou de relecture. Le logiciel indique comment activer le dossier."
+                )
 
     # BUG-097 : disable_tools pour le mini-chat RFC (pas d'outils = pas de boucle)
     if disable_tools:

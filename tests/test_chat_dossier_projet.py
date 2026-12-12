@@ -1162,3 +1162,78 @@ async def test_une_carte_reelle_reste_en_attente_pendant_la_lecture(
         assert "carte_absente" not in dernier["extra_data"]
     finally:
         assert pop_pending(attente, fil=conversation) is not None
+
+
+_PAGE = (
+    "À partir de ces trois notes, prépare une petite page qui sépare ce qui est décidé et ce qui reste à faire. "
+    "Enregistre-la dans ce dossier, puis ouvre-la pour vérifier qu’elle s’affiche."
+)
+_REPRISE = "Écris dans notes/reprise.md ce qui fonctionne, ce qui reste à faire et comment ouvrir l’outil."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("phrase", "analyse", "etat"), [
+    pytest.param(_PAGE, True, "absent", id="page"),
+    pytest.param(_PAGE, True, "parent", id="analyse-avec-perimetre-plus-large"),
+    pytest.param(_REPRISE, False, "absent", id="reprise"),
+    pytest.param("Enregistre cet index dans notes/index.md.", False, "arrêté", id="index"),
+    pytest.param("Crée un PDF et donne-moi le lien.", True, "absent", id="pdf"),
+    pytest.param("Résume les trois notes dans le fil.", True, "absent", id="lecture"),
+    pytest.param("Crée un PDF à partir de notes/reprise.md.", True, "absent", id="source"),
+    pytest.param(_PAGE, True, "prêt", id="actif"),
+])
+async def test_expliquer_l_acces_pour_ecrire_une_page_du_projet(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, phrase, analyse, etat,
+):
+    from app.routers import chat
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+    from app.services.llm import get_llm_service
+    from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool
+    from app.services.providers.base import StreamEvent
+
+    connecteurs = MCPService()
+    if etat != "absent":
+        connecteurs.servers["local"] = MCPServer(
+            id="local", name="Fichiers", command=FICHIERS_COMMANDE,
+            args=[*FICHIERS_ARGUMENTS, str(racine.parent if etat == "parent" else racine)],
+            status=MCPServerStatus.STOPPED if etat == "arrêté" else MCPServerStatus.RUNNING,
+            tools=[MCPTool("write_file", "", {}, "local")],
+        )
+    monkeypatch.setattr(chat, "get_mcp_service", lambda: connecteurs)
+    resultat = "Voici les décisions prises en réunion."
+    appels = []
+
+    async def flux(contexte, outils):
+        appels.append(contexte.system_prompt)
+        yield StreamEvent(type="text", content=resultat)
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    options = {}
+    if analyse:
+        apercu = await demander_apercu(client, conversation)
+        options = {"dossier_apercu_id": apercu["id"], "dossier_confirme": True}
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False, **options,
+    ))
+    assert envoi.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in envoi.text.splitlines() if ligne.startswith("data: ")]
+    assert not [e for e in evenements if e["type"] in {"confirmation_required", "error", "skill_file"}]
+    assert "".join(e["content"] for e in evenements if e["type"] == "text") == resultat
+    assert len(appels) == 1 and str(racine) not in appels[0]
+    avis = [e["content"] for e in evenements if e["type"] == "notice" and "Fichiers" in e["content"]]
+    if etat == "prêt" or "PDF" in phrase or "Résume" in phrase:
+        assert not avis
+        return
+    assert len(avis) == 1
+    assert "confirmer" in avis[0] and str(racine) not in avis[0]
+    assert "sans proposer de PDF" in appels[0]
+    if etat == "absent":
+        assert "Catalogue des connecteurs" in avis[0] and "Filesystem" in avis[0]
+    elif etat == "arrêté":
+        assert "Démarrer" in avis[0] and "Catalogue" not in avis[0]
+    else:
+        assert "Dossier de travail" in avis[0] and "Parcourir" in avis[0] and "Démarrer" not in avis[0]
+    dernier = (await client.get(f"/api/chat/conversations/{conversation}/messages")).json()[-1]
+    assert dernier["content"] == resultat and avis[0] in json.loads(dernier["extra_data"])["avis"]
+    assert not (racine / "notes/reprise.md").exists()

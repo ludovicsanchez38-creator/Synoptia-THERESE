@@ -82,6 +82,22 @@ def refus_de_citation(contenu: str, references: tuple[str, ...]) -> str | None:
     return None
 
 
+def demande_de_page(message: str) -> bool:
+    """Ne pas confondre la page à enregistrer avec une source pour un document."""
+    demande = " ".join(message.casefold().split())
+    if re.search(r"\b(?:pdf|word|excel|powerpoint|docx|xlsx|pptx|classeur|tableur|diaporama)\b", demande):
+        return False
+    return bool(
+        re.search(r"\bpage\b", demande) and re.search(r"\benregistre-la dans ce dossier\b", demande)
+        or re.search(
+            r"^(?:crée|écris|note|enregistre|sauvegarde|rédige) "
+            r"(?:(?:une |la )?page |(?:cet index |la note )?dans )?[`«\"]?(?:[\w-]+/)+[\w.-]+\.md\b",
+            demande,
+        )
+        or re.search(r"\bdans sortie, crée une synthèse\b|\benregistre le résultat dans sortie\b", demande)
+    )
+
+
 def sans_modification(message: str) -> bool:
     """Une interdiction autonome, sans confondre « ne modifie rien d’autre »."""
     return bool(re.search(r"\b(?:ne modifie[rz]? rien|n['’]y touche[rz]? pas)\s*(?:[.!?]|$)", message, re.I))
