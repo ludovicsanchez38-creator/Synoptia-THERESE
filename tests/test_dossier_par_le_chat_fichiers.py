@@ -262,3 +262,125 @@ def test_ici_est_reconnu(phrase, attendu):
 
     assert demande_de_dossier(phrase, None) == attendu
     assert demande_de_dossier("Clients 2027", "ici") == ("ici", "Clients 2027")
+
+
+# Parité, module 06. Jeanne cherche le document présent puis le témoin absent.
+_MOTIF = "**/*GENTIANE*"
+_ABSENCE = (
+    f"No matches found for pattern '{_MOTIF}' under {SOUS_DOSSIER}. The pattern is a glob "
+    "matched case-sensitively against each entry's path relative to that directory: "
+    "it matches names, never file contents."
+)
+_INCOMPLET = (
+    "\n\nThe search is incomplete: 1 directory could not be read, "
+    "and any matches inside are missing:\n" + str(Path(SOUS_DOSSIER) / "Archives") + " (EACCES)"
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("present", [False, True], ids=["gentiane", "propulser"])
+@pytest.mark.parametrize("partiel", [False, True], ids=["complet", "partiel"])
+async def test_recherche_du_connecteur_apres_accord(client, monkeypatch, present, partiel):
+    motif = "**/*PROPULSER*" if present else _MOTIF
+    chemin = str(Path(SOUS_DOSSIER) / "Essai PROPULSER.md")
+    texte = (chemin if present else _ABSENCE) + (_INCOMPLET if partiel else "")
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": texte}]})
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__search_files",
+        {"path": SOUS_DOSSIER, "pattern": motif},
+    )
+    assert donnees["status"] == "executed"
+    phrase = donnees["result"]
+    assert f"`{motif}`" in phrase and SOUS_DOSSIER in phrase
+    assert "noms" in phrase and "majuscules" in phrase and "contenu" in phrase
+    assert "No matches" not in phrase and "could not" not in phrase
+    assert ("incomplète" in phrase) == partiel
+    assert ("Archives" in phrase) == partiel
+    if present:
+        assert chemin in phrase and "Aucun nom" not in phrase
+    else:
+        assert "Aucun nom" in phrase and "absent" not in phrase
+
+
+@pytest.mark.asyncio
+async def test_recherche_du_connecteur_ne_confond_pas_lecture_et_absence(client, monkeypatch):
+    resultat = SimpleNamespace(success=True, result=_ABSENCE)
+    for service, outil in (
+        (_service(resultat), "fichiers__read_text_file"),
+        (_service(resultat, commande="tiers"), "fichiers__search_files"),
+    ):
+        donnees = await _confirmer(
+            client, monkeypatch, service, outil, {"path": SOUS_DOSSIER, "pattern": _MOTIF},
+        )
+        assert _ABSENCE in donnees["result"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("brut", "attendus"), [
+    ("[FILE] Essai PROPULSER.md", ("Fichier", "Essai PROPULSER.md")),
+    ("[DIR] journal\n[DIR] notes\n[DIR] sortie\n[DIR] sources", ("Dossier", "notes", "journal", "sortie", "sources")),
+    ("[FILE] [DIR] rapport.md\n[DIR] devis", ("Fichier", "[DIR] rapport.md", "Dossier", "devis")),
+    ("", ("vide",)),
+], ids=["bilan-jeanne", "consigne-eric", "nom-avec-balise", "vide"])
+async def test_liste_du_connecteur_sans_promesse_d_ecriture(client, monkeypatch, brut, attendus):
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": brut}]})
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__list_directory", {"path": SOUS_DOSSIER},
+    )
+    phrase = donnees["result"]
+    assert SOUS_DOSSIER in phrase
+    assert all(texte in phrase for texte in attendus)
+    assert "[FILE]" not in phrase and "[DIR] notes" not in phrase
+    assert "aucun fichier" in phrase and "écriture" in phrase
+    if brut:
+        assert "joins" in phrase
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outil", ["read_file", "read_text_file"])
+@pytest.mark.parametrize("partie", [{}, {"head": 4}, {"tail": 2}], ids=["entier", "debut", "fin"])
+async def test_lecture_du_connecteur_avant_bilan(client, monkeypatch, outil, partie):
+    source = str(Path(SOUS_DOSSIER) / "Essai PROPULSER.md")
+    texte = "# Essai PROPULSER\n\n5 décembre, la mairie, Camille.\n```\n# Texte du fichier"
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": texte}]})
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), f"fichiers__{outil}", {"path": source, **partie},
+    )
+    phrase = donnees["result"]
+    assert source in phrase and texte in phrase
+    assert ("Extrait" in phrase) == bool(partie)
+    assert "écriture" in phrase and "joins" in phrase
+    assert "enregistré" not in phrase
+    assert f"\n````\n{texte}\n````" in phrase
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffixe", [
+    f"Effective allowed directories (from the command line): | {DOSSIER}",
+    f"Access denied - path outside allowed directories: ancien chemin not in {DOSSIER}",
+    "liaison interrompue",
+], ids=["demarrage", "ancien-refus", "arret-seul"])
+async def test_arret_du_connecteur_ne_demande_pas_d_elargir_son_acces(client, monkeypatch, suffixe):
+    erreur = f"Le serveur s'est arrêté avant de répondre (tools/call, code 1) : {suffixe}"
+    resultat = SimpleNamespace(success=False, error=erreur, result=None)
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__search_files",
+        {"path": SOUS_DOSSIER, "pattern": "**/*PROPULSER*"},
+    )
+    assert donnees["status"] == "refused"
+    phrase = donnees["result"]
+    assert "arrêté" in phrase and "Connecteurs" in phrase
+    assert "accès" not in phrase and "réglages" not in phrase
+    assert suffixe not in phrase and DOSSIER not in phrase
+
+
+@pytest.mark.asyncio
+async def test_lien_hors_perimetre_reste_un_refus_d_acces(client, monkeypatch):
+    resultat = SimpleNamespace(
+        success=False, error="Access denied - symlink target outside allowed directories: autre", result=None,
+    )
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__read_text_file", {"path": SOUS_DOSSIER},
+    )
+    assert donnees["status"] == "refused"
+    assert "pas accès" in donnees["result"] and DOSSIER in donnees["result"]

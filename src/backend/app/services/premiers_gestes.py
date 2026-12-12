@@ -30,7 +30,7 @@ _BRIEFING_RECURRENCE = re.compile(
 
 REPONSE_BRIEFING_RECURRENCE = (
     "Je ne peux pas générer ce briefing automatiquement à intervalles réguliers. "
-    "Tu peux me le demander quand tu en as besoin."
+    "Je peux le préparer à la demande dans cette conversation."
 )
 
 

@@ -35,7 +35,13 @@ from app.models.schemas import (
     MessageResponse,
     StreamChunk,
 )
-from app.services import dossier_projet, dossiers_du_chat, mcp_odoo, project_sync_service
+from app.services import (
+    dossier_projet,
+    dossiers_du_chat,
+    mcp_odoo,
+    project_sync_service,
+    resultats_fichiers,
+)
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -1894,6 +1900,24 @@ def _preparer_tableur_local(
     )
 
 
+# « Place le résultat dans sortie. » Le générateur écrit dans son
+# propre dossier. Distinguer une destination explicite d’une source,
+# d’une colonne ou du nom d’un fichier comme sortie.csv.
+_DEPOT_DANS_SORTIE = re.compile(
+    r"\b(?:place|enregistre|mets|dépose|sauvegarde|copie|range)"
+    r"(?:-le|\s+(?:le|ce|mon)\s+(?:résultat|classeur|document|fichier)(?:\s+Excel)?)?"
+    r"\s+dans\s+(?:(?:le\s+)?dossier\s+)?(?:[«`\"]\s*)?sortie/?(?:\s*[»`\"])?"
+    r"(?=$|\s|[,!?:]|\.(?:\s|$))",
+    re.IGNORECASE,
+)
+
+
+def _noter_sortie_demandee(arguments: dict[str, Any], demande: str) -> None:
+    arguments.pop("_sortie_demandee", None)
+    if _DEPOT_DANS_SORTIE.search(demande):
+        arguments["_sortie_demandee"] = True
+
+
 def _filtres_de_classeur_demandes(texte: str) -> bool:
     return bool(re.search(
         r"\b(?:mets|ajoute|active|applique|avec)\s+(?:des|les|un)\s+filtres?\s+sur\s+(?:les|ces)\s+colonnes\b"
@@ -2208,7 +2232,9 @@ async def send_message(
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
         if demande_de_briefing_recurrent(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream)
-        if conversation.project_id is not None and demande_de_sauvegarde_des_consignes(request.message):
+        # Dans un fil général aussi, ces consignes visent un projet.
+        # Les confier à la mémoire ici créerait une fiche de portée générale.
+        if demande_de_sauvegarde_des_consignes(request.message):
             return await _reponse_premier_geste(session, user_message, REPONSE_CONSIGNES_PROJET, request.stream)
         if conversation.project_id is None and (inventaire := await dossiers_du_chat.inventaire_du_volet(
             session, request.message, request.repertoire_ouvert,
@@ -3295,21 +3321,33 @@ def _dossier_du_connecteur_fichiers(service: Any, nom_outil: str) -> str | None:
 
 
 def _phrase_du_connecteur_fichiers(
-    nom_outil: str, arguments: dict[str, Any], dossier: str, *, reussi: bool, erreur: str | None,
+    nom_outil: str, arguments: dict[str, Any], dossier: str, *,
+    reussi: bool, erreur: str | None, resultat: Any = None,
 ) -> str | None:
     """Point 17 quinquies (0.91) : le 06/12, la bulle affichait « Allowed
     directories: /Users/synoptia/Documents » après le oui. Les sorties du
-    connecteur Fichiers qui parlent du périmètre deviennent une phrase en
-    français ; les autres (contenu d'un fichier lu, par exemple) restent."""
+    connecteur Fichiers disent ce qui a été fait après l’accord. Le contenu
+    d’un fichier lu reste distinct du reçu."""
     outil = nom_outil.split("__", 1)[-1]
     if not reussi:
-        if erreur and "allowed directories" in erreur.lower():
+        # La trace de démarrage jointe à un arrêt cite les dossiers autorisés,
+        # même si la demande portait bien sur l’un d’eux.
+        if erreur and erreur.startswith("Le serveur s'est arrêté avant de répondre"):
+            return (
+                "Le connecteur Fichiers s’est arrêté avant de répondre. "
+                "Vérifie le résultat dans le dossier, puis son état dans Connecteurs avant de réessayer."
+            )
+        if erreur and "outside allowed directories" in erreur.lower():
             return (f"Je n’ai pas accès à ce dossier : le connecteur Fichiers ne peut lire et écrire "
                     f"que dans {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}")
         return None
+    if outil == "search_files":
+        return str(resultats_fichiers.recherche_du_connecteur(arguments, _texte_du_resultat_mcp(resultat)))
     if outil == "list_allowed_directories":
         return f"Le connecteur Fichiers n’a accès qu’à ce dossier : {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}"
     chemin = arguments.get("path")
+    if outil in {"list_directory", "read_file", "read_text_file"} and isinstance(chemin, str) and chemin.strip():
+        return str(resultats_fichiers.lecture_du_connecteur(outil, arguments, _texte_du_resultat_mcp(resultat)))
     if outil == "create_directory" and isinstance(chemin, str) and chemin.strip():
         cible = Path(chemin)
         if not cible.is_absolute():
@@ -3359,6 +3397,11 @@ _OUVRIR_LA_PAGE = re.compile(r"\b(?:rouvre|ouvre|affiche)(?:-l[ae]| la page| le 
 _CONNECTEUR_FICHIERS = re.compile(r"\bconnecteur\s+fichiers\b", re.IGNORECASE)
 _ACTION_PAGE_FICHIERS = re.compile(r"\b(?:crée|écris|enregistre|rédige|sauvegarde)\b", re.IGNORECASE)
 _FICHIER_MARKDOWN_NOMME = re.compile(r"\b[\w-]+\.md\b", re.IGNORECASE)
+_NOTE_DANS_LE_PROJET = re.compile(
+    r"^\s*(?:note|écris|enregistre|sauvegarde|rédige)\s+dans\s+[`«\"]?"
+    r"(?P<chemin>(?:[\w-]+/)+[\w.-]+\.md)(?=$|[\s`»\",;:!?]|\.(?:\s|$))",
+    re.IGNORECASE,
+)
 _PREPARATION_PAGE_DEMANDEE = re.compile(
     r"\b(?:liste[rz]?|énumère|arborescence|inventaire|récursi\w*|taille (?:du|des) fichiers?)\b"
     r"|\b(?:crée|créer|créez)\s+(?:un|le|ce)\s+(?:sous[- ]?)?dossier\b",
@@ -3919,6 +3962,22 @@ async def _do_stream_response(
         # Un classeur de suivi n’ouvre pas d’opération dans Clients ou Facturation.
         if not skill_id and demande_de_tableur_de_facturation_seul(detection_source):
             tools = [outil for outil in tools if _nom_d_outil(outil) not in {"create_contact", "create_invoice"}]
+
+    # « Note dans notes/ce-qui-a-marche.md » : si la cible de la page
+    # est déjà valide, ne pas proposer la création de son dossier.
+    if (
+        page_projet and not skill_id and dossier is None
+        and (note := _NOTE_DANS_LE_PROJET.match(detection_source))
+        and not re.search(r"\b(?:dossier|répertoire)s?\b", detection_source, re.IGNORECASE)
+        and any(_nom_d_outil(outil) == page_projet[0] for outil in tools)
+    ):
+        try:
+            await asyncio.to_thread(dossier_projet.cible_de_page, page_projet[1], note["chemin"])
+        except (OSError, RuntimeError, ValueError):
+            pass  # Dossier manquant ou cible incertaine, conserver les outils habituels.
+        else:
+            creation = page_projet[0].partition("__")[0] + "__create_directory"
+            tools = [outil for outil in tools if _nom_d_outil(outil) != creation]
 
     ecritures_fichiers: set[str] = set()
     if (
@@ -4633,6 +4692,7 @@ async def _do_stream_response(
             "_ai_provenance": provenance_ia(config_effective.provider.value, config_effective.model),
             "_provenance_documents": origine_contexte(context),
         }
+        _noter_sortie_demandee(arguments, detection_source)
         if _filtres_de_classeur_demandes(detection_source):
             arguments["_filtres_colonnes"] = True
         if _echeance_de_classeur_a_30_jours(detection_source):
@@ -5034,6 +5094,8 @@ def _fallback_from_tool_outcomes(
         if _name == "upsert_memory_card" and not is_error:
             return "Fiche mémoire enregistrée. Tu peux la retrouver dans Mémoire."
         text = (result or "").strip()
+        if _name in {"search_files", "read_file"}:
+            return str(resultats_fichiers.repli_du_fil(_name, text))
         return (
             "Je n'ai pas réussi à rédiger une réponse, mais voici ce que j'ai "
             f"trouvé en consultant tes données :\n\n{text}"
@@ -5732,6 +5794,7 @@ async def _executer_outils_et_continuer(
                 )
 
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                _noter_sortie_demandee(pending_arguments, demande_document)
                 pending_arguments.pop("_filtres_colonnes", None)
                 pending_arguments.pop("_echeance_30_jours", None)
                 if str(pending_arguments.get("format", "")).strip().lower() == "xlsx":
@@ -5746,6 +5809,11 @@ async def _executer_outils_et_continuer(
                     consigne_suite = (
                         " Après confirmation et création du classeur, les filtres seront actifs sur le premier "
                         "tableau de chaque feuille. Inutile de demander de les activer à la main."
+                    )
+                if pending_arguments.get("_sortie_demandee"):
+                    consigne_suite += (
+                        " Cette création ne dépose aucune copie dans « sortie ». "
+                        "Après confirmation, l’utilisateur pourra télécharger le document."
                     )
                 # L’aperçu porte les formules recalées. Une seconde rédaction à partir
                 # des arguments bruts peut inventer une livraison ou d’autres échéances.
@@ -7224,7 +7292,7 @@ async def _executer_action_confirmee(
             mcp_result = await mcp_service.execute_tool_call(tool_name, arguments)
         dossier_fichiers = _dossier_du_connecteur_fichiers(mcp_service, tool_name)
         phrase_fichiers = _phrase_du_connecteur_fichiers(
-            tool_name, arguments, dossier_fichiers,
+            tool_name, arguments, dossier_fichiers, resultat=getattr(mcp_result, "result", None),
             reussi=bool(mcp_result.success), erreur=getattr(mcp_result, "error", None),
         ) if dossier_fichiers else None
         odoo = mcp_odoo.est_outil_odoo(mcp_service, tool_name)
@@ -7289,6 +7357,12 @@ async def _executer_action_confirmee(
     # B-1448 : ce texte s'affiche à l'utilisatrice, pas au modèle.
     if tool_name == "generate_document":
         result = texte_du_document_pour_l_ecran(result)
+        if fichiers and arguments.get("_sortie_demandee") is True:
+            result += (
+                "\n\nLe document est dans le dossier des fichiers générés. "
+                "Cette création n’a déposé aucune copie dans « sortie ». "
+                "Le bouton « Télécharger » permet d’y enregistrer une copie."
+            )
     from app.services.tool_confirmations import resultat_pour_l_ecran
 
     payload: dict[str, Any] = {

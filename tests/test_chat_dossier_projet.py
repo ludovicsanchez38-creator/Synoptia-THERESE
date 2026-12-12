@@ -961,3 +961,90 @@ def test_seules_les_citations_du_lot_lu_sont_controlees():
     assert refus_de_citation("| Source |\n|---|\n| notes/rapport.txt, aide.md |", sources) is None
     assert refus_de_citation("[notes/raport.txt]", sources)
     assert refus_de_citation("| Source |\n|---|\n| `notes/raport.txt` |", sources)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande", "existe", "note_seule"), [
+    (
+        "Note dans notes/ce-qui-a-marche.md ce qui nous a permis d’obtenir ce résultat : le format, la vérification, "
+        "les questions que tu m’as posées et les informations à ne pas inventer.", True, True,
+    ),
+    ("Écris dans notes/ce-qui-a-marche.md les vérifications faites.", True, True),
+    ("Note dans notes/ce-qui-a-marche.md le point de départ.", False, False),
+    ("Crée un dossier Archives puis note dans notes/ce-qui-a-marche.md la méthode.", True, False),
+    ("Note dans notes/ce-qui-a-marche.md le résultat et crée un dossier Archives.", True, False),
+], ids=["g37", "ecris", "absent", "dossier-avant", "dossier-apres"])
+async def test_note_du_projet_sans_creation_superflue(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, demande, existe, note_seule,
+):
+    from app.routers import chat
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+    from app.services.llm import get_llm_service
+    from app.services.mcp_service import (
+        MCPServer,
+        MCPServerStatus,
+        MCPService,
+        MCPTool,
+        ToolCallResult,
+    )
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    relatif = "notes/ce-qui-a-marche.md"
+    note = racine / relatif
+    if existe:
+        note.parent.mkdir()
+    connecteurs = MCPService()
+    for identifiant in ("fichiers", "tiers"):
+        connecteurs.servers[identifiant] = MCPServer(
+            id=identifiant, name=identifiant, command=FICHIERS_COMMANDE if identifiant == "fichiers" else "autre",
+            args=[*FICHIERS_ARGUMENTS, str(racine)], status=MCPServerStatus.RUNNING,
+            tools=[MCPTool(nom, "", {}, identifiant) for nom in ("create_directory", "write_file", "read_text_file")],
+        )
+    monkeypatch.setattr(chat, "get_mcp_service", lambda: connecteurs)
+    contenu = "Le format et la vérification du total."
+    ecriture = "fichiers__write_file"
+    creation = "fichiers__create_directory"
+
+    async def executer(nom, arguments):
+        assert nom == ecriture and Path(arguments["path"]) == note
+        note.write_text(arguments["content"], encoding="utf-8")
+        return ToolCallResult(tool_name="write_file", server_id="fichiers", success=True, result="OK")
+
+    appel = AsyncMock(side_effect=executer)
+    monkeypatch.setattr(connecteurs, "execute_tool_call", appel)
+    recus = set()
+
+    async def flux(contexte, outils):
+        recus.update(o["function"]["name"] for o in outils)
+        if creation in recus:
+            cible = "Archives" if "Archives" in demande else "notes"
+            action = ToolCall(id="dossier", name=creation, arguments={"path": cible})
+        else:
+            action = ToolCall(id="note", name=ecriture, arguments={"path": relatif, "content": contenu})
+        yield StreamEvent(type="tool_call", tool_call=action)
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    reponse = await client.post("/api/chat/send", json={
+        "message": demande, "conversation_id": conversation, "include_memory": False, "stream": True,
+    })
+    assert reponse.status_code == 200
+    assert {ecriture, "tiers__create_directory", "fichiers__read_text_file"} <= recus
+    cartes = (await client.get(f"/api/chat/conversations/{conversation}/confirmations")).json()["confirmations"]
+    assert [c["tool_name"] for c in cartes] == [ecriture if note_seule else creation]
+    appel.assert_not_awaited()
+    assert not note.exists()
+    if note_seule:
+        assert cartes[0]["arguments"]["path"] == str(note)
+    retour = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cartes[0]["confirmation_id"], "conversation_id": conversation, "approved": note_seule,
+    })
+    assert retour.status_code == 200
+    if note_seule:
+        appel.assert_awaited_once()
+        assert "relue" in retour.json()["result"]
+        assert note.read_text(encoding="utf-8") == contenu
+    else:
+        appel.assert_not_awaited()
+        assert retour.json()["status"] == "cancelled"
+        assert not note.exists() and not (racine / "Archives").exists()
