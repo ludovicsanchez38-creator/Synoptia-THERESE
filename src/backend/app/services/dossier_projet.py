@@ -82,6 +82,14 @@ def refus_de_citation(contenu: str, references: tuple[str, ...]) -> str | None:
     return None
 
 
+_PAGE_NOMMEE = re.compile(
+    r"^\s*(?:crée|écris|note|enregistre|sauvegarde|rédige)\s+"
+    r"(?:(?:une |la )?page |(?:cet index |la note )?dans )?[`«\"]?"
+    r"(?P<chemin>(?:[\w-]+/)+[\w.-]+\.md)(?=$|[\s`»\",;:!?]|\.(?:\s|$))",
+    re.IGNORECASE,
+)
+
+
 def demande_de_page(message: str) -> bool:
     """Ne pas confondre la page à enregistrer avec une source pour un document."""
     demande = " ".join(message.casefold().split())
@@ -89,11 +97,7 @@ def demande_de_page(message: str) -> bool:
         return False
     return bool(
         re.search(r"\bpage\b", demande) and re.search(r"\benregistre-la dans ce dossier\b", demande)
-        or re.search(
-            r"^(?:crée|écris|note|enregistre|sauvegarde|rédige) "
-            r"(?:(?:une |la )?page |(?:cet index |la note )?dans )?[`«\"]?(?:[\w-]+/)+[\w.-]+\.md\b",
-            demande,
-        )
+        or _PAGE_NOMMEE.match(demande)
         or re.search(r"\bdans sortie, crée une synthèse\b|\benregistre le résultat dans sortie\b", demande)
     )
 
@@ -274,6 +278,27 @@ def cible_de_page(root: ProjectSyncRoot, chemin: str) -> Path:
         if cible.resolve() == cible:
             return cible
     raise ValueError("Ce chemin ne désigne pas une nouvelle page.")
+
+
+def avis_dossier_de_page(root: ProjectSyncRoot, demande: str) -> str | None:
+    """Une destination précise sans dossier disponible ne se remplace pas par une autre."""
+    page = _PAGE_NOMMEE.match(demande)
+    if not page or re.search(r"\bou\b|\.md\b", demande[page.end():], re.IGNORECASE):
+        return None
+    try:
+        cible_de_page(root, page["chemin"])
+    except FileNotFoundError:
+        # cible_de_page accepte une page neuve. Ici le dossier lui-même manque.
+        dossier = page["chemin"].rsplit("/", 1)[0]
+        return (
+            f"Le dossier « {dossier} » est introuvable dans le projet. "
+            "Pour garder l’emplacement demandé, créer ce dossier dans le projet, puis redemander la page. "
+            "Aucune page n’a été enregistrée."
+        )
+    except (OSError, RuntimeError, ValueError):
+        # Une cible déjà occupée ou un accès incertain conserve ses contrôles habituels.
+        pass
+    return None
 
 
 def page_relue(cible: Path, root: ProjectSyncRoot, contenu: str) -> bool:

@@ -3984,6 +3984,16 @@ async def _do_stream_response(
     if disable_tools:
         tools: list[dict] = []
         logger.info("Tools disabled for this request (RFC mini-chat)")
+    elif dossier and page_projet and page_demandee and (avis_page := await asyncio.to_thread(
+        dossier_projet.avis_dossier_de_page, dossier.root, detection_source,
+    )):
+        # Une analyse n'autorise ni à créer le dossier ni à choisir un autre emplacement.
+        tools = []
+        avis_tour.append(avis_page)
+        context.system_prompt += (
+            "\nLe dossier demandé est indisponible. Donne le texte de la page dans la conversation. "
+            "Ne propose aucun autre emplacement et n’annonce ni écriture ni carte de validation."
+        )
     elif dossier and dossier_projet.reponse_dans_le_fil(detection_source):
         tools = []
         context.system_prompt += (

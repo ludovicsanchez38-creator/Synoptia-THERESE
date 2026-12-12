@@ -1237,3 +1237,76 @@ async def test_expliquer_l_acces_pour_ecrire_une_page_du_projet(
     dernier = (await client.get(f"/api/chat/conversations/{conversation}/messages")).json()[-1]
     assert dernier["content"] == resultat and avis[0] in json.loads(dernier["extra_data"])["avis"]
     assert not (racine / "notes/reprise.md").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("chemin", "disponible"), [
+    ("sortie/stand-du-marche.md", False),
+    ("stand-du-marche.md", False),
+    ("wiki/stand-du-marche.md", True),
+])
+async def test_analyser_ne_deplace_pas_la_page_hors_du_dossier_demande(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, chemin, disponible,
+):
+    from app.routers import chat
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+    from app.services.llm import get_llm_service
+    from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    (racine / "sortie").mkdir()
+    if disponible:
+        (racine / "wiki").mkdir()
+    phrase = (
+        "Crée une page wiki/stand-du-marche.md qui rassemble ce que nous savons du stand, "
+        "avec le document source de chaque ligne. Ne modifie pas les sources."
+    )
+    service = MCPService()
+    service.servers["local"] = MCPServer(
+        id="local", name="Fichiers", command=FICHIERS_COMMANDE, args=[*FICHIERS_ARGUMENTS, str(racine)],
+        status=MCPServerStatus.RUNNING, tools=[MCPTool("write_file", "", {}, "local")],
+    )
+    monkeypatch.setattr(chat, "get_mcp_service", lambda: service)
+    appel = AsyncMock()
+    monkeypatch.setattr(service, "execute_tool_call", appel)
+    noms = []
+
+    async def flux(contexte, outils):
+        noms.append([outil["function"]["name"] for outil in outils or []])
+        if "local__write_file" in noms[-1]:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="wiki", name="local__write_file", arguments={"path": chemin, "content": "Le stand est réservé."},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+        else:
+            yield StreamEvent(type="text", content="Le stand est réservé.")
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    monkeypatch.setattr(get_llm_service(), "continue_with_tool_results", suite)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False, dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert envoi.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in envoi.text.splitlines() if ligne.startswith("data: ")]
+    cartes = [e["confirmation"] for e in evenements if e["type"] == "confirmation_required"]
+    if disponible:
+        assert len(cartes) == 1 and cartes[0]["arguments"]["path"] == str(racine / chemin)
+        refus = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": cartes[0]["confirmation_id"], "conversation_id": conversation, "approved": False,
+        })
+        assert refus.status_code == 200 and refus.json()["status"] == "cancelled"
+    else:
+        assert cartes == []
+        assert noms == [[]]
+        avis = [e["content"] for e in evenements if e["type"] == "notice"]
+        assert any("wiki" in a and "créer" in a and "redemander" in a for a in avis)
+        assert any(e["content"] == "Le stand est réservé." for e in evenements if e["type"] == "text")
+        assert not (racine / "wiki").exists()
+    appel.assert_not_awaited()
+    assert not list(racine.rglob("stand-du-marche.md"))
+    assert (racine / "bureau/rapport.txt").read_text(encoding="utf-8") == RAPPORT_BUREAU
