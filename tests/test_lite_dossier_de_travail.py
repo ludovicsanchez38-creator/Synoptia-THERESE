@@ -202,7 +202,7 @@ async def test_recherche_document_via_connexion_choisie(
     dossier = tmp_path.resolve() / "Connexion"
     dossier.mkdir()
     fichier = dossier / "Essai PROPULSER.md"
-    fichier.write_text("Information fictive.")
+    fichier.write_text("Information fictive.", encoding="utf-8")
     travail = dossier if cas != "autre dossier" else dossier.parent
     assert (await client.post("/api/config/working-directory", json={"path": str(travail)})).status_code == 200
     connecteurs = MCPService()
@@ -260,7 +260,7 @@ async def test_recherche_document_via_connexion_choisie(
     else:
         assert not cartes and "search_files" in listes[0]
     appel.assert_not_awaited()
-    assert fichier.read_text() == "Information fictive."
+    assert fichier.read_text(encoding="utf-8") == "Information fictive."
 
 
 @pytest.mark.asyncio
