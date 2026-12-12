@@ -184,6 +184,20 @@ def setup_logging() -> None:
     # Filtre de masquage des secrets (partage)
     secret_filter = SecretMaskingFilter()
 
+    def niveau_des_poids(record: logging.LogRecord) -> bool:
+        # Nomic peut journaliser le bilan de PyTorch comme avertissement,
+        # même quand tous les poids concordent. Garder les divergences.
+        if (
+            record.levelno == logging.WARNING
+            and not record.exc_info
+            and record.getMessage() == "<All keys matched successfully>"
+        ):
+            record.levelno = logging.INFO
+            record.levelname = logging.getLevelName(logging.INFO)
+            # Le seuil du gestionnaire a déjà été vérifié avant les filtres.
+            return bool(log_level <= logging.INFO)
+        return True
+
     # --- Root logger ---
     root_logger = logging.getLogger()
     root_logger.setLevel(log_level)
@@ -209,6 +223,7 @@ def setup_logging() -> None:
     console_handler.setLevel(log_level)
     console_handler.setFormatter(ReadableFormatter())
     console_handler.addFilter(secret_filter)
+    console_handler.addFilter(niveau_des_poids)
     root_logger.addHandler(console_handler)
 
     # --- File handler (JSON structure avec rotation) ---
@@ -221,6 +236,7 @@ def setup_logging() -> None:
     file_handler.setLevel(log_level)
     file_handler.setFormatter(JSONFormatter())
     file_handler.addFilter(secret_filter)
+    file_handler.addFilter(niveau_des_poids)
     root_logger.addHandler(file_handler)
 
     # Reduire la verbosite des bibliotheques tierces
