@@ -70,8 +70,12 @@ def lecture_du_connecteur(outil: str, arguments: dict[str, Any], texte: str, *, 
         titre = "Extrait de" if "head" in arguments or "tail" in arguments else "Lecture de"
         contenu = _bloc(texte) if texte else "Aucun texte renvoyé."
         bilan = f"{titre} {cible}\n\n{contenu}\n\nCette lecture n’a créé aucun fichier."
-    suite = "joindre les fichiers utiles à la demande" if ton_neutre else "joins le ou les fichiers utiles à ta demande"
-    return f"{bilan} Pour poursuivre, {suite}. Toute écriture demande un accord séparé."
+    suite = "joindre" if ton_neutre else "joins"
+    return (
+        f"{bilan} Le service d’IA n’a pas reçu ce résultat. Aucune carte ne s’ouvrira automatiquement. "
+        f"Pour poursuivre, {suite} les fichiers utiles à une nouvelle demande. "
+        "Toute écriture demande un accord séparé."
+    )
 
 
 _ILLISIBLE = "Je n’ai pas pu présenter le résultat de la consultation. Tu peux réessayer."

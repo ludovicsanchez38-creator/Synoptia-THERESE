@@ -4131,6 +4131,12 @@ async def _do_stream_response(
             if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, nom)) is not None
         }
         context.system_prompt += capacites_outils(tool_names, lectures_locales=lectures_fichiers.keys())
+        if lectures_fichiers:
+            context.system_prompt += (
+                "\nAprès confirmation d’une lecture locale par Fichiers, le résultat est affiché à la personne "
+                "et ne te revient pas. Ne promets ni seconde carte ni écriture automatique après cet accord. "
+                "Pour rédiger à partir du contenu, demande de joindre le fichier à une nouvelle demande."
+            )
         for nom, dossier_lu in lectures_fichiers.items():
             context.system_prompt += (
                 f"\n- **{nom}** : consulte le dossier du connecteur Fichiers sans carte. "

@@ -384,3 +384,17 @@ async def test_lien_hors_perimetre_reste_un_refus_d_acces(client, monkeypatch):
     )
     assert donnees["status"] == "refused"
     assert "pas accès" in donnees["result"] and DOSSIER in donnees["result"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outil", ["list_directory", "read_file", "read_text_file"])
+async def test_la_lecture_ne_declenche_pas_de_seconde_carte(client, monkeypatch, outil):
+    brut = "[FILE] Essai PROPULSER.md" if outil == "list_directory" else "5 décembre, la mairie, Camille."
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": brut}]})
+    donnees = await _confirmer(client, monkeypatch, _service(resultat), f"fichiers__{outil}", {"path": SOUS_DOSSIER})
+    assert donnees["status"] == "executed"
+    texte = donnees["result"]
+    assert "aucun fichier" in texte and "accord séparé" in texte
+    assert "aucune carte" in texte.casefold() and "automatiquement" in texte
+    assert "nouvelle demande" in texte and "service d’IA" in texte
+    assert "confirmation" not in donnees
