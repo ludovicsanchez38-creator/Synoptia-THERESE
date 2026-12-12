@@ -1,5 +1,14 @@
 //! Position physique d’une fenêtre restaurée sur les zones utiles du bureau.
 
+/// Le greffon mémorise des pixels physiques. GTK impose au moins les
+/// 800 × 600 pixels logiques de la fenêtre principale sur l’écran actuel.
+pub(crate) fn taille_restauree((largeur, hauteur): (u32, u32), echelle: f64) -> (u32, u32) {
+    (
+        largeur.max((800.0 * echelle).round() as u32),
+        hauteur.max((600.0 * echelle).round() as u32),
+    )
+}
+
 /// Conserver les deux coordonnées tant qu’elles conviennent. Si la fenêtre ne
 /// tient pas, laisser le dimensionnement initial calculer sa taille et son centre.
 pub(crate) fn position_visible(
@@ -53,7 +62,17 @@ pub(crate) fn couverte_par_les_ecrans(
 
 #[cfg(test)]
 mod tests {
-    use super::{couverte_par_les_ecrans, position_visible};
+    use super::{couverte_par_les_ecrans, position_visible, taille_restauree};
+
+    #[test]
+    fn le_minimum_logique_suit_le_nouvel_ecran_sans_reduire_la_taille_memorisee() {
+        for (echelle, attendu) in [(1.0, (1760, 840)), (1.25, (1560, 690)), (2.0, (960, 240))] {
+            let taille = taille_restauree((800, 600), echelle);
+            assert_eq!(position_visible((3000, 2000), taille, (0, 0), (2560, 1440)), Some(attendu));
+        }
+        assert_eq!(taille_restauree((1800, 900), 2.0), (1800, 1200));
+        assert_eq!(taille_restauree((1800, 1300), 2.0), (1800, 1300));
+    }
 
     #[test]
     fn deux_ecrans_jointifs_couvrent_la_fenetre_meme_avec_une_origine_negative() {

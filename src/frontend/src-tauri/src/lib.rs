@@ -585,7 +585,7 @@ fn ajuster_placement_restaure(
         let zone = moniteur.work_area();
         let Some((gauche, haut)) = placement_linux::position_visible(
             (x, y),
-            (etat.width, etat.height),
+            placement_linux::taille_restauree((etat.width, etat.height), moniteur.scale_factor()),
             (zone.position.x, zone.position.y),
             (zone.size.width, zone.size.height),
         ) else {
