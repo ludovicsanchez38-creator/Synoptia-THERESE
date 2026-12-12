@@ -4222,13 +4222,19 @@ async def _do_stream_response(
                 "Pour rédiger à partir du contenu, demande de joindre le fichier à une nouvelle demande."
             )
         for nom, dossier_lu in lectures_fichiers.items():
+            if not accord_documents:
+                context.system_prompt += (
+                    f"\n- **{nom}** : le dossier du connecteur reste sur l’appareil "
+                    "tant que l’accord pour les documents manque."
+                )
+                continue
             context.system_prompt += (
                 f"\n- **{nom}** : consulte le dossier du connecteur Fichiers sans carte. "
                 f"Le dossier configuré est {json.dumps(dossier_lu, ensure_ascii=False)}. "
                 "Si l’utilisateur demande d’écrire dans ce dossier ou un de ses sous-dossiers, "
                 "prépare l’écriture avec le chemin absolu de destination. L’écriture demande sa propre confirmation."
             )
-        if repertoire_ouvert:
+        if repertoire_ouvert and accord_documents:
             service_mcp = get_mcp_service()
             dossier_connecteur = next(
                 (d for nom in tool_names if "__" in nom
@@ -5856,9 +5862,16 @@ async def _executer_outils_et_continuer(
                 continue
 
         if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, tc.name)) is not None:
+            from app.services.memory_card_context import documents_autorises
+
+            # L’outil peut être appelé après le premier message. Relire l’accord
+            # avant de rendre un chemin local à la destination de cette réponse.
+            autorise = documents_autorises(context.config_effective or llm_service.config, None)
             tool_results.append(ToolResult(
-                tool_call_id=tc.id, result=f"Dossier autorisé par le connecteur Fichiers : {dossier_lu}.",
-                is_error=False,
+                tool_call_id=tc.id,
+                result=(f"Dossier autorisé par le connecteur Fichiers : {dossier_lu}."
+                        if autorise else "L’accord pour les documents manque. Le dossier reste sur l’appareil."),
+                is_error=not autorise,
             ))
             continue
 
