@@ -105,11 +105,14 @@ describe('P-154 : un avoir et sa facture d’origine', () => {
   });
 
   it('annonce une suite illisible en gardant les factures déjà lues', async () => {
-    listInvoicesMock.mockResolvedValueOnce(Array.from({ length: 50 }, (_, i) => ({
-      ...invoice, id: `piece-${i}`, invoice_number: `FAC-${i}`,
-    }))).mockRejectedValueOnce(new Error('Suite indisponible'));
+    listInvoicesMock.mockImplementation(async ({ skip = 0 }) => {
+      if (skip > 0) throw new Error('Suite indisponible');
+      return Array.from({ length: 50 }, (_, i) => ({
+        ...invoice, id: `piece-${i}`, invoice_number: `FAC-${i}`,
+      }));
+    });
     rendre({ ...invoice, document_type: 'avoir', status: 'draft', invoice_number: 'PROV-avoir' });
-    expect(await screen.findByText(/La liste est incomplète/)).toBeVisible();
+    await waitFor(() => expect(screen.getByText(/La liste est incomplète/)).toBeVisible());
     const champ = screen.getByLabelText('Facture d’origine') as HTMLSelectElement;
     expect(champ.options).toHaveLength(51);
   });
