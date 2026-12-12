@@ -59,6 +59,7 @@ export function AdvancedTab({
   onSelectWorkingDir,
   onRefreshStats,
 }: AdvancedTabProps) {
+  const porteeDuDossier = useId();
   return (
     <div className="space-y-3">
       {/* Comportement au lancement (US-005) */}
@@ -84,7 +85,7 @@ export function AdvancedTab({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-sm text-text-muted">Dossier de travail</label>
-              <Button variant="ghost" size="sm" onClick={onSelectWorkingDir}>
+              <Button variant="ghost" size="sm" aria-describedby={porteeDuDossier} onClick={onSelectWorkingDir}>
                 <FolderOpen className="w-4 h-4 mr-2" />
                 Parcourir
               </Button>
@@ -94,9 +95,10 @@ export function AdvancedTab({
                 {workingDir || 'Non configuré'}
               </p>
             </div>
-            <p className="text-sm text-text-muted">
-              L’explorateur s’ouvre sur ce dossier. Le connecteur Filesystem, s’il est déjà installé,
-              conserve les dossiers auxquels tu lui as donné accès.
+            <p id={porteeDuDossier} className="text-sm text-text-muted">
+              L’explorateur s’ouvre sur ce dossier. Si tu as installé le connecteur Fichiers
+              (Filesystem) du catalogue, ce dossier remplace le précédent dans ses réglages.
+              Si le connecteur était actif, THÉRÈSE tente de le relancer.
             </p>
             {avertissementFacturation && <Alerte ton="attention">{avertissementFacturation}</Alerte>}
           </div>

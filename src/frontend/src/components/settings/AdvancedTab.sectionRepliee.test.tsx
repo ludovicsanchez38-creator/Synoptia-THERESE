@@ -25,6 +25,19 @@ describe('AdvancedTab : aria-controls d’une section repliée (B-357)', () => {
   it('indique la portée du réglage Dossier de travail quand Filesystem est déjà installé', () => {
     render(<AdvancedTab stats={null} workingDir="/essai/Travail" onSelectWorkingDir={() => {}} />);
     expect(screen.getByText('/essai/Travail')).toBeVisible();
-    expect(screen.getByText(/le connecteur Filesystem.*conserve les dossiers/i)).toBeVisible();
+    const texte = screen.getByText(/le connecteur Fichiers \(Filesystem\) du catalogue/i);
+    expect(texte).toBeVisible();
+    expect(texte).toHaveTextContent('L’explorateur s’ouvre sur ce dossier.');
+    expect(texte).toHaveTextContent('ce dossier remplace le précédent dans ses réglages');
+    expect(texte).toHaveTextContent('Si le connecteur était actif, THÉRÈSE tente de le relancer.');
+    expect(screen.queryByText(/conserve les dossiers/i)).not.toBeInTheDocument();
+  });
+
+  it('annonce la portée du choix dès le premier passage sur Parcourir', () => {
+    render(<AdvancedTab stats={null} workingDir={null} onSelectWorkingDir={() => {}} />);
+    const bouton = screen.getByRole('button', { name: 'Parcourir' });
+    expect(bouton).toHaveAccessibleDescription(
+      /Si tu as installé le connecteur Fichiers \(Filesystem\) du catalogue, ce dossier remplace le précédent.*Si le connecteur était actif/
+    );
   });
 });
