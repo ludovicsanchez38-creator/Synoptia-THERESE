@@ -71,7 +71,15 @@ export function TraitementsIndicator({ variante = 'entete', libelleVisible = fal
             </span>
           )}
         </button>
-        {panneauOuvert && <TraitementsPanel position="bottom-0 left-full ml-2" />}
+        {/* Quand la barre entière défile, un panneau absolu à droite est rogné. */}
+        {panneauOuvert && (
+          <TraitementsPanel position="bottom-0 left-full ml-2
+            [@media(max-height:400px)]:fixed [@media(max-height:400px)]:bottom-2
+            [@media(max-height:400px)]:left-1/2 [@media(max-height:400px)]:-translate-x-1/2
+            [@media(max-height:400px)]:ml-0 [@media(max-height:400px)]:max-h-[calc(100dvh-1rem)]
+            [@media(max-height:400px)]:overflow-y-auto"
+          />
+        )}
       </div>
     );
   }
