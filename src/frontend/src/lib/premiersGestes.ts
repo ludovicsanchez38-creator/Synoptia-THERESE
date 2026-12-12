@@ -4,6 +4,32 @@ const RAPPEL_HORAIRE = /^(?:rappelle[- ]moi|(?:peux[- ]tu|tu peux) me rappeler)(
 // la frontière de mot ASCII couperait « journée » après « jour ».
 const BRIEFING_RECURRENT = /^(?:(?:peux[- ]tu|tu peux)\s+)?(?:programm|planifi|automatis)[\p{L}\p{N}_]*\s+(?:ce|mon|un|le)\s+briefing\s+(?:tous les (?:matins|soirs|jours)|chaque (?:matin|soir|jour|semaine)|quotidiennement|hebdomadairement)(?![\p{L}\p{N}_])[^.!?\n]*[.!?]?$/iu;
 
+// Sous-ensemble de _DESTINATION_EXPLICITE dans dossiers_du_chat.py.
+// En cas de doute (suite de la demande, chemin relatif…), garder l’accord.
+export function cibleEcritureAbsolue(texte: string): string | null {
+  const match = /^(?:écris|écrivez|écrire|enregistre[rz]?) (?:.*? )?dans le fichier (.+?)[.!?]?$/iu.exec(texte.trim());
+  if (!match) return null;
+  const cible = match[1].match(/^(?:"([^"]+)"|« *([^«»]+?) *»|“([^“”]+)”|`([^`]+)`|([^\s"«»“”`]+))$/u);
+  const chemin = cible?.slice(1).find(Boolean);
+  return chemin && /^(?:\/(?!\/)|[a-z]:[\\/])./iu.test(chemin) ? chemin : null;
+}
+
+// Aucune ouverture de la cible. Le moteur vérifie à nouveau le périmètre
+// et locale_seulement lui interdit tout repli sur le fournisseur.
+export function cibleHorsDossier(cible: string, dossier: string): boolean {
+  const windows = /^[a-z]:[\\/]/iu;
+  const unix = /^\/(?!\/)/u;
+  if (!(windows.test(dossier) && windows.test(cible)) && !(unix.test(dossier) && unix.test(cible))) return false;
+  function parties(chemin: string) {
+    const normalise = windows.test(chemin) ? chemin.replaceAll('\\', '/').toLowerCase() : chemin;
+    return normalise.split('/').filter((nom) => nom && nom !== '.');
+  }
+  const racine = parties(dossier);
+  const destination = parties(cible);
+  return !racine.includes('..')
+    && (destination.includes('..') || racine.some((nom, i) => nom !== destination[i]));
+}
+
 // Jumeau de _DEMANDE_DOSSIER et _DOSSIER_DOCUMENT (src/backend/app/services/dossiers_du_chat.py).
 // 0.91 (lot cartes) : « ouvre-moi un dossier », « merci de me créer », virgule
 // avant le lieu (Hélène). « Prépare » ne vaut qu'avec « un nouveau dossier ».

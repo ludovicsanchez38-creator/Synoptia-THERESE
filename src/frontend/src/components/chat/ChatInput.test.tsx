@@ -12,6 +12,7 @@ import { ChatInput } from './ChatInput';
 
 const apiMocks = vi.hoisted(() => ({
   getLLMConfig: vi.fn(),
+  getWorkingDirectory: vi.fn(),
   setLLMConfig: vi.fn(),
   streamMessage: vi.fn(),
   streamDeepResearch: vi.fn(),
@@ -28,7 +29,7 @@ vi.mock('../../lib/utils', async (importOriginal) => ({
 }));
 vi.mock('../../services/api/config', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../services/api/config')>(),
-  getWorkingDirectory: vi.fn().mockResolvedValue(null),
+  getWorkingDirectory: apiMocks.getWorkingDirectory,
 }));
 
 vi.mock('../../services/api', () => ({
@@ -57,6 +58,8 @@ describe('ChatInput sans modèle', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ouvrirLeSelecteur.mockReset();
+    apiMocks.getWorkingDirectory.mockReset().mockResolvedValue(null);
+    apiMocks.streamMessage.mockReset();
     navigateur.bureau = false;
     apiMocks.getLLMConfig.mockResolvedValue({
       provider: 'ollama',
@@ -266,6 +269,112 @@ describe('ChatInput sans modèle', () => {
     act(() => useAccessibilityStore.setState({ showKeyboardHints: false }));
     expect(screen.queryByText(/nouvelle ligne/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\brechercher\b/)).not.toBeInTheDocument();
+  });
+
+  describe('Écriture hors du dossier de travail', () => {
+    const message = 'Écris le mot test dans le fichier /tmp/essai.txt.';
+    const modele = {
+      provider: 'anthropic', model: 'modele-test', available_models: ['modele-test'], available: true,
+    };
+
+    it.each([true, false])('obtient le refus sans accord préalable, modèle disponible = %s', async (disponible) => {
+      if (disponible) apiMocks.getLLMConfig.mockResolvedValue(modele);
+      apiMocks.getWorkingDirectory.mockResolvedValue({ path: '/tmp/mon-agent', exists: true });
+      apiMocks.streamMessage.mockImplementationOnce(async function* () {
+        yield { type: 'text', content: 'Aucun fichier créé ni modifié.' };
+        yield { type: 'done' };
+      });
+      render(<ChatInput />);
+      if (disponible) await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+      else await screen.findByTestId('chat-model-unavailable');
+      const saisie = screen.getByTestId('chat-message-input');
+      fireEvent.change(saisie, { target: { value: message } });
+      expect(screen.getByTestId('chat-send-btn')).toBeEnabled();
+      expect(screen.queryByTestId('chat-model-unavailable')).toBeNull();
+      fireEvent.keyDown(saisie, { key: 'Enter' });
+      await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ message, locale_seulement: true }), expect.any(AbortSignal),
+      ));
+      expect(apiMocks.streamMessage.mock.calls[0][0].disable_tools).not.toBe(true);
+      await waitFor(() => expect(useChatStore.getState().currentConversation()?.messages.at(-1)?.content)
+        .toBe('Aucun fichier créé ni modifié.'));
+      expect(screen.queryByTestId('chat-cloud-consent')).toBeNull();
+      expect(screen.queryByTestId('chat-model-unavailable')).toBeNull();
+      fireEvent.change(saisie, { target: { value: 'Rédige un texte.' } });
+      fireEvent.keyDown(saisie, { key: 'Enter' });
+      if (disponible) expect(await screen.findByTestId('chat-cloud-consent')).toHaveTextContent('Anthropic');
+      else expect(screen.getByTestId('chat-send-btn')).toBeDisabled();
+      expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['/tmp', '/tmp/essai.txt'],
+      ['/tmp', 'essai.txt'],
+      [null, '/tmp/essai.txt'],
+      ['/autre', '/tmp/essai.txt. Puis résume ce texte'],
+      ['/tmp/mon-agent', '/tmp/mon-agent/./devis.txt'],
+      ['/tmp/mon-agent', '/tmp/mon-agent//devis.txt'],
+      ['C:/Dossier', 'c:/dossier/devis.txt'],
+    ])('garde le premier accord avec le dossier %s et la cible %s', async (path, cible) => {
+      apiMocks.getLLMConfig.mockResolvedValue(modele);
+      apiMocks.getWorkingDirectory.mockResolvedValue({ path, exists: Boolean(path) });
+      render(<ChatInput />);
+      const saisie = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+      fireEvent.change(saisie, { target: { value: 'Écris le mot test dans le fichier ' + cible + '.' } });
+      fireEvent.keyDown(saisie, { key: 'Enter' });
+      expect(await screen.findByTestId('chat-cloud-consent')).toHaveTextContent('Anthropic');
+      expect(apiMocks.streamMessage).not.toHaveBeenCalled();
+    });
+
+    it('rend le réglage du modèle accessible si la cible est intérieure et le modèle absent', async () => {
+      apiMocks.getWorkingDirectory.mockResolvedValue({ path: '/tmp', exists: true });
+      render(<ChatInput />);
+      await screen.findByTestId('chat-model-unavailable');
+      const saisie = screen.getByTestId('chat-message-input');
+      fireEvent.change(saisie, { target: { value: message } });
+      fireEvent.keyDown(saisie, { key: 'Enter' });
+      expect(await screen.findByTestId('chat-model-unavailable')).toBeVisible();
+      expect(saisie).toHaveValue(message);
+      expect(apiMocks.streamMessage).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['/tmp/mon-agent', '/tmp/mon-agent-bis/essai.txt'],
+      ['/tmp/mon-agent', '« /tmp/Mes devis/essai.txt »'],
+      ['C:/Dossier', 'D:/Dossier/essai.txt'],
+    ])('refuse la cible extérieure au dossier %s, chemin %s', async (path, cible) => {
+      apiMocks.getLLMConfig.mockResolvedValue(modele);
+      apiMocks.getWorkingDirectory.mockResolvedValue({ path, exists: true });
+      apiMocks.streamMessage.mockImplementationOnce(async function* () {
+        yield { type: 'text', content: 'Aucun fichier créé ni modifié.' };
+        yield { type: 'done' };
+      });
+      render(<ChatInput />);
+      const saisie = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+      fireEvent.change(saisie, { target: { value: 'Enregistre dans le fichier ' + cible + '.' } });
+      fireEvent.keyDown(saisie, { key: 'Enter' });
+      await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ locale_seulement: true }), expect.any(AbortSignal),
+      ));
+      expect(screen.queryByTestId('chat-cloud-consent')).toBeNull();
+    });
+
+    it('ne vide pas une saisie remplacée pendant la vérification du dossier', async () => {
+      apiMocks.getLLMConfig.mockResolvedValue(modele);
+      let repondre!: () => void;
+      apiMocks.getWorkingDirectory.mockReturnValueOnce(new Promise((resolve) => {
+        repondre = () => resolve({ path: '/tmp/mon-agent', exists: true });
+      }));
+      render(<ChatInput />);
+      const saisie = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+      fireEvent.change(saisie, { target: { value: message } });
+      fireEvent.keyDown(saisie, { key: 'Enter' });
+      fireEvent.change(saisie, { target: { value: 'Autre demande' } });
+      await act(async () => repondre());
+      expect(saisie).toHaveValue('Autre demande');
+      expect(apiMocks.streamMessage).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('chat-cloud-consent')).toBeNull();
+    });
   });
 
   it('répond localement au briefing récurrent puis demande l’accord pour le premier envoi réel', async () => {
