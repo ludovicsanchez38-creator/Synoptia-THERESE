@@ -59,10 +59,17 @@ JOURS_FERIES_VIDES = """| Tâche | Durée (jours ouvrés) | Début | Fin |
 | Restitution | 1 | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 3; []) | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 4; []) |"""
 
 
+FIN_SUR_DUREE = """| Phase | Début | Durée (jours ouvrés) | Fin (WORKDAY) |
+| --- | --- | --- | --- |
+| Cadrage | 14/12/2026 | 2 | =WORKDAY(B4,C4) |
+| Audit | =WORKDAY(D4,1) | 3 | =WORKDAY(B5,C5) |
+| Restitution | =WORKDAY(D5,1) | 1 | =WORKDAY(B6,C6) |"""
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("proposition", [
-    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES,
-], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets"])
+    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES, FIN_SUR_DUREE,
+], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets", "sur-duree"])
 async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch, proposition):
     cartes = []
     retours = []
@@ -266,4 +273,29 @@ def test_redemander_le_calcul_sans_liste_vide_de_jours_feries(formule):
 ])
 def test_conserver_les_calculs_et_les_crochets_dans_le_texte(formule):
     contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+@pytest.mark.parametrize(("titres", "ligne"), [
+    ("Début | Durée (jours ouvrés) | Fin (WORKDAY)", "14/12/2026 | 2 | =WORKDAY(A4,B4)"),
+    ("Jours ouvrés | Fin | Début", "1 | =SERIE.JOUR.OUVRE($C$2; $A2) | 2026-12-18"),
+    ("Fin | Date de début | Jours ouvrés", "**=workday(B4, C4)** | 16/12/2026 | 3"),
+])
+def test_fin_sur_duree_entiere_depuis_un_jour_ouvre(titres, ligne):
+    contenu = f"{titres}\n--- | --- | ---\n{ligne}"
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu})
+    assert refus and "WORKDAY" in refus and "durée moins un" in refus
+
+
+@pytest.mark.parametrize(("debut", "fin"), [
+    ("14/12/2026", "=WORKDAY(A4,B4-1)"),
+    ("14/12/2026", "=WORKDAY(A4,B4,F2:F8)"),
+    ("14/12/2026", "=WORKDAY(A4,B5)"),
+    ("14/12/2026", "=WORKDAY(A9,B9)"),
+    ("14/12/2026", "=WORKDAY(A4,D4)"),
+    ("12/12/2026", "=WORKDAY(A4,B4)"),
+    ("date à fixer", "=WORKDAY(A4,B4)"),
+])
+def test_fin_sur_duree_inconnue_ou_deja_inclusive(debut, fin):
+    contenu = f"Début | Jours ouvrés | Fin (WORKDAY)\n--- | --- | ---\n{debut} | 2 | {fin}"
     assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
