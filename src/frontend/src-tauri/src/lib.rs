@@ -597,11 +597,20 @@ fn ajuster_placement_restaure(
         return false;
     }
 
-    !moniteurs.is_empty()
-        && moniteurs.iter().all(|moniteur| {
-            let zone = moniteur.work_area();
-            etat.width > zone.size.width || etat.height > zone.size.height
-        })
+    if moniteurs.is_empty() || moniteurs.iter().any(|moniteur| {
+        let zone = moniteur.work_area();
+        etat.width <= zone.size.width && etat.height <= zone.size.height
+    }) {
+        return false;
+    }
+    let (Some(x), Some(y)) = (etat.x, etat.y) else {
+        return true;
+    };
+    let zones = moniteurs.iter().map(|moniteur| {
+        let zone = moniteur.work_area();
+        (zone.position.x, zone.position.y, zone.size.width, zone.size.height)
+    });
+    !placement_linux::couverte_par_les_ecrans((x, y), (etat.width, etat.height), zones)
 }
 
 /// Initialize Tauri plugins and setup
