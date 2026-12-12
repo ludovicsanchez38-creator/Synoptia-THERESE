@@ -3312,7 +3312,14 @@ def _phrase_du_connecteur_fichiers(
     d’un fichier lu reste distinct du reçu."""
     outil = nom_outil.split("__", 1)[-1]
     if not reussi:
-        if erreur and "allowed directories" in erreur.lower():
+        # La trace de démarrage jointe à un arrêt cite les dossiers autorisés,
+        # même si la demande portait bien sur l’un d’eux.
+        if erreur and erreur.startswith("Le serveur s'est arrêté avant de répondre"):
+            return (
+                "Le connecteur Fichiers s’est arrêté avant de répondre. "
+                "Vérifie le résultat dans le dossier, puis son état dans Connecteurs avant de réessayer."
+            )
+        if erreur and "outside allowed directories" in erreur.lower():
             return (f"Je n’ai pas accès à ce dossier : le connecteur Fichiers ne peut lire et écrire "
                     f"que dans {dossier}. {_AILLEURS_QUE_LE_CONNECTEUR}")
         return None

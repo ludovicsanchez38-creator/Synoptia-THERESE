@@ -352,3 +352,35 @@ async def test_lecture_du_connecteur_avant_bilan(client, monkeypatch, outil, par
     assert "écriture" in phrase and "joins" in phrase
     assert "enregistré" not in phrase
     assert f"\n````\n{texte}\n````" in phrase
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffixe", [
+    f"Effective allowed directories (from the command line): | {DOSSIER}",
+    f"Access denied - path outside allowed directories: ancien chemin not in {DOSSIER}",
+    "liaison interrompue",
+], ids=["demarrage", "ancien-refus", "arret-seul"])
+async def test_arret_du_connecteur_ne_demande_pas_d_elargir_son_acces(client, monkeypatch, suffixe):
+    erreur = f"Le serveur s'est arrêté avant de répondre (tools/call, code 1) : {suffixe}"
+    resultat = SimpleNamespace(success=False, error=erreur, result=None)
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__search_files",
+        {"path": SOUS_DOSSIER, "pattern": "**/*PROPULSER*"},
+    )
+    assert donnees["status"] == "refused"
+    phrase = donnees["result"]
+    assert "arrêté" in phrase and "Connecteurs" in phrase
+    assert "accès" not in phrase and "réglages" not in phrase
+    assert suffixe not in phrase and DOSSIER not in phrase
+
+
+@pytest.mark.asyncio
+async def test_lien_hors_perimetre_reste_un_refus_d_acces(client, monkeypatch):
+    resultat = SimpleNamespace(
+        success=False, error="Access denied - symlink target outside allowed directories: autre", result=None,
+    )
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__read_text_file", {"path": SOUS_DOSSIER},
+    )
+    assert donnees["status"] == "refused"
+    assert "pas accès" in donnees["result"] and DOSSIER in donnees["result"]
