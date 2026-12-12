@@ -1948,7 +1948,7 @@ def _echeance_de_classeur_a_30_jours(texte: str) -> bool:
     return bool(re.search(
         r"(?:^|[,.]|\bet)\s*échéance(?: de paiement)?\s+à\s+30\s+jours\b"
         r"(?!\s+(?:(?:à (?:partir|compter) d['’]|depuis\s+)aujourd['’]hui"
-        r"|à (?:partir|compter) du jour de (?:création|génération)))",
+        r"|à (?:partir|compter) (?:du jour de (?:création|génération)|de (?:la date du jour|ce jour)\b)))",
         texte, re.IGNORECASE,
     ))
 
@@ -4222,13 +4222,19 @@ async def _do_stream_response(
                 "Pour rédiger à partir du contenu, demande de joindre le fichier à une nouvelle demande."
             )
         for nom, dossier_lu in lectures_fichiers.items():
+            if not accord_documents:
+                context.system_prompt += (
+                    f"\n- **{nom}** : le dossier du connecteur reste sur l’appareil "
+                    "tant que l’accord pour les documents manque."
+                )
+                continue
             context.system_prompt += (
                 f"\n- **{nom}** : consulte le dossier du connecteur Fichiers sans carte. "
                 f"Le dossier configuré est {json.dumps(dossier_lu, ensure_ascii=False)}. "
                 "Si l’utilisateur demande d’écrire dans ce dossier ou un de ses sous-dossiers, "
                 "prépare l’écriture avec le chemin absolu de destination. L’écriture demande sa propre confirmation."
             )
-        if repertoire_ouvert:
+        if repertoire_ouvert and accord_documents:
             service_mcp = get_mcp_service()
             dossier_connecteur = next(
                 (d for nom in tool_names if "__" in nom
@@ -4450,7 +4456,17 @@ async def _do_stream_response(
 
                 # Check if we have tool calls to execute
                 if tool_calls_collected and event.stop_reason in ("tool_calls", "tool_use"):
-                    # Execute tools and continue
+                    # La suite de l’outil a besoin des références, pas des notes entières.
+                    # Le préfixe signé d’Anthropic doit rester inchangé dans le tour.
+                    if dossier and dossier.config.provider not in (LLMProvider.OLLAMA, LLMProvider.ANTHROPIC):
+                        from app.services.prompt_security import get_prompt_security
+
+                        securite = get_prompt_security()
+                        for piece in dossier.sources:
+                            reference = securite.sanitize_for_context(
+                                f"Fichier : {piece.fichier.chemin}", source="fichier",
+                            )
+                            context.system_prompt = (context.system_prompt or "").replace(piece.bloc, reference)
                     # 0.91 : le premier texte après chaque outil reçoit un séparateur.
                     reprise_apres_outil = True
                     async for continued_event in _execute_tools_and_continue(
@@ -4668,7 +4684,14 @@ async def _do_stream_response(
 
         tableur_a_confirmer = _markdown_de_tableur(contenu_modele)
         complement = ""
-        if not tableur_a_confirmer and extract_python_code(contenu_modele):
+        script_seul = not tableur_a_confirmer and extract_python_code(contenu_modele)
+        if script_seul and dossier is not None:
+            # La reprise transmettrait les mêmes fichiers une deuxième fois.
+            complement = (
+                "Aucun classeur n’a été créé. Pour réessayer, relance « Analyser le dossier du projet » "
+                "et précise les colonnes attendues."
+            )
+        elif script_seul:
             reponse_repli = ""
             avis_repli: list[str] = []
             try:
@@ -4689,6 +4712,14 @@ async def _do_stream_response(
                     "Précise les colonnes et les données attendues, puis relance la demande."
                 )
                 complement = f"Aucun classeur n’a été créé. {demande_precisions}"
+        if tableur_a_confirmer and dossier_projet.refus_de_citation(
+            tableur_a_confirmer, getattr(context, "references_dossier", ()),
+        ):
+            tableur_a_confirmer = ""
+            complement = (
+                "Aucun classeur n’a été créé. Une source citée ne correspond à aucune note du dossier. "
+                "Vérifie les chemins des sources avant de relancer l’analyse."
+            )
         if tableur_a_confirmer:
             complement = (complement + "\n\n" if complement else "") + "Confirme la création du classeur Excel."
         if complement:
@@ -4945,7 +4976,10 @@ async def _do_stream_response(
             arguments["_echeance_30_jours"] = True
         from app.services.skills.apercu_classeur import poser_apercu_du_classeur
 
-        poser_apercu_du_classeur(arguments, demande=detection_source)
+        poser_apercu_du_classeur(
+            arguments, demande=detection_source,
+            premiere_demande=context.premier_tour_conversation and not tool_outcomes,
+        )
         confirmation_id = register_pending("generate_document", arguments, conversation_id)
         confirmation_tableur = StreamChunk(
             type="confirmation_required", conversation_id=conversation_id, tool_name="generate_document",
@@ -5730,6 +5764,7 @@ async def _executer_outils_et_continuer(
     # Les appels déjà décodés peuvent ne pas porter l’indicateur du transport.
     valides = []
     tool_results: list[ToolResult] = []
+    reponse_dossier = ""
     exec_records: list[tuple[str, str, bool]] = []
     for tc in tool_calls:
         if getattr(tc, "arguments_invalides", False):
@@ -5856,9 +5891,17 @@ async def _executer_outils_et_continuer(
                 continue
 
         if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, tc.name)) is not None:
+            from app.services.memory_card_context import documents_autorises
+
+            # L’outil peut être appelé après le premier message. Relire l’accord
+            # avant de rendre un chemin local à la destination de cette réponse.
+            autorise = documents_autorises(context.config_effective or llm_service.config, None)
+            reponse_dossier = (
+                f"Dossier autorisé par le connecteur Fichiers : {dossier_lu}."
+                if autorise else "L’accord pour les documents manque. Le dossier reste sur l’appareil."
+            )
             tool_results.append(ToolResult(
-                tool_call_id=tc.id, result=f"Dossier autorisé par le connecteur Fichiers : {dossier_lu}.",
-                is_error=False,
+                tool_call_id=tc.id, result=reponse_dossier, is_error=not autorise,
             ))
             continue
 
@@ -5947,7 +5990,6 @@ async def _executer_outils_et_continuer(
                 contenu = arguments_publics.get("content")
                 if context.config_dossier is not None or (
                     isinstance(chemin, str) and Path(chemin).suffix.lower() == ".md"
-                    and not Path(chemin).is_absolute()
                 ):
                     racine_page = page_projet[1]
                     try:
@@ -5955,6 +5997,10 @@ async def _executer_outils_et_continuer(
                             raise ValueError
                         if len(contenu.encode("utf-8")) > dossier_projet.MAX_FICHIER:
                             raise ValueError
+                        # Une destination complète dans le projet reste une création.
+                        # Conserver le même contrôle au moment de la confirmation.
+                        if context.config_dossier is None and Path(chemin).is_absolute():
+                            chemin = str(Path(chemin).relative_to(racine_page.racine))
                         cible = await asyncio.to_thread(dossier_projet.cible_de_page, racine_page, chemin)
                     except (OSError, RuntimeError, ValueError):
                         refus_page = "Choisis le chemin relatif d’une nouvelle page Markdown dans un dossier existant du projet."
@@ -6700,6 +6746,14 @@ async def _executer_outils_et_continuer(
                 texte_en_attente = ""
             if usage_totals is not None:
                 _noter_usage_d_appel(usage_totals, event)
+
+            if (reponse_dossier and len(tool_results) == 1 and not new_tool_calls
+                    and event.stop_reason in _FIN_TEXTE_COMPLETE and not continued_content.strip()
+                    and not annulation_observee()):
+                # L’outil local connaît la réponse. Ne pas solliciter le modèle une deuxième fois.
+                continued_content = reponse_dossier
+                data = StreamChunk(type="text", content=reponse_dossier, conversation_id=conversation_id)
+                yield f"data: {json.dumps(data.model_dump())}\n\n"
 
             # La lecture d'une fiche n'est pas la carte de rappel annoncée.
             # Une éventuelle carte de devis reste intacte si la reprise échoue.

@@ -44,11 +44,12 @@ async def noms_recents(session: AsyncSession, modele: Path) -> list[str]:
             cle = libelle.casefold()
             if not libelle or "<|" in libelle or cle in deja_vus:
                 continue
-            if compter(" " + ", ".join([*noms, libelle])) > JETONS_MAX_NOMS:
+            taille = compter(" " + ", ".join([*noms, libelle]))
+            if taille > JETONS_MAX_NOMS:
                 continue
             noms.append(libelle)
             deja_vus.add(cle)
-            if len(noms) == NOMBRE_MAX_NOMS:
+            if len(noms) == NOMBRE_MAX_NOMS or taille == JETONS_MAX_NOMS:
                 break
     finally:
         await lignes.close()

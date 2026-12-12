@@ -1152,12 +1152,31 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         effective_config = retenue if isinstance(retenue, LLMConfig) else self.config
         from app.services.consentements import verifier_envoi_llm
         verifier_envoi_llm(effective_config, context)
-        if isinstance(getattr(context, "memory_request", None), dict):
+        dossier_distant = (
+            isinstance(getattr(context, "config_dossier", None), LLMConfig)
+            and effective_config.provider != LLMProvider.OLLAMA
+        )
+        avec_fiches = isinstance(getattr(context, "memory_request", None), dict)
+        if dossier_distant or avec_fiches:
             suite = {
                 'assistant': assistant_content, 'calls': tool_calls, 'results': tool_results,
                 'prior_turns': prior_turns, 'assistant_content_brut': assistant_content_brut,
             }
-            if effective_config.provider == LLMProvider.ANTHROPIC:
+            if dossier_distant and not avec_fiches:
+                # La carte a pu ajouter un document entier au dossier déjà validé.
+                # Garder la proposition dans le fil, sans envoyer une suite trop longue.
+                from app.services.memory_card_context import compter_payload
+
+                if compter_payload(context, effective_config, tools, suite) > (
+                    effective_config.context_window - effective_config.max_tokens
+                ):
+                    yield StreamEvent(type="text", content=(
+                        "La suite de la réponse dépasserait la capacité du modèle. "
+                        "Pour poursuivre, reprends l’analyse avec moins de fichiers."
+                    ))
+                    yield StreamEvent(type="done", stop_reason="end_turn")
+                    return
+            elif effective_config.provider == LLMProvider.ANTHROPIC:
                 # Les signatures thinking des modèles récents sont liées au
                 # préfixe complet (système et messages compris). Relire les
                 # fiches ici réécrivait ce préfixe après memory_write : 400.

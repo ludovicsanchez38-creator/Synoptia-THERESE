@@ -247,6 +247,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     pose.ligne for pose in lignes_posees
                     if pose.table == 0 and pose.genre in ("entete", "donnee")
                 ]
+                # La synthèse reste visible quand un filtre masque les postes.
+                while len(lignes_du_tableau) > 1 and _ligne_de_total(ws, lignes_du_tableau[-1]):
+                    lignes_du_tableau.pop()
                 colonnes = len(groupe[0].get("headers") or ())
                 if colonnes and len(lignes_du_tableau) > 1:
                     ws.auto_filter.ref = f"A{lignes_du_tableau[0]}:{get_column_letter(colonnes)}{lignes_du_tableau[-1]}"
@@ -1000,7 +1003,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     if ws.cell(row=ligne, column=colonne).data_type == "f"
                 }
                 ailleurs = {
-                    ligne: [m for m in _CELLULE_SIMPLE.finditer(f) if int(m.group(2)) != ligne]
+                    # Masquer les chaînes sans déplacer les références à corriger.
+                    ligne: [m for m in _CELLULE_SIMPLE.finditer(_masquer_textes_excel(f))
+                            if int(m.group(2)) != ligne]
                     for ligne, f in formules.items()
                 }
                 isolees = [ligne for ligne, refs in ailleurs.items() if refs]
@@ -2466,6 +2471,11 @@ _PART_DU_TOTAL = re.compile(
 _PART_SUR_UNE_LIGNE = re.compile(rf"=(?P<numerateur>{_REF})/(?P<diviseur>\$?[A-Z]{{1,3}}\$?[1-9]\d{{0,6}})")
 
 # Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
+def _masquer_textes_excel(formule: str) -> str:
+    """Deux guillemets consécutifs dans un texte Excel représentent un guillemet."""
+    return re.sub(r'"[^"]*"', lambda texte: " " * len(texte[0]), formule)
+
+
 _CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")
 
 # Karim, vague 15. Le diviseur additionne les montants de la colonne du poste.
@@ -2829,8 +2839,15 @@ def _relation_de_colonne(
     if not all(_est_nombre(v) for v in cibles):
         return None
 
-    def tient(calcul: Any, *colonnes: list[Any], marge: float = 0.011) -> bool:
-        return all(abs(calcul(*xs) - c) <= marge for *xs, c in zip(*colonnes, cibles, strict=True))
+    def tient(calcul: Any, *colonnes: list[Any], marge: float | None = None) -> bool:
+        for *xs, cible_lue in zip(*colonnes, cibles, strict=True):
+            valeur = calcul(*xs)
+            if marge is not None:
+                if abs(valeur - cible_lue) > marge:
+                    return False
+            elif round(valeur, 2) != round(cible_lue, 2):
+                return False
+        return True
 
     cles = sorted(nombres)
     for i, a in enumerate(cles):

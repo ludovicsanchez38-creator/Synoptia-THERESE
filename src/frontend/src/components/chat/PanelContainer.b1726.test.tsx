@@ -74,9 +74,18 @@ const rubriquesSkill = '## Quand l’utiliser\n- En préparation d’un marché 
   + '## Contrôles\n- Vérifier la cohérence entre les sources.';
 let numeroRubrique = 0;
 const validation = '```questions\n{"questions":[{"intitule":"Validez-vous ce skill tel quel ?","choix":["Oui","Non"]}]}\n```';
+const choixEnregistrement = '```questions\n{"questions":[{"intitule":"Sous quel format enregistrer le skill ?","choix":["Word","PDF","Ne pas enregistrer, le chat suffit"]}]}\n```';
 const rubriquesNumerotees = rubriquesSkill.replace(/^## (.+)$/gm, (_ligne, titre) => `**${++numeroRubrique}. ${titre}**`);
 
 it.each([
+  ['démonstration hors skill après les contrôles', rubriquesNumerotees + '\n**7. Séparation méthode / données**\n- Garder les données à part.',
+    "**Démonstration de la séparation (données de l'exemple, hors skill)**\n- Inès tiendra le stand.\n\n"
+    + 'Si vous validez, je génère le fichier du skill à l’étape suivante.\n\n' + choixEnregistrement],
+  ['démonstration hors méthode sans carte', methodeEnDeuxParties,
+    '## Démonstration (données de cet exemple, hors méthode)\n- Bouquets à 12 euros.'],
+  ['démonstration incluse dans les étapes', rubriquesSkill.replace('## Étapes', '## Étapes\n### Démonstration de la séparation\n- Comparer deux documents.'), ''],
+  ['format d’enregistrement du skill', rubriquesSkill, choixEnregistrement],
+  ['format de la pièce à produire', rubriquesSkill + '\n' + choixEnregistrement.replace('le skill', 'le tableau'), ''],
   ['carte finale de Jeanne', '**Skill : Synthèse**\n\n' + rubriquesSkill, 'Titre supposé : « Synthèse ».\n\n' + validation],
   ['carte finale sans titre suggéré', rubriquesSkill, validation],
   ['exemple de carte dans les étapes', rubriquesSkill.replace('## Étapes', '## Étapes\n' + validation), ''],

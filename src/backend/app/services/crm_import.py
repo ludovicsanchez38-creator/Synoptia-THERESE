@@ -680,6 +680,13 @@ class CRMImportService:
         }
 
         validation_errors = []
+        # _map_columns privilégie Notes sur tout le tableau, même à vide.
+        colonnes_notes = {_replier_entete(col) for col, champ in used_mapping.items() if champ == "notes"}
+        if {"notes", "remarques"} <= colonnes_notes:
+            validation_errors.append(ImportError(
+                row=0, column="notes",
+                message="La colonne Remarques sera ignorée. La colonne Notes a priorité, même si une case est vide.",
+            ))
         sample_rows = []
 
         bloquantes = []

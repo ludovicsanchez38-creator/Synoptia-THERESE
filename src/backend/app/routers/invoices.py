@@ -997,6 +997,17 @@ async def _verifier_la_facture_d_origine(
             status_code=409,
             detail="Le montant TTC de l’avoir dépasse le montant de la facture d’origine. Corrige ses lignes avant de l’émettre.",
         )
+    # Les deux voies d’émission ont déjà pris le verrou avant la lecture.
+    # Les autres brouillons ne réservent aucune part de la facture.
+    lies = await session.execute(select(Invoice).where(
+        Invoice.document_type == "avoir", Invoice.converted_from_id == origine_id,
+    ))
+    deja_emis = sum(piece.total_ttc for piece in lies.scalars() if _facture_emise(piece))
+    if _au_centime(deja_emis + total_ttc) > _au_centime(origine.total_ttc):
+        raise HTTPException(
+            status_code=409,
+            detail="Avec les avoirs déjà émis, le total dépasse le montant TTC de la facture d’origine. Corrige cet avoir avant de l’émettre.",
+        )
 
 
 @router.post("", response_model=InvoiceResponse, include_in_schema=False)
@@ -1213,6 +1224,22 @@ async def update_invoice(
                     + _conseil_pour_rectifier(invoice)
                 ),
             )
+
+    if invoice.document_type == "avoir" and (
+        request.contact_id is not None or "converted_from_id" in request.model_fields_set
+    ):
+        origine_id = (
+            request.converted_from_id
+            if "converted_from_id" in request.model_fields_set
+            else invoice.converted_from_id
+        )
+        if origine_id:
+            origine = await session.get(Invoice, origine_id)
+            if origine and origine.contact_id != (request.contact_id or invoice.contact_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail="La facture d’origine appartient à un autre client. Choisis une facture de ce client.",
+                )
 
     if request.contact_id is not None:
         # Vérifier que le nouveau contact existe
