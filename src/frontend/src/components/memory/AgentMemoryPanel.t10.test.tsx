@@ -41,3 +41,13 @@ it('n’affiche aucun bandeau sans fiche à confirmer', async () => {
   await screen.findByText(/Rien de noté pour le moment/);
   expect(screen.queryByRole('status', { name: /fiches à confirmer/ })).toBeNull();
 });
+
+it('désigne la seule fiche ancienne au singulier jusque sur le bouton', async () => {
+  vi.mocked(api.getMemoryCards).mockResolvedValue({ items: [ancienne], total: 1 });
+  render(<AgentMemoryPanel />);
+  const bandeau = await screen.findByRole('status', { name: /fiches à confirmer/ });
+  expect(bandeau).toHaveTextContent('1 fiche ancienne attend ta confirmation');
+  expect(bandeau).toHaveTextContent('Elle date d’avant la mise à jour et ne sert que si elle concerne ta demande.');
+  fireEvent.click(screen.getByRole('button', { name: 'L’afficher' }));
+  await waitFor(() => expect(screen.getByLabelText('Origine')).toHaveValue('inconnue'));
+});

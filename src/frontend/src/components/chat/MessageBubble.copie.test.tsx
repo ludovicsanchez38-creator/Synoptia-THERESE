@@ -34,7 +34,7 @@ it.each([
   expect(writeText).toHaveBeenNthCalledWith(2, attendu);
   expect(useStatusStore.getState().notifications).toHaveLength(1);
   expect(useStatusStore.getState().notifications[0].title).toBe('Document enregistré');
-  if (nom === 'Copier') expect(await screen.findByText('Copié')).toBeVisible();
+  if (nom === 'Copier') await waitFor(() => expect(screen.getByText('Copié')).toBeVisible());
 });
 
 it('ignore le refus tardif de la première tentative quand la seconde a réussi', async () => {
@@ -46,7 +46,7 @@ it('ignore le refus tardif de la première tentative quand la seconde a réussi'
   const bouton = screen.getByRole('button', { name: 'Copier' });
   fireEvent.click(bouton);
   fireEvent.click(bouton);
-  expect(await screen.findByText('Copié')).toBeVisible();
+  await waitFor(() => expect(screen.getByText('Copié')).toBeVisible());
   await act(async () => refuser(new Error('Refus tardif')));
   expect(screen.getByText('Copié')).toBeVisible();
   expect(useStatusStore.getState().notifications).toHaveLength(0);

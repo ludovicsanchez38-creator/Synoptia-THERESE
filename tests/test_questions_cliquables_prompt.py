@@ -168,3 +168,26 @@ def test_export_preserve_les_exemples_json_et_les_donnees_du_briefing():
         bilan + '\n' + code.replace('"Externe"]', '"Externe"}]'),
     ):
         assert questions_en_texte(contenu) == contenu
+
+
+def test_export_de_la_question_de_jeanne_suivie_d_un_objet_vide():
+    from app.services.questions_cliquables import questions_en_texte
+
+    question = {
+        'intitule': 'Qui utilisera le résultat ?',
+        'choix': ['Moi seule', 'Moi et mon équipe', 'Moi et des partenaires', 'Autre'],
+    }
+    prefixe = 'Je vous pose mes questions une par une.\n\n'
+
+    def bloc(questions, langue='questions'):
+        return prefixe + '```' + langue + '\n' + json.dumps({'questions': questions}) + '\n```'
+
+    assert questions_en_texte(bloc([question, {}])) == (
+        prefixe + '- Qui utilisera le résultat ? (Moi seule, Moi et mon équipe, Moi et des partenaires, Autre)'
+    )
+    for contenu in (
+        bloc([{}]), bloc([{}, question]), bloc([question, {}, question]), bloc([question, {}, {}]),
+        bloc([question, {'choix': ['Non']}]), bloc([question, []]), bloc([question, None]),
+        bloc([question, {}], 'json'), bloc([question] * 6 + [{}]),
+    ):
+        assert questions_en_texte(contenu) == contenu

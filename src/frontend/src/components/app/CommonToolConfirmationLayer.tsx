@@ -8,14 +8,16 @@ import {
   useToolConfirmationStore,
 } from '../../stores/toolConfirmationStore';
 import { useChatStore } from '../../stores/chatStore';
+import { useNavigationStore } from '../../stores/navigationStore';
 import { lireLesCartesEnAttente } from '../../services/api/cartesEnAttente';
 import { Z_LAYER } from '../../styles/z-layers';
 
 /**
  * Couche commune aux interfaces classique et 0.40.
  *
- * Une confirmation sensible ne doit jamais disparaître parce qu'un canevas,
- * un panneau guidé ou une autre interface remplace le contenu principal.
+ * La confirmation reste visible avec un canevas ou un volet. Une page qui
+ * remplace le fil doit rester utilisable. On y masque la pile sans démonter
+ * les cartes, pour retrouver les demandes intactes au retour dans le fil.
  *
  * B-248 : ce calque est en position fixe et au-dessus du contenu, ce qui
  * recouvrait la fin du message qu'il demande de valider. Le déplacer dans le
@@ -32,6 +34,10 @@ export function CommonToolConfirmationLayer() {
   const [hauteurMax, setHauteurMax] = useState<number | null>(null);
   const carteRef = useRef<HTMLDivElement>(null);
   const filActif = useChatStore((state) => state.currentConversationId);
+  const pageOuverte = useNavigationStore(({ activeView }) =>
+    activeView === 'agent_memory' || activeView === 'projects' || activeView === 'tasks'
+    || activeView === 'invoices' || activeView === 'documents',
+  );
 
   // 0.91 (lot cartes) : au retour dans un fil, ses cartes encore en attente.
   useEffect(() => {
@@ -40,7 +46,7 @@ export function CommonToolConfirmationLayer() {
 
   useEffect(() => {
     const carte = carteRef.current;
-    if (!carte || pending.length === 0) {
+    if (pageOuverte || !carte || pending.length === 0) {
       setHauteurCalque(0);
       return;
     }
@@ -53,7 +59,7 @@ export function CommonToolConfirmationLayer() {
     const observateur = new ResizeObserver(mesurer);
     observateur.observe(carte);
     return () => observateur.disconnect();
-  }, [pending, setHauteurCalque, hauteurMax]);
+  }, [pageOuverte, pending, setHauteurCalque, hauteurMax]);
 
   // B-1437 : fixée à 96 px du bas, la carte recouvrait de 14 à 27 px le
   // composeur, plus haut. Elle se pose 8 px au-dessus de son bord haut réel,
@@ -70,7 +76,7 @@ export function CommonToolConfirmationLayer() {
   // le composeur vivant ; sans composeur, repli à 96 px, et il guette le
   // retour d'un composeur.
   useEffect(() => {
-    if (pending.length === 0) return;
+    if (pageOuverte || pending.length === 0) return;
     let composeur: HTMLElement | null = null;
     let observateur: ResizeObserver | null = null;
     let guetteur: MutationObserver | null = null;
@@ -122,12 +128,13 @@ export function CommonToolConfirmationLayer() {
       observateur?.disconnect();
       guetteur?.disconnect();
     };
-  }, [pending, setAncreCalque]);
+  }, [pageOuverte, pending, setAncreCalque]);
 
   return (
     <div
       className={`pointer-events-none fixed ${colonne ? '' : 'inset-x-0'} bottom-24 ${Z_LAYER.CONFIRMATIONS} flex justify-center ${colonne ? '' : 'px-4'}`}
       style={{
+        display: pageOuverte ? 'none' : undefined,
         ...(basDuCalque === null ? {} : { bottom: `${basDuCalque}px` }),
         ...(colonne ? { left: `${colonne.gauche}px`, width: `${colonne.largeur}px` } : {}),
       }}

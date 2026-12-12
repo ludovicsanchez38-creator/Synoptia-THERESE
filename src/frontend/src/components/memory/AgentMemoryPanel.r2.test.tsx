@@ -34,6 +34,33 @@ it('montre les cinq branches, les quatre types et la fiche avec sa raison', asyn
   expect(screen.getByText('Corrigée par toi')).toBeVisible();
 });
 
+it('place le focus sur le titre du détail à chaque ouverture depuis la liste', async () => {
+  render(<AgentMemoryPanel />);
+  const ouvrir = await screen.findByRole('button', { name: fiche.title });
+  ouvrir.focus();
+  fireEvent.click(ouvrir);
+  const titre = await screen.findByRole('heading', { name: fiche.title });
+  expect(titre).toHaveFocus();
+  ouvrir.focus();
+  fireEvent.click(ouvrir);
+  expect(titre).toHaveFocus();
+  expect(api.getMemoryCard).toHaveBeenCalledTimes(1);
+});
+
+it('ne reprend pas le focus à la recherche si la fiche arrive après le départ de la liste', async () => {
+  let livrer!: (fiche: api.MemoryCard) => void;
+  vi.mocked(api.getMemoryCard).mockReturnValueOnce(new Promise(resolve => { livrer = resolve; }));
+  render(<AgentMemoryPanel />);
+  const ouvrir = await screen.findByRole('button', { name: fiche.title });
+  ouvrir.focus();
+  fireEvent.click(ouvrir);
+  const recherche = screen.getByLabelText('Rechercher');
+  recherche.focus();
+  livrer(fiche);
+  expect(await screen.findByRole('heading', { name: fiche.title })).toBeVisible();
+  expect(recherche).toHaveFocus();
+});
+
 it('corrige avec la version lue puis exige une confirmation pour effacer', async () => {
   render(<AgentMemoryPanel />);
   fireEvent.click(await screen.findByRole('button', { name: 'Acompte décidé' }));

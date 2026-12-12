@@ -78,6 +78,7 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
   if (!explicite && (contenu.indexOf('```') !== trouve.index + 1
     || !FIN_BILAN.test(contenu.slice(0, trouve.index).trimEnd()))) return null;
   let donnees: unknown;
+  let accoladeCorrigee = false;
   try {
     donnees = JSON.parse(trouve[1]);
   } catch {
@@ -86,6 +87,7 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
     if (corrige === trouve[1]) return null;
     try {
       donnees = JSON.parse(corrige);
+      accoladeCorrigee = true;
     } catch {
       return null;
     }
@@ -95,6 +97,13 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
     : (donnees && typeof donnees === 'object' ? (donnees as { questions?: unknown }).questions : null);
   if (!Array.isArray(liste) || liste.length > MAX_QUESTIONS) return null;
   if (!explicite && (!liste.length || Array.isArray(donnees) || Object.keys(donnees as object).length !== 1)) return null;
+  // j-parite-003 : Qwen ajoute parfois un objet vide après les questions.
+  // Une seule reprise, uniquement dans un bloc questions explicite.
+  const fin = liste.at(-1);
+  if (explicite && !accoladeCorrigee && liste.length > 1 && fin && typeof fin === 'object'
+    && !Array.isArray(fin) && Object.keys(fin).length === 0) {
+    liste.pop();
+  }
   const questions: QuestionTherese[] = [];
   for (const brute of liste) {
     const q = lireQuestion(brute);

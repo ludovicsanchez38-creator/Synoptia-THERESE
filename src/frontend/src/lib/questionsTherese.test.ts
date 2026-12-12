@@ -183,3 +183,34 @@ describe('Questions du briefing sous une balise json', () => {
     }
   });
 });
+
+describe('Question de Jeanne suivie d’un objet vide dans la réponse de Qwen', () => {
+  const question = {
+    intitule: 'Qui utilisera le résultat ?',
+    choix: ['Moi seule', 'Moi et mon équipe', 'Moi et des partenaires', 'Autre'],
+  };
+  const bloc = (questions: unknown[], langue = 'questions') =>
+    'Je vous pose mes questions une par une.\n\n```' + langue + '\n' + JSON.stringify({ questions }) + '\n```';
+
+  it('garde la carte de la question complète et ses quatre choix dans la copie', () => {
+    const contenu = bloc([question, {}]);
+    expect(extraireQuestions(contenu)).toEqual({
+      texte: 'Je vous pose mes questions une par une.',
+      questions: [{ ...question, multiple: false, libre: true }],
+    });
+    expect(questionsEnTexte(contenu)).toBe(
+      'Je vous pose mes questions une par une.\n\n- Qui utilisera le résultat ? (Moi seule, Moi et mon équipe, Moi et des partenaires, Autre)',
+    );
+  });
+
+  it('conserve les autres blocs invalides ou montrés comme exemples', () => {
+    for (const contenu of [
+      bloc([{}]), bloc([{}, question]), bloc([question, {}, question]), bloc([question, {}, {}]),
+      bloc([question, { choix: ['Non'] }]), bloc([question, []]), bloc([question, null]),
+      bloc([question, {}], 'json'), bloc([...Array(6).fill(question), {}]),
+    ]) {
+      expect(extraireQuestions(contenu)).toBeNull();
+      expect(questionsEnTexte(contenu)).toBe(contenu);
+    }
+  });
+});
