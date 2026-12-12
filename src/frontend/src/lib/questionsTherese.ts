@@ -97,6 +97,12 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
     : (donnees && typeof donnees === 'object' ? (donnees as { questions?: unknown }).questions : null);
   if (!Array.isArray(liste) || liste.length > MAX_QUESTIONS) return null;
   if (!explicite && (!liste.length || Array.isArray(donnees) || Object.keys(donnees as object).length !== 1)) return null;
+  // j-tour-134 : Qwen a nommé tous les champs « intitue » chez Camille.
+  // N'accepter que cette variante homogène, sans autre correction ni perte.
+  const intituesSansL = explicite && !accoladeCorrigee && !Array.isArray(donnees)
+    && Object.keys(donnees as object).length === 1 && liste.length > 0
+    && liste.every(q => q && typeof q === 'object' && 'intitue' in q
+      && Object.keys(q).every(cle => cle === 'intitue' || cle === 'choix'));
   // j-parite-020 : dans la question unique d’Éric, Qwen écrit « intitute ».
   // Accepter cette seule faute si chaque choix peut être conservé.
   const unique = liste[0];
@@ -113,8 +119,13 @@ export function extraireQuestions(contenu: string): QuestionsExtraites | null {
   }
   const questions: QuestionTherese[] = [];
   for (const brute of liste) {
-    const q = lireQuestion(brute);
+    const q = lireQuestion(intituesSansL ? { intitule: brute.intitue, choix: brute.choix } : brute);
     if (!q) return null;
+    if (intituesSansL) {
+      // La question sur le sujet finit par « ? (contenu, objectif) ».
+      if (!/\?(?:\s*\([^()\n]+\))?$/.test(q.intitule)) return null;
+      if ('choix' in brute && (!q.choix.length || q.choix.length !== brute.choix.length)) return null;
+    }
     // Pour du JSON ordinaire ou un champ corrigé, ne perdre aucune donnée.
     if ((!explicite || champCorrige) && (Object.keys(brute).length !== 2 || !q.intitule.endsWith('?')
       || !q.choix.length || q.choix.length !== brute.choix.length)) return null;

@@ -153,3 +153,34 @@ it('présente les cinq choix d’Éric malgré la faute de Qwen dans le nom du c
   expect(ecouteur).toHaveBeenCalledTimes(1);
   expect((ecouteur.mock.calls[0][0] as CustomEvent<string>).detail).toBe('Word');
 });
+
+it('laisse Camille choisir le format et remplir les deux champs malgré « intitue » de Qwen', async () => {
+  const contenu = 'Il me manque quelques précisions.\n\n```questions\n' + JSON.stringify({
+    questions: [
+      { intitue: 'Quel format de fichier ?', choix: ['Word (DOCX)', 'PowerPoint (PPTX)', 'Excel (XLSX)'] },
+      { intitue: 'Quel est le sujet du document ? (contenu, objectif)' },
+      { intitue: 'Quel titre donner au document ?' },
+    ],
+  }) + '\n```';
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, ecouteur);
+  render(<MessageBubble message={messageAssistant(contenu)} />);
+  await waitFor(() => expect(screen.getByRole('group', { name: 'Questions de THÉRÈSE' })).toBeVisible());
+  expect(screen.queryByText(/"intitue"/)).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copier le message' })); });
+  expect(writeText).toHaveBeenCalledWith(
+    'Il me manque quelques précisions.\n\n- Quel format de fichier ? (Word (DOCX), PowerPoint (PPTX), Excel (XLSX))'
+    + '\n- Quel est le sujet du document ? (contenu, objectif)\n- Quel titre donner au document ?',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Word (DOCX)' }));
+  fireEvent.change(screen.getByRole('textbox', { name: /Quel est le sujet/ }), { target: { value: 'Le bilan' } });
+  fireEvent.change(screen.getByRole('textbox', { name: /Quel titre/ }), { target: { value: 'Budget' } });
+  expect(ecouteur).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer les réponses' }));
+  expect(ecouteur).toHaveBeenCalledTimes(1);
+  expect((ecouteur.mock.calls[0][0] as CustomEvent<string>).detail).toBe(
+    'Quel format de fichier ? Word (DOCX)\nQuel est le sujet du document ? (contenu, objectif) : Le bilan'
+    + '\nQuel titre donner au document ? Budget',
+  );
+});

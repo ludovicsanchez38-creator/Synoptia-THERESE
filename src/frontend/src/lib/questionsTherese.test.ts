@@ -229,3 +229,22 @@ it('limite la reprise de la faute de Qwen au bloc explicite avec une question co
     expect(questionsEnTexte(contenu)).toBe(contenu);
   }
 });
+
+it('reconnaît « intitue » dans un bloc homogène sans ignorer de données', () => {
+  const format = { intitue: 'Quel format ?', choix: ['Word', 'Excel'] };
+  const titre = { intitue: 'Quel titre ?' };
+  const bloc = (questions: unknown[], langue = 'questions', autres = {}) =>
+    '- Source [bilan.md]\n```' + langue + '\n' + JSON.stringify({ questions, ...autres }) + '\n```';
+  expect(questionsEnTexte(bloc([format, titre]))).toBe('- Source [bilan.md]\n\n- Quel format ? (Word, Excel)\n- Quel titre ?');
+  for (const contenu of [
+    bloc([format], 'json'), bloc([format, {}]), bloc([format, { intitule: 'Titre ?' }]),
+    bloc([format], 'questions', { commentaire: 'À conserver' }), bloc([{ ...format, autre: 'À conserver' }]),
+    bloc([{ ...format, choix: ['Word', 'Word'] }]), bloc([{ ...format, choix: 'Word' }]),
+    bloc([{ ...format, choix: [] }]), bloc([{ ...format, choix: ['Word', 2] }]),
+    bloc([{ intitue: 'Ceci est un exemple.' }]), bloc([{ intitue: 12 }]),
+    bloc([format]).replace('"Excel"]', '"Excel"}]'),
+  ]) {
+    expect(extraireQuestions(contenu)).toBeNull();
+    expect(questionsEnTexte(contenu)).toBe(contenu);
+  }
+});
