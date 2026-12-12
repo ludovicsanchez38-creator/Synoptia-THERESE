@@ -4958,7 +4958,10 @@ async def _do_stream_response(
             arguments["_echeance_30_jours"] = True
         from app.services.skills.apercu_classeur import poser_apercu_du_classeur
 
-        poser_apercu_du_classeur(arguments, demande=detection_source)
+        poser_apercu_du_classeur(
+            arguments, demande=detection_source,
+            premiere_demande=context.premier_tour_conversation and not tool_outcomes,
+        )
         confirmation_id = register_pending("generate_document", arguments, conversation_id)
         confirmation_tableur = StreamChunk(
             type="confirmation_required", conversation_id=conversation_id, tool_name="generate_document",
