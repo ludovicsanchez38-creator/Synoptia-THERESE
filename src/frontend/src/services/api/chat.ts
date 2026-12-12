@@ -78,6 +78,8 @@ export interface DetectedEntities {
 export interface StreamChunk {
   type: 'memory_consent_required' | 'memory_receipt' | 'notice' | 'text' | 'done' | 'error' | 'status' | 'tool_result' | 'entities_detected' | 'conversation_id' | 'sources' | 'decomposition' | 'searching' | 'search_done' | 'synthesizing' | 'skill_file' | 'skill_file_error' | 'confirmation_required' | 'client_action' | 'generation' | 'cancelled' | 'warning';
   content: string;
+  /** Avis de lenteur à retirer dès la réponse ou l'arrêt. */
+  temporaire?: boolean;
   conversation_id?: string;
   message_id?: string;
   retry_after_seconds?: number | null;

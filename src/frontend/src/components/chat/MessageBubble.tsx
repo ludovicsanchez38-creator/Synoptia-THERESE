@@ -255,6 +255,7 @@ export const MessageBubble = memo(function MessageBubble({
   onSaveAsCommand,
 }: MessageBubbleProps) {
   const isUser = message.role === 'user';
+  const avisAttente = message.isStreaming && !message.content.trim() ? message.avisAttente : undefined;
   const isImage = !!message.imageId;
   const coutReponse = message.usage?.cost_eur;
   const [downloading, setDownloading] = useState(false);
@@ -504,9 +505,10 @@ export const MessageBubble = memo(function MessageBubble({
         </div>
 
         {/* Tour 11 : avis système du tour, hors du contenu (jamais copiés ni exportés). */}
-        {!isUser && message.avis && message.avis.length > 0 && (
+        {!isUser && (avisAttente || (message.avis && message.avis.length > 0)) && (
           <div role="note" aria-label="Avis de THÉRÈSE" className="mb-2 space-y-1 rounded-sm border border-border/50 px-2 py-1 text-xs text-text-muted">
-            {message.avis.map((texte) => <p key={texte}>{texte}</p>)}
+            {message.avis?.map((texte) => <p key={texte}>{texte}</p>)}
+            {avisAttente && <p>{avisAttente}</p>}
           </div>
         )}
         {/* Markdown content - texte brut pendant le streaming pour éviter les sauts */}

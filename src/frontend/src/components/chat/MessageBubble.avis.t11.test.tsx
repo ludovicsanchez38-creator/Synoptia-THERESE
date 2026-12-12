@@ -26,3 +26,29 @@ it('relit les avis conservés à part au rechargement', () => {
   expect(message.content).toBe('Bonjour Paul,');
   expect(message.avis).toEqual([AVIS]);
 });
+
+it('montre l’attente jusqu’au premier texte et conserve les avis durables (j-lite-127)', () => {
+  const message = {
+    id: 'm1', role: 'assistant' as const, timestamp: new Date(), content: '', isStreaming: true,
+    avis: [AVIS], avisAttente: 'Le modèle local tarde à répondre.',
+  };
+  const { rerender } = render(<MessageBubble message={message} />);
+  expect(screen.getByRole('note')).toHaveTextContent(message.avisAttente);
+  rerender(<MessageBubble message={{ ...message, content: 'OK.' }} />);
+  expect(screen.getByRole('note')).not.toHaveTextContent(message.avisAttente);
+  expect(screen.getByRole('note')).toHaveTextContent(AVIS);
+  rerender(<MessageBubble message={{ ...message, content: 'OK.', isStreaming: false }} />);
+  expect(screen.getByRole('note')).not.toHaveTextContent(message.avisAttente);
+  expect(screen.getByRole('note')).toHaveTextContent(AVIS);
+});
+
+it('retire aussi l’attente quand le flux est arrêté avant le premier mot (j-lite-127)', () => {
+  const message = {
+    id: 'm2', role: 'assistant' as const, timestamp: new Date(), content: '', isStreaming: true,
+    avisAttente: 'Le modèle local tarde à répondre.',
+  };
+  const { rerender } = render(<MessageBubble message={message} />);
+  expect(screen.getByRole('note')).toHaveTextContent(message.avisAttente);
+  rerender(<MessageBubble message={{ ...message, isStreaming: false }} />);
+  expect(screen.queryByRole('note')).toBeNull();
+});

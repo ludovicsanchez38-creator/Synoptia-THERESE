@@ -74,6 +74,8 @@ export interface Message {
   webSources?: Array<{ title: string; url: string; snippet: string }>;
   /** Tour 11 : avis système du tour, affichés à part, jamais dans `content`. */
   avis?: string[];
+  /** Avis du flux en cours, distinct des avis conservés dans le fil. */
+  avisAttente?: string;
 }
 
 export interface Conversation {
