@@ -130,6 +130,30 @@ describe('Plan des longues conversations', () => {
     expect(screen.queryByRole('navigation', { name: 'Plan de la conversation' })).not.toBeInTheDocument();
   });
 
+  it.each([
+    { nom: 'garde la demande choisie quand on replie le plan', haut: 120, rappels: 1 },
+    { nom: 'respecte la lecture reprise ailleurs avant de replier le plan', haut: -240, rappels: 0 },
+  ])('$nom', async ({ haut, rappels }) => {
+    render(<MessageList />);
+    const { bouton, plan } = ouvrirPlan();
+    fireEvent.click(plan.getByRole('button', { name: /Bilan atelier 3/ }));
+
+    // La liste virtuelle vient de monter la demande après le saut.
+    const zone = screen.getByText('Réponse 12').parentElement!;
+    const bulle = document.createElement('div');
+    bulle.dataset.messageId = 'atelier-3';
+    zone.append(bulle);
+    zone.getBoundingClientRect = () => new DOMRect(0, 100, 400, 60);
+    bulle.getBoundingClientRect = () => new DOMRect(0, haut, 200, 30);
+
+    fireEvent.click(bouton);
+    await act(async () => {
+      await new Promise<void>((fin) => requestAnimationFrame(() => requestAnimationFrame(() => fin())));
+    });
+    expect(scrollToIndex).toHaveBeenCalledTimes(1 + rappels);
+    expect(scrollToIndex).toHaveBeenLastCalledWith({ index: 2, align: 'center', behavior: 'auto' });
+  });
+
   it('recalcule le saut après le chargement d’une page antérieure', async () => {
     useChatStore.setState({ conversations: [{ ...fil('atelier', 12), messageCount: 14 }] });
     const ancien = {

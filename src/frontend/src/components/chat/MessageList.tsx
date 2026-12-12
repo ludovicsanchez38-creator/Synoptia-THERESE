@@ -300,11 +300,47 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
     return () => observateur.disconnect();
   }, [zone]);
 
+  const demandeChoisie = useRef<string | null>(null);
+  const aRecentrer = useRef<string | null>(null);
+
+  function basculerPlan() {
+    // Mesurer avant que le fil reprenne toute la largeur. Si le lecteur
+    // a déjà quitté cette demande, ne pas le ramener à son ancien choix.
+    if (planOuvert && zone && demandeChoisie.current) {
+      const bulle = Array.from(zone.querySelectorAll<HTMLElement>('[data-message-id]'))
+        .find((element) => element.dataset.messageId === demandeChoisie.current);
+      if (bulle) {
+        const cadre = zone.getBoundingClientRect();
+        const position = bulle.getBoundingClientRect();
+        if (position.bottom > cadre.top && position.top < cadre.bottom) {
+          aRecentrer.current = demandeChoisie.current;
+        }
+      }
+    }
+    demandeChoisie.current = null;
+    setPlanOuvert(!planOuvert);
+  }
+
+  useLayoutEffect(() => {
+    const id = aRecentrer.current;
+    aRecentrer.current = null;
+    if (planOuvert || !id) return;
+    // Laisser Virtuoso remesurer les messages à leur nouvelle largeur.
+    let image = requestAnimationFrame(() => {
+      image = requestAnimationFrame(() => {
+        const index = fenêtreAffichée.current.findIndex((message) => message.id === id);
+        if (index >= 0) virtuosoRef.current?.scrollToIndex({ index, align: 'center', behavior: 'auto' });
+      });
+    });
+    return () => cancelAnimationFrame(image);
+  }, [planOuvert, currentConversationId]);
+
   function allerAuMessage(id: string) {
     // L'identifiant reste stable après un ajout en tête. Virtuoso attend un indice
     // dans les données courantes, indépendamment de firstItemIndex.
     const index = fenêtreAffichée.current.findIndex((message) => message.id === id);
     if (index < 0) return;
+    demandeChoisie.current = id;
     const liste = zone?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
     if (liste) garderLaHauteur(liste);
     virtuosoRef.current?.scrollToIndex({ index, align: 'center', behavior: 'auto' });
@@ -384,7 +420,7 @@ export function MessageList({ onPromptSelect, onSaveAsCommand, onGuidedPanelChan
             aria-label="Plan de la conversation"
             aria-expanded={planOuvert}
             aria-controls={idPlan}
-            onClick={() => setPlanOuvert((ouvert) => !ouvert)}
+            onClick={basculerPlan}
           >
             <List aria-hidden="true" className="h-4 w-4" />
             Plan
