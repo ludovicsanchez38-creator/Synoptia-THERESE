@@ -247,6 +247,9 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     pose.ligne for pose in lignes_posees
                     if pose.table == 0 and pose.genre in ("entete", "donnee")
                 ]
+                # La synthèse reste visible quand un filtre masque les postes.
+                while len(lignes_du_tableau) > 1 and _ligne_de_total(ws, lignes_du_tableau[-1]):
+                    lignes_du_tableau.pop()
                 colonnes = len(groupe[0].get("headers") or ())
                 if colonnes and len(lignes_du_tableau) > 1:
                     ws.auto_filter.ref = f"A{lignes_du_tableau[0]}:{get_column_letter(colonnes)}{lignes_du_tableau[-1]}"
