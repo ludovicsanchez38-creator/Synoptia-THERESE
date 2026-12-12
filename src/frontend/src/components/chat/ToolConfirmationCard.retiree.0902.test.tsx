@@ -64,6 +64,27 @@ describe('0.90.2 : une nouvelle demande retire les cartes plus anciennes', () =>
     expect(confirmTool).not.toHaveBeenCalled();
   });
 
+  it('présente les demandes en attente avant les avis de remplacement sans mélanger les actions', () => {
+    const { add } = useToolConfirmationStore.getState();
+    for (const [id, tour] of [['PROPULSER', 1], ['GENTIANE', 2], ['bilan.md', 3], ['notes.md', 3]] as const) {
+      add({ confirmation_id: id, conversationId: fil, tool_name: 'atelier__search_files',
+        arguments: { pattern: id }, tour });
+    }
+    render(<ToolConfirmationCard />);
+    const boutons = screen.getAllByRole('button');
+    expect(boutons.map(b => b.textContent)).toEqual([
+      'Confirmer', 'Annuler', 'Confirmer', 'Annuler', 'Fermer', 'Fermer',
+    ]);
+    const demandes = screen.getAllByTestId('tool-confirmation');
+    expect(demandes[0]).toHaveTextContent('bilan.md');
+    expect(demandes[1]).toHaveTextContent('notes.md');
+    expect(cartes()).toEqual([['PROPULSER', true], ['GENTIANE', true], ['bilan.md', false], ['notes.md', false]]);
+    fireEvent.click(boutons[4]);
+    expect(screen.getAllByRole('button', { name: 'Confirmer' })).toHaveLength(2);
+    expect(screen.getByTestId('tool-confirmation-retiree')).toHaveTextContent(CARTE_REMPLACEE);
+    expect(confirmTool).not.toHaveBeenCalled();
+  });
+
   it('deux cartes nées du même envoi restent toutes deux confirmables', () => {
     const { add } = useToolConfirmationStore.getState();
     add({ confirmation_id: 'contact', conversationId: fil, tool_name: 'create_contact', tour: 3,

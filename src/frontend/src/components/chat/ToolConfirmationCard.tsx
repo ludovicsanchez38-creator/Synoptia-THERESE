@@ -32,9 +32,15 @@ export function ToolConfirmationCard() {
   }, [pending]);
 
   if (pending.length === 0) return null;
+  // Les avis de remplacement restent consultables après les décisions.
+  // Garder dans chaque groupe l’ordre des demandes, y compris au clavier.
+  const cartes = [
+    ...pending.filter(carte => !carte.retiree),
+    ...pending.filter(carte => carte.retiree),
+  ];
   return (
     <div className="space-y-2 px-4 py-2">
-      {pending.map((confirmation) => (
+      {cartes.map((confirmation) => (
         <ConfirmationItem
           key={confirmation.confirmation_id}
           confirmation={confirmation}
