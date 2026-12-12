@@ -108,6 +108,7 @@ export const EXPLICATION_FICHE_APRES_CARTE =
   'Ta demande est bien partie : sa carte t’attend dans la conversation. Seule la fiche que THÉRÈSE voulait garder dans ta mémoire n’est pas enregistrée, faute de ton accord. « Autoriser » donne ton accord pour la suite, sans renvoyer ta demande ; « Annuler » ne change rien à ta demande.';
 
 interface PendingCloudConsent {
+  erreurEnregistrement?: string;
   /** Le modèle doit rester le même pendant l’accord, y compris pour un dossier sans mémoire. */
   memoryOrigin?: string;
   /** 0.91 (Bruno) : ce que devient la demande en attente de l’accord. */
@@ -1345,11 +1346,19 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       setPendingCloudConsent(null);
       return;
     }
-    grantCloudConsent(
-      pendingCloudConsent.purpose,
-      pendingCloudConsent.provider,
-      pendingCloudConsent.dataCategories,
-    );
+    try {
+      grantCloudConsent(
+        pendingCloudConsent.purpose,
+        pendingCloudConsent.provider,
+        pendingCloudConsent.dataCategories,
+      );
+    } catch {
+      setPendingCloudConsent({
+        ...pendingCloudConsent,
+        erreurEnregistrement: 'Impossible d’enregistrer ton accord sur cet appareil. Réessaie ou choisis « Annuler ».',
+      });
+      return;
+    }
     cloudConsentGrantedRef.current =
       `${pendingCloudConsent.purpose}:${pendingCloudConsent.provider}`;
     const { action, dossier } = pendingCloudConsent;
@@ -1957,6 +1966,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           title={`${pendingCloudConsent.memoryOrigin && !pendingCloudConsent.dossier ? 'Autoriser l’envoi de tes fiches mémoire' : pendingCloudConsent.purpose === 'documents' ? 'Autoriser le premier envoi de documents' : pendingCloudConsent.action === 'deep-research' ? 'Autoriser cette recherche approfondie' : 'Autoriser ce premier envoi'} à ${pendingCloudConsent.providerLabel} ?`}
           dataCategories={pendingCloudConsent.dataCategories}
           explication={pendingCloudConsent.explication}
+          erreur={pendingCloudConsent.erreurEnregistrement}
           libelleConfirmer={pendingCloudConsent.action === 'accord-seul' ? 'Autoriser' : undefined}
           onCancel={annulerCloudConsent}
           onConfirm={confirmCloudConsent}

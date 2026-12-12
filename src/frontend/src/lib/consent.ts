@@ -78,8 +78,7 @@ export function grantCloudConsent(
   const store = loadStore();
   const grant: CloudGrant = { purpose, provider, timestamp, dataCategories, textVersion: '3' };
   store.grants[grantKey(purpose, provider)] = grant;
-  saveStore(store);
-  queueConsentDecision(purpose, provider, true, dataCategories, timestamp);
+  queueConsentDecision(purpose, provider, true, dataCategories, timestamp, () => saveStore(store));
   return grant;
 }
 

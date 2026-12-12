@@ -402,6 +402,28 @@ describe('ChatInput sans modèle', () => {
     expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
   });
 
+  it('garde la demande et permet de confirmer à nouveau si l’accord ne peut pas être enregistré', async () => {
+    apiMocks.getLLMConfig.mockResolvedValue({
+      provider: 'gemini', model: 'factice', available_models: ['factice'], available: true,
+    });
+    apiMocks.streamMessage.mockImplementation(async function* () { yield { type: 'done' }; });
+    render(<ChatInput />);
+    const saisie = await screen.findByPlaceholderText(PLACEHOLDER_COMPOSEUR);
+    fireEvent.change(saisie, { target: { value: 'Test technique : réponds juste OK.' } });
+    fireEvent.click(screen.getByTestId('chat-send-btn'));
+    const confirmer = await screen.findByRole('button', { name: 'Autoriser et envoyer' });
+    vi.mocked(localStorage.setItem).withImplementation(
+      () => { throw new DOMException('Stockage plein', 'QuotaExceededError'); },
+      () => { fireEvent.click(confirmer); },
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Impossible d’enregistrer ton accord');
+    expect(saisie).toHaveValue('Test technique : réponds juste OK.');
+    expect(apiMocks.streamMessage).not.toHaveBeenCalled();
+    fireEvent.click(confirmer);
+    await waitFor(() => expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('chat-cloud-consent')).toBeNull();
+  });
+
   it('demande le consentement au premier envoi cloud en nommant le fournisseur et les données', async () => {
     apiMocks.getLLMConfig.mockResolvedValue({
       provider: 'openai', model: 'gpt-test', available_models: ['gpt-test'], available: true,
