@@ -4706,20 +4706,29 @@ async def _do_stream_response(
         # Une proposition à relire ne justifie pas un nouvel appel pour écrire.
         # L’avis reste hors du texte que la personne peut garder comme méthode.
         apercu_methode = _APERCU_METHODE.search(detection_source)
+        avis_carte = ""
         if apercu_methode or dossier_projet.sans_modification(detection_source):
-            if _CARTE_DITE_PRESENTE.search(contenu_modele) and not en_attente_du_fil(conversation_id):
-                carte_absente = True
+            if _CARTE_DITE_PRESENTE.search(contenu_modele):
                 avis_carte = _AVIS_CARTE_ABSENTE + (
                     " Pour garder la méthode, choisir « Enregistrer comme commande » sous la réponse."
                     if apercu_methode else " Le texte reste dans le fil. Aucune écriture à confirmer."
                 )
-                avis_tour.append(avis_carte)
-                chunk = StreamChunk(type="notice", content=avis_carte, conversation_id=conversation_id)
-                yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+        elif dossier is not None and "generate_document" in noms_offerts:
+            # L’accord de lecture ne permet pas de renvoyer le dossier pour une relance.
+            if _VALIDATION_DU_FICHIER_ANNONCEE.search(contenu_modele):
+                avis_carte = _AVIS_CARTE_ABSENTE + (
+                    " Aucun fichier n’a été créé. Pour réessayer, relance « Analyser le dossier du projet » "
+                    "avec ta demande de fichier."
+                )
         elif tools and dossier is None and _annonce_sans_outil(contenu_modele):
             outils_relance = _outils_pour_relancer_l_annonce(
                 tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
             )
+        if avis_carte and not en_attente_du_fil(conversation_id):
+            carte_absente = True
+            avis_tour.append(avis_carte)
+            chunk = StreamChunk(type="notice", content=avis_carte, conversation_id=conversation_id)
+            yield f"data: {json.dumps(chunk.model_dump())}\n\n"
     if outils_relance:
         logger.info("Annonce de carte sans appel d'outil : une relance")
         consigne_sauvee = context.system_prompt
@@ -5171,6 +5180,11 @@ _CARTE_DITE_PRESENTE = re.compile(
     r"|de préparation est prête à (?:ta|votre) (?:validation|confirmation)"
     r"|est (?:toujours )?(?:affichée(?=[.,!:*]|$|\s+dans l['’]interface)|en attente))\b"
     r"|\b(?:validez?|confirmez?) la carte pour\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+_VALIDATION_DU_FICHIER_ANNONCEE = re.compile(
+    r"(?:^|[.?!:]\s+)\**(?:validez?|confirmez?) la carte affichée pour "
+    r"(?:générer|créer|enregistrer) (?:le|ce) (?:fichier|classeur|document)\b",
     re.IGNORECASE | re.MULTILINE,
 )
 _AVIS_CARTE_ABSENTE = "Aucune carte n’est en attente dans cette conversation."

@@ -1333,3 +1333,53 @@ async def test_analyser_ne_deplace_pas_la_page_hors_du_dossier_demande(
     appel.assert_not_awaited()
     assert not list(racine.rglob("stand-du-marche.md"))
     assert (racine / "bureau/rapport.txt").read_text(encoding="utf-8") == RAPPORT_BUREAU
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fin", [
+    "Rien n'est encore créé : validez la carte affichée pour générer le fichier.",
+    "Valide la carte affichée pour créer le fichier.",
+    "Si une carte est affichée, vérifie les dates avant de la valider.",
+])
+async def test_correction_classeur_sans_carte_apres_analyse(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, fin,
+):
+    from app.models.entities import Message
+    from app.routers import chat
+    from app.services.llm import get_llm_service
+    from app.services.providers.base import StreamEvent
+
+    demande_correction = (
+        "Pour l’électricité, personne n’est désigné pour demander à la mairie. Dans le classeur, "
+        "précise « à désigner » dans Qui, garde le nombre de couronnes parmi les informations "
+        "manquantes et refais le classeur avec filtres."
+    )
+    texte = 'Je reprends le classeur.\n{"name":"generate_document","arguments":{"format":"xlsx"}}\n' + fin
+    appels = []
+
+    async def flux(contexte, outils):
+        appels.append([outil["function"]["name"] for outil in outils or []])
+        yield StreamEvent(type="text", content=texte)
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=demande_correction, disable_tools=False,
+        dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert envoi.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in envoi.text.splitlines() if ligne.startswith("data: ")]
+    assert not [e for e in evenements if e["type"] in {"confirmation_required", "error", "skill_file"}]
+    assert len(appels) == 1 and "generate_document" in appels[0]
+    assert not list(racine.rglob("*.xlsx"))
+    assert not (await client.get(f"/api/chat/conversations/{conversation}/confirmations")).json()["confirmations"]
+    avis = [e["content"] for e in evenements if e["type"] == "notice" and "Aucune carte" in e["content"]]
+    if fin.startswith("Si "):
+        assert not avis
+        return
+    assert len(avis) == 1 and "relance" in avis[0].lower()
+    dernier = (await client.get(f"/api/chat/conversations/{conversation}/messages")).json()[-1]
+    assert dernier["content"] == texte
+    assert avis[0] in json.loads(dernier["extra_data"])["avis"]
+    assert "aucune carte" in chat._contenu_rejoue(Message(**dernier)).lower()
