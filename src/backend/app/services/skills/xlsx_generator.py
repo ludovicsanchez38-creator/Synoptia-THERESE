@@ -2039,12 +2039,32 @@ def _fin_ajoute_la_duree(debut: str, fin: str, colonnes: list[int], rang: int) -
     )
 
 
-def _duree_decalee(contenu: str) -> bool:
+def _workday_sur_entete(cellules: list[str], titres: list[str]) -> bool:
+    """Dans un tableau Markdown, la ligne 1 porte les titres, même après recalage."""
+    for cellule in cellules:
+        if "=" not in cellule:
+            continue
+        valeur, _ = _valeur_de_cellule(cellule)
+        if not isinstance(valeur, str) or not valeur.startswith("="):
+            continue
+        calcul = _formule_compacte(traduire_formule(valeur))
+        refs = re.fullmatch(r"=WORKDAY\(([A-Z]{1,3})1,([A-Z]{1,3})1(?:-1)?\)", calcul)
+        if refs:
+            debut, duree = (column_index_from_string(c) - 1 for c in refs.groups())
+            if (max(debut, duree) < len(titres) and titres[debut] == "début"
+                    and titres[duree] == "durée (jours ouvrés)"):
+                return True
+    return False
+
+
+def _erreur_de_planning(contenu: str) -> str | None:
+    titres: list[str] = []
     colonnes: list[int] = []
     rang = 1
     for ligne in contenu.splitlines():
         if "|" not in ligne or ligne.lstrip().startswith("#"):
             colonnes = []
+            titres = []
             continue
         cellules = cellules_markdown(ligne)
         if "=" not in ligne:
@@ -2062,17 +2082,19 @@ def _duree_decalee(contenu: str) -> bool:
                 colonnes = [titres.index(t) for t in requis] if all(titres.count(t) == 1 for t in requis) else []
             continue
         rang += 1
+        if rang == 2 and titres and _workday_sur_entete(cellules, titres):
+            return "WORKDAY vise l’en-tête. Utilise la première ligne de données pour le début et la durée"
         if not colonnes or len(cellules) <= max(colonnes):
             continue
         duree, debut, fin = (cellules[i] for i in colonnes)
         if not re.fullmatch(r"[1-9]\d{0,5}", duree):
             continue
-        if _fin_ajoute_la_duree(debut, fin, colonnes, rang):
-            return True
         premiere, derniere = _borne_ouvree(debut), _borne_ouvree(fin)
-        if premiere and derniere and premiere[0] == derniere[0] and derniere[1] - premiere[1] + 1 != int(duree):
-            return True
-    return False
+        if _fin_ajoute_la_duree(debut, fin, colonnes, rang) or (
+            premiere and derniere and premiere[0] == derniere[0] and derniere[1] - premiere[1] + 1 != int(duree)
+        ):
+            return "la durée en jours ouvrés ne correspond pas aux dates"
+    return None
 
 
 def correction_de_tableau(contenu: str) -> str | None:
@@ -2095,9 +2117,9 @@ def correction_de_tableau(contenu: str) -> str | None:
                         "au premier jour ouvré après la fin précédente si les phases se suivent"
                     )
                 return conseil
-    if "jours ouvrés" in contenu.casefold() and _duree_decalee(contenu):
+    if "jours ouvrés" in contenu.casefold() and (erreur := _erreur_de_planning(contenu)):
         return (
-            "la durée en jours ouvrés ne correspond pas aux dates. Compte le début comme premier jour. "
+            f"{erreur}. Compte le début comme premier jour. "
             "Pour la fin, utilise WORKDAY avec le début et la durée moins un jour. "
             "Enchaîne les phases avec WORKDAY(fin précédente, 1). N’ajoute que les jours fériés fournis"
         )

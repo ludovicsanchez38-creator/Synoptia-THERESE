@@ -73,10 +73,17 @@ DATE_DIVISEE = """| Tâche | Type | Durée (jours ouvrés) | Date de début | Da
 | Restitution | Activité principale | 1 | =WORKDAY(B4; 3;)+TODAY()+1 | =WORKDAY(B5; 1) |"""
 
 
+DEBUT_SUR_ENTETE = """| Date de début | Tâche | Durée (jours ouvrés) | Date de début calculée | Date de fin calculée |
+|---|---|---|---|---|
+| 14/12/2026 | Cadrage | 2 | =A1 | =WORKDAY(A1, C1) |
+| =WORKDAY(E1, 1) | Audit | 3 | =D2 | =WORKDAY(D2, C2) |
+| =WORKDAY(E2, 1) | Restitution | 1 | =D3 | =WORKDAY(D3, C3) |"""
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("proposition", [
-    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES, FIN_SUR_DUREE, DATE_DIVISEE,
-], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets", "sur-duree", "division"])
+    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES, FIN_SUR_DUREE, DATE_DIVISEE, DEBUT_SUR_ENTETE,
+], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets", "sur-duree", "division", "entete"])
 async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch, proposition):
     cartes = []
     retours = []
@@ -388,3 +395,19 @@ async def test_le_planning_seul_ne_propose_pas_de_creer_un_contact(client, monke
     assert cartes[-1]["arguments"]["format"] == "xlsx"
     assert ("create_contact" in recus) is contact
     assert "read_contact" in recus
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(A1, C1)",
+    "=SERIE.JOUR.OUVRE(A1;C1-1)",
+])
+def test_workday_ne_prend_pas_les_entetes_pour_une_date_et_une_duree(formule):
+    tableau = DEBUT_SUR_ENTETE.replace("=WORKDAY(A1, C1)", formule)
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": tableau})
+    assert refus and "en-tête" in refus and "WORKDAY" in refus and "durée moins un" in refus
+
+
+@pytest.mark.parametrize("formule", ["=WORKDAY(A2,C2-1)", "=WORKDAY(A4,C4-1)", "=WORKDAY(DATE(2026,12,14),1)"])
+def test_workday_accepte_des_references_de_donnees_ou_une_date_explicite(formule):
+    tableau = f"Début | Phase | Jours ouvrés | Fin\n--- | --- | --- | ---\n14/12/2026 | Audit | 2 | {formule}"
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": tableau}) is None
