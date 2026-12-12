@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { create } from 'zustand';
 import { createPortal } from 'react-dom';
 import { Mic, MicOff } from '../../lib/icones';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
@@ -11,6 +12,10 @@ import { cn } from '../../lib/utils';
 import { Button } from '../ui/Button';
 import { DialogShell } from '../ui/DialogShell';
 import { Spinner } from '../ui/Spinner';
+
+// Les boutons d’une même fenêtre partagent le micro, y compris au clavier.
+// Seule la prise le réserve. Les transcriptions peuvent se chevaucher.
+const useMicro = create<{ titulaire: symbol | null }>(() => ({ titulaire: null }));
 
 interface VoiceDictationButtonProps {
   onTranscript: (text: string) => void;
@@ -40,7 +45,7 @@ interface VoiceDictationButtonProps {
 export function VoiceDictationButton({
   onTranscript,
   onError,
-  disabled = false,
+  disabled: indisponible = false,
   className,
   testId = 'chat-voice-btn',
   localOnly = false,
@@ -79,10 +84,21 @@ export function VoiceDictationButton({
     onBusyChange?.(isRecording || isProcessing);
   }, [isRecording, isProcessing, onBusyChange]);
 
+  const [identifiant] = useState(() => Symbol());
+  const titulaire = useMicro((etat) => etat.titulaire);
+  const disabled = indisponible || (titulaire !== null && titulaire !== identifiant);
   const [ouverture, setOuverture] = useState(false);
+  const enPrise = ouverture || isRecording;
+  useLayoutEffect(() => {
+    if (!enPrise) return;
+    useMicro.setState({ titulaire: identifiant });
+    return () => {
+      if (useMicro.getState().titulaire === identifiant) useMicro.setState({ titulaire: null });
+    };
+  }, [enPrise, identifiant]);
   useEffect(() => {
-    onCaptureChange?.(ouverture || isRecording);
-  }, [ouverture, isRecording, onCaptureChange]);
+    onCaptureChange?.(enPrise);
+  }, [enPrise, onCaptureChange]);
 
   const [consentAsk, setConsentAsk] = useState(false);
 
@@ -94,7 +110,7 @@ export function VoiceDictationButton({
     commandeEnCours.current = commande;
     try {
       if (!isRecording) {
-        if (onCaptureChange) setOuverture(true);
+        setOuverture(true);
         if (commandePar === 'clavier') {
           setConsentAsk(false);
           const statut = await getVoiceLocalStatus(commande.signal);
@@ -121,10 +137,10 @@ export function VoiceDictationButton({
     } catch {
       if (!commande.signal.aborted) onError('La dictée est indisponible. Réessaie dans un instant.');
     } finally {
-      if (!isRecording && onCaptureChange) setOuverture(false);
+      if (!isRecording) setOuverture(false);
       if (commandeEnCours.current === commande) commandeEnCours.current = null;
     }
-  }, [disabled, isRecording, isProcessing, localOnly, onCaptureChange, onError, pluginReady, transcribe, toggleRecording]);
+  }, [disabled, isRecording, isProcessing, localOnly, onError, pluginReady, transcribe, toggleRecording]);
 
   useEffect(() => {
     if (!raccourciLocal) return;
