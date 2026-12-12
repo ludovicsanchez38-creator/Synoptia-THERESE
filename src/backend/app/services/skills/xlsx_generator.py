@@ -752,8 +752,11 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if (fin := re.fullmatch(r"=WORKDAY\([A-Z]{1,3}(\d{1,7}),[A-Z]{1,3}\1-1\)", _formule_compacte(cell.value)))
         ]
         intermediaire = len(fins) >= 2 and all(ligne == cible + 1 for ligne, cible in fins)
+        decalages: tuple[int, ...] = (2, 0, 1) if intermediaire else (2, 0)
+        if _echeances_et_total_une_ligne_trop_bas(formules):
+            decalages = (2, 0, -1)
         scores: dict[int, float] = {}
-        for decalage in ((2, 0, 1) if intermediaire else (2, 0)):
+        for decalage in decalages:
             score = 0.0
             for ws, cell in formules:
                 score += _score_des_references(
@@ -2743,6 +2746,42 @@ def _cellules_de_donnees(wb: Any, poses: list[_Pose]) -> set[tuple[str, int, int
             ):
                 donnees.add((pose.feuille, pose.ligne, colonne))
     return donnees
+
+
+def _echeances_et_total_une_ligne_trop_bas(formules: list[tuple[Any, Any]]) -> bool:
+    """Inventaire de Bruno, les échéances visent la ligne suivante et le total se lit lui-même."""
+    dates: list[int] = []
+    plages: list[tuple[Any, re.Match[str]]] = []
+    feuille = formules[0][0]
+    for ws, cellule in formules:
+        if ws is not feuille:
+            return False
+        formule = str(cellule.value).replace(" ", "").upper()
+        if date := re.fullmatch(r"=EDATE\(([A-Z]{1,3})(\d{1,7}),\d+\)", formule):
+            colonne = column_index_from_string(date[1])
+            if (int(date[2]) != cellule.row + 1 or colonne > ws.max_column
+                    or not _est_date(ws.cell(cellule.row, colonne).value)):
+                return False
+            dates.append(cellule.row)
+        elif plage := re.fullmatch(r"=(SUM|COUNTA|AVERAGE)\(([A-Z]{1,3})(\d{1,7}):\2(\d{1,7})\)", formule):
+            plages.append((cellule, plage))
+        else:
+            return False
+    if len(dates) < 2 or dates != list(range(dates[0], dates[-1] + 1)):
+        return False
+    total = dates[-1] + 1
+    if not _ligne_de_total(feuille, total):
+        return False
+    # Un indicateur déjà juste interdit de décaler toutes les formules.
+    somme_circulaire = False
+    for cellule, plage in plages:
+        if int(plage[3]) != dates[0] + 1 or int(plage[4]) != total:
+            return False
+        if cellule.row == total and plage[1] == "SUM" and plage[2] == cellule.column_letter:
+            if not all(_est_nombre(feuille.cell(i, cellule.column).value) for i in dates):
+                return False
+            somme_circulaire = True
+    return somme_circulaire
 
 
 def _score_des_references(

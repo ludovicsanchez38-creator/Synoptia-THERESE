@@ -69,3 +69,54 @@ async def test_une_duree_non_evaluable_ne_masque_pas_une_date_invalide(tmp_path)
     with pytest.raises(LivrableFaux, match=r"E4 .*donne #VALUE!"):
         await XlsxSkill(tmp_path).execute(SkillParams(title="Inventaire", content=contenu))
     assert not list(tmp_path.glob("*.xlsx"))
+
+
+INVENTAIRE_DECALE = """| Poste | Date d'achat | Prix d'achat (€) | Fin de garantie (24 mois) |
+|---|---|---|---|
+| Poste A | 01/12/2026 | 850 | =EDATE(B5,24) |
+| Poste B | 03/12/2026 | 960 | =EDATE(B6,24) |
+| Total du parc | | =SUM(C5:C6) | |"""
+
+INDICATEURS = """
+
+| Indicateur | Valeur |
+|---|---|
+| Nombre de postes | =COUNTA(A5:A6) |
+| Total | =SUM(C5:C6) |
+| Prix moyen | =AVERAGE(C5:C6) |"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suite", ["", INDICATEURS])
+async def test_dates_et_total_de_l_inventaire_se_recalent_ensemble(tmp_path, suite):
+    outil = XlsxSkill(tmp_path)
+    params = SkillParams(title="Inventaire", content=INVENTAIRE_DECALE + suite)
+    apercu = outil.construire_classeur(params)
+    fichier = (await outil.execute(params)).file_path
+    assert verifier_classeur(fichier) == []
+    livre = load_workbook(fichier)
+    try:
+        for ws in (apercu.active, livre.active):
+            assert [ws[f"D{i}"].value for i in (4, 5)] == ["=EDATE(B4,24)", "=EDATE(B5,24)"]
+            assert ws["C6"].value == "=SUM(C4:C5)"
+            if suite:
+                assert [ws[f"B{i}"].value for i in (9, 10, 11)] == [
+                    "=COUNTA(A4:A5)", "=SUM(C4:C5)", "=AVERAGE(C4:C5)",
+                ]
+    finally:
+        apercu.close()
+        livre.close()
+
+
+@pytest.mark.parametrize("contenu", [
+    INVENTAIRE_DECALE.replace("C5:C6", "C4:C5"),
+    INVENTAIRE_DECALE.replace("=EDATE(B6,24)", "=EDATE(B5,24)"),
+    INVENTAIRE_DECALE + INDICATEURS.replace("A5:A6", "A4:A5"),
+    INVENTAIRE_DECALE.replace("01/12/2026", "À définir"),
+])
+def test_un_decalage_incertain_ne_deplace_pas_toute_la_feuille(tmp_path, contenu):
+    livre = XlsxSkill(tmp_path).construire_classeur(SkillParams(title="Inventaire", content=contenu))
+    try:
+        assert livre.active["D4"].value == "=EDATE(B5,24)"
+    finally:
+        livre.close()
