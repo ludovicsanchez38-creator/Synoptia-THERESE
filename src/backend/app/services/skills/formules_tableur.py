@@ -857,6 +857,12 @@ class _Evaluateur:
                 "LOWER": texte.lower(), "TRIM": " ".join(texte.split()),
             }[nom]
         if nom == "EDATE" and len(arguments) == 2:
+            # Même sans calculer la date finale, détecter les erreurs de
+            # la durée (division par zéro, référence circulaire…).
+            try:
+                self.evaluer(arguments[1], feuille)
+            except _NonEvaluable:
+                pass  # Une durée inconnue laisse le contrôle de la date possible.
             date = _scalaire(self.evaluer(arguments[0], feuille))
             if texte_incompatible_avec_une_date(date):
                 raise _ErreurExcel("#VALUE!")

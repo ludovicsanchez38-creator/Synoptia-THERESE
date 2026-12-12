@@ -1196,6 +1196,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
                     if not _ligne_de_total(ws, ligne)
                 ]
                 libelle = titres[colonne]
+                if libelle == "fin de garantie":
+                    _retablir_duree_de_garantie(ws, titres, cellules)
                 delai_dans_entete = bool(_ECHEANCE_30_JOURS.fullmatch(libelle))
                 delai_dans_demande = echeance_30_jours and libelle.replace("’", "'") in {
                     "échéance", "échéance de paiement", "date d'échéance",
@@ -2059,6 +2061,27 @@ def _entete_de_date(entete: Any) -> bool:
     if re.search(r"\bjours?\b|\bnombre\b|\bdur[ée]e\b|\bd[ée]lai\b", entete, re.IGNORECASE):
         return False
     return bool(_ENTETE_DE_DATE.search(entete))
+
+
+def _retablir_duree_de_garantie(ws: Any, titres: dict[int, str], cellules: list[Any]) -> None:
+    """Un prix divisé par zéro ne peut pas servir de durée de garantie."""
+    achats = [i for i, t in titres.items() if t.replace("’", "'") == "date d'achat"]
+    durees = [i for i, t in titres.items() if t == "garantie (mois)"]
+    if len(achats) != 1 or len(durees) != 1:
+        return
+    for cellule in cellules:
+        achat = ws.cell(cellule.row, achats[0])
+        duree = ws.cell(cellule.row, durees[0])
+        if not _est_date(achat.value) or not _est_nombre(duree.value):
+            continue
+        # La formule doit reprendre la bonne date et annoncer exactement
+        # les mois de cette ligne. Sinon le contrôle refuse le livrable.
+        formule = re.fullmatch(
+            rf"=EDATE\({achat.coordinate},[A-Z]{{1,3}}{cellule.row}/0\+([1-9]\d{{0,3}})\)",
+            _formule_compacte(cellule.value),
+        )
+        if formule and int(formule[1]) == duree.value:
+            cellule.value = f"=EDATE({achat.coordinate},{duree.coordinate})"
 
 
 def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:
