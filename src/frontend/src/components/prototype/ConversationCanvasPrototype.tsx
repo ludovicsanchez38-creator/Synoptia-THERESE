@@ -1483,6 +1483,9 @@ export function ConversationCanvasPrototype() {
     setComposerValue('');
   };
   const startConversation = () => {
+    // Le tiroir couvrant isole aussi les dialogues de la coque. Le fermer
+    // avant toute question, même si la navigation doit rester en attente.
+    if (drawerOpen) closeConversationDrawer();
     if (useChatStore.getState().isStreaming) {
       setNouvelleConversationEnAttente(true);
       return;
@@ -1490,7 +1493,6 @@ export function ConversationCanvasPrototype() {
     setNouvelleConversationEnAttente(false);
     if (blockStreamingNavigation(estCoteACote() ? horsDuVolet : undefined)) return;
     createConversation();
-    if (drawerOpen) closeConversationDrawer();
     openChat();
     // P-124 : le rail « Nouvelle conversation » et ⌘N placent le curseur
     // dans le champ de message, comme le choix d'une conversation (B-1370).
