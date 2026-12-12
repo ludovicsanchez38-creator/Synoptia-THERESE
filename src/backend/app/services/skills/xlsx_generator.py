@@ -24,6 +24,7 @@ from app.services.skills.facturation_tableur import retablir_missions
 from app.services.skills.formules_tableur import (
     ENTETES_LIBELLE_FACTURE,
     FORMAT_EUROS_CENTIMES,
+    correction_de_formule,
     decaler_lignes,
     formule_dangereuse,
     libelle_montant_facture,
@@ -1991,6 +1992,29 @@ def _titre_du_classeur(premier: dict[str, Any], titre_demande: str) -> str | Non
     return titre_demande.strip() or None
 
 
+def correction_de_tableau(contenu: str) -> str | None:
+    """Repérer avant la carte une formule que le contrôle du fichier refuserait."""
+    for ligne in contenu.splitlines():
+        if "|" not in ligne or "=" not in ligne or ligne.lstrip().startswith("#"):
+            continue
+        for cellule in cellules_markdown(ligne):
+            if "${" not in cellule and '"' not in cellule:
+                continue
+            valeur, _ = _valeur_de_cellule(cellule)
+            if not isinstance(valeur, str) or not valeur.startswith("="):
+                continue
+            conseil: str | None = correction_de_formule(valeur)
+            if conseil:
+                if re.search(r"\b(?:WORKDAY|SERIE\.JOUR\.OUVRE)(?:\.INTL)?\s*\(", valeur, re.IGNORECASE):
+                    conseil += (
+                        ". Pour WORKDAY, indique les jours fériés uniquement s’ils sont fournis. "
+                        "Calcule les fins depuis le début et la durée moins un jour, puis chaque début "
+                        "au premier jour ouvré après la fin précédente si les phases se suivent"
+                    )
+                return conseil
+    return None
+
+
 def _valeur_de_cellule(texte: str) -> tuple[Any, dict[str, Any]]:
     """Valeur et style d'une cellule Markdown.
 
@@ -2313,6 +2337,14 @@ _PART_SUR_UNE_LIGNE = re.compile(rf"=(?P<numerateur>{_REF})/(?P<diviseur>\$?[A-Z
 # Référence à une seule cellule, sans `$` ni nom d'onglet devant (« D2 »).
 _CELLULE_SIMPLE = re.compile(r"(?<![A-Za-z0-9_$!:.])([A-Z]{1,3})(\d+)(?![\d(:!])")
 
+# Karim, vague 15. Le diviseur additionne les montants de la colonne du poste.
+_PART_SUR_SOMME = re.compile(r"=(?P<col>[A-Z]{1,3})\d+/SUM\((?P=col)\d+:(?P=col)\d+\)")
+
+
+def _part_sur_somme(cellule: Any) -> bool:
+    return cellule.data_type == "f" and _PART_SUR_SOMME.fullmatch(_formule_compacte(cellule.value)) is not None
+
+
 _DIVISION = re.compile(
     rf"^=\s*(?:ROUND\(\s*)?\(?\s*{_REF}\s*\)?\s*/\s*\(?\s*{_REF}\s*\)?\s*(?:,\s*\d+\s*\))?\s*$",
     re.IGNORECASE,
@@ -2331,7 +2363,7 @@ def _libelle_de_taux(texte: Any) -> bool:
 
 def _fraction_ou_division(cell: Any) -> bool:
     if cell.data_type == "f":
-        return bool(_DIVISION.match(str(cell.value).replace(" ", "")))
+        return bool(_DIVISION.match(str(cell.value).replace(" ", ""))) or _part_sur_somme(cell)
     return _est_nombre(cell.value) and 0 <= cell.value <= 1
 
 
@@ -2376,7 +2408,9 @@ def _format_centiemes(cellules: list[Any]) -> str:
 
 
 def _format_pourcentage(cellules: list[Any]) -> str:
-    """« 5 % » pour 0,05 ; « 5,5 % » pour 0,055 ; une division : « 22,5 % »."""
+    """Conserver deux décimales pour les parts dont le diviseur est une somme."""
+    if any(_part_sur_somme(cell) for cell in cellules):
+        return "0.00 %"
     decimales = 1 if any(c.data_type == "f" for c in cellules) else 0
     for cell in cellules:
         if _est_nombre(cell.value):

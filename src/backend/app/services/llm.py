@@ -569,9 +569,16 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         prompt = prompt.replace("{current_date_example}", current_date_example)
         # Le petit modèle local confondait « qui suis-je ? » avec son identité,
         # même lorsque le profil complet était présent dans sa charge.
+        # Avec des consignes personnelles, ne pas imposer de formule d’adresse
+        # juste après les avoir transmises au modèle.
+        presentation = (
+            f"donne son nom « {profile.name} » en respectant dès le premier mot le registre demandé"
+            if therese_md_section
+            else f"réponds par défaut « Tu es {profile.name} » sauf demande contraire"
+        )
         identity_reminder = (
             f"\n\nL'utilisateur est {profile.name}. Si l'utilisateur demande « qui suis-je ? », "
-            f"réponds « Tu es {profile.name} », puis rappelle uniquement les faits de son profil. "
+            f"{presentation}, puis rappelle uniquement les faits de son profil. "
             "THÉRÈSE est le nom de l'assistante. Pour les règles numérotées de son profil, "
             "cite son contexte utilisateur ou ses consignes ; ne leur substitue pas une règle interne."
         )

@@ -203,6 +203,26 @@ def _code(formule: str) -> str:
     return "".join(texte for texte, est_code in _segments(formule) if est_code)
 
 
+_DATE_LOCALE_DANS_WORKDAY = re.compile(
+    r'\b(?:WORKDAY|SERIE\.JOUR\.OUVRE)(?:\.INTL)?\s*\(\s*"\s*\d{1,2}/\d{1,2}/\d{4}\s*"\s*[,;]',
+    re.IGNORECASE,
+)
+
+
+def correction_de_formule(formule: str) -> str | None:
+    """Même diagnostic avant l’accord et lors de la relecture du classeur."""
+    if "${" in formule and "${" in _code(formule):
+        return "remplace chaque variable par une valeur fournie ou une plage réelle"
+    # « 14/12/2026 » est du texte dont la conversion dépend du poste.
+    # Une vraie date de cellule ou DATE fonctionne quelle que soit la langue.
+    if '"' in formule and _DATE_LOCALE_DANS_WORKDAY.search(formule):
+        return (
+            "pour WORKDAY, remplace la date entre guillemets par une cellule de date ou DATE(année, mois, jour). "
+            "Garde la date de départ demandée pour la première étape"
+        )
+    return None
+
+
 def nom_anglais(nom: str) -> str | None:
     """Nom anglais d'une fonction française, None si le nom n'en est pas une."""
     cle = _sans_accent(nom).upper().replace("'", "")
@@ -903,6 +923,8 @@ def _erreurs_statiques(formule: str, noms_definis: set[str] | None = None) -> li
     if danger:
         erreurs.append(f"formule refusée ({danger})")
         return erreurs
+    if correction := correction_de_formule(formule):
+        return [correction]
     for nom in _noms_inconnus(formule, noms_definis or set()):
         erreurs.append(f"nom « {nom} » inconnu (#NOM?)")
     if ";" in re.sub(r"\{[^}]*\}", "", _code(formule)):

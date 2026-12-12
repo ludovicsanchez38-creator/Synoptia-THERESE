@@ -191,3 +191,38 @@ async def test_ne_pas_completer_des_parts_ambigues_ou_deja_renseignees(tmp_path:
     assert ws["C4"].value is None and ws["C6"].value is None
     if "25 %" in contenu:
         assert ws["C5"].value == 0.25
+
+
+# Karim, Qwen3.8-27B, vague 15. La somme des parts valait bien 1, affiché « 1 ».
+BUDGET_KARIM_QWEN = """| Poste de frais | Montant (€) | Part du total (%) |
+| --- | --- | --- |
+| Train | 95 | =B2/SUM($B$2:$B$4) |
+| Hôtel | 128 | =B3/SUM($B$2:$B$4) |
+| Repas | 42 | =B4/SUM($B$2:$B$4) |
+| Total | =SUM(B2:B4) | =SUM(C2:C4) |
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("plage", ["$B$2:$B$4", "B2:B4"])
+async def test_les_parts_sur_une_somme_restent_des_pourcentages(tmp_path: Path, plage: str):
+    ws = await _classeur(tmp_path, BUDGET_KARIM_QWEN.replace("$B$2:$B$4", plage))
+    attendue = "$B$4:$B$6" if "$" in plage else "B4:B6"
+    assert [ws[f"C{r}"].value for r in range(4, 7)] == [f"=B{r}/SUM({attendue})" for r in range(4, 7)]
+    assert ws["C7"].value == "=SUM(C4:C6)"
+    valeurs = valeurs_des_formules(ws.parent)
+    assert valeurs[ws.title, 7, 2] == 265
+    assert [valeurs[ws.title, r, 3] for r in range(4, 8)] == pytest.approx([95 / 265, 128 / 265, 42 / 265, 1])
+    assert [ws[f"C{r}"].number_format for r in range(4, 8)] == ["0.00 %"] * 4
+    assert "€" in ws["B4"].number_format
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contenu", [
+    BUDGET_KARIM_QWEN.replace("Part du total (%)", "Indice"),
+    BUDGET_KARIM_QWEN.replace("Part du total (%)", "Part en €"),
+    BUDGET_KARIM_QWEN.replace("=B3/SUM($B$2:$B$4)", "=B3/SUM($B$2:$B$4)*100"),
+])
+async def test_ne_pas_imposer_un_pourcentage_aux_colonnes_ambigues(tmp_path: Path, contenu: str):
+    ws = await _classeur(tmp_path, contenu)
+    assert all("%" not in ws[f"C{r}"].number_format for r in range(4, 8))

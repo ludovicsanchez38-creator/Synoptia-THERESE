@@ -49,6 +49,8 @@ class ContextWindow:
     memory_original_messages: list[Message] | None = None
     memory_used: list[str] | None = None
     memory_transmitted: list[str] | None = None
+    # Chemins déjà lus avec accord, uniquement pour le contrôle des citations de ce tour.
+    references_dossier: tuple[str, ...] = ()
 
     def estimate_tokens(self, text: str) -> int:
         """Rough token estimation (4 chars = 1 token for most languages)."""

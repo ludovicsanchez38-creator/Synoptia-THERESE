@@ -458,6 +458,11 @@ def refus_de_document(arguments: dict[str, Any]) -> str | None:
             "Garde les données demandées, sépare les colonnes par |, place une ligne | --- | --- | "
             "après l’en-tête et commence chaque formule par ="
         )
+    elif isinstance(fmt, str) and fmt.strip().lower() == "xlsx" and ("${" in contenu or '"' in contenu):
+        from app.services.skills.xlsx_generator import correction_de_tableau
+
+        if conseil := correction_de_tableau(contenu):
+            problemes.append("dans les formules Excel, " + conseil)
     parasites = sorted(repr(str(cle)) for cle in arguments
                        if not str(cle).startswith("_") and cle not in _CLES_DU_DOCUMENT)
     if parasites:
