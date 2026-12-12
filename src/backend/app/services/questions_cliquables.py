@@ -56,6 +56,7 @@ def questions_en_texte(contenu: str) -> str:
         or not _FIN_BILAN.search(contenu[:trouve.start()].rstrip())
     ):
         return contenu
+    accolade_corrigee = False
     try:
         donnees = json.loads(trouve.group(1))
     except ValueError:
@@ -66,6 +67,7 @@ def questions_en_texte(contenu: str) -> str:
             return contenu
         try:
             donnees = json.loads(corrige)
+            accolade_corrigee = True
         except ValueError:
             return contenu
     liste = donnees if isinstance(donnees, list) else (donnees.get("questions") if isinstance(donnees, dict) else None)
@@ -74,6 +76,9 @@ def questions_en_texte(contenu: str) -> str:
         return contenu
     if not explicite and (not liste or not isinstance(donnees, dict) or len(donnees) != 1):
         return contenu
+    # j-parite-003 : même reprise que la carte, sans cumuler deux corrections.
+    if explicite and not accolade_corrigee and len(liste) > 1 and liste[-1] == {}:
+        liste.pop()
     lignes = []
     for brute in liste:
         question = _lire_question(brute)

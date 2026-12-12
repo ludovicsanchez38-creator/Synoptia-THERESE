@@ -1,5 +1,5 @@
 /** 17 octies (0.91) : un bloc ```questions devient une carte ; sans bloc, rien ne change. */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useChatStore } from '../../stores/chatStore';
 import { EVENEMENT_REPONDRE_QUESTIONS } from '../../lib/questionsTherese';
@@ -110,4 +110,25 @@ it('ne confond pas la réponse de la carte et un autre message envoyé à sa pla
   expect(choix).toBeDisabled();
   expect(screen.queryByText('Réponses envoyées')).toBeNull();
   expect(screen.getByText(/La conversation a continué/)).toBeInTheDocument();
+});
+
+it('laisse Jeanne répondre à la question complète de Qwen malgré un objet vide à la fin', async () => {
+  const contenu = '```questions\n{"questions":[{"intitule":"Qui utilisera le résultat ?",'
+    + '"choix":["Moi seule","Moi et mon équipe","Moi et des partenaires","Autre"]},{}]}\n```';
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  window.addEventListener(EVENEMENT_REPONDRE_QUESTIONS, ecouteur);
+  render(<MessageBubble message={messageAssistant(contenu)} />);
+  await waitFor(() => expect(screen.getByText('Qui utilisera le résultat ?')).toBeVisible());
+  expect(screen.queryByText(/"intitule"/)).toBeNull();
+  for (const nom of ['Moi seule', 'Moi et mon équipe', 'Moi et des partenaires', 'Autre']) {
+    expect(screen.getByRole('button', { name: nom })).toBeEnabled();
+  }
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copier le message' })); });
+  expect(writeText).toHaveBeenCalledWith(
+    '- Qui utilisera le résultat ? (Moi seule, Moi et mon équipe, Moi et des partenaires, Autre)',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Moi et mon équipe' }));
+  expect(ecouteur).toHaveBeenCalledTimes(1);
+  expect((ecouteur.mock.calls[0][0] as CustomEvent<string>).detail).toBe('Moi et mon équipe');
 });
