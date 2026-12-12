@@ -514,3 +514,54 @@ async def test_le_modele_apprend_que_les_recherches_attendent_un_seul_accord(nom
     assert "".join(e["content"] for e in evenements if e["type"] == "text") == (
         "Confirme la carte pour lancer les recherches."
     )
+
+
+@pytest.mark.parametrize("arguments", [
+    {"query": "placeholder", "max_results": 0},
+    {"query": "horaires", "max_results": -1},
+    {"query": "horaires", "max_results": True},
+    {"query": "horaires", "max_results": "0"},
+    {"query": "  "},
+    {},
+])
+async def test_recherche_inutilisable_sans_carte_ni_envoi(monkeypatch, arguments):
+    from app.services import tool_confirmations
+
+    question = "Pose-moi des questions, une à la fois, pour écrire mes consignes personnelles"
+    modele = ModeleScenarise([[
+        StreamEvent(type="text", content="Quel ton souhaites-tu ?"),
+        StreamEvent(type="done", stop_reason="end_turn"),
+    ]])
+    recherche = _brancher(monkeypatch, modele)
+    contexte = ContextWindow(messages=[Message(role="user", content=question)])
+    appel = ToolCall(id="vide", name="web_search", arguments=arguments)
+    chunks = [c async for c in chat._execute_tools_and_continue(
+        modele, None, contexte, "", [appel], [_outil("web_search")], FIL, 3, session=MagicMock(),
+    )]
+    recherche.assert_not_awaited()
+    assert not [e for e in _evenements(chunks) if e["type"] == "confirmation_required"]
+    assert not tool_confirmations._pending
+    [retour] = modele.appels[0]["tool_results"]
+    assert retour.is_error and retour.tool_call_id == "vide"
+    assert "recherche" in retour.result.lower()
+    assert any(e.get("content") == "Quel ton souhaites-tu ?" for e in _evenements(chunks))
+
+
+async def test_recherche_inutilisable_ecartee_sans_perdre_la_recherche_a_confirmer(monkeypatch):
+    modele = ModeleScenarise([[StreamEvent(type="done", stop_reason="end_turn")]])
+    recherche = _brancher(monkeypatch, modele)
+    appels = [
+        ToolCall(id="vide", name="web_search", arguments={"query": "placeholder", "max_results": 0}),
+        ToolCall(id="utile", name="web_search", arguments={"query": "ateliers ouverts", "max_results": 1}),
+    ]
+    chunks = [c async for c in chat._execute_tools_and_continue(
+        modele, None, ContextWindow(messages=[Message(role="user", content="Cherche les ateliers ouverts.")]),
+        "", appels, [_outil("web_search")], FIL, 3, session=MagicMock(),
+    )]
+    recherche.assert_not_awaited()
+    [carte] = [e["confirmation"] for e in _evenements(chunks) if e["type"] == "confirmation_required"]
+    assert carte["arguments"]["query"] == "ateliers ouverts"
+    assert carte["arguments"]["max_results"] == 1
+    _, arguments, _ = pop_pending(carte["confirmation_id"], fil=FIL)
+    assert arguments["query"] == "ateliers ouverts"
+    assert "recherches" not in arguments

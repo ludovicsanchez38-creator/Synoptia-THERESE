@@ -5500,6 +5500,18 @@ async def _executer_outils_et_continuer(
             exec_records.append((tc.name, "outil non proposé pour ce tour", True))
             continue
 
+        if tc.name == "web_search":
+            requete_web = tc.arguments.get("query")
+            maximum = tc.arguments.get("max_results", 5)
+            if not isinstance(requete_web, str) or not requete_web.strip() or type(maximum) is not int or maximum < 1:
+                refus_recherche = (
+                    "Aucune recherche préparée pour cet appel. Il faut une requête non vide et un nombre "
+                    "entier positif de résultats. Si la demande ne nécessite pas le web, réponds directement."
+                )
+                tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_recherche, is_error=True))
+                exec_records.append((tc.name, refus_recherche, True))
+                continue
+
         if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, tc.name)) is not None:
             tool_results.append(ToolResult(
                 tool_call_id=tc.id, result=f"Dossier autorisé par le connecteur Fichiers : {dossier_lu}.",
