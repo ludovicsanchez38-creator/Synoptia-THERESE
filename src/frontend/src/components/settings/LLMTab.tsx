@@ -208,6 +208,7 @@ export function LLMTab({
     nom: currentProviderConfig?.name ?? selectedProvider,
     modele: availableModels.find((modele) => modele.id === selectedModel)?.name ?? selectedModel,
   } : undefined;
+  const accordAuPremierMessage = serviceConfigure && destination && !hasCloudConsent('llm', destination);
 
   /**
    * La ligne « quoi » de la carte Ollama : UNE chaîne, jamais une
@@ -281,7 +282,7 @@ export function LLMTab({
           idTitre="settings-ia-title"
           icone={<Cpu className="h-[18px] w-[18px]" />}
           titre="Service d’IA"
-          meta={serviceConfigure && destination && !hasCloudConsent('llm', destination)
+          meta={accordAuPremierMessage
             ? `Pour autoriser l’envoi de tes messages à ${serviceConfigure.nom}, ouvre une nouvelle conversation, saisis un message sans pièce jointe et appuie sur Entrée. Vérifie le destinataire avant de choisir « Autoriser et envoyer ».`
             : "Le modèle qui répond. En local, rien ne quitte ton ordinateur. En ligne, chaque fournisseur demande ton accord une fois."}
         />
@@ -325,6 +326,9 @@ export function LLMTab({
                   ))}
                 </span>
                 <span className="col-span-2 text-sm text-text-muted">
+                  {courant && accordAuPremierMessage && (
+                    <span className="block font-medium text-text">Accord demandé au premier message.</span>
+                  )}
                   {provider.id === 'ollama' ? quoiOllama() : provider.description}
                 </span>
               </button>
