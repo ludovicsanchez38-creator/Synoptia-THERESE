@@ -59,10 +59,31 @@ JOURS_FERIES_VIDES = """| Tâche | Durée (jours ouvrés) | Début | Fin |
 | Restitution | 1 | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 3; []) | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 4; []) |"""
 
 
+FIN_SUR_DUREE = """| Phase | Début | Durée (jours ouvrés) | Fin (WORKDAY) |
+| --- | --- | --- | --- |
+| Cadrage | 14/12/2026 | 2 | =WORKDAY(B4,C4) |
+| Audit | =WORKDAY(D4,1) | 3 | =WORKDAY(B5,C5) |
+| Restitution | =WORKDAY(D5,1) | 1 | =WORKDAY(B6,C6) |"""
+
+
+DATE_DIVISEE = """| Tâche | Type | Durée (jours ouvrés) | Date de début | Date de fin |
+|-------|------|---------------------|---------------|-------------|
+| Cadrage | Activité principale | 2 | 14/12/2026 | =WORKDAY(14/12/2026; 2) |
+| Audit | Activité principale | 3 | =WORKDAY(14/12/2026; 2;)+TODAY()+1 | =WORKDAY(B3; 3) |
+| Restitution | Activité principale | 1 | =WORKDAY(B4; 3;)+TODAY()+1 | =WORKDAY(B5; 1) |"""
+
+
+DEBUT_SUR_ENTETE = """| Date de début | Tâche | Durée (jours ouvrés) | Date de début calculée | Date de fin calculée |
+|---|---|---|---|---|
+| 14/12/2026 | Cadrage | 2 | =A1 | =WORKDAY(A1, C1) |
+| =WORKDAY(E1, 1) | Audit | 3 | =D2 | =WORKDAY(D2, C2) |
+| =WORKDAY(E2, 1) | Restitution | 1 | =D3 | =WORKDAY(D3, C3) |"""
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("proposition", [
-    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES,
-], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets"])
+    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES, FIN_SUR_DUREE, DATE_DIVISEE, DEBUT_SUR_ENTETE,
+], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets", "sur-duree", "division", "entete"])
 async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch, proposition):
     cartes = []
     retours = []
@@ -267,3 +288,126 @@ def test_redemander_le_calcul_sans_liste_vide_de_jours_feries(formule):
 def test_conserver_les_calculs_et_les_crochets_dans_le_texte(formule):
     contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
     assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+@pytest.mark.parametrize(("titres", "ligne"), [
+    ("Début | Durée (jours ouvrés) | Fin (WORKDAY)", "14/12/2026 | 2 | =WORKDAY(A4,B4)"),
+    ("Jours ouvrés | Fin | Début", "1 | =SERIE.JOUR.OUVRE($C$2; $A2) | 2026-12-18"),
+    ("Fin | Date de début | Jours ouvrés", "**=workday(B4, C4)** | 16/12/2026 | 3"),
+])
+def test_fin_sur_duree_entiere_depuis_un_jour_ouvre(titres, ligne):
+    contenu = f"{titres}\n--- | --- | ---\n{ligne}"
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu})
+    assert refus and "WORKDAY" in refus and "durée moins un" in refus
+
+
+@pytest.mark.parametrize(("debut", "fin"), [
+    ("14/12/2026", "=WORKDAY(A4,B4-1)"),
+    ("14/12/2026", "=WORKDAY(A4,B4,F2:F8)"),
+    ("14/12/2026", "=WORKDAY(A4,B5)"),
+    ("14/12/2026", "=WORKDAY(A9,B9)"),
+    ("14/12/2026", "=WORKDAY(A4,D4)"),
+    ("12/12/2026", "=WORKDAY(A4,B4)"),
+    ("date à fixer", "=WORKDAY(A4,B4)"),
+])
+def test_fin_sur_duree_inconnue_ou_deja_inclusive(debut, fin):
+    contenu = f"Début | Jours ouvrés | Fin (WORKDAY)\n--- | --- | ---\n{debut} | 2 | {fin}"
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(14/12/2026; 2)",
+    "=WORKDAY(WORKDAY( 1 / 2 / 2026 , 1), B2-1)",
+    "**=SERIE.JOUR.OUVRE(14/12/2026;B2-1)**",
+    '=IF(B2>0,WORKDAY.INTL(14/12/2026,B2-1,1),"")',
+])
+def test_redemander_la_date_prise_pour_une_division(formule):
+    contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
+    arguments = {"format": "xlsx", "title": "Planning", "content": contenu}
+    refus = refus_de_document(arguments)
+    assert refus and "division" in refus and "DATE(" in refus and "durée moins un" in refus
+    assert refus_de_document({**arguments, "format": "docx"}) is None
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(C2,B2-1,F2:F8)",
+    '=IF(A2="14/12/2026",WORKDAY(DATE(2026,12,14),1),"")',
+    '="Exemple WORKDAY(14/12/2026,2)"',
+    "Exemple =WORKDAY(14/12/2026,2)",
+    "=WORKDAY(C2,B2/12)",
+    "=WORKDAY(C2+14/12/2026,B2-1)",
+])
+def test_laisser_les_divisions_et_les_exemples_en_texte(formule):
+    contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande", "contact"), [
+    (DEMANDE, False),
+    (DEMANDE.replace("Mets dans un classeur Excel un", "Crée un classeur Excel de"), False),
+    (DEMANDE + " Ajoute aussi Claire Essai à mes contacts.", True),
+    ("Crée un contact pour Claire Essai et mets son planning dans un classeur Excel.", True),
+    ("Mets dans un classeur Excel un planning des contacts à créer pour plus tard.", True),
+], ids=["karim", "creation", "contact-apres", "contact-avant", "plus-tard"])
+async def test_le_planning_seul_ne_propose_pas_de_creer_un_contact(client, monkeypatch, demande, contact):
+    from unittest.mock import AsyncMock
+
+    from app.services.llm import LLMService
+    from app.services.providers.base import LLMConfig, LLMProvider
+
+    from tests.test_t4_7_rfc import evenements
+
+    modele = LLMService(LLMConfig(LLMProvider.SYNTHETIC, "hf:zai-org/GLM-4.7-Flash"))
+    monkeypatch.setattr(chat, "get_llm_service", lambda: modele)
+    monkeypatch.setattr(chat, "_get_memory_context", AsyncMock(return_value=""))
+    recus = set()
+
+    async def flux(contexte, outils):
+        recus.update(outil["function"]["name"] for outil in outils)
+        if "create_contact" in recus:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="contact", name="create_contact",
+                arguments={"first_name": "Claire", "last_name": "Essai"}
+                if contact else {"first_name": "Planning", "last_name": "Audit"},
+            ))
+        if contact or "create_contact" not in recus:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="planning", name="generate_document",
+                arguments={"format": "xlsx", "title": "Planning", "content": REPRIS},
+            ))
+        yield StreamEvent(type="done", stop_reason="tool_calls")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(modele, "stream_response_with_tools", flux)
+    monkeypatch.setattr(modele, "continue_with_tool_results", suite)
+    fil = await client.post("/api/chat/conversations", json={"title": "Planning fictif"})
+    assert fil.status_code in (200, 201)
+    resultat = await client.post("/api/chat/send", json={
+        "message": demande, "conversation_id": fil.json()["id"], "include_memory": False,
+    })
+    assert resultat.status_code == 200
+    cartes = [e["confirmation"] for e in evenements(resultat) if e["type"] == "confirmation_required"]
+    attendu = ["create_contact", "generate_document"] if contact else ["generate_document"]
+    assert [c["tool_name"] for c in cartes] == attendu
+    assert cartes[-1]["arguments"]["format"] == "xlsx"
+    assert ("create_contact" in recus) is contact
+    assert "read_contact" in recus
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(A1, C1)",
+    "=SERIE.JOUR.OUVRE(A1;C1-1)",
+])
+def test_workday_ne_prend_pas_les_entetes_pour_une_date_et_une_duree(formule):
+    tableau = DEBUT_SUR_ENTETE.replace("=WORKDAY(A1, C1)", formule)
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": tableau})
+    assert refus and "en-tête" in refus and "WORKDAY" in refus and "durée moins un" in refus
+
+
+@pytest.mark.parametrize("formule", ["=WORKDAY(A2,C2-1)", "=WORKDAY(A4,C4-1)", "=WORKDAY(DATE(2026,12,14),1)"])
+def test_workday_accepte_des_references_de_donnees_ou_une_date_explicite(formule):
+    tableau = f"Début | Phase | Jours ouvrés | Fin\n--- | --- | --- | ---\n14/12/2026 | Audit | 2 | {formule}"
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": tableau}) is None

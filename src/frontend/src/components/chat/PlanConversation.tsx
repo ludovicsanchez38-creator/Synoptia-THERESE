@@ -92,18 +92,18 @@ export function PlanConversation({ id, ouvert, conversation, demandes, allerAuMe
     <div
       id={id}
       hidden={!ouvert}
-      className="flex max-h-40 shrink-0 flex-col border-y border-border bg-surface px-2 py-2 @[44rem]:order-last @[44rem]:max-h-none @[44rem]:w-56 @[44rem]:border-y-0 @[44rem]:border-l"
+      className="plan-fil flex max-h-40 shrink-0 flex-col overflow-y-auto border-y border-border bg-surface p-2"
     >
       {ouvert && (
         <>
           {!demonstration && !conversation.ephemeral && (
             <div className="mb-1 shrink-0">
               {documentId ? (
-                <Button type="button" size="sm" variant="secondary" onClick={() => demanderLOuvertureDuTravail({ kind: 'document', id: documentId })}>
+                <Button type="button" size="sm" variant="secondary" className="h-auto min-h-8 max-w-full" onClick={() => demanderLOuvertureDuTravail({ kind: 'document', id: documentId })}>
                   Ouvrir dans Documents
                 </Button>
               ) : (
-                <Button type="button" size="sm" variant="secondary" aria-disabled={exportEnCours} onClick={() => void exporter()}>
+                <Button type="button" size="sm" variant="secondary" className="h-auto min-h-8 max-w-full" aria-disabled={exportEnCours} onClick={() => void exporter()}>
                   {exportEnCours ? 'Export du plan…' : 'Exporter dans Documents'}
                 </Button>
               )}
@@ -113,7 +113,7 @@ export function PlanConversation({ id, ouvert, conversation, demandes, allerAuMe
               {erreur && <p role="alert" className="px-2 pt-1 text-sm text-error">{erreur}</p>}
             </div>
           )}
-          <nav aria-label="Plan de la conversation" className="min-h-0 overflow-y-auto">
+          <nav aria-label="Plan de la conversation" className="liste-demandes min-h-0 overflow-y-auto">
             <ol className="space-y-1">
               {demandes.map((message, index) => {
                 const aperçu = aperçuDuRepère(message);
@@ -122,6 +122,7 @@ export function PlanConversation({ id, ouvert, conversation, demandes, allerAuMe
                     <button
                       type="button"
                       aria-label={`Demande ${index + 1} · ${aperçu}`}
+                      onFocus={(event) => event.currentTarget.scrollIntoView?.({ block: 'nearest' })}
                       onClick={() => allerAuMessage(message.id)}
                       className="block w-full wrap-anywhere rounded-sm px-2 py-2 text-left text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-ring"
                     >

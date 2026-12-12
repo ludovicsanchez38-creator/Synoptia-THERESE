@@ -234,6 +234,9 @@ async def test_fichiers_hors_perimetre_annonces_avec_le_selecteur(monkeypatch, d
 
     assert "hors périmètre" in texte.lower()
     assert "sélecteur" in texte.lower() and "dossier" in texte.lower()
+    assert "sélecteur de projet" in texte.lower() and "connecteur Fichiers" in texte
+    assert "rattache " not in texte.lower() and "sélecteur de dossier" not in texte.lower()
+    assert "dossier.txt" not in texte and "projet-fictif" not in texte
     assert "aucun fichier" not in texte.lower()
     assert "comité imaginaire" not in texte
     assert any(e.get("limite_recherche") for e in evenements)

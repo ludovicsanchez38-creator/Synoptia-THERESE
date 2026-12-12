@@ -5,6 +5,8 @@
  * si l'un d'eux est courant ou muni d'une clé.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
+import { CLOUD_CONSENT_KEY } from '../../lib/consent';
+import { installLocalStorageStub } from '../../test/localStorage-stub';
 import { describe, expect, it, vi } from 'vitest';
 
 import { LLMTab, PROVIDERS } from './LLMTab';
@@ -105,4 +107,38 @@ it('P-003 : indique le modèle configuré et garde la procédure accessible dans
   fireEvent.click(resume);
   expect(procedure).toHaveAttribute('open');
   expect(screen.getByRole('link', { name: 'Créer une clé Claude' })).toBeVisible();
+});
+
+describe('j-mac-008, accord pour les messages', () => {
+  function profil(fournisseur: 'gemini' | 'grok' | 'openrouter', autorise: boolean) {
+    installLocalStorageStub();
+    const grants = Object.fromEntries([
+      ...['anthropic', 'openai', 'synthetic', 'mistral', 'board'].map(provider => ({ purpose: 'llm', provider })),
+      { purpose: 'images', provider: fournisseur },
+      ...(autorise ? [{ purpose: 'llm', provider: fournisseur }] : []),
+    ].map(accord => [accord.purpose + ':' + accord.provider, accord]));
+    const etat = JSON.stringify({ version: '2', grants });
+    localStorage.setItem(CLOUD_CONSENT_KEY, etat);
+    rendre({
+      selectedProvider: fournisseur, selectedModel: 'modele',
+      apiKeys: { [fournisseur]: true },
+    });
+    expect(localStorage.getItem(CLOUD_CONSENT_KEY)).toBe(etat);
+  }
+
+  it.each(['gemini', 'grok', 'openrouter'] as const)(
+    'guide du service configuré vers la confirmation de la conversation pour %s',
+    fournisseur => {
+      profil(fournisseur, false);
+      expect(screen.getByText('Service d’IA configuré')).toBeVisible();
+      const aide = screen.getByText(/Autoriser et envoyer/);
+      expect(aide).toBeVisible();
+      expect(aide).toHaveTextContent(/conversation.*sans pièce jointe.*Autoriser et envoyer/);
+    },
+  );
+
+  it('ne redemande pas un accord déjà donné pour les messages', () => {
+    profil('gemini', true);
+    expect(screen.queryByText(/Autoriser et envoyer/)).toBeNull();
+  });
 });

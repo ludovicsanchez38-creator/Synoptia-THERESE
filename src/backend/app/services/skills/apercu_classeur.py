@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime
 import logging
 import re
+from pathlib import Path
 from typing import Any, TypedDict
 
 from app.services.skills.markdown_table import cellules_markdown
@@ -125,13 +126,39 @@ def _merite_un_apercu(wb: Any) -> bool:
     return False
 
 
+def _plages_filtrees(wb: Any) -> tuple[str, ...]:
+    """Indiquer les filtres seulement si chaque feuille en porte un."""
+    plages = tuple(ws.auto_filter.ref for ws in wb.worksheets)
+    return plages if all(plages) else ()
+
+
+def repere_du_filtre(plages: tuple[str, ...]) -> str:
+    """La ligne 1 du tableau Markdown et celle de la feuille peuvent différer."""
+    if len(plages) != 1:
+        return ""
+    adresse = re.fullmatch(r"[A-Z]{1,3}([1-9]\d*):[A-Z]{1,3}[1-9]\d*", plages[0])
+    if not adresse:
+        return ""
+    return f"filtre sur {plages[0]}, en-tête à la ligne {adresse[1]}"
+
+
+def repere_du_fichier_cree(chemin: Path) -> str:
+    from openpyxl import load_workbook
+
+    wb = load_workbook(chemin, keep_links=False)
+    try:
+        return repere_du_filtre(_plages_filtrees(wb))
+    finally:
+        wb.close()
+
+
 def _construire_apercu(
     content: str, title: str | None, *, echeance_30_jours: bool = False,
     dates_facturation: dict[str, str] | None = None,
     montants_ht_facturation: dict[str, int | float] | None = None,
     taux_tva_facturation: str | None = None, formules_facturation: bool = False,
     filtres_colonnes: bool = False, reglement_inconnu: bool = False,
-) -> tuple[tuple[str, GrilleApercu] | None, bool]:
+) -> tuple[tuple[str, GrilleApercu] | None, tuple[str, ...]]:
     try:
         from app.services.skills.base import SkillParams
         from app.services.skills.code_executor import extract_python_code
@@ -140,7 +167,7 @@ def _construire_apercu(
 
         contenu = (content or "").strip()
         if not contenu or extract_python_code(contenu):
-            return None, False
+            return None, ()
         registre = get_skills_registry()
         # Même titre que l'exécution (`_generate_document` puis le registre).
         titre = (
@@ -163,7 +190,7 @@ def _construire_apercu(
             },
         ))
         try:
-            filtres = filtres_colonnes and bool(wb.worksheets) and all(ws.auto_filter.ref for ws in wb.worksheets)
+            filtres = _plages_filtrees(wb) if filtres_colonnes else ()
             if not (dates_facturation or montants_ht_facturation) and not _merite_un_apercu(wb):
                 return None, filtres
             apercu = _lire_cellules(wb)
@@ -172,7 +199,7 @@ def _construire_apercu(
             wb.close()
     except Exception:  # noqa: BLE001 - jamais de carte cassée : l'aperçu actuel reste
         logger.debug("Aperçu du classeur impossible, la carte garde le contenu", exc_info=True)
-        return None, False
+        return None, ()
 
 
 def apercu_du_classeur(content: str, title: str | None = None) -> str | None:
@@ -297,15 +324,15 @@ def _reprendre_planning_ouvre(contenu: str, demande: str) -> str:
 
 def poser_apercu_du_classeur(
     arguments: dict[str, Any], *, demande: str = "", premiere_demande: bool = False,
-) -> bool:
-    """Pose l’aperçu et indique si chaque feuille préparée porte les filtres demandés."""
+) -> tuple[str, ...]:
+    """Pose l’aperçu et rend les plages des filtres posés sur toutes les feuilles."""
     arguments.pop("_dates_facturation", None)
     arguments.pop("_montants_ht_facturation", None)
     arguments.pop("_taux_tva_facturation", None)
     arguments.pop("_formules_facturation", None)
     arguments.pop("_reglement_inconnu", None)
     if str(arguments.get("format") or "").lower() != "xlsx":
-        return False
+        return ()
     from app.services.skills.xlsx_generator import faits_de_facturation_demandes
 
     if isinstance(arguments.get("content"), str):

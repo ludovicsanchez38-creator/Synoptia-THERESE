@@ -15,6 +15,7 @@ import time
 import unicodedata
 from contextvars import copy_context
 from copy import copy
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any, AsyncGenerator, Protocol
@@ -964,6 +965,11 @@ class ContexteMemoire(str):
         return valeur
 
 
+# Un chargement à froid prend habituellement 5 à 10 secondes. Le chat
+# peut continuer sans les résultats de l'index si le modèle reste bloqué.
+_DELAI_RECHERCHE_MEMOIRE_S = 12.0
+
+
 async def _get_memory_context(
     user_message: str,
     limit: int = 8,
@@ -994,23 +1000,27 @@ async def _get_memory_context(
     scope: str | None = None
     try:
         scope, scope_id = await _perimetre_de_conversation(conversation_id, session)
-        qdrant = get_qdrant_service()
-        results = await qdrant.async_search(
-            query=user_message,
-            limit=limit,
-            score_threshold=0.35,  # Lower threshold for broader context
-            scope=scope,
-            scope_id=scope_id,
-            # C3 : en mode cabinet, une conversation rattachée à un dossier ne
-            # reçoit plus les souvenirs généraux. Le défaut (`True`) est
-            # inchangé hors de ce mode. La MÊME politique est lue par
-            # `_cloison_contacts` — fermer ici seulement laisserait l'outil
-            # `read_contact` recracher la fiche par son nom.
-            include_global=souvenirs_globaux_visibles(scope),
-            # Les souvenirs rattachés à CETTE conversation y restent
-            # consultables, comme côté SQL.
-            conversation_id=conversation_id,
-        )
+        from app.services.embeddings import get_embeddings_service
+
+        async with asyncio.timeout(_DELAI_RECHERCHE_MEMOIRE_S):
+            await get_embeddings_service().attendre_chargement_en_cours(_DELAI_RECHERCHE_MEMOIRE_S)
+            qdrant = get_qdrant_service()
+            results = await qdrant.async_search(
+                query=user_message,
+                limit=limit,
+                score_threshold=0.35,  # Lower threshold for broader context
+                scope=scope,
+                scope_id=scope_id,
+                # C3 : en mode cabinet, une conversation rattachée à un dossier ne
+                # reçoit plus les souvenirs généraux. Le défaut (`True`) est
+                # inchangé hors de ce mode. La MÊME politique est lue par
+                # `_cloison_contacts` — fermer ici seulement laisserait l'outil
+                # `read_contact` recracher la fiche par son nom.
+                include_global=souvenirs_globaux_visibles(scope),
+                # Les souvenirs rattachés à CETTE conversation y restent
+                # consultables, comme côté SQL.
+                conversation_id=conversation_id,
+            )
 
         # Un ancien fragment peut garder une portée générale si son
         # reclassement a été interrompu. La base fait foi sur les brouillons.
@@ -1086,6 +1096,8 @@ async def _get_memory_context(
 
             logger.debug(f"Memory context hit: {memory_type} (score={score:.2f})")
 
+    except TimeoutError:
+        logger.warning("Délai de recherche en mémoire dépassé, poursuite sans les résultats de l’index")
     except Exception as e:
         logger.warning(f"Failed to get memory context: {e}")
 
@@ -3021,6 +3033,24 @@ async def send_message(
     return response
 
 
+_ALERTE_PREMIER_JETON_S = 30.0
+
+
+@dataclass
+class _AttenteReponse:
+    """Un suivi par tour, sans le texte de la demande ni les réglages de connexion."""
+
+    fournisseur: str = ""
+    modele: str = ""
+    etape: str = "préparation"
+
+    def signaler(self, motif: str) -> None:
+        logger.error(
+            "%s sans réponse visible, fournisseur=%s modèle=%s étape=%s",
+            motif, self.fournisseur, self.modele, self.etape,
+        )
+
+
 async def _stream_response(
     conversation_id: str,
     user_message: str,
@@ -3119,6 +3149,7 @@ async def _stream_response(
     from app.services.error_handler import ErreurPourEcran
 
     morceaux_relayes: list[str] = []
+    attente = _AttenteReponse()
     producteur = _do_stream_response(
         conversation_id, user_message, session, history,
         skill_id=skill_id, file_paths=file_paths,
@@ -3129,6 +3160,7 @@ async def _stream_response(
         dossier=dossier,
         detection_message=detection_message,
         contexte=contexte_execution,
+        attente=attente,
         email_account_id=email_account_id,
         calendar_id=calendar_id,
         repertoire_ouvert=repertoire_ouvert,
@@ -3165,14 +3197,35 @@ async def _stream_response(
                 })
                 + "\n\n"
             )
+        echeance = time.monotonic() + _ALERTE_PREMIER_JETON_S
+        avis_envoye = False
         while True:
             prochain = asyncio.create_task(producteur.__anext__(), context=contexte_flux)
             surveillance = asyncio.ensure_future(
                 _attendre_annulation(contexte_execution, conversation_id)
             )
+            delai = None if avis_envoye or not attente.etape else max(0.0, echeance - time.monotonic())
             termines, _ = await asyncio.wait(
-                {prochain, surveillance}, return_when=asyncio.FIRST_COMPLETED
+                {prochain, surveillance}, timeout=delai, return_when=asyncio.FIRST_COMPLETED
             )
+            if not termines:
+                # L'alerte laisse le même appel en vol, y compris sur un modèle
+                # local froid. Le bouton d'arrêt reste actif pendant l'attente.
+                avis_envoye = True
+                if attente.etape and not contexte_execution.annulation_observee():
+                    attente.signaler("Délai dépassé")
+                    debut = "Le modèle local tarde à répondre." if (
+                        attente.fournisseur == "ollama" and attente.etape == "premier jeton"
+                    ) else "La réponse tarde."
+                    message = f"{debut} Tu peux patienter ou choisir « Arrêter la réponse »."
+                    avis_attente = {
+                        "type": "notice", "content": message,
+                        "conversation_id": conversation_id, "temporaire": True,
+                    }
+                    yield f"data: {json.dumps(avis_attente, ensure_ascii=False)}\n\n"
+                termines, _ = await asyncio.wait(
+                    {prochain, surveillance}, return_when=asyncio.FIRST_COMPLETED
+                )
 
             if surveillance in termines and not prochain.done():
                 # Annuler l'attente du prochain morceau ET la laisser se
@@ -3242,6 +3295,8 @@ async def _stream_response(
         # (portée anyio annulée par Starlette) ; c'est un arrêt, pas un échec.
         if isinstance(sortie, (GeneratorExit, asyncio.CancelledError)) or contexte_execution.annulation_observee():
             if not reponse_terminee:
+                if attente.fournisseur and attente.etape and not contexte_execution.annulation_observee():
+                    attente.signaler("Départ du client")
                 etat_generation["etat"] = EtatTacheTraitement.CANCELLED
         else:
             etat_generation["etat"] = EtatTacheTraitement.FAILED
@@ -3489,7 +3544,7 @@ _CONSULTATION_PAR_CONNEXION = re.compile(
 _ACTION_PAGE_FICHIERS = re.compile(r"\b(?:crée|écris|enregistre|rédige|sauvegarde)\b", re.IGNORECASE)
 _FICHIER_MARKDOWN_NOMME = re.compile(r"\b[\w-]+\.md\b", re.IGNORECASE)
 _NOTE_DANS_LE_PROJET = re.compile(
-    r"^\s*(?:note|écris|enregistre|sauvegarde|rédige)\s+dans\s+[`«\"]?"
+    r"^\s*(?:note|écris|enregistre|sauvegarde|rédige)\s+(?:cet\s+index\s+)?dans\s+[`«\"]?"
     r"(?P<chemin>(?:[\w-]+/)+[\w.-]+\.md)(?=$|[\s`»\",;:!?]|\.(?:\s|$))",
     re.IGNORECASE,
 )
@@ -3672,6 +3727,7 @@ async def _do_stream_response(
     avis: list[str] | None = None,
     morceaux_relayes: list[str] | None = None,
     relance_tableur: bool = False,
+    attente: _AttenteReponse | None = None,
 ) -> AsyncGenerator[str, None]:
     """Internal streaming implementation."""
     # Finding 1-2 (30/08) : coller le compte / l'agenda de l'écran AVANT
@@ -3735,6 +3791,7 @@ async def _do_stream_response(
     # variable ne peut ni forcer {{action:}} ni déclencher un mot-clé. Le
     # tag éventuel est ensuite retiré du texte LLM résolu.
     from app.services.skills.intent_detector import (
+        demande_de_planning_excel_seul,
         demande_de_tableur_de_facturation_seul,
         demande_explicite_de_tableur,
         parse_action_syntax,
@@ -3743,6 +3800,7 @@ async def _do_stream_response(
     detection_source = (
         detection_message if detection_message is not None else user_message
     )
+    planning_excel = demande_de_planning_excel_seul(detection_source)
     if dossier is None:
         resolved_skill_id, resolved_format, cleaned_detection = (
             resolve_skill_from_message(detection_source, explicit_skill_id=skill_id)
@@ -3768,6 +3826,9 @@ async def _do_stream_response(
 
     llm_service = get_llm_service()
     config_tour = dossier.config if dossier else llm_service.config
+    attente = attente or _AttenteReponse()
+    attente.fournisseur = config_tour.provider.value
+    attente.modele = config_tour.model
     mcp_service = get_mcp_service()
 
     # Start performance tracking (US-PERF-01)
@@ -3794,10 +3855,12 @@ async def _do_stream_response(
     # B-1495 : include_memory=false n'injecte pas la mémoire.
     from app.services.memory_card_context import documents_autorises
 
+    attente.etape = "recherche en mémoire"
     memory_context = await _get_memory_context(
         user_message, conversation_id=conversation_id, session=session,
         inclure_fichiers=documents_autorises(config_tour, memory_card_grants),
     ) if include_memory else None
+    attente.etape = "préparation"
     documents_recuperes = getattr(memory_context, "contient_documents", bool(memory_context))
 
     # Périmètre de la conversation, appliqué aux pièces jointes qu'elle
@@ -4073,7 +4136,7 @@ async def _do_stream_response(
         tools = retirer_outils_deja_en_attente(tools, pending_confirmations)
 
         # Un classeur de suivi n’ouvre pas d’opération dans Clients ou Facturation.
-        if not skill_id and demande_de_tableur_de_facturation_seul(detection_source):
+        if not skill_id and (planning_excel or demande_de_tableur_de_facturation_seul(detection_source)):
             tools = [outil for outil in tools if _nom_d_outil(outil) not in {"create_contact", "create_invoice"}]
 
         # L’index interne et le dossier du connecteur ne contiennent pas les mêmes fichiers.
@@ -4194,7 +4257,7 @@ async def _do_stream_response(
         )
     tableur_demande = (
         not skill_id and "generate_document" in noms_offerts
-        and (relance_tableur or demande_explicite_de_tableur(detection_source))
+        and (relance_tableur or planning_excel or demande_explicite_de_tableur(detection_source))
     )
     if tableur_demande:
         context.system_prompt += (
@@ -4316,6 +4379,7 @@ async def _do_stream_response(
 
     try:
         # Stream from LLM with tool support
+        attente.etape = "premier jeton"
         async for event in llm_service.stream_response_with_tools(context, tools if tools else None):
             if event.type == "text" and event.content:
                 # Record first token latency (US-PERF-01)
@@ -4325,6 +4389,8 @@ async def _do_stream_response(
 
                 texte_montre = filtre_notes.pousser(event.content)
                 if texte_montre:
+                    if texte_montre.strip():
+                        attente.etape = ""
                     full_content += texte_montre
                     contenu_modele += texte_montre
                     data = StreamChunk(
@@ -4341,6 +4407,7 @@ async def _do_stream_response(
                 yield f"data: {json.dumps({'type': 'notice', 'content': event.content, 'conversation_id': conversation_id}, ensure_ascii=False)}\n\n"
 
             elif event.type == "tool_call" and event.tool_call and (dossier is None or tools):
+                attente.etape = ""
                 tool_calls_collected.append(event.tool_call)
                 if event.assistant_content_brut is not None:
                     assistant_brut_collected = event.assistant_content_brut
@@ -4348,6 +4415,8 @@ async def _do_stream_response(
             if event.type == "done" or (tableur_demande and event.type == "error"):
                 retenu = filtre_notes.vider()
                 if retenu:
+                    if retenu.strip():
+                        attente.etape = ""
                     full_content += retenu
                     contenu_modele += retenu
                     yield f"data: {json.dumps(StreamChunk(type='text', content=retenu, conversation_id=conversation_id).model_dump())}\n\n"
@@ -4476,6 +4545,9 @@ async def _do_stream_response(
                         return
 
             elif event.type == "error":
+                if attente.etape:
+                    attente.signaler("Erreur du fournisseur")
+                    attente.etape = ""
                 # B-1155 : « API error: 529 » (forme gardée pour le disjoncteur)
                 # est traduit avant l'écran et l'historique.
                 error_content = message_fournisseur_pour_ecran(
@@ -4634,20 +4706,29 @@ async def _do_stream_response(
         # Une proposition à relire ne justifie pas un nouvel appel pour écrire.
         # L’avis reste hors du texte que la personne peut garder comme méthode.
         apercu_methode = _APERCU_METHODE.search(detection_source)
+        avis_carte = ""
         if apercu_methode or dossier_projet.sans_modification(detection_source):
-            if _CARTE_DITE_PRESENTE.search(contenu_modele) and not en_attente_du_fil(conversation_id):
-                carte_absente = True
+            if _CARTE_DITE_PRESENTE.search(contenu_modele):
                 avis_carte = _AVIS_CARTE_ABSENTE + (
                     " Pour garder la méthode, choisir « Enregistrer comme commande » sous la réponse."
                     if apercu_methode else " Le texte reste dans le fil. Aucune écriture à confirmer."
                 )
-                avis_tour.append(avis_carte)
-                chunk = StreamChunk(type="notice", content=avis_carte, conversation_id=conversation_id)
-                yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+        elif dossier is not None and "generate_document" in noms_offerts:
+            # L’accord de lecture ne permet pas de renvoyer le dossier pour une relance.
+            if _VALIDATION_DU_FICHIER_ANNONCEE.search(contenu_modele):
+                avis_carte = _AVIS_CARTE_ABSENTE + (
+                    " Aucun fichier n’a été créé. Pour réessayer, relance « Analyser le dossier du projet » "
+                    "avec ta demande de fichier."
+                )
         elif tools and dossier is None and _annonce_sans_outil(contenu_modele):
             outils_relance = _outils_pour_relancer_l_annonce(
                 tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
             )
+        if avis_carte and not en_attente_du_fil(conversation_id):
+            carte_absente = True
+            avis_tour.append(avis_carte)
+            chunk = StreamChunk(type="notice", content=avis_carte, conversation_id=conversation_id)
+            yield f"data: {json.dumps(chunk.model_dump())}\n\n"
     if outils_relance:
         logger.info("Annonce de carte sans appel d'outil : une relance")
         consigne_sauvee = context.system_prompt
@@ -4749,7 +4830,14 @@ async def _do_stream_response(
                 "Réponse vide après %d outil(s) : repli sur le résultat réel (BUG-124)",
                 len(tool_outcomes),
             )
-        elif reponse_complete and not skill_id and not pending_confirmations and not full_content.strip():
+        elif (
+            (reponse_complete or not tool_outcomes and not tool_calls_collected)
+            and not skill_id and not pending_confirmations and not tableur_a_confirmer
+            and not full_content.strip() and not _annulation_observee()
+        ):
+            if attente.etape:
+                attente.signaler("Fin du flux")
+                attente.etape = ""
             fallback = "Le modèle n’a pas rédigé de réponse. Tu peux renvoyer ta demande."
             full_content = ""
         if fallback:
@@ -5089,8 +5177,14 @@ _APERCU_METHODE = re.compile(
 )
 _CARTE_DITE_PRESENTE = re.compile(
     r"(?:^|[.?!:]\s+)\**la carte (?:de (?:validation|confirmation) est prête"
+    r"|de préparation est prête à (?:ta|votre) (?:validation|confirmation)"
     r"|est (?:toujours )?(?:affichée(?=[.,!:*]|$|\s+dans l['’]interface)|en attente))\b"
     r"|\b(?:validez?|confirmez?) la carte pour\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+_VALIDATION_DU_FICHIER_ANNONCEE = re.compile(
+    r"(?:^|[.?!:]\s+)\**(?:validez?|confirmez?) la carte affichée pour "
+    r"(?:générer|créer|enregistrer) (?:le|ce) (?:fichier|classeur|document)\b",
     re.IGNORECASE | re.MULTILINE,
 )
 _AVIS_CARTE_ABSENTE = "Aucune carte n’est en attente dans cette conversation."
@@ -5101,7 +5195,7 @@ _AVIS_CARTE_ABSENTE = "Aucune carte n’est en attente dans cette conversation."
 # appel d'outil. Détection étroite : une carte présente ou un outil en cours,
 # pas une explication de ce que sont les cartes.
 _MOTIFS_ANNONCE_SANS_OUTIL = re.compile(
-    r"en attente de (?:ta|votre) (?:validation|confirmation)"
+    r"(?P<attente>en attente de (?:ta|votre) (?:validation|confirmation))"
     r"|\bmise? en attente de (?:ta|votre|l'utilisateur)"
     r"|\b(?:validez?|confirmez?)(?:-la|-les| la carte| l'action affichée"
     r"| les (?:deux )?(?:cartes|actions affichées|générations)"
@@ -5141,11 +5235,23 @@ _CONFIRMATION_DEMANDEE = re.compile(
 )
 
 
+# « Dites-moi si vous voulez… je le préparerai alors en attente de votre
+# validation. » La personne n’a pas encore demandé cette seconde action.
+_PROPOSITION_AU_FUTUR = re.compile(
+    r"\bsi (?:tu (?:le )?(?:veux|souhaites)|vous (?:le )?(?:voulez|souhaitez))\b"
+    r"[^.!?\n]{0,200}\bje (?:le |la |les )?préparerai (?:alors )?\Z",
+    re.IGNORECASE,
+)
+
+
 def _annonce_sans_outil(texte: str) -> bool:
     """Vrai si le texte annonce un appel d'outil ou une carte en attente."""
     texte = (texte or "").replace("’", "'")
-    return bool(_MOTIFS_ANNONCE_SANS_OUTIL.search(texte)
-                or (_ACTION_EN_PREPARATION.search(texte) and _CONFIRMATION_DEMANDEE.search(texte)))
+    for annonce in _MOTIFS_ANNONCE_SANS_OUTIL.finditer(texte):
+        if annonce["attente"] and _PROPOSITION_AU_FUTUR.search(texte, max(0, annonce.start() - 260), annonce.start()):
+            continue
+        return True
+    return bool(_ACTION_EN_PREPARATION.search(texte) and _CONFIRMATION_DEMANDEE.search(texte))
 
 
 _ANNONCE_DE_TACHE = re.compile(
@@ -5480,8 +5586,9 @@ def _messages_recherche_partielle(nom: str, resultat: str) -> list[str]:
     if (valeur.get("hors_perimetre") and valeur.get("found") is False
             and valeur.get("documents") == []):
         messages.append(
-            "Des fichiers indexés existent dans des dossiers hors périmètre de cette conversation. "
-            "Pour les consulter, rattache la conversation à un dossier avec le sélecteur en haut du chat."
+            "Des fichiers indexés dans les projets sont hors périmètre de cette conversation. "
+            "Pour y chercher, choisir le projet dans le sélecteur de projet en haut du fil. "
+            "Ce choix ne change pas le dossier du connecteur Fichiers."
         )
     contenu_non_consulte = valeur.get("contenu_non_consulte")
     if contenu_non_consulte:
@@ -5962,7 +6069,10 @@ async def _executer_outils_et_continuer(
                 )
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
-                from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+                from app.services.skills.apercu_classeur import (
+                    poser_apercu_du_classeur,
+                    repere_du_filtre,
+                )
                 from app.services.skills.intent_detector import (
                     demande_de_tableur_de_facturation_seul,
                 )
@@ -5976,14 +6086,17 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_filtres_colonnes"] = True
                     if _echeance_de_classeur_a_30_jours(demande_document):
                         pending_arguments["_echeance_30_jours"] = True
-                if poser_apercu_du_classeur(
+                plages = poser_apercu_du_classeur(
                     pending_arguments, demande=demande_document,
                     premiere_demande=not prior_turns and sum(m.role == "user" for m in context.messages) == 1,
-                ):
+                )
+                if plages:
                     consigne_suite = (
                         " Après confirmation et création du classeur, les filtres seront actifs sur le premier "
                         "tableau de chaque feuille. Inutile de demander de les activer à la main."
                     )
+                    if repere := repere_du_filtre(plages):
+                        consigne_suite += f" Repère dans la feuille préparée : {repere}."
                 if pending_arguments.get("_sortie_demandee"):
                     consigne_suite += (
                         " Cette création ne dépose aucune copie dans « sortie ». "

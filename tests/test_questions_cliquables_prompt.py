@@ -234,3 +234,57 @@ def test_export_questions_de_camille_avec_intitue_systematique():
         bloc([format_]).replace('"Excel"]', '"Excel"}]'),
     ):
         assert questions_en_texte(contenu) == contenu
+
+
+def test_export_question_jeanne_avec_virgule_finale():
+    from app.services.questions_cliquables import questions_en_texte
+
+    intitule = "Qui utilisera le résultat ?"
+    choix = ["Vous seule", "L'équipe (Camille, Inès, Hugo)", "Toute la boutique"]
+    question = {"intitule": intitule, "choix": choix}
+
+    def bloc(liste, langue="questions"):
+        corps = ", ".join(json.dumps(q, ensure_ascii=False) for q in liste)
+        return 'Avant\n\n```' + langue + '\n{"questions": [' + corps + ', ]}\n```\n\nAprès'
+
+    assert questions_en_texte(bloc([question])) == f"Avant\n\nAprès\n\n- {intitule} ({', '.join(choix)})"
+    special = {"intitule": intitule, "choix": ["Garder }, ]} dans le texte", "Autre"]}
+    assert "Garder }, ]} dans le texte, Autre" in questions_en_texte(bloc([special]))
+    for contenu in (
+        bloc([question], "json"), bloc([{"intitute": intitule, "choix": choix}]), bloc([question, {}]),
+        bloc([{**question, "autre": "à conserver"}]), bloc([{"intitule": intitule, "choix": ["A", "A"]}]),
+        bloc([{"intitule": intitule, "choix": ["A", 42]}]), bloc([question]).replace("}, ]}", "},, ]}"),
+        bloc([question]).replace("}, ]}", "}, ]"), bloc([question] * 7),
+    ):
+        assert questions_en_texte(contenu) == contenu
+
+
+@pytest.mark.parametrize(
+    ("intitule", "choix", "precision"),
+    [
+        ("Approuvez-vous ce plan ?", ["Oui, créez le fichier Excel", "Je veux modifier le plan", "Changer le format"],
+         "Si vous modifiez le plan ou le format, précisez."),
+        ("Approuvez-vous ce CLAUDE.md ?", ["Oui, il est bon", "Je veux le modifier"],
+         "Si vous le modifiez, précisez quoi."),
+    ],
+)
+def test_export_question_de_jeanne_et_precision_libre(intitule, choix, precision):
+    from app.services.questions_cliquables import questions_en_texte
+
+    accord = {"intitute": intitule, "choix": choix}
+    suite = {"intitute": precision}
+    prefixe = "Proposition à copier\n\n```markdown\n# Projet\n```\n\n"
+
+    def bloc(liste, langue="questions", **autres):
+        return prefixe + "```" + langue + "\n" + json.dumps({"questions": liste, **autres}) + "\n```"
+
+    assert questions_en_texte(bloc([accord, suite])) == (
+        f"{prefixe}- {intitule} ({', '.join(choix)})\n- {precision}"
+    )
+    for contenu in (
+        bloc([accord, suite], "json"), bloc([accord, suite], exemple=True),
+        bloc([accord, {**suite, "libre": False}]), bloc([accord, {"intitute": "Le plan est validé."}]),
+        bloc([accord, {"intitule": precision}]), bloc([suite, accord]), bloc([accord, suite, {}]),
+        bloc([{**accord, "choix": ["Oui", 2]}, suite]), bloc([{**accord, "intitute": "Accord reçu."}, suite]),
+    ):
+        assert questions_en_texte(contenu) == contenu

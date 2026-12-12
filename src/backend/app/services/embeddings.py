@@ -6,6 +6,8 @@ Generates embeddings for semantic search using sentence-transformers.
 
 import asyncio
 import logging
+import time
+from concurrent.futures import Future
 from functools import lru_cache
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Sequence
@@ -53,6 +55,21 @@ class EmbeddingsService:
     _instance: "EmbeddingsService | None" = None
     _model: "SentenceTransformer | None" = None
     _verrou_initialisation = Lock()
+    _chargement: tuple[float, Future[bool]] | None = None
+
+    async def attendre_chargement_en_cours(self, delai: float) -> None:
+        """Ne pas empiler un fil de recherche par envoi derrière un modèle bloqué."""
+        chargement = self._chargement
+        if chargement is None:
+            return
+        debut, fin = chargement
+        restant = delai - (time.monotonic() - debut)
+        if restant <= 0:
+            raise TimeoutError
+        async with asyncio.timeout(restant):
+            # Un départ ou un délai dépassé ne doit pas annuler l'attente des autres.
+            if not await asyncio.shield(asyncio.wrap_future(fin)):
+                raise RuntimeError("Chargement de la mémoire indisponible")
 
     def __new__(cls) -> "EmbeddingsService":
         """Singleton pattern for embedding model."""
@@ -74,15 +91,21 @@ class EmbeddingsService:
         # distincts. La première indexation attend le chargement déjà engagé.
         with self._verrou_initialisation:
             if self._model is None:
-                from sentence_transformers import SentenceTransformer
+                fin: Future[bool] = Future()
+                self._chargement = time.monotonic(), fin
+                try:
+                    from sentence_transformers import SentenceTransformer
 
-                logger.info(f"Loading embedding model: {settings.embedding_model}")
-                self._model = SentenceTransformer(
-                    settings.embedding_model,
-                    device="cpu",  # Force CPU : MPS (Metal) crash silencieusement sur certains Mac (M4 Max)
-                    **_options_de_chargement(settings.embedding_model),
-                )
-                logger.info("Embedding model loaded successfully")
+                    logger.info(f"Loading embedding model: {settings.embedding_model}")
+                    self._model = SentenceTransformer(
+                        settings.embedding_model,
+                        device="cpu",  # Force CPU : MPS (Metal) crash silencieusement sur certains Mac (M4 Max)
+                        **_options_de_chargement(settings.embedding_model),
+                    )
+                    logger.info("Embedding model loaded successfully")
+                finally:
+                    fin.set_result(self._model is not None)
+                    self._chargement = None
             return self._model
 
     def embed_text(self, text: str) -> list[float]:

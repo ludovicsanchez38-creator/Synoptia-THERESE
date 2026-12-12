@@ -27,6 +27,10 @@ TABULATIONS = (
     "Expense\tCost (€)\tPercentage of Total\nTrain\t95\t=B2/SUM(B$2:B$4)\n"
     "Hôtel\t128\t=B3/SUM(B$2:B$4)\nRepas\t42\t=B4/SUM(B$2:B$4)\nTotal\t=SUM(B2:B4)\t100",
 )
+LISTES = (
+    "- Cadrage : 5 h\n- Audit : 12 h",
+    "# Frais\n* Train : 95 €\n* Hôtel : 128 €\n* Repas : 42 €",
+)
 MARKDOWN = (
     "| Poste | Heures |\n| --- | --- |\n| Cadrage | 5 |\n| Audit | 12 |\n| Total | =SUM(B2:B3) |",
     "| Poste | Montant (€) | Part (%) |\n| --- | --- | --- |\n"
@@ -44,7 +48,7 @@ def _appels(contenus, prefixe):
     ]
 
 
-@pytest.mark.parametrize("bruts", [CSV, TABULATIONS], ids=["csv", "tabulations"])
+@pytest.mark.parametrize("bruts", [CSV, TABULATIONS, LISTES], ids=["csv", "tabulations", "listes"])
 async def test_deux_classeurs_repris_avant_les_accords(monkeypatch, tmp_path, bruts):
     cartes_enregistrees = []
 
@@ -96,3 +100,18 @@ async def test_deux_classeurs_repris_avant_les_accords(monkeypatch, tmp_path, br
             assert [evaluateur.cellule(feuille, i, 3) for i in range(total.row - 3, total.row)] == pytest.approx(
                 [95 / 265, 128 / 265, 42 / 265],
             )
+
+
+@pytest.mark.parametrize("symbole", ["-", "*", "+", "•"])
+def test_redemander_le_planning_en_tableau_avant_accord(symbole):
+    from app.services.tool_confirmations import refus_de_document
+
+    contenu = (
+        "- Date de début : 2026-12-14\n- Cadrage : 2 jours ouvrés (du 14 au 15)\n"
+        "- Audit : 3 jours ouvrés (du 16 au 18)\n- Restitution : 1 jour ouvré (le 19)"
+    ).replace("- ", symbole + " ")
+    arguments = {"format": "xlsx", "title": "Planning", "content": contenu}
+    refus = refus_de_document(arguments)
+    assert refus and "tableau Markdown" in refus and "aucune carte" in refus
+    assert refus_de_document({**arguments, "format": "docx"}) is None
+    assert refus_de_document({**arguments, "content": contenu + "\n\n" + MARKDOWN[0]}) is None

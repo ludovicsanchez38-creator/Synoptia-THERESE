@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { AgentMemoryPanel } from './AgentMemoryPanel';
 import { MemoryReceipt } from './MemoryReceipt';
@@ -38,7 +38,8 @@ it('place le focus sur le titre du détail à chaque ouverture depuis la liste',
   render(<AgentMemoryPanel />);
   const ouvrir = await screen.findByRole('button', { name: fiche.title });
   ouvrir.focus();
-  fireEvent.click(ouvrir);
+  // L’effet de la première lecture déplace le focus après le rendu du titre.
+  await act(async () => { fireEvent.click(ouvrir); });
   const titre = await screen.findByRole('heading', { name: fiche.title });
   expect(titre).toHaveFocus();
   ouvrir.focus();
@@ -66,9 +67,11 @@ it('corrige avec la version lue puis exige une confirmation pour effacer', async
   fireEvent.click(await screen.findByRole('button', { name: 'Acompte décidé' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Modifier' }));
   fireEvent.change(screen.getByLabelText('Contenu'), { target: { value: 'Demande 40 %.' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' })); });
   await waitFor(() => expect(api.patchMemoryCard).toHaveBeenCalledWith('c', expect.objectContaining({ version: 1, content: 'Demande 40 %.' })));
-  fireEvent.click(screen.getByRole('button', { name: 'Effacer' }));
+  const effacer = screen.getByRole('button', { name: 'Effacer' });
+  expect(effacer).toBeEnabled();
+  fireEvent.click(effacer);
   expect(api.deleteMemoryCard).not.toHaveBeenCalled();
   expect(screen.getByRole('alertdialog')).toHaveTextContent('Effacer cette fiche ?');
   fireEvent.click(screen.getByRole('button', { name: 'Effacer définitivement' }));

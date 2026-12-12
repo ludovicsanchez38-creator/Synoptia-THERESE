@@ -11,7 +11,7 @@ import {
  * Politique de confidentialité in-app + configuration purge RGPD.
  */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useId, useRef } from 'react';
 import { Archive, Shield, Database, Clock, UserCheck, HardDrive, Download, Trash2, EyeOff, RotateCcw } from '../../lib/icones';
 import { Button } from '../ui/Button';
 import { purgeLocalPersistence } from '../../lib/purgeLocalData';
@@ -116,6 +116,8 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
   const [restorePassword, setRestorePassword] = useState('');
   // Revue 0.40 : la dictée cloud exigeait Groq sans AUCUN parcours pour
   // l'autoriser -> impasse. Cette section liste et gère les consentements.
+  const titreAccords = useRef<HTMLHeadingElement>(null);
+  const idAccords = useId();
   const [cloudGrants, setCloudGrants] = useState<CloudGrant[]>(() => listCloudConsents());
   const voiceGranted = cloudGrants.some(
     (g) => g.purpose === 'voice' && g.provider.toLowerCase() === 'groq',
@@ -140,6 +142,8 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
 
   function handleRevokeConsent(grant: CloudGrant) {
     revokeCloudConsent(grant.purpose, grant.provider);
+    // Le bouton va disparaître. Éviter qu’une seconde Entrée retire un autre accord.
+    titreAccords.current?.focus();
     setCloudGrants(listCloudConsents());
   }
 
@@ -485,7 +489,7 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
 
       {/* Section : Consentements cloud par finalité (revue 0.40) */}
       <section className="rounded-md border border-border/50 p-4">
-        <h4 className="mb-1 flex items-center gap-2 text-sm font-semibold text-text">
+        <h4 ref={titreAccords} tabIndex={-1} className="mb-1 flex items-center gap-2 text-sm font-semibold text-text">
           <UserCheck className="h-4 w-4 text-accent-cyan-ink" />
           Consentements cloud
         </h4>
@@ -511,12 +515,12 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
         )}
         {cloudGrants.length > 0 && (
           <ul className="mt-3 space-y-2">
-            {cloudGrants.map((grant) => (
+            {cloudGrants.map((grant, index) => (
               <li
                 key={`${grant.purpose}:${grant.provider}`}
                 className="flex items-center justify-between gap-3 rounded-md bg-surface-elevated/30 px-3 py-2"
               >
-                <div className="min-w-0">
+                <div id={`${idAccords}-${index}`} className="min-w-0">
                   <p className="text-xs font-medium text-text">{PURPOSE_LABELS[grant.purpose]}</p>
                   <p className="text-xs text-text-muted">
                     {grant.provider.toLowerCase() === 'board'
@@ -525,7 +529,12 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
                     - accordé le {new Date(grant.timestamp).toLocaleDateString('fr-FR')}
                   </p>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => handleRevokeConsent(grant)}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-describedby={`${idAccords}-${index}`}
+                  onClick={() => handleRevokeConsent(grant)}
+                >
                   Révoquer
                 </Button>
               </li>

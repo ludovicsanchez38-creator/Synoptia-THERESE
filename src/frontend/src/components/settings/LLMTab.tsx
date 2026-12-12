@@ -30,7 +30,8 @@ export type { FournisseurConfig as ProviderConfig } from '../../lib/catalogueMod
 export { FOURNISSEURS as PROVIDERS } from '../../lib/catalogueModeles';
 
 import { Spinner } from '../ui/Spinner';
-import { estModeleOllamaCloud } from '../../lib/ollamaCloud';
+import { hasCloudConsent } from '../../lib/consent';
+import { estModeleOllamaCloud, fournisseurDAccord } from '../../lib/ollamaCloud';
 
 /** P-085 : fournisseurs secondaires, regroupés derrière « Autres » dans la grille. */
 const SECONDAIRES = new Set(['deepseek', 'glm', 'kimi', 'qwen', 'minimax', 'infomaniak', 'synthetic']);
@@ -202,6 +203,7 @@ export function LLMTab({
   const serviceDisponible = needsApiKey
     ? hasApiKey && !corruptedKeys.includes(selectedProvider) && (selectedProvider !== 'qwen' || adresseQwenConfiguree)
     : ollamaStatus?.available && ollamaStatus.models.some((modele) => modele.name === selectedModel && modele.gere_les_outils);
+  const destination = fournisseurDAccord(selectedProvider, selectedModel);
   const serviceConfigure = serviceDisponible && selectedModel ? {
     nom: currentProviderConfig?.name ?? selectedProvider,
     modele: availableModels.find((modele) => modele.id === selectedModel)?.name ?? selectedModel,
@@ -279,7 +281,9 @@ export function LLMTab({
           idTitre="settings-ia-title"
           icone={<Cpu className="h-[18px] w-[18px]" />}
           titre="Service d’IA"
-          meta="Le modèle qui répond. En local, rien ne quitte ton ordinateur. En ligne, chaque fournisseur demande ton accord une fois."
+          meta={serviceConfigure && destination && !hasCloudConsent('llm', destination)
+            ? `Pour autoriser l’envoi de tes messages à ${serviceConfigure.nom}, ouvre une nouvelle conversation, saisis un message sans pièce jointe et appuie sur Entrée. Vérifie le destinataire avant de choisir « Autoriser et envoyer ».`
+            : "Le modèle qui répond. En local, rien ne quitte ton ordinateur. En ligne, chaque fournisseur demande ton accord une fois."}
         />
 
         {/* Doctrine `Segments`, entière : `role="group"` nommé + `aria-pressed`,

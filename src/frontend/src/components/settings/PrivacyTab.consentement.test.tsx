@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { grantCloudConsent, hasCloudConsent } from '../../lib/consent';
 import { flushConsentDecisions } from '../../lib/consentSync';
 import { request } from '../../services/api/core';
 import { updatePurgeSettings } from '../../services/api/rgpd';
@@ -35,6 +36,41 @@ describe('n-B-049 : enregistrement des consentements cloud', () => {
     installLocalStorageStub();
     localStorage.setItem('therese:data-profile', 'profil de recette');
     vi.mocked(request).mockResolvedValue({});
+  });
+
+  it('distingue au clavier deux usages chez Gemini et le même usage chez OpenRouter', async () => {
+    grantCloudConsent('llm', 'gemini');
+    grantCloudConsent('documents', 'gemini');
+    grantCloudConsent('llm', 'openrouter');
+    await flushConsentDecisions();
+    render(<PrivacyTab />);
+
+    const boutons = await screen.findAllByRole('button', { name: 'Révoquer' });
+    expect(boutons).toHaveLength(3);
+    expect(boutons[0]).toHaveAccessibleDescription(/Messages et contexte.*Google Gemini/);
+    expect(boutons[1]).toHaveAccessibleDescription(/Contenu de tes documents.*Google Gemini/);
+    expect(boutons[2]).toHaveAccessibleDescription(/Messages et contexte.*OpenRouter/);
+  });
+
+  it('garde le clavier sur le titre des accords après chaque retrait, y compris le dernier', async () => {
+    grantCloudConsent('llm', 'gemini');
+    grantCloudConsent('documents', 'gemini');
+    await flushConsentDecisions();
+    render(<PrivacyTab />);
+
+    const titre = await screen.findByRole('heading', { name: 'Consentements cloud' });
+    const [messages, documents] = screen.getAllByRole('button', { name: 'Révoquer' });
+    documents.focus();
+    await act(async () => { fireEvent.click(documents); });
+    expect(hasCloudConsent('llm', 'gemini')).toBe(true);
+    expect(hasCloudConsent('documents', 'gemini')).toBe(false);
+    expect(titre).toHaveFocus();
+
+    messages.focus();
+    await act(async () => { fireEvent.click(messages); });
+    expect(hasCloudConsent('llm', 'gemini')).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Révoquer' })).toBeNull();
+    expect(titre).toHaveFocus();
   });
 
   it('signale un accord refusé dans la section de l’accord', async () => {

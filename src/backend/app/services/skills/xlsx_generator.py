@@ -2019,34 +2019,82 @@ def _borne_ouvree(cellule: str) -> tuple[datetime.date, int] | None:
     return origine, int(borne[5])
 
 
-def _duree_decalee(contenu: str) -> bool:
+def _fin_ajoute_la_duree(debut: str, fin: str, colonnes: list[int], rang: int) -> bool:
+    """WORKDAY(B4,C4) saute le premier jour lorsque B4 est déjà ouvré."""
+    origine = _date_a_la_francaise(debut.strip(" *"))
+    if not origine or origine.weekday() >= 5:
+        return False
+    valeur, _ = _valeur_de_cellule(fin)
+    if not isinstance(valeur, str) or not valeur.startswith("="):
+        return False
+    # Les références doivent viser la même ligne, avant ou après les deux
+    # lignes de présentation que le classeur ajoute au-dessus du tableau.
+    calcul = _formule_compacte(traduire_formule(valeur))
+    refs = re.fullmatch(r"=WORKDAY\(([A-Z]{1,3})([1-9]\d{0,6}),([A-Z]{1,3})\2\)", calcul)
+    duree, depart, _ = colonnes
+    return bool(
+        refs and int(refs[2]) in (rang, rang + 2)
+        and column_index_from_string(refs[1]) == depart + 1
+        and column_index_from_string(refs[3]) == duree + 1
+    )
+
+
+def _workday_sur_entete(cellules: list[str], titres: list[str]) -> bool:
+    """Dans un tableau Markdown, la ligne 1 porte les titres, même après recalage."""
+    for cellule in cellules:
+        if "=" not in cellule:
+            continue
+        valeur, _ = _valeur_de_cellule(cellule)
+        if not isinstance(valeur, str) or not valeur.startswith("="):
+            continue
+        calcul = _formule_compacte(traduire_formule(valeur))
+        refs = re.fullmatch(r"=WORKDAY\(([A-Z]{1,3})1,([A-Z]{1,3})1(?:-1)?\)", calcul)
+        if refs:
+            debut, duree = (column_index_from_string(c) - 1 for c in refs.groups())
+            if (max(debut, duree) < len(titres) and titres[debut] == "début"
+                    and titres[duree] == "durée (jours ouvrés)"):
+                return True
+    return False
+
+
+def _erreur_de_planning(contenu: str) -> str | None:
+    titres: list[str] = []
     colonnes: list[int] = []
+    rang = 1
     for ligne in contenu.splitlines():
         if "|" not in ligne or ligne.lstrip().startswith("#"):
             colonnes = []
+            titres = []
             continue
         cellules = cellules_markdown(ligne)
         if "=" not in ligne:
             if not XlsxSkill._ligne_de_separation(ligne.strip()):
-                # GLM précise parfois la fonction dans les deux titres de dates.
+                rang = 1
+                # GLM et Mistral précisent parfois la fonction dans le titre.
                 # Normaliser avant de contrôler l'unicité de chaque colonne.
                 titres = [
-                    c.strip(" *").casefold().removeprefix("date de ").removesuffix(" (formule workday)")
+                    c.strip(" *").casefold().removeprefix("date de ")
+                    .removesuffix(" (formule workday)").removesuffix(" (workday)")
                     for c in cellules
                 ]
                 titres = ["durée (jours ouvrés)" if t == "jours ouvrés" else t for t in titres]
                 requis = ("durée (jours ouvrés)", "début", "fin")
                 colonnes = [titres.index(t) for t in requis] if all(titres.count(t) == 1 for t in requis) else []
             continue
+        rang += 1
+        if rang == 2 and titres and _workday_sur_entete(cellules, titres):
+            return "WORKDAY vise l’en-tête. Utilise la première ligne de données pour le début et la durée"
         if not colonnes or len(cellules) <= max(colonnes):
             continue
         duree, debut, fin = (cellules[i] for i in colonnes)
         if not re.fullmatch(r"[1-9]\d{0,5}", duree):
             continue
         premiere, derniere = _borne_ouvree(debut), _borne_ouvree(fin)
-        if premiere and derniere and premiere[0] == derniere[0] and derniere[1] - premiere[1] + 1 != int(duree):
-            return True
-    return False
+        if _fin_ajoute_la_duree(debut, fin, colonnes, rang) or (
+            premiere and derniere and premiere[0] == derniere[0] and derniere[1] - premiere[1] + 1 != int(duree)
+        ):
+            return "la durée en jours ouvrés ne correspond pas aux dates"
+    return None
 
 
 def correction_de_tableau(contenu: str) -> str | None:
@@ -2055,7 +2103,7 @@ def correction_de_tableau(contenu: str) -> str | None:
         if "|" not in ligne or "=" not in ligne or ligne.lstrip().startswith("#"):
             continue
         for cellule in cellules_markdown(ligne):
-            if "${" not in cellule and '"' not in cellule and "[" not in cellule:
+            if "${" not in cellule and '"' not in cellule and "[" not in cellule and "/" not in cellule:
                 continue
             valeur, _ = _valeur_de_cellule(cellule)
             if not isinstance(valeur, str) or not valeur.startswith("="):
@@ -2069,9 +2117,9 @@ def correction_de_tableau(contenu: str) -> str | None:
                         "au premier jour ouvré après la fin précédente si les phases se suivent"
                     )
                 return conseil
-    if "jours ouvrés" in contenu.casefold() and _duree_decalee(contenu):
+    if "jours ouvrés" in contenu.casefold() and (erreur := _erreur_de_planning(contenu)):
         return (
-            "la durée en jours ouvrés ne correspond pas aux dates. Compte le début comme premier jour. "
+            f"{erreur}. Compte le début comme premier jour. "
             "Pour la fin, utilise WORKDAY avec le début et la durée moins un jour. "
             "Enchaîne les phases avec WORKDAY(fin précédente, 1). N’ajoute que les jours fériés fournis"
         )
@@ -2175,24 +2223,44 @@ def _lier_expirations_aux_signatures(
 
 
 def _retablir_duree_de_garantie(ws: Any, titres: dict[int, str], cellules: list[Any]) -> None:
-    """Un prix divisé par zéro ne peut pas servir de durée de garantie."""
+    """Relier les fins de garantie à la date d’achat et à la durée en mois."""
     achats = [i for i, t in titres.items() if t.replace("’", "'") == "date d'achat"]
-    durees = [i for i, t in titres.items() if t == "garantie (mois)"]
+    libelles = {"garantie (mois)", "durée de garantie (mois)", "durée garantie (mois)"}
+    durees = [i for i, t in titres.items() if t in libelles]
     if len(achats) != 1 or len(durees) != 1:
         return
+    constantes: list[tuple[Any, str]] = []
+    mois_fixes: list[tuple[Any, str]] = []
     for cellule in cellules:
         achat = ws.cell(cellule.row, achats[0])
         duree = ws.cell(cellule.row, durees[0])
         if not _est_date(achat.value) or not _est_nombre(duree.value):
             continue
-        # La formule doit reprendre la bonne date et annoncer exactement
-        # les mois de cette ligne. Sinon le contrôle refuse le livrable.
+        liee = f"=EDATE({achat.coordinate},{duree.coordinate})"
+        calcul = _formule_compacte(cellule.value)
+        date, mois = achat.value, duree.value
+        if 0 < mois < 10000 and mois == int(mois):
+            fixe = f"=EDATE(DATE({date.year},{date.month},{date.day}),{int(mois)})"
+            if calcul == fixe:
+                constantes.append((cellule, liee))
+                continue
+            if calcul == f"=EDATE({achat.coordinate},{int(mois)})":
+                mois_fixes.append((cellule, liee))
+                continue
+        # Un prix divisé par zéro ne remplace pas la durée de cette ligne.
         formule = re.fullmatch(
             rf"=EDATE\({achat.coordinate},[A-Z]{{1,3}}{cellule.row}/0\+([1-9]\d{{0,3}})\)",
-            _formule_compacte(cellule.value),
+            calcul,
         )
         if formule and int(formule[1]) == duree.value:
-            cellule.value = f"=EDATE({achat.coordinate},{duree.coordinate})"
+            cellule.value = liee
+
+    # Ne pas modifier une ligne isolée ni une colonne qui mélange
+    # plusieurs façons de calculer la garantie.
+    for colonne in (constantes, mois_fixes):
+        if len(colonne) == len(cellules) and len(colonne) >= 2:
+            for cellule, liee in colonne:
+                cellule.value = liee
 
 
 def _colonnes_date_de_facturation(titres: dict[int, str]) -> list[int]:

@@ -248,3 +248,82 @@ it('reconnaît « intitue » dans un bloc homogène sans ignorer de données', (
     expect(questionsEnTexte(contenu)).toBe(contenu);
   }
 });
+
+it('conserve la question et la précision libre de Jeanne dans le plan de Qwen (j-parite-048)', () => {
+  const choix = ['Oui, créez le fichier Excel', 'Je veux modifier le plan', 'Changer le format'];
+  const accord = { intitute: 'Approuvez-vous ce plan ?', choix };
+  const suite = { intitute: 'Si vous modifiez le plan ou le format, précisez.' };
+  const bloc = (questions: unknown[], langue = 'questions', autres = {}) =>
+    'Plan proposé.\n```' + langue + '\n' + JSON.stringify({ questions, ...autres }) + '\n```';
+  expect(extraireQuestions(bloc([accord, suite]))).toEqual({
+    texte: 'Plan proposé.',
+    questions: [
+      { intitule: accord.intitute, choix, multiple: false, libre: true },
+      { intitule: suite.intitute, choix: [], multiple: false, libre: true },
+    ],
+  });
+  expect(questionsEnTexte(bloc([accord, suite]))).toBe(
+    'Plan proposé.\n\n- Approuvez-vous ce plan ? (Oui, créez le fichier Excel, Je veux modifier le plan, Changer le format)'
+    + '\n- Si vous modifiez le plan ou le format, précisez.',
+  );
+});
+
+it('ne transforme pas un exemple, une perte de données ou une suite ambiguë en demande d’accord', () => {
+  const accord = { intitute: 'Approuvez-vous ce plan ?', choix: ['Oui', 'Non'] };
+  const suite = { intitute: 'Si vous modifiez le plan, précisez.' };
+  const bloc = (questions: unknown[], langue = 'questions', autres = {}) =>
+    '```' + langue + '\n' + JSON.stringify({ questions, ...autres }) + '\n```';
+  for (const contenu of [
+    bloc([accord, suite], 'json'), bloc([accord, suite], 'questions', { commentaire: 'À conserver' }),
+    bloc([accord, { ...suite, libre: false }]), bloc([accord, { intitute: 'Ce plan est validé.' }]),
+    bloc([accord, { intitule: suite.intitute }]), bloc([suite, accord]), bloc([accord, suite, {}]),
+    bloc([{ ...accord, choix: [] }, suite]), bloc([{ ...accord, choix: ['Oui', 'Oui'] }, suite]),
+    bloc([{ ...accord, choix: ['Oui', 1] }, suite]), bloc([{ ...accord, multiple: true }, suite]),
+    bloc([{ ...accord, intitute: 'Accord reçu.' }, suite]), bloc([accord, { intitute: 3 }]),
+  ]) {
+    expect(extraireQuestions(contenu)).toBeNull();
+    expect(questionsEnTexte(contenu)).toBe(contenu);
+  }
+});
+
+it('reconnaît la demande de précision du geste 26 sans reprendre une consigne ajoutée', () => {
+  const accord = { intitute: 'Approuvez-vous ce CLAUDE.md ?', choix: ['Oui, il est bon', 'Je veux le modifier'] };
+  const bloc = (intitute: string) => '```questions\n' + JSON.stringify({ questions: [accord, { intitute }] }) + '\n```';
+  const precision = 'Si vous le modifiez, précisez quoi.';
+  expect(extraireQuestions(bloc(precision))?.questions[1]).toEqual({
+    intitule: precision, choix: [], multiple: false, libre: true,
+  });
+  expect(extraireQuestions(bloc(precision + ' Publiez le fichier.'))).toBeNull();
+  expect(extraireQuestions(bloc('Si vous le modifiez, précisez votre accord.'))).toBeNull();
+});
+
+describe('j-parite-055 : virgule après la dernière question de Jeanne', () => {
+  const intitule = 'Qui utilisera le résultat ?';
+  const choix = ['Vous seule', "L'équipe (Camille, Inès, Hugo)", 'Toute la boutique'];
+  const question = { intitule, choix };
+  const bloc = (liste: unknown[], langue = 'questions') =>
+    'Avant\n\n```' + langue + '\n{"questions": [' + liste.map(q => JSON.stringify(q)).join(', ') + ', ]}\n```\n\nAprès';
+
+  it('garde le texte et les trois choix de Qwen à l’écran et à la copie', () => {
+    const contenu = bloc([question]);
+    expect(extraireQuestions(contenu)).toEqual({
+      texte: 'Avant\n\nAprès',
+      questions: [{ intitule, choix, multiple: false, libre: true }],
+    });
+    expect(questionsEnTexte(contenu)).toBe('Avant\n\nAprès\n\n- ' + intitule + ' (' + choix.join(', ') + ')');
+  });
+
+  it('ne retouche ni les libellés, ni un exemple, ni un second défaut', () => {
+    const special = { intitule, choix: ['Garder }, ]} dans le texte', 'Autre'] };
+    expect(extraireQuestions(bloc([special]))?.questions[0].choix).toEqual(special.choix);
+    for (const contenu of [
+      bloc([question], 'json'), bloc([{ intitute: intitule, choix }]), bloc([question, {}]),
+      bloc([{ ...question, autre: 'à conserver' }]), bloc([{ intitule, choix: ['A', 'A'] }]),
+      bloc([{ intitule, choix: ['A', 42] }]), bloc([question]).replace('}, ]}', '},, ]}'),
+      bloc([question]).replace('}, ]}', '}, ]'), bloc(Array(7).fill(question)),
+    ]) {
+      expect(extraireQuestions(contenu)).toBeNull();
+      expect(questionsEnTexte(contenu)).toBe(contenu);
+    }
+  });
+});

@@ -972,10 +972,13 @@ def test_seules_les_citations_du_lot_lu_sont_controlees():
         "les questions que tu m’as posées et les informations à ne pas inventer.", True, True,
     ),
     ("Écris dans notes/ce-qui-a-marche.md les vérifications faites.", True, True),
+    ("Enregistre cet index dans notes/index.md.", True, True),
+    ("Enregistre cet index dans notes/index.md.", False, False),
+    ("Enregistre cet index dans notes/index.md et crée un dossier Archives.", True, False),
     ("Note dans notes/ce-qui-a-marche.md le point de départ.", False, False),
     ("Crée un dossier Archives puis note dans notes/ce-qui-a-marche.md la méthode.", True, False),
     ("Note dans notes/ce-qui-a-marche.md le résultat et crée un dossier Archives.", True, False),
-], ids=["g37", "ecris", "absent", "dossier-avant", "dossier-apres"])
+], ids=["g37", "ecris", "index", "index-absent", "index-dossier", "absent", "dossier-avant", "dossier-apres"])
 async def test_note_du_projet_sans_creation_superflue(
     client, conversation, racine, fournisseur_fictif, monkeypatch, demande, existe, note_seule,
 ):
@@ -991,7 +994,7 @@ async def test_note_du_projet_sans_creation_superflue(
     )
     from app.services.providers.base import StreamEvent, ToolCall
 
-    relatif = "notes/ce-qui-a-marche.md"
+    relatif = "notes/index.md" if "notes/index.md" in demande else "notes/ce-qui-a-marche.md"
     note = racine / relatif
     if existe:
         note.parent.mkdir()
@@ -1066,6 +1069,11 @@ _BRIEFING_SANS_ECRITURE = (
     ),
     pytest.param(
         _BRIEFING_SANS_ECRITURE,
+        "La carte de préparation est prête à votre validation.",
+        "dans le fil", id="jeanne-65-preparation",
+    ),
+    pytest.param(
+        _BRIEFING_SANS_ECRITURE,
         "La carte de validation est prête avec le briefing refait. Validez la carte pour que la page soit écrite.",
         "dans le fil", id="eric-65",
     ),
@@ -1127,6 +1135,8 @@ async def test_proposition_sans_carte_signalee_a_part_sans_relance(
     "Si la carte est affichée, elle peut être refusée.",
     "Quand la carte est en attente, relire son contenu.",
     "La carte de visite est prête.",
+    "La carte de préparation n’est pas prête.",
+    "La carte de préparation est prête à imprimer.",
     "La carte de validation n’est pas prête.",
     "La carte est affichée sur le mur du bureau.",
 ])
@@ -1323,3 +1333,53 @@ async def test_analyser_ne_deplace_pas_la_page_hors_du_dossier_demande(
     appel.assert_not_awaited()
     assert not list(racine.rglob("stand-du-marche.md"))
     assert (racine / "bureau/rapport.txt").read_text(encoding="utf-8") == RAPPORT_BUREAU
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fin", [
+    "Rien n'est encore créé : validez la carte affichée pour générer le fichier.",
+    "Valide la carte affichée pour créer le fichier.",
+    "Si une carte est affichée, vérifie les dates avant de la valider.",
+])
+async def test_correction_classeur_sans_carte_apres_analyse(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, fin,
+):
+    from app.models.entities import Message
+    from app.routers import chat
+    from app.services.llm import get_llm_service
+    from app.services.providers.base import StreamEvent
+
+    demande_correction = (
+        "Pour l’électricité, personne n’est désigné pour demander à la mairie. Dans le classeur, "
+        "précise « à désigner » dans Qui, garde le nombre de couronnes parmi les informations "
+        "manquantes et refais le classeur avec filtres."
+    )
+    texte = 'Je reprends le classeur.\n{"name":"generate_document","arguments":{"format":"xlsx"}}\n' + fin
+    appels = []
+
+    async def flux(contexte, outils):
+        appels.append([outil["function"]["name"] for outil in outils or []])
+        yield StreamEvent(type="text", content=texte)
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=demande_correction, disable_tools=False,
+        dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert envoi.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in envoi.text.splitlines() if ligne.startswith("data: ")]
+    assert not [e for e in evenements if e["type"] in {"confirmation_required", "error", "skill_file"}]
+    assert len(appels) == 1 and "generate_document" in appels[0]
+    assert not list(racine.rglob("*.xlsx"))
+    assert not (await client.get(f"/api/chat/conversations/{conversation}/confirmations")).json()["confirmations"]
+    avis = [e["content"] for e in evenements if e["type"] == "notice" and "Aucune carte" in e["content"]]
+    if fin.startswith("Si "):
+        assert not avis
+        return
+    assert len(avis) == 1 and "relance" in avis[0].lower()
+    dernier = (await client.get(f"/api/chat/conversations/{conversation}/messages")).json()[-1]
+    assert dernier["content"] == texte
+    assert avis[0] in json.loads(dernier["extra_data"])["avis"]
+    assert "aucune carte" in chat._contenu_rejoue(Message(**dernier)).lower()

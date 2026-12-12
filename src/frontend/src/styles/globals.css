@@ -670,3 +670,28 @@ html[data-reduce-motion="true"] *::after {
   content: attr(title) / "";
   @apply pointer-events-none fixed left-14 z-30 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs font-semibold text-text shadow-sm;
 }
+
+/* Dans un fil court en hauteur, garder le texte et les repères côte à côte,
+   y compris quand une carte ou la saisie réduit l’espace disponible. */
+@container lecture (min-width: 44rem) or (max-height: 18rem) {
+  .disposition-fil {
+    flex-direction: row;
+  }
+
+  .plan-fil {
+    order: 1;
+    width: min(14rem, 40%);
+    max-height: none;
+    border-block-width: 0;
+    border-left-width: 1px;
+  }
+}
+
+/* Quand l’export ne laisse plus la place à un repère, faire défiler
+   l’ensemble du plan avec un seul ascenseur. */
+@container lecture (max-height: 8rem) {
+  .plan-fil .liste-demandes {
+    flex-shrink: 0;
+    overflow: visible;
+  }
+}

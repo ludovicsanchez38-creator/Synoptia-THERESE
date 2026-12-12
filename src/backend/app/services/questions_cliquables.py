@@ -56,41 +56,54 @@ def questions_en_texte(contenu: str) -> str:
         or not _FIN_BILAN.search(contenu[:trouve.start()].rstrip())
     ):
         return contenu
-    accolade_corrigee = False
+    correction = None
     try:
         donnees = json.loads(trouve.group(1))
     except ValueError:
         if not explicite:
             return contenu
-        corrige, nombre = _ACCOLADE_EN_TROP.subn(r"\1", trouve.group(1), count=1)
+        # j-parite-055 : retirer uniquement la virgule finale de la liste de
+        # questions de Qwen, jamais une virgule dans le texte d'un choix.
+        corrige, nombre = re.subn(r"\}\s*,(?=\s*\]\s*\}\s*\Z)", "}", trouve.group(1), count=1)
+        correction = "virgule" if nombre else "accolade"
         if not nombre:
-            return contenu
+            corrige, nombre = _ACCOLADE_EN_TROP.subn(r"\1", trouve.group(1), count=1)
+            if not nombre:
+                return contenu
         try:
             donnees = json.loads(corrige)
-            accolade_corrigee = True
         except ValueError:
             return contenu
     liste = donnees if isinstance(donnees, list) else (donnees.get("questions") if isinstance(donnees, dict) else None)
     # 0.91 (Karim) : une liste vide retire le bloc, comme à l'écran.
     if not isinstance(liste, list) or len(liste) > _MAX_QUESTIONS:
         return contenu
-    if not explicite and (not liste or not isinstance(donnees, dict) or len(donnees) != 1):
+    lecture_stricte = not explicite or correction == "virgule"
+    if lecture_stricte and (not liste or not isinstance(donnees, dict) or len(donnees) != 1):
         return contenu
     # j-tour-134 : même variante homogène de Camille que dans questionsTherese.ts.
     intitules_sans_l = (
-        explicite and not accolade_corrigee and isinstance(donnees, dict)
+        explicite and not correction and isinstance(donnees, dict)
         and len(donnees) == 1 and len(liste) > 0
         and all(isinstance(q, dict) and set(q) in ({"intitue"}, {"intitue", "choix"}) for q in liste)
     )
-    # j-parite-020 : même faute de Qwen que dans la carte, sans perdre de choix.
+    # j-parite-020 et 048 : mêmes variantes de Qwen que sur la carte.
+    # La seconde question de Jeanne est une précision libre sans choix.
+    avec_precision = (
+        len(liste) == 2 and isinstance(donnees, dict) and len(donnees) == 1
+        and isinstance(liste[1], dict) and set(liste[1]) == {"intitute"}
+        and isinstance(liste[1]["intitute"], str)
+        and re.fullmatch(r"Si .+, précisez(?: quoi)?\.", liste[1]["intitute"].strip(), re.IGNORECASE)
+    )
     champ_corrige = (
-        explicite and not accolade_corrigee and len(liste) == 1
+        explicite and not correction and (len(liste) == 1 or avec_precision)
         and isinstance(liste[0], dict) and set(liste[0]) == {"intitute", "choix"}
     )
     if champ_corrige:
-        liste[0]["intitule"] = liste[0].pop("intitute")
+        for question_brute in liste:
+            question_brute["intitule"] = question_brute.pop("intitute")
     # j-parite-003 : même reprise que la carte, sans cumuler deux corrections.
-    if explicite and not accolade_corrigee and len(liste) > 1 and liste[-1] == {}:
+    if explicite and not correction and len(liste) > 1 and liste[-1] == {}:
         liste.pop()
     lignes = []
     for brute in liste:
@@ -105,7 +118,7 @@ def questions_en_texte(contenu: str) -> str:
                 return contenu
             if "choix" in brute and (not choix or len(choix) != len(brute["choix"])):
                 return contenu
-        if (not explicite or champ_corrige) and (
+        if (lecture_stricte or (champ_corrige and brute is liste[0])) and (
             len(brute) != 2 or not intitule.endswith("?") or not choix or len(choix) != len(brute["choix"])
         ):
             return contenu

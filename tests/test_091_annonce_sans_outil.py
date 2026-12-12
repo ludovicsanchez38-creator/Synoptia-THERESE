@@ -792,3 +792,38 @@ async def test_la_lecture_du_contact_ne_tient_pas_lieu_de_carte_de_tache(db_sess
         pop_pending(devis)
         for carte in cartes:
             pop_pending(carte["confirmation"]["confirmation_id"])
+
+
+_PROPOSITION_DE_JEANNE = (
+    "Dites-moi si vous voulez que je prépare un script d'installation ou un document récapitulatif "
+    "de ce plan : je le préparerai alors en attente de votre validation."
+)
+
+
+@pytest.mark.parametrize("texte", [
+    _PROPOSITION_DE_JEANNE,
+    "Si tu le souhaites, je la préparerai alors en attente de ta confirmation.",
+])
+def test_la_proposition_conditionnelle_n_annonce_pas_de_carte(texte):
+    assert not chat._annonce_sans_outil(texte)
+    assert chat._annonce_sans_outil("Le classeur est en attente de votre validation. " + texte)
+    assert chat._annonce_sans_outil(texte + " La facture est en attente de ta confirmation.")
+    assert chat._annonce_sans_outil("Si vous voulez une copie, la fiche est en attente de votre validation.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("relance", [None, "outil"])
+async def test_le_plan_de_jeanne_n_appelle_pas_un_document_sans_demande(db_session, relance):
+    demande = (
+        "J’ai un ordinateur Linux dédié. Prépare un plan de configuration pour cette machine et explique "
+        "chaque étape avec son utilité. Prévois un compte dédié, les mises à jour, un accès personnel, "
+        "le dossier mon-agent et une sauvegarde. Indique ce qui demandera une action de ma part. "
+        "N’applique rien avant ma validation."
+    )
+    reponse = "Voici le plan pour votre machine Linux dédiée. Rien n'est appliqué.\n" + _PROPOSITION_DE_JEANNE
+    modele = _Mistral(reponse, relance)
+    texte, cartes, sauve = await _jouer(db_session, "conv-plan-jeanne", modele, demande)
+    assert texte == reponse
+    assert not cartes
+    assert len(modele.consignes) == 1
+    assert [message.content for message in sauve] == [reponse]

@@ -88,12 +88,23 @@ function methodeDeLaReponse(reponse: string): string {
   const titreDesDonnees = (ligne: string) => {
     const titre = texteDeRubrique(ligne)
       .replace(/^ce qui n'est pas réutilisable\s*\((.+)\)\s*:?$/i, '$1');
-    if (/^exemple\s+appliqué(?:\s*\([^)]*\))?\s*:?$/i.test(titre)) return true;
+    if (/^(?:exemple\s+appliqué|ce qui est propre à l'exemple)(?:\s*\([^)]*\))?\s*:?$/i.test(titre)) return true;
     return /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de\s+(?:(?:cet|l')\s*)?|d'\s*)exemple\b/i
       .test(titre);
   };
+  // Un bloc Markdown qui contient la méthode se termine avant les
+  // commentaires du modèle. Un exemple de code dans la méthode en fait partie.
+  const clotureDuBloc = (debut: number) => {
+    let index = debut - 1;
+    while (index >= 0 && !lignes[index].trim()) index--;
+    const ouverture = lignes[index]?.trim().match(/^(`{3,}|~{3,})\s*(?:markdown|md)?$/i)?.[1];
+    if (!ouverture) return -1;
+    return lignes.findIndex((ligne, i) => i > debut && ligne.trim().startsWith(ouverture)
+      && /^(?:`+|~+)$/.test(ligne.trim()));
+  };
   if (debut >= 0) {
-    const fin = lignes.findIndex((ligne, index) => index > debut && titreDesDonnees(ligne));
+    const cloture = clotureDuBloc(debut);
+    const fin = lignes.findIndex((ligne, index) => index > debut && (index === cloture || titreDesDonnees(ligne)));
     if (fin >= 0) {
       return lignes.slice(debut, fin).join('\n').replace(/\n(?:\s*[-*_]{3,})\s*$/, '').trim();
     }
@@ -104,9 +115,10 @@ function methodeDeLaReponse(reponse: string): string {
   const debutSkill = titreSkill >= 0 ? titreSkill : intitules.findIndex(ligne => /^quand l'utiliser\b/.test(ligne));
   if (debutSkill < 0) return '';
   const exemple = /^exemple(?:\s*[:(]|\s+de\b|$)/;
+  const cloture = clotureDuBloc(debutSkill);
   const finSkill = lignes.findIndex((ligne, index) => index > debutSkill && (
     /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(ligne) || titreDesDonnees(ligne)
-    || exemple.test(intitules[index])
+    || index === cloture || exemple.test(intitules[index])
   ));
   const fin = finSkill < 0 ? lignes.length : finSkill;
   const rubriques = intitules.slice(debutSkill, fin);

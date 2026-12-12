@@ -467,6 +467,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   // Garder le nom complet du connecteur et tous ses arguments sous les choix.
   const rechercheFichiers = confirmation.tool_name.endsWith('__search_files');
   const dossierConnecteur = confirmation.tool_name.endsWith('__create_directory');
+  const listeDossier = confirmation.tool_name.endsWith('__list_directory');
+  const idListe = listeDossier ? `liste-confirmation-${confirmation.confirmation_id}` : undefined;
   const chemin = confirmation.arguments.path;
   const cheminConnu = typeof chemin === 'string' && chemin.trim() ? chemin : null;
   const ecriture = !cheminPage && confirmation.tool_name.endsWith('__write_file');
@@ -475,7 +477,13 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
     ? (cheminConnu
       ? <span className="[overflow-wrap:anywhere]">Créer le dossier « {cheminConnu} »</span>
       : 'Créer un dossier')
-    : rechercheFichiers ? 'Rechercher des fichiers' : null;
+    : rechercheFichiers ? 'Rechercher des fichiers' : listeDossier ? (
+      <span id={idListe} className="block">
+        <span>Lister le contenu du dossier</span>
+        {cheminConnu && <span className="sr-only"> Dossier « {cheminConnu} » </span>}
+        <span className="block text-xs text-text">Cet accord ne crée aucun fichier.</span>
+      </span>
+    ) : null;
   // Le connecteur fournit le chemin proposé, pas l’existence de la cible.
   // À 800 × 600, le chemin entier peut repousser les deux choix hors de
   // la pile. Il reste dans le détail et dans la description de Confirmer.
@@ -654,7 +662,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         onClick={(event) => void handle(true, event.currentTarget)}
         disabled={busy !== null && !choixEnCours}
         aria-disabled={choixEnCours || undefined}
-        aria-describedby={idEcriture}
+        aria-describedby={idEcriture ?? idListe}
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       >
         {busy === 'approve' ? <Spinner taille="bouton" className="mr-1" /> : choisirDossier ? <Folder aria-hidden="true" className="mr-1 h-4 w-4" /> : isCalendar ? <Check className="mr-1 h-4 w-4" /> : isEmail ? <Send className="mr-1 h-4 w-4" /> : <Check className="mr-1 h-4 w-4" />}
