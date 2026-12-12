@@ -6039,7 +6039,10 @@ async def _executer_outils_et_continuer(
                 )
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
-                from app.services.skills.apercu_classeur import poser_apercu_du_classeur
+                from app.services.skills.apercu_classeur import (
+                    poser_apercu_du_classeur,
+                    repere_du_filtre,
+                )
                 from app.services.skills.intent_detector import (
                     demande_de_tableur_de_facturation_seul,
                 )
@@ -6053,14 +6056,17 @@ async def _executer_outils_et_continuer(
                         pending_arguments["_filtres_colonnes"] = True
                     if _echeance_de_classeur_a_30_jours(demande_document):
                         pending_arguments["_echeance_30_jours"] = True
-                if poser_apercu_du_classeur(
+                plages = poser_apercu_du_classeur(
                     pending_arguments, demande=demande_document,
                     premiere_demande=not prior_turns and sum(m.role == "user" for m in context.messages) == 1,
-                ):
+                )
+                if plages:
                     consigne_suite = (
                         " Après confirmation et création du classeur, les filtres seront actifs sur le premier "
                         "tableau de chaque feuille. Inutile de demander de les activer à la main."
                     )
+                    if repere := repere_du_filtre(plages):
+                        consigne_suite += f" Repère dans la feuille préparée : {repere}."
                 if pending_arguments.get("_sortie_demandee"):
                     consigne_suite += (
                         " Cette création ne dépose aucune copie dans « sortie ». "

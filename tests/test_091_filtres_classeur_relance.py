@@ -88,6 +88,13 @@ async def test_filtres_sur_le_classeur_confirme(client, conversation, monkeypatc
         try:
             feuille = classeur.active
             assert [cellule.value for cellule in feuille[3][:4]] == ["Point", "Statut", "Qui", "Source"]
+            recu = reponse.json()["result"]
+            if message == REPRISE_SANS_FILTRES:
+                assert "A3:D5" not in recu
+            else:
+                assert "A3:D5" in recu and "ligne 3" in recu
+                historique = await client.get(f"/api/chat/conversations/{conversation}/messages")
+                assert any(m["role"] == "assistant" and "A3:D5" in m["content"] for m in historique.json())
             assert feuille["D5"].value == "régie.txt"
             if message == CORRECTION:
                 assert feuille["C5"].value == "à désigner"
@@ -157,6 +164,11 @@ async def test_annonce_des_filtres_selon_le_classeur_prepare(
     [retour] = retours
     assert "en attente de validation" in retour
     assert ("les filtres seront actifs" in retour) is attendu
+    if attendu:
+        assert "A3:D5" in retour and "ligne 3" in retour
+    else:
+        assert "A3:D5" not in retour
+
 
 
 @pytest.mark.asyncio
