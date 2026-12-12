@@ -105,3 +105,68 @@ async def test_un_dossier_plus_fourni_respecte_la_longueur_demandee(client, tmp_
         assert "7 fichiers" in texte and "joindre" in texte
         assert noms[0] in texte and noms[1] in texte
         assert noms[-1] not in texte
+
+
+_CREATION_TEXTE = "Crée un fichier essai.txt contenant seulement « Essai PROPULSER » dans ce dossier. Ne modifie rien d’autre."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("demande", "etat"), [
+    (_CREATION_TEXTE, "absent"),
+    (_CREATION_TEXTE.replace("« Essai PROPULSER »", "“Essai PROPULSER”"), "arrêté"),
+    ("Crée un fichier rappel.txt dans ce dossier.", "ailleurs"),
+    ("Crée un fichier essai.txt dans ce dossier.", "non configuré"),
+])
+async def test_le_fichier_texte_indique_comment_autoriser_son_dossier(
+    client, monkeypatch, tmp_path, demande, etat,
+):
+    from app.routers import chat
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+    from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool
+
+    travail = (tmp_path / "Travail").resolve()
+    ouvert = travail if etat != "ailleurs" else tmp_path.resolve() / "Autre dossier"
+    travail.mkdir()
+    ouvert.mkdir(exist_ok=True)
+    source = ouvert / "fournitures.md"
+    source.write_text("Secret fictif.", encoding="utf-8")
+    if etat != "non configuré":
+        assert (await client.post("/api/config/working-directory", json={"path": str(travail)})).status_code == 200
+    connecteurs = MCPService()
+    if etat in {"arrêté", "ailleurs"}:
+        connecteurs.servers["local"] = MCPServer(
+            id="local", name="Fichiers", command=FICHIERS_COMMANDE, args=[*FICHIERS_ARGUMENTS, str(travail)],
+            status=MCPServerStatus.STOPPED if etat == "arrêté" else MCPServerStatus.RUNNING,
+            tools=[MCPTool("write_file", "", {}, "local")],
+        )
+    monkeypatch.setattr(chat, "get_mcp_service", lambda: connecteurs)
+    appel = AsyncMock()
+    monkeypatch.setattr(connecteurs, "execute_tool_call", appel)
+    service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
+    monkeypatch.setattr(llm, "_llm_service", service)
+    monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
+    demandes = []
+
+    async def flux(*args, **kwargs):
+        demandes.append(True)
+        yield StreamEvent(type="text", content="Je peux générer un PDF, Word ou Excel pour téléchargement.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(service, "stream_response_with_tools", flux)
+    reponse = await client.post("/api/chat/send", json={
+        "message": demande, "repertoire_ouvert": str(ouvert), "stream": True, "include_memory": False,
+    })
+    assert reponse.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in reponse.text.splitlines() if ligne.startswith("data: ")]
+    texte = "".join(e["content"] for e in evenements if e["type"] == "text")
+    assert "Aucun fichier" in texte and "confirmer" in texte
+    if etat in {"ailleurs", "non configuré"}:
+        assert "Dossier de travail" in texte and "Parcourir" in texte and "Mode Contributeur" in texte
+    elif etat == "arrêté":
+        assert "Connecteurs" in texte and "Démarrer" in texte and "Catalogue" not in texte
+    else:
+        assert "Connecteurs" in texte and "Catalogue des connecteurs" in texte and "Filesystem" in texte
+    assert "PDF" not in texte and "Secret fictif" not in texte and str(tmp_path) not in texte
+    assert not demandes and not any(e["type"] == "confirmation_required" for e in evenements)
+    appel.assert_not_awaited()
+    assert list(ouvert.iterdir()) == [source] and source.read_text(encoding="utf-8") == "Secret fictif."

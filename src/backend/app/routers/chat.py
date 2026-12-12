@@ -2240,6 +2240,15 @@ async def send_message(
             session, request.message, request.repertoire_ouvert,
         )):
             return await _reponse_premier_geste(session, user_message, inventaire, request.stream)
+        if (
+            conversation.project_id is None and request.repertoire_ouvert and not request.disable_tools
+            and _FICHIER_TEXTE_DANS_LE_VOLET.fullmatch(request.message.strip())
+        ):
+            aide = await _aide_ecriture_fichiers(session, get_mcp_service(), request.repertoire_ouvert)
+            if aide:
+                return await _reponse_premier_geste(
+                    session, user_message, f"Aucun fichier créé. {aide}", request.stream,
+                )
         demande = dossiers_du_chat.demande_de_dossier(request.message, _dossier_a_nommer(history_messages))
         # 0.90.2 : « Bureau » ou « Documents » en réponse à « Où veux-tu créer
         # ce dossier ? » reprend la demande, avec le nom déjà donné.
@@ -3318,6 +3327,48 @@ def _dossier_du_connecteur_fichiers(service: Any, nom_outil: str) -> str | None:
     if len(arguments) != len(FICHIERS_ARGUMENTS) + 1 or arguments[:-1] != FICHIERS_ARGUMENTS:
         return None
     return arguments[-1] if isinstance(arguments[-1], str) and arguments[-1] else None
+
+
+_FICHIER_TEXTE_DANS_LE_VOLET = re.compile(
+    r"(?:crée[rz]?|écris|écrivez) (?:un |le )?fichier [\w-]+\.txt"
+    r"(?: contenant (?:seulement )?(?:«[^»]+»|“[^”]+”|\"[^\"]+\"))?"
+    r" dans ce (?:dossier|répertoire)[.!?]?(?:\s+ne modifie[rz]? rien d['’]autre[.!?]?)?",
+    re.IGNORECASE,
+)
+
+
+async def _aide_ecriture_fichiers(session: AsyncSession, service: MCPService, ouvert: str) -> str | None:
+    """Indiquer le prérequis manquant, sans inspecter le disque ni modifier les autorisations."""
+    cible = Path(ouvert)
+    travail = await session.scalar(select(Preference.value).where(Preference.key == "working_directory"))
+    installations = {
+        identifiant: Path(racine) for identifiant in service.servers
+        if (racine := _dossier_du_connecteur_fichiers(service, identifiant))
+    }
+    candidats = [nom for nom, racine in installations.items() if cible.is_relative_to(racine)]
+    if not cible.is_absolute() or ".." in cible.parts or (travail and not cible.is_relative_to(travail)):
+        candidats = []
+    elif candidats:
+        for nom in candidats:
+            serveur = service.servers[nom]
+            if serveur.status == MCPServerStatus.RUNNING and any(o.name == "write_file" for o in serveur.tools):
+                return None  # Garder le parcours habituel, avec sa carte d’accord.
+    suite = " Puis redemander le fichier et vérifier son emplacement avant de confirmer l’écriture."
+    if candidats:
+        if all(service.servers[nom].status == MCPServerStatus.STOPPED for nom in candidats):
+            return "Dans Paramètres, ouvrir Connecteurs et choisir « Démarrer » pour Fichiers." + suite
+        return "Dans Paramètres, ouvrir Connecteurs et vérifier l’état de Fichiers et le dossier autorisé." + suite
+    etapes = []
+    if not travail or not cible.is_relative_to(travail) or installations:
+        etapes.append(
+            "Dans Paramètres, activer le Mode Contributeur si nécessaire. Dans Avancé, sous « Dossier de travail », "
+            "choisir « Parcourir » et sélectionner ce dossier."
+        )
+    if not installations:
+        etapes.append(
+            "Dans Paramètres, ouvrir Connecteurs, puis « Catalogue des connecteurs » et choisir « Filesystem »."
+        )
+    return " ".join(etapes) + suite
 
 
 def _phrase_du_connecteur_fichiers(
