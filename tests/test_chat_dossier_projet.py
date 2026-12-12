@@ -840,6 +840,8 @@ async def test_analyser_puis_repondre_dans_le_fil_sans_proposer_de_fichier(
 @pytest.mark.parametrize("phrase", [
     "Envoie-moi ici le PDF des décisions confirmées, avec les sources.",
     "Réponds ici en deux lignes puis crée aussi un classeur de suivi.",
+    "Crée un PDF à part, ne modifie rien.",
+    "Rédige une synthèse dans sortie/stand.md. Ne modifie rien d’autre.",
     "Propose des consignes pour le projet dans un document Word. Montre-les-moi avant de les enregistrer.",
 ])
 async def test_la_demande_de_fichier_dans_le_fil_garde_la_creation(
@@ -1048,3 +1050,276 @@ async def test_note_du_projet_sans_creation_superflue(
         appel.assert_not_awaited()
         assert retour.json()["status"] == "cancelled"
         assert not note.exists() and not (racine / "Archives").exists()
+
+
+_BRIEFING_SANS_ECRITURE = (
+    "Refais le briefing. Mets les décisions en tête et cite le fichier qui justifie chaque point. Ne modifie rien."
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("phrase", "annonce", "suite"), [
+    pytest.param(
+        _BRIEFING_SANS_ECRITURE,
+        "La carte de validation est prête. Elle remplace le fichier sortie/briefing.md. Validez pour l’enregistrer.",
+        "dans le fil", id="jeanne-65",
+    ),
+    pytest.param(
+        _BRIEFING_SANS_ECRITURE,
+        "La carte de validation est prête avec le briefing refait. Validez la carte pour que la page soit écrite.",
+        "dans le fil", id="eric-65",
+    ),
+    pytest.param(
+        "Le mode lecture et brouillon est-il en place chez toi ? Dis-moi ce qu’il t’empêche de faire, et n’y touche pas.",
+        "Le briefing refait : la carte est toujours en attente, aucun fichier n’a été écrit.",
+        "dans le fil", id="eric-65b",
+    ),
+    pytest.param(
+        "À partir de la démarche que nous venons de valider, propose un skill réutilisable. "
+        "Sépare la méthode des données de cet exemple. Montre-moi le skill avant de l’enregistrer.",
+        "Voici la méthode. L’écriture est soumise à votre validation : la carte est affichée, "
+        "rien n’est encore écrit. Voulez-vous que je valide cette écriture ?",
+        "Enregistrer comme commande", id="jeanne-38",
+    ),
+])
+async def test_proposition_sans_carte_signalee_a_part_sans_relance(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, phrase, annonce, suite,
+):
+    from app.models.entities import Message
+    from app.routers import chat
+    from app.services.llm import get_llm_service
+    from app.services.providers.base import StreamEvent
+
+    appels = []
+
+    async def flux(contexte, outils):
+        appels.append([outil["function"]["name"] for outil in outils or []])
+        yield StreamEvent(type="text", content=annonce)
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    options = {}
+    if phrase == _BRIEFING_SANS_ECRITURE:
+        apercu = await demander_apercu(client, conversation)
+        options = {"dossier_apercu_id": apercu["id"], "dossier_confirme": True}
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False, **options,
+    ))
+    assert envoi.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in envoi.text.splitlines() if ligne.startswith("data: ")]
+    assert not [e for e in evenements if e["type"] in {"confirmation_required", "error", "skill_file"}]
+    assert len(appels) == 1
+    assert "".join(e["content"] for e in evenements if e["type"] == "text") == annonce
+    avis = [e["content"] for e in evenements if e["type"] == "notice" and "Aucune carte" in e["content"]]
+    assert len(avis) == 1 and suite in avis[0]
+    if options:
+        assert appels == [[]]
+    historique = await client.get(f"/api/chat/conversations/{conversation}/messages")
+    dernier = historique.json()[-1]
+    assert dernier["content"] == annonce
+    assert avis[0] in json.loads(dernier["extra_data"])["avis"]
+    relu = chat._contenu_rejoue(Message(**dernier))
+    assert "aucune carte" in relu.lower() and annonce in relu
+    assert (racine / "bureau/rapport.txt").read_text(encoding="utf-8") == RAPPORT_BUREAU
+
+
+@pytest.mark.parametrize("texte", [
+    "Si la carte est affichée, elle peut être refusée.",
+    "Quand la carte est en attente, relire son contenu.",
+    "La carte de visite est prête.",
+    "La carte de validation n’est pas prête.",
+    "La carte est affichée sur le mur du bureau.",
+])
+def test_la_documentation_et_les_cartes_ordinaires_ne_sont_pas_des_accords(texte):
+    from app.routers import chat
+
+    assert not chat._annonce_sans_outil(texte)
+    assert not chat._CARTE_DITE_PRESENTE.search(texte)
+
+
+@pytest.mark.asyncio
+async def test_une_carte_reelle_reste_en_attente_pendant_la_lecture(
+    client, conversation, fournisseur_fictif, monkeypatch,
+):
+    from app.services.llm import get_llm_service
+    from app.services.providers.base import StreamEvent
+    from app.services.tool_confirmations import pop_pending, register_pending
+
+    async def flux(contexte, outils):
+        yield StreamEvent(type="text", content="La carte est toujours en attente.")
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    attente = register_pending("create_task", {"title": "Rappeler Paul"}, conversation)
+    try:
+        envoi = await client.post("/api/chat/send", json=demande(
+            conversation, True, message="Où en sommes-nous ? Ne modifie rien.", disable_tools=False,
+        ))
+        assert envoi.status_code == 200
+        assert "Aucune carte" not in envoi.text
+        dernier = (await client.get(f"/api/chat/conversations/{conversation}/messages")).json()[-1]
+        assert dernier["content"] == "La carte est toujours en attente."
+        assert "carte_absente" not in dernier["extra_data"]
+    finally:
+        assert pop_pending(attente, fil=conversation) is not None
+
+
+_PAGE = (
+    "À partir de ces trois notes, prépare une petite page qui sépare ce qui est décidé et ce qui reste à faire. "
+    "Enregistre-la dans ce dossier, puis ouvre-la pour vérifier qu’elle s’affiche."
+)
+_REPRISE = "Écris dans notes/reprise.md ce qui fonctionne, ce qui reste à faire et comment ouvrir l’outil."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("phrase", "analyse", "etat"), [
+    pytest.param(_PAGE, True, "absent", id="page"),
+    pytest.param(_PAGE, True, "parent", id="analyse-avec-perimetre-plus-large"),
+    pytest.param(_PAGE, True, "sans-connecteur", id="parent-avant-installation"),
+    pytest.param(_PAGE, True, "arrêté-ailleurs", id="parent-avant-demarrage"),
+    pytest.param(_PAGE, True, "personnalisé", id="parent-connecteur-avec-environnement"),
+    pytest.param(_REPRISE, False, "absent", id="reprise"),
+    pytest.param("Enregistre cet index dans notes/index.md.", False, "arrêté", id="index"),
+    pytest.param("Crée un PDF et donne-moi le lien.", True, "absent", id="pdf"),
+    pytest.param("Résume les trois notes dans le fil.", True, "absent", id="lecture"),
+    pytest.param("Crée un PDF à partir de notes/reprise.md.", True, "absent", id="source"),
+    pytest.param(_PAGE, True, "prêt", id="actif"),
+])
+async def test_expliquer_l_acces_pour_ecrire_une_page_du_projet(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, phrase, analyse, etat,
+):
+    from app.routers import chat
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+    from app.services.llm import get_llm_service
+    from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool
+    from app.services.providers.base import StreamEvent
+
+    connecteurs = MCPService()
+    if etat in {"sans-connecteur", "arrêté-ailleurs"}:
+        choix = await client.post("/api/config/working-directory", json={"path": str(racine.parent)})
+        assert choix.status_code == 200
+    if etat not in {"absent", "sans-connecteur"}:
+        connecteurs.servers["local"] = MCPServer(
+            id="local", name="Fichiers", command=FICHIERS_COMMANDE,
+            args=[*FICHIERS_ARGUMENTS, str(racine.parent if etat in {"parent", "arrêté-ailleurs"} else racine)],
+            status=MCPServerStatus.STOPPED if etat.startswith("arrêté") else MCPServerStatus.RUNNING,
+            env={"LANG": "fr_FR.UTF-8"} if etat == "personnalisé" else {},
+            tools=[MCPTool("write_file", "", {}, "local")],
+        )
+    monkeypatch.setattr(chat, "get_mcp_service", lambda: connecteurs)
+    resultat = "Voici les décisions prises en réunion."
+    appels = []
+
+    async def flux(contexte, outils):
+        appels.append(contexte.system_prompt)
+        yield StreamEvent(type="text", content=resultat)
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    options = {}
+    if analyse:
+        apercu = await demander_apercu(client, conversation)
+        options = {"dossier_apercu_id": apercu["id"], "dossier_confirme": True}
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False, **options,
+    ))
+    assert envoi.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in envoi.text.splitlines() if ligne.startswith("data: ")]
+    assert not [e for e in evenements if e["type"] in {"confirmation_required", "error", "skill_file"}]
+    assert "".join(e["content"] for e in evenements if e["type"] == "text") == resultat
+    assert len(appels) == 1 and str(racine) not in appels[0]
+    avis = [e["content"] for e in evenements if e["type"] == "notice" and "Fichiers" in e["content"]]
+    if etat == "prêt" or "PDF" in phrase or "Résume" in phrase:
+        assert not avis
+        return
+    assert len(avis) == 1
+    assert "confirmer" in avis[0] and str(racine) not in avis[0]
+    assert "sans proposer de PDF" in appels[0]
+    if etat == "absent":
+        assert "Catalogue des connecteurs" in avis[0] and "Filesystem" in avis[0]
+    elif etat == "sans-connecteur":
+        assert 0 < avis[0].index("Parcourir") < avis[0].index("Catalogue des connecteurs")
+    elif etat == "arrêté-ailleurs":
+        assert 0 < avis[0].index("Parcourir") < avis[0].index("Démarrer")
+    elif etat == "personnalisé":
+        assert "vérifier" in avis[0] and "Catalogue" not in avis[0]
+    elif etat == "arrêté":
+        assert "Démarrer" in avis[0] and "Catalogue" not in avis[0]
+    else:
+        assert "Dossier de travail" in avis[0] and "Parcourir" in avis[0] and "Démarrer" not in avis[0]
+    dernier = (await client.get(f"/api/chat/conversations/{conversation}/messages")).json()[-1]
+    assert dernier["content"] == resultat and avis[0] in json.loads(dernier["extra_data"])["avis"]
+    assert not (racine / "notes/reprise.md").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("chemin", "disponible"), [
+    ("sortie/stand-du-marche.md", False),
+    ("stand-du-marche.md", False),
+    ("wiki/stand-du-marche.md", True),
+])
+async def test_analyser_ne_deplace_pas_la_page_hors_du_dossier_demande(
+    client, conversation, racine, fournisseur_fictif, monkeypatch, chemin, disponible,
+):
+    from app.routers import chat
+    from app.routers.mcp import FICHIERS_ARGUMENTS, FICHIERS_COMMANDE
+    from app.services.llm import get_llm_service
+    from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool
+    from app.services.providers.base import StreamEvent, ToolCall
+
+    (racine / "sortie").mkdir()
+    if disponible:
+        (racine / "wiki").mkdir()
+    phrase = (
+        "Crée une page wiki/stand-du-marche.md qui rassemble ce que nous savons du stand, "
+        "avec le document source de chaque ligne. Ne modifie pas les sources."
+    )
+    service = MCPService()
+    service.servers["local"] = MCPServer(
+        id="local", name="Fichiers", command=FICHIERS_COMMANDE, args=[*FICHIERS_ARGUMENTS, str(racine)],
+        status=MCPServerStatus.RUNNING, tools=[MCPTool("write_file", "", {}, "local")],
+    )
+    monkeypatch.setattr(chat, "get_mcp_service", lambda: service)
+    appel = AsyncMock()
+    monkeypatch.setattr(service, "execute_tool_call", appel)
+    noms = []
+
+    async def flux(contexte, outils):
+        noms.append([outil["function"]["name"] for outil in outils or []])
+        if "local__write_file" in noms[-1]:
+            yield StreamEvent(type="tool_call", tool_call=ToolCall(
+                id="wiki", name="local__write_file", arguments={"path": chemin, "content": "Le stand est réservé."},
+            ))
+            yield StreamEvent(type="done", stop_reason="tool_calls")
+        else:
+            yield StreamEvent(type="text", content="Le stand est réservé.")
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    async def suite(*args, **kwargs):
+        yield StreamEvent(type="done", stop_reason="end_turn")
+
+    monkeypatch.setattr(get_llm_service(), "stream_response_with_tools", flux)
+    monkeypatch.setattr(get_llm_service(), "continue_with_tool_results", suite)
+    apercu = await demander_apercu(client, conversation)
+    envoi = await client.post("/api/chat/send", json=demande(
+        conversation, True, message=phrase, disable_tools=False, dossier_apercu_id=apercu["id"], dossier_confirme=True,
+    ))
+    assert envoi.status_code == 200
+    evenements = [json.loads(ligne[6:]) for ligne in envoi.text.splitlines() if ligne.startswith("data: ")]
+    cartes = [e["confirmation"] for e in evenements if e["type"] == "confirmation_required"]
+    if disponible:
+        assert len(cartes) == 1 and cartes[0]["arguments"]["path"] == str(racine / chemin)
+        refus = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": cartes[0]["confirmation_id"], "conversation_id": conversation, "approved": False,
+        })
+        assert refus.status_code == 200 and refus.json()["status"] == "cancelled"
+    else:
+        assert cartes == []
+        assert noms == [[]]
+        avis = [e["content"] for e in evenements if e["type"] == "notice"]
+        assert any("wiki" in a and "créer" in a and "redemander" in a for a in avis)
+        assert any(e["content"] == "Le stand est réservé." for e in evenements if e["type"] == "text")
+        assert not (racine / "wiki").exists()
+    appel.assert_not_awaited()
+    assert not list(racine.rglob("stand-du-marche.md"))
+    assert (racine / "bureau/rapport.txt").read_text(encoding="utf-8") == RAPPORT_BUREAU

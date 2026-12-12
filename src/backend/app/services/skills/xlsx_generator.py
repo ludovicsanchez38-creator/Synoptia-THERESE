@@ -2028,7 +2028,13 @@ def _duree_decalee(contenu: str) -> bool:
         cellules = cellules_markdown(ligne)
         if "=" not in ligne:
             if not XlsxSkill._ligne_de_separation(ligne.strip()):
-                titres = [c.strip(" *").casefold().removeprefix("date de ") for c in cellules]
+                # GLM précise parfois la fonction dans les deux titres de dates.
+                # Normaliser avant de contrôler l'unicité de chaque colonne.
+                titres = [
+                    c.strip(" *").casefold().removeprefix("date de ").removesuffix(" (formule workday)")
+                    for c in cellules
+                ]
+                titres = ["durée (jours ouvrés)" if t == "jours ouvrés" else t for t in titres]
                 requis = ("durée (jours ouvrés)", "début", "fin")
                 colonnes = [titres.index(t) for t in requis] if all(titres.count(t) == 1 for t in requis) else []
             continue
@@ -2049,7 +2055,7 @@ def correction_de_tableau(contenu: str) -> str | None:
         if "|" not in ligne or "=" not in ligne or ligne.lstrip().startswith("#"):
             continue
         for cellule in cellules_markdown(ligne):
-            if "${" not in cellule and '"' not in cellule:
+            if "${" not in cellule and '"' not in cellule and "[" not in cellule:
                 continue
             valeur, _ = _valeur_de_cellule(cellule)
             if not isinstance(valeur, str) or not valeur.startswith("="):

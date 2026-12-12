@@ -45,8 +45,24 @@ DUREE_DECALEE = """| Phase | Durée (jours ouvrés) | Date de début | Date de f
 | Total | 6 | | |"""
 
 
+ETAPES_TEXTE = """| Phase | Jours ouvrés | Date de début (formule WORKDAY) | Date de fin (formule WORKDAY) |
+|-------|---------------|---------------------------------|-------------------------------|
+| Cadrage | 2 | =WORKDAY(DATE(2026;12;14); 0) | =WORKDAY(DATE(2026;12;14); 2) |
+| Audit | 3 | =WORKDAY("Cadrage_fin"; 0) | =WORKDAY("Cadrage_fin"; 3) |
+| Restitution | 1 | =WORKDAY("Audit_fin"; 0) | =WORKDAY("Audit_fin"; 1) |"""
+
+
+JOURS_FERIES_VIDES = """| Tâche | Durée (jours ouvrés) | Début | Fin |
+| --- | --- | --- | --- |
+| Cadrage | 2 | =WORKDAY(DATE(2026;12;14); 0; []) | =WORKDAY(DATE(2026;12;14); 2; []) |
+| Audit | 3 | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 1; []) | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 3; []) |
+| Restitution | 1 | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 3; []) | =WORKDAY(WORKDAY(DATE(2026;12;14); 2; []); 4; []) |"""
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("proposition", [BRUT, DATES_TEXTE, DUREE_DECALEE], ids=["variable", "date-texte", "duree"])
+@pytest.mark.parametrize("proposition", [
+    BRUT, DATES_TEXTE, DUREE_DECALEE, ETAPES_TEXTE, JOURS_FERIES_VIDES,
+], ids=["variable", "date-texte", "duree", "etapes-texte", "crochets"])
 async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch, proposition):
     cartes = []
     retours = []
@@ -169,4 +185,85 @@ def test_la_duree_en_jours_ouvres_compte_le_premier_jour(duree, debut, fin):
 ])
 def test_ne_pas_deduire_une_duree_sans_deux_bornes_comparables(libelle, debut, fin):
     contenu = f"{libelle} | Début | Fin\n--- | --- | ---\n2 | {debut} | {fin}"
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+def test_un_nom_de_phase_entre_guillemets_ne_fournit_pas_une_date(tmp_path):
+    classeur = Workbook()
+    feuille = classeur.active
+    feuille["C5"] = '=WORKDAY("Cadrage_fin", 0)'
+    feuille["D6"] = '=IF(B6>0,WORKDAY.INTL("Étape_fin",B6,1),"")'
+    feuille["E6"] = '=WORKDAY(INDIRECT("Audit_fin"),1)'
+    feuille["F6"] = '=WORKDAY("2026-12-14",1)'
+    feuille["G6"] = '="Exemple WORKDAY(""Audit_fin"",1)"'
+    classeur.save(tmp_path / "planning.xlsx")
+    erreurs = verifier_classeur(tmp_path / "planning.xlsx")
+    assert len(erreurs) == 2
+    assert all("date" in e and "cellule" in e for e in erreurs)
+    assert "C5" in erreurs[0] and "D6" in erreurs[1]
+
+
+@pytest.mark.parametrize("formule", [
+    '=WORKDAY("Cadrage_fin"; 0)',
+    '=SERIE.JOUR.OUVRE( "Prise_en_main" ; 1)',
+    '=IF(A1="","",WORKDAY("Audit_fin",B3))',
+])
+def test_reprendre_la_date_au_lieu_du_nom_de_la_phase(formule):
+    contenu = f"Phase | Début\n--- | ---\nAudit | {formule}"
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu})
+    assert refus and "WORKDAY" in refus and "cellule" in refus and "durée moins un" in refus
+
+
+@pytest.mark.parametrize(("duree", "suffixe"), [
+    ("Jours ouvrés", " (formule WORKDAY)"),
+    ("Durée (jours ouvrés)", " (formule WORKDAY)"),
+    ("Jours ouvrés", ""),
+])
+def test_reconnaitre_les_titres_du_planning_avant_la_carte(duree, suffixe):
+    contenu = (
+        f"| Phase | {duree} | Date de début{suffixe} | Date de fin{suffixe} |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Cadrage | 2 | =WORKDAY(DATE(2026;12;14); 0) | =WORKDAY(DATE(2026;12;14); 2) |"
+    )
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu})
+    assert refus and "durée" in refus and "moins un" in refus
+
+
+@pytest.mark.parametrize(("autre", "debut", "fin"), [
+    ("Durée (jours ouvrés)", "Début", "Fin"),
+    ("Phase", "Début prévu", "Fin"),
+    ("Phase", "Début", "Fin (hors congés)"),
+])
+def test_laisser_les_titres_du_planning_ambigus(autre, debut, fin):
+    contenu = (
+        f"| {autre} | Jours ouvrés | {debut} | {fin} |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 3 | 2 | =WORKDAY(DATE(2026;12;14); 0) | =WORKDAY(DATE(2026;12;14); 2) |"
+    )
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(DATE(2026;12;14); 0; [])",
+    "=WORKDAY(WORKDAY(C2,1,[ ]),B2-1)",
+    "**=SERIE.JOUR.OUVRE(C2;B2-1;[])**",
+    '=IF(B2>0,WORKDAY.INTL(C2,B2-1,1,[]),"")',
+])
+def test_redemander_le_calcul_sans_liste_vide_de_jours_feries(formule):
+    contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
+    arguments = {"format": "xlsx", "title": "Planning", "content": contenu}
+    refus = refus_de_document(arguments)
+    assert refus and "crochets" in refus and "jours fériés" in refus and "durée moins un" in refus
+    assert refus_de_document({**arguments, "format": "docx"}) is None
+
+
+@pytest.mark.parametrize("formule", [
+    "=WORKDAY(C2,B2-1,F2:F8)",
+    '=IF(A2="[]",WORKDAY(C2,B2-1),"")',
+    '="Exemple WORKDAY(C2,B2-1,[])"',
+    "Exemple =WORKDAY(C2,B2-1,[])",
+    "=WORKDAY(C2,B2-1)",
+])
+def test_conserver_les_calculs_et_les_crochets_dans_le_texte(formule):
+    contenu = f"Phase | Fin\n--- | ---\nAudit | {formule}"
     assert refus_de_document({"format": "xlsx", "title": "Planning", "content": contenu}) is None

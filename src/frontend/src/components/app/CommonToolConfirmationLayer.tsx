@@ -50,7 +50,12 @@ export function CommonToolConfirmationLayer() {
       setHauteurCalque(0);
       return;
     }
-    const mesurer = () => setHauteurCalque(carte.getBoundingClientRect().height);
+    const mesurer = () => {
+      // En pleine page, le volet masque le fil et ses cartes sans les démonter.
+      // Publier une hauteur nulle ferait défiler le fil au retour du volet.
+      const { width, height } = carte.getBoundingClientRect();
+      if (width || height) setHauteurCalque(height);
+    };
     mesurer();
     // Le corps d'un e-mail long fait grandir la carte après coup. jsdom
     // n'implémente pas ResizeObserver : la mesure au changement d'attente y
@@ -86,6 +91,8 @@ export function CommonToolConfirmationLayer() {
         return;
       }
       const zone = composeur.getBoundingClientRect();
+      // Garder aussi l’ancrage tant que le composeur est masqué.
+      if (!zone.width && !zone.height) return;
       setBasDuCalque(Math.max(0, window.innerHeight - zone.top + 8));
       setColonne(zone.width > 0 ? { gauche: zone.left, largeur: zone.width } : null);
       const fil = document.querySelector<HTMLElement>('[data-testid="chat-message-list"]')?.getBoundingClientRect();

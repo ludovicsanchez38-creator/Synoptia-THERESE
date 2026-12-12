@@ -54,3 +54,21 @@ async def test_le_refus_dit_au_modele_de_demander_les_chiffres(monkeypatch):
     # La cause reste dite : sans elle, ni l'utilisateur ni le modèle ne savent
     # ce qui manquait.
     assert "tableau" in bas, f"la cause doit rester lisible : {message!r}"
+
+
+def test_planning_sans_tableau_ne_redemande_pas_les_durees_deja_donnees():
+    """Karim a fourni le 14 décembre et les trois durées. GLM a répondu en liste."""
+    refus = workspace_tools._message_de_refus(_ReponseEnEchec.error)
+    ecran = workspace_tools.texte_du_document_pour_l_ecran(refus)
+    assert "n'a pas été créé" in ecran and "tableau de données" in ecran
+    assert "déjà fournies" in ecran and "une ligne par" in ecran
+    assert "Donne dans la conversation les informations qui manquent" not in ecran
+    assert "rappelle cet outil" not in ecran and "même contenu" not in ecran
+    assert "même contenu" in refus
+
+
+def test_refus_sans_tableau_ne_remplace_pas_une_autre_cause():
+    autre = workspace_tools._message_de_refus("le contenu produit n'est pas exploitable")
+    assert "informations qui manquent" in workspace_tools.texte_du_document_pour_l_ecran(autre)
+    panne = workspace_tools._message_de_refus("fichier indisponible")
+    assert workspace_tools.texte_du_document_pour_l_ecran(panne) == panne

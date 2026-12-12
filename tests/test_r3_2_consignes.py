@@ -88,3 +88,28 @@ async def test_briefing_local_apres_vouvoyez_moi(profil, client, fournisseur, st
     assert "tu " not in texte.casefold()
     assert "à la demande" in texte
     assert (await client.get(url)).json()["content"] == "Vouvoyez-moi."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outil", ["read_text_file", "list_directory"])
+async def test_consultation_apres_vouvoyez_moi(profil, client, monkeypatch, outil):  # noqa: F811
+    """j-parite-036. Le reçu de Jeanne reste distinct du texte de son document."""
+    from types import SimpleNamespace
+
+    from tests.test_dossier_par_le_chat_fichiers import SOUS_DOSSIER, _confirmer, _service
+
+    url = "/api/config/therese-md"
+    revision = (await client.get(url)).json()["revision"]
+    sauvegarde = await client.post(url, json={"content": "Vouvoyez-moi.", "revision": revision})
+    assert sauvegarde.status_code == 200
+    brut = "[FILE] Essai PROPULSER.md" if outil == "list_directory" else "Tu peux garder ta demande telle quelle."
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": brut}]})
+    recu = await _confirmer(client, monkeypatch, _service(resultat), f"fichiers__{outil}", {"path": SOUS_DOSSIER})
+    assert recu["status"] == "executed"
+    phrase = recu["result"]
+    if outil == "read_text_file":
+        assert brut in phrase
+    suite = phrase.split("aucun fichier.")[-1]
+    assert "joins" not in suite and "ta demande" not in suite
+    assert "joindre" in suite.casefold() and "accord" in suite
+    assert (await client.get(url)).json()["content"] == "Vouvoyez-moi."

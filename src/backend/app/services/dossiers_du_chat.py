@@ -357,6 +357,27 @@ async def _dossier_de_travail(session: AsyncSession) -> Preference | None:
     return resultat.scalar_one_or_none()
 
 
+_DESTINATION_EXPLICITE = re.compile(
+    r"^(?:écris|écrivez|écrire|enregistre[rz]?)\s+(?:[^\n]+?\s+)?dans le fichier\s+"
+    r"[`«“\"]?\s*(?P<chemin>(?:/|[a-z]:[\\/]|\\\\)[^\n]+?)\s*[`»”\"]?[.!?]?$",
+    re.IGNORECASE,
+)
+
+
+async def destination_hors_dossier(session: AsyncSession, message: str) -> bool:
+    """Ne pas confier au modèle le choix d'un homonyme pour une cible déjà hors périmètre."""
+    demande = _DESTINATION_EXPLICITE.fullmatch(message.strip())
+    if not demande:
+        return False
+    choix = await _dossier_de_travail(session)
+    if not choix or not choix.value:
+        return False
+    # Refus lexical uniquement, sans consulter la cible. Les contrôles réels
+    # du connecteur et l'accord restent nécessaires pour toute écriture.
+    cible = Path(demande["chemin"])
+    return ".." in cible.parts or not cible.is_relative_to(Path(choix.value))
+
+
 _INVENTAIRE_DU_VOLET = re.compile(
     r"(?:(?:(?:dis[- ]moi|indique[- ]moi)\s+)?quels fichiers (?:tu peux lire|sont lisibles) dans"
     r"|(?:présente|montre|liste)(?:[- ]moi)? le contenu de)"

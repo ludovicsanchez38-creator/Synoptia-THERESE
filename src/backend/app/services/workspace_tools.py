@@ -538,6 +538,13 @@ def texte_du_document_pour_l_ecran(texte: str) -> str:
         )
     if texte.endswith(_CONSIGNE_CONTENU_INSUFFISANT):
         constat = texte[: -len(_CONSIGNE_CONTENU_INSUFFISANT)].rstrip(" .")
+        if "aucun tableau de données" in constat:
+            return (
+                "Le classeur n'a pas été créé. La proposition ne contient aucun tableau de données.\n\n"
+                "Pour réessayer, écrire dans la conversation « Reprends les informations déjà fournies "
+                "dans un tableau avec une ligne par élément. Demande-moi les précisions nécessaires "
+                "avant de créer le classeur. »"
+            )
         return (
             f"{constat}.\n\nDonne dans la conversation les informations qui "
             "manquent, puis redemande le document."

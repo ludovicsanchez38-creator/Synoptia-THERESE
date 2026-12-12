@@ -384,3 +384,102 @@ async def test_lien_hors_perimetre_reste_un_refus_d_acces(client, monkeypatch):
     )
     assert donnees["status"] == "refused"
     assert "pas accès" in donnees["result"] and DOSSIER in donnees["result"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outil", ["list_directory", "read_file", "read_text_file"])
+async def test_la_lecture_ne_declenche_pas_de_seconde_carte(client, monkeypatch, outil):
+    brut = "[FILE] Essai PROPULSER.md" if outil == "list_directory" else "5 décembre, la mairie, Camille."
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": brut}]})
+    donnees = await _confirmer(client, monkeypatch, _service(resultat), f"fichiers__{outil}", {"path": SOUS_DOSSIER})
+    assert donnees["status"] == "executed"
+    texte = donnees["result"]
+    assert "aucun fichier" in texte and "accord séparé" in texte
+    assert "aucune carte" in texte.casefold() and "automatiquement" in texte
+    assert "nouvelle demande" in texte and "service d’IA" in texte
+    assert "confirmation" not in donnees
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("brut", "chemins"), [
+    ('[{"name":"notes","type":"directory","children":[]},'
+     '{"name":"sortie","type":"directory","children":[{"name":"décisions.md","type":"file"},'
+     '{"name":"reunion.md","type":"file"}]},'
+     '{"name":"sources","type":"directory","children":[{"name":"01-cadrage.md","type":"file"},'
+     '{"name":"02-compte-rendu.md","type":"file"},{"name":"03-note-logistique.md","type":"file"}]}]',
+     ["notes", "sortie/décisions.md", "sortie/reunion.md", "sources/01-cadrage.md",
+      "sources/02-compte-rendu.md", "sources/03-note-logistique.md"]),
+    ('[{"name":"frais 2026","type":"directory","children":[{"name":"`bilan`.md","type":"file"}]}]',
+     ["frais 2026/`bilan`.md"]),
+    ("[]", []),
+    ('[{"name":"notes","type":"directory"}]', None),
+    ('[{"name":"notes","type":"directory","children":[{"name":"../ailleurs.md","type":"file"}]}]', None),
+    ('[{"name":"texte","type":"inconnu"}]', None),
+    ('[{"name":"notes","type":"directory","children":[', None),
+], ids=["index-jeanne", "nom-markdown", "vide", "incomplet", "traversee", "type-inconnu", "coupe"])
+async def test_arborescence_du_connecteur_apres_accord(client, monkeypatch, brut, chemins):
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": brut}]})
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__directory_tree", {"path": SOUS_DOSSIER},
+    )
+    phrase = donnees["result"]
+    assert SOUS_DOSSIER in phrase
+    assert not any(mot in phrase for mot in ("Children", "children", "directory", "Name", "Type", "ailleurs.md"))
+    if chemins is None:
+        assert "vérifier" in phrase and "Fichiers" in phrase and "vide" not in phrase
+    elif not chemins:
+        assert "vide" in phrase and "aucun fichier" in phrase
+    else:
+        assert "Dossier" in phrase and "Fichier" in phrase
+        assert all(any(ligne.startswith("- ") and c in ligne for ligne in phrase.splitlines()) for c in chemins)
+        assert "aucun fichier" in phrase and "accord" in phrase
+
+
+@pytest.mark.asyncio
+async def test_arborescence_bornee_ne_pretend_pas_que_les_dossiers_sont_vides(client, monkeypatch):
+    brut = '[{"name":"sources","type":"directory"}]'
+    resultat = SimpleNamespace(success=True, result={"content": [{"type": "text", "text": brut}]})
+    donnees = await _confirmer(
+        client, monkeypatch, _service(resultat), "fichiers__directory_tree", {"path": SOUS_DOSSIER, "depth": 1},
+    )
+    phrase = donnees["result"]
+    assert "sources" in phrase and "Dossier" in phrase
+    assert "profondeur" in phrase and "vide" not in phrase
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("erreur", "outil", "avant"), [
+    ("Server not running", "search_files", True),
+    ("Server not running: fichiers", "read_text_file", True),
+    ("Le serveur s'est arrêté avant de répondre (tools/call, code 1)", "search_files", False),
+    ("Le serveur s'est arrêté avant de répondre (tools/call, code 1)", "write_file", False),
+], ids=["avant", "sans-processus", "pendant-recherche", "pendant-ecriture"])
+async def test_arret_de_fichiers_apres_vouvoyez_moi(client, monkeypatch, erreur, outil, avant):
+    """j-lite-124. Le reçu local ne doit ni tutoyer Jeanne ni inventer un refus d’accès."""
+    from app.services import llm
+
+    monkeypatch.setattr(llm, "load_therese_md", lambda: "Vouvoyez-moi.")
+    resultat = SimpleNamespace(success=False, error=erreur, result=None)
+    arguments = {"path": SOUS_DOSSIER, "pattern": "**/*PROPULSER*"} if outil == "search_files" else {
+        "path": str(Path(SOUS_DOSSIER) / "Essai PROPULSER.md"),
+    }
+    if outil == "write_file":
+        arguments["content"] = "Bilan"
+    recu = await _confirmer(client, monkeypatch, _service(resultat), f"fichiers__{outil}", arguments)
+    assert recu["status"] == "refused"
+    phrase = recu["result"]
+    assert "Vérifie " not in phrase and "accès" not in phrase
+    assert "Fichiers" in phrase and "Connecteurs" in phrase and erreur not in phrase
+    if avant:
+        assert "Démarrer" in phrase and "avant de répondre" not in phrase
+    else:
+        assert "avant de répondre" in phrase
+        assert ("résultat dans le dossier" in phrase) == (outil == "write_file")
+
+
+@pytest.mark.asyncio
+async def test_arret_d_un_autre_connecteur_garde_le_refus_generique(client, monkeypatch):
+    resultat = SimpleNamespace(success=False, error="Server not running", result=None)
+    recu = await _confirmer(client, monkeypatch, _service(resultat, commande="tiers"), "fichiers__search_files", {})
+    assert recu["status"] == "refused"
+    assert recu["result"] == "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
