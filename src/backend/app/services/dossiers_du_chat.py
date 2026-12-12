@@ -358,8 +358,11 @@ async def _dossier_de_travail(session: AsyncSession) -> Preference | None:
 
 
 _INVENTAIRE_DU_VOLET = re.compile(
-    r"(?:(?:dis[- ]moi|indique[- ]moi)\s+)?quels fichiers (?:tu peux lire|sont lisibles) "
-    r"dans ce dossier[.?!]?(?:\s+ne modifie rien[.?!]?)?",
+    r"(?:(?:(?:dis[- ]moi|indique[- ]moi)\s+)?quels fichiers (?:tu peux lire|sont lisibles) dans"
+    r"|(?:présente|montre|liste)(?:[- ]moi)? le contenu de)"
+    r" ce dossier(?: en (?:cinq|5) lignes)?[.?!]?"
+    r"(?:\s+ne modifie (?:rien|aucun fichier)[.?!]?)?"
+    r"(?:\s+indique ce que tu peux lire et ce qui te manque[.?!]?)?",
     re.IGNORECASE,
 )
 
@@ -407,7 +410,11 @@ def _lister_fichiers_du_volet(racine: Path, ouvert: Path) -> str:
     if not noms:
         return "Je n’ai vu aucun fichier d’un format lisible dans les entrées parcourues." + limite
     liste = "\n".join(f"- {nom}" for nom in sorted(noms, key=str.casefold))
-    return f"Voici les fichiers d’un format lisible dans ce dossier. Leur contenu n’a pas été ouvert.\n\n{liste}{limite}"
+    return (
+        "Voici les fichiers d’un format lisible dans ce dossier. Leur contenu n’a pas été ouvert.\n"
+        "Pour une synthèse, tu peux joindre les fichiers à ton message.\n\n"
+        f"{liste}{limite}"
+    )
 
 
 def _carte_ecriture(racine: Path, nom: str, fil: str, *, lieu: str) -> dict[str, Any]:
