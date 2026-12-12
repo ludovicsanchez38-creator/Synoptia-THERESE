@@ -85,7 +85,8 @@ function sansValidationFinale(reponse: string): string {
   if (debut < 0) return reponse;
   const carte = extraireQuestions(reponse.slice(debut));
   if (!carte || carte.texte || !carte.questions.some(question =>
-    /^(?:validez-vous|valides-tu) (?:ce skill|cette méthode|cette commande)(?:\s|\?|$)/i.test(question.intitule),
+    /^(?:validez-vous|valides-tu) (?:ce skill|cette méthode|cette commande)(?:\s|\?|$)/i.test(question.intitule)
+    || /^(?:sous|dans) quel format enregistrer (?:le skill|la méthode|la commande)\s*\?$/i.test(question.intitule),
   )) return reponse;
   return reponse.slice(0, debut).replace(/\nTitre supposé\s*:\s*«[^»\n]+»\.?\s*$/i, '');
 }
@@ -100,6 +101,7 @@ function methodeDeLaReponse(reponse: string): string {
   );
   const titreDesDonnees = (ligne: string) => {
     const titre = texteDeRubrique(ligne)
+      .replace(/^démonstration(?: de la séparation)?\s*\((.+),\s*hors (?:skill|méthode|commande)\)\s*:?$/i, '$1')
       .replace(/^ce qui n'est pas réutilisable\s*\((.+)\)\s*:?$/i, '$1');
     if (/^(?:exemple\s+appliqué|ce qui est propre à l'exemple)(?:\s*\([^)]*\))?\s*:?$/i.test(titre)) return true;
     return /^(?:partie\s+2\s*[-\u2013\u2014:]\s*)?(?:les\s+)?données\s+(?:de\s+(?:(?:cet|l')\s*)?|d'\s*)exemple\b/i
