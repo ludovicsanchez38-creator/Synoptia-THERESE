@@ -30,8 +30,16 @@ REPRIS = """| Phase | Durée (jours ouvrés) | Date de début | Date de fin |
 | Restitution | 1 | =WORKDAY(D3,1) | =WORKDAY(C4,B4-1) |"""
 
 
+DATES_TEXTE = """Étape | Date de début | Date de fin
+--- | --- | ---
+Cadrage | =WORKDAY("14/12/2026"; 2) | =WORKDAY("14/12/2026"; 2)
+Audit | =WORKDAY("14/12/2026"; 2) + 1 | =WORKDAY("14/12/2026"; 2) + 1 + 3
+Restitution | =WORKDAY("14/12/2026"; 2) + 1 + 3 + 1 | =WORKDAY("14/12/2026"; 2) + 1 + 3 + 1 + 1"""
+
+
 @pytest.mark.asyncio
-async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch):
+@pytest.mark.parametrize("proposition", [BRUT, DATES_TEXTE], ids=["variable", "date-texte"])
+async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypatch, proposition):
     cartes = []
     retours = []
     monkeypatch.setattr(chat, "register_pending", lambda nom, args, *a, **k: cartes.append(args) or "planning")
@@ -57,7 +65,7 @@ async def test_seul_le_planning_sans_variable_arrive_a_la_confirmation(monkeypat
         config_effective=None, system_prompt="", messages=[SimpleNamespace(role="user", content=DEMANDE)],
     )
     evenements = [json.loads(e.removeprefix("data: ")) async for e in chat._execute_tools_and_continue(
-        Double(), None, contexte, "", [appel(BRUT, "brut")], [GENERATE_DOCUMENT_TOOL], "planning", 3,
+        Double(), None, contexte, "", [appel(proposition, "brut")], [GENERATE_DOCUMENT_TOOL], "planning", 3,
     )]
     assert retours[0].is_error and "WORKDAY" in retours[0].result
     confirmations = [e["confirmation"] for e in evenements if e["type"] == "confirmation_required"]
@@ -93,3 +101,40 @@ def test_variable_dans_un_autre_calcul(valeur):
 def test_garder_les_plages_les_constantes_et_les_exemples(valeur):
     contenu = f"| Nom | Valeur |\n| --- | --- |\n| Exemple | {valeur} |\n\n## Note\n- Utiliser ${{nom}}"
     assert refus_de_document({"format": "xlsx", "title": "Méthode", "content": contenu}) is None
+
+
+def test_le_controle_du_fichier_repere_la_date_texte_du_planning(tmp_path):
+    classeur = Workbook()
+    feuille = classeur.active
+    feuille["B4"] = '=WORKDAY("14/12/2026", 2)'
+    feuille["C6"] = '=WORKDAY("14/12/2026", 2) + 1 + 3 + 1 + 1'
+    feuille["D6"] = '=IF(B4="14/12/2026",WORKDAY(DATE(2026,12,14),1),B4)'
+    classeur.save(tmp_path / "planning.xlsx")
+    erreurs = verifier_classeur(tmp_path / "planning.xlsx")
+    assert len(erreurs) == 2
+    assert all("date" in e and "WORKDAY" in e for e in erreurs)
+    assert "B4" in erreurs[0] and "C6" in erreurs[1]
+
+
+@pytest.mark.parametrize("valeur", [
+    '=IF(A2="","",WORKDAY("14/12/2026",B2-1))',
+    '=WORKDAY.INTL( "14/12/2026" , 1, 1)',
+    '=SERIE.JOUR.OUVRE("14/12/2026"; B2-1)',
+])
+def test_redemander_une_vraie_date_de_depart_pour_les_jours_ouvres(valeur):
+    tableau = f"| Étape | Date |\n|---|---|\n| Audit | {valeur} |"
+    refus = refus_de_document({"format": "xlsx", "title": "Planning", "content": tableau})
+    assert refus and "date" in refus and "DATE(" in refus
+
+
+@pytest.mark.parametrize("valeur", [
+    "=WORKDAY(DATE(2026,12,14),B2-1)",
+    "=WORKDAY(C2,B2-1)",
+    '=IF(B2="14/12/2026",WORKDAY(C2,1),C2)',
+    'Exemple de calcul =WORKDAY("14/12/2026";2)',
+    '="Exemple WORKDAY(""14/12/2026"",2)"',
+    '=WORKDAY("2026-12-14",1)',
+])
+def test_conserver_les_dates_non_ambigues_et_les_textes_explicatifs(valeur):
+    tableau = f"| Étape | Date |\n|---|---|\n| Audit | {valeur} |"
+    assert refus_de_document({"format": "xlsx", "title": "Planning", "content": tableau}) is None

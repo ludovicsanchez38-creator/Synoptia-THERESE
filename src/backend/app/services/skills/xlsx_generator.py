@@ -24,6 +24,7 @@ from app.services.skills.facturation_tableur import retablir_missions
 from app.services.skills.formules_tableur import (
     ENTETES_LIBELLE_FACTURE,
     FORMAT_EUROS_CENTIMES,
+    correction_de_formule,
     decaler_lignes,
     formule_dangereuse,
     libelle_montant_facture,
@@ -37,7 +38,6 @@ from app.services.skills.formules_tableur import (
     totaux_sans_onglet,
     traduire_formule,
     valeurs_des_formules,
-    variable_non_remplacee,
     verifier_classeur,
 )
 from app.services.skills.markdown_table import cellules_markdown
@@ -1992,16 +1992,25 @@ def _titre_du_classeur(premier: dict[str, Any], titre_demande: str) -> str | Non
     return titre_demande.strip() or None
 
 
-def formule_avec_variable(contenu: str) -> str | None:
+def correction_de_tableau(contenu: str) -> str | None:
     """Repérer avant la carte une formule que le contrôle du fichier refuserait."""
     for ligne in contenu.splitlines():
-        if "${" not in ligne or "|" not in ligne or ligne.lstrip().startswith("#"):
+        if "|" not in ligne or "=" not in ligne or ligne.lstrip().startswith("#"):
             continue
         for cellule in cellules_markdown(ligne):
-            if "${" in cellule:
-                valeur, _ = _valeur_de_cellule(cellule)
-                if isinstance(valeur, str) and valeur.startswith("=") and variable_non_remplacee(valeur):
-                    return valeur
+            if "${" not in cellule and '"' not in cellule:
+                continue
+            valeur, _ = _valeur_de_cellule(cellule)
+            if not isinstance(valeur, str) or not valeur.startswith("="):
+                continue
+            if conseil := correction_de_formule(valeur):
+                if re.search(r"\b(?:WORKDAY|SERIE\.JOUR\.OUVRE)(?:\.INTL)?\s*\(", valeur, re.IGNORECASE):
+                    conseil += (
+                        ". Pour WORKDAY, indique les jours fériés uniquement s’ils sont fournis. "
+                        "Calcule les fins depuis le début et la durée moins un jour, puis chaque début "
+                        "au premier jour ouvré après la fin précédente si les phases se suivent"
+                    )
+                return conseil
     return None
 
 
