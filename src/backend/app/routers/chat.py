@@ -5180,7 +5180,7 @@ _AVIS_CARTE_ABSENTE = "Aucune carte n’est en attente dans cette conversation."
 # appel d'outil. Détection étroite : une carte présente ou un outil en cours,
 # pas une explication de ce que sont les cartes.
 _MOTIFS_ANNONCE_SANS_OUTIL = re.compile(
-    r"en attente de (?:ta|votre) (?:validation|confirmation)"
+    r"(?P<attente>en attente de (?:ta|votre) (?:validation|confirmation))"
     r"|\bmise? en attente de (?:ta|votre|l'utilisateur)"
     r"|\b(?:validez?|confirmez?)(?:-la|-les| la carte| l'action affichée"
     r"| les (?:deux )?(?:cartes|actions affichées|générations)"
@@ -5220,11 +5220,23 @@ _CONFIRMATION_DEMANDEE = re.compile(
 )
 
 
+# « Dites-moi si vous voulez… je le préparerai alors en attente de votre
+# validation. » La personne n’a pas encore demandé cette seconde action.
+_PROPOSITION_AU_FUTUR = re.compile(
+    r"\bsi (?:tu (?:le )?(?:veux|souhaites)|vous (?:le )?(?:voulez|souhaitez))\b"
+    r"[^.!?\n]{0,200}\bje (?:le |la |les )?préparerai (?:alors )?\Z",
+    re.IGNORECASE,
+)
+
+
 def _annonce_sans_outil(texte: str) -> bool:
     """Vrai si le texte annonce un appel d'outil ou une carte en attente."""
     texte = (texte or "").replace("’", "'")
-    return bool(_MOTIFS_ANNONCE_SANS_OUTIL.search(texte)
-                or (_ACTION_EN_PREPARATION.search(texte) and _CONFIRMATION_DEMANDEE.search(texte)))
+    for annonce in _MOTIFS_ANNONCE_SANS_OUTIL.finditer(texte):
+        if annonce["attente"] and _PROPOSITION_AU_FUTUR.search(texte, max(0, annonce.start() - 260), annonce.start()):
+            continue
+        return True
+    return bool(_ACTION_EN_PREPARATION.search(texte) and _CONFIRMATION_DEMANDEE.search(texte))
 
 
 _ANNONCE_DE_TACHE = re.compile(
