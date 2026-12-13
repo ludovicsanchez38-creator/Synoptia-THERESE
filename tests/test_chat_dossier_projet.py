@@ -1383,3 +1383,20 @@ async def test_correction_classeur_sans_carte_apres_analyse(
     assert dernier["content"] == texte
     assert avis[0] in json.loads(dernier["extra_data"])["avis"]
     assert "aucune carte" in chat._contenu_rejoue(Message(**dernier)).lower()
+
+
+def test_relecture_page_accepte_les_fins_de_ligne_windows_sans_masquer_une_modification(tmp_path):
+    from app.models.entities_sync import ProjectSyncRoot
+    from app.services import dossier_projet, project_sync_service
+
+    dossier = tmp_path.resolve()
+    projet = ProjectSyncRoot(
+        project_id="projet", racine=str(dossier), volume_id=project_sync_service._volume_id(dossier),
+    )
+    page = dossier / "bilan.md"
+    contenu = "# Marché\n\nDécidé.  \nÀ faire.\n"
+    page.write_text(contenu, encoding="utf-8", newline="\r\n")
+    assert dossier_projet.page_relue(page, projet, contenu)
+    for autre in (contenu.rstrip(), contenu.replace("  ", ""), contenu.replace("Décidé", "Proposé")):
+        page.write_text(autre, encoding="utf-8", newline="\r\n")
+        assert not dossier_projet.page_relue(page, projet, contenu)

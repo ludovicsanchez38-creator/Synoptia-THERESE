@@ -303,7 +303,11 @@ def avis_dossier_de_page(root: ProjectSyncRoot, demande: str) -> str | None:
 
 def page_relue(cible: Path, root: ProjectSyncRoot, contenu: str) -> bool:
     try:
-        return _lire_fichier(_racine_verifiee(root), cible) == contenu.encode("utf-8")
+        lu = _lire_fichier(_racine_verifiee(root), cible)
+        attendu = contenu.encode("utf-8")
+        # Une écriture en mode texte sous Windows peut traduire chaque LF en CRLF.
+        # Garder notamment les espaces de fin de ligne significatifs en Markdown.
+        return lu == attendu or (b"\r" not in attendu and lu == attendu.replace(b"\n", b"\r\n"))
     except (OSError, RuntimeError, ValueError):
         return False
 
