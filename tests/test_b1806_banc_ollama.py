@@ -13,7 +13,9 @@ from tests.test_r3_4_ollama import (
 @pytest.mark.parametrize("memoire", [True, False])
 @pytest.mark.parametrize("stream", [True, False])
 async def test_refus_existant_avec_grande_fenetre(
-    client, db_session, fournisseur, monkeypatch, memoire, stream  # noqa: F811
+    client, fournisseur, monkeypatch, memoire, stream  # noqa: F811
 ):
+    # Le client recrée déjà les tables. Une seconde session doublerait la préparation
+    # et reconstruirait encore le schéma à la fermeture (lot Windows, j-integration-027).
     monkeypatch.setattr(ollama_budget, "plafond_memoire", lambda: 131072)
-    await verifier_refus_existant(client, db_session, fournisseur, monkeypatch, memoire, stream)
+    await verifier_refus_existant(client, fournisseur, monkeypatch, memoire, stream)
