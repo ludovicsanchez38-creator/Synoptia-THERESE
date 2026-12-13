@@ -132,9 +132,13 @@ async def test_depot_explique_l_indisponibilite_de_l_indexation(client, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("premier_depot", [True, False], ids=["premier-depot", "remplacement"])
+@pytest.mark.parametrize(("premier_depot", "alias"), [
+    pytest.param(True, False, id="premier-depot"),
+    pytest.param(False, False, id="remplacement"),
+    pytest.param(False, True, id="remplacement-chemin-equivalent"),
+])
 async def test_depot_disque_plein_explique_comment_reprendre(
-    client, monkeypatch, premier_depot: bool,
+    client, monkeypatch, premier_depot: bool, alias: bool,
 ) -> None:
     from app.services import indexation
 
@@ -144,6 +148,9 @@ async def test_depot_disque_plein_explique_comment_reprendre(
     projet = await client.post("/api/memory/projects", json={"name": "Recette de dépôt"})
     assert projet.status_code in (200, 201), projet.text
     identifiant = projet.json()["id"]
+    if alias:
+        racine = Path(settings.data_dir)
+        monkeypatch.setattr(settings, "data_dir", racine / ".." / racine.name)
     dossier = Path(settings.data_dir) / "projects" / identifiant / "files"
     destination = dossier / "note.txt"
 
@@ -162,6 +169,9 @@ async def test_depot_disque_plein_explique_comment_reprendre(
 
     creer_dossier = Path.mkdir
     remplacer_fichier = os.replace
+    # Le dépôt résout le chemin, qui peut avoir une autre graphie sous Windows.
+    cible_resolue = destination.resolve()
+    remplacements = []
 
     def creation_disque_plein(path, *args, **kwargs):
         if path == dossier:
@@ -169,7 +179,8 @@ async def test_depot_disque_plein_explique_comment_reprendre(
         return creer_dossier(path, *args, **kwargs)
 
     def remplacement_disque_plein(source, cible, *args, **kwargs):
-        if cible == destination:
+        if cible == cible_resolue:
+            remplacements.append((source, cible))
             raise OSError(errno.ENOSPC, "Disque plein au test")
         return remplacer_fichier(source, cible, *args, **kwargs)
 
@@ -183,6 +194,7 @@ async def test_depot_disque_plein_explique_comment_reprendre(
     if premier_depot:
         assert not destination.exists()
     else:
+        assert remplacements == [(cible_resolue.with_name("note.txt.therese-tmp"), cible_resolue)]
         assert destination.read_bytes() == ancienne_version
     assert not dossier.joinpath("note.txt.therese-tmp").exists()
     assert refus.status_code == 507, refus.text
