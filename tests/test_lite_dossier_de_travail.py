@@ -185,6 +185,7 @@ _RECHERCHE_CONNEXION = (
     ("Avec le connecteur Fichiers uniquement, cherche Essai PROPULSER.md dans le dossier autorisé Connexion. "
      "Lis ce fichier et donne ici son chemin et les trois informations qu’il contient. Ne modifie rien et n’envoie rien.",
      "explicite"),
+    (_RECHERCHE_CONNEXION, "chemin échappé"),
     (_RECHERCHE_CONNEXION, "plusieurs"),
     (_RECHERCHE_CONNEXION, "autre dossier"),
     (_RECHERCHE_CONNEXION, "personnalisé"),
@@ -199,8 +200,9 @@ async def test_recherche_document_via_connexion_choisie(
     from app.services.mcp_service import MCPServer, MCPServerStatus, MCPService, MCPTool
     from app.services.providers.base import ToolCall
 
-    dossier = tmp_path.resolve() / "Connexion"
-    dossier.mkdir()
+    # Sous Unix, une barre inverse dans le nom exerce le même échappement JSON que sous Windows.
+    dossier = tmp_path.resolve() / (r"Équipe\Connexion" if cas == "chemin échappé" else "Connexion")
+    dossier.mkdir(parents=True)
     fichier = dossier / "Essai PROPULSER.md"
     fichier.write_text("Information fictive.", encoding="utf-8")
     travail = dossier if cas != "autre dossier" else dossier.parent
@@ -220,16 +222,16 @@ async def test_recherche_document_via_connexion_choisie(
     service = llm.LLMService(LLMConfig(LLMProvider.OLLAMA, "gemma4:4b", base_url="http://127.0.0.1:9"))
     monkeypatch.setattr(llm, "_llm_service", service)
     monkeypatch.setattr(service, "actualiser_fenetre_locale", AsyncMock())
-    listes = []
+    appels = []
 
     async def flux(contexte, outils):
         noms = {o["function"]["name"] for o in outils or []}
-        listes.append(noms)
+        # Une assertion dans le flux serait interceptée comme une erreur du modèle.
+        appels.append((noms, contexte.system_prompt))
         if "search_files" in noms:
             yield StreamEvent(type="text", content="Des fichiers indexés existent dans des dossiers hors périmètre.")
             yield StreamEvent(type="done", stop_reason="end_turn")
         else:
-            assert str(dossier) in contexte.system_prompt
             yield StreamEvent(type="tool_call", tool_call=ToolCall(
                 id="recherche", name="local__search_files",
                 arguments={"path": str(dossier), "pattern": "**/*PROPULSER*"},
@@ -247,18 +249,22 @@ async def test_recherche_document_via_connexion_choisie(
     assert reponse.status_code == 200
     evenements = [json.loads(ligne[6:]) for ligne in reponse.text.splitlines() if ligne.startswith("data: ")]
     cartes = [e for e in evenements if e["type"] == "confirmation_required"]
-    assert len(listes) == 1
-    if cas in {"unique", "explicite"}:
-        assert listes[0] == {"local__search_files", "local__list_allowed_directories", "local__read_text_file"}
+    assert len(appels) == 1
+    noms, consigne = appels[0]
+    assert not any(e["type"] == "error" for e in evenements)
+    if cas in {"unique", "explicite", "chemin échappé"}:
+        assert noms == {"local__search_files", "local__list_allowed_directories", "local__read_text_file"}
+        assert json.dumps(str(dossier), ensure_ascii=False) in consigne
         assert len(cartes) == 1
         carte = cartes[0]["confirmation"]
         assert carte["tool_name"] == "local__search_files" and carte["arguments"]["path"] == str(dossier)
+        assert carte["arguments"]["pattern"] == "**/*PROPULSER*"
         refus = await client.post("/api/chat/confirm-tool", json={
             "confirmation_id": carte["confirmation_id"], "conversation_id": cartes[0]["conversation_id"], "approved": False,
         })
         assert refus.status_code == 200 and refus.json()["status"] == "cancelled"
     else:
-        assert not cartes and "search_files" in listes[0]
+        assert not cartes and "search_files" in noms
     appel.assert_not_awaited()
     assert fichier.read_text(encoding="utf-8") == "Information fictive."
 
