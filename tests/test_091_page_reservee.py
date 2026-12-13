@@ -58,6 +58,8 @@ async def test_creation_conserve_la_version_de_l_autrice(
     assert not page.exists()
     (carte,) = offre
     assert carte["tool_name"] == "fichiers__write_file"
+    assert carte["arguments"]["_chemin_page_projet"] == "notes/bilan.md"
+    assert carte["arguments"]["path"] == str(page)
     # Création exclusive, jamais de remplacement, même en cas d'erreur de l'application.
     with page.open("x", encoding="utf-8") as fichier:
         fichier.write("Version fictive de Lina")

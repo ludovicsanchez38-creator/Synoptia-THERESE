@@ -6000,7 +6000,7 @@ async def _executer_outils_et_continuer(
                         # Une destination complète dans le projet reste une création.
                         # Conserver le même contrôle au moment de la confirmation.
                         if context.config_dossier is None and Path(chemin).is_absolute():
-                            chemin = str(Path(chemin).relative_to(racine_page.racine))
+                            chemin = Path(chemin).relative_to(racine_page.racine).as_posix()
                         cible = await asyncio.to_thread(dossier_projet.cible_de_page, racine_page, chemin)
                     except (OSError, RuntimeError, ValueError):
                         refus_page = "Choisis le chemin relatif d’une nouvelle page Markdown dans un dossier existant du projet."
