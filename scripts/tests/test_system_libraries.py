@@ -152,6 +152,26 @@ class SystemLibraryTests(unittest.TestCase):
                 self.assertEqual(row['source_version'], version)
                 self.assertFalse(row['source_required'])
 
+    def test_jammy_ncurses_et_tinfo_du_releve_natif(self):
+        catalog = self.m.load_catalog(ROOT)
+        version = '6.3-2ubuntu0.4'
+        for nom, paquet, empreinte in (
+            ('libncursesw.so.6.3', 'libncursesw6', '4579e2a2651d02091c8c393bce8371e4f130de80d151d4a49fb3dabb7d17584b'),
+            ('libtinfo.so.6.3', 'libtinfo6', '27077a423f6913f5deac7e36af835dd6b17e660414789836fc4cdc684f88dab0'),
+        ):
+            chemin = Path('/lib/x86_64-linux-gnu') / nom
+            with self.subTest(nom=nom), patch.object(self.m, 'dpkg_identity') as identite:
+                identite.return_value = (paquet, version, 'ncurses', version)
+                ligne = self.m.match_system(chemin, empreinte, catalog, 'Linux')
+                self.assertEqual(ligne['origin'], f'system:{paquet}@{version}')
+                self.assertEqual(ligne['license'], 'X11')
+                self.assertEqual(ligne['source_package'], 'ncurses')
+                self.assertEqual(ligne['source_version'], version)
+                self.assertFalse(ligne['source_required'])
+                identite.return_value = (paquet, '6.3-2ubuntu0.3', 'ncurses', '6.3-2ubuntu0.3')
+                with self.assertRaisesRegex(ValueError, 'paquet'):
+                    self.m.match_system(chemin, empreinte, catalog, 'Linux')
+
     def test_source_assembly_rejects_corrupted_cached_bytes(self):
         catalog = self.m.load_catalog(ROOT)
         source = catalog['sources'][0]

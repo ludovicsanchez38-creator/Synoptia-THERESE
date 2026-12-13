@@ -1,6 +1,6 @@
 THÉRÈSE — Licences des composants tiers
 Sources correspondantes : pièce jointe THERESE-sources-copyleft.tar.gz de la release de la même version, https://github.com/ludovicsanchez38-creator/Synoptia-THERESE/releases. Disponibilité : pendant toute la distribution des binaires, au minimum trois ans après leur dernière distribution et aussi longtemps qu'un support ou des pièces de rechange sont proposés pour cette version (engagement conservateur GPL-3.0, §6b ; fourniture par téléchargement simultané selon §6d).
-Empreinte des verrous : 8956d25763e177763dba9c6ba1bffdfaca89480e5727bb2c7b90917d069f2ce3
+Empreinte des verrous : 608bd8e23c0509829b0cd9815f6b2e50d0eb56d9a2d0600ea7d78c56dec84498
 Inventaire conservateur : dépendances de production, de build, de test et variantes de plateformes verrouillées.
 La présence dans ce document ne signifie pas que le composant est embarqué.
 Les notices des roues natives sélectionnées complètent celles des sources.
@@ -107396,6 +107396,16 @@ Distribution : Ubuntu 22.04 amd64
 Licence : LicenseRef-Public-Domain
 SHA-256 : 80f2dcdb46bca270633ca0438ba5d6a18fea3baa67246c3d7a1cedafd95f6d96
 Source : sqlite3 3.37.2-2ubuntu0.10
+libncursesw.so.6 — libncursesw6 6.3-2ubuntu0.4
+Distribution : Ubuntu 22.04 amd64
+Licence : X11
+SHA-256 : 4579e2a2651d02091c8c393bce8371e4f130de80d151d4a49fb3dabb7d17584b
+Source : ncurses 6.3-2ubuntu0.4
+libtinfo.so.6 — libtinfo6 6.3-2ubuntu0.4
+Distribution : Ubuntu 22.04 amd64
+Licence : X11
+SHA-256 : 27077a423f6913f5deac7e36af835dd6b17e660414789836fc4cdc684f88dab0
+Source : ncurses 6.3-2ubuntu0.4
 Python.framework/Versions/3.13/Python — CPython 3.13.17
 Distribution : python.org CPython 3.13.17 macOS 11+ universal2
 Licence : PSF-2.0

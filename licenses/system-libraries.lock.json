@@ -347,7 +347,7 @@
   ],
   "linux_update_evidence": {
     "path": "licenses/system-linux/evidence-jammy-20261207.json",
-    "sha256": "d5d3bd8c96be7976111c86902d4ef95f4c8663cb7f7c58925aade0f22622b676"
+    "sha256": "a5a0dd19b13a8ca48dec7e11a08dabd97a2c6103dc0cdd44317a8bd950aba486"
   },
   "linux_updates": [
     {
@@ -406,6 +406,44 @@
       "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sqlite3/libsqlite3-0_3.37.2-2ubuntu0.10_amd64.deb",
       "binary_package_sha256": "8212df39c047b017e8dc72f7980527087c7e74de83fb9b56093d768058ed2f9a",
       "binary_member": "usr/lib/x86_64-linux-gnu/libsqlite3.so.0.8.6"
+    },
+    {
+      "name": "libncursesw.so.6",
+      "sha256": "4579e2a2651d02091c8c393bce8371e4f130de80d151d4a49fb3dabb7d17584b",
+      "platform": "Linux",
+      "distribution": "Ubuntu 22.04 amd64",
+      "package": "libncursesw6",
+      "version": "6.3-2ubuntu0.4",
+      "source_package": "ncurses",
+      "source_version": "6.3-2ubuntu0.4",
+      "license": "X11",
+      "notice": {
+        "path": "licenses/system-linux/ncurses.copyright",
+        "sha256": "f0974fb41778e23c94111ff90da0546de8971f8270c58877283d372e6bd7f17e"
+      },
+      "source_required": false,
+      "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libncursesw6_6.3-2ubuntu0.4_amd64.deb",
+      "binary_package_sha256": "ebc7d404f5b2c36309b7e1d717a4f75c901fdc566c2ac676511c390d5ee7fc38",
+      "binary_member": "lib/x86_64-linux-gnu/libncursesw.so.6.3"
+    },
+    {
+      "name": "libtinfo.so.6",
+      "sha256": "27077a423f6913f5deac7e36af835dd6b17e660414789836fc4cdc684f88dab0",
+      "platform": "Linux",
+      "distribution": "Ubuntu 22.04 amd64",
+      "package": "libtinfo6",
+      "version": "6.3-2ubuntu0.4",
+      "source_package": "ncurses",
+      "source_version": "6.3-2ubuntu0.4",
+      "license": "X11",
+      "notice": {
+        "path": "licenses/system-linux/ncurses.copyright",
+        "sha256": "f0974fb41778e23c94111ff90da0546de8971f8270c58877283d372e6bd7f17e"
+      },
+      "source_required": false,
+      "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo6_6.3-2ubuntu0.4_amd64.deb",
+      "binary_package_sha256": "6f838f7a505210f1e7dfb779714aecbed5e14a1855aebe3e10ad8ed3077f883d",
+      "binary_member": "lib/x86_64-linux-gnu/libtinfo.so.6.3"
     }
   ],
   "sources": [

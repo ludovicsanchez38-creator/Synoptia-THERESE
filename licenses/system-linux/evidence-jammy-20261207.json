@@ -34,6 +34,26 @@
       "deb": "pool/main/s/sqlite3/libsqlite3-0_3.37.2-2ubuntu0.10_amd64.deb",
       "deb_sha256": "8212df39c047b017e8dc72f7980527087c7e74de83fb9b56093d768058ed2f9a",
       "sha256_dans_le_deb": "80f2dcdb46bca270633ca0438ba5d6a18fea3baa67246c3d7a1cedafd95f6d96"
+    },
+    "libncursesw.so.6": {
+      "paquet": "libncursesw6",
+      "version": "6.3-2ubuntu0.4",
+      "suite": "jammy-security",
+      "source": "ncurses",
+      "fichier": "lib/x86_64-linux-gnu/libncursesw.so.6.3",
+      "deb": "pool/main/n/ncurses/libncursesw6_6.3-2ubuntu0.4_amd64.deb",
+      "deb_sha256": "ebc7d404f5b2c36309b7e1d717a4f75c901fdc566c2ac676511c390d5ee7fc38",
+      "sha256_dans_le_deb": "4579e2a2651d02091c8c393bce8371e4f130de80d151d4a49fb3dabb7d17584b"
+    },
+    "libtinfo.so.6": {
+      "paquet": "libtinfo6",
+      "version": "6.3-2ubuntu0.4",
+      "suite": "jammy-security",
+      "source": "ncurses",
+      "fichier": "lib/x86_64-linux-gnu/libtinfo.so.6.3",
+      "deb": "pool/main/n/ncurses/libtinfo6_6.3-2ubuntu0.4_amd64.deb",
+      "deb_sha256": "6f838f7a505210f1e7dfb779714aecbed5e14a1855aebe3e10ad8ed3077f883d",
+      "sha256_dans_le_deb": "27077a423f6913f5deac7e36af835dd6b17e660414789836fc4cdc684f88dab0"
     }
   }
 }
