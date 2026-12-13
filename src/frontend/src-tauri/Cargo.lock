@@ -4509,7 +4509,7 @@ dependencies = [
 
 [[package]]
 name = "therese"
-version = "0.90.2"
+version = "0.91.0"
 dependencies = [
  "dirs 5.0.1",
  "reqwest",
