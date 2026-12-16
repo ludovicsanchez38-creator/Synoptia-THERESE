@@ -457,6 +457,20 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 @pytest.fixture(autouse=True)
+def poste_de_reference(monkeypatch):
+    """0.92 : la mémoire vive règle le débat local et la fenêtre d'Ollama.
+    Sans cette fixture, 67 essais passaient sur une machine de 20 Gio et
+    échouaient sur les exécuteurs « 16 Go » de la CI (15,6 Gio lus, refus
+    du débat local). Chaque essai joue un poste de 32 Gio, quelle que soit
+    la machine ; un essai qui veut un petit poste le déclare lui-même
+    (tests/poste_de_reference.py)."""
+    from tests.poste_de_reference import fixer
+
+    fixer(poser=monkeypatch.setattr)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def cles_du_board_simulees(request, monkeypatch):
     """0.90, lot B : le Board choisit ses fournisseurs parmi les clés saisies.
     Les essais historiques du Board simulent `get_llm_service_for_provider`
