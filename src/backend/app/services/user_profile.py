@@ -12,6 +12,7 @@ import re
 import unicodedata
 from collections.abc import Coroutine
 from dataclasses import asdict, dataclass, fields
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,24 @@ from sqlmodel import select
 
 logger = logging.getLogger(__name__)
 
+
+
+# 0.92 (vague de personas du 16/12, D-12) : « 5 000 € », saisi dans le profil,
+# était refusé au moment du PDF, sans dire comment l'écrire.
+_UNITES_DU_CAPITAL = re.compile(r"(€|\beuros?\b|\beur\b)", re.IGNORECASE)
+
+
+def montant_du_capital(texte: str | None) -> Decimal | None:
+    """Le capital social en nombre, symbole ou mot de l'euro et espaces tolérés ; None s'il n'en est pas un."""
+    brut = _UNITES_DU_CAPITAL.sub("", texte or "")
+    brut = re.sub(r"[\s\u00a0\u202f]", "", brut).replace(",", ".")
+    try:
+        montant = Decimal(brut)
+    except InvalidOperation:
+        return None
+    if not montant.is_finite() or not 0 <= montant < Decimal("1e15"):
+        return None
+    return montant
 
 @dataclass
 class UserProfile:
@@ -101,7 +120,6 @@ class UserProfile:
 
     def missing_invoice_identity_fields(self) -> list[str]:
         """Mentions d'identité requises pour produire une pièce de facturation."""
-        from decimal import Decimal, InvalidOperation
         missing = self.missing_billing_fields()
         forme = (self.legal_form or '').strip().upper()
         if not forme:
@@ -111,11 +129,7 @@ class UserProfile:
         if forme in {'SAS', 'SASU', 'SARL', 'EURL', 'SA', 'SNC', 'SCA', 'SCI', 'SCOP'}:
             if not (self.company or '').strip():
                 missing.append('dénomination sociale')
-            try:
-                capital = Decimal((self.share_capital or '').replace(' ', '').replace('\u00a0', '').replace(',', '.'))
-                if not capital.is_finite() or not 0 <= capital < Decimal('1e15'):
-                    raise InvalidOperation
-            except InvalidOperation:
+            if montant_du_capital(self.share_capital) is None:
                 missing.append('capital social')
         return missing
 

@@ -390,14 +390,10 @@ class InvoicePDFGenerator:
             emetteur_parts.append(forme)
         capital = user_profile.get('share_capital', '')
         if capital:
-            from decimal import Decimal, InvalidOperation
-            try:
-                montant = Decimal(capital.replace(' ', '').replace('\u00a0', '').replace(',', '.'))
-                if not montant.is_finite() or not 0 <= montant < Decimal('1e15'):
-                    raise InvalidOperation
+            from app.services.user_profile import montant_du_capital
+            montant = montant_du_capital(capital)
+            if montant is not None:
                 capital = f'{montant:,.2f}'.replace(',', ' ').replace('.', ',')
-            except InvalidOperation:
-                pass
             emetteur_parts.append(f"Capital social : {capital} €")
         if name and name != company:
             emetteur_parts.append(name)
