@@ -43,6 +43,11 @@ from app.services import (
     project_sync_service,
     resultats_fichiers,
 )
+from app.services.adresse_web_fichiers import (
+    PHRASE_APRES_ACCORD,
+    adresse_web_donnee_a_un_outil_de_fichiers,
+    consigne_pour_le_modele,
+)
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -5935,6 +5940,17 @@ async def _executer_outils_et_continuer(
             ))
             continue
 
+        if (adresse_web := adresse_web_donnee_a_un_outil_de_fichiers(tc.name, tc.arguments)) is not None:
+            # 0.92 (défauts du 14/12, point 3) : un outil de fichiers locaux ne
+            # lit pas une adresse web. Pas de carte vouée à l'échec.
+            logger.info("Adresse web donnée à un outil de fichiers locaux, écartée sans carte : %s", tc.name)
+            refus_adresse = consigne_pour_le_modele(
+                tc.name, adresse_web, navigation_offerte="browser_navigate" in noms_offerts,
+            )
+            tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_adresse, is_error=True))
+            exec_records.append((tc.name, refus_adresse, True))
+            continue
+
         # US-002 : les outils sensibles (envoi de mail) ne s'exécutent jamais
         # automatiquement sur décision du LLM. On met l'action en attente et on
         # demande validation à l'utilisateur ; l'exécution réelle a lieu via
@@ -7629,6 +7645,16 @@ async def _executer_action_confirmee(
                       "Tu peux aussi saisir les informations directement dans le formulaire.")
         await terminer(trace_id, tool_name, '{"success":false}')
         return {"status": "refused", "tool_name": tool_name, "result": result}
+
+    if adresse_web_donnee_a_un_outil_de_fichiers(tool_name, arguments) is not None:
+        # 0.92 (défauts du 14/12, point 3) : carte posée avant cette garde.
+        # L'appel échouerait au connecteur et l'écran accuserait l'accès.
+        await terminer(trace_id, tool_name, '{"success":false}')
+        if conversation_id is not None:
+            await _ecrire_reponse(session, Message(
+                conversation_id=conversation_id, role="assistant", content=PHRASE_APRES_ACCORD,
+            ), False)
+        return {"status": "refused", "tool_name": tool_name, "result": PHRASE_APRES_ACCORD}
 
     # Finding 1 (30/08) : la confirmation est une autre requête. Sans
     # reposer le compte collé à la carte, send_email retomberait sur
