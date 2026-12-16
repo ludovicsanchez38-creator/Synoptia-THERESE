@@ -19,7 +19,6 @@ from app.services.civil_time import date_civile_paris
 from app.services.providers.base import CacheAnthropic
 
 AppelModele = tuple[int, int] | tuple[int, int, CacheAnthropic]
-CumulPeriode = tuple[int, int, float, bool]
 
 # https://platform.claude.com/docs/en/about-claude/pricing (25/11/2026).
 # Les lectures sont au dixième du tarif d'entrée, sauf ces quatre modèles.
@@ -880,12 +879,7 @@ class TokenTracker:
             "errors": [],
         }
 
-        chat_par_cle = bool(provider and provider != "chatgpt" and not local)
-        if chat_par_cle and cumuls_lus:
-            # Le fichier a pu devenir illisible après le démarrage. Ne pas
-            # additionner une seconde fois les cumuls déjà en mémoire.
-            cumuls_lus = self._lire_cumuls() is not None
-        if (board or chat_par_cle) and not local and not cumuls_lus:
+        if board and not local and not cumuls_lus:
             result["allowed"] = False
             result["errors"].append(
                 "THÉRÈSE n’a pas pu lire tes dépenses du jour et du mois. "
@@ -914,9 +908,9 @@ class TokenTracker:
                 "dans les plafonds du jour et du mois."
             )
 
-        # Le Board et le chat par clé ignorent la taille de la prochaine
-        # réponse. Vérifier les jetons déjà reçus aujourd’hui.
-        if output_tokens or board or chat_par_cle:
+        # B-486 et D5. Le Board ne connaît pas la taille de la prochaine
+        # réponse. Vérifier tout de même les jetons déjà reçus aujourd’hui.
+        if output_tokens or board:
             if output_tokens and output_tokens > self._limits.max_output_tokens:
                 result["warnings"].append(
                     f"Sortie demandée ({output_tokens:,} tokens) au-delà du plafond par "
@@ -929,7 +923,7 @@ class TokenTracker:
                 else 0.0
             )
             if daily_output_pct >= 100:
-                if board or chat_par_cle:
+                if board:
                     erreur = (
                         "La limite quotidienne de sortie est atteinte "
                         f"({_jetons(projected_daily_output)} jetons sur "
@@ -1130,17 +1124,15 @@ class TokenTracker:
                 self._sauver_sur_le_disque()
         return self._cumuls_lus
 
-    def _lire_cumuls(self) -> tuple[CumulPeriode, CumulPeriode] | None:
-        """Lire et valider le jour et le mois sans modifier le compteur."""
-        vide: CumulPeriode = (0, 0, 0.0, False)
+    def _charger_depuis_le_disque(self) -> bool:
         # Seul le singleton du processus persiste : un traceur isolé (tests,
         # object.__new__) ne lit ni n'écrit le fichier.
         if TokenTracker._instance is not self:
-            return vide, vide
+            return True
         try:
             charge = json.loads(self._fichier_usage().read_text(encoding="utf-8"))
 
-            def lire(periode: str) -> CumulPeriode:
+            def lire(periode: str) -> tuple[int, int, float, bool]:
                 entree = int(charge.get(f"{periode}_input", 0))
                 sortie = int(charge.get(f"{periode}_output", 0))
                 cout = float(charge.get(f"{periode}_cost", 0.0))
@@ -1149,20 +1141,14 @@ class TokenTracker:
                 return entree, sortie, cout, charge.get(f"{periode}_board_unpriced") is True
 
             # Valider les deux périodes avant d'en appliquer une seule.
+            vide = (0, 0, 0.0, False)
             jour = lire("today") if charge["today_date"] == self._today_date else vide
             mois = lire("month") if charge["current_month"] == self._current_month else vide
         except FileNotFoundError:
-            return vide, vide  # Nouveau profil.
+            return True  # Nouveau profil.
         except (OSError, ValueError, TypeError, KeyError, OverflowError):
             logger.warning("Compteurs illisibles. Nouvelle lecture au prochain contrôle.")
-            return None
-        return jour, mois
-
-    def _charger_depuis_le_disque(self) -> bool:
-        cumuls = self._lire_cumuls()
-        if cumuls is None:
             return False
-        jour, mois = cumuls
         self._today_input += jour[0]
         self._today_output += jour[1]
         self._today_cost += jour[2]

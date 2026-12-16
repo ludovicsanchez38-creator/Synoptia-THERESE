@@ -1718,7 +1718,7 @@ def _controle_du_prompt(llm_service: Any, contexte: Any, jetons: int | None = No
         model=config.model,
         local=config.provider == LLMProvider.OLLAMA,
         taille_message=_jetons_du_dernier_message(contexte),
-        provider=config.provider,
+        **({"provider": "chatgpt"} if config.provider == "chatgpt" else {}),
     )
     return verdict
 
