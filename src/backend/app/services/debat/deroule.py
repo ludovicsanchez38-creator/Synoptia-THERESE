@@ -77,12 +77,13 @@ class Debat:
         self.relais = 0
         self.web = ""
 
-    async def animer(self, texte: str, **champs: Any) -> None:
+    async def animer(self, texte: str, *, issu_appel: bool = False, **champs: Any) -> None:
         await self.fil.ajouter(
             "animation",
             agent="therese",
             tour=self.tour,
             texte=regles.nettoyer(texte, 1200),
+            issu_appel=issu_appel,
             **champs,
         )
 
@@ -315,7 +316,8 @@ class Debat:
         if not annonce or ordre != proposition:
             noms = (regles.destinataire(self.noms[a]) for a in ordre)
             annonce = "La parole est " + ", puis ".join(noms) + "."
-        await self.animer(annonce)
+        # Le choix a un coût même si les règles ont corrigé l’ordre annoncé.
+        await self.animer(annonce, issu_appel=r is not None)
         while ordre:
             if self.appels.reste() < RESERVE_SYNTHESE + 20 or not self.appels.disponible():
                 break
@@ -397,7 +399,8 @@ class Debat:
         await self.animer(
             " ".join(re.split(r"(?<=[.!?])\s+", r.texte.strip())[:3])
             if r
-            else "Premier tour de table. Chacun donne son avis avant les échanges."
+            else "Premier tour de table. Chacun donne son avis avant les échanges.",
+            issu_appel=r is not None,
         )
         self.appels.verifier()
         await self._recherche()

@@ -1460,6 +1460,7 @@ def test_arret_pendant_le_releve_garde_la_reponse_complete(
     fil = flux(client, identifiant)
     couts = [e for e in fil if e["type"] == "cout"]
     assert fil[-1]["raison"] == "arret" and fil[-2]["texte"] == "Le débat est arrêté."
+    assert fil[-2]["issu_appel"] is False
     assert len(double.appels) == len(couts) == nombre
     if tour == "ouverture" or demande == LOCAL:
         web.assert_not_awaited()
@@ -1516,6 +1517,38 @@ def test_arret_sans_reponse_complete_ne_publie_rien_et_ne_relance_pas(
     fil = flux(client, identifiant)
     assert fil[-1]["raison"] == "arret"
     assert [e["texte"] for e in fil if "texte" in e] == ["Le débat est arrêté."]
+    assert fil[-2]["issu_appel"] is False
     assert len(double.appels) == sum(e["type"] == "cout" for e in fil) == 1
     assert AVIS.texte not in client.get(f"{URL}/{identifiant}/markdown").text
     web.assert_not_awaited()
+
+
+@pytest.mark.parametrize("cas", ["cloud", "local", "panne", "plafond"])
+def test_seules_les_annonces_issues_d_un_appel_portent_son_cout(client, banc, monkeypatch, cas):
+    double, _, _ = banc
+    if cas == "panne":
+        double._repondre = lambda r: PANNE if r.modele == "gpt-6-sol" else repondre(r)
+    if cas == "plafond":
+        # L’ouverture a un coût, l’annonce de clôture qui suit n’en a pas.
+        limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": 0.000001})
+        monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    identifiant, _ = lancer(client, LOCAL if cas == "local" else DEMANDE)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == ("plafond" if cas == "plafond" else "termine")
+    animations = [e for e in fil if e["type"] == "animation"]
+    assert animations and all(isinstance(e.get("issu_appel"), bool) for e in animations)
+    attendus = {
+        "cloud": ["table", "relance-1", "relance-2"],
+        "local": ["table", "relance-1"],
+        "panne": [],
+        "plafond": ["table"],
+    }
+    assert [e["tour"] for e in animations if e["issu_appel"]] == attendus[cas]
+    for e in animations:
+        if e["issu_appel"]:
+            cout = fil[e["seq"] - 2]
+            assert cout["type"] == "cout" and cout["agent"] == "therese"
+            assert cout["tour"] == e["tour"]
+    assert animations[-1]["issu_appel"] is False
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    assert sum(e["type"] == "cout" for e in fil) == len(double.appels)
