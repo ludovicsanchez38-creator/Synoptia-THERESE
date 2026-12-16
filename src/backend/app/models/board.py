@@ -179,6 +179,7 @@ class FournisseursDuBoard(BaseModel):
     synthese: str | None = None
     synthese_modele: str | None = None
     synthese_tarif_connu: bool | None = None
+    synthese_locale: bool | None = None
 
 
 class AdvisorOpinion(BaseModel):

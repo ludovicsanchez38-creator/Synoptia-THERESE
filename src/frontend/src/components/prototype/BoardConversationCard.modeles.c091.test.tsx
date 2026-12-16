@@ -201,3 +201,21 @@ describe('17 quindecies : pendant la délibération, chaque carte dit son modèl
     expect(screen.getByText('synthetic · hf:moonshotai/Kimi-K3.1-Pro')).toBeInTheDocument();
   });
 });
+
+it.each([
+  ['ollama', 'modele:8b', true, 'Ollama local'],
+  ['ollama', 'modele:8b', false, 'Ollama distant'],
+  ['ollama', 'modele:cloud', false, 'Ollama distant'],
+  ['mistral', 'mistral-large-3', false, 'Mistral'],
+] as const)('nomme le rédacteur de la synthèse à la confirmation (%s, %s, local %s)', async (synthese, synthese_modele, synthese_locale, service) => {
+  const { onStart } = canevas();
+  await waitFor(() => expect(selectDe("L'Analyste").value).toBe('synthetic'));
+  apiMocks.getFournisseursDuBoard.mockResolvedValue({
+    ...SYNTHETIC_ET_MISTRAL, synthese, synthese_modele, synthese_locale,
+  });
+  preparer();
+  const confirmation = await screen.findByTestId('board-confirmation');
+  expect(confirmation).toHaveTextContent(`Synthèse par ${service} · ${synthese_modele}`);
+  if (!synthese_locale) expect(confirmation).not.toHaveTextContent('Ollama local');
+  expect(onStart).not.toHaveBeenCalled();
+});

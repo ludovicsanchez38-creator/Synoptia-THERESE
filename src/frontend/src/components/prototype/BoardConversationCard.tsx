@@ -50,7 +50,8 @@ import { Squelette } from '../ui/Squelette';
 import { Textarea } from '../ui/Textarea';
 import { modeDuBoardParDefaut } from '../../lib/modeDuBoardParDefaut';
 import { ChoixDesFournisseurs, RappelDesFournisseurs } from '../board/ChoixDesFournisseurs';
-import { useFournisseursDuBoard } from '../board/useFournisseursDuBoard';
+import { useFournisseursDuBoard, type VerificationAvantLancement } from '../board/useFournisseursDuBoard';
+import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import type { ChoixDuConseiller } from '../../lib/fournisseursDuBoard';
 import { NOMS_DES_CONSEILLERS } from '../../lib/fournisseursDuBoard';
 import { useDansLeVolet } from '../../lib/dansLeVolet';
@@ -830,6 +831,14 @@ function BoardRunView({
 
 const QUESTION_TROP_COURTE = 'La question doit contenir au moins 10 caractères.';
 
+function serviceDeSynthese(info: VerificationAvantLancement['synthese']): string {
+  if (!info) return 'service principal non vérifié';
+  const service = info.fournisseur === 'ollama'
+    ? (info.locale == null ? 'Ollama' : info.locale ? 'Ollama local' : 'Ollama distant')
+    : libelleDuFournisseur(info.fournisseur);
+  return [service, info.modele].filter(Boolean).join(' · ');
+}
+
 type PreparerDebat = (demande: BoardRequest) => Promise<PreparationDebat>;
 type LancerBoard = (demande: BoardRequest, carte?: PreparationDebat) => Promise<void>;
 
@@ -886,7 +895,7 @@ function NewBoardForm({
     });
   }, [mode, ollama.modeles]);
   const [confirmationSnapshot, setConfirmationSnapshot] = useState<
-    (BoardRequest & { advisorCount: number; tarifsInconnus: string[]; choix: ChoixDuConseiller[] | null }) | null
+    (BoardRequest & { advisorCount: number; synthese: string; tarifsInconnus: string[]; choix: ChoixDuConseiller[] | null }) | null
   >(null);
   const [error, setError] = useState<string | null>(null);
   const erreurQuestion = error === QUESTION_TROP_COURTE ? error : undefined;
@@ -985,6 +994,7 @@ function NewBoardForm({
         setConfirmationSnapshot({
           ...demande, advisorCount: advisors.length || 5, choix: verification?.choix ?? null,
           tarifsInconnus: verification?.tarifsInconnus ?? [],
+          synthese: mode === 'sovereign' ? 'Ollama local' : serviceDeSynthese(verification?.synthese),
         });
       }
     } catch (e) {
@@ -1180,6 +1190,7 @@ function NewBoardForm({
               {confirmationSnapshot.context && <p>Contexte : {confirmationSnapshot.context}</p>}
               <p>Mode : {confirmationSnapshot.mode === 'cloud' ? 'Cloud avec recherche web' : 'Souverain via Ollama local'}</p>
               <p>Conseillers : {confirmationSnapshot.advisorCount}</p>
+              <p>Synthèse par {confirmationSnapshot.synthese}</p>
               {confirmationSnapshot.mode === 'cloud' && <RappelDesFournisseurs choix={confirmationSnapshot.choix} />}
               {confirmationSnapshot.mode === 'sovereign' && confirmationSnapshot.ollama_models && (
                 <ul className="mt-1 space-y-0.5" aria-label="Modèles locaux des conseillers">

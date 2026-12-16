@@ -27,6 +27,13 @@ function carteValide(demande: BoardRequest, carte: PreparationDebat) {
     });
 }
 
+function soldeDuPlafond({ periode, reste_usd }: NonNullable<PreparationDebat['plafond_proche']>) {
+  const deux = periode === 'jour_mois';
+  if (!reste_usd) return deux ? 'Plafonds du jour et du mois atteints.' : `Plafond du ${periode} atteint.`;
+  const cible = deux ? 'les plafonds du jour et du mois' : `le plafond du ${periode}`;
+  return `Il reste ${formaterPlafondDebat(reste_usd)} sur ${cible}.`;
+}
+
 export function AccordDebat({ demande, carte, confirmer, annuler, enCours = false }: {
   demande: BoardRequest;
   carte: PreparationDebat;
@@ -39,6 +46,7 @@ export function AccordDebat({ demande, carte, confirmer, annuler, enCours = fals
   const retour = useRef<HTMLButtonElement>(null);
   const local = carte.mode === 'sovereign';
   const valide = carteValide(demande, carte);
+  const proche = !local && carte.plafond_proche;
   const inconnu = !local && carte.participants.some(p => !p.tarif_connu);
 
   useLayoutEffect(() => {
@@ -65,6 +73,7 @@ export function AccordDebat({ demande, carte, confirmer, annuler, enCours = fals
               ? ' Un tour de table puis une relance en local, sans coût. Tout reste sur cette machine, sans recherche web ni repli Cloud.'
               : ' Deux relances. Plafond de ' + formaterPlafondDebat(carte.plafond_usd) + '.'}
           </p>
+          {proche && <p className="font-semibold">{soldeDuPlafond(proche)}</p>}
           {inconnu && (
             <p className="font-semibold text-warning">
               Les plafonds du débat, du jour et du mois ne comptent pas les places à tarif inconnu.
