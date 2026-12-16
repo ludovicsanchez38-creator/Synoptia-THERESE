@@ -311,10 +311,14 @@ class Debat:
             "avec les champs consensus_points, divergence_points et next_steps (listes de phrases), "
             'recommendation (une ou deux phrases), confidence ("low", "medium" ou "high").',
         )
+        absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
         try:
             texte = r.texte.strip().removeprefix("```json").strip("` \n") if r else ""
             synthese = BoardSynthesis.model_validate_json(texte)
-            if not synthese.recommendation.strip() or synthese.confidence not in (
+            synthese.recommendation = regles.nettoyer(
+                synthese.recommendation, 1200 - len(absences)
+            )
+            if not board.contenu_exploitable(synthese.recommendation) or synthese.confidence not in (
                 "low",
                 "medium",
                 "high",
@@ -324,10 +328,7 @@ class Debat:
             synthese = BoardSynthesis(
                 recommendation="Je n’ai pas pu produire la synthèse.", confidence="low"
             )
-        absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
-        synthese.recommendation = (
-            regles.nettoyer(synthese.recommendation, 1200 - len(absences)) + absences
-        )
+        synthese.recommendation += absences
         await self.fil.ajouter(
             "parole",
             agent="therese",

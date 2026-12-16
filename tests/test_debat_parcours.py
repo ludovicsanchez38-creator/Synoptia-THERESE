@@ -808,3 +808,21 @@ def test_echec_du_journal_a_la_cloture_ne_garde_ni_flux_ni_accord_ouvert(client,
     assert not client.get("/api/consents").json()["grants"]
     assert client.post(URL, json=corps).status_code == 409
     assert len(double.appels) == 25
+
+
+@pytest.mark.parametrize("conclusion", ["###", "..."], ids=["titre-vide", "ponctuation"])
+def test_synthese_sans_recommandation_lisible(client, banc, conclusion):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    vide = Reponse(json.dumps({"recommendation": conclusion, "confidence": "high"}))
+    double._repondre = lambda r: vide if "Étape du débat : synthèse" in consigne(r) else repondre(r)
+    identifiant, _ = lancer(client, LOCAL)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine" and fil[-2]["tour"] == "synthese"
+    assert fil[-2]["texte"] == "Je n’ai pas pu produire la synthèse."
+    assert fil[-2]["synthese"]["confidence"] == "low"
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["synthesis"] == fil[-2]["synthese"]
+    assert fil[-2]["texte"] in client.get(f"{URL}/{identifiant}/markdown").text
+    assert len(double.appels) == 11
