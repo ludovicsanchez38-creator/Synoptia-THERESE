@@ -16,10 +16,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 from app.config import settings
 from app.services.encryption import decrypt_value, encrypt_value
-from app.services.error_handler import ErreurPourEcran
 from app.services.oauth import generate_code_challenge, generate_code_verifier
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from .error_handler import ErreurPourEcran
 
 AUTH = "https://auth.openai.com"
 API = "https://api.openai.com/v1"
@@ -68,7 +69,7 @@ def coffre() -> Path:
     # Hors des préférences, des exports et de la sauvegarde restaurable sur un autre poste.
     if settings.data_dir is None:
         raise ErreurChatGPT("Le coffre ChatGPT est indisponible.")
-    return settings.data_dir / ".chatgpt"
+    return Path(settings.data_dir) / ".chatgpt"
 
 
 def _lire() -> dict[str, Any]:

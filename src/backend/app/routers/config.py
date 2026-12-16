@@ -2082,8 +2082,8 @@ class ChoixChatGPT(BaseModel):
 
 
 @router.get("/chatgpt")
-async def comptes_chatgpt():
-    from app.services import chatgpt
+async def comptes_chatgpt() -> dict[str, list[dict[str, Any]]]:
+    from ..services import chatgpt
 
     try:
         return {"comptes": chatgpt.comptes()}
@@ -2092,8 +2092,8 @@ async def comptes_chatgpt():
 
 
 @router.post("/chatgpt/connexion")
-async def connexion_chatgpt(choix: ChoixChatGPT):
-    from app.services import chatgpt
+async def connexion_chatgpt(choix: ChoixChatGPT) -> dict[str, str]:
+    from ..services import chatgpt
 
     try:
         return await chatgpt.demarrer(choix.compte)
@@ -2104,22 +2104,22 @@ async def connexion_chatgpt(choix: ChoixChatGPT):
 
 
 @router.get("/chatgpt/connexion/{identifiant}")
-async def etat_chatgpt(identifiant: str):
-    from app.services import chatgpt
+async def etat_chatgpt(identifiant: str) -> dict[str, Any]:
+    from ..services import chatgpt
 
     return chatgpt.resultat(identifiant)
 
 
 @router.delete("/chatgpt/connexion/{identifiant}")
-async def annuler_chatgpt(identifiant: str):
-    from app.services import chatgpt
+async def annuler_chatgpt(identifiant: str) -> dict[str, Any]:
+    from ..services import chatgpt
 
     return chatgpt.resultat(identifiant, annuler=True)
 
 
 @router.post("/chatgpt/deconnexion")
-async def deconnexion_chatgpt(choix: ChoixChatGPT):
-    from app.services import chatgpt
+async def deconnexion_chatgpt(choix: ChoixChatGPT) -> dict[str, bool]:
+    from ..services import chatgpt
 
     try:
         return {"revoque": await chatgpt.deconnexion(choix.compte or "")}
