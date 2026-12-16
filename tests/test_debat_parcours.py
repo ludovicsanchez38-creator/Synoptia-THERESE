@@ -272,7 +272,18 @@ def test_plafond_avant_ouverture(client, banc, champ):
     web.assert_not_awaited()
 
 
-def test_intervention_relayee_en_tete_du_tour_suivant(client, banc, monkeypatch):
+@pytest.mark.parametrize(
+    ("nom", "meme_fournisseur"),
+    [
+        ("L’Avocat du diable", False),
+        ("xAI", False),
+        ("Grok 4.7", True),
+        ("grok-4.7", True),
+    ],
+)
+def test_intervention_relayee_en_tete_du_tour_suivant(
+    client, banc, monkeypatch, nom, meme_fournisseur
+):
     import asyncio
     import threading
 
@@ -290,8 +301,16 @@ def test_intervention_relayee_en_tete_du_tour_suivant(client, banc, monkeypatch)
         return ev
 
     monkeypatch.setattr(Fil, "ajouter", au_debut_de_la_relance)
-    identifiant, _ = lancer(client)
-    texte = "L’Avocat du diable, qu’en dis-tu ?"
+    demande = DEMANDE
+    if meme_fournisseur:
+        # Le nom complet du modèle ne désigne qu'une des deux places chez xAI.
+        demande = dict(
+            DEMANDE,
+            fournisseurs=dict(DEMANDE["fournisseurs"], analyst="grok"),
+            modeles={"analyst": "grok-4.6", "devil": "grok-4.7"},
+        )
+    identifiant, _ = lancer(client, demande)
+    texte = f"{nom}, qu’en dis-tu ?"
     try:
         assert entree.wait(5)
         r = client.post(f"{URL}/{identifiant}/interventions", json={"texte": texte})
@@ -302,8 +321,12 @@ def test_intervention_relayee_en_tete_du_tour_suivant(client, banc, monkeypatch)
     tour2 = [e for e in fil if e.get("tour") == "relance-2"]
     assert next(e["agent"] for e in tour2 if e["type"] == "donne_parole") == "devil"
     assert next(e["repond_a"] for e in tour2 if e["type"] == "parole") == "vous"
+    assert [e["agent"] for e in tour2 if e.get("repond_a") == "vous"] == ["devil"]
     assert any(texte in e.get("texte", "") for e in tour2 if e["type"] == "animation")
     assert texte in str(double.appels[-1].messages)
+    assert fil[-1]["raison"] == "termine"
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    assert texte in client.get(f"{URL}/{identifiant}/markdown").text
 
 
 def test_seconde_chance_interdite_quand_il_reste_moins_de_vingt_secondes(client, banc, monkeypatch):

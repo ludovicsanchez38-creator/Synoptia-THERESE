@@ -10,6 +10,7 @@ from typing import Any
 from app.models.board import ADVISOR_CONFIG, AdvisorRole, BoardSynthesis
 from app.services import board, web_search
 from app.services.consentements import verifier_accord_debat
+from app.services.modeles_catalogue import libelle_modele
 
 from . import regles
 from .appels import RESERVE_SYNTHESE, Appels, Plafond, Reponse, TourManque
@@ -30,22 +31,35 @@ def _bloc(nom: str, texte: str) -> str:
 
 
 def _destinataires(messages: list[str], places: list[dict[str, Any]]) -> list[str]:
-    texte = " ".join(messages).casefold().replace("’", "'")
-    trouves = []
+    if not messages:
+        return []
+    noms: dict[str, list[str]] = {}
     for p in places:
         if p["id"] not in CONSEILLERS:
             continue
         role = re.sub(r"^(le |l['’])", "", p["personnage"].casefold())
-        noms = (role, p["id"], p["modele"].casefold(), p["fournisseur"].casefold())
-        positions = [
-            m.start()
-            for nom in noms
-            if nom
-            if (m := re.search(r"(?<!\w)" + re.escape(nom) + r"(?!\w)", texte))
-        ]
-        if positions:
-            trouves.append((min(positions), p["place"], p["id"]))
-    return [agent for _, _, agent in sorted(trouves)]
+        for nom in (
+            role,
+            p["id"],
+            p["modele"],
+            libelle_modele(p["modele"]),
+            p["fournisseur"],
+            board.libelle_du_fournisseur(p["fournisseur"]),
+        ):
+            if nom:
+                noms.setdefault(nom.casefold(), []).append(p["id"])
+    if not noms:
+        return []
+    # « Grok 4.7 » désigne ce modèle, sans interpeller toutes les places
+    # du fournisseur « grok ». À nom identique, garder l’ordre de la table.
+    choix = "|".join(re.escape(nom) for nom in sorted(noms, key=len, reverse=True))
+    mention = re.compile(r"(?<!\w)(?:" + choix + r")(?!\w)")
+    trouves: dict[str, None] = {}
+    for message in messages:
+        for m in mention.finditer(message.casefold()):
+            for agent in noms[m.group()]:
+                trouves[agent] = None
+    return list(trouves)
 
 
 class Debat:
