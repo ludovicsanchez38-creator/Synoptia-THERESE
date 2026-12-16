@@ -736,3 +736,39 @@ def test_deux_relances_sans_repetition_meme_apres_une_panne(client, banc, troisi
         "devil", *(e["agent"] for e in suite)
     ]
     assert len(double.appels) == (25 if troisieme else 23)
+
+
+@pytest.mark.parametrize("demande", [LOCAL, DEMANDE], ids=["local", "cloud"])
+def test_nom_ou_cible_seuls_ne_font_pas_une_replique(client, banc, demande):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    echanges = []
+
+    def incomplet(r):
+        texte = consigne(r)
+        if "Étape du débat : avis" in texte and "Ta place est strategist." in texte:
+            return Reponse("Le Stratège : ...")
+        if "Étape du débat : réponse" in texte and "Ta place est strategist." in texte:
+            echanges.append(r)
+            return Reponse("A: analyst")
+        return repondre(r)
+
+    double._repondre = incomplet
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert len(echanges) == 1
+    absences = [e for e in fil if e["type"] == "erreur" and e["agent"] == "strategist"]
+    assert [(e["tour"], e["ecarte"]) for e in absences] == [("table", False), ("relance-1", True)]
+    assert all("n’a rien répondu" in e["message"] for e in absences)
+    assert all(e["agent"] != "strategist" for e in fil if e["type"] == "parole")
+    assert all(
+        "Stratège (" + etape + ")" in fil[-2]["texte"] for etape in ("Tour de table", "Relance 1")
+    )
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert len(detail["opinions"]) == 4
+    assert len(double.appels) == sum(e["type"] == "cout" for e in fil)
+    assert not any(
+        e.get("agent") == "strategist" and e.get("tour") == "relance-2" for e in fil
+    )

@@ -112,20 +112,23 @@ class Debat:
                 agent, self.tour, systeme, donnees, main=etape == "main"
             )
         except TourManque as panne:
-            self.pannes[agent] += 1
-            ecarte = agent != "therese" and self.pannes[agent] >= 2
-            message = f"{self.noms[agent]} {panne}."
-            if agent != "therese":
-                self.absences.append(f"{self.noms[agent]} ({ETAPES[self.tour]})")
-                message += (
-                    " Sa place restera vide." if ecarte else " Nous poursuivons sans cet avis."
-                )
-            await self.fil.ajouter(
-                "erreur", agent=agent, tour=self.tour, message=message, ecarte=ecarte
-            )
-            if agent != "therese":
-                await self.animer(message)
+            await self._signaler_panne(agent, str(panne))
             return None
+
+    async def _signaler_panne(self, agent: str, cause: str) -> None:
+        self.pannes[agent] += 1
+        ecarte = agent != "therese" and self.pannes[agent] >= 2
+        message = f"{self.noms[agent]} {cause}."
+        if agent != "therese":
+            self.absences.append(f"{self.noms[agent]} ({ETAPES[self.tour]})")
+            message += (
+                " Sa place restera vide." if ecarte else " Nous poursuivons sans cet avis."
+            )
+        await self.fil.ajouter(
+            "erreur", agent=agent, tour=self.tour, message=message, ecarte=ecarte
+        )
+        if agent != "therese":
+            await self.animer(message)
 
     async def _ensemble(
         self, agents: list[str], action: Callable[[str], Coroutine[Any, Any, None]]
@@ -190,6 +193,11 @@ class Debat:
         if reponse is None:
             return
         texte, vise = regles.analyser_parole(reponse.texte, IDS - {agent})
+        # Une adresse ou la signature du conseiller ne constitue pas un avis.
+        texte = regles.nettoyer(texte, 1200, self.noms[agent])
+        if not board.contenu_exploitable(texte):
+            await self._signaler_panne(agent, "n’a rien répondu")
+            return
         if not table:
             if cible == agent:
                 cible = None
@@ -204,7 +212,7 @@ class Debat:
             agent=agent,
             tour=self.tour,
             duree_s=reponse.duree_s,
-            texte=regles.nettoyer(texte, 1200, self.noms[agent]),
+            texte=texte,
             repond_a=None if table else vise,
             usage=usage,
         )
