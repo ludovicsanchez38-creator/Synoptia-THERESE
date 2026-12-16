@@ -145,3 +145,21 @@ async def test_un_fil_endommage_ne_bloque_ni_la_reprise_ni_la_liste(db_session):
         with pytest.raises(HTTPException) as erreur:
             await consultation
         assert erreur.value.status_code == 409
+
+
+async def test_la_raison_de_la_main_ne_clot_pas_le_debat(db_session):
+    from app.routers import board
+
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    raison = "Je souhaite contredire cet avis."
+    await fil.ajouter("main", agent="strategist", tour="relance-1", levee=True, raison=raison)
+    async with get_session_context() as session:
+        historique = await board.list_decisions(limit=50, session=session)
+        detail = await board.get_decision("debat", session=session)
+    assert detail["fil"][-1]["raison"] == raison
+    assert historique[0].raison is None and detail["raison"] is None
+    await fil.ajouter("fin", raison="arret")
+    async with get_session_context() as session:
+        historique = await board.list_decisions(limit=50, session=session)
+        detail = await board.get_decision("debat", session=session)
+    assert historique[0].raison == detail["raison"] == "arret"

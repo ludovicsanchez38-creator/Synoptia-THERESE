@@ -282,7 +282,11 @@ def _informations(decision: Any, *, detail: bool = False) -> dict[str, Any]:
     if contenu is None:
         return {}
     fil = lire_fil(contenu)
-    raison = fil[-1].get("raison") if fil else "erreur"
+    raison = None
+    if not fil:
+        raison = "erreur"
+    elif fil[-1]["type"] == "fin":
+        raison = fil[-1]["raison"]
     return {"debat": True, "raison": raison, **({"fil": fil} if detail else {})}
 
 
