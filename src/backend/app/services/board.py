@@ -14,8 +14,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, AsyncGenerator
+from urllib.parse import urlsplit
 from uuid import uuid4
 
+from app.config import settings
 from app.models.board import (
     ADVISOR_CONFIG,
     AdvisorOpinion,
@@ -57,6 +59,11 @@ from sqlmodel import select
 from .error_handler import ErreurPourEcran
 
 logger = logging.getLogger(__name__)
+
+_REFUS_OLLAMA_DISTANT = (
+    "Le mode Souverain nécessite un serveur Ollama sur cet ordinateur. "
+    "Vérifie l’adresse du serveur dans Paramètres."
+)
 
 _RECHERCHE_WEB_COUPEE = (
     "[Recherche web coupée par l'utilisateur : aucune source externe "
@@ -722,6 +729,14 @@ def _ollama_local(config: Any) -> bool:
     return config.provider.value == LLMProvider.OLLAMA.value and destination_cloud(config) is None
 
 
+def _verifier_service_souverain(config: Any) -> None:
+    """Vérifier le service réellement obtenu pour chaque avis et pour la synthèse."""
+    if est_modele_ollama_cloud(config.model or ""):
+        raise ErreurPourEcran(_refus_modele_cloud(config.model))
+    if not _ollama_local(config):
+        raise ErreurPourEcran(_REFUS_OLLAMA_DISTANT)
+
+
 def tarif_connu_board(fournisseur: str, modele: str) -> bool:
     """Ollama est sans coût, même si le nom du modèle figure dans la grille."""
     if fournisseur == LLMProvider.OLLAMA.value:
@@ -946,7 +961,11 @@ class BoardService:
         Yields chunks pour chaque conseiller puis la synthèse.
         """
         is_sovereign = request.mode == BoardMode.SOVEREIGN
-        if not is_sovereign:
+        if is_sovereign:
+            # La détection du modèle par défaut interroge déjà le serveur.
+            if urlsplit(settings.ollama_base_url).hostname not in ("localhost", "127.0.0.1", "::1"):
+                raise ErreurPourEcran(_REFUS_OLLAMA_DISTANT)
+        else:
             from app.services.consentements import exiger_accord
             exiger_accord('llm', 'board')
         # Le mode souverain vérifie aussi le choix du service principal,
@@ -1136,8 +1155,7 @@ class BoardService:
                     raise ErreurPourEcran(
                         "Mode souverain indisponible : aucun service Ollama local utilisable."
                     )
-                if est_modele_ollama_cloud(ollama_llm.config.model or ""):
-                    raise ErreurPourEcran(_refus_modele_cloud(ollama_llm.config.model))
+                _verifier_service_souverain(ollama_llm.config)
                 llm_service = ollama_llm
                 actual_provider = f"ollama:{ollama_llm.config.model}"
 
@@ -1382,8 +1400,7 @@ class BoardService:
                 raise ErreurPourEcran(
                     "Mode souverain indisponible : la synthèse Ollama locale ne peut pas démarrer."
                 )
-            if est_modele_ollama_cloud(ollama_synth.config.model or ""):
-                raise ErreurPourEcran(_refus_modele_cloud(ollama_synth.config.model))
+            _verifier_service_souverain(ollama_synth.config)
             synthesis_llm = ollama_synth
 
         synthesis = await self._generate_synthesis(request.question, opinions, synthesis_llm)

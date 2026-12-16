@@ -654,3 +654,78 @@ async def test_synthese_ollama_hors_du_poste_ne_vaut_pas_zero_en_cloud(
     assert len(historique) == 2 and historique[0]["cost_eur"] is None
     assert historique[0]["tarif_connu"] is False
     assert adresse not in str((fil, decision, historique))
+
+
+@pytest.mark.parametrize("accord_anterieur", [False, True])
+async def test_avis_souverain_refuse_un_serveur_ollama_distant_avant_toute_requete(
+    client, preparer, monkeypatch, accord_anterieur,
+):
+    from app.config import settings
+
+    double = await preparer(AVIS, SYNTHESE, local=True)
+    if accord_anterieur:
+        enregistrer_accord("llm", "board", True, TEXT_VERSION, [
+            "question", "contexte utile", "profil local utile", "résultats web",
+        ])
+    adresse = "http://serveur-essai.invalid:11434"
+    monkeypatch.setattr(settings, "ollama_base_url", adresse)
+    fil = await _lancer(client, mode="sovereign", ollama_models={"analyst": "local:8b", "synthesis": "local:8b"})
+    assert not double.journal
+    assert [e["type"] for e in fil] == ["task", "error"]
+    assert "Ollama" in fil[-1]["content"] and "cet ordinateur" in fil[-1]["content"]
+    assert adresse not in str(fil)
+    assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("place", ["avis", "synthese"])
+async def test_avis_souverain_verifie_le_service_obtenu_pour_chaque_appel(
+    client, preparer, monkeypatch, place,
+):
+    """Un changement de serveur après le choix du mode n'autorise aucun transfert."""
+    double = await preparer(AVIS, SYNTHESE, local=True)
+    enregistrer_accord("llm", "board", True, TEXT_VERSION, [
+        "question", "contexte utile", "profil local utile", "résultats web",
+    ])
+    obtenir = board.get_llm_service_for_provider
+
+    def service(nom, *, model_override):
+        instance = obtenir(nom, model_override=model_override)
+        if model_override == place:
+            instance.config.base_url = "http://serveur-essai.invalid:11434"
+        return instance
+
+    monkeypatch.setattr(board, "get_llm_service_for_provider", service)
+    fil = await _lancer(client, mode="sovereign", ollama_models={"analyst": "avis", "synthesis": "synthese"})
+    assert not any(r.hote == "serveur-essai.invalid" for r in double.journal)
+    assert [r.modele for r in double.appels] == ([] if place == "avis" else ["avis"])
+    assert fil[-1]["type"] == "error" and "cet ordinateur" in fil[-1]["content"]
+    assert (await client.get("/api/board/decisions")).json() == []
+
+
+async def test_avis_souverain_sans_modele_ne_sonde_pas_un_serveur_distant(
+    client, preparer, monkeypatch,
+):
+    from app.config import settings
+
+    double = await preparer(AVIS, SYNTHESE)
+    monkeypatch.setattr(settings, "ollama_base_url", "https://serveur-essai.invalid")
+    detection = Mock(return_value="local:8b")
+    monkeypatch.setattr("app.services.llm.detect_default_ollama_model", detection)
+    fil = await _lancer(client, mode="sovereign")
+    detection.assert_not_called()
+    assert not double.journal
+    assert fil[-1]["type"] == "error" and "cet ordinateur" in fil[-1]["content"]
+
+
+@pytest.mark.parametrize("adresse", ["http://localhost:11434", "http://127.0.0.1:11434", "http://[::1]:11434"])
+async def test_avis_souverain_sur_le_poste_sans_accord_cloud(client, preparer, monkeypatch, adresse):
+    from app.config import settings
+
+    double = await preparer(AVIS, SYNTHESE, local=True)
+    monkeypatch.setattr(settings, "ollama_base_url", adresse)
+    fil = await _lancer(client, mode="sovereign")
+    decision = await _relire(client, fil)
+    assert len(double.appels) == 2
+    assert all(r.hote in ("localhost", "127.0.0.1", "::1") for r in double.journal)
+    assert decision["synthesis_usage"]["local"] is True
+    board.BoardService._search_web_for_context.assert_not_awaited()
