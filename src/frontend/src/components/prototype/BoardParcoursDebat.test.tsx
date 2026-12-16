@@ -116,3 +116,21 @@ it('conserve la saisie et refuse de réutiliser une carte périmée ou une prép
   expect(lancer).toHaveBeenLastCalledWith(demande);
   expect(preparer).toHaveBeenCalledTimes(2);
 });
+
+it('permet de relire une longue carte Avis rapide au clavier et garde les boutons hors du défilement', async () => {
+  await saisirQuestion();
+  const champ = screen.getByLabelText('Contexte du Board');
+  const contexte = 'Huit places disponibles. '.repeat(60);
+  fireEvent.change(champ, { target: { value: contexte } });
+  fireEvent.click(bouton('Préparer la délibération'));
+  const detail = await screen.findByRole('region', { name: 'Détail de l’avis rapide' });
+  expect(detail).toHaveAttribute('tabindex', '0');
+  expect(detail).toHaveTextContent(ouverture.sujet);
+  expect(detail).toHaveTextContent(contexte.trim());
+  expect(within(detail).queryByRole('button')).toBeNull();
+  expect(bouton('Annuler')).toHaveFocus();
+  fireEvent.click(bouton('Annuler'));
+  await waitFor(() => expect(bouton('Préparer la délibération')).toHaveFocus());
+  expect(champ).toHaveValue(contexte);
+  expect(lancer).not.toHaveBeenCalled();
+});

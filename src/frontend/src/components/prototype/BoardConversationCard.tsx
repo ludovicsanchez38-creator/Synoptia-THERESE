@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { BoutonOuvrirLaVue } from './BoutonOuvrirLaVue';
 import { formaterCout } from '../../lib/coutAffiche';
 import {
@@ -869,11 +869,14 @@ function NewBoardForm({
   const descriptionDebat = useId();
   const descriptionAvis = useId();
   const titreConfirmation = useId();
+  const carteAvis = useRef<HTMLDivElement>(null);
   const annulerRef = useRef<HTMLButtonElement>(null);
   const preparerRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (confirmationSnapshot) annulerRef.current?.focus();
+  useLayoutEffect(() => {
+    if (!confirmationSnapshot) return;
+    carteAvis.current?.scrollIntoView?.({ block: 'start' });
+    annulerRef.current?.focus({ preventScroll: true });
   }, [confirmationSnapshot]);
 
   // 0.90, lot B : en Cloud, le fournisseur de chaque conseiller parmi les
@@ -1104,13 +1107,13 @@ function NewBoardForm({
             <Users aria-hidden="true" className={`${ICONE} text-domaine-prospects`} />
             Conseillers réellement configurés
           </div>
-          <div className="mt-3 grid grid-cols-5 gap-2">
+          <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(7rem,100%),1fr))] gap-2">
             {advisorOrder.map((role) => {
               const advisor = advisors.find((item) => item.role === role);
               return (
-                <div key={role} className="text-center">
+                <div key={role} className="min-w-0 text-center [overflow-wrap:anywhere]">
                   <CharacterPortrait index={advisorPortraits[role]} className="mx-auto h-9 w-9 rounded-sm border border-text" />
-                  <span className="mt-1 block truncate text-sm text-text-muted">{advisor?.name || NOMS_DES_CONSEILLERS[role]}</span>
+                  <span className="mt-1 block text-sm text-text-muted">{advisor?.name || NOMS_DES_CONSEILLERS[role]}</span>
                   {/* Q6 : la personnalité de chacun, comme l'arc du Board complet. */}
                   {advisor?.personality && <span className="block text-xs leading-4 text-text-muted">{advisor.personality}</span>}
                 </div>
@@ -1129,14 +1132,16 @@ function NewBoardForm({
 
       {confirmationSnapshot && (
         <div
-          className="rounded-md border border-accent-cyan/30 bg-accent-tint p-3"
+          ref={carteAvis}
+          className="flex max-h-[min(100cqh,calc(100dvh-10rem))] min-h-44 flex-col rounded-md border border-accent-cyan/30 bg-accent-tint p-3 [overflow-wrap:anywhere]"
           data-testid="board-confirmation"
           role="group"
           aria-labelledby={titreConfirmation}
         >
-          <div className="flex items-start gap-2 text-sm text-accent">
+          <div className="flex min-h-0 items-start gap-2 overflow-y-auto pe-1 text-sm text-accent"
+            role="region" tabIndex={0} aria-label="Détail de l’avis rapide">
             <ShieldCheck aria-hidden="true" className={`${ICONE} shrink-0`} />
-            <div>
+            <div className="min-w-0">
               <strong id={titreConfirmation}>Confirmer le lancement du Board · Avis rapide</strong>
               <p className="mt-1 font-semibold">Question : {confirmationSnapshot.question}</p>
               {confirmationSnapshot.context && <p>Contexte : {confirmationSnapshot.context}</p>}
@@ -1169,7 +1174,7 @@ function NewBoardForm({
               )}
             </div>
           </div>
-          <div className="mt-3 flex justify-end gap-2">
+          <div className="mt-3 flex shrink-0 flex-wrap justify-end gap-2">
             <Button
               ref={annulerRef}
               variant="secondary"
