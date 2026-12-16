@@ -355,9 +355,9 @@ function CarteQuestion({
   );
 }
 
-/** Un avis « rendu » : il a du texte, ou il s'est déclaré terminé. */
+/** Une carte sans texte indique « Avis non rendu », même après la fin de l’appel. */
 function estRendu(advisor: PrototypeAdvisorState): boolean {
-  return advisor.content.trim().length > 0 || advisor.isComplete;
+  return advisor.content.trim().length > 0;
 }
 
 function etiquetteDuRun(run: BoardRunState, completed: number): ReactNode {
@@ -751,8 +751,10 @@ function BoardRunView({
 
       {(run.status === 'error' || run.status === 'persistence_error') && (
         <Alerte ref={incident} titre={run.status === 'persistence_error' ? 'Sauvegarde non vérifiée.' : 'Délibération incomplète.'}>
-          {[run.error, 'Les avis partiels restent visibles mais aucune conclusion ne doit être considérée comme sauvegardée.']
-            .filter(Boolean).join(' ')}
+          {run.error}
+          {Object.values(run.advisors).some(estRendu) && (
+            <> Les avis reçus restent visibles.{run.status === 'error' && ' La sauvegarde de la décision n’est pas confirmée.'}</>
+          )}
         </Alerte>
       )}
       {run.status === 'cancelled' && (
