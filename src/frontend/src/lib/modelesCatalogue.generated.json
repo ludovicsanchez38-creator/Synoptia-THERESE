@@ -392,7 +392,15 @@
     },
     {
       "id": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
-      "name": "DeepSeek V4.1 Flash"
+      "name": "DeepSeek V4.1 Flash (1017)"
+    },
+    {
+      "id": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "name": "DeepSeek V4.1 Flash (1214)"
+    },
+    {
+      "id": "hf:Amazon-FMR/Ergo",
+      "name": "Ergo"
     },
     {
       "id": "hf:zai-org/GLM-5.3",

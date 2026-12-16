@@ -8,6 +8,8 @@ import pytest
 MODELE = "hf:moonshotai/Kimi-K3.1-Pro"
 ALIAS = "syn:large:text"
 MODELE_TOURNANT = "hf:example/Modele-test"
+FLASH_1214 = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214"
+ERGO = "hf:Amazon-FMR/Ergo"
 CLE_FICTIVE = "cle-fictive-pour-le-test"
 API = "https://api.synthetic.new/openai/v1"
 OUTIL = "search_invoices"
@@ -151,7 +153,35 @@ async def test_synthetic_replie_son_catalogue_si_le_service_ne_repond_pas(client
     assert liste.status_code == 200
     assert liste.json()["models"][0] == ALIAS
     assert liste.json()["models"][1] == "hf:thinkingmachines/Inkling-2-Mini"
-    assert len([m for m in liste.json()["models"] if m.startswith("hf:")]) == 8
+    modeles = [m for m in liste.json()["models"] if m.startswith("hf:")]
+    assert len(modeles) == 10
+    assert "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017" in modeles
+    assert FLASH_1214 in modeles
+    assert ERGO in modeles
+
+
+@pytest.mark.parametrize("modele", [FLASH_1214, ERGO])
+def test_synthetic_fenetre_sortie_du_16_decembre(modele):
+    from app.services.modeles_catalogue import limite_sortie_fournisseur
+    from app.services.providers.base import LLMConfig, LLMProvider
+
+    config = LLMConfig(provider=LLMProvider.SYNTHETIC, model=modele, effort="medium")
+    assert config.context_window == 524_288
+    assert config.max_tokens == limite_sortie_fournisseur(modele) == 65_536
+    assert config.effort_resolu is None  # Niveaux acceptés non documentés dans le relevé.
+
+
+@pytest.mark.parametrize(("modele", "entree", "sortie"), [
+    (FLASH_1214, 0.60, 1.20),
+    (ERGO, 1.00, 3.00),
+])
+def test_synthetic_tarifs_du_16_decembre(modele, entree, sortie):
+    from app.services.token_tracker import get_token_tracker
+
+    compteur = get_token_tracker()
+    assert compteur.tarif_connu(modele)
+    assert compteur.estimate_cost(modele, 1_000_000, 0) == entree
+    assert compteur.estimate_cost(modele, 0, 1_000_000) == sortie
 
 
 @pytest.mark.asyncio

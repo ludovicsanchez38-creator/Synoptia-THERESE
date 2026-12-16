@@ -235,6 +235,9 @@ TOKEN_PRICES = {
     "hf:Qwen/Qwen3.8-27B": {"input": 0.45, "output": 2.20},
     "hf:openai/gpt-oss-120b": {"input": 0.10, "output": 0.10},
     "hf:zai-org/GLM-4.7-Flash": {"input": 0.10, "output": 0.50},
+    # Synthetic à l’usage, relevé du 16/12/2026.
+    "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214": {"input": 0.60, "output": 1.20},
+    "hf:Amazon-FMR/Ergo": {"input": 1.00, "output": 3.00},
     # https://openrouter.ai/stepfun/step-5, 30/11/2026.
     "stepfun/step-5": {"input": 1.00, "output": 2.70},
     # https://openrouter.ai/inclusionai/lingsante-3.1-air-vl, 26/11/2026.
