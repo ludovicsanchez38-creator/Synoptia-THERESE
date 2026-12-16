@@ -9,6 +9,12 @@ TRACES_DE_RETRAIT) et « [Note du logiciel : …] » (lot ecran5,
 Le filtre de notes les retire du texte montré à la personne et enregistré,
 en flux comme sur un texte entier. Il garde les autres textes entre crochets.
 Une note non fermée s'arrête au premier saut de paragraphe.
+
+0.92 (défauts du 14/12, point 4) : Kimi a écrit une trace imitée SANS
+crochet, en tête de sa réponse (« Trace du logiciel, pas une réponse rédigée :
+… »), et elle s'est affichée. Une ligne qui commence par l'une de ces deux
+marques, suivie d'une ponctuation, est retirée jusqu'à sa fin de ligne. Une
+phrase ordinaire (« La trace du logiciel montre… ») reste.
 """
 
 from __future__ import annotations
@@ -21,6 +27,15 @@ DEBUTS_DE_NOTE = ("[trace du logiciel", "[note du logiciel")
 #: Au-delà, une note sans crochet fermant ni saut de paragraphe est close là.
 LONGUEUR_MAX_NOTE = 1200
 
+#: Marques d'une note écrite sans crochet, en début de ligne (minuscules).
+MARQUES_EN_DEBUT_DE_LIGNE = ("trace du logiciel", "note du logiciel")
+#: Mise en forme tolérée avant la marque (citation, gras, titre, guillemets).
+_DECOR_AVANT = " \t>*_#«“\""
+#: Mise en forme tolérée entre la marque et sa ponctuation.
+_DECOR_APRES = " \t*_»”\""
+#: Ponctuation qui fait de la marque une note : « Trace du logiciel : … ».
+_PONCTUATION_DE_NOTE = ",:;(-–"
+
 
 class FiltreNotesDuLogiciel:
     """Filtre de flux : `pousser` chaque morceau, `vider` à la fin du texte."""
@@ -31,9 +46,11 @@ class FiltreNotesDuLogiciel:
     def _remettre_a_zero(self) -> None:
         self._attente = ""
         self._dans_note = False
+        self._dans_ligne_de_note = False
         self._profondeur = 0
         self._longueur_note = 0
         self._sauter_blancs = False
+        self._debut_de_ligne = True
 
     def pousser(self, morceau: str) -> str:
         self._attente += morceau
@@ -43,14 +60,36 @@ class FiltreNotesDuLogiciel:
                 if not self._consommer_note():
                     break
                 continue
+            if self._dans_ligne_de_note:
+                if not self._consommer_ligne_de_note():
+                    break
+                continue
             if self._sauter_blancs:
                 reste = self._attente.lstrip(" \t\n")
                 if not reste:
                     self._attente = ""
                     break
+                if "\n" in self._attente[:len(self._attente) - len(reste)]:
+                    self._debut_de_ligne = True
                 self._attente = reste
                 self._sauter_blancs = False
-            idx = self._attente.find("[")
+            if self._debut_de_ligne:
+                verdict = self._ligne_de_note()
+                if verdict is None:
+                    break  # Début de ligne encore ambigu : on attend la suite.
+                self._debut_de_ligne = False
+                if verdict:
+                    self._dans_ligne_de_note = True
+                    self._longueur_note = 0
+                    continue
+            idx_crochet = self._attente.find("[")
+            idx_ligne = self._attente.find("\n")
+            if idx_ligne >= 0 and (idx_crochet < 0 or idx_ligne < idx_crochet):
+                sortie.append(self._attente[:idx_ligne + 1])
+                self._attente = self._attente[idx_ligne + 1:]
+                self._debut_de_ligne = True
+                continue
+            idx = idx_crochet
             if idx < 0:
                 sortie.append(self._attente)
                 self._attente = ""
@@ -72,6 +111,54 @@ class FiltreNotesDuLogiciel:
             sortie.append("[")
             self._attente = reste[1:]
         return "".join(sortie)
+
+    def _ligne_de_note(self) -> bool | None:
+        """La ligne en attente commence-t-elle par une note sans crochet ?
+
+        True : oui, l'attente est avancée jusqu'à la ponctuation comprise.
+        False : non. None : impossible à dire avant le morceau suivant.
+        """
+        texte = self._attente
+        i = 0
+        while i < len(texte) and texte[i] in _DECOR_AVANT:
+            i += 1
+        if i == len(texte):
+            return None
+        bas = texte[i:].lower()
+        for marque in MARQUES_EN_DEBUT_DE_LIGNE:
+            if len(bas) < len(marque):
+                if marque.startswith(bas):
+                    return None
+                continue
+            if not bas.startswith(marque):
+                continue
+            j = len(marque)
+            while j < len(bas) and bas[j] in _DECOR_APRES:
+                j += 1
+            if j == len(bas):
+                return None
+            if bas[j] in _PONCTUATION_DE_NOTE:
+                self._attente = texte[i + j + 1:]
+                return True
+            return False
+        return False
+
+    def _consommer_ligne_de_note(self) -> bool:
+        """Avance jusqu'à la fin de la ligne de note ; False s'il faut attendre."""
+        texte = self._attente
+        fin = texte.find("\n")
+        if fin < 0 and self._longueur_note + len(texte) < LONGUEUR_MAX_NOTE:
+            self._longueur_note += len(texte)
+            self._attente = ""
+            return False
+        if fin < 0:
+            fin = max(0, LONGUEUR_MAX_NOTE - self._longueur_note)
+        self._dans_ligne_de_note = False
+        self._longueur_note = 0
+        self._attente = texte[fin:]
+        # Les blancs qui suivent (saut de paragraphe compris) partent avec la note.
+        self._sauter_blancs = True
+        return True
 
     def _consommer_note(self) -> bool:
         """Avance dans la note ; False s'il faut attendre le morceau suivant."""
@@ -107,7 +194,7 @@ class FiltreNotesDuLogiciel:
 
     def vider(self) -> str:
         """Fin du texte : rend ce qui était retenu, sauf une note restée ouverte."""
-        reste = "" if self._dans_note else self._attente
+        reste = "" if self._dans_note or self._dans_ligne_de_note else self._attente
         if self._sauter_blancs:
             reste = reste.lstrip(" \t\n")
         self._remettre_a_zero()
@@ -116,7 +203,7 @@ class FiltreNotesDuLogiciel:
 
 def retirer_notes_du_logiciel(texte: str) -> str:
     """Version texte entier du filtre."""
-    if not texte or "[" not in texte:
+    if not texte or ("[" not in texte and "logiciel" not in texte.lower()):
         return texte
     filtre = FiltreNotesDuLogiciel()
     return filtre.pousser(texte) + filtre.vider()
