@@ -15,7 +15,7 @@ from app.services.error_handler import ErreurPourEcran
 from .base import (
     BaseProvider,
     CacheAnthropic,
-    Fournisseur,
+    LLMProvider,
     StreamEvent,
     ToolCall,
     ToolResult,
@@ -30,7 +30,7 @@ ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
 
 
-def _message_erreur_anthropic(provider: Fournisseur | None, status_code: int, corps: str) -> str:
+def _message_erreur_anthropic(provider: LLMProvider | None, status_code: int, corps: str) -> str:
     """B-1343 : deux refus d'Anthropic méritent une phrase qui dit quoi faire.
 
     Documentation lue le 27/10/2026 (« Authentication », « Claude API errors ») :

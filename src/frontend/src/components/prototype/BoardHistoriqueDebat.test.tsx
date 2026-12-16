@@ -17,7 +17,7 @@ const ouvrir = vi.fn();
 
 it.each([
   ['arret', 'Débat arrêté'], ['interrompu', 'Débat interrompu'], ['erreur', 'Débat en erreur'],
-  ['plafond', 'Débat arrêté par le contrôle des plafonds'], ['termine', 'Débat terminé'], [null, 'Débat en cours'],
+  ['plafond', 'Plafond atteint'], ['termine', 'Débat terminé'], [null, 'Débat en cours'],
 ] as const)('indique la fin %s dès la liste', (raison, texte) => {
   render(<BoardHistoryCard resource={{ status: 'ready', data: { advisors: [], decisions: [{ ...decision, raison }] }, error: null }}
     run={run} onRetry={vi.fn()} onOpenDecision={ouvrir} onNewBoard={vi.fn()} onOpenCurrent={vi.fn()} />);
@@ -61,10 +61,4 @@ it('relit la dernière parole de Thérèse et la synthèse structurée du débat
   expect(screen.getByTestId('board-synthesis')).toHaveTextContent('Consensus moyen');
   expect(screen.getByText('Date unique ou rendez-vous régulier ?')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Exporter en Markdown' })).toBeVisible();
-});
-
-it('ne conclut pas au dépassement du plafond dans le détail d’un refus de contrôle', () => {
-  render(detail('plafond'));
-  expect(screen.getByRole('status')).toHaveTextContent('Débat arrêté par le contrôle des plafonds');
-  expect(screen.queryByText(/Plafond atteint/)).toBeNull();
 });

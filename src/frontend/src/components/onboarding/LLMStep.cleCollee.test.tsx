@@ -59,7 +59,7 @@ describe('Une clé collée avec des blancs autour est acceptée telle qu’elle 
   it.each([
     [' ' + CLE], [CLE + ' '], [CLE + '\n'], [CLE + '\r\n'], ['\t' + CLE], ['  ' + CLE + '  '],
     [' ' + CLE], ['\n' + CLE + '\n'],
-  ])('nettoie les espaces au collage sans erreur, cas %#', async (saisie) => {
+  ])('« %j » part nettoyée, sans message d’erreur', async (saisie) => {
     await coller(saisie);
 
     await waitFor(() => expect(apiMocks.setApiKey).toHaveBeenCalledWith('anthropic', CLE));

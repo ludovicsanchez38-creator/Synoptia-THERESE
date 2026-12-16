@@ -19,7 +19,7 @@ export function GuidePremierServiceIA({ provider, serviceConfigure, onRetest, re
     }}>{texte}</a>;
   }
   const procedure = <div className="space-y-3">
-    <p>Pour discuter, tu peux choisir ton forfait ChatGPT si ton compte le permet, un service avec clé d’API facturé à l’usage ou un modèle gratuit installé sur ton ordinateur.</p>
+    <p>Choisis un service en ligne, payant à l’usage, ou un modèle gratuit à installer sur ton ordinateur.</p>
     <details open={provider === 'anthropic'} className="space-y-2">
       <summary className="cursor-pointer font-medium">Avec Claude : obtenir ta clé, pas à pas</summary>
       <p>Une clé API est un code personnel qui permet à THÉRÈSE d’utiliser ton compte chez le fournisseur. La Console Claude est un espace distinct de l’application de discussion Claude.</p>

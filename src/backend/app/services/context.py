@@ -24,7 +24,6 @@ class ContextWindow:
     config_effective: Any = None
     config_dossier: LLMConfig | None = None
     accord_board: bool = False
-    conversation_chatgpt: bool = False
     contient_documents: bool = False
     # Tour 7 : distingue un document avéré (pièce jointe, extrait indexé,
     # fichier relu, message ou fiche « documents ») d'une provenance seulement

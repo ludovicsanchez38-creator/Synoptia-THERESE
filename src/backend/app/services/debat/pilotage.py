@@ -7,7 +7,6 @@ from uuid import uuid4
 from app.models.processing import EtatTache
 from app.services import consentements, traitements
 from app.services.task_registry import AnnulationCooperative
-from sqlalchemy.exc import SQLAlchemyError
 
 from .appels import Plafond
 from .carte import Table
@@ -30,7 +29,6 @@ class EnCours:
 
     async def conduire(self) -> None:
         raison, etat = "erreur", EtatTache.FAILED
-        motif_plafond = None
         try:
             if self.arrete:
                 raise asyncio.CancelledError
@@ -42,8 +40,7 @@ class EnCours:
             await self.debat.animer("Le débat est arrêté.")
         except Plafond as limite:
             raison = "plafond"
-            motif_plafond = str(limite)
-            await self.debat.animer(motif_plafond)
+            await self.debat.animer(str(limite))
         except consentements.AccordEnvoiRequis:
             await self.debat.animer(
                 "L’accord pour ce débat n’est plus valide. Les envois sont arrêtés."
@@ -53,20 +50,9 @@ class EnCours:
             await self.debat.animer("Je n’ai pas pu terminer le débat.")
         finally:
             try:
-                if not self.debat.table.local and not consentements.clore_accord_debat(
-                    self.debat.fil.id
-                ):
-                    try:
-                        await self.debat.animer(
-                            "L’accord a pris fin. Je n’ai pas pu enregistrer sa clôture dans le journal."
-                        )
-                    except (SQLAlchemyError, OSError):
-                        # La même panne peut toucher le fil et le journal.
-                        # Il faut encore clore la diffusion et libérer la table.
-                        if raison == "termine":
-                            raison, etat = "erreur", EtatTache.FAILED
-                if not await self.debat.fil.clore(raison, motif_plafond):
-                    etat = EtatTache.FAILED
+                if not self.debat.table.local:
+                    consentements.clore_accord_debat(self.debat.fil.id)
+                await self.debat.fil.ajouter("fin", raison=raison)
             finally:
                 # Dès que la fin est visible, un nouveau clic doit pouvoir aboutir.
                 # La mise à jour du suivi ne fait plus appel aux modèles.
@@ -124,7 +110,7 @@ async def lancer(table: Table) -> str | None:
         if not table.local:
             consentements.clore_accord_debat(identifiant)
         if fil is not None:
-            await fil.clore("erreur")
+            await fil.ajouter("fin", raison="erreur")
         if suivi is not None:
             await suivi.terminer(EtatTache.FAILED)
         raise

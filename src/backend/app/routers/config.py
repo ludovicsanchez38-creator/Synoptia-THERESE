@@ -1581,23 +1581,9 @@ async def get_llm_config(session: AsyncSession = Depends(get_session)):
     """Get current LLM configuration."""
     from app.services.llm import LLMProvider as LLMProvider_module
     from app.services.llm import get_llm_service
-    from app.services.memory_card_context import destination_cloud, libelle_destination
 
     service = get_llm_service()
     config = service.config
-
-    if config.provider.value == "chatgpt":
-        from ..services import chatgpt
-
-        try:
-            modeles = chatgpt.modeles_disponibles(config.compte_chatgpt)
-        except chatgpt.ErreurChatGPT:
-            modeles = []
-        return LLMConfigResponse(
-            provider="chatgpt", model=config.model, compte_chatgpt=config.compte_chatgpt,
-            consent_provider=destination_cloud(config), consent_label=libelle_destination(config),
-            available_models=modeles, available=config.model in modeles,
-        )
 
     # Get available models for the provider (source unique partagee avec POST)
     available_models = await _available_models_for(config.provider.value)
@@ -1610,6 +1596,8 @@ async def get_llm_config(session: AsyncSession = Depends(get_session)):
     # Inclure le modele actif dans la liste s il est custom
     if config.model and config.model not in available_models:
         available_models.append(config.model)
+
+    from app.services.memory_card_context import destination_cloud, libelle_destination
 
     return LLMConfigResponse(
         consent_provider=destination_cloud(config),
@@ -1666,33 +1654,6 @@ async def set_llm_config(
     """
     import app.services.llm as llm_module
     from app.services.llm import LLMConfig, LLMProvider, LLMService
-
-    if request.provider == "chatgpt":
-        from ..services import chatgpt
-        from ..services.providers.base import Abonnement
-
-        compte = request.compte_chatgpt
-        courant = llm_module._llm_service
-        if compte is None and courant and courant.config.provider == Abonnement.CHATGPT:
-            compte = courant.config.compte_chatgpt
-        if not compte or request.base_url is not None:
-            raise HTTPException(400, "Sélectionne un compte ChatGPT connecté, sans adresse personnalisée.")
-        try:
-            if request.model not in chatgpt.modeles_disponibles(compte):
-                raise HTTPException(400, "Choisis un modèle disponible pour ce compte ChatGPT.")
-        except chatgpt.ErreurChatGPT as exc:
-            raise HTTPException(409, str(exc)) from None
-        choix = LLMConfig(provider=Abonnement.CHATGPT, model=request.model, compte_chatgpt=compte)
-        for cle, valeur in (("llm_provider", "chatgpt"), ("llm_model", request.model), ("llm_compte_chatgpt", compte)):
-            ancienne = (await session.execute(select(Preference).where(Preference.key == cle))).scalar_one_or_none()
-            if ancienne:
-                ancienne.value = valeur
-                ancienne.updated_at = datetime.now(UTC)
-            else:
-                session.add(Preference(key=cle, value=valeur, category="llm"))
-        await session.commit()
-        llm_module._llm_service = LLMService(choix)
-        return await get_llm_config(session)
 
     # Validate provider
     try:
@@ -2085,7 +2046,7 @@ async def clear_llm_config(session: AsyncSession = Depends(get_session)) -> dict
     from app.services import llm as llm_module
 
     resultat = await session.execute(
-        select(Preference).where(Preference.key.in_(["llm_provider", "llm_model", "llm_effort", "llm_compte_chatgpt"]))
+        select(Preference).where(Preference.key.in_(["llm_provider", "llm_model", "llm_effort"]))
     )
     for pref in resultat.scalars().all():
         await session.delete(pref)
@@ -2113,54 +2074,3 @@ async def reset_circuit_breaker(provider: str | None = None):
         "reset": provider or "all",
         "statuses": cb.get_all_statuses(),
     }
-
-
-# D10. Le navigateur système ne reçoit qu’une URL d’autorisation, sans jeton.
-class ChoixChatGPT(BaseModel):
-    compte: str | None = None
-
-
-@router.get("/chatgpt")
-async def comptes_chatgpt() -> dict[str, list[dict[str, Any]]]:
-    from ..services import chatgpt
-
-    try:
-        return {"comptes": chatgpt.comptes()}
-    except chatgpt.ErreurChatGPT as exc:
-        raise HTTPException(409, str(exc)) from None
-
-
-@router.post("/chatgpt/connexion")
-async def connexion_chatgpt(choix: ChoixChatGPT) -> dict[str, str]:
-    from ..services import chatgpt
-
-    try:
-        return await chatgpt.demarrer(choix.compte)
-    except chatgpt.ErreurChatGPT as exc:
-        raise HTTPException(409, str(exc)) from None
-    except OSError:
-        raise HTTPException(503, "Le retour local de ChatGPT est indisponible. Réessaie.") from None
-
-
-@router.get("/chatgpt/connexion/{identifiant}")
-async def etat_chatgpt(identifiant: str) -> dict[str, Any]:
-    from ..services import chatgpt
-
-    return chatgpt.resultat(identifiant)
-
-
-@router.delete("/chatgpt/connexion/{identifiant}")
-async def annuler_chatgpt(identifiant: str) -> dict[str, Any]:
-    from ..services import chatgpt
-
-    return chatgpt.resultat(identifiant, annuler=True)
-
-
-@router.post("/chatgpt/deconnexion")
-async def deconnexion_chatgpt(choix: ChoixChatGPT) -> dict[str, bool]:
-    from ..services import chatgpt
-
-    try:
-        return {"revoque": await chatgpt.deconnexion(choix.compte or "")}
-    except chatgpt.ErreurChatGPT as exc:
-        raise HTTPException(409, str(exc)) from None

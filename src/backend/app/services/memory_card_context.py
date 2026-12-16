@@ -107,8 +107,6 @@ def _json(valeur: Any) -> str:
 
 
 def destination_cloud(config: Any) -> str | None:
-    if config.provider.value == 'chatgpt':
-        return 'chatgpt-' + str(config.compte_chatgpt or 'absent')
     if config.provider.value != 'ollama':
         return str(config.provider.value)
     from app.services.ollama_capabilites import est_modele_ollama_cloud
@@ -118,8 +116,6 @@ def destination_cloud(config: Any) -> str | None:
 
 def libelle_destination(config: Any) -> str | None:
     """Nommer la destination sans exposer d'identifiants ou de paramètres d'URL."""
-    if config.provider.value == 'chatgpt':
-        return "OpenAI via ton forfait ChatGPT"
     if config.provider.value != 'ollama' or destination_cloud(config) is None:
         return None
     from app.services.ollama_capabilites import est_modele_ollama_cloud

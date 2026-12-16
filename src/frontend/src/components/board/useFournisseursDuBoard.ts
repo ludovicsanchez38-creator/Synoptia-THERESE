@@ -22,12 +22,6 @@ import {
   type ModelesMemorises,
 } from '../../lib/fournisseursDuBoard';
 
-export const REFUS_CHATGPT = 'L’abonnement ChatGPT est réservé au chat, choisis un service avec clé ou Ollama comme service principal pour utiliser le Board.';
-
-function verifier(info: FournisseursDuBoard, choix: ChoixDuConseiller[]) {
-  return info.synthese === 'chatgpt' ? REFUS_CHATGPT : erreurDesFournisseurs(info, choix);
-}
-
 export type EtatDesFournisseurs = 'chargement' | 'pret' | 'echec';
 
 export interface VerificationAvantLancement {
@@ -111,7 +105,7 @@ export function useFournisseursDuBoard(actif: boolean) {
   }, [choix, memorise]);
 
   /** Ce qui empêche de lancer selon ce que l'écran montre ; null si rien. */
-  const erreur = useMemo(() => (info && choix ? verifier(info, choix) : null), [info, choix]);
+  const erreur = useMemo(() => (info && choix ? erreurDesFournisseurs(info, choix) : null), [info, choix]);
 
   /** Relit les clés juste avant de lancer : une clé retirée entre-temps se dit ici. */
   const verifierAvantLancement = useCallback(async (): Promise<VerificationAvantLancement> => {
@@ -137,7 +131,7 @@ export function useFournisseursDuBoard(actif: boolean) {
     }
     return {
       tarifsInconnus,
-      erreur: verifier(frais, choixFrais),
+      erreur: erreurDesFournisseurs(frais, choixFrais),
       fournisseurs: demandeDesFournisseurs(choixFrais),
       modeles: demandeDesModeles(choixFrais),
       choix: choixFrais,

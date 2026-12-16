@@ -1,4 +1,3 @@
-import { UtilisationChatGPT } from '../llm/UtilisationChatGPT';
 import { responseDataCategories } from '../../lib/consent';
 import { CloudConsentDialog } from '../shared/CloudConsentDialog';
 import { notifyMemoryChange } from '../../services/api/memoryCards';
@@ -1195,11 +1194,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           else if (error.status >= 500) errorMessage = 'L’analyse du dossier est indisponible. Réessaie dans un instant.';
         }
 
-        // Une réponse du forfait peut s’arrêter après les premiers mots.
-        if (currentProvider === 'chatgpt' && accumulatedContent && !isConversationGhost) {
-          errorMessage = `${accumulatedContent}\n\n${errorMessage}`;
-        }
-
+        // Update the placeholder message with error
         if (assistantMessageId) updateMessage(assistantMessageId, errorMessage);
         else useStatusStore.getState().addNotification({ type: 'error', title: 'Message non envoyé', message: errorMessage });
       }
@@ -1674,12 +1669,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             {/* B-1476 : un service en ligne indisponible est un service sans
                 clé (config.py : `api_key and model`). Le nommer, dire la
                 cause, et ne conseiller Ollama que s'il est le service choisi. */}
-            {currentProvider === 'chatgpt' ? (
-              <>
-                <p className="text-sm font-semibold text-text">Le forfait ChatGPT est indisponible</p>
-                <p className="mt-1 text-xs leading-5 text-text-muted">Reconnecte le compte dans les réglages IA ou choisis un autre service.</p>
-              </>
-            ) : currentProvider && currentProvider !== 'ollama' ? (
+            {currentProvider && currentProvider !== 'ollama' ? (
               <>
                 <p className="text-sm font-semibold text-text">{libelleDuFournisseur(currentProvider)} n’a pas de clé</p>
                 <p className="mt-1 text-xs leading-5 text-text-muted">Le service choisi ne peut pas répondre sans sa clé. Pose-la dans les réglages IA, ou choisis un autre service.</p>
@@ -1901,9 +1891,6 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
       </AnimatePresence>
 
       <div className="[@media(max-height:560px)]:mb-2 [@media(max-height:560px)]:flex [@media(max-height:560px)]:flex-wrap [@media(max-height:560px)]:items-center [@media(max-height:560px)]:gap-x-3 [@media(max-height:560px)]:gap-y-1">
-        {currentProvider === 'chatgpt' && !modelUnavailable && (
-          <p className="mb-1 px-2 text-xs text-text-muted">Forfait ChatGPT · Texte uniquement, sans outils. <UtilisationChatGPT /></p>
-        )}
         {/* F-12/F-14/F-15 : sélecteur de modèle actif (pill interactif) */}
         {currentModel && !modelUnavailable && (
           <div className="mb-2 flex items-center px-2 [@media(max-height:560px)]:mb-0 [@media(max-height:560px)]:px-0">

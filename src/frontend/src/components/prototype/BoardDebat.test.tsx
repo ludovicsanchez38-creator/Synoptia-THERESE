@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { VueDebat } from './VueDebat';
-import { fil, ouverture } from './exempleDebat.testUtils';
+import { fil } from './exempleDebat.testUtils';
 
 const direct = () => ({ intervenir: vi.fn().mockResolvedValue(undefined), arreter: vi.fn().mockResolvedValue(undefined), masquer: vi.fn() });
 
@@ -74,44 +74,4 @@ it('affiche le texte brut et évite le coût Cloud et la seconde relance en loca
   expect(screen.getByLabelText('Étapes du débat')).not.toHaveTextContent('Relance 2');
   expect(screen.getByText('local, sans coût', { selector: 'footer *' })).toBeVisible();
   expect(screen.queryByText(/tarif inconnu|\$/)).toBeNull();
-});
-
-it('situe l’incident dans son tour et ne répète pas le nom du conseiller', () => {
-  const { rerender } = render(<VueDebat fil={fil.slice(0, 62)} />);
-  const alerte = screen.getByText(/Le Stratège passe son tour/);
-  expect(alerte.textContent).toBe('Relance 2 · Le Stratège passe son tour. Son service ne répond pas.');
-  const dernier = fil[61];
-  if (dernier.type !== 'erreur') throw new Error('Incident manquant');
-  rerender(<VueDebat fil={[...fil.slice(0, 61), { ...dernier, message: 'Service indisponible.' }]} />);
-  expect(screen.getByText(/Service indisponible/).textContent).toBe('Relance 2 · Le Stratège · Service indisponible.');
-});
-
-it('garde la raison donnée par Thérèse sans annoncer un dépassement si les dépenses sont inconnues', () => {
-  const motif = 'Les dépenses n’ont pas pu être lues.';
-  render(<VueDebat direct={direct()} fil={[
-    fil[0],
-    { type: 'animation', agent: 'therese', seq: 2, t: fil[0].t, tour: 'table', texte: motif },
-    { type: 'fin', seq: 3, t: fil[0].t, raison: 'plafond' },
-  ]} />);
-  expect(screen.getByRole('status')).toHaveTextContent('Débat arrêté par le contrôle des plafonds');
-  expect(screen.getByRole('log')).toHaveTextContent(motif);
-  expect(screen.queryByText(/Plafond atteint/)).toBeNull();
-});
-
-it.each(['plafond', 'interrompu'] as const)('cesse d’attendre un premier coût après la fin %s, y compris à la relecture', raison => {
-  const debut = { ...ouverture, participants: ouverture.participants.map(p => ({ ...p, tarif_connu: true })) };
-  const { rerender } = render(<VueDebat direct={direct()} fil={[debut]} />);
-  const cout = () => screen.getByLabelText('Coût du débat');
-  expect(cout()).toHaveTextContent('En attente du premier coût');
-  const fin = { type: 'fin' as const, seq: 2, t: debut.t, raison };
-  rerender(<VueDebat direct={direct()} fil={[debut, fin]} />);
-  expect(cout()).toHaveTextContent('Aucun coût enregistré');
-  rerender(<VueDebat fil={[debut, fin]} />);
-  expect(cout()).toHaveTextContent('Aucun coût enregistré');
-  expect(cout()).not.toHaveTextContent(/En attente|Aucun appel|0[.,]00\s*\$/);
-});
-
-it('conserve le signalement d’un tarif inconnu même après une interruption sans premier coût', () => {
-  render(<VueDebat fil={[ouverture, { type: 'fin', seq: 2, t: ouverture.t, raison: 'interrompu' }]} />);
-  expect(screen.getByLabelText('Coût du débat')).toHaveTextContent(/Aucun coût enregistré.*tarif inconnu/);
 });

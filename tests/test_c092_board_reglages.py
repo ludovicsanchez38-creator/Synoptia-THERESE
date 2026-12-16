@@ -62,36 +62,3 @@ async def test_refus_sans_ecraser_les_valeurs_sauvees(client, mode, champ, valeu
     invalide = {**CHOIX, mode: {**CHOIX[mode], champ: valeur}}
     assert (await client.post(ROUTE, json=invalide)).status_code == 422
     assert (await client.get(ROUTE)).json() == CHOIX
-
-
-@pytest.mark.parametrize("route", ["status", "usage/daily", "usage/monthly", "usage/stats"])
-async def test_cumul_illisible_dans_les_reglages_ne_vaut_pas_zero(client, monkeypatch, tmp_path, route):
-    """Le chemin indiqué par le refus du Board doit signaler la panne, lui aussi."""
-    fichier = tmp_path / "usage.json"
-    monkeypatch.setattr(token_tracker.TokenTracker, "_fichier_usage", staticmethod(lambda: fichier))
-    monkeypatch.setattr(token_tracker.TokenTracker, "_instance", None)
-    monkeypatch.setattr(token_tracker, "_token_tracker", None)
-    fichier.write_text("{", encoding="utf-8")
-    chemin = "/api/escalation/" + route
-    refus = await client.get(chemin)
-    assert refus.status_code == 503
-    assert refus.json() == {
-        "code": "HTTP_ERROR", "message": "Impossible de lire tes dépenses. Réessaie dans un instant.",
-    }
-    assert str(fichier) not in refus.text
-    # Le réglage du débat est indépendant du fichier de consommation.
-    assert (await client.get(ROUTE)).json() == DEFAUTS
-    compteur = token_tracker.get_token_tracker()
-    fichier.write_text(json.dumps({
-        "today_date": compteur._today_date, "today_cost": 0.01,
-        "current_month": compteur._current_month, "month_cost": 0.02,
-    }), encoding="utf-8")
-    suite = await client.get(chemin)
-    assert suite.status_code == 200
-    valeurs = suite.json()
-    if route in ("usage/daily", "usage/monthly"):
-        assert valeurs["cost_usd"] == (0.01 if route == "usage/daily" else 0.02)
-    else:
-        suffixe = "_usage" if route == "status" else ""
-        assert valeurs["daily" + suffixe]["cost_eur"] == 0.01
-        assert valeurs["monthly" + suffixe]["cost_eur"] == 0.02

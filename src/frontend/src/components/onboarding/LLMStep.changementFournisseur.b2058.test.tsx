@@ -200,7 +200,7 @@ describe('B-2058 : chaque réponse reste liée à son fournisseur et à sa deman
     ['mistral', /Mistral AI/, 'mistral-factice', false],
     ['synthetic', /^Synthetic/, 'synthetic-factice', true],
     ['synthetic', /^Synthetic/, 'synthetic-factice', false],
-  ] as const)('rejoue la lecture du coffre pour %s, cas %#', async (fournisseur, nom, cle, succes) => {
+  ] as const)('rejoue la lecture du coffre pour %s avec %s et %s (écriture=%s)', async (fournisseur, nom, cle, succes) => {
     const sauvegarde = differee<void>();
     apiMocks.setApiKey.mockReturnValue(sauvegarde.promise);
     await afficher();

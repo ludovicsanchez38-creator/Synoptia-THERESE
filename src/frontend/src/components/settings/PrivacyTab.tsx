@@ -13,7 +13,6 @@ import {
 
 import { useState, useEffect, useId, useRef } from 'react';
 import { Archive, Shield, Database, Clock, UserCheck, HardDrive, Download, Trash2, EyeOff, RotateCcw } from '../../lib/icones';
-import { retirerAccordDebat, useAccordDebat } from '../prototype/accordTemporaire';
 import { Button } from '../ui/Button';
 import { purgeLocalPersistence } from '../../lib/purgeLocalData';
 import { getPurgeSettings, updatePurgeSettings, type PurgeSettingsResponse } from '../../services/api/rgpd';
@@ -119,10 +118,7 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
   // l'autoriser -> impasse. Cette section liste et gère les consentements.
   const titreAccords = useRef<HTMLHeadingElement>(null);
   const idAccords = useId();
-  const [enregistres, setCloudGrants] = useState<CloudGrant[]>(() => listCloudConsents());
-  const debat = useAccordDebat();
-  const cloudGrants = enregistres.filter(g => g.provider.toLowerCase() !== 'board-debat');
-  if (debat) cloudGrants.push({ purpose: 'llm', provider: 'board-debat', timestamp: debat.timestamp });
+  const [cloudGrants, setCloudGrants] = useState<CloudGrant[]>(() => listCloudConsents());
   const [retraitsRefuses, setRetraitsRefuses] = useState<Record<string, boolean>>({});
   const voiceGranted = cloudGrants.some(
     (g) => g.purpose === 'voice' && g.provider.toLowerCase() === 'groq',
@@ -149,7 +145,6 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
     const cle = `${grant.purpose}:${grant.provider}`;
     try {
       revokeCloudConsent(grant.purpose, grant.provider);
-      if (grant.provider === 'board-debat' && debat) retirerAccordDebat(debat.id);
     } catch {
       // La décision n'est pas dans la file. Seul un nouveau clic peut la reprendre.
       setRetraitsRefuses(avant => ({ ...avant, [cle]: true }));

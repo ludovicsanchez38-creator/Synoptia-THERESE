@@ -144,14 +144,13 @@ class Appels:
                     raise Plafond(self.arret) from refus
                 except (Plafond, consentements.AccordEnvoiRequis):
                     raise
-                except Exception as erreur:
-                    # Même un flux interrompu peut avoir consommé le dernier
-                    # centime ou épuisé la durée du débat pendant son relevé.
-                    self.verifier()
+                except TimeoutError as erreur:
                     if seconde:
                         break
-                    if isinstance(erreur, TimeoutError):
-                        raise TourManque("n’a pas répondu à temps") from erreur
+                    raise TourManque("n’a pas répondu à temps") from erreur
+                except Exception as erreur:
+                    if seconde:
+                        break
                     raise TourManque("n’a pas pu répondre") from erreur
                 if board.contenu_exploitable(texte):
                     return Reponse(texte, round(monotonic() - debut, 3), usage)

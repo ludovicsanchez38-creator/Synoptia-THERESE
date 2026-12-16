@@ -1,4 +1,3 @@
-import { ConnexionChatGPT } from '../llm/ConnexionChatGPT';
 import { GuidePremierServiceIA } from '../llm/GuidePremierServiceIA';
 /**
  * THERESE v2 - LLM Step
@@ -25,7 +24,7 @@ import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
 
 interface LLMStepProps {
-  onNext: (provider: api.LLMProvider | null, destination?: string) => void;
+  onNext: (provider: api.LLMProvider | null) => void;
   onBack: () => void;
   /** Service retenu à un passage précédent (Continuer, puis Retour) : il reste choisi. */
   choixPrecedent?: api.LLMProvider | null;
@@ -248,7 +247,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
 
   const currentProviderConfig = PROVIDERS.find(p => p.id === selectedProvider);
   const hasApiKey = apiKeys[selectedProvider] === true;
-  const needsApiKey = selectedProvider !== 'ollama' && selectedProvider !== 'chatgpt';
+  const needsApiKey = selectedProvider !== 'ollama';
 
   useLayoutEffect(() => {
     if (focusCleApresEnregistrement.current !== selectedProvider || !hasApiKey) return;
@@ -337,8 +336,8 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
 
   useEffect(() => {
     setCatalogueDynamique(null);
-    setCatalogueEnChargement(needsApiKey);
-    if (!needsApiKey) return;
+    setCatalogueEnChargement(selectedProvider !== 'ollama');
+    if (selectedProvider === 'ollama') return;
     let annule = false;
     void chargerCatalogue(selectedProvider).then((modeles) => {
       if (annule || !modeles) return;
@@ -350,7 +349,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       if (!annule) setCatalogueEnChargement(false);
     });
     return () => { annule = true; };
-  }, [selectedProvider, needsApiKey]);
+  }, [selectedProvider]);
 
   // B-1211 : Ollama choisi avant que ses modèles ne soient chargés (sonde
   // lente puis « Réessayer la vérification ») : le modèle retenu restait
@@ -541,9 +540,6 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
         onRetest={() => void loadState()}
         retesting={reverificationDesactivee}
       />
-
-      <ConnexionChatGPT actif={selectedProvider === 'chatgpt'}
-        onChoix={(config) => onNext('chatgpt', config.consent_provider ?? undefined)} />
 
       {/* Provider Selection */}
       {/* BUG-100 : pas de plafond de hauteur sur cette liste. Avec 10 providers et la
@@ -840,7 +836,7 @@ export function LLMStep({ onNext, onBack, choixPrecedent = null }: LLMStepProps)
       {needsApiKey && !hasApiKey && (
         <div className="mb-4 flex items-center gap-2 rounded-md border border-warning/30 bg-[var(--color-warning-tint)] px-4 py-3">
           <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0 text-warning" />
-          <span className="text-sm text-text">Tu peux déjà utiliser Tâches. Pour obtenir des réponses de l’IA, choisis un forfait ChatGPT, configure une clé ou utilise Ollama.</span>
+          <span className="text-sm text-text">Tu peux déjà utiliser Tâches. Pour obtenir des réponses de l’IA, configure une clé ou utilise Ollama.</span>
         </div>
       )}
 

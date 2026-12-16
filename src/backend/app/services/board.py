@@ -11,7 +11,6 @@ import logging
 import os
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, AsyncGenerator
 from uuid import uuid4
@@ -572,17 +571,6 @@ def _service_principal() -> str | None:
         return None
 
 
-def verifier_service_board(demande: BoardRequest, principal: str | None = None) -> None:
-    """R7. Même en local, seul le dirigeant peut changer de service principal."""
-    if principal is None:
-        principal = _service_principal()
-    if principal == "chatgpt" or "chatgpt" in (demande.fournisseurs or {}).values():
-        raise ErreurPourEcran(
-            "L’abonnement ChatGPT est réservé au chat, choisis un service avec clé "
-            "ou Ollama comme service principal pour utiliser le Board."
-        )
-
-
 async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     disponibles = fournisseurs_avec_cle()
     principal = _service_principal()
@@ -762,15 +750,6 @@ def _mesure_board(
     }
 
 
-@dataclass
-class _ReponseAvis:
-    """Réponse en cours de lecture et relevé du fournisseur, s’il arrive."""
-
-    texte: str = ""
-    jetons: dict[str, int] = field(default_factory=dict)
-    mesure: dict[str, Any] = field(default_factory=dict)
-
-
 class BoardService:
     """Service pour les délibérations du board."""
 
@@ -891,22 +870,6 @@ class BoardService:
             logger.warning("Le coût de cet appel du Board n’a pas pu être établi.")
         return _mesure_board(llm_service, input_text, output_text, usage_sink or {})
 
-    @contextmanager
-    def _appel_avis(self, service: Any, entree: str) -> Iterator[_ReponseAvis]:
-        """Compter avant de libérer la place, y compris si le flux est coupé."""
-        reponse = _ReponseAvis()
-        termine = False
-        try:
-            yield reponse
-            termine = True
-        finally:
-            # Une fin normale peut être vide et payée. Lors d’une panne
-            # ou d’un arrêt, ne rien imputer sans texte ni jetons reçus.
-            if termine or reponse.texte or reponse.jetons:
-                reponse.mesure = self.compter_appel(
-                    service, entree, reponse.texte, reponse.jetons,
-                )
-
     async def deliberate(
         self,
         request: BoardRequest,
@@ -925,10 +888,10 @@ class BoardService:
         if not is_sovereign:
             from app.services.consentements import exiger_accord
             exiger_accord('llm', 'board')
-        # Le mode souverain vérifie aussi le choix du service principal,
-        # puis interroge exclusivement Ollama.
+        # En mode souverain, aucun service cloud ne doit devenir un filet de
+        # secours implicite. Le service par défaut n'est donc chargé qu'en mode
+        # cloud. Ollama doit être réellement disponible, sinon on échoue.
         default_llm = None if is_sovereign else get_llm_service()
-        verifier_service_board(request, default_llm.config.provider.value if default_llm else None)
         advisors = request.advisors or list(AdvisorRole)
         #: fournisseur -> modèles choisis, pour la sonde de dérive par modèle
         modeles_choisis: dict[str, list[str]] = {}
@@ -1125,22 +1088,21 @@ class BoardService:
                 context = llm_service.prepare_context(messages, system_prompt=advisor_system)
                 context.accord_board = True
 
+                full_content = ""
+                usage_sink: dict[str, int] = {}
                 entree = advisor_system + "\n" + context_msg
                 verifier_plafonds_board(llm_service, entree, message=request.question)
                 try:
-                    with self._appel_avis(llm_service, entree) as reponse:
-                        async for chunk in llm_service.stream_response(
-                            context, usage_sink=reponse.jetons, raise_on_error=True,
-                        ):
-                            reponse.texte += chunk
-                            yield BoardDeliberationChunk(
-                                type="advisor_chunk",
-                                role=role,
-                                name=config["name"],
-                                emoji=config["emoji"],
-                                provider=actual_provider,
-                                content=chunk,
-                            )
+                    async for chunk in llm_service.stream_response(context, usage_sink=usage_sink, raise_on_error=True):
+                        full_content += chunk
+                        yield BoardDeliberationChunk(
+                            type="advisor_chunk",
+                            role=role,
+                            name=config["name"],
+                            emoji=config["emoji"],
+                            provider=actual_provider,
+                            content=chunk,
+                        )
                 except ErreurPourEcran as e:
                     logger.error(f"Sovereign advisor {config['name']} : {e}")
                     raise ErreurPourEcran(f"{config['name']} : {e}") from e
@@ -1150,7 +1112,7 @@ class BoardService:
                         f"Le conseiller {config['name']} n'a pas pu répondre via Ollama."
                     ) from e
 
-                full_content, usage = reponse.texte, reponse.mesure
+                usage = self.compter_appel(llm_service, entree, full_content, usage_sink)
                 # Revue Soso S2-1 : même garde qu'en cloud - un flux sans texte
                 # n'est pas un avis (le modèle local peut terminer à vide).
                 if not contenu_exploitable(full_content):
@@ -1215,6 +1177,8 @@ class BoardService:
                 context = llm_service.prepare_context(messages, system_prompt=advisor_system)
                 context.accord_board = True
 
+                full_content = ""
+                usage_sink: dict[str, int] = {}
                 entree = advisor_system + "\n" + context_msg
                 try:
                     # Sémaphore par fournisseur : au plus 2 appels simultanés sur
@@ -1225,14 +1189,9 @@ class BoardService:
                         if refus_plafond is not None:
                             return
                         verifier_plafonds_board(llm_service, entree, message=request.question)
-                        with (
-                            _autoriser_requete_board(actual_provider),
-                            self._appel_avis(llm_service, entree) as reponse,
-                        ):
-                            async for chunk in llm_service.stream_response(
-                                context, usage_sink=reponse.jetons, raise_on_error=True,
-                            ):
-                                reponse.texte += chunk
+                        with _autoriser_requete_board(actual_provider):
+                            async for chunk in llm_service.stream_response(context, usage_sink=usage_sink, raise_on_error=True):
+                                full_content += chunk
                                 await chunk_queue.put(BoardDeliberationChunk(
                                     type="advisor_chunk",
                                     role=role,
@@ -1241,7 +1200,7 @@ class BoardService:
                                     provider=actual_provider,
                                     content=chunk,
                                 ))
-                        full_content, usage = reponse.texte, reponse.mesure
+                        usage = self.compter_appel(llm_service, entree, full_content, usage_sink)
                 except PlafondBoardAtteint as refus:
                     refus_plafond = refus
                     return
@@ -1512,18 +1471,14 @@ Réponds UNIQUEMENT avec le JSON, sans texte avant ou après."""
         context.accord_board = True
 
         # Generate synthesis
+        full_response = ""
+        usage_sink: dict[str, int] = {}
         entree = (getattr(context, "system_prompt", None) or "") + "\n" + synthesis_prompt
         verifier_plafonds_board(llm_service, entree, message=question)
-        with (
-            _autoriser_requete_board(llm_service.config.provider.value),
-            self._appel_avis(llm_service, entree) as reponse,
-        ):
-            async for chunk in llm_service.stream_response(
-                context, usage_sink=reponse.jetons, raise_on_error=True,
-            ):
-                reponse.texte += chunk
-        full_response = reponse.texte
-        self._last_synthesis_usage = reponse.mesure
+        with _autoriser_requete_board(llm_service.config.provider.value):
+            async for chunk in llm_service.stream_response(context, usage_sink=usage_sink, raise_on_error=True):
+                full_response += chunk
+        self._last_synthesis_usage = self.compter_appel(llm_service, entree, full_response, usage_sink)
 
         # Parse JSON response
         try:

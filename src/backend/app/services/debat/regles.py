@@ -11,15 +11,6 @@ EMOJI = re.compile(
 )
 
 
-def destinataire(personnage: str) -> str:
-    """Introduire un nom de place après « en réponse » ou « la parole est »."""
-    if personnage.startswith("Le "):
-        return "au " + personnage[3:]
-    if personnage.startswith(("L'", "L’")):
-        personnage = "l" + personnage[1:]
-    return "à " + personnage
-
-
 def nettoyer(texte: str, maximum: int, personnage: str = "") -> str:
     """Texte brut lisible : sans Markdown, sans emoji, sans tiret long, au plus `maximum` caractères (coupé proprement)."""
     t = unicodedata.normalize("NFC", str(texte or "")).replace("\r\n", "\n").replace("\r", "\n")

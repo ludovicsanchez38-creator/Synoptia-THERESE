@@ -38,11 +38,11 @@ Le volet de droite et la barre de gauche se règlent en largeur. Glisse la poign
 
 **THÉRÈSE est 100% gratuite**, open source, et le restera.
 
-Avec une clé d’API, ton **service d’intelligence artificielle** (Anthropic, OpenAI, Google, Mistral...) peut te facturer à l’usage. Le montant dépend du modèle et de la quantité de texte traitée. Dans **Paramètres > Service d’IA**, le mode standard affiche le coût estimé du mois en dollars. Ouvre **Voir le détail de la consommation** pour lire l’usage du jour et du mois. Pour régler les limites et le budget, active le **Mode Contributeur** puis ouvre **Avancé > Limites & Consommation**.
+En revanche, le **service d'intelligence artificielle** qui fait tourner les réponses (Anthropic, OpenAI, Google, Mistral...) est payant à l'usage. Le montant dépend du modèle et de la quantité de texte traitée. Dans **Paramètres > Service d’IA**, le mode standard affiche le coût estimé du mois en dollars. Ouvre **Voir le détail de la consommation** pour lire l’usage du jour et du mois. Pour régler les limites et le budget, active le **Mode Contributeur** puis ouvre **Avancé > Limites & Consommation**.
 
 Un **plafond du jour** en dollars protège ta dépense : 5 $ par jour par défaut, réglable dans **Avancé > Limites & Consommation** (champ **Plafond du jour ($)**). En mode standard, **Paramètres > Service d’IA > Voir le détail de la consommation** affiche la dépense du jour à côté du plafond. THÉRÈSE t’avertit quand la dépense du jour atteint 80 % du plafond. Si un message le dépasse, elle le bloque et te dit le montant, l’heure de reprise (le compteur repart à zéro à minuit, heure de Paris) et où relever le plafond. Un modèle local n’est jamais arrêté par ce plafond.
 
-Une réponse interrompue peut déjà avoir consommé des jetons. Avec le **forfait ChatGPT**, les réponses utilisent ton forfait ou tes crédits ChatGPT. Tu peux suivre ta consommation dans les réglages de ChatGPT.
+Après un arrêt manuel d’une réponse, le coût du début de la réponse n’apparaît pas au compteur.
 
 Avec **Ollama**, télécharge un modèle local pour utiliser le chat sans connexion internet. Les modèles marqués **Ollama Cloud, en ligne** transmettent les requêtes à Ollama. La qualité des réponses des modèles locaux dépend de la puissance de ton ordinateur.
 
@@ -94,7 +94,7 @@ Au premier lancement, un **assistant de configuration** te guide en cinq étapes
 3. **Service d’IA**. Si un service est déjà configuré, son nom et le modèle choisi apparaissent avant la procédure, que tu peux déplier. Sinon, choisis un service dans la liste, qui inclut Synthetic. Le service dont tu as déjà saisi la clé est proposé en premier. Sans clé, c’est Mistral, marqué **Recommandé**. Ollama peut arriver en tête si le service Ollama répond : Mistral est alors marqué **Recommandé en ligne**.
 
    ![Mise en route, étape Service d’IA, avec Mistral AI marqué Recommandé](guide-0.90.2/mise-en-route-mistral.png)
-   Pour un service avec clé, renseigne ton code d’accès (clé API), choisis le modèle, puis clique sur **Sauver** et sur **Continuer**. Pour le chat texte avec ton forfait ChatGPT, choisis **Continue with ChatGPT**. Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
+ Pour un service en ligne, renseigne ton code d’accès (clé API), choisis le modèle, puis clique sur **Sauver** et sur **Continuer**. Pour travailler avec Ollama, lance-le puis revérifie sa disponibilité près de la liste des services d’IA.
 4. **Sécurité**. Lis les informations sur les connexions et les risques, ainsi que la demande d’accord avant de transmettre du contenu à un service en ligne. Avec Claude, un exemple détaille le premier « Bonjour » envoyé avec un profil vierge. Si tu as rempli ton profil, il accompagne aussi ton message.
 5. **Terminé**. Relis le résumé de ta configuration.
 
@@ -141,14 +141,6 @@ Quand THÉRÈSE atteint sa limite quotidienne ou le plafond du jour, elle bloque
 Une réponse coupée parce qu’elle a atteint sa longueur maximale le dit, et tu peux demander la suite.
 
 Si le service d’IA choisi ne peut pas répondre, le bandeau du chat explique la cause et ouvre **Réglages IA**. Avec Ollama, vérifie qu’il fonctionne et qu’un modèle y est installé.
-
-**Utiliser ton forfait ChatGPT pour la conversation texte (aperçu)**
-
-1. Dans la mise en route ou dans **Paramètres > Service d’IA**, clique sur **Continue with ChatGPT**. Termine la connexion dans ton navigateur, puis reviens dans THÉRÈSE.
-2. Vérifie le compte, choisis le **Modèle du forfait** et clique sur **Utiliser ce forfait pour le chat**. L’accord pour transmettre tes messages à ce compte se donne séparément.
-3. Pour couper l’accès, choisis le compte puis **Déconnecter ce compte**. Tes conversations restent sur ce poste.
-
-OpenAI cite Go, Plus, Pro et Business pour les applications compatibles. À la connexion, OpenAI vérifie si ton compte et ton espace de travail permettent cet usage dans THÉRÈSE. En cas de refus ou de limite atteinte, THÉRÈSE te prévient. Elle ne passe pas d’office à une clé d’API. Les outils et le Board restent en dehors de ce forfait.
 
 **Exemples de services et de modèles proposés**
 
@@ -322,22 +314,17 @@ Pour tes décisions stratégiques, convoque un **board de 5 conseillers IA**. Ch
 
 Une seule clé d’IA suffit. Quand la clé de ton service principal est saisie, il prend par défaut les cinq conseillers. Sinon, chaque conseiller prend le fournisseur suggéré dans le tableau si sa clé est saisie, ou un autre parmi tes clés. Tu changes un conseiller d’un clic. Chaque conseiller se règle sur un fournisseur **et un modèle** : tu peux, par exemple, confier cinq modèles différents de Synthetic à tes cinq conseillers. La liste des modèles de Synthetic est celle du service, comme dans la conversation. Si un modèle choisi n’est plus proposé, le conseiller reçoit le premier modèle de la liste et l’écran le dit en une phrase. Ton choix reste gardé pour le jour où le modèle revient.
 
-**Choisir entre un débat et un avis rapide**
-
-1. Ouvre **Décision** en haut à droite (`Cmd+4` ou `Cmd+D` sur macOS, `Ctrl+4` ou `Ctrl+D` sur Windows). Si ton service principal est le forfait ChatGPT, sélectionne d’abord un service avec clé ou Ollama dans **Paramètres > Service d’IA**.
-2. Dans **Question stratégique**, écris par exemple « Faut-il ouvrir notre atelier le samedi matin ? ». Ajoute du contexte si besoin et choisis **Cloud** ou **Souverain**. Vérifie le modèle de chaque conseiller.
-3. Pour intervenir dans la discussion, clique sur **Préparer le débat**. Thérèse anime un tour de table puis deux relances en Cloud ou une seule en local. Pour obtenir cinq avis et une synthèse en un tour, choisis **Préparer la délibération** sous **Avis rapide**.
-4. Relis la question et les destinataires. **Annuler** te ramène à ta saisie. **Confirmer et lancer** démarre le format choisi.
+**Comment tester** :
+1. Clique sur le picto **Décision** en haut à droite (`Cmd+4` ou `Cmd+D` sur macOS, `Ctrl+4` ou `Ctrl+D` sur Windows). Le Board s’ouvre dans le volet, à côté de ta conversation.
+2. Pose ta question dans **Question stratégique** (ex: "Dois-je lancer une formation en ligne à 490 euros ?")
+3. Ajoute un contexte optionnel
+4. Sous **Qui reçoit la question**, vérifie le fournisseur et le modèle de chaque conseiller. Clique sur **Préparer la délibération**, relis le récapitulatif, puis clique sur **Confirmer et lancer**
+5. Observe chaque conseiller répondre progressivement. Chacun connaît la date du jour et dit son modèle pendant la délibération.
 
 ![Qui reçoit la question, avec un fournisseur et un modèle par conseiller](guide-0.90.2/board-modeles.png)
+6. Lis la **synthèse** avec les points de consensus, divergences et recommandation finale
 
-**Pendant le débat**
-
-Clique sur une place pour consulter la fiche du conseiller et son coût cumulé. Pour lui poser une question, écris par exemple « L’Avocat du diable, quel risque avons-nous oublié ? » dans **Intervenir dans le débat**, puis clique sur **Envoyer**. Si un conseiller manque un tour, Thérèse le signale et poursuit avec les autres.
-
-**Continuer en arrière-plan** masque le volet. Clique sur **Board en arrière-plan** pour retrouver la discussion. **Arrêter le débat** interrompt les échanges et garde le fil. À la fin d’un débat complet, lis les points d’accord, les divergences et la recommandation de Thérèse. Un Avis rapide interrompu ne crée pas de décision partielle.
-
-En Cloud, si tu n’as saisi aucune clé d’IA, l’écran le dit et propose **Ouvrir Paramètres > Service d’IA**. Si la clé d’un conseiller n’est plus saisie, l’écran le signale et te demande de choisir un autre fournisseur.
+Sans aucune clé d’IA, l’écran le dit et propose **Ouvrir Paramètres > Service d’IA**. Si la clé d’un conseiller n’est plus saisie, l’écran le signale et te demande de choisir un autre fournisseur.
 
 L'historique des décisions est sauvegardé et consultable sous **Décisions précédentes**.
 
@@ -345,7 +332,7 @@ L'historique des décisions est sauvegardé et consultable sous **Décisions pr�
 
 Pour **Avis rapide**, la carte récapitule la question et les destinataires. En Cloud, les cinq avis et leur synthèse peuvent consommer jusqu’à six appels. Une place affichée au **tarif inconnu** peut entraîner des frais que les plafonds du jour et du mois ne comptent pas.
 
-Pour un **débat Cloud**, tu confirmes chaque débat séparément, même si tu as autorisé le Board dans **Sécurité et confidentialité**. Vérifie les services et les modèles de Thérèse et des cinq conseillers avant de confirmer. Chacun peut recevoir ta question, le contexte et le profil utiles, les résultats de la recherche web effectuée avant le tour de table si elle est active, les autres avis et tes interventions. L’accord couvre jusqu’à 25 appels, secondes chances comprises. Il prend fin avec le débat. En mode **souverain**, Ollama travaille sur cette machine, sans recherche web ni passage au Cloud. Le débat court comporte une relance et 11 appels au plus.
+Pour un **débat Cloud**, tu confirmes chaque débat séparément, même si tu as autorisé le Board dans **Sécurité et confidentialité**. Vérifie les services et les modèles de Thérèse et des cinq conseillers avant de confirmer. Chacun peut recevoir ta question, le contexte et le profil utiles, les résultats de la recherche web si elle est active, les autres avis et tes interventions. L’accord couvre jusqu’à 25 appels, secondes chances comprises. Il prend fin avec le débat. En mode **souverain**, Ollama travaille sur cette machine, sans recherche web ni passage au Cloud. Le débat court comporte une relance et 11 appels au plus.
 
 **Retrouver un débat**
 
@@ -355,7 +342,7 @@ Dans **Décisions précédentes**, ouvre la question. Le fil reste consultable a
 
 Ouvre **Paramètres > Service d’IA > Plafonds du débat**. En mode Contributeur, ouvre **Avancé > Limites & Consommation > Plafonds du débat**.
 
-- En Cloud, le plafond du débat est fixé au départ à **3 $**. Chaque appel est compté après sa réponse. Le dernier peut donc dépasser le plafond. Les plafonds du jour et du mois s’appliquent aussi. Si tu vois **tarif inconnu**, les frais de ce modèle ne sont pas inclus dans le total ni dans ces plafonds.
+- En Cloud, le coût maximal d’un débat est fixé au départ à **3 $**. Les plafonds du jour et du mois s’appliquent aussi. Si tu vois **tarif inconnu**, les frais de ce modèle ne sont pas inclus dans le total ni dans ces plafonds.
 - En Cloud comme en local, les durées initiales sont de **900 secondes** pour le débat (15 minutes) et **210 secondes** pour une réplique (3 minutes 30). Si ton ordinateur met plus de temps à répondre, tu peux augmenter les durées locales sans changer celles du Cloud. Ollama en local ne consomme aucun crédit Cloud.
 
 Clique sur **Enregistrer les plafonds**. Tes réglages s’appliqueront au prochain débat.
@@ -828,7 +815,7 @@ R : Tout est local dans `~/.therese/` (base SQLite, embeddings Qdrant, images g�
 R · Pour répondre, le chat transmet le contexte nécessaire au service d’IA choisi. Ouvre **Contrôle des données**, en bas de la barre de gauche, pour voir quel service répond et quels éléments peuvent accompagner ta demande. Un modèle Ollama local traite le texte sur ton ordinateur. Les modèles Ollama Cloud, la recherche web, la messagerie et l’agenda utilisent leurs services en ligne lorsqu’ils sont sollicités.
 
 **Q : Comment changer de service IA ?**
-R · Dans **Paramètres > Service d’IA**, choisis un service avec ta clé d’API, Ollama ou le forfait ChatGPT pour le chat texte.
+R · Dans **Paramètres > Service d’IA**, sélectionne un autre service et renseigne ton code d’accès (clé API).
 
 **Q : Comment exporter mes données ?**
 Dans **Paramètres > Sécurité et confidentialité**, choisis **Exporter toutes mes données** pour l’export RGPD. Pour une conversation seule, ouvre son menu dans la barre de gauche ou dans le tiroir des conversations et choisis **Exporter en Markdown** ou **Exporter en Word**.

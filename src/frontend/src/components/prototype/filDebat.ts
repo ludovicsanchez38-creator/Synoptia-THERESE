@@ -7,7 +7,7 @@ export const etapesDebat: Record<TourDebat, string> = {
 };
 
 export const finsDebat: Record<FinDebat, string> = {
-  termine: 'Débat terminé', arret: 'Débat arrêté', plafond: 'Débat arrêté par le contrôle des plafonds',
+  termine: 'Débat terminé', arret: 'Débat arrêté', plafond: 'Plafond atteint',
   erreur: 'Débat en erreur', interrompu: 'Débat interrompu',
 };
 

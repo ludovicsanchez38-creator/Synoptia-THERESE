@@ -441,8 +441,7 @@ jobs:
           # 897 après j-tour-011 (un diagnostic de crm_import.py retiré, mesuré à froid sous Linux).
           # 16/12/2026, j-integration-008. Les plafonds du Board retirent six diagnostics.
           # Mesure à froid sous Linux sur le lot intégré, 891 diagnostics.
-          # Les flux des neuf fournisseurs sont typés en D10. Mesure à froid sous Linux, 873 diagnostics.
-          MYPY_BASELINE: "873"
+          MYPY_BASELINE: "891"
         run: |
           # `--no-sync` est indispensable : sans lui, `uv run` resynchronise
           # le projet complet et réintroduit les dépendances CUDA évitées à

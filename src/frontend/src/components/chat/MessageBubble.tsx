@@ -257,8 +257,7 @@ export const MessageBubble = memo(function MessageBubble({
   const isUser = message.role === 'user';
   const avisAttente = message.isStreaming && !message.content.trim() ? message.avisAttente : undefined;
   const isImage = !!message.imageId;
-  const forfaitChatGPT = (message.provider ?? message.usage?.provider) === 'chatgpt';
-  const coutReponse = forfaitChatGPT ? undefined : message.usage?.cost_eur;
+  const coutReponse = message.usage?.cost_eur;
   const [downloading, setDownloading] = useState(false);
   const [skillDownloading, setSkillDownloading] = useState(false);
 
@@ -866,7 +865,6 @@ export const MessageBubble = memo(function MessageBubble({
                 >
                   {isLocal ? <Cpu className="w-3 h-3" /> : <Cloud className="w-3 h-3" />}
                   <span>{isLocal ? 'Local' : 'Cloud'}</span>
-                  {forfaitChatGPT && <span>Forfait ChatGPT</span>}
                 </div>
               );
             })()}

@@ -10,7 +10,7 @@ import os
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from math import isclose, isfinite
+from math import isclose
 from pathlib import Path
 from typing import Any
 
@@ -555,7 +555,7 @@ class TokenTracker:
         # B-500 (05/09/2026) : ces compteurs ne vivaient qu'en mémoire ; le
         # plafond mensuel s'appliquait à un compteur remis à zéro à chaque
         # lancement. Relus depuis le disque au démarrage, écrits à chaque usage.
-        self._cumuls_lus = self._charger_depuis_le_disque()
+        self._charger_depuis_le_disque()
 
         # Limits
         self._limits = TokenLimits()
@@ -754,14 +754,13 @@ class TokenTracker:
         """
         Record token usage for a request (US-ESC-04).
         """
-        self.actualiser_cumuls()
+        self._reset_daily_if_needed()
+        self._reset_monthly_if_needed()
 
         # Le Board distingue explicitement le local du Cloud. Sans cette
         # indication, les autres appelants conservent le calcul historique.
         cost: float | None
-        if provider == "chatgpt":
-            cost = None
-        elif local:
+        if local:
             cost = 0.0
         elif local is False and not self.tarif_connu(model):
             cost = None
@@ -797,8 +796,6 @@ class TokenTracker:
         self._sauver_sur_le_disque()
 
         montant = "tarif inconnu" if cost is None else f"{cost:.4f} USD"
-        if provider == "chatgpt":
-            montant = "Forfait ChatGPT"
         logger.info(
             f"[TOKEN] Recorded: {input_tokens} in / {output_tokens} out "
             f"({montant}) - {model}"
@@ -815,7 +812,6 @@ class TokenTracker:
         local: bool = False,
         taille_message: int | None = None,
         board: bool = False,
-        provider: str | None = None,
     ) -> dict:
         """
         Check if a request would exceed limits (US-ESC-03).
@@ -829,7 +825,8 @@ class TokenTracker:
         oubli de la grille.
         """
         self._charger_limites_si_besoin()
-        cumuls_lus = self.actualiser_cumuls()
+        self._reset_daily_if_needed()
+        self._reset_monthly_if_needed()
 
         result: dict[str, Any] = {
             "allowed": True,
@@ -837,64 +834,44 @@ class TokenTracker:
             "errors": [],
         }
 
-        if board and not local and not cumuls_lus:
-            result["allowed"] = False
-            result["errors"].append(
-                "THÉRÈSE n’a pas pu lire tes dépenses du jour et du mois. "
-                "Aucun appel Cloud n’est parti. Réessaie dans un instant. "
-                f"Tu peux vérifier tes dépenses dans {CHEMIN_DES_LIMITES}."
-            )
-            return result
-
         # Sans profil ouvert, le compteur autonome utilise ses propres
         # limites. Sur un profil ouvert, une erreur de lecture ne vaut pas
         # accord pour utiliser les budgets par défaut. Réessayer au prochain geste.
-        if not local and not self._limites_chargees:
+        if board and not local and not self._limites_chargees:
             from app.models import database
 
             if database.sync_engine is not None:
                 result["allowed"] = False
                 result["errors"].append(
-                    "Ton message n’a pas été envoyé car THÉRÈSE n’a pas pu lire tes plafonds. "
+                    "Impossible de vérifier les plafonds du jour et du mois. "
                     f"Réessaie ou vérifie tes réglages dans {CHEMIN_DES_LIMITES}."
                 )
                 return result
 
-        if model and not local and provider != "chatgpt" and not self.tarif_connu(model):
+        if model and not local and not self.tarif_connu(model):
             result["warnings"].append(
                 f"Modèle hors grille tarifaire ({model}) : son coût n'est pas compté "
                 "dans les plafonds du jour et du mois."
             )
 
-        # B-486 et D5. Le Board ne connaît pas la taille de la prochaine
-        # réponse. Vérifier tout de même les jetons déjà reçus aujourd’hui.
-        if output_tokens or board:
-            if output_tokens and output_tokens > self._limits.max_output_tokens:
+        # Contrôles de sortie (B-486)
+        if output_tokens:
+            if output_tokens > self._limits.max_output_tokens:
                 result["warnings"].append(
                     f"Sortie demandée ({output_tokens:,} tokens) au-delà du plafond par "
                     f"message ({self._limits.max_output_tokens:,})."
                 )
-            projected_daily_output = self._today_output + (output_tokens or 0)
+            projected_daily_output = self._today_output + output_tokens
             daily_output_pct = (
                 (projected_daily_output / self._limits.daily_output_limit * 100)
                 if self._limits.daily_output_limit > 0
                 else 0.0
             )
             if daily_output_pct >= 100:
-                if board:
-                    erreur = (
-                        "La limite quotidienne de sortie est atteinte "
-                        f"({_jetons(projected_daily_output)} jetons sur "
-                        f"{_jetons(self._limits.daily_output_limit)}). "
-                        "Le compteur repart à zéro à minuit, heure de Paris. "
-                        f"Tu peux consulter ta consommation dans {CHEMIN_DES_LIMITES}."
-                    )
-                else:
-                    erreur = (
-                        f"Limite quotidienne de sortie atteinte: {projected_daily_output:,} tokens "
-                        f"(limite: {self._limits.daily_output_limit:,})"
-                    )
-                result["errors"].append(erreur)
+                result["errors"].append(
+                    f"Limite quotidienne de sortie atteinte: {projected_daily_output:,} tokens "
+                    f"(limite: {self._limits.daily_output_limit:,})"
+                )
                 result["allowed"] = False
             elif daily_output_pct >= self._limits.warn_at_percentage:
                 result["warnings"].append(
@@ -931,10 +908,6 @@ class TokenTracker:
                 f"THÉRÈSE estime que ce message portera ton utilisation à {daily_input_pct:.0f} % "
                 "de sa limite quotidienne."
             )
-
-        # Le forfait consomme des jetons. Aucun des deux budgets d’API ne lui est applicable.
-        if provider == "chatgpt":
-            return result
 
         # 0.91 : le plafond du jour en dollars. Un modèle local ne coûte rien
         # et n'est jamais arrêté par lui.
@@ -1003,7 +976,7 @@ class TokenTracker:
         # Cycle 6 : ces lecteurs affichaient les plafonds par défaut tant
         # qu'aucun contrôle n'avait chargé ceux de la base.
         self._charger_limites_si_besoin()
-        self.actualiser_cumuls()
+        self._reset_daily_if_needed()
 
         return {
             "date": self._today_date,
@@ -1029,52 +1002,29 @@ class TokenTracker:
 
         return Path(settings.data_dir) / "token_usage.json"
 
-    def actualiser_cumuls(self) -> bool:
-        """Relire après une panne sans écraser les usages intervenus entre-temps."""
-        self._reset_daily_if_needed()
-        self._reset_monthly_if_needed()
-        if not self._cumuls_lus:
-            self._cumuls_lus = self._charger_depuis_le_disque()
-            if self._cumuls_lus and self._usage_history:
-                # Inclure les appels locaux effectués pendant la panne.
-                self._sauver_sur_le_disque()
-        return self._cumuls_lus
-
-    def _charger_depuis_le_disque(self) -> bool:
+    def _charger_depuis_le_disque(self) -> None:
         # Seul le singleton du processus persiste : un traceur isolé (tests,
         # object.__new__) ne lit ni n'écrit le fichier.
         if TokenTracker._instance is not self:
-            return True
+            return
         try:
-            charge = json.loads(self._fichier_usage().read_text(encoding="utf-8"))
-
-            def lire(periode: str) -> tuple[int, int, float]:
-                entree = int(charge.get(f"{periode}_input", 0))
-                sortie = int(charge.get(f"{periode}_output", 0))
-                cout = float(charge.get(f"{periode}_cost", 0.0))
-                if min(entree, sortie, cout) < 0 or not isfinite(cout):
-                    raise ValueError("Cumul invalide")
-                return entree, sortie, cout
-
-            # Valider les deux périodes avant d'en appliquer une seule.
-            vide = (0, 0, 0.0)
-            jour = lire("today") if charge["today_date"] == self._today_date else vide
-            mois = lire("month") if charge["current_month"] == self._current_month else vide
-        except FileNotFoundError:
-            return True  # Nouveau profil.
-        except (OSError, ValueError, TypeError, KeyError, OverflowError):
-            logger.warning("Compteurs illisibles. Nouvelle lecture au prochain contrôle.")
-            return False
-        self._today_input += jour[0]
-        self._today_output += jour[1]
-        self._today_cost += jour[2]
-        self._month_input += mois[0]
-        self._month_output += mois[1]
-        self._month_cost += mois[2]
-        return True
+            fichier = self._fichier_usage()
+            if not fichier.exists():
+                return
+            charge = json.loads(fichier.read_text(encoding="utf-8"))
+            if charge.get("today_date") == self._today_date:
+                self._today_input = int(charge.get("today_input", 0))
+                self._today_output = int(charge.get("today_output", 0))
+                self._today_cost = float(charge.get("today_cost", 0.0))
+            if charge.get("current_month") == self._current_month:
+                self._month_input = int(charge.get("month_input", 0))
+                self._month_output = int(charge.get("month_output", 0))
+                self._month_cost = float(charge.get("month_cost", 0.0))
+        except Exception as e:  # une persistance illisible ne bloque jamais l'usage
+            logger.warning("Compteurs de jetons illisibles, repart de zéro : %s", e)
 
     def _sauver_sur_le_disque(self) -> None:
-        if TokenTracker._instance is not self or not self._cumuls_lus:
+        if TokenTracker._instance is not self:
             return
         try:
             fichier = self._fichier_usage()
@@ -1098,7 +1048,7 @@ class TokenTracker:
     def get_monthly_usage(self) -> dict:
         """Get this month's usage summary."""
         self._charger_limites_si_besoin()
-        self.actualiser_cumuls()
+        self._reset_monthly_if_needed()
 
         return {
             "month": self._current_month,

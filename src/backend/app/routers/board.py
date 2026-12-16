@@ -226,12 +226,6 @@ async def suivre_debat(identifiant: str, apres: int = Query(default=0, ge=0),
     sauvegarde = [] if actif else lire_fil((await _lire_debat(identifiant)).fil_debat)
     if not actif and not sauvegarde:
         raise HTTPException(409, "Le fil de ce débat est illisible.")
-    if not actif and sauvegarde[-1]["type"] != "fin":
-        raise HTTPException(
-            409,
-            "La fin du débat n’a pas pu être enregistrée. Relance THÉRÈSE pour retrouver "
-            "les échanges enregistrés dans l’historique.",
-        )
 
     async def evenements() -> AsyncIterator[Evenement]:
         if actif is not None:
@@ -267,9 +261,6 @@ async def arreter_debat(identifiant: str) -> dict[str, str]:
     actif = pilotage.retrouver(identifiant)
     if not actif:
         raise HTTPException(409, "Ce débat n’est plus en cours.")
-    # Couper les envois avant la première attente en base. Le même arrêt
-    # est idempotent quand le suivi durable le transmet à son tour.
-    actif.arreter()
     await traitements.demander_arret(actif.suivi.id)
     if actif.supervision:
         await asyncio.shield(actif.supervision)
