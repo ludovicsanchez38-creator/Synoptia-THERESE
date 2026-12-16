@@ -186,7 +186,7 @@ def clore_accord_debat(debat_id: str) -> None:
             enregistrer_accord("llm", "board-debat", False, VERSION_DEBAT, [])
 
 
-def _verifier_debat(debat_id: str) -> None:
+def verifier_accord_debat(debat_id: str) -> None:
     if not accord_valide("llm", "board-debat", debat_id=debat_id):
         raise AccordEnvoiRequis(
             "Ton accord pour ce débat est nécessaire. Vérifie les destinataires et confirme le débat."
@@ -204,7 +204,7 @@ def exiger_accord(purpose: str, provider: str, *, debat_id: str | None = None) -
             "Relance la restauration de ta sauvegarde pour reprendre cette étape."
         )
     if provider == "board-debat" and purpose == "llm":
-        _verifier_debat(debat_id or "")
+        verifier_accord_debat(debat_id or "")
         return
     if not accord_valide(purpose, provider):
         conseil = "Autorise cet envoi dans THÉRÈSE avant de réessayer."
@@ -227,7 +227,7 @@ def verifier_envoi_llm(config: Any, context: Any) -> None:
     # aussi à chaque remise HTTP, après toute attente asynchrone.
     debat_id = getattr(context, "accord_debat", None)
     if isinstance(debat_id, str):
-        _verifier_debat(debat_id)
+        verifier_accord_debat(debat_id)
         return
     if getattr(context, 'accord_board', False) is True:
         exiger_accord('llm', 'board')

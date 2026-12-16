@@ -246,12 +246,12 @@ async def suivre_debat(identifiant: str, apres: int = Query(default=0, ge=0),
 @router.post("/debats/{identifiant}/interventions")
 async def intervenir(identifiant: str, message: Intervention) -> Evenement:
     actif = pilotage.retrouver(identifiant)
-    if not actif or actif.arrete or actif.debat.synthese_lancee:
+    if not actif or actif.arrete:
         raise HTTPException(409, "La prise de parole est terminée.")
     try:
         return await actif.debat.fil.ajouter("intervention", agent="vous", texte=message.texte.strip())
     except ValueError as exc:
-        raise HTTPException(409, "Le débat est clos.") from exc
+        raise HTTPException(409, "La prise de parole est terminée.") from exc
 
 
 @router.post("/debats/{identifiant}/arret")
@@ -282,7 +282,11 @@ def _informations(decision: Any, *, detail: bool = False) -> dict[str, Any]:
     if contenu is None:
         return {}
     fil = lire_fil(contenu)
-    raison = fil[-1].get("raison") if fil else "erreur"
+    raison = None
+    if not fil:
+        raison = "erreur"
+    elif fil[-1]["type"] == "fin":
+        raison = fil[-1]["raison"]
     return {"debat": True, "raison": raison, **({"fil": fil} if detail else {})}
 
 

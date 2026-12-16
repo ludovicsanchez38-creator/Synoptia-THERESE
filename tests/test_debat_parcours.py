@@ -513,3 +513,141 @@ def test_deux_debats_de_suite_des_la_fin_meme_si_le_suivi_est_lent(client, banc,
         reprise.set()
     assert flux(client, r.json()["debat_id"])[-1]["raison"] == "termine"
     assert len(double.appels) == 50
+
+
+def test_retrait_apres_ouverture_bloque_aussi_la_recherche(client, banc, monkeypatch):
+    import asyncio
+    import threading
+
+    from app.services.debat.deroule import Debat
+
+    double, web, _ = banc
+    ouverture, reprise = threading.Event(), threading.Event()
+    recherche = Debat._recherche
+
+    async def attendre_retrait(self):
+        ouverture.set()
+        await asyncio.to_thread(reprise.wait, 5)
+        await recherche(self)
+
+    monkeypatch.setattr(Debat, "_recherche", attendre_retrait)
+    identifiant, _ = lancer(client)
+    try:
+        assert ouverture.wait(5)
+        assert len(double.appels) == 1
+        retrait = client.post(
+            "/api/consents",
+            json=dict(purpose="llm", provider="board-debat", granted=False, text_version="3"),
+        )
+        assert retrait.status_code == 200 and not retrait.json()["grants"]
+    finally:
+        reprise.set()
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "erreur"
+    assert "accord" in fil[-2]["texte"]
+    assert len(double.appels) == 1
+    web.assert_not_awaited()
+    assert not any(e["type"] == "reflexion" and e["agent"] != "therese" for e in fil)
+
+
+@pytest.mark.parametrize(("plafond", "nombre"), [(0.10, 10), (0.12, 12), (0.120001, 13)])
+def test_arret_au_centime_du_plafond_du_debat(client, banc, monkeypatch, plafond, nombre):
+    from dataclasses import replace
+
+    double, _, _ = banc
+    limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": plafond})
+    monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    # Tarif de gpt-6-sol, 0,002 dollar en entrée et 0,008 en sortie.
+    double._repondre = lambda r: replace(repondre(r), entree=1000, sortie=800)
+    demande = dict(
+        question=QUESTION,
+        fournisseurs=dict.fromkeys(ROLES, "openai"),
+        modeles=dict.fromkeys(ROLES, "gpt-6-sol"),
+    )
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert fil[-1]["raison"] == "plafond" and "dépense du débat" in fil[-2]["texte"]
+    assert {e["cout_usd"] for e in couts} == {0.01}
+    assert len(double.appels) == len(couts) == nombre
+    assert [e["total_usd"] for e in couts] == [n / 100 for n in range(1, nombre + 1)]
+
+
+@pytest.mark.parametrize("demande", [LOCAL, DEMANDE], ids=["local", "cloud"])
+def test_les_reprises_ne_privent_pas_un_conseiller_de_son_premier_avis(client, banc, demande):
+    double, _, _ = banc
+    deja_vus = set()
+
+    def trop_long_une_fois(r):
+        texte = consigne(r)
+        if "Étape du débat : avis" in texte or "Étape du débat : ouverture" in texte:
+            if texte not in deja_vus:
+                deja_vus.add(texte)
+                return VIDE_LENGTH
+        return repondre(r)
+
+    double._repondre = trop_long_une_fois
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine" and fil[-2]["tour"] == "synthese"
+    assert len(double.appels) == fil[0]["appels_max"] == sum(e["type"] == "cout" for e in fil)
+    avis = [r for r in double.appels if "Étape du débat : avis" in consigne(r)]
+    for role in ROLES:
+        assert 1 <= sum(f"Ta place est {role}." in consigne(r) for r in avis) <= 2
+    for evenement in fil:
+        if evenement["type"] == "erreur":
+            assert any(
+                e["type"] == "cout"
+                and e["agent"] == evenement["agent"]
+                and e["tour"] == evenement["tour"]
+                and e["seq"] < evenement["seq"]
+                for e in fil
+            )
+    assert any(e["tour"] == "relance-1" for e in fil if e["type"] == "parole")
+    if demande is DEMANDE:
+        assert sum(e["type"] == "main" for e in fil) == 10
+        assert any(e["tour"] == "relance-2" for e in fil if e["type"] == "parole")
+
+
+def test_intervention_en_attente_quand_la_synthese_part(client, banc, monkeypatch):
+    import asyncio
+    import threading
+
+    from app.services.debat.fil import Fil
+
+    from tests.doubles_board import SILENCE
+
+    double, _, _ = banc
+    double._repondre = (
+        lambda r: SILENCE if "Étape du débat : synthèse" in consigne(r) else repondre(r)
+    )
+    annonce, en_attente = threading.Event(), asyncio.Event()
+    ajouter = Fil.ajouter
+
+    async def croiser_les_ecritures(self, type_, **champs):
+        if type_ == "intervention" and champs["texte"] == "Et la météo ?":
+            en_attente.set()
+            await asyncio.wait_for(double.silence.wait(), 5)
+        evenement = await ajouter(self, type_, **champs)
+        if type_ == "animation" and champs["tour"] == "synthese":
+            annonce.set()
+            await asyncio.wait_for(en_attente.wait(), 5)
+        return evenement
+
+    monkeypatch.setattr(Fil, "ajouter", croiser_les_ecritures)
+    identifiant, _ = lancer(client, LOCAL)
+    url = f"{URL}/{identifiant}"
+    try:
+        assert annonce.wait(5)
+        avant = client.post(url + "/interventions", json={"texte": "Pense au coût du local."})
+        assert avant.status_code == 200
+        tardif = client.post(url + "/interventions", json={"texte": "Et la météo ?"})
+        assert double.silence.is_set()
+        assert "Pense au coût du local." in str(double.appels[-1].messages)
+        assert "Et la météo ?" not in str(double.appels[-1].messages)
+        assert tardif.status_code == 409
+    finally:
+        client.post(url + "/arret")
+    fil = flux(client, identifiant)
+    assert [e for e in fil if e["type"] == "intervention"] == [avant.json()]
+    assert fil[-1]["raison"] == "arret"

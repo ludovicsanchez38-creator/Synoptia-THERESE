@@ -912,7 +912,7 @@ class BoardService:
             # D5. Si le budget est déjà épuisé, ne pas même interroger le
             # catalogue en ligne ou lancer la recherche web. Le prompt complet
             # sera vérifié séparément au départ de chaque appel.
-            _exiger_plafonds_board(token_tracker.get_token_tracker().check_limits(0))
+            _exiger_plafonds_board(token_tracker.get_token_tracker().check_limits(0, board=True))
             # La liste en ligne n'est lue que pour un modèle hors catalogue.
             listes_en_ligne: dict[str, list[str]] = {}
             for role_demande, fournisseur_demande in fournisseurs_resolus.items():
