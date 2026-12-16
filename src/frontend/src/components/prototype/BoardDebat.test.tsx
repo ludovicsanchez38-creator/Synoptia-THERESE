@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { VueDebat } from './VueDebat';
-import { fil } from './exempleDebat.testUtils';
+import { fil, ouverture } from './exempleDebat.testUtils';
 
 const direct = () => ({ intervenir: vi.fn().mockResolvedValue(undefined), arreter: vi.fn().mockResolvedValue(undefined), masquer: vi.fn() });
 
@@ -96,4 +96,22 @@ it('garde la raison donnée par Thérèse sans annoncer un dépassement si les d
   expect(screen.getByRole('status')).toHaveTextContent('Débat arrêté par le contrôle des plafonds');
   expect(screen.getByRole('log')).toHaveTextContent(motif);
   expect(screen.queryByText(/Plafond atteint/)).toBeNull();
+});
+
+it.each(['plafond', 'interrompu'] as const)('cesse d’attendre un premier coût après la fin %s, y compris à la relecture', raison => {
+  const debut = { ...ouverture, participants: ouverture.participants.map(p => ({ ...p, tarif_connu: true })) };
+  const { rerender } = render(<VueDebat direct={direct()} fil={[debut]} />);
+  const cout = () => screen.getByLabelText('Coût du débat');
+  expect(cout()).toHaveTextContent('En attente du premier coût');
+  const fin = { type: 'fin' as const, seq: 2, t: debut.t, raison };
+  rerender(<VueDebat direct={direct()} fil={[debut, fin]} />);
+  expect(cout()).toHaveTextContent('Aucun coût enregistré');
+  rerender(<VueDebat fil={[debut, fin]} />);
+  expect(cout()).toHaveTextContent('Aucun coût enregistré');
+  expect(cout()).not.toHaveTextContent(/En attente|Aucun appel|0[.,]00\s*\$/);
+});
+
+it('conserve le signalement d’un tarif inconnu même après une interruption sans premier coût', () => {
+  render(<VueDebat fil={[ouverture, { type: 'fin', seq: 2, t: ouverture.t, raison: 'interrompu' }]} />);
+  expect(screen.getByLabelText('Coût du débat')).toHaveTextContent(/Aucun coût enregistré.*tarif inconnu/);
 });

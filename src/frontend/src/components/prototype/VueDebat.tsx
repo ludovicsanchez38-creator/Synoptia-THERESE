@@ -34,11 +34,13 @@ function Cout({ vue }: { vue: Vue }) {
   const total = vue.cout?.total_usd;
   const montant = total != null && (total > 0 || !vue.tarifInconnu)
     ? prix(false, { cout_usd: total, tarif_connu: true }) : '';
+  const bilan = vue.fin && !vue.cout ? 'Aucun coût enregistré' : montant;
+  const indications = [bilan, vue.tarifInconnu && 'tarif inconnu'].filter(Boolean);
   return (
     <p aria-label="Coût du débat" className="text-sm text-text-muted">
       {vue.ouverture.mode === 'sovereign' ? 'local, sans coût' : (
         <>
-          {[montant, vue.tarifInconnu && 'tarif inconnu'].filter(Boolean).join(' et ') || 'En attente du premier coût'}
+          {indications.join(montant ? ' et ' : ' · ') || 'En attente du premier coût'}
           {' · Plafond '}{formaterCout(vue.ouverture.plafond_usd)}
         </>
       )}
