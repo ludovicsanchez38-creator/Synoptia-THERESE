@@ -50,7 +50,10 @@ async def moteur(phase):
     from app.services.debat.carte import Confirmation
 
     from tests.doubles_board import AVIS, SILENCE, DoubleBoard
+    from tests.poste_de_reference import fixer
 
+    # Ce processus ne passe pas par conftest.py : même poste que le reste de la suite.
+    fixer()
     await init_db()
     try:
         if phase == "lancer":

@@ -1410,6 +1410,42 @@ def test_poste_trop_petit_refuse_le_debat_local_avant_tout_appel(
     assert client.post(URL + "/preparer", json=DEMANDE).status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("systeme", "gio"),
+    [("posix", 15.6), ("posix", 7.5), ("windows", 15.6)],
+    ids=["posix-16-go", "posix-8-go", "windows-16-go"],
+)
+def test_poste_reel_sous_16_gio_refuse_le_debat_local_avec_sa_phrase(
+    client, banc, monkeypatch, systeme, gio
+):
+    """La chaîne entière, de la lecture native de la mémoire au refus affiché.
+
+    Les autres essais jouent un poste de 32 Gio (conftest.py) ; celui-ci
+    déclare un poste « 16 Go » ou « 8 Go » tel que le système le lit, sans
+    remplacer `plafond_memoire`."""
+    import os
+
+    from tests.poste_de_reference import GIO, fixer
+
+    fixer(int(gio * GIO), poser=monkeypatch.setattr)
+    if systeme == "windows":
+        monkeypatch.delattr(os, "sysconf", raising=False)
+    double, web, _ = banc
+    detecter = Mock(return_value="qwen3:8b")
+    monkeypatch.setattr(llm, "detect_default_ollama_model", detecter)
+    for demande in (LOCAL, dict(question=QUESTION, mode="sovereign")):
+        refus = client.post(URL + "/preparer", json=demande)
+        assert refus.status_code == 400
+        assert refus.json()["message"] == (
+            "Ce poste manque de mémoire pour le débat local, mais tu peux choisir "
+            "le mode Cloud ou utiliser un poste avec plus de mémoire."
+        )
+    detecter.assert_not_called()
+    assert double.journal == []
+    web.assert_not_awaited()
+    assert client.post(URL + "/preparer", json=DEMANDE).status_code == 200
+
+
 @pytest.mark.parametrize("cause", ["memoire", "echange", "modele", "temoin"])
 def test_fenetre_locale_les_refus_avant_envoi_ne_sont_pas_des_appels(
     client, banc, monkeypatch, cause
