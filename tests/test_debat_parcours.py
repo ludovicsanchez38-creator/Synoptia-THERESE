@@ -1565,3 +1565,39 @@ def test_seules_les_annonces_issues_d_un_appel_portent_son_cout(client, banc, mo
     assert animations[-1]["issu_appel"] is False
     assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
     assert sum(e["type"] == "cout" for e in fil) == len(double.appels)
+
+
+@pytest.mark.parametrize("demande", [LOCAL, DEMANDE], ids=["local", "cloud"])
+def test_deux_options_et_reponse_apres_adresse_restent_dans_le_fil(client, banc, demande):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    option_a = "A : 11 400 € pour douze jours."
+    option_b = "B : 11 000 € pour dix jours."
+    reponse = "La différence est de 400 €."
+
+    def comparer(r):
+        texte = consigne(r)
+        if "Étape du débat : avis" in texte and "Ta place est analyst." in texte:
+            return Reponse(f"{option_a}\n{option_b}")
+        if "Étape du débat : réponse" in texte and "Ta place est devil." in texte:
+            return Reponse(f"A: analyst. {reponse}")
+        return repondre(r)
+
+    double._repondre = comparer
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    avis = next(a for a in detail["opinions"] if a["role"] == "analyst")
+    assert avis["content"] == f"{option_a}\n{option_b}"
+    relance = next(
+        e
+        for e in fil
+        if e["type"] == "parole" and e["agent"] == "devil" and e["tour"] == "relance-1"
+    )
+    assert relance["texte"] == reponse and relance["repond_a"] == "analyst"
+    assert detail["fil"] == fil
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    for morceau in (option_a, option_b, reponse):
+        assert morceau in str(double.appels[-1].messages) and morceau in export

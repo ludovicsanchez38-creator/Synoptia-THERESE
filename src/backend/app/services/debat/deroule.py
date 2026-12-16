@@ -234,7 +234,7 @@ class Debat:
         reponse = await self.consulter(agent, "avis" if table else "réponse", consigne)
         if reponse is None:
             return
-        texte, vise = regles.analyser_parole(reponse.texte, IDS - {agent})
+        texte, vise = regles.analyser_parole(reponse.texte, IDS)
         # Une adresse ou la signature du conseiller ne constitue pas un avis.
         texte = regles.nettoyer(texte, 1200, self.noms[agent])
         if not board.contenu_exploitable(texte):
@@ -242,6 +242,8 @@ class Debat:
             await self._signaler_panne(agent, "n’a rien répondu")
             return
         if not table:
+            if vise == agent:
+                vise = None
             if cible == agent:
                 cible = None
             vise = "vous" if adresse else (vise or cible or self.dernier or "therese")

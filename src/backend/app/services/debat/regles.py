@@ -85,14 +85,22 @@ def analyser_main(texte: str, ids: set[str]) -> Main:
 
 
 def analyser_parole(texte: str, ids: set[str]) -> tuple[str, str | None]:
-    """Retire la première ligne « A: <id> » et rend (réplique, id visé ou None)."""
+    """Retire la première adresse « A: <id> » et rend (réplique, id visé ou None)."""
     lignes = str(texte or "").strip().splitlines()
     for i, ligne in enumerate(lignes[:3]):
-        m = re.match(r"^\s*\**\s*[AÀ]\s*\**\s*[:：]\s*([\w-]+)", ligne, flags=re.IGNORECASE)
-        if m:
-            cible = m.group(1).lower()
-            reste = "\n".join(lignes[:i] + lignes[i + 1 :]).strip()
-            return reste, (cible if cible in ids else None)
+        m = re.match(
+            r"^\s*\**\s*[AÀ]\s*\**\s*[:：]\**\s*([\w-]+)", ligne, flags=re.IGNORECASE
+        )
+        if not m:
+            continue
+        cible = m.group(1).lower()
+        # L’adresse peut être suivie de la réponse sur la même ligne.
+        suite = ligne[m.end() :].lstrip("* \t.,:：")
+        # « A : 11 400 € » et « A : aucun frais fixe » comparent des options.
+        if cible not in ids and (cible != "aucun" or suite):
+            continue
+        lignes[i : i + 1] = [suite] if suite else []
+        return "\n".join(lignes).strip(), (cible if cible in ids else None)
     return "\n".join(lignes).strip(), None
 
 
