@@ -550,6 +550,7 @@ class TokenTracker:
 
         # Usage history (keep last 1000 records)
         self._usage_history: deque[TokenUsageRecord] = deque(maxlen=1000)
+        self.dernier_releve_board: TokenUsageRecord | None = None
 
         # Daily counters
         jour_paris = date_civile_paris(datetime.now(UTC))
@@ -799,23 +800,7 @@ class TokenTracker:
             truncated_messages=truncated_messages,
         )
 
-        self._usage_history.append(record)
-
-        # Update counters
-        self._today_input += input_tokens
-        self._today_output += output_tokens
-
-        self._month_input += input_tokens
-        self._month_output += output_tokens
-        if cost is not None:
-            self._today_cost += cost
-            self._month_cost += cost
-        elif conversation_id == "board" and local is False:
-            # D5. Seuls les appels chiffrés pèsent sur le budget. Leur somme
-            # ne suffit plus à décrire la dépense de ces deux périodes.
-            self._today_board_unpriced = True
-            self._month_board_unpriced = True
-        self._sauver_sur_le_disque()
+        self._cumuler(record)
 
         montant = "tarif inconnu" if cost is None else f"{cost:.4f} USD"
         if provider == "chatgpt":
@@ -826,6 +811,39 @@ class TokenTracker:
         )
 
         return record
+
+    def _cumuler(self, record: TokenUsageRecord) -> None:
+        self._usage_history.append(record)
+        self._today_input += record.input_tokens
+        self._today_output += record.output_tokens
+        self._month_input += record.input_tokens
+        self._month_output += record.output_tokens
+        if record.cost_eur is not None:
+            self._today_cost += record.cost_eur
+            self._month_cost += record.cost_eur
+        if record.conversation_id == "board":
+            self.dernier_releve_board = record
+            if record.tarif_connu is False:
+                # Seule la part chiffrée pèse sur le budget.
+                self._today_board_unpriced = True
+                self._month_board_unpriced = True
+        self._sauver_sur_le_disque()
+
+    def conserver_jetons_board(
+        self, provider: str, model: str, input_tokens: int, output_tokens: int, *, local: bool,
+    ) -> None:
+        """A5.6. Conserver les quantités reçues même si le calcul du prix a échoué."""
+        self.actualiser_cumuls()
+        self._cumuler(TokenUsageRecord(
+            timestamp=datetime.now(UTC),
+            conversation_id="board",
+            provider=provider,
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_eur=0.0 if local else None,
+            tarif_connu=local,
+        ))
 
     def check_limits(
         self,
