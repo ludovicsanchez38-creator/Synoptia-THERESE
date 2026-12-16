@@ -264,6 +264,7 @@ def _brut(texte: str) -> str:
     texte = re.sub(r"(?m)^([ \t]*)([+-])(?=[ \t]+\d)", r"\1\\\2", texte)
     return (
         texte.replace("`", "\\`")
+        .replace("*", "\\*")
         .replace("~", "\\~")
         .replace("#", "\\#")
         .replace("<", "&lt;")

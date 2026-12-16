@@ -499,3 +499,19 @@ async def test_flux_en_attente_libere_la_derniere_trame_sans_modifier_le_fil(
     monkeypatch.setattr(board.pilotage, "retrouver", lambda _: None)
     reprise = await board.suivre_debat("debat", 0, 1)
     assert [t async for t in reprise.body_iterator] == [derniere, fin]
+
+
+@pytest.mark.parametrize(
+    ("calcul", "citation"),
+    [
+        ("10**3 + 5**2", r"10\*\*3 + 5\*\*2"),
+        ("12*950 - 10*1100", r"12\*950 - 10\*1100"),
+    ],
+)
+async def test_markdown_preserve_les_operateurs_de_calcul(db_session, calcul, citation):
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    await fil.ajouter("intervention", agent="vous", texte=calcul)
+    await fil.ajouter("fin", raison="arret")
+    ligne = await lire()
+    assert json.loads(ligne.fil_debat)[1]["texte"] == calcul
+    assert citation in markdown(ligne)
