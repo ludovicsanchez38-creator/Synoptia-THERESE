@@ -27,9 +27,10 @@ function carteValide(demande: BoardRequest, carte: PreparationDebat) {
     });
 }
 
-export function AccordDebat({ demande, carte, confirmer, annuler }: {
+export function AccordDebat({ demande, carte, confirmer, annuler, enCours = false }: {
   demande: BoardRequest;
   carte: PreparationDebat;
+  enCours?: boolean;
   confirmer: () => void;
   annuler: () => void;
 }) {
@@ -48,7 +49,7 @@ export function AccordDebat({ demande, carte, confirmer, annuler }: {
 
   return (
     <div role="group" aria-labelledby={titre} ref={bloc} data-testid="debat-confirmation"
-      className="@container flex max-h-[calc(100dvh-10rem)] min-h-44 flex-col rounded-md border border-border bg-surface text-sm text-text [overflow-wrap:anywhere]">
+      className="@container flex max-h-[min(100cqh,calc(100dvh-10rem))] min-h-44 flex-col rounded-md border border-border bg-surface text-sm text-text [overflow-wrap:anywhere]">
       {!valide ? (
         <p role="alert" id={titre} className="p-3 text-error">
           Impossible de vérifier les destinataires et les données de ce débat. Annule et prépare à nouveau le débat.
@@ -64,18 +65,6 @@ export function AccordDebat({ demande, carte, confirmer, annuler }: {
               ? ' Un tour de table puis une relance en local, sans coût. Tout reste sur cette machine, sans recherche web ni repli Cloud.'
               : ' Deux relances. Plafond de ' + formaterCout(carte.plafond_usd) + '.'}
           </p>
-          <ul aria-label="Destinataires du débat" className="grid gap-1 @[36rem]:grid-cols-2">
-            {carte.participants.map(p => (
-              <li key={p.id} className="flex items-center gap-2 rounded-sm bg-surface-2 px-2 py-1 leading-4">
-                <CharacterPortrait index={p.place} className="h-7 w-7 rounded-full" />
-                <div className="min-w-0">
-                  <strong>{p.personnage}{p.id === 'therese' && ', animatrice'}</strong>
-                  <p className="text-text-muted">{libelleDuFournisseur(p.fournisseur)} · {p.modele}</p>
-                  {!local && !p.tarif_connu && <strong className="text-warning">tarif inconnu</strong>}
-                </div>
-              </li>
-            ))}
-          </ul>
           {inconnu && (
             <p className="font-semibold text-warning">
               Les plafonds du débat, du jour et du mois ne comptent pas les places à tarif inconnu.
@@ -92,11 +81,25 @@ export function AccordDebat({ demande, carte, confirmer, annuler }: {
                 : 'La recherche web est désactivée.'}</p>
             </>
           )}
+          <ul aria-label="Destinataires du débat" className="grid gap-1 @[36rem]:grid-cols-2">
+            {carte.participants.map(p => (
+              <li key={p.id} className="flex items-center gap-2 rounded-sm bg-surface-2 px-2 py-1 leading-4">
+                <CharacterPortrait index={p.place} className="h-7 w-7 rounded-full" />
+                <div className="min-w-0">
+                  <strong>{p.personnage}{p.id === 'therese' && ', animatrice'}</strong>
+                  <p className="text-text-muted">{libelleDuFournisseur(p.fournisseur)} · {p.modele}</p>
+                  {!local && !p.tarif_connu && <strong className="text-warning">tarif inconnu</strong>}
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border p-2">
-        <Button ref={retour} variant="secondary" onClick={annuler}>Annuler</Button>
-        {valide && <Button onClick={confirmer}>Confirmer et lancer</Button>}
+        <Button ref={retour} variant="secondary" disabled={enCours} onClick={annuler}>Annuler</Button>
+        {valide && <Button aria-disabled={enCours} onClick={enCours ? undefined : confirmer}>
+          {enCours ? 'Lancement…' : 'Confirmer et lancer'}
+        </Button>}
       </div>
     </div>
   );

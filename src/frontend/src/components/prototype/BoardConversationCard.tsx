@@ -25,7 +25,9 @@ import type {
   BoardRequest,
   BoardSynthesis,
   CoutAvis,
+  PreparationDebat,
 } from '../../services/api/board';
+import { AccordDebat } from './AccordDebat';
 import { VueDebat } from './VueDebat';
 import { finsDebat } from './filDebat';
 import { CharacterPortrait } from './DecisionMissionPrototype';
@@ -774,14 +776,19 @@ function BoardRunView({
 // Le formulaire
 // ---------------------------------------------------------------------------
 
+type PreparerDebat = (demande: BoardRequest) => Promise<PreparationDebat>;
+type LancerBoard = (demande: BoardRequest, carte?: PreparationDebat) => Promise<void>;
+
 function NewBoardForm({
   advisors,
   run,
   onStart,
+  preparerDebat,
 }: {
   advisors: AdvisorInfo[];
   run: BoardRunState;
-  onStart: (request: BoardRequest) => Promise<void>;
+  onStart: LancerBoard;
+  preparerDebat?: PreparerDebat;
 }) {
   const [question, setQuestion] = useState('');
   const [context, setContext] = useState('');
@@ -828,6 +835,11 @@ function NewBoardForm({
     (BoardRequest & { advisorCount: number; tarifsInconnus: string[]; choix: ChoixDuConseiller[] | null }) | null
   >(null);
   const [error, setError] = useState<string | null>(null);
+  const [debat, setDebat] = useState<{ demande: BoardRequest; carte: PreparationDebat } | null>(null);
+  const [enCours, setEnCours] = useState(false);
+  const boutonDebat = useRef<HTMLButtonElement>(null);
+  const descriptionDebat = useId();
+  const descriptionAvis = useId();
   const titreConfirmation = useId();
   const annulerRef = useRef<HTMLButtonElement>(null);
   const preparerRef = useRef<HTMLButtonElement>(null);
@@ -853,12 +865,37 @@ function NewBoardForm({
     return null;
   }
 
-  async function requestConfirmation() {
-    const snapshot = {
+  function retourAuDebat() {
+    setDebat(null);
+    requestAnimationFrame(() => boutonDebat.current?.focus());
+  }
+
+  async function confirmerDebat() {
+    if (!debat || enCours) return;
+    const erreur = validateSnapshot(debat.demande);
+    if (erreur) {
+      setError(erreur);
+      retourAuDebat();
+      return;
+    }
+    setEnCours(true);
+    try {
+      // Le moteur consigne l’accord propre à cette carte au clic.
+      await onStart(debat.demande, debat.carte);
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : 'Impossible de lancer le débat.');
+      retourAuDebat();
+    } finally {
+      setEnCours(false);
+    }
+  }
+
+  async function requestConfirmation(preparer?: PreparerDebat) {
+    if (enCours) return;
+    const snapshot: BoardRequest = {
       question: question.trim(),
       context: context.trim() || undefined,
       mode,
-      advisorCount: advisors.length || 5,
       ollama_models: mode === 'sovereign' ? { ...modelesLocaux } : undefined,
     };
     const validationError = validateSnapshot(snapshot);
@@ -867,24 +904,29 @@ function NewBoardForm({
       requestAnimationFrame(() => document.getElementById('board-question')?.focus());
       return;
     }
-    let choix: ChoixDuConseiller[] | null = null;
-    let tarifsInconnus: string[] = [];
-    let demandeFournisseurs: Record<string, string> | undefined;
-    let demandeModeles: Record<string, string> | undefined;
-    if (mode === 'cloud') {
-      // Les clés sont relues juste avant de confirmer.
-      const verification = await fournisseurs.verifierAvantLancement();
-      if (verification.erreur) {
+    setEnCours(true);
+    setError(null);
+    try {
+      const verification = mode === 'cloud' ? await fournisseurs.verifierAvantLancement() : null;
+      if (verification?.erreur) {
         setError(verification.erreur);
         return;
       }
-      choix = verification.choix;
-      tarifsInconnus = verification.tarifsInconnus;
-      demandeFournisseurs = verification.fournisseurs;
-      demandeModeles = verification.modeles;
+      const demande = { ...snapshot, fournisseurs: verification?.fournisseurs, modeles: verification?.modeles };
+      if (preparer) {
+        const carte = await preparer(demande);
+        setDebat({ demande, carte });
+      } else {
+        setConfirmationSnapshot({
+          ...demande, advisorCount: advisors.length || 5, choix: verification?.choix ?? null,
+          tarifsInconnus: verification?.tarifsInconnus ?? [],
+        });
+      }
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : 'Impossible de préparer la demande.');
+    } finally {
+      setEnCours(false);
     }
-    setError(null);
-    setConfirmationSnapshot({ ...snapshot, fournisseurs: demandeFournisseurs, modeles: demandeModeles, choix, tarifsInconnus });
   }
 
   function confirmStart() {
@@ -916,7 +958,7 @@ function NewBoardForm({
   return (
     <div className="space-y-4" data-testid="board-new-form">
       <fieldset
-        disabled={confirmationSnapshot !== null}
+        disabled={confirmationSnapshot !== null || debat !== null || enCours}
         onChangeCapture={() => setConfirmationSnapshot(null)}
         className="contents [&:disabled>*]:opacity-70"
         data-testid="board-form-fields"
@@ -1052,6 +1094,11 @@ function NewBoardForm({
 
       {error && <p id="board-form-error" className="text-sm font-semibold text-error" role="alert">{error}</p>}
 
+      {debat && (
+        <AccordDebat demande={debat.demande} carte={debat.carte} enCours={enCours}
+          confirmer={() => void confirmerDebat()} annuler={retourAuDebat} />
+      )}
+
       {confirmationSnapshot && (
         <div
           className="rounded-md border border-accent-cyan/30 bg-accent-tint p-3"
@@ -1120,11 +1167,30 @@ function NewBoardForm({
         </div>
       )}
 
-      {!confirmationSnapshot && (
-        <div className="flex justify-end">
-          <Button ref={preparerRef} variant="primary" size="md" className="gap-1.5" onClick={() => void requestConfirmation()}>
-            <Scale className={ICONE} />Préparer la délibération
-          </Button>
+      {!confirmationSnapshot && !debat && (
+        <div className="flex flex-wrap justify-end gap-3">
+          {preparerDebat && (
+            <div className="flex flex-1 basis-60 flex-col justify-between gap-2">
+              <p id={descriptionDebat} className="text-sm text-text-muted">
+                <strong className="text-text">Débat</strong> · {mode === 'cloud' ? 'Deux relances, 25 appels' : 'Une relance, 11 appels'} au plus. Tu peux intervenir.
+              </p>
+              <Button ref={boutonDebat} aria-describedby={descriptionDebat} aria-disabled={enCours}
+                onClick={() => void requestConfirmation(preparerDebat)}>Préparer le débat</Button>
+            </div>
+          )}
+          <div className={preparerDebat ? 'flex flex-1 basis-60 flex-col justify-between gap-2' : undefined}>
+            {preparerDebat && (
+              <p id={descriptionAvis} className="text-sm text-text-muted">
+                <strong className="text-text">Avis rapide</strong> · Cinq avis et une synthèse, six appels au plus.
+              </p>
+            )}
+            <Button ref={preparerRef} variant={preparerDebat ? 'secondary' : 'primary'} className="gap-1.5"
+              aria-describedby={preparerDebat ? descriptionAvis : undefined} aria-disabled={enCours}
+              onClick={() => void requestConfirmation()}>
+              <Scale className={ICONE} />Préparer la délibération
+            </Button>
+          </div>
+          {enCours && <p role="status" className="w-full text-sm text-text-muted">Vérification des destinataires…</p>}
         </div>
       )}
     </div>
@@ -1257,6 +1323,7 @@ export function BoardWorkspaceCanvas({
   onRetry,
   onRetryDecision,
   onStart,
+  preparerDebat,
   onCancel,
   onHide,
   onReset,
@@ -1270,7 +1337,8 @@ export function BoardWorkspaceCanvas({
   target: BoardTarget;
   onRetry: () => void;
   onRetryDecision: () => void;
-  onStart: (request: BoardRequest) => Promise<void>;
+  onStart: LancerBoard;
+  preparerDebat?: PreparerDebat;
   onCancel: () => void;
   onHide?: () => void;
   onReset: () => void;
@@ -1310,7 +1378,7 @@ export function BoardWorkspaceCanvas({
         </div>
       )}
 
-      <div className={`min-h-0 flex-1 overflow-y-auto p-5 ${relitDebat ? '[@media(max-height:600px)]:py-1' : ''}`}>
+      <div className={`min-h-0 flex-1 overflow-y-auto p-5 ${preparerDebat && !showRun && !surUneDecision ? '[container-type:size]' : ''} ${relitDebat ? '[@media(max-height:600px)]:py-1' : ''}`}>
         {/* Q6 : dans l'écran Décision unique, la question reste posable même si
             l'historique ne se lit pas (comme le Board complet) : la carte des
             décisions précédentes dit alors son erreur, avec Réessayer. */}
@@ -1326,7 +1394,7 @@ export function BoardWorkspaceCanvas({
           <BoardRunView run={run} advisors={advisors} onCancel={onCancel} onHide={onHide} onReset={onReset} />
         ) : target === 'new-board' || target === 'current' ? (
           <div className="space-y-6">
-            <NewBoardForm advisors={advisors} run={run} onStart={onStart} />
+            <NewBoardForm advisors={advisors} run={run} onStart={onStart} preparerDebat={preparerDebat} />
             {ecranUnique && (
               <BoardHistoryCard
                 resource={resource}
