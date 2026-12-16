@@ -12,7 +12,14 @@ from app.services.consentements import clore_accord_debat
 from pydantic import Field
 from sqlmodel import col, select
 
-from ...models.board import ADVISOR_CONFIG, AdvisorRole, BoardDecision, BoardRequest, BoardSynthesis
+from ...models.board import (
+    ADVISOR_CONFIG,
+    AdvisorRole,
+    BoardDecision,
+    BoardDecisionResponse,
+    BoardRequest,
+    BoardSynthesis,
+)
 
 Evenement = dict[str, Any]
 ETAPES = {
@@ -28,6 +35,11 @@ FINS = {
     "plafond": "plafond atteint",
     "erreur": "erreur",
 }
+
+
+class ResumeDebat(BoardDecisionResponse):
+    debat: bool
+    raison: str | None
 
 
 class DecisionAvecFil(BoardDecision):

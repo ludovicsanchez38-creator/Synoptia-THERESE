@@ -1450,7 +1450,10 @@ Réponds UNIQUEMENT avec le JSON, sans texte avant ou après."""
         opinions_data = json.loads(db.opinions)
         synthesis_data = json.loads(db.synthesis)
 
-        return BoardDecision(
+        from app.services.debat.fil import DecisionAvecFil
+
+        return DecisionAvecFil(
+            fil_debat=getattr(db, "fil_debat", None),
             id=db.id,
             question=db.question,
             context=db.context,
