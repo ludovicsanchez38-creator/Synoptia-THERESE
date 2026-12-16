@@ -237,7 +237,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
       <Frise vue={vue} />
       {message && <p role="status" className="text-sm text-warning">{message}</p>}
       <div className="debat-espace min-h-0 flex-1">
-        <div className="debat-corps">
+        <div className={vue.fin ? 'debat-corps debat-clos' : 'debat-corps'}>
           <div className="debat-places">
             <Places vue={vue} />
           </div>

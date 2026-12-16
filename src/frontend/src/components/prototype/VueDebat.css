@@ -30,3 +30,17 @@
     gap: 1rem;
   }
 }
+
+/* Un débat clos n’a plus d’orateur à suivre. Si la place manque pour
+   deux zones de lecture, la salle et le fil défilent ensemble. */
+@container (width < 45rem) and (height < 12rem) {
+  .debat-corps.debat-clos {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .debat-clos .debat-places {
+    margin-bottom: 0.5rem;
+    overflow: visible;
+  }
+}
