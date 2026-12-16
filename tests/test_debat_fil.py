@@ -515,3 +515,26 @@ async def test_markdown_preserve_les_operateurs_de_calcul(db_session, calcul, ci
     ligne = await lire()
     assert json.loads(ligne.fil_debat)[1]["texte"] == calcul
     assert citation in markdown(ligne)
+
+
+async def test_intervention_en_attente_du_verrou_lors_de_l_arret(db_session, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.routers import board
+    from app.services.debat import pilotage
+    from fastapi import HTTPException
+
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    actif = pilotage.EnCours(SimpleNamespace(fil=fil), SimpleNamespace())
+    monkeypatch.setattr(pilotage, "retrouver", lambda _: actif)
+    message = board.Intervention(texte="Et le montant du loyer ?")
+    async with fil._changement:
+        attente = asyncio.create_task(board.intervenir(fil.id, message))
+        await asyncio.sleep(0)
+        assert not attente.done()
+        actif.arreter()
+    with pytest.raises(HTTPException) as refus:
+        await attente
+    assert refus.value.status_code == 409
+    assert [e["type"] for e in fil.evenements] == ["ouverture"]
+    assert json.loads((await lire()).fil_debat) == fil.evenements

@@ -81,6 +81,7 @@ class Appels:
         if self.arret:
             raise Plafond(self.arret)
         if self.reste() <= 0:
+            self.fil.fermer_parole()
             raise Plafond("La durée du débat est atteinte.")
 
     def disponible(self, synthese: bool = False) -> bool:
@@ -166,6 +167,7 @@ class Appels:
         total = fsum(m for place in self.montants.values() for m in place)
         if token_tracker.plafond_atteint(total, self.table.limites.plafond_usd):
             self.arret = "Le plafond de dépense du débat est atteint."
+            self.fil.fermer_parole()
         await self.fil.ajouter(
             "cout",
             agent=agent,
@@ -218,8 +220,12 @@ class Appels:
                         )
                 except board.PlafondBoardAtteint as refus:
                     self.arret = str(refus)
+                    self.fil.fermer_parole()
                     raise Plafond(self.arret) from refus
-                except (Plafond, TourManque, consentements.AccordEnvoiRequis):
+                except consentements.AccordEnvoiRequis:
+                    self.fil.fermer_parole()
+                    raise
+                except (Plafond, TourManque):
                     raise
                 except Exception as erreur:
                     # Même un flux interrompu peut avoir consommé le dernier

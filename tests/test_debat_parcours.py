@@ -1942,3 +1942,98 @@ def test_un_fil_trop_long_ne_part_pas_ampute_en_cloud(client, banc, monkeypatch,
     assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
     export = client.get(f"{URL}/{identifiant}/markdown").text
     assert erreurs[0]["message"] in export and "Je refuse si la baisse dépasse 400 €." in export
+
+
+@pytest.mark.parametrize("raison", ["plafond", "erreur"])
+def test_intervention_apres_annonce_de_cloture(client, banc, monkeypatch, raison):
+    import asyncio
+    import threading
+
+    from app.services.debat.deroule import Debat
+
+    double, web, compteur = banc
+    ouverture, suite = threading.Event(), threading.Event()
+    annonce, fin = threading.Event(), threading.Event()
+    recherche = Debat._recherche
+    clore = consentements.clore_accord_debat
+
+    async def attendre_intervention(self):
+        ouverture.set()
+        await asyncio.to_thread(suite.wait, 5)
+        await recherche(self)
+
+    def attendre_fin(identifiant):
+        # La phrase de clôture est déjà visible, le journal est encore occupé.
+        annonce.set()
+        fin.wait(5)
+        return clore(identifiant)
+
+    monkeypatch.setattr(Debat, "_recherche", attendre_intervention)
+    monkeypatch.setattr(consentements, "clore_accord_debat", attendre_fin)
+    identifiant, _ = lancer(client)
+    url = f"{URL}/{identifiant}"
+    tardif = "Je retire mon accord pour le samedi."
+    try:
+        assert ouverture.wait(5)
+        avant = client.post(url + "/interventions", json={"texte": "Vérifie le bail."})
+        assert avant.status_code == 200
+        if raison == "plafond":
+            compteur.set_limits(token_tracker.TokenLimits(daily_budget_usd=0.01))
+            compteur.record_usage("fil", "mistral-large-latest", "mistral", 5_000, 0)
+        else:
+            retrait = client.post(
+                "/api/consents",
+                json=dict(purpose="llm", provider="board-debat", granted=False, text_version="3"),
+            )
+            assert retrait.status_code == 200 and not retrait.json()["grants"]
+        suite.set()
+        assert annonce.wait(5)
+        refus = client.post(url + "/interventions", json={"texte": tardif})
+    finally:
+        suite.set()
+        fin.set()
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == raison and len(double.appels) == 1
+    web.assert_not_awaited()
+    assert refus.status_code == 409
+    assert "prise de parole est terminée" in refus.json()["message"]
+    assert [e for e in fil if e["type"] == "intervention"] == [avant.json()]
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    export = client.get(url + "/markdown").text
+    assert avant.json()["texte"] in export and tardif not in export
+
+
+def test_intervention_pendant_le_dernier_releve_du_plafond(client, banc, monkeypatch):
+    import asyncio
+    import threading
+    from dataclasses import replace
+
+    from app.services.debat.fil import Fil
+
+    double, web, _ = banc
+    limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": 0.01})
+    monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    double._repondre = lambda r: replace(repondre(r), entree=1000, sortie=800)
+    releve, suite = threading.Event(), threading.Event()
+    ajouter = Fil.ajouter
+
+    async def attendre_releve(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if type_ == "cout":
+            releve.set()
+            await asyncio.to_thread(suite.wait, 5)
+        return ev
+
+    monkeypatch.setattr(Fil, "ajouter", attendre_releve)
+    identifiant, _ = lancer(client)
+    try:
+        assert releve.wait(5)
+        refus = client.post(f"{URL}/{identifiant}/interventions", json={"texte": "Et le bail ?"})
+    finally:
+        suite.set()
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "plafond" and len(double.appels) == 1
+    assert [e["total_usd"] for e in fil if e["type"] == "cout"] == [0.01]
+    web.assert_not_awaited()
+    assert refus.status_code == 409
+    assert not any(e["type"] == "intervention" for e in fil)
