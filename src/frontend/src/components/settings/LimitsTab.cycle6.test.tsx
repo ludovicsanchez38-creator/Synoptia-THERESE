@@ -101,3 +101,22 @@ it.each([0, 100, 999, 1000, 1550, 12000, 28345, 100000, 1234567, 9999999])('Reje
   const nombre = libelle.parentElement!.querySelector('p')!.textContent!.replace(/\s/g, ' ');
   expect(nombre).toBe((total / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace(/\s/g, ' ') + ' K');
 });
+
+describe('D5, coût du Board hors grille', () => {
+  it.each([true, false])('distingue un total inconnu du montant connu du mois (standard %s)', async (standard) => {
+    const donnees = statut(0.0123, 50);
+    api.getEscalationStatus.mockResolvedValue({
+      ...donnees,
+      daily_usage: { ...donnees.daily_usage, cost_eur: 0, tarif_inconnu_board: true },
+      monthly_usage: { ...donnees.monthly_usage, tarif_inconnu_board: true },
+    });
+    api.getTokenLimits.mockResolvedValue(limites);
+    render(<LimitsTab lectureSeule={standard} />);
+    if (standard) fireEvent.click(await screen.findByText('Voir le détail de la consommation'));
+    else await screen.findByText('Limites configurables');
+    expect(screen.queryByText(/0\.0000 \$/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/0\.0123 \$ et tarif inconnu/)).toHaveLength(standard ? 2 : 1);
+    const jour = screen.getByText(standard ? 'Aujourd’hui' : 'Coût');
+    expect(jour.parentElement).toHaveTextContent('tarif inconnu');
+  });
+});

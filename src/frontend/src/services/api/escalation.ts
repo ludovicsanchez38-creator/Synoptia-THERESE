@@ -43,6 +43,7 @@ export interface DailyUsage {
   output_tokens: number;
   total_tokens: number;
   cost_eur: number;
+  tarif_inconnu_board?: boolean;
   input_limit: number;
   output_limit: number;
   input_usage_pct: number;
@@ -58,6 +59,7 @@ export interface MonthlyUsage {
   output_tokens: number;
   total_tokens: number;
   cost_eur: number;
+  tarif_inconnu_board?: boolean;
   budget_eur: number;
   budget_usage_pct: number;
 }

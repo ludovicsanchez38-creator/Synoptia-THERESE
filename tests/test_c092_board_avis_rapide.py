@@ -729,3 +729,32 @@ async def test_avis_souverain_sur_le_poste_sans_accord_cloud(client, preparer, m
     assert all(r.hote in ("localhost", "127.0.0.1", "::1") for r in double.journal)
     assert decision["synthesis_usage"]["local"] is True
     board.BoardService._search_web_for_context.assert_not_awaited()
+
+
+@pytest.mark.parametrize("synthese", [HORS_GRILLE, MODELE])
+async def test_total_hors_grille_dans_les_reglages_apres_redemarrage(
+    client, preparer, monkeypatch, tmp_path, synthese,
+):
+    """La part chiffrée sert aux plafonds, sans donner un faux total à l'écran."""
+    double = await preparer(AVIS, SYNTHESE, synthese=synthese)
+    fichier = tmp_path / "usage.json"
+    monkeypatch.setattr(TokenTracker, "_fichier_usage", staticmethod(lambda: fichier))
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    compteur = TokenTracker()
+    monkeypatch.setattr(token_tracker, "_token_tracker", compteur)
+    decision = await _relire(client, await _lancer(client, modeles={"analyst": HORS_GRILLE}))
+    assert [r.modele for r in double.appels] == [HORS_GRILLE, synthese]
+    assert decision["opinions"][0]["cost_eur"] is None
+    montant = 0.0 if synthese == HORS_GRILLE else compteur.estimate_cost(MODELE, SYNTHESE.entree, SYNTHESE.sortie)
+
+    for relance in (False, True):
+        if relance:
+            monkeypatch.setattr(TokenTracker, "_instance", None)
+            monkeypatch.setattr(token_tracker, "_token_tracker", TokenTracker())
+        statut = (await client.get("/api/escalation/status")).json()
+        for periode in ("daily", "monthly"):
+            cumul = (await client.get("/api/escalation/usage/" + periode)).json()
+            assert cumul == statut[periode + "_usage"]
+            assert cumul["cost_usd"] == pytest.approx(montant)
+            assert cumul["input_tokens"] == AVIS.entree + SYNTHESE.entree
+            assert cumul.get("tarif_inconnu_board") is True

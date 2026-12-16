@@ -556,12 +556,14 @@ class TokenTracker:
         self._today_input: int = 0
         self._today_output: int = 0
         self._today_cost: float = 0.0
+        self._today_board_unpriced = False
         self._today_date: str = jour_paris.isoformat()
 
         # Monthly counters
         self._month_input: int = 0
         self._month_output: int = 0
         self._month_cost: float = 0.0
+        self._month_board_unpriced = False
         self._current_month: str = jour_paris.strftime("%Y-%m")
 
         # B-500 (05/09/2026) : ces compteurs ne vivaient qu'en mémoire ; le
@@ -613,6 +615,7 @@ class TokenTracker:
             self._today_input = 0
             self._today_output = 0
             self._today_cost = 0.0
+            self._today_board_unpriced = False
             self._today_date = today
 
     def _reset_monthly_if_needed(self) -> None:
@@ -622,6 +625,7 @@ class TokenTracker:
             self._month_input = 0
             self._month_output = 0
             self._month_cost = 0.0
+            self._month_board_unpriced = False
             self._current_month = month
 
     @staticmethod
@@ -806,6 +810,11 @@ class TokenTracker:
         if cost is not None:
             self._today_cost += cost
             self._month_cost += cost
+        elif conversation_id == "board" and local is False:
+            # D5. Seuls les appels chiffrés pèsent sur le budget. Leur somme
+            # ne suffit plus à décrire la dépense de ces deux périodes.
+            self._today_board_unpriced = True
+            self._month_board_unpriced = True
         self._sauver_sur_le_disque()
 
         montant = "tarif inconnu" if cost is None else f"{cost:.4f} USD"
@@ -1041,6 +1050,7 @@ class TokenTracker:
             "output_tokens": self._today_output,
             "total_tokens": self._today_input + self._today_output,
             "cost_eur": self._today_cost,
+            "tarif_inconnu_board": self._today_board_unpriced,
             "input_limit": self._limits.daily_input_limit,
             "output_limit": self._limits.daily_output_limit,
             "input_usage_pct": (self._today_input / self._limits.daily_input_limit * 100) if self._limits.daily_input_limit > 0 else 0.0,
@@ -1078,16 +1088,16 @@ class TokenTracker:
         try:
             charge = json.loads(self._fichier_usage().read_text(encoding="utf-8"))
 
-            def lire(periode: str) -> tuple[int, int, float]:
+            def lire(periode: str) -> tuple[int, int, float, bool]:
                 entree = int(charge.get(f"{periode}_input", 0))
                 sortie = int(charge.get(f"{periode}_output", 0))
                 cout = float(charge.get(f"{periode}_cost", 0.0))
                 if min(entree, sortie, cout) < 0 or not isfinite(cout):
                     raise ValueError("Cumul invalide")
-                return entree, sortie, cout
+                return entree, sortie, cout, charge.get(f"{periode}_board_unpriced") is True
 
             # Valider les deux périodes avant d'en appliquer une seule.
-            vide = (0, 0, 0.0)
+            vide = (0, 0, 0.0, False)
             jour = lire("today") if charge["today_date"] == self._today_date else vide
             mois = lire("month") if charge["current_month"] == self._current_month else vide
         except FileNotFoundError:
@@ -1098,9 +1108,11 @@ class TokenTracker:
         self._today_input += jour[0]
         self._today_output += jour[1]
         self._today_cost += jour[2]
+        self._today_board_unpriced |= jour[3]
         self._month_input += mois[0]
         self._month_output += mois[1]
         self._month_cost += mois[2]
+        self._month_board_unpriced |= mois[3]
         return True
 
     def _sauver_sur_le_disque(self) -> None:
@@ -1114,10 +1126,12 @@ class TokenTracker:
                 "today_input": self._today_input,
                 "today_output": self._today_output,
                 "today_cost": self._today_cost,
+                "today_board_unpriced": self._today_board_unpriced,
                 "current_month": self._current_month,
                 "month_input": self._month_input,
                 "month_output": self._month_output,
                 "month_cost": self._month_cost,
+                "month_board_unpriced": self._month_board_unpriced,
             }
             temporaire = fichier.with_suffix(".json.tmp")
             temporaire.write_text(json.dumps(charge), encoding="utf-8")
@@ -1136,6 +1150,7 @@ class TokenTracker:
             "output_tokens": self._month_output,
             "total_tokens": self._month_input + self._month_output,
             "cost_eur": self._month_cost,
+            "tarif_inconnu_board": self._month_board_unpriced,
             "budget_eur": self._limits.monthly_budget_eur,
             "budget_usage_pct": (self._month_cost / self._limits.monthly_budget_eur * 100) if self._limits.monthly_budget_eur > 0 else 0.0,
         }
