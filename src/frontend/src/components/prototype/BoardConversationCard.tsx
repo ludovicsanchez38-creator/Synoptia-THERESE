@@ -27,6 +27,7 @@ import type {
   CoutAvis,
   PreparationDebat,
 } from '../../services/api/board';
+import { preparerDebat as preparerDebatDuMoteur } from '../../services/api/board';
 import { AccordDebat } from './AccordDebat';
 import { OuvertureEnCours, VueDebat } from './VueDebat';
 import { finsDebat } from './filDebat';
@@ -663,6 +664,15 @@ function BoardRunView({
 
   if (run.debat) {
     const direct = { ...run.debat, masquer: onHide };
+    if (run.status === 'error') {
+      return (
+        <div className="flex h-full flex-col gap-2">
+          <p role="alert">{run.error}</p>
+          <Button onClick={onReset}>Nouvelle question</Button>
+          {!!run.debat.fil.length && <VueDebat fil={run.debat.fil} contexte={run.context} />}
+        </div>
+      );
+    }
     if (!run.debat.fil.length) {
       return <OuvertureEnCours question={run.question} message={run.error || run.phase} direct={direct} />;
     }
@@ -806,7 +816,7 @@ function NewBoardForm({
   advisors: AdvisorInfo[];
   run: BoardRunState;
   onStart: LancerBoard;
-  preparerDebat?: PreparerDebat;
+  preparerDebat: PreparerDebat;
 }) {
   const [question, setQuestion] = useState('');
   const [context, setContext] = useState('');
@@ -1187,23 +1197,19 @@ function NewBoardForm({
 
       {!confirmationSnapshot && !debat && (
         <div className="flex flex-wrap justify-end gap-3">
-          {preparerDebat && (
-            <div className="flex flex-1 basis-60 flex-col justify-between gap-2">
-              <p id={descriptionDebat} className="text-sm text-text-muted">
-                <strong className="text-text">Débat</strong> · {mode === 'cloud' ? 'Deux relances, 25 appels' : 'Une relance, 11 appels'} au plus. Tu peux intervenir.
-              </p>
-              <Button ref={boutonDebat} aria-describedby={descriptionDebat} aria-disabled={enCours}
-                onClick={() => void requestConfirmation(preparerDebat)}>Préparer le débat</Button>
-            </div>
-          )}
-          <div className={preparerDebat ? 'flex flex-1 basis-60 flex-col justify-between gap-2' : undefined}>
-            {preparerDebat && (
-              <p id={descriptionAvis} className="text-sm text-text-muted">
-                <strong className="text-text">Avis rapide</strong> · Cinq avis et une synthèse, six appels au plus.
-              </p>
-            )}
-            <Button ref={preparerRef} variant={preparerDebat ? 'secondary' : 'primary'} className="gap-1.5"
-              aria-describedby={preparerDebat ? descriptionAvis : undefined} aria-disabled={enCours}
+          <div className="flex flex-1 basis-60 flex-col justify-between gap-2">
+            <p id={descriptionDebat} className="text-sm text-text-muted">
+              <strong className="text-text">Débat</strong> · {mode === 'cloud' ? 'Deux relances, 25 appels' : 'Une relance, 11 appels'} au plus. Tu peux intervenir.
+            </p>
+            <Button ref={boutonDebat} aria-describedby={descriptionDebat} aria-disabled={enCours}
+              onClick={() => void requestConfirmation(preparerDebat)}>Préparer le débat</Button>
+          </div>
+          <div className="flex flex-1 basis-60 flex-col justify-between gap-2">
+            <p id={descriptionAvis} className="text-sm text-text-muted">
+              <strong className="text-text">Avis rapide</strong> · Cinq avis et une synthèse, six appels au plus.
+            </p>
+            <Button ref={preparerRef} variant="secondary" className="gap-1.5"
+              aria-describedby={descriptionAvis} aria-disabled={enCours}
               onClick={() => void requestConfirmation()}>
               <Scale className={ICONE} />Préparer la délibération
             </Button>
@@ -1341,7 +1347,7 @@ export function BoardWorkspaceCanvas({
   onRetry,
   onRetryDecision,
   onStart,
-  preparerDebat,
+  preparerDebat = preparerDebatDuMoteur,
   onCancel,
   onHide,
   onReset,
@@ -1396,7 +1402,7 @@ export function BoardWorkspaceCanvas({
         </div>
       )}
 
-      <div className={`min-h-0 flex-1 overflow-y-auto p-5 ${preparerDebat && !showRun && !surUneDecision ? '[container-type:size]' : ''} ${debatVisible ? '[@media(max-height:600px)]:py-1' : ''}`}>
+      <div className={`min-h-0 flex-1 overflow-y-auto p-5 ${!showRun && !surUneDecision ? '[container-type:size]' : ''} ${debatVisible ? '[@media(max-height:600px)]:py-1' : ''}`}>
         {/* Q6 : dans l'écran Décision unique, la question reste posable même si
             l'historique ne se lit pas (comme le Board complet) : la carte des
             décisions précédentes dit alors son erreur, avec Réessayer. */}

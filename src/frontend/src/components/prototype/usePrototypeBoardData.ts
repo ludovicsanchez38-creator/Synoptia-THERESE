@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { annulerDeliberation } from '../board/annulerDeliberation';
 import {
+  arreterDebat,
+  fluxDebat,
+  intervenirDebat,
+  lancerDebat,
+  type PreparationDebat,
   getBoardDecision,
   listAdvisors,
   listBoardDecisions,
@@ -15,6 +20,8 @@ import {
   type CoutAvis,
   type EvenementDebat,
 } from '../../services/api/board';
+import { suivreFilDebat } from './suivreFilDebat';
+import { etapesDebat, finsDebat } from './filDebat';
 import type { CommandesDebat } from './VueDebat';
 import type { ReadResource } from './usePrototypeReadData';
 import { hasCloudConsent } from '../../lib/consent';
@@ -113,7 +120,69 @@ export function usePrototypeBoardData(enabled = true) {
     if (selectedDecisionId.current) await openDecision(selectedDecisionId.current);
   }, [openDecision]);
 
-  const startDeliberation = useCallback(async (request: BoardRequest) => {
+  const demarrerDebat = useCallback(async (demande: BoardRequest, carte: PreparationDebat) => {
+    running.current = true;
+    const controller = new AbortController();
+    abortController.current = controller;
+    processingTaskId.current = null;
+    const { signal } = controller;
+    function liberer() {
+      if (abortController.current === controller) {
+        running.current = false;
+        abortController.current = null;
+      }
+    }
+
+    let id: string;
+    try {
+      id = (await lancerDebat(demande, carte)).debat_id;
+    } catch (e) {
+      liberer();
+      throw e; // Le formulaire reste monté avec la question et les choix.
+    }
+    if (signal.aborted) return;
+
+    let recevoir: (e: EvenementDebat) => void;
+    const commandes: CommandesDebat = {
+      intervenir: async texte => recevoir(await intervenirDebat(id, texte)),
+      arreter: async () => { await arreterDebat(id); },
+    };
+    setRun({
+      ...idleRun, question: demande.question, context: demande.context ?? '', mode: carte.mode,
+      status: 'running', phase: 'Ouverture du débat', decisionId: id, debat: { ...commandes, fil: [] },
+    });
+
+    // Masquer le volet ne démonte pas ce lecteur. Seule la fin envoyée
+    // par le moteur confirme l’arrêt, même après un clic sur Arrêter.
+    void suivreFilDebat({
+      signal,
+      flux: apres => fluxDebat(id, apres, signal),
+      auRaccord: accepter => { recevoir = accepter; },
+      publier: fil => {
+        const dernier = fil[fil.length - 1];
+        const fin = dernier.type === 'fin';
+        setRun(avant => ({
+          ...avant, debat: { ...commandes, fil }, error: null, status: fin ? 'complete' : 'running',
+          phase: fin ? finsDebat[dernier.raison] : 'tour' in dernier ? etapesDebat[dernier.tour] : avant.phase,
+          synthesis: dernier.type === 'parole' && dernier.synthese ? dernier.synthese : avant.synthesis,
+        }));
+        if (fin) {
+          liberer();
+          void refresh();
+        }
+      },
+      coupure: () => setRun(avant => ({ ...avant, error: 'Connexion interrompue. Reprise du débat en cours…' })),
+    }).catch(e => {
+      if (signal.aborted) return;
+      liberer();
+      setRun(avant => ({
+        ...avant, status: 'error', phase: 'Lecture interrompue',
+        error: e instanceof Error ? e.message : 'Impossible de relire ce débat.',
+      }));
+    });
+  }, [refresh]);
+
+  const startDeliberation = useCallback(async (request: BoardRequest, carte?: PreparationDebat) => {
     if (running.current) return;
     if (request.question.trim().length < 10) {
       setRun((current) => ({
@@ -124,6 +193,7 @@ export function usePrototypeBoardData(enabled = true) {
       }));
       return;
     }
+    if (carte) return demarrerDebat(request, carte);
     if ((request.mode || 'cloud') === 'cloud' && !hasCloudConsent('llm', 'board')) {
       setRun((current) => ({
         ...current,
@@ -276,7 +346,7 @@ export function usePrototypeBoardData(enabled = true) {
       if (abortController.current === controller) abortController.current = null;
       running.current = false;
     }
-  }, [refresh]);
+  }, [demarrerDebat, refresh]);
 
   const cancelDeliberation = useCallback(() => {
     // Chemin canonique d'abord (le backend arrête réellement le travail),

@@ -289,3 +289,54 @@ export async function exporterDebat(id: string): Promise<DataExportResult> {
   }
   return 'browser_download_started';
 }
+
+const cheminDebat = (id: string) => `/api/board/debats/${encodeURIComponent(id)}`;
+
+export function preparerDebat(demande: BoardRequest) {
+  return request<PreparationDebat>('/api/board/debats/preparer', {
+    method: 'POST', body: JSON.stringify(demande),
+  });
+}
+
+export function lancerDebat(demande: BoardRequest, { empreinte, categories }: PreparationDebat) {
+  return request<{ debat_id: string }>('/api/board/debats', {
+    method: 'POST', body: JSON.stringify({ demande, empreinte, categories }),
+  });
+}
+
+export function intervenirDebat(id: string, texte: string) {
+  return request<EvenementDebat>(`${cheminDebat(id)}/interventions`, {
+    method: 'POST', body: JSON.stringify({ texte }),
+  });
+}
+
+export function arreterDebat(id: string) {
+  return request<{ debat_id: string }>(`${cheminDebat(id)}/arret`, { method: 'POST' });
+}
+
+/** Une ligne de données par événement. Une trame incomplète sera relue à la reprise. */
+export async function* fluxDebat(id: string, apres: number, signal: AbortSignal): AsyncGenerator<EvenementDebat> {
+  const reponse = await apiFetch(`${API_BASE}${cheminDebat(id)}/flux?apres=${apres}`, { signal, timeoutMs: null });
+  if (!reponse.ok) {
+    const erreur = await reponse.json().catch(() => null);
+    throw new ApiError(reponse.status, reponse.statusText, erreur?.detail || 'Impossible de relire ce débat.');
+  }
+  if (!reponse.body) throw new Error('Le fil du débat est indisponible.');
+  const lecteur = reponse.body.getReader();
+  const decodeur = new TextDecoder('utf-8', { fatal: true });
+  let reste = '';
+  try {
+    while (!signal.aborted) {
+      const { done, value } = await lecteur.read();
+      if (done) return;
+      const lignes = (reste + decodeur.decode(value, { stream: true })).split('\n');
+      reste = lignes.pop() ?? '';
+      for (const ligne of lignes) {
+        if (ligne.startsWith('data:')) yield JSON.parse(ligne.slice(5)) as EvenementDebat;
+      }
+    }
+  } finally {
+    await lecteur.cancel().catch(() => {});
+    lecteur.releaseLock();
+  }
+}
