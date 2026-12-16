@@ -141,11 +141,19 @@ class SkillsRegistry:
                 or self._extract_title_from_content(llm_content)
                 or self._extract_title(request.prompt)
             )
+            metadata = request.context
+            if skill_id == "xlsx-pro" and "_graphiques_demandes" not in metadata:
+                # 0.92 (défauts du 14/12) : la génération lancée depuis la
+                # demande elle-même (prompt = message de l'utilisateur) n'a
+                # pas l'indication posée par la carte ; on la lit ici.
+                from app.services.skills.graphiques_classeur import graphiques_demandes
+
+                metadata = {**metadata, "_graphiques_demandes": graphiques_demandes(request.prompt)}
             params = SkillParams(
                 title=title,
                 content=llm_content,
                 template=request.template,
-                metadata=request.context,
+                metadata=metadata,
             )
 
             # Exécuter le skill
@@ -168,6 +176,7 @@ class SkillsRegistry:
                 download_url=download_url,
                 preview=llm_content[:500] + "..." if len(llm_content) > 500 else llm_content,
                 gabarit_standard=result.gabarit_standard,
+                avertissement=result.avertissement,
             )
 
         except Exception as e:

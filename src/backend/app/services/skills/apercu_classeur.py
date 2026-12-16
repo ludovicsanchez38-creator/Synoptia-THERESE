@@ -36,9 +36,12 @@ class FeuilleApercu(TypedDict):
     lignes: list[list[str]]
 
 
-class GrilleApercu(TypedDict):
+class GrilleApercu(TypedDict, total=False):
     feuilles: list[FeuilleApercu]
     tronque: bool
+    # 0.92 (défauts du 14/12, point 4) : ce que le fichier aura vraiment,
+    # graphiques et formules sur du vide, dit avant l'accord.
+    constats: list[str]
 
 
 def _nombre_a_la_francaise(valeur: float, decimales: int, groupes: bool) -> str:
@@ -113,6 +116,23 @@ def _lire_cellules(wb: Any) -> tuple[str, GrilleApercu]:
     return "\n\n".join(blocs), {"feuilles": feuilles, "tronque": tronque}
 
 
+def _constats_du_classeur(wb: Any, constats_graphiques: list[str], graphiques_demandes: bool) -> list[str]:
+    """Les mêmes constats que le reçu : graphiques posés ou absents, calculs sur du vide."""
+    from app.services.skills.bilan_classeur import bilan_du_classeur, phrase_du_vide
+
+    bilan = bilan_du_classeur(wb)
+    constats: list[str] = []
+    n = len(bilan.graphiques)
+    if n:
+        constats.append(f"{n} graphique{'s' if n > 1 else ''} : " + ", ".join(bilan.graphiques) + ".")
+    elif graphiques_demandes or constats_graphiques:
+        constats.append("Aucun graphique dans ce classeur.")
+    constats.extend(c[0].upper() + c[1:] + "." for c in constats_graphiques)
+    if vide := phrase_du_vide(bilan):
+        constats.append(vide[0].upper() + vide[1:] + ".")
+    return constats
+
+
 def _merite_un_apercu(wb: Any) -> bool:
     """Une formule ou un pourcentage : là seulement le fichier peut différer
     de ce que le modèle a écrit. Sinon la carte garde son contenu actuel."""
@@ -158,6 +178,7 @@ def _construire_apercu(
     montants_ht_facturation: dict[str, int | float] | None = None,
     taux_tva_facturation: str | None = None, formules_facturation: bool = False,
     filtres_colonnes: bool = False, reglement_inconnu: bool = False,
+    graphiques_demandes: bool = False,
 ) -> tuple[tuple[str, GrilleApercu] | None, tuple[str, ...]]:
     try:
         from app.services.skills.base import SkillParams
@@ -187,14 +208,23 @@ def _construire_apercu(
                 "_taux_tva_facturation": taux_tva_facturation,
                 "_formules_facturation": formules_facturation,
                 "_reglement_inconnu": reglement_inconnu,
+                "_graphiques_demandes": graphiques_demandes,
             },
         ))
         try:
             filtres = _plages_filtrees(wb) if filtres_colonnes else ()
-            if not (dates_facturation or montants_ht_facturation) and not _merite_un_apercu(wb):
+            from app.services.skills.xlsx_generator import constats_graphiques_du_classeur
+
+            constats = _constats_du_classeur(wb, constats_graphiques_du_classeur(wb), graphiques_demandes)
+            if not (dates_facturation or montants_ht_facturation or constats) and not _merite_un_apercu(wb):
                 return None, filtres
-            apercu = _lire_cellules(wb)
-            return (apercu if apercu[0] else None), filtres
+            texte, grille = _lire_cellules(wb)
+            if not texte:
+                return None, filtres
+            if constats:
+                texte += "\n\n" + "\n".join(constats)
+                grille["constats"] = constats
+            return (texte, grille), filtres
         finally:
             wb.close()
     except Exception:  # noqa: BLE001 - jamais de carte cassée : l'aperçu actuel reste
@@ -331,8 +361,15 @@ def poser_apercu_du_classeur(
     arguments.pop("_taux_tva_facturation", None)
     arguments.pop("_formules_facturation", None)
     arguments.pop("_reglement_inconnu", None)
+    arguments.pop("_graphiques_demandes", None)
     if str(arguments.get("format") or "").lower() != "xlsx":
         return ()
+    from app.services.skills.graphiques_classeur import graphiques_demandes
+
+    # 0.92 (défauts du 14/12, point 7) : « un Excel avec des graphiques »
+    # pose un vrai graphique, ou le reçu dit pourquoi il manque.
+    if graphiques_demandes(demande):
+        arguments["_graphiques_demandes"] = True
     from app.services.skills.xlsx_generator import faits_de_facturation_demandes
 
     if isinstance(arguments.get("content"), str):
@@ -364,6 +401,7 @@ def poser_apercu_du_classeur(
         taux_tva_facturation=taux,
         formules_facturation=arguments.get("_formules_facturation") is True,
         reglement_inconnu=arguments.get("_reglement_inconnu") is True,
+        graphiques_demandes=arguments.get("_graphiques_demandes") is True,
     )
     if apercu:
         arguments[CLE_APERCU], arguments[CLE_GRILLE] = apercu

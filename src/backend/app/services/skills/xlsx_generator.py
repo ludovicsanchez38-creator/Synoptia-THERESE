@@ -16,6 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
+from app.services.skills.bilan_classeur import (
+    attendu_du_code,
+    bilan_du_fichier,
+    phrase_du_vide,
+    phrases_de_ce_qui_manque,
+)
 from app.services.skills.code_executor import (
     CodeGenSkill,
     LivrableInexploitable,
@@ -40,6 +46,7 @@ from app.services.skills.formules_tableur import (
     valeurs_des_formules,
     verifier_classeur,
 )
+from app.services.skills.graphiques_classeur import extraire_consignes, poser_graphiques
 from app.services.skills.markdown_table import cellules_markdown
 from app.services.skills.taux_en_fraction import format_du_taux, fractions_des_taux
 from openpyxl import Workbook
@@ -165,6 +172,7 @@ Utilise le format tableau Markdown standard :
 - Les nombres doivent être écrits sans formatage (ex: 1500, pas 1 500 €)
 - Tu peux créer plusieurs tableaux (= plusieurs onglets)
 - Ajoute un tableau de résumé si pertinent
+- Pour un graphique, ajoute sous le tableau une ligne « Graphique : courbe ; X = Date ; Y = Cours » (courbe, barres ou secteurs ; X et Y sont des titres de colonnes)
 - Une formule s'écrit en anglais avec des virgules : =SUM(B2:B5), =IF(C2>0,B2/C2,0), jamais =SOMME(B2;B5)
 - Dans une formule, la ligne d'en-tête du tableau est la ligne 1 et la première ligne de données la ligne 2 ; une ligne vide entre deux tableaux d'un même onglet compte aussi pour une ligne
 
@@ -185,7 +193,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         Returns:
             Résultat avec chemin vers le fichier généré
         """
-        wb = self.construire_classeur(params)
+        wb, constats = self.construire_classeur_et_constats(params)
         wb.save(str(output_path))
 
         # Calculer la taille
@@ -200,15 +208,52 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             file_size=file_size,
             mime_type=self.get_mime_type(),
             format=self.output_format,
+            constats_graphiques=constats,
         )
+
+    def avertissement_du_livrable(
+        self, chemin: Path, params: SkillParams, *, code: str | None, constats: list[str]
+    ) -> str | None:
+        """0.92 (défauts du 14/12, points 7 et 3) : le reçu dit ce qui manque.
+
+        Le classeur rendu sans graphique alors que la demande en voulait, les
+        onglets ou formules que le code prévoyait et que le repli n'a pas pu
+        reproduire, les formules qui ne lisent que des cellules vides.
+        """
+        bilan = bilan_du_fichier(chemin)
+        attendu = attendu_du_code(code)
+        _, consignes = extraire_consignes(params.content)
+        if params.metadata.get("_graphiques_demandes") is True or consignes:
+            attendu.graphiques = max(attendu.graphiques, 1)
+        manques = phrases_de_ce_qui_manque(bilan, attendu)
+        if constats:
+            raisons = " ; ".join(constats)
+            if not bilan.graphiques:
+                manques = [m for m in manques if "graphique" not in m]
+                manques.insert(0, f"aucun graphique ({raisons})")
+            else:
+                manques.append(raisons)
+        morceaux: list[str] = []
+        if code:
+            morceaux.append(
+                "Le code prévu pour ce classeur n'a pas pu s'exécuter : THÉRÈSE l'a "
+                "reconstruit à partir des tableaux, avec la mise en page standard."
+            )
+        if manques:
+            morceaux.append("Ce qui manque : " + " ; ".join(manques) + ".")
+        if vide := phrase_du_vide(bilan):
+            morceaux.append(vide[0].upper() + vide[1:] + ".")
+        return " ".join(morceaux) or None
 
     def construire_classeur(self, params: SkillParams) -> Workbook:
         """Le classeur du repli, construit en mémoire, prêt à enregistrer.
 
         0.90.2 (Nadia, défaut 4) : l'aperçu de la carte lit ce même classeur,
         construit par ce même code, pour montrer ce qui sera écrit.
+        0.92 : graphiques compris (voir `construire_classeur_et_constats`).
         """
-        tables = self._parse_markdown_tables(params.content)
+        contenu, consignes = extraire_consignes(params.content)
+        tables = self._parse_markdown_tables(contenu)
         if not tables:
             # Revue 30/08 : sans tableau compris, le repli inventait les
             # colonnes A/B/C et livrait un classeur vide. Échec franc.
@@ -259,6 +304,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         _reprendre_montants_ht_de_facturation(wb, poses, params.metadata)
         self._nommer_l_onglet_des_donnees(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
+        _totaux_lus_dans_un_autre_onglet(wb, poses)
         self._somme_de_bloc_decalee(wb, poses)
         self._formules_par_ligne(wb, poses)
         self._formule_isolee_qui_lit_une_autre_ligne(wb, poses)
@@ -274,9 +320,25 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
             self._auto_fit_columns(ws)
+        constats = poser_graphiques(
+            wb, _tableaux_du_repli(poses), consignes,
+            demandes=params.metadata.get("_graphiques_demandes") is True,
+        )
         # Sans valeur en cache, demander au tableur de tout recalculer.
         wb.calculation.fullCalcOnLoad = True
+        setattr(wb, _CONSTATS_GRAPHIQUES, constats)
         return wb
+
+    def construire_classeur_et_constats(self, params: SkillParams) -> tuple[Workbook, list[str]]:
+        """Le classeur, et les graphiques qui n'ont pas pu être posés (raison en clair).
+
+        0.92 (défauts du 14/12, point 7) : les lignes « Graphique : … » du
+        modèle, ou la demande d'un graphique, posent de vrais graphiques sur
+        les cellules remplies (`graphiques_classeur`). L'aperçu de la carte
+        passe par `construire_classeur` et lit les constats sur le classeur.
+        """
+        wb = self.construire_classeur(params)
+        return wb, constats_graphiques_du_classeur(wb)
 
     @staticmethod
     def _sections_du_meme_onglet(tables: list[dict[str, Any]]) -> None:
@@ -1392,6 +1454,15 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             ws.column_dimensions[column_letter].width = adjusted_width
 
 
+# Attribut posé sur le classeur construit : les graphiques non posés et leur raison.
+_CONSTATS_GRAPHIQUES = "_therese_constats_graphiques"
+
+
+def constats_graphiques_du_classeur(wb: Any) -> list[str]:
+    constats = getattr(wb, _CONSTATS_GRAPHIQUES, None)
+    return list(constats) if isinstance(constats, list) else []
+
+
 @dataclass
 class _Pose:
     """Une ligne posée par le repli : feuille, numéro, genre, tableau."""
@@ -2367,6 +2438,115 @@ def _est_nombre(valeur: Any) -> bool:
 
 def _est_date(valeur: Any) -> bool:
     return isinstance(valeur, (datetime.datetime, datetime.date))
+
+
+def _colonnes_d_un_tableau(ws: Any, lignes: list[int]) -> dict[int, list[Any]]:
+    """Valeurs de chaque colonne sur les lignes de données, sans ligne de total."""
+    gardees = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
+    return {
+        colonne: [ws.cell(row=ligne, column=colonne).value for ligne in gardees]
+        for colonne in range(1, ws.max_column + 1)
+    } if gardees else {}
+
+
+def _plage_d_onglet(feuille: str, colonne: int, lignes: list[int]) -> str:
+    nom = feuille.replace("'", "''")
+    lettre = get_column_letter(colonne)
+    return f"'{nom}'!${lettre}${lignes[0]}:${lettre}${lignes[-1]}"
+
+
+def _totaux_lus_dans_un_autre_onglet(wb: Any, poses: list[_Pose]) -> None:
+    """Un total chiffré d'une synthèse qui reprend un autre onglet devient formule.
+
+    Campagne du 08/12 (Camille, Bruno ; relevé dans la synthèse : « totaux
+    d'un second onglet encore figés ») et vérifié sur la candidate 0.92 :
+    l'onglet « Synthèse » recopiait 165, 340, 62 et 505 alors que l'onglet des
+    dépenses portait les montants. Le tableur ne les recalculait pas quand
+    une dépense changeait. Deux cas, seulement quand c'est certain :
+    - la ligne d'un libellé « Total… » ou « Somme… » égale à la somme d'une
+      seule colonne de nombres d'un tableau d'un autre onglet : =SUM(…) ;
+    - une colonne dont chaque ligne vaut la somme, dans un tableau d'un autre
+      onglet, des montants dont la catégorie est le libellé de la ligne (au
+      moins deux lignes, une seule colonne candidate) : =SUMIF(…).
+    Un chiffre qui ne correspond pas, ou à plusieurs colonnes, reste le
+    chiffre du modèle.
+    """
+    tableaux = [
+        (feuille, [ligne for ligne in lignes if not _ligne_de_total(wb[feuille], ligne)])
+        for feuille, entete, lignes in _tableaux_du_repli(poses) if entete is not None
+    ]
+    tableaux = [(feuille, lignes) for feuille, lignes in tableaux if len(lignes) >= 2]
+
+    def nombre(valeur: Any) -> bool:
+        return isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+
+    sources: list[tuple[str, list[int], dict[int, list[Any]]]] = [
+        (feuille, lignes, _colonnes_d_un_tableau(wb[feuille], lignes)) for feuille, lignes in tableaux
+    ]
+    for feuille, _entete, lignes in _tableaux_du_repli(poses):
+        ws = wb[feuille]
+        autres = [source for source in sources if source[0] != feuille]
+        if not autres:
+            continue
+        categories = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
+        for colonne in range(2, ws.max_column + 1):
+            # Les catégories : chaque ligne vaut un SUMIF de l'autre onglet.
+            valeurs = [ws.cell(row=ligne, column=colonne).value for ligne in categories]
+            libelles = [ws.cell(row=ligne, column=1).value for ligne in categories]
+            if (
+                len(categories) >= 2 and all(nombre(v) for v in valeurs)
+                and all(isinstance(t, str) and t.strip() for t in libelles)
+            ):
+                candidats: list[tuple[str, list[int], int, int]] = []
+                for source, lignes_source, colonnes in autres:
+                    for cle, textes in colonnes.items():
+                        if not all(isinstance(t, str) for t in textes):
+                            continue
+                        presentes = {" ".join(t.casefold().split()) for t in textes}
+                        if not all(" ".join(str(t).casefold().split()) in presentes for t in libelles):
+                            continue
+                        for montant, chiffres in colonnes.items():
+                            if montant == cle or not all(nombre(v) for v in chiffres):
+                                continue
+                            if all(
+                                abs(sum(
+                                    v for t, v in zip(textes, chiffres, strict=True)
+                                    if " ".join(t.casefold().split()) == " ".join(str(lib).casefold().split())
+                                ) - valeur) <= 0.005
+                                for lib, valeur in zip(libelles, valeurs, strict=True)
+                            ):
+                                candidats.append((source, lignes_source, cle, montant))
+                if len(candidats) == 1:
+                    source, lignes_source, cle, montant = candidats[0]
+                    for ligne in categories:
+                        ws.cell(row=ligne, column=colonne).value = (
+                            f"=SUMIF({_plage_d_onglet(source, cle, lignes_source)},A{ligne},"
+                            f"{_plage_d_onglet(source, montant, lignes_source)})"
+                        )
+                    logger.info(
+                        "[xlsx-pro] repli : %d total(aux) de « %s » lisent l'onglet « %s »",
+                        len(categories), feuille, source,
+                    )
+            # Le total général : la somme d'une colonne de l'autre onglet.
+            for ligne in lignes:
+                libelle = ws.cell(row=ligne, column=1).value
+                cellule = ws.cell(row=ligne, column=colonne)
+                if not (
+                    isinstance(libelle, str)
+                    and re.match(r"^\s*(?:total|somme|montant total)\b", libelle, re.IGNORECASE)
+                    and nombre(cellule.value)
+                ):
+                    continue
+                trouves = [
+                    (source, lignes_source, numero)
+                    for source, lignes_source, colonnes in autres
+                    for numero, chiffres in colonnes.items()
+                    if len(chiffres) >= 2 and all(nombre(v) for v in chiffres)
+                    and abs(sum(chiffres) - cellule.value) <= 0.005
+                ]
+                if len(trouves) == 1:
+                    source, lignes_source, numero = trouves[0]
+                    cellule.value = f"=SUM({_plage_d_onglet(source, numero, lignes_source)})"
 
 
 def _ligne_de_total(ws: Any, ligne: int) -> bool:

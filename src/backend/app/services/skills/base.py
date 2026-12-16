@@ -66,6 +66,12 @@ class SkillResult(BaseModel):
     mime_type: str = Field(..., description="Type MIME du fichier")
     format: FileFormat = Field(..., description="Format du fichier")
     gabarit_standard: bool = False
+    # 0.92 (défauts du 14/12) : ce que le fichier n'a pas et qui était attendu
+    # (graphiques, onglets, formules), ou ses calculs sur des cellules vides,
+    # en mots de l'utilisateur. None : rien à signaler.
+    avertissement: str | None = None
+    # Graphiques demandés que le repli n'a pas pu poser, avec leur raison.
+    constats_graphiques: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     class Config:
@@ -90,6 +96,7 @@ class SkillExecuteResponse(BaseModel):
     preview: str | None = Field(None, description="Aperçu textuel du contenu généré")
     error: str | None = None
     gabarit_standard: bool = False
+    avertissement: str | None = None
 
 
 class BaseSkill(ABC):
