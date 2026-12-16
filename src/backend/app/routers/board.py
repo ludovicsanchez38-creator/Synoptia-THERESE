@@ -226,6 +226,12 @@ async def suivre_debat(identifiant: str, apres: int = Query(default=0, ge=0),
     sauvegarde = [] if actif else lire_fil((await _lire_debat(identifiant)).fil_debat)
     if not actif and not sauvegarde:
         raise HTTPException(409, "Le fil de ce débat est illisible.")
+    if not actif and sauvegarde[-1]["type"] != "fin":
+        raise HTTPException(
+            409,
+            "La fin du débat n’a pas pu être enregistrée. Relance THÉRÈSE pour retrouver "
+            "les échanges enregistrés dans l’historique.",
+        )
 
     async def evenements() -> AsyncIterator[Evenement]:
         if actif is not None:

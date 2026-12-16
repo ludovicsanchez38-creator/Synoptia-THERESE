@@ -10,6 +10,7 @@ from app.models.database import get_session_context
 from app.models.entities import BoardDecisionDB
 from app.services.consentements import clore_accord_debat
 from pydantic import Field
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlmodel import col, select
 
 from ...models.board import (
@@ -102,6 +103,7 @@ class Fil:
         self.id = identifiant
         self.evenements = [ouverture]
         self._changement = asyncio.Condition()
+        self._diffusion_interrompue = False
 
     @classmethod
     async def ouvrir(cls, identifiant: str, demande: BoardRequest, carte: dict[str, Any]) -> "Fil":
@@ -128,7 +130,25 @@ class Fil:
 
     @property
     def ferme(self) -> bool:
-        return bool(self.evenements[-1]["type"] == "fin")
+        return self._diffusion_interrompue or bool(self.evenements[-1]["type"] == "fin")
+
+    async def clore(self, raison: str, motif_plafond: str | None = None) -> bool:
+        """Réessayer uniquement la clôture, sans rappeler les modèles."""
+        for _ in range(2):
+            try:
+                await self.ajouter("fin", raison=raison, motif_plafond=motif_plafond)
+                return True
+            except OperationalError:
+                # La transaction a échoué. Le numéro en mémoire n’a pas avancé.
+                continue
+            except (SQLAlchemyError, OSError, ValueError):
+                break
+        # Aucun abonné ne doit attendre un événement qui ne viendra plus.
+        # Le redémarrage clora le fil conservé en base, sans fin inventée ici.
+        async with self._changement:
+            self._diffusion_interrompue = True
+            self._changement.notify_all()
+        return False
 
     async def ajouter(
         self,
