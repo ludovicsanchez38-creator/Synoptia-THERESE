@@ -981,3 +981,19 @@ def test_plafond_du_debat_atteint_sur_un_appel_en_panne(
     assert fil[-1]["raison"] == "plafond"
     assert "dépense du débat" in fil[-2]["texte"]
     assert client.get("/api/board/decisions").json()[0]["recommendation"] == fil[-2]["texte"]
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+def test_ouverture_au_dernier_centime_arrete_avant_la_recherche(client, banc, champ):
+    from dataclasses import replace
+
+    double, web, compteur = banc
+    compteur.set_limits(token_tracker.TokenLimits(**{champ: 0.01}))
+    double._repondre = lambda r: replace(repondre(r), entree=1000, sortie=800)
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert len(double.appels) == 1
+    assert [e["total_usd"] for e in fil if e["type"] == "cout"] == [0.01]
+    assert fil[-1]["raison"] == "plafond" and token_tracker.CHEMIN_DES_LIMITES in fil[-2]["texte"]
+    web.assert_not_awaited()
+    assert not any(e["type"] == "reflexion" and e["agent"] != "therese" for e in fil)

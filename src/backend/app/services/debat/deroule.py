@@ -12,7 +12,7 @@ from app.services import board, web_search
 from app.services.consentements import verifier_accord_debat
 
 from . import regles
-from .appels import RESERVE_SYNTHESE, Appels, Reponse, TourManque
+from .appels import RESERVE_SYNTHESE, Appels, Plafond, Reponse, TourManque
 from .carte import Table
 from .fil import ETAPES, Fil
 
@@ -158,6 +158,9 @@ class Debat:
         try:
             # Le dirigeant peut retirer son accord pendant l’ouverture.
             verifier_accord_debat(self.fil.id)
+            # L’ouverture a pu épuiser le budget du jour ou du mois.
+            # La recherche elle-même ne consomme aucun jeton de modèle.
+            board.verifier_plafonds_board(self.table.services["therese"], "")
             async with asyncio.timeout(min(20, self.appels.reste())):
                 resultat = await self.appels.board._web_search.search(
                     self.table.demande.question, max_results=5
@@ -175,6 +178,8 @@ class Debat:
                 await self.animer("Je partage les résultats web avec la table.", sources=sources)
             else:
                 await self.animer("La recherche web n’a donné aucun résultat.")
+        except board.PlafondBoardAtteint as refus:
+            raise Plafond(str(refus)) from refus
         except web_search.RechercheWebRefusee:
             await self.animer("La recherche web est coupée.")
         except (TimeoutError, OSError):
