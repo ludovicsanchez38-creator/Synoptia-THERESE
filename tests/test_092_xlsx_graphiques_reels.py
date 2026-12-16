@@ -146,3 +146,19 @@ def test_la_consigne_se_lit_en_gras_et_numerotee():
     contenu, consignes = extraire_consignes("| A | B |\n|---|---|\n| 1 | 2 |\n\n**Graphique 1 :** secteurs ; Y = B\n")
     assert "Graphique" not in contenu
     assert consignes[0].genre == "secteurs" and consignes[0].y == ["B"]
+
+
+@pytest.mark.asyncio
+async def test_un_tiret_a_la_place_d_une_valeur_fait_un_trou_pas_un_zero(tmp_path):
+    """Essai réel du 16/12 (Qwen 3.8) : « — » sur les premières lignes de la
+    moyenne mobile était tracé comme 0 par le tableur, la courbe tombait."""
+    contenu = serie_de_cours(20).replace("|  |\n", "| — |\n")
+    assert "| — |" in contenu
+    contenu += "\n\nGraphique : courbe ; X = Date ; Y = Moyenne mobile\n"
+    chemin = await _creer(tmp_path, contenu)
+    wb = load_workbook(chemin)
+    ws = wb.active
+    assert len(ws._charts) == 1  # type: ignore[union-attr]
+    entete = next(c.row for c in ws["A"] if c.value == "Date")  # type: ignore[index]
+    debut = [ws.cell(row=entete + i, column=3).value for i in range(1, 5)]  # type: ignore[union-attr]
+    assert debut == [None, None, None, None]

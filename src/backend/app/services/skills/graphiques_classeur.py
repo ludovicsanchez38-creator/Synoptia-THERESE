@@ -191,6 +191,20 @@ def _choisir(tableaux: list[_Tableau], consigne: ConsigneGraphique) -> _Tableau 
     return max(candidats, key=lambda t: len(t.lignes), default=None)
 
 
+# Ce qu'un modèle écrit à la place d'une valeur absente.
+_TENANTS_LIEU = {"—", "–", "-", "−", "…", "...", "n/a", "n/d", "na", "nd", "s.o.", "/"}
+
+
+def _valeur_tracable(tableau: _Tableau, lecteur: LecteurDuVide, ligne: int, colonne: int) -> bool:
+    """Un nombre, ou une formule qui lit au moins une donnée."""
+    valeur = tableau.feuille.cell(row=ligne, column=colonne).value
+    if _nombre(valeur):
+        return True
+    if _formule(valeur):
+        return lecteur.cellule_vide(tableau.feuille.title, ligne, colonne) is False
+    return False
+
+
 def _colonne_de_nombres(tableau: _Tableau, colonne: int) -> bool:
     valeurs = [tableau.feuille.cell(row=ligne, column=colonne).value for ligne in tableau.lignes]
     return sum(1 for v in valeurs if _nombre(v) or _formule(v)) >= 2
@@ -250,7 +264,7 @@ def poser_graphiques(
         for colonne in ys:
             remplies = sum(
                 1 for ligne in tableau.lignes
-                if lecteur.cellule_vide(tableau.feuille.title, ligne, colonne) is False
+                if _valeur_tracable(tableau, lecteur, ligne, colonne)
             )
             if remplies >= 2 and remplies * 2 >= total:
                 gardees.append(colonne)
@@ -275,6 +289,14 @@ def poser_graphiques(
             graphique = LineChart()
         debut, fin = tableau.lignes[0], tableau.lignes[-1]
         ws = tableau.feuille
+        for colonne in gardees:
+            # Essai réel du 16/12 (Qwen) : « — » sur les quatre premières lignes
+            # d'une moyenne mobile était tracé comme 0 ; une cellule vide fait
+            # un trou dans la courbe, pas une chute.
+            for ligne in tableau.lignes:
+                cellule = ws.cell(row=ligne, column=colonne)
+                if isinstance(cellule.value, str) and cellule.value.strip().casefold() in _TENANTS_LIEU:
+                    cellule.value = None
         for colonne in gardees:
             graphique.add_data(
                 Reference(ws, min_col=colonne, min_row=tableau.entete, max_row=fin),
