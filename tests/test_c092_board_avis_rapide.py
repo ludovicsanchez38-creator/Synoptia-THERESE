@@ -242,3 +242,170 @@ async def test_plafonds_illisibles_pas_de_depart_avec_les_defauts(client, prepar
     assert suite[-1]["type"] == "error" and CHEMIN_DES_LIMITES in suite[-1]["content"]
     assert compteur.get_limits() == limites
     assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("place", ["principal", "conseiller"])
+async def test_chatgpt_reste_au_chat_meme_avec_une_autre_cle(client, preparer, monkeypatch, local, place):
+    """R7. Même des modèles Ollama tous précisés ne valent pas changement de service."""
+    from types import SimpleNamespace
+
+    double = await preparer(AVIS, SYNTHESE)
+    options = {}
+    if local:
+        options.update(mode="sovereign", ollama_models={"analyst": "local:8b", "synthesis": "local:8b"})
+    if place == "principal":
+        config = SimpleNamespace(provider=SimpleNamespace(value="chatgpt"), model="essai")
+        monkeypatch.setattr(board, "get_llm_service", lambda: SimpleNamespace(config=config))
+        options["fournisseurs"] = {"analyst": "mistral"}
+    else:
+        options["fournisseurs"] = {"analyst": "chatgpt"}
+    fil = await _lancer(client, **options)
+    assert not double.journal
+    assert not board.BoardService._search_web_for_context.called
+    assert not board.modeles_du_board.called
+    assert [e["type"] for e in fil] == ["task", "error"]
+    assert fil[-1]["content"] == (
+        "L’abonnement ChatGPT est réservé au chat, choisis un service avec clé "
+        "ou Ollama comme service principal pour utiliser le Board."
+    )
+    assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize(("champ", "motif"), [
+    ("daily_budget_usd", "Plafond du jour atteint"),
+    ("monthly_budget_eur", "Budget mensuel atteint"),
+])
+async def test_cumul_illisible_au_redemarrage_ne_vaut_pas_zero(
+    client, preparer, monkeypatch, tmp_path, champ, motif,
+):
+    """Le profil reste lisible. C'est la dépense déjà engagée qui manque."""
+    from pathlib import Path
+
+    double = await preparer(AVIS, SYNTHESE)
+    limites = TokenLimits(**{champ: 0.01})
+    assert (await client.post("/api/escalation/limits", json=limites.to_dict())).status_code == 200
+    fichier = tmp_path / "usage.json"
+    monkeypatch.setattr(TokenTracker, "_fichier_usage", staticmethod(lambda: fichier))
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    TokenTracker().record_usage("fil", MODELE, "mistral", 5_000, 0)
+    avant = fichier.read_bytes()
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    lire = Path.read_text
+
+    def incident(chemin, *args, **kwargs):
+        if chemin == fichier:
+            raise OSError("incident de lecture simulé")
+        return lire(chemin, *args, **kwargs)
+
+    with monkeypatch.context() as panne:
+        panne.setattr(Path, "read_text", incident)
+        compteur = TokenTracker()
+        monkeypatch.setattr(token_tracker, "_token_tracker", compteur)
+        fil = await _lancer(client)
+        assert not double.journal
+        assert not board.BoardService._search_web_for_context.called
+        assert fil[-1]["type"] == "error" and "dépenses" in fil[-1]["content"]
+        assert "Réessaie" in fil[-1]["content"] and "simulé" not in fil[-1]["content"]
+        assert fichier.read_bytes() == avant
+    suite = await _lancer(client)
+    assert not double.journal
+    assert motif in suite[-1]["content"] and CHEMIN_DES_LIMITES in suite[-1]["content"]
+    assert compteur.get_daily_usage()["cost_eur"] == pytest.approx(0.01)
+    assert compteur.get_monthly_usage()["cost_eur"] == pytest.approx(0.01)
+    assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("incident", ["champ", "montant"])
+async def test_local_pendant_la_panne_puis_reprise_sans_perte_ni_double_compte(
+    client, preparer, monkeypatch, tmp_path, incident,
+):
+    """Le dernier champ illisible ne doit pas faire compter le jour deux fois."""
+    fichier = tmp_path / "usage.json"
+    monkeypatch.setattr(TokenTracker, "_fichier_usage", staticmethod(lambda: fichier))
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    TokenTracker().record_usage("fil", MODELE, "mistral", 5_000, 0)
+    avant = fichier.read_text(encoding="utf-8")
+    illisible = json.loads(avant)
+    illisible["month_cost"] = "incomplet" if incident == "champ" else "NaN"
+    panne = json.dumps(illisible)
+    fichier.write_text(panne, encoding="utf-8")
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    compteur = TokenTracker()
+    monkeypatch.setattr(token_tracker, "_token_tracker", compteur)
+    double = await preparer(AVIS, SYNTHESE, local=True)
+    fil = await _lancer(client, mode="sovereign")
+    assert fil[-1]["type"] == "done" and len(double.appels) == 2
+    assert fichier.read_text(encoding="utf-8") == panne
+    assert not compteur.check_limits(1, board=True)["allowed"]
+    fichier.write_text(avant, encoding="utf-8")
+    assert compteur.check_limits(1, board=True)["allowed"]
+    assert compteur.check_limits(1, board=True)["allowed"]
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    for suivi in (compteur, TokenTracker()):
+        for cumul in (suivi.get_daily_usage(), suivi.get_monthly_usage()):
+            assert cumul["cost_eur"] == pytest.approx(0.01)
+            assert cumul["input_tokens"] == 5_000 + AVIS.entree + SYNTHESE.entree
+            assert cumul["output_tokens"] == AVIS.sortie + SYNTHESE.sortie
+
+
+@pytest.mark.parametrize("etape", ["avis", "synthese"])
+@pytest.mark.parametrize("service", ["cloud", "hors_grille", "local"])
+async def test_coupure_apres_les_premiers_mots_comptee_sans_decision_partielle(
+    client, preparer, traceur, monkeypatch, etape, service,
+):
+    """Le dernier bloc avec les jetons manque. Garder au moins le texte reçu pour l’estimation."""
+    import httpx
+    from app.services.circuit_breaker import CircuitBreakerManager
+
+    # Les pannes de deux scénarios distincts ne doivent pas ouvrir le circuit du suivant.
+    monkeypatch.setattr(CircuitBreakerManager, "_instance", None)
+    local = service == "local"
+    modele = HORS_GRILLE if service == "hors_grille" else MODELE
+    double = await preparer(AVIS, SYNTHESE, local=local, synthese=modele)
+    numero = 1 if etape == "avis" else 2
+    lire = httpx.Response.aiter_lines
+    coupure = []
+
+    async def interrompre(reponse):
+        async for ligne in lire(reponse):
+            yield ligne
+            if len(double.appels) == numero and ligne:
+                coupure.append(numero)
+                raise httpx.ReadError("Flux interrompu après le premier morceau")
+
+    monkeypatch.setattr(httpx.Response, "aiter_lines", interrompre)
+    options = {"mode": "sovereign"} if local else {"modeles": {"analyst": modele}}
+    fil = await _lancer(client, **options)
+    assert coupure == [numero] and len(double.appels) == numero
+    assert fil[-1]["type"] == "error"
+    if etape == "avis":
+        assert any(e.get("content") == AVIS.texte for e in fil if e["type"] == "advisor_chunk")
+    assert (await client.get("/api/board/decisions")).json() == []
+    historique = traceur.get_usage_history(conversation_id="board")
+    assert len(historique) == numero
+    dernier = historique[0]
+    assert dernier["input_tokens"] > 0
+    assert dernier["output_tokens"] == len((AVIS if etape == "avis" else SYNTHESE).texte.split()) * 2
+    assert dernier["tarif_connu"] is (service != "hors_grille")
+    if service == "cloud":
+        assert dernier["cost_eur"] > 0
+    else:
+        assert dernier["cost_eur"] == (0 if local else None)
+    for cumul in (traceur.get_daily_usage(), traceur.get_monthly_usage()):
+        assert cumul["cost_eur"] == pytest.approx(sum(h["cost_eur"] or 0 for h in historique))
+        assert cumul["total_tokens"] == sum(h["input_tokens"] + h["output_tokens"] for h in historique)
+
+
+async def test_refus_sans_texte_ni_jetons_ne_cree_pas_de_depense(client, preparer, traceur, monkeypatch):
+    from app.services.circuit_breaker import CircuitBreakerManager
+
+    from tests.doubles_board import PANNE
+
+    monkeypatch.setattr(CircuitBreakerManager, "_instance", None)
+    double = await preparer(PANNE)
+    fil = await _lancer(client)
+    assert len(double.appels) == 1
+    assert fil[-1]["type"] == "error" and "La délibération est incomplète" in fil[-1]["content"]
+    assert not traceur.get_usage_history(conversation_id="board")
+    assert traceur.get_daily_usage()["cost_eur"] == traceur.get_monthly_usage()["cost_eur"] == 0

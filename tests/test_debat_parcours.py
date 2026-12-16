@@ -651,3 +651,333 @@ def test_intervention_en_attente_quand_la_synthese_part(client, banc, monkeypatc
     fil = flux(client, identifiant)
     assert [e for e in fil if e["type"] == "intervention"] == [avant.json()]
     assert fil[-1]["raison"] == "arret"
+
+
+@pytest.mark.parametrize(
+    "demande",
+    [DEMANDE, LOCAL, dict(question=QUESTION, mode="sovereign")],
+    ids=["cloud", "local", "local-sans-modele"],
+)
+@pytest.mark.parametrize("changement", [False, True], ids=["preparation", "confirmation"])
+def test_forfait_principal_ne_bascule_pas_sur_un_autre_service(
+    client, banc, monkeypatch, demande, changement
+):
+    from types import SimpleNamespace
+
+    double, web, _ = banc
+    detecter = Mock(return_value="qwen3:8b")
+    monkeypatch.setattr(llm, "detect_default_ollama_model", detecter)
+    if changement:
+        carte = client.post(URL + "/preparer", json=demande)
+        assert carte.status_code == 200
+        carte = carte.json()
+        detecter.reset_mock()
+    principal = SimpleNamespace(
+        config=SimpleNamespace(provider=SimpleNamespace(value="chatgpt"), model="essai")
+    )
+    monkeypatch.setattr(board, "get_llm_service", lambda: principal)
+    construire = Mock(wraps=llm.get_llm_service_for_provider)
+    monkeypatch.setattr(llm, "get_llm_service_for_provider", construire)
+    if changement:
+        refus = client.post(
+            URL,
+            json=dict(demande=demande, empreinte=carte["empreinte"], categories=carte["categories"]),
+        )
+    else:
+        refus = client.post(URL + "/preparer", json=demande)
+    if changement and refus.status_code == 200:
+        flux(client, refus.json()["debat_id"])
+    assert refus.status_code == 400
+    assert refus.json()["message"] == (
+        "L’abonnement ChatGPT est réservé au chat, choisis un service avec clé ou Ollama "
+        "comme service principal pour utiliser le Board."
+    )
+    construire.assert_not_called()
+    detecter.assert_not_called()
+    web.assert_not_awaited()
+    assert not double.journal and not consentements.historique()
+    assert client.get("/api/board/decisions").json() == []
+
+
+@pytest.mark.parametrize("troisieme", [True, False], ids=["autre-main", "seul-restant"])
+def test_deux_relances_sans_repetition_meme_apres_une_panne(client, banc, troisieme):
+    from tests.doubles_board import MAIN_ILLISIBLE, Reponse
+
+    double, _, _ = banc
+    choix = 0
+
+    def incident(r):
+        nonlocal choix
+        texte = consigne(r)
+        if "Étape du débat : choix" in texte:
+            choix += 1
+            if choix == 2:
+                return Reponse("PAROLE: devil, strategist, analyst")
+        if choix == 1 and not troisieme and "Étape du débat : main" in texte:
+            if "Ta place est devil." not in texte and "Ta place est strategist." not in texte:
+                return MAIN_ILLISIBLE
+        if choix == 2 and "Étape du débat : réponse" in texte and "Ta place est devil." in texte:
+            return PANNE
+        return repondre(r)
+
+    double._repondre = incident
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine" and fil[-2]["tour"] == "synthese"
+    assert "Avocat du Diable (Relance 2)" in fil[-2]["texte"]
+    paroles = [e for e in fil if e["type"] == "parole"]
+    assert [e["agent"] for e in paroles if e["tour"] == "relance-1"] == [
+        "devil", "analyst", "strategist"
+    ]
+    suite = [e for e in paroles if e["tour"] == "relance-2"]
+    assert [e["agent"] for e in suite] == (["analyst", "strategist"] if troisieme else [])
+    assert all(e["repond_a"] != e["agent"] for e in suite)
+    assert [e["agent"] for e in fil if e["type"] == "donne_parole" and e["tour"] == "relance-2"] == [
+        "devil", *(e["agent"] for e in suite)
+    ]
+    assert len(double.appels) == (25 if troisieme else 23)
+
+
+@pytest.mark.parametrize("demande", [LOCAL, DEMANDE], ids=["local", "cloud"])
+def test_nom_ou_cible_seuls_ne_font_pas_une_replique(client, banc, demande):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    echanges = []
+
+    def incomplet(r):
+        texte = consigne(r)
+        if "Étape du débat : avis" in texte and "Ta place est strategist." in texte:
+            return Reponse("Le Stratège : ...")
+        if "Étape du débat : réponse" in texte and "Ta place est strategist." in texte:
+            echanges.append(r)
+            return Reponse("A: analyst")
+        return repondre(r)
+
+    double._repondre = incomplet
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert len(echanges) == 1
+    absences = [e for e in fil if e["type"] == "erreur" and e["agent"] == "strategist"]
+    assert [(e["tour"], e["ecarte"]) for e in absences] == [("table", False), ("relance-1", True)]
+    assert all("n’a rien répondu" in e["message"] for e in absences)
+    assert all(e["agent"] != "strategist" for e in fil if e["type"] == "parole")
+    assert all(
+        "Stratège (" + etape + ")" in fil[-2]["texte"] for etape in ("Tour de table", "Relance 1")
+    )
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert len(detail["opinions"]) == 4
+    assert len(double.appels) == sum(e["type"] == "cout" for e in fil)
+    assert not any(
+        e.get("agent") == "strategist" and e.get("tour") == "relance-2" for e in fil
+    )
+
+
+def test_echec_du_journal_a_la_cloture_ne_garde_ni_flux_ni_accord_ouvert(client, banc, monkeypatch):
+    import threading
+
+    from app.services.traitements import TraitementHandle
+
+    double, _, _ = banc
+    enregistrer = consentements.enregistrer_accord
+    terminer = TraitementHandle.terminer
+    fini = threading.Event()
+
+    def sans_cloture(purpose, provider, granted, *args, **kwargs):
+        if provider == "board-debat" and not granted:
+            raise OSError("Journal temporairement indisponible")
+        return enregistrer(purpose, provider, granted, *args, **kwargs)
+
+    async def signaler_fin(self, *args, **kwargs):
+        await terminer(self, *args, **kwargs)
+        fini.set()
+
+    monkeypatch.setattr(consentements, "enregistrer_accord", sans_cloture)
+    monkeypatch.setattr(TraitementHandle, "terminer", signaler_fin)
+    identifiant, corps = lancer(client)
+    assert fini.wait(5)
+    fil = flux(client, identifiant)
+    assert fil[-1]["type"] == "fin" and fil[-1]["raison"] == "termine"
+    assert "clôture" in fil[-2]["texte"] and "accord" in fil[-2]["texte"]
+    assert "Journal temporairement" not in str(fil)
+    assert len(double.appels) == 25
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    with pytest.raises(consentements.AccordEnvoiRequis):
+        consentements.verifier_accord_debat(identifiant)
+    assert not client.get("/api/consents").json()["grants"]
+    assert client.post(URL, json=corps).status_code == 409
+    assert len(double.appels) == 25
+
+
+@pytest.mark.parametrize("conclusion", ["###", "..."], ids=["titre-vide", "ponctuation"])
+def test_synthese_sans_recommandation_lisible(client, banc, conclusion):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    vide = Reponse(json.dumps({"recommendation": conclusion, "confidence": "high"}))
+    double._repondre = lambda r: vide if "Étape du débat : synthèse" in consigne(r) else repondre(r)
+    identifiant, _ = lancer(client, LOCAL)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine" and fil[-2]["tour"] == "synthese"
+    assert fil[-2]["texte"] == "Je n’ai pas pu produire la synthèse."
+    assert fil[-2]["synthese"]["confidence"] == "low"
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["synthesis"] == fil[-2]["synthese"]
+    assert fil[-2]["texte"] in client.get(f"{URL}/{identifiant}/markdown").text
+    assert len(double.appels) == 11
+
+
+def test_la_table_ne_recoit_pas_de_resultats_web_si_leur_preparation_echoue(
+    client, banc, monkeypatch
+):
+    from app.services.prompt_security import get_prompt_security
+
+    double, web, _ = banc
+    preparer = Mock(side_effect=ValueError("Résultats illisibles"))
+    monkeypatch.setattr(get_prompt_security(), "sanitize_for_context", preparer)
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    web.assert_awaited_once()
+    assert preparer.call_count == 1
+    assert fil[-1]["raison"] == "termine" and len(double.appels) == 25
+    assert not any("Source du samedi" in str(r.messages) for r in double.appels)
+    annonces = [e["texte"] for e in fil if e["type"] == "animation" and "web" in e["texte"]]
+    assert annonces == ["Je n’ai pas pu partager les résultats web avec la table."]
+    assert not client.get("/api/board/decisions/" + identifiant).json()["web_sources"]
+
+
+def test_articles_des_roles_dans_les_annonces_et_le_markdown(client, banc):
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    annonces = [e["texte"] for e in fil if e.get("texte", "").startswith("La parole est ")]
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    titres = [ligne for ligne in export.splitlines() if ", en réponse " in ligne]
+    assert len(titres) == 6 and all(t.endswith("en réponse au Visionnaire") for t in titres)
+    assert annonces == ["La parole est à l'Avocat du Diable, puis à l'Analyste, puis au Stratège."] * 2
+    assert all(annonce in export for annonce in annonces)
+
+
+@pytest.mark.parametrize(
+    "refus",
+    [
+        "THÉRÈSE n’a pas pu lire tes dépenses du jour et du mois. Réessaie dans un instant.",
+        "Impossible de vérifier les plafonds du jour et du mois. Réessaie.",
+        "Plafond du jour atteint. Vérifie tes réglages.",
+    ],
+    ids=["depenses", "reglages", "plafond"],
+)
+def test_motif_exact_du_controle_des_plafonds_jusque_dans_la_decision(
+    client, banc, monkeypatch, refus
+):
+    double, web, compteur = banc
+    monkeypatch.setattr(
+        compteur, "check_limits", Mock(return_value=dict(allowed=False, errors=[refus]))
+    )
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "plafond" and fil[-2]["texte"] == refus
+    assert not double.journal
+    web.assert_not_awaited()
+    resume = client.get("/api/board/decisions").json()[0]
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert resume["raison"] == detail["raison"] == "plafond"
+    assert resume["recommendation"] == detail["synthesis"]["recommendation"] == refus
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert refus in export
+    assert "## Débat arrêté par le contrôle des plafonds" in export
+    assert "Débat plafond atteint" not in export
+    assert "Aucun coût enregistré" in export and "0 $" not in export
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+def test_arret_avant_le_prochain_envoi_meme_si_le_suivi_attend(client, banc, monkeypatch, demande):
+    import asyncio
+    import threading
+
+    from app.services import traitements
+    from app.services.debat import pilotage
+    from app.services.debat.fil import Fil
+
+    double, _, _ = banc
+    relance = threading.Event()
+    clic, suite = asyncio.Event(), asyncio.Event()
+    ajouter = Fil.ajouter
+    demander_arret = traitements.demander_arret
+
+    async def attendre_le_clic(self, type_, **champs):
+        evenement = await ajouter(self, type_, **champs)
+        if type_ == "animation" and champs["tour"] == "relance-1" and not relance.is_set():
+            relance.set()
+            await asyncio.wait_for(clic.wait(), 5)
+        return evenement
+
+    def reponse(requete):
+        if clic.is_set():
+            suite.set()
+        return repondre(requete)
+
+    async def suivi_lent(tache):
+        # La demande est arrivée, mais son inscription en base doit attendre.
+        # Laisser le producteur aller jusqu'à son arrêt ou au prochain envoi.
+        actif = pilotage.retrouver(identifiant)
+        assert tache == actif.suivi.id
+        actif.production.add_done_callback(lambda _: suite.set())
+        clic.set()
+        await asyncio.wait_for(suite.wait(), 5)
+        return await demander_arret(tache)
+
+    double._repondre = reponse
+    monkeypatch.setattr(Fil, "ajouter", attendre_le_clic)
+    monkeypatch.setattr(traitements, "demander_arret", suivi_lent)
+    identifiant, _ = lancer(client, demande)
+    assert relance.wait(5)
+    assert len(double.appels) == 6
+    arret = client.post(f"{URL}/{identifiant}/arret")
+    assert arret.status_code == 200 and clic.is_set()
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "arret"
+    assert len(double.appels) == 6
+    assert sum(e["type"] == "cout" for e in fil) == 6
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+
+
+@pytest.mark.parametrize(("etape", "avant"), [("ouverture", 0), ("synthèse", 24)])
+def test_plafond_du_debat_atteint_sur_un_appel_en_panne(
+    client, banc, monkeypatch, etape, avant
+):
+    from dataclasses import replace
+
+    double, web, _ = banc
+    # Le relevé du double est déjà arrivé quand le flux se coupe.
+    plafond = (avant + 1) * 0.01
+    limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": plafond})
+    monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    double._repondre = lambda r: replace(repondre(r), entree=1000, sortie=800)
+    repondre_en_flux = llm.LLMService.stream_response
+
+    async def coupure(self, contexte, **options):
+        async for morceau in repondre_en_flux(self, contexte, **options):
+            yield morceau
+        if f"Étape du débat : {etape}" in contexte.system_prompt:
+            if etape == "ouverture":
+                raise OSError
+            raise TimeoutError
+
+    monkeypatch.setattr(llm.LLMService, "stream_response", coupure)
+    demande = dict(
+        question=QUESTION,
+        fournisseurs=dict.fromkeys(ROLES, "openai"),
+        modeles=dict.fromkeys(ROLES, "gpt-6-sol"),
+    )
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert len(double.appels) == len(couts) == avant + 1
+    assert couts[-1]["total_usd"] == plafond
+    if etape == "ouverture":
+        web.assert_not_awaited()
+    assert fil[-1]["raison"] == "plafond"
+    assert "dépense du débat" in fil[-2]["texte"]
+    assert client.get("/api/board/decisions").json()[0]["recommendation"] == fil[-2]["texte"]

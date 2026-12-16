@@ -2,6 +2,8 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } fro
 import { formaterCout } from '../../lib/coutAffiche';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import type { EvenementDebat, MontantDebat, TourDebat } from '../../services/api/board';
+import './VueDebat.css';
+import { SalleDebat } from '../board/SalleDebat';
 import { Button } from '../ui/Button';
 import { Textarea } from '../ui/Textarea';
 import { ExportDebat } from './ExportDebat';
@@ -32,11 +34,13 @@ function Cout({ vue }: { vue: Vue }) {
   const total = vue.cout?.total_usd;
   const montant = total != null && (total > 0 || !vue.tarifInconnu)
     ? prix(false, { cout_usd: total, tarif_connu: true }) : '';
+  const bilan = vue.fin && !vue.cout ? 'Aucun coût enregistré' : montant;
+  const indications = [bilan, vue.tarifInconnu && 'tarif inconnu'].filter(Boolean);
   return (
     <p aria-label="Coût du débat" className="text-sm text-text-muted">
       {vue.ouverture.mode === 'sovereign' ? 'local, sans coût' : (
         <>
-          {[montant, vue.tarifInconnu && 'tarif inconnu'].filter(Boolean).join(' et ') || 'En attente du premier coût'}
+          {indications.join(montant ? ' et ' : ' · ') || 'En attente du premier coût'}
           {' · Plafond '}{formaterCout(vue.ouverture.plafond_usd)}
         </>
       )}
@@ -77,29 +81,26 @@ function Frise({ vue }: { vue: Vue }) {
 function Places({ vue }: { vue: Vue }) {
   const [id, choisir] = useState<string>();
   const idFiche = useId();
+  const liste = useRef<HTMLDivElement>(null);
+  const fiche = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // Une mise à jour de la parole ou du coût ne déplace jamais la lecture.
+    if (id) fiche.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [id]);
+  function fermer() {
+    liste.current?.querySelector<HTMLButtonElement>(`button[aria-controls="${idFiche}"]`)?.focus();
+    choisir(undefined);
+  }
   const place = id ? vue.parId.get(id) : undefined;
   const montant = place && prix(vue.ouverture.mode === 'sovereign', vue.cout?.detail[place.id], place);
   return (
-    <div className="space-y-2">
-      <div role="group" aria-label="Places du débat" className="flex flex-wrap gap-1">
-        {[...vue.places.map(p => p.id), 'vous'].map(cle => {
-          const p = vue.parId.get(cle);
-          const etat = p?.etat ?? (vue.orateur === cle ? 'parole' : 'table');
-          return (
-            <Button key={cle} variant="secondary" size="sm"
-              className="h-auto min-h-8 max-w-full flex-wrap gap-1 px-2"
-              aria-expanded={id === cle} aria-controls={id === cle ? idFiche : undefined}
-              aria-label={[nom(vue, cle), p?.modele, etats[etat], p?.raison].filter(Boolean).join(', ')}
-              title={p?.raison || p?.modele}
-              onClick={() => choisir(id === cle ? undefined : cle)}>
-              {nom(vue, cle)}
-              {etat !== 'table' && <span className="text-accent"> · {etats[etat]}</span>}
-            </Button>
-          );
-        })}
-      </div>
+    <div ref={liste} className="space-y-2">
+      <SalleDebat places={vue.places} vousParlez={vue.orateur === 'vous'}
+        onOuvrirFiche={cle => choisir(id === cle ? undefined : cle)}
+        ficheOuverte={id ? { place: id, panneau: idFiche } : undefined} />
       {id && (
-        <section id={idFiche} aria-label={nom(vue, id)} className="rounded-md border border-border bg-surface p-3 text-sm">
+        <section ref={fiche} id={idFiche} aria-label={nom(vue, id)}
+          className="debat-fiche rounded-md border border-border bg-surface p-2 text-sm">
           <strong>{nom(vue, id)}</strong>
           {place ? (
             <>
@@ -108,7 +109,7 @@ function Places({ vue }: { vue: Vue }) {
               {montant && <p>Coût cumulé · {montant}</p>}
             </>
           ) : <p>Tes interventions font partie du fil.</p>}
-          <Button size="sm" variant="ghost" onClick={() => choisir(undefined)}>Fermer la fiche</Button>
+          <Button size="sm" variant="ghost" onClick={fermer}>Fermer la fiche</Button>
         </section>
       )}
     </div>
@@ -149,7 +150,7 @@ function Journal({ vue }: { vue: Vue }) {
   );
 }
 
-function Commandes({ direct }: { direct: CommandesDebat }) {
+function Commandes({ direct, ouverture = false }: { direct: CommandesDebat; ouverture?: boolean }) {
   const [texte, saisir] = useState('');
   const [envoi, envoyer] = useState(false);
   const [arret, arreter] = useState(false);
@@ -176,13 +177,13 @@ function Commandes({ direct }: { direct: CommandesDebat }) {
   return (
     <>
       {erreur && <p role="alert" className="text-sm text-error">{erreur}</p>}
-      <div className="flex items-center gap-2">
+      {!ouverture && <div className="flex items-center gap-2">
         <Textarea rows={1} maxLength={1200} aria-label="Intervenir dans le débat"
           className="max-h-24 min-w-0 flex-1 text-sm" placeholder="Intervenir dans le débat…"
           value={texte} readOnly={envoi || arret} onChange={e => saisir(e.target.value)} />
         <Button size="sm" aria-disabled={!texte.trim() || envoi || arret}
           className="aria-disabled:opacity-60" onClick={() => void agir('intervenir')}>Envoyer</Button>
-      </div>
+      </div>}
       <div className="flex flex-wrap items-center justify-between gap-1">
         {direct.masquer && <Button variant="ghost" size="sm" className="px-1" onClick={direct.masquer}>Continuer en arrière-plan</Button>}
         <Button variant="danger" size="sm" aria-disabled={arret} onClick={() => void agir('arreter')}>
@@ -193,7 +194,25 @@ function Commandes({ direct }: { direct: CommandesDebat }) {
   );
 }
 
-export function VueDebat({ fil, contexte, direct, children, idQuestion }: {
+export function OuvertureEnCours({ question, message, direct }: {
+  question: string;
+  message: string;
+  direct: CommandesDebat;
+}) {
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <div className="min-h-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
+        <p className="font-semibold">{question}</p>
+        <p role="status">{message}</p>
+      </div>
+      <Commandes direct={direct} ouverture />
+    </div>
+  );
+}
+
+export function VueDebat({ fil, contexte, direct, children, idQuestion, message, nouvelleQuestion }: {
+  message?: string | null;
+  nouvelleQuestion?: () => void;
   fil: readonly EvenementDebat[];
   contexte?: string | null;
   idQuestion?: string;
@@ -216,30 +235,38 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion }: {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-text [overflow-wrap:anywhere]" data-testid="debat">
       <Frise vue={vue} />
-      <div ref={contenu} role="region" aria-label="Fil du débat" tabIndex={0}
-        className="min-h-0 flex-1 overflow-y-auto pe-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-        onScroll={e => {
-          const zone = e.currentTarget;
-          suivre.current = zone.scrollHeight - zone.clientHeight - zone.scrollTop < 36;
-        }}>
-        <p className="text-sm text-text-muted">
-          {vue.ouverture.mode === 'sovereign' ? 'Souverain' : 'Cloud'} · {new Date(vue.ouverture.t).toLocaleString('fr-FR')}
-        </p>
-        <p id={idQuestion} className="font-semibold">{vue.ouverture.sujet}</p>
-        {contexte && <p className="whitespace-pre-wrap text-sm text-text-muted">{contexte}</p>}
-        <div className="my-2"><Places vue={vue} /></div>
-        {vue.incidents.map(e => (
-          <p key={e.seq} className="mb-1 text-sm text-warning">
-            {etapesDebat[e.tour]} · {nom(vue, e.agent)} · {e.message}
-          </p>
-        ))}
-        <Journal vue={vue} />
-        {children?.(vue)}
+      {message && <p role="status" className="text-sm text-warning">{message}</p>}
+      <div className="debat-espace min-h-0 flex-1">
+        <div className={vue.fin ? 'debat-corps debat-clos' : 'debat-corps'}>
+          <div className="debat-places">
+            <Places vue={vue} />
+          </div>
+          <div ref={contenu} role="region" aria-label="Fil du débat" tabIndex={0}
+            className="min-h-0 flex-1 overflow-y-auto pe-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+            onScroll={e => {
+              const zone = e.currentTarget;
+              suivre.current = zone.scrollHeight - zone.clientHeight - zone.scrollTop < 36;
+            }}>
+            <p className="text-sm text-text-muted">
+              {vue.ouverture.mode === 'sovereign' ? 'Souverain' : 'Cloud'} · {new Date(vue.ouverture.t).toLocaleString('fr-FR')}
+            </p>
+            <p id={idQuestion} className="font-semibold">{vue.ouverture.sujet}</p>
+            {contexte && <p className="whitespace-pre-wrap text-sm text-text-muted">{contexte}</p>}
+            {vue.incidents.map(e => (
+              <p key={e.seq} className="mb-1 text-sm text-warning">
+                {etapesDebat[e.tour]} · {e.message.startsWith(nom(vue, e.agent)) ? e.message : nom(vue, e.agent) + ' · ' + e.message}
+              </p>
+            ))}
+            <Journal vue={vue} />
+            {children?.(vue)}
+          </div>
+        </div>
       </div>
       <footer className="shrink-0 space-y-1 border-t border-border pt-1">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <Cout vue={vue} />
           {(!direct || vue.fin) && <ExportDebat id={vue.ouverture.debat_id} />}
+          {vue.fin && nouvelleQuestion && <Button size="sm" onClick={nouvelleQuestion}>Nouvelle question</Button>}
         </div>
         {direct && !vue.fin && <Commandes direct={direct} />}
       </footer>

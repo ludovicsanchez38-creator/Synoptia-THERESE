@@ -20,6 +20,7 @@ from ...models.board import (
     BoardRequest,
     BoardSynthesis,
 )
+from .regles import destinataire
 
 Evenement = dict[str, Any]
 ETAPES = {
@@ -32,7 +33,7 @@ FINS = {
     "termine": "terminé",
     "arret": "arrêté",
     "interrompu": "interrompu",
-    "plafond": "plafond atteint",
+    "plafond": "arrêté par le contrôle des plafonds",
     "erreur": "erreur",
 }
 
@@ -58,15 +59,19 @@ def _synthese(ligne: BoardDecisionDB, synthese: BoardSynthesis) -> None:
     ligne.confidence = synthese.confidence
 
 
-def _sans_synthese(ligne: BoardDecisionDB, etat: str) -> None:
-    _synthese(ligne, BoardSynthesis(recommendation=f"Débat {etat}.", confidence="low"))
+def _sans_synthese(ligne: BoardDecisionDB, texte: str) -> None:
+    _synthese(ligne, BoardSynthesis(recommendation=texte, confidence="low"))
 
 
-def _appliquer(ligne: BoardDecisionDB, fil: list[Evenement], ev: Evenement) -> None:
+def _appliquer(
+    ligne: BoardDecisionDB, fil: list[Evenement], ev: Evenement, motif_plafond: str | None = None
+) -> None:
     """Mettre à jour le détail historique dans la même transaction que le fil."""
     ligne.fil_debat = json.dumps([*fil, ev], ensure_ascii=False)
     if ev["type"] == "fin" and not any(e.get("synthese") for e in fil):
-        _sans_synthese(ligne, FINS[ev["raison"]])
+        # Le contrôle peut échouer à la lecture des dépenses, avant même
+        # de savoir si le plafond est atteint. Conserver la phrase de Thérèse.
+        _sans_synthese(ligne, motif_plafond or f"Débat {FINS[ev['raison']]}.")
     if ev["type"] != "parole":
         return
     if "synthese" in ev:
@@ -116,7 +121,7 @@ class Fil:
             mode=demande.mode.value,
             fil_debat=json.dumps([ouverture], ensure_ascii=False),
         )
-        _sans_synthese(ligne, "en cours")
+        _sans_synthese(ligne, "Débat en cours.")
         async with get_session_context() as session:
             session.add(ligne)
         return cls(identifiant, ouverture)
@@ -131,6 +136,7 @@ class Fil:
         *,
         sources: list[dict[str, str]] | None = None,
         usage_synthese: dict[str, Any] | None = None,
+        motif_plafond: str | None = None,
         **champs: Any,
     ) -> Evenement:
         async def enregistrer() -> Evenement:
@@ -150,7 +156,7 @@ class Fil:
                     ligne = await session.get(BoardDecisionDB, self.id)
                     if ligne is None:
                         raise ValueError("Débat introuvable.")
-                    _appliquer(ligne, self.evenements, ev)
+                    _appliquer(ligne, self.evenements, ev, motif_plafond)
                     if sources is not None:
                         ligne.web_sources = json.dumps(sources, ensure_ascii=False)
                     if usage_synthese is not None:
@@ -256,8 +262,8 @@ def markdown(ligne: BoardDecisionDB) -> str:
     for p in places:
         lignes.append(f"- {p['personnage']} · {_brut(p['fournisseur'])} · {modeles[p['id']]}")
     lignes.append("## Fil du débat")
-    total = 0.0
-    inconnu = False
+    total: float | None = None
+    inconnu = any(not p.get("tarif_connu", True) for p in places)
     fin = "en cours"
     for ev in fil:
         type_ = ev["type"]
@@ -268,7 +274,7 @@ def markdown(ligne: BoardDecisionDB) -> str:
         etape = ETAPES.get(ev.get("tour", ""), "Intervention")
         if type_ in ("parole", "animation", "intervention", "erreur"):
             if ev.get("repond_a"):
-                nom += f", en réponse à {noms[ev['repond_a']]}"
+                nom += ", en réponse " + destinataire(noms[ev["repond_a"]])
             if type_ == "erreur":
                 nom += " · Incident"
             lignes.extend([f"### {etape} · {nom}", _brut(ev.get("texte") or ev.get("message", ""))])
@@ -291,12 +297,18 @@ def markdown(ligne: BoardDecisionDB) -> str:
                 )
         elif type_ == "cout" and not local:
             total = ev["total_usd"]
-            inconnu |= not ev["tarif_connu"]
+            inconnu |= not ev["tarif_connu"] or ev["cout_usd"] is None
             lignes.append(f"{etape} · {nom} · {_montant(ev['cout_usd'])}")
         elif type_ == "fin":
             fin = FINS[ev["raison"]]
-    cout = _montant(total) if total or not inconnu else ""
-    if inconnu:
-        cout = (cout + " et " if cout else "") + "tarif inconnu"
-    lignes.extend(["## Coût", "Local, sans coût" if local else cout, f"## Débat {fin}"])
+    if local:
+        cout = "Local, sans coût"
+    elif total is None:
+        # Une interruption peut précéder le premier relevé, même après envoi.
+        cout = "Aucun coût enregistré" + (" · tarif inconnu" if inconnu else "")
+    elif inconnu:
+        cout = (_montant(total) + " et " if total else "") + "tarif inconnu"
+    else:
+        cout = _montant(total)
+    lignes.extend(["## Coût", cout, f"## Débat {fin}"])
     return "\n\n".join(lignes) + "\n"

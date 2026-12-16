@@ -180,7 +180,9 @@ class TestCliquetMypy:
         # 16/12/2026 (j-integration-008), les plafonds du Board retirent
         # six diagnostics de services/board.py. Sous Linux à froid,
         # 897 sur d1f7e1b24f et 891 sur la fusion, sans nouveau diagnostic.
-        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "891"
+        # D10 précise le type de retour des flux des neuf fournisseurs.
+        # À froid sous Linux, 18 diagnostics retirés et aucun ajouté.
+        assert _etape_mypy()["env"]["MYPY_BASELINE"] == "873"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")

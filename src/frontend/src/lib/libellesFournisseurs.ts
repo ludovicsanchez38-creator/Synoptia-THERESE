@@ -13,6 +13,7 @@ import type { LLMProvider } from '../services/api/config';
 export const LIBELLES_FOURNISSEURS: Record<LLMProvider, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
+  chatgpt: 'OpenAI via le forfait ChatGPT',
   gemini: 'Google Gemini',
   mistral: 'Mistral',
   grok: 'xAI',
@@ -39,6 +40,7 @@ const MOTEURS_D_IMAGES: Record<string, string> = {
 /** Le libellé d'un fournisseur ; l'identifiant lui-même s'il est inconnu. */
 export function libelleDuFournisseur(fournisseur: string): string {
   // B-1158 : clé d'accord des modèles Ollama Cloud (lib/ollamaCloud.ts).
+  if (fournisseur.startsWith('chatgpt-')) return LIBELLES_FOURNISSEURS.chatgpt;
   if (fournisseur === 'ollama-cloud') return 'Ollama Cloud (ollama.com)';
   // B-1216 : les moteurs d'images ont aussi leurs accords (Confidentialité).
   const moteurDImages = MOTEURS_D_IMAGES[fournisseur];

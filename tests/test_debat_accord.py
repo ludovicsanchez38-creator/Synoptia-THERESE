@@ -53,3 +53,12 @@ def test_accord_unique_retrait_et_perimetre(client):
 def test_local_sans_accord_cloud(client):
     verifier("local", "ollama")
     assert not accords.historique()
+
+
+def test_un_ancien_accord_de_debat_restaure_ne_redevient_pas_actif(client):
+    accords.enregistrer_accord("llm", "board-debat", True, "4", CATEGORIES, "ancien")
+    with pytest.raises(accords.AccordEnvoiRequis):
+        verifier("ancien")
+    assert not accords.accords_courants()
+    accords.clore_accord_debat("ancien")
+    assert not accords.historique()[-1]["granted"]

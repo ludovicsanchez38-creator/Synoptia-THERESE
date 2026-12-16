@@ -814,6 +814,12 @@ export function SettingsModal({ isOpen, onClose, requestedTab, requestedSection,
               error={error}
               cleInvalide={cleInvalide}
               setError={setError}
+              onChoixChatGPT={(config) => {
+                setSelectedProvider(config.provider);
+                setSelectedModel(config.model);
+                setApiKeyInput('');
+                setError(null);
+              }}
               onSelectProvider={handleSelectProvider}
               onSelectModel={handleSelectModel}
               onSaveApiKey={handleSaveApiKey}

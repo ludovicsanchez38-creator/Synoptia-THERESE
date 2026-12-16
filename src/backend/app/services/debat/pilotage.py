@@ -29,6 +29,7 @@ class EnCours:
 
     async def conduire(self) -> None:
         raison, etat = "erreur", EtatTache.FAILED
+        motif_plafond = None
         try:
             if self.arrete:
                 raise asyncio.CancelledError
@@ -40,7 +41,8 @@ class EnCours:
             await self.debat.animer("Le débat est arrêté.")
         except Plafond as limite:
             raison = "plafond"
-            await self.debat.animer(str(limite))
+            motif_plafond = str(limite)
+            await self.debat.animer(motif_plafond)
         except consentements.AccordEnvoiRequis:
             await self.debat.animer(
                 "L’accord pour ce débat n’est plus valide. Les envois sont arrêtés."
@@ -50,9 +52,13 @@ class EnCours:
             await self.debat.animer("Je n’ai pas pu terminer le débat.")
         finally:
             try:
-                if not self.debat.table.local:
-                    consentements.clore_accord_debat(self.debat.fil.id)
-                await self.debat.fil.ajouter("fin", raison=raison)
+                if not self.debat.table.local and not consentements.clore_accord_debat(
+                    self.debat.fil.id
+                ):
+                    await self.debat.animer(
+                        "L’accord a pris fin. Je n’ai pas pu enregistrer sa clôture dans le journal."
+                    )
+                await self.debat.fil.ajouter("fin", raison=raison, motif_plafond=motif_plafond)
             finally:
                 # Dès que la fin est visible, un nouveau clic doit pouvoir aboutir.
                 # La mise à jour du suivi ne fait plus appel aux modèles.

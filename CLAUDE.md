@@ -334,8 +334,11 @@ Findings non-bloquants relevés par la revue 3 agents (les bloquants F1/F2/F3 on
 ### P3
 - [ ] Import .ics depuis mail ou fichier local (parser icalendar)
 
+### En aperçu
+- OpenAI autorisé pour le chat par abonnement ChatGPT, uniquement via la connexion officielle avec OAuth et PKCE. L’accès par clé d’API reste distinct.
+
 ### Refusé
-- BYOS (connexion via compte ChatGPT/Claude sans API) : violation ToS, fragile, non maintenable
+- Connexion via un forfait Claude sans clé d’API.
 
 ## Tests de non-regression
 

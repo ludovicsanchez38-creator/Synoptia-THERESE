@@ -182,3 +182,47 @@ async def test_arret_ne_perd_pas_le_cout_en_attente_du_verrou(db_session):
     en_base = json.loads((await lire()).fil_debat)
     assert [ev["type"] for ev in en_base] == ["ouverture", "cout", "fin"]
     assert en_base[1]["total_usd"] == 0.01
+
+
+async def test_article_du_destinataire_dans_un_fil_deja_enregistre(db_session):
+    places = [
+        PLACE,
+        dict(PLACE, id="analyst", personnage="L'Analyste"),
+        dict(PLACE, id="devil", personnage="L’Avocat du Diable"),
+    ]
+    fil = await Fil.ouvrir("debat", DEMANDE, dict(OUVERTURE, participants=places))
+    for cible in ("analyst", "devil", "therese"):
+        await fil.ajouter(
+            "parole", agent="strategist", tour="relance-1", texte="Un essai.", repond_a=cible
+        )
+    await fil.ajouter("fin", raison="termine")
+    texte = markdown(await lire())
+    assert "en réponse à l'Analyste" in texte
+    assert "en réponse à l’Avocat du Diable" in texte
+    assert "en réponse à Thérèse" in texte
+
+
+@pytest.mark.parametrize("connu", [True, False])
+async def test_export_interrompu_avant_le_premier_cout(db_session, connu):
+    ouverture = dict(OUVERTURE, participants=[dict(PLACE, tarif_connu=connu)])
+    fil = await Fil.ouvrir("debat", DEMANDE, ouverture)
+    await fil.ajouter("reflexion", tour="table", agent="therese")
+    await clore_interrompus()
+    texte = markdown(await lire())
+    assert "## Débat interrompu" in texte
+    assert "Aucun coût enregistré" in texte
+    assert ("tarif inconnu" in texte) == (not connu)
+    assert "0 $" not in texte
+
+
+async def test_export_distingue_un_cout_nul_enregistre(db_session):
+    ouverture = dict(OUVERTURE, participants=[dict(PLACE, tarif_connu=True)])
+    fil = await Fil.ouvrir("debat", DEMANDE, ouverture)
+    await fil.ajouter(
+        "cout", agent="strategist", tour="table", cout_usd=0.0, tarif_connu=True,
+        total_usd=0.0, detail={}, appels=1,
+    )
+    await fil.ajouter("fin", raison="arret")
+    texte = markdown(await lire())
+    assert "## Coût\n\n0 $" in texte
+    assert "Aucun coût enregistré" not in texte
