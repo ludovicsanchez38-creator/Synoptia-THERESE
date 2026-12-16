@@ -16,7 +16,7 @@ from app.models.board import (
     BoardRequest,
     FournisseursDuBoard,
 )
-from app.services import board, llm
+from app.services import board, llm, ollama_budget
 from app.services.consentements import CATEGORIES_DEBAT
 from app.services.error_handler import ErreurPourEcran
 from app.services.memory_card_context import destination_cloud
@@ -74,6 +74,13 @@ def _places_locales(demande: BoardRequest) -> dict[str, tuple[str, str]]:
     if urlsplit(settings.ollama_base_url).hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ErreurPourEcran("Le débat local nécessite un serveur Ollama sur cet ordinateur.")
     board.verifier_service_board(demande)
+    # Même à vide, compter_payload réserve 512 jetons au gabarit Ollama.
+    # Vérifier le poste avant de choisir les modèles du débat, y compris au lancement.
+    if ollama_budget.plafond_memoire() < board.PLANCHER_MAX_TOKENS_CONSEILLER + 512:
+        raise ErreurPourEcran(
+            "Ce poste manque de mémoire pour le débat local, mais tu peux choisir "
+            "le mode Cloud ou utiliser un poste avec plus de mémoire."
+        )
     noms = {"therese": "synthesis", **{r.value: r.value for r in AdvisorRole}}
     defaut = ""
     if not all(choix.get(nom) for nom in noms.values()):

@@ -756,8 +756,9 @@ def test_intervention_en_attente_quand_la_synthese_part(client, banc, monkeypatc
     ids=["cloud", "local", "local-sans-modele"],
 )
 @pytest.mark.parametrize("changement", [False, True], ids=["preparation", "confirmation"])
+@pytest.mark.parametrize("fenetre", [131072, 8192], ids=["poste-compatible", "petit-poste"])
 def test_forfait_principal_ne_bascule_pas_sur_un_autre_service(
-    client, banc, monkeypatch, demande, changement
+    client, banc, monkeypatch, demande, changement, fenetre
 ):
     from types import SimpleNamespace
 
@@ -765,10 +766,12 @@ def test_forfait_principal_ne_bascule_pas_sur_un_autre_service(
     detecter = Mock(return_value="qwen3:8b")
     monkeypatch.setattr(llm, "detect_default_ollama_model", detecter)
     if changement:
+        monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: 131072)
         carte = client.post(URL + "/preparer", json=demande)
         assert carte.status_code == 200
         carte = carte.json()
         detecter.reset_mock()
+    monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: fenetre)
     principal = SimpleNamespace(
         config=SimpleNamespace(provider=SimpleNamespace(value="chatgpt"), model="essai")
     )
@@ -1371,6 +1374,42 @@ def test_export_cloud_distingue_les_appels_locaux_de_therese(client, banc, monke
         assert "Thérèse (qwen3:8b) · 0 $" not in texte
 
 
+@pytest.mark.parametrize("fenetre", [8192, 16384])
+@pytest.mark.parametrize("confirmation", [False, True], ids=["preparer", "confirmer"])
+def test_poste_trop_petit_refuse_le_debat_local_avant_tout_appel(
+    client, banc, monkeypatch, fenetre, confirmation
+):
+    double, web, compteur = banc
+    relever = Mock(wraps=compteur.record_usage)
+    monkeypatch.setattr(compteur, "record_usage", relever)
+    detecter = Mock(return_value="qwen3:8b")
+    monkeypatch.setattr(llm, "detect_default_ollama_model", detecter)
+    demande = {"question": QUESTION, "mode": "sovereign"}
+    url, corps = URL + "/preparer", demande
+    if confirmation:
+        monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: 131072)
+        preparation = client.post(url, json=demande)
+        assert preparation.status_code == 200
+        carte = preparation.json()
+        url = URL
+        corps = dict(demande=demande, empreinte=carte["empreinte"], categories=carte["categories"])
+        detecter.reset_mock()
+
+    monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: fenetre)
+    refus = client.post(url, json=corps)
+    if confirmation and refus.status_code == 200:
+        flux(client, refus.json()["debat_id"])
+    assert refus.status_code == 400
+    message = refus.json()["message"]
+    assert "mémoire" in message and "débat local" in message and "mode Cloud" in message
+    detecter.assert_not_called()
+    assert double.journal == []
+    web.assert_not_awaited()
+    relever.assert_not_called()
+    assert client.get("/api/board/decisions").json() == []
+    assert client.post(URL + "/preparer", json=DEMANDE).status_code == 200
+
+
 @pytest.mark.parametrize("cause", ["memoire", "echange", "modele", "temoin"])
 def test_fenetre_locale_les_refus_avant_envoi_ne_sont_pas_des_appels(
     client, banc, monkeypatch, cause
@@ -1380,13 +1419,16 @@ def test_fenetre_locale_les_refus_avant_envoi_ne_sont_pas_des_appels(
     double, web, compteur = banc
     ram = {"memoire": 8192, "echange": 16384}.get(cause, 131072)
     fenetre = 8192 if cause == "modele" else 32768
-    monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: ram)
+    # Cette limite n’est connue qu’après la confirmation. Le contrôle
+    # de chaque envoi reste nécessaire même si la carte a été acceptée.
+    monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: 131072)
     recevoir = httpx.MockTransport.handle_async_request
 
     async def avec_fenetre(self, requete):
         reponse = await recevoir(self, requete)
         if requete.url.path != "/api/show":
             return reponse
+        monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: ram)
         donnees = reponse.json()
         donnees["model_info"]["essai.context_length"] = fenetre
         return httpx.Response(200, json=donnees)
