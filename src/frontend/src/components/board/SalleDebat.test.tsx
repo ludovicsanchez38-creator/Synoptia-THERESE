@@ -1,0 +1,134 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { SalleDebat, type PlaceSalle } from './SalleDebat';
+
+const portraits = [
+  ['therese', 'Thérèse', '0.48% 1.42%'],
+  ['analyst', 'Analyste', '33.49% 1.42%'],
+  ['strategist', 'Stratège', '66.51% 1.42%'],
+  ['devil', 'Avocat du diable', '99.52% 1.42%'],
+  ['pragmatic', 'Pragmatique', '0.48% 98.58%'],
+  ['visionary', 'Visionnaire', '33.49% 98.58%'],
+];
+
+const places: PlaceSalle[] = portraits.map(([id, personnage]) => ({
+  id, personnage, fournisseur: 'Ollama', modele: 'local-' + id, etat: 'table',
+}));
+
+function bouton(personnage: string) {
+  return screen.getByRole('button', { name: new RegExp('^' + personnage + '\\b', 'i') });
+}
+
+describe('Salle du débat', () => {
+  it('attribue les six portraits par rôle même si les places arrivent en désordre', () => {
+    render(<SalleDebat places={[...places].reverse()} onOuvrirFiche={vi.fn()} />);
+    const liste = screen.getByRole('list', { name: 'Participants' });
+    expect(within(liste).getAllByRole('button')).toHaveLength(7);
+    for (const [id, personnage, position] of portraits) {
+      const place = bouton(personnage);
+      expect(place).toHaveAccessibleName(new RegExp('local-' + id + '.*Ollama.*À table'));
+      const portrait = place.querySelector<HTMLElement>('[style*="background-image"]');
+      expect(portrait?.style.backgroundImage).toContain('/prototype/therese-character-atlas-v1.png');
+      expect(portrait?.style.backgroundPosition).toBe(position);
+    }
+    expect(bouton('Vous').querySelector('[style*="background-image"]')).toBeNull();
+  });
+
+  it('laisse les sept fiches accessibles avec et sans le décor', () => {
+    const ouvrir = vi.fn();
+    render(<SalleDebat places={places} onOuvrirFiche={ouvrir} />);
+    for (const action of ['Replier la salle', 'Voir la salle']) {
+      const commande = screen.getByRole('button', { name: action });
+      expect(commande).toHaveAttribute('aria-expanded', String(action === 'Replier la salle'));
+      for (const [id, personnage] of [...portraits, ['vous', 'Vous']]) {
+        fireEvent.click(bouton(personnage));
+        expect(ouvrir).toHaveBeenLastCalledWith(id);
+      }
+      fireEvent.click(commande);
+    }
+    expect(screen.getByRole('button', { name: 'Replier la salle' })).toBeVisible();
+  });
+
+  it('garde le focus et renouvelle la raison de la main au fil des relances', async () => {
+    const ouvrir = vi.fn();
+    const salle = (etat: PlaceSalle['etat'], raison?: string) => (
+      <SalleDebat
+        places={places.map(p => p.id === 'devil' ? { ...p, etat, raison } : p)}
+        onOuvrirFiche={ouvrir}
+      />
+    );
+    const raison = '<b>Il reste un risque.</b>';
+    const { rerender } = render(salle('main', raison));
+    const avocat = bouton('Avocat du diable');
+    expect(avocat).toHaveAccessibleName(/Main levée.*Il reste un risque/);
+    fireEvent.mouseEnter(avocat);
+    expect(screen.getByText(raison)).toBeVisible();
+    fireEvent.mouseLeave(avocat);
+    expect(screen.queryByText(raison)).toBeNull();
+    act(() => avocat.focus());
+    expect(await screen.findByText(raison)).toBeVisible();
+    rerender(salle('main', 'Autre risque'));
+    expect(screen.queryByText(raison)).toBeNull();
+    expect(screen.getByText('Autre risque')).toBeVisible();
+    rerender(salle('parole', 'Autre risque'));
+    expect(avocat).toHaveFocus();
+    expect(avocat).toHaveAccessibleName(/A la parole/);
+    expect(avocat).not.toHaveAccessibleName(/Autre risque/);
+    expect(screen.queryByText('Autre risque')).toBeNull();
+  });
+
+  it('relie la fiche ouverte au seul bouton concerné, même après repli', () => {
+    const ouvrir = vi.fn();
+    const { rerender } = render(
+      <SalleDebat places={places} onOuvrirFiche={ouvrir} ficheOuverte={{ place: 'devil', panneau: 'fiche' }} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Replier la salle' }));
+    expect(bouton('Avocat du diable')).toHaveAttribute('aria-expanded', 'true');
+    expect(bouton('Avocat du diable')).toHaveAttribute('aria-controls', 'fiche');
+    expect(bouton('Analyste')).toHaveAttribute('aria-expanded', 'false');
+    expect(bouton('Analyste')).not.toHaveAttribute('aria-controls');
+    rerender(<SalleDebat places={places} onOuvrirFiche={ouvrir} />);
+    expect(bouton('Avocat du diable')).toHaveAttribute('aria-expanded', 'false');
+    expect(bouton('Avocat du diable')).not.toHaveAttribute('aria-controls');
+  });
+
+  it('montre aussi la parole du dirigeant pendant son intervention', () => {
+    const ouvrir = vi.fn();
+    const { rerender } = render(<SalleDebat places={places} onOuvrirFiche={ouvrir} vousParlez />);
+    expect(bouton('Vous')).toHaveAccessibleName('Vous avez la parole');
+    expect(within(bouton('Vous')).getByText('Avez la parole')).toBeVisible();
+    rerender(<SalleDebat places={places} onOuvrirFiche={ouvrir} />);
+    expect(bouton('Vous')).toHaveAccessibleName('Vous, À table');
+  });
+
+  it('garde les fiches utilisables si le décor manque', () => {
+    const ouvrir = vi.fn();
+    const { container } = render(<SalleDebat places={places} onOuvrirFiche={ouvrir} />);
+    const decor = container.querySelector('picture img');
+    expect(decor).toHaveAttribute('src', '/board/table.webp');
+    expect(container.querySelector('source')).toHaveAttribute('srcset', '/board/table-mobile.webp');
+    fireEvent.error(decor!);
+    expect(container.querySelector('picture')).toBeNull();
+    fireEvent.click(bouton('Stratège'));
+    expect(ouvrir).toHaveBeenCalledWith('strategist');
+  });
+
+  it('nomme chaque état sans ajouter de second journal ni voler le focus', () => {
+    const etats = ['table', 'reflexion', 'main', 'parole', 'absent'] as const;
+    const libelles = ['À table', 'Réfléchit', 'Main levée', 'A la parole', 'Absent'];
+    render(
+      <SalleDebat
+        places={places.map((p, i) => ({ ...p, etat: etats[i] ?? 'table' }))}
+        onOuvrirFiche={vi.fn()}
+      />
+    );
+    libelles.forEach((nom, i) => {
+      const place = bouton(places[i].personnage);
+      expect(place).toHaveAccessibleName(new RegExp(nom));
+      expect(within(place).getByText(nom)).toBeVisible();
+      expect(place).not.toHaveFocus();
+    });
+    expect(screen.queryByRole('log')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+});
