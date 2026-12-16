@@ -262,8 +262,8 @@ def markdown(ligne: BoardDecisionDB) -> str:
     for p in places:
         lignes.append(f"- {p['personnage']} · {_brut(p['fournisseur'])} · {modeles[p['id']]}")
     lignes.append("## Fil du débat")
-    total = 0.0
-    inconnu = False
+    total: float | None = None
+    inconnu = any(not p.get("tarif_connu", True) for p in places)
     fin = "en cours"
     for ev in fil:
         type_ = ev["type"]
@@ -297,12 +297,18 @@ def markdown(ligne: BoardDecisionDB) -> str:
                 )
         elif type_ == "cout" and not local:
             total = ev["total_usd"]
-            inconnu |= not ev["tarif_connu"]
+            inconnu |= not ev["tarif_connu"] or ev["cout_usd"] is None
             lignes.append(f"{etape} · {nom} · {_montant(ev['cout_usd'])}")
         elif type_ == "fin":
             fin = FINS[ev["raison"]]
-    cout = _montant(total) if total or not inconnu else ""
-    if inconnu:
-        cout = (cout + " et " if cout else "") + "tarif inconnu"
-    lignes.extend(["## Coût", "Local, sans coût" if local else cout, f"## Débat {fin}"])
+    if local:
+        cout = "Local, sans coût"
+    elif total is None:
+        # Une interruption peut précéder le premier relevé, même après envoi.
+        cout = "Aucun coût enregistré" + (" · tarif inconnu" if inconnu else "")
+    elif inconnu:
+        cout = (_montant(total) + " et " if total else "") + "tarif inconnu"
+    else:
+        cout = _montant(total)
+    lignes.extend(["## Coût", cout, f"## Débat {fin}"])
     return "\n\n".join(lignes) + "\n"

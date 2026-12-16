@@ -888,3 +888,4 @@ def test_motif_exact_du_controle_des_plafonds_jusque_dans_la_decision(
     assert refus in export
     assert "## Débat arrêté par le contrôle des plafonds" in export
     assert "Débat plafond atteint" not in export
+    assert "Aucun coût enregistré" in export and "0 $" not in export
