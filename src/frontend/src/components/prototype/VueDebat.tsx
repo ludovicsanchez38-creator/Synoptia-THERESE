@@ -151,13 +151,21 @@ function Journal({ vue }: { vue: Vue }) {
   );
 }
 
-function Commandes({ direct, ouverture = false }: { direct: CommandesDebat; ouverture?: boolean }) {
+function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
+  direct: CommandesDebat;
+  ouverture?: boolean;
+  syntheseEnCours?: boolean;
+}) {
   const [texte, saisir] = useState('');
   const [envoi, envoyer] = useState(false);
   const [arret, arreter] = useState(false);
   const [erreur, signaler] = useState('');
+  const [paroleTerminee, fermerParole] = useState(false);
+  const motif = useId();
+  const interventionsCloses = syntheseEnCours || paroleTerminee;
+  const envoiImpossible = interventionsCloses || envoi || arret || !texte.trim();
   async function agir(action: 'intervenir' | 'arreter') {
-    if (arret || (action === 'intervenir' && (envoi || !texte.trim()))) return;
+    if (arret || (action === 'intervenir' && envoiImpossible)) return;
     signaler('');
     try {
       if (action === 'arreter') {
@@ -170,6 +178,10 @@ function Commandes({ direct, ouverture = false }: { direct: CommandesDebat; ouve
       }
     } catch (e) {
       if (action === 'arreter') arreter(false);
+      // Le refus de l’intervention peut arriver avant le flux de la synthèse.
+      if (action === 'intervenir' && e instanceof Error && 'status' in e && e.status === 409) {
+        fermerParole(true);
+      }
       signaler(e instanceof Error && e.message ? e.message : 'La demande a échoué. Réessaie.');
     } finally {
       if (action === 'intervenir') envoyer(false);
@@ -177,12 +189,18 @@ function Commandes({ direct, ouverture = false }: { direct: CommandesDebat; ouve
   }
   return (
     <>
-      {erreur && <p role="alert" className="text-sm text-error">{erreur}</p>}
+      {erreur ? <p id={motif} role="alert" className="text-sm text-error">{erreur}</p> : interventionsCloses && (
+        <p id={motif} role="status" className="text-sm text-text-muted">
+          Interventions closes.{!envoi && texte.trim() && ' Ton texte n’a pas été envoyé.'}
+        </p>
+      )}
       {!ouverture && <div className="flex items-center gap-2">
         <Textarea rows={1} maxLength={1200} aria-label="Intervenir dans le débat"
-          className="max-h-24 min-w-0 flex-1 text-sm" placeholder="Intervenir dans le débat…"
-          value={texte} readOnly={envoi || arret} onChange={e => saisir(e.target.value)} />
-        <Button size="sm" aria-disabled={!texte.trim() || envoi || arret}
+          aria-describedby={interventionsCloses || erreur ? motif : undefined}
+          className="max-h-24 min-w-0 flex-1 text-sm"
+          placeholder={syntheseEnCours ? 'Synthèse en cours' : 'Intervenir dans le débat…'}
+          value={texte} readOnly={interventionsCloses || envoi || arret} onChange={e => saisir(e.target.value)} />
+        <Button size="sm" aria-disabled={envoiImpossible}
           className="aria-disabled:opacity-60" onClick={() => void agir('intervenir')}>Envoyer</Button>
       </div>}
       <div className="flex flex-wrap items-center justify-between gap-1">
@@ -226,6 +244,9 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
   const suivre = useRef(true);
   const enDirect = Boolean(direct);
   const compact = enDirect && !vue.fin;
+  // L’annonce de la synthèse laisse encore la parole. Le moteur la ferme
+  // à la première réflexion de cette étape, même si on rejoint le débat ensuite.
+  const syntheseEnCours = fil.some(e => e.type === 'reflexion' && e.tour === 'synthese');
   const derniere = vue.repliques.at(-1);
   useLayoutEffect(() => {
     const zone = contenu.current;
@@ -280,7 +301,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
           <ExportDebat id={vue.ouverture.debat_id} compact={compact} />
           {vue.fin && nouvelleQuestion && <Button size="sm" onClick={nouvelleQuestion}>Nouvelle question</Button>}
         </div>
-        {direct && !vue.fin && <Commandes direct={direct} />}
+        {direct && !vue.fin && <Commandes direct={direct} syntheseEnCours={syntheseEnCours} />}
       </footer>
     </div>
   );
