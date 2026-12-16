@@ -252,7 +252,7 @@ export type EvenementDebat =
   | (AuTour & { type: 'reflexion' })
   | (AuTour & { type: 'donne_parole' })
   | (AuTour & { type: 'main'; levee: boolean; raison: string })
-  | (AuTour & { type: 'parole'; texte: string; repond_a: string | null; duree_s: number; synthese?: BoardSynthesis })
+  | (AuTour & { type: 'parole'; texte: string; repond_a: string | null; duree_s: number; synthese?: BoardSynthesis; synthese_disponible?: boolean })
   | (EntreeDebat & { type: 'intervention'; agent: 'vous'; texte: string })
   | (AuTour & { type: 'erreur'; message: string; ecarte: boolean })
   | (EntreeDebat & { type: 'fin'; raison: FinDebat });

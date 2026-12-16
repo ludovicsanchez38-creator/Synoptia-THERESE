@@ -79,7 +79,13 @@ export function lireDebat(fil: readonly EvenementDebat[]) {
         p.etat = 'parole';
         p.raison = undefined;
       }
-      if (e.type === 'parole' && e.synthese) synthese = e.synthese;
+      if (e.type === 'parole' && e.synthese) {
+        // Les premiers fils enregistraient aussi le refus comme une synthèse.
+        const refus = 'Je n’ai pas pu produire la synthèse.';
+        const ancienRefus = e.texte === refus || e.texte.startsWith(refus + ' Avis manqués : ');
+        const disponible = e.synthese_disponible ?? !ancienRefus;
+        synthese = disponible ? e.synthese : undefined;
+      }
       if ('texte' in e) {
         repliques.push({ ...e, cout: coutsEnAttente.get(e.agent) });
         coutsEnAttente.delete(e.agent);
