@@ -748,6 +748,11 @@ def _exiger_plafonds_board(verdict: dict[str, Any]) -> None:
         raise PlafondBoardAtteint(" ".join(verdict["errors"]))
 
 
+def verifier_budget_cloud() -> None:
+    """Contrôler le cumul Cloud sans imputer de coût à la prochaine étape."""
+    _exiger_plafonds_board(token_tracker.get_token_tracker().check_limits(0, board=True))
+
+
 def _mesure_board(
     llm_service: Any, entree: str, sortie: str, usage: dict[str, int],
 ) -> dict[str, Any]:
@@ -958,7 +963,7 @@ class BoardService:
             # D5. Si le budget est déjà épuisé, ne pas même interroger le
             # catalogue en ligne ou lancer la recherche web. Le prompt complet
             # sera vérifié séparément au départ de chaque appel.
-            _exiger_plafonds_board(token_tracker.get_token_tracker().check_limits(0, board=True))
+            verifier_budget_cloud()
             # La liste en ligne n'est lue que pour un modèle hors catalogue.
             listes_en_ligne: dict[str, list[str]] = {}
             for role_demande, fournisseur_demande in fournisseurs_resolus.items():
@@ -969,6 +974,7 @@ class BoardService:
                     and fournisseur_demande not in listes_en_ligne
                 ):
                     listes_en_ligne[fournisseur_demande] = await modeles_du_board(fournisseur_demande)
+                    verifier_budget_cloud()
             modeles_resolus = resoudre_les_modeles(
                 request.modeles, fournisseurs_resolus, listes_en_ligne,
             )
@@ -1046,6 +1052,8 @@ class BoardService:
         # --- Recherche web (cloud uniquement) ---
         web_search_results = ""
         if not is_sovereign:
+            # Un autre appel a pu se terminer pendant la sonde du catalogue.
+            verifier_budget_cloud()
             yield BoardDeliberationChunk(
                 type="web_search_start",
                 content="Recherche d'informations actualisées...",
@@ -1349,6 +1357,10 @@ class BoardService:
             opinions = [opinions_dict[role] for role in advisors if role in opinions_dict]
 
         # --- Synthèse ---
+        if default_llm is not None and default_llm.config.provider == LLMProvider.OLLAMA:
+            # Les avis Cloud ont pu épuiser le budget. La synthèse locale
+            # ne le vérifierait pas, puisqu’elle est gratuite.
+            verifier_budget_cloud()
         yield BoardDeliberationChunk(type="synthesis_start", content="")
 
         # En mode souverain, utiliser Ollama pour la synthèse aussi

@@ -521,3 +521,79 @@ async def test_avis_rapide_cloud_avec_synthese_locale_garde_le_plafond(
     fil = await _lancer(client, fournisseurs={"analyst": "mistral"})
     assert not double.journal and not board.BoardService._search_web_for_context.called
     assert fil[-1]["type"] == "error" and CHEMIN_DES_LIMITES in fil[-1]["content"]
+
+
+@pytest.mark.parametrize(("champ", "motif"), [
+    ("daily_budget_usd", "Plafond du jour atteint"),
+    ("monthly_budget_eur", "Budget mensuel atteint"),
+])
+@pytest.mark.parametrize("solde", [0.0, 0.01])
+async def test_synthese_locale_apres_les_cinq_avis_cloud(
+    client, preparer, traceur, monkeypatch, champ, motif, solde,
+):
+    """Le dernier des cinq avis peut épuiser le budget avant la synthèse."""
+    double = await preparer(AVIS, AVIS, AVIS, AVIS, CHER, SYNTHESE)
+    principal = LLMService(LLMConfig(provider=LLMProvider.OLLAMA, model="local:8b"))
+    monkeypatch.setattr(board, "get_llm_service", lambda: principal)
+    cout = sum(traceur.estimate_cost(MODELE, r.entree, r.sortie) for r in [AVIS] * 4 + [CHER])
+    traceur.set_limits(TokenLimits(**{champ: cout + solde}))
+    roles = [role.value for role in board.AdvisorRole]
+    fil = await _lancer(
+        client, advisors=roles, fournisseurs=dict.fromkeys(roles, "mistral"), modeles=dict.fromkeys(roles, MODELE),
+    )
+    assert sum(e["type"] == "advisor_done" for e in fil) == 5
+    assert traceur.get_daily_usage()["cost_eur"] == pytest.approx(cout)
+    assert traceur.get_monthly_usage()["cost_eur"] == pytest.approx(cout)
+    if solde:
+        decision = await _relire(client, fil)
+        assert [r.modele for r in double.appels] == [MODELE] * 5 + ["local:8b"]
+        assert decision["synthesis_usage"]["cost_eur"] == 0
+        assert decision["synthesis_usage"]["tarif_connu"] is True
+    else:
+        assert [r.modele for r in double.appels] == [MODELE] * 5
+        assert fil[-1]["type"] == "error"
+        assert motif in fil[-1]["content"] and CHEMIN_DES_LIMITES in fil[-1]["content"]
+        assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+async def test_plafond_atteint_pendant_la_sonde_avant_recherche(
+    client, preparer, traceur, monkeypatch, champ,
+):
+    """Une autre conversation peut finir pendant la vérification du catalogue."""
+    double = await preparer(AVIS, SYNTHESE)
+    traceur.set_limits(TokenLimits(**{champ: 0.01}))
+
+    async def sonder():
+        traceur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+
+    monkeypatch.setenv("THERESE_SONDE_CATALOGUE", "on")
+    monkeypatch.setattr(board, "sonder_catalogue", sonder)
+    fil = await _lancer(client)
+    assert fil[-1]["type"] == "error" and CHEMIN_DES_LIMITES in fil[-1]["content"]
+    assert traceur.get_daily_usage()["cost_eur"] == pytest.approx(0.01)
+    assert not double.journal
+    board.BoardService._search_web_for_context.assert_not_awaited()
+    assert not any(e["type"].startswith("web_search") for e in fil)
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+async def test_plafond_atteint_pendant_la_lecture_des_modeles(
+    client, preparer, traceur, monkeypatch, champ,
+):
+    double = await preparer(AVIS, SYNTHESE)
+    traceur.set_limits(TokenLimits(**{champ: 0.01}))
+
+    async def lister(fournisseur):
+        traceur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+        return [HORS_GRILLE]
+
+    monkeypatch.setenv("THERESE_SONDE_CATALOGUE", "on")
+    monkeypatch.setattr(board, "modeles_du_board", lister)
+    monkeypatch.setattr(board, "sonder_catalogue", AsyncMock())
+    fil = await _lancer(client, modeles={"analyst": HORS_GRILLE})
+    assert fil[-1]["type"] == "error" and CHEMIN_DES_LIMITES in fil[-1]["content"]
+    assert traceur.get_monthly_usage()["cost_eur"] == pytest.approx(0.01)
+    assert not double.journal
+    board.sonder_catalogue.assert_not_awaited()
+    board.BoardService._search_web_for_context.assert_not_awaited()
