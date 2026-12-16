@@ -513,3 +513,38 @@ def test_deux_debats_de_suite_des_la_fin_meme_si_le_suivi_est_lent(client, banc,
         reprise.set()
     assert flux(client, r.json()["debat_id"])[-1]["raison"] == "termine"
     assert len(double.appels) == 50
+
+
+def test_retrait_apres_ouverture_bloque_aussi_la_recherche(client, banc, monkeypatch):
+    import asyncio
+    import threading
+
+    from app.services.debat.deroule import Debat
+
+    double, web, _ = banc
+    ouverture, reprise = threading.Event(), threading.Event()
+    recherche = Debat._recherche
+
+    async def attendre_retrait(self):
+        ouverture.set()
+        await asyncio.to_thread(reprise.wait, 5)
+        await recherche(self)
+
+    monkeypatch.setattr(Debat, "_recherche", attendre_retrait)
+    identifiant, _ = lancer(client)
+    try:
+        assert ouverture.wait(5)
+        assert len(double.appels) == 1
+        retrait = client.post(
+            "/api/consents",
+            json=dict(purpose="llm", provider="board-debat", granted=False, text_version="3"),
+        )
+        assert retrait.status_code == 200 and not retrait.json()["grants"]
+    finally:
+        reprise.set()
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "erreur"
+    assert "accord" in fil[-2]["texte"]
+    assert len(double.appels) == 1
+    web.assert_not_awaited()
+    assert not any(e["type"] == "reflexion" and e["agent"] != "therese" for e in fil)

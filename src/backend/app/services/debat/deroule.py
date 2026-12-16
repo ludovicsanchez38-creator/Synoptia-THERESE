@@ -9,6 +9,7 @@ from typing import Any
 
 from app.models.board import ADVISOR_CONFIG, AdvisorRole, BoardSynthesis
 from app.services import board, web_search
+from app.services.consentements import verifier_accord_debat
 
 from . import regles
 from .appels import RESERVE_SYNTHESE, Appels, Reponse, TourManque
@@ -155,6 +156,8 @@ class Debat:
             )
             return
         try:
+            # Le dirigeant peut retirer son accord pendant l’ouverture.
+            verifier_accord_debat(self.fil.id)
             async with asyncio.timeout(min(20, self.appels.reste())):
                 resultat = await self.appels.board._web_search.search(
                     self.table.demande.question, max_results=5
