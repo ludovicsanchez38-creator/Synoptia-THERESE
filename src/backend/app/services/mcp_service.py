@@ -31,6 +31,7 @@ from app.services.mcp_odoo import (
     outils_proposes,
     traduire_erreur_odoo,
 )
+from app.services.sous_processus import ajouter_variables_systeme_windows
 
 logger = logging.getLogger(__name__)
 
@@ -633,6 +634,9 @@ class MCPService:
             # npx téléchargent le connecteur derrière un proxy. Noms seuls,
             # jamais journalisés (une adresse de proxy peut porter un mot de passe).
             ajouter_variables_reseau(env, os.environ)
+            # Sans SYSTEMROOT, uv échoue à résoudre les noms sous Windows
+            # (erreur 11003). Le réglage du connecteur reste prioritaire.
+            ajouter_variables_systeme_windows(env, os.environ)
             decrypted_env = {}
             for key, value in server.env.items():
                 if is_value_encrypted(value):
