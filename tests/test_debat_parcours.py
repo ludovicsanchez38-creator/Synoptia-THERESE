@@ -697,3 +697,42 @@ def test_forfait_principal_ne_bascule_pas_sur_un_autre_service(
     web.assert_not_awaited()
     assert not double.journal and not consentements.historique()
     assert client.get("/api/board/decisions").json() == []
+
+
+@pytest.mark.parametrize("troisieme", [True, False], ids=["autre-main", "seul-restant"])
+def test_deux_relances_sans_repetition_meme_apres_une_panne(client, banc, troisieme):
+    from tests.doubles_board import MAIN_ILLISIBLE, Reponse
+
+    double, _, _ = banc
+    choix = 0
+
+    def incident(r):
+        nonlocal choix
+        texte = consigne(r)
+        if "Étape du débat : choix" in texte:
+            choix += 1
+            if choix == 2:
+                return Reponse("PAROLE: devil, strategist, analyst")
+        if choix == 1 and not troisieme and "Étape du débat : main" in texte:
+            if "Ta place est devil." not in texte and "Ta place est strategist." not in texte:
+                return MAIN_ILLISIBLE
+        if choix == 2 and "Étape du débat : réponse" in texte and "Ta place est devil." in texte:
+            return PANNE
+        return repondre(r)
+
+    double._repondre = incident
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine" and fil[-2]["tour"] == "synthese"
+    assert "Avocat du Diable (Relance 2)" in fil[-2]["texte"]
+    paroles = [e for e in fil if e["type"] == "parole"]
+    assert [e["agent"] for e in paroles if e["tour"] == "relance-1"] == [
+        "devil", "analyst", "strategist"
+    ]
+    suite = [e for e in paroles if e["tour"] == "relance-2"]
+    assert [e["agent"] for e in suite] == (["analyst", "strategist"] if troisieme else [])
+    assert all(e["repond_a"] != e["agent"] for e in suite)
+    assert [e["agent"] for e in fil if e["type"] == "donne_parole" and e["tour"] == "relance-2"] == [
+        "devil", *(e["agent"] for e in suite)
+    ]
+    assert len(double.appels) == (25 if troisieme else 23)
