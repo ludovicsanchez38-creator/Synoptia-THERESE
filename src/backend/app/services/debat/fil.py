@@ -286,6 +286,8 @@ def markdown(ligne: BoardDecisionDB) -> str:
     local = ligne.mode == "sovereign"
     mode = "Local" if local else "Cloud"
     places = fil[0]["participants"]
+    # Dans un débat Cloud, Thérèse peut animer sur l’Ollama du poste.
+    locaux = {p["id"] for p in places if p["fournisseur"] == "ollama"}
     noms = {p["id"]: p["personnage"] for p in places}
     noms.update(vous="Vous", therese="Thérèse")
     modeles = {p["id"]: _brut(p["modele"]) for p in places}
@@ -337,7 +339,8 @@ def markdown(ligne: BoardDecisionDB) -> str:
         elif type_ == "cout" and not local:
             total = ev["total_usd"]
             inconnu |= not ev["tarif_connu"] or ev["cout_usd"] is None
-            lignes.append(f"{etape} · {nom} · {_montant(ev['cout_usd'])}")
+            cout_appel = "local, sans coût" if agent in locaux else _montant(ev["cout_usd"])
+            lignes.append(f"{etape} · {nom} · {cout_appel}")
         elif type_ == "fin":
             fin = FINS[ev["raison"]]
     if local:

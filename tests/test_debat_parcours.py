@@ -1238,3 +1238,47 @@ def test_synthese_json_du_debat(client, banc, habillage, valide):
     else:
         assert fil[-2]["texte"] == "Je n’ai pas pu produire la synthèse."
     assert "Essayer un atelier en ligne" not in consigne(double.appels[-1])
+
+
+@pytest.mark.parametrize("arret", [False, True], ids=["termine", "en-cours-puis-arrete"])
+def test_export_cloud_distingue_les_appels_locaux_de_therese(client, banc, monkeypatch, arret):
+    import threading
+
+    from tests.doubles_board import SILENCE
+
+    double, web, _ = banc
+    config = llm.LLMConfig(llm.LLMProvider.OLLAMA, "qwen3:8b")
+    monkeypatch.setattr(board, "get_llm_service", lambda: llm.LLMService(config))
+    relance = threading.Event()
+
+    def patienter(r):
+        if arret and "Étape du débat : main" in consigne(r):
+            relance.set()
+            return SILENCE
+        return repondre(r)
+
+    double._repondre = patienter
+    identifiant, _ = lancer(client)
+    url = f"{URL}/{identifiant}"
+    exports = []
+    if arret:
+        try:
+            assert relance.wait(5)
+            exports.append((client.get(url + "/markdown").text, "en cours"))
+        finally:
+            assert client.post(url + "/arret").status_code == 200
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == ("arret" if arret else "termine")
+    exports.append((client.get(url + "/markdown").text, "arrêté" if arret else "terminé"))
+    web.assert_awaited_once()
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert len(couts) == len(double.appels) and couts[-1]["total_usd"] > 0
+    locaux = [e for e in couts if e["agent"] == "therese"]
+    assert len(locaux) == (1 if arret else 4)
+    assert all(e["tarif_connu"] and e["cout_usd"] == 0 for e in locaux)
+    for texte, etat in exports:
+        assert " · Cloud" in texte and f"## Débat {etat}" in texte
+        assert " $" in texte.split("## Coût")[-1]
+        assert "tarif inconnu" not in texte
+        assert texte.count("Thérèse (qwen3:8b) · local, sans coût") == len(locaux)
+        assert "Thérèse (qwen3:8b) · 0 $" not in texte
