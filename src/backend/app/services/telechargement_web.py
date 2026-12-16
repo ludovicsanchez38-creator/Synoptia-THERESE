@@ -641,8 +641,20 @@ class _Depot:
 
 
 _DUREE_DE_GARDE = 2 * 3600.0
-_DEPOTS_GARDES = 20
+# 0.92 (vague de personas du 16/12) : une tâche autorisée télécharge jusqu'à
+# 25 adresses, et sa suite 25 de plus. Avec 20 dépôts, un récapitulatif de
+# 30 relevés perdait les premiers avant le classeur. La mémoire reste bornée
+# par le nombre de cellules gardées, toutes conversations confondues.
+_DEPOTS_GARDES = 50
+_CELLULES_GARDEES = 1_000_000
 _depots: OrderedDict[tuple[str | None, str], _Depot] = OrderedDict()
+
+
+def _cellules_gardees() -> int:
+    vus: dict[int, int] = {}
+    for depot in _depots.values():
+        vus[id(depot)] = len(depot.tableau.lignes) * max(1, len(depot.tableau.colonnes))
+    return sum(vus.values())
 
 
 def _cle_url(url: str) -> str | None:
@@ -657,6 +669,8 @@ def _purger() -> None:
     for cle in [cle for cle, depot in _depots.items() if depot.cree < limite]:
         del _depots[cle]
     while len(_depots) > _DEPOTS_GARDES:
+        _depots.popitem(last=False)
+    while len(_depots) > 1 and _cellules_gardees() > _CELLULES_GARDEES:
         _depots.popitem(last=False)
 
 
