@@ -1,5 +1,5 @@
 /** Confirmation humaine des mutations préparées par le chat. */
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Calendar, Check, Folder, Mail, Send, Shield, X } from '../../lib/icones';
 import { desktopDir, dirname, documentDir } from '@tauri-apps/api/path';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -9,10 +9,10 @@ import {
   useToolConfirmationStore,
   type PendingConfirmation,
 } from '../../stores/toolConfirmationStore';
-import { confirmTool } from '../../services/api/chat';
+import { arreterLaTache, confirmTool, etatDeLaTache } from '../../services/api/chat';
 import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
-import { useChatStore } from '../../stores/chatStore';
+import { libelleDuCompte, useChatStore, type CompteEtapes } from '../../stores/chatStore';
 import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
 import { Button } from '../ui/Button';
 import { CompactMarkdown } from '../ui/CompactMarkdown';
@@ -451,6 +451,46 @@ function montrerLeRecu(conversationId: string) {
   else setTimeout(ramener, 0);
 }
 
+/** 0.92 : ce que couvre « Autoriser toute la tâche », dit sur la carte (décision de Ludo du 16/12). */
+export const PORTEE_DE_L_ACCORD_DE_TACHE = 'Toute la tâche : THÉRÈSE enchaîne les recherches, lit les pages '
+  + 'trouvées et crée le fichier demandé sans autre carte, 25 étapes au plus. Un mail, un rendez-vous ou '
+  + 'un envoi par un connecteur te sera toujours demandé.';
+
+/**
+ * 0.92 : pendant une tâche menée sous accord, le compte des étapes faites et
+ * l'arrêt. Le compte se lit chez le moteur ; rien ne s'affiche hors d'une tâche.
+ */
+function ProgresDeLaTache({ conversationId }: { conversationId: string }) {
+  const [compte, setCompte] = useState<CompteEtapes | null>(null);
+  const [arretDemande, setArretDemande] = useState(false);
+  useEffect(() => {
+    let actif = true;
+    const lire = () => {
+      void etatDeLaTache(conversationId).then((etat) => {
+        if (actif) setCompte(etat.en_cours ? { faits: etat.faits, maximum: etat.maximum } : null);
+      }).catch(() => undefined);
+    };
+    lire();
+    const minuterie = setInterval(lire, 1000);
+    return () => { actif = false; clearInterval(minuterie); };
+  }, [conversationId]);
+  if (!compte) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2" data-testid="progres-tache">
+      <p role="status" className="text-xs text-text">
+        {arretDemande ? 'Arrêt demandé : l’étape en cours se termine.' : `THÉRÈSE avance : ${libelleDuCompte(compte)}.`}
+      </p>
+      <Button
+        variant="secondary" size="sm" disabled={arretDemande}
+        onClick={() => { setArretDemande(true); void arreterLaTache(conversationId).catch(() => setArretDemande(false)); }}
+      >
+        <X className="mr-1 h-4 w-4" />
+        Arrêter
+      </Button>
+    </div>
+  );
+}
+
 function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   confirmation: PendingConfirmation;
   passerAuSecondAccord: (id: string, bouton: HTMLButtonElement) => void;
@@ -535,7 +575,11 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
                 ? `Confirmer l’outil « ${toolName} » d’un connecteur`
                 : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
-  async function handle(approved: boolean, bouton: HTMLButtonElement) {
+  // 0.92 : seule une carte que le moteur marque peut ouvrir un accord de tâche.
+  const tachePossible = confirmation.accord_tache_possible === true && toolName === 'web_search';
+  const idPortee = tachePossible ? `portee-tache-${confirmation.confirmation_id}` : undefined;
+
+  async function handle(approved: boolean, bouton: HTMLButtonElement, toutLaTache = false) {
     const magasin = useToolConfirmationStore.getState();
     if (confirmation.retiree || busy !== null || magasin.enCours[confirmation.confirmation_id]) return;
     let composeur = bouton === document.activeElement ? document.getElementById('chat-input') : null;
@@ -564,6 +608,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       const response = await confirmTool(confirmation.confirmation_id, approved, {
         conversation_id: confirmation.conversationId,
         dossier_choisi: dossierChoisi,
+        ...(approved && toutLaTache && tachePossible ? { accord_tache: true } : {}),
       });
       if (!approved && gesteLocal) {
         addMessage({
@@ -659,7 +704,19 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   }
 
   const choix = (
-    <div className="flex shrink-0 gap-2">
+    <div className="flex shrink-0 flex-wrap gap-2">
+      {tachePossible && (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={(event) => void handle(true, event.currentTarget, true)}
+          disabled={busy !== null}
+          aria-describedby={idPortee}
+        >
+          <Check className="mr-1 h-4 w-4" />
+          Autoriser toute la tâche
+        </Button>
+      )}
       {/* Le déclencheur du sélecteur garde le focus si l’utilisateur annule. */}
       <Button
         variant="primary"
@@ -712,7 +769,9 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           <ContenuMarkdown contenu={value(confirmation.arguments, 'content')} />
         </dl>
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
+      {tachePossible && <p id={idPortee} className="mb-2 text-xs text-text-muted">{PORTEE_DE_L_ACCORD_DE_TACHE}</p>}
       {!choixEnEntete && choix}
+      {tachePossible && busy === 'approve' && <ProgresDeLaTache conversationId={confirmation.conversationId} />}
     </div>
   );
 }

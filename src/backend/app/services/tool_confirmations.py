@@ -66,6 +66,14 @@ def nouveau_tour(conversation_id: str | None) -> int:
     return _tour_du_fil[conversation_id]
 
 
+def tour_du_fil(conversation_id: str | None) -> int:
+    """Le dernier tour ouvert dans ce fil (0.92, accord de tâche : un nouveau
+    message de la personne le fait avancer et met fin à l'accord)."""
+    if conversation_id is None:
+        return 0
+    return _tour_du_fil.get(conversation_id, 0)
+
+
 # Tour imposé aux cartes nées pendant l'exécution d'un accord (tâche après le
 # contact, reprise après recherche) : elles continuent le tour de la carte
 # confirmée, même si la personne a posé une question entre-temps.
@@ -296,8 +304,16 @@ def cartes_du_fil(conversation_id: str | None) -> list[dict[str, Any]]:
         return []
     return [
         {"confirmation_id": ident, "tool_name": nom, "arguments": _arguments_de_la_carte(nom, arguments)}
+        | proposition_d_accord_de_tache(nom)
         for ident, (nom, arguments, fil) in _pending.items() if fil == conversation_id
     ]
+
+
+def proposition_d_accord_de_tache(nom: str) -> dict[str, bool]:
+    """0.92 : la carte propose « Autoriser toute la tâche » (champ lu par l'écran)."""
+    from app.services.accord_de_tache import OUTILS_QUI_OUVRENT
+
+    return {"accord_tache_possible": True} if nom in OUTILS_QUI_OUVRENT else {}
 
 
 def pop_pending(

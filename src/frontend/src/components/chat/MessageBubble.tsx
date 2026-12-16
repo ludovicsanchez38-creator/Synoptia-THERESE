@@ -90,7 +90,7 @@ import { cn } from '../../lib/utils';
 import { messageVariants } from '../../lib/animations';
 import { estModeleOllamaCloud } from '../../lib/ollamaCloud';
 import type { Message } from '../../stores/chatStore';
-import { useChatStore } from '../../stores/chatStore';
+import { libelleDuCompte, useChatStore } from '../../stores/chatStore';
 import { extraireQuestions, masquerBlocQuestionsEnCours, questionsEnTexte, repondreAuxQuestions } from '../../lib/questionsTherese';
 import { CarteQuestions } from './CarteQuestions';
 import { useStatusStore } from '../../stores/statusStore';
@@ -511,6 +511,12 @@ export const MessageBubble = memo(function MessageBubble({
             {message.avis?.map((texte) => <p key={texte}>{texte}</p>)}
             {avisAttente && <p>{avisAttente}</p>}
           </div>
+        )}
+        {/* 0.92 : étapes exécutées pendant la réponse, 25 au plus (décision de Ludo du 16/12). */}
+        {!isUser && message.isStreaming && message.compteEtapes && (
+          <p role="status" className="mb-2 text-xs text-text-muted" data-testid="compte-etapes">
+            {libelleDuCompte(message.compteEtapes)}
+          </p>
         )}
         {/* Markdown content - texte brut pendant le streaming pour éviter les sauts */}
         <div

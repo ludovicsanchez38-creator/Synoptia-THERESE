@@ -994,6 +994,10 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
         } else if (chunk.type === 'status') {
           // Status updates (file processing, tool execution start, etc.)
           setActivity('thinking', chunk.content || 'Traitement...');
+          // 0.92 : le compte des étapes exécutées s'affiche sous la réponse en cours.
+          if (chunk.compte) {
+            updateMessage(assistantMessageId, accumulatedContent, { isStreaming: true, compteEtapes: chunk.compte });
+          }
         } else if (chunk.type === 'tool_result') {
           // Tool execution result - show in activity indicator
           setActivity('thinking', `🔧 ${chunk.content || 'Outil exécuté'}`);

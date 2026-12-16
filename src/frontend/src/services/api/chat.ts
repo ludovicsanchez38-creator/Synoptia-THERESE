@@ -7,7 +7,7 @@ import { notifyMemoryChange } from './memoryCards';
  */
 
 import { API_BASE, apiFetch, request, ApiError } from './core';
-import type { MessageSkillFile } from '../../stores/chatStore';
+import type { CompteEtapes, MessageSkillFile } from '../../stores/chatStore';
 import type { PendingConfirmation } from '../../stores/toolConfirmationStore';
 
 // Types
@@ -122,6 +122,8 @@ export interface StreamChunk {
     confidence_score: number;
     uncertainty_phrases: string[];
   };
+  /** 0.92 : étapes exécutées pendant la réponse (événement status). */
+  compte?: CompteEtapes;
   /** P-159 : présent sur l'événement done quand un modèle a été appelé. */
   contexte?: {
     messages_relus: number;
@@ -491,6 +493,8 @@ export interface ConfirmToolResponse {
   confirmation?: Omit<PendingConfirmation, 'conversationId'>;
   /** 0.91 : actions préparées par la reprise après une recherche confirmée. */
   confirmations?: Array<Omit<PendingConfirmation, 'conversationId'>>;
+  /** 0.92 : la tâche menée sous accord (étapes faites, arrêtée ou non). */
+  tache?: CompteEtapes & { arretee: boolean };
 }
 
 export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean }> {
@@ -501,7 +505,7 @@ export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean 
 export async function confirmTool(
   confirmationId: string,
   approved: boolean,
-  decision: { conversation_id: string; dossier_choisi?: string },
+  decision: { conversation_id: string; dossier_choisi?: string; accord_tache?: boolean },
 ): Promise<ConfirmToolResponse> {
   const resultat = await request<ConfirmToolResponse>('/api/chat/confirm-tool', {
     method: 'POST',
@@ -512,6 +516,18 @@ export async function confirmTool(
   });
   notifyMemoryChange();
   return resultat;
+}
+
+/** 0.92 : le compte de la tâche menée sous accord, pendant qu'elle tourne. */
+export async function etatDeLaTache(conversationId: string): Promise<CompteEtapes & { en_cours: boolean }> {
+  return request(`/api/chat/conversations/${encodeURIComponent(conversationId)}/tache`);
+}
+
+/** 0.92 : le bouton d'arrêt de la tâche ; l'étape en cours finit, aucune autre ne part. */
+export async function arreterLaTache(conversationId: string): Promise<{ arretee: boolean }> {
+  return request(`/api/chat/conversations/${encodeURIComponent(conversationId)}/tache/arreter`, {
+    method: 'POST',
+  });
 }
 
 /**

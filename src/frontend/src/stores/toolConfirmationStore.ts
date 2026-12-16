@@ -40,6 +40,8 @@ export interface PendingConfirmation {
   retiree?: boolean;
   /** La carte dont la naissance l'a retirée (absent si le moteur l'a dit seul). */
   remplaceePar?: string;
+  /** 0.92 : la carte propose « Autoriser toute la tâche » (posé par le moteur). */
+  accord_tache_possible?: boolean;
 }
 
 let dernierTourEcran = 0;
