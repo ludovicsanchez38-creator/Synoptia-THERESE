@@ -17,7 +17,7 @@ LOCAL = {
 URL = "/api/board/debats"
 
 
-def test_controle_des_plafonds_partage():
+def test_controle_des_plafonds_partage(client):
     assert callable(board.verifier_plafonds_board)
     assert callable(board.BoardService.compter_appel)
     assert board.plafonds_debat(local=True).duree_s == 900
