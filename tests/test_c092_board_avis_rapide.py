@@ -10,6 +10,7 @@ from app.services import board, token_tracker
 from app.services.consentements import TEXT_VERSION, enregistrer_accord
 from app.services.llm import LLMConfig, LLMProvider, LLMService
 from app.services.token_tracker import CHEMIN_DES_LIMITES, TokenLimits, TokenTracker
+from app.services.web_search import SearchResponse, SearchResult
 
 from tests.doubles_board import AVIS, CHER, HORS_GRILLE, SYNTHESE, VIDE_LENGTH, DoubleBoard
 
@@ -34,7 +35,7 @@ def traceur(monkeypatch):
 async def preparer(client, monkeypatch, traceur, caplog):
     """Le transport HTTP est celui de la phase 0. L'accord reste obligatoire."""
     async with AsyncExitStack() as pile:
-        async def installer(*reponses, local=False, synthese=MODELE):
+        async def installer(*reponses, local=False, synthese=MODELE, recherche=None):
             double = DoubleBoard(*reponses)
             transport = await pile.enter_async_context(double.client())
             monkeypatch.setattr("app.services.http_client.get_http_client", AsyncMock(return_value=transport))
@@ -51,7 +52,10 @@ async def preparer(client, monkeypatch, traceur, caplog):
             monkeypatch.setattr("app.services.llm._get_api_key_from_db", lambda nom: TEMOIN if nom == "mistral" else None)
             monkeypatch.setattr(board, "fournisseurs_avec_cle", lambda: [] if local else ["mistral"])
             monkeypatch.setattr(board, "modeles_du_board", AsyncMock(return_value=[MODELE, HORS_GRILLE]))
-            monkeypatch.setattr(board.BoardService, "_search_web_for_context", AsyncMock(return_value=""))
+            if recherche is None:
+                monkeypatch.setattr(board.BoardService, "_search_web_for_context", AsyncMock(return_value=""))
+            else:
+                monkeypatch.setattr(board, "get_web_search_service", lambda: Mock(search=recherche))
             return double
         yield installer
     assert TEMOIN not in caplog.text
@@ -70,6 +74,54 @@ async def _relire(client, fil):
     assert rep.status_code == 200
     assert TEMOIN not in rep.text
     return rep.json()
+
+
+@pytest.mark.parametrize(("cas", "annonce"), [
+    ("indisponible", "La recherche web est indisponible."),
+    ("exception", "La recherche web est indisponible."),
+    ("vide", "La recherche web n’a donné aucun résultat."),
+    ("illisible", "Impossible de transmettre les résultats web aux conseillers."),
+    ("inutilisable", "Impossible de transmettre les résultats web aux conseillers."),
+])
+async def test_recherche_web_sans_source_n_empeche_pas_les_avis(
+    client, preparer, monkeypatch, cas, annonce,
+):
+    detail = "panne-technique-temoin"
+    resultats = []
+    if cas in ("illisible", "inutilisable"):
+        from app.services.prompt_security import get_prompt_security
+
+        resultats = [SearchResult("Atelier", "https://exemple.test", detail)]
+        filtrer = Mock(side_effect=ValueError(detail)) if cas == "illisible" else Mock(return_value=" ")
+        monkeypatch.setattr(get_prompt_security(), "sanitize_for_context", filtrer)
+    recherche = AsyncMock(return_value=SearchResponse(
+        QUESTION, resultats, len(resultats), indisponible=cas == "indisponible", raison=detail,
+    ))
+    if cas == "exception":
+        recherche.side_effect = TimeoutError(detail)
+    double = await preparer(AVIS, SYNTHESE, recherche=recherche)
+    fil = await _lancer(client)
+    decision = await _relire(client, fil)
+    recherche.assert_awaited_once_with(QUESTION, max_results=5)
+    assert len(double.appels) == 2 and len(decision["opinions"]) == 1
+    assert [e["content"] for e in fil if e["type"] == "web_search_done"] == [annonce]
+    assert decision["web_sources"] == []
+    assert detail not in str((fil, decision, double.appels))
+    assert annonce not in str(double.appels)
+
+
+async def test_recherche_web_avec_source_transmise_puis_relue(client, preparer):
+    source = SearchResult("Atelier", "https://exemple.test", "Ouvert le samedi matin.")
+    recherche = AsyncMock(return_value=SearchResponse(QUESTION, [source], 1))
+    double = await preparer(AVIS, SYNTHESE, recherche=recherche)
+    fil = await _lancer(client)
+    decision = await _relire(client, fil)
+    fin, = [e for e in fil if e["type"] == "web_search_done"]
+    assert "caractères de contexte web" in fin["content"]
+    assert source.snippet in str(double.appels[0].messages)
+    assert decision["web_sources"] == [
+        {"title": source.title, "url": source.url, "snippet": source.snippet},
+    ]
 
 
 @pytest.mark.parametrize(("champ", "motif"), [

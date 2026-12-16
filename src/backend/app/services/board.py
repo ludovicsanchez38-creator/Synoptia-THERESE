@@ -61,6 +61,8 @@ _RECHERCHE_WEB_COUPEE = (
     "[Recherche web coupée par l'utilisateur : aucune source externe "
     "n'a été consultée. Paramètres > Services pour la réactiver.]"
 )
+_RECHERCHE_WEB_INDISPONIBLE = "La recherche web est indisponible."
+_RESULTATS_WEB_NON_PARTAGES = "Impossible de transmettre les résultats web aux conseillers."
 
 
 def _fournisseur_board_indisponible(fournisseur: str) -> ErreurPourEcran:
@@ -797,21 +799,25 @@ class BoardService:
             question: La question stratégique posée
 
         Returns:
-            Texte formaté avec les résultats de recherche
+            Contexte web, chaîne vide si la recherche est sans résultat,
+            ou motif d'absence de contexte.
         """
         try:
             self._last_web_sources = []
             logger.info(f"Recherche web pour le Board: {question[:50]}...")
             response = await self._web_search.search(question, max_results=5)
 
+            if response.indisponible:
+                return _RECHERCHE_WEB_INDISPONIBLE
             if not response.results:
                 logger.info("Aucun résultat de recherche web")
                 return ""
 
             # Format results for injection
             results_text = "## Recherche Web (informations actualisées)\n\n"
+            sources = []
             for i, result in enumerate(response.results, 1):
-                self._last_web_sources.append({
+                sources.append({
                     "title": result.title,
                     "url": result.url,
                     "snippet": result.snippet,
@@ -827,16 +833,19 @@ class BoardService:
             from app.services.prompt_security import get_prompt_security
 
             try:
-                return str(
-                    get_prompt_security().sanitize_for_context(
-                        results_text, source="web"
-                    )
+                contexte = get_prompt_security().sanitize_for_context(
+                    results_text, source="web"
                 )
             except Exception:
                 logger.warning(
                     "Enveloppe web du Board impossible, fragment non injecté"
                 )
-                return ""
+                return _RESULTATS_WEB_NON_PARTAGES
+            if not contexte or not contexte.strip():
+                return _RESULTATS_WEB_NON_PARTAGES
+            # Ne citer dans la décision que les sources transmises aux conseillers.
+            self._last_web_sources = sources
+            return str(contexte)
 
         except RechercheWebRefusee as refus:
             # Campagne dix personas : sans cette branche, un refus tomberait
@@ -847,7 +856,7 @@ class BoardService:
             return _RECHERCHE_WEB_COUPEE
         except Exception as e:
             logger.warning(f"Échec recherche web pour Board: {e}")
-            return ""
+            return _RECHERCHE_WEB_INDISPONIBLE
 
     def _track_usage(
         self,
@@ -1044,10 +1053,13 @@ class BoardService:
             web_search_results = await self._search_web_for_context(request.question)
             if web_search_results == _RECHERCHE_WEB_COUPEE:
                 annonce_web = "Recherche web coupée. Tu peux la réactiver dans Paramètres > Services."
+            elif web_search_results in (_RECHERCHE_WEB_INDISPONIBLE, _RESULTATS_WEB_NON_PARTAGES):
+                annonce_web = web_search_results
+                web_search_results = ""
             elif web_search_results:
                 annonce_web = f"{len(web_search_results)} caractères de contexte web"
             else:
-                annonce_web = "Aucun résultat"
+                annonce_web = "La recherche web n’a donné aucun résultat."
             yield BoardDeliberationChunk(
                 type="web_search_done",
                 content=annonce_web,
