@@ -261,6 +261,9 @@ async def arreter_debat(identifiant: str) -> dict[str, str]:
     actif = pilotage.retrouver(identifiant)
     if not actif:
         raise HTTPException(409, "Ce débat n’est plus en cours.")
+    # Couper les envois avant la première attente en base. Le même arrêt
+    # est idempotent quand le suivi durable le transmet à son tour.
+    actif.arreter()
     await traitements.demander_arret(actif.suivi.id)
     if actif.supervision:
         await asyncio.shield(actif.supervision)

@@ -889,3 +889,55 @@ def test_motif_exact_du_controle_des_plafonds_jusque_dans_la_decision(
     assert "## Débat arrêté par le contrôle des plafonds" in export
     assert "Débat plafond atteint" not in export
     assert "Aucun coût enregistré" in export and "0 $" not in export
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+def test_arret_avant_le_prochain_envoi_meme_si_le_suivi_attend(client, banc, monkeypatch, demande):
+    import asyncio
+    import threading
+
+    from app.services import traitements
+    from app.services.debat import pilotage
+    from app.services.debat.fil import Fil
+
+    double, _, _ = banc
+    relance = threading.Event()
+    clic, suite = asyncio.Event(), asyncio.Event()
+    ajouter = Fil.ajouter
+    demander_arret = traitements.demander_arret
+
+    async def attendre_le_clic(self, type_, **champs):
+        evenement = await ajouter(self, type_, **champs)
+        if type_ == "animation" and champs["tour"] == "relance-1" and not relance.is_set():
+            relance.set()
+            await asyncio.wait_for(clic.wait(), 5)
+        return evenement
+
+    def reponse(requete):
+        if clic.is_set():
+            suite.set()
+        return repondre(requete)
+
+    async def suivi_lent(tache):
+        # La demande est arrivée, mais son inscription en base doit attendre.
+        # Laisser le producteur aller jusqu'à son arrêt ou au prochain envoi.
+        actif = pilotage.retrouver(identifiant)
+        assert tache == actif.suivi.id
+        actif.production.add_done_callback(lambda _: suite.set())
+        clic.set()
+        await asyncio.wait_for(suite.wait(), 5)
+        return await demander_arret(tache)
+
+    double._repondre = reponse
+    monkeypatch.setattr(Fil, "ajouter", attendre_le_clic)
+    monkeypatch.setattr(traitements, "demander_arret", suivi_lent)
+    identifiant, _ = lancer(client, demande)
+    assert relance.wait(5)
+    assert len(double.appels) == 6
+    arret = client.post(f"{URL}/{identifiant}/arret")
+    assert arret.status_code == 200 and clic.is_set()
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "arret"
+    assert len(double.appels) == 6
+    assert sum(e["type"] == "cout" for e in fil) == 6
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
