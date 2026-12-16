@@ -657,6 +657,13 @@ function BoardRunView({
   const enCours = run.status === 'running';
   const titreAnnulation = useId();
   const continuerRef = useRef<HTMLButtonElement>(null);
+  const incident = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    // Une coupure peut survenir après les cinq avis, loin de la zone visible.
+    // Ne pas reprendre le focus à la personne qui les lit.
+    incident.current?.scrollIntoView?.({ block: 'center' });
+  }, [run.status]);
 
   useEffect(() => {
     if (enCours && cancelConfirmationOpen) continuerRef.current?.focus();
@@ -743,7 +750,7 @@ function BoardRunView({
       {run.synthesis && <Divergences synthesis={run.synthesis} />}
 
       {(run.status === 'error' || run.status === 'persistence_error') && (
-        <Alerte titre={run.status === 'persistence_error' ? 'Sauvegarde non vérifiée.' : 'Délibération incomplète.'}>
+        <Alerte ref={incident} titre={run.status === 'persistence_error' ? 'Sauvegarde non vérifiée.' : 'Délibération incomplète.'}>
           {[run.error, 'Les avis partiels restent visibles mais aucune conclusion ne doit être considérée comme sauvegardée.']
             .filter(Boolean).join(' ')}
         </Alerte>
