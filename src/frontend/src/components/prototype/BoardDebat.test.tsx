@@ -125,3 +125,30 @@ it.each([
   rerender(<VueDebat fil={[debut, ...fil.slice(1)]} />);
   expect(screen.getByLabelText('Coût du débat')).toHaveTextContent('Plafond ' + texte);
 });
+
+it.each(['direct', 'relecture'])('affiche le coût de chaque place dans un débat mixte en %s', etape => {
+  const mixte = fil.slice(0, 11).map(e => {
+    if (e.type === 'ouverture') return {
+      ...e, participants: e.participants.map(p => p.id === 'therese'
+        ? { ...p, fournisseur: 'ollama', modele: 'qwen2.5:3b' } : p),
+    };
+    if (e.type !== 'cout') return e;
+    const montant = e.agent === 'therese' ? 0 : e.cout_usd;
+    return {
+      ...e, cout_usd: montant, total_usd: montant ?? 0,
+      detail: { ...e.detail, therese: { cout_usd: 0, tarif_connu: true } },
+    };
+  });
+  render(etape === 'direct' ? <VueDebat fil={mixte} direct={direct()} /> : <VueDebat fil={[
+    ...mixte, { type: 'fin', seq: 12, t: fil[11].t, raison: 'arret' },
+  ]} />);
+  const [animation, avis] = within(screen.getByRole('log')).getAllByRole('article');
+  expect(animation).toHaveTextContent('local, sans coût');
+  expect(animation).not.toHaveTextContent('$');
+  expect(avis).toHaveTextContent('0.0030 $');
+  expect(screen.getByLabelText('Coût du débat')).toHaveTextContent(/0.0030 \$.*tarif inconnu.*3.00 \$/);
+  fireEvent.click(screen.getByRole('button', { name: /Thérèse/ }));
+  const fiche = screen.getByRole('region', { name: 'Thérèse' });
+  expect(fiche).toHaveTextContent('Coût cumulé · local, sans coût');
+  expect(fiche).not.toHaveTextContent('$');
+});

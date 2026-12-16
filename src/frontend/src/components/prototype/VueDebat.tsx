@@ -22,7 +22,7 @@ const etats = {
 };
 
 function prix(local: boolean, montant?: MontantDebat, place?: PlaceDebat) {
-  if (local) return 'local, sans coût';
+  if (local || place?.fournisseur === 'ollama') return 'local, sans coût';
   if (place?.tarif_connu === false || montant?.tarif_connu === false) return 'tarif inconnu';
   if (!montant) return '';
   if (montant.cout_usd == null) return 'tarif inconnu';
