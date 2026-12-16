@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react';
 import { formaterCout, formaterPlafondDebat } from '../../lib/coutAffiche';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import type { EvenementDebat, MontantDebat, TourDebat } from '../../services/api/board';
@@ -153,6 +153,16 @@ function Journal({ vue }: { vue: Vue }) {
 
 const LIMITE_INTERVENTION = 1200;
 
+function etatSaisie(texte: string) {
+  // Le moteur compte les caractères Unicode, maxLength les unités UTF-16.
+  // Au-delà de 2 400 unités, le brouillon dépasse forcément la limite.
+  const longueur = texte.length > 2 * LIMITE_INTERVENTION ? texte.length : [...texte].length;
+  return {
+    tropLong: longueur > LIMITE_INTERVENTION,
+    limiteSaisie: texte.length + Math.max(0, LIMITE_INTERVENTION - longueur),
+  };
+}
+
 function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
   direct: CommandesDebat;
   ouverture?: boolean;
@@ -166,11 +176,7 @@ function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
   const motif = useId();
   const interventionsCloses = syntheseEnCours || paroleTerminee;
   const lectureSeule = interventionsCloses || envoi || arret;
-  // Le moteur compte les caractères Unicode, maxLength les unités UTF-16.
-  // Au-delà de 2 400 unités, le collage dépasse forcément la limite.
-  const longueur = texte.length > 2 * LIMITE_INTERVENTION ? texte.length : [...texte].length;
-  const tropLong = longueur > LIMITE_INTERVENTION;
-  const limiteSaisie = texte.length + Math.max(0, LIMITE_INTERVENTION - longueur);
+  const { tropLong, limiteSaisie } = etatSaisie(texte);
   const envoiImpossible = lectureSeule || tropLong || !texte.trim();
   const alerte = erreur || (tropLong && !interventionsCloses && 'Raccourcis ton intervention à 1 200 caractères pour l’envoyer.');
 
@@ -184,6 +190,18 @@ function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
     e.preventDefault();
     signaler('');
     saisir(brouillon);
+  }
+
+  function deposer(e: DragEvent<HTMLTextAreaElement>) {
+    if (lectureSeule) return;
+    const champ = e.currentTarget;
+    const place = champ.value.length + e.dataTransfer.getData('text/plain').length;
+    if (place <= champ.maxLength) return;
+    // Seul le navigateur connaît le point de dépôt. Lui laisser insérer tout
+    // le texte, puis rétablir la limite de frappe même si le dépôt est annulé.
+    champ.maxLength = place;
+    requestAnimationFrame(() => { champ.maxLength = etatSaisie(champ.value).limiteSaisie; });
+    signaler('');
   }
 
   async function agir(action: 'intervenir' | 'arreter') {
@@ -219,7 +237,7 @@ function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
       {!ouverture && <div className="flex items-center gap-2">
         <Textarea rows={1} maxLength={limiteSaisie} aria-label="Intervenir dans le débat"
           aria-describedby={interventionsCloses || alerte ? motif : undefined}
-          aria-invalid={tropLong || undefined} onPaste={coller}
+          aria-invalid={tropLong || undefined} onPaste={coller} onDrop={deposer}
           className="max-h-24 min-w-0 flex-1 text-sm"
           placeholder={syntheseEnCours ? 'Synthèse en cours' : 'Intervenir dans le débat…'}
           value={texte} readOnly={lectureSeule} onChange={e => saisir(e.target.value)} />

@@ -325,3 +325,42 @@ it('permet de taper le dernier chiffre après un collage contenant des symboles 
   await waitFor(() => expect(champ).toHaveValue(''));
   expect(champ.maxLength).toBe(1200);
 });
+
+it('laisse le navigateur insérer tout le texte déposé à la souris sans envoyer un accord tronqué', async () => {
+  const actions = direct();
+  render(<VueDebat fil={fil.slice(0, 27)} direct={actions} />);
+  const champ = screen.getByRole<HTMLTextAreaElement>('textbox');
+  const envoyer = screen.getByRole('button', { name: 'Envoyer' });
+  const fin = ' ce devis.';
+  const extrait = 'Je valide. Je corrige, je refuse'.padStart(1210, 'a');
+  fireEvent.change(champ, { target: { value: 'Rappel.' + fin } });
+  // La position du dépôt à la souris est indépendante de la sélection au clavier.
+  champ.setSelectionRange(0, 0);
+  const depot = fireEvent.drop(champ, { dataTransfer: { getData: () => extrait } });
+  expect(depot).toBe(true);
+  // Comme la WebView, insérer au point de dépôt dans la limite du champ natif.
+  const place = champ.maxLength - champ.value.length;
+  const insere = champ.maxLength < 0 ? extrait : extrait.slice(0, place);
+  fireEvent.input(champ, { target: { value: 'Rappel.' + insere + fin }, inputType: 'insertFromDrop' });
+  expect(champ.value.endsWith('Je corrige, je refuse ce devis.')).toBe(true);
+  expect(champ).toHaveValue('Rappel.' + extrait + fin);
+  expect(champ).toHaveAccessibleDescription(/1 200 caractères/);
+  fireEvent.click(envoyer);
+  expect(actions.intervenir).not.toHaveBeenCalled();
+  fireEvent.change(champ, { target: { value: 'Je refuse ce devis.' } });
+  await waitFor(() => expect(champ.maxLength).toBe(1200));
+  fireEvent.click(envoyer);
+  expect(actions.intervenir).toHaveBeenCalledOnce();
+  expect(actions.intervenir).toHaveBeenCalledWith('Je refuse ce devis.');
+  await waitFor(() => expect(champ).toHaveValue(''));
+});
+
+it('rétablit la limite de frappe si un dépôt de texte ne produit aucune insertion', async () => {
+  render(<VueDebat fil={fil.slice(0, 27)} direct={direct()} />);
+  const champ = screen.getByRole<HTMLTextAreaElement>('textbox');
+  fireEvent.change(champ, { target: { value: '𝑥 = 2' } });
+  fireEvent.drop(champ, { dataTransfer: { getData: () => 'a'.repeat(1201) } });
+  await waitFor(() => expect(champ.maxLength).toBe(1201));
+  expect(champ).toHaveValue('𝑥 = 2');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
