@@ -1,0 +1,261 @@
+"""Une décision par débat. Seuls les événements validés en base deviennent visibles."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from typing import Any
+
+from app.models.database import get_session_context
+from app.models.entities import BoardDecisionDB
+from app.services.consentements import clore_accord_debat
+from pydantic import Field
+from sqlmodel import col, select
+
+from ...models.board import ADVISOR_CONFIG, AdvisorRole, BoardDecision, BoardRequest, BoardSynthesis
+
+Evenement = dict[str, Any]
+ETAPES = {
+    "table": "Tour de table",
+    "relance-1": "Relance 1",
+    "relance-2": "Relance 2",
+    "synthese": "Synthèse",
+}
+FINS = {
+    "termine": "terminé",
+    "arret": "arrêté",
+    "interrompu": "interrompu",
+    "plafond": "plafond atteint",
+    "erreur": "erreur",
+}
+
+
+class DecisionAvecFil(BoardDecision):
+    """Le détail décode le fil. La liste ne montre que la raison de fin."""
+
+    fil_debat: str | None = Field(default=None, exclude=True)
+
+
+def _evenement(seq: int, type_: str, **champs: Any) -> Evenement:
+    return {"seq": seq, "t": datetime.now(UTC).isoformat(), "type": type_, **champs}
+
+
+def _synthese(ligne: BoardDecisionDB, synthese: BoardSynthesis) -> None:
+    ligne.synthesis = synthese.model_dump_json()
+    ligne.recommendation = synthese.recommendation
+    ligne.confidence = synthese.confidence
+
+
+def _sans_synthese(ligne: BoardDecisionDB, etat: str) -> None:
+    _synthese(ligne, BoardSynthesis(recommendation=f"Débat {etat}.", confidence="low"))
+
+
+def _appliquer(ligne: BoardDecisionDB, fil: list[Evenement], ev: Evenement) -> None:
+    """Mettre à jour le détail historique dans la même transaction que le fil."""
+    ligne.fil_debat = json.dumps([*fil, ev], ensure_ascii=False)
+    if ev["type"] == "fin" and not any(e.get("synthese") for e in fil):
+        _sans_synthese(ligne, FINS[ev["raison"]])
+    if ev["type"] != "parole":
+        return
+    if "synthese" in ev:
+        _synthese(ligne, BoardSynthesis.model_validate(ev["synthese"]))
+    elif ev["tour"] == "table":
+        role = AdvisorRole(ev["agent"])
+        place = next(p for p in fil[0]["participants"] if p["id"] == role.value)
+        opinions = json.loads(ligne.opinions)
+        opinions.append(
+            dict(
+                role=role.value,
+                name=place["personnage"],
+                emoji=ADVISOR_CONFIG[role]["emoji"],
+                content=ev["texte"],
+                generated_at=ev["t"],
+                provider=place["fournisseur"],
+                model=place["modele"],
+                **ev.get("usage", {}),
+            )
+        )
+        ligne.opinions = json.dumps(opinions, ensure_ascii=False)
+
+
+class Fil:
+    """Un seul écrivain à la fois, plusieurs abonnés indépendants du producteur."""
+
+    def __init__(self, identifiant: str, ouverture: Evenement) -> None:
+        self.id = identifiant
+        self.evenements = [ouverture]
+        self._changement = asyncio.Condition()
+
+    @classmethod
+    async def ouvrir(cls, identifiant: str, demande: BoardRequest, carte: dict[str, Any]) -> "Fil":
+        ouverture = _evenement(
+            1,
+            "ouverture",
+            debat_id=identifiant,
+            sujet=demande.question,
+            mode=demande.mode.value,
+            **carte,
+        )
+        ligne = BoardDecisionDB(
+            id=identifiant,
+            question=demande.question,
+            context=demande.context,
+            opinions="[]",
+            mode=demande.mode.value,
+            fil_debat=json.dumps([ouverture], ensure_ascii=False),
+        )
+        _sans_synthese(ligne, "en cours")
+        async with get_session_context() as session:
+            session.add(ligne)
+        return cls(identifiant, ouverture)
+
+    @property
+    def ferme(self) -> bool:
+        return self.evenements[-1]["type"] == "fin"
+
+    async def ajouter(
+        self,
+        type_: str,
+        *,
+        sources: list[dict[str, str]] | None = None,
+        usage_synthese: dict[str, Any] | None = None,
+        **champs: Any,
+    ) -> Evenement:
+        async with self._changement:
+            if self.ferme:
+                raise ValueError("Le débat est clos.")
+            ev = _evenement(len(self.evenements) + 1, type_, **champs)
+
+            async def enregistrer() -> None:
+                async with get_session_context() as session:
+                    ligne = await session.get(BoardDecisionDB, self.id)
+                    if ligne is None:
+                        raise ValueError("Débat introuvable.")
+                    _appliquer(ligne, self.evenements, ev)
+                    if sources is not None:
+                        ligne.web_sources = json.dumps(sources, ensure_ascii=False)
+                    if usage_synthese is not None:
+                        ligne.synthesis_usage = json.dumps(usage_synthese, ensure_ascii=False)
+                self.evenements.append(ev)
+                self._changement.notify_all()
+
+            # Un arrêt reçu pendant le commit ne doit pas faire réutiliser son seq.
+            ecriture = asyncio.create_task(enregistrer())
+            try:
+                await asyncio.shield(ecriture)
+            except asyncio.CancelledError:
+                await ecriture
+                raise
+            return ev
+
+    async def suivre(self, apres: int) -> AsyncIterator[Evenement]:
+        while True:
+            async with self._changement:
+                while len(self.evenements) <= apres and not self.ferme:
+                    await self._changement.wait()
+                suite = self.evenements[apres:]
+                fini = self.ferme
+            for ev in suite:
+                yield ev
+                apres = ev["seq"]
+            if fini:
+                return
+
+
+async def clore_interrompus() -> None:
+    """Au démarrage du moteur, avant d’accepter un nouveau lancement."""
+    interrompus = []
+    async with get_session_context() as session:
+        requete = select(BoardDecisionDB).where(col(BoardDecisionDB.fil_debat).is_not(None))
+        for ligne in (await session.execute(requete)).scalars():
+            fil = json.loads(ligne.fil_debat)
+            if fil and fil[-1]["type"] != "fin":
+                _appliquer(ligne, fil, _evenement(len(fil) + 1, "fin", raison="interrompu"))
+                interrompus.append(ligne.id)
+    for identifiant in interrompus:
+        clore_accord_debat(identifiant)
+
+
+def _brut(texte: str) -> str:
+    """Le texte cité ne doit pas créer de balise, d’image ou de lien Markdown."""
+    return (
+        texte.replace("\\", "\\\\")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("[", "\\[")
+        .replace("\n", "\n> ")
+    )
+
+
+def _montant(valeur: float | None) -> str:
+    if valeur is None:
+        return "tarif inconnu"
+    return f"{valeur:.6f}".rstrip("0").rstrip(".").replace(".", ",") + " $"
+
+
+def markdown(ligne: BoardDecisionDB) -> str:
+    fil = json.loads(ligne.fil_debat or "[]")
+    if not fil:
+        raise ValueError("Cette décision n’a pas de fil de débat.")
+    local = ligne.mode == "sovereign"
+    mode = "Local" if local else "Cloud"
+    places = fil[0]["participants"]
+    noms = {p["id"]: p["personnage"] for p in places}
+    noms.update(vous="Vous", therese="Thérèse")
+    modeles = {p["id"]: _brut(p["modele"]) for p in places}
+    lignes = [
+        "# Débat",
+        f"{fil[0]['t']} · {mode}",
+        "## Question",
+        _brut(ligne.question),
+        "## Contexte",
+        _brut(ligne.context or "Aucun contexte ajouté."),
+        "## Places",
+    ]
+    for p in places:
+        lignes.append(f"- {p['personnage']} · {_brut(p['fournisseur'])} · {modeles[p['id']]}")
+    lignes.append("## Fil du débat")
+    total = 0.0
+    inconnu = False
+    fin = "en cours"
+    for ev in fil:
+        type_ = ev["type"]
+        agent = ev.get("agent", "")
+        nom = noms.get(agent, "")
+        if agent in modeles:
+            nom += f" ({modeles[agent]})"
+        etape = ETAPES.get(ev.get("tour", ""), "Intervention")
+        if type_ in ("parole", "animation", "intervention", "erreur"):
+            if ev.get("repond_a"):
+                nom += f", en réponse à {noms[ev['repond_a']]}"
+            if type_ == "erreur":
+                nom += " · Incident"
+            lignes.extend([f"### {etape} · {nom}", _brut(ev.get("texte") or ev.get("message", ""))])
+            if "synthese" in ev:
+                synthese = ev["synthese"]
+                for titre, champ in (
+                    ("Accords", "consensus_points"),
+                    ("Désaccords", "divergence_points"),
+                    ("Prochaines étapes", "next_steps"),
+                ):
+                    if synthese[champ]:
+                        lignes.extend(
+                            [f"#### {titre}", *["- " + _brut(x) for x in synthese[champ]]]
+                        )
+                lignes.append(
+                    "Confiance "
+                    + {"low": "faible", "medium": "moyenne", "high": "forte"}[
+                        synthese["confidence"]
+                    ]
+                )
+        elif type_ == "cout" and not local:
+            total = ev["total_usd"]
+            inconnu |= not ev["tarif_connu"]
+            lignes.append(f"{etape} · {nom} · {_montant(ev['cout_usd'])}")
+        elif type_ == "fin":
+            fin = FINS[ev["raison"]]
+    cout = _montant(total) if total or not inconnu else ""
+    if inconnu:
+        cout = (cout + " et " if cout else "") + "tarif inconnu"
+    lignes.extend(["## Coût", "Local, sans coût" if local else cout, f"## Débat {fin}"])
+    return "\n\n".join(lignes) + "\n"
