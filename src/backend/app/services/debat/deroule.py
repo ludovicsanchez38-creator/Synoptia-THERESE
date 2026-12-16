@@ -15,7 +15,7 @@ from app.services.modeles_catalogue import libelle_modele
 from . import regles
 from .appels import RESERVE_SYNTHESE, Appels, Plafond, Reponse, TourManque
 from .carte import Table
-from .fil import ETAPES, Fil
+from .fil import ETAPES, SYNTHESE_INDISPONIBLE, Fil
 
 CONSEILLERS = [role.value for role in AdvisorRole]
 IDS = {*CONSEILLERS, "therese", "vous"}
@@ -346,9 +346,12 @@ class Debat:
             ):
                 raise ValueError
         except ValueError:
-            synthese = BoardSynthesis(
-                recommendation="Je n’ai pas pu produire la synthèse.", confidence="low"
-            )
+            # La décision exige une confiance en base, même sans recommandation.
+            # Ne jamais présenter ce secours comme un consensus faible.
+            synthese = BoardSynthesis(recommendation=SYNTHESE_INDISPONIBLE, confidence="low")
+            disponible = False
+        else:
+            disponible = True
         synthese.recommendation += absences
         await self.fil.ajouter(
             "parole",
@@ -356,6 +359,7 @@ class Debat:
             tour=self.tour,
             texte=synthese.recommendation,
             synthese=synthese.model_dump(),
+            synthese_disponible=disponible,
             duree_s=r.duree_s if r else 0,
             repond_a=None,
             usage_synthese=r.usage if r else None,

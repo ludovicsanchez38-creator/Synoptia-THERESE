@@ -24,6 +24,7 @@ from ...models.board import (
 from .regles import destinataire
 
 Evenement = dict[str, Any]
+SYNTHESE_INDISPONIBLE = "Je n’ai pas pu produire la synthèse."
 ETAPES = {
     "table": "Tour de table",
     "relance-1": "Relance 1",
@@ -268,6 +269,16 @@ def _montant(valeur: float | None) -> str:
     return f"{valeur:.6f}".rstrip("0").rstrip(".").replace(".", ",") + " $"
 
 
+def _synthese_disponible(ev: Evenement) -> bool:
+    if "synthese_disponible" in ev:
+        return ev["synthese_disponible"] is True
+    # Les premiers fils du débat ne distinguaient le secours que par son texte.
+    texte = ev["texte"]
+    return texte != SYNTHESE_INDISPONIBLE and not texte.startswith(
+        SYNTHESE_INDISPONIBLE + " Avis manqués : "
+    )
+
+
 def markdown(ligne: BoardDecisionDB) -> str:
     fil = lire_fil(ligne.fil_debat)
     if not fil:
@@ -306,7 +317,7 @@ def markdown(ligne: BoardDecisionDB) -> str:
             if type_ == "erreur":
                 nom += " · Incident"
             lignes.extend([f"### {etape} · {nom}", _brut(ev.get("texte") or ev.get("message", ""))])
-            if "synthese" in ev:
+            if "synthese" in ev and _synthese_disponible(ev):
                 synthese = ev["synthese"]
                 for titre, champ in (
                     ("Accords", "consensus_points"),

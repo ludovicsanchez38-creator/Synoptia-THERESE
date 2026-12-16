@@ -1020,3 +1020,50 @@ def test_ouverture_au_dernier_centime_arrete_avant_la_recherche(client, banc, ch
     assert fil[-1]["raison"] == "plafond" and token_tracker.CHEMIN_DES_LIMITES in fil[-2]["texte"]
     web.assert_not_awaited()
     assert not any(e["type"] == "reflexion" and e["agent"] != "therese" for e in fil)
+
+
+@pytest.mark.parametrize(
+    ("demande", "cas", "appels"),
+    [(DEMANDE, "illisible", 25), (LOCAL, "panne", 7), (DEMANDE, "faible", 25)],
+    ids=["reponse-invalide", "sept-refus", "confiance-faible"],
+)
+def test_disponibilite_de_la_synthese_en_direct_et_a_la_relecture(client, banc, demande, cas, appels):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    recommandation = "Tester le samedi avant de signer le bail."
+
+    def conclusion(r):
+        if cas == "panne":
+            return PANNE
+        if "Étape du débat : synthèse" not in consigne(r):
+            return repondre(r)
+        if cas == "illisible":
+            return Reponse("Réponse non structurée.", entree=4634, sortie=3269)
+        return Reponse(json.dumps({"recommendation": recommandation, "confidence": "low"}))
+
+    double._repondre = conclusion
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert len(double.appels) == appels == sum(e["type"] == "cout" for e in fil)
+    derniere = fil[-2]
+    assert derniere["type"] == "parole" and derniere["tour"] == "synthese"
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil == flux(client, identifiant)
+    assert detail["synthesis"] == derniere["synthese"]
+    assert detail["synthesis"]["confidence"] == "low"
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert derniere["texte"] in export
+    if cas == "faible":
+        assert derniere["texte"] == recommandation
+        assert "Confiance faible" in export
+    else:
+        assert derniere["texte"].startswith("Je n’ai pas pu produire la synthèse.")
+        assert "Confiance" not in export
+        if cas == "panne":
+            assert "Avis manqués" in export and "Local, sans coût" in export
+        else:
+            assert detail["synthesis_usage"]["output_tokens"] == 3269
+            assert "Réponse non structurée" not in export
+    assert derniere["synthese_disponible"] is (cas == "faible")

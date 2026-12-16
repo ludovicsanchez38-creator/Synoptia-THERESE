@@ -361,3 +361,20 @@ async def test_heure_de_la_decision_apres_relecture_sqlite(client, mode, debat, 
         relu = datetime.fromisoformat(ligne["created_at"])
         assert relu == datetime.fromisoformat(instant)
         assert relu.astimezone(ZoneInfo("Europe/Paris")).strftime("%d/%m %H:%M") == heure_locale
+
+
+@pytest.mark.parametrize("absence", ["", " Avis manqués : Le Stratège (Tour de table)."])
+async def test_export_ancien_sans_synthese_ne_suppose_aucun_consensus(db_session, absence):
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    texte = "Je n’ai pas pu produire la synthèse." + absence
+    await fil.ajouter(
+        "parole",
+        agent="therese",
+        tour="synthese",
+        texte=texte,
+        synthese=BoardSynthesis(recommendation=texte, confidence="low").model_dump(),
+    )
+    await fil.ajouter("fin", raison="termine")
+    export = markdown(await lire())
+    assert texte in export
+    assert "Confiance" not in export
