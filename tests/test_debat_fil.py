@@ -1,0 +1,147 @@
+"""Le fil validé en base reste identique après déconnexion ou interruption."""
+
+import asyncio
+import json
+from datetime import datetime
+
+import pytest
+from app.models.board import BoardRequest, BoardSynthesis
+from app.models.database import get_session_context
+from app.models.entities import BoardDecisionDB
+from app.routers.data import _assembler_export_rgpd
+from app.services.debat import clore_interrompus
+from app.services.debat.fil import Fil, markdown
+
+pytestmark = pytest.mark.asyncio
+
+DEMANDE = BoardRequest(question="Faut-il ouvrir le samedi ?", context="Deux boutiques.")
+PLACE = dict(
+    id="strategist",
+    personnage="Le Stratège",
+    fournisseur="mistral",
+    modele="hors-grille",
+    place=2,
+    present=True,
+    couleur="#aaa",
+    tarif_connu=False,
+)
+OUVERTURE = dict(participants=[PLACE], plafond_usd=3, appels_max=25, recherche_web=True)
+
+
+async def lire():
+    async with get_session_context() as session:
+        return await session.get(BoardDecisionDB, "debat")
+
+
+async def test_fil_du_debat_interrompu_et_export_portable(db_session):
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    await fil.ajouter(
+        "parole",
+        agent="strategist",
+        tour="table",
+        texte="Il faut essayer.",
+        repond_a=None,
+        duree_s=3,
+    )
+    avant = json.loads((await lire()).fil_debat)
+    assert [e["type"] for e in avant] == ["ouverture", "parole"]
+    assert all(datetime.fromisoformat(e["t"]).tzinfo for e in avant)
+    await clore_interrompus()
+    await clore_interrompus()
+    ligne = await lire()
+    apres = json.loads(ligne.fil_debat)
+    assert apres[:-1] == avant
+    assert apres[-1]["seq"] == 3 and apres[-1]["raison"] == "interrompu"
+    assert "interrompu" in ligne.recommendation
+    assert json.loads(ligne.opinions)[0]["content"] == "Il faut essayer."
+    assert _assembler_export_rgpd()["board_decisions"][0]["fil_debat"] == apres
+
+
+async def test_rejeu_depuis_le_dernier_numero_et_sauvegarde_atomique(db_session):
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    await asyncio.gather(
+        *(fil.ajouter("intervention", agent="vous", texte=str(i)) for i in range(5))
+    )
+    suite = fil.suivre(4)
+    assert [e["seq"] for e in [await anext(suite), await anext(suite)]] == [5, 6]
+    attente = asyncio.create_task(anext(suite))
+    synthese = BoardSynthesis(recommendation="Tester un mois.", confidence="medium")
+    await fil.ajouter(
+        "parole",
+        agent="therese",
+        tour="synthese",
+        texte=synthese.recommendation,
+        repond_a=None,
+        duree_s=3,
+        synthese=synthese.model_dump(),
+    )
+    assert (await attente)["seq"] == 7
+    await fil.ajouter("fin", raison="termine")
+    assert [e["seq"] async for e in suite] == [8]
+    await clore_interrompus()
+    ligne = await lire()
+    assert ligne.recommendation == "Tester un mois." and ligne.confidence == "medium"
+    assert [e["seq"] for e in json.loads(ligne.fil_debat)] == list(range(1, 9))
+    assert "Tester un mois." in markdown(ligne)
+    with pytest.raises(ValueError):
+        await fil.ajouter("intervention", agent="vous", texte="Trop tard.")
+
+
+async def test_export_arrete_marque_absence_et_tarif_inconnu(db_session):
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    await fil.ajouter("intervention", agent="vous", texte="Et le coût ?")
+    await fil.ajouter(
+        "erreur", agent="strategist", tour="table", message="Tour manqué.", ecarte=False
+    )
+    await fil.ajouter(
+        "cout",
+        agent="strategist",
+        tour="relance-1",
+        tarif_connu=False,
+        cout_usd=None,
+        total_usd=0,
+        detail={},
+        appels=1,
+    )
+    await fil.ajouter(
+        "parole", agent="strategist", tour="relance-1", texte="En mars.", repond_a="vous", duree_s=1
+    )
+    await fil.ajouter("fin", raison="arret")
+    texte = markdown(await lire())
+    for attendu in (
+        "samedi",
+        "Deux boutiques",
+        "Cloud",
+        "Le Stratège",
+        "mistral",
+        "hors-grille",
+        "Et le coût ?",
+        "Tour manqué.",
+        "Relance 1",
+        "En mars.",
+        "en réponse à Vous",
+        "tarif inconnu",
+        "arrêté",
+    ):
+        assert attendu in texte
+    assert "0,00 $" not in texte
+
+
+async def test_un_fil_endommage_ne_bloque_ni_la_reprise_ni_la_liste(db_session):
+    from app.routers import board
+
+    await Fil.ouvrir("invalide", DEMANDE, OUVERTURE)
+    async with get_session_context() as session:
+        ligne = await session.get(BoardDecisionDB, "invalide")
+        ligne.fil_debat = '[{"seq":1'
+    await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    await clore_interrompus()
+    historique = await board.list_decisions(limit=50, session=db_session)
+    assert {d.id: d.raison for d in historique} == {"invalide": "erreur", "debat": "interrompu"}
+    assert (await db_session.get(BoardDecisionDB, "invalide")).fil_debat == '[{"seq":1'
+    from fastapi import HTTPException
+
+    for consultation in (board.suivre_debat("invalide", 0, 0), board.exporter_debat("invalide")):
+        with pytest.raises(HTTPException) as erreur:
+            await consultation
+        assert erreur.value.status_code == 409

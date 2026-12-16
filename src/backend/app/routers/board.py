@@ -8,8 +8,8 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import TYPE_CHECKING
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from typing import TYPE_CHECKING, Any
 
 from app.models.board import (
     ADVISOR_CONFIG,
@@ -21,11 +21,15 @@ from app.models.board import (
     FournisseursDuBoard,
 )
 from app.models.database import get_session, get_session_context
+from app.models.entities import BoardDecisionDB
 from app.services.board import BoardService
-from app.services.error_handler import message_pour_ecran
+from app.services.debat import carte, pilotage
+from app.services.debat.fil import Evenement, ResumeDebat, lire_fil, markdown
+from app.services.error_handler import ErreurPourEcran, message_pour_ecran
 from app.services.traitements import TraitementHandle
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import PlainTextResponse, StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
@@ -92,7 +96,9 @@ async def lister_les_fournisseurs() -> FournisseursDuBoard:
     chacun recevra et le choix proposé par conseiller. Aucune valeur de clé."""
     from app.services.board import fournisseurs_pour_l_ecran
 
-    return await fournisseurs_pour_l_ecran()
+    choix = await fournisseurs_pour_l_ecran()
+    carte.memoriser_catalogue(choix)
+    return choix
 
 
 @router.get("/advisors", response_model=list[AdvisorInfo])
@@ -172,6 +178,114 @@ async def _clore_apres_deconnexion(
                 )
 
 
+_BOARD_OCCUPE = "Un débat ou un avis rapide est déjà en cours. Attends sa fin ou arrête-le."
+
+
+class Intervention(BaseModel):
+    texte: str = Field(min_length=1, max_length=1200, pattern=r"\S")
+
+
+def _dresser(demande: BoardRequest) -> carte.Table:
+    try:
+        return carte.dresser(demande)
+    except ErreurPourEcran as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/debats/preparer")
+async def preparer_debat(demande: BoardRequest) -> dict[str, Any]:
+    return dict(_dresser(demande).preparer())
+
+
+@router.post("/debats")
+async def lancer_debat(confirmation: carte.Confirmation) -> dict[str, str]:
+    table = _dresser(confirmation.demande)
+    if not table.confirmer(confirmation):
+        raise HTTPException(409, "Prépare le débat à nouveau pour confirmer ses destinataires.")
+    identifiant = await pilotage.lancer(table)
+    if identifiant is None:
+        raise HTTPException(409, _BOARD_OCCUPE)
+    return {"debat_id": identifiant}
+
+
+async def _lire_debat(identifiant: str) -> BoardDecisionDB:
+    async with get_session_context() as session:
+        ligne = await session.get(BoardDecisionDB, identifiant)
+        if ligne is None or ligne.fil_debat is None:
+            raise HTTPException(404, "Débat introuvable.")
+        session.expunge(ligne)
+        return ligne
+
+
+@router.get("/debats/{identifiant}/flux")
+async def suivre_debat(identifiant: str, apres: int = Query(default=0, ge=0),
+                       dernier: int = Header(default=0, alias="Last-Event-ID", ge=0)) -> StreamingResponse:
+    debut = max(apres, dernier)
+    actif = pilotage.retrouver(identifiant)
+    # Ne pas retenir une connexion SQL pendant la diffusion du fil.
+    sauvegarde = [] if actif else lire_fil((await _lire_debat(identifiant)).fil_debat)
+    if not actif and not sauvegarde:
+        raise HTTPException(409, "Le fil de ce débat est illisible.")
+
+    async def evenements() -> AsyncIterator[Evenement]:
+        if actif is not None:
+            async for e in actif.debat.fil.suivre(debut):
+                yield e
+        else:
+            for e in sauvegarde[debut:]:
+                yield e
+
+    async def diffuser() -> AsyncIterator[str]:
+        async for evenement in evenements():
+            yield f"id: {evenement['seq']}\ndata: {json.dumps(evenement, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(diffuser(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.post("/debats/{identifiant}/interventions")
+async def intervenir(identifiant: str, message: Intervention) -> Evenement:
+    actif = pilotage.retrouver(identifiant)
+    if not actif or actif.arrete or actif.debat.synthese_lancee:
+        raise HTTPException(409, "La prise de parole est terminée.")
+    try:
+        return await actif.debat.fil.ajouter("intervention", agent="vous", texte=message.texte.strip())
+    except ValueError as exc:
+        raise HTTPException(409, "Le débat est clos.") from exc
+
+
+@router.post("/debats/{identifiant}/arret")
+async def arreter_debat(identifiant: str) -> dict[str, str]:
+    from app.services import traitements
+
+    actif = pilotage.retrouver(identifiant)
+    if not actif:
+        raise HTTPException(409, "Ce débat n’est plus en cours.")
+    await traitements.demander_arret(actif.suivi.id)
+    if actif.supervision:
+        await asyncio.shield(actif.supervision)
+    return {"debat_id": identifiant}
+
+
+@router.get("/debats/{identifiant}/markdown")
+async def exporter_debat(identifiant: str) -> PlainTextResponse:
+    ligne = await _lire_debat(identifiant)
+    try:
+        texte = markdown(ligne)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise HTTPException(409, "Le fil de ce débat est illisible.") from exc
+    return PlainTextResponse(texte, media_type="text/markdown")
+
+
+def _informations(decision: Any, *, detail: bool = False) -> dict[str, Any]:
+    contenu = getattr(decision, "fil_debat", None)
+    if contenu is None:
+        return {}
+    fil = lire_fil(contenu)
+    raison = fil[-1].get("raison") if fil else "erreur"
+    return {"debat": True, "raison": raison, **({"fil": fil} if detail else {})}
+
+
 @router.post("/deliberate")
 async def deliberate(
     request: BoardRequest,
@@ -205,6 +319,8 @@ async def deliberate(
     # 0.47 : le decision_id est préalloué ICI - entity_id du traitement posé
     # dès la création, pas de rattachement après coup.
     decision_id = str(uuid4())
+    if not pilotage.reserver(decision_id):
+        raise HTTPException(409, _BOARD_OCCUPE)
     handle = None
     try:
         handle = await traitements.creer_traitement(
@@ -212,6 +328,9 @@ async def deliberate(
             label=request.question[:80],
             entity_id=decision_id,
         )
+    except asyncio.CancelledError:
+        pilotage.liberer(decision_id)
+        raise
     except Exception:
         logger.warning(
             "Suivi indisponible pour la délibération du Board", exc_info=True
@@ -233,6 +352,14 @@ async def deliberate(
     pris_en_charge = False
 
     async def generate() -> AsyncIterator[str]:
+        try:
+            async with contextlib.aclosing(produire()) as flux:
+                async for evenement in flux:
+                    yield evenement
+        finally:
+            pilotage.liberer(decision_id)
+
+    async def produire() -> AsyncGenerator[str]:
         nonlocal pris_en_charge
         # La garantie d'arrêt GLOBALE vient de l'annulation de la tâche
         # PORTEUSE : le finally du service ne couvre que la branche cloud
@@ -382,6 +509,7 @@ async def deliberate(
                 await ressources.aclose()
 
     async def clore_si_jamais_pris_en_charge() -> None:
+        pilotage.liberer(decision_id)
         # B-1539 : un client parti avant la boucle d'événements laissait la
         # ligne de suivi « en attente » (ou en cours, sans producteur)
         # jusqu'au redémarrage. Passé l'entrée de la boucle, son propre
@@ -412,7 +540,7 @@ async def deliberate(
     )
 
 
-@router.get("/decisions", response_model=list[BoardDecisionResponse])
+@router.get("/decisions", response_model=list[ResumeDebat | BoardDecisionResponse])
 async def list_decisions(
     limit: int = Query(default=50, ge=1, le=200),
     session: AsyncSession = Depends(get_session),
@@ -429,18 +557,21 @@ async def list_decisions(
     board_service = BoardService(session)
     decisions = await board_service.list_decisions(limit=limit)
 
-    return [
-        BoardDecisionResponse(
-            id=d.id,
-            question=d.question,
-            context=d.context,
-            recommendation=d.synthesis.recommendation,
-            confidence=d.synthesis.confidence,
-            mode=d.mode,
-            created_at=d.created_at,
-        )
-        for d in decisions
-    ]
+    return [_resume(d) for d in decisions]
+
+
+def _resume(d: Any) -> BoardDecisionResponse:
+    resume = BoardDecisionResponse(
+        id=d.id,
+        question=d.question,
+        context=d.context,
+        recommendation=d.synthesis.recommendation,
+        confidence=d.synthesis.confidence,
+        mode=d.mode,
+        created_at=d.created_at,
+    )
+    infos = _informations(d)
+    return ResumeDebat(**resume.model_dump(), **infos) if infos else resume
 
 
 @router.get("/decisions/{decision_id}")
@@ -463,7 +594,7 @@ async def get_decision(
     if not decision:
         raise HTTPException(status_code=404, detail="Decision not found")
 
-    return decision.model_dump()
+    return {**decision.model_dump(), **_informations(decision, detail=True)}
 
 
 @router.delete("/decisions/{decision_id}")
@@ -481,6 +612,8 @@ async def delete_decision(
         Confirmation de suppression
     """
     board_service = BoardService(session)
+    if pilotage.retrouver(decision_id):
+        raise HTTPException(409, "Arrête le débat avant de le supprimer.")
     deleted = await board_service.delete_decision(decision_id)
 
     if not deleted:

@@ -151,6 +151,7 @@ class ModeleDuBoard(BaseModel):
     """Un modèle qu'un conseiller peut recevoir chez un fournisseur."""
     id: str
     nom: str
+    tarif_connu: bool
 
 
 class FournisseurDuBoard(BaseModel):
@@ -158,6 +159,7 @@ class FournisseurDuBoard(BaseModel):
     fournisseur: str
     #: le modèle proposé par défaut, la tête de liste du catalogue
     modele: str | None = None
+    tarif_connu: bool | None = None
     #: 0.91 (point 17 quindecies) : les modèles qu'un conseiller peut recevoir
     #: chez ce fournisseur, dans l'ordre du catalogue (tête de liste d'abord)
     modeles: list[ModeleDuBoard] = Field(default_factory=list)
@@ -175,6 +177,8 @@ class FournisseursDuBoard(BaseModel):
     historiques: dict[str, str] = Field(default_factory=dict)
     #: le service principal, qui rédige la synthèse
     synthese: str | None = None
+    synthese_modele: str | None = None
+    synthese_tarif_connu: bool | None = None
 
 
 class AdvisorOpinion(BaseModel):
@@ -188,6 +192,8 @@ class AdvisorOpinion(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     cost_eur: float | None = None
+    # Une décision de la 0.91 n'avait pas ce drapeau. Ne pas réinterpréter son prix.
+    tarif_connu: bool | None = None
     generated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -235,6 +241,8 @@ class BoardDeliberationChunk(BaseModel):
     #: en mode cloud (plusieurs conseillers peuvent partager un fournisseur)
     model: str | None = None
     content: str = ""
+    cost_eur: float | None = None
+    tarif_connu: bool | None = None
 
 
 class BoardSynthesis(BaseModel):
@@ -255,7 +263,7 @@ class BoardDecision(BaseModel):
     synthesis: BoardSynthesis
     mode: str = "cloud"
     web_sources: list[dict[str, str]] = Field(default_factory=list)
-    synthesis_usage: dict[str, str | int | float] = Field(default_factory=dict)
+    synthesis_usage: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 

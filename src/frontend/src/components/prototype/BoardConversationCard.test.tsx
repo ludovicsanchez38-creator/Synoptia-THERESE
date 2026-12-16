@@ -230,3 +230,42 @@ describe('Board 0.40 conversationnel', () => {
     expect(screen.getByText(/30 décisions chargées \(total non mesuré\)/)).toBeInTheDocument();
   });
 });
+
+it('relit les coûts Cloud et locaux de 0.91 et distingue les tarifs inconnus d’Avis rapide', () => {
+  const contenu = (mode: string, cost_eur: number | null, tarif_connu?: boolean) => (
+    <BoardWorkspaceCanvas resource={{ status: 'ready', data: workspace, error: null }}
+      decisionResource={{ status: 'ready', error: null, data: {
+        ...decision, mode,
+        opinions: [{ ...decision.opinions[0], provider: 'service', model: 'exemple', cost_eur, tarif_connu }],
+        synthesis_usage: { provider: 'service', model: 'principal', cost_eur, tarif_connu },
+      } }}
+      run={idleRun} target={decision.id} onRetry={vi.fn()} onRetryDecision={vi.fn()}
+      onStart={vi.fn()} onCancel={vi.fn()} onReset={vi.fn()} />
+  );
+  const { rerender } = render(contenu('cloud', 0.1234));
+  expect(screen.getAllByText(/0\.1234 \$/)).toHaveLength(2);
+  rerender(contenu('sovereign', 0));
+  expect(screen.getAllByText(/0\.0000 \$/)).toHaveLength(2);
+  rerender(contenu('cloud', null, false));
+  expect(screen.getAllByText(/tarif inconnu/)).toHaveLength(2);
+  expect(screen.queryByText(/0\.00/)).toBeNull();
+  rerender(contenu('sovereign', 0, true));
+  expect(screen.getAllByText(/local, sans coût/)).toHaveLength(2);
+  expect(screen.queryByText(/\$/)).toBeNull();
+});
+
+it('dit le tarif inconnu des deux appels dès le retour du flux', () => {
+  const run: BoardRunState = {
+    ...idleRun, status: 'complete', mode: 'cloud', synthesis,
+    advisors: { analyst: {
+      role: 'analyst', name: "L'Analyste", provider: 'service', model: 'exemple', content: 'Oui.',
+      isRunning: false, isComplete: true, cost_eur: null, tarif_connu: false,
+    } },
+    synthesisUsage: { cost_eur: null, tarif_connu: false },
+  };
+  render(<BoardWorkspaceCanvas resource={{ status: 'ready', data: workspace, error: null }}
+    decisionResource={null} run={run} target="current" onRetry={vi.fn()} onRetryDecision={vi.fn()}
+    onStart={vi.fn()} onCancel={vi.fn()} onReset={vi.fn()} />);
+  expect(screen.getAllByText(/tarif inconnu/)).toHaveLength(2);
+  expect(screen.queryByText(/0\.00/)).toBeNull();
+});

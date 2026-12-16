@@ -1,0 +1,180 @@
+.salle-debat {
+  container-type: inline-size;
+  min-width: 0;
+  width: 100%;
+  max-width: 36rem;
+  margin-inline: auto;
+}
+
+.salle-cadre {
+  position: relative;
+  background: var(--color-surface-2);
+  border-radius: var(--radius-md);
+}
+
+.salle-cadre picture img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+}
+
+/* Même liste, même ordre au clavier dans les deux présentations. */
+.salle-cadre ul {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+}
+
+.salle-cadre[data-ouverte="true"] ul {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-areas:
+    "a a b b c c"
+    "t t . . v v"
+    ". d d e e .";
+  aspect-ratio: 4 / 3;
+  align-content: space-between;
+  padding: clamp(10px, 3cqw, 18px);
+}
+
+/* Même avec le texte agrandi, les noms tiennent sans couper un mot. */
+@container (max-width: 21rem) {
+  .salle-cadre[data-ouverte="true"] ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "t t" "a b" "c d" "e v";
+  }
+}
+
+.salle-cadre [data-place="therese"] { grid-area: t; }
+.salle-cadre [data-place="analyst"] { grid-area: a; }
+.salle-cadre [data-place="strategist"] { grid-area: b; }
+.salle-cadre [data-place="devil"] { grid-area: c; }
+.salle-cadre [data-place="pragmatic"] { grid-area: d; }
+.salle-cadre [data-place="visionary"] { grid-area: e; }
+.salle-cadre [data-place="vous"] { grid-area: v; }
+
+.salle-cadre li {
+  --couleur: var(--color-text-muted);
+  --fond: var(--color-surface);
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+}
+.salle-cadre [data-etat="main"] {
+  --couleur: var(--color-domaine-taches);
+  --fond: var(--color-domaine-taches-tint);
+}
+.salle-cadre [data-etat="parole"] {
+  --couleur: var(--color-accent);
+  --fond: var(--color-accent-tint);
+}
+.salle-cadre [data-etat="absent"] {
+  --couleur: var(--color-error);
+  --fond: var(--color-error-tint);
+}
+
+.salle-cadre button {
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  scroll-margin-block-end: 4rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 1.25;
+}
+
+.salle-medaillon {
+  display: grid;
+  place-items: center;
+  width: clamp(44px, 11cqw, 64px);
+  aspect-ratio: 1;
+  position: relative;
+  border: 3px solid var(--fond);
+  border-radius: 50%;
+  background: var(--fond);
+  box-shadow: 0 0 0 1px var(--color-text), 0 3px 6px #101c3659;
+  font-weight: 700;
+}
+.salle-medaillon svg {
+  position: absolute;
+  top: -5px;
+  right: -3px;
+  background: var(--couleur);
+  color: var(--color-ink-on-fill);
+  padding: 3px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--fond);
+  stroke-width: 2.5;
+}
+.salle-cadre [data-etat="parole"] .salle-medaillon {
+  box-shadow: 0 0 0 3px var(--color-accent-fill), 0 0 16px 3px var(--color-accent-fill);
+}
+.salle-cadre [data-etat="absent"] .salle-medaillon > span {
+  filter: grayscale(1) brightness(.6);
+}
+
+.salle-legende {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 3px 8px;
+  color: var(--color-text);
+  background: var(--fond);
+  box-shadow: 0 1px 5px #101c3659;
+  border-radius: var(--radius-sm);
+}
+.salle-legende > span {
+  display: block;
+  font-weight: 600;
+  color: var(--couleur);
+}
+
+.salle-cadre button:is(:hover, :focus-visible) .salle-medaillon {
+  outline: 3px solid var(--color-text);
+  outline-offset: 1px;
+}
+.salle-cadre button:focus-visible {
+  outline: 3px solid var(--color-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px var(--color-surface);
+}
+
+.salle-cadre[data-ouverte="false"] .salle-medaillon { width: 36px; }
+.salle-cadre[data-ouverte="false"] .salle-medaillon + .salle-legende { display: none; }
+.salle-cadre[data-ouverte="false"] [data-place="vous"] .salle-medaillon { width: 42px; }
+
+/* Le fil peut être plus bas que la table ouverte. Le motif reste dans la
+   zone visible sans intercepter les clics sur les autres sièges. */
+.salle-detail {
+  position: sticky;
+  bottom: 0;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+  padding: 4px 8px;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+
+/* Le style global réduit à 0,01 ms. Ici la préférence impose zéro. */
+@media (prefers-reduced-motion: reduce) {
+  .salle-debat * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+html[data-reduce-motion="true"] .salle-debat * {
+  animation: none !important;
+  transition: none !important;
+}
