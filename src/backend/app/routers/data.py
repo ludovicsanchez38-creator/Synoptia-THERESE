@@ -573,6 +573,7 @@ def _profil_pour_export() -> dict[str, Any] | None:
 def _assembler_export_rgpd() -> dict[str, Any]:
     """Construit le JSON RGPD hors de la boucle asyncio (lot F)."""
     from app.models.database import get_sync_session
+    from app.services.token_tracker import get_token_tracker
 
     session = get_sync_session()
     try:
@@ -716,6 +717,12 @@ def _assembler_export_rgpd() -> dict[str, Any]:
                 }
                 for p in preferences
             ],
+            # Le compteur garde les 1 000 derniers usages de cette session.
+            # Un Avis rapide annulé y figure sans décision ni texte partiel.
+            "board_usage": {
+                "currency": "USD",
+                "history": get_token_tracker().get_usage_history(limit=1000, conversation_id="board"),
+            },
             "board_decisions": [
                 _export_row(item, json_fields=("opinions", "synthesis", "fil_debat"))
                 for item in decisions

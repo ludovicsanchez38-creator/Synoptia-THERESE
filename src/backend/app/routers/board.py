@@ -406,6 +406,14 @@ async def deliberate(
         try:
             board_service = BoardService(session)
 
+            def interruption(type_: str, message: str = "") -> str:
+                # La porteuse a fini de compter les envois interrompus. Aucun
+                # avis partiel ne doit être enregistré comme une décision.
+                donnees: dict[str, object] = {"type": type_, "content": message}
+                if releves := getattr(board_service, "releves_avis", None):
+                    donnees["releves"] = releves
+                return _sse(donnees)
+
             async def porteur() -> None:
                 try:
                     async for chunk in board_service.deliberate(
@@ -439,14 +447,14 @@ async def deliberate(
                         # demander_arret a déjà posé CANCELLED durable.
                         tache.cancel()
                         await asyncio.gather(tache, return_exceptions=True)
-                        yield _sse({"type": "cancelled", "content": ""})
+                        yield interruption("cancelled")
                         return
                     except Exception as e:
                         tache.cancel()
                         await asyncio.gather(tache, return_exceptions=True)
                         message = message_pour_ecran(e, ou="pendant la délibération")
                         await _terminer_sans_masquer(handle, EtatTache.FAILED, error=message[:200])
-                        yield _sse({"type": "error", "content": message})
+                        yield interruption("error", message)
                         return
 
                 # Premier événement : l'identité du traitement - sans elle,
@@ -491,7 +499,7 @@ async def deliberate(
                     else:
                         if handle is not None:
                             await _terminer_sans_masquer(handle, EtatTache.CANCELLED)
-                        yield _sse({"type": "cancelled", "content": ""})
+                        yield interruption("cancelled")
                 elif tache.exception() is not None:
                     erreur = tache.exception()
                     logger.error("Board deliberation error", exc_info=erreur)
@@ -510,7 +518,7 @@ async def deliberate(
                             await _terminer_sans_masquer(handle,
                                 EtatTache.FAILED, error=message[:200]
                             )
-                        yield _sse({"type": "error", "content": message})
+                        yield interruption("error", message)
                 else:
                     if handle is not None:
                         await handle.progresser(progress=1.0)

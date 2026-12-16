@@ -35,6 +35,7 @@ from app.models.entities import BoardDecisionDB, Preference
 from app.models.schemas_escalation import PlafondsDebat, PlafondsParMode
 from app.services import token_tracker
 from app.services.circuit_breaker import get_circuit_breaker
+from app.services.envoi_fournisseur import SuiviGeneration
 from app.services.llm import (
     LLMProvider,
     get_llm_service,
@@ -816,6 +817,7 @@ class BoardService:
         self._persistance_en_cours: "asyncio.Task[None] | None" = None
         self._last_web_sources: list[dict[str, str]] = []
         self._last_synthesis_usage: dict[str, str | int | float | bool | None] = {}
+        self.releves_avis: dict[str, dict[str, Any]] = {}
         # Validation unique au premier usage
         if not BoardService._providers_validated:
             validate_advisor_providers()
@@ -944,20 +946,24 @@ class BoardService:
         return mesure or _mesure_board(llm_service, input_text, output_text, usage_sink or {})
 
     @contextmanager
-    def _appel_avis(self, service: Any, entree: str) -> Iterator[_ReponseAvis]:
+    def _appel_avis(
+        self, service: Any, entree: str, contexte: Any, place: str,
+    ) -> Iterator[_ReponseAvis]:
         """Compter avant de libérer la place, y compris si le flux est coupé."""
         reponse = _ReponseAvis()
+        contexte.suivi_generation = suivi = SuiviGeneration()
         termine = False
         try:
             yield reponse
             termine = True
         finally:
-            # Une fin normale peut être vide et payée. Lors d’une panne
-            # ou d’un arrêt, ne rien imputer sans texte ni jetons reçus.
-            if termine or reponse.texte or reponse.jetons:
+            # Sans premier mot ni jetons, distinguer un envoi interrompu
+            # d'une tentative bloquée avant la remise de la question.
+            if suivi.partie or termine or reponse.texte or reponse.jetons:
                 reponse.mesure = self.compter_appel(
                     service, entree, reponse.texte, reponse.jetons,
                 )
+                self.releves_avis[place] = reponse.mesure
 
     async def deliberate(
         self,
@@ -1189,7 +1195,7 @@ class BoardService:
                 entree = advisor_system + "\n" + context_msg
                 verifier_plafonds_board(llm_service, entree, message=request.question)
                 try:
-                    with self._appel_avis(llm_service, entree) as reponse:
+                    with self._appel_avis(llm_service, entree, context, role.value) as reponse:
                         async for chunk in llm_service.stream_response(
                             context, usage_sink=reponse.jetons, raise_on_error=True,
                         ):
@@ -1288,7 +1294,7 @@ class BoardService:
                         verifier_plafonds_board(llm_service, entree, message=request.question)
                         with (
                             _autoriser_requete_board(actual_provider),
-                            self._appel_avis(llm_service, entree) as reponse,
+                            self._appel_avis(llm_service, entree, context, role.value) as reponse,
                         ):
                             async for chunk in llm_service.stream_response(
                                 context, usage_sink=reponse.jetons, raise_on_error=True,
@@ -1583,7 +1589,7 @@ Réponds UNIQUEMENT avec le JSON, sans texte avant ou après."""
         verifier_plafonds_board(llm_service, entree, message=question)
         with (
             _autoriser_requete_board(llm_service.config.provider.value),
-            self._appel_avis(llm_service, entree) as reponse,
+            self._appel_avis(llm_service, entree, context, "synthesis") as reponse,
         ):
             async for chunk in llm_service.stream_response(
                 context, usage_sink=reponse.jetons, raise_on_error=True,

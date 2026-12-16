@@ -94,6 +94,8 @@ class DoubleBoard:
             effort = corps.get("output_config", {}).get("effort")
         appel = Requete(requete.url.host, chemin, modele, messages, effort)
         self.journal.append(appel)
+        if trace := requete.extensions.get("trace"):
+            await trace("http11.send_request_body.complete", {})
         if requete.method != "POST":
             raise AssertionError("Méthode imprévue pour le double du Board")
         if appel.chemin == "/api/show":

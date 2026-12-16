@@ -13,10 +13,14 @@ import { annulerTraitement } from '../../services/api/processingTasks';
 export async function annulerDeliberation(
   taskId: string | null,
   couperLeTransport: () => void,
+  attendreReleves = false,
 ): Promise<void> {
   if (taskId) {
     try {
-      await annulerTraitement(taskId);
+      const arret = await annulerTraitement(taskId);
+      // Le dernier événement du serveur contient les coûts des appels
+      // interrompus. Garder la lecture si le traitement a reçu l'arrêt.
+      if (attendreReleves && (arret.transmise || arret.resultat === 'stopped')) return;
     } catch {
       // Le transport coupé suffit : le backend posera cancelled.
     }
