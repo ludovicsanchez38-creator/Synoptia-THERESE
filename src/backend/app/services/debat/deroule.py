@@ -62,7 +62,6 @@ class Debat:
         self.dernier: str | None = None
         self.relais = 0
         self.web = ""
-        self.synthese_lancee = False
 
     async def animer(self, texte: str, **champs: Any) -> None:
         await self.fil.ajouter(
@@ -107,8 +106,6 @@ class Debat:
             f"Places : {noms}, vous (le dirigeant).\n{FORME}\n{consigne}"
         )
         systeme = board._consigne_du_conseiller(instruction, self.profil)
-        if etape == "synthèse":
-            self.synthese_lancee = True
         donnees = self._donnees(etape) + complement
         try:
             return await self.appels.demander(

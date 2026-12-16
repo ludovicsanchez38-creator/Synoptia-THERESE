@@ -607,3 +607,47 @@ def test_les_reprises_ne_privent_pas_un_conseiller_de_son_premier_avis(client, b
     if demande is DEMANDE:
         assert sum(e["type"] == "main" for e in fil) == 10
         assert any(e["tour"] == "relance-2" for e in fil if e["type"] == "parole")
+
+
+def test_intervention_en_attente_quand_la_synthese_part(client, banc, monkeypatch):
+    import asyncio
+    import threading
+
+    from app.services.debat.fil import Fil
+
+    from tests.doubles_board import SILENCE
+
+    double, _, _ = banc
+    double._repondre = (
+        lambda r: SILENCE if "Étape du débat : synthèse" in consigne(r) else repondre(r)
+    )
+    annonce, en_attente = threading.Event(), asyncio.Event()
+    ajouter = Fil.ajouter
+
+    async def croiser_les_ecritures(self, type_, **champs):
+        if type_ == "intervention" and champs["texte"] == "Et la météo ?":
+            en_attente.set()
+            await asyncio.wait_for(double.silence.wait(), 5)
+        evenement = await ajouter(self, type_, **champs)
+        if type_ == "animation" and champs["tour"] == "synthese":
+            annonce.set()
+            await asyncio.wait_for(en_attente.wait(), 5)
+        return evenement
+
+    monkeypatch.setattr(Fil, "ajouter", croiser_les_ecritures)
+    identifiant, _ = lancer(client, LOCAL)
+    url = f"{URL}/{identifiant}"
+    try:
+        assert annonce.wait(5)
+        avant = client.post(url + "/interventions", json={"texte": "Pense au coût du local."})
+        assert avant.status_code == 200
+        tardif = client.post(url + "/interventions", json={"texte": "Et la météo ?"})
+        assert double.silence.is_set()
+        assert "Pense au coût du local." in str(double.appels[-1].messages)
+        assert "Et la météo ?" not in str(double.appels[-1].messages)
+        assert tardif.status_code == 409
+    finally:
+        client.post(url + "/arret")
+    fil = flux(client, identifiant)
+    assert [e for e in fil if e["type"] == "intervention"] == [avant.json()]
+    assert fil[-1]["raison"] == "arret"

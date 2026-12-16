@@ -137,6 +137,14 @@ class Fil:
             async with self._changement:
                 if self.ferme:
                     raise ValueError("Le débat est clos.")
+                # Une intervention peut avoir attendu ce verrou pendant que
+                # Thérèse commençait la synthèse. Ne confirmer que les messages
+                # qui pourront encore figurer dans sa dernière requête.
+                if type_ == "intervention" and any(
+                    e["type"] == "reflexion" and e.get("tour") == "synthese"
+                    for e in self.evenements
+                ):
+                    raise ValueError("La prise de parole est terminée.")
                 ev = _evenement(len(self.evenements) + 1, type_, **champs)
                 async with get_session_context() as session:
                     ligne = await session.get(BoardDecisionDB, self.id)
