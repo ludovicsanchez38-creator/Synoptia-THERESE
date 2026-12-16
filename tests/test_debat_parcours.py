@@ -826,3 +826,22 @@ def test_synthese_sans_recommandation_lisible(client, banc, conclusion):
     assert detail["synthesis"] == fil[-2]["synthese"]
     assert fil[-2]["texte"] in client.get(f"{URL}/{identifiant}/markdown").text
     assert len(double.appels) == 11
+
+
+def test_la_table_ne_recoit_pas_de_resultats_web_si_leur_preparation_echoue(
+    client, banc, monkeypatch
+):
+    from app.services.prompt_security import get_prompt_security
+
+    double, web, _ = banc
+    preparer = Mock(side_effect=ValueError("Résultats illisibles"))
+    monkeypatch.setattr(get_prompt_security(), "sanitize_for_context", preparer)
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    web.assert_awaited_once()
+    assert preparer.call_count == 1
+    assert fil[-1]["raison"] == "termine" and len(double.appels) == 25
+    assert not any("Source du samedi" in str(r.messages) for r in double.appels)
+    annonces = [e["texte"] for e in fil if e["type"] == "animation" and "web" in e["texte"]]
+    assert annonces == ["Je n’ai pas pu partager les résultats web avec la table."]
+    assert not client.get("/api/board/decisions/" + identifiant).json()["web_sources"]

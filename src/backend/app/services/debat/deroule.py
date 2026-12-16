@@ -166,6 +166,9 @@ class Debat:
                 await self.animer("La recherche web est indisponible.")
             elif resultat.results:
                 self.web = web_search.formater_resultats_pour_llm(resultat)
+                if not self.web.strip():
+                    await self.animer("Je n’ai pas pu partager les résultats web avec la table.")
+                    return
                 sources = [
                     dict(title=r.title, url=r.url, snippet=r.snippet) for r in resultat.results
                 ]
