@@ -331,3 +331,91 @@ def test_seconde_chance_interdite_quand_il_reste_moins_de_vingt_secondes(client,
     )
     assert any("raisonné trop longtemps" in e.get("message", "") for e in fil)
     assert fil[-1]["raison"] == "termine"
+
+
+@pytest.mark.parametrize(("ecoule", "relances"), [(30, 2), (31, 0)])
+def test_reserve_de_la_synthese_a_la_seconde_pres(client, banc, monkeypatch, ecoule, relances):
+    from app.services.debat import appels
+
+    double, _, _ = banc
+    maintenant = [0.0]
+    monkeypatch.setattr(appels, "monotonic", lambda: maintenant[0])
+    limites = board.plafonds_debat(local=False).model_copy(update={"duree_s": 300})
+    monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+
+    def apres_ouverture(r):
+        maintenant[0] = ecoule
+        return repondre(r)
+
+    double._repondre = apres_ouverture
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert sum(e["type"] == "main" for e in fil) == 5 * relances
+    assert len(double.appels) == 7 + 9 * relances
+    assert any("on passe à la synthèse" in e.get("texte", "") for e in fil) == (relances == 0)
+    assert fil[-2]["synthese"]["confidence"] == "medium"
+    assert fil[-1]["raison"] == "termine" and maintenant[0] < 300
+
+
+def test_replique_muette_coupee_a_210_secondes(client, banc, monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from app.services.debat import appels
+    from tests.doubles_board import SILENCE
+
+    double, _, _ = banc
+    maintenant = [0.0]
+    delais = []
+    monkeypatch.setattr(appels, "monotonic", lambda: maintenant[0])
+
+    @asynccontextmanager
+    async def delai_simule(duree):
+        delais.append(duree)
+        async with asyncio.timeout(None) as delai:
+
+            async def atteindre_echeance():
+                await double.silence.wait()
+                maintenant[0] += duree
+                delai.reschedule(asyncio.get_running_loop().time())
+
+            if len(delais) == 2:
+                async with asyncio.TaskGroup() as groupe:
+                    groupe.create_task(atteindre_echeance())
+                    yield
+            else:
+                yield
+
+    def reponse(r):
+        return SILENCE if len(delais) == 2 else repondre(r)
+
+    double._repondre = reponse
+    monkeypatch.setattr(
+        appels, "asyncio", SimpleNamespace(Semaphore=asyncio.Semaphore, timeout=delai_simule)
+    )
+    identifiant, _ = lancer(client, LOCAL)
+    fil = flux(client, identifiant)
+    assert delais[:2] == [90, 210] and maintenant[0] == 210
+    assert any(e["type"] == "erreur" and "à temps" in e["message"] for e in fil)
+    assert len([e for e in fil if e["type"] == "parole" and e["tour"] == "table"]) == 4
+    assert fil[-1]["raison"] == "termine"
+
+
+@pytest.mark.parametrize("debat", [True, False])
+def test_un_appel_cher_arrete_avant_le_suivant(client, banc, monkeypatch, debat):
+    from tests.doubles_board import CHER
+
+    double, _, compteur = banc
+    if debat:
+        limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": 0.05})
+        monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    else:
+        compteur.set_limits(token_tracker.TokenLimits(daily_budget_usd=0.05))
+    double._repondre = lambda r: CHER
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert len(double.appels) == 1
+    assert next(e["total_usd"] for e in fil if e["type"] == "cout") > 0.05
+    assert fil[-1]["raison"] == "plafond"
+    assert ("dépense du débat" if debat else token_tracker.CHEMIN_DES_LIMITES) in fil[-2]["texte"]
