@@ -270,3 +270,80 @@ async def test_chatgpt_reste_au_chat_meme_avec_une_autre_cle(client, preparer, m
         "ou Ollama comme service principal pour utiliser le Board."
     )
     assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize(("champ", "motif"), [
+    ("daily_budget_usd", "Plafond du jour atteint"),
+    ("monthly_budget_eur", "Budget mensuel atteint"),
+])
+async def test_cumul_illisible_au_redemarrage_ne_vaut_pas_zero(
+    client, preparer, monkeypatch, tmp_path, champ, motif,
+):
+    """Le profil reste lisible. C'est la dépense déjà engagée qui manque."""
+    from pathlib import Path
+
+    double = await preparer(AVIS, SYNTHESE)
+    limites = TokenLimits(**{champ: 0.01})
+    assert (await client.post("/api/escalation/limits", json=limites.to_dict())).status_code == 200
+    fichier = tmp_path / "usage.json"
+    monkeypatch.setattr(TokenTracker, "_fichier_usage", staticmethod(lambda: fichier))
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    TokenTracker().record_usage("fil", MODELE, "mistral", 5_000, 0)
+    avant = fichier.read_bytes()
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    lire = Path.read_text
+
+    def incident(chemin, *args, **kwargs):
+        if chemin == fichier:
+            raise OSError("incident de lecture simulé")
+        return lire(chemin, *args, **kwargs)
+
+    with monkeypatch.context() as panne:
+        panne.setattr(Path, "read_text", incident)
+        compteur = TokenTracker()
+        monkeypatch.setattr(token_tracker, "_token_tracker", compteur)
+        fil = await _lancer(client)
+        assert not double.journal
+        assert not board.BoardService._search_web_for_context.called
+        assert fil[-1]["type"] == "error" and "dépenses" in fil[-1]["content"]
+        assert "Réessaie" in fil[-1]["content"] and "simulé" not in fil[-1]["content"]
+        assert fichier.read_bytes() == avant
+    suite = await _lancer(client)
+    assert not double.journal
+    assert motif in suite[-1]["content"] and CHEMIN_DES_LIMITES in suite[-1]["content"]
+    assert compteur.get_daily_usage()["cost_eur"] == pytest.approx(0.01)
+    assert compteur.get_monthly_usage()["cost_eur"] == pytest.approx(0.01)
+    assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("incident", ["champ", "montant"])
+async def test_local_pendant_la_panne_puis_reprise_sans_perte_ni_double_compte(
+    client, preparer, monkeypatch, tmp_path, incident,
+):
+    """Le dernier champ illisible ne doit pas faire compter le jour deux fois."""
+    fichier = tmp_path / "usage.json"
+    monkeypatch.setattr(TokenTracker, "_fichier_usage", staticmethod(lambda: fichier))
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    TokenTracker().record_usage("fil", MODELE, "mistral", 5_000, 0)
+    avant = fichier.read_text(encoding="utf-8")
+    illisible = json.loads(avant)
+    illisible["month_cost"] = "incomplet" if incident == "champ" else "NaN"
+    panne = json.dumps(illisible)
+    fichier.write_text(panne, encoding="utf-8")
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    compteur = TokenTracker()
+    monkeypatch.setattr(token_tracker, "_token_tracker", compteur)
+    double = await preparer(AVIS, SYNTHESE, local=True)
+    fil = await _lancer(client, mode="sovereign")
+    assert fil[-1]["type"] == "done" and len(double.appels) == 2
+    assert fichier.read_text(encoding="utf-8") == panne
+    assert not compteur.check_limits(1, board=True)["allowed"]
+    fichier.write_text(avant, encoding="utf-8")
+    assert compteur.check_limits(1, board=True)["allowed"]
+    assert compteur.check_limits(1, board=True)["allowed"]
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    for suivi in (compteur, TokenTracker()):
+        for cumul in (suivi.get_daily_usage(), suivi.get_monthly_usage()):
+            assert cumul["cost_eur"] == pytest.approx(0.01)
+            assert cumul["input_tokens"] == 5_000 + AVIS.entree + SYNTHESE.entree
+            assert cumul["output_tokens"] == AVIS.sortie + SYNTHESE.sortie

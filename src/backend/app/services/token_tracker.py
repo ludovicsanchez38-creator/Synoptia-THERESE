@@ -10,7 +10,7 @@ import os
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from math import isclose
+from math import isclose, isfinite
 from pathlib import Path
 from typing import Any
 
@@ -555,7 +555,7 @@ class TokenTracker:
         # B-500 (05/09/2026) : ces compteurs ne vivaient qu'en mémoire ; le
         # plafond mensuel s'appliquait à un compteur remis à zéro à chaque
         # lancement. Relus depuis le disque au démarrage, écrits à chaque usage.
-        self._charger_depuis_le_disque()
+        self._cumuls_lus = self._charger_depuis_le_disque()
 
         # Limits
         self._limits = TokenLimits()
@@ -754,8 +754,7 @@ class TokenTracker:
         """
         Record token usage for a request (US-ESC-04).
         """
-        self._reset_daily_if_needed()
-        self._reset_monthly_if_needed()
+        self.actualiser_cumuls()
 
         # Le Board distingue explicitement le local du Cloud. Sans cette
         # indication, les autres appelants conservent le calcul historique.
@@ -825,14 +824,22 @@ class TokenTracker:
         oubli de la grille.
         """
         self._charger_limites_si_besoin()
-        self._reset_daily_if_needed()
-        self._reset_monthly_if_needed()
+        cumuls_lus = self.actualiser_cumuls()
 
         result: dict[str, Any] = {
             "allowed": True,
             "warnings": [],
             "errors": [],
         }
+
+        if board and not local and not cumuls_lus:
+            result["allowed"] = False
+            result["errors"].append(
+                "THÉRÈSE n’a pas pu lire tes dépenses du jour et du mois. "
+                "Aucun appel Cloud n’est parti. Réessaie dans un instant. "
+                f"Tu peux vérifier tes dépenses dans {CHEMIN_DES_LIMITES}."
+            )
+            return result
 
         # Sans profil ouvert, le compteur autonome utilise ses propres
         # limites. Sur un profil ouvert, une erreur de lecture ne vaut pas
@@ -976,7 +983,7 @@ class TokenTracker:
         # Cycle 6 : ces lecteurs affichaient les plafonds par défaut tant
         # qu'aucun contrôle n'avait chargé ceux de la base.
         self._charger_limites_si_besoin()
-        self._reset_daily_if_needed()
+        self.actualiser_cumuls()
 
         return {
             "date": self._today_date,
@@ -1002,29 +1009,52 @@ class TokenTracker:
 
         return Path(settings.data_dir) / "token_usage.json"
 
-    def _charger_depuis_le_disque(self) -> None:
+    def actualiser_cumuls(self) -> bool:
+        """Relire après une panne sans écraser les usages intervenus entre-temps."""
+        self._reset_daily_if_needed()
+        self._reset_monthly_if_needed()
+        if not self._cumuls_lus:
+            self._cumuls_lus = self._charger_depuis_le_disque()
+            if self._cumuls_lus and self._usage_history:
+                # Inclure les appels locaux effectués pendant la panne.
+                self._sauver_sur_le_disque()
+        return self._cumuls_lus
+
+    def _charger_depuis_le_disque(self) -> bool:
         # Seul le singleton du processus persiste : un traceur isolé (tests,
         # object.__new__) ne lit ni n'écrit le fichier.
         if TokenTracker._instance is not self:
-            return
+            return True
         try:
-            fichier = self._fichier_usage()
-            if not fichier.exists():
-                return
-            charge = json.loads(fichier.read_text(encoding="utf-8"))
-            if charge.get("today_date") == self._today_date:
-                self._today_input = int(charge.get("today_input", 0))
-                self._today_output = int(charge.get("today_output", 0))
-                self._today_cost = float(charge.get("today_cost", 0.0))
-            if charge.get("current_month") == self._current_month:
-                self._month_input = int(charge.get("month_input", 0))
-                self._month_output = int(charge.get("month_output", 0))
-                self._month_cost = float(charge.get("month_cost", 0.0))
-        except Exception as e:  # une persistance illisible ne bloque jamais l'usage
-            logger.warning("Compteurs de jetons illisibles, repart de zéro : %s", e)
+            charge = json.loads(self._fichier_usage().read_text(encoding="utf-8"))
+
+            def lire(periode: str) -> tuple[int, int, float]:
+                entree = int(charge.get(f"{periode}_input", 0))
+                sortie = int(charge.get(f"{periode}_output", 0))
+                cout = float(charge.get(f"{periode}_cost", 0.0))
+                if min(entree, sortie, cout) < 0 or not isfinite(cout):
+                    raise ValueError("Cumul invalide")
+                return entree, sortie, cout
+
+            # Valider les deux périodes avant d'en appliquer une seule.
+            vide = (0, 0, 0.0)
+            jour = lire("today") if charge["today_date"] == self._today_date else vide
+            mois = lire("month") if charge["current_month"] == self._current_month else vide
+        except FileNotFoundError:
+            return True  # Nouveau profil.
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            logger.warning("Compteurs illisibles. Nouvelle lecture au prochain contrôle.")
+            return False
+        self._today_input += jour[0]
+        self._today_output += jour[1]
+        self._today_cost += jour[2]
+        self._month_input += mois[0]
+        self._month_output += mois[1]
+        self._month_cost += mois[2]
+        return True
 
     def _sauver_sur_le_disque(self) -> None:
-        if TokenTracker._instance is not self:
+        if TokenTracker._instance is not self or not self._cumuls_lus:
             return
         try:
             fichier = self._fichier_usage()
@@ -1048,7 +1078,7 @@ class TokenTracker:
     def get_monthly_usage(self) -> dict:
         """Get this month's usage summary."""
         self._charger_limites_si_besoin()
-        self._reset_monthly_if_needed()
+        self.actualiser_cumuls()
 
         return {
             "month": self._current_month,
