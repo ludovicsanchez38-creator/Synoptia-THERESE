@@ -179,3 +179,63 @@ it.each(['connu', 'inconnu', 'local'])('garde le tarif %s sur la fiche et le tot
   rerender(affichage(false));
   verifier();
 });
+
+it('accepte une dernière intervention entre l’annonce de la synthèse et sa préparation', async () => {
+  const actions = direct();
+  render(<VueDebat fil={fil.slice(0, 68)} direct={actions} />);
+  expect(screen.getByRole('status')).toHaveTextContent('Synthèse');
+  const champ = screen.getByRole('textbox');
+  fireEvent.change(champ, { target: { value: 'Et la marge ?' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+  expect(actions.intervenir).toHaveBeenCalledWith('Et la marge ?');
+  await waitFor(() => expect(champ).toHaveValue(''));
+});
+
+it('garde le brouillon et le focus quand le moteur ferme la parole pour préparer la synthèse', () => {
+  const actions = direct();
+  const { rerender } = render(<VueDebat fil={fil.slice(0, 67)} direct={actions} />);
+  const champ = screen.getByRole('textbox');
+  const envoyer = screen.getByRole('button', { name: 'Envoyer' });
+  champ.focus();
+  fireEvent.change(champ, { target: { value: 'Et la marge ?' } });
+  rerender(<VueDebat fil={fil.slice(0, 69)} direct={actions} />);
+  expect(champ).toHaveFocus();
+  expect(champ).toHaveValue('Et la marge ?');
+  expect(champ).toHaveAttribute('readonly');
+  expect(champ).toHaveAccessibleDescription(/interventions closes/i);
+  expect(envoyer).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(envoyer);
+  expect(actions.intervenir).not.toHaveBeenCalled();
+  expect(screen.getByRole('log')).not.toHaveTextContent('Et la marge ?');
+  fireEvent.click(screen.getByRole('button', { name: 'Arrêter le débat' }));
+  expect(actions.arreter).toHaveBeenCalledOnce();
+});
+
+it('ne propose pas de nouvelle intervention en rejoignant une synthèse déjà en cours', () => {
+  const actions = direct();
+  render(<VueDebat fil={fil.slice(0, 70)} direct={actions} />);
+  expect(screen.getByText(/interventions closes/i)).toBeVisible();
+  expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
+  expect(screen.getByRole('button', { name: 'Envoyer' })).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('button', { name: 'Arrêter le débat' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Continuer en arrière-plan' })).toBeVisible();
+});
+
+it('ne renvoie pas le texte si le moteur annonce la fin de parole avant le flux', async () => {
+  const actions = direct();
+  const refus = 'La prise de parole est terminée.';
+  actions.intervenir.mockRejectedValueOnce(Object.assign(new Error(refus), { status: 409 }));
+  render(<VueDebat fil={fil.slice(0, 68)} direct={actions} />);
+  const champ = screen.getByRole('textbox');
+  fireEvent.change(champ, { target: { value: 'Le dimanche ?' } });
+  const envoyer = screen.getByRole('button', { name: 'Envoyer' });
+  envoyer.focus();
+  fireEvent.click(envoyer);
+  expect(await screen.findByRole('alert')).toHaveTextContent(refus);
+  expect(envoyer).toHaveFocus();
+  expect(champ).toHaveValue('Le dimanche ?');
+  expect(champ).toHaveAttribute('readonly');
+  expect(envoyer).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(envoyer);
+  expect(actions.intervenir).toHaveBeenCalledOnce();
+});

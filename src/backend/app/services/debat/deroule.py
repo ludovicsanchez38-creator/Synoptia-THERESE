@@ -103,13 +103,19 @@ class Debat:
         )
 
     def _donnees(self, etape: str) -> str:
-        # Un avis rapide ne doit jamais influencer un avis tardif au tour de table.
-        lignes = [
-            (e["agent"], e["texte"])
-            for e in self.fil.evenements
-            if e["type"] == "intervention"
-            or (etape != "avis" and e["type"] in ("parole", "animation"))
-        ]
+        # Au tour de table, aucun avis ne doit influencer celui d’un autre conseiller.
+        types = ("intervention",) if etape == "avis" else ("intervention", "parole", "animation")
+        lignes = []
+        for evenement in self.fil.evenements:
+            if evenement["type"] not in types:
+                continue
+            auteur = evenement["agent"]
+            # La ligne « A: id » a déjà été retirée du texte de la réplique.
+            if cible := evenement.get("repond_a"):
+                nom = "vous" if cible == "vous" else self.noms[cible]
+                tour = ETAPES[evenement["tour"]]
+                auteur += f" ({tour}, en réponse {regles.destinataire(nom)})"
+            lignes.append((auteur, evenement["texte"]))
         demande = self.table.demande
         return "\n".join(
             [
@@ -130,6 +136,10 @@ class Debat:
             if agent == "therese"
             else ADVISOR_CONFIG[AdvisorRole(agent)]["system_prompt"]
         )
+        if etape in ("main", "réponse"):
+            # Les cinq fiches imposent une accroche et une conclusion pour un avis.
+            # En relance, garder le rôle et son approche avant le format du tour.
+            role = role.partition("\nSTYLE DE RÉPONSE")[0].rstrip()
         noms = ", ".join(f"{i} ({n})" for i, n in self.noms.items())
         instruction = (
             f"Étape du débat : {etape}. Ta place est {agent}.\n{role}\n"
@@ -219,7 +229,9 @@ class Debat:
         except (TimeoutError, OSError):
             await self.animer("La recherche web est indisponible.")
 
-    async def _parole(self, agent: str, cible: str | None = None, adresse: bool = False) -> None:
+    async def _parole(
+        self, agent: str, main: regles.Main | None = None, adresse: bool = False
+    ) -> None:
         table = self.tour == "table"
         if not table:
             await self.fil.ajouter("donne_parole", agent=agent, tour=self.tour)
@@ -229,9 +241,16 @@ class Debat:
             else "Réponds nommément, apporte un point neuf. Commence par une ligne A: id "
             "avec l’identifiant de la personne à qui tu réponds, puis écris ta réplique."
         )
+        cible = main.cible if main and main.cible != agent else None
+        complement = ""
+        if main and main.levee and main.raison:
+            # La raison vient du modèle. La citer seulement dans les données de son tour.
+            consigne += " Le bloc MAIN rappelle pourquoi tu as levé la main."
+            rappel = {"type": main.type, "cible": cible, "raison": main.raison}
+            complement = "\n" + _bloc("MAIN", json.dumps(rappel, ensure_ascii=False))
         if adresse:
-            consigne += " Le dirigeant s’adresse à toi. Réponds-lui."
-        reponse = await self.consulter(agent, "avis" if table else "réponse", consigne)
+            consigne += " Le dirigeant s’adresse à toi. Réponds-lui en priorité."
+        reponse = await self.consulter(agent, "avis" if table else "réponse", consigne, complement)
         if reponse is None:
             return
         texte, vise = regles.analyser_parole(reponse.texte, IDS)
@@ -244,8 +263,6 @@ class Debat:
         if not table:
             if vise == agent:
                 vise = None
-            if cible == agent:
-                cible = None
             vise = "vous" if adresse else (vise or cible or self.dernier or "therese")
             self.dernier = agent
         usage = {
@@ -278,7 +295,17 @@ class Debat:
         self.relais = len(self.fil.evenements)
         adresses = _destinataires(nouveaux, self.places)
         if nouveaux:
-            await self.animer("Vous intervenez. " + " / ".join(nouveaux))
+            # Les originaux sont déjà dans le fil. Une citation raccourcie
+            # ou remise en forme pourrait contredire le dirigeant.
+            citation = "Vous intervenez. " + " / ".join(nouveaux)
+            if len(citation) > 1200 or regles.nettoyer(citation, 1200) != citation:
+                objet = (
+                    "ton intervention"
+                    if len(nouveaux) == 1
+                    else f"tes {len(nouveaux)} interventions"
+                )
+                citation = f"Je relaie {objet} à la table."
+            await self.animer(citation)
         await self.animer(f"{ETAPES[self.tour]}. Qui veut réagir ?")
         mains: dict[str, regles.Main] = {}
 
@@ -347,7 +374,7 @@ class Debat:
                 ordre[0], ordre[1] = ordre[1], ordre[0]
                 await self.animer(f"La parole est {regles.destinataire(self.noms[ordre[0]])}.")
             a = ordre.pop(0)
-            await self._parole(a, mains[a].cible, a in adresses)
+            await self._parole(a, mains[a], a in adresses)
 
     async def _conclure(self) -> None:
         self.tour = "synthese"

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
@@ -204,13 +205,16 @@ class Fil:
             await ecriture
             raise
 
+    async def attendre_suite(self, apres: int) -> None:
+        """Attendre une publication ou la clôture sans avancer le curseur du lecteur."""
+        async with self._changement:
+            await self._changement.wait_for(lambda: len(self.evenements) > apres or self.ferme)
+
     async def suivre(self, apres: int) -> AsyncIterator[Evenement]:
         while True:
-            async with self._changement:
-                while len(self.evenements) <= apres and not self.ferme:
-                    await self._changement.wait()
-                suite = self.evenements[apres:]
-                fini = self.ferme
+            await self.attendre_suite(apres)
+            suite = self.evenements[apres:]
+            fini = self.ferme
             for ev in suite:
                 yield ev
                 apres = ev["seq"]
@@ -255,9 +259,12 @@ async def clore_interrompus() -> None:
 def _brut(texte: str) -> str:
     """Garder les titres et les blocs de code collés dans le texte de la réplique."""
     texte = texte.replace("\r\n", "\n").replace("\r", "\n")
+    texte = texte.replace("\\", "\\\\")
+    # Un lecteur Markdown interpréterait les signes de « + 150 » et « - 400 » comme des puces.
+    texte = re.sub(r"(?m)^([ \t]*)([+-])(?=[ \t]+\d)", r"\1\\\2", texte)
     return (
-        texte.replace("\\", "\\\\")
-        .replace("`", "\\`")
+        texte.replace("`", "\\`")
+        .replace("*", "\\*")
         .replace("~", "\\~")
         .replace("#", "\\#")
         .replace("<", "&lt;")

@@ -452,3 +452,66 @@ async def test_le_texte_colle_ne_change_pas_la_structure_du_markdown(db_session,
     assert not any(ligne_md.lstrip().startswith(("```", "~~~")) for ligne_md in texte.splitlines())
     assert [t for t in texte.splitlines() if t.startswith("## Débat ")] == ["## Débat arrêté"]
     assert texte.endswith("## Débat arrêté\n")
+
+
+async def test_markdown_preserve_les_signes_en_tete_de_ligne(db_session):
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    texte = "+ 150 € par jour\n- 400 € par mois"
+    await fil.ajouter("intervention", agent="vous", texte=texte)
+    await fil.ajouter("fin", raison="arret")
+    ligne = await lire()
+    assert json.loads(ligne.fil_debat)[1]["texte"] == texte
+    assert "\\+ 150 € par jour\n> \\- 400 € par mois" in markdown(ligne)
+
+
+@pytest.mark.parametrize("etape", ["intervention", "synthese"])
+async def test_flux_en_attente_libere_la_derniere_trame_sans_modifier_le_fil(
+    db_session, monkeypatch, etape
+):
+    from types import SimpleNamespace
+
+    from app.routers import board
+
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    actif = SimpleNamespace(debat=SimpleNamespace(fil=fil))
+    monkeypatch.setattr(board.pilotage, "retrouver", lambda _: actif)
+    if etape == "intervention":
+        await fil.ajouter("intervention", agent="vous", texte="Et le coût ?")
+    else:
+        await fil.ajouter("reflexion", tour="synthese", agent="therese")
+
+    reponse = await board.suivre_debat("debat", 0, 0)
+    flux = reponse.body_iterator
+    ouverture, derniere = await anext(flux), await anext(flux)
+    assert ouverture.startswith("id: 1\ndata: ") and derniere.startswith("id: 2\ndata: ")
+    # Sans une trame distincte, WebKitGTK peut retenir la fin de la rafale
+    # aussi longtemps que le prochain conseiller réfléchit.
+    assert await asyncio.wait_for(anext(flux), 1) == ": \n\n"
+    suivante = asyncio.create_task(anext(flux))
+    await asyncio.wait({suivante}, timeout=0.3)
+    await fil.ajouter("fin", raison="arret")
+    fin = await asyncio.wait_for(suivante, 1)
+    assert fin.startswith("id: 3\ndata: ")
+    assert [suite async for suite in flux] == []
+    assert [json.loads(t.split("data: ")[1]) for t in (ouverture, derniere, fin)] == fil.evenements
+    assert json.loads((await lire()).fil_debat) == fil.evenements
+
+    monkeypatch.setattr(board.pilotage, "retrouver", lambda _: None)
+    reprise = await board.suivre_debat("debat", 0, 1)
+    assert [t async for t in reprise.body_iterator] == [derniere, fin]
+
+
+@pytest.mark.parametrize(
+    ("calcul", "citation"),
+    [
+        ("10**3 + 5**2", r"10\*\*3 + 5\*\*2"),
+        ("12*950 - 10*1100", r"12\*950 - 10\*1100"),
+    ],
+)
+async def test_markdown_preserve_les_operateurs_de_calcul(db_session, calcul, citation):
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    await fil.ajouter("intervention", agent="vous", texte=calcul)
+    await fil.ajouter("fin", raison="arret")
+    ligne = await lire()
+    assert json.loads(ligne.fil_debat)[1]["texte"] == calcul
+    assert citation in markdown(ligne)

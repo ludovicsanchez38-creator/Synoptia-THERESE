@@ -125,6 +125,40 @@ it('ne déplace pas le fil à la clôture si le dirigeant relit un avis', () => 
   expect(zone.scrollTop).toBe(200);
 });
 
+it('retrouve la dernière réplique au retour du volet sans déplacer le focus', async () => {
+  const { rerender } = render(<aside>{direct(26)}</aside>);
+  const volet = screen.getByRole('complementary');
+  const { zone } = observerDefilement();
+  Object.defineProperty(zone, 'scrollHeight', { get: () => volet.hidden ? 0 : 1000 });
+  rerender(<aside hidden>{direct(42)}</aside>);
+  const commande = screen.getByRole('button', { name: 'Envoyer', hidden: true });
+  await act(async () => { volet.hidden = false; commande.focus(); });
+  expect(zone.scrollTop).toBe(1000);
+  expect(commande).toHaveFocus();
+});
+
+it.each([false, true])('retrouve la conclusion terminée en arrière-plan sauf en relecture (relecture %s)', async relecture => {
+  const { rerender } = render(<aside>{direct(fil.length - 1)}</aside>);
+  const volet = screen.getByRole('complementary');
+  const { zone, deplacements } = observerDefilement();
+  if (relecture) {
+    Object.defineProperty(zone, 'scrollHeight', { value: 1000 });
+    fireEvent.scroll(zone, { target: { scrollTop: 200 } });
+  }
+  rerender(<aside hidden>{direct(fil.length)}</aside>);
+  expect(deplacements).toHaveLength(0);
+  await act(async () => { volet.hidden = false; });
+  if (relecture) {
+    expect(zone.scrollTop).toBe(200);
+    expect(deplacements).toHaveLength(0);
+  } else {
+    expect(deplacements).toHaveLength(1);
+    expect(deplacements[0].contains(screen.getByTestId('board-synthesis'))).toBe(true);
+    await act(async () => { volet.hidden = true; volet.hidden = false; });
+    expect(deplacements).toHaveLength(1);
+  }
+});
+
 it('laisse exporter les échanges en cours sans attendre la clôture ni masquer l’arrêt', () => {
   const { rerender } = render(direct(26));
   const exporter = () => screen.getByRole('button', { name: 'Exporter en Markdown' });

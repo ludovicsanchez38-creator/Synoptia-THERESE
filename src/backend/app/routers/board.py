@@ -245,6 +245,15 @@ async def suivre_debat(identifiant: str, apres: int = Query(default=0, ge=0),
     async def diffuser() -> AsyncIterator[str]:
         async for evenement in evenements():
             yield f"id: {evenement['seq']}\ndata: {json.dumps(evenement, ensure_ascii=False)}\n\n"
+            if actif is not None:
+                # WebKitGTK peut retenir la fin d’une rafale pendant tout un appel.
+                # Un seul commentaire SSE après un silence libère la dernière trame.
+                # Une nouvelle donnée ou la fin du débat réveille le lecteur aussitôt.
+                try:
+                    async with asyncio.timeout(0.2):
+                        await actif.debat.fil.attendre_suite(evenement["seq"])
+                except TimeoutError:
+                    yield ": \n\n"
 
     return StreamingResponse(diffuser(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

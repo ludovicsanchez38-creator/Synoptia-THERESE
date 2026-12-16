@@ -151,13 +151,21 @@ function Journal({ vue }: { vue: Vue }) {
   );
 }
 
-function Commandes({ direct, ouverture = false }: { direct: CommandesDebat; ouverture?: boolean }) {
+function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
+  direct: CommandesDebat;
+  ouverture?: boolean;
+  syntheseEnCours?: boolean;
+}) {
   const [texte, saisir] = useState('');
   const [envoi, envoyer] = useState(false);
   const [arret, arreter] = useState(false);
   const [erreur, signaler] = useState('');
+  const [paroleTerminee, fermerParole] = useState(false);
+  const motif = useId();
+  const interventionsCloses = syntheseEnCours || paroleTerminee;
+  const envoiImpossible = interventionsCloses || envoi || arret || !texte.trim();
   async function agir(action: 'intervenir' | 'arreter') {
-    if (arret || (action === 'intervenir' && (envoi || !texte.trim()))) return;
+    if (arret || (action === 'intervenir' && envoiImpossible)) return;
     signaler('');
     try {
       if (action === 'arreter') {
@@ -170,6 +178,10 @@ function Commandes({ direct, ouverture = false }: { direct: CommandesDebat; ouve
       }
     } catch (e) {
       if (action === 'arreter') arreter(false);
+      // Le refus de l’intervention peut arriver avant le flux de la synthèse.
+      if (action === 'intervenir' && e instanceof Error && 'status' in e && e.status === 409) {
+        fermerParole(true);
+      }
       signaler(e instanceof Error && e.message ? e.message : 'La demande a échoué. Réessaie.');
     } finally {
       if (action === 'intervenir') envoyer(false);
@@ -177,12 +189,18 @@ function Commandes({ direct, ouverture = false }: { direct: CommandesDebat; ouve
   }
   return (
     <>
-      {erreur && <p role="alert" className="text-sm text-error">{erreur}</p>}
+      {erreur ? <p id={motif} role="alert" className="text-sm text-error">{erreur}</p> : interventionsCloses && (
+        <p id={motif} role="status" className="text-sm text-text-muted">
+          Interventions closes.{!envoi && texte.trim() && ' Ton texte n’a pas été envoyé.'}
+        </p>
+      )}
       {!ouverture && <div className="flex items-center gap-2">
         <Textarea rows={1} maxLength={1200} aria-label="Intervenir dans le débat"
-          className="max-h-24 min-w-0 flex-1 text-sm" placeholder="Intervenir dans le débat…"
-          value={texte} readOnly={envoi || arret} onChange={e => saisir(e.target.value)} />
-        <Button size="sm" aria-disabled={!texte.trim() || envoi || arret}
+          aria-describedby={interventionsCloses || erreur ? motif : undefined}
+          className="max-h-24 min-w-0 flex-1 text-sm"
+          placeholder={syntheseEnCours ? 'Synthèse en cours' : 'Intervenir dans le débat…'}
+          value={texte} readOnly={interventionsCloses || envoi || arret} onChange={e => saisir(e.target.value)} />
+        <Button size="sm" aria-disabled={envoiImpossible}
           className="aria-disabled:opacity-60" onClick={() => void agir('intervenir')}>Envoyer</Button>
       </div>}
       <div className="flex flex-wrap items-center justify-between gap-1">
@@ -226,6 +244,9 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
   const suivre = useRef(true);
   const enDirect = Boolean(direct);
   const compact = enDirect && !vue.fin;
+  // L’annonce de la synthèse laisse encore la parole. Le moteur la ferme
+  // à la première réflexion de cette étape, même si on rejoint le débat ensuite.
+  const syntheseEnCours = fil.some(e => e.type === 'reflexion' && e.tour === 'synthese');
   const derniere = vue.repliques.at(-1);
   useLayoutEffect(() => {
     const zone = contenu.current;
@@ -234,15 +255,28 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
     // Son propre envoi le ramène à sa nouvelle intervention.
     if (derniere?.type === 'intervention') suivre.current = true;
     if (!suivre.current) return;
-    if (vue.fin) {
-      // Dans le petit volet, à la clôture, le défilement passe au parent
-      // commun à la salle et au fil. Viser le début de la conclusion dans
-      // les deux dispositions, même si la dernière parole est déjà arrivée.
-      const cible = conclusion.current ?? zone.querySelector('[role="log"] article:last-child');
-      cible?.scrollIntoView?.({ block: 'start' });
-    } else {
-      zone.scrollTop = zone.scrollHeight;
-    }
+    const afficherSuite = () => {
+      if (vue.fin) {
+        // Dans le petit volet, à la clôture, le défilement passe au parent
+        // commun à la salle et au fil. Viser le début de la conclusion dans
+        // les deux dispositions, même si la dernière parole est déjà arrivée.
+        const cible = conclusion.current ?? zone.querySelector('[role="log"] article:last-child');
+        cible?.scrollIntoView?.({ block: 'start' });
+      } else {
+        zone.scrollTop = zone.scrollHeight;
+      }
+    };
+    // Le volet reste monté en arrière-plan, mais ne peut pas défiler
+    // tant qu’il est masqué. Seule la dernière mise à jour attend le retour.
+    const volet = zone.closest('[hidden]');
+    if (!volet) return afficherSuite();
+    const retour = new MutationObserver(() => {
+      if (volet.hasAttribute('hidden')) return;
+      retour.disconnect();
+      if (suivre.current && !zone.contains(document.activeElement)) afficherSuite();
+    });
+    retour.observe(volet, { attributes: true, attributeFilter: ['hidden'] });
+    return () => retour.disconnect();
   }, [derniere?.seq, derniere?.type, enDirect, vue.fin]);
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-text [overflow-wrap:anywhere]" data-testid="debat">
@@ -280,7 +314,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
           <ExportDebat id={vue.ouverture.debat_id} compact={compact} />
           {vue.fin && nouvelleQuestion && <Button size="sm" onClick={nouvelleQuestion}>Nouvelle question</Button>}
         </div>
-        {direct && !vue.fin && <Commandes direct={direct} />}
+        {direct && !vue.fin && <Commandes direct={direct} syntheseEnCours={syntheseEnCours} />}
       </footer>
     </div>
   );
