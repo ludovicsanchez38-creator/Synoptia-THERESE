@@ -87,3 +87,58 @@ def test_match_exact_et_index_a_deux_dimensions(tmp_path):
     assert valeurs[("T", 1, 5)] == 80
     assert valeurs[("T", 2, 5)] == "erreur #N/A"
     assert valeurs[("T", 3, 5)] == "erreur #REF!"
+
+
+# Rejeu réel de D-01 (Mistral) : trente relevés collés l'un sous l'autre,
+# chacun avec sa ligne d'en-tête ; le modèle comptait une ligne de moins.
+def _releves_colles(tmp_path, *, decale: bool):
+    wb = openpyxl.Workbook()
+    f = wb.active
+    f.title = "Données"
+    f.append(["Récapitulatif"])
+    f.append([])
+    debuts = []
+    for magasin in range(1, 4):
+        f.append(["Date", "Ventes (EUR)"])
+        debuts.append(f.max_row + 1)
+        for jour in range(1, 31):
+            f.append([datetime(2026, 11, jour), magasin * 100 + jour])
+        f.append([])
+    f.append(["Magasin", "Total"])
+    premiere_ligne_des_totaux = f.max_row + 1
+    for n, debut in enumerate(debuts, start=1):
+        # Décalé : le modèle suppose 31 lignes par relevé au lieu de 32.
+        d = 4 + (n - 1) * 31 if decale else debut
+        f.append([f"Magasin {n:02d}", f"=SUM(B{d}:B{d + 29})"])
+    fin = f.max_row
+    f.append(["Total général", f"=SUM(B{premiere_ligne_des_totaux - 30}:B{premiere_ligne_des_totaux - 1})" if decale
+              else f"=SUM(B{premiere_ligne_des_totaux}:B{fin})"])
+    chemin = tmp_path / f"releves-{'decale' if decale else 'juste'}.xlsx"
+    wb.save(chemin)
+    return chemin
+
+
+def test_des_plages_decalees_d_une_ligne_sont_dites_fausses(tmp_path):
+    erreurs = verifier_classeur(_releves_colles(tmp_path, decale=True))
+    texte = "\n".join(erreurs)
+    assert "Données!B101 =SUM(B35:B64) additionne une plage décalée" in texte, texte
+    assert "« Ventes (EUR) » (B35) et laisse B65" in texte
+    assert "Données!B103 " in texte  # le total général additionne la fin du dernier relevé
+    assert "Données!B100 " not in texte  # le premier relevé est juste
+
+
+def test_des_releves_colles_bien_comptes_passent(tmp_path):
+    assert verifier_classeur(_releves_colles(tmp_path, decale=False)) == []
+
+
+def test_une_somme_qui_commence_sur_son_en_tete_reste_juste(tmp_path):
+    wb = openpyxl.Workbook()
+    f = wb.active
+    f.append(["Ventes"])
+    for v in (10, 20, 30, 40):
+        f.append([v])
+    f["C1"] = "=SUM(A1:A5)"       # prend l'en-tête, ne coupe rien
+    f["C2"] = "=SUM(A2:A3)"       # sous-total voulu, sans en-tête
+    chemin = tmp_path / "entete.xlsx"
+    wb.save(chemin)
+    assert verifier_classeur(chemin) == []

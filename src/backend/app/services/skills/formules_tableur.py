@@ -1191,6 +1191,56 @@ def _source_ht_invalide(feuille: Any, cellule: Any, formule: str, ligne_entete: 
     return ""
 
 
+# 0.92 (vague de personas du 16/12, rejeu de D-01) : trente relevés collés
+# l'un sous l'autre, chacun avec sa ligne d'en-tête. Le modèle comptait une
+# ligne de moins par relevé : =SUM(B35:B64) prenait l'en-tête du deuxième et
+# laissait sa dernière ligne, et le total général additionnait la fin du
+# dernier relevé. Toutes les valeurs étaient des nombres, rien n'était faux
+# pour l'évaluateur.
+_SOMME_D_UNE_COLONNE = re.compile(r"^=\s*SUM\(\s*\$?([A-Z]{1,3})\$?(\d+)\s*:\s*\$?\1\$?(\d+)\s*\)\s*$", re.IGNORECASE)
+
+
+def _nombre_saisi(valeur: Any) -> bool:
+    return isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+
+
+def plage_decalee(feuille: Any, formule: str) -> str | None:
+    """Une somme d'une colonne qui prend un en-tête ET coupe une série de nombres.
+
+    Une plage qui commence sur l'en-tête de son tableau reste juste (le texte
+    ne compte pas) ; une plage qui s'arrête au milieu d'une série peut être un
+    sous-total voulu. Les deux ensemble disent une plage décalée d'un tableau.
+    """
+    trouve = _SOMME_D_UNE_COLONNE.match(formule.strip())
+    if not trouve:
+        return None
+    colonne = column_index_from_string(trouve[1].upper())
+    debut, fin = sorted((int(trouve[2]), int(trouve[3])))
+    if fin - debut < 2 or fin > feuille.max_row + 1:
+        return None
+
+    def valeur(ligne: int) -> Any:
+        return feuille.cell(row=ligne, column=colonne).value if ligne >= 1 else None
+
+    entetes = [
+        ligne for ligne in range(debut, fin + 1)
+        if isinstance(valeur(ligne), str) and not valeur(ligne).startswith("=")
+    ]
+    if not entetes:
+        return None
+    coupe_debut = _nombre_saisi(valeur(debut)) and _nombre_saisi(valeur(debut - 1))
+    coupe_fin = _nombre_saisi(valeur(fin)) and _nombre_saisi(valeur(fin + 1))
+    if not (coupe_debut or coupe_fin):
+        return None
+    lettre = trouve[1].upper()
+    oubliee = f"{lettre}{debut - 1}" if coupe_debut else f"{lettre}{fin + 1}"
+    return (
+        f"additionne une plage décalée : elle prend l'en-tête « {valeur(entetes[0])} » ({lettre}{entetes[0]}) "
+        f"et laisse {oubliee}, une ligne du même tableau. Chaque tableau garde sa ligne d'en-tête : "
+        "recompte les lignes de début et de fin de chaque plage."
+    )
+
+
 def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
     """Erreurs du classeur, en français, une par formule fautive.
 
@@ -1235,6 +1285,9 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
                 statiques = _erreurs_statiques(valeur, noms_definis)
                 if statiques:
                     erreurs.append(f"{adresse} {valeur} : " + " ; ".join(statiques))
+                    continue
+                if decalage := plage_decalee(feuille, valeur):
+                    erreurs.append(f"{adresse} {valeur} {decalage}")
                     continue
                 try:
                     evaluateur.cellule(feuille, cellule.row, cellule.column)
