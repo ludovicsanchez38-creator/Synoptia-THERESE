@@ -1581,13 +1581,13 @@ async def get_llm_config(session: AsyncSession = Depends(get_session)):
     """Get current LLM configuration."""
     from app.services.llm import LLMProvider as LLMProvider_module
     from app.services.llm import get_llm_service
+    from app.services.memory_card_context import destination_cloud, libelle_destination
 
     service = get_llm_service()
     config = service.config
 
     if config.provider.value == "chatgpt":
         from ..services import chatgpt
-        from ..services.memory_card_context import destination_cloud, libelle_destination
 
         try:
             modeles = chatgpt.modeles_disponibles(config.compte_chatgpt)
@@ -1610,8 +1610,6 @@ async def get_llm_config(session: AsyncSession = Depends(get_session)):
     # Inclure le modele actif dans la liste s il est custom
     if config.model and config.model not in available_models:
         available_models.append(config.model)
-
-    from app.services.memory_card_context import destination_cloud, libelle_destination
 
     return LLMConfigResponse(
         consent_provider=destination_cloud(config),

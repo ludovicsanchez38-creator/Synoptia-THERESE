@@ -50,6 +50,9 @@ class Abonnement(str, Enum):
     CHATGPT = "chatgpt"
 
 
+Fournisseur = LLMProvider | Abonnement
+
+
 def adresse_fournisseur_valide(adresse: str) -> bool:
     """Une adresse de fournisseur exploitable, pas juste un préfixe plausible.
 
@@ -104,7 +107,7 @@ def plafond_sortie_a_envoyer(modele: str, max_tokens: int) -> int | None:
 class LLMConfig:
     """LLM configuration."""
 
-    provider: LLMProvider | Abonnement
+    provider: Fournisseur
     model: str
     max_tokens: int = LIMITE_SORTIE_PRODUIT
     temperature: float = 0.7
@@ -320,7 +323,7 @@ NOMS_FOURNISSEURS: dict[LLMProvider, str] = {
 }
 
 
-def nom_fournisseur(provider: LLMProvider | Abonnement | None) -> str:
+def nom_fournisseur(provider: Fournisseur | None) -> str:
     """Le nom du fournisseur tel qu'on l'écrit à l'utilisateur.
 
     Dérivé de la CONFIGURATION, jamais de la classe : Grok, GLM, Kimi, Qwen et
@@ -334,7 +337,7 @@ def nom_fournisseur(provider: LLMProvider | Abonnement | None) -> str:
     return NOMS_FOURNISSEURS.get(provider, provider.value)
 
 
-def message_erreur_http(provider: LLMProvider | Abonnement | None, status_code: int) -> str:
+def message_erreur_http(provider: Fournisseur | None, status_code: int) -> str:
     """B-203/B-215 : traduit un code HTTP d'échec en phrase pour l'écran.
 
     Reprend mot pour mot la forme déjà tenue par `gemini._message_erreur_http`
@@ -382,8 +385,10 @@ class BaseProvider(ABC):
         self.config = config
         self.client = client
 
+    # L’appel donne directement le flux à parcourir avec async for.
+    # Les implémentations sont des générateurs asynchrones.
     @abstractmethod
-    async def stream(
+    def stream(
         self,
         system_prompt: str | None,
         messages: list[dict],
@@ -403,7 +408,7 @@ class BaseProvider(ABC):
         pass
 
     @abstractmethod
-    async def continue_with_tool_results(
+    def continue_with_tool_results(
         self,
         system_prompt: str | None,
         messages: list[dict],
