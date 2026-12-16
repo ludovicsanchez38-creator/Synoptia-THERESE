@@ -2074,3 +2074,54 @@ async def reset_circuit_breaker(provider: str | None = None):
         "reset": provider or "all",
         "statuses": cb.get_all_statuses(),
     }
+
+
+# D10. Le navigateur système ne reçoit qu’une URL d’autorisation, sans jeton.
+class ChoixChatGPT(BaseModel):
+    compte: str | None = None
+
+
+@router.get("/chatgpt")
+async def comptes_chatgpt():
+    from app.services import chatgpt
+
+    try:
+        return {"comptes": chatgpt.comptes()}
+    except chatgpt.ErreurChatGPT as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.post("/chatgpt/connexion")
+async def connexion_chatgpt(choix: ChoixChatGPT):
+    from app.services import chatgpt
+
+    try:
+        return await chatgpt.demarrer(choix.compte)
+    except chatgpt.ErreurChatGPT as exc:
+        raise HTTPException(409, str(exc)) from None
+    except OSError:
+        raise HTTPException(503, "Le retour local de ChatGPT est indisponible. Réessaie.") from None
+
+
+@router.get("/chatgpt/connexion/{identifiant}")
+async def etat_chatgpt(identifiant: str):
+    from app.services import chatgpt
+
+    return chatgpt.resultat(identifiant)
+
+
+@router.delete("/chatgpt/connexion/{identifiant}")
+async def annuler_chatgpt(identifiant: str):
+    from app.services import chatgpt
+
+    return chatgpt.resultat(identifiant, annuler=True)
+
+
+@router.post("/chatgpt/deconnexion")
+async def deconnexion_chatgpt(choix: ChoixChatGPT):
+    from app.services import chatgpt
+
+    try:
+        return {"revoque": await chatgpt.deconnexion(choix.compte or "")}
+    except chatgpt.ErreurChatGPT as exc:
+        raise HTTPException(409, str(exc)) from None
