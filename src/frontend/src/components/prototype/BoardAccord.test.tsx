@@ -79,11 +79,15 @@ it.each([
   ['des destinataires Cloud annoncés comme locaux', { ...demande, mode: 'sovereign' as const }, {
     ...carte, mode: 'sovereign' as const, categories: [], appels_max: 11 as const, recherche_web: false,
   }],
+  ['Ollama Cloud à la place du modèle local de Thérèse', { ...demande, mode: 'sovereign' }, {
+    ...carte, mode: 'sovereign', categories: [], appels_max: 11, recherche_web: false,
+    participants: carte.participants.map(p => ({ ...p, fournisseur: 'ollama', modele: p.id === 'therese' ? 'test:cloud' : 'local' })),
+  }],
   ['un autre modèle local', { ...demande, mode: 'sovereign' as const, ollama_models: { analyst: 'petit' } }, {
     ...carte, mode: 'sovereign' as const, categories: [], appels_max: 11 as const, recherche_web: false,
     participants: carte.participants.map(p => ({ ...p, fournisseur: 'ollama', modele: 'grand' })),
   }],
-] as const)('empêche de confirmer %s', (_, choix, reponse) => {
+] satisfies [string, BoardRequest, PreparationDebat][])('empêche de confirmer %s', (_, choix, reponse) => {
   render(<AccordDebat demande={choix} carte={reponse} confirmer={vi.fn()} annuler={vi.fn()} />);
   expect(screen.queryByRole('button', { name: 'Confirmer et lancer' })).toBeNull();
   expect(screen.getByRole('alert')).toHaveTextContent(/destinataires/);

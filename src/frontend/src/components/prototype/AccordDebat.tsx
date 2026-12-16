@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef } from 'react';
 import { formaterCout } from '../../lib/coutAffiche';
+import { estModeleOllamaCloud } from '../../lib/ollamaCloud';
 import { ORDRE_DES_CONSEILLERS } from '../../lib/fournisseursDuBoard';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import type { BoardRequest, PreparationDebat } from '../../services/api/board';
@@ -19,6 +20,7 @@ function carteValide(demande: BoardRequest, carte: PreparationDebat) {
     && attendus.every(id => {
       const place = carte.participants.find(p => p.id === id);
       if (!place?.personnage || !place.modele || !place.fournisseur || place.fournisseur === 'chatgpt') return false;
+      if (local && estModeleOllamaCloud(place.modele)) return false;
       const fournisseur = local ? 'ollama' : demande.fournisseurs?.[id];
       const modele = local ? demande.ollama_models?.[id === 'therese' ? 'synthesis' : id] : demande.modeles?.[id];
       return (!fournisseur || fournisseur === place.fournisseur) && (!modele || modele === place.modele);
