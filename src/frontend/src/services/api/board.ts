@@ -184,3 +184,61 @@ export async function deleteBoardDecision(id: string): Promise<void> {
     method: 'DELETE',
   });
 }
+
+export type TourDebat = 'table' | 'relance-1' | 'relance-2' | 'synthese';
+export type FinDebat = 'termine' | 'plafond' | 'arret' | 'erreur' | 'interrompu';
+
+export interface ParticipantDebat {
+  id: string;
+  personnage: string;
+  fournisseur: string;
+  modele: string;
+  couleur: string;
+  place: number;
+  present: boolean;
+  tarif_connu: boolean;
+}
+
+interface FormatDebat {
+  participants: ParticipantDebat[];
+  mode: BoardMode;
+  appels_max: 25 | 11;
+  plafond_usd: number;
+  recherche_web: boolean;
+}
+
+interface EntreeDebat {
+  seq: number;
+  t: string;
+}
+
+export type OuvertureDebat = EntreeDebat & FormatDebat & {
+  type: 'ouverture';
+  debat_id: string;
+  sujet: string;
+};
+
+export interface MontantDebat {
+  cout_usd: number | null;
+  tarif_connu: boolean;
+}
+
+type AuTour = EntreeDebat & { agent: string; tour: TourDebat };
+export type CoutDebat = AuTour & MontantDebat & {
+  type: 'cout';
+  total_usd: number;
+  detail: Record<string, MontantDebat>;
+  appels: number;
+};
+
+export type EvenementDebat =
+  | OuvertureDebat
+  | CoutDebat
+  | (AuTour & { type: 'animation'; agent: 'therese'; texte: string })
+  | (AuTour & { type: 'reflexion' })
+  | (AuTour & { type: 'donne_parole' })
+  | (AuTour & { type: 'main'; levee: boolean; raison: string })
+  | (AuTour & { type: 'parole'; texte: string; repond_a: string | null; duree_s: number; synthese?: BoardSynthesis })
+  | (EntreeDebat & { type: 'intervention'; agent: 'vous'; texte: string })
+  | (AuTour & { type: 'erreur'; message: string; ecarte: boolean })
+  | (EntreeDebat & { type: 'fin'; raison: FinDebat });
