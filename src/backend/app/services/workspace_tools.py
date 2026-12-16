@@ -490,7 +490,9 @@ def record_generated_file(payload: dict[str, Any]) -> bool:
     return True
 
 
-def _texte_de_retour_document(nom: str, fmt: str, *, collecte: bool) -> str:
+def _texte_de_retour_document(
+    nom: str, fmt: str, *, collecte: bool, avertissement: str | None = None
+) -> str:
     """Ce que l'outil dit au modele apres avoir produit un document.
 
     BUG-173 : ne JAMAIS donner l'URL au modele - il la recopiait en lien
@@ -501,7 +503,14 @@ def _texte_de_retour_document(nom: str, fmt: str, *, collecte: bool) -> str:
     Lea a cherche un bouton parce que le modele lui en avait annonce un.
     """
     base = f"Document {fmt.upper()} genere : {nom}."
+    if avertissement:
+        # 0.92 (défauts du 14/12) : ce qui manque au fichier se lit à l'écran
+        # et dans le reçu que le modèle relit, jamais un « créé » sans réserve.
+        base += f"\n\n{_AVIS_DU_DOCUMENT}{avertissement}"
     return base + (_CONSIGNE_AVEC_CARTE if collecte else _CONSIGNE_SANS_CARTE)
+
+
+_AVIS_DU_DOCUMENT = "À savoir : "
 
 
 # Consignes adressées au MODÈLE, jamais à l'écran (B-1448).
@@ -513,7 +522,10 @@ _CONSIGNE_SANS_CARTE = (
     " Le fichier est enregistre localement. N'annonce AUCUNE carte "
     "ni aucun lien : dis simplement qu'il a ete produit."
 )
-_BASE_DU_DOCUMENT_RE = re.compile(r"^Document (?P<fmt>[A-Z0-9]+) genere : (?P<nom>.*)\.$", re.DOTALL)
+_BASE_DU_DOCUMENT_RE = re.compile(
+    r"^Document (?P<fmt>[A-Z0-9]+) genere : (?P<nom>[^\n]*)\.(?:\n\n" + _AVIS_DU_DOCUMENT + r"(?P<avis>.+))?$",
+    re.DOTALL,
+)
 
 
 def texte_du_document_pour_l_ecran(texte: str) -> str:
@@ -525,7 +537,10 @@ def texte_du_document_pour_l_ecran(texte: str) -> str:
         if texte.endswith(consigne):
             trouve = _BASE_DU_DOCUMENT_RE.match(texte[: -len(consigne)])
             if trouve:
-                return f"Document {trouve['fmt']} créé : {trouve['nom']}."
+                ecran = f"Document {trouve['fmt']} créé : {trouve['nom']}."
+                if trouve["avis"]:
+                    ecran += f"\n\n{_AVIS_DU_DOCUMENT}{trouve['avis']}"
+                return ecran
     # Karim, 07/12 : après « Confirmer », un refus montrait la consigne
     # écrite pour le modèle (« Corrige ces formules… rappelle cet outil »),
     # que personne ne relit à ce moment-là. L'écran garde le constat et dit
@@ -1024,6 +1039,7 @@ async def _generate_document(
             "download_url": resp.download_url,
             "format": fmt,
             "gabarit_standard": resp.gabarit_standard,
+            "avertissement": getattr(resp, "avertissement", None),
             "local_dir": str(registry.output_dir),
         })
         # BUG-173 : ne JAMAIS donner l'URL au modèle - il la recopiait en
@@ -1050,7 +1066,8 @@ async def _generate_document(
                 if repere := await asyncio.to_thread(repere_du_fichier_cree, chemin):
                     nom_affiche = f"{resp.file_name} ({repere})"
         return _texte_de_retour_document(
-            nom_affiche, fmt, collecte=collecte
+            nom_affiche, fmt, collecte=collecte,
+            avertissement=getattr(resp, "avertissement", None),
         )
     except asyncio.CancelledError:
         raise

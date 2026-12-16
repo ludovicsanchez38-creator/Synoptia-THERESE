@@ -1332,6 +1332,8 @@ class CodeGenSkill(BaseSkill):
 
         # Tenter l'extraction du code Python
         code = extract_python_code(params.content)
+        # 0.92 : ce que le code prévoyait reste lisible après un repli.
+        code_tente = code
 
         if code:
             # Si le code a une erreur de syntaxe, tenter une réparation
@@ -1414,6 +1416,9 @@ class CodeGenSkill(BaseSkill):
                             file_size=file_size,
                             mime_type=self.get_mime_type(),
                             format=self.output_format,
+                            avertissement=self._avertissement(
+                                output_path, params, code=None, constats=[]
+                            ),
                         )
                 else:
                     logger.warning(
@@ -1474,7 +1479,30 @@ class CodeGenSkill(BaseSkill):
             result.file_path.unlink(missing_ok=True)
             raise LivrableFaux(erreurs)
         result.gabarit_standard = True
+        result.avertissement = self._avertissement(
+            result.file_path, params, code=code_tente, constats=result.constats_graphiques
+        )
         return result
+
+    def _avertissement(
+        self, chemin: Path, params: SkillParams, *, code: str | None, constats: list[str]
+    ) -> str | None:
+        """Ce que le livrable n'a pas ; une panne de ce bilan ne bloque pas."""
+        try:
+            return self.avertissement_du_livrable(chemin, params, code=code, constats=constats)
+        except Exception as e:  # noqa: BLE001 - le bilan ne doit pas tout casser
+            logger.warning(f"[{self.skill_id}] Bilan du livrable impossible : {e}")
+            return None
+
+    def avertissement_du_livrable(
+        self, chemin: Path, params: SkillParams, *, code: str | None, constats: list[str]
+    ) -> str | None:
+        """Crochet 0.92 : ce qui manque au fichier, en mots de l'utilisateur.
+
+        `code` : le code du modèle quand le fichier vient du repli après lui
+        (None quand le code a produit le fichier). Par défaut, rien.
+        """
+        return None
 
     def _controler(self, chemin: Path, *, du_code: bool) -> list[str]:
         """Défauts du fichier produit ; une panne du contrôle ne bloque pas."""

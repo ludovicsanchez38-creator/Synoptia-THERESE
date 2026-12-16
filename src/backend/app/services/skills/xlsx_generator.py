@@ -16,6 +16,11 @@ from pathlib import Path
 from typing import Any
 
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
+from app.services.skills.bilan_classeur import (
+    attendu_du_code,
+    bilan_du_fichier,
+    phrases_de_ce_qui_manque,
+)
 from app.services.skills.code_executor import (
     CodeGenSkill,
     LivrableInexploitable,
@@ -204,6 +209,38 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             format=self.output_format,
             constats_graphiques=constats,
         )
+
+    def avertissement_du_livrable(
+        self, chemin: Path, params: SkillParams, *, code: str | None, constats: list[str]
+    ) -> str | None:
+        """0.92 (défauts du 14/12, points 7 et 3) : le reçu dit ce qui manque.
+
+        Le classeur rendu sans graphique alors que la demande en voulait, les
+        onglets ou formules que le code prévoyait et que le repli n'a pas pu
+        reproduire.
+        """
+        bilan = bilan_du_fichier(chemin)
+        attendu = attendu_du_code(code)
+        _, consignes = extraire_consignes(params.content)
+        if params.metadata.get("_graphiques_demandes") is True or consignes:
+            attendu.graphiques = max(attendu.graphiques, 1)
+        manques = phrases_de_ce_qui_manque(bilan, attendu)
+        if constats:
+            raisons = " ; ".join(constats)
+            if not bilan.graphiques:
+                manques = [m for m in manques if "graphique" not in m]
+                manques.insert(0, f"aucun graphique ({raisons})")
+            else:
+                manques.append(raisons)
+        morceaux: list[str] = []
+        if code:
+            morceaux.append(
+                "Le code prévu pour ce classeur n'a pas pu s'exécuter : THÉRÈSE l'a "
+                "reconstruit à partir des tableaux, avec la mise en page standard."
+            )
+        if manques:
+            morceaux.append("Ce qui manque : " + " ; ".join(manques) + ".")
+        return " ".join(morceaux) or None
 
     def construire_classeur(self, params: SkillParams) -> Workbook:
         """Le classeur du repli, construit en mémoire, prêt à enregistrer.
