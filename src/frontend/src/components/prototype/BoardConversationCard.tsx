@@ -201,7 +201,7 @@ export function BoardHistoryCard({
   /** La colonne et l'écran Décision peuvent montrer chacun leur liste. */
   idTitre?: string;
 }) {
-  const decisions = resource.status === 'ready' ? resource.data.decisions.slice(0, 5) : [];
+  const decisions = resource.status === 'ready' ? resource.data.decisions : [];
   const hasCurrentRun = run.status !== 'idle';
 
   return (
@@ -813,6 +813,8 @@ function BoardRunView({
 // Le formulaire
 // ---------------------------------------------------------------------------
 
+const QUESTION_TROP_COURTE = 'La question doit contenir au moins 10 caractères.';
+
 type PreparerDebat = (demande: BoardRequest) => Promise<PreparationDebat>;
 type LancerBoard = (demande: BoardRequest, carte?: PreparationDebat) => Promise<void>;
 
@@ -872,8 +874,10 @@ function NewBoardForm({
     (BoardRequest & { advisorCount: number; tarifsInconnus: string[]; choix: ChoixDuConseiller[] | null }) | null
   >(null);
   const [error, setError] = useState<string | null>(null);
+  const erreurQuestion = error === QUESTION_TROP_COURTE ? error : undefined;
   const [debat, setDebat] = useState<{ demande: BoardRequest; carte: PreparationDebat } | null>(null);
   const [enCours, setEnCours] = useState(false);
+  const champQuestion = useRef<HTMLTextAreaElement>(null);
   const boutonDebat = useRef<HTMLButtonElement>(null);
   const descriptionDebat = useId();
   const descriptionAvis = useId();
@@ -894,7 +898,7 @@ function NewBoardForm({
 
   function validateSnapshot(snapshot: BoardRequest): string | null {
     if (snapshot.question.trim().length < 10) {
-      return 'La question doit contenir au moins 10 caractères.';
+      return QUESTION_TROP_COURTE;
     }
     if (snapshot.mode !== 'cloud' && snapshot.mode !== 'sovereign') {
       return 'Le mode de délibération figé est invalide.';
@@ -941,7 +945,13 @@ function NewBoardForm({
     const validationError = validateSnapshot(snapshot);
     if (validationError) {
       setError(validationError);
-      requestAnimationFrame(() => document.getElementById('board-question')?.focus());
+      if (validationError === QUESTION_TROP_COURTE) {
+        requestAnimationFrame(() => {
+          // WebKitGTK coupe le haut de la saisie si seul le curseur est en vue.
+          champQuestion.current?.focus({ preventScroll: true });
+          champQuestion.current?.scrollIntoView?.({ block: 'center' });
+        });
+      }
       return;
     }
     setEnCours(true);
@@ -1004,12 +1014,11 @@ function NewBoardForm({
         data-testid="board-form-fields"
       >
         <Carte as="section" className="space-y-3 p-4">
-          <FormField label="Question stratégique" htmlFor="board-question">
+          <FormField label="Question stratégique" htmlFor="board-question" error={erreurQuestion}>
             <Textarea
+              ref={champQuestion}
               id="board-question"
               aria-label="Question stratégique"
-              aria-invalid={Boolean(error)}
-              aria-describedby={error ? 'board-form-error' : undefined}
               value={question}
               onChange={(event) => { setQuestion(event.target.value); setError(null); }}
               placeholder="Quelle décision veux-tu éclairer ?"
@@ -1132,7 +1141,7 @@ function NewBoardForm({
         </Carte>
       </fieldset>
 
-      {error && <p id="board-form-error" className="text-sm font-semibold text-error" role="alert">{error}</p>}
+      {error && !erreurQuestion && <p id="board-form-error" className="text-sm font-semibold text-error" role="alert">{error}</p>}
 
       {debat && (
         <AccordDebat demande={debat.demande} carte={debat.carte} enCours={enCours}

@@ -1216,8 +1216,18 @@ def test_budget_cloud_avec_therese_sur_ollama(client, banc, monkeypatch, champ, 
         ("``` json\n{}\n```", True),
         ("{}\n{}", False),
         ("Proposition abandonnée : {}", False),
+        ("## Synthèse du débat\n\n```json\n{}\n```", True),
+        ("Voici la synthèse :\n{}", True),
+        ("**Synthèse**\n{}", True),
+        ("Proposition abandonnée :\n## Synthèse\n{}", False),
+        ("## Synthèse\n{}\n\nÀ écarter.", False),
+        ("Voici la synthèse :\n{}\n{}", False),
+        ("Synthèse du débat :\n```json\n{}\n```\n```json\n{}\n```", False),
     ],
-    ids=["brut", "majuscules", "espace", "deux-choix", "citation"],
+    ids=[
+        "brut", "majuscules", "espace", "deux-choix", "citation",
+        "bloc", "annonce", "gras", "titre-cite", "retrait", "deux-avis", "deux-blocs",
+    ],
 )
 def test_synthese_json_du_debat(client, banc, habillage, valide):
     from tests.doubles_board import Reponse
@@ -1233,10 +1243,13 @@ def test_synthese_json_du_debat(client, banc, habillage, valide):
     assert fil[-2]["synthese_disponible"] is valide
     decision = client.get("/api/board/decisions/" + identifiant).json()
     assert decision["synthesis"] == fil[-2]["synthese"]
+    export = client.get(f"{URL}/{identifiant}/markdown").text
     if valide:
         assert decision["synthesis"] == json.loads(SYNTHESE.texte)
+        assert decision["synthesis"]["recommendation"] in export
     else:
         assert fil[-2]["texte"] == "Je n’ai pas pu produire la synthèse."
+        assert "Confiance" not in export
     assert "Essayer un atelier en ligne" not in consigne(double.appels[-1])
 
 
@@ -1552,3 +1565,39 @@ def test_seules_les_annonces_issues_d_un_appel_portent_son_cout(client, banc, mo
     assert animations[-1]["issu_appel"] is False
     assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
     assert sum(e["type"] == "cout" for e in fil) == len(double.appels)
+
+
+@pytest.mark.parametrize("demande", [LOCAL, DEMANDE], ids=["local", "cloud"])
+def test_deux_options_et_reponse_apres_adresse_restent_dans_le_fil(client, banc, demande):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    option_a = "A : 11 400 € pour douze jours."
+    option_b = "B : 11 000 € pour dix jours."
+    reponse = "La différence est de 400 €."
+
+    def comparer(r):
+        texte = consigne(r)
+        if "Étape du débat : avis" in texte and "Ta place est analyst." in texte:
+            return Reponse(f"{option_a}\n{option_b}")
+        if "Étape du débat : réponse" in texte and "Ta place est devil." in texte:
+            return Reponse(f"A: analyst. {reponse}")
+        return repondre(r)
+
+    double._repondre = comparer
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    avis = next(a for a in detail["opinions"] if a["role"] == "analyst")
+    assert avis["content"] == f"{option_a}\n{option_b}"
+    relance = next(
+        e
+        for e in fil
+        if e["type"] == "parole" and e["agent"] == "devil" and e["tour"] == "relance-1"
+    )
+    assert relance["texte"] == reponse and relance["repond_a"] == "analyst"
+    assert detail["fil"] == fil
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    for morceau in (option_a, option_b, reponse):
+        assert morceau in str(double.appels[-1].messages) and morceau in export

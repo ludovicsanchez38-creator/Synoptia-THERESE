@@ -758,3 +758,41 @@ async def test_total_hors_grille_dans_les_reglages_apres_redemarrage(
             assert cumul["cost_usd"] == pytest.approx(montant)
             assert cumul["input_tokens"] == AVIS.entree + SYNTHESE.entree
             assert cumul.get("tarif_inconnu_board") is True
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("incident", ["releve", "compteur", "apres_ecriture"])
+async def test_panne_du_prix_les_jetons_recus_arretent_la_synthese(
+    client, preparer, traceur, monkeypatch, local, incident,
+):
+    """A5.6. Une perte du prix n’annule pas les jetons annoncés par le fournisseur."""
+    double = await preparer(AVIS, SYNTHESE, local=local)
+    traceur.set_limits(TokenLimits(daily_output_limit=AVIS.sortie))
+    enregistrer = traceur.record_usage
+
+    def panne(*args, **kwargs):
+        if incident == "apres_ecriture":
+            enregistrer(*args, **kwargs)
+        raise RuntimeError("relevé indisponible")
+
+    if incident == "releve":
+        monkeypatch.setattr(board.BoardService, "_track_usage", panne)
+    else:
+        monkeypatch.setattr(traceur, "record_usage", panne)
+    fil = await _lancer(client, mode="sovereign" if local else "cloud")
+    assert len(double.appels) == 1
+    assert fil[-1]["type"] == "error" and "sortie" in fil[-1]["content"]
+    assert (await client.get("/api/board/decisions")).json() == []
+    releve, = traceur.get_usage_history(conversation_id="board")
+    assert releve["input_tokens"] == AVIS.entree and releve["output_tokens"] == AVIS.sortie
+    if local:
+        assert releve["cost_eur"] == 0 and releve["tarif_connu"] is True
+    elif incident == "apres_ecriture":
+        assert releve["cost_eur"] == traceur.estimate_cost(releve["model"], AVIS.entree, AVIS.sortie)
+    else:
+        assert releve["cost_eur"] is None and releve["tarif_connu"] is False
+    statut = (await client.get("/api/escalation/status")).json()
+    for periode in ("daily_usage", "monthly_usage"):
+        cumul = statut[periode]
+        assert cumul["output_tokens"] == AVIS.sortie
+        assert cumul["tarif_inconnu_board"] is (not local and incident != "apres_ecriture")

@@ -922,13 +922,26 @@ class BoardService:
         usage_sink: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         """D5. Une panne du relevé ne fait ni perdre l'avis ni inventer un prix."""
+        mesure = None
         try:
-            mesure = self._track_usage(llm_service, input_text, output_text, usage_sink)
-            if mesure:
-                return mesure
+            compteur = token_tracker.get_token_tracker()
+            # Ce relevé est synchrone. Contrôler l'identité, pas la taille
+            # de l'historique borné, pour ne jamais imputer deux fois un appel.
+            avant = compteur.dernier_releve_board
+            try:
+                mesure = self._track_usage(llm_service, input_text, output_text, usage_sink)
+            except Exception:
+                logger.warning("Le coût de cet appel du Board n’a pas pu être établi.")
+            if not mesure:
+                mesure = _mesure_board(llm_service, input_text, output_text, usage_sink or {})
+            if compteur.dernier_releve_board is avant:
+                compteur.conserver_jetons_board(
+                    mesure["provider"], mesure["model"], mesure["input_tokens"],
+                    mesure["output_tokens"], local=mesure["local"],
+                )
         except Exception:
-            logger.warning("Le coût de cet appel du Board n’a pas pu être établi.")
-        return _mesure_board(llm_service, input_text, output_text, usage_sink or {})
+            logger.warning("Les jetons de cet appel du Board n’ont pas pu être comptés.")
+        return mesure or _mesure_board(llm_service, input_text, output_text, usage_sink or {})
 
     @contextmanager
     def _appel_avis(self, service: Any, entree: str) -> Iterator[_ReponseAvis]:

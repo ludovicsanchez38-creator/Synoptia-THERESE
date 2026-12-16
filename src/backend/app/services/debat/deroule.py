@@ -30,6 +30,21 @@ def _bloc(nom: str, texte: str) -> str:
     return f"<<<{nom}\n{regles.donnee(texte)}\n{nom}>>>"
 
 
+def _lire_synthese(texte: str) -> BoardSynthesis:
+    """Lire la réponse entière, sans prendre un exemple cité pour la décision."""
+    texte = texte.strip()
+    titre, _, suite = texte.partition("\n")
+    if re.fullmatch(
+        r"(?:#{1,6}\s+)?(?:voici la )?synthèse(?: du débat)?\s*:?",
+        titre.strip().strip("*").strip(),
+        re.IGNORECASE,
+    ):
+        texte = suite.strip()
+    if texte.startswith("```") and texte.endswith("```"):
+        texte = re.sub(r"^\s*json\s*", "", texte[3:-3], flags=re.IGNORECASE).strip()
+    return BoardSynthesis.model_validate_json(texte)
+
+
 def _destinataires(messages: list[str], places: list[dict[str, Any]]) -> list[str]:
     if not messages:
         return []
@@ -219,7 +234,7 @@ class Debat:
         reponse = await self.consulter(agent, "avis" if table else "réponse", consigne)
         if reponse is None:
             return
-        texte, vise = regles.analyser_parole(reponse.texte, IDS - {agent})
+        texte, vise = regles.analyser_parole(reponse.texte, IDS)
         # Une adresse ou la signature du conseiller ne constitue pas un avis.
         texte = regles.nettoyer(texte, 1200, self.noms[agent])
         if not board.contenu_exploitable(texte):
@@ -227,6 +242,8 @@ class Debat:
             await self._signaler_panne(agent, "n’a rien répondu")
             return
         if not table:
+            if vise == agent:
+                vise = None
             if cible == agent:
                 cible = None
             vise = "vous" if adresse else (vise or cible or self.dernier or "therese")
@@ -349,12 +366,7 @@ class Debat:
         )
         absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
         try:
-            texte = r.texte.strip() if r else ""
-            # Accepter un bloc JSON unique, sans extraire une proposition
-            # citée au milieu d’un commentaire ou de plusieurs réponses.
-            if texte.startswith("```") and texte.endswith("```"):
-                texte = re.sub(r"^\s*json\s*", "", texte[3:-3], flags=re.IGNORECASE).strip()
-            synthese = BoardSynthesis.model_validate_json(texte)
+            synthese = _lire_synthese(r.texte if r else "")
             synthese.recommendation = regles.nettoyer(
                 synthese.recommendation, 1200 - len(absences)
             )

@@ -71,6 +71,24 @@ class TestAnalyse(unittest.TestCase):
             regles.analyser_parole("Sans ligne de cible.", self.ids), ("Sans ligne de cible.", None)
         )
 
+    def test_option_a_et_option_b(self) -> None:
+        options = "A : 11 400 €\nB : 11 000 €"
+        self.assertEqual(regles.analyser_parole(options, self.ids), (options, None))
+
+    def test_aucun_devant_un_montant_est_un_mot_de_la_phrase(self) -> None:
+        options = "A : aucun frais fixe.\nB : 90 € par mois."
+        self.assertEqual(regles.analyser_parole(options, self.ids), (options, None))
+
+    def test_adresse_et_avis_sur_la_meme_ligne(self) -> None:
+        self.assertEqual(
+            regles.analyser_parole("À : grok. Je retiens B.\nDeux jours libres.", self.ids),
+            ("Je retiens B.\nDeux jours libres.", "grok"),
+        )
+        self.assertEqual(
+            regles.analyser_parole("**A:** grok\nJe retiens B.", self.ids),
+            ("Je retiens B.", "grok"),
+        )
+
     def test_choix_de_therese(self) -> None:
         self.assertEqual(
             regles.analyser_choix("PAROLE: grok, coco\nANNONCE: Grok, puis Coco.", self.ids),
