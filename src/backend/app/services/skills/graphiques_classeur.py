@@ -175,13 +175,20 @@ def _tableaux(wb: Any, tableaux: list[tuple[str, int | None, list[int]]]) -> lis
     return rendus
 
 
-def _choisir(tableaux: list[_Tableau], consigne: ConsigneGraphique) -> _Tableau | None:
+def _choisir(
+    tableaux: list[_Tableau], consigne: ConsigneGraphique, deja: set[tuple[str, int, tuple[str, ...]]] | None = None
+) -> _Tableau | None:
     noms = [n for n in [consigne.x, *consigne.y] if n]
     if noms:
-        for tableau in tableaux:
-            if all(_trouver_colonne(tableau.entetes, n) is not None for n in noms):
-                return tableau
-        return None
+        candidats = [
+            t for t in tableaux if all(_trouver_colonne(t.entetes, n) is not None for n in noms)
+        ]
+        # 0.92 (vague de personas du 16/12, D-13) : deux graphiques sur les
+        # mêmes colonnes ne retracent pas le même tableau quand un autre
+        # tableau (le trimestre après toute la période) les porte aussi.
+        cle = tuple(_norme(n) for n in noms)
+        libres = [t for t in candidats if (t.feuille.title, t.entete, cle) not in (deja or set())]
+        return (libres or candidats or [None])[0]
     # Sans nom : les titres de colonnes cités dans le texte libre, sinon le plus long.
     texte = _norme(consigne.texte)
     for tableau in tableaux:
@@ -236,8 +243,11 @@ def poser_graphiques(
     lecteur = LecteurDuVide(wb)
     constats: list[str] = []
     poses_par_feuille: dict[str, int] = {}
+    deja: set[tuple[str, int, tuple[str, ...]]] = set()
     for consigne in consignes:
-        tableau = _choisir(lus, consigne)
+        tableau = _choisir(lus, consigne, deja)
+        if tableau is not None and (noms_traces := [n for n in [consigne.x, *consigne.y] if n]):
+            deja.add((tableau.feuille.title, tableau.entete, tuple(_norme(n) for n in noms_traces)))
         if tableau is None:
             noms = ", ".join(f"« {n} »" for n in [consigne.x, *consigne.y] if n)
             constats.append(
