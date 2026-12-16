@@ -58,3 +58,16 @@ it('ne transforme pas le refus du moteur en fin normale', async () => {
   vi.mocked(apiFetch).mockResolvedValueOnce(new Response('{"detail":"Débat introuvable."}', { status: 404 }));
   await expect(fluxDebat('exemple', 0, new AbortController().signal).next()).rejects.toMatchObject({ status: 404 });
 });
+
+it.each([
+  [{ code: 'HTTP_ERROR', message: 'Le fil de ce débat est illisible.' }, 'Le fil de ce débat est illisible.'],
+  [{ detail: 'Ce débat n’est plus en cours.' }, 'Ce débat n’est plus en cours.'],
+  [{ detail: [{}], message: 'Lecture interrompue.' }, 'Lecture interrompue.'],
+  [{ message: '   ' }, 'Impossible de relire ce débat.'],
+] as const)('conserve le motif lisible d’un refus de lecture du fil, cas %#', async (corps, message) => {
+  vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify(corps), { status: 409 }));
+  await expect(fluxDebat('exemple', 8, new AbortController().signal).next()).rejects.toMatchObject({
+    status: 409, message,
+  });
+  expect(apiFetch).toHaveBeenCalledOnce();
+});

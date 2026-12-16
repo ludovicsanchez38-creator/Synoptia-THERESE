@@ -409,3 +409,25 @@ async def test_refus_sans_texte_ni_jetons_ne_cree_pas_de_depense(client, prepare
     assert fil[-1]["type"] == "error" and "La délibération est incomplète" in fil[-1]["content"]
     assert not traceur.get_usage_history(conversation_id="board")
     assert traceur.get_daily_usage()["cost_eur"] == traceur.get_monthly_usage()["cost_eur"] == 0
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize(("deja", "attendus"), [
+    (AVIS.sortie, 0), (0, 1),
+])
+async def test_plafond_du_jour_en_sortie_avant_le_premier_avis_ou_la_synthese(
+    client, preparer, traceur, local, deja, attendus,
+):
+    """Le fournisseur n’annonce le nombre de jetons qu’à la fin de chaque réponse."""
+    double = await preparer(AVIS, SYNTHESE, local=local)
+    traceur.set_limits(TokenLimits(daily_output_limit=AVIS.sortie))
+    if deja:
+        traceur.record_usage("fil", MODELE, "mistral", 1, deja)
+    fil = await _lancer(client, mode="sovereign" if local else "cloud")
+    assert len(double.appels) == attendus
+    if not attendus or local:
+        board.BoardService._search_web_for_context.assert_not_awaited()
+    assert traceur.get_daily_usage()["output_tokens"] == AVIS.sortie
+    assert fil[-1]["type"] == "error"
+    assert "sortie" in fil[-1]["content"] and CHEMIN_DES_LIMITES in fil[-1]["content"]
+    assert (await client.get("/api/board/decisions")).json() == []

@@ -963,9 +963,14 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
 
                 # B-1155 : panne comptée ci-dessus sur la forme brute ; l'écran
                 # reçoit le message traduit.
-                raise ErreurPourEcran(
-                    message_fournisseur_pour_ecran(event.content or "Erreur du fournisseur LLM")
-                )
+                message = message_fournisseur_pour_ecran(event.content or "Erreur du fournisseur LLM")
+                if getattr(context, "accord_board", False) and not getattr(context, "accord_debat", None):
+                    # Avis rapide conserve le motif sans exposer le nom de l’exception réseau.
+                    if message == "Erreur réseau vers le service d'IA (ReadError)":
+                        message = "La connexion au service d’IA a été interrompue. Réessaie dans un instant."
+                    elif message.startswith("Erreur réseau vers Ollama (ReadError)"):
+                        message = "La connexion à Ollama a été interrompue. Vérifie que le service est lancé."
+                raise ErreurPourEcran(message)
             elif event.type == "done":
                 if usage_sink is not None:
                     event.renseigner_usage(usage_sink)

@@ -319,7 +319,8 @@ export async function* fluxDebat(id: string, apres: number, signal: AbortSignal)
   const reponse = await apiFetch(`${API_BASE}${cheminDebat(id)}/flux?apres=${apres}`, { signal, timeoutMs: null });
   if (!reponse.ok) {
     const erreur = await reponse.json().catch(() => null);
-    throw new ApiError(reponse.status, reponse.statusText, erreur?.detail || 'Impossible de relire ce débat.');
+    const motif = [erreur?.detail, erreur?.message].find(texte => typeof texte === 'string' && texte.trim());
+    throw new ApiError(reponse.status, reponse.statusText, motif ?? 'Impossible de relire ce débat.');
   }
   if (!reponse.body) throw new Error('Le fil du débat est indisponible.');
   const lecteur = reponse.body.getReader();

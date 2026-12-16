@@ -226,3 +226,92 @@ async def test_export_distingue_un_cout_nul_enregistre(db_session):
     texte = markdown(await lire())
     assert "## Coût\n\n0 $" in texte
     assert "Aucun coût enregistré" not in texte
+
+
+@pytest.mark.parametrize("durable", [False, True], ids=["passagere", "persistante"])
+async def test_lecteur_libere_si_la_cloture_echoue_en_base(db_session, monkeypatch, durable):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.models.processing import EtatTache
+    from app.routers import board
+    from app.services.debat import fil as journal
+    from app.services.debat.pilotage import EnCours
+    from fastapi import HTTPException
+    from sqlalchemy.exc import OperationalError
+
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    await fil.ajouter("intervention", agent="vous", texte="Et le samedi matin ?")
+    appliquer = journal._appliquer
+    essais = []
+
+    def panne(ligne, evenements, ev, *args):
+        appliquer(ligne, evenements, ev, *args)
+        if ev["type"] == "fin":
+            essais.append(ev["seq"])
+            if durable or len(essais) == 1:
+                raise OperationalError("essai", {}, OSError("Écriture indisponible"))
+
+    async def lire_la_suite():
+        return [e async for e in fil.suivre(2)]
+
+    suivi = SimpleNamespace(terminer=AsyncMock())
+    debat = SimpleNamespace(fil=fil, table=SimpleNamespace(local=True), conduire=AsyncMock())
+    lecteur = asyncio.create_task(lire_la_suite())
+    await asyncio.sleep(0)
+    with monkeypatch.context() as incident:
+        incident.setattr(journal, "_appliquer", panne)
+        production = EnCours(debat, suivi)
+        resultat = await asyncio.gather(production.conduire(), return_exceptions=True)
+        suite = await asyncio.wait_for(lecteur, 1)
+    assert resultat == [None]
+    debat.conduire.assert_awaited_once()
+    assert essais == [3, 3]
+    assert json.loads((await lire()).fil_debat) == fil.evenements
+    assert fil.evenements[1]["texte"] == "Et le samedi matin ?"
+    if durable:
+        assert suite == [] and len(fil.evenements) == 2
+        suivi.terminer.assert_awaited_once_with(EtatTache.FAILED)
+        with pytest.raises(HTTPException) as refus:
+            await board.suivre_debat("debat", 2, 0)
+        assert refus.value.status_code == 409 and "Relance" in refus.value.detail
+        await clore_interrompus()
+        apres = json.loads((await lire()).fil_debat)
+        assert apres[:-1] == fil.evenements and apres[-1]["raison"] == "interrompu"
+    else:
+        assert len(suite) == 1 and suite[0]["raison"] == "termine"
+        assert suite == fil.evenements[2:]
+        suivi.terminer.assert_awaited_once_with(EtatTache.DONE)
+
+
+async def test_panne_du_journal_et_du_message_de_cloture(db_session, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.models.processing import EtatTache
+    from app.services import consentements
+    from app.services.debat import fil as journal
+    from app.services.debat.deroule import Debat
+    from app.services.debat.pilotage import EnCours
+    from sqlalchemy.exc import OperationalError
+
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    appliquer = journal._appliquer
+
+    def panne(ligne, evenements, ev, *args):
+        if ev["type"] == "animation":
+            raise OperationalError("essai", {}, OSError("Écriture indisponible"))
+        appliquer(ligne, evenements, ev, *args)
+
+    monkeypatch.setattr(journal, "_appliquer", panne)
+    monkeypatch.setattr(consentements, "clore_accord_debat", lambda _: False)
+    suivi = SimpleNamespace(terminer=AsyncMock())
+    debat = SimpleNamespace(
+        fil=fil, tour="synthese", table=SimpleNamespace(local=False), conduire=AsyncMock()
+    )
+    debat.animer = lambda texte: Debat.animer(debat, texte)
+    await EnCours(debat, suivi).conduire()
+    assert [e["type"] for e in fil.evenements] == ["ouverture", "fin"]
+    assert fil.evenements[-1]["raison"] == "erreur"
+    assert json.loads((await lire()).fil_debat) == fil.evenements
+    suivi.terminer.assert_awaited_once_with(EtatTache.FAILED)

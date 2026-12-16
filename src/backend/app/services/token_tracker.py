@@ -866,24 +866,35 @@ class TokenTracker:
                 "dans les plafonds du jour et du mois."
             )
 
-        # Contrôles de sortie (B-486)
-        if output_tokens:
-            if output_tokens > self._limits.max_output_tokens:
+        # B-486 et D5. Le Board ne connaît pas la taille de la prochaine
+        # réponse. Vérifier tout de même les jetons déjà reçus aujourd’hui.
+        if output_tokens or board:
+            if output_tokens and output_tokens > self._limits.max_output_tokens:
                 result["warnings"].append(
                     f"Sortie demandée ({output_tokens:,} tokens) au-delà du plafond par "
                     f"message ({self._limits.max_output_tokens:,})."
                 )
-            projected_daily_output = self._today_output + output_tokens
+            projected_daily_output = self._today_output + (output_tokens or 0)
             daily_output_pct = (
                 (projected_daily_output / self._limits.daily_output_limit * 100)
                 if self._limits.daily_output_limit > 0
                 else 0.0
             )
             if daily_output_pct >= 100:
-                result["errors"].append(
-                    f"Limite quotidienne de sortie atteinte: {projected_daily_output:,} tokens "
-                    f"(limite: {self._limits.daily_output_limit:,})"
-                )
+                if board:
+                    erreur = (
+                        "La limite quotidienne de sortie est atteinte "
+                        f"({_jetons(projected_daily_output)} jetons sur "
+                        f"{_jetons(self._limits.daily_output_limit)}). "
+                        "Le compteur repart à zéro à minuit, heure de Paris. "
+                        f"Tu peux consulter ta consommation dans {CHEMIN_DES_LIMITES}."
+                    )
+                else:
+                    erreur = (
+                        f"Limite quotidienne de sortie atteinte: {projected_daily_output:,} tokens "
+                        f"(limite: {self._limits.daily_output_limit:,})"
+                    )
+                result["errors"].append(erreur)
                 result["allowed"] = False
             elif daily_output_pct >= self._limits.warn_at_percentage:
                 result["warnings"].append(

@@ -7,6 +7,7 @@ from uuid import uuid4
 from app.models.processing import EtatTache
 from app.services import consentements, traitements
 from app.services.task_registry import AnnulationCooperative
+from sqlalchemy.exc import SQLAlchemyError
 
 from .appels import Plafond
 from .carte import Table
@@ -55,10 +56,17 @@ class EnCours:
                 if not self.debat.table.local and not consentements.clore_accord_debat(
                     self.debat.fil.id
                 ):
-                    await self.debat.animer(
-                        "L’accord a pris fin. Je n’ai pas pu enregistrer sa clôture dans le journal."
-                    )
-                await self.debat.fil.ajouter("fin", raison=raison, motif_plafond=motif_plafond)
+                    try:
+                        await self.debat.animer(
+                            "L’accord a pris fin. Je n’ai pas pu enregistrer sa clôture dans le journal."
+                        )
+                    except (SQLAlchemyError, OSError):
+                        # La même panne peut toucher le fil et le journal.
+                        # Il faut encore clore la diffusion et libérer la table.
+                        if raison == "termine":
+                            raison, etat = "erreur", EtatTache.FAILED
+                if not await self.debat.fil.clore(raison, motif_plafond):
+                    etat = EtatTache.FAILED
             finally:
                 # Dès que la fin est visible, un nouveau clic doit pouvoir aboutir.
                 # La mise à jour du suivi ne fait plus appel aux modèles.
@@ -116,7 +124,7 @@ async def lancer(table: Table) -> str | None:
         if not table.local:
             consentements.clore_accord_debat(identifiant)
         if fil is not None:
-            await fil.ajouter("fin", raison="erreur")
+            await fil.clore("erreur")
         if suivi is not None:
             await suivi.terminer(EtatTache.FAILED)
         raise
