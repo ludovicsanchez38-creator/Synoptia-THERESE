@@ -662,12 +662,12 @@ def _critere(critere: Any) -> Any:
 
         def _test_nombre(v: Any) -> bool:
             # 0.92 (D-04) : une date de la plage se compare par son numéro de série.
-            v = _comme_nombre(v)
-            if v is None:
+            x = _comme_nombre(v)
+            if x is None:
                 return operateur == "<>"
             return {
-                "=": v == n, "<>": v != n, "<": v < n,
-                ">": v > n, "<=": v <= n, ">=": v >= n,
+                "=": x == n, "<>": x != n, "<": x < n,
+                ">": x > n, "<=": x <= n, ">=": x >= n,
             }[operateur]
 
         return _test_nombre

@@ -188,7 +188,7 @@ def _choisir(
         # tableau (le trimestre après toute la période) les porte aussi.
         cle = tuple(_norme(n) for n in noms)
         libres = [t for t in candidats if (t.feuille.title, t.entete, cle) not in (deja or set())]
-        return (libres or candidats or [None])[0]
+        return (libres or candidats)[0] if candidats else None
     # Sans nom : les titres de colonnes cités dans le texte libre, sinon le plus long.
     texte = _norme(consigne.texte)
     for tableau in tableaux:
