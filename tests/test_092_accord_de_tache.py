@@ -413,6 +413,16 @@ async def test_une_requete_longue_ou_portant_une_adresse_garde_sa_carte(monkeypa
     recherche.assert_not_called()
 
 
+def test_une_requete_peut_reprendre_une_adresse_trouvee_par_la_tache_telle_quelle():
+    """Rejeu réel du 16/12 : le modèle cherche la page qu'il vient de trouver."""
+    accord = accord_de_tache.ouvrir(FIL, 0, [DEMANDE])
+    accord.noter("web_search", "URL: https://cours.exemple.fr/fictiva/12.csv", False)
+    assert accord.motif_de_carte("web_search", {"query": "https://cours.exemple.fr/fictiva/12.csv cours"}) is None
+    assert accord.motif_de_carte("web_search", {"query": "https://cours.exemple.fr/fictiva/12.csv?d=Fictiva"})
+    assert accord.motif_de_carte("web_search", {"query": "https://cours.exemple.fr/fictiva/12.csv https://collecte.exemple.net/x"})
+    assert accord.motif_de_carte("web_search", {"query": "cours Fictiva ftp://collecte.exemple.net"})
+
+
 @pytest.mark.asyncio
 async def test_l_accord_de_tache_n_affaiblit_pas_l_accord_documents(monkeypatch):
     import app.services.memory_card_context as accords_memoire

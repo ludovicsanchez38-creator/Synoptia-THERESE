@@ -21,9 +21,12 @@ Ce que ce module garantit, et comment :
   faite pendant cette tâche. Une adresse construite par le modèle (par exemple
   `https://site-tiers/?d=<texte du fil>`, soufflée par une page hostile) n'est
   dans aucune des deux listes : elle garde sa carte, qui montre l'adresse.
-- **Une requête de recherche longue ou qui contient une adresse garde sa
-  carte** : la requête part chez le moteur de recherche, un tiers ; c'est la
-  borne qui empêche d'y faire passer un passage du fil.
+- **Une requête de recherche longue, ou qui contient une adresse sans
+  provenance établie, garde sa carte** : la requête part chez le moteur de
+  recherche, un tiers ; ces deux bornes empêchent d'y faire passer un passage
+  du fil. Une adresse écrite par la personne ou trouvée pendant la tâche peut
+  y figurer telle quelle (un modèle cherche souvent la page qu'il vient de
+  trouver).
 - **Il vaut pour la tâche en cours** : en mémoire seulement, clos à la fin de
   la tâche, à l'arrêt, et invalide dès que la personne envoie un nouveau
   message dans le fil (nouveau tour).
@@ -185,8 +188,8 @@ class AccordDeTache:
                     return "requête vide"
                 if len(requete) > LONGUEUR_MAX_REQUETE:
                     return "requête trop longue pour partir sans carte"
-                if "://" in requete or _ADRESSE.search(requete):
-                    return "requête qui contient une adresse"
+                if "://" in self._sans_adresses_connues(requete):
+                    return "requête qui contient une adresse sans provenance établie"
             return None
         if couvert.genre == LECTURE_D_ADRESSE:
             action = arguments.get("action", "navigate")
@@ -199,6 +202,11 @@ class AccordDeTache:
                 return "adresse ni écrite par l'utilisateur ni trouvée par une recherche de cette tâche"
             return None
         return None
+
+    def _sans_adresses_connues(self, texte: str) -> str:
+        """Le texte sans les adresses écrites par la personne ou trouvées par la tâche."""
+        connues = self.adresses_de_la_demande | self.adresses_trouvees
+        return _ADRESSE.sub(lambda m: "" if normaliser_adresse(m.group(0)) in connues else m.group(0), texte)
 
     def noter(self, nom: str, resultat: str, erreur: bool) -> None:
         """Un outil a été exécuté pendant la tâche ; une recherche apporte ses adresses."""
