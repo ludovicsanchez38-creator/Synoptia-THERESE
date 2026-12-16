@@ -651,3 +651,49 @@ def test_intervention_en_attente_quand_la_synthese_part(client, banc, monkeypatc
     fil = flux(client, identifiant)
     assert [e for e in fil if e["type"] == "intervention"] == [avant.json()]
     assert fil[-1]["raison"] == "arret"
+
+
+@pytest.mark.parametrize(
+    "demande",
+    [DEMANDE, LOCAL, dict(question=QUESTION, mode="sovereign")],
+    ids=["cloud", "local", "local-sans-modele"],
+)
+@pytest.mark.parametrize("changement", [False, True], ids=["preparation", "confirmation"])
+def test_forfait_principal_ne_bascule_pas_sur_un_autre_service(
+    client, banc, monkeypatch, demande, changement
+):
+    from types import SimpleNamespace
+
+    double, web, _ = banc
+    detecter = Mock(return_value="qwen3:8b")
+    monkeypatch.setattr(llm, "detect_default_ollama_model", detecter)
+    if changement:
+        carte = client.post(URL + "/preparer", json=demande)
+        assert carte.status_code == 200
+        carte = carte.json()
+        detecter.reset_mock()
+    principal = SimpleNamespace(
+        config=SimpleNamespace(provider=SimpleNamespace(value="chatgpt"), model="essai")
+    )
+    monkeypatch.setattr(board, "get_llm_service", lambda: principal)
+    construire = Mock(wraps=llm.get_llm_service_for_provider)
+    monkeypatch.setattr(llm, "get_llm_service_for_provider", construire)
+    if changement:
+        refus = client.post(
+            URL,
+            json=dict(demande=demande, empreinte=carte["empreinte"], categories=carte["categories"]),
+        )
+    else:
+        refus = client.post(URL + "/preparer", json=demande)
+    if changement and refus.status_code == 200:
+        flux(client, refus.json()["debat_id"])
+    assert refus.status_code == 400
+    assert refus.json()["message"] == (
+        "L’abonnement ChatGPT est réservé au chat, choisis un service avec clé ou Ollama "
+        "comme service principal pour utiliser le Board."
+    )
+    construire.assert_not_called()
+    detecter.assert_not_called()
+    web.assert_not_awaited()
+    assert not double.journal and not consentements.historique()
+    assert client.get("/api/board/decisions").json() == []

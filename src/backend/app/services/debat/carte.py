@@ -73,6 +73,7 @@ def _places_locales(demande: BoardRequest) -> dict[str, tuple[str, str]]:
             raise ErreurPourEcran(board._refus_modele_cloud(modele))
     if urlsplit(settings.ollama_base_url).hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ErreurPourEcran("Le débat local nécessite un serveur Ollama sur cet ordinateur.")
+    board.verifier_service_board(demande)
     noms = {"therese": "synthesis", **{r.value: r.value for r in AdvisorRole}}
     defaut = ""
     if not all(choix.get(nom) for nom in noms.values()):
@@ -87,10 +88,7 @@ def _places_locales(demande: BoardRequest) -> dict[str, tuple[str, str]]:
 def _places_cloud(demande: BoardRequest) -> dict[str, tuple[str, str]]:
     principal = board.get_llm_service().config
     nom = principal.provider.value
-    if nom == "chatgpt" or "chatgpt" in (demande.fournisseurs or {}).values():
-        raise ErreurPourEcran(
-            "ChatGPT est réservé au chat. Pour le débat, choisis un service avec clé."
-        )
+    board.verifier_service_board(demande, nom)
     disponibles = board.fournisseurs_avec_cle()
     fournisseurs = board.resoudre_les_fournisseurs(
         demande.fournisseurs, list(AdvisorRole), disponibles, principal=nom
