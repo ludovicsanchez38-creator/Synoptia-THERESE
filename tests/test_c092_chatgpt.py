@@ -4,6 +4,7 @@ import base64
 import hashlib
 import http.client
 import json
+import os
 import secrets
 import threading
 import time
@@ -15,6 +16,10 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+# Les bancs parallèles ont chacun deux ports de boucle locale consécutifs.
+PORT_DOUBLE = int(os.environ.get("THERESE_TEST_CHATGPT_PORT", "18031"))
+PORT_RETOUR = PORT_DOUBLE + 1
+
 
 def _b64(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
@@ -22,7 +27,7 @@ def _b64(data):
 
 def _get(url):
     cible = urlsplit(url)
-    assert cible.hostname == "127.0.0.1" and 18500 <= cible.port <= 18599
+    assert cible.hostname == "127.0.0.1" and cible.port in (PORT_DOUBLE, PORT_RETOUR)
     with closing(http.client.HTTPConnection(cible.hostname, cible.port, timeout=5)) as conn:
         conn.request("GET", cible.path + "?" + cible.query)
         reponse = conn.getresponse()
@@ -156,11 +161,11 @@ def autorisation(tmp_path, monkeypatch):
 
         do_POST = do_GET
 
-    with ThreadingHTTPServer(("127.0.0.1", 18531), Serveur) as serveur:
-        double.origine = "http://127.0.0.1:18531"
+    with ThreadingHTTPServer(("127.0.0.1", PORT_DOUBLE), Serveur) as serveur:
+        double.origine = f"http://127.0.0.1:{PORT_DOUBLE}"
         monkeypatch.setattr(chatgpt, "AUTH", double.origine)
         monkeypatch.setattr(chatgpt, "API", double.origine + "/v1")
-        monkeypatch.setattr(chatgpt, "PORT_RETOUR", 18532)
+        monkeypatch.setattr(chatgpt, "PORT_RETOUR", PORT_RETOUR)
         monkeypatch.setattr(chatgpt, "coffre", lambda: tmp_path / "coffre")
         fil = threading.Thread(target=serveur.serve_forever, args=(0.02,))
         fil.start()
@@ -199,7 +204,7 @@ def test_connexion_locale_pkce_chiffrement_et_retour(client, autorisation, tmp_p
     assert reponse["modeles"] == [{"id": autorisation.modele, "nom": "Sol"}]
     compte = reponse["compte"]
     premier = autorisation.autorisations[0]
-    assert premier["redirect_uri"] == "http://127.0.0.1:18532/auth/callback"
+    assert premier["redirect_uri"] == f"http://127.0.0.1:{PORT_RETOUR}/auth/callback"
     assert premier["code_challenge_method"] == "S256"
     assert premier["client_id"] == "dynamic_agent_client" and premier["agent_name_hint"] == "THÉRÈSE"
     assert premier["ext_agent_host_id"].startswith("urn:uuid:")
