@@ -54,6 +54,10 @@ CLASSIFICATION_DES_OUTILS: dict[str, str] = {
     # Outils intégrés
     "web_search": MUTATION_EXTERNE,
     "browser_navigate": MUTATION_EXTERNE,
+    # 0.92 (choix 3 de Ludo du 16/12) : la requête sort vers un site tiers et
+    # son adresse peut porter des données. Sensible tant que l'accord de
+    # tâche ne la couvre pas (couloir « enchainement »).
+    "telecharger_donnees_web": MUTATION_EXTERNE,
 }
 
 

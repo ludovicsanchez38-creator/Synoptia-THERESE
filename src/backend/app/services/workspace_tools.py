@@ -387,6 +387,10 @@ _DOC_SKILL_IDS = {"docx": "docx-pro", "pptx": "pptx-pro", "xlsx": "xlsx-pro", "p
 _generations_en_cours: set["asyncio.Task[Any]"] = set()
 
 WORKSPACE_TOOL_NAMES = {t["function"]["name"] for t in WORKSPACE_TOOLS}
+# 0.92 : l'outil de téléchargement est offert avec les outils web, mais il
+# s'exécute ici, dans la boucle comme après une carte (aucun aiguillage à
+# ajouter dans le chat).
+WORKSPACE_TOOL_NAMES.add("telecharger_donnees_web")
 
 
 # ============================================================
@@ -435,6 +439,10 @@ async def execute_workspace_tool(
     (le dossier borne les pièces à son client). Mails et fichiers l'ignorent
     encore : un e-mail n'est rattaché à aucun dossier.
     """
+    if tool_name == "telecharger_donnees_web":
+        from app.services.telechargement_web import executer_telechargement
+
+        return await executer_telechargement(arguments, conversation_id)
     _dossier = await _dossier_de_la_conversation(conversation_id, session)
     if tool_name in NOMS_OUTILS_METIER:
         return str(await executer_outil_metier(tool_name, arguments, session, _dossier))

@@ -154,6 +154,7 @@ const TITRES_DES_OUTILS: Record<string, string> = {
   create_project: 'Confirmer la création du projet',
   web_search: 'Confirmer la recherche sur le web',
   browser_navigate: 'Confirmer la navigation web',
+  telecharger_donnees_web: 'Confirmer le téléchargement des données',
 };
 
 const LIBELLES_DES_ARGUMENTS: Record<string, string> = {

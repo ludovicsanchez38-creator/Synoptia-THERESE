@@ -691,9 +691,13 @@ def browser_tool_available() -> bool:
 
 def web_tools() -> list[dict[str, Any]]:
     """Outils web à annoncer au LLM selon les capacités de l'installation."""
+    from app.services.telechargement_web import OUTIL_TELECHARGEMENT
+
     tools: list[dict[str, Any]] = [WEB_SEARCH_TOOL]
     if browser_tool_available():
         tools.append(BROWSER_TOOL)
+    # 0.92 (choix 3 de Ludo du 16/12) : même interrupteur que la recherche.
+    tools.append(OUTIL_TELECHARGEMENT)
     return tools
 
 
