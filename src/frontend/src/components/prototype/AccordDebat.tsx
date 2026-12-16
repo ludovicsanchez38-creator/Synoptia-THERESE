@@ -16,8 +16,13 @@ function carteValide(demande: BoardRequest, carte: PreparationDebat) {
     && carte.categories.length === categories.length
     && categories.every(c => carte.categories.includes(c))
     && carte.participants.length === attendus.length
-    && attendus.every(id => carte.participants.some(p =>
-      p.id === id && p.personnage && p.fournisseur && p.modele));
+    && attendus.every(id => {
+      const place = carte.participants.find(p => p.id === id);
+      if (!place?.personnage || !place.modele || !place.fournisseur || place.fournisseur === 'chatgpt') return false;
+      const fournisseur = local ? 'ollama' : demande.fournisseurs?.[id];
+      const modele = local ? demande.ollama_models?.[id === 'therese' ? 'synthesis' : id] : demande.modeles?.[id];
+      return (!fournisseur || fournisseur === place.fournisseur) && (!modele || modele === place.modele);
+    });
 }
 
 export function AccordDebat({ demande, carte, confirmer, annuler }: {
