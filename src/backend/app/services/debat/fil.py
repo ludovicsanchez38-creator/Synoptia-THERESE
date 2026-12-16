@@ -253,9 +253,13 @@ async def clore_interrompus() -> None:
 
 
 def _brut(texte: str) -> str:
-    """Le texte cité ne doit pas créer de balise, d’image ou de lien Markdown."""
+    """Garder les titres et les blocs de code collés dans le texte de la réplique."""
+    texte = texte.replace("\r\n", "\n").replace("\r", "\n")
     return (
         texte.replace("\\", "\\\\")
+        .replace("`", "\\`")
+        .replace("~", "\\~")
+        .replace("#", "\\#")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("[", "\\[")

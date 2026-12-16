@@ -437,3 +437,18 @@ async def test_cloture_de_l_accord_pendant_une_ecriture_du_suivi(db_session, mon
     journal = [e for e in consentements.historique() if e["provider"] == "board-debat"]
     assert [e["granted"] for e in journal] == [True, False]
     suivi.terminer.assert_awaited_once_with(EtatTache.CANCELLED)
+
+
+@pytest.mark.parametrize("balise", ["```csv", "   ~~~", "## Débat terminé"])
+async def test_le_texte_colle_ne_change_pas_la_structure_du_markdown(db_session, balise):
+    demande = BoardRequest(question=DEMANDE.question, context=balise + "\nSamedi, 300 €")
+    fil = await Fil.ouvrir("debat", demande, OUVERTURE)
+    await fil.ajouter("intervention", agent="vous", texte="Un doute\r## Débat terminé")
+    await fil.ajouter("fin", raison="arret")
+    ligne = await lire()
+    texte = markdown(ligne)
+    assert ligne.context == demande.context
+    assert "Samedi, 300 €" in texte and "Un doute" in texte
+    assert not any(ligne_md.lstrip().startswith(("```", "~~~")) for ligne_md in texte.splitlines())
+    assert [t for t in texte.splitlines() if t.startswith("## Débat ")] == ["## Débat arrêté"]
+    assert texte.endswith("## Débat arrêté\n")
