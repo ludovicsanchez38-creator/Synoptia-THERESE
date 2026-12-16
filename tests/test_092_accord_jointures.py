@@ -267,3 +267,36 @@ async def test_le_skill_auto_execute_recopie_l_avertissement_dans_le_fichier(cli
     evenements = [json.loads(b.strip()[6:]) for b in brut.split("\n\n") if b.strip().startswith("data: ")]
     fichier = next(e["skill_file"] for e in evenements if e["type"] == "skill_file")
     assert fichier["avertissement"] and "ne lisent que des cellules vides" in fichier["avertissement"]
+
+
+# ---------------------------------------------------------------------------
+# Une carte née pendant la tâche : la réponse le dit, sans annoncer la suite
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_une_carte_nee_pendant_la_tache_est_annoncee_par_le_moteur(client, monkeypatch, _reseau_joue):
+    """Rejeu réel du 16/12 (Kimi) : un second téléchargement sur une adresse
+    fabriquée garde sa carte, et le modèle écrivait « je prépare le classeur »."""
+    from tests.test_092_accord_de_tache import _carte_de_recherche, _fil
+
+    await _fil(client)
+    fabriquee = f"https://{SITE}/historique.csv?debut=2026-12-11"
+    modele = ModeleScenarise([
+        [_appel("telecharger_donnees_web", "tel000001", url=fabriquee), FIN_OUTILS],
+        _texte("Je prépare le classeur avec une courbe et des barres."),
+    ])
+    _brancher(monkeypatch, modele)
+    cid = _carte_de_recherche(outils=("web_search", "generate_document", "telecharger_donnees_web"))
+
+    reponse = await client.post("/api/chat/confirm-tool", json={
+        "confirmation_id": cid, "approved": True, "conversation_id": FIL, "accord_tache": True,
+    })
+
+    corps = reponse.json()
+    assert reponse.status_code == 200, corps
+    assert [c["tool_name"] for c in corps["confirmations"]] == ["telecharger_donnees_web"]
+    assert _reseau_joue == []
+    assert "Une étape attend ton accord sur la carte ci-dessous" in corps["result"]
+    assert "Déjà fait : 1 recherche sur le web." in corps["result"]
+    assert "écris « continue »" in corps["result"]

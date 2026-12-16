@@ -7389,6 +7389,10 @@ async def _repondre_apres_recherches(
         texte = (texte.strip() + "\n\n" if texte.strip() else "") + fin_de_tache
     elif accord is not None and not texte.strip() and accord.compte.faits > faits_avant:
         texte = deja_fait(_executes(accord.resultats))
+    if accord is not None and cartes and not fin_de_tache:
+        # Une étape hors de l'accord (ou d'adresse non établie) a fait naître une
+        # carte : la tâche s'arrête là, et c'est le moteur qui le dit.
+        texte = (texte.strip() + "\n\n" if texte.strip() else "") + _annonce_de_carte_en_tache(accord)
     if accord is not None and (manques := _ce_que_disent_les_recus(accord.fichiers, texte)):
         # Sous accord, aucun reçu ne s'affiche entre les étapes : la réponse
         # finale reprend, mot pour mot, ce que le contrôle du fichier a constaté.
@@ -7768,6 +7772,15 @@ def _documents_permis_sans_carte(arguments: dict[str, Any], context: Any, llm_se
         return bool(documents_autorises(config, None))
     except Exception:
         return False
+
+
+def _annonce_de_carte_en_tache(accord: AccordDeTache) -> str:
+    """La tâche attend une carte : ce qui est fait, et comment reprendre."""
+    return (
+        "Une étape attend ton accord sur la carte ci-dessous : la tâche s’est arrêtée là, "
+        "et rien d’autre n’est parti. " + deja_fait(_executes(accord.resultats))
+        + " Après ta réponse sur la carte, écris « continue » pour que je reprenne."
+    )
 
 
 def _ce_que_disent_les_recus(fichiers: list[dict[str, Any]], texte: str) -> str:
