@@ -772,3 +772,39 @@ def test_nom_ou_cible_seuls_ne_font_pas_une_replique(client, banc, demande):
     assert not any(
         e.get("agent") == "strategist" and e.get("tour") == "relance-2" for e in fil
     )
+
+
+def test_echec_du_journal_a_la_cloture_ne_garde_ni_flux_ni_accord_ouvert(client, banc, monkeypatch):
+    import threading
+
+    from app.services.traitements import TraitementHandle
+
+    double, _, _ = banc
+    enregistrer = consentements.enregistrer_accord
+    terminer = TraitementHandle.terminer
+    fini = threading.Event()
+
+    def sans_cloture(purpose, provider, granted, *args, **kwargs):
+        if provider == "board-debat" and not granted:
+            raise OSError("Journal temporairement indisponible")
+        return enregistrer(purpose, provider, granted, *args, **kwargs)
+
+    async def signaler_fin(self, *args, **kwargs):
+        await terminer(self, *args, **kwargs)
+        fini.set()
+
+    monkeypatch.setattr(consentements, "enregistrer_accord", sans_cloture)
+    monkeypatch.setattr(TraitementHandle, "terminer", signaler_fin)
+    identifiant, corps = lancer(client)
+    assert fini.wait(5)
+    fil = flux(client, identifiant)
+    assert fil[-1]["type"] == "fin" and fil[-1]["raison"] == "termine"
+    assert "clôture" in fil[-2]["texte"] and "accord" in fil[-2]["texte"]
+    assert "Journal temporairement" not in str(fil)
+    assert len(double.appels) == 25
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    with pytest.raises(consentements.AccordEnvoiRequis):
+        consentements.verifier_accord_debat(identifiant)
+    assert not client.get("/api/consents").json()["grants"]
+    assert client.post(URL, json=corps).status_code == 409
+    assert len(double.appels) == 25

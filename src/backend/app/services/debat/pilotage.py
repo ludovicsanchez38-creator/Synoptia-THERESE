@@ -50,8 +50,12 @@ class EnCours:
             await self.debat.animer("Je n’ai pas pu terminer le débat.")
         finally:
             try:
-                if not self.debat.table.local:
-                    consentements.clore_accord_debat(self.debat.fil.id)
+                if not self.debat.table.local and not consentements.clore_accord_debat(
+                    self.debat.fil.id
+                ):
+                    await self.debat.animer(
+                        "L’accord a pris fin. Je n’ai pas pu enregistrer sa clôture dans le journal."
+                    )
                 await self.debat.fil.ajouter("fin", raison=raison)
             finally:
                 # Dès que la fin est visible, un nouveau clic doit pouvoir aboutir.
