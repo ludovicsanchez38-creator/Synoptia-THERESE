@@ -253,22 +253,22 @@ def retirer_code_python(contenu: str) -> str:
     plus la fin du document).
     """
     texte = re.sub(
-        r"```(?:python|py|javascript|js|bash|sh|json|html|css|xml|sql|yaml|yml)?[^\n]*\n.*?```",
+        r"(```|~~~)(?:python|py|javascript|js|bash|sh|json|html|css|xml|sql|yaml|yml)?[^\n]*\n.*?\1",
         "\n",
         contenu,
-        flags=re.DOTALL,
+        flags=re.DOTALL | re.IGNORECASE,
     )
     # Fence orpheline : stop au prochain titre Markdown, sinon jusqu'à la fin.
     texte = re.sub(
-        r"```(?:python|py)[^\n]*\n.*?(?=\n#{1,3} |\Z)",
+        r"(?:```|~~~)[ \t]*(?:python|py)[^\n]*\n.*?(?=\n#{1,3} |\Z)",
         "\n",
         texte,
-        flags=re.DOTALL,
+        flags=re.DOTALL | re.IGNORECASE,
     )
     lignes_out: list[str] = []
     for ligne in texte.splitlines():
         s = ligne.strip()
-        if s.startswith("```"):
+        if s.startswith(("```", "~~~")):
             continue
         if _ligne_est_du_python(s):
             continue
@@ -456,6 +456,13 @@ def _validate_document_content(
     return False
 
 
+# Ouverture d'un bloc Python : ``` ou ~~~, « python », « python3 », « py »,
+# « py3 », toutes casses, éventuellement suivis d'attributs sur la même ligne.
+_OUVERTURE_PYTHON = r"(?P<fence>```|~~~)[ \t]*(?:python3?|py3?)(?![\w+-])[^\n]*\n"
+_BLOC_PYTHON_COMPLET = re.compile(_OUVERTURE_PYTHON + r"(?P<code>.*?)(?P=fence)", re.DOTALL | re.IGNORECASE)
+_BLOC_PYTHON_OUVERT = re.compile(_OUVERTURE_PYTHON + r"(?P<code>.*)", re.DOTALL | re.IGNORECASE)
+
+
 def extract_python_code(llm_response: str) -> str | None:
     """
     Extrait le code Python d'un bloc ```python``` dans la réponse LLM.
@@ -469,39 +476,19 @@ def extract_python_code(llm_response: str) -> str | None:
     Returns:
         Code Python extrait ou None si pas de bloc trouvé
     """
-    # 1. Chercher un bloc complet ```python ... ```
-    pattern = r"```python\s*\n(.*?)```"
-    match = re.search(pattern, llm_response, re.DOTALL)
+    # 1-2. Un bloc complet. 0.92 (défauts du 14/12) : « ```Python »,
+    # « ```python3 », « ~~~python » ou « ```python title=… » n'étaient pas
+    # reconnus ; le classeur partait par les tableaux, sans ses graphiques.
+    match = _BLOC_PYTHON_COMPLET.search(llm_response)
     if match:
-        code = match.group(1).strip()
+        code = match.group("code").strip()
         if code:
             return code
 
-    # 2. Essayer aussi ```py ... ```
-    pattern_py = r"```py\s*\n(.*?)```"
-    match_py = re.search(pattern_py, llm_response, re.DOTALL)
-    if match_py:
-        code = match_py.group(1).strip()
-        if code:
-            return code
-
-    # 3. Fallback : bloc ouvert sans ``` fermant (réponse tronquée)
-    pattern_open = r"```python\s*\n(.*)"
-    match_open = re.search(pattern_open, llm_response, re.DOTALL)
+    # 3-4. Fallback : bloc ouvert sans fermant (réponse tronquée)
+    match_open = _BLOC_PYTHON_OUVERT.search(llm_response)
     if match_open:
-        code = match_open.group(1).strip()
-        if code:
-            logger.warning(
-                "Code Python extrait sans bloc fermant (réponse tronquée, %d chars)",
-                len(code),
-            )
-            return code
-
-    # 4. Idem pour ```py sans fermant
-    pattern_py_open = r"```py\s*\n(.*)"
-    match_py_open = re.search(pattern_py_open, llm_response, re.DOTALL)
-    if match_py_open:
-        code = match_py_open.group(1).strip()
+        code = match_open.group("code").strip()
         if code:
             logger.warning(
                 "Code Python extrait sans bloc fermant (réponse tronquée, %d chars)",
