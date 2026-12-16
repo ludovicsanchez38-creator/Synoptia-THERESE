@@ -60,7 +60,7 @@ async def _envoyer(client, flux):
     assert rep.status_code == 200
     if not flux:
         return rep.json()["content"]
-    blocs = [json.loads(l[6:]) for l in rep.text.splitlines() if l.startswith("data: {")]
+    blocs = [json.loads(ligne[6:]) for ligne in rep.text.splitlines() if ligne.startswith("data: {")]
     return "".join(b["content"] for b in blocs if b["type"] in ("text", "error"))
 
 
