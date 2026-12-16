@@ -21,6 +21,7 @@ from app.services.skills.base import SkillParams
 from app.services.skills.code_executor import CodeExecutionError
 from app.services.skills.registry import SkillsRegistry
 from app.services.skills.xlsx_generator import XlsxSkill
+
 from tests.test_092_xlsx_graphiques_reels import serie_de_cours
 
 CODE_AVEC_GRAPHIQUES = '''```python

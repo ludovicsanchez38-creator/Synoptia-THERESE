@@ -250,15 +250,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         0.90.2 (Nadia, défaut 4) : l'aperçu de la carte lit ce même classeur,
         construit par ce même code, pour montrer ce qui sera écrit.
-        """
-        return self.construire_classeur_et_constats(params)[0]
-
-    def construire_classeur_et_constats(self, params: SkillParams) -> tuple[Workbook, list[str]]:
-        """Le classeur, et les graphiques qui n'ont pas pu être posés (raison en clair).
-
-        0.92 (défauts du 14/12, point 7) : les lignes « Graphique : … » du
-        modèle, ou la demande d'un graphique, posent de vrais graphiques sur
-        les cellules remplies (`graphiques_classeur`).
+        0.92 : graphiques compris (voir `construire_classeur_et_constats`).
         """
         contenu, consignes = extraire_consignes(params.content)
         tables = self._parse_markdown_tables(contenu)
@@ -333,7 +325,19 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         )
         # Sans valeur en cache, demander au tableur de tout recalculer.
         wb.calculation.fullCalcOnLoad = True
-        return wb, constats
+        setattr(wb, _CONSTATS_GRAPHIQUES, constats)
+        return wb
+
+    def construire_classeur_et_constats(self, params: SkillParams) -> tuple[Workbook, list[str]]:
+        """Le classeur, et les graphiques qui n'ont pas pu être posés (raison en clair).
+
+        0.92 (défauts du 14/12, point 7) : les lignes « Graphique : … » du
+        modèle, ou la demande d'un graphique, posent de vrais graphiques sur
+        les cellules remplies (`graphiques_classeur`). L'aperçu de la carte
+        passe par `construire_classeur` et lit les constats sur le classeur.
+        """
+        wb = self.construire_classeur(params)
+        return wb, constats_graphiques_du_classeur(wb)
 
     @staticmethod
     def _sections_du_meme_onglet(tables: list[dict[str, Any]]) -> None:
@@ -1447,6 +1451,15 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             # Limiter entre 10 et 50 caractères
             adjusted_width = min(max(max_length + 2, 10), 50)
             ws.column_dimensions[column_letter].width = adjusted_width
+
+
+# Attribut posé sur le classeur construit : les graphiques non posés et leur raison.
+_CONSTATS_GRAPHIQUES = "_therese_constats_graphiques"
+
+
+def constats_graphiques_du_classeur(wb: Any) -> list[str]:
+    constats = getattr(wb, _CONSTATS_GRAPHIQUES, None)
+    return list(constats) if isinstance(constats, list) else []
 
 
 @dataclass

@@ -362,20 +362,23 @@ interface FeuilleApercuClasseur {
 interface DonneesApercuClasseur {
   feuilles: FeuilleApercuClasseur[];
   tronque: boolean;
+  // 0.92 (défauts du 14/12) : graphiques et formules sur du vide, comme dans le fichier.
+  constats?: string[];
 }
 
 function grilleDuClasseur(brut: unknown): DonneesApercuClasseur | null {
   if (!brut || typeof brut !== 'object') return null;
-  const { feuilles, tronque } = brut as Partial<DonneesApercuClasseur>;
+  const { feuilles, tronque, constats } = brut as Partial<DonneesApercuClasseur>;
   if (!Array.isArray(feuilles) || feuilles.length === 0 || typeof tronque !== 'boolean') return null;
   if (!feuilles.every(feuille => feuille
     && (feuille.onglet === null || typeof feuille.onglet === 'string')
     && Array.isArray(feuille.lignes) && feuille.lignes.length > 0
     && feuille.lignes.every(ligne => Array.isArray(ligne) && ligne.every(cellule => typeof cellule === 'string')))) return null;
-  return { feuilles, tronque };
+  const constatsLus = Array.isArray(constats) ? constats.filter((c): c is string => typeof c === 'string' && c.trim() !== '') : [];
+  return { feuilles, tronque, constats: constatsLus };
 }
 
-function ApercuClasseur({ feuilles, tronque }: DonneesApercuClasseur) {
+function ApercuClasseur({ feuilles, tronque, constats = [] }: DonneesApercuClasseur) {
   const styleCellule = 'border border-border px-2 py-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]';
   return (
     <div>
@@ -406,6 +409,7 @@ function ApercuClasseur({ feuilles, tronque }: DonneesApercuClasseur) {
           );
         })}
         {tronque && <p>…</p>}
+        {constats.map((constat, index) => <p key={`constat-${index}`}>{constat}</p>)}
       </dd>
     </div>
   );
