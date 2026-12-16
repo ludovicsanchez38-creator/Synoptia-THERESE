@@ -31,7 +31,7 @@ Ce que ce module garantit, et comment :
   la tâche, à l'arrêt, et invalide dès que la personne envoie un nouveau
   message dans le fil (nouveau tour).
 
-Réglages de Ludo du 16/12 à 20 h 08 (carte val-2026-12-16-12) :
+Décisions de Ludo du 16/12/2026 sur l'accord de tâche :
 
 1. L'accord se propose aussi sur une carte de page à lire ou de fichier à
    télécharger (`OUTILS_QUI_OUVRENT`), et THÉRÈSE reprend seule après un oui
