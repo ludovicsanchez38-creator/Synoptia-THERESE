@@ -49,6 +49,7 @@ export interface FournisseursDuBoard {
   /** Le service principal, qui rédige la synthèse. */
   synthese: string | null;
   synthese_tarif_connu?: boolean | null;
+  synthese_locale?: boolean | null;
   synthese_modele?: string | null;
 }
 
@@ -262,6 +263,7 @@ export type EvenementDebat =
   | (EntreeDebat & { type: 'fin'; raison: FinDebat });
 
 export interface PreparationDebat extends FormatDebat {
+  plafond_proche?: { periode: 'jour' | 'mois' | 'jour_mois'; reste_usd: number };
   empreinte: string;
   categories: string[];
 }

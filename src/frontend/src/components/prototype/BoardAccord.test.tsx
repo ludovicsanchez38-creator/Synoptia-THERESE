@@ -100,3 +100,18 @@ it.each([
   render(<AccordDebat demande={demande} carte={{ ...carte, plafond_usd: plafond }} confirmer={vi.fn()} annuler={vi.fn()} />);
   expect(screen.getByRole('group')).toHaveTextContent('Plafond de ' + texte);
 });
+
+it.each([
+  ['jour', 0.02, 'Il reste 0.02 $ sur le plafond du jour.'],
+  ['mois', 0.001, 'Il reste 0.001 $ sur le plafond du mois.'],
+  ['jour_mois', 0, 'Plafonds du jour et du mois atteints.'],
+  ['jour_mois', 0.02, 'Il reste 0.02 $ sur les plafonds du jour et du mois.'],
+  ['jour', 0, 'Plafond du jour atteint.'],
+] as const)('nomme le plafond du %s sur la carte Cloud avant tout accord', (periode, reste_usd, texte) => {
+  const reponse = { ...carte, plafond_usd: 3, plafond_proche: { periode, reste_usd } };
+  const confirmer = vi.fn();
+  render(<AccordDebat demande={demande} carte={reponse} confirmer={confirmer} annuler={vi.fn()} />);
+  expect(screen.getByRole('group')).toHaveTextContent('Plafond de 3.00 $');
+  expect(screen.getByRole('group')).toHaveTextContent(texte);
+  expect(confirmer).not.toHaveBeenCalled();
+});

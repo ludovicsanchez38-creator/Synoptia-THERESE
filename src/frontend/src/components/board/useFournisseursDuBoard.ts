@@ -38,6 +38,7 @@ export interface VerificationAvantLancement {
   modeles: Record<string, string>;
   choix: ChoixDuConseiller[] | null;
   tarifsInconnus: string[];
+  synthese?: { fournisseur: string; modele?: string | null; locale?: boolean | null };
 }
 
 export function useFournisseursDuBoard(actif: boolean) {
@@ -137,6 +138,9 @@ export function useFournisseursDuBoard(actif: boolean) {
     }
     return {
       tarifsInconnus,
+      synthese: frais.synthese ? {
+        fournisseur: frais.synthese, modele: frais.synthese_modele, locale: frais.synthese_locale,
+      } : undefined,
       erreur: verifier(frais, choixFrais),
       fournisseurs: demandeDesFournisseurs(choixFrais),
       modeles: demandeDesModeles(choixFrais),

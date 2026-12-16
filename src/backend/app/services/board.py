@@ -599,13 +599,15 @@ async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     principal = _service_principal()
     modele_principal = None
     tarif_principal = None
+    synthese_locale = None
     if principal:
         try:
             config = get_llm_service().config
             if config.provider.value == principal:
                 modele_principal = config.model
                 if modele_principal:
-                    tarif_principal = _ollama_local(config) or token_tracker.get_token_tracker().tarif_connu(
+                    synthese_locale = _ollama_local(config)
+                    tarif_principal = synthese_locale or token_tracker.get_token_tracker().tarif_connu(
                         modele_principal
                     )
         except Exception:
@@ -628,6 +630,7 @@ async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
         synthese=principal,
         synthese_modele=modele_principal,
         synthese_tarif_connu=tarif_principal,
+        synthese_locale=synthese_locale,
         disponibles=offres,
         par_defaut={
             role.value: f for role, f in choix_par_defaut(disponibles, principal=principal).items()

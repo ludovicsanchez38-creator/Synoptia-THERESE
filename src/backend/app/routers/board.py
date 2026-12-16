@@ -195,7 +195,15 @@ def _dresser(demande: BoardRequest) -> carte.Table:
 
 @router.post("/debats/preparer")
 async def preparer_debat(demande: BoardRequest) -> dict[str, Any]:
-    return dict(_dresser(demande).preparer())
+    from app.services.token_tracker import get_token_tracker
+
+    table = _dresser(demande)
+    preparation = dict(table.preparer())
+    if not table.local:
+        proche = get_token_tracker().plafond_proche(table.limites.plafond_usd)
+        if proche is not None:
+            preparation["plafond_proche"] = proche
+    return preparation
 
 
 @router.post("/debats")

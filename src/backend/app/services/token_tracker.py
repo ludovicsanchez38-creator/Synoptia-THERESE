@@ -1058,6 +1058,29 @@ class TokenTracker:
 
         return result
 
+    def plafond_proche(self, plafond_debat: float) -> dict[str, str | float] | None:
+        """Solde au moment de la carte. Chaque envoi reste contrôlé séparément."""
+        self._charger_limites_si_besoin()
+        if not self._limites_chargees or not self.actualiser_cumuls():
+            return None
+        soldes = {}
+        for periode, limite, cumul in (
+            ("jour", self._limits.daily_budget_usd, self._today_cost),
+            ("mois", self._limits.monthly_budget_eur, self._month_cost),
+        ):
+            if limite > 0:
+                # Soustraire les valeurs décimales sans imposer de minimum au solde.
+                reste = 0.0 if plafond_atteint(cumul, limite) else float(
+                    Decimal(str(limite)) - Decimal(str(cumul))
+                )
+                if not plafond_atteint(reste, plafond_debat):
+                    soldes[periode] = reste
+        if not soldes:
+            return None
+        minimum = min(soldes.values())
+        periodes = [p for p, montant in soldes.items() if montant == minimum]
+        return {"periode": "_".join(periodes), "reste_usd": minimum}
+
     def get_daily_usage(self) -> dict:
         """Get today's usage summary."""
         # Cycle 6 : ces lecteurs affichaient les plafonds par défaut tant
