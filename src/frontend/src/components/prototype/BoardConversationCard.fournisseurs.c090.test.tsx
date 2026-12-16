@@ -195,3 +195,27 @@ describe('Q6 : les promesses du lot B tenues par l’écran Décision unique', (
     expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ mode: 'sovereign', fournisseurs: undefined }));
   });
 });
+
+it('Avis rapide prévient si un modèle choisi ou la synthèse échappe aux plafonds', async () => {
+  apiMocks.getFournisseursDuBoard.mockResolvedValue({
+    ...UNE_CLE,
+    disponibles: [{ fournisseur: 'mistral', modele: 'premier', tarif_connu: true, modeles: [
+      { id: 'premier', nom: 'Premier', tarif_connu: true },
+      { id: 'hors-grille', nom: 'Hors grille', tarif_connu: false },
+    ] }],
+    synthese_modele: 'hors-grille', synthese_tarif_connu: false,
+  });
+  const lancer = canevas();
+  await waitFor(() => expect(selectDe('Le Stratège').options).toHaveLength(2));
+  fireEvent.change(selectDe('Le Stratège'), { target: { value: 'mistral|hors-grille' } });
+  preparer();
+  const carte = await screen.findByTestId('board-confirmation');
+  expect(carte).toHaveTextContent('Avis rapide');
+  expect(carte).toHaveTextContent('Jusqu’à six appels');
+  expect(carte).toHaveTextContent(/tarif inconnu/i);
+  const ligne = within(carte).getByText(/plafonds du jour et du mois/);
+  expect(ligne).toHaveTextContent('Le Stratège');
+  expect(ligne).toHaveTextContent('synthèse');
+  expect(ligne).not.toHaveTextContent('Visionnaire');
+  expect(lancer).not.toHaveBeenCalled();
+});

@@ -34,6 +34,7 @@ export interface BoardRequest {
 
 /** 0.91 (17 quindecies) : un modèle qu'un conseiller peut recevoir. */
 export interface ModeleDuBoard {
+  tarif_connu?: boolean | null;
   id: string;
   nom: string;
 }
@@ -41,14 +42,22 @@ export interface ModeleDuBoard {
 /** 0.90, lot B : les fournisseurs dont la clé est saisie (jamais la clé). */
 export interface FournisseursDuBoard {
   /** `modele` : la tête de liste ; `modeles` : tous ceux qu'on peut choisir (0.91). */
-  disponibles: Array<{ fournisseur: string; modele: string | null; modeles?: ModeleDuBoard[] }>;
+  disponibles: Array<{ fournisseur: string; modele: string | null; tarif_connu?: boolean | null; modeles?: ModeleDuBoard[] }>;
   par_defaut: Record<string, string | null>;
   historiques: Record<string, string>;
   /** Le service principal, qui rédige la synthèse. */
   synthese: string | null;
+  synthese_tarif_connu?: boolean | null;
+  synthese_modele?: string | null;
 }
 
-export interface BoardDeliberationChunk {
+export interface CoutAvis {
+  /** Montant en dollars. Une décision de 0.91 ne portait pas de drapeau. */
+  cost_eur?: number | null;
+  tarif_connu?: boolean | null;
+}
+
+export interface BoardDeliberationChunk extends CoutAvis {
   type: 'task' | 'web_search_start' | 'web_search_done' | 'advisor_start' | 'advisor_chunk' | 'advisor_done' | 'synthesis_start' | 'synthesis_chunk' | 'done' | 'cancelled' | 'error' | 'catalogue_status';
   /** 0.91 (17 quindecies) : le modèle interrogé, au départ d'un conseiller en mode cloud. */
   model?: string | null;
@@ -81,7 +90,7 @@ export interface BoardDecisionDetail {
   id: string;
   question: string;
   context?: string;
-  opinions: Array<{
+  opinions: Array<CoutAvis & {
     role: AdvisorRole;
     name: string;
     emoji: string;
@@ -90,17 +99,15 @@ export interface BoardDecisionDetail {
     model?: string;
     input_tokens?: number;
     output_tokens?: number;
-    cost_eur?: number;
   }>;
   synthesis: BoardSynthesis;
   mode?: string;
   web_sources?: Array<{ title: string; url: string; snippet: string }>;
-  synthesis_usage?: {
+  synthesis_usage?: CoutAvis & {
     provider?: string;
     model?: string;
     input_tokens?: number;
     output_tokens?: number;
-    cost_eur?: number;
   };
   created_at: string;
 }
