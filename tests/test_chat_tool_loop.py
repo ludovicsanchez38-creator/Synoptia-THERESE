@@ -96,7 +96,11 @@ def test_fallback_ignore_erreurs_et_attentes_de_confirmation():
     msg = _fallback_from_tool_outcomes(outcomes)
     # Rien d'exploitable, mais un message honnete plutot qu'une bulle vide.
     assert msg is not None
-    assert "reformule" in msg.lower()
+    # 0.92 (D-06) : une carte est affichée, la phrase la désigne au lieu de
+    # « Reformule », et dit qu'une autre étape n'a pas abouti.
+    assert "reformule" not in msg.lower()
+    assert msg.startswith("Une action attend ta confirmation.")
+    assert "Une autre étape n'a pas abouti" in msg
 
 
 def test_fallback_none_si_aucun_outil():

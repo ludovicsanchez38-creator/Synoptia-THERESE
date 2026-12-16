@@ -5478,12 +5478,20 @@ def _fallback_from_tool_outcomes(
             f"trouvé en consultant tes données :\n\n{text}"
         )
 
-    if tool_outcomes and all(
-        not erreur and _ATTENTE_CONFIRMATION in resultat for _, resultat, erreur in tool_outcomes
-    ):
-        if len(tool_outcomes) == 1:
-            return "Une action attend ta confirmation. Consulte la carte pour décider."
-        return "Des actions attendent ta confirmation. Consulte les cartes pour décider."
+    # 0.92 (vague de personas du 16/12, D-06) : des cartes valides sont
+    # affichées ; une autre étape refusée ne doit pas faire dire « Reformule ».
+    en_attente = [
+        1 for _, resultat, erreur in tool_outcomes if not erreur and _ATTENTE_CONFIRMATION in resultat
+    ]
+    if en_attente:
+        phrase = (
+            "Une action attend ta confirmation. Consulte la carte pour décider."
+            if len(en_attente) == 1
+            else "Des actions attendent ta confirmation. Consulte les cartes pour décider."
+        )
+        if len(en_attente) < len(tool_outcomes):
+            phrase += " Une autre étape n'a pas abouti : redemande-la après les cartes si elle manque."
+        return phrase
     if tool_outcomes:
         return (
             "Je n'ai pas réussi à formuler de réponse à partir des outils "
