@@ -13,7 +13,10 @@ import httpx
 from app.models.database import get_sync_session
 from app.models.entities import Conversation
 from app.routers import chat
-from app.services.adresse_web_fichiers import PHRASE_APRES_ACCORD, adresse_web_donnee_a_un_outil_de_fichiers
+from app.services.adresse_web_fichiers import (
+    PHRASE_APRES_ACCORD,
+    adresse_web_donnee_a_un_outil_de_fichiers,
+)
 from app.services.consentements import enregistrer_accord
 from app.services.tool_confirmations import register_pending
 
