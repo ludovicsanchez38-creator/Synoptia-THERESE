@@ -134,3 +134,47 @@ it('permet de relire une longue carte Avis rapide au clavier et garde les bouton
   expect(champ).toHaveValue(contexte);
   expect(lancer).not.toHaveBeenCalled();
 });
+
+it.each(['Préparer le débat', 'Préparer la délibération'])(
+  '%s rend le focus à la question trop courte avec son explication sous le champ',
+  async action => {
+    await saisirQuestion();
+    const question = screen.getByLabelText('Question stratégique');
+    fireEvent.change(question, { target: { value: 'Tarif ?' } });
+    fireEvent.click(bouton(action));
+    await waitFor(() => expect(question).toHaveFocus());
+    expect(question).toHaveValue('Tarif ?');
+    expect(question).toHaveAccessibleDescription(/10 caractères/);
+    expect(question).toHaveAttribute('aria-invalid', 'true');
+    const alerte = screen.getByRole('alert');
+    expect(alerte).toHaveTextContent('10 caractères');
+    expect(question.parentElement).toContainElement(alerte);
+    expect(preparer).not.toHaveBeenCalled();
+    expect(lancer).not.toHaveBeenCalled();
+    fireEvent.change(question, { target: { value: ouverture.sujet } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(question).not.toHaveAttribute('aria-invalid', 'true');
+  },
+);
+
+it('un refus de préparation ne marque pas la question comme invalide', async () => {
+  await saisirQuestion();
+  preparer.mockRejectedValueOnce(new Error('Service indisponible.'));
+  fireEvent.click(debat());
+  expect(await screen.findByRole('alert')).toHaveTextContent('Service indisponible.');
+  const question = screen.getByLabelText('Question stratégique');
+  expect(question).not.toHaveAttribute('aria-invalid', 'true');
+  expect(question).not.toHaveAccessibleDescription(/Service indisponible/);
+  expect(lancer).not.toHaveBeenCalled();
+});
+
+it('recentre le champ trop court sans laisser la WebView le couper au retour du focus', async () => {
+  await saisirQuestion();
+  const question = screen.getByLabelText('Question stratégique');
+  const recentrer = vi.fn();
+  question.scrollIntoView = recentrer;
+  fireEvent.change(question, { target: { value: 'Tarif ?' } });
+  fireEvent.click(debat());
+  await waitFor(() => expect(question).toHaveFocus());
+  expect(recentrer).toHaveBeenCalledWith({ block: 'center' });
+});
