@@ -7,6 +7,14 @@ Request/Response models pour le suivi de tokens, coûts et limites.
 from pydantic import BaseModel, Field
 
 
+class PlafondsDebat(BaseModel):
+    """Valeurs du Bureau pour un débat, en dollars et en secondes."""
+
+    plafond_usd: float = Field(default=3.0, gt=0, allow_inf_nan=False)
+    duree_s: int = Field(default=900, ge=20)
+    replique_s: int = Field(default=210, ge=20)
+
+
 class TokenLimitsRequest(BaseModel):
     """Token limits configuration request."""
 

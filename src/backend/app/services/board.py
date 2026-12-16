@@ -29,6 +29,8 @@ from app.models.board import (
     ModeleDuBoard,
 )
 from app.models.entities import BoardDecisionDB
+from app.models.schemas_escalation import PlafondsDebat
+from app.services import token_tracker
 from app.services.circuit_breaker import get_circuit_breaker
 from app.services.error_handler import ErreurPourEcran
 from app.services.llm import (
@@ -653,6 +655,61 @@ def _refus_modele_cloud(modele: str) -> str:
         "par ollama.com. Choisis un modèle installé sur ton ordinateur."
     )
 
+
+class PlafondBoardAtteint(ErreurPourEcran):
+    """Le débat se clôt pour plafond, même si seul un conseiller est bloqué."""
+
+
+def plafonds_debat(*, local: bool) -> PlafondsDebat:
+    """Le Cloud et le local démarrent aux mêmes valeurs, chacun avec son réglage."""
+    return PlafondsDebat()
+
+
+def tarif_connu_board(fournisseur: str, modele: str) -> bool:
+    """Ollama est sans coût, même si le nom du modèle figure dans la grille."""
+    return fournisseur == LLMProvider.OLLAMA.value or token_tracker.get_token_tracker().tarif_connu(modele)
+
+
+def _jetons_estimes(texte: str) -> int:
+    return len(texte.split()) * 2
+
+
+def verifier_plafonds_board(
+    llm_service: Any, input_text: str, *, message: str | None = None,
+) -> None:
+    """À appeler sous le sémaphore, juste avant chaque envoi, reprises comprises.
+
+    Comme le chat, on projette le coût de tout le prompt. Seule la question
+    compte pour la limite de taille d'un message, sans le fil des conseillers.
+    """
+    config = llm_service.config
+    verdict = token_tracker.get_token_tracker().check_limits(
+        _jetons_estimes(input_text),
+        model=config.model,
+        local=config.provider.value == LLMProvider.OLLAMA.value,
+        taille_message=_jetons_estimes(message) if message is not None else None,
+        board=True,
+    )
+    if not verdict["allowed"]:
+        raise PlafondBoardAtteint(" ".join(verdict["errors"]))
+
+
+def _mesure_board(
+    llm_service: Any, entree: str, sortie: str, usage: dict[str, int],
+) -> dict[str, Any]:
+    """Sans mesure du prix, conserver le nombre de jetons et la destination."""
+    fournisseur = llm_service.config.provider.value
+    local = fournisseur == LLMProvider.OLLAMA.value
+    return {
+        "provider": fournisseur,
+        "model": llm_service.config.model,
+        "input_tokens": usage.get("input_tokens", _jetons_estimes(entree)),
+        "output_tokens": usage.get("output_tokens", _jetons_estimes(sortie)),
+        "cost_eur": 0.0 if local else None,
+        "tarif_connu": local,
+    }
+
+
 class BoardService:
     """Service pour les délibérations du board."""
 
@@ -665,7 +722,7 @@ class BoardService:
         # tout verdict cancelled/done.
         self._persistance_en_cours: "asyncio.Task[None] | None" = None
         self._last_web_sources: list[dict[str, str]] = []
-        self._last_synthesis_usage: dict[str, str | int | float] = {}
+        self._last_synthesis_usage: dict[str, str | int | float | bool | None] = {}
         # Validation unique au premier usage
         if not BoardService._providers_validated:
             validate_advisor_providers()
@@ -733,48 +790,45 @@ class BoardService:
 
     def _track_usage(
         self,
-        llm_service,
+        llm_service: Any,
         input_text: str,
         output_text: str,
-        usage_sink: dict | None = None,
-    ) -> dict[str, str | int | float]:
-        """BUG-027 : alimente le token tracker global pour les appels LLM du board.
-
-        Sans ça, l'usage quotidien/mensuel sous-comptait les délibérations (le board
-        faisait de vrais appels providers sans jamais nourrir le tracker) - rapport
-        Syn 14/06. Usage réel (usage_sink, cf llm.py stream_response) quand
-        disponible, sinon estimation ~2 tokens/mot en filet (providers pas
-        encore migrés, cf CLAUDE.md).
-        conversation_id="board" : simple étiquette (le tracker ne pose pas de FK)."""
-        usage_sink = usage_sink or {}
+        usage_sink: dict[str, int] | None = None,
+    ) -> dict[str, Any]:
+        """BUG-027. Un seul enregistrement par appel, même sans texte en sortie."""
+        usage = usage_sink or {}
+        mesure = _mesure_board(llm_service, input_text, output_text, usage)
         try:
-            from app.services.token_tracker import get_token_tracker
-            input_tokens = usage_sink.get("input_tokens") or len(input_text.split()) * 2
-            output_tokens = usage_sink.get("output_tokens") or len(output_text.split()) * 2
-            record = get_token_tracker().record_usage(
+            record = token_tracker.get_token_tracker().record_usage(
                 conversation_id="board",
-                model=llm_service.config.model,
-                provider=llm_service.config.provider.value,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                cache_anthropic=CacheAnthropic.depuis_usage(usage_sink),
+                model=mesure["model"],
+                provider=mesure["provider"],
+                input_tokens=mesure["input_tokens"],
+                output_tokens=mesure["output_tokens"],
+                cache_anthropic=CacheAnthropic.depuis_usage(usage),
+                local=mesure["provider"] == LLMProvider.OLLAMA.value,
             )
-            return {
-                "provider": llm_service.config.provider.value,
-                "model": llm_service.config.model,
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "cost_eur": record.cost_eur,
-            }
-        except Exception as e:
-            logger.debug(f"Board token tracking ignoré: {e}")
-            return {
-                "provider": llm_service.config.provider.value,
-                "model": llm_service.config.model,
-                "input_tokens": usage_sink.get("input_tokens") or len(input_text.split()) * 2,
-                "output_tokens": usage_sink.get("output_tokens") or len(output_text.split()) * 2,
-                "cost_eur": 0.0,
-            }
+            mesure["cost_eur"] = record.cost_eur
+            mesure["tarif_connu"] = record.cost_eur is not None
+        except Exception:
+            logger.warning("Le compteur du Board n’a pas enregistré cet appel.")
+        return mesure
+
+    def compter_appel(
+        self,
+        llm_service: Any,
+        input_text: str,
+        output_text: str,
+        usage_sink: dict[str, int] | None = None,
+    ) -> dict[str, Any]:
+        """D5. Une panne du relevé ne fait ni perdre l'avis ni inventer un prix."""
+        try:
+            mesure = self._track_usage(llm_service, input_text, output_text, usage_sink)
+            if mesure:
+                return mesure
+        except Exception:
+            logger.warning("Le coût de cet appel du Board n’a pas pu être établi.")
+        return _mesure_board(llm_service, input_text, output_text, usage_sink or {})
 
     async def deliberate(
         self,

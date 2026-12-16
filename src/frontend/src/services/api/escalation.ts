@@ -69,7 +69,8 @@ export interface UsageRecord {
   provider: string;
   input_tokens: number;
   output_tokens: number;
-  cost_eur: number;
+  cost_eur: number | null;
+  tarif_connu?: boolean;
   context_truncated: boolean;
   truncated_messages: number;
 }

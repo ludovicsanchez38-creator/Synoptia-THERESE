@@ -188,6 +188,8 @@ class AdvisorOpinion(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     cost_eur: float | None = None
+    # Une décision de la 0.91 n'avait pas ce drapeau. Ne pas réinterpréter son prix.
+    tarif_connu: bool | None = None
     generated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -255,7 +257,7 @@ class BoardDecision(BaseModel):
     synthesis: BoardSynthesis
     mode: str = "cloud"
     web_sources: list[dict[str, str]] = Field(default_factory=list)
-    synthesis_usage: dict[str, str | int | float] = Field(default_factory=dict)
+    synthesis_usage: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
