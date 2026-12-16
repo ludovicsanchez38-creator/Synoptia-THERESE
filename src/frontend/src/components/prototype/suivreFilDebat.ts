@@ -27,19 +27,28 @@ export async function suivreFilDebat({ signal, flux, publier, coupure, auRaccord
   let fil: EvenementDebat[] = [];
   let delai = 250;
 
+  // Un POST peut confirmer une intervention avant les répliques qui la
+  // précèdent. Dès qu'elles arrivent, la confirmation suffit à la publier,
+  // même si la WebView retient la dernière trame jusqu'à la prise de parole suivante.
+  const confirmees = new Map<number, EvenementDebat>();
+
   function recevoir(e: EvenementDebat) {
-    if (signal.aborted) return;
-    const suite = ajouterAuFil(fil, e);
-    if (suite === fil) return;
-    fil = suite;
-    delai = 250;
-    publier(fil);
+    let prochaine: EvenementDebat | undefined = e;
+    while (prochaine && !signal.aborted) {
+      const suite = ajouterAuFil(fil, prochaine);
+      if (suite === fil) return;
+      confirmees.delete(prochaine.seq);
+      fil = suite;
+      delai = 250;
+      publier(fil);
+      prochaine = confirmees.get(fil.length + 1);
+    }
   }
 
-  // La réponse à l’intervention peut arriver avant sa copie dans le flux.
-  // Si une autre réplique la précède, laisser le flux fournir les deux dans l’ordre.
   auRaccord?.(e => {
-    if (e.type === 'intervention' && fil.length && e.seq === fil.length + 1) recevoir(e);
+    if (signal.aborted || e.type !== 'intervention' || e.seq <= fil.length || fil.at(-1)?.type === 'fin') return;
+    if (fil.length && e.seq === fil.length + 1) recevoir(e);
+    else confirmees.set(e.seq, e);
   });
 
   while (!signal.aborted) {

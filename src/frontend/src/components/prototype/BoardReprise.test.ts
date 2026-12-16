@@ -94,3 +94,28 @@ it('ne boucle pas sur un refus explicite de lecture du fil', async () => {
   expect(flux).toHaveBeenCalledOnce();
   expect(pause).not.toHaveBeenCalled();
 });
+
+it('publie les interventions confirmées dès que la réplique précédente arrive, sans attendre un nouvel écho', async () => {
+  const intervention = fil[38];
+  if (intervention.type !== 'intervention') throw new Error('Intervention absente');
+  const deuxieme = { ...intervention, texte: 'Quel budget ?', seq: 40 };
+  const controller = new AbortController();
+  const publies: EvenementDebat[][] = [];
+  let reception: (e: EvenementDebat) => void = vi.fn();
+  let avantEcho: EvenementDebat[] | undefined;
+  async function* flux() {
+    yield* fil.slice(0, 16);
+    reception(intervention);
+    reception(deuxieme);
+    expect(publies.at(-1)).toHaveLength(16);
+    yield* fil.slice(16, 38);
+    avantEcho = publies.at(-1);
+    yield intervention;
+    yield deuxieme;
+    yield { type: 'fin' as const, t: intervention.t, seq: 41, raison: 'arret' as const };
+  }
+  await suivreFilDebat({ flux, signal: controller.signal, publier: f => publies.push(f),
+    coupure: () => controller.abort(), auRaccord: recevoir => { reception = recevoir; } });
+  expect(avantEcho).toEqual([...fil.slice(0, 39), deuxieme]);
+  expect(publies.map(f => f.length)).toEqual(Array.from({ length: 41 }, (_, i) => i + 1));
+});
