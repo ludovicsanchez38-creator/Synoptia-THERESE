@@ -5878,10 +5878,13 @@ async def _executer_outils_et_continuer(
     noms_offerts = {
         t.get("function", {}).get("name") for t in (tools or []) if t.get("type") == "function"
     }
+    # 0.92 (vague de personas du 16/12, D-02) : un projet ou une autre action
+    # préparés au même tour (« range tout ça et rappelle-moi de le relancer »)
+    # ne font plus refuser la tâche liée au contact en attente. Chaque autre
+    # appel garde son propre traitement et sa propre carte.
     peut_preparer_tache = (
         {"create_contact", "create_task"} <= noms_offerts
         and tool_names.count("create_contact") == 1
-        and set(tool_names) <= {"create_contact", "create_task"}
         and origine_contexte(context) == "sans_document"
         and ("create_task" in tool_names or "taches" in domaines_demandes(context.messages[-1:]))
     )
