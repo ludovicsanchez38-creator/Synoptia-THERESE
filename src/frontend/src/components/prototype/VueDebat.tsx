@@ -221,6 +221,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
 }) {
   const vue = useMemo(() => lireDebat(fil), [fil]);
   const contenu = useRef<HTMLDivElement>(null);
+  const conclusion = useRef<HTMLDivElement>(null);
   const suivre = useRef(true);
   const enDirect = Boolean(direct);
   const derniere = vue.repliques.at(-1);
@@ -230,8 +231,17 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
     // Le dirigeant peut relire une ancienne réponse sans perdre sa place.
     // Son propre envoi le ramène à sa nouvelle intervention.
     if (derniere?.type === 'intervention') suivre.current = true;
-    if (suivre.current) zone.scrollTop = zone.scrollHeight;
-  }, [derniere?.seq, derniere?.type, enDirect]);
+    if (!suivre.current) return;
+    if (vue.fin) {
+      // Dans le petit volet, à la clôture, le défilement passe au parent
+      // commun à la salle et au fil. Viser le début de la conclusion dans
+      // les deux dispositions, même si la dernière parole est déjà arrivée.
+      const cible = conclusion.current ?? zone.querySelector('[role="log"] article:last-child');
+      cible?.scrollIntoView?.({ block: 'start' });
+    } else {
+      zone.scrollTop = zone.scrollHeight;
+    }
+  }, [derniere?.seq, derniere?.type, enDirect, vue.fin]);
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-text [overflow-wrap:anywhere]" data-testid="debat">
       <Frise vue={vue} />
@@ -258,7 +268,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
               </p>
             ))}
             <Journal vue={vue} />
-            {children?.(vue)}
+            {children && <div ref={vue.synthese ? conclusion : undefined}>{children(vue)}</div>}
           </div>
         </div>
       </div>
