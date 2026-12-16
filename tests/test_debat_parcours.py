@@ -1067,3 +1067,97 @@ def test_disponibilite_de_la_synthese_en_direct_et_a_la_relecture(client, banc, 
             assert detail["synthesis_usage"]["output_tokens"] == 3269
             assert "Réponse non structurée" not in export
     assert derniere["synthese_disponible"] is (cas == "faible")
+
+
+@pytest.mark.parametrize("cas", ["sans-raisonnement", "mixte", "avec-raisonnement", "sans-fiche"])
+def test_effort_selon_les_capacites_locales_sans_renvoi(client, banc, monkeypatch, cas):
+    import httpx
+
+    from tests.doubles_board import Reponse
+
+    double, web, _ = banc
+    simple, raisonneur = "qwen2.5:1.5b", "qwen3:1.7b"
+    modele = simple if cas in ("sans-raisonnement", "mixte") else raisonneur
+    choix = dict.fromkeys([*ROLES, "synthesis"], modele)
+    if cas == "mixte":
+        choix["devil"] = raisonneur
+    demande = dict(LOCAL, ollama_models=choix)
+    lectures = []
+    recevoir = httpx.MockTransport.handle_async_request
+
+    async def avec_capacites(self, requete):
+        reponse = await recevoir(self, requete)
+        if requete.url.path != "/api/show":
+            return reponse
+        lectures.append(json.loads(requete.content))
+        if cas == "sans-fiche":
+            return httpx.Response(404)
+        capacites = ["completion", "tools"]
+        if lectures[-1]["model"] == raisonneur:
+            capacites.append("thinking")
+        return httpx.Response(200, json=dict(reponse.json(), capabilities=capacites))
+
+    def conseiller(r):
+        if r.modele == simple and r.effort is not None:
+            return Reponse("", statut=400)
+        if "Étape du débat : avis" in consigne(r) and "Ta place est analyst." in consigne(r):
+            if sum(consigne(a) == consigne(r) for a in double.appels) == 1:
+                return VIDE_LENGTH
+        return repondre(r)
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", avec_capacites)
+    double._repondre = conseiller
+    carte = client.post(URL + "/preparer", json=demande).json()
+    assert carte["appels_max"] == 11 and not double.journal
+    corps = dict(demande=demande, empreinte=carte["empreinte"], categories=[])
+    identifiant = client.post(URL, json=corps).json()["debat_id"]
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert not [e for e in fil if e["type"] == "erreur"]
+    assert fil[-2]["synthese_disponible"]
+    assert sum(e["type"] == "parole" and e["tour"] == "table" for e in fil) == 5
+    assert len(double.appels) == 11 == sum(e["type"] == "cout" for e in fil)
+    assert {r.hote for r in double.journal} == {"127.0.0.1"}
+    assert lectures == [{"model": nom} for nom in dict.fromkeys(choix.values())]
+    assert all(r.effort is None for r in double.appels if r.modele == simple)
+    assert all(r.effort in ("medium", "low") for r in double.appels if r.modele == raisonneur)
+    essais = [
+        r
+        for r in double.appels
+        if "Étape du débat : avis" in consigne(r) and "Ta place est analyst." in consigne(r)
+    ]
+    assert [r.modele for r in essais] == [modele, modele]
+    assert [r.effort for r in essais] == ([None, None] if modele == simple else ["medium", "low"])
+    web.assert_not_awaited()
+
+
+def test_arret_pendant_la_lecture_de_la_fiche_locale(client, banc, monkeypatch):
+    import asyncio
+    import threading
+
+    import httpx
+
+    double, web, _ = banc
+    lecture = threading.Event()
+    recevoir = httpx.MockTransport.handle_async_request
+
+    async def attendre_fiche(self, requete):
+        reponse = await recevoir(self, requete)
+        if requete.url.path == "/api/show":
+            lecture.set()
+            await asyncio.Future()
+        return reponse
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", attendre_fiche)
+    identifiant, _ = lancer(client, LOCAL)
+    url = f"{URL}/{identifiant}"
+    try:
+        assert lecture.wait(5)
+    finally:
+        arret = client.post(url + "/arret")
+    assert arret.status_code == 200
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "arret"
+    assert not double.appels and not any(e["type"] == "cout" for e in fil)
+    assert [r.chemin for r in double.journal] == ["/api/show"]
+    web.assert_not_awaited()

@@ -7,7 +7,9 @@ from math import fsum
 from time import monotonic
 from typing import Any
 
-from app.services import board, consentements, token_tracker
+import httpx
+from app.services import board, consentements, http_client, token_tracker
+from app.services.memory_card_context import destination_cloud
 from app.services.providers.base import normalize_finish_reason
 
 from .carte import Table, service
@@ -39,6 +41,7 @@ class Appels:
         self.board = board.BoardService()
         self.fin = monotonic() + float(table.limites.duree_s)
         self.semaphores: dict[str, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(2))
+        self._sans_raisonnement: dict[tuple[str, str], bool] = {}
         self.nombre = 0
         self.prevus = 0
         self.montants: dict[str, list[float]] = defaultdict(list)
@@ -71,6 +74,40 @@ class Appels:
     def libres(self) -> int:
         """Envois disponibles en plus des prises de parole prévues et de la synthèse."""
         return max(0, self.maximum - self.nombre - self.prevus - 1)
+
+    async def _adapter_effort_local(self, modele: Any) -> None:
+        """Consulter la fiche Ollama avant la première génération de ce modèle."""
+        config = modele.config
+        if not config.effort_resolu or destination_cloud(config) is not None:
+            return
+        adresse = (config.base_url or "http://localhost:11434").rstrip("/")
+        cle = (adresse, config.model)
+        if cle not in self._sans_raisonnement:
+            # /api/show ne reçoit que le modèle. Aucun échange ni essai
+            # de génération supplémentaire, même si plusieurs places le partagent.
+            self._sans_raisonnement[cle] = False
+            try:
+                client = await http_client.get_http_client()
+                fiche = await client.post(
+                    adresse + "/api/show",
+                    json={"model": config.model},
+                    timeout=3,
+                    follow_redirects=False,
+                )
+                fiche.raise_for_status()
+                donnees = fiche.json()
+            except (httpx.HTTPError, ValueError):
+                # Sans fiche exploitable, garder la résolution du catalogue.
+                return
+            capacites = donnees.get("capabilities") if isinstance(donnees, dict) else None
+            self._sans_raisonnement[cle] = (
+                isinstance(capacites, list)
+                and "completion" in capacites
+                and "thinking" not in capacites
+            )
+        if self._sans_raisonnement[cle]:
+            # Ce service est propre à une place du débat, y compris en effort bas.
+            config.effort_resolu = None
 
     async def _compter(self, agent: str, tour: str, mesure: dict[str, Any]) -> None:
         montant = mesure.get("cost_eur")
@@ -173,13 +210,18 @@ class Appels:
         usage: dict[str, int] = {}
         motif: dict[str, str] = {}
         texte = ""
-        self.verifier()
-        board.verifier_plafonds_board(modele, entree, message=self.table.demande.question)
-        if not self.table.local:
-            consentements.exiger_accord("llm", "board-debat", debat_id=self.fil.id)
-        self.nombre += 1
+        parti = False
         try:
             async with asyncio.timeout(echeance - monotonic()):
+                # La fiche prend sur le délai de la réplique. Un arrêt pendant
+                # sa lecture ne doit compter ni appel de modèle ni jetons.
+                await self._adapter_effort_local(modele)
+                self.verifier()
+                board.verifier_plafonds_board(modele, entree, message=self.table.demande.question)
+                if not self.table.local:
+                    consentements.exiger_accord("llm", "board-debat", debat_id=self.fil.id)
+                self.nombre += 1
+                parti = True
                 async for morceau in modele.stream_response(
                     contexte,
                     raise_on_error=True,
@@ -190,7 +232,8 @@ class Appels:
                     texte += morceau
         finally:
             # Une réponse vide peut avoir épuisé tout son budget de sortie.
-            mesure = self.board.compter_appel(modele, entree, texte, usage)
-            await self._compter(agent, tour, mesure)
+            if parti:
+                mesure = self.board.compter_appel(modele, entree, texte, usage)
+                await self._compter(agent, tour, mesure)
         self.verifier()
         return texte, normalize_finish_reason(motif.get("stop_reason", "")), mesure
