@@ -56,6 +56,8 @@ export interface CoutAvis {
   /** Montant en dollars. Une décision de 0.91 ne portait pas de drapeau. */
   cost_eur?: number | null;
   tarif_connu?: boolean | null;
+  /** La synthèse a tourné sur ce poste, même si les avis viennent du Cloud. */
+  local?: boolean | null;
 }
 
 export interface BoardDeliberationChunk extends CoutAvis {

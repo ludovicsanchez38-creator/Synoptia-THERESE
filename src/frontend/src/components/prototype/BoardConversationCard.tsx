@@ -517,7 +517,7 @@ function AvisRepliable({ contenu }: { contenu: string }) {
 }
 
 function coutAvis(usage: CoutAvis, mode?: string): string {
-  if (usage.tarif_connu != null && mode === 'sovereign') return 'local, sans coût';
+  if (usage.tarif_connu != null && (mode === 'sovereign' || usage.local === true)) return 'local, sans coût';
   if (usage.tarif_connu === false) return 'tarif inconnu';
   return typeof usage.cost_eur === 'number' ? formaterCout(usage.cost_eur, 4) : '';
 }

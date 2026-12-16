@@ -60,3 +60,17 @@ it('conserve le tarif inconnu des avis et de la synthèse dans le flux', async (
   expect(result.current.run.advisors.analyst).toMatchObject({ tarif_connu: false, cost_eur: null });
   expect(result.current.run.synthesisUsage).toMatchObject({ tarif_connu: false, cost_eur: null });
 });
+
+it('conserve la provenance de la synthèse locale après les avis Cloud', async () => {
+  vi.mocked(window.localStorage.getItem).mockReturnValue(JSON.stringify({
+    version: '2', grants: { 'llm:board': { purpose: 'llm', provider: 'board', timestamp: '2026-12-16T10:00:00Z' } },
+  }));
+  const provenance = { provider: 'ollama', model: 'qwen2.5:3b', local: true, cost_eur: 0, tarif_connu: true };
+  vi.mocked(streamDeliberation).mockImplementation(() => trames([
+    { type: 'synthesis_chunk', content: '{"recommendation":"Tester"}', ...provenance },
+    { type: 'done', content: 'decision-1' },
+  ]));
+  const { result } = renderHook(() => usePrototypeBoardData(false));
+  await act(async () => result.current.startDeliberation({ question: 'Ouvrir un second atelier ?', mode: 'cloud' }));
+  expect(result.current.run.synthesisUsage).toMatchObject(provenance);
+});

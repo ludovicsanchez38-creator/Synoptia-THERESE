@@ -269,3 +269,40 @@ it('dit le tarif inconnu des deux appels dès le retour du flux', () => {
   expect(screen.getAllByText(/tarif inconnu/)).toHaveLength(2);
   expect(screen.queryByText(/0\.00/)).toBeNull();
 });
+
+const syntheseLocale = { provider: 'ollama', model: 'qwen2.5:3b', local: true, cost_eur: 0, tarif_connu: true };
+const avisCloud = { ...decision.opinions[0], provider: 'service', model: 'exemple', cost_eur: 0.1234, tarif_connu: true };
+
+it('distingue la synthèse locale des avis Cloud dès la fin du flux', () => {
+  const run: BoardRunState = {
+    ...idleRun, status: 'complete', mode: 'cloud', synthesis,
+    advisors: { analyst: { ...avisCloud, isRunning: false, isComplete: true } },
+    synthesisUsage: syntheseLocale,
+  };
+  render(<BoardWorkspaceCanvas resource={{ status: 'ready', data: workspace, error: null }}
+    decisionResource={null} run={run} target="current" onRetry={vi.fn()} onRetryDecision={vi.fn()}
+    onStart={vi.fn()} onCancel={vi.fn()} onReset={vi.fn()} />);
+  expect(screen.getByText('Synthèse · local, sans coût')).toBeVisible();
+  expect(screen.getByText(/0\.1234 \$/)).toBeVisible();
+  expect(screen.queryByText(/0\.0000 \$/)).toBeNull();
+});
+
+it('relit une synthèse Ollama en Cloud sans supposer que le serveur était local', () => {
+  const contenu = (usage: BoardDecisionDetail['synthesis_usage']) => (
+    <BoardWorkspaceCanvas resource={{ status: 'ready', data: workspace, error: null }}
+      decisionResource={{ status: 'ready', error: null, data: {
+        ...decision, mode: 'cloud', opinions: [avisCloud], synthesis_usage: usage,
+      } }}
+      run={idleRun} target={decision.id} onRetry={vi.fn()} onRetryDecision={vi.fn()}
+      onStart={vi.fn()} onCancel={vi.fn()} onReset={vi.fn()} />
+  );
+  const { rerender } = render(contenu({ ...syntheseLocale, local: false, cost_eur: null, tarif_connu: false }));
+  expect(screen.getByText(/Synthèse.*tarif inconnu/)).toBeVisible();
+  expect(screen.queryByText(/local, sans coût/)).toBeNull();
+  rerender(contenu({ provider: 'ollama', model: 'ancien', cost_eur: 0 }));
+  expect(screen.getByText(/ancien.*0\.0000 \$/)).toBeVisible();
+  rerender(contenu(syntheseLocale));
+  expect(screen.getByText(/Synthèse.*qwen2.5:3b.*local, sans coût/)).toBeVisible();
+  expect(screen.getByText(/0\.1234 \$/)).toBeVisible();
+  expect(screen.queryByText(/0\.0000 \$/)).toBeNull();
+});

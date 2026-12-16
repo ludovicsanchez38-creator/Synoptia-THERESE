@@ -56,7 +56,7 @@ export interface BoardRunState {
   webSearchMessage?: string | null;
   advisors: Record<string, PrototypeAdvisorState>;
   synthesis: BoardSynthesis | null;
-  synthesisUsage?: CoutAvis;
+  synthesisUsage?: BoardDecisionDetail['synthesis_usage'];
   decisionId: string | null;
   error: string | null;
 }
@@ -306,7 +306,12 @@ export function usePrototypeBoardData(enabled = true) {
           try {
             const synthesis = JSON.parse(chunk.content) as BoardSynthesis;
             setRun((current) => ({
-              ...current, synthesis, synthesisUsage: { cost_eur: chunk.cost_eur, tarif_connu: chunk.tarif_connu },
+              ...current,
+              synthesis,
+              synthesisUsage: {
+                provider: chunk.provider, model: chunk.model ?? undefined, local: chunk.local,
+                cost_eur: chunk.cost_eur, tarif_connu: chunk.tarif_connu,
+              },
             }));
           } catch {
             setRun((current) => ({ ...current, status: 'error', error: 'La synthèse reçue est illisible.' }));
