@@ -142,11 +142,24 @@ _FICHE_INKLING_SYNTHETIC = FicheModele(
     context_window=1_024_000,
     limite_sortie_fournisseur=_SORTIE_SYNTHETIC,
 )
-_LIBELLES_ALIAS_SYNTHETIC = {
+
+# Relevé de /openai/v1/models du 16/12/2026. Les niveaux d'effort des
+# deux modèles ne sont pas documentés dans ce relevé.
+_FLASH_1214_SYNTHETIC = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214"
+_ERGO_SYNTHETIC = "hf:Amazon-FMR/Ergo"
+_FICHE_SYNTHETIC_524K = FicheModele(
+    max_tokens_recommande=_sortie_recommandee_synthetic(524_288),
+    context_window=524_288,
+    limite_sortie_fournisseur=_SORTIE_SYNTHETIC,
+)
+_LIBELLES_SYNTHETIC = {
     "syn:large:text": "Grand modèle texte (Synthetic)",
     "syn:small:text": "Petit modèle texte (Synthetic)",
     "syn:large:vision": "Grand modèle vision (Synthetic)",
     "syn:small:vision": "Petit modèle vision (Synthetic)",
+    # Le formatage courant enlève les dates et confond les deux versions.
+    "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017": "DeepSeek V4.1 Flash (1017)",
+    _FLASH_1214_SYNTHETIC: "DeepSeek V4.1 Flash (1214)",
 }
 
 CATALOGUE: dict[str, FicheFournisseur] = {
@@ -466,6 +479,8 @@ CATALOGUE: dict[str, FicheFournisseur] = {
             "syn:small:vision",
             "hf:moonshotai/Kimi-K3.1-Pro",
             "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            _FLASH_1214_SYNTHETIC,
+            _ERGO_SYNTHETIC,
             "hf:zai-org/GLM-5.3",
             "hf:zai-org/GLM-5.3-Flash",
             "hf:Qwen/Qwen3.8-27B",
@@ -484,6 +499,8 @@ CATALOGUE: dict[str, FicheFournisseur] = {
             },
             _INKLING_SYNTHETIC: _FICHE_INKLING_SYNTHETIC,
             "syn:small:vision": _FICHE_INKLING_SYNTHETIC,
+            _FLASH_1214_SYNTHETIC: _FICHE_SYNTHETIC_524K,
+            _ERGO_SYNTHETIC: _FICHE_SYNTHETIC_524K,
         },
     ),
     "perplexity": FicheFournisseur(
@@ -630,8 +647,8 @@ def fenetre_de_contexte(provider: str, model: str | None) -> int:
 
 def libelle_modele(modele: str) -> str:
     """Nom lisible dérivé de l'identifiant, partagé par les trois sélecteurs."""
-    if modele in _LIBELLES_ALIAS_SYNTHETIC:
-        return _LIBELLES_ALIAS_SYNTHETIC[modele]
+    if modele in _LIBELLES_SYNTHETIC:
+        return _LIBELLES_SYNTHETIC[modele]
     if modele.startswith("hf:"):
         # Un préfixe Synthetic transporte le fournisseur, pas le nom affiché.
         return libelle_modele(modele.removeprefix("hf:").split("/", 1)[-1])

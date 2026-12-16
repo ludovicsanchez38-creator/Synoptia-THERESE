@@ -54,7 +54,12 @@ describe('LLMTab - P-085, les fournisseurs secondaires derrière « Autres »', 
     expect(screen.getByRole('button', { name: /^Qwen/ })).toBeInTheDocument();
   });
 
-  it('sélectionne un modèle Synthetic en conservant son identifiant API', async () => {
+  it.each([
+    ['Kimi K3.1 Pro', 'hf:moonshotai/Kimi-K3.1-Pro'],
+    ['DeepSeek V4.1 Flash (1017)', 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1017'],
+    ['DeepSeek V4.1 Flash (1214)', 'hf:deepseek-ai/DeepSeek-V4.1-Flash-1214'],
+    ['Ergo', 'hf:Amazon-FMR/Ergo'],
+  ])('sélectionne %s chez Synthetic en conservant son identifiant API', async (nom, id) => {
     const onSelectModel = vi.fn();
     rendre({
       selectedProvider: 'synthetic', selectedModel: 'syn:large:text',
@@ -62,10 +67,10 @@ describe('LLMTab - P-085, les fournisseurs secondaires derrière « Autres »', 
     });
     const selecteur = await screen.findByRole('combobox', { name: 'Modèle' });
     expect(selecteur).toHaveValue('syn:large:text');
-    const modele = screen.getByRole('option', { name: 'Kimi K3.1 Pro' });
-    expect(modele).toHaveValue('hf:moonshotai/Kimi-K3.1-Pro');
-    fireEvent.change(selecteur, { target: { value: 'hf:moonshotai/Kimi-K3.1-Pro' } });
-    expect(onSelectModel).toHaveBeenCalledExactlyOnceWith('hf:moonshotai/Kimi-K3.1-Pro');
+    const modele = screen.getByRole('option', { name: nom });
+    expect(modele).toHaveValue(id);
+    fireEvent.change(selecteur, { target: { value: id } });
+    expect(onSelectModel).toHaveBeenCalledExactlyOnceWith(id);
     expect(screen.getByRole('link', { name: 'Politique de confidentialité de Synthetic' }))
       .toHaveAttribute('href', 'https://synthetic.new/policies/privacy');
   });
