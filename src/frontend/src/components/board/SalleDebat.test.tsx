@@ -117,6 +117,43 @@ describe('Salle du débat', () => {
     expect(bouton('Avocat du diable')).not.toHaveAttribute('aria-controls');
   });
 
+  it('ne retire pas le motif entre l’appui sur la commande suivante et son relâchement', () => {
+    const raison = 'Le coût du samedi reste à préciser.';
+    const salle = (main: boolean) => (
+      <>
+        <SalleDebat
+          places={places.map(p => main && p.id === 'analyst' ? { ...p, etat: 'main', raison } : p)}
+          onOuvrirFiche={vi.fn()}
+        />
+        <button type="button">Fermer la fiche</button>
+      </>
+    );
+    const { rerender } = render(salle(true));
+    const analyste = bouton('Analyste');
+    const fermer = bouton('Fermer la fiche');
+    act(() => analyste.focus());
+    fireEvent.pointerDown(fermer);
+    act(() => fermer.focus());
+    expect(fermer).toHaveFocus();
+    expect(screen.getByText(raison)).toBeVisible();
+    rerender(salle(false));
+    expect(analyste).toHaveAccessibleName(/À table/);
+    expect(screen.getByText(raison)).toBeVisible();
+    fireEvent.pointerUp(fermer);
+    fireEvent.click(fermer);
+    expect(screen.queryByText(raison)).toBeNull();
+
+    rerender(salle(true));
+    act(() => analyste.focus());
+    fireEvent.pointerDown(fermer);
+    act(() => fermer.focus());
+    fireEvent.pointerCancel(fermer);
+    expect(screen.queryByText(raison)).toBeNull();
+    act(() => analyste.focus());
+    act(() => fermer.focus());
+    expect(screen.queryByText(raison)).toBeNull();
+  });
+
   it('montre aussi la parole du dirigeant pendant son intervention', () => {
     const ouvrir = vi.fn();
     const { rerender } = render(<SalleDebat places={places} onOuvrirFiche={ouvrir} vousParlez />);
