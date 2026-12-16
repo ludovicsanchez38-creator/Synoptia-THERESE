@@ -25,6 +25,9 @@ class EnCours:
 
     def arreter(self) -> None:
         if not self.arrete and self.production is not None and not self.production.done():
+            # Une erreur de fermeture du transport peut masquer CancelledError.
+            # Interdire tout nouvel envoi même dans ce cas, pour toute la table.
+            self.debat.appels.annulation_demandee = True
             self.production.cancel()
         self.arrete = True
         self.debat.fil.fermer_parole()

@@ -60,7 +60,7 @@ class Appels:
         self.montants: dict[str, list[float]] = defaultdict(list)
         self.maximum = int(table.ouverture["appels_max"])
         self.arret: str | None = None
-        self.annulation_differee = False
+        self.annulation_demandee = False
         self.detail: dict[str, dict[str, Any]] = {
             p["id"]: dict(
                 cout_usd=0.0 if p["tarif_connu"] else None,
@@ -76,7 +76,7 @@ class Appels:
         return self.fin - monotonic()
 
     def verifier(self) -> None:
-        if self.annulation_differee:
+        if self.annulation_demandee:
             raise asyncio.CancelledError
         if self.arret:
             raise Plafond(self.arret)
@@ -291,6 +291,10 @@ class Appels:
                     enable_grounding=False,
                 ):
                     texte += morceau
+                # Un transport qui se ferme sans propager l’annulation
+                # peut avoir livré un fragment. Seul le coût est alors acquis.
+                if self.annulation_demandee:
+                    raise asyncio.CancelledError
                 termine = True
         finally:
             # Une réponse vide peut avoir épuisé tout son budget de sortie.
@@ -305,7 +309,7 @@ class Appels:
                     # contrôle, avant toute reprise ou tout nouvel envoi.
                     if not termine:
                         raise
-                    self.annulation_differee = True
+                    self.annulation_demandee = True
                 finally:
                     self.en_releve.discard(agent)
         return texte, normalize_finish_reason(motif.get("stop_reason", "")), mesure

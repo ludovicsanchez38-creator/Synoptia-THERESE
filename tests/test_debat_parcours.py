@@ -2037,3 +2037,82 @@ def test_intervention_pendant_le_dernier_releve_du_plafond(client, banc, monkeyp
     web.assert_not_awaited()
     assert refus.status_code == 409
     assert not any(e["type"] == "intervention" for e in fil)
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+@pytest.mark.parametrize("etape", ["ouverture", "réponse", "synthèse"])
+def test_arret_meme_si_la_fermeture_du_flux_echoue(client, banc, monkeypatch, demande, etape):
+    import asyncio
+    import threading
+
+    import httpx
+
+    from tests.doubles_board import SILENCE
+
+    double, web, _ = banc
+    attente = threading.Event()
+    envoyer = httpx.AsyncClient.send
+
+    def reponse(requete):
+        if not attente.is_set() and f"Étape du débat : {etape}." in consigne(requete):
+            attente.set()
+            return SILENCE
+        return repondre(requete)
+
+    async def fermer_en_erreur(self, *args, **options):
+        try:
+            return await envoyer(self, *args, **options)
+        except asyncio.CancelledError as exc:
+            # La fermeture du transport échoue pendant l’annulation de la lecture.
+            raise httpx.CloseError("Échec de fermeture du flux") from exc
+
+    double._repondre = reponse
+    monkeypatch.setattr(httpx.AsyncClient, "send", fermer_en_erreur)
+    identifiant, _ = lancer(client, demande)
+    url = f"{URL}/{identifiant}"
+    assert attente.wait(5)
+    nombre = len(double.appels)
+    assert client.post(url + "/arret").status_code == 200
+    fil = flux(client, identifiant)
+    assert len(double.appels) == nombre
+    assert sum(e["type"] == "cout" for e in fil) == nombre
+    assert fil[-1]["raison"] == "arret"
+    assert fil[-2]["texte"] == "Le débat est arrêté."
+    assert not any(e["type"] == "erreur" or "synthese" in e for e in fil)
+    if etape == "ouverture":
+        web.assert_not_awaited()
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    assert client.get(url + "/markdown").text.endswith("## Débat arrêté\n")
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+def test_arret_quand_le_flux_se_termine_sur_un_fragment(client, banc, monkeypatch, demande):
+    import asyncio
+    import threading
+
+    double, web, _ = banc
+    attente = threading.Event()
+    lire = llm.LLMService.stream_response
+
+    async def interrompre(self, contexte, **options):
+        async for morceau in lire(self, contexte, **options):
+            yield morceau
+            if not attente.is_set():
+                attente.set()
+                try:
+                    await asyncio.wait_for(asyncio.Future(), 5)
+                except asyncio.CancelledError:
+                    # Le transport termine l’itération sans propager l’annulation.
+                    return
+
+    monkeypatch.setattr(llm.LLMService, "stream_response", interrompre)
+    identifiant, _ = lancer(client, demande)
+    url = f"{URL}/{identifiant}"
+    assert attente.wait(5)
+    assert client.post(url + "/arret").status_code == 200
+    fil = flux(client, identifiant)
+    assert len(double.appels) == sum(e["type"] == "cout" for e in fil) == 1
+    assert [e["texte"] for e in fil if "texte" in e] == ["Le débat est arrêté."]
+    assert fil[-1]["raison"] == "arret"
+    assert AVIS.texte not in client.get(url + "/markdown").text
+    web.assert_not_awaited()
