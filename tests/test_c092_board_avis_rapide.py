@@ -347,3 +347,65 @@ async def test_local_pendant_la_panne_puis_reprise_sans_perte_ni_double_compte(
             assert cumul["cost_eur"] == pytest.approx(0.01)
             assert cumul["input_tokens"] == 5_000 + AVIS.entree + SYNTHESE.entree
             assert cumul["output_tokens"] == AVIS.sortie + SYNTHESE.sortie
+
+
+@pytest.mark.parametrize("etape", ["avis", "synthese"])
+@pytest.mark.parametrize("service", ["cloud", "hors_grille", "local"])
+async def test_coupure_apres_les_premiers_mots_comptee_sans_decision_partielle(
+    client, preparer, traceur, monkeypatch, etape, service,
+):
+    """Le dernier bloc avec les jetons manque. Garder au moins le texte reçu pour l’estimation."""
+    import httpx
+    from app.services.circuit_breaker import CircuitBreakerManager
+
+    # Les pannes de deux scénarios distincts ne doivent pas ouvrir le circuit du suivant.
+    monkeypatch.setattr(CircuitBreakerManager, "_instance", None)
+    local = service == "local"
+    modele = HORS_GRILLE if service == "hors_grille" else MODELE
+    double = await preparer(AVIS, SYNTHESE, local=local, synthese=modele)
+    numero = 1 if etape == "avis" else 2
+    lire = httpx.Response.aiter_lines
+    coupure = []
+
+    async def interrompre(reponse):
+        async for ligne in lire(reponse):
+            yield ligne
+            if len(double.appels) == numero and ligne:
+                coupure.append(numero)
+                raise httpx.ReadError("Flux interrompu après le premier morceau")
+
+    monkeypatch.setattr(httpx.Response, "aiter_lines", interrompre)
+    options = {"mode": "sovereign"} if local else {"modeles": {"analyst": modele}}
+    fil = await _lancer(client, **options)
+    assert coupure == [numero] and len(double.appels) == numero
+    assert fil[-1]["type"] == "error"
+    if etape == "avis":
+        assert any(e.get("content") == AVIS.texte for e in fil if e["type"] == "advisor_chunk")
+    assert (await client.get("/api/board/decisions")).json() == []
+    historique = traceur.get_usage_history(conversation_id="board")
+    assert len(historique) == numero
+    dernier = historique[0]
+    assert dernier["input_tokens"] > 0
+    assert dernier["output_tokens"] == len((AVIS if etape == "avis" else SYNTHESE).texte.split()) * 2
+    assert dernier["tarif_connu"] is (service != "hors_grille")
+    if service == "cloud":
+        assert dernier["cost_eur"] > 0
+    else:
+        assert dernier["cost_eur"] == (0 if local else None)
+    for cumul in (traceur.get_daily_usage(), traceur.get_monthly_usage()):
+        assert cumul["cost_eur"] == pytest.approx(sum(h["cost_eur"] or 0 for h in historique))
+        assert cumul["total_tokens"] == sum(h["input_tokens"] + h["output_tokens"] for h in historique)
+
+
+async def test_refus_sans_texte_ni_jetons_ne_cree_pas_de_depense(client, preparer, traceur, monkeypatch):
+    from app.services.circuit_breaker import CircuitBreakerManager
+
+    from tests.doubles_board import PANNE
+
+    monkeypatch.setattr(CircuitBreakerManager, "_instance", None)
+    double = await preparer(PANNE)
+    fil = await _lancer(client)
+    assert len(double.appels) == 1
+    assert fil[-1]["type"] == "error" and "La délibération est incomplète" in fil[-1]["content"]
+    assert not traceur.get_usage_history(conversation_id="board")
+    assert traceur.get_daily_usage()["cost_eur"] == traceur.get_monthly_usage()["cost_eur"] == 0
