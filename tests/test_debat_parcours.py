@@ -941,3 +941,43 @@ def test_arret_avant_le_prochain_envoi_meme_si_le_suivi_attend(client, banc, mon
     assert len(double.appels) == 6
     assert sum(e["type"] == "cout" for e in fil) == 6
     assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+
+
+@pytest.mark.parametrize(("etape", "avant"), [("ouverture", 0), ("synthèse", 24)])
+def test_plafond_du_debat_atteint_sur_un_appel_en_panne(
+    client, banc, monkeypatch, etape, avant
+):
+    from dataclasses import replace
+
+    double, web, _ = banc
+    # Le relevé du double est déjà arrivé quand le flux se coupe.
+    plafond = (avant + 1) * 0.01
+    limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": plafond})
+    monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    double._repondre = lambda r: replace(repondre(r), entree=1000, sortie=800)
+    repondre_en_flux = llm.LLMService.stream_response
+
+    async def coupure(self, contexte, **options):
+        async for morceau in repondre_en_flux(self, contexte, **options):
+            yield morceau
+        if f"Étape du débat : {etape}" in contexte.system_prompt:
+            if etape == "ouverture":
+                raise OSError
+            raise TimeoutError
+
+    monkeypatch.setattr(llm.LLMService, "stream_response", coupure)
+    demande = dict(
+        question=QUESTION,
+        fournisseurs=dict.fromkeys(ROLES, "openai"),
+        modeles=dict.fromkeys(ROLES, "gpt-6-sol"),
+    )
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert len(double.appels) == len(couts) == avant + 1
+    assert couts[-1]["total_usd"] == plafond
+    if etape == "ouverture":
+        web.assert_not_awaited()
+    assert fil[-1]["raison"] == "plafond"
+    assert "dépense du débat" in fil[-2]["texte"]
+    assert client.get("/api/board/decisions").json()[0]["recommendation"] == fil[-2]["texte"]
