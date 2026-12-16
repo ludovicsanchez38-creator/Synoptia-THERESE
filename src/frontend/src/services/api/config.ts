@@ -243,7 +243,7 @@ export async function setWorkingDirectory(path: string): Promise<WorkingDirector
 }
 
 // LLM Configuration
-export type LLMProvider = 'anthropic' | 'openai' | 'gemini' | 'mistral' | 'grok' | 'openrouter' | 'perplexity' | 'deepseek' | 'infomaniak' | 'ollama'
+export type LLMProvider = 'chatgpt' | 'anthropic' | 'openai' | 'gemini' | 'mistral' | 'grok' | 'openrouter' | 'perplexity' | 'deepseek' | 'infomaniak' | 'ollama'
   // Ajoutés le 24/08/2026 : compatibles OpenAI, ils héritent de la boucle d'outils.
   | 'glm'
   | 'kimi'
@@ -254,6 +254,7 @@ export type LLMProvider = 'anthropic' | 'openai' | 'gemini' | 'mistral' | 'grok'
 export interface LLMConfig {
   /** Destination effective, classée par la garde du moteur. null = local. */
   consent_provider?: string | null;
+  compte_chatgpt?: string | null;
   consent_label?: string | null;
   provider: LLMProvider;
   model: string;
@@ -305,13 +306,15 @@ export async function setLLMConfig(
   provider: LLMProvider,
   model: string,
   effort?: LLMEffort,
-  baseUrl?: string
+  baseUrl?: string,
+  compteChatGPT?: string,
 ): Promise<LLMConfig> {
   // effort omis = conserver le reglage existant cote backend ; meme contrat
   // pour base_url (dette 0.43.4 : adresse d'espace de travail Qwen). Chaine
   // vide = effacer l'adresse enregistree.
   const corps: Record<string, string> = { provider, model };
   if (effort) corps.effort = effort;
+  if (compteChatGPT) corps.compte_chatgpt = compteChatGPT;
   if (baseUrl !== undefined) corps.base_url = baseUrl;
   return request<LLMConfig>('/api/config/llm', {
     method: 'POST',

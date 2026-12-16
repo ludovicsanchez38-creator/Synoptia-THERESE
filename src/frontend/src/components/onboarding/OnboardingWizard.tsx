@@ -37,6 +37,7 @@ const STEPS = [
 export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) {
   const [currentStep, setCurrentStep] = useState(0);
   const [direction, setDirection] = useState(1); // 1 = forward, -1 = backward
+  const [destinationCompte, setDestinationCompte] = useState<string>();
   const [configuredProvider, setConfiguredProvider] = useState<LLMProvider | null>(null);
   // B-199 : « Configurer plus tard » est un choix distinct de « rien encore ».
   const [profilConfigure, setProfilConfigure] = useState(false);
@@ -116,7 +117,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
     goNext();
   }
 
-  async function completeLlmStep(provider: LLMProvider | null) {
+  async function completeLlmStep(provider: LLMProvider | null, destination?: string) {
     if (achevementIaEnCoursRef.current) return;
     achevementIaEnCoursRef.current = true;
     try {
@@ -134,6 +135,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
       }
       setServiceIaConserve(conserve);
       setConfiguredProvider(provider);
+      setDestinationCompte(destination);
       setLlmSkipped(provider === null);
       goNext();
     } finally {
@@ -322,7 +324,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
                   {currentStep === 0 && <div className="h-full" data-testid="onboarding-step-0"><WelcomeStep onNext={goNext} /></div>}
                   {currentStep === 1 && <div className="h-full" data-testid="onboarding-step-1"><ProfileStep onNext={terminerProfil} onBack={goBack} /></div>}
                   {currentStep === 2 && <div className="h-full" data-testid="onboarding-step-2"><LLMStep onNext={completeLlmStep} onBack={goBack} choixPrecedent={configuredProvider} /></div>}
-                  {currentStep === 3 && <div className="h-full" data-testid="onboarding-step-3"><SecurityStep provider={configuredProvider} onNext={goNext} onBack={goBack} /></div>}
+                  {currentStep === 3 && <div className="h-full" data-testid="onboarding-step-3"><SecurityStep provider={configuredProvider} destinationCompte={destinationCompte} onNext={goNext} onBack={goBack} /></div>}
                   {currentStep === 4 && <div className="h-full" data-testid="onboarding-step-4"><CompleteStep onComplete={handleComplete} onBack={goBack} llmSkipped={llmSkipped} serviceIaConserve={serviceIaConserve} /></div>}
                 </motion.div>
               </AnimatePresence>
