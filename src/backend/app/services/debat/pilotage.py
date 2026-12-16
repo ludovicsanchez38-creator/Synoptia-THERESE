@@ -54,10 +54,10 @@ class EnCours:
                     consentements.clore_accord_debat(self.debat.fil.id)
                 await self.debat.fil.ajouter("fin", raison=raison)
             finally:
-                try:
-                    await self.suivi.terminer(etat)
-                finally:
-                    liberer(self.debat.fil.id)
+                # Dès que la fin est visible, un nouveau clic doit pouvoir aboutir.
+                # La mise à jour du suivi ne fait plus appel aux modèles.
+                liberer(self.debat.fil.id)
+                await self.suivi.terminer(etat)
 
 
 # Le moteur local n’a qu’une boucle. Réservation sans await avant toute
