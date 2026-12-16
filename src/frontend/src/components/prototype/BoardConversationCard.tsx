@@ -201,7 +201,7 @@ export function BoardHistoryCard({
   /** La colonne et l'écran Décision peuvent montrer chacun leur liste. */
   idTitre?: string;
 }) {
-  const decisions = resource.status === 'ready' ? resource.data.decisions.slice(0, 5) : [];
+  const decisions = resource.status === 'ready' ? resource.data.decisions : [];
   const hasCurrentRun = run.status !== 'idle';
 
   return (

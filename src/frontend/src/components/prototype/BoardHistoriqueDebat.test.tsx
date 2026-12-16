@@ -68,3 +68,19 @@ it('ne conclut pas au dépassement du plafond dans le détail d’un refus de co
   expect(screen.getByRole('status')).toHaveTextContent('Débat arrêté par le contrôle des plafonds');
   expect(screen.queryByText(/Plafond atteint/)).toBeNull();
 });
+
+it('permet de rouvrir le débat arrêté même après cinq décisions plus récentes', () => {
+  const decisions = [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      ...decision, debat: false, id: 'avis-' + i, question: 'Avis rapide ' + i,
+    })),
+    { ...decision, raison: 'arret' as const },
+  ];
+  const relire = vi.fn();
+  render(<BoardHistoryCard resource={{ status: 'ready', data: { advisors: [], decisions }, error: null }}
+    run={run} onRetry={vi.fn()} onOpenDecision={relire} onNewBoard={vi.fn()} onOpenCurrent={vi.fn()} sansActions />);
+  expect(screen.getByText('6 décisions enregistrées')).toBeVisible();
+  expect(screen.getAllByRole('button')).toHaveLength(6);
+  fireEvent.click(screen.getByRole('button', { name: /Débat arrêté/ }));
+  expect(relire).toHaveBeenCalledWith(decision.id);
+});
