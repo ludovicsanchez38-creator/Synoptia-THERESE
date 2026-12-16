@@ -277,3 +277,54 @@ def sans_paragraphe_redit(texte: str) -> str:
         if forme:
             precedent = forme
     return "".join(gardes)
+
+
+_FIN_DE_PARAGRAPHE = re.compile(r"\n[ \t]*\n\s*")
+
+
+class FiltreRediteDeJonction:
+    """0.92 (défauts du 14/12, point 5) : la redite au retour d'un outil, en flux.
+
+    Le modèle écrit un paragraphe, appelle un outil, puis rouvre sa suite par
+    le même paragraphe (« Ta validation est bien notée… » deux fois, à
+    l'identique). Le filet `sans_paragraphe_redit` ne couvrait que la reprise
+    après recherche, rédigée d'un bloc ; dans le flux du chat, le texte part à
+    l'écran au fil de l'eau.
+
+    Le filtre reçoit le texte déjà montré avant l'outil et retient le début de
+    la suite tant qu'il peut encore être son dernier paragraphe (même forme,
+    à la typographie près). Dès qu'il s'en écarte, tout repart tel quel ; s'il
+    lui est identique, ce premier paragraphe et son saut sont retirés. Seule
+    la première redite à la jonction est visée, comme dans le filet.
+    """
+
+    def __init__(self, deja_montre: str) -> None:
+        paragraphes = [p for p in _FIN_DE_PARAGRAPHE.split(deja_montre or "") if _forme(p)]
+        self._cible = _forme(paragraphes[-1]) if paragraphes else ""
+        self._attente = ""
+        self._actif = bool(self._cible)
+
+    def pousser(self, morceau: str) -> str:
+        if not self._actif:
+            return morceau
+        self._attente += morceau
+        texte = self._attente
+        corps = texte.lstrip()
+        fin = _FIN_DE_PARAGRAPHE.search(corps)
+        if fin is not None:
+            self._actif = False
+            self._attente = ""
+            return corps[fin.end():] if _forme(corps[:fin.start()]) == self._cible else texte
+        forme = _forme(corps)
+        if forme and not self._cible.startswith(forme):
+            self._actif = False
+            self._attente = ""
+            return texte
+        return ""
+
+    def vider(self) -> str:
+        """Fin de la suite : rend ce qui était retenu, sauf une redite complète."""
+        texte = self._attente if self._actif else ""
+        self._attente = ""
+        self._actif = False
+        return "" if _forme(texte) == self._cible else texte

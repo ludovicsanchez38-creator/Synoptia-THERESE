@@ -97,6 +97,7 @@ from app.services.memory_tools import (
 )
 from app.services.notes_du_logiciel import (
     FiltreNotesDuLogiciel,
+    FiltreRediteDeJonction,
     FiltreTexteDuClasseur,
     retirer_notes_du_logiciel,
     sans_paragraphe_redit,
@@ -6739,6 +6740,9 @@ async def _executer_outils_et_continuer(
     continued_content = ""
     texte_en_attente = ""
     filtre_notes = FiltreTexteDuClasseur() if tableur_demande else FiltreNotesDuLogiciel()
+    # 0.92 (défauts du 14/12, point 5) : le paragraphe d'avant l'outil, redit
+    # mot pour mot en tête de la suite, ne s'affiche ni ne s'enregistre deux fois.
+    filtre_redite = FiltreRediteDeJonction(assistant_content)
 
     async for event in llm_service.continue_with_tool_results(
         context,
@@ -6754,7 +6758,7 @@ async def _executer_outils_et_continuer(
         if event.type == "text" and event.content:
             # Retirer uniquement les refus déjà rendus, même coupés entre deux chunks.
             # 0.91 (lot ecran6) : et les notes internes imitées par le modèle.
-            texte_en_attente += filtre_notes.pousser(event.content)
+            texte_en_attente += filtre_redite.pousser(filtre_notes.pousser(event.content))
             for refus in refus_fiches_affiches:
                 texte_en_attente = texte_en_attente.replace(refus, "")
             retenus = max((n for refus in refus_fiches_affiches
@@ -6784,7 +6788,7 @@ async def _executer_outils_et_continuer(
                     tache = arguments_tache_apres_contact(appels_tache_liee[0].arguments)
                 yield evenement_confirmation("create_contact", contact_differe, tache=tache)
                 contact_differe = None
-            texte_en_attente += filtre_notes.vider()
+            texte_en_attente += filtre_redite.pousser(filtre_notes.vider()) + filtre_redite.vider()
             if texte_en_attente:
                 continued_content += texte_en_attente
                 data = StreamChunk(type="text", content=texte_en_attente, conversation_id=conversation_id)
