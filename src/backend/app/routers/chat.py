@@ -7776,10 +7776,11 @@ def _documents_permis_sans_carte(arguments: dict[str, Any], context: Any, llm_se
 
 def _annonce_de_carte_en_tache(accord: AccordDeTache) -> str:
     """La tâche attend une carte : ce qui est fait, et comment reprendre."""
+    fait: str = deja_fait(_executes(accord.resultats))
     return (
         "Une étape attend ton accord sur la carte ci-dessous : la tâche s’est arrêtée là, "
-        "et rien d’autre n’est parti. " + deja_fait(_executes(accord.resultats))
-        + " Après ta réponse sur la carte, écris « continue » pour que je reprenne."
+        f"et rien d’autre n’est parti. {fait} Après ta réponse sur la carte, écris « continue » "
+        "pour que je reprenne."
     )
 
 
