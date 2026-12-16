@@ -239,3 +239,71 @@ it('ne renvoie pas le texte si le moteur annonce la fin de parole avant le flux'
   fireEvent.click(envoyer);
   expect(actions.intervenir).toHaveBeenCalledOnce();
 });
+
+it('garde la fin du texte collé et bloque un envoi tronqué jusqu’à la correction', async () => {
+  const actions = direct();
+  render(<VueDebat fil={fil.slice(0, 27)} direct={actions} />);
+  const champ = screen.getByRole<HTMLTextAreaElement>('textbox');
+  const envoyer = screen.getByRole('button', { name: 'Envoyer' });
+  champ.focus();
+  fireEvent.change(champ, { target: { value: 'Devis du jour.' } });
+  champ.setSelectionRange(6, 13);
+  const accord = 'Je valide ce devis.';
+  const extrait = 'a'.repeat(1200 - 6 - accord.length) + accord + '\r\nJe corrige, je refuse ce devis';
+  const collage = fireEvent.paste(champ, { clipboardData: { getData: () => extrait } });
+  expect(collage).toBe(false); // Le collage natif couperait le refus.
+  expect(champ).toHaveValue('Devis ' + extrait.replace('\r\n', '\n') + '.');
+  expect(champ).toHaveFocus();
+  expect(champ).not.toHaveAttribute('readonly');
+  expect(champ).toHaveAccessibleDescription(/1 200 caractères/);
+  expect(screen.getByRole('alert')).toHaveTextContent('1 200 caractères');
+  expect(envoyer).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(envoyer);
+  expect(actions.intervenir).not.toHaveBeenCalled();
+  expect(screen.getByRole('log')).not.toHaveTextContent(accord);
+
+  const correction = 'Je refuse ce devis.'.padStart(1200, 'a');
+  fireEvent.change(champ, { target: { value: correction } });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(champ).not.toHaveAttribute('aria-describedby');
+  fireEvent.click(envoyer);
+  expect(actions.intervenir).toHaveBeenCalledOnce();
+  expect(actions.intervenir).toHaveBeenCalledWith(correction);
+  await waitFor(() => expect(champ).toHaveValue(''));
+});
+
+it('laisse le navigateur remplacer la sélection si le collage tient exactement dans la limite', () => {
+  render(<VueDebat fil={fil.slice(0, 27)} direct={direct()} />);
+  const champ = screen.getByRole<HTMLTextAreaElement>('textbox');
+  fireEvent.change(champ, { target: { value: 'Devis du jour.' } });
+  champ.setSelectionRange(6, 13);
+  const extrait = 'a'.repeat(1190) + '\r\nok';
+  expect(fireEvent.paste(champ, { clipboardData: { getData: () => extrait } })).toBe(true);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('ne remplace pas le brouillon par un collage après la fermeture des interventions', () => {
+  const actions = direct();
+  const { rerender } = render(<VueDebat fil={fil.slice(0, 67)} direct={actions} />);
+  const champ = screen.getByRole('textbox');
+  fireEvent.change(champ, { target: { value: 'Je refuse.' } });
+  rerender(<VueDebat fil={fil.slice(0, 69)} direct={actions} />);
+  fireEvent.paste(champ, { clipboardData: { getData: () => 'a'.repeat(1201) } });
+  expect(champ).toHaveValue('Je refuse.');
+  expect(champ).toHaveAccessibleDescription(/interventions closes/i);
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+  expect(actions.intervenir).not.toHaveBeenCalled();
+});
+
+it('compte le symbole mathématique 𝑥 comme un caractère dans les 1 200 du moteur', async () => {
+  const actions = direct();
+  render(<VueDebat fil={fil.slice(0, 27)} direct={actions} />);
+  const champ = screen.getByRole('textbox');
+  const texte = 'a'.repeat(1195) + '𝑥 = 2';
+  fireEvent.paste(champ, { clipboardData: { getData: () => texte } });
+  expect(champ).toHaveValue(texte);
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+  expect(actions.intervenir).toHaveBeenCalledWith(texte);
+  await waitFor(() => expect(champ).toHaveValue(''));
+});

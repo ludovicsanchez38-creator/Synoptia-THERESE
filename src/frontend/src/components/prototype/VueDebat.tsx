@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { formaterCout, formaterPlafondDebat } from '../../lib/coutAffiche';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import type { EvenementDebat, MontantDebat, TourDebat } from '../../services/api/board';
@@ -151,6 +151,8 @@ function Journal({ vue }: { vue: Vue }) {
   );
 }
 
+const LIMITE_INTERVENTION = 1200;
+
 function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
   direct: CommandesDebat;
   ouverture?: boolean;
@@ -163,7 +165,25 @@ function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
   const [paroleTerminee, fermerParole] = useState(false);
   const motif = useId();
   const interventionsCloses = syntheseEnCours || paroleTerminee;
-  const envoiImpossible = interventionsCloses || envoi || arret || !texte.trim();
+  const lectureSeule = interventionsCloses || envoi || arret;
+  // Le moteur compte les caractères Unicode. Chacun occupe une ou deux
+  // unités UTF-16. Éviter de décomposer un très gros collage.
+  const tropLong = texte.length > 2 * LIMITE_INTERVENTION || [...texte].length > LIMITE_INTERVENTION;
+  const envoiImpossible = lectureSeule || tropLong || !texte.trim();
+  const alerte = erreur || (tropLong && !interventionsCloses && 'Raccourcis ton intervention à 1 200 caractères pour l’envoyer.');
+
+  function coller(e: ClipboardEvent<HTMLTextAreaElement>) {
+    if (lectureSeule) return;
+    const { value, selectionStart, selectionEnd } = e.currentTarget;
+    const ajout = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+    const brouillon = value.slice(0, selectionStart) + ajout + value.slice(selectionEnd);
+    // Au-delà de maxLength, le navigateur couperait la fin sans prévenir.
+    if (brouillon.length <= LIMITE_INTERVENTION) return;
+    e.preventDefault();
+    signaler('');
+    saisir(brouillon);
+  }
+
   async function agir(action: 'intervenir' | 'arreter') {
     if (arret || (action === 'intervenir' && envoiImpossible)) return;
     signaler('');
@@ -189,17 +209,18 @@ function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
   }
   return (
     <>
-      {erreur ? <p id={motif} role="alert" className="text-sm text-error">{erreur}</p> : interventionsCloses && (
+      {alerte ? <p id={motif} role="alert" className="text-sm text-error">{alerte}</p> : interventionsCloses && (
         <p id={motif} role="status" className="text-sm text-text-muted">
           Interventions closes.{!envoi && texte.trim() && ' Ton texte n’a pas été envoyé.'}
         </p>
       )}
       {!ouverture && <div className="flex items-center gap-2">
-        <Textarea rows={1} maxLength={1200} aria-label="Intervenir dans le débat"
-          aria-describedby={interventionsCloses || erreur ? motif : undefined}
+        <Textarea rows={1} maxLength={LIMITE_INTERVENTION} aria-label="Intervenir dans le débat"
+          aria-describedby={interventionsCloses || alerte ? motif : undefined}
+          aria-invalid={tropLong || undefined} onPaste={coller}
           className="max-h-24 min-w-0 flex-1 text-sm"
           placeholder={syntheseEnCours ? 'Synthèse en cours' : 'Intervenir dans le débat…'}
-          value={texte} readOnly={interventionsCloses || envoi || arret} onChange={e => saisir(e.target.value)} />
+          value={texte} readOnly={lectureSeule} onChange={e => saisir(e.target.value)} />
         <Button size="sm" aria-disabled={envoiImpossible}
           className="aria-disabled:opacity-60" onClick={() => void agir('intervenir')}>Envoyer</Button>
       </div>}
