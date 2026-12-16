@@ -33,7 +33,7 @@ FINS = {
     "termine": "terminé",
     "arret": "arrêté",
     "interrompu": "interrompu",
-    "plafond": "plafond atteint",
+    "plafond": "arrêté par le contrôle des plafonds",
     "erreur": "erreur",
 }
 
@@ -59,15 +59,19 @@ def _synthese(ligne: BoardDecisionDB, synthese: BoardSynthesis) -> None:
     ligne.confidence = synthese.confidence
 
 
-def _sans_synthese(ligne: BoardDecisionDB, etat: str) -> None:
-    _synthese(ligne, BoardSynthesis(recommendation=f"Débat {etat}.", confidence="low"))
+def _sans_synthese(ligne: BoardDecisionDB, texte: str) -> None:
+    _synthese(ligne, BoardSynthesis(recommendation=texte, confidence="low"))
 
 
-def _appliquer(ligne: BoardDecisionDB, fil: list[Evenement], ev: Evenement) -> None:
+def _appliquer(
+    ligne: BoardDecisionDB, fil: list[Evenement], ev: Evenement, motif_plafond: str | None = None
+) -> None:
     """Mettre à jour le détail historique dans la même transaction que le fil."""
     ligne.fil_debat = json.dumps([*fil, ev], ensure_ascii=False)
     if ev["type"] == "fin" and not any(e.get("synthese") for e in fil):
-        _sans_synthese(ligne, FINS[ev["raison"]])
+        # Le contrôle peut échouer à la lecture des dépenses, avant même
+        # de savoir si le plafond est atteint. Conserver la phrase de Thérèse.
+        _sans_synthese(ligne, motif_plafond or f"Débat {FINS[ev['raison']]}.")
     if ev["type"] != "parole":
         return
     if "synthese" in ev:
@@ -117,7 +121,7 @@ class Fil:
             mode=demande.mode.value,
             fil_debat=json.dumps([ouverture], ensure_ascii=False),
         )
-        _sans_synthese(ligne, "en cours")
+        _sans_synthese(ligne, "Débat en cours.")
         async with get_session_context() as session:
             session.add(ligne)
         return cls(identifiant, ouverture)
@@ -132,6 +136,7 @@ class Fil:
         *,
         sources: list[dict[str, str]] | None = None,
         usage_synthese: dict[str, Any] | None = None,
+        motif_plafond: str | None = None,
         **champs: Any,
     ) -> Evenement:
         async def enregistrer() -> Evenement:
@@ -151,7 +156,7 @@ class Fil:
                     ligne = await session.get(BoardDecisionDB, self.id)
                     if ligne is None:
                         raise ValueError("Débat introuvable.")
-                    _appliquer(ligne, self.evenements, ev)
+                    _appliquer(ligne, self.evenements, ev, motif_plafond)
                     if sources is not None:
                         ligne.web_sources = json.dumps(sources, ensure_ascii=False)
                     if usage_synthese is not None:

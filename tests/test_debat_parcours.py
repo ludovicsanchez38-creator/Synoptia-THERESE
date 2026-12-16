@@ -857,3 +857,34 @@ def test_articles_des_roles_dans_les_annonces_et_le_markdown(client, banc):
     assert len(titres) == 6 and all(t.endswith("en réponse au Visionnaire") for t in titres)
     assert annonces == ["La parole est à l'Avocat du Diable, puis à l'Analyste, puis au Stratège."] * 2
     assert all(annonce in export for annonce in annonces)
+
+
+@pytest.mark.parametrize(
+    "refus",
+    [
+        "THÉRÈSE n’a pas pu lire tes dépenses du jour et du mois. Réessaie dans un instant.",
+        "Impossible de vérifier les plafonds du jour et du mois. Réessaie.",
+        "Plafond du jour atteint. Vérifie tes réglages.",
+    ],
+    ids=["depenses", "reglages", "plafond"],
+)
+def test_motif_exact_du_controle_des_plafonds_jusque_dans_la_decision(
+    client, banc, monkeypatch, refus
+):
+    double, web, compteur = banc
+    monkeypatch.setattr(
+        compteur, "check_limits", Mock(return_value=dict(allowed=False, errors=[refus]))
+    )
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "plafond" and fil[-2]["texte"] == refus
+    assert not double.journal
+    web.assert_not_awaited()
+    resume = client.get("/api/board/decisions").json()[0]
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert resume["raison"] == detail["raison"] == "plafond"
+    assert resume["recommendation"] == detail["synthesis"]["recommendation"] == refus
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert refus in export
+    assert "## Débat arrêté par le contrôle des plafonds" in export
+    assert "Débat plafond atteint" not in export
