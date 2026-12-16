@@ -21,6 +21,7 @@ from .base import (
     ToolCall,
     ToolResult,
     ToolTurn,
+    normalize_finish_reason,
 )
 
 logger = logging.getLogger(__name__)
@@ -166,7 +167,7 @@ class OpenRouterProvider(BaseProvider):
                     if line.startswith("data: "):
                         data = line[6:]
                         if data.strip() == "[DONE]":
-                            if not has_content and not tool_calls:
+                            if not self.debat and not has_content and not tool_calls:
                                 logger.warning("OpenRouter: réponse vide (aucun contenu reçu)")
                                 yield StreamEvent(
                                     type="error",
@@ -213,6 +214,8 @@ class OpenRouterProvider(BaseProvider):
                             if choices:
                                 delta = choices[0].get("delta", {})
                                 finish_reason = choices[0].get("finish_reason")
+                                if self.debat:
+                                    finish_reason = normalize_finish_reason(finish_reason)
 
                                 # Handle text content
                                 if content := delta.get("content"):
@@ -263,7 +266,7 @@ class OpenRouterProvider(BaseProvider):
                                     pending_stop_reason = "stop"
 
                                 elif finish_reason == "length":
-                                    if not has_content:
+                                    if not self.debat and not has_content:
                                         logger.warning("OpenRouter: finish_reason=length sans contenu (budget tokens épuisé par le raisonnement)")
                                         yield StreamEvent(
                                             type="error",
@@ -294,7 +297,7 @@ class OpenRouterProvider(BaseProvider):
             # SSE explicite (coupure après finish_reason, ou pas de
             # finish_reason explicite du tout).
             if not stream_finished:
-                if not has_content and not tool_calls:
+                if not self.debat and not has_content and not tool_calls:
                     logger.warning("OpenRouter: réponse vide (flux coupé sans contenu)")
                     yield StreamEvent(
                         type="error",

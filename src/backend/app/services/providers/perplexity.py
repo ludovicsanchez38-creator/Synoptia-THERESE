@@ -19,6 +19,7 @@ from .base import (
     ToolResult,
     ToolTurn,
     message_erreur_http,
+    normalize_finish_reason,
 )
 
 logger = logging.getLogger(__name__)
@@ -111,6 +112,8 @@ class PerplexityProvider(BaseProvider):
                             if choices:
                                 delta = choices[0].get("delta", {})
                                 finish_reason = choices[0].get("finish_reason")
+                                if self.debat:
+                                    finish_reason = normalize_finish_reason(finish_reason)
 
                                 # Handle text content
                                 if content := delta.get("content"):
@@ -163,7 +166,7 @@ class PerplexityProvider(BaseProvider):
                                 elif finish_reason == "length":
                                     # B-796 : une réponse coupée ne se présente pas comme achevée.
                                     pending_stop_reason = "length"
-                                    if not has_content:
+                                    if not self.debat and not has_content:
                                         logger.warning("Perplexity: finish_reason=length sans contenu (budget tokens épuisé)")
                                         yield StreamEvent(
                                             type="error",
