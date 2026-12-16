@@ -1216,8 +1216,18 @@ def test_budget_cloud_avec_therese_sur_ollama(client, banc, monkeypatch, champ, 
         ("``` json\n{}\n```", True),
         ("{}\n{}", False),
         ("Proposition abandonnée : {}", False),
+        ("## Synthèse du débat\n\n```json\n{}\n```", True),
+        ("Voici la synthèse :\n{}", True),
+        ("**Synthèse**\n{}", True),
+        ("Proposition abandonnée :\n## Synthèse\n{}", False),
+        ("## Synthèse\n{}\n\nÀ écarter.", False),
+        ("Voici la synthèse :\n{}\n{}", False),
+        ("Synthèse du débat :\n```json\n{}\n```\n```json\n{}\n```", False),
     ],
-    ids=["brut", "majuscules", "espace", "deux-choix", "citation"],
+    ids=[
+        "brut", "majuscules", "espace", "deux-choix", "citation",
+        "bloc", "annonce", "gras", "titre-cite", "retrait", "deux-avis", "deux-blocs",
+    ],
 )
 def test_synthese_json_du_debat(client, banc, habillage, valide):
     from tests.doubles_board import Reponse
@@ -1233,10 +1243,13 @@ def test_synthese_json_du_debat(client, banc, habillage, valide):
     assert fil[-2]["synthese_disponible"] is valide
     decision = client.get("/api/board/decisions/" + identifiant).json()
     assert decision["synthesis"] == fil[-2]["synthese"]
+    export = client.get(f"{URL}/{identifiant}/markdown").text
     if valide:
         assert decision["synthesis"] == json.loads(SYNTHESE.texte)
+        assert decision["synthesis"]["recommendation"] in export
     else:
         assert fil[-2]["texte"] == "Je n’ai pas pu produire la synthèse."
+        assert "Confiance" not in export
     assert "Essayer un atelier en ligne" not in consigne(double.appels[-1])
 
 

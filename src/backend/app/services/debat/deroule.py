@@ -30,6 +30,21 @@ def _bloc(nom: str, texte: str) -> str:
     return f"<<<{nom}\n{regles.donnee(texte)}\n{nom}>>>"
 
 
+def _lire_synthese(texte: str) -> BoardSynthesis:
+    """Lire la réponse entière, sans prendre un exemple cité pour la décision."""
+    texte = texte.strip()
+    titre, _, suite = texte.partition("\n")
+    if re.fullmatch(
+        r"(?:#{1,6}\s+)?(?:voici la )?synthèse(?: du débat)?\s*:?",
+        titre.strip().strip("*").strip(),
+        re.IGNORECASE,
+    ):
+        texte = suite.strip()
+    if texte.startswith("```") and texte.endswith("```"):
+        texte = re.sub(r"^\s*json\s*", "", texte[3:-3], flags=re.IGNORECASE).strip()
+    return BoardSynthesis.model_validate_json(texte)
+
+
 def _destinataires(messages: list[str], places: list[dict[str, Any]]) -> list[str]:
     if not messages:
         return []
@@ -349,12 +364,7 @@ class Debat:
         )
         absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
         try:
-            texte = r.texte.strip() if r else ""
-            # Accepter un bloc JSON unique, sans extraire une proposition
-            # citée au milieu d’un commentaire ou de plusieurs réponses.
-            if texte.startswith("```") and texte.endswith("```"):
-                texte = re.sub(r"^\s*json\s*", "", texte[3:-3], flags=re.IGNORECASE).strip()
-            synthese = BoardSynthesis.model_validate_json(texte)
+            synthese = _lire_synthese(r.texte if r else "")
             synthese.recommendation = regles.nettoyer(
                 synthese.recommendation, 1200 - len(absences)
             )
