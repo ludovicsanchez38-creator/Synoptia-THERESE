@@ -1,3 +1,4 @@
+import * as consentements from '../../lib/consent';
 /**
  * B-1395 (persona Zoé, cycle 13) : un flux coupé (rechargement, moteur
  * arrêté) écrivait l'exception brute du navigateur, « network error », comme
@@ -59,4 +60,38 @@ describe('ChatInput - une coupure du flux se dit en français (B-1395)', () => {
     const messages = useChatStore.getState().conversations[0]?.messages ?? [];
     expect(messages.some((m) => m.content.includes('network error'))).toBe(false);
   });
+
+  it('garde le début et le motif de coupure du forfait dans la même bulle', async () => {
+    apiMocks.getLLMConfig.mockResolvedValue({
+      provider: 'chatgpt', model: 'gpt-6-sol', available_models: ['gpt-6-sol'], available: true,
+      consent_provider: 'chatgpt-essai', consent_label: 'OpenAI via ton forfait ChatGPT',
+    });
+    const incomplet = 'La première observation';
+    const avis = 'La réponse de ChatGPT a été interrompue. Réessaie si tu le souhaites.';
+    apiMocks.streamMessage.mockImplementation(async function* () {
+      yield { type: 'text', content: incomplet, conversation_id: 'conv-serveur' };
+      yield { type: 'error', content: avis, conversation_id: 'conv-serveur' };
+    });
+    const accord = vi.spyOn(consentements, 'hasCloudConsent').mockReturnValue(true);
+    try {
+      render(<ChatInput />);
+      await screen.findByText('Gérer mon utilisation');
+      const champ = screen.getByTestId('chat-message-input');
+      fireEvent.change(champ, { target: { value: 'Que puis-je observer ?' } });
+      fireEvent.keyDown(champ, { key: 'Enter' });
+      await waitFor(() => {
+        const messages = useChatStore.getState().conversations[0]?.messages ?? [];
+        const bulle = messages.find((m) => m.role === 'assistant');
+        expect(bulle?.content).toContain(avis);
+      });
+      const messages = useChatStore.getState().conversations[0]?.messages ?? [];
+      expect(messages.find((m) => m.role === 'assistant')?.content).toContain(incomplet);
+      expect(champ).toHaveValue('Que puis-je observer ?');
+      expect(apiMocks.streamMessage).toHaveBeenCalledTimes(1);
+      expect(apiMocks.setLLMConfig).not.toHaveBeenCalled();
+    } finally {
+      accord.mockRestore();
+    }
+  });
+
 });

@@ -462,3 +462,73 @@ def test_reconnexion_revoquee_pendant_le_choix(client, autorisation):
     assert statut == 400
     assert client.get(RACINE + "/connexion/" + debut["id"]).json()["etat"] == "annule"
     assert not client.get(RACINE).json()["comptes"][0]["connecte"]
+
+
+@pytest.mark.parametrize("incident", ["coupe", "revoque"])
+def test_retour_a_la_cle_apres_interruption(client, autorisation, choix, monkeypatch, incident):
+    from app.services import chatgpt, llm
+    from app.services.consentements import TEXT_VERSION, enregistrer_accord
+    from app.services.providers.base import StreamEvent
+    from app.services.providers.openai import OpenAIProvider
+
+    _activer(client, choix)
+    fil = _envoyer(client, False)[0]["conversation_id"]
+    chemin = "/api/chat/conversations/" + fil + "/messages"
+    avant = client.get(chemin).json()
+    assert [m["role"] for m in avant] == ["user", "assistant"]
+    appels_cle = []
+
+    async def reponse_par_cle(self, system_prompt, messages, tools=None):
+        appels_cle.append(messages)
+        yield StreamEvent(type="text", content="Suite par clé.")
+        yield StreamEvent(type="done", stop_reason="stop", input_tokens=65, output_tokens=4)
+
+    monkeypatch.setattr(OpenAIProvider, "stream", reponse_par_cle)
+    monkeypatch.setattr(llm, "_cle_depuis_environnement", lambda nom: "fictive" if nom == "openai" else None)
+    if incident == "revoque":
+        coffre = chatgpt._lire()
+        coffre["comptes"][choix["compte_chatgpt"]]["expiration"] = 0
+        chatgpt._ecrire(coffre)
+    autorisation.scenario = incident
+    texte = "Et si je regarde au télescope ?"
+    reponse = client.post("/api/chat/send", json={
+        "message": texte, "stream": True, "conversation_id": fil, "include_memory": False,
+    })
+    evenements = [json.loads(ligne[6:]) for ligne in reponse.text.splitlines() if ligne.startswith("data: {")]
+    erreur = next(e["content"] for e in evenements if e["type"] == "error")
+    assert ("interrompue" if incident == "coupe" else "Reconnecte") in erreur
+    assert not appels_cle and len(autorisation.corps) == (2 if incident == "coupe" else 1)
+    assert client.get("/api/config/llm").json()["provider"] == "chatgpt"
+    apres = client.get(chemin).json()
+    assert apres[:2] == avant and len(apres) == 4 and apres[2]["content"] == texte
+    if incident == "coupe":
+        assert "La lune est ronde." in apres[3]["content"]
+    else:
+        assert erreur in apres[3]["content"]
+
+    choix_cle = client.post("/api/config/llm", json={"provider": "openai", "model": "gpt-6-sol"})
+    assert choix_cle.status_code == 200 and choix_cle.json()["provider"] == "openai"
+    assert not appels_cle
+    enregistrer_accord("llm", "openai", True, TEXT_VERSION, [])
+    suite = client.post("/api/chat/send", json={
+        "message": "Poursuis avec une précision.", "stream": False,
+        "conversation_id": fil, "include_memory": False,
+    }).json()
+    assert suite["conversation_id"] == fil and "Suite par clé." in suite["content"]
+    assert len(appels_cle) == 1 and texte in str(appels_cle[0])
+    assert len(autorisation.corps) == (2 if incident == "coupe" else 1)
+    relu = client.get(chemin).json()
+    assert relu[:4] == apres and len(relu) == 6 and relu[-1]["provider"] == "openai"
+    assert erreur in relu[3]["content"]
+
+
+
+def test_coupure_du_forfait_sans_flux_ecran(client, autorisation, choix):
+    _activer(client, choix)
+    autorisation.scenario = "coupe"
+    resultat = _envoyer(client, False)[0]
+    assert "interrompue" in resultat["content"]
+    assert "La lune est ronde." in resultat["content"]
+    messages = client.get("/api/chat/conversations/" + resultat["conversation_id"] + "/messages").json()
+    assert messages[-1]["content"] == resultat["content"]
+    assert len(autorisation.corps) == 1

@@ -1195,7 +1195,11 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
           else if (error.status >= 500) errorMessage = 'L’analyse du dossier est indisponible. Réessaie dans un instant.';
         }
 
-        // Update the placeholder message with error
+        // Une réponse du forfait peut s’arrêter après les premiers mots.
+        if (currentProvider === 'chatgpt' && accumulatedContent && !isConversationGhost) {
+          errorMessage = `${accumulatedContent}\n\n${errorMessage}`;
+        }
+
         if (assistantMessageId) updateMessage(assistantMessageId, errorMessage);
         else useStatusStore.getState().addNotification({ type: 'error', title: 'Message non envoyé', message: errorMessage });
       }

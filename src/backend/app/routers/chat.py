@@ -2962,7 +2962,11 @@ async def send_message(
     except Exception as e:
         logger.error(f"LLM error: {e}", exc_info=True)
         # Revue 0.48 p2 (F1) : le message persiste en base et part à l'écran.
-        assistant_content = f"Désolée : {message_pour_ecran(e, ou='pendant la génération')}"
+        avis_interruption = message_pour_ecran(e, ou="pendant la génération")
+        if config_tour.provider.value == "chatgpt" and assistant_content:
+            assistant_content += f"\n\n{avis_interruption}"
+        else:
+            assistant_content = f"Désolée : {avis_interruption}"
 
     # F-11 : post-processing - convertir les tableaux Markdown résiduels en
     # listes à puces pour les récaps lisibles.
@@ -4674,6 +4678,9 @@ async def _do_stream_response(
         yield f"data: {json.dumps(error_data.model_dump())}\n\n"
         # Persister le message d'erreur en base (BUG-041)
         try:
+            # Au retour sur le fil, le fragment seul semblerait être une réponse terminée.
+            if config_tour.provider.value == "chatgpt" and full_content:
+                full_content = f"{full_content}\n\n{message_erreur}"
             err_msg = Message(
                 conversation_id=conversation_id,
                 role="assistant",
