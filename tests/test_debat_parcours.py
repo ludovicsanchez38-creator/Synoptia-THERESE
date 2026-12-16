@@ -1282,3 +1282,95 @@ def test_export_cloud_distingue_les_appels_locaux_de_therese(client, banc, monke
         assert "tarif inconnu" not in texte
         assert texte.count("Thérèse (qwen3:8b) · local, sans coût") == len(locaux)
         assert "Thérèse (qwen3:8b) · 0 $" not in texte
+
+
+@pytest.mark.parametrize("cause", ["memoire", "echange", "modele", "temoin"])
+def test_fenetre_locale_les_refus_avant_envoi_ne_sont_pas_des_appels(
+    client, banc, monkeypatch, cause
+):
+    import httpx
+
+    double, web, compteur = banc
+    ram = {"memoire": 8192, "echange": 16384}.get(cause, 131072)
+    fenetre = 8192 if cause == "modele" else 32768
+    monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: ram)
+    recevoir = httpx.MockTransport.handle_async_request
+
+    async def avec_fenetre(self, requete):
+        reponse = await recevoir(self, requete)
+        if requete.url.path != "/api/show":
+            return reponse
+        donnees = reponse.json()
+        donnees["model_info"]["essai.context_length"] = fenetre
+        return httpx.Response(200, json=donnees)
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", avec_fenetre)
+    relever = Mock(wraps=compteur.record_usage)
+    monkeypatch.setattr(compteur, "record_usage", relever)
+    identifiant, _ = lancer(client, LOCAL)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    assert [r.chemin for r in double.journal].count("/api/show") == 1
+    assert {r.hote for r in double.journal} == {"127.0.0.1"}
+    web.assert_not_awaited()
+    nombre = 11 if cause == "temoin" else 0
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert (len(double.appels), len(couts), relever.call_count) == (nombre,) * 3
+    erreurs = [e for e in fil if e["type"] == "erreur"]
+    if nombre:
+        assert not erreurs and fil[-2]["synthese_disponible"]
+        return
+    assert len(erreurs) == 7 and not fil[-2]["synthese_disponible"]
+    assert all("contexte" in e["message"] and "local" in e["message"] for e in erreurs)
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert erreurs[0]["message"] in export
+    assert "Local, sans coût" in export
+
+
+@pytest.mark.parametrize("fenetre", [8192, 24576, 131072, False])
+def test_une_place_sur_un_autre_modele_local(client, banc, monkeypatch, fenetre):
+    import httpx
+
+    double, web, _ = banc
+    petit = "mistral-nemo"
+    choix = dict(LOCAL["ollama_models"], devil=petit)
+    recevoir = httpx.MockTransport.handle_async_request
+    monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: 131072)
+    options = []
+    lectures = []
+
+    async def par_modele(self, requete):
+        reponse = await recevoir(self, requete)
+        corps = json.loads(requete.content)
+        if requete.url.path == "/api/chat":
+            if corps["model"] == petit:
+                options.append(corps["options"])
+            return reponse
+        lectures.append(corps["model"])
+        donnees = reponse.json()
+        if corps["model"] == petit:
+            donnees["model_info"]["essai.context_length"] = fenetre
+        return httpx.Response(200, json=donnees)
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", par_modele)
+    identifiant, _ = lancer(client, dict(LOCAL, ollama_models=choix))
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine" and fil[-2]["synthese_disponible"]
+    assert sorted(lectures) == sorted(set(choix.values()))
+    erreurs = [e for e in fil if e["type"] == "erreur"]
+    if fenetre == 8192:
+        assert not options
+        assert [(e["agent"], e["tour"], e["ecarte"]) for e in erreurs] == [
+            ("devil", "table", False), ("devil", "relance-1", True)
+        ]
+        assert all("Ta place est devil." not in consigne(r) for r in double.appels)
+        assert len(double.appels) == 9
+        assert "Avis manqués" in fil[-2]["texte"]
+    else:
+        assert len(double.appels) == 11 and not erreurs
+        assert len(options) == 2
+        assert all(o["num_predict"] == 16000 for o in options)
+        assert all(o["num_ctx"] == (24576 if fenetre == 24576 else 32000) for o in options)
+    assert len(double.appels) == sum(e["type"] == "cout" for e in fil)
+    web.assert_not_awaited()

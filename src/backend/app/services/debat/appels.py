@@ -9,7 +9,8 @@ from typing import Any
 
 import httpx
 from app.services import board, consentements, http_client, token_tracker
-from app.services.memory_card_context import destination_cloud
+from app.services.memory_card_context import compter_payload, destination_cloud
+from app.services.ollama_budget import fenetre_ollama
 from app.services.providers.base import normalize_finish_reason
 
 from .carte import Table, service
@@ -39,6 +40,12 @@ class Reponse:
     usage: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class FicheLocale:
+    fenetre: int | None = None
+    sans_raisonnement: bool = False
+
+
 class Appels:
     def __init__(self, table: Table, fil: Fil) -> None:
         self.table = table
@@ -46,7 +53,7 @@ class Appels:
         self.board = board.BoardService()
         self.fin = monotonic() + float(table.limites.duree_s)
         self.semaphores: dict[str, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(2))
-        self._sans_raisonnement: dict[tuple[str, str], bool] = {}
+        self._fiches_locales: dict[tuple[str, str], FicheLocale] = {}
         self.nombre = 0
         self.prevus = 0
         self.montants: dict[str, list[float]] = defaultdict(list)
@@ -80,41 +87,63 @@ class Appels:
         """Envois disponibles en plus des prises de parole prévues et de la synthèse."""
         return max(0, self.maximum - self.nombre - self.prevus - 1)
 
-    async def _adapter_effort_local(self, modele: Any) -> None:
-        """Consulter la fiche Ollama avant la première génération de ce modèle."""
+    async def _lire_fiche_locale(self, adresse: str, modele: str) -> FicheLocale:
+        if not self.table.local:
+            verifier_budget_cloud()
+        # /api/show ne reçoit que le modèle. Aucun échange ni essai de génération.
+        try:
+            client = await http_client.get_http_client()
+            fiche = await client.post(
+                adresse + "/api/show",
+                json={"model": modele},
+                timeout=3,
+                follow_redirects=False,
+            )
+            fiche.raise_for_status()
+            donnees = fiche.json()
+        except (httpx.HTTPError, ValueError):
+            return FicheLocale()
+        if not isinstance(donnees, dict):
+            return FicheLocale()
+        capacites = donnees.get("capabilities")
+        info = donnees.get("model_info")
+        fenetre = None
+        if isinstance(info, dict):
+            architecture = info.get("general.architecture")
+            taille = info.get(f"{architecture}.context_length")
+            # Même critère que la lecture locale du chat dans ollama_budget.
+            if isinstance(taille, int) and not isinstance(taille, bool) and 0 < taille <= 10_000_000:
+                fenetre = taille
+        return FicheLocale(
+            fenetre=fenetre,
+            sans_raisonnement=isinstance(capacites, list)
+            and "completion" in capacites
+            and "thinking" not in capacites,
+        )
+
+    async def _preparer_appel_local(self, modele: Any, contexte: Any) -> None:
         config = modele.config
-        if not config.effort_resolu or destination_cloud(config) is not None:
+        if destination_cloud(config) is not None:
             return
         adresse = (config.base_url or "http://localhost:11434").rstrip("/")
         cle = (adresse, config.model)
-        if cle not in self._sans_raisonnement:
-            if not self.table.local:
-                verifier_budget_cloud()
-            # /api/show ne reçoit que le modèle. Aucun échange ni essai
-            # de génération supplémentaire, même si plusieurs places le partagent.
-            self._sans_raisonnement[cle] = False
-            try:
-                client = await http_client.get_http_client()
-                fiche = await client.post(
-                    adresse + "/api/show",
-                    json={"model": config.model},
-                    timeout=3,
-                    follow_redirects=False,
-                )
-                fiche.raise_for_status()
-                donnees = fiche.json()
-            except (httpx.HTTPError, ValueError):
-                # Sans fiche exploitable, garder la résolution du catalogue.
-                return
-            capacites = donnees.get("capabilities") if isinstance(donnees, dict) else None
-            self._sans_raisonnement[cle] = (
-                isinstance(capacites, list)
-                and "completion" in capacites
-                and "thinking" not in capacites
-            )
-        if self._sans_raisonnement[cle]:
-            # Ce service est propre à une place du débat, y compris en effort bas.
+        if cle not in self._fiches_locales:
+            self._fiches_locales[cle] = await self._lire_fiche_locale(*cle)
+        fiche = self._fiches_locales[cle]
+        # Ce service est propre à une place du débat, y compris en effort bas.
+        if fiche.sans_raisonnement:
             config.effort_resolu = None
+        if fiche.fenetre is not None:
+            # Ne jamais augmenter la mémoire demandée au poste par le débat.
+            config.context_window = min(config.context_window, fiche.fenetre)
+        # Le transport vérifie la même charge. Anticiper son refus pour ne
+        # compter ni appel ni jetons quand la demande ne peut pas partir.
+        contexte.system_prompt = modele._avec_consigne_de_langue(contexte.system_prompt)
+        if compter_payload(contexte, config, None) + config.max_tokens > fenetre_ollama(config):
+            raise TourManque(
+                "n’a pas reçu le fil. Sur ce poste, le modèle local manque de place "
+                "pour garder tout le contexte et préparer sa réponse"
+            )
 
     async def _compter(self, agent: str, tour: str, mesure: dict[str, Any]) -> None:
         montant = mesure.get("cost_eur")
@@ -186,7 +215,7 @@ class Appels:
                 except board.PlafondBoardAtteint as refus:
                     self.arret = str(refus)
                     raise Plafond(self.arret) from refus
-                except (Plafond, consentements.AccordEnvoiRequis):
+                except (Plafond, TourManque, consentements.AccordEnvoiRequis):
                     raise
                 except Exception as erreur:
                     # Même un flux interrompu peut avoir consommé le dernier
@@ -222,7 +251,7 @@ class Appels:
             async with asyncio.timeout(echeance - monotonic()):
                 # La fiche prend sur le délai de la réplique. Un arrêt pendant
                 # sa lecture ne doit compter ni appel de modèle ni jetons.
-                await self._adapter_effort_local(modele)
+                await self._preparer_appel_local(modele, contexte)
                 self.verifier()
                 if not self.table.local and modele.config.provider.value == "ollama":
                     # Même avec une animatrice locale, le débat reste en Cloud.
