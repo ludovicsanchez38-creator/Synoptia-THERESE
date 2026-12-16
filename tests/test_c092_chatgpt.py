@@ -437,3 +437,28 @@ def test_forfait_compte_les_jetons_sans_tarif_api(modele, monkeypatch, caplog):
     assert verdict["allowed"] and not verdict["warnings"]
     compteur._limits.daily_input_limit = 10
     assert not compteur.check_limits(50, model=modele, provider="chatgpt")["allowed"]
+
+
+def test_desactivation_du_forfait_garde_la_deconnexion(client, autorisation):
+    autorisation.scenario = "sans_accord"
+    reponse = _connexion(client)
+    assert reponse["etat"] == "inactif"
+    fiche, = client.get(RACINE).json()["comptes"]
+    assert fiche["connecte"] and not fiche["autorise"] and fiche["modeles"] == []
+    assert client.post(RACINE + "/deconnexion", json={"compte": fiche["id"]}).json()["revoque"]
+    assert autorisation.appels[-1] == "/revoquer"
+    assert not client.get(RACINE).json()["comptes"][0]["connecte"]
+
+
+def test_reconnexion_revoquee_pendant_le_choix(client, autorisation):
+    compte = _connexion(client)["compte"]
+    debut = client.post(RACINE + "/connexion", json={"compte": compte}).json()
+    _, adresse, _ = _get(debut["url"])
+    assert client.post(RACINE + "/deconnexion", json={"compte": compte}).json()["revoque"]
+    try:
+        statut = _get(adresse)[0]
+    except ConnectionError:
+        statut = 400
+    assert statut == 400
+    assert client.get(RACINE + "/connexion/" + debut["id"]).json()["etat"] == "annule"
+    assert not client.get(RACINE).json()["comptes"][0]["connecte"]

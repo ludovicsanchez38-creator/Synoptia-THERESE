@@ -99,8 +99,8 @@ def _ecrire(donnees: dict[str, Any]) -> None:
 
 def comptes() -> list[dict[str, Any]]:
     return [
-        {"id": identifiant, "nom": fiche["nom"], "connecte": bool(fiche.get("access_token")),
-         "autorise": DIRECT in fiche.get("permissions", []), "modeles": fiche.get("modeles", [])}
+        {"id": identifiant, "nom": fiche["nom"], "connecte": bool(fiche.get("id_token")),
+         "autorise": bool(fiche.get("access_token")) and DIRECT in fiche.get("permissions", []), "modeles": fiche.get("modeles", [])}
         for identifiant, fiche in _lire()["comptes"].items()
     ]
 
@@ -172,6 +172,10 @@ async def deconnexion(compte: str) -> bool:
         fiche = donnees["comptes"].get(compte)
         if not fiche:
             raise ErreurChatGPT(RECONNECTER)
+        # Une page déjà ouverte ne doit pas réactiver le compte après la déconnexion.
+        for tentative in _tentatives.values():
+            if tentative.compte == compte:
+                tentative.fermer()
         revoque = not fiche.get("refresh_token")
         if not revoque:
             async with httpx.AsyncClient(timeout=5, trust_env=False) as http:
