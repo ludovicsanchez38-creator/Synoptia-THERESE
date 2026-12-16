@@ -111,7 +111,7 @@ class Fil:
 
     @property
     def ferme(self) -> bool:
-        return self.evenements[-1]["type"] == "fin"
+        return bool(self.evenements[-1]["type"] == "fin")
 
     async def ajouter(
         self,
