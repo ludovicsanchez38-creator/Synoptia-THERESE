@@ -19,6 +19,7 @@ from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.bilan_classeur import (
     attendu_du_code,
     bilan_du_fichier,
+    phrase_du_vide,
     phrases_de_ce_qui_manque,
 )
 from app.services.skills.code_executor import (
@@ -217,7 +218,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
         Le classeur rendu sans graphique alors que la demande en voulait, les
         onglets ou formules que le code prévoyait et que le repli n'a pas pu
-        reproduire.
+        reproduire, les formules qui ne lisent que des cellules vides.
         """
         bilan = bilan_du_fichier(chemin)
         attendu = attendu_du_code(code)
@@ -240,6 +241,8 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             )
         if manques:
             morceaux.append("Ce qui manque : " + " ; ".join(manques) + ".")
+        if vide := phrase_du_vide(bilan):
+            morceaux.append(vide[0].upper() + vide[1:] + ".")
         return " ".join(morceaux) or None
 
     def construire_classeur(self, params: SkillParams) -> Workbook:
