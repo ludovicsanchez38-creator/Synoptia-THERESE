@@ -7391,6 +7391,14 @@ def _dernier_recu_de_document(messages: list[Message]) -> Message | None:
     return None
 
 
+def _recu_porte_un_fichier(message: Message) -> bool:
+    try:
+        donnees = json.loads(message.extra_data or "{}")
+    except (TypeError, ValueError):
+        return False
+    return isinstance(donnees, dict) and bool(donnees.get("skill_files"))
+
+
 def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
     """Ce que le modèle relit d'un message du fil.
 
@@ -7403,7 +7411,11 @@ def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
     """
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME:
         # Lot reçu : le refus du contrôle d'un document est aussi un reçu.
-        if any(marque in (message.content or "").replace("’", "'").lower() for marque in _MARQUES_DE_REFUS):
+        # 0.92 (défauts du 14/12, point 4) : un reçu qui porte un fichier dit
+        # une action exécutée, même si son texte signale un manque (« le
+        # graphique n'a pas été créé ») ; il n'est jamais relu comme un refus.
+        if not _recu_porte_un_fichier(message) and any(
+                marque in (message.content or "").replace("’", "'").lower() for marque in _MARQUES_DE_REFUS):
             return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte "
                     f"et le logiciel a refusé l'action. {message.content}]")
         from app.services.recu_du_document import contenu_relu, ou_retrouver_le_fichier
@@ -7454,8 +7466,11 @@ TRACE_TOUR_DE_CARTE = ("[Trace du logiciel : la carte annoncée dans cette répo
 TRACES_DE_RETRAIT: dict[str, str] = {
     "fichier": ("[Trace du logiciel : à ce tour, l'utilisateur a confirmé une carte et le fichier a été créé ; "
                 "son détail n'est pas transmis.]"),
-    "refus": ("[Trace du logiciel : à ce tour, l'utilisateur a confirmé une carte et le logiciel a refusé l'action ; "
-              "rien n'a été créé ; son détail n'est pas transmis.]"),
+    # 0.92 (défauts du 14/12, point 4) : cette catégorie se lit au texte seul
+    # (« Rien n'a été créé. »), que la personne ait dit non à la carte ou que le
+    # logiciel ait bloqué l'action. La trace ne prête donc d'accord à personne.
+    "refus": ("[Trace du logiciel : à ce tour, une carte n'a pas abouti et rien n'a été créé ; "
+              "son détail n'est pas transmis.]"),
     "assistant": "[Trace du logiciel : une réponse de ce tour n'est pas transmise ; son détail reste sur l'écran de l'utilisateur.]",
     "user": "[Trace du logiciel : un message de l'utilisateur n'est pas transmis ; son détail reste sur son écran.]",
 }
