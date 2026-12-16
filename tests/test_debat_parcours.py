@@ -845,3 +845,15 @@ def test_la_table_ne_recoit_pas_de_resultats_web_si_leur_preparation_echoue(
     annonces = [e["texte"] for e in fil if e["type"] == "animation" and "web" in e["texte"]]
     assert annonces == ["Je n’ai pas pu partager les résultats web avec la table."]
     assert not client.get("/api/board/decisions/" + identifiant).json()["web_sources"]
+
+
+def test_articles_des_roles_dans_les_annonces_et_le_markdown(client, banc):
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    annonces = [e["texte"] for e in fil if e.get("texte", "").startswith("La parole est ")]
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    titres = [ligne for ligne in export.splitlines() if ", en réponse " in ligne]
+    assert len(titres) == 6 and all(t.endswith("en réponse au Visionnaire") for t in titres)
+    assert annonces == ["La parole est à l'Avocat du Diable, puis à l'Analyste, puis au Stratège."] * 2
+    assert all(annonce in export for annonce in annonces)

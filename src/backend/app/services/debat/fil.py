@@ -20,6 +20,7 @@ from ...models.board import (
     BoardRequest,
     BoardSynthesis,
 )
+from .regles import destinataire
 
 Evenement = dict[str, Any]
 ETAPES = {
@@ -268,7 +269,7 @@ def markdown(ligne: BoardDecisionDB) -> str:
         etape = ETAPES.get(ev.get("tour", ""), "Intervention")
         if type_ in ("parole", "animation", "intervention", "erreur"):
             if ev.get("repond_a"):
-                nom += f", en réponse à {noms[ev['repond_a']]}"
+                nom += ", en réponse " + destinataire(noms[ev["repond_a"]])
             if type_ == "erreur":
                 nom += " · Incident"
             lignes.extend([f"### {etape} · {nom}", _brut(ev.get("texte") or ev.get("message", ""))])

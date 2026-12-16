@@ -285,11 +285,10 @@ class Debat:
         if not ordre:
             await self.animer("Pas de nouvelle prise de parole à ce tour.")
             return
-        await self.animer(
-            annonce
-            if annonce and ordre == proposition
-            else "La parole est à " + ", puis ".join(self.noms[a] for a in ordre) + "."
-        )
+        if not annonce or ordre != proposition:
+            noms = (regles.destinataire(self.noms[a]) for a in ordre)
+            annonce = "La parole est " + ", puis ".join(noms) + "."
+        await self.animer(annonce)
         while ordre:
             if self.appels.reste() < RESERVE_SYNTHESE + 20 or not self.appels.disponible():
                 break
@@ -300,7 +299,7 @@ class Debat:
                     await self.animer("Pas de nouvelle prise de parole à ce tour.")
                     break
                 ordre[0], ordre[1] = ordre[1], ordre[0]
-                await self.animer(f"La parole est à {self.noms[ordre[0]]}.")
+                await self.animer(f"La parole est {regles.destinataire(self.noms[ordre[0]])}.")
             a = ordre.pop(0)
             await self._parole(a, mains[a].cible, a in adresses)
 

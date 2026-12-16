@@ -182,3 +182,21 @@ async def test_arret_ne_perd_pas_le_cout_en_attente_du_verrou(db_session):
     en_base = json.loads((await lire()).fil_debat)
     assert [ev["type"] for ev in en_base] == ["ouverture", "cout", "fin"]
     assert en_base[1]["total_usd"] == 0.01
+
+
+async def test_article_du_destinataire_dans_un_fil_deja_enregistre(db_session):
+    places = [
+        PLACE,
+        dict(PLACE, id="analyst", personnage="L'Analyste"),
+        dict(PLACE, id="devil", personnage="L’Avocat du Diable"),
+    ]
+    fil = await Fil.ouvrir("debat", DEMANDE, dict(OUVERTURE, participants=places))
+    for cible in ("analyst", "devil", "therese"):
+        await fil.ajouter(
+            "parole", agent="strategist", tour="relance-1", texte="Un essai.", repond_a=cible
+        )
+    await fil.ajouter("fin", raison="termine")
+    texte = markdown(await lire())
+    assert "en réponse à l'Analyste" in texte
+    assert "en réponse à l’Avocat du Diable" in texte
+    assert "en réponse à Thérèse" in texte
