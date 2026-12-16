@@ -31,6 +31,20 @@ Ce que ce module garantit, et comment :
   la tâche, à l'arrêt, et invalide dès que la personne envoie un nouveau
   message dans le fil (nouveau tour).
 
+Réglages de Ludo du 16/12 à 20 h 08 (carte val-2026-12-16-12) :
+
+1. L'accord se propose aussi sur une carte de page à lire ou de fichier à
+   télécharger (`OUTILS_QUI_OUVRENT`), et THÉRÈSE reprend seule après un oui
+   donné en cours de tâche : une tâche arrêtée sur une carte est **suspendue**
+   (`suspendre`), attachée à ces cartes seulement ; le oui sur l'une d'elles la
+   reprend (`accord_en_suspens`, puis `reprendre`), avec les mêmes règles. Un
+   non, un nouveau message ou l'arrêt la closent.
+2. Un lien présent tel quel dans une page lue pendant la tâche se suit sans
+   carte (`adresses_des_pages`), par correspondance exacte après
+   normalisation, pour une lecture ou un téléchargement seulement.
+3. À 25 étapes, une carte propose 25 étapes de plus (`POURSUIVRE`) : le
+   compte repart pour 25 sur un oui, l'accord reste celui de la tâche.
+
 La règle de l'accord « documents » n'est pas ici : la boucle d'outils la lit
 au même endroit que la carte, avec la configuration du fournisseur.
 """
@@ -66,9 +80,13 @@ OUTILS_COUVERTS: dict[str, OutilCouvert] = {
                                             "téléchargements de données"),
 }
 
-#: Les cartes qui proposent « Autoriser toute la tâche ». La suite de la tâche
-#: part de la reprise après recherche, qui n'existe que pour la recherche web.
-OUTILS_QUI_OUVRENT = frozenset({"web_search"})
+#: Les cartes qui proposent « Autoriser toute la tâche » (réglage 1 de Ludo :
+#: aussi une page à lire ou un fichier à télécharger).
+OUTILS_QUI_OUVRENT = frozenset({"web_search", "browser_navigate", "telecharger_donnees_web"})
+
+#: La carte « 25 étapes de plus » (réglage 3 de Ludo). Pas un outil du modèle :
+#: seul le moteur la pose, à la limite d'une tâche menée sous accord.
+POURSUIVRE = "poursuivre_la_tache"
 
 #: Appels d'outils exécutés par message (ou par tâche), décision de Ludo.
 LIMITE_APPELS = 25
@@ -164,6 +182,14 @@ class AccordDeTache:
     fichiers: list[dict[str, Any]] = field(default_factory=list)
     #: (outil, résultat, erreur) des outils exécutés pendant la tâche.
     resultats: list[tuple[str, str, bool]] = field(default_factory=list)
+    #: (outil, arguments publics, résultat, erreur) : ce que la reprise rend au modèle.
+    etapes: list[tuple[str, dict[str, Any], str, bool]] = field(default_factory=list)
+    #: Liens présents dans une page lue pendant la tâche (réglage 2 de Ludo).
+    adresses_des_pages: set[str] = field(default_factory=set)
+    #: Messages de la demande et outils du tour, gardés de la carte d'ouverture.
+    arguments_de_reprise: dict[str, Any] = field(default_factory=dict)
+    #: Arrêtée sur une carte : rien ne s'exécute jusqu'au oui sur cette carte.
+    suspendu: bool = False
 
     def arretee(self) -> bool:
         return bool(self.contexte.annulation_observee())
@@ -171,7 +197,7 @@ class AccordDeTache:
     def actif(self) -> bool:
         from app.services.tool_confirmations import tour_du_fil
 
-        return (not self.clos and not self.arretee()
+        return (not self.clos and not self.suspendu and not self.arretee()
                 and tour_du_fil(self.conversation_id) == self.tour)
 
     def motif_de_carte(self, nom: str, arguments: dict[str, Any]) -> str | None:
@@ -200,8 +226,8 @@ class AccordDeTache:
             adresse = normaliser_adresse(arguments.get("url"))
             if adresse is None:
                 return "adresse absente ou illisible"
-            if adresse not in self.adresses_de_la_demande and adresse not in self.adresses_trouvees:
-                return "adresse ni écrite par l'utilisateur ni trouvée par une recherche de cette tâche"
+            if adresse not in (self.adresses_de_la_demande | self.adresses_trouvees | self.adresses_des_pages):
+                return "adresse ni écrite par l'utilisateur ni trouvée pendant cette tâche"
             return None
         return None
 
@@ -210,22 +236,37 @@ class AccordDeTache:
         connues = self.adresses_de_la_demande | self.adresses_trouvees
         return _ADRESSE.sub(lambda m: "" if normaliser_adresse(m.group(0)) in connues else m.group(0), texte)
 
-    def noter(self, nom: str, resultat: str, erreur: bool) -> None:
-        """Un outil a été exécuté pendant la tâche ; une recherche apporte ses adresses."""
+    def noter(self, nom: str, resultat: str, erreur: bool, arguments: dict[str, Any] | None = None) -> None:
+        """Un outil a été exécuté pendant la tâche ; une recherche apporte ses adresses,
+        une page lue ses liens."""
         self.resultats.append((nom, resultat, erreur))
-        if not erreur and OUTILS_COUVERTS.get(nom, OutilCouvert("", "", "")).genre == RECHERCHE:
+        publics = {cle: valeur for cle, valeur in (arguments or {}).items() if not str(cle).startswith("_")}
+        self.etapes.append((nom, publics, resultat, erreur))
+        if erreur:
+            return
+        if OUTILS_COUVERTS.get(nom, OutilCouvert("", "", "")).genre == RECHERCHE:
             self.adresses_trouvees |= adresses_du_texte(resultat)
+        elif nom == "browser_navigate":
+            # Réglage 2 : un lien de page ne sert qu'aux outils de lecture
+            # d'adresse (motif_de_carte), jamais à une requête ni à une écriture.
+            self.adresses_des_pages |= adresses_du_texte(resultat)
 
 
 _accords: dict[str, AccordDeTache] = {}
+#: Tâches suspendues, par carte née pendant la tâche (réglages 1 et 3).
+_suspendus: dict[str, AccordDeTache] = {}
 
 
-def ouvrir(conversation_id: str, tour: int, demande: list[str]) -> AccordDeTache:
+def ouvrir(conversation_id: str, tour: int, demande: list[str],
+           arguments_de_reprise: dict[str, Any] | None = None) -> AccordDeTache:
     """Ouvre l'accord de la tâche. Seule la route de confirmation l'appelle."""
     ancien = _accords.get(conversation_id)
     if ancien is not None:
         clore(ancien)
-    accord = AccordDeTache(conversation_id=conversation_id, tour=tour)
+    for suspendu in [a for a in _suspendus.values() if a.conversation_id == conversation_id]:
+        clore(suspendu)
+    accord = AccordDeTache(conversation_id=conversation_id, tour=tour,
+                           arguments_de_reprise=dict(arguments_de_reprise or {}))
     for texte in demande:
         accord.adresses_de_la_demande |= adresses_du_texte(texte)
     _accords[conversation_id] = accord
@@ -236,6 +277,56 @@ def clore(accord: AccordDeTache) -> None:
     accord.clos = True
     if _accords.get(accord.conversation_id) is accord:
         del _accords[accord.conversation_id]
+    for identifiant in [i for i, a in _suspendus.items() if a is accord]:
+        del _suspendus[identifiant]
+
+
+def suspendre(accord: AccordDeTache, cartes: list[str]) -> bool:
+    """La tâche s'est arrêtée sur ces cartes : elle attend le oui sur l'une d'elles.
+
+    Rien ne s'exécute pendant la suspension (`actif` est faux), le bouton
+    d'arrêt n'a plus rien à arrêter. Faux, et l'accord est clos, si la tâche
+    ne peut plus reprendre (arrêtée, close, nouveau message, aucune carte).
+    """
+    if not cartes or accord.clos or not accord.actif():
+        clore(accord)
+        return False
+    accord.suspendu = True
+    if _accords.get(accord.conversation_id) is accord:
+        del _accords[accord.conversation_id]
+    for identifiant in cartes:
+        _suspendus[identifiant] = accord
+    return True
+
+
+def accord_en_suspens(confirmation_id: str, conversation_id: str | None) -> AccordDeTache | None:
+    """La tâche suspendue sur cette carte, si elle peut encore reprendre.
+
+    La carte est retirée de la suspension dans tous les cas : un second geste
+    sur la même carte, ou sur une carte sœur, ne reprend rien.
+    """
+    from app.services.tool_confirmations import tour_du_fil
+
+    accord = _suspendus.pop(confirmation_id, None)
+    if accord is None:
+        return None
+    for identifiant in [i for i, a in _suspendus.items() if a is accord]:
+        del _suspendus[identifiant]
+    if (accord.clos or accord.arretee() or accord.conversation_id != conversation_id
+            or tour_du_fil(accord.conversation_id) != accord.tour):
+        clore(accord)
+        return None
+    return accord
+
+
+def reprendre(accord: AccordDeTache) -> AccordDeTache:
+    """Le oui sur une carte de la tâche : même accord, mêmes règles, même compte."""
+    accord.suspendu = False
+    ancien = _accords.get(accord.conversation_id)
+    if ancien is not None and ancien is not accord:
+        clore(ancien)
+    _accords[accord.conversation_id] = accord
+    return accord
 
 
 def accord_du_fil(conversation_id: str) -> AccordDeTache | None:

@@ -299,4 +299,5 @@ async def test_une_carte_nee_pendant_la_tache_est_annoncee_par_le_moteur(client,
     assert _reseau_joue == []
     assert "Une étape attend ton accord sur la carte ci-dessous" in corps["result"]
     assert "Déjà fait : 1 recherche sur le web." in corps["result"]
-    assert "écris « continue »" in corps["result"]
+    # 0.92 (réglage 1 de Ludo) : THÉRÈSE reprend seule après le oui.
+    assert "Si tu dis oui, je reprends la tâche là où elle s’est arrêtée." in corps["result"]

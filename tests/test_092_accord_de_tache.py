@@ -287,9 +287,11 @@ async def test_l_accord_ne_s_ouvre_que_sur_une_carte_qui_le_propose(client, monk
     vrai_ouvrir = accord_de_tache.ouvrir
     monkeypatch.setattr(accord_de_tache, "ouvrir", lambda *a, **k: ouvertures.append(a) or vrai_ouvrir(*a, **k))
     monkeypatch.setattr(chat, "execute_browser_action", AsyncMock(return_value="Page chargée : Fictiva"))
-    cid = register_pending("browser_navigate", {
-        "url": "https://cours.exemple.fr/fictiva", "_provenance_documents": "sans_document",
-    }, FIL)
+    # 0.92 (réglage 1 de Ludo, 16/12 à 20 h 08) : une page ou un téléchargement
+    # ouvre aussi l'accord ; une carte d'écriture jamais.
+    cid = register_pending("create_task", {"title": "Relancer Fictiva", "_provenance_documents": "sans_document"},
+                           FIL)
+    monkeypatch.setattr(chat, "execute_memory_tool", AsyncMock(return_value='{"success": true}'))
 
     reponse = await client.post("/api/chat/confirm-tool", json={
         "confirmation_id": cid, "approved": True, "conversation_id": FIL, "accord_tache": True,
@@ -501,7 +503,9 @@ async def test_a_25_etapes_la_tache_s_arrete_en_le_disant(client, monkeypatch):
     assert corps["tache"]["faits"] == 25
     assert "limite d’étapes" in corps["result"] and "25 étapes faites" in corps["result"]
     assert "Déjà fait : 25 recherches sur le web." in corps["result"]
-    assert "« continue »" in corps["result"]
+    # 0.92 (réglage 3 de Ludo) : une carte propose 25 étapes de plus, plus « continue ».
+    assert "La carte ci-dessous propose 25 étapes de plus" in corps["result"]
+    assert [c["tool_name"] for c in corps["confirmations"]] == [accord_de_tache.POURSUIVRE]
 
 
 @pytest.mark.asyncio
