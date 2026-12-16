@@ -1680,3 +1680,44 @@ def test_la_parole_rappelle_la_main_du_conseiller_pour_ce_tour_seul(client, banc
         if etape != tour:
             assert raison not in texte
     assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+def test_les_reponses_nommees_restent_attribuees_jusque_dans_la_synthese(client, banc, demande):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    replique = "Je conteste ce calcul."
+    cibles = ["analyst", "strategist"] if demande is DEMANDE else ["analyst"]
+    suivantes = iter(cibles)
+
+    def contredire(r):
+        texte = consigne(r)
+        if "Étape du débat : réponse" in texte and "Ta place est devil." in texte:
+            return Reponse(f"A: {next(suivantes)}\n{replique}")
+        return repondre(r)
+
+    double._repondre = contredire
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert len(double.appels) == (25 if demande is DEMANDE else 11)
+    assert [e["repond_a"] for e in fil if e.get("texte") == replique] == cibles
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+
+    # Les mêmes mots adressés à deux personnes ne visent pas le même calcul.
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    attendues = []
+    for appel in double.appels:
+        instruction = consigne(appel)
+        assert replique not in instruction
+        bloc = appel.messages[-1]["content"].split("<<<FIL\n")[1].split("\nFIL>>>")[0]
+        auteurs = [auteur for auteur, texte in json.loads(bloc) if texte == replique]
+        assert len(auteurs) == len(attendues)
+        for auteur, (tour, cible) in zip(auteurs, attendues, strict=True):
+            assert "devil" in auteur and tour in auteur and cible in auteur
+            assert cible in export
+        if "Étape du débat : réponse" in instruction and "Ta place est devil." in instruction:
+            cible = "en réponse au Stratège" if attendues else "en réponse à l'Analyste"
+            attendues.append((f"Relance {len(attendues) + 1}", cible))
+    assert "Étape du débat : synthèse" in consigne(double.appels[-1])

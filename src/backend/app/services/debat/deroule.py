@@ -103,13 +103,19 @@ class Debat:
         )
 
     def _donnees(self, etape: str) -> str:
-        # Un avis rapide ne doit jamais influencer un avis tardif au tour de table.
-        lignes = [
-            (e["agent"], e["texte"])
-            for e in self.fil.evenements
-            if e["type"] == "intervention"
-            or (etape != "avis" and e["type"] in ("parole", "animation"))
-        ]
+        # Au tour de table, aucun avis ne doit influencer celui d’un autre conseiller.
+        types = ("intervention",) if etape == "avis" else ("intervention", "parole", "animation")
+        lignes = []
+        for evenement in self.fil.evenements:
+            if evenement["type"] not in types:
+                continue
+            auteur = evenement["agent"]
+            # La ligne « A: id » a déjà été retirée du texte de la réplique.
+            if cible := evenement.get("repond_a"):
+                nom = "vous" if cible == "vous" else self.noms[cible]
+                tour = ETAPES[evenement["tour"]]
+                auteur += f" ({tour}, en réponse {regles.destinataire(nom)})"
+            lignes.append((auteur, evenement["texte"]))
         demande = self.table.demande
         return "\n".join(
             [
