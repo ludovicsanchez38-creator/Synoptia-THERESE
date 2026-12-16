@@ -26,6 +26,37 @@ FORME = (
 )
 
 
+# Écrite pour n’importe quelle question : répondre à la dernière question du dirigeant,
+# recalculer à partir de ses chiffres, trancher les contradictions et garder ses limites.
+CONSIGNE_SYNTHESE = (
+    "Tiens compte de toutes les interventions, même de la dernière. "
+    "Le bloc INTERVENTION, s’il est présent, reprend la dernière question du dirigeant : "
+    "ta recommandation y répond d’abord. Sans ce bloc, elle répond à la QUESTION.\n"
+    "Avant d’écrire, refais toi-même chaque calcul utile, à partir des seuls chiffres donnés "
+    "par le dirigeant dans la QUESTION, le CONTEXTE et ses interventions. Ne reprends un chiffre "
+    "d’un conseiller qu’après l’avoir recalculé. Dis ce que mesure chaque chiffre "
+    "(recette, coût, marge ou résultat) et sur quelle période.\n"
+    "Si deux chiffres du fil se contredisent, garde celui que ton calcul confirme. Si un conseiller "
+    "a corrigé son propre chiffre, la correction remplace l’ancien. Écris le chiffre écarté "
+    "dans les divergences, avec la raison.\n"
+    "Les limites posées dans le CONTEXTE sont des contraintes du dirigeant : respecte-les, "
+    "ou écris clairement que ta recommandation s’en écarte, et pourquoi.\n"
+    "Complète cet objet JSON sans traduire les clés. Renvoie uniquement cet objet, "
+    "sans titre ni balises.\n"
+    '{"consensus_points":[],"divergence_points":[],"recommendation":"",'
+    '"confidence":"","next_steps":[]}\n'
+    "Écris les accords, les divergences et les prochaines étapes en listes de phrases. "
+    "Écris ton calcul en une phrase, avec ses chiffres, dans les accords s’il confirme "
+    "les conseillers, sinon dans les divergences. "
+    "Donne une recommandation concrète en une ou deux phrases : la première donne la réponse, "
+    "avec son chiffre et son unité quand la question en appelle un. "
+    'Pour confidence, choisis exactement "low", "medium" ou "high" : "high" seulement si ton '
+    "calcul confirme la réponse et qu’aucun désaccord chiffré ne reste ouvert, "
+    '"low" si un désaccord chiffré reste ouvert ou si une donnée nécessaire manque, '
+    '"medium" sinon.'
+)
+
+
 def _bloc(nom: str, texte: str) -> str:
     return f"<<<{nom}\n{regles.donnee(texte)}\n{nom}>>>"
 
@@ -402,18 +433,10 @@ class Debat:
     async def _conclure(self) -> None:
         self.tour = "synthese"
         await self.animer("Je passe à la synthèse.")
-        r = await self.consulter(
-            "therese",
-            "synthèse",
-            "Tiens compte de toutes les interventions, même de la dernière. "
-            "Complète cet objet JSON sans traduire les clés. Renvoie uniquement cet objet, "
-            "sans titre ni balises.\n"
-            '{"consensus_points":[],"divergence_points":[],"recommendation":"",'
-            '"confidence":"","next_steps":[]}\n'
-            "Écris les accords, les divergences et les prochaines étapes en listes de phrases. "
-            "Donne une recommandation concrète en une ou deux phrases. "
-            'Pour confidence, choisis exactement "low", "medium" ou "high".',
-        )
+        interventions = [e["texte"] for e in self.fil.evenements if e["type"] == "intervention"]
+        # La dernière question du dirigeant, mise à part du fil, pour que la synthèse y réponde.
+        complement = "\n" + _bloc("INTERVENTION", interventions[-1]) if interventions else ""
+        r = await self.consulter("therese", "synthèse", CONSIGNE_SYNTHESE, complement)
         absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
         try:
             synthese = _lire_synthese(r.texte if r else "")
