@@ -26,7 +26,8 @@ def nettoyer(texte: str, maximum: int, personnage: str = "") -> str:
     t = EMOJI.sub("", t)
     t = re.sub(r"\*\*|__|`+", "", t)
     t = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", t)
-    t = re.sub(r"(?m)^\s*[-*•]\s+", "", t)
+    # En tête de ligne, « - 400 € » peut exprimer une perte.
+    t = re.sub(r"(?m)^\s*(?:[*•]|-(?![^\S\n]+\d))\s+", "", t)
     t = t.replace(" \u2014 ", ", ").replace("\u2014", "-")
     # Le fil affiche déjà le nom du personnage.
     if personnage:

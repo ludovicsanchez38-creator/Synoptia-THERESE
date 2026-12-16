@@ -1601,3 +1601,34 @@ def test_deux_options_et_reponse_apres_adresse_restent_dans_le_fil(client, banc,
     export = client.get(f"{URL}/{identifiant}/markdown").text
     for morceau in (option_a, option_b, reponse):
         assert morceau in str(double.appels[-1].messages) and morceau in export
+
+
+@pytest.mark.parametrize("demande", [LOCAL, DEMANDE], ids=["local", "cloud"])
+def test_ecart_negatif_conserve_du_premier_avis_a_la_synthese(client, banc, demande):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    ecart = "- 400 € par mois."
+    avis = f"Écart mensuel\n{ecart}"
+    conclusion = dict(json.loads(SYNTHESE.texte), recommendation=f"{ecart} Garder le contrat.")
+
+    def comparer(r):
+        texte = consigne(r)
+        if "Étape du débat : avis" in texte and "Ta place est analyst." in texte:
+            return Reponse(avis)
+        if "Étape du débat : synthèse" in texte:
+            return Reponse(json.dumps(conclusion))
+        return repondre(r)
+
+    double._repondre = comparer
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil
+    assert next(a["content"] for a in detail["opinions"] if a["role"] == "analyst") == avis
+    assert ecart in str(double.appels[-1].messages)
+    assert detail["synthesis"] == conclusion
+    assert fil[-2]["texte"] == conclusion["recommendation"]
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert export.count("\\" + ecart) == 2

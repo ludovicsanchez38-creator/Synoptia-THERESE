@@ -452,3 +452,13 @@ async def test_le_texte_colle_ne_change_pas_la_structure_du_markdown(db_session,
     assert not any(ligne_md.lstrip().startswith(("```", "~~~")) for ligne_md in texte.splitlines())
     assert [t for t in texte.splitlines() if t.startswith("## Débat ")] == ["## Débat arrêté"]
     assert texte.endswith("## Débat arrêté\n")
+
+
+async def test_markdown_preserve_les_signes_en_tete_de_ligne(db_session):
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    texte = "+ 150 € par jour\n- 400 € par mois"
+    await fil.ajouter("intervention", agent="vous", texte=texte)
+    await fil.ajouter("fin", raison="arret")
+    ligne = await lire()
+    assert json.loads(ligne.fil_debat)[1]["texte"] == texte
+    assert "\\+ 150 € par jour\n> \\- 400 € par mois" in markdown(ligne)
