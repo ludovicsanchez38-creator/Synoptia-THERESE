@@ -304,6 +304,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         _reprendre_montants_ht_de_facturation(wb, poses, params.metadata)
         self._nommer_l_onglet_des_donnees(wb, poses)
         self._formules_pour_les_totaux(wb, poses)
+        _totaux_lus_dans_un_autre_onglet(wb, poses)
         self._somme_de_bloc_decalee(wb, poses)
         self._formules_par_ligne(wb, poses)
         self._formule_isolee_qui_lit_une_autre_ligne(wb, poses)
@@ -2437,6 +2438,115 @@ def _est_nombre(valeur: Any) -> bool:
 
 def _est_date(valeur: Any) -> bool:
     return isinstance(valeur, (datetime.datetime, datetime.date))
+
+
+def _colonnes_d_un_tableau(ws: Any, lignes: list[int]) -> dict[int, list[Any]]:
+    """Valeurs de chaque colonne sur les lignes de données, sans ligne de total."""
+    gardees = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
+    return {
+        colonne: [ws.cell(row=ligne, column=colonne).value for ligne in gardees]
+        for colonne in range(1, ws.max_column + 1)
+    } if gardees else {}
+
+
+def _plage_d_onglet(feuille: str, colonne: int, lignes: list[int]) -> str:
+    nom = feuille.replace("'", "''")
+    lettre = get_column_letter(colonne)
+    return f"'{nom}'!${lettre}${lignes[0]}:${lettre}${lignes[-1]}"
+
+
+def _totaux_lus_dans_un_autre_onglet(wb: Any, poses: list[_Pose]) -> None:
+    """Un total chiffré d'une synthèse qui reprend un autre onglet devient formule.
+
+    Campagne du 08/12 (Camille, Bruno ; relevé dans la synthèse : « totaux
+    d'un second onglet encore figés ») et vérifié sur la candidate 0.92 :
+    l'onglet « Synthèse » recopiait 165, 340, 62 et 505 alors que l'onglet des
+    dépenses portait les montants. Le tableur ne les recalculait pas quand
+    une dépense changeait. Deux cas, seulement quand c'est certain :
+    - la ligne d'un libellé « Total… » ou « Somme… » égale à la somme d'une
+      seule colonne de nombres d'un tableau d'un autre onglet : =SUM(…) ;
+    - une colonne dont chaque ligne vaut la somme, dans un tableau d'un autre
+      onglet, des montants dont la catégorie est le libellé de la ligne (au
+      moins deux lignes, une seule colonne candidate) : =SUMIF(…).
+    Un chiffre qui ne correspond pas, ou à plusieurs colonnes, reste le
+    chiffre du modèle.
+    """
+    tableaux = [
+        (feuille, [ligne for ligne in lignes if not _ligne_de_total(wb[feuille], ligne)])
+        for feuille, entete, lignes in _tableaux_du_repli(poses) if entete is not None
+    ]
+    tableaux = [(feuille, lignes) for feuille, lignes in tableaux if len(lignes) >= 2]
+
+    def nombre(valeur: Any) -> bool:
+        return isinstance(valeur, (int, float)) and not isinstance(valeur, bool)
+
+    sources: list[tuple[str, list[int], dict[int, list[Any]]]] = [
+        (feuille, lignes, _colonnes_d_un_tableau(wb[feuille], lignes)) for feuille, lignes in tableaux
+    ]
+    for feuille, _entete, lignes in _tableaux_du_repli(poses):
+        ws = wb[feuille]
+        autres = [source for source in sources if source[0] != feuille]
+        if not autres:
+            continue
+        categories = [ligne for ligne in lignes if not _ligne_de_total(ws, ligne)]
+        for colonne in range(2, ws.max_column + 1):
+            # Les catégories : chaque ligne vaut un SUMIF de l'autre onglet.
+            valeurs = [ws.cell(row=ligne, column=colonne).value for ligne in categories]
+            libelles = [ws.cell(row=ligne, column=1).value for ligne in categories]
+            if (
+                len(categories) >= 2 and all(nombre(v) for v in valeurs)
+                and all(isinstance(t, str) and t.strip() for t in libelles)
+            ):
+                candidats: list[tuple[str, list[int], int, int]] = []
+                for source, lignes_source, colonnes in autres:
+                    for cle, textes in colonnes.items():
+                        if not all(isinstance(t, str) for t in textes):
+                            continue
+                        presentes = {" ".join(t.casefold().split()) for t in textes}
+                        if not all(" ".join(str(t).casefold().split()) in presentes for t in libelles):
+                            continue
+                        for montant, chiffres in colonnes.items():
+                            if montant == cle or not all(nombre(v) for v in chiffres):
+                                continue
+                            if all(
+                                abs(sum(
+                                    v for t, v in zip(textes, chiffres, strict=True)
+                                    if " ".join(t.casefold().split()) == " ".join(str(lib).casefold().split())
+                                ) - valeur) <= 0.005
+                                for lib, valeur in zip(libelles, valeurs, strict=True)
+                            ):
+                                candidats.append((source, lignes_source, cle, montant))
+                if len(candidats) == 1:
+                    source, lignes_source, cle, montant = candidats[0]
+                    for ligne in categories:
+                        ws.cell(row=ligne, column=colonne).value = (
+                            f"=SUMIF({_plage_d_onglet(source, cle, lignes_source)},A{ligne},"
+                            f"{_plage_d_onglet(source, montant, lignes_source)})"
+                        )
+                    logger.info(
+                        "[xlsx-pro] repli : %d total(aux) de « %s » lisent l'onglet « %s »",
+                        len(categories), feuille, source,
+                    )
+            # Le total général : la somme d'une colonne de l'autre onglet.
+            for ligne in lignes:
+                libelle = ws.cell(row=ligne, column=1).value
+                cellule = ws.cell(row=ligne, column=colonne)
+                if not (
+                    isinstance(libelle, str)
+                    and re.match(r"^\s*(?:total|somme|montant total)\b", libelle, re.IGNORECASE)
+                    and nombre(cellule.value)
+                ):
+                    continue
+                trouves = [
+                    (source, lignes_source, numero)
+                    for source, lignes_source, colonnes in autres
+                    for numero, chiffres in colonnes.items()
+                    if len(chiffres) >= 2 and all(nombre(v) for v in chiffres)
+                    and abs(sum(chiffres) - cellule.value) <= 0.005
+                ]
+                if len(trouves) == 1:
+                    source, lignes_source, numero = trouves[0]
+                    cellule.value = f"=SUM({_plage_d_onglet(source, numero, lignes_source)})"
 
 
 def _ligne_de_total(ws: Any, ligne: int) -> bool:
