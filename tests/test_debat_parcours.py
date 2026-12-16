@@ -1417,3 +1417,105 @@ def test_conserver_la_reponse_complete_qui_atteint_le_plafond(client, banc, monk
         assert detail["synthesis_usage"]["cost_eur"] == 0.01
     assert derniere["texte"] in export
     assert len(double.appels) == nombre
+
+
+@pytest.mark.parametrize(
+    ("demande", "nombre", "tour"),
+    [
+        (DEMANDE, 1, "ouverture"),
+        (DEMANDE, 6, "table"),
+        (DEMANDE, 13, "relance-1"),
+        (DEMANDE, 25, "synthese"),
+        (LOCAL, 6, "table"),
+        (LOCAL, 11, "synthese"),
+    ],
+    ids=["ouverture", "avis", "relance", "synthese", "avis-local", "synthese-locale"],
+)
+def test_arret_pendant_le_releve_garde_la_reponse_complete(
+    client, banc, monkeypatch, demande, nombre, tour
+):
+    import asyncio
+    import threading
+
+    from app.services.debat.fil import Fil
+
+    double, web, _ = banc
+    releve = threading.Event()
+    ajouter = Fil.ajouter
+
+    async def attendre_arret(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if type_ == "cout" and ev["appels"] == nombre:
+            # La réponse entière et son coût sont arrivés. Simuler l’attente
+            # du retour de la transaction avant de publier la réponse.
+            releve.set()
+            await asyncio.wait_for(asyncio.Future(), 5)
+        return ev
+
+    monkeypatch.setattr(Fil, "ajouter", attendre_arret)
+    identifiant, _ = lancer(client, demande)
+    url = f"{URL}/{identifiant}"
+    assert releve.wait(5)
+    assert client.post(url + "/arret").status_code == 200
+    fil = flux(client, identifiant)
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert fil[-1]["raison"] == "arret" and fil[-2]["texte"] == "Le débat est arrêté."
+    assert len(double.appels) == len(couts) == nombre
+    if tour == "ouverture" or demande == LOCAL:
+        web.assert_not_awaited()
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil
+    export = client.get(url + "/markdown").text
+    assert "## Débat arrêté" in export
+    if tour == "ouverture":
+        assert fil[-3]["type"] == "animation" and fil[-3]["texte"] == AVIS.texte
+    elif tour == "table":
+        assert len(detail["opinions"]) == 5
+    elif tour == "relance-1":
+        assert fil[-3]["type"] == "parole" and fil[-3]["repond_a"]
+    else:
+        assert fil[-3]["type"] == "parole" and fil[-3]["synthese_disponible"]
+        assert detail["synthesis"] == json.loads(SYNTHESE.texte)
+    assert fil[-3]["texte"] in export
+
+
+@pytest.mark.parametrize("cas", ["fragment", "vide"])
+def test_arret_sans_reponse_complete_ne_publie_rien_et_ne_relance_pas(
+    client, banc, monkeypatch, cas
+):
+    import asyncio
+    import threading
+
+    from app.services.debat.fil import Fil
+
+    double, web, _ = banc
+    attente = threading.Event()
+    ajouter = Fil.ajouter
+    repondre_en_flux = llm.LLMService.stream_response
+
+    async def lire(self, contexte, **options):
+        async for morceau in repondre_en_flux(self, contexte, **options):
+            yield morceau
+            if cas == "fragment":
+                attente.set()
+                await asyncio.wait_for(asyncio.Future(), 5)
+
+    async def enregistrer(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if cas == "vide" and type_ == "cout":
+            attente.set()
+            await asyncio.wait_for(asyncio.Future(), 5)
+        return ev
+
+    double._repondre = lambda _: VIDE_LENGTH if cas == "vide" else AVIS
+    monkeypatch.setattr(llm.LLMService, "stream_response", lire)
+    monkeypatch.setattr(Fil, "ajouter", enregistrer)
+    identifiant, _ = lancer(client)
+    assert attente.wait(5)
+    assert client.post(f"{URL}/{identifiant}/arret").status_code == 200
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "arret"
+    assert [e["texte"] for e in fil if "texte" in e] == ["Le débat est arrêté."]
+    assert len(double.appels) == sum(e["type"] == "cout" for e in fil) == 1
+    assert AVIS.texte not in client.get(f"{URL}/{identifiant}/markdown").text
+    web.assert_not_awaited()

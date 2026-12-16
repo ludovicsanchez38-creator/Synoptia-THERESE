@@ -60,6 +60,7 @@ class Appels:
         self.montants: dict[str, list[float]] = defaultdict(list)
         self.maximum = int(table.ouverture["appels_max"])
         self.arret: str | None = None
+        self.annulation_differee = False
         self.detail: dict[str, dict[str, Any]] = {
             p["id"]: dict(
                 cout_usd=0.0 if p["tarif_connu"] else None,
@@ -75,6 +76,8 @@ class Appels:
         return self.fin - monotonic()
 
     def verifier(self) -> None:
+        if self.annulation_differee:
+            raise asyncio.CancelledError
         if self.arret:
             raise Plafond(self.arret)
         if self.reste() <= 0:
@@ -251,6 +254,7 @@ class Appels:
         motif: dict[str, str] = {}
         texte = ""
         parti = False
+        termine = False
         try:
             async with asyncio.timeout(echeance - monotonic()):
                 # La fiche prend sur le délai de la réplique. Un arrêt pendant
@@ -274,6 +278,7 @@ class Appels:
                     enable_grounding=False,
                 ):
                     texte += morceau
+                termine = True
         finally:
             # Une réponse vide peut avoir épuisé tout son budget de sortie.
             if parti:
@@ -281,6 +286,13 @@ class Appels:
                 self.en_releve.add(agent)
                 try:
                     await self._compter(agent, tour, mesure)
+                except asyncio.CancelledError:
+                    # Fil.ajouter a validé le coût. Si le flux était entier,
+                    # publier aussi sa réponse puis propager l’arrêt au prochain
+                    # contrôle, avant toute reprise ou tout nouvel envoi.
+                    if not termine:
+                        raise
+                    self.annulation_differee = True
                 finally:
                     self.en_releve.discard(agent)
         return texte, normalize_finish_reason(motif.get("stop_reason", "")), mesure
