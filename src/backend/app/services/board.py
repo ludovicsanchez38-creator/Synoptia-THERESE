@@ -571,6 +571,17 @@ def _service_principal() -> str | None:
         return None
 
 
+def verifier_service_board(demande: BoardRequest, principal: str | None = None) -> None:
+    """R7. Même en local, seul le dirigeant peut changer de service principal."""
+    if principal is None:
+        principal = _service_principal()
+    if principal == "chatgpt" or "chatgpt" in (demande.fournisseurs or {}).values():
+        raise ErreurPourEcran(
+            "L’abonnement ChatGPT est réservé au chat, choisis un service avec clé "
+            "ou Ollama comme service principal pour utiliser le Board."
+        )
+
+
 async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     disponibles = fournisseurs_avec_cle()
     principal = _service_principal()
@@ -888,10 +899,10 @@ class BoardService:
         if not is_sovereign:
             from app.services.consentements import exiger_accord
             exiger_accord('llm', 'board')
-        # En mode souverain, aucun service cloud ne doit devenir un filet de
-        # secours implicite. Le service par défaut n'est donc chargé qu'en mode
-        # cloud. Ollama doit être réellement disponible, sinon on échoue.
+        # Le mode souverain vérifie aussi le choix du service principal,
+        # puis interroge exclusivement Ollama.
         default_llm = None if is_sovereign else get_llm_service()
+        verifier_service_board(request, default_llm.config.provider.value if default_llm else None)
         advisors = request.advisors or list(AdvisorRole)
         #: fournisseur -> modèles choisis, pour la sonde de dérive par modèle
         modeles_choisis: dict[str, list[str]] = {}

@@ -242,3 +242,31 @@ async def test_plafonds_illisibles_pas_de_depart_avec_les_defauts(client, prepar
     assert suite[-1]["type"] == "error" and CHEMIN_DES_LIMITES in suite[-1]["content"]
     assert compteur.get_limits() == limites
     assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("place", ["principal", "conseiller"])
+async def test_chatgpt_reste_au_chat_meme_avec_une_autre_cle(client, preparer, monkeypatch, local, place):
+    """R7. Même des modèles Ollama tous précisés ne valent pas changement de service."""
+    from types import SimpleNamespace
+
+    double = await preparer(AVIS, SYNTHESE)
+    options = {}
+    if local:
+        options.update(mode="sovereign", ollama_models={"analyst": "local:8b", "synthesis": "local:8b"})
+    if place == "principal":
+        config = SimpleNamespace(provider=SimpleNamespace(value="chatgpt"), model="essai")
+        monkeypatch.setattr(board, "get_llm_service", lambda: SimpleNamespace(config=config))
+        options["fournisseurs"] = {"analyst": "mistral"}
+    else:
+        options["fournisseurs"] = {"analyst": "chatgpt"}
+    fil = await _lancer(client, **options)
+    assert not double.journal
+    assert not board.BoardService._search_web_for_context.called
+    assert not board.modeles_du_board.called
+    assert [e["type"] for e in fil] == ["task", "error"]
+    assert fil[-1]["content"] == (
+        "L’abonnement ChatGPT est réservé au chat, choisis un service avec clé "
+        "ou Ollama comme service principal pour utiliser le Board."
+    )
+    assert (await client.get("/api/board/decisions")).json() == []
