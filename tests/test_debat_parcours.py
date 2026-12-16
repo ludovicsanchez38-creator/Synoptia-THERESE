@@ -548,3 +548,26 @@ def test_retrait_apres_ouverture_bloque_aussi_la_recherche(client, banc, monkeyp
     assert len(double.appels) == 1
     web.assert_not_awaited()
     assert not any(e["type"] == "reflexion" and e["agent"] != "therese" for e in fil)
+
+
+@pytest.mark.parametrize(("plafond", "nombre"), [(0.10, 10), (0.12, 12), (0.120001, 13)])
+def test_arret_au_centime_du_plafond_du_debat(client, banc, monkeypatch, plafond, nombre):
+    from dataclasses import replace
+
+    double, _, _ = banc
+    limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": plafond})
+    monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    # Tarif de gpt-6-sol, 0,002 dollar en entrée et 0,008 en sortie.
+    double._repondre = lambda r: replace(repondre(r), entree=1000, sortie=800)
+    demande = dict(
+        question=QUESTION,
+        fournisseurs=dict.fromkeys(ROLES, "openai"),
+        modeles=dict.fromkeys(ROLES, "gpt-6-sol"),
+    )
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert fil[-1]["raison"] == "plafond" and "dépense du débat" in fil[-2]["texte"]
+    assert {e["cout_usd"] for e in couts} == {0.01}
+    assert len(double.appels) == len(couts) == nombre
+    assert [e["total_usd"] for e in couts] == [n / 100 for n in range(1, nombre + 1)]

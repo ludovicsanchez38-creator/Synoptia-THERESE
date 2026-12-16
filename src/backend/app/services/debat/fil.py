@@ -133,12 +133,11 @@ class Fil:
         usage_synthese: dict[str, Any] | None = None,
         **champs: Any,
     ) -> Evenement:
-        async with self._changement:
-            if self.ferme:
-                raise ValueError("Le débat est clos.")
-            ev = _evenement(len(self.evenements) + 1, type_, **champs)
-
-            async def enregistrer() -> None:
+        async def enregistrer() -> Evenement:
+            async with self._changement:
+                if self.ferme:
+                    raise ValueError("Le débat est clos.")
+                ev = _evenement(len(self.evenements) + 1, type_, **champs)
                 async with get_session_context() as session:
                     ligne = await session.get(BoardDecisionDB, self.id)
                     if ligne is None:
@@ -151,14 +150,16 @@ class Fil:
                 self.evenements.append(ev)
                 self._changement.notify_all()
 
-            # Un arrêt reçu pendant le commit ne doit pas faire réutiliser son seq.
-            ecriture = asyncio.create_task(enregistrer())
-            try:
-                await asyncio.shield(ecriture)
-            except asyncio.CancelledError:
-                await ecriture
-                raise
-            return ev
+                return ev
+
+        # Même en attente du verrou, le coût d’un appel déjà parti doit
+        # précéder la fin du débat. Attendre la validation avant de propager l’arrêt.
+        ecriture = asyncio.create_task(enregistrer())
+        try:
+            return await asyncio.shield(ecriture)
+        except asyncio.CancelledError:
+            await ecriture
+            raise
 
     async def suivre(self, apres: int) -> AsyncIterator[Evenement]:
         while True:

@@ -3,10 +3,11 @@
 import asyncio
 from collections import defaultdict
 from dataclasses import dataclass
+from math import fsum
 from time import monotonic
 from typing import Any
 
-from app.services import board, consentements
+from app.services import board, consentements, token_tracker
 from app.services.providers.base import normalize_finish_reason
 
 from .carte import Table, service
@@ -39,7 +40,7 @@ class Appels:
         self.fin = monotonic() + float(table.limites.duree_s)
         self.semaphores: dict[str, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(2))
         self.nombre = 0
-        self.total = 0.0
+        self.montants: dict[str, list[float]] = defaultdict(list)
         self.maximum = int(table.ouverture["appels_max"])
         self.arret: str | None = None
         self.detail: dict[str, dict[str, Any]] = {
@@ -74,12 +75,14 @@ class Appels:
         for cle in ("input_tokens", "output_tokens"):
             detail[cle] += mesure.get(cle) or 0
         if connu and montant is not None:
-            self.total += montant
+            self.montants[agent].append(montant)
             if detail["tarif_connu"]:
-                detail["cout_usd"] += montant
+                detail["cout_usd"] = fsum(self.montants[agent])
         else:
             detail.update(tarif_connu=False, cout_usd=None)
-        if self.total >= self.table.limites.plafond_usd:
+        # Au plus 25 montants. Ne pas arrondir les fractions de centime.
+        total = fsum(m for place in self.montants.values() for m in place)
+        if token_tracker.plafond_atteint(total, self.table.limites.plafond_usd):
             self.arret = "Le plafond de dépense du débat est atteint."
         await self.fil.ajouter(
             "cout",
@@ -87,7 +90,7 @@ class Appels:
             tour=tour,
             cout_usd=montant if connu else None,
             tarif_connu=connu,
-            total_usd=self.total,
+            total_usd=total,
             detail={a: dict(d) for a, d in self.detail.items()},
             appels=sum(d["appels"] for d in self.detail.values()),
         )
