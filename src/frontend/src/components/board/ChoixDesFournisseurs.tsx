@@ -21,7 +21,7 @@ import {
   valeurDuCouple,
   type ChoixDuConseiller,
 } from '../../lib/fournisseursDuBoard';
-import type { FournisseursDuBoardEtat } from './useFournisseursDuBoard';
+import { REFUS_CHATGPT, type FournisseursDuBoardEtat } from './useFournisseursDuBoard';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
@@ -30,6 +30,7 @@ import { Select } from '../ui/Select';
 export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: FournisseursDuBoardEtat }) {
   const { etat, info, choix, choisir, recharger } = fournisseurs;
   const id = useId();
+  const abonnement = info?.synthese === 'chatgpt';
   const ouvrirLesParametres = () => usePanelStore.getState().openSettings('ai');
 
   return (
@@ -49,7 +50,7 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
         </Alerte>
       )}
 
-      {info && info.disponibles.length === 0 && (
+      {info && (abonnement || info.disponibles.length === 0) && (
         <Alerte
           ton="attention"
           action={(
@@ -58,7 +59,7 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
             </Button>
           )}
         >
-          {AUCUNE_CLE}
+          {abonnement ? REFUS_CHATGPT : AUCUNE_CLE}
         </Alerte>
       )}
 
@@ -108,7 +109,7 @@ export function ChoixDesFournisseurs({ fournisseurs }: { fournisseurs: Fournisse
               );
             })}
           </ul>
-          {info.synthese && (
+          {!abonnement && info.synthese && (
             <p className="text-sm text-text-muted">
               La synthèse est rédigée par ton service principal : {libelleDuFournisseur(info.synthese)}.
             </p>
