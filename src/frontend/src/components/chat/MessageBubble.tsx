@@ -768,6 +768,12 @@ export const MessageBubble = memo(function MessageBubble({
                 Créé avec une mise en page standard. Certaines options avancées peuvent manquer.
               </p>
             )}
+            {/* 0.92 : l'avertissement du contrôle, sauf si le message le dit déjà (reçu). */}
+            {file.avertissement && !message.content.includes(file.avertissement) && (
+              <p className="px-3 pt-1 text-sm text-text" data-testid="avertissement-fichier">
+                À savoir : {file.avertissement}
+              </p>
+            )}
             <div className="flex items-center gap-1.5 px-2 py-2">
               <button
                 type="button"

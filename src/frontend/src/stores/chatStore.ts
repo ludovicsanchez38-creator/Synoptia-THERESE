@@ -35,6 +35,8 @@ export interface MessageSkillFile {
   file_size: number;
   format: string;
   gabarit_standard?: boolean;
+  /** 0.92 : ce que le contrôle du fichier a constaté (graphiques absents, formules sur du vide). */
+  avertissement?: string | null;
   /** Dossier local des sorties (~/.therese/outputs) - permet « Afficher dans
    * le dossier » côté desktop. Absent en contexte purement web. */
   local_dir?: string;
