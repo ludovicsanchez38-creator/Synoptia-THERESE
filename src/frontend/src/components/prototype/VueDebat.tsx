@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { formaterCout } from '../../lib/coutAffiche';
+import { formaterCout, formaterPlafondDebat } from '../../lib/coutAffiche';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import type { EvenementDebat, MontantDebat, TourDebat } from '../../services/api/board';
 import './VueDebat.css';
@@ -41,7 +41,7 @@ function Cout({ vue }: { vue: Vue }) {
       {vue.ouverture.mode === 'sovereign' ? 'local, sans coût' : (
         <>
           {indications.join(montant ? ' et ' : ' · ') || 'En attente du premier coût'}
-          {' · Plafond '}{formaterCout(vue.ouverture.plafond_usd)}
+          {' · Plafond '}{formaterPlafondDebat(vue.ouverture.plafond_usd)}
         </>
       )}
     </p>

@@ -115,3 +115,13 @@ it('conserve le signalement d’un tarif inconnu même après une interruption s
   render(<VueDebat fil={[ouverture, { type: 'fin', seq: 2, t: ouverture.t, raison: 'interrompu' }]} />);
   expect(screen.getByLabelText('Coût du débat')).toHaveTextContent(/Aucun coût enregistré.*tarif inconnu/);
 });
+
+it.each([
+  [3, '3.00 $'], [0.05, '0.05 $'], [0.001, '0.001 $'], [0.120001, '0.120001 $'], [1e-7, '0.0000001 $'],
+] as const)('garde le plafond de %s dollar pendant le débat et à la relecture', (plafond, texte) => {
+  const debut = { ...ouverture, plafond_usd: plafond };
+  const { rerender } = render(<VueDebat fil={[debut]} direct={direct()} />);
+  expect(screen.getByLabelText('Coût du débat')).toHaveTextContent('Plafond ' + texte);
+  rerender(<VueDebat fil={[debut, ...fil.slice(1)]} />);
+  expect(screen.getByLabelText('Coût du débat')).toHaveTextContent('Plafond ' + texte);
+});

@@ -93,3 +93,10 @@ it.each([
   expect(screen.getByRole('alert')).toHaveTextContent(/destinataires/);
   expect(screen.getByRole('button', { name: 'Annuler' })).toHaveFocus();
 });
+
+it.each([
+  [3, '3.00 $'], [0.05, '0.05 $'], [0.001, '0.001 $'], [0.120001, '0.120001 $'], [1e-7, '0.0000001 $'],
+] as const)('présente le plafond exact de %s dollar avant de demander l’accord', (plafond, texte) => {
+  render(<AccordDebat demande={demande} carte={{ ...carte, plafond_usd: plafond }} confirmer={vi.fn()} annuler={vi.fn()} />);
+  expect(screen.getByRole('group')).toHaveTextContent('Plafond de ' + texte);
+});
