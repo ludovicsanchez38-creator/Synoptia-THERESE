@@ -16,6 +16,19 @@
   padding-inline: 3px;
 }
 
+/* Dans un volet haut, ajuster la table au format 4/3 avant de rogner
+   les places. Réserver au moins 11rem au fil, en plus de l’espace entre les deux. */
+@container (width < 45rem) and (height >= 32rem) {
+  .debat-corps {
+    grid-template-rows: fit-content(calc(100% - 11.5rem)) minmax(0, 1fr);
+  }
+
+  .debat-places {
+    justify-self: center;
+    width: min(100%, max(26rem, calc((100cqh - 15rem) * 4 / 3)));
+  }
+}
+
 /* Dans le volet court, la fiche doit pouvoir se relire jusqu'à Fermer. */
 @container (width < 45rem) {
   .debat-corps:has(.debat-fiche) {
@@ -42,5 +55,18 @@
   .debat-clos .debat-places {
     margin-bottom: 0.5rem;
     overflow: visible;
+  }
+}
+
+/* Sur un direct très court, garder les médaillons cliquables et la
+   dernière intervention lisible. La fiche conserve sa hauteur propre. */
+@container (width < 45rem) and (height < 12rem) {
+  .debat-corps:not(.debat-clos):not(:has(.debat-fiche)) {
+    grid-template-rows: fit-content(min(6rem, 64%)) minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .debat-corps:not(.debat-clos) article {
+    padding-block: 0.125rem;
   }
 }
