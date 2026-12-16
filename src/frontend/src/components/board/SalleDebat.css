@@ -149,7 +149,7 @@
 }
 
 .salle-cadre[data-ouverte="false"] .salle-medaillon { width: 36px; }
-.salle-cadre[data-ouverte="false"] .salle-legende { display: none; }
+.salle-cadre[data-ouverte="false"] .salle-medaillon + .salle-legende { display: none; }
 .salle-cadre[data-ouverte="false"] [data-place="vous"] .salle-medaillon { width: 42px; }
 
 /* Le fil peut être plus bas que la table ouverte. Le motif reste dans la

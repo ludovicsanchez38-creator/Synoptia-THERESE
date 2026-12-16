@@ -138,6 +138,28 @@ describe('Salle du débat', () => {
     expect(ouvrir).toHaveBeenCalledWith('strategist');
   });
 
+  it('remplace les médaillons par les noms si l’atlas manque en mode replié', () => {
+    const ouvrir = vi.fn();
+    const { container } = render(<SalleDebat places={places} onOuvrirFiche={ouvrir} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Replier la salle' }));
+    const analyste = bouton('Analyste');
+    act(() => analyste.focus());
+    const atlas = container.querySelector('img[src="/prototype/therese-character-atlas-v1.png"]');
+    expect(atlas).toBeInTheDocument();
+    fireEvent.error(atlas!);
+    expect(analyste).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Voir la salle' })).toHaveAttribute('aria-expanded', 'false');
+    for (const [id, personnage] of portraits) {
+      const place = bouton(personnage);
+      expect(place.querySelector('.salle-medaillon')).toBeNull();
+      expect(within(place).getByText(personnage)).toBeVisible();
+      expect(within(place).getByText('À table')).toBeVisible();
+      fireEvent.click(place);
+      expect(ouvrir).toHaveBeenLastCalledWith(id);
+    }
+    expect(within(bouton('Vous')).getByText('Vous')).toBeVisible();
+  });
+
   it('nomme chaque état sans ajouter de second journal ni voler le focus', () => {
     const etats = ['table', 'reflexion', 'main', 'parole', 'absent'] as const;
     const libelles = ['À table', 'Réfléchit', 'Main levée', 'A la parole', 'Absent'];

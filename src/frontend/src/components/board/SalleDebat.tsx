@@ -84,6 +84,7 @@ export function SalleDebat({
   const [survol, survoler] = useState<string | null>(null);
   const [focus, cibler] = useState<string | null>(null);
   const [sansDecor, masquerDecor] = useState(false);
+  const [sansAtlas, masquerPortraits] = useState(false);
   const Chevron = ouverte ? ChevronUp : ChevronDown;
   // L'index de l'atlas appartient au rôle, jamais à l'ordre d'arrivée des avis.
   const dirigeant: PlaceSalle = vousParlez ? { ...VOUS, etat: 'parole' } : VOUS;
@@ -104,6 +105,8 @@ export function SalleDebat({
         </Button>
       </div>
       <div className="salle-cadre" data-ouverte={ouverte}>
+        {/* Les six portraits sont des fonds CSS. Une seule image signale leur échec. */}
+        <img hidden alt="" src="/prototype/therese-character-atlas-v1.png" onError={() => masquerPortraits(true)} />
         {ouverte && !sansDecor && (
           <picture>
             <source media="(max-width: 820px)" srcSet="/board/table-mobile.webp" />
@@ -118,6 +121,7 @@ export function SalleDebat({
             const { id, personnage, etat } = place;
             const { texte, signe: Signe } = ETATS[etat];
             const index = ROLES.indexOf(id);
+            const medaillon = id === 'vous' || (!sansAtlas && index >= 0);
             return (
               <li key={id} data-place={id} data-etat={etat}>
                 <button
@@ -130,18 +134,23 @@ export function SalleDebat({
                   onFocus={() => { cibler(id); survoler(null); }}
                   onBlur={() => cibler(null)}
                 >
-                  <span className="salle-medaillon">
-                    {index >= 0
-                      ? <CharacterPortrait index={index} className="size-full rounded-full" />
-                      : <span>{personnage}</span>}
-                    {Signe && <Signe size={20} aria-hidden="true" />}
-                  </span>
+                  {medaillon && (
+                    <span className="salle-medaillon">
+                      {index >= 0
+                        ? <CharacterPortrait index={index} className="size-full rounded-full" />
+                        : <span>{personnage}</span>}
+                      {Signe && <Signe size={20} aria-hidden="true" />}
+                    </span>
+                  )}
                   {id === 'vous' ? (
                     vousParlez && <span className="salle-legende"><span>Avez la parole</span></span>
                   ) : (
                     <span className="salle-legende">
                       <strong>{personnage}</strong>
-                      <span>{texte}</span>
+                      <span>
+                        {!medaillon && Signe && <Signe className="mr-1 inline-block" size={14} aria-hidden="true" />}
+                        {texte}
+                      </span>
                     </span>
                   )}
                 </button>
