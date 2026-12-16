@@ -4533,7 +4533,7 @@ async def _do_stream_response(
                                     full_content += contenu
                                     if event_data.get("limite_recherche"):
                                         plages_limites_recherche.append((debut, len(full_content)))
-                                    elif not event_data.get("annonce_arret"):
+                                    elif not (event_data.get("annonce_arret") or event_data.get("annonce_moteur")):
                                         contenu_modele += contenu
                                 elif event_data.get("type") == "error" and echec_suite.get("refus"):
                                     # B-1119 : sauver le texte avant le terminal, qui
@@ -5754,6 +5754,7 @@ async def _executer_outils_et_continuer(
     page_projet: tuple[str, ProjectSyncRoot] | None = None,
     lecture_agenda_seule: bool = False,
     tableur_demande: bool = False,
+    apres_recherche_confirmee: bool = False,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
@@ -5840,6 +5841,7 @@ async def _executer_outils_et_continuer(
     contact_differe: dict[str, Any] | None = None
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
+    annonces_non_proposes: list[str] = []
     facturation_a_confirmer = False
     regle_du_projet_enregistree = False
 
@@ -5894,12 +5896,21 @@ async def _executer_outils_et_continuer(
             # 0.91 (lot ecran6, Karim) : la garde reste. Le résultat dit au
             # modèle de ne pas annoncer ce qu'il ne peut pas faire à ce tour
             # (« Je complète sur France 2030… » écrit deux fois, rien complété).
-            tool_results.append(ToolResult(
-                tool_call_id=tc.id,
-                result=RESULTAT_OUTIL_NON_PROPOSE.format(nom=tc.name),
-                is_error=True,
-            ))
-            exec_records.append((tc.name, "outil non proposé pour ce tour", True))
+            # 0.92 (défauts du 14/12, point 2) : deux causes connues sont dites
+            # telles quelles, au modèle et à la personne. Après une recherche
+            # validée, la reprise ne relance pas le web (choix « pas de
+            # recherche en chaîne ») : la personne lisait « l'extraction a été
+            # interrompue » sans savoir que sa recherche avait bien eu lieu.
+            # Une carte du même outil qui attend encore son accord : le nouvel
+            # appel n'est pas exécuté, la carte affichée l'est à son accord.
+            motif, resultat_refus = _motif_outil_non_propose(
+                tc.name, conversation_id, apres_recherche_confirmee=apres_recherche_confirmee,
+            )
+            tool_results.append(ToolResult(tool_call_id=tc.id, result=resultat_refus, is_error=True))
+            if (motif in _ANNONCES_OUTIL_NON_PROPOSE and motif not in annonces_non_proposes
+                    and not any(r == motif for _, r, _ in tool_outcomes)):
+                annonces_non_proposes.append(motif)
+            exec_records.append((tc.name, motif, True))
             continue
 
         if tc.name == "web_search":
@@ -6851,6 +6862,7 @@ async def _executer_outils_et_continuer(
                     refus_fiches_affiches=refus_fiches_affiches,
                     page_projet=page_projet,
                     tableur_demande=tableur_demande,
+                    apres_recherche_confirmee=apres_recherche_confirmee,
                     # Le tour qui vient de se jouer rejoint l'historique :
                     # le prochain continue_with_tool_results rejouera TOUS
                     # les tours dans l'ordre avant le nouveau.
@@ -6933,6 +6945,14 @@ async def _executer_outils_et_continuer(
 
     if contact_differe is not None and not annulation_observee():
         yield evenement_confirmation("create_contact", contact_differe)
+
+    for motif in annonces_non_proposes:
+        if annulation_observee():
+            break
+        # Texte du moteur : il reste dans le message, jamais dans une génération.
+        yield "data: " + json.dumps(StreamChunk(
+            type="text", content="\n\n" + _ANNONCES_OUTIL_NON_PROPOSE[motif], conversation_id=conversation_id,
+        ).model_dump() | {"annonce_moteur": True}, ensure_ascii=False) + "\n\n"
 
 
 # ============================================================
@@ -7103,7 +7123,7 @@ async def _jouer_la_reprise(
         llm, get_mcp_service(), context, texte, appels_suivants, outils, conversation_id,
         _ITERATIONS_REPRISE, session=session, prior_turns=[tour_recherche],
         usage_totals=totaux, tool_outcomes=[], contexte=ContexteExecution(),
-        assistant_content_brut=brut,
+        assistant_content_brut=brut, apres_recherche_confirmee=True,
     ):
         try:
             evenement = json.loads(bloc.removeprefix("data: "))
@@ -7471,6 +7491,44 @@ RESULTAT_OUTIL_NON_PROPOSE = (
     "L'outil {nom} n'est pas disponible à ce tour : il n'a pas été exécuté et ne le sera pas dans "
     "cette réponse. N'annonce pas que tu vas l'utiliser ni que tu complètes avec lui : réponds avec "
     "ce que tu as déjà, et dis simplement ce qui n'a pas pu être vérifié.")
+
+#: 0.92 (défauts du 14/12, point 2) : motifs d'un outil non proposé dont la
+#: cause est connue du moteur (gardés dans `tool_outcomes`).
+MOTIF_NON_PROPOSE = "outil non proposé pour ce tour"
+MOTIF_RECHERCHE_DEJA_FAITE = "recherche validée déjà faite, pas de nouvelle recherche dans cette réponse"
+MOTIF_CARTE_EN_ATTENTE = "une carte de cet outil attend déjà l'accord de l'utilisateur"
+
+RESULTAT_RECHERCHE_DEJA_FAITE = (
+    "La recherche validée par l'utilisateur a bien été exécutée : ses résultats sont plus haut. "
+    "{nom} n'est pas disponible dans cette réponse : ce nouvel appel n'a pas été exécuté et aucune autre "
+    "recherche ne part. N'écris pas que la recherche a été interrompue. Appuie-toi sur ces résultats ; "
+    "s'ils ne suffisent pas, dis précisément ce qui manque, sans annoncer de recherche en cours.")
+RESULTAT_CARTE_EN_ATTENTE = (
+    "Une carte {nom} attend déjà la validation de l'utilisateur : ce nouvel appel n'a pas été exécuté. "
+    "Ne la redemande pas et n'annonce pas de résultat : dis à l'utilisateur que la carte affichée "
+    "attend son accord.")
+
+#: Ce que lit la personne, une fois par réponse, à la suite du texte du modèle.
+#: Après une recherche validée, rien n'est ajouté : la réponse rédigée sur les
+#: résultats reste telle quelle (tests/test_091_reprise_apres_recherche.py) et
+#: c'est le résultat rendu au modèle qui porte la cause.
+_ANNONCES_OUTIL_NON_PROPOSE = {
+    MOTIF_CARTE_EN_ATTENTE: (
+        "Une carte affichée plus haut attend encore ta validation : l’action partira quand tu l’auras "
+        "confirmée."),
+}
+
+
+def _motif_outil_non_propose(
+    nom: str, conversation_id: str | None, *, apres_recherche_confirmee: bool,
+) -> tuple[str, str]:
+    """Le motif à garder et le résultat à rendre au modèle pour un outil non offert."""
+    if apres_recherche_confirmee and nom in _OUTILS_WEB:
+        return MOTIF_RECHERCHE_DEJA_FAITE, RESULTAT_RECHERCHE_DEJA_FAITE.format(nom=nom)
+    en_attente = {_base_tool_name(e["tool_name"]) for e in en_attente_du_fil(conversation_id)}
+    if conversation_id and _base_tool_name(nom) in en_attente:
+        return MOTIF_CARTE_EN_ATTENTE, RESULTAT_CARTE_EN_ATTENTE.format(nom=nom)
+    return MOTIF_NON_PROPOSE, RESULTAT_OUTIL_NON_PROPOSE.format(nom=nom)
 
 
 #: La trace d'un tour de carte (lot mistral-outil), mesurée chez Mistral.
