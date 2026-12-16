@@ -250,7 +250,7 @@ export type CoutDebat = AuTour & MontantDebat & {
 export type EvenementDebat =
   | OuvertureDebat
   | CoutDebat
-  | (AuTour & { type: 'animation'; agent: 'therese'; texte: string })
+  | (AuTour & { type: 'animation'; agent: 'therese'; texte: string; issu_appel?: boolean })
   | (AuTour & { type: 'reflexion' })
   | (AuTour & { type: 'donne_parole' })
   | (AuTour & { type: 'main'; levee: boolean; raison: string })

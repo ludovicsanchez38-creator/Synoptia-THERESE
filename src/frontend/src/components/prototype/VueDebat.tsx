@@ -123,7 +123,8 @@ function Journal({ vue }: { vue: Vue }) {
       aria-relevant="additions" className="divide-y divide-border">
       {vue.repliques.map(r => {
         const p = vue.parId.get(r.agent);
-        const montant = p && prix(local, r.cout, p);
+        const annonce = r.type === 'animation' && r.issu_appel === false;
+        const montant = p && !annonce && prix(local, r.cout, p);
         return (
           <article key={r.seq} data-seq={r.seq} className="flex gap-2 py-3 text-sm">
             {p && <CharacterPortrait index={p.place} className="h-8 w-8 rounded-full" />}

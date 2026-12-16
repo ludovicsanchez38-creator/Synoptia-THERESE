@@ -87,7 +87,12 @@ export function lireDebat(fil: readonly EvenementDebat[]) {
         synthese = disponible ? e.synthese : undefined;
       }
       if ('texte' in e) {
-        repliques.push({ ...e, cout: coutsEnAttente.get(e.agent) });
+        // Un appel interrompu peut coûter sans produire de texte. Les anciens
+        // fils ne signalaient pas que la phrase d’arrêt venait du moteur.
+        const annonce = e.type === 'animation' && (
+          e.issu_appel === false || (e.issu_appel == null && e.texte === 'Le débat est arrêté.')
+        );
+        repliques.push(annonce ? { ...e, issu_appel: false } : { ...e, cout: coutsEnAttente.get(e.agent) });
         coutsEnAttente.delete(e.agent);
       }
     } else {
