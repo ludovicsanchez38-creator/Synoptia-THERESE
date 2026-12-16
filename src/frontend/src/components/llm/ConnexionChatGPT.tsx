@@ -189,7 +189,7 @@ export function ConnexionChatGPT({ actif, onChoix }: {
       )}
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" data-oai-siwc-button="" disabled={occupe} onClick={() => void connecter(compte?.id)}
-          className="rounded-full bg-black px-5 py-3 font-medium text-white ring-1 ring-border disabled:opacity-60">
+          className="rounded-full bg-text px-5 py-3 font-medium text-ink-on-fill ring-1 ring-border disabled:opacity-60">
           Continue with ChatGPT
         </button>
         {compte && <Button variant="ghost" size="sm" disabled={occupe} onClick={() => void connecter(undefined, true)}>Ajouter un compte</Button>}
