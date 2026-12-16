@@ -987,7 +987,6 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
                     "La destination de cet envoi a changé. Vérifie ton modèle et réessaie."
                 )
             provider = copy(provider)
-            provider.debat = isinstance(getattr(context, "accord_debat", None), str)
             provider.client = TransportAvecAccord(provider.client, lambda: verifier_envoi_llm(config, context))
         verifier_envoi_llm(config, context)
         context.memory_transmitted = getattr(context, "memory_used", None)

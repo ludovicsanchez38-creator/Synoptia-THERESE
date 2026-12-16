@@ -12,12 +12,11 @@ import {
   type BoardMode,
   type BoardRequest,
   type BoardSynthesis,
-  type CoutAvis,
 } from '../../services/api/board';
 import type { ReadResource } from './usePrototypeReadData';
 import { hasCloudConsent } from '../../lib/consent';
 
-export interface PrototypeAdvisorState extends CoutAvis {
+export interface PrototypeAdvisorState {
   role: AdvisorRole;
   name: string;
   provider?: string;
@@ -45,7 +44,6 @@ export interface BoardRunState {
   webSearchMessage?: string | null;
   advisors: Record<string, PrototypeAdvisorState>;
   synthesis: BoardSynthesis | null;
-  synthesisUsage?: CoutAvis;
   decisionId: string | null;
   error: string | null;
 }
@@ -193,10 +191,7 @@ export function usePrototypeBoardData(enabled = true) {
               ...current,
               advisors: {
                 ...current.advisors,
-                [chunk.role!]: {
-                  ...advisor, isRunning: false, isComplete: true,
-                  cost_eur: chunk.cost_eur, tarif_connu: chunk.tarif_connu,
-                },
+                [chunk.role!]: { ...advisor, isRunning: false, isComplete: true },
               },
             };
           });
@@ -205,9 +200,7 @@ export function usePrototypeBoardData(enabled = true) {
         } else if (chunk.type === 'synthesis_chunk') {
           try {
             const synthesis = JSON.parse(chunk.content) as BoardSynthesis;
-            setRun((current) => ({
-              ...current, synthesis, synthesisUsage: { cost_eur: chunk.cost_eur, tarif_connu: chunk.tarif_connu },
-            }));
+            setRun((current) => ({ ...current, synthesis }));
           } catch {
             setRun((current) => ({ ...current, status: 'error', error: 'La synthèse reçue est illisible.' }));
             controller.abort();

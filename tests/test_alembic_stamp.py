@@ -20,7 +20,7 @@ from app.models.database import (
 )
 
 BACKEND = Path(__file__).parent.parent / "src" / "backend"
-BOARD_HISTORY_COLUMNS = ("web_sources", "synthesis_usage", "fil_debat")
+BOARD_HISTORY_COLUMNS = ("web_sources", "synthesis_usage")
 ATELIER_HISTORY_COLUMNS = (
     "run_phase",
     "plan",

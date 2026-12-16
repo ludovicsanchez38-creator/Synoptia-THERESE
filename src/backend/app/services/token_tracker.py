@@ -10,7 +10,6 @@ import os
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from math import isclose
 from pathlib import Path
 from typing import Any
 
@@ -396,15 +395,6 @@ DEFAUT_JETONS_DU_JOUR = 20_000_000
 DEFAUT_DOLLARS_DU_JOUR = 5.0
 
 
-def plafond_atteint(montant: float, plafond: float) -> bool:
-    """Dix fois 0,01 $ peuvent donner un cumul juste inférieur à 0,10 $.
-
-    Tolérer l'erreur d'addition des flottants, sans arrondir au centime
-    les petites dépenses qui comptent encore pour l'appel suivant.
-    """
-    return montant >= plafond or isclose(montant, plafond, rel_tol=1e-12)
-
-
 def _dollars(montant: float) -> str:
     """Montant lisible dans une phrase française : 4,99 $."""
     return f"{montant:.2f}".replace(".", ",") + " $"
@@ -487,10 +477,9 @@ class TokenUsageRecord:
     provider: str
     input_tokens: int
     output_tokens: int
-    cost_eur: float | None
+    cost_eur: float
     context_truncated: bool = False
     truncated_messages: int = 0
-    tarif_connu: bool | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -501,7 +490,6 @@ class TokenUsageRecord:
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "cost_eur": self.cost_eur,
-            **({"tarif_connu": self.tarif_connu} if self.tarif_connu is not None else {}),
             "context_truncated": self.context_truncated,
             "truncated_messages": self.truncated_messages,
         }
@@ -695,7 +683,7 @@ class TokenTracker:
         indiscernable d'un modele local reellement gratuit : le garde-budget
         annoncait « gratuit » tout ce qu'il ignorait.
         """
-        return self._cle_grille(model) != "default" and self._prix_pour(model) is not None
+        return self._prix_pour(model) is not None
 
     def estimate_cost(
         self,
@@ -748,8 +736,6 @@ class TokenTracker:
         truncated_messages: int = 0,
         appels: list[AppelModele] | None = None,
         cache_anthropic: CacheAnthropic | None = None,
-        *,
-        local: bool | None = None,
     ) -> TokenUsageRecord:
         """
         Record token usage for a request (US-ESC-04).
@@ -757,14 +743,7 @@ class TokenTracker:
         self._reset_daily_if_needed()
         self._reset_monthly_if_needed()
 
-        # Le Board distingue explicitement le local du Cloud. Sans cette
-        # indication, les autres appelants conservent le calcul historique.
-        cost: float | None
-        if local:
-            cost = 0.0
-        elif local is False and not self.tarif_connu(model):
-            cost = None
-        elif appels:
+        if appels:
             cost = self.cout_des_appels(model, appels)
         else:
             cost = self.estimate_cost(model, input_tokens, output_tokens, cache_anthropic)
@@ -777,7 +756,6 @@ class TokenTracker:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cost_eur=cost,
-            tarif_connu=cost is not None if local is not None else None,
             context_truncated=context_truncated,
             truncated_messages=truncated_messages,
         )
@@ -787,18 +765,16 @@ class TokenTracker:
         # Update counters
         self._today_input += input_tokens
         self._today_output += output_tokens
+        self._today_cost += cost
 
         self._month_input += input_tokens
         self._month_output += output_tokens
-        if cost is not None:
-            self._today_cost += cost
-            self._month_cost += cost
+        self._month_cost += cost
         self._sauver_sur_le_disque()
 
-        montant = "tarif inconnu" if cost is None else f"{cost:.4f} USD"
         logger.info(
             f"[TOKEN] Recorded: {input_tokens} in / {output_tokens} out "
-            f"({montant}) - {model}"
+            f"({cost:.4f} USD) - {model}"
         )
 
         return record
@@ -811,7 +787,6 @@ class TokenTracker:
         *,
         local: bool = False,
         taille_message: int | None = None,
-        board: bool = False,
     ) -> dict:
         """
         Check if a request would exceed limits (US-ESC-03).
@@ -833,20 +808,6 @@ class TokenTracker:
             "warnings": [],
             "errors": [],
         }
-
-        # Sans profil ouvert, le compteur autonome utilise ses propres
-        # limites. Sur un profil ouvert, une erreur de lecture ne vaut pas
-        # accord pour utiliser les budgets par défaut. Réessayer au prochain geste.
-        if board and not local and not self._limites_chargees:
-            from app.models import database
-
-            if database.sync_engine is not None:
-                result["allowed"] = False
-                result["errors"].append(
-                    "Impossible de vérifier les plafonds du jour et du mois. "
-                    f"Réessaie ou vérifie tes réglages dans {CHEMIN_DES_LIMITES}."
-                )
-                return result
 
         if model and not local and not self.tarif_connu(model):
             result["warnings"].append(
@@ -916,7 +877,7 @@ class TokenTracker:
                 model or "default", input_tokens, output_tokens or 0
             )
             jour_pct = depense_du_jour / self._limits.daily_budget_usd * 100
-            if plafond_atteint(depense_du_jour, self._limits.daily_budget_usd):
+            if jour_pct >= 100:
                 result["errors"].append(
                     f"Plafond du jour atteint : ce message porterait la dépense d'aujourd'hui à "
                     f"{_dollars(depense_du_jour)}, pour un plafond de "
@@ -931,11 +892,6 @@ class TokenTracker:
                     f"de son plafond du jour ({_dollars(depense_du_jour)} sur "
                     f"{_dollars(self._limits.daily_budget_usd)})."
                 )
-
-        # D5. En mode local le Board garde les limites en jetons,
-        # sans dépendre de la dépense Cloud du mois.
-        if board and local:
-            return result
 
         # Check monthly budget
         # B-007 : le plafond ne pouvait jamais se declencher. Deux verrous
@@ -954,13 +910,10 @@ class TokenTracker:
         projected_month_cost = self._month_cost + estimated_cost
         budget_pct = (projected_month_cost / self._limits.monthly_budget_eur * 100) if self._limits.monthly_budget_eur > 0 else 0.0
 
-        if self._limits.monthly_budget_eur > 0 and plafond_atteint(
-            projected_month_cost, self._limits.monthly_budget_eur
-        ):
+        if budget_pct >= 100:
             result["errors"].append(
                 f"Budget mensuel atteint: {projected_month_cost:.2f} USD "
-                f"(budget: {self._limits.monthly_budget_eur:.2f} USD). "
-                f"Pour relever le plafond du mois, ouvre {CHEMIN_DES_LIMITES}."
+                f"(budget: {self._limits.monthly_budget_eur:.2f} USD)"
             )
             result["allowed"] = False
         elif budget_pct >= self._limits.warn_at_percentage:

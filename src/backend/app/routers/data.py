@@ -717,7 +717,7 @@ def _assembler_export_rgpd() -> dict[str, Any]:
                 for p in preferences
             ],
             "board_decisions": [
-                _export_row(item, json_fields=("opinions", "synthesis", "fil_debat"))
+                _export_row(item, json_fields=("opinions", "synthesis"))
                 for item in decisions
             ],
             "prompt_templates": [_export_row(item) for item in prompt_templates],

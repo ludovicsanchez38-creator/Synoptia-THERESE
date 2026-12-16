@@ -7,7 +7,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getFournisseursDuBoard, type AdvisorRole, type FournisseursDuBoard } from '../../services/api';
 import {
-  NOMS_DES_CONSEILLERS,
   choixEffectif,
   demandeDesFournisseurs,
   demandeDesModeles,
@@ -31,7 +30,6 @@ export interface VerificationAvantLancement {
   /** 0.91 : le modèle choisi à la main par conseiller (la tête de liste n'y est pas). */
   modeles: Record<string, string>;
   choix: ChoixDuConseiller[] | null;
-  tarifsInconnus: string[];
 }
 
 export function useFournisseursDuBoard(actif: boolean) {
@@ -118,19 +116,10 @@ export function useFournisseursDuBoard(actif: boolean) {
       for (const [role, m] of Object.entries(modelesRef.current)) {
         if (m && garde[role] === m.fournisseur) modeles[role] = m.modele;
       }
-      return { erreur: null, fournisseurs: garde, modeles, choix: null, tarifsInconnus: [] };
+      return { erreur: null, fournisseurs: garde, modeles, choix: null };
     }
     const choixFrais = choixEffectif(frais, memoriseRef.current, modelesRef.current);
-    const tarifsInconnus = choixFrais.filter(c => {
-      const offre = frais.disponibles.find(d => d.fournisseur === c.fournisseur);
-      const modele = offre?.modeles?.find(m => m.id === c.modele);
-      return (modele?.tarif_connu ?? (c.modele === offre?.modele ? offre?.tarif_connu : null)) === false;
-    }).map(c => NOMS_DES_CONSEILLERS[c.role]);
-    if (frais.synthese_tarif_connu === false) {
-      tarifsInconnus.push(['la synthèse', frais.synthese_modele].filter(Boolean).join(' · '));
-    }
     return {
-      tarifsInconnus,
       erreur: erreurDesFournisseurs(frais, choixFrais),
       fournisseurs: demandeDesFournisseurs(choixFrais),
       modeles: demandeDesModeles(choixFrais),

@@ -123,10 +123,6 @@ class OllamaProvider(BaseProvider):
                 break
             yield event
 
-        if self.debat and (think_rejected or tools_rejected):
-            yield StreamEvent(type="error", content="Ce modèle local a refusé la demande du débat.")
-            return
-
         if think_rejected:
             # Degradation SILENCIEUSE : le modele ne pense pas, on rejoue sans
             # think et on memorise (l'effort est une optimisation, pas une
@@ -318,7 +314,7 @@ class OllamaProvider(BaseProvider):
                         except json.JSONDecodeError:
                             continue
 
-                if not self.debat and not has_content and not has_tool_calls:
+                if not has_content and not has_tool_calls:
                     logger.warning(f"Ollama ({model}): réponse vide, aucun contenu reçu")
                     yield StreamEvent(
                         type="error",

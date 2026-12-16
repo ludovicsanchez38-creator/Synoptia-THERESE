@@ -533,10 +533,8 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
                   <p className="text-xs font-medium text-text">{PURPOSE_LABELS[grant.purpose]}</p>
                   <p className="text-xs text-text-muted">
                     {grant.provider.toLowerCase() === 'board'
-                      ? 'Board (plusieurs fournisseurs IA) · Avis rapide'
-                      : grant.provider.toLowerCase() === 'board-debat'
-                        ? 'Débat en cours'
-                        : libelleDuFournisseur(grant.provider)}{' '}
+                      ? 'Board (plusieurs fournisseurs IA)'
+                      : libelleDuFournisseur(grant.provider)}{' '}
                     - accordé le {new Date(grant.timestamp).toLocaleDateString('fr-FR')}
                   </p>
                   {retraitsRefuses[`${grant.purpose}:${grant.provider}`] && (
@@ -559,7 +557,8 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
         )}
         {cloudGrants.length === 0 && (
           <p className="mt-3 text-xs text-text-muted">
-            Tu n’as donné aucun accord permanent pour les modèles, la dictée ou les images. La recherche web et la vérification de mise à
+            Aucun consentement cloud accordé : aucun fournisseur de modèle, de dictée ou
+            d’images ne reçoit tes contenus. La recherche web et la vérification de mise à
             jour, elles, ne passent pas par ces consentements (voir Stockage ci-dessus).
           </p>
         )}
@@ -573,17 +572,10 @@ export function PrivacyTab({ ouvrirReglagesBot = false }: { ouvrirReglagesBot?: 
             </Button>
           </div>
         )}
-        <p className="mt-3 rounded-md border border-border/50 bg-surface px-3 py-2 text-sm text-text-muted">
-          <strong>Débat Cloud.</strong> Tu confirmes chaque débat séparément, même si tu as autorisé le Board cloud.
-          Les cinq conseillers et Thérèse peuvent recevoir ta question, le contexte utile, le profil local utile,
-          les résultats web, les avis des autres conseillers et les interventions du dirigeant.
-          La carte nomme les services et les modèles avant tout envoi. Le débat prévoit 25 appels au plus,
-          secondes chances comprises. L’accord prend fin à la clôture du débat. Tu peux choisir « Arrêter le débat » à tout moment.
-        </p>
         {!boardGranted && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/50 bg-surface px-3 py-2">
             <p className="text-xs text-text-muted">
-              Avis rapide · Board cloud non autorisé. Il interroge plusieurs fournisseurs IA (jusqu'à six appels par délibération).
+              Board cloud : non autorisé. Il interroge plusieurs fournisseurs IA (jusqu'à six appels par délibération).
             </p>
             <Button variant="secondary" size="sm" onClick={handleGrantBoardConsent}>
               Autoriser le Board cloud

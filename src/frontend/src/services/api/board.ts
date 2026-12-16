@@ -5,7 +5,6 @@
  */
 
 import { API_BASE, apiFetch, ApiError, request } from './core';
-import type { DataExportResult } from './data';
 
 export type AdvisorRole = 'analyst' | 'strategist' | 'devil' | 'pragmatic' | 'visionary';
 
@@ -35,7 +34,6 @@ export interface BoardRequest {
 
 /** 0.91 (17 quindecies) : un modèle qu'un conseiller peut recevoir. */
 export interface ModeleDuBoard {
-  tarif_connu?: boolean | null;
   id: string;
   nom: string;
 }
@@ -43,22 +41,14 @@ export interface ModeleDuBoard {
 /** 0.90, lot B : les fournisseurs dont la clé est saisie (jamais la clé). */
 export interface FournisseursDuBoard {
   /** `modele` : la tête de liste ; `modeles` : tous ceux qu'on peut choisir (0.91). */
-  disponibles: Array<{ fournisseur: string; modele: string | null; tarif_connu?: boolean | null; modeles?: ModeleDuBoard[] }>;
+  disponibles: Array<{ fournisseur: string; modele: string | null; modeles?: ModeleDuBoard[] }>;
   par_defaut: Record<string, string | null>;
   historiques: Record<string, string>;
   /** Le service principal, qui rédige la synthèse. */
   synthese: string | null;
-  synthese_tarif_connu?: boolean | null;
-  synthese_modele?: string | null;
 }
 
-export interface CoutAvis {
-  /** Montant en dollars. Une décision de 0.91 ne portait pas de drapeau. */
-  cost_eur?: number | null;
-  tarif_connu?: boolean | null;
-}
-
-export interface BoardDeliberationChunk extends CoutAvis {
+export interface BoardDeliberationChunk {
   type: 'task' | 'web_search_start' | 'web_search_done' | 'advisor_start' | 'advisor_chunk' | 'advisor_done' | 'synthesis_start' | 'synthesis_chunk' | 'done' | 'cancelled' | 'error' | 'catalogue_status';
   /** 0.91 (17 quindecies) : le modèle interrogé, au départ d'un conseiller en mode cloud. */
   model?: string | null;
@@ -77,12 +67,7 @@ export interface BoardSynthesis {
   next_steps: string[];
 }
 
-interface ResumeDebat {
-  debat?: boolean;
-  raison?: FinDebat | null;
-}
-
-export interface BoardDecisionResponse extends ResumeDebat {
+export interface BoardDecisionResponse {
   id: string;
   question: string;
   context?: string;
@@ -92,12 +77,11 @@ export interface BoardDecisionResponse extends ResumeDebat {
   created_at: string;
 }
 
-export interface BoardDecisionDetail extends ResumeDebat {
-  fil?: EvenementDebat[];
+export interface BoardDecisionDetail {
   id: string;
   question: string;
   context?: string;
-  opinions: Array<CoutAvis & {
+  opinions: Array<{
     role: AdvisorRole;
     name: string;
     emoji: string;
@@ -106,15 +90,17 @@ export interface BoardDecisionDetail extends ResumeDebat {
     model?: string;
     input_tokens?: number;
     output_tokens?: number;
+    cost_eur?: number;
   }>;
   synthesis: BoardSynthesis;
   mode?: string;
   web_sources?: Array<{ title: string; url: string; snippet: string }>;
-  synthesis_usage?: CoutAvis & {
+  synthesis_usage?: {
     provider?: string;
     model?: string;
     input_tokens?: number;
     output_tokens?: number;
+    cost_eur?: number;
   };
   created_at: string;
 }
@@ -197,95 +183,4 @@ export async function deleteBoardDecision(id: string): Promise<void> {
   await request<{ deleted: boolean }>(`/api/board/decisions/${id}`, {
     method: 'DELETE',
   });
-}
-
-export type TourDebat = 'table' | 'relance-1' | 'relance-2' | 'synthese';
-export type FinDebat = 'termine' | 'plafond' | 'arret' | 'erreur' | 'interrompu';
-
-export interface ParticipantDebat {
-  id: string;
-  personnage: string;
-  fournisseur: string;
-  modele: string;
-  couleur: string;
-  place: number;
-  present: boolean;
-  tarif_connu: boolean;
-}
-
-interface FormatDebat {
-  participants: ParticipantDebat[];
-  mode: BoardMode;
-  appels_max: 25 | 11;
-  plafond_usd: number;
-  recherche_web: boolean;
-}
-
-interface EntreeDebat {
-  seq: number;
-  t: string;
-}
-
-export type OuvertureDebat = EntreeDebat & FormatDebat & {
-  type: 'ouverture';
-  debat_id: string;
-  sujet: string;
-};
-
-export interface MontantDebat {
-  cout_usd: number | null;
-  tarif_connu: boolean;
-}
-
-type AuTour = EntreeDebat & { agent: string; tour: TourDebat };
-export type CoutDebat = AuTour & MontantDebat & {
-  type: 'cout';
-  total_usd: number;
-  detail: Record<string, MontantDebat>;
-  appels: number;
-};
-
-export type EvenementDebat =
-  | OuvertureDebat
-  | CoutDebat
-  | (AuTour & { type: 'animation'; agent: 'therese'; texte: string })
-  | (AuTour & { type: 'reflexion' })
-  | (AuTour & { type: 'donne_parole' })
-  | (AuTour & { type: 'main'; levee: boolean; raison: string })
-  | (AuTour & { type: 'parole'; texte: string; repond_a: string | null; duree_s: number; synthese?: BoardSynthesis })
-  | (EntreeDebat & { type: 'intervention'; agent: 'vous'; texte: string })
-  | (AuTour & { type: 'erreur'; message: string; ecarte: boolean })
-  | (EntreeDebat & { type: 'fin'; raison: FinDebat });
-
-export interface PreparationDebat extends FormatDebat {
-  empreinte: string;
-  categories: string[];
-}
-
-/** Le moteur produit le même document pour un fil arrêté et pour un débat complet. */
-export async function exporterDebat(id: string): Promise<DataExportResult> {
-  const reponse = await apiFetch(`${API_BASE}/api/board/debats/${encodeURIComponent(id)}/markdown`);
-  if (!reponse.ok) throw new Error('Impossible d’exporter ce débat. Réessaie depuis son historique.');
-  const nom = 'debat-' + id.replace(/[^a-zA-Z0-9_-]/g, '_') + '.md';
-  const fichier = await reponse.blob();
-  if ('__TAURI__' in window || '__TAURI_INTERNALS__' in window) {
-    const [{ save }, { writeFile }] = await Promise.all([
-      import('@tauri-apps/plugin-dialog'), import('@tauri-apps/plugin-fs'),
-    ]);
-    const chemin = await save({ defaultPath: nom, filters: [{ name: 'Markdown', extensions: ['md'] }] });
-    if (!chemin) return 'cancelled';
-    await writeFile(chemin, new Uint8Array(await fichier.arrayBuffer()));
-    return 'desktop_saved';
-  }
-  const lien = document.createElement('a');
-  lien.href = URL.createObjectURL(fichier);
-  lien.download = nom;
-  document.body.appendChild(lien);
-  try {
-    lien.click();
-  } finally {
-    lien.remove();
-    URL.revokeObjectURL(lien.href);
-  }
-  return 'browser_download_started';
 }

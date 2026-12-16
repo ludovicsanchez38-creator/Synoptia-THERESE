@@ -385,7 +385,7 @@ class OpenAIProvider(BaseProvider):
                 emis += 1
                 yield event
         except httpx.HTTPStatusError as e:
-            if self.debat or emis or e.response.status_code != 400 or "reasoning_effort" not in request_body:
+            if emis or e.response.status_code != 400 or "reasoning_effort" not in request_body:
                 raise
             logger.warning(
                 "%s a refusé reasoning_effort=%s (400) : seconde tentative sans "
