@@ -166,9 +166,11 @@ function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
   const motif = useId();
   const interventionsCloses = syntheseEnCours || paroleTerminee;
   const lectureSeule = interventionsCloses || envoi || arret;
-  // Le moteur compte les caractères Unicode. Chacun occupe une ou deux
-  // unités UTF-16. Éviter de décomposer un très gros collage.
-  const tropLong = texte.length > 2 * LIMITE_INTERVENTION || [...texte].length > LIMITE_INTERVENTION;
+  // Le moteur compte les caractères Unicode, maxLength les unités UTF-16.
+  // Au-delà de 2 400 unités, le collage dépasse forcément la limite.
+  const longueur = texte.length > 2 * LIMITE_INTERVENTION ? texte.length : [...texte].length;
+  const tropLong = longueur > LIMITE_INTERVENTION;
+  const limiteSaisie = texte.length + Math.max(0, LIMITE_INTERVENTION - longueur);
   const envoiImpossible = lectureSeule || tropLong || !texte.trim();
   const alerte = erreur || (tropLong && !interventionsCloses && 'Raccourcis ton intervention à 1 200 caractères pour l’envoyer.');
 
@@ -215,7 +217,7 @@ function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
         </p>
       )}
       {!ouverture && <div className="flex items-center gap-2">
-        <Textarea rows={1} maxLength={LIMITE_INTERVENTION} aria-label="Intervenir dans le débat"
+        <Textarea rows={1} maxLength={limiteSaisie} aria-label="Intervenir dans le débat"
           aria-describedby={interventionsCloses || alerte ? motif : undefined}
           aria-invalid={tropLong || undefined} onPaste={coller}
           className="max-h-24 min-w-0 flex-1 text-sm"

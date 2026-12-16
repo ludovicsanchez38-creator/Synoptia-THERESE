@@ -307,3 +307,21 @@ it('compte le symbole mathématique 𝑥 comme un caractère dans les 1 200 du m
   expect(actions.intervenir).toHaveBeenCalledWith(texte);
   await waitFor(() => expect(champ).toHaveValue(''));
 });
+
+it('permet de taper le dernier chiffre après un collage contenant des symboles mathématiques', async () => {
+  const actions = direct();
+  render(<VueDebat fil={fil.slice(0, 27)} direct={actions} />);
+  const champ = screen.getByRole<HTMLTextAreaElement>('textbox');
+  const debut = '𝑥 et 𝑦\nNombre de jours à réserver : 1';
+  const brouillon = 'a'.repeat(1199 - [...debut].length) + debut;
+  fireEvent.paste(champ, { clipboardData: { getData: () => brouillon } });
+  expect(champ).toHaveValue(brouillon);
+  // Le navigateur applique maxLength en unités UTF-16 avant tout événement de saisie.
+  expect(champ.maxLength - champ.value.length).toBe(1);
+  fireEvent.change(champ, { target: { value: brouillon + '0' } });
+  expect(champ.maxLength).toBe(champ.value.length);
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+  expect(actions.intervenir).toHaveBeenCalledWith(brouillon + '0');
+  await waitFor(() => expect(champ).toHaveValue(''));
+  expect(champ.maxLength).toBe(1200);
+});
