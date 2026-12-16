@@ -62,7 +62,12 @@ async def _tache(client, conv=None):
     if conv:
         payload["conversation_id"] = conv
     r = await client.post("/api/chat/send", json=payload)
-    proposition = next(e for e in evenements(r) if e.get("type") == "confirmation_required")
+    proposition = next((e for e in evenements(r) if e.get("type") == "confirmation_required"), None)
+    if proposition is None:
+        # 0.92 (vague de personas du 16/12, D-03) : une écriture fermée par
+        # l'origine du fil est refusée avant la carte, avec la phrase du clic.
+        texte = "".join(e.get("content") or "" for e in evenements(r) if e.get("type") == "text")
+        return None, {"status": "refusée avant la carte", "result": texte}
     carte = proposition["confirmation"]
     conf = await client.post("/api/chat/confirm-tool", json={
         "confirmation_id": carte["confirmation_id"], "approved": True, "conversation_id": proposition["conversation_id"],
@@ -86,7 +91,7 @@ async def test_fiche_inconnue_ferme_la_suite_avec_la_vraie_cause(client, monkeyp
             # Aucun document : la réponse est d'origine inconnue, pas documentaire.
             assert json.loads(rep.extra_data or "{}").get("provenance_documents") == "inconnue"
         origine, resultat = await _tache(client, conv)
-        assert origine == "inconnue" and resultat["status"] == "refused"
+        assert origine is None and resultat["status"] == "refusée avant la carte", resultat
         message = resultat["result"]
         assert "document" not in message
         assert "origine n’est pas vérifiable" in message and "Rien n’a été enregistré" in message
@@ -98,7 +103,8 @@ async def test_fiche_inconnue_ferme_la_suite_avec_la_vraie_cause(client, monkeyp
         att = await client.patch(f"/api/memory/cards/{fid}", json={"version": version, "atteste_par_utilisateur": True})
         assert att.status_code == 200
         origine, resultat = await _tache(client, conv)
-        assert origine == "inconnue" and resultat["status"] == "refused"
+        assert origine is None and resultat["status"] == "refusée avant la carte", resultat
+        assert "origine n’est pas vérifiable" in resultat["result"]
         # La sortie annoncée fonctionne : nouvelle conversation, fiche attestée.
         origine, resultat = await _tache(client)
         assert origine == "sans_document" and resultat["status"] == "executed", resultat

@@ -121,13 +121,14 @@ async def _creer_tache(client, monkeypatch, http_transport, conversation_id, ret
         preparer(monkeypatch, http)
         r = await client.post("/api/chat/send", json={"message": "Crée une tâche : appeler Paul demain.",
                                                        "conversation_id": conversation_id, "stream": True})
-        carte = next(e["confirmation"] for e in evenements(r) if e.get("type") == "confirmation_required")
+        # 0.92 (vague de personas du 16/12, D-03) : une écriture fermée par
+        # l'origine du fil est refusée avant la carte, avec la phrase du clic.
+        cartes = [e for e in evenements(r) if e.get("type") == "confirmation_required"]
+        assert cartes == [], cartes
         if retirer_avant_confirmation:
             enregistrer_accord("documents", "openai", False, "3", [])
-        conf = await client.post("/api/chat/confirm-tool", json={
-            "confirmation_id": carte["confirmation_id"], "approved": True, "conversation_id": conversation_id,
-        })
-        return conf.json()
+        texte = "".join(e.get("content") or "" for e in evenements(r) if e.get("type") == "text")
+        return {"status": "refused" if "Rien n’a été enregistré" in texte else "sans refus", "result": texte}
 
 
 async def _transport_tache(req):

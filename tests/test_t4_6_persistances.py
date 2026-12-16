@@ -11,7 +11,7 @@ from app.services import memory_cards, workspace_tools
 from app.services.context import ContextWindow
 from app.services.providers.base import Message as LLMMessage
 from app.services.providers.base import ToolCall
-from sqlmodel import col, select
+from sqlmodel import select
 
 from tests.test_chat_tool_confirmation import _FakeLLM, _parse_chunks
 
@@ -108,19 +108,23 @@ async def test_ecriture_ancienne_sans_provenance_ne_blanchit_pas_document(
             )
         ]
     )
-    carte = next(e["confirmation"] for e in chunks if e["type"] == "confirmation_required")
-    reponse = await client.post(
-        "/api/chat/confirm-tool",
-        json={"confirmation_id": carte["confirmation_id"], "approved": True},
-    )
+    cartes = [e["confirmation"] for e in chunks if e["type"] == "confirmation_required"]
     if documentaire is not False:
-        assert reponse.json()["status"] == "refused"
-        assert "document" in reponse.json()["result"]
+        # 0.92 (vague de personas du 16/12, D-03) : l'écriture est refusée avant
+        # la carte, avec la même phrase qu'au clic ; aucune carte vouée à l'échec.
+        assert cartes == []
+        texte = "".join(e.get("content") or "" for e in chunks if e["type"] == "text")
+        assert "document" in texte
         executer.assert_not_called()
         if documentaire is True:
-            assert "Utiliser les fiches mémoire" in reponse.json()["result"]
-            assert "sans joindre de document" in reponse.json()["result"]
+            assert "Utiliser les fiches mémoire" in texte
+            assert "sans joindre de document" in texte
     else:
+        carte, = cartes
+        reponse = await client.post(
+            "/api/chat/confirm-tool",
+            json={"confirmation_id": carte["confirmation_id"], "approved": True},
+        )
         assert reponse.json()["status"] == "executed"
         executer.assert_awaited_once()
 
@@ -152,7 +156,12 @@ async def test_d08_reprendre_le_rendez_vous_dans_un_nouveau_fil(client, db_sessi
                 fil.id, 3, session=db_session,
             )
         ])
-        evenement, = [e for e in chunks if e["type"] == "confirmation_required"]
+        cartes = [e for e in chunks if e["type"] == "confirmation_required"]
+        if documentaire:
+            # 0.92 (D-03) : refusée avant la carte ; la phrase arrive dans la réponse.
+            assert cartes == []
+            return "".join(e.get("content") or "" for e in chunks if e["type"] == "text")
+        evenement, = cartes
         assert evenement["conversation_id"] == fil.id
         return evenement["confirmation"]["confirmation_id"]
 
@@ -161,23 +170,15 @@ async def test_d08_reprendre_le_rendez_vous_dans_un_nouveau_fil(client, db_sessi
             "confirmation_id": carte, "approved": True, "conversation_id": fil.id,
         })
 
-    carte_refusee = await proposer(premier_fil, documentaire=True)
-    refus = await confirmer(carte_refusee, premier_fil)
-    assert refus.status_code == 200
-    assert refus.json()["status"] == "refused"
+    refus = await proposer(premier_fil, documentaire=True)
     assert not (await db_session.execute(select(CalendarEvent))).scalars().all()
-    trace = (await db_session.execute(
-        select(Activity).where(col(Activity.execution_id) == carte_refusee)
-    )).scalar_one()
-    assert trace.conversation_id == premier_fil.id
-    assert json.loads(trace.extra_data) == {"outcome": "echouee"}
-    assert "nouvelle conversation" in refus.json()["result"]
-    assert "Utiliser les fiches mémoire" in refus.json()["result"]
+    # Rien n'a été confirmé : aucune action au journal.
+    assert not (await db_session.execute(select(Activity))).scalars().all()
+    assert "nouvelle conversation" in refus
+    assert "Utiliser les fiches mémoire" in refus
 
     carte_reprise = await proposer(nouveau_fil, documentaire=False)
-    assert carte_reprise != carte_refusee
     assert not (await db_session.execute(select(CalendarEvent))).scalars().all()
-    assert (await confirmer(carte_refusee, premier_fil)).status_code == 404
     reprise = await confirmer(carte_reprise, nouveau_fil)
     assert reprise.status_code == 200
     assert reprise.json()["status"] == "executed"

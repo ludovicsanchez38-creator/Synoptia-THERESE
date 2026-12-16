@@ -6001,6 +6001,19 @@ async def _executer_outils_et_continuer(
             ))
             continue
 
+        if tc.name in ECRITURES_SANS_DOCUMENT and (origine_ecriture := origine_contexte(context)) != "sans_document":
+            # 0.92 (vague de personas du 16/12, D-03) : pas de carte vouée à
+            # l'échec. Cette écriture serait refusée au clic (même règle, même
+            # phrase, dans `_executer_action_confirmee`) : elle l'est ici, la
+            # personne lit pourquoi et le modèle n'annonce aucune carte.
+            logger.info("%s refusé avant la carte : origine %s", tc.name, origine_ecriture)
+            motif_ecriture = MOTIF_ECRITURE_INCONNUE if origine_ecriture == "inconnue" else MOTIF_ECRITURE_DOCUMENT
+            tool_results.append(ToolResult(tool_call_id=tc.id, is_error=True, result=RESULTAT_ECRITURE_FERMEE))
+            if motif_ecriture not in annonces_non_proposes and not any(r == motif_ecriture for _, r, _ in tool_outcomes):
+                annonces_non_proposes.append(motif_ecriture)
+            exec_records.append((tc.name, motif_ecriture, True))
+            continue
+
         if tc.name == "create_task" and tc.arguments.get("lier_au_contact_en_attente") is True:
             valide = peut_preparer_tache and arguments_tache_apres_contact(tc.arguments) is not None
             if valide:
@@ -7778,10 +7791,46 @@ RESULTAT_CARTE_EN_ATTENTE = (
 #: Après une recherche validée, rien n'est ajouté : la réponse rédigée sur les
 #: résultats reste telle quelle (tests/test_091_reprise_apres_recherche.py) et
 #: c'est le résultat rendu au modèle qui porte la cause.
+#: Écritures persistantes sans provenance par champ (relecture 7) : fermées dès
+#: que l'origine du contexte n'est pas « sans_document ».
+ECRITURES_SANS_DOCUMENT = frozenset({
+    'create_contact', 'create_project', 'create_task', 'create_invoice', 'create_calendar_event',
+})
+#: Tour 10 (relecture 9) : la vraie cause, sans parler d'un document qui
+#: n'existe pas, et ce que l'attestation change ou non.
+REFUS_ECRITURE_ORIGINE_INCONNUE = (
+    "Cette conversation a repris un ancien échange ou une ancienne fiche mémoire dont l’origine "
+    "n’est pas vérifiable : enregistrée, cette écriture pourrait repartir plus tard vers ton "
+    "fournisseur, même après le retrait de ton accord. Rien n’a été enregistré. Saisis-la directement "
+    "dans son formulaire, ou redemande-la dans une nouvelle conversation, après avoir confirmé dans "
+    "Mémoire les anciennes fiches qui viennent de toi ou en décochant « Utiliser les fiches mémoire ». "
+    "Confirmer une fiche ne rouvre pas cette conversation-ci.")
+REFUS_ECRITURE_APRES_DOCUMENT = (
+    "Rien n’a été enregistré. Un document a été utilisé dans cette conversation "
+    "et le formulaire ne peut pas conserver son origine. "
+    "Si toutes les informations viennent de toi, ouvre une nouvelle conversation, "
+    "décoche « Utiliser les fiches mémoire » et retape ta demande sans joindre de document. "
+    "Tu peux aussi saisir les informations directement dans le formulaire.")
+
+
+def refus_d_ecriture_documentaire(origine: Any) -> str:
+    """La phrase qui dit pourquoi une écriture persistante est fermée, selon l'origine."""
+    return REFUS_ECRITURE_ORIGINE_INCONNUE if origine == 'inconnue' else REFUS_ECRITURE_APRES_DOCUMENT
+
+
+MOTIF_ECRITURE_DOCUMENT = "écriture fermée avant la carte : un document a servi dans cette conversation"
+MOTIF_ECRITURE_INCONNUE = "écriture fermée avant la carte : origine non vérifiable dans cette conversation"
+RESULTAT_ECRITURE_FERMEE = (
+    "Aucune carte n'a été préparée et rien n'a été enregistré : dans cette conversation, l'application "
+    "n'enregistre ni contact, ni projet, ni tâche, ni devis ou facture, ni rendez-vous, parce que leur "
+    "origine ne peut pas être conservée. L'application explique à l'utilisateur comment faire. N'annonce "
+    "aucune carte ni aucune création ; tu peux proposer le reste de la demande (un document, par exemple).")
 _ANNONCES_OUTIL_NON_PROPOSE = {
     MOTIF_CARTE_EN_ATTENTE: (
         "Une carte affichée plus haut attend encore ta validation : l’action partira quand tu l’auras "
         "confirmée."),
+    MOTIF_ECRITURE_DOCUMENT: REFUS_ECRITURE_APRES_DOCUMENT,
+    MOTIF_ECRITURE_INCONNUE: REFUS_ECRITURE_ORIGINE_INCONNUE,
 }
 
 
@@ -8169,23 +8218,9 @@ async def _executer_action_confirmee(
     # source resterait filtrée mais sa copie partirait (relecture 7).
     # Une origine seulement inconnue (conversation antérieure à la mise à
     # jour, ancienne fiche) reçoit un message distinct, avec ses sorties.
-    if (tool_name in {'create_contact', 'create_project', 'create_task', 'create_invoice', 'create_calendar_event'}
+    if (tool_name in ECRITURES_SANS_DOCUMENT
             and arguments.get('_provenance_documents') != 'sans_document'):
-        if arguments.get('_provenance_documents') == 'inconnue':
-            # Tour 10 (relecture 9) : la vraie cause, sans parler d'un document
-            # qui n'existe pas, et ce que l'attestation change ou non.
-            result = ("Cette conversation a repris un ancien échange ou une ancienne fiche mémoire dont l’origine "
-                      "n’est pas vérifiable : enregistrée, cette écriture pourrait repartir plus tard vers ton "
-                      "fournisseur, même après le retrait de ton accord. Rien n’a été enregistré. Saisis-la directement "
-                      "dans son formulaire, ou redemande-la dans une nouvelle conversation, après avoir confirmé dans "
-                      "Mémoire les anciennes fiches qui viennent de toi ou en décochant « Utiliser les fiches mémoire ». "
-                      "Confirmer une fiche ne rouvre pas cette conversation-ci.")
-        else:
-            result = ("Rien n’a été enregistré. Un document a été utilisé dans cette conversation "
-                      "et le formulaire ne peut pas conserver son origine. "
-                      "Si toutes les informations viennent de toi, ouvre une nouvelle conversation, "
-                      "décoche « Utiliser les fiches mémoire » et retape ta demande sans joindre de document. "
-                      "Tu peux aussi saisir les informations directement dans le formulaire.")
+        result = refus_d_ecriture_documentaire(arguments.get('_provenance_documents'))
         await terminer(trace_id, tool_name, '{"success":false}')
         return {"status": "refused", "tool_name": tool_name, "result": result}
 

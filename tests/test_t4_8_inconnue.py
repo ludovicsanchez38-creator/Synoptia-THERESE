@@ -72,14 +72,11 @@ async def test_inconnue_ne_se_blanchit_pas_par_une_tache(client, monkeypatch, or
         r = await client.post("/api/chat/send", json={"message": "Crée une tâche pour la relance du 12.",
                                                        "conversation_id": cid, "include_memory": True, "stream": True})
         cartes = [e["confirmation"] for e in evenements(r) if e.get("type") == "confirmation_required"]
-        assert cartes, r.text[-600:]
-        assert cartes[0]["arguments"].get("_provenance_documents") == "inconnue"
-        conf = await client.post("/api/chat/confirm-tool", json={
-            "confirmation_id": cartes[0]["confirmation_id"], "approved": True, "conversation_id": cid,
-        })
+        # 0.92 (vague de personas du 16/12, D-03) : origine « inconnue », écriture
+        # refusée avant la carte, avec la phrase du clic, dans la réponse.
+        assert cartes == [], cartes
         # Rien n'est écrit : la copie survivrait au retrait de l'accord.
-        assert conf.json().get("status") == "refused", conf.json()
-        resultat = conf.json()["result"]
+        resultat = "".join(e.get("content") or "" for e in evenements(r) if e.get("type") == "text")
         assert "origine n’est pas vérifiable" in resultat and "Rien n’a été enregistré" in resultat
         assert "nouvelle conversation" in resultat and "formulaire" in resultat
         with get_sync_session() as s:

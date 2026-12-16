@@ -115,15 +115,12 @@ async def test_fiche_concernee_avec_accord_part_et_ferme_les_ecritures(client, m
         ancienne_fiche(title="Relances Paul", content="Appeler Paul avant chaque devis")
         r = await client.post("/api/chat/send", json={"message": "Crée une tâche : appeler Paul demain.", "stream": True})
         assert "Appeler Paul avant chaque devis" in envois[0]
-        proposition = next(e for e in evenements(r) if e.get("type") == "confirmation_required")
-        carte = proposition["confirmation"]
-        assert carte["arguments"]["_provenance_documents"] == "inconnue"
-        conf = await client.post("/api/chat/confirm-tool", json={
-            "confirmation_id": carte["confirmation_id"], "approved": True,
-            "conversation_id": proposition["conversation_id"],
-        })
-        assert conf.json()["status"] == "refused"
-        assert "Mémoire" in conf.json()["result"]
+        # 0.92 (vague de personas du 16/12, D-03) : origine « inconnue », écriture
+        # refusée avant la carte, avec la phrase du clic, dans la réponse.
+        assert not [e for e in evenements(r) if e.get("type") == "confirmation_required"]
+        texte = "".join(e.get("content") or "" for e in evenements(r) if e.get("type") == "text")
+        assert "origine n’est pas vérifiable" in texte and "Rien n’a été enregistré" in texte
+        assert "Mémoire" in texte
         with get_sync_session() as s:
             assert s.exec(select(Task)).all() == []
 
