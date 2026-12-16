@@ -364,3 +364,40 @@ it('rétablit la limite de frappe si un dépôt de texte ne produit aucune inser
   expect(champ).toHaveValue('𝑥 = 2');
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it.each(['avant', 'après'])('signale une intervention refusée %s la clôture, uniquement en direct', async ordre => {
+  const actions = direct();
+  let refuser!: (erreur: Error) => void;
+  actions.intervenir.mockReturnValueOnce(new Promise<void>((_, rejet) => { refuser = rejet; }));
+  const { rerender } = render(<VueDebat fil={fil.slice(0, 27)} direct={actions} />);
+  const texte = 'Je retire mon accord pour le samedi.';
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: texte } });
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+  expect(actions.intervenir).toHaveBeenCalledWith(texte);
+  const refus = Object.assign(new Error('La prise de parole est terminée.'), { status: 409 });
+  if (ordre === 'avant') {
+    refuser(refus);
+    expect(await screen.findByRole('alert')).toHaveTextContent(refus.message);
+  }
+  rerender(<VueDebat fil={fil} direct={actions} />);
+  if (ordre === 'après') refuser(refus);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Ta dernière intervention n’a pas été ajoutée au débat.');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Envoyer' })).toBeNull();
+  expect(screen.getByRole('log')).not.toHaveTextContent(texte);
+  expect(actions.intervenir).toHaveBeenCalledOnce();
+  rerender(<VueDebat fil={fil} />);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('ne signale aucun refus à la clôture après une intervention acceptée', async () => {
+  const actions = direct();
+  const { rerender } = render(<VueDebat fil={fil.slice(0, 27)} direct={actions} />);
+  const champ = screen.getByRole('textbox');
+  fireEvent.change(champ, { target: { value: 'Vérifie le bail.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+  await waitFor(() => expect(champ).toHaveValue(''));
+  rerender(<VueDebat fil={fil} direct={actions} />);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('textbox')).toBeNull();
+});

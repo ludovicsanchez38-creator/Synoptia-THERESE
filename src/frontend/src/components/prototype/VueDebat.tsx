@@ -163,10 +163,11 @@ function etatSaisie(texte: string) {
   };
 }
 
-function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
+function Commandes({ direct, ouverture = false, syntheseEnCours = false, termine = false }: {
   direct: CommandesDebat;
   ouverture?: boolean;
   syntheseEnCours?: boolean;
+  termine?: boolean;
 }) {
   const [texte, saisir] = useState('');
   const [envoi, envoyer] = useState(false);
@@ -174,6 +175,13 @@ function Commandes({ direct, ouverture = false, syntheseEnCours = false }: {
   const [erreur, signaler] = useState('');
   const [paroleTerminee, fermerParole] = useState(false);
   const motif = useId();
+  // En direct, la fin du fil peut précéder la réponse à Envoyer.
+  // Garder le refus visible sans ajouter le texte à la décision.
+  if (termine) {
+    return paroleTerminee ? (
+      <p role="alert" className="text-sm text-error">Ta dernière intervention n’a pas été ajoutée au débat.</p>
+    ) : null;
+  }
   const interventionsCloses = syntheseEnCours || paroleTerminee;
   const lectureSeule = interventionsCloses || envoi || arret;
   const { tropLong, limiteSaisie } = etatSaisie(texte);
@@ -355,7 +363,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
           <ExportDebat id={vue.ouverture.debat_id} compact={compact} />
           {vue.fin && nouvelleQuestion && <Button size="sm" onClick={nouvelleQuestion}>Nouvelle question</Button>}
         </div>
-        {direct && !vue.fin && <Commandes direct={direct} syntheseEnCours={syntheseEnCours} />}
+        {direct && <Commandes direct={direct} syntheseEnCours={syntheseEnCours} termine={Boolean(vue.fin)} />}
       </footer>
     </div>
   );
