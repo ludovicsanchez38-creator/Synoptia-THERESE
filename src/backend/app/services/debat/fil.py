@@ -9,7 +9,7 @@ from typing import Any
 from app.models.database import get_session_context
 from app.models.entities import BoardDecisionDB
 from app.services.consentements import clore_accord_debat
-from pydantic import Field
+from pydantic import Field, field_validator
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlmodel import col, select
 
@@ -48,6 +48,14 @@ class DecisionAvecFil(BoardDecision):
     """Le détail décode le fil. La liste ne montre que la raison de fin."""
 
     fil_debat: str | None = Field(default=None, exclude=True)
+
+    @field_validator("created_at")
+    @classmethod
+    def date_de_creation_utc(cls, instant: datetime) -> datetime:
+        # Les décisions sont créées en UTC. SQLite perd le fuseau à la relecture.
+        if instant.tzinfo is None:
+            return instant.replace(tzinfo=UTC)
+        return instant.astimezone(UTC)
 
 
 def _evenement(seq: int, type_: str, **champs: Any) -> Evenement:

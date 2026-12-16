@@ -315,3 +315,49 @@ async def test_panne_du_journal_et_du_message_de_cloture(db_session, monkeypatch
     assert fil.evenements[-1]["raison"] == "erreur"
     assert json.loads((await lire()).fil_debat) == fil.evenements
     suivi.terminer.assert_awaited_once_with(EtatTache.FAILED)
+
+
+@pytest.mark.parametrize("mode", ["cloud", "sovereign"])
+@pytest.mark.parametrize("debat", [False, True], ids=["avis", "debat"])
+@pytest.mark.parametrize("detail", [False, True], ids=["liste", "detail"])
+async def test_heure_de_la_decision_apres_relecture_sqlite(client, mode, debat, detail):
+    from zoneinfo import ZoneInfo
+
+    dates = [
+        ("2026-12-16T07:22:18+00:00", "16/12 08:22"),
+        ("2026-07-14T22:15:00+00:00", "15/07 00:15"),
+    ]
+    synthese = BoardSynthesis(recommendation="Tester.", confidence="low")
+    async with get_session_context() as session:
+        for instant, _ in dates:
+            fil = [
+                {"seq": 1, "type": "ouverture", "t": instant, **OUVERTURE},
+                {"seq": 2, "type": "fin", "raison": "termine", "t": instant},
+            ]
+            session.add(
+                BoardDecisionDB(
+                    id=instant[:10],
+                    created_at=datetime.fromisoformat(instant),
+                    mode=mode,
+                    question=DEMANDE.question,
+                    opinions="[]",
+                    confidence=synthese.confidence,
+                    recommendation=synthese.recommendation,
+                    synthesis=synthese.model_dump_json(),
+                    fil_debat=json.dumps(fil) if debat else None,
+                )
+            )
+
+    url = "/api/board/decisions"
+    if detail:
+        lignes = [client.get(f"{url}/{date[:10]}").json() for date, _ in dates]
+    else:
+        lignes = client.get(url).json()
+    assert [ligne["id"] for ligne in lignes] == [date[:10] for date, _ in dates]
+    for ligne, (instant, heure_locale) in zip(lignes, dates, strict=True):
+        assert ligne.get("debat", False) is debat
+        if debat:
+            assert ligne["raison"] == "termine"
+        relu = datetime.fromisoformat(ligne["created_at"])
+        assert relu == datetime.fromisoformat(instant)
+        assert relu.astimezone(ZoneInfo("Europe/Paris")).strftime("%d/%m %H:%M") == heure_locale
