@@ -5,6 +5,7 @@
  */
 
 import { API_BASE, apiFetch, ApiError, request } from './core';
+import type { DataExportResult } from './data';
 
 export type AdvisorRole = 'analyst' | 'strategist' | 'devil' | 'pragmatic' | 'visionary';
 
@@ -76,7 +77,12 @@ export interface BoardSynthesis {
   next_steps: string[];
 }
 
-export interface BoardDecisionResponse {
+interface ResumeDebat {
+  debat?: boolean;
+  raison?: FinDebat | null;
+}
+
+export interface BoardDecisionResponse extends ResumeDebat {
   id: string;
   question: string;
   context?: string;
@@ -86,7 +92,8 @@ export interface BoardDecisionResponse {
   created_at: string;
 }
 
-export interface BoardDecisionDetail {
+export interface BoardDecisionDetail extends ResumeDebat {
+  fil?: EvenementDebat[];
   id: string;
   question: string;
   context?: string;
@@ -253,4 +260,32 @@ export type EvenementDebat =
 export interface PreparationDebat extends FormatDebat {
   empreinte: string;
   categories: string[];
+}
+
+/** Le moteur produit le même document pour un fil arrêté et pour un débat complet. */
+export async function exporterDebat(id: string): Promise<DataExportResult> {
+  const reponse = await apiFetch(`${API_BASE}/api/board/debats/${encodeURIComponent(id)}/markdown`);
+  if (!reponse.ok) throw new Error('Impossible d’exporter ce débat. Réessaie depuis son historique.');
+  const nom = 'debat-' + id.replace(/[^a-zA-Z0-9_-]/g, '_') + '.md';
+  const fichier = await reponse.blob();
+  if ('__TAURI__' in window || '__TAURI_INTERNALS__' in window) {
+    const [{ save }, { writeFile }] = await Promise.all([
+      import('@tauri-apps/plugin-dialog'), import('@tauri-apps/plugin-fs'),
+    ]);
+    const chemin = await save({ defaultPath: nom, filters: [{ name: 'Markdown', extensions: ['md'] }] });
+    if (!chemin) return 'cancelled';
+    await writeFile(chemin, new Uint8Array(await fichier.arrayBuffer()));
+    return 'desktop_saved';
+  }
+  const lien = document.createElement('a');
+  lien.href = URL.createObjectURL(fichier);
+  lien.download = nom;
+  document.body.appendChild(lien);
+  try {
+    lien.click();
+  } finally {
+    lien.remove();
+    URL.revokeObjectURL(lien.href);
+  }
+  return 'browser_download_started';
 }

@@ -4,6 +4,7 @@ import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import type { EvenementDebat, MontantDebat, TourDebat } from '../../services/api/board';
 import { Button } from '../ui/Button';
 import { Textarea } from '../ui/Textarea';
+import { ExportDebat } from './ExportDebat';
 import { CharacterPortrait } from './DecisionMissionPrototype';
 import { etapesDebat, finsDebat, lireDebat, type PlaceDebat } from './filDebat';
 
@@ -192,11 +193,12 @@ function Commandes({ direct }: { direct: CommandesDebat }) {
   );
 }
 
-export function VueDebat({ fil, contexte, direct, children }: {
+export function VueDebat({ fil, contexte, direct, children, idQuestion }: {
   fil: readonly EvenementDebat[];
   contexte?: string | null;
+  idQuestion?: string;
   direct?: CommandesDebat;
-  children?: ReactNode;
+  children?: (vue: Vue) => ReactNode;
 }) {
   const vue = useMemo(() => lireDebat(fil), [fil]);
   const contenu = useRef<HTMLDivElement>(null);
@@ -214,12 +216,16 @@ export function VueDebat({ fil, contexte, direct, children }: {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-text [overflow-wrap:anywhere]" data-testid="debat">
       <Frise vue={vue} />
-      <div ref={contenu} className="min-h-0 flex-1 overflow-y-auto pe-1"
+      <div ref={contenu} role="region" aria-label="Fil du débat" tabIndex={0}
+        className="min-h-0 flex-1 overflow-y-auto pe-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
         onScroll={e => {
           const zone = e.currentTarget;
           suivre.current = zone.scrollHeight - zone.clientHeight - zone.scrollTop < 36;
         }}>
-        <p className="font-semibold">{vue.ouverture.sujet}</p>
+        <p className="text-sm text-text-muted">
+          {vue.ouverture.mode === 'sovereign' ? 'Souverain' : 'Cloud'} · {new Date(vue.ouverture.t).toLocaleString('fr-FR')}
+        </p>
+        <p id={idQuestion} className="font-semibold">{vue.ouverture.sujet}</p>
         {contexte && <p className="whitespace-pre-wrap text-sm text-text-muted">{contexte}</p>}
         <div className="my-2"><Places vue={vue} /></div>
         {vue.incidents.map(e => (
@@ -228,10 +234,13 @@ export function VueDebat({ fil, contexte, direct, children }: {
           </p>
         ))}
         <Journal vue={vue} />
-        {children}
+        {children?.(vue)}
       </div>
       <footer className="shrink-0 space-y-1 border-t border-border pt-1">
-        <Cout vue={vue} />
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <Cout vue={vue} />
+          {(!direct || vue.fin) && <ExportDebat id={vue.ouverture.debat_id} />}
+        </div>
         {direct && !vue.fin && <Commandes direct={direct} />}
       </footer>
     </div>

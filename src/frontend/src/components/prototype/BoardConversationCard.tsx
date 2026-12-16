@@ -26,6 +26,8 @@ import type {
   BoardSynthesis,
   CoutAvis,
 } from '../../services/api/board';
+import { VueDebat } from './VueDebat';
+import { finsDebat } from './filDebat';
 import { CharacterPortrait } from './DecisionMissionPrototype';
 import type { BoardRunState, BoardWorkspaceData, PrototypeAdvisorState } from './usePrototypeBoardData';
 import type { ReadResource } from './usePrototypeReadData';
@@ -291,7 +293,9 @@ export function BoardHistoryCard({
               key={decision.id}
               domaine="prospects"
               puce={<History aria-hidden="true" className={ICONE} />}
-              titre={decision.question}
+              titre={decision.debat
+                ? `${decision.raison ? finsDebat[decision.raison] : 'Débat en cours'} · ${decision.question}`
+                : decision.question}
               detail={decision.recommendation}
               coupe
               className="@max-[34rem]:grid-cols-[2rem_minmax(0,1fr)] @max-[34rem]:gap-y-1 @max-[34rem]:[&>div:last-child]:col-start-2 @max-[34rem]:[&>div:last-child]:flex-wrap @max-[34rem]:[&_.truncate]:line-clamp-2 @max-[34rem]:[&_.truncate]:whitespace-normal @max-[34rem]:[&_.truncate]:text-clip"
@@ -301,9 +305,11 @@ export function BoardHistoryCard({
                     {formatDate(decision.created_at)}
                     {decision.mode ? ` · ${segmentDeMode(decision.mode, false)}` : ''}
                   </span>
-                  <Etiquette ton={tonDuConsensus(decision.confidence)}>
-                    {confidenceLabel(decision.confidence)}
-                  </Etiquette>
+                  {!decision.debat && (
+                    <Etiquette ton={tonDuConsensus(decision.confidence)}>
+                      {confidenceLabel(decision.confidence)}
+                    </Etiquette>
+                  )}
                   <ChevronRight aria-hidden="true" className={ICONE} />
                 </>
               }
@@ -1172,6 +1178,24 @@ function SuppressionDeLaDecision({ onDelete, decritPar }: { onDelete: () => Prom
 
 function DecisionDetail({ decision, onDelete }: { decision: BoardDecisionDetail; onDelete?: (id: string) => Promise<void> }) {
   const idQuestion = useId();
+  if (decision.debat) {
+    const fil = decision.fil;
+    if (fil?.[0]?.type !== 'ouverture') {
+      return <Alerte titre="Le fil du débat est indisponible.">Rouvre la décision depuis l’historique.</Alerte>;
+    }
+    return (
+      <div className="h-full" data-testid="board-decision-detail">
+        <VueDebat key={decision.id} fil={fil} contexte={decision.context} idQuestion={idQuestion}>
+          {({ synthese, fin }) => (
+            <div className="space-y-3">
+              {synthese && <><CarteSynthese synthesis={synthese} /><Divergences synthesis={synthese} /></>}
+              {fin && onDelete && <SuppressionDeLaDecision onDelete={() => onDelete(decision.id)} decritPar={idQuestion} />}
+            </div>
+          )}
+        </VueDebat>
+      </div>
+    );
+  }
   const coutSynthese = decision.synthesis_usage && coutAvis(decision.synthesis_usage, decision.mode);
   return (
     <div className="space-y-4" data-testid="board-decision-detail">
@@ -1261,6 +1285,7 @@ export function BoardWorkspaceCanvas({
   const dansLeVolet = useDansLeVolet();
   const ecranUnique = onOpenDecision !== undefined;
   const surUneDecision = !showRun && target !== 'new-board' && target !== 'current';
+  const relitDebat = surUneDecision && decisionResource?.status === 'ready' && decisionResource.data.debat;
 
   return (
     <div className="flex h-full flex-col">
@@ -1285,7 +1310,7 @@ export function BoardWorkspaceCanvas({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className={`min-h-0 flex-1 overflow-y-auto p-5 ${relitDebat ? '[@media(max-height:600px)]:py-1' : ''}`}>
         {/* Q6 : dans l'écran Décision unique, la question reste posable même si
             l'historique ne se lit pas (comme le Board complet) : la carte des
             décisions précédentes dit alors son erreur, avec Réessayer. */}
@@ -1331,7 +1356,7 @@ export function BoardWorkspaceCanvas({
 
       {ecranUnique && surUneDecision ? (
         // Q6 : d'une décision passée, on revient à la question (ou au Board en cours).
-        <div className="border-t border-border bg-surface p-4">
+        <div className={`border-t border-border bg-surface p-4 ${relitDebat ? '[@media(max-height:600px)]:py-1.5' : ''}`}>
           <Button variant="secondary" size="md" className="gap-1.5" onClick={onReset}>
             {run.status === 'running' ? 'Revenir à la délibération en cours' : <><Plus className={ICONE} />Nouvelle question</>}
           </Button>
