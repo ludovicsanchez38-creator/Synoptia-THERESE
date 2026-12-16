@@ -260,3 +260,34 @@ def test_session_renouvelee_puis_revoquee(client, autorisation):
                 asyncio.run(chatgpt.acces(compte, autorisation.modele))
     assert all(autorisation.validations) and len(autorisation.validations) == 4
     assert not client.get(RACINE).json()["comptes"][0]["connecte"]
+
+
+@pytest.mark.parametrize("modele", ["gpt-4o", "gpt-6.2-sol", "modele-sans-prix"])
+def test_forfait_compte_les_jetons_sans_tarif_api(modele, monkeypatch, caplog):
+    import logging
+
+    from app.services.token_tracker import TokenTracker
+
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    monkeypatch.setattr(TokenTracker, "_charger_depuis_le_disque", lambda self: None)
+    compteur = TokenTracker()
+    monkeypatch.setattr(compteur, "_sauver_sur_le_disque", lambda: None)
+    monkeypatch.setattr(compteur, "_charger_limites_si_besoin", lambda: None)
+    compteur._limites_chargees = True
+    compteur._reset_daily_if_needed()
+    compteur._reset_monthly_if_needed()
+    compteur._limits.daily_budget_usd = compteur._limits.monthly_budget_eur = 5
+    compteur._today_cost = compteur._month_cost = 5
+    entree, sortie = compteur._today_input, compteur._today_output
+    with caplog.at_level(logging.INFO):
+        usage = compteur.record_usage(conversation_id="conversation", model=modele, provider="chatgpt",
+                                      input_tokens=50, output_tokens=10)
+    assert usage.cost_eur is None and usage.tarif_connu is None
+    assert (compteur._today_input, compteur._today_output) == (entree + 50, sortie + 10)
+    assert compteur._today_cost == compteur._month_cost == 5
+    assert "Forfait ChatGPT" in caplog.text
+    assert not compteur.check_limits(50, model=modele)["allowed"]
+    verdict = compteur.check_limits(50, model=modele, provider="chatgpt")
+    assert verdict["allowed"] and not verdict["warnings"]
+    compteur._limits.daily_input_limit = 10
+    assert not compteur.check_limits(50, model=modele, provider="chatgpt")["allowed"]

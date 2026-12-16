@@ -1718,6 +1718,7 @@ def _controle_du_prompt(llm_service: Any, contexte: Any, jetons: int | None = No
         model=config.model,
         local=config.provider == LLMProvider.OLLAMA,
         taille_message=_jetons_du_dernier_message(contexte),
+        **({"provider": "chatgpt"} if config.provider == "chatgpt" else {}),
     )
     return verdict
 
@@ -5108,7 +5109,7 @@ async def _do_stream_response(
     done_dict["usage"] = {
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
-        "cost_eur": usage_record.cost_eur,
+        **({"cost_eur": usage_record.cost_eur} if fournisseur != "chatgpt" else {}),
         "model": modele,
         "provider": fournisseur,
     }

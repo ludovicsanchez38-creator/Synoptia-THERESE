@@ -760,7 +760,9 @@ class TokenTracker:
         # Le Board distingue explicitement le local du Cloud. Sans cette
         # indication, les autres appelants conservent le calcul historique.
         cost: float | None
-        if local:
+        if provider == "chatgpt":
+            cost = None
+        elif local:
             cost = 0.0
         elif local is False and not self.tarif_connu(model):
             cost = None
@@ -796,6 +798,8 @@ class TokenTracker:
         self._sauver_sur_le_disque()
 
         montant = "tarif inconnu" if cost is None else f"{cost:.4f} USD"
+        if provider == "chatgpt":
+            montant = "Forfait ChatGPT"
         logger.info(
             f"[TOKEN] Recorded: {input_tokens} in / {output_tokens} out "
             f"({montant}) - {model}"
@@ -812,6 +816,7 @@ class TokenTracker:
         local: bool = False,
         taille_message: int | None = None,
         board: bool = False,
+        provider: str | None = None,
     ) -> dict:
         """
         Check if a request would exceed limits (US-ESC-03).
@@ -848,7 +853,7 @@ class TokenTracker:
                 )
                 return result
 
-        if model and not local and not self.tarif_connu(model):
+        if model and not local and provider != "chatgpt" and not self.tarif_connu(model):
             result["warnings"].append(
                 f"Modèle hors grille tarifaire ({model}) : son coût n'est pas compté "
                 "dans les plafonds du jour et du mois."
@@ -908,6 +913,10 @@ class TokenTracker:
                 f"THÉRÈSE estime que ce message portera ton utilisation à {daily_input_pct:.0f} % "
                 "de sa limite quotidienne."
             )
+
+        # Le forfait consomme des jetons. Aucun des deux budgets d’API ne lui est applicable.
+        if provider == "chatgpt":
+            return result
 
         # 0.91 : le plafond du jour en dollars. Un modèle local ne coûte rien
         # et n'est jamais arrêté par lui.
