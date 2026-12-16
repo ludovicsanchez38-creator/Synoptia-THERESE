@@ -14,6 +14,7 @@ const voiceHarness = vi.hoisted(() => ({
 }));
 
 const activityHarness = vi.hoisted(() => ({
+  avecHistorique: false,
   boardRun: { status: 'idle' } as any,
   atelierRun: { status: 'idle' } as any,
   cancelBoard: vi.fn(),
@@ -138,7 +139,14 @@ vi.mock('./usePrototypeInvoiceData', () => ({
 
 vi.mock('./usePrototypeBoardData', () => ({
   usePrototypeBoardData: () => ({
-    resource: { status: 'loading', data: null, error: null },
+    resource: activityHarness.avecHistorique ? {
+      status: 'ready',
+      data: {
+        advisors: [],
+        decisions: [{ id: 'precedente', question: 'Ancienne question', created_at: '2026-12-10', confidence: 'high' }],
+      },
+      error: null,
+    } : { status: 'loading', data: null, error: null },
     decisionResource: { status: 'loading', data: null, error: null },
     run: activityHarness.boardRun,
     refresh: vi.fn(),
@@ -171,6 +179,7 @@ describe('ConversationCanvasPrototype - recette UI 16/07', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     voiceHarness.onTranscript = null;
+    activityHarness.avecHistorique = false;
     activityHarness.boardRun = { status: 'idle' };
     activityHarness.atelierRun = { status: 'idle' };
     window.history.replaceState({}, '', '/?interface=conversation-canvas');
@@ -322,6 +331,8 @@ describe('ConversationCanvasPrototype - recette UI 16/07', () => {
     expect(screen.getByTestId('shell-background-activities')).toHaveTextContent('Board en arrière-plan · Synthèse');
 
     fireEvent.click(screen.getByRole('button', { name: /Board en arrière-plan/ }));
+    expect(screen.queryByRole('button', { name: /Board en arrière-plan/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Atelier en arrière-plan/ })).toBeVisible();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(activityHarness.cancelBoard).not.toHaveBeenCalled();
     expect(screen.getByTestId('shell-background-activities')).toBeInTheDocument();
@@ -331,12 +342,34 @@ describe('ConversationCanvasPrototype - recette UI 16/07', () => {
     expect(activityHarness.cancelBoard).not.toHaveBeenCalled();
   });
 
+  it('distingue le direct de la consultation d’une autre décision', () => {
+    activityHarness.boardRun = { status: 'running', phase: 'Synthèse', question: 'Ouvrir un atelier ?', advisors: {} };
+    activityHarness.avecHistorique = true;
+    window.history.replaceState({}, '', '/?interface=conversation-canvas&scenario=board');
+    render(<ConversationCanvasPrototype />);
+    act(() => usePanelStore.getState().toggleBoardPanel());
+
+    const volet = screen.getByTestId('volet-decision');
+    expect(within(volet).getByText('Ouvrir un atelier ?')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Board en arrière-plan/ })).toBeNull();
+
+    fireEvent.click(screen.getByText('Ancienne question'));
+    expect(within(volet).getByText('Revenir à la délibération en cours')).toBeVisible();
+    const retrouver = screen.getByRole('button', { name: /Board en arrière-plan/ });
+    fireEvent.click(retrouver);
+    expect(retrouver).not.toBeVisible();
+    expect(within(volet).getByText('Ouvrir un atelier ?')).toBeVisible();
+    expect(activityHarness.cancelBoard).not.toHaveBeenCalled();
+  });
+
   it('ferme le volet Décision depuis le choix de poursuivre en arrière-plan', () => {
     activityHarness.boardRun = { status: 'running', phase: 'Synthèse', question: 'Ouvrir un atelier ?', advisors: {} };
     render(<ConversationCanvasPrototype />);
 
     const retrouver = screen.getByRole('button', { name: /Board en arrière-plan/ });
     fireEvent.click(retrouver);
+    expect(retrouver).not.toBeVisible();
+    expect(screen.getByTestId('shell-background-activities')).not.toBeVisible();
     const volet = screen.getByTestId('volet-decision');
     fireEvent.click(within(volet).getByRole('button', { name: 'Annuler la délibération' }));
     fireEvent.click(within(volet).getByRole('button', { name: 'Continuer en arrière-plan' }));
@@ -346,6 +379,7 @@ describe('ConversationCanvasPrototype - recette UI 16/07', () => {
     expect(activityHarness.cancelBoard).not.toHaveBeenCalled();
 
     fireEvent.click(retrouver);
+    expect(retrouver).not.toBeVisible();
     expect(volet).toBeVisible();
     expect(within(volet).getByText('Ouvrir un atelier ?')).toBeVisible();
     expect(within(volet).getByRole('progressbar')).toBeVisible();
