@@ -76,6 +76,18 @@ export interface Message {
   avis?: string[];
   /** Avis du flux en cours, distinct des avis conservés dans le fil. */
   avisAttente?: string;
+  /** 0.92 : étapes (appels d'outils) exécutées pendant la réponse en cours. */
+  compteEtapes?: CompteEtapes;
+}
+
+/** 0.92 : jumeau de `CompteDesOutils.pour_l_ecran` (services/accord_de_tache.py). */
+export interface CompteEtapes {
+  faits: number;
+  maximum: number;
+}
+
+export function libelleDuCompte({ faits, maximum }: CompteEtapes): string {
+  return `${faits} ${faits === 1 ? 'étape faite' : 'étapes faites'} sur ${maximum} au plus`;
 }
 
 export interface Conversation {
