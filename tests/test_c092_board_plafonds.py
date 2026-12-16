@@ -115,3 +115,15 @@ def test_la_synthese_reste_lisible_si_son_tarif_est_inconnu(traceur):
     for usage in (decision.opinions[0].model_dump(), decision.synthesis_usage):
         assert usage["tarif_connu"] is False
         assert usage["cost_eur"] is None
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+def test_la_projection_atteint_exactement_dix_centimes_sans_arrondir_au_centime(traceur, champ):
+    traceur.set_limits(TokenLimits(**{champ: 0.10}))
+    for _ in range(9):
+        traceur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+    # Quatre millionièmes de dollar disponibles, puis égalité exacte.
+    board.verifier_plafonds_board(_service(), "avis " * 2_499)
+    with pytest.raises(board.PlafondBoardAtteint) as refus:
+        board.verifier_plafonds_board(_service(), "avis " * 2_500)
+    assert CHEMIN_DES_LIMITES in str(refus.value)

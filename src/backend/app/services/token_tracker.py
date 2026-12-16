@@ -10,6 +10,7 @@ import os
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from math import isclose
 from pathlib import Path
 from typing import Any
 
@@ -393,6 +394,15 @@ ANCIEN_DEFAUT_JETONS_DU_JOUR = 500_000
 #: réglable, mais son défaut ne bloque plus une journée de travail.
 DEFAUT_JETONS_DU_JOUR = 20_000_000
 DEFAUT_DOLLARS_DU_JOUR = 5.0
+
+
+def plafond_atteint(montant: float, plafond: float) -> bool:
+    """Dix fois 0,01 $ peuvent donner un cumul juste inférieur à 0,10 $.
+
+    Tolérer l'erreur d'addition des flottants, sans arrondir au centime
+    les petites dépenses qui comptent encore pour l'appel suivant.
+    """
+    return montant >= plafond or isclose(montant, plafond, rel_tol=1e-12)
 
 
 def _dollars(montant: float) -> str:
@@ -892,7 +902,7 @@ class TokenTracker:
                 model or "default", input_tokens, output_tokens or 0
             )
             jour_pct = depense_du_jour / self._limits.daily_budget_usd * 100
-            if jour_pct >= 100:
+            if plafond_atteint(depense_du_jour, self._limits.daily_budget_usd):
                 result["errors"].append(
                     f"Plafond du jour atteint : ce message porterait la dépense d'aujourd'hui à "
                     f"{_dollars(depense_du_jour)}, pour un plafond de "
@@ -930,7 +940,9 @@ class TokenTracker:
         projected_month_cost = self._month_cost + estimated_cost
         budget_pct = (projected_month_cost / self._limits.monthly_budget_eur * 100) if self._limits.monthly_budget_eur > 0 else 0.0
 
-        if budget_pct >= 100:
+        if self._limits.monthly_budget_eur > 0 and plafond_atteint(
+            projected_month_cost, self._limits.monthly_budget_eur
+        ):
             result["errors"].append(
                 f"Budget mensuel atteint: {projected_month_cost:.2f} USD "
                 f"(budget: {self._limits.monthly_budget_eur:.2f} USD). "

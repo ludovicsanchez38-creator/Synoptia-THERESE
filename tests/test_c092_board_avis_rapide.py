@@ -196,3 +196,20 @@ async def test_tarifs_retrouves(client, preparer, source, conseiller, animatrice
         else:
             assert mesure["cost_eur"] > 0
             assert mesure["tarif_connu"] is True
+
+
+@pytest.mark.parametrize(("champ", "motif"), [
+    ("daily_budget_usd", "Plafond du jour atteint"),
+    ("monthly_budget_eur", "Budget mensuel atteint"),
+])
+async def test_dix_centimes_deja_payes_bloquent_aussi_le_hors_grille(client, preparer, traceur, champ, motif):
+    double = await preparer(AVIS, SYNTHESE, synthese=HORS_GRILLE)
+    traceur.set_limits(TokenLimits(**{champ: 0.10}))
+    for _ in range(10):
+        traceur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+    fil = await _lancer(client, modeles={"analyst": HORS_GRILLE})
+    assert not double.journal
+    assert not board.BoardService._search_web_for_context.called
+    assert fil[-1]["type"] == "error"
+    assert motif in fil[-1]["content"] and CHEMIN_DES_LIMITES in fil[-1]["content"]
+    assert (await client.get("/api/board/decisions")).json() == []
