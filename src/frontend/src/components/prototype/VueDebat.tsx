@@ -255,15 +255,28 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
     // Son propre envoi le ramène à sa nouvelle intervention.
     if (derniere?.type === 'intervention') suivre.current = true;
     if (!suivre.current) return;
-    if (vue.fin) {
-      // Dans le petit volet, à la clôture, le défilement passe au parent
-      // commun à la salle et au fil. Viser le début de la conclusion dans
-      // les deux dispositions, même si la dernière parole est déjà arrivée.
-      const cible = conclusion.current ?? zone.querySelector('[role="log"] article:last-child');
-      cible?.scrollIntoView?.({ block: 'start' });
-    } else {
-      zone.scrollTop = zone.scrollHeight;
-    }
+    const afficherSuite = () => {
+      if (vue.fin) {
+        // Dans le petit volet, à la clôture, le défilement passe au parent
+        // commun à la salle et au fil. Viser le début de la conclusion dans
+        // les deux dispositions, même si la dernière parole est déjà arrivée.
+        const cible = conclusion.current ?? zone.querySelector('[role="log"] article:last-child');
+        cible?.scrollIntoView?.({ block: 'start' });
+      } else {
+        zone.scrollTop = zone.scrollHeight;
+      }
+    };
+    // Le volet reste monté en arrière-plan, mais ne peut pas défiler
+    // tant qu’il est masqué. Seule la dernière mise à jour attend le retour.
+    const volet = zone.closest('[hidden]');
+    if (!volet) return afficherSuite();
+    const retour = new MutationObserver(() => {
+      if (volet.hasAttribute('hidden')) return;
+      retour.disconnect();
+      if (suivre.current && !zone.contains(document.activeElement)) afficherSuite();
+    });
+    retour.observe(volet, { attributes: true, attributeFilter: ['hidden'] });
+    return () => retour.disconnect();
   }, [derniere?.seq, derniere?.type, enDirect, vue.fin]);
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-text [overflow-wrap:anywhere]" data-testid="debat">
