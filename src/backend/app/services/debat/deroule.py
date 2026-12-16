@@ -298,7 +298,12 @@ class Debat:
             # Les originaux sont déjà dans le fil. Une citation raccourcie
             # ou remise en forme pourrait contredire le dirigeant.
             citation = "Vous intervenez. " + " / ".join(nouveaux)
-            if len(citation) > 1200 or regles.nettoyer(citation, 1200) != citation:
+            # Ne pas réinterpréter un « ** » du dirigeant comme du gras ou une puissance.
+            if (
+                len(citation) > 1200
+                or "**" in citation
+                or regles.nettoyer(citation, 1200) != citation
+            ):
                 objet = (
                     "ton intervention"
                     if len(nouveaux) == 1

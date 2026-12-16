@@ -1800,3 +1800,34 @@ def test_le_relais_ne_deforme_pas_les_interventions(client, banc, monkeypatch, d
     assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
     export = client.get(f"{URL}/{identifiant}/markdown").text
     assert export.count(debut) == 1 and relais["texte"] in export
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+def test_le_calcul_du_conseiller_reste_lisible_jusqua_la_decision(client, banc, demande):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    calcul = "10**3 + 5**2"
+    avis = f"Budget de {calcul}, soit 1 025 €."
+    recommandation = f"Prévoir {calcul} euros."
+
+    def chiffrer(r):
+        texte = consigne(r)
+        if "Étape du débat : avis" in texte and "Ta place est analyst." in texte:
+            return Reponse(avis)
+        if "Étape du débat : synthèse" in texte:
+            conclusion = dict(json.loads(SYNTHESE.texte), recommendation=recommandation)
+            return Reponse(json.dumps(conclusion))
+        return repondre(r)
+
+    double._repondre = chiffrer
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil
+    assert next(a["content"] for a in detail["opinions"] if a["role"] == "analyst") == avis
+    assert avis in double.appels[-1].messages[-1]["content"]
+    assert fil[-2]["texte"] == detail["synthesis"]["recommendation"] == recommandation
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert export.count(r"10\*\*3 + 5\*\*2") == 2

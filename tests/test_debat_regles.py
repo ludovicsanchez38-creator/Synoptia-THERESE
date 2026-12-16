@@ -152,3 +152,8 @@ def test_la_priorite_du_dirigeant_respecte_le_changement_d_orateur():
 def test_le_signe_moins_devant_un_nombre_n_est_pas_une_puce():
     texte = "- Comparer les tarifs.\n- 3,5 % sur le mois.\n-   4 800 € sur l’année."
     assert regles.nettoyer(texte, 1200) == texte[2:]
+
+
+def test_le_gras_disparait_sans_modifier_les_puissances():
+    texte = "**Total** : `10**3 + 5**2` = **1 025 €**. Écart : (12 - 10) ** 2."
+    assert regles.nettoyer(texte, 1200) == "Total : 10**3 + 5**2 = 1 025 €. Écart : (12 - 10) ** 2."
