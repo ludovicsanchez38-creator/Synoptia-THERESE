@@ -7349,6 +7349,12 @@ async def _repondre_apres_recherches(
         )
     else:
         consigne += "Aucun autre outil n'est disponible dans ce tour.\n"
+    # D-01 : sous accord, une carte d'un autre outil née au même tour attend
+    # encore ; le modèle le sait, au lieu de conclure que l'outil manque.
+    qui_attendent = {c["confirmation_id"]: c["tool_name"] for c in cartes_du_fil(conversation_id)
+                     if c["tool_name"] != accord_de_tache.POURSUIVRE} if accord is not None else {}
+    if qui_attendent:
+        consigne += CONSIGNE_CARTES_QUI_ATTENDENT.format(actions=_libelles_des_cartes(list(qui_attendent.values())))
     context.system_prompt = (context.system_prompt or "") + consigne
     if accord is not None and accord.etapes:
         # 0.92 (réglages 1 et 3) : la reprise rend au modèle toutes les étapes
@@ -7374,8 +7380,13 @@ async def _repondre_apres_recherches(
     relance = ""
     echec: dict[str, bool] = {}
     faits_avant = accord.compte.faits if accord is not None else 0
+    # D-01 : des cartes sœurs couvertes attendent la limite ; le modèle ne
+    # rejoue rien, la carte « 25 étapes de plus » est proposée tout de suite.
+    limite_avant_reprise = accord is not None and bool(accord.a_reprendre) and accord.compte.atteint()
+    if limite_avant_reprise:
+        echec["limite_outils"] = True
     try:
-        for essai in range(2):
+        for essai in range(0 if limite_avant_reprise else 2):
             if essai:
                 context.system_prompt += relance
             texte, cartes, motif, erreur = await _jouer_la_reprise(
@@ -7427,6 +7438,10 @@ async def _repondre_apres_recherches(
         )
     else:
         texte = texte.strip()
+    if qui_attendent and set(qui_attendent) & {c["confirmation_id"] for c in cartes_du_fil(conversation_id)}:
+        annonce = _ANNONCES_OUTIL_NON_PROPOSE[MOTIF_CARTE_EN_ATTENTE]
+        if annonce not in texte:
+            texte = (texte + "\n\n" if texte else "") + annonce
     contenu = (avis + "\n\n" if avis else "") + texte
     contenu += _suffixe_arret(contenu, motif)
     fournisseur, modele = _attribution(llm)
@@ -7575,6 +7590,7 @@ async def confirm_tool(
                 # sur une carte qui le propose ; il est clos à la fin de la tâche.
                 # Réglage 1 : un oui sur une carte née pendant la tâche la reprend.
                 accord = en_suspens
+                tour_des_soeurs: int | None = None
                 if accord is not None:
                     accord_de_tache.reprendre(accord)
                 elif (request.accord_tache and conversation_id is not None
@@ -7586,6 +7602,7 @@ async def confirm_tool(
                                               ("_web_messages", "_outils_du_tour", "_provenance_documents")
                                               if cle in arguments},
                     )
+                    tour_des_soeurs = tour_de_la_carte_confirmee
                 rendu: dict[str, Any] = {}
                 try:
                     if tool_name == accord_de_tache.POURSUIVRE:
@@ -7597,6 +7614,7 @@ async def confirm_tool(
                         # Hors accord de tâche, l'appel reste celui d'avant.
                         rendu = await (_executer_action_confirmee(
                             tool_name, arguments, conversation_id, session, trace_id, accord=accord,
+                            tour_des_soeurs=tour_des_soeurs,
                         ) if accord is not None else _executer_action_confirmee(
                             tool_name, arguments, conversation_id, session, trace_id,
                         ))
@@ -7884,6 +7902,76 @@ def _ce_que_disent_les_recus(fichiers: list[dict[str, Any]], texte: str) -> str:
     return "\n\n".join(dict.fromkeys(avis))
 
 
+#: 0.92 (défaut D-01) : champ de la réponse de confirmation, lu par l'écran :
+#: les cartes sœurs que l'accord de tâche a prises en charge (exécutées, ou
+#: gardées pour « 25 étapes de plus »). L'écran les retire de la pile.
+CARTES_COUVERTES = "cartes_couvertes"
+
+#: Ce que la reprise d'une tâche sait des cartes qui attendent encore (D-01).
+_LIBELLES_DES_CARTES = {
+    "create_task": "la tâche", "create_contact": "le contact", "create_project": "le projet",
+    "create_invoice": "le devis ou la facture", "create_calendar_event": "le rendez-vous",
+    "send_email": "le mail", "generate_document": "le fichier", "web_search": "une recherche",
+    "browser_navigate": "une page à lire", "telecharger_donnees_web": "un téléchargement",
+}
+CONSIGNE_CARTES_QUI_ATTENDENT = (
+    "Ces actions attendent encore l'accord de l'utilisateur sur leur carte, affichée plus haut : {actions}. "
+    "Elles ne font pas partie de la tâche autorisée. Ne dis pas que tu ne peux pas les faire ni que l'outil "
+    "manque, ne les redemande pas et ne les rédige pas : dis seulement qu'elles attendent sa validation.\n"
+)
+
+
+def _libelles_des_cartes(noms: list[str]) -> str:
+    libelles = list(dict.fromkeys(_LIBELLES_DES_CARTES.get(_base_tool_name(n), "une action") for n in noms))
+    return libelles[0] if len(libelles) == 1 else ", ".join(libelles[:-1]) + " et " + libelles[-1]
+
+
+async def _executer_les_cartes_soeurs(
+    accord: AccordDeTache, tour: int | None, conversation_id: str | None, session: AsyncSession,
+) -> list[str]:
+    """D-01 : le oui « toute la tâche » couvre les cartes sœurs du même tour.
+
+    Seules les cartes de recherche, de page ou de téléchargement entrent, et
+    chacune passe le contrôle de l'accord (provenance de son adresse, accord
+    « documents ») comme un appel fait pendant la tâche : une adresse fabriquée,
+    une écriture, un mail ou un rendez-vous gardent leur carte. Dans la limite
+    des 25 étapes ; au-delà, les cartes couvertes attendent « 25 étapes de
+    plus ». Rend les identifiants des cartes prises en charge.
+    """
+    from app.services.tool_confirmations import cartes_soeurs
+
+    couvertes: list[str] = []
+    for ident, nom, arguments in cartes_soeurs(conversation_id, tour):
+        couvert = accord_de_tache.OUTILS_COUVERTS.get(nom)
+        if couvert is None or couvert.genre == accord_de_tache.CREATION_LOCALE:
+            continue
+        if (accord.motif_de_carte(nom, arguments) is not None
+                or not _documents_permis_sans_carte(arguments, None, get_llm_service())):
+            continue
+        action = pop_pending(ident, fil=conversation_id)
+        if action is None:
+            continue
+        couvertes.append(ident)
+        accord.a_reprendre.append((nom, action[1]))
+    await _executer_ce_qui_reste(accord, conversation_id, session)
+    return couvertes
+
+
+async def _executer_ce_qui_reste(
+    accord: AccordDeTache, conversation_id: str | None, session: AsyncSession,
+) -> None:
+    """Les cartes sœurs couvertes, une par une, jusqu'à la limite ou l'arrêt."""
+    while accord.a_reprendre and not accord.compte.atteint() and not accord.arretee():
+        nom, arguments = accord.a_reprendre.pop(0)
+        if accord.motif_de_carte(nom, arguments) is not None:
+            logger.info("Accord de tâche : carte sœur %s écartée au nouveau contrôle", nom)
+            continue
+        logger.info("Accord de tâche : carte sœur %s exécutée sans nouveau geste", nom)
+        texte, erreur = await _executer_sous_accord(nom, arguments, conversation_id, session, accord)
+        accord.noter(nom, texte, erreur, arguments)
+        accord.compte.compter()
+
+
 async def _executer_sous_accord(
     nom: str, arguments: dict[str, Any], conversation_id: str | None,
     session: AsyncSession | None, accord: AccordDeTache,
@@ -8054,7 +8142,7 @@ async def _ecrire_page_du_projet(
 async def _executer_action_confirmee(
     tool_name: str, arguments: dict[str, Any], conversation_id: str | None,
     session: AsyncSession, trace_id: str, accord: AccordDeTache | None = None,
-    pour_le_modele: list[str] | None = None,
+    pour_le_modele: list[str] | None = None, tour_des_soeurs: int | None = None,
 ) -> dict[str, Any]:
     from app.services.action_journal import terminer
 
@@ -8230,7 +8318,11 @@ async def _executer_action_confirmee(
     await terminer(trace_id, tool_name, resultat_journal if resultat_journal is not None else result)
     fichiers = drain_generated_files()
     cartes_suivantes: list[dict[str, Any]] = []
+    couvertes: list[str] = []
     if tool_name == "web_search":
+        if accord is not None and tour_des_soeurs is not None:
+            # D-01 : les cartes sœurs du tour, couvertes par le même oui.
+            couvertes = await _executer_les_cartes_soeurs(accord, tour_des_soeurs, conversation_id, session)
         result, cartes_suivantes = await _repondre_apres_recherches(
             arguments, recherches_faites, conversation_id, session, accord=accord,
         )
@@ -8300,6 +8392,9 @@ async def _executer_action_confirmee(
         accord.compte.compter()
         accord.noter(tool_name, payload["result"] if tool_name == "generate_document" else resultat_brut,
                      False, arguments)
+        if tour_des_soeurs is not None:
+            # D-01 : les cartes sœurs du tour, couvertes par le même oui.
+            couvertes = await _executer_les_cartes_soeurs(accord, tour_des_soeurs, conversation_id, session)
         texte_suite, cartes_de_la_suite = await _repondre_apres_recherches(
             accord.arguments_de_reprise, [], conversation_id, session, accord=accord,
         )
@@ -8311,6 +8406,8 @@ async def _executer_action_confirmee(
         if produits:
             payload["skill_files"] = produits
         payload["tache"] = accord.compte.pour_l_ecran() | {"arretee": accord.arretee()}
+    if couvertes:
+        payload[CARTES_COUVERTES] = couvertes
     return payload
 
 
@@ -8350,6 +8447,8 @@ async def _poursuivre_la_tache(
 
     accord.compte.faits = 0
     await terminer(trace_id, accord_de_tache.POURSUIVRE, '{"success":true}')
+    # D-01 : les cartes sœurs couvertes que la limite avait laissées partent d'abord.
+    await _executer_ce_qui_reste(accord, conversation_id, session)
     texte, cartes = await _repondre_apres_recherches(
         accord.arguments_de_reprise, [], conversation_id, session, accord=accord,
     )

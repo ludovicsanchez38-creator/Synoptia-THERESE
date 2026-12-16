@@ -495,6 +495,8 @@ export interface ConfirmToolResponse {
   confirmations?: Array<Omit<PendingConfirmation, 'conversationId'>>;
   /** 0.92 : la tâche menée sous accord (étapes faites, arrêtée ou non). */
   tache?: CompteEtapes & { arretee: boolean };
+  /** 0.92 (D-01) : cartes sœurs du même tour prises en charge par l'accord de tâche. */
+  cartes_couvertes?: string[];
 }
 
 export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean }> {

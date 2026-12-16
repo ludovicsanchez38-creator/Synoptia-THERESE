@@ -635,6 +635,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
             ...suite, conversationId: confirmation.conversationId, tour: confirmation.tour,
           });
         }
+        // 0.92 (D-01) : les cartes sœurs que l'accord de tâche a prises en charge.
+        for (const couverte of response.cartes_couvertes ?? []) {
+          if (couverte !== confirmation.confirmation_id) remove(couverte);
+        }
         if (response.confirmation) {
           if (choisirDossier && response.confirmation.tool_name === 'creer_dossier_local'
             && bouton === document.activeElement

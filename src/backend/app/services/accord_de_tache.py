@@ -190,6 +190,10 @@ class AccordDeTache:
     arguments_de_reprise: dict[str, Any] = field(default_factory=dict)
     #: Arrêtée sur une carte : rien ne s'exécute jusqu'au oui sur cette carte.
     suspendu: bool = False
+    #: Cartes sœurs couvertes par l'accord mais laissées par la limite de 25
+    #: (défaut D-01) : (outil, arguments), exécutées au oui sur « 25 étapes de
+    #: plus », après un nouveau contrôle de provenance.
+    a_reprendre: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
     def arretee(self) -> bool:
         return bool(self.contexte.annulation_observee())

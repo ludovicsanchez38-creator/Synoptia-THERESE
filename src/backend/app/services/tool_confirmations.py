@@ -316,6 +316,16 @@ def proposition_d_accord_de_tache(nom: str) -> dict[str, bool]:
     return {"accord_tache_possible": True} if nom in OUTILS_QUI_OUVRENT else {}
 
 
+def cartes_soeurs(conversation_id: str | None, tour: int | None) -> list[tuple[str, str, dict[str, Any]]]:
+    """Les cartes encore en attente nées au même tour de ce fil (0.92, défaut D-01).
+
+    Rend (identifiant, outil, arguments) ; rien n'est consommé ici."""
+    if conversation_id is None or tour is None:
+        return []
+    return [(ident, nom, arguments) for ident, (nom, arguments, fil) in _pending.items()
+            if fil == conversation_id and _tour_des_cartes.get(ident, 0) == tour]
+
+
 def pop_pending(
     confirmation_id: str, *, fil: str | None = None,
 ) -> tuple[str, dict[str, Any], str | None] | None:
