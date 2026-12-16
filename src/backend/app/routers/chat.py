@@ -5943,7 +5943,7 @@ async def _executer_outils_et_continuer(
         # "Executing tool: send_email" laissait croire à un envoi réel alors que
         # l'action était seulement mise en attente.
         if tc.name == "generate_document" and (refus_doc := (
-            refus_de_document(tc.arguments)
+            refus_de_document(tc.arguments, conversation_id=conversation_id)
             or dossier_projet.refus_de_citation(tc.arguments["content"], getattr(context, "references_dossier", ()))
         )):
             # N1 (Karim, Mistral, 08/12) : un appel sans format partait en Word, sans carte lisible.
@@ -6028,7 +6028,7 @@ async def _executer_outils_et_continuer(
                         continue
                     arguments_publics = {"path": str(cible), "content": contenu}
             pending_arguments = (dict(arguments_publics) if arguments_publics is not None
-                                 else canoniser_arguments(tc.name, dict(arguments_appel)))
+                                 else canoniser_arguments(tc.name, dict(arguments_appel), conversation_id=conversation_id))
             pending_arguments.pop("_page_projet", None)
             pending_arguments.pop("_chemin_page_projet", None)
             if racine_page is not None:
