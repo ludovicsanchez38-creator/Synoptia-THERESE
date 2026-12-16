@@ -28,8 +28,8 @@ from app.models.board import (
     FournisseursDuBoard,
     ModeleDuBoard,
 )
-from app.models.entities import BoardDecisionDB
-from app.models.schemas_escalation import PlafondsDebat
+from app.models.entities import BoardDecisionDB, Preference
+from app.models.schemas_escalation import PlafondsDebat, PlafondsParMode
 from app.services import token_tracker
 from app.services.circuit_breaker import get_circuit_breaker
 from app.services.llm import (
@@ -680,8 +680,23 @@ class PlafondBoardAtteint(ErreurPourEcran):
 
 
 def plafonds_debat(*, local: bool) -> PlafondsDebat:
-    """Le Cloud et le local démarrent aux mêmes valeurs, chacun avec son réglage."""
-    return PlafondsDebat()
+    """Relire le choix enregistré avant le débat, même au premier lancement."""
+    from app.models.database import get_sync_session
+
+    try:
+        with get_sync_session() as session:
+            valeur = session.exec(
+                select(Preference.value).where(Preference.key == "plafonds_debat")
+            ).one_or_none()
+        modes = PlafondsParMode.depuis_preference(valeur)
+    except Exception as erreur:
+        # Des préférences illisibles ne valent pas accord pour dépenser 3 $.
+        raise ErreurPourEcran(
+            "Impossible de lire les plafonds du débat. Vérifie-les dans Paramètres."
+        ) from erreur
+    if local:
+        return PlafondsDebat(**modes.local.model_dump())
+    return modes.cloud
 
 
 def tarif_connu_board(fournisseur: str, modele: str) -> bool:

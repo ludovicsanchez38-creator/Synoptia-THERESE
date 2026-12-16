@@ -96,7 +96,7 @@ def test_ollama_reste_sans_cout_meme_si_le_nom_est_dans_la_grille(traceur):
 
 
 @pytest.mark.parametrize("local", [True, False])
-def test_valeurs_du_bureau_dans_les_deux_modes(traceur, local):
+def test_valeurs_du_bureau_dans_les_deux_modes(client, traceur, local):
     limites = board.plafonds_debat(local=local)
     assert (limites.plafond_usd, limites.duree_s, limites.replique_s) == (3, 900, 210)
 

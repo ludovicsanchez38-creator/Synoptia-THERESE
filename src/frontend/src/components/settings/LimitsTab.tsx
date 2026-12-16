@@ -8,6 +8,9 @@ import { Button } from '../ui/Button';
 import { Carte } from '../ui/Carte';
 import * as api from '../../services/api';
 import { Spinner } from '../ui/Spinner';
+import {
+  enregistrerPlafondsDebat, lirePlafondsDebat, type PlafondsDebat,
+} from '../../services/api/escalation';
 
 export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } = {}) {
   const [loading, setLoading] = useState(true);
@@ -83,6 +86,7 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
             </dl>
           </details>
         </>}
+        <ReglagesDebat />
       </Carte>
     );
   }
@@ -129,6 +133,8 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
           </p>
         </div>
       </div>
+
+      <ReglagesDebat />
 
       {/* Usage quotidien (US-ESC-04) */}
       {status?.daily_usage && (
@@ -309,5 +315,121 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
         </div>
       </div>
     </div>
+  );
+}
+
+const classeChamp = 'w-full min-w-0 rounded-md border border-bordure-champ bg-background px-2 py-2 text-sm text-text focus-visible:ring-2 focus-visible:ring-ring';
+
+function ChampDuree({ nom, libelle, initial }: { nom: string; libelle: string; initial: number }) {
+  const [duree, setDuree] = useState(initial);
+  const minutes = Math.floor(duree / 60);
+  const secondes = duree % 60;
+  const repere = [minutes && `${minutes} min`, secondes && `${secondes} s`].filter(Boolean).join(' ');
+  return (
+    <label className="min-w-0 space-y-1">
+      <span>{libelle}</span>
+      <input
+        type="number" min={20} step={1} required name={nom} aria-label={libelle}
+        className={classeChamp} defaultValue={initial}
+        onChange={(e) => setDuree(e.currentTarget.valueAsNumber)}
+      />
+      {Number.isInteger(duree) && duree > 0 && <span className="block text-text-muted">{repere}</span>}
+    </label>
+  );
+}
+
+function ReglagesDebat() {
+  const [choix, setChoix] = useState<PlafondsDebat | null>(null);
+  const [attente, setAttente] = useState(false);
+  const [erreur, setErreur] = useState('');
+  const [enregistre, setEnregistre] = useState(false);
+
+  async function lire() {
+    setAttente(true);
+    setErreur('');
+    try {
+      setChoix(await lirePlafondsDebat());
+    } catch {
+      setErreur('Les plafonds du débat n’ont pas pu être lus.');
+    } finally {
+      setAttente(false);
+    }
+  }
+
+  async function enregistrer(formulaire: HTMLFormElement) {
+    if (attente) return;
+    setEnregistre(false);
+    const donnees = new FormData(formulaire);
+    const montant = String(donnees.get('cout')).trim().replace(',', '.');
+    if (!/^\d*\.?\d+$/.test(montant) || !Number.isFinite(Number(montant)) || Number(montant) <= 0) {
+      setErreur('Indique un montant supérieur à zéro, par exemple 0,50 $.');
+      return;
+    }
+    const durees = (mode: string) => ({
+      duree_s: Number(donnees.get(`debat-${mode}`)),
+      replique_s: Number(donnees.get(`replique-${mode}`)),
+    });
+    const cloud = durees('cloud');
+    const local = durees('local');
+    if ([cloud, local].some((d) => Object.values(d).some((n) => !Number.isSafeInteger(n) || n < 20))) {
+      setErreur('Chaque durée doit être un nombre entier d’au moins 20 secondes.');
+      return;
+    }
+    setAttente(true);
+    setErreur('');
+    try {
+      setChoix(await enregistrerPlafondsDebat({ cloud: { ...cloud, plafond_usd: Number(montant) }, local }));
+      setEnregistre(true);
+    } catch {
+      setErreur('L’enregistrement a échoué. Vérifie les valeurs et réessaie.');
+    } finally {
+      setAttente(false);
+    }
+  }
+
+  return (
+    <details className="border-t border-border pt-1 text-sm" onToggle={(e) => {
+      if (e.currentTarget.open && !choix && !attente) void lire();
+    }}>
+      <summary className="min-h-9 cursor-pointer py-2 font-medium text-accent-cyan-ink">Plafonds du débat</summary>
+      {!choix && attente && <p role="status">Lecture des plafonds…</p>}
+      {choix && (
+        <form
+          noValidate className="space-y-3 pb-2"
+          onChange={() => { setEnregistre(false); setErreur(''); }}
+          onSubmit={(e) => { e.preventDefault(); void enregistrer(e.currentTarget); }}
+        >
+          {(['cloud', 'local'] as const).map((mode) => (
+            <fieldset key={mode} disabled={attente} className="min-w-0 space-y-2">
+              <legend className="font-semibold">{mode === 'cloud' ? 'Cloud' : 'Local, sans coût'}</legend>
+              {mode === 'cloud' && (
+                <label className="flex flex-wrap items-center justify-between gap-2">
+                  Coût maximal du débat Cloud ($)
+                  <input
+                    name="cout" inputMode="decimal" required defaultValue={String(choix.cloud.plafond_usd).replace('.', ',')}
+                    className={`${classeChamp} max-w-28`}
+                  />
+                </label>
+              )}
+              <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))]">
+                <ChampDuree nom={`debat-${mode}`} initial={choix[mode].duree_s}
+                  libelle={`Durée du débat ${mode === 'cloud' ? 'Cloud' : 'local'} (s)`} />
+                <ChampDuree nom={`replique-${mode}`} initial={choix[mode].replique_s}
+                  libelle={`Durée par réplique ${mode === 'cloud' ? 'Cloud' : 'en local'} (s)`} />
+              </div>
+            </fieldset>
+          ))}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" aria-disabled={attente}>Enregistrer les plafonds</Button>
+            {enregistre && <p role="status">Plafonds enregistrés pour le prochain débat.</p>}
+            {erreur && <p role="alert" className="flex-1 basis-52 text-error">{erreur}</p>}
+          </div>
+        </form>
+      )}
+      {!choix && erreur && <>
+        <p role="alert" className="text-error">{erreur}</p>
+        <Button variant="ghost" onClick={() => void lire()}>Relire les plafonds</Button>
+      </>}
+    </details>
   );
 }

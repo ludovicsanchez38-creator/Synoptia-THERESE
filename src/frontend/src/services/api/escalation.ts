@@ -192,3 +192,21 @@ export async function getContextInfo(): Promise<ContextInfo> {
 export async function getEscalationStatus(): Promise<EscalationStatus> {
   return request<EscalationStatus>('/api/escalation/status');
 }
+
+type DureesDebat = { duree_s: number; replique_s: number };
+
+export interface PlafondsDebat {
+  cloud: DureesDebat & { plafond_usd: number };
+  local: DureesDebat;
+}
+
+export function lirePlafondsDebat(): Promise<PlafondsDebat> {
+  return request<PlafondsDebat>('/api/escalation/limits/debat');
+}
+
+export function enregistrerPlafondsDebat(choix: PlafondsDebat): Promise<PlafondsDebat> {
+  return request<PlafondsDebat>('/api/escalation/limits/debat', {
+    method: 'POST',
+    body: JSON.stringify(choix),
+  });
+}

@@ -12,6 +12,7 @@ from app.models.database import get_session
 from app.models.entities import Preference
 from app.models.schemas_escalation import (
     CostEstimateRequest,
+    PlafondsParMode,
     TokenLimitsRequest,
     UncertaintyCheckRequest,
 )
@@ -173,6 +174,35 @@ async def set_token_limits(
     tracker.set_limits(limits)
 
     return _avec_montants_usd(limits.to_dict())
+
+
+@router.get("/limits/debat")
+async def lire_plafonds_debat(
+    session: AsyncSession = Depends(get_session),
+) -> PlafondsParMode:
+    """Le Bot traite chaque entrée de token_limits comme un nombre."""
+    resultat = await session.execute(
+        select(Preference.value).where(Preference.key == "plafonds_debat")
+    )
+    return PlafondsParMode.depuis_preference(resultat.scalar_one_or_none())
+
+
+@router.post("/limits/debat")
+async def enregistrer_plafonds_debat(
+    choix: PlafondsParMode,
+    session: AsyncSession = Depends(get_session),
+) -> PlafondsParMode:
+    """Enregistrer les deux modes ensemble, sans réécrire les budgets du chat."""
+    resultat = await session.execute(
+        select(Preference).where(Preference.key == "plafonds_debat")
+    )
+    pref = resultat.scalar_one_or_none()
+    if pref is None:
+        session.add(Preference(key="plafonds_debat", value=choix.model_dump_json(), category="llm"))
+    else:
+        pref.value = choix.model_dump_json()
+    await session.commit()
+    return choix
 
 
 @router.post("/check-limits")

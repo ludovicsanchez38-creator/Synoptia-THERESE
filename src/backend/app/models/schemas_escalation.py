@@ -7,12 +7,30 @@ Request/Response models pour le suivi de tokens, coûts et limites.
 from pydantic import BaseModel, Field
 
 
-class PlafondsDebat(BaseModel):
+class DureesDebat(BaseModel):
+    """Les appels du débat demandent au moins vingt secondes disponibles."""
+
+    duree_s: int = Field(default=900, ge=20)
+    replique_s: int = Field(default=210, ge=20)
+
+
+class PlafondsDebat(DureesDebat):
     """Valeurs du Bureau pour un débat, en dollars et en secondes."""
 
     plafond_usd: float = Field(default=3.0, gt=0, allow_inf_nan=False)
-    duree_s: int = Field(default=900, ge=20)
-    replique_s: int = Field(default=210, ge=20)
+
+
+class PlafondsParMode(BaseModel):
+    """Les deux durées sont indépendantes. Seul le Cloud a un coût."""
+
+    cloud: PlafondsDebat
+    local: DureesDebat
+
+    @classmethod
+    def depuis_preference(cls, valeur: str | None) -> "PlafondsParMode":
+        if valeur is None:
+            return cls(cloud=PlafondsDebat(), local=DureesDebat())
+        return cls.model_validate_json(valeur)
 
 
 class TokenLimitsRequest(BaseModel):
