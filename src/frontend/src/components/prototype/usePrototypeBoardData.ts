@@ -20,6 +20,7 @@ import {
   type CoutAvis,
   type EvenementDebat,
 } from '../../services/api/board';
+import { retirerAccordDebat, signalerAccordDebat } from './accordTemporaire';
 import { suivreFilDebat } from './suivreFilDebat';
 import { etapesDebat, finsDebat } from './filDebat';
 import type { CommandesDebat } from './VueDebat';
@@ -142,6 +143,10 @@ export function usePrototypeBoardData(enabled = true) {
     }
     if (signal.aborted) return;
 
+    if (carte.mode === 'cloud') {
+      signalerAccordDebat(id);
+      signal.addEventListener('abort', () => retirerAccordDebat(id), { once: true });
+    }
     let recevoir: (e: EvenementDebat) => void;
     const commandes: CommandesDebat = {
       intervenir: async texte => recevoir(await intervenirDebat(id, texte)),
@@ -167,6 +172,7 @@ export function usePrototypeBoardData(enabled = true) {
           synthesis: dernier.type === 'parole' && dernier.synthese ? dernier.synthese : avant.synthesis,
         }));
         if (fin) {
+          retirerAccordDebat(id);
           liberer();
           void refresh();
         }
@@ -174,6 +180,7 @@ export function usePrototypeBoardData(enabled = true) {
       coupure: () => setRun(avant => ({ ...avant, error: 'Connexion interrompue. Reprise du débat en cours…' })),
     }).catch(e => {
       if (signal.aborted) return;
+      retirerAccordDebat(id);
       liberer();
       setRun(avant => ({
         ...avant, status: 'error', phase: 'Lecture interrompue',
