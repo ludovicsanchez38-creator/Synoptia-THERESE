@@ -442,7 +442,8 @@ async def execute_workspace_tool(
     if tool_name == "telecharger_donnees_web":
         from app.services.telechargement_web import executer_telechargement
 
-        return await executer_telechargement(arguments, conversation_id)
+        telecharge: str = await executer_telechargement(arguments, conversation_id)
+        return telecharge
     _dossier = await _dossier_de_la_conversation(conversation_id, session)
     if tool_name in NOMS_OUTILS_METIER:
         return str(await executer_outil_metier(tool_name, arguments, session, _dossier))

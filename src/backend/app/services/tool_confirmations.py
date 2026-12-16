@@ -511,7 +511,8 @@ def canoniser_arguments(
     if tool_name == "generate_document":
         from app.services.telechargement_web import inserer_les_telechargements
 
-        return inserer_les_telechargements(arguments, conversation_id)
+        avec_donnees: dict[str, Any] = inserer_les_telechargements(arguments, conversation_id)
+        return avec_donnees
     if _base_tool_name(tool_name) != "send_email":
         return arguments
 
