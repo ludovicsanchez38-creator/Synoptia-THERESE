@@ -1831,3 +1831,58 @@ def test_le_calcul_du_conseiller_reste_lisible_jusqua_la_decision(client, banc, 
     assert fil[-2]["texte"] == detail["synthesis"]["recommendation"] == recommandation
     export = client.get(f"{URL}/{identifiant}/markdown").text
     assert export.count(r"10\*\*3 + 5\*\*2") == 2
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+@pytest.mark.parametrize("absents", [True, False], ids=["avis-manques", "longue"])
+def test_la_synthese_conserve_la_condition_finale(client, banc, demande, absents):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    condition = (
+        "Mais si tu perds deux jours par mois, garde le tarif actuel pour les clients "
+        "qui te garantissent douze jours par mois."
+    )
+    bilan = "Le contrat reste à vérifier. " * (31 if absents else 39)
+    recommandation = bilan + "Passe à 1 100 €. " + condition
+    synthese = dict(
+        consensus_points=[],
+        divergence_points=[],
+        recommendation=recommandation,
+        confidence="medium",
+        next_steps=[],
+    )
+    sortie = json.dumps(synthese, ensure_ascii=False, separators=(",", ":"))
+    if absents:
+        assert len(sortie) <= 1200
+    else:
+        assert len(recommandation) > 1200
+
+    def conclure(r):
+        texte = consigne(r)
+        if "Étape du débat : synthèse" in texte:
+            return Reponse(sortie)
+        if absents and any(f"Ta place est {role}." in texte for role in ROLES[1:]):
+            return VIDE_STOP
+        return repondre(r)
+
+    double._repondre = conclure
+    demande = dict(demande, question="Passer de 950 à 1 100 € par jour ?")
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    parole = fil[-2]
+    assert parole["synthese_disponible"] and len(parole["texte"]) <= 1200
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil and detail["synthesis"] == parole["synthese"]
+    decision = detail["synthesis"]["recommendation"]
+    assert decision.startswith(recommandation)
+    if absents:
+        assert "Le Stratège (Tour de table)" in decision
+    else:
+        assert decision == recommandation
+    assert client.get("/api/board/decisions").json()[0]["recommendation"] == decision
+    assert "Passe à 1 100 €." not in parole["texte"]
+    assert "recommandation complète" in parole["texte"]
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert parole["texte"] in export and export.count(decision) == 1

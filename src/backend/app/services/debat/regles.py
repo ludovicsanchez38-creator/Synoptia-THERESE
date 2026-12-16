@@ -20,8 +20,8 @@ def destinataire(personnage: str) -> str:
     return "à " + personnage
 
 
-def nettoyer(texte: str, maximum: int, personnage: str = "") -> str:
-    """Texte brut lisible : sans Markdown, sans emoji, sans tiret long, au plus `maximum` caractères (coupé proprement)."""
+def nettoyer(texte: str, maximum: int | None, personnage: str = "") -> str:
+    """Nettoyer le texte brut et ne le couper que si une limite est donnée."""
     t = unicodedata.normalize("NFC", str(texte or "")).replace("\r\n", "\n").replace("\r", "\n")
     t = EMOJI.sub("", t)
     # Dans « 10**3 » ou « (1 + 2) ** 3 », retirer le gras changerait le calcul.
@@ -36,7 +36,7 @@ def nettoyer(texte: str, maximum: int, personnage: str = "") -> str:
         t = re.sub(r"^\s*\[?" + re.escape(personnage) + r"\]?\s*:\s*", "", t, flags=re.IGNORECASE)
     t = re.sub(r"[ \t]+\n", "\n", t)
     t = re.sub(r"\n{3,}", "\n\n", t).strip()
-    return tronquer(t, maximum)
+    return tronquer(t, maximum) if maximum is not None else t
 
 
 def tronquer(t: str, maximum: int) -> str:

@@ -332,6 +332,8 @@ def markdown(ligne: BoardDecisionDB) -> str:
             lignes.extend([f"### {etape} · {nom}", _brut(ev.get("texte") or ev.get("message", ""))])
             if "synthese" in ev and _synthese_disponible(ev):
                 synthese = ev["synthese"]
+                if synthese["recommendation"] != ev["texte"]:
+                    lignes.extend(["#### Recommandation", _brut(synthese["recommendation"])])
                 for titre, champ in (
                     ("Accords", "consensus_points"),
                     ("Désaccords", "divergence_points"),
