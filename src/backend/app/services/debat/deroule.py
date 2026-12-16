@@ -295,7 +295,17 @@ class Debat:
         self.relais = len(self.fil.evenements)
         adresses = _destinataires(nouveaux, self.places)
         if nouveaux:
-            await self.animer("Vous intervenez. " + " / ".join(nouveaux))
+            # Les originaux sont déjà dans le fil. Une citation raccourcie
+            # ou remise en forme pourrait contredire le dirigeant.
+            citation = "Vous intervenez. " + " / ".join(nouveaux)
+            if len(citation) > 1200 or regles.nettoyer(citation, 1200) != citation:
+                objet = (
+                    "ton intervention"
+                    if len(nouveaux) == 1
+                    else f"tes {len(nouveaux)} interventions"
+                )
+                citation = f"Je relaie {objet} à la table."
+            await self.animer(citation)
         await self.animer(f"{ETAPES[self.tour]}. Qui veut réagir ?")
         mains: dict[str, regles.Main] = {}
 

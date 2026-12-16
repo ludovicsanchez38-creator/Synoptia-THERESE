@@ -1747,3 +1747,56 @@ def test_un_seul_format_demande_aux_conseillers_en_relance(client, banc, demande
             assert "Commence par une ligne A: id" in texte
             assert texte.count("Commence par") == 1
         assert "Termine par" not in texte and "150-250 mots" not in texte
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+@pytest.mark.parametrize("cas", ["limite", "correction", "calcul"])
+def test_le_relais_ne_deforme_pas_les_interventions(client, banc, monkeypatch, demande, cas):
+    from app.services.debat.fil import Fil
+
+    double, _, _ = banc
+    debut = "L’Avocat du diable, vérifie ces chiffres. "
+    condition = "Je refuse si la baisse dépasse 400 €."
+    chiffres = "950 € par jour. " * 70
+    if cas == "limite":
+        messages = [debut + chiffres + "\n" + condition]
+        assert len(messages[0]) == 1200
+    elif cas == "correction":
+        messages = [debut + chiffres + "J’accepte.", "Je corrige. " + condition]
+        assert all(len(m) <= 1200 for m in messages) and len("".join(messages)) > 1200
+    else:
+        messages = [debut + "Ma formule est 10**3, soit mille euros."]
+
+    ajouter = Fil.ajouter
+
+    async def intervenir_avant_la_relance(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if type_ == "animation" and champs.get("issu_appel") and champs["tour"] == "table":
+            for texte in messages:
+                await ajouter(self, "intervention", agent="vous", texte=texte)
+        return ev
+
+    monkeypatch.setattr(Fil, "ajouter", intervenir_avant_la_relance)
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert len(double.appels) == (25 if demande is DEMANDE else 11)
+    assert [e["texte"] for e in fil if e["type"] == "intervention"] == messages
+    tour = [e for e in fil if e.get("tour") == "relance-1"]
+    premier = next(e for e in tour if e["type"] == "parole")
+    assert (premier["agent"], premier["repond_a"]) == ("devil", "vous")
+    for appel in double.appels[1:]:
+        bloc = appel.messages[-1]["content"].split("<<<FIL\n")[1].split("\nFIL>>>")[0]
+        lignes = json.loads(bloc)
+        assert [texte for auteur, texte in lignes if auteur == "vous"] == messages
+        assert all(m not in consigne(appel) for m in messages)
+        for auteur, texte in lignes:
+            if auteur == "therese" and debut in texte:
+                assert all(message in texte for message in messages)
+    relais = next(e for e in tour if e["type"] == "animation")
+    objet = "ton intervention" if len(messages) == 1 else "tes 2 interventions"
+    assert objet in relais["texte"] and debut not in relais["texte"]
+    assert not relais["issu_appel"] and len(relais["texte"]) <= 1200
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert export.count(debut) == 1 and relais["texte"] in export
