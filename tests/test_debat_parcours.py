@@ -1886,3 +1886,59 @@ def test_la_synthese_conserve_la_condition_finale(client, banc, demande, absents
     assert "recommandation complète" in parole["texte"]
     export = client.get(f"{URL}/{identifiant}/markdown").text
     assert parole["texte"] in export and export.count(decision) == 1
+
+
+@pytest.mark.parametrize("fournisseur", ["grok", "openai"], ids=["conseiller", "animatrice"])
+def test_un_fil_trop_long_ne_part_pas_ampute_en_cloud(client, banc, monkeypatch, fournisseur):
+    from app.services.debat.fil import Fil
+
+    from tests.doubles_board import Reponse
+
+    double, _, compteur = banc
+    service = llm.get_llm_service_for_provider
+    ajouter = Fil.ajouter
+    condition = "Je refuse si la baisse dépasse 400 €. Vérifier aussi 10**3."
+
+    def place_limitee(nom, **options):
+        modele = service(nom, **options)
+        if nom == fournisseur:
+            # L’ouverture et les premiers avis tiennent, puis le fil dépasse la place restante.
+            modele.config.context_window = modele.config.max_tokens + 1100
+        return modele
+
+    async def intervenir(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if type_ == "animation" and ev["tour"] == "relance-1" and "Qui veut" in ev["texte"]:
+            await ajouter(self, "intervention", agent="vous", texte=condition)
+        return ev
+
+    avis = Reponse("Vérifier le bail du local. " * 43)
+    double._repondre = lambda r: avis if "Étape du débat : avis" in consigne(r) else repondre(r)
+    relever = Mock(wraps=compteur.record_usage)
+    monkeypatch.setattr(compteur, "record_usage", relever)
+    monkeypatch.setattr(llm, "get_llm_service_for_provider", place_limitee)
+    monkeypatch.setattr(Fil, "ajouter", intervenir)
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert sum(e.get("tour") == "table" and e["type"] == "parole" for e in fil) == 5
+    assert len(double.appels) == relever.call_count == sum(e["type"] == "cout" for e in fil)
+    for appel in double.appels[6:]:
+        donnees = appel.messages[-1]["content"]
+        assert condition in donnees
+        lignes = json.loads(donnees.split("<<<FIL\n")[1].split("\nFIL>>>")[0])
+        assert ["vous", condition] in lignes
+    erreurs = [e for e in fil if e["type"] == "erreur"]
+    assert erreurs and all("contexte" in e["message"] for e in erreurs)
+    if fournisseur == "grok":
+        assert [(e["agent"], e["tour"], e["ecarte"]) for e in erreurs] == [
+            ("devil", "relance-1", False),
+            ("devil", "relance-2", True),
+        ]
+        assert fil[-2]["synthese_disponible"] and "Avis manqués" in fil[-2]["texte"]
+    else:
+        assert all(e["agent"] == "therese" for e in erreurs)
+        assert not fil[-2]["synthese_disponible"]
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert erreurs[0]["message"] in export and "Je refuse si la baisse dépasse 400 €." in export

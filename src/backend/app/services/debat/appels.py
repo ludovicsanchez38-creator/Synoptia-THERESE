@@ -266,6 +266,13 @@ class Appels:
                     # Le budget peut aussi avoir changé pendant la lecture de la fiche.
                     verifier_budget_cloud()
                 board.verifier_plafonds_board(modele, entree, message=self.table.demande.question)
+                # Le service Cloud peut avoir coupé le milieu du message unique,
+                # donc une condition du dirigeant ou le bloc des avis des autres.
+                if contexte.caracteres_retires:
+                    raise TourManque(
+                        "n’a pas reçu la demande. Le contexte et les échanges sont trop longs "
+                        "pour ce modèle"
+                    )
                 if not self.table.local:
                     consentements.exiger_accord("llm", "board-debat", debat_id=self.fil.id)
                 self.nombre += 1
