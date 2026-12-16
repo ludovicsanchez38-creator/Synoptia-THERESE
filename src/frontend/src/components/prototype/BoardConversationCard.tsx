@@ -21,6 +21,7 @@ import type {
   AdvisorInfo,
   AdvisorRole,
   BoardDecisionDetail,
+  BoardDecisionResponse,
   BoardMode,
   BoardRequest,
   BoardSynthesis,
@@ -175,6 +176,24 @@ function joindre(segments: ReactNode[]): ReactNode[] {
 // La carte d'historique
 // ---------------------------------------------------------------------------
 
+const CLASSE_DECISION =
+  '@max-[34rem]:grid-cols-[2rem_minmax(0,1fr)] @max-[34rem]:gap-y-1 @max-[34rem]:[&>div:last-child]:col-start-2 @max-[34rem]:[&>div:last-child]:flex-wrap '
+  + '@max-[34rem]:[&_.truncate]:line-clamp-2 @max-[34rem]:[&_.truncate]:whitespace-normal @max-[34rem]:[&_.truncate]:text-clip';
+
+function libellesDecision({ debat, raison, question, recommendation }: BoardDecisionResponse) {
+  const etat = debat ? (raison ? finsDebat[raison] : 'Débat en cours') : null;
+  // Sans synthèse, le moteur range parfois l’état dans la recommandation.
+  // Rendre cette deuxième ligne à la question si elle répète exactement l’état.
+  const doublon = etat && raison !== 'termine' && recommendation === etat + '.';
+  return {
+    titre: etat ? `${etat} · ${question}` : question,
+    detail: doublon ? undefined : recommendation,
+    className: doublon
+      ? CLASSE_DECISION + ' [&_button.truncate]:line-clamp-2 [&_button.truncate]:whitespace-normal [&_button.truncate]:text-clip [&_button.truncate]:[overflow-wrap:anywhere]'
+      : CLASSE_DECISION,
+  };
+}
+
 export function BoardHistoryCard({
   resource,
   run,
@@ -296,12 +315,8 @@ export function BoardHistoryCard({
               key={decision.id}
               domaine="prospects"
               puce={<History aria-hidden="true" className={ICONE} />}
-              titre={decision.debat
-                ? `${decision.raison ? finsDebat[decision.raison] : 'Débat en cours'} · ${decision.question}`
-                : decision.question}
-              detail={decision.recommendation}
+              {...libellesDecision(decision)}
               coupe
-              className="@max-[34rem]:grid-cols-[2rem_minmax(0,1fr)] @max-[34rem]:gap-y-1 @max-[34rem]:[&>div:last-child]:col-start-2 @max-[34rem]:[&>div:last-child]:flex-wrap @max-[34rem]:[&_.truncate]:line-clamp-2 @max-[34rem]:[&_.truncate]:whitespace-normal @max-[34rem]:[&_.truncate]:text-clip"
               droite={
                 <>
                   <span className="text-sm text-text-muted">

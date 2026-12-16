@@ -84,3 +84,25 @@ it('permet de rouvrir le débat arrêté même après cinq décisions plus réce
   fireEvent.click(screen.getByRole('button', { name: /Débat arrêté/ }));
   expect(relire).toHaveBeenCalledWith(decision.id);
 });
+
+it.each([
+  ['Débat interrompu', 'interrompu'], ['Débat arrêté', 'arret'], ['Débat en cours', null],
+] as const)('ne répète pas « %s » sous la question quand le moteur y a rangé le même motif', (motif, raison) => {
+  const question = 'Faut-il ouvrir notre atelier le samedi matin ?';
+  const ligne = { ...decision, question, raison, recommendation: motif + '.' };
+  render(<BoardHistoryCard resource={{ status: 'ready', data: { advisors: [], decisions: [ligne] }, error: null }}
+    run={run} onRetry={vi.fn()} onOpenDecision={ouvrir} onNewBoard={vi.fn()} onOpenCurrent={vi.fn()} sansActions />);
+  expect(screen.getByRole('button', { name: motif + ' · ' + question })).toBeVisible();
+  expect(screen.getAllByText(new RegExp(motif))).toHaveLength(1);
+});
+
+it('garde le motif précis de l’arrêt et les recommandations des autres décisions', () => {
+  const decisions = [
+    { ...decision, raison: 'plafond' as const, recommendation: 'Le plafond du jour est atteint.' },
+    { ...decision, id: 'autre', raison: 'arret' as const, recommendation: 'Débat arrêté. Trois avis ont été reçus.' },
+    { ...decision, id: 'avis', debat: false, recommendation: 'Débat interrompu.' },
+  ];
+  render(<BoardHistoryCard resource={{ status: 'ready', data: { advisors: [], decisions }, error: null }}
+    run={run} onRetry={vi.fn()} onOpenDecision={ouvrir} onNewBoard={vi.fn()} onOpenCurrent={vi.fn()} sansActions />);
+  for (const d of decisions) expect(screen.getByText(d.recommendation)).toBeVisible();
+});
