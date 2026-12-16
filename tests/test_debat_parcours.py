@@ -318,6 +318,8 @@ def test_intervention_relayee_en_tete_du_tour_suivant(
     finally:
         reprise.set()
     fil = flux(client, identifiant)
+    tour1 = [e for e in fil if e.get("tour") == "relance-1"]
+    assert [e["agent"] for e in tour1 if e.get("repond_a") == "vous"] == ["devil"]
     tour2 = [e for e in fil if e.get("tour") == "relance-2"]
     assert next(e["agent"] for e in tour2 if e["type"] == "donne_parole") == "devil"
     assert next(e["repond_a"] for e in tour2 if e["type"] == "parole") == "vous"
@@ -327,6 +329,78 @@ def test_intervention_relayee_en_tete_du_tour_suivant(
     assert fil[-1]["raison"] == "termine"
     assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
     assert texte in client.get(f"{URL}/{identifiant}/markdown").text
+
+
+@pytest.mark.parametrize(
+    ("demande", "tour"),
+    [(DEMANDE, "relance-1"), (DEMANDE, "relance-2"), (LOCAL, "relance-1")],
+    ids=["cloud-1", "cloud-2", "local"],
+)
+def test_interpellation_pendant_la_relance_avant_la_reponse(
+    client, banc, monkeypatch, demande, tour
+):
+    from app.services.debat.fil import Fil
+
+    double, _, _ = banc
+    ajouter = Fil.ajouter
+    texte = "L’Avocat du diable, combien de places faut-il réserver ?"
+
+    async def interpeller(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if (
+            type_ == "reflexion" and ev["tour"] == tour and ev["agent"] == "devil"
+            and self.evenements[-2]["type"] == "donne_parole"
+        ):
+            await ajouter(self, "intervention", agent="vous", texte=texte)
+        return ev
+
+    monkeypatch.setattr(Fil, "ajouter", interpeller)
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    # Le double écrit « A: visionary » même quand il a reçu l’interpellation.
+    paroles = [e for e in fil if e["type"] == "parole" and e["tour"] == tour]
+    assert [e["agent"] for e in paroles if e["repond_a"] == "vous"] == ["devil"]
+    assert all(e["repond_a"] == "visionary" for e in paroles if e["agent"] != "devil")
+    titre = f"### Relance {tour[-1]} · L'Avocat du Diable"
+    assert any(
+        ligne.startswith(titre) and ligne.endswith("en réponse à Vous")
+        for ligne in export.splitlines()
+    )
+    reponses = [
+        r
+        for r in double.appels
+        if "Étape du débat : réponse" in consigne(r) and "Ta place est devil." in consigne(r)
+    ]
+    reponse = reponses[int(tour[-1]) - 1]
+    assert texte in reponse.messages[-1]["content"] and texte not in consigne(reponse)
+    assert "Réponds-lui en priorité" in consigne(reponse)
+    auteur = f"devil (Relance {tour[-1]}, en réponse à vous)"
+    assert auteur in double.appels[-1].messages[-1]["content"]
+
+
+def test_interpellation_apres_envoi_ne_reattribue_pas_la_reponse(client, banc, monkeypatch):
+    from app.services.debat.appels import Appels
+
+    demander = Appels.demander
+    texte = "L’Avocat du diable, combien de places faut-il réserver ?"
+
+    async def intervenir(self, agent, tour, systeme, donnees, **options):
+        reponse = await demander(self, agent, tour, systeme, donnees, **options)
+        if agent == "devil" and tour == "relance-1" and not options["main"]:
+            assert texte not in donnees
+            await self.fil.ajouter("intervention", agent="vous", texte=texte)
+        return reponse
+
+    monkeypatch.setattr(Appels, "demander", intervenir)
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert [e["texte"] for e in fil if e["type"] == "intervention"] == [texte]
+    assert [
+        e["repond_a"] for e in fil if e["type"] == "parole" and e["agent"] == "devil"
+    ] == [None, "visionary", "vous"]
 
 
 def test_seconde_chance_interdite_quand_il_reste_moins_de_vingt_secondes(client, banc, monkeypatch):
