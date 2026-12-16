@@ -9,7 +9,7 @@ from typing import Any
 from app.models.database import get_session_context
 from app.models.entities import BoardDecisionDB
 from app.services.consentements import clore_accord_debat
-from pydantic import Field
+from pydantic import Field, field_validator
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlmodel import col, select
 
@@ -24,6 +24,7 @@ from ...models.board import (
 from .regles import destinataire
 
 Evenement = dict[str, Any]
+SYNTHESE_INDISPONIBLE = "Je n’ai pas pu produire la synthèse."
 ETAPES = {
     "table": "Tour de table",
     "relance-1": "Relance 1",
@@ -48,6 +49,14 @@ class DecisionAvecFil(BoardDecision):
     """Le détail décode le fil. La liste ne montre que la raison de fin."""
 
     fil_debat: str | None = Field(default=None, exclude=True)
+
+    @field_validator("created_at")
+    @classmethod
+    def date_de_creation_utc(cls, instant: datetime) -> datetime:
+        # Les décisions sont créées en UTC. SQLite perd le fuseau à la relecture.
+        if instant.tzinfo is None:
+            return instant.replace(tzinfo=UTC)
+        return instant.astimezone(UTC)
 
 
 def _evenement(seq: int, type_: str, **champs: Any) -> Evenement:
@@ -244,9 +253,13 @@ async def clore_interrompus() -> None:
 
 
 def _brut(texte: str) -> str:
-    """Le texte cité ne doit pas créer de balise, d’image ou de lien Markdown."""
+    """Garder les titres et les blocs de code collés dans le texte de la réplique."""
+    texte = texte.replace("\r\n", "\n").replace("\r", "\n")
     return (
         texte.replace("\\", "\\\\")
+        .replace("`", "\\`")
+        .replace("~", "\\~")
+        .replace("#", "\\#")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("[", "\\[")
@@ -260,6 +273,16 @@ def _montant(valeur: float | None) -> str:
     return f"{valeur:.6f}".rstrip("0").rstrip(".").replace(".", ",") + " $"
 
 
+def _synthese_disponible(ev: Evenement) -> bool:
+    if "synthese_disponible" in ev:
+        return ev["synthese_disponible"] is True
+    # Les premiers fils du débat ne distinguaient le secours que par son texte.
+    texte = ev["texte"]
+    return texte != SYNTHESE_INDISPONIBLE and not texte.startswith(
+        SYNTHESE_INDISPONIBLE + " Avis manqués : "
+    )
+
+
 def markdown(ligne: BoardDecisionDB) -> str:
     fil = lire_fil(ligne.fil_debat)
     if not fil:
@@ -267,6 +290,8 @@ def markdown(ligne: BoardDecisionDB) -> str:
     local = ligne.mode == "sovereign"
     mode = "Local" if local else "Cloud"
     places = fil[0]["participants"]
+    # Dans un débat Cloud, Thérèse peut animer sur l’Ollama du poste.
+    locaux = {p["id"] for p in places if p["fournisseur"] == "ollama"}
     noms = {p["id"]: p["personnage"] for p in places}
     noms.update(vous="Vous", therese="Thérèse")
     modeles = {p["id"]: _brut(p["modele"]) for p in places}
@@ -298,7 +323,7 @@ def markdown(ligne: BoardDecisionDB) -> str:
             if type_ == "erreur":
                 nom += " · Incident"
             lignes.extend([f"### {etape} · {nom}", _brut(ev.get("texte") or ev.get("message", ""))])
-            if "synthese" in ev:
+            if "synthese" in ev and _synthese_disponible(ev):
                 synthese = ev["synthese"]
                 for titre, champ in (
                     ("Accords", "consensus_points"),
@@ -318,7 +343,8 @@ def markdown(ligne: BoardDecisionDB) -> str:
         elif type_ == "cout" and not local:
             total = ev["total_usd"]
             inconnu |= not ev["tarif_connu"] or ev["cout_usd"] is None
-            lignes.append(f"{etape} · {nom} · {_montant(ev['cout_usd'])}")
+            cout_appel = "local, sans coût" if agent in locaux else _montant(ev["cout_usd"])
+            lignes.append(f"{etape} · {nom} · {cout_appel}")
         elif type_ == "fin":
             fin = FINS[ev["raison"]]
     if local:

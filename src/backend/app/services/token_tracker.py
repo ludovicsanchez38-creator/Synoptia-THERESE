@@ -10,6 +10,7 @@ import os
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from math import isclose, isfinite
 from pathlib import Path
 from typing import Any
@@ -405,9 +406,20 @@ def plafond_atteint(montant: float, plafond: float) -> bool:
     return montant >= plafond or isclose(montant, plafond, rel_tol=1e-12)
 
 
-def _dollars(montant: float) -> str:
+def _dollars(montant: float, decimales: int = 2) -> str:
     """Montant lisible dans une phrase française : 4,99 $."""
-    return f"{montant:.2f}".replace(".", ",") + " $"
+    return f"{montant:.{decimales}f}".replace(".", ",") + " $"
+
+
+def _depense_board(cumul: float, projection: float, plafond: float) -> str:
+    """Un appel refusé n'est jamais présenté comme une dépense déjà engagée."""
+    # La forme décimale évite de lire 2e-06 comme un montant sans décimales.
+    fraction = format(Decimal(str(plafond)), "f").partition(".")[2]
+    precision = max(2, len(fraction))
+    limite = _dollars(plafond, precision)
+    if plafond_atteint(cumul, plafond):
+        return f"Dépense estimée de {_dollars(cumul, precision)} sur {limite}."
+    return f"Cet appel porterait la dépense à {_dollars(projection, precision)} sur {limite}."
 
 
 def _jetons(nombre: int) -> str:
@@ -544,12 +556,14 @@ class TokenTracker:
         self._today_input: int = 0
         self._today_output: int = 0
         self._today_cost: float = 0.0
+        self._today_board_unpriced = False
         self._today_date: str = jour_paris.isoformat()
 
         # Monthly counters
         self._month_input: int = 0
         self._month_output: int = 0
         self._month_cost: float = 0.0
+        self._month_board_unpriced = False
         self._current_month: str = jour_paris.strftime("%Y-%m")
 
         # B-500 (05/09/2026) : ces compteurs ne vivaient qu'en mémoire ; le
@@ -601,6 +615,7 @@ class TokenTracker:
             self._today_input = 0
             self._today_output = 0
             self._today_cost = 0.0
+            self._today_board_unpriced = False
             self._today_date = today
 
     def _reset_monthly_if_needed(self) -> None:
@@ -610,6 +625,7 @@ class TokenTracker:
             self._month_input = 0
             self._month_output = 0
             self._month_cost = 0.0
+            self._month_board_unpriced = False
             self._current_month = month
 
     @staticmethod
@@ -794,6 +810,11 @@ class TokenTracker:
         if cost is not None:
             self._today_cost += cost
             self._month_cost += cost
+        elif conversation_id == "board" and local is False:
+            # D5. Seuls les appels chiffrés pèsent sur le budget. Leur somme
+            # ne suffit plus à décrire la dépense de ces deux périodes.
+            self._today_board_unpriced = True
+            self._month_board_unpriced = True
         self._sauver_sur_le_disque()
 
         montant = "tarif inconnu" if cost is None else f"{cost:.4f} USD"
@@ -938,19 +959,27 @@ class TokenTracker:
 
         # 0.91 : le plafond du jour en dollars. Un modèle local ne coûte rien
         # et n'est jamais arrêté par lui.
+        refus_board: list[str] = []
         if not local and self._limits.daily_budget_usd > 0:
             depense_du_jour = self._today_cost + self.estimate_cost(
                 model or "default", input_tokens, output_tokens or 0
             )
             jour_pct = depense_du_jour / self._limits.daily_budget_usd * 100
             if plafond_atteint(depense_du_jour, self._limits.daily_budget_usd):
-                result["errors"].append(
-                    f"Plafond du jour atteint : ce message porterait la dépense d'aujourd'hui à "
-                    f"{_dollars(depense_du_jour)}, pour un plafond de "
-                    f"{_dollars(self._limits.daily_budget_usd)}. "
-                    "Le compteur repart à zéro à minuit, heure de Paris. "
-                    f"Pour continuer dès maintenant, relève le plafond du jour : {CHEMIN_DES_LIMITES}."
-                )
+                if board:
+                    depense = _depense_board(self._today_cost, depense_du_jour, self._limits.daily_budget_usd)
+                    refus_board.append(
+                        f"Plafond du jour atteint. {depense} "
+                        "Le compteur du jour repart à zéro à minuit, heure de Paris."
+                    )
+                else:
+                    result["errors"].append(
+                        f"Plafond du jour atteint : ce message porterait la dépense d'aujourd'hui à "
+                        f"{_dollars(depense_du_jour)}, pour un plafond de "
+                        f"{_dollars(self._limits.daily_budget_usd)}. "
+                        "Le compteur repart à zéro à minuit, heure de Paris. "
+                        f"Pour continuer dès maintenant, relève le plafond du jour : {CHEMIN_DES_LIMITES}."
+                    )
                 result["allowed"] = False
             elif jour_pct >= self._limits.warn_at_percentage:
                 result["warnings"].append(
@@ -984,17 +1013,27 @@ class TokenTracker:
         if self._limits.monthly_budget_eur > 0 and plafond_atteint(
             projected_month_cost, self._limits.monthly_budget_eur
         ):
-            result["errors"].append(
-                f"Budget mensuel atteint: {projected_month_cost:.2f} USD "
-                f"(budget: {self._limits.monthly_budget_eur:.2f} USD). "
-                f"Pour relever le plafond du mois, ouvre {CHEMIN_DES_LIMITES}."
-            )
+            if board:
+                refus_board.append(
+                    "Budget mensuel atteint. "
+                    + _depense_board(self._month_cost, projected_month_cost, self._limits.monthly_budget_eur)
+                )
+            else:
+                result["errors"].append(
+                    f"Budget mensuel atteint: {projected_month_cost:.2f} USD "
+                    f"(budget: {self._limits.monthly_budget_eur:.2f} USD). "
+                    f"Pour relever le plafond du mois, ouvre {CHEMIN_DES_LIMITES}."
+                )
             result["allowed"] = False
         elif budget_pct >= self._limits.warn_at_percentage:
             result["warnings"].append(
                 f"Budget mensuel: {budget_pct:.0f}% "
                 f"({projected_month_cost:.2f} / {self._limits.monthly_budget_eur:.2f} USD)"
             )
+
+        if refus_board:
+            refus_board.append(f"Pour modifier tes plafonds, ouvre {CHEMIN_DES_LIMITES}.")
+            result["errors"].append(" ".join(refus_board))
 
         return result
 
@@ -1011,6 +1050,7 @@ class TokenTracker:
             "output_tokens": self._today_output,
             "total_tokens": self._today_input + self._today_output,
             "cost_eur": self._today_cost,
+            "tarif_inconnu_board": self._today_board_unpriced,
             "input_limit": self._limits.daily_input_limit,
             "output_limit": self._limits.daily_output_limit,
             "input_usage_pct": (self._today_input / self._limits.daily_input_limit * 100) if self._limits.daily_input_limit > 0 else 0.0,
@@ -1048,16 +1088,16 @@ class TokenTracker:
         try:
             charge = json.loads(self._fichier_usage().read_text(encoding="utf-8"))
 
-            def lire(periode: str) -> tuple[int, int, float]:
+            def lire(periode: str) -> tuple[int, int, float, bool]:
                 entree = int(charge.get(f"{periode}_input", 0))
                 sortie = int(charge.get(f"{periode}_output", 0))
                 cout = float(charge.get(f"{periode}_cost", 0.0))
                 if min(entree, sortie, cout) < 0 or not isfinite(cout):
                     raise ValueError("Cumul invalide")
-                return entree, sortie, cout
+                return entree, sortie, cout, charge.get(f"{periode}_board_unpriced") is True
 
             # Valider les deux périodes avant d'en appliquer une seule.
-            vide = (0, 0, 0.0)
+            vide = (0, 0, 0.0, False)
             jour = lire("today") if charge["today_date"] == self._today_date else vide
             mois = lire("month") if charge["current_month"] == self._current_month else vide
         except FileNotFoundError:
@@ -1068,9 +1108,11 @@ class TokenTracker:
         self._today_input += jour[0]
         self._today_output += jour[1]
         self._today_cost += jour[2]
+        self._today_board_unpriced |= jour[3]
         self._month_input += mois[0]
         self._month_output += mois[1]
         self._month_cost += mois[2]
+        self._month_board_unpriced |= mois[3]
         return True
 
     def _sauver_sur_le_disque(self) -> None:
@@ -1084,10 +1126,12 @@ class TokenTracker:
                 "today_input": self._today_input,
                 "today_output": self._today_output,
                 "today_cost": self._today_cost,
+                "today_board_unpriced": self._today_board_unpriced,
                 "current_month": self._current_month,
                 "month_input": self._month_input,
                 "month_output": self._month_output,
                 "month_cost": self._month_cost,
+                "month_board_unpriced": self._month_board_unpriced,
             }
             temporaire = fichier.with_suffix(".json.tmp")
             temporaire.write_text(json.dumps(charge), encoding="utf-8")
@@ -1106,6 +1150,7 @@ class TokenTracker:
             "output_tokens": self._month_output,
             "total_tokens": self._month_input + self._month_output,
             "cost_eur": self._month_cost,
+            "tarif_inconnu_board": self._month_board_unpriced,
             "budget_eur": self._limits.monthly_budget_eur,
             "budget_usage_pct": (self._month_cost / self._limits.monthly_budget_eur * 100) if self._limits.monthly_budget_eur > 0 else 0.0,
         }

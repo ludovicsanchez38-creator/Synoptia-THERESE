@@ -14,8 +14,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, AsyncGenerator
+from urllib.parse import urlsplit
 from uuid import uuid4
 
+from app.config import settings
 from app.models.board import (
     ADVISOR_CONFIG,
     AdvisorOpinion,
@@ -40,6 +42,7 @@ from app.services.llm import (
     load_therese_md,
 )
 from app.services.llm import Message as LLMMessage
+from app.services.memory_card_context import destination_cloud
 from app.services.modeles_catalogue import (
     frontier,
     libelle_modele,
@@ -57,10 +60,17 @@ from .error_handler import ErreurPourEcran
 
 logger = logging.getLogger(__name__)
 
+_REFUS_OLLAMA_DISTANT = (
+    "Le mode Souverain nécessite un serveur Ollama sur cet ordinateur. "
+    "Vérifie l’adresse du serveur dans Paramètres."
+)
+
 _RECHERCHE_WEB_COUPEE = (
     "[Recherche web coupée par l'utilisateur : aucune source externe "
     "n'a été consultée. Paramètres > Services pour la réactiver.]"
 )
+_RECHERCHE_WEB_INDISPONIBLE = "La recherche web est indisponible."
+_RESULTATS_WEB_NON_PARTAGES = "Impossible de transmettre les résultats web aux conseillers."
 
 
 def _fournisseur_board_indisponible(fournisseur: str) -> ErreurPourEcran:
@@ -587,11 +597,16 @@ async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     disponibles = fournisseurs_avec_cle()
     principal = _service_principal()
     modele_principal = None
+    tarif_principal = None
     if principal:
         try:
             config = get_llm_service().config
             if config.provider.value == principal:
                 modele_principal = config.model
+                if modele_principal:
+                    tarif_principal = _ollama_local(config) or token_tracker.get_token_tracker().tarif_connu(
+                        modele_principal
+                    )
         except Exception:
             logger.debug("Le modèle de synthèse n’a pas pu être lu.")
     offres = []
@@ -611,9 +626,7 @@ async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     return FournisseursDuBoard(
         synthese=principal,
         synthese_modele=modele_principal,
-        synthese_tarif_connu=(
-            tarif_connu_board(principal, modele_principal) if principal and modele_principal else None
-        ),
+        synthese_tarif_connu=tarif_principal,
         disponibles=offres,
         par_defaut={
             role.value: f for role, f in choix_par_defaut(disponibles, principal=principal).items()
@@ -711,6 +724,19 @@ def plafonds_debat(*, local: bool) -> PlafondsDebat:
     return modes.cloud
 
 
+def _ollama_local(config: Any) -> bool:
+    """Le service principal peut aussi être un serveur distant ou Ollama Cloud."""
+    return config.provider.value == LLMProvider.OLLAMA.value and destination_cloud(config) is None
+
+
+def _verifier_service_souverain(config: Any) -> None:
+    """Vérifier le service réellement obtenu pour chaque avis et pour la synthèse."""
+    if est_modele_ollama_cloud(config.model or ""):
+        raise ErreurPourEcran(_refus_modele_cloud(config.model))
+    if not _ollama_local(config):
+        raise ErreurPourEcran(_REFUS_OLLAMA_DISTANT)
+
+
 def tarif_connu_board(fournisseur: str, modele: str) -> bool:
     """Ollama est sans coût, même si le nom du modèle figure dans la grille."""
     if fournisseur == LLMProvider.OLLAMA.value:
@@ -734,7 +760,7 @@ def verifier_plafonds_board(
     verdict = token_tracker.get_token_tracker().check_limits(
         _jetons_estimes(input_text),
         model=config.model,
-        local=config.provider.value == LLMProvider.OLLAMA.value,
+        local=_ollama_local(config),
         taille_message=_jetons_estimes(message) if message is not None else None,
         board=True,
     )
@@ -746,14 +772,20 @@ def _exiger_plafonds_board(verdict: dict[str, Any]) -> None:
         raise PlafondBoardAtteint(" ".join(verdict["errors"]))
 
 
+def verifier_budget_cloud() -> None:
+    """Contrôler le cumul Cloud sans imputer de coût à la prochaine étape."""
+    _exiger_plafonds_board(token_tracker.get_token_tracker().check_limits(0, board=True))
+
+
 def _mesure_board(
     llm_service: Any, entree: str, sortie: str, usage: dict[str, int],
 ) -> dict[str, Any]:
     """Sans mesure du prix, conserver le nombre de jetons et la destination."""
     fournisseur = llm_service.config.provider.value
-    local = fournisseur == LLMProvider.OLLAMA.value
+    local = _ollama_local(llm_service.config)
     return {
         "provider": fournisseur,
+        "local": local,
         "model": llm_service.config.model,
         "input_tokens": usage.get("input_tokens", _jetons_estimes(entree)),
         "output_tokens": usage.get("output_tokens", _jetons_estimes(sortie)),
@@ -797,21 +829,25 @@ class BoardService:
             question: La question stratégique posée
 
         Returns:
-            Texte formaté avec les résultats de recherche
+            Contexte web, chaîne vide si la recherche est sans résultat,
+            ou motif d'absence de contexte.
         """
         try:
             self._last_web_sources = []
             logger.info(f"Recherche web pour le Board: {question[:50]}...")
             response = await self._web_search.search(question, max_results=5)
 
+            if response.indisponible:
+                return _RECHERCHE_WEB_INDISPONIBLE
             if not response.results:
                 logger.info("Aucun résultat de recherche web")
                 return ""
 
             # Format results for injection
             results_text = "## Recherche Web (informations actualisées)\n\n"
+            sources = []
             for i, result in enumerate(response.results, 1):
-                self._last_web_sources.append({
+                sources.append({
                     "title": result.title,
                     "url": result.url,
                     "snippet": result.snippet,
@@ -827,16 +863,19 @@ class BoardService:
             from app.services.prompt_security import get_prompt_security
 
             try:
-                return str(
-                    get_prompt_security().sanitize_for_context(
-                        results_text, source="web"
-                    )
+                contexte = get_prompt_security().sanitize_for_context(
+                    results_text, source="web"
                 )
             except Exception:
                 logger.warning(
                     "Enveloppe web du Board impossible, fragment non injecté"
                 )
-                return ""
+                return _RESULTATS_WEB_NON_PARTAGES
+            if not contexte or not contexte.strip():
+                return _RESULTATS_WEB_NON_PARTAGES
+            # Ne citer dans la décision que les sources transmises aux conseillers.
+            self._last_web_sources = sources
+            return str(contexte)
 
         except RechercheWebRefusee as refus:
             # Campagne dix personas : sans cette branche, un refus tomberait
@@ -847,7 +886,7 @@ class BoardService:
             return _RECHERCHE_WEB_COUPEE
         except Exception as e:
             logger.warning(f"Échec recherche web pour Board: {e}")
-            return ""
+            return _RECHERCHE_WEB_INDISPONIBLE
 
     def _track_usage(
         self,
@@ -867,7 +906,7 @@ class BoardService:
                 input_tokens=mesure["input_tokens"],
                 output_tokens=mesure["output_tokens"],
                 cache_anthropic=CacheAnthropic.depuis_usage(usage),
-                local=mesure["provider"] == LLMProvider.OLLAMA.value,
+                local=mesure["local"],
             )
             mesure["cost_eur"] = record.cost_eur
             mesure["tarif_connu"] = record.cost_eur is not None
@@ -922,7 +961,11 @@ class BoardService:
         Yields chunks pour chaque conseiller puis la synthèse.
         """
         is_sovereign = request.mode == BoardMode.SOVEREIGN
-        if not is_sovereign:
+        if is_sovereign:
+            # La détection du modèle par défaut interroge déjà le serveur.
+            if urlsplit(settings.ollama_base_url).hostname not in ("localhost", "127.0.0.1", "::1"):
+                raise ErreurPourEcran(_REFUS_OLLAMA_DISTANT)
+        else:
             from app.services.consentements import exiger_accord
             exiger_accord('llm', 'board')
         # Le mode souverain vérifie aussi le choix du service principal,
@@ -949,7 +992,7 @@ class BoardService:
             # D5. Si le budget est déjà épuisé, ne pas même interroger le
             # catalogue en ligne ou lancer la recherche web. Le prompt complet
             # sera vérifié séparément au départ de chaque appel.
-            _exiger_plafonds_board(token_tracker.get_token_tracker().check_limits(0, board=True))
+            verifier_budget_cloud()
             # La liste en ligne n'est lue que pour un modèle hors catalogue.
             listes_en_ligne: dict[str, list[str]] = {}
             for role_demande, fournisseur_demande in fournisseurs_resolus.items():
@@ -960,6 +1003,7 @@ class BoardService:
                     and fournisseur_demande not in listes_en_ligne
                 ):
                     listes_en_ligne[fournisseur_demande] = await modeles_du_board(fournisseur_demande)
+                    verifier_budget_cloud()
             modeles_resolus = resoudre_les_modeles(
                 request.modeles, fournisseurs_resolus, listes_en_ligne,
             )
@@ -1037,6 +1081,8 @@ class BoardService:
         # --- Recherche web (cloud uniquement) ---
         web_search_results = ""
         if not is_sovereign:
+            # Un autre appel a pu se terminer pendant la sonde du catalogue.
+            verifier_budget_cloud()
             yield BoardDeliberationChunk(
                 type="web_search_start",
                 content="Recherche d'informations actualisées...",
@@ -1044,10 +1090,13 @@ class BoardService:
             web_search_results = await self._search_web_for_context(request.question)
             if web_search_results == _RECHERCHE_WEB_COUPEE:
                 annonce_web = "Recherche web coupée. Tu peux la réactiver dans Paramètres > Services."
+            elif web_search_results in (_RECHERCHE_WEB_INDISPONIBLE, _RESULTATS_WEB_NON_PARTAGES):
+                annonce_web = web_search_results
+                web_search_results = ""
             elif web_search_results:
                 annonce_web = f"{len(web_search_results)} caractères de contexte web"
             else:
-                annonce_web = "Aucun résultat"
+                annonce_web = "La recherche web n’a donné aucun résultat."
             yield BoardDeliberationChunk(
                 type="web_search_done",
                 content=annonce_web,
@@ -1106,8 +1155,7 @@ class BoardService:
                     raise ErreurPourEcran(
                         "Mode souverain indisponible : aucun service Ollama local utilisable."
                     )
-                if est_modele_ollama_cloud(ollama_llm.config.model or ""):
-                    raise ErreurPourEcran(_refus_modele_cloud(ollama_llm.config.model))
+                _verifier_service_souverain(ollama_llm.config)
                 llm_service = ollama_llm
                 actual_provider = f"ollama:{ollama_llm.config.model}"
 
@@ -1337,6 +1385,10 @@ class BoardService:
             opinions = [opinions_dict[role] for role in advisors if role in opinions_dict]
 
         # --- Synthèse ---
+        if default_llm is not None and _ollama_local(default_llm.config):
+            # Les avis Cloud ont pu épuiser le budget. La synthèse locale
+            # ne le vérifierait pas, puisqu’elle est gratuite.
+            verifier_budget_cloud()
         yield BoardDeliberationChunk(type="synthesis_start", content="")
 
         # En mode souverain, utiliser Ollama pour la synthèse aussi
@@ -1348,8 +1400,7 @@ class BoardService:
                 raise ErreurPourEcran(
                     "Mode souverain indisponible : la synthèse Ollama locale ne peut pas démarrer."
                 )
-            if est_modele_ollama_cloud(ollama_synth.config.model or ""):
-                raise ErreurPourEcran(_refus_modele_cloud(ollama_synth.config.model))
+            _verifier_service_souverain(ollama_synth.config)
             synthesis_llm = ollama_synth
 
         synthesis = await self._generate_synthesis(request.question, opinions, synthesis_llm)
@@ -1383,6 +1434,9 @@ class BoardService:
         yield BoardDeliberationChunk(
             type="synthesis_chunk",
             content=json.dumps(synthesis.model_dump(), ensure_ascii=False),
+            provider=self._last_synthesis_usage.get("provider"),
+            model=self._last_synthesis_usage.get("model"),
+            local=self._last_synthesis_usage.get("local"),
             cost_eur=self._last_synthesis_usage.get("cost_eur"),
             tarif_connu=self._last_synthesis_usage.get("tarif_connu"),
         )

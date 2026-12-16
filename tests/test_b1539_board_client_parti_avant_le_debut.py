@@ -116,3 +116,53 @@ async def test_une_ligne_demarree_puis_abandonnee_avant_la_boucle_est_close(clie
     board = [ligne for ligne in lignes if ligne["type"] == "board"]
 
     assert [ligne["state"] for ligne in board] == [EtatTache.CANCELLED], [ligne["state"] for ligne in board]
+
+
+@pytest.mark.asyncio
+async def test_depart_pendant_le_commit_du_demarrage(client, monkeypatch):
+    """Le modèle s’arrête aussitôt. La clôture attend la fin de l’écriture SQLite."""
+    from app.models.processing import EtatTache
+    from app.services import traitements
+    from app.services.board import BoardService
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    en_ecriture = asyncio.Event()
+    annulee = asyncio.Event()
+    validee = asyncio.Event()
+    demarrer = traitements.TraitementHandle.demarrer
+    commit = AsyncSession.commit
+    tache = None
+    identifiant = None
+
+    async def suivre_demarrage(self):
+        nonlocal tache, identifiant
+        tache = asyncio.current_task()
+        identifiant = self.id
+        try:
+            await demarrer(self)
+        finally:
+            tache = None
+
+    async def ecrire(self):
+        if asyncio.current_task() is not tache:
+            return await commit(self)
+        en_ecriture.set()
+        await asyncio.wait_for(annulee.wait(), timeout=2)
+        await commit(self)
+        validee.set()
+
+    async def deliberer(self, *args, **kwargs):
+        try:
+            await asyncio.Future()
+        finally:
+            annulee.set()
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(traitements.TraitementHandle, "demarrer", suivre_demarrage)
+    monkeypatch.setattr(AsyncSession, "commit", ecrire)
+    monkeypatch.setattr(BoardService, "deliberate", deliberer)
+    await _deliberer_puis_partir(depart=en_ecriture)
+
+    assert en_ecriture.is_set() and annulee.is_set()
+    assert validee.is_set(), "le départ a coupé la transaction en cours"
+    assert (await traitements.lire(identifiant)).state == EtatTache.CANCELLED

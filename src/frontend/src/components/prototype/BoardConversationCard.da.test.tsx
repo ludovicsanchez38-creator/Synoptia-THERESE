@@ -892,3 +892,33 @@ describe('Lot 7 DA : les primitives portent l’écran', () => {
     }
   });
 });
+
+describe('Avis rapide interrompu', () => {
+  it.each([
+    ['sovereign', 'Le mode Souverain exige un serveur local.'],
+    ['cloud', 'Le plafond du jour est atteint.'],
+  ] as const)('garde le motif du refus initial en mode %s, sans promettre des avis', (mode, error) => {
+    canevas({ target: 'current', run: run({ status: 'error', mode, error }) });
+    const alerte = screen.getByRole('alert');
+    expect(alerte).toHaveTextContent(error);
+    expect(alerte).not.toHaveTextContent(/restent visibles/);
+    expect(screen.getAllByText('Avis non rendu')).toHaveLength(5);
+  });
+
+  it('ne compte pas une réponse vide comme un avis rendu', () => {
+    const advisors = { analyst: avis('analyst', { content: '  ', isComplete: true }) };
+    canevas({ target: 'current', run: run({ status: 'error', advisors, error: 'Interruption.' }) });
+    expect(screen.getByTestId('board-run-view')).not.toHaveTextContent('avis rendu');
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/restent visibles/);
+    expect(screen.getAllByText('Avis non rendu')).toHaveLength(5);
+  });
+
+  it.each([0, 5])('indique les avis visibles avec %i avis complets et du texte reçu', nombre => {
+    const etat = runPartiel(nombre, nombre === 0);
+    canevas({ target: 'current', run: etat });
+    const alerte = screen.getByRole('alert');
+    expect(alerte).toHaveTextContent(etat.error!);
+    expect(alerte).toHaveTextContent('Les avis reçus restent visibles.');
+    expect(alerte).toHaveTextContent('La sauvegarde de la décision n’est pas confirmée.');
+  });
+});

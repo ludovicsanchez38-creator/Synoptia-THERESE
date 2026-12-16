@@ -10,11 +10,12 @@ from typing import Any
 from app.models.board import ADVISOR_CONFIG, AdvisorRole, BoardSynthesis
 from app.services import board, web_search
 from app.services.consentements import verifier_accord_debat
+from app.services.modeles_catalogue import libelle_modele
 
 from . import regles
-from .appels import RESERVE_SYNTHESE, Appels, Plafond, Reponse, TourManque
+from .appels import RESERVE_SYNTHESE, Appels, Plafond, Reponse, TourManque, verifier_budget_cloud
 from .carte import Table
-from .fil import ETAPES, Fil
+from .fil import ETAPES, SYNTHESE_INDISPONIBLE, Fil
 
 CONSEILLERS = [role.value for role in AdvisorRole]
 IDS = {*CONSEILLERS, "therese", "vous"}
@@ -30,22 +31,35 @@ def _bloc(nom: str, texte: str) -> str:
 
 
 def _destinataires(messages: list[str], places: list[dict[str, Any]]) -> list[str]:
-    texte = " ".join(messages).casefold().replace("’", "'")
-    trouves = []
+    if not messages:
+        return []
+    noms: dict[str, list[str]] = {}
     for p in places:
         if p["id"] not in CONSEILLERS:
             continue
         role = re.sub(r"^(le |l['’])", "", p["personnage"].casefold())
-        noms = (role, p["id"], p["modele"].casefold(), p["fournisseur"].casefold())
-        positions = [
-            m.start()
-            for nom in noms
-            if nom
-            if (m := re.search(r"(?<!\w)" + re.escape(nom) + r"(?!\w)", texte))
-        ]
-        if positions:
-            trouves.append((min(positions), p["place"], p["id"]))
-    return [agent for _, _, agent in sorted(trouves)]
+        for nom in (
+            role,
+            p["id"],
+            p["modele"],
+            libelle_modele(p["modele"]),
+            p["fournisseur"],
+            board.libelle_du_fournisseur(p["fournisseur"]),
+        ):
+            if nom:
+                noms.setdefault(nom.casefold(), []).append(p["id"])
+    if not noms:
+        return []
+    # « Grok 4.7 » désigne ce modèle, sans interpeller toutes les places
+    # du fournisseur « grok ». À nom identique, garder l’ordre de la table.
+    choix = "|".join(re.escape(nom) for nom in sorted(noms, key=len, reverse=True))
+    mention = re.compile(r"(?<!\w)(?:" + choix + r")(?!\w)")
+    trouves: dict[str, None] = {}
+    for message in messages:
+        for m in mention.finditer(message.casefold()):
+            for agent in noms[m.group()]:
+                trouves[agent] = None
+    return list(trouves)
 
 
 class Debat:
@@ -63,12 +77,13 @@ class Debat:
         self.relais = 0
         self.web = ""
 
-    async def animer(self, texte: str, **champs: Any) -> None:
+    async def animer(self, texte: str, *, issu_appel: bool = False, **champs: Any) -> None:
         await self.fil.ajouter(
             "animation",
             agent="therese",
             tour=self.tour,
             texte=regles.nettoyer(texte, 1200),
+            issu_appel=issu_appel,
             **champs,
         )
 
@@ -137,12 +152,16 @@ class Debat:
             for agent in agents:
                 await action(agent)
             return
-        taches = [asyncio.create_task(action(agent)) for agent in agents]
+        taches = {asyncio.create_task(action(agent)): agent for agent in agents}
         try:
             await asyncio.gather(*taches)
         finally:
             # Aussi en cas de plafond dans une branche ou d’arrêt par le dirigeant.
-            for tache in taches:
+            for tache, agent in taches.items():
+                # Un autre avis peut avoir terminé son appel et attendre
+                # l’écriture du coût. Le plafond ne doit pas effacer cet avis.
+                if self.appels.arret and agent in self.appels.en_releve:
+                    continue
                 if not tache.done() and not tache.cancelling():
                     tache.cancel()
             await asyncio.gather(*taches, return_exceptions=True)
@@ -160,7 +179,7 @@ class Debat:
             verifier_accord_debat(self.fil.id)
             # L’ouverture a pu épuiser le budget du jour ou du mois.
             # La recherche elle-même ne consomme aucun jeton de modèle.
-            board.verifier_plafonds_board(self.table.services["therese"], "")
+            verifier_budget_cloud()
             async with asyncio.timeout(min(20, self.appels.reste())):
                 resultat = await self.appels.board._web_search.search(
                     self.table.demande.question, max_results=5
@@ -204,6 +223,7 @@ class Debat:
         # Une adresse ou la signature du conseiller ne constitue pas un avis.
         texte = regles.nettoyer(texte, 1200, self.noms[agent])
         if not board.contenu_exploitable(texte):
+            self.appels.verifier()
             await self._signaler_panne(agent, "n’a rien répondu")
             return
         if not table:
@@ -224,6 +244,7 @@ class Debat:
             repond_a=None if table else vise,
             usage=usage,
         )
+        self.appels.verifier()
 
     def _minimum_relance(self, actifs: list[str]) -> int:
         # Un choix et une réponse, plus les mains en Cloud.
@@ -258,6 +279,7 @@ class Debat:
                 await self.fil.ajouter(
                     "main", agent=agent, tour=self.tour, levee=main.levee, raison=main.raison
                 )
+                self.appels.verifier()
 
         if self.table.local:
             mains = {a: regles.Main(True) for a in actifs}
@@ -277,6 +299,7 @@ class Debat:
             "Réponds en deux lignes.\nPAROLE: id, id, id\nANNONCE: une phrase.",
             "\n" + _bloc("CANDIDATS", json.dumps(details, ensure_ascii=False)),
         )
+        self.appels.verifier()
         proposition, annonce = regles.analyser_choix(r.texte if r else "", set(mains))
         # Recalculer après les mains. Un conseiller écarté à la deuxième
         # panne ne demandera plus la parole au tour suivant.
@@ -293,7 +316,8 @@ class Debat:
         if not annonce or ordre != proposition:
             noms = (regles.destinataire(self.noms[a]) for a in ordre)
             annonce = "La parole est " + ", puis ".join(noms) + "."
-        await self.animer(annonce)
+        # Le choix a un coût même si les règles ont corrigé l’ordre annoncé.
+        await self.animer(annonce, issu_appel=r is not None)
         while ordre:
             if self.appels.reste() < RESERVE_SYNTHESE + 20 or not self.appels.disponible():
                 break
@@ -314,13 +338,22 @@ class Debat:
         r = await self.consulter(
             "therese",
             "synthèse",
-            "Tiens compte de toutes les interventions, même de la dernière. Conclus en JSON seul "
-            "avec les champs consensus_points, divergence_points et next_steps (listes de phrases), "
-            'recommendation (une ou deux phrases), confidence ("low", "medium" ou "high").',
+            "Tiens compte de toutes les interventions, même de la dernière. "
+            "Complète cet objet JSON sans traduire les clés. Renvoie uniquement cet objet, "
+            "sans titre ni balises.\n"
+            '{"consensus_points":[],"divergence_points":[],"recommendation":"",'
+            '"confidence":"","next_steps":[]}\n'
+            "Écris les accords, les divergences et les prochaines étapes en listes de phrases. "
+            "Donne une recommandation concrète en une ou deux phrases. "
+            'Pour confidence, choisis exactement "low", "medium" ou "high".',
         )
         absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
         try:
-            texte = r.texte.strip().removeprefix("```json").strip("` \n") if r else ""
+            texte = r.texte.strip() if r else ""
+            # Accepter un bloc JSON unique, sans extraire une proposition
+            # citée au milieu d’un commentaire ou de plusieurs réponses.
+            if texte.startswith("```") and texte.endswith("```"):
+                texte = re.sub(r"^\s*json\s*", "", texte[3:-3], flags=re.IGNORECASE).strip()
             synthese = BoardSynthesis.model_validate_json(texte)
             synthese.recommendation = regles.nettoyer(
                 synthese.recommendation, 1200 - len(absences)
@@ -332,9 +365,12 @@ class Debat:
             ):
                 raise ValueError
         except ValueError:
-            synthese = BoardSynthesis(
-                recommendation="Je n’ai pas pu produire la synthèse.", confidence="low"
-            )
+            # La décision exige une confiance en base, même sans recommandation.
+            # Ne jamais présenter ce secours comme un consensus faible.
+            synthese = BoardSynthesis(recommendation=SYNTHESE_INDISPONIBLE, confidence="low")
+            disponible = False
+        else:
+            disponible = True
         synthese.recommendation += absences
         await self.fil.ajouter(
             "parole",
@@ -342,10 +378,12 @@ class Debat:
             tour=self.tour,
             texte=synthese.recommendation,
             synthese=synthese.model_dump(),
+            synthese_disponible=disponible,
             duree_s=r.duree_s if r else 0,
             repond_a=None,
             usage_synthese=r.usage if r else None,
         )
+        self.appels.verifier()
 
     async def conduire(self) -> None:
         nombre = 1 if self.table.local else 2
@@ -361,8 +399,10 @@ class Debat:
         await self.animer(
             " ".join(re.split(r"(?<=[.!?])\s+", r.texte.strip())[:3])
             if r
-            else "Premier tour de table. Chacun donne son avis avant les échanges."
+            else "Premier tour de table. Chacun donne son avis avant les échanges.",
+            issu_appel=r is not None,
         )
+        self.appels.verifier()
         await self._recherche()
         await self._ensemble(CONSEILLERS, self._parole)
         if len(self.absences) < len(CONSEILLERS):

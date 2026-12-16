@@ -10,6 +10,7 @@ from app.services import board, token_tracker
 from app.services.consentements import TEXT_VERSION, enregistrer_accord
 from app.services.llm import LLMConfig, LLMProvider, LLMService
 from app.services.token_tracker import CHEMIN_DES_LIMITES, TokenLimits, TokenTracker
+from app.services.web_search import SearchResponse, SearchResult
 
 from tests.doubles_board import AVIS, CHER, HORS_GRILLE, SYNTHESE, VIDE_LENGTH, DoubleBoard
 
@@ -34,7 +35,7 @@ def traceur(monkeypatch):
 async def preparer(client, monkeypatch, traceur, caplog):
     """Le transport HTTP est celui de la phase 0. L'accord reste obligatoire."""
     async with AsyncExitStack() as pile:
-        async def installer(*reponses, local=False, synthese=MODELE):
+        async def installer(*reponses, local=False, synthese=MODELE, recherche=None):
             double = DoubleBoard(*reponses)
             transport = await pile.enter_async_context(double.client())
             monkeypatch.setattr("app.services.http_client.get_http_client", AsyncMock(return_value=transport))
@@ -51,7 +52,10 @@ async def preparer(client, monkeypatch, traceur, caplog):
             monkeypatch.setattr("app.services.llm._get_api_key_from_db", lambda nom: TEMOIN if nom == "mistral" else None)
             monkeypatch.setattr(board, "fournisseurs_avec_cle", lambda: [] if local else ["mistral"])
             monkeypatch.setattr(board, "modeles_du_board", AsyncMock(return_value=[MODELE, HORS_GRILLE]))
-            monkeypatch.setattr(board.BoardService, "_search_web_for_context", AsyncMock(return_value=""))
+            if recherche is None:
+                monkeypatch.setattr(board.BoardService, "_search_web_for_context", AsyncMock(return_value=""))
+            else:
+                monkeypatch.setattr(board, "get_web_search_service", lambda: Mock(search=recherche))
             return double
         yield installer
     assert TEMOIN not in caplog.text
@@ -70,6 +74,54 @@ async def _relire(client, fil):
     assert rep.status_code == 200
     assert TEMOIN not in rep.text
     return rep.json()
+
+
+@pytest.mark.parametrize(("cas", "annonce"), [
+    ("indisponible", "La recherche web est indisponible."),
+    ("exception", "La recherche web est indisponible."),
+    ("vide", "La recherche web n’a donné aucun résultat."),
+    ("illisible", "Impossible de transmettre les résultats web aux conseillers."),
+    ("inutilisable", "Impossible de transmettre les résultats web aux conseillers."),
+])
+async def test_recherche_web_sans_source_n_empeche_pas_les_avis(
+    client, preparer, monkeypatch, cas, annonce,
+):
+    detail = "panne-technique-temoin"
+    resultats = []
+    if cas in ("illisible", "inutilisable"):
+        from app.services.prompt_security import get_prompt_security
+
+        resultats = [SearchResult("Atelier", "https://exemple.test", detail)]
+        filtrer = Mock(side_effect=ValueError(detail)) if cas == "illisible" else Mock(return_value=" ")
+        monkeypatch.setattr(get_prompt_security(), "sanitize_for_context", filtrer)
+    recherche = AsyncMock(return_value=SearchResponse(
+        QUESTION, resultats, len(resultats), indisponible=cas == "indisponible", raison=detail,
+    ))
+    if cas == "exception":
+        recherche.side_effect = TimeoutError(detail)
+    double = await preparer(AVIS, SYNTHESE, recherche=recherche)
+    fil = await _lancer(client)
+    decision = await _relire(client, fil)
+    recherche.assert_awaited_once_with(QUESTION, max_results=5)
+    assert len(double.appels) == 2 and len(decision["opinions"]) == 1
+    assert [e["content"] for e in fil if e["type"] == "web_search_done"] == [annonce]
+    assert decision["web_sources"] == []
+    assert detail not in str((fil, decision, double.appels))
+    assert annonce not in str(double.appels)
+
+
+async def test_recherche_web_avec_source_transmise_puis_relue(client, preparer):
+    source = SearchResult("Atelier", "https://exemple.test", "Ouvert le samedi matin.")
+    recherche = AsyncMock(return_value=SearchResponse(QUESTION, [source], 1))
+    double = await preparer(AVIS, SYNTHESE, recherche=recherche)
+    fil = await _lancer(client)
+    decision = await _relire(client, fil)
+    fin, = [e for e in fil if e["type"] == "web_search_done"]
+    assert "caractères de contexte web" in fin["content"]
+    assert source.snippet in str(double.appels[0].messages)
+    assert decision["web_sources"] == [
+        {"title": source.title, "url": source.url, "snippet": source.snippet},
+    ]
 
 
 @pytest.mark.parametrize(("champ", "motif"), [
@@ -431,3 +483,278 @@ async def test_plafond_du_jour_en_sortie_avant_le_premier_avis_ou_la_synthese(
     assert fil[-1]["type"] == "error"
     assert "sortie" in fil[-1]["content"] and CHEMIN_DES_LIMITES in fil[-1]["content"]
     assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize(("champ", "motif"), [
+    ("daily_budget_usd", "Plafond du jour atteint"),
+    ("monthly_budget_eur", "Budget mensuel atteint"),
+])
+@pytest.mark.parametrize(("montant", "jetons", "affiche"), [
+    (0.001, 500, "0,001 $"),
+    (0.015, 7_500, "0,015 $"),
+    (0.000002, 1, "0,000002 $"),
+])
+async def test_le_refus_garde_les_decimales_du_plafond(
+    client, preparer, traceur, champ, motif, montant, jetons, affiche,
+):
+    double = await preparer(AVIS, SYNTHESE)
+    limites = TokenLimits(**{champ: montant})
+    assert (await client.post("/api/escalation/limits", json=limites.to_dict())).status_code == 200
+    traceur.record_usage("fil", MODELE, "mistral", jetons, 0)
+    fil = await _lancer(client)
+    assert not double.journal and not board.BoardService._search_web_for_context.called
+    assert fil[-1]["type"] == "error"
+    refus = fil[-1]["content"]
+    assert motif in refus and CHEMIN_DES_LIMITES in refus
+    assert refus.count(affiche) == 2, refus
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+async def test_avis_rapide_cloud_avec_synthese_locale_garde_le_plafond(
+    client, preparer, traceur, monkeypatch, champ,
+):
+    double = await preparer(AVIS, SYNTHESE)
+    principal = LLMService(LLMConfig(provider=LLMProvider.OLLAMA, model="local:8b"))
+    monkeypatch.setattr(board, "get_llm_service", lambda: principal)
+    traceur.set_limits(TokenLimits(**{champ: 0.01}))
+    traceur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+    fil = await _lancer(client, fournisseurs={"analyst": "mistral"})
+    assert not double.journal and not board.BoardService._search_web_for_context.called
+    assert fil[-1]["type"] == "error" and CHEMIN_DES_LIMITES in fil[-1]["content"]
+
+
+@pytest.mark.parametrize(("champ", "motif"), [
+    ("daily_budget_usd", "Plafond du jour atteint"),
+    ("monthly_budget_eur", "Budget mensuel atteint"),
+])
+@pytest.mark.parametrize("solde", [0.0, 0.01])
+async def test_synthese_locale_apres_les_cinq_avis_cloud(
+    client, preparer, traceur, monkeypatch, champ, motif, solde,
+):
+    """Le dernier des cinq avis peut épuiser le budget avant la synthèse."""
+    double = await preparer(AVIS, AVIS, AVIS, AVIS, CHER, SYNTHESE)
+    principal = LLMService(LLMConfig(provider=LLMProvider.OLLAMA, model="local:8b"))
+    monkeypatch.setattr(board, "get_llm_service", lambda: principal)
+    cout = sum(traceur.estimate_cost(MODELE, r.entree, r.sortie) for r in [AVIS] * 4 + [CHER])
+    traceur.set_limits(TokenLimits(**{champ: cout + solde}))
+    roles = [role.value for role in board.AdvisorRole]
+    fil = await _lancer(
+        client, advisors=roles, fournisseurs=dict.fromkeys(roles, "mistral"), modeles=dict.fromkeys(roles, MODELE),
+    )
+    assert sum(e["type"] == "advisor_done" for e in fil) == 5
+    assert traceur.get_daily_usage()["cost_eur"] == pytest.approx(cout)
+    assert traceur.get_monthly_usage()["cost_eur"] == pytest.approx(cout)
+    if solde:
+        decision = await _relire(client, fil)
+        assert [r.modele for r in double.appels] == [MODELE] * 5 + ["local:8b"]
+        assert decision["synthesis_usage"]["cost_eur"] == 0
+        assert decision["synthesis_usage"]["tarif_connu"] is True
+    else:
+        assert [r.modele for r in double.appels] == [MODELE] * 5
+        assert fil[-1]["type"] == "error"
+        assert motif in fil[-1]["content"] and CHEMIN_DES_LIMITES in fil[-1]["content"]
+        assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+async def test_plafond_atteint_pendant_la_sonde_avant_recherche(
+    client, preparer, traceur, monkeypatch, champ,
+):
+    """Une autre conversation peut finir pendant la vérification du catalogue."""
+    double = await preparer(AVIS, SYNTHESE)
+    traceur.set_limits(TokenLimits(**{champ: 0.01}))
+
+    async def sonder():
+        traceur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+
+    monkeypatch.setenv("THERESE_SONDE_CATALOGUE", "on")
+    monkeypatch.setattr(board, "sonder_catalogue", sonder)
+    fil = await _lancer(client)
+    assert fil[-1]["type"] == "error" and CHEMIN_DES_LIMITES in fil[-1]["content"]
+    assert traceur.get_daily_usage()["cost_eur"] == pytest.approx(0.01)
+    assert not double.journal
+    board.BoardService._search_web_for_context.assert_not_awaited()
+    assert not any(e["type"].startswith("web_search") for e in fil)
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+async def test_plafond_atteint_pendant_la_lecture_des_modeles(
+    client, preparer, traceur, monkeypatch, champ,
+):
+    double = await preparer(AVIS, SYNTHESE)
+    traceur.set_limits(TokenLimits(**{champ: 0.01}))
+
+    async def lister(fournisseur):
+        traceur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+        return [HORS_GRILLE]
+
+    monkeypatch.setenv("THERESE_SONDE_CATALOGUE", "on")
+    monkeypatch.setattr(board, "modeles_du_board", lister)
+    monkeypatch.setattr(board, "sonder_catalogue", AsyncMock())
+    fil = await _lancer(client, modeles={"analyst": HORS_GRILLE})
+    assert fil[-1]["type"] == "error" and CHEMIN_DES_LIMITES in fil[-1]["content"]
+    assert traceur.get_monthly_usage()["cost_eur"] == pytest.approx(0.01)
+    assert not double.journal
+    board.sonder_catalogue.assert_not_awaited()
+    board.BoardService._search_web_for_context.assert_not_awaited()
+
+
+@pytest.mark.parametrize("service", ["cloud", "hors_grille", "mixte", "local"])
+async def test_origine_du_cout_de_synthese_en_direct_et_en_relecture(
+    client, preparer, monkeypatch, service,
+):
+    """Le mode Cloud n'exclut pas une synthèse locale par Ollama."""
+    local = service == "local"
+    ollama = local or service == "mixte"
+    modele = HORS_GRILLE if service == "hors_grille" else MODELE
+    double = await preparer(AVIS, SYNTHESE, local=local, synthese=modele)
+    if service == "mixte":
+        principal = LLMService(LLMConfig(provider=LLMProvider.OLLAMA, model="local:8b"))
+        monkeypatch.setattr(board, "get_llm_service", lambda: principal)
+    fil = await _lancer(client, mode="sovereign" if local else "cloud")
+    decision = await _relire(client, fil)
+    assert len(double.appels) == 2
+    synthese, = [e for e in fil if e["type"] == "synthesis_chunk"]
+    for mesure in (decision["synthesis_usage"], synthese):
+        assert mesure["provider"] == ("ollama" if ollama else "mistral")
+        assert mesure["local"] is ollama
+        assert mesure["model"] == double.appels[-1].modele
+        assert mesure["tarif_connu"] is (service != "hors_grille")
+        if ollama:
+            assert mesure["cost_eur"] == 0
+        elif service == "hors_grille":
+            assert mesure["cost_eur"] is None
+        else:
+            assert mesure["cost_eur"] > 0
+
+
+@pytest.mark.parametrize(("modele", "adresse"), [
+    ("qwen3:cloud", "http://127.0.0.1:11434"),
+    ("qwen3:8b", "http://serveur-essai.invalid:11434"),
+])
+async def test_synthese_ollama_hors_du_poste_ne_vaut_pas_zero_en_cloud(
+    client, preparer, traceur, monkeypatch, modele, adresse,
+):
+    """Le nom du fournisseur seul ne suffit pas à reconnaître un modèle local."""
+    double = await preparer(AVIS, SYNTHESE)
+    config = LLMConfig(provider=LLMProvider.OLLAMA, model=modele, base_url=adresse)
+    monkeypatch.setattr(board, "get_llm_service", lambda: LLMService(config))
+    carte = (await client.get("/api/board/fournisseurs")).json()
+    assert not double.appels
+    fil = await _lancer(client, modeles={"analyst": MODELE})
+    decision = await _relire(client, fil)
+    assert [r.modele for r in double.appels] == [MODELE, modele]
+    assert carte["synthese_tarif_connu"] is False
+    synthese, = [e for e in fil if e["type"] == "synthesis_chunk"]
+    for mesure in (decision["synthesis_usage"], synthese):
+        assert mesure["provider"] == "ollama" and mesure["model"] == modele
+        assert mesure["local"] is False
+        assert mesure["tarif_connu"] is False and mesure["cost_eur"] is None
+    historique = traceur.get_usage_history(conversation_id="board")
+    assert len(historique) == 2 and historique[0]["cost_eur"] is None
+    assert historique[0]["tarif_connu"] is False
+    assert adresse not in str((fil, decision, historique))
+
+
+@pytest.mark.parametrize("accord_anterieur", [False, True])
+async def test_avis_souverain_refuse_un_serveur_ollama_distant_avant_toute_requete(
+    client, preparer, monkeypatch, accord_anterieur,
+):
+    from app.config import settings
+
+    double = await preparer(AVIS, SYNTHESE, local=True)
+    if accord_anterieur:
+        enregistrer_accord("llm", "board", True, TEXT_VERSION, [
+            "question", "contexte utile", "profil local utile", "résultats web",
+        ])
+    adresse = "http://serveur-essai.invalid:11434"
+    monkeypatch.setattr(settings, "ollama_base_url", adresse)
+    fil = await _lancer(client, mode="sovereign", ollama_models={"analyst": "local:8b", "synthesis": "local:8b"})
+    assert not double.journal
+    assert [e["type"] for e in fil] == ["task", "error"]
+    assert "Ollama" in fil[-1]["content"] and "cet ordinateur" in fil[-1]["content"]
+    assert adresse not in str(fil)
+    assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("place", ["avis", "synthese"])
+async def test_avis_souverain_verifie_le_service_obtenu_pour_chaque_appel(
+    client, preparer, monkeypatch, place,
+):
+    """Un changement de serveur après le choix du mode n'autorise aucun transfert."""
+    double = await preparer(AVIS, SYNTHESE, local=True)
+    enregistrer_accord("llm", "board", True, TEXT_VERSION, [
+        "question", "contexte utile", "profil local utile", "résultats web",
+    ])
+    obtenir = board.get_llm_service_for_provider
+
+    def service(nom, *, model_override):
+        instance = obtenir(nom, model_override=model_override)
+        if model_override == place:
+            instance.config.base_url = "http://serveur-essai.invalid:11434"
+        return instance
+
+    monkeypatch.setattr(board, "get_llm_service_for_provider", service)
+    fil = await _lancer(client, mode="sovereign", ollama_models={"analyst": "avis", "synthesis": "synthese"})
+    assert not any(r.hote == "serveur-essai.invalid" for r in double.journal)
+    assert [r.modele for r in double.appels] == ([] if place == "avis" else ["avis"])
+    assert fil[-1]["type"] == "error" and "cet ordinateur" in fil[-1]["content"]
+    assert (await client.get("/api/board/decisions")).json() == []
+
+
+async def test_avis_souverain_sans_modele_ne_sonde_pas_un_serveur_distant(
+    client, preparer, monkeypatch,
+):
+    from app.config import settings
+
+    double = await preparer(AVIS, SYNTHESE)
+    monkeypatch.setattr(settings, "ollama_base_url", "https://serveur-essai.invalid")
+    detection = Mock(return_value="local:8b")
+    monkeypatch.setattr("app.services.llm.detect_default_ollama_model", detection)
+    fil = await _lancer(client, mode="sovereign")
+    detection.assert_not_called()
+    assert not double.journal
+    assert fil[-1]["type"] == "error" and "cet ordinateur" in fil[-1]["content"]
+
+
+@pytest.mark.parametrize("adresse", ["http://localhost:11434", "http://127.0.0.1:11434", "http://[::1]:11434"])
+async def test_avis_souverain_sur_le_poste_sans_accord_cloud(client, preparer, monkeypatch, adresse):
+    from app.config import settings
+
+    double = await preparer(AVIS, SYNTHESE, local=True)
+    monkeypatch.setattr(settings, "ollama_base_url", adresse)
+    fil = await _lancer(client, mode="sovereign")
+    decision = await _relire(client, fil)
+    assert len(double.appels) == 2
+    assert all(r.hote in ("localhost", "127.0.0.1", "::1") for r in double.journal)
+    assert decision["synthesis_usage"]["local"] is True
+    board.BoardService._search_web_for_context.assert_not_awaited()
+
+
+@pytest.mark.parametrize("synthese", [HORS_GRILLE, MODELE])
+async def test_total_hors_grille_dans_les_reglages_apres_redemarrage(
+    client, preparer, monkeypatch, tmp_path, synthese,
+):
+    """La part chiffrée sert aux plafonds, sans donner un faux total à l'écran."""
+    double = await preparer(AVIS, SYNTHESE, synthese=synthese)
+    fichier = tmp_path / "usage.json"
+    monkeypatch.setattr(TokenTracker, "_fichier_usage", staticmethod(lambda: fichier))
+    monkeypatch.setattr(TokenTracker, "_instance", None)
+    compteur = TokenTracker()
+    monkeypatch.setattr(token_tracker, "_token_tracker", compteur)
+    decision = await _relire(client, await _lancer(client, modeles={"analyst": HORS_GRILLE}))
+    assert [r.modele for r in double.appels] == [HORS_GRILLE, synthese]
+    assert decision["opinions"][0]["cost_eur"] is None
+    montant = 0.0 if synthese == HORS_GRILLE else compteur.estimate_cost(MODELE, SYNTHESE.entree, SYNTHESE.sortie)
+
+    for relance in (False, True):
+        if relance:
+            monkeypatch.setattr(TokenTracker, "_instance", None)
+            monkeypatch.setattr(token_tracker, "_token_tracker", TokenTracker())
+        statut = (await client.get("/api/escalation/status")).json()
+        for periode in ("daily", "monthly"):
+            cumul = (await client.get("/api/escalation/usage/" + periode)).json()
+            assert cumul == statut[periode + "_usage"]
+            assert cumul["cost_usd"] == pytest.approx(montant)
+            assert cumul["input_tokens"] == AVIS.entree + SYNTHESE.entree
+            assert cumul.get("tarif_inconnu_board") is True

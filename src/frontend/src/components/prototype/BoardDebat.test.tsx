@@ -115,3 +115,67 @@ it('conserve le signalement d’un tarif inconnu même après une interruption s
   render(<VueDebat fil={[ouverture, { type: 'fin', seq: 2, t: ouverture.t, raison: 'interrompu' }]} />);
   expect(screen.getByLabelText('Coût du débat')).toHaveTextContent(/Aucun coût enregistré.*tarif inconnu/);
 });
+
+it.each([
+  [3, '3.00 $'], [0.05, '0.05 $'], [0.001, '0.001 $'], [0.120001, '0.120001 $'], [1e-7, '0.0000001 $'],
+] as const)('garde le plafond de %s dollar pendant le débat et à la relecture', (plafond, texte) => {
+  const debut = { ...ouverture, plafond_usd: plafond };
+  const { rerender } = render(<VueDebat fil={[debut]} direct={direct()} />);
+  expect(screen.getByLabelText('Coût du débat')).toHaveTextContent('Plafond ' + texte);
+  rerender(<VueDebat fil={[debut, ...fil.slice(1)]} />);
+  expect(screen.getByLabelText('Coût du débat')).toHaveTextContent('Plafond ' + texte);
+});
+
+it.each(['direct', 'relecture'])('affiche le coût de chaque place dans un débat mixte en %s', etape => {
+  const mixte = fil.slice(0, 11).map(e => {
+    if (e.type === 'ouverture') return {
+      ...e, participants: e.participants.map(p => p.id === 'therese'
+        ? { ...p, fournisseur: 'ollama', modele: 'qwen2.5:3b' } : p),
+    };
+    if (e.type !== 'cout') return e;
+    const montant = e.agent === 'therese' ? 0 : e.cout_usd;
+    return {
+      ...e, cout_usd: montant, total_usd: montant ?? 0,
+      detail: { ...e.detail, therese: { cout_usd: 0, tarif_connu: true } },
+    };
+  });
+  render(etape === 'direct' ? <VueDebat fil={mixte} direct={direct()} /> : <VueDebat fil={[
+    ...mixte, { type: 'fin', seq: 12, t: fil[11].t, raison: 'arret' },
+  ]} />);
+  const [animation, avis] = within(screen.getByRole('log')).getAllByRole('article');
+  expect(animation).toHaveTextContent('local, sans coût');
+  expect(animation).not.toHaveTextContent('$');
+  expect(avis).toHaveTextContent('0.0030 $');
+  expect(screen.getByLabelText('Coût du débat')).toHaveTextContent(/0.0030 \$.*tarif inconnu.*3.00 \$/);
+  fireEvent.click(screen.getByRole('button', { name: /Thérèse/ }));
+  const fiche = screen.getByRole('region', { name: 'Thérèse' });
+  expect(fiche).toHaveTextContent('Coût cumulé · local, sans coût');
+  expect(fiche).not.toHaveTextContent('$');
+});
+
+it.each(['connu', 'inconnu', 'local'])('garde le tarif %s sur la fiche et le total, sans le prêter au message d’arrêt', tarif => {
+  const local = tarif === 'local';
+  const montant = { cout_usd: tarif === 'inconnu' ? null : local ? 0 : 0.0001917, tarif_connu: tarif !== 'inconnu' };
+  const cout = { ...montant, type: 'cout', seq: 2, t: ouverture.t, tour: 'table', agent: 'therese',
+    appels: 1, total_usd: montant.cout_usd ?? 0, detail: { therese: montant } } as const;
+  const participants = ouverture.participants.map(p => ({ ...p, tarif_connu: p.id !== 'therese' || montant.tarif_connu }));
+  const arret = { type: 'animation', seq: 3, t: ouverture.t, tour: 'table', agent: 'therese',
+    texte: 'La séance est close.', issu_appel: false } as const;
+  const affichage = (actif: boolean) => <VueDebat direct={actif ? direct() : undefined} fil={[
+    { ...ouverture, participants, mode: local ? 'sovereign' : 'cloud' }, cout, arret,
+    { type: 'fin', seq: 4, t: ouverture.t, raison: 'arret' },
+  ]} />;
+  const { rerender } = render(affichage(true));
+  const prix = local ? 'local, sans coût' : tarif === 'inconnu' ? 'tarif inconnu' : '0.0002 $';
+  fireEvent.click(screen.getByRole('button', { name: /Thérèse/ }));
+  const verifier = () => {
+    expect(screen.getByLabelText('Coût du débat')).toHaveTextContent(prix);
+    expect(screen.getByRole('region', { name: 'Thérèse' })).toHaveTextContent('Coût cumulé · ' + prix);
+    const message = within(screen.getByRole('log')).getByRole('article');
+    expect(message).toHaveTextContent(arret.texte);
+    expect(message).not.toHaveTextContent(/\$|tarif inconnu|local, sans coût/);
+  };
+  verifier();
+  rerender(affichage(false));
+  verifier();
+});

@@ -243,6 +243,8 @@ class BoardDeliberationChunk(BaseModel):
     content: str = ""
     cost_eur: float | None = None
     tarif_connu: bool | None = None
+    # Une synthèse peut être locale même après cinq avis Cloud.
+    local: bool | None = None
 
 
 class BoardSynthesis(BaseModel):

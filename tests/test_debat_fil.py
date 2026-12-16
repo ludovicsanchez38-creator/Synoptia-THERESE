@@ -315,3 +315,140 @@ async def test_panne_du_journal_et_du_message_de_cloture(db_session, monkeypatch
     assert fil.evenements[-1]["raison"] == "erreur"
     assert json.loads((await lire()).fil_debat) == fil.evenements
     suivi.terminer.assert_awaited_once_with(EtatTache.FAILED)
+
+
+@pytest.mark.parametrize("mode", ["cloud", "sovereign"])
+@pytest.mark.parametrize("debat", [False, True], ids=["avis", "debat"])
+@pytest.mark.parametrize("detail", [False, True], ids=["liste", "detail"])
+async def test_heure_de_la_decision_apres_relecture_sqlite(client, mode, debat, detail):
+    from zoneinfo import ZoneInfo
+
+    dates = [
+        ("2026-12-16T07:22:18+00:00", "16/12 08:22"),
+        ("2026-07-14T22:15:00+00:00", "15/07 00:15"),
+    ]
+    synthese = BoardSynthesis(recommendation="Tester.", confidence="low")
+    async with get_session_context() as session:
+        for instant, _ in dates:
+            fil = [
+                {"seq": 1, "type": "ouverture", "t": instant, **OUVERTURE},
+                {"seq": 2, "type": "fin", "raison": "termine", "t": instant},
+            ]
+            session.add(
+                BoardDecisionDB(
+                    id=instant[:10],
+                    created_at=datetime.fromisoformat(instant),
+                    mode=mode,
+                    question=DEMANDE.question,
+                    opinions="[]",
+                    confidence=synthese.confidence,
+                    recommendation=synthese.recommendation,
+                    synthesis=synthese.model_dump_json(),
+                    fil_debat=json.dumps(fil) if debat else None,
+                )
+            )
+
+    url = "/api/board/decisions"
+    if detail:
+        lignes = [client.get(f"{url}/{date[:10]}").json() for date, _ in dates]
+    else:
+        lignes = client.get(url).json()
+    assert [ligne["id"] for ligne in lignes] == [date[:10] for date, _ in dates]
+    for ligne, (instant, heure_locale) in zip(lignes, dates, strict=True):
+        assert ligne.get("debat", False) is debat
+        if debat:
+            assert ligne["raison"] == "termine"
+        relu = datetime.fromisoformat(ligne["created_at"])
+        assert relu == datetime.fromisoformat(instant)
+        assert relu.astimezone(ZoneInfo("Europe/Paris")).strftime("%d/%m %H:%M") == heure_locale
+
+
+@pytest.mark.parametrize("absence", ["", " Avis manqués : Le Stratège (Tour de table)."])
+async def test_export_ancien_sans_synthese_ne_suppose_aucun_consensus(db_session, absence):
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    texte = "Je n’ai pas pu produire la synthèse." + absence
+    await fil.ajouter(
+        "parole",
+        agent="therese",
+        tour="synthese",
+        texte=texte,
+        synthese=BoardSynthesis(recommendation=texte, confidence="low").model_dump(),
+    )
+    await fil.ajouter("fin", raison="termine")
+    export = markdown(await lire())
+    assert texte in export
+    assert "Confiance" not in export
+
+
+async def test_cloture_de_l_accord_pendant_une_ecriture_du_suivi(db_session, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.models.processing import EtatTache
+    from app.services import consentements
+    from app.services.debat.deroule import Debat
+    from app.services.debat.pilotage import EnCours
+    from sqlalchemy import text
+
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    consentements.ouvrir_accord_debat(fil.id)
+    clore = consentements.clore_accord_debat
+    boucle = asyncio.get_running_loop()
+    cloture = asyncio.Event()
+    verrou = asyncio.Event()
+
+    def debut_cloture(identifiant):
+        boucle.call_soon_threadsafe(cloture.set)
+        return clore(identifiant)
+
+    async def ecrire_suivi():
+        # Même verrou SQLite que la mise à jour du traitement à l’arrêt.
+        async with get_session_context() as session:
+            await session.execute(text("BEGIN IMMEDIATE"))
+            verrou.set()
+            await asyncio.wait_for(cloture.wait(), 10)
+
+    async def arreter():
+        raise asyncio.CancelledError
+
+    suivi = SimpleNamespace(terminer=AsyncMock())
+    debat = SimpleNamespace(
+        fil=fil, tour="table", table=SimpleNamespace(local=False), conduire=arreter
+    )
+
+    async def annoncer(texte):
+        await Debat.animer(debat, texte)
+        if texte == "Le débat est arrêté.":
+            await verrou.wait()
+
+    debat.animer = annoncer
+    monkeypatch.setattr(consentements, "clore_accord_debat", debut_cloture)
+
+    async def suivi_en_attente():
+        async for ev in fil.suivre(1):
+            if ev["type"] == "animation":
+                await ecrire_suivi()
+                return
+
+    await asyncio.gather(suivi_en_attente(), EnCours(debat, suivi).conduire())
+    assert [ev["type"] for ev in fil.evenements] == ["ouverture", "animation", "fin"]
+    assert fil.evenements[-1]["raison"] == "arret"
+    assert not consentements.accord_valide("llm", "board-debat", debat_id=fil.id)
+    journal = [e for e in consentements.historique() if e["provider"] == "board-debat"]
+    assert [e["granted"] for e in journal] == [True, False]
+    suivi.terminer.assert_awaited_once_with(EtatTache.CANCELLED)
+
+
+@pytest.mark.parametrize("balise", ["```csv", "   ~~~", "## Débat terminé"])
+async def test_le_texte_colle_ne_change_pas_la_structure_du_markdown(db_session, balise):
+    demande = BoardRequest(question=DEMANDE.question, context=balise + "\nSamedi, 300 €")
+    fil = await Fil.ouvrir("debat", demande, OUVERTURE)
+    await fil.ajouter("intervention", agent="vous", texte="Un doute\r## Débat terminé")
+    await fil.ajouter("fin", raison="arret")
+    ligne = await lire()
+    texte = markdown(ligne)
+    assert ligne.context == demande.context
+    assert "Samedi, 300 €" in texte and "Un doute" in texte
+    assert not any(ligne_md.lstrip().startswith(("```", "~~~")) for ligne_md in texte.splitlines())
+    assert [t for t in texte.splitlines() if t.startswith("## Débat ")] == ["## Débat arrêté"]
+    assert texte.endswith("## Débat arrêté\n")

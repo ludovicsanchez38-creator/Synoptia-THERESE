@@ -11,6 +11,7 @@ import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+import anyio
 from app.models.board import (
     ADVISOR_CONFIG,
     AdvisorInfo,
@@ -414,10 +415,14 @@ async def deliberate(
             # délibérait sans lecteur et la ligne restait en attente. La
             # porteuse est annulée ; la ligne est close par
             # `clore_si_jamais_pris_en_charge`, après la réponse.
+            demarrage = None
             try:
                 if handle is not None:
                     try:
-                        await handle.demarrer()
+                        # B-1539 : le départ du client doit arrêter la délibération
+                        # sans couper la transaction SQLite du suivi en plein vol.
+                        demarrage = asyncio.create_task(handle.demarrer())
+                        await asyncio.shield(demarrage)
                         await handle.lier_adaptateur(
                             task_registry.AnnulationParTacheAsyncio(tache)
                         )
@@ -440,6 +445,10 @@ async def deliberate(
                 yield _sse({"type": "task", "content": handle.id if handle else ""})
             except (GeneratorExit, asyncio.CancelledError):
                 tache.cancel()
+                if demarrage is not None:
+                    # La clôture relit la ligne juste après la fin du générateur.
+                    with anyio.CancelScope(shield=True):
+                        await asyncio.gather(demarrage, return_exceptions=True)
                 raise
 
             try:

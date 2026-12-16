@@ -139,3 +139,52 @@ def test_la_sortie_inconnue_ne_reserve_pas_de_jetons_avant_la_reponse(traceur):
     )
     with pytest.raises(board.PlafondBoardAtteint, match="101 jetons sur 100"):
         board.verifier_plafonds_board(_service(INCONNU), "Ensuite ?")
+
+
+def test_deux_budgets_atteints_un_seul_chemin_vers_les_reglages(traceur):
+    traceur.set_limits(TokenLimits(daily_budget_usd=0.001, monthly_budget_eur=0.015))
+    traceur._month_cost = 0.014
+    # Une projection, pas une dépense déjà engagée.
+    with pytest.raises(board.PlafondBoardAtteint) as refus:
+        board.verifier_plafonds_board(_service(), "avis " * 250)
+    message = str(refus.value)
+    assert "Plafond du jour atteint" in message and "Budget mensuel atteint" in message
+    assert message.count("0,001 $") == 2 and message.count("0,015 $") == 2
+    assert "porterait" in message
+    assert "minuit, heure de Paris" in message
+    assert message.count(CHEMIN_DES_LIMITES) == 1
+    assert traceur.get_daily_usage()["cost_eur"] == 0
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+def test_le_refus_ne_compte_pas_le_prochain_appel_quand_le_budget_est_deja_epuise(traceur, champ):
+    traceur.set_limits(TokenLimits(**{champ: 0.001}))
+    traceur.record_usage("fil", MODELE, "mistral", 500, 0)
+    with pytest.raises(board.PlafondBoardAtteint) as refus:
+        board.verifier_plafonds_board(_service(), "avis " * 250)
+    assert str(refus.value).count("0,001 $") == 2
+    assert "0,002 $" not in str(refus.value)
+    assert traceur.get_daily_usage()["cost_eur"] == 0.001
+
+
+def test_tarif_inconnu_limite_a_la_periode_du_board(traceur, monkeypatch):
+    from datetime import date
+
+    jour = date(2026, 12, 30)
+    monkeypatch.setattr(token_tracker, "date_civile_paris", lambda instant: jour)
+    service = board.BoardService()
+    service.compter_appel(_service(INCONNU, LLMProvider.OLLAMA), "question", "réponse")
+    traceur.record_usage("fil", MODELE, "chatgpt", 100, 100)
+    for cumul in (traceur.get_daily_usage(), traceur.get_monthly_usage()):
+        assert not cumul.get("tarif_inconnu_board")
+    service.compter_appel(_service(INCONNU), "question", "réponse")
+    traceur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+    for cumul in (traceur.get_daily_usage(), traceur.get_monthly_usage()):
+        assert cumul.get("tarif_inconnu_board") is True
+        assert cumul["cost_eur"] == pytest.approx(0.01)
+
+    jour = date(2026, 12, 31)
+    assert not traceur.get_daily_usage().get("tarif_inconnu_board")
+    assert traceur.get_monthly_usage()["tarif_inconnu_board"] is True
+    jour = date(2027, 1, 1)
+    assert not traceur.get_monthly_usage().get("tarif_inconnu_board")

@@ -67,3 +67,36 @@ describe('0.91 : le plafond du jour en dollars', () => {
     expect(jour).toHaveTextContent('plafond 5.00 $');
   });
 });
+
+describe.each([
+  [0.001, '0.0010 $'],
+  [0.015, '0.0150 $'],
+  [0.000002, '< 0.0001 $'],
+] as const)('D5, le plafond de %s $ est atteint', (montant, depense) => {
+  beforeEach(() => {
+    api.getTokenLimits.mockResolvedValue({ ...limites, daily_budget_usd: montant, monthly_budget_eur: montant });
+    api.getEscalationStatus.mockResolvedValue({
+      ...statut,
+      daily_usage: { ...statut.daily_usage, cost_eur: montant, daily_budget_usd: montant },
+      monthly_usage: { ...statut.monthly_usage, cost_eur: montant, budget_eur: montant },
+    });
+  });
+
+  it('conserve le plafond exact en mode standard', async () => {
+    render(<LimitsTab lectureSeule />);
+    fireEvent.click(await screen.findByText('Voir le détail de la consommation'));
+    const jour = screen.getByText('Aujourd’hui').parentElement;
+    expect(jour).toHaveTextContent(depense);
+    expect(jour).toHaveTextContent(`plafond ${montant} $`);
+    expect(screen.getByText('Ce mois').parentElement).toHaveTextContent(depense);
+  });
+
+  it('affiche la dépense au-dessus de chaque barre pleine en mode Contributeur', async () => {
+    render(<LimitsTab />);
+    const jour = await screen.findByText(`Plafond du jour (${montant} $)`);
+    expect(jour.parentElement).toHaveTextContent('100%');
+    expect(screen.getByText(`Budget mensuel (${montant} $)`).parentElement).toHaveTextContent('100%');
+    expect(screen.getByText('Coût').parentElement).toHaveTextContent(depense);
+    expect(screen.getByText('Coût total').parentElement).toHaveTextContent(depense);
+  });
+});

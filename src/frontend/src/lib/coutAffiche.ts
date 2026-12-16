@@ -47,3 +47,11 @@ export function formaterTotalBoard(
     : formaterCout(montantConnu, montantConnu > 0 && montantConnu < 0.01 ? 4 : 2);
   return tarifInconnu ? `${montant} et tarif inconnu` : montant;
 }
+
+/** Le plafond choisi peut être inférieur au centime. Conserver ses décimales. */
+export function formaterPlafondDebat(plafond: number | null | undefined): string {
+  if (typeof plafond !== 'number' || !Number.isFinite(plafond)) return formaterCout(null);
+  if (Number(plafond.toFixed(2)) === plafond) return formaterCout(plafond);
+  const valeur = plafond.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 17 });
+  return `${valeur} ${UNITE_COUT}`;
+}

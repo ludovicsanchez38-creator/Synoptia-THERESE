@@ -1259,6 +1259,9 @@ export function ConversationCanvasPrototype() {
   // là où il menait à « Messages à consulter ».
   const [redactionLibre, setRedactionLibre] = useState(initialScenario === 'email');
   const [selectedBoardTarget, setSelectedBoardTarget] = useState<BoardTarget>(null);
+  // Le volet Décision peut aussi montrer une décision passée pendant le direct.
+  const directDuBoardVisible = boardRun.status === 'running' && vueDuVolet === 'board'
+    && (selectedBoardTarget === null || selectedBoardTarget === 'new-board' || selectedBoardTarget === 'current');
   const [selectedAtelierTarget, setSelectedAtelierTarget] = useState<AtelierTarget>(
     initialScenario === 'atelier' ? 'new-mission' : null,
   );
@@ -2853,8 +2856,22 @@ export function ConversationCanvasPrototype() {
               >
                 <div className={`mx-auto transition-[max-width] duration-200 ${canvasOpen ? 'max-w-[760px]' : 'max-w-colonne'}`}>
                   {(boardRun.status === 'running' || atelierRun.status === 'running') && (
-                    <div className="mb-4 flex flex-wrap gap-2" data-testid="shell-background-activities" role="status">
-                      {boardRun.status === 'running' && <button type="button" onClick={() => { setSelectedBoardTarget('current'); ouvrirLeVoletDe('board'); }} className="inline-flex items-center gap-2 rounded-md border border-domaine-prospects/30 bg-domaine-prospects-tint px-3 py-2 text-sm font-semibold text-domaine-prospects"><Spinner taille="ligne" />Board en arrière-plan · {boardRun.phase || 'délibération en cours'}</button>}
+                    <div
+                      hidden={directDuBoardVisible && atelierRun.status !== 'running'}
+                      className="mb-4 flex flex-wrap gap-2"
+                      data-testid="shell-background-activities"
+                      role="status"
+                    >
+                      {boardRun.status === 'running' && (
+                        <button
+                          type="button"
+                          hidden={directDuBoardVisible}
+                          onClick={() => { setSelectedBoardTarget('current'); ouvrirLeVoletDe('board'); }}
+                          className="inline-flex items-center gap-2 rounded-md border border-domaine-prospects/30 bg-domaine-prospects-tint px-3 py-2 text-sm font-semibold text-domaine-prospects"
+                        >
+                          <Spinner taille="ligne" />Board en arrière-plan · {boardRun.phase || 'délibération en cours'}
+                        </button>
+                      )}
                       {atelierRun.status === 'running' && <button type="button" onClick={() => { setScenario('atelier'); setSelectedAtelierTarget('current'); setSurfaces(ouvrirLeParcours); }} className="inline-flex items-center gap-2 rounded-md border border-accent-cyan/30 bg-accent-tint px-3 py-2 text-sm font-semibold text-accent"><Spinner taille="ligne" />Atelier en arrière-plan · {atelierRun.phase || 'mission en cours'}</button>}
                     </div>
                   )}

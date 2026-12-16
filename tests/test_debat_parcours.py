@@ -272,7 +272,18 @@ def test_plafond_avant_ouverture(client, banc, champ):
     web.assert_not_awaited()
 
 
-def test_intervention_relayee_en_tete_du_tour_suivant(client, banc, monkeypatch):
+@pytest.mark.parametrize(
+    ("nom", "meme_fournisseur"),
+    [
+        ("L’Avocat du diable", False),
+        ("xAI", False),
+        ("Grok 4.7", True),
+        ("grok-4.7", True),
+    ],
+)
+def test_intervention_relayee_en_tete_du_tour_suivant(
+    client, banc, monkeypatch, nom, meme_fournisseur
+):
     import asyncio
     import threading
 
@@ -290,8 +301,16 @@ def test_intervention_relayee_en_tete_du_tour_suivant(client, banc, monkeypatch)
         return ev
 
     monkeypatch.setattr(Fil, "ajouter", au_debut_de_la_relance)
-    identifiant, _ = lancer(client)
-    texte = "L’Avocat du diable, qu’en dis-tu ?"
+    demande = DEMANDE
+    if meme_fournisseur:
+        # Le nom complet du modèle ne désigne qu'une des deux places chez xAI.
+        demande = dict(
+            DEMANDE,
+            fournisseurs=dict(DEMANDE["fournisseurs"], analyst="grok"),
+            modeles={"analyst": "grok-4.6", "devil": "grok-4.7"},
+        )
+    identifiant, _ = lancer(client, demande)
+    texte = f"{nom}, qu’en dis-tu ?"
     try:
         assert entree.wait(5)
         r = client.post(f"{URL}/{identifiant}/interventions", json={"texte": texte})
@@ -302,8 +321,12 @@ def test_intervention_relayee_en_tete_du_tour_suivant(client, banc, monkeypatch)
     tour2 = [e for e in fil if e.get("tour") == "relance-2"]
     assert next(e["agent"] for e in tour2 if e["type"] == "donne_parole") == "devil"
     assert next(e["repond_a"] for e in tour2 if e["type"] == "parole") == "vous"
+    assert [e["agent"] for e in tour2 if e.get("repond_a") == "vous"] == ["devil"]
     assert any(texte in e.get("texte", "") for e in tour2 if e["type"] == "animation")
     assert texte in str(double.appels[-1].messages)
+    assert fil[-1]["raison"] == "termine"
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    assert texte in client.get(f"{URL}/{identifiant}/markdown").text
 
 
 def test_seconde_chance_interdite_quand_il_reste_moins_de_vingt_secondes(client, banc, monkeypatch):
@@ -997,3 +1020,535 @@ def test_ouverture_au_dernier_centime_arrete_avant_la_recherche(client, banc, ch
     assert fil[-1]["raison"] == "plafond" and token_tracker.CHEMIN_DES_LIMITES in fil[-2]["texte"]
     web.assert_not_awaited()
     assert not any(e["type"] == "reflexion" and e["agent"] != "therese" for e in fil)
+
+
+@pytest.mark.parametrize(
+    ("demande", "cas", "appels"),
+    [(DEMANDE, "illisible", 25), (LOCAL, "panne", 7), (DEMANDE, "faible", 25)],
+    ids=["reponse-invalide", "sept-refus", "confiance-faible"],
+)
+def test_disponibilite_de_la_synthese_en_direct_et_a_la_relecture(client, banc, demande, cas, appels):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    recommandation = "Tester le samedi avant de signer le bail."
+
+    def conclusion(r):
+        if cas == "panne":
+            return PANNE
+        if "Étape du débat : synthèse" not in consigne(r):
+            return repondre(r)
+        if cas == "illisible":
+            return Reponse("Réponse non structurée.", entree=4634, sortie=3269)
+        return Reponse(json.dumps({"recommendation": recommandation, "confidence": "low"}))
+
+    double._repondre = conclusion
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert len(double.appels) == appels == sum(e["type"] == "cout" for e in fil)
+    derniere = fil[-2]
+    assert derniere["type"] == "parole" and derniere["tour"] == "synthese"
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil == flux(client, identifiant)
+    assert detail["synthesis"] == derniere["synthese"]
+    assert detail["synthesis"]["confidence"] == "low"
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert derniere["texte"] in export
+    if cas == "faible":
+        assert derniere["texte"] == recommandation
+        assert "Confiance faible" in export
+    else:
+        assert derniere["texte"].startswith("Je n’ai pas pu produire la synthèse.")
+        assert "Confiance" not in export
+        if cas == "panne":
+            assert "Avis manqués" in export and "Local, sans coût" in export
+        else:
+            assert detail["synthesis_usage"]["output_tokens"] == 3269
+            assert "Réponse non structurée" not in export
+    assert derniere["synthese_disponible"] is (cas == "faible")
+
+
+@pytest.mark.parametrize("cas", ["sans-raisonnement", "mixte", "avec-raisonnement", "sans-fiche"])
+def test_effort_selon_les_capacites_locales_sans_renvoi(client, banc, monkeypatch, cas):
+    import httpx
+
+    from tests.doubles_board import Reponse
+
+    double, web, _ = banc
+    simple, raisonneur = "qwen2.5:1.5b", "qwen3:1.7b"
+    modele = simple if cas in ("sans-raisonnement", "mixte") else raisonneur
+    choix = dict.fromkeys([*ROLES, "synthesis"], modele)
+    if cas == "mixte":
+        choix["devil"] = raisonneur
+    demande = dict(LOCAL, ollama_models=choix)
+    lectures = []
+    recevoir = httpx.MockTransport.handle_async_request
+
+    async def avec_capacites(self, requete):
+        reponse = await recevoir(self, requete)
+        if requete.url.path != "/api/show":
+            return reponse
+        lectures.append(json.loads(requete.content))
+        if cas == "sans-fiche":
+            return httpx.Response(404)
+        capacites = ["completion", "tools"]
+        if lectures[-1]["model"] == raisonneur:
+            capacites.append("thinking")
+        return httpx.Response(200, json=dict(reponse.json(), capabilities=capacites))
+
+    def conseiller(r):
+        if r.modele == simple and r.effort is not None:
+            return Reponse("", statut=400)
+        if "Étape du débat : avis" in consigne(r) and "Ta place est analyst." in consigne(r):
+            if sum(consigne(a) == consigne(r) for a in double.appels) == 1:
+                return VIDE_LENGTH
+        return repondre(r)
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", avec_capacites)
+    double._repondre = conseiller
+    carte = client.post(URL + "/preparer", json=demande).json()
+    assert carte["appels_max"] == 11 and not double.journal
+    corps = dict(demande=demande, empreinte=carte["empreinte"], categories=[])
+    identifiant = client.post(URL, json=corps).json()["debat_id"]
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert not [e for e in fil if e["type"] == "erreur"]
+    assert fil[-2]["synthese_disponible"]
+    assert sum(e["type"] == "parole" and e["tour"] == "table" for e in fil) == 5
+    assert len(double.appels) == 11 == sum(e["type"] == "cout" for e in fil)
+    assert {r.hote for r in double.journal} == {"127.0.0.1"}
+    assert lectures == [{"model": nom} for nom in dict.fromkeys(choix.values())]
+    assert all(r.effort is None for r in double.appels if r.modele == simple)
+    assert all(r.effort in ("medium", "low") for r in double.appels if r.modele == raisonneur)
+    essais = [
+        r
+        for r in double.appels
+        if "Étape du débat : avis" in consigne(r) and "Ta place est analyst." in consigne(r)
+    ]
+    assert [r.modele for r in essais] == [modele, modele]
+    assert [r.effort for r in essais] == ([None, None] if modele == simple else ["medium", "low"])
+    web.assert_not_awaited()
+
+
+def test_arret_pendant_la_lecture_de_la_fiche_locale(client, banc, monkeypatch):
+    import asyncio
+    import threading
+
+    import httpx
+
+    double, web, _ = banc
+    lecture = threading.Event()
+    recevoir = httpx.MockTransport.handle_async_request
+
+    async def attendre_fiche(self, requete):
+        reponse = await recevoir(self, requete)
+        if requete.url.path == "/api/show":
+            lecture.set()
+            await asyncio.Future()
+        return reponse
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", attendre_fiche)
+    identifiant, _ = lancer(client, LOCAL)
+    url = f"{URL}/{identifiant}"
+    try:
+        assert lecture.wait(5)
+    finally:
+        arret = client.post(url + "/arret")
+    assert arret.status_code == 200
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "arret"
+    assert not double.appels and not any(e["type"] == "cout" for e in fil)
+    assert [r.chemin for r in double.journal] == ["/api/show"]
+    web.assert_not_awaited()
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+@pytest.mark.parametrize("etape", ["ouverture", "recherche", "synthese", "local"])
+def test_budget_cloud_avec_therese_sur_ollama(client, banc, monkeypatch, champ, etape):
+    from app.services.debat.fil import Fil
+
+    double, web, compteur = banc
+    config = llm.LLMConfig(llm.LLMProvider.OLLAMA, "qwen3:8b")
+    monkeypatch.setattr(board, "get_llm_service", lambda: llm.LLMService(config))
+    compteur.set_limits(token_tracker.TokenLimits(**{champ: 0.1}))
+
+    def epuiser_budget():
+        compteur.record_usage("autre-fil", "mistral-large-latest", "mistral", 50_000, 0)
+
+    # Une autre conversation peut épuiser le budget pendant le débat.
+    ajouter = Fil.ajouter
+    seuil = {"ouverture": 0, "recherche": 1, "synthese": 24, "local": 0}[etape]
+
+    async def au_dernier_appel(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if type_ == "cout" and ev["appels"] == seuil:
+            epuiser_budget()
+        return ev
+
+    monkeypatch.setattr(Fil, "ajouter", au_dernier_appel)
+    if not seuil:
+        epuiser_budget()
+    identifiant, _ = lancer(client, LOCAL if etape == "local" else DEMANDE)
+    fil = flux(client, identifiant)
+    if etape == "local":
+        assert fil[-1]["raison"] == "termine" and len(double.appels) == 11
+        assert {r.modele for r in double.appels} == {"qwen3:8b"}
+        web.assert_not_awaited()
+        return
+    assert fil[-1]["raison"] == "plafond"
+    assert token_tracker.CHEMIN_DES_LIMITES in fil[-2]["texte"]
+    assert client.get("/api/board/decisions").json()[0]["recommendation"] == fil[-2]["texte"]
+    if etape == "synthese":
+        web.assert_awaited_once()
+    else:
+        web.assert_not_awaited()
+    assert len(double.appels) == seuil == sum(e["type"] == "cout" for e in fil)
+    if not seuil:
+        assert not double.journal
+
+
+@pytest.mark.parametrize(
+    ("habillage", "valide"),
+    [
+        ("{}", True),
+        ("```JSON\r\n{}\r\n```", True),
+        ("``` json\n{}\n```", True),
+        ("{}\n{}", False),
+        ("Proposition abandonnée : {}", False),
+    ],
+    ids=["brut", "majuscules", "espace", "deux-choix", "citation"],
+)
+def test_synthese_json_du_debat(client, banc, habillage, valide):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    sortie = habillage.replace("{}", SYNTHESE.texte)
+    double._repondre = lambda r: (
+        Reponse(sortie) if "Étape du débat : synthèse" in consigne(r) else repondre(r)
+    )
+    identifiant, _ = lancer(client, LOCAL)
+    fil = flux(client, identifiant)
+    assert len(double.appels) == 11 and fil[-1]["raison"] == "termine"
+    assert fil[-2]["synthese_disponible"] is valide
+    decision = client.get("/api/board/decisions/" + identifiant).json()
+    assert decision["synthesis"] == fil[-2]["synthese"]
+    if valide:
+        assert decision["synthesis"] == json.loads(SYNTHESE.texte)
+    else:
+        assert fil[-2]["texte"] == "Je n’ai pas pu produire la synthèse."
+    assert "Essayer un atelier en ligne" not in consigne(double.appels[-1])
+
+
+@pytest.mark.parametrize("arret", [False, True], ids=["termine", "en-cours-puis-arrete"])
+def test_export_cloud_distingue_les_appels_locaux_de_therese(client, banc, monkeypatch, arret):
+    import threading
+
+    from tests.doubles_board import SILENCE
+
+    double, web, _ = banc
+    config = llm.LLMConfig(llm.LLMProvider.OLLAMA, "qwen3:8b")
+    monkeypatch.setattr(board, "get_llm_service", lambda: llm.LLMService(config))
+    relance = threading.Event()
+
+    def patienter(r):
+        if arret and "Étape du débat : main" in consigne(r):
+            relance.set()
+            return SILENCE
+        return repondre(r)
+
+    double._repondre = patienter
+    identifiant, _ = lancer(client)
+    url = f"{URL}/{identifiant}"
+    exports = []
+    if arret:
+        try:
+            assert relance.wait(5)
+            exports.append((client.get(url + "/markdown").text, "en cours"))
+        finally:
+            assert client.post(url + "/arret").status_code == 200
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == ("arret" if arret else "termine")
+    exports.append((client.get(url + "/markdown").text, "arrêté" if arret else "terminé"))
+    web.assert_awaited_once()
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert len(couts) == len(double.appels) and couts[-1]["total_usd"] > 0
+    locaux = [e for e in couts if e["agent"] == "therese"]
+    assert len(locaux) == (1 if arret else 4)
+    assert all(e["tarif_connu"] and e["cout_usd"] == 0 for e in locaux)
+    for texte, etat in exports:
+        assert " · Cloud" in texte and f"## Débat {etat}" in texte
+        assert " $" in texte.split("## Coût")[-1]
+        assert "tarif inconnu" not in texte
+        assert texte.count("Thérèse (qwen3:8b) · local, sans coût") == len(locaux)
+        assert "Thérèse (qwen3:8b) · 0 $" not in texte
+
+
+@pytest.mark.parametrize("cause", ["memoire", "echange", "modele", "temoin"])
+def test_fenetre_locale_les_refus_avant_envoi_ne_sont_pas_des_appels(
+    client, banc, monkeypatch, cause
+):
+    import httpx
+
+    double, web, compteur = banc
+    ram = {"memoire": 8192, "echange": 16384}.get(cause, 131072)
+    fenetre = 8192 if cause == "modele" else 32768
+    monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: ram)
+    recevoir = httpx.MockTransport.handle_async_request
+
+    async def avec_fenetre(self, requete):
+        reponse = await recevoir(self, requete)
+        if requete.url.path != "/api/show":
+            return reponse
+        donnees = reponse.json()
+        donnees["model_info"]["essai.context_length"] = fenetre
+        return httpx.Response(200, json=donnees)
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", avec_fenetre)
+    relever = Mock(wraps=compteur.record_usage)
+    monkeypatch.setattr(compteur, "record_usage", relever)
+    identifiant, _ = lancer(client, LOCAL)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    assert [r.chemin for r in double.journal].count("/api/show") == 1
+    assert {r.hote for r in double.journal} == {"127.0.0.1"}
+    web.assert_not_awaited()
+    nombre = 11 if cause == "temoin" else 0
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert (len(double.appels), len(couts), relever.call_count) == (nombre,) * 3
+    erreurs = [e for e in fil if e["type"] == "erreur"]
+    if nombre:
+        assert not erreurs and fil[-2]["synthese_disponible"]
+        return
+    assert len(erreurs) == 7 and not fil[-2]["synthese_disponible"]
+    assert all("contexte" in e["message"] and "local" in e["message"] for e in erreurs)
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert erreurs[0]["message"] in export
+    assert "Local, sans coût" in export
+
+
+@pytest.mark.parametrize("fenetre", [8192, 24576, 131072, False])
+def test_une_place_sur_un_autre_modele_local(client, banc, monkeypatch, fenetre):
+    import httpx
+
+    double, web, _ = banc
+    petit = "mistral-nemo"
+    choix = dict(LOCAL["ollama_models"], devil=petit)
+    recevoir = httpx.MockTransport.handle_async_request
+    monkeypatch.setattr("app.services.ollama_budget.plafond_memoire", lambda: 131072)
+    options = []
+    lectures = []
+
+    async def par_modele(self, requete):
+        reponse = await recevoir(self, requete)
+        corps = json.loads(requete.content)
+        if requete.url.path == "/api/chat":
+            if corps["model"] == petit:
+                options.append(corps["options"])
+            return reponse
+        lectures.append(corps["model"])
+        donnees = reponse.json()
+        if corps["model"] == petit:
+            donnees["model_info"]["essai.context_length"] = fenetre
+        return httpx.Response(200, json=donnees)
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", par_modele)
+    identifiant, _ = lancer(client, dict(LOCAL, ollama_models=choix))
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine" and fil[-2]["synthese_disponible"]
+    assert sorted(lectures) == sorted(set(choix.values()))
+    erreurs = [e for e in fil if e["type"] == "erreur"]
+    if fenetre == 8192:
+        assert not options
+        assert [(e["agent"], e["tour"], e["ecarte"]) for e in erreurs] == [
+            ("devil", "table", False), ("devil", "relance-1", True)
+        ]
+        assert all("Ta place est devil." not in consigne(r) for r in double.appels)
+        assert len(double.appels) == 9
+        assert "Avis manqués" in fil[-2]["texte"]
+    else:
+        assert len(double.appels) == 11 and not erreurs
+        assert len(options) == 2
+        assert all(o["num_predict"] == 16000 for o in options)
+        assert all(o["num_ctx"] == (24576 if fenetre == 24576 else 32000) for o in options)
+    assert len(double.appels) == sum(e["type"] == "cout" for e in fil)
+    web.assert_not_awaited()
+
+
+@pytest.mark.parametrize("nombre", [1, 6, 13, 25], ids=["ouverture", "avis", "relance", "synthese"])
+def test_conserver_la_reponse_complete_qui_atteint_le_plafond(client, banc, monkeypatch, nombre):
+    from dataclasses import replace
+
+    double, web, _ = banc
+    plafond = nombre / 100
+    limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": plafond})
+    monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    double._repondre = lambda r: replace(repondre(r), entree=1000, sortie=800)
+    demande = dict(
+        question=QUESTION,
+        fournisseurs=dict.fromkeys(ROLES, "openai"),
+        modeles=dict.fromkeys(ROLES, "gpt-6-sol"),
+    )
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert fil[-1]["raison"] == "plafond" and "dépense du débat" in fil[-2]["texte"]
+    assert len(double.appels) == len(couts) == nombre and couts[-1]["total_usd"] == plafond
+    assert web.await_count == (0 if nombre == 1 else 1)
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert "## Débat arrêté par le contrôle des plafonds" in export
+    assert fil[-2]["texte"] in export
+    derniere = fil[-3]
+    assert derniere.get("agent") == couts[-1]["agent"]
+    if nombre == 1:
+        assert derniere["type"] == "animation" and derniere["texte"] == AVIS.texte
+    elif nombre == 6:
+        assert derniere["type"] == "parole" and derniere["tour"] == "table"
+        assert len(detail["opinions"]) == 5
+    elif nombre == 13:
+        assert derniere["type"] == "parole" and derniere["tour"] == "relance-1"
+        assert derniere["repond_a"] and "Un seul samedi" in derniere["texte"]
+    else:
+        assert derniere["type"] == "parole" and derniere["synthese_disponible"]
+        assert derniere["synthese"] == detail["synthesis"] == json.loads(SYNTHESE.texte)
+        assert detail["synthesis_usage"]["cost_eur"] == 0.01
+    assert derniere["texte"] in export
+    assert len(double.appels) == nombre
+
+
+@pytest.mark.parametrize(
+    ("demande", "nombre", "tour"),
+    [
+        (DEMANDE, 1, "ouverture"),
+        (DEMANDE, 6, "table"),
+        (DEMANDE, 13, "relance-1"),
+        (DEMANDE, 25, "synthese"),
+        (LOCAL, 6, "table"),
+        (LOCAL, 11, "synthese"),
+    ],
+    ids=["ouverture", "avis", "relance", "synthese", "avis-local", "synthese-locale"],
+)
+def test_arret_pendant_le_releve_garde_la_reponse_complete(
+    client, banc, monkeypatch, demande, nombre, tour
+):
+    import asyncio
+    import threading
+
+    from app.services.debat.fil import Fil
+
+    double, web, _ = banc
+    releve = threading.Event()
+    ajouter = Fil.ajouter
+
+    async def attendre_arret(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if type_ == "cout" and ev["appels"] == nombre:
+            # La réponse entière et son coût sont arrivés. Simuler l’attente
+            # du retour de la transaction avant de publier la réponse.
+            releve.set()
+            await asyncio.wait_for(asyncio.Future(), 5)
+        return ev
+
+    monkeypatch.setattr(Fil, "ajouter", attendre_arret)
+    identifiant, _ = lancer(client, demande)
+    url = f"{URL}/{identifiant}"
+    assert releve.wait(5)
+    assert client.post(url + "/arret").status_code == 200
+    fil = flux(client, identifiant)
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert fil[-1]["raison"] == "arret" and fil[-2]["texte"] == "Le débat est arrêté."
+    assert fil[-2]["issu_appel"] is False
+    assert len(double.appels) == len(couts) == nombre
+    if tour == "ouverture" or demande == LOCAL:
+        web.assert_not_awaited()
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil
+    export = client.get(url + "/markdown").text
+    assert "## Débat arrêté" in export
+    if tour == "ouverture":
+        assert fil[-3]["type"] == "animation" and fil[-3]["texte"] == AVIS.texte
+    elif tour == "table":
+        assert len(detail["opinions"]) == 5
+    elif tour == "relance-1":
+        assert fil[-3]["type"] == "parole" and fil[-3]["repond_a"]
+    else:
+        assert fil[-3]["type"] == "parole" and fil[-3]["synthese_disponible"]
+        assert detail["synthesis"] == json.loads(SYNTHESE.texte)
+    assert fil[-3]["texte"] in export
+
+
+@pytest.mark.parametrize("cas", ["fragment", "vide"])
+def test_arret_sans_reponse_complete_ne_publie_rien_et_ne_relance_pas(
+    client, banc, monkeypatch, cas
+):
+    import asyncio
+    import threading
+
+    from app.services.debat.fil import Fil
+
+    double, web, _ = banc
+    attente = threading.Event()
+    ajouter = Fil.ajouter
+    repondre_en_flux = llm.LLMService.stream_response
+
+    async def lire(self, contexte, **options):
+        async for morceau in repondre_en_flux(self, contexte, **options):
+            yield morceau
+            if cas == "fragment":
+                attente.set()
+                await asyncio.wait_for(asyncio.Future(), 5)
+
+    async def enregistrer(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if cas == "vide" and type_ == "cout":
+            attente.set()
+            await asyncio.wait_for(asyncio.Future(), 5)
+        return ev
+
+    double._repondre = lambda _: VIDE_LENGTH if cas == "vide" else AVIS
+    monkeypatch.setattr(llm.LLMService, "stream_response", lire)
+    monkeypatch.setattr(Fil, "ajouter", enregistrer)
+    identifiant, _ = lancer(client)
+    assert attente.wait(5)
+    assert client.post(f"{URL}/{identifiant}/arret").status_code == 200
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "arret"
+    assert [e["texte"] for e in fil if "texte" in e] == ["Le débat est arrêté."]
+    assert fil[-2]["issu_appel"] is False
+    assert len(double.appels) == sum(e["type"] == "cout" for e in fil) == 1
+    assert AVIS.texte not in client.get(f"{URL}/{identifiant}/markdown").text
+    web.assert_not_awaited()
+
+
+@pytest.mark.parametrize("cas", ["cloud", "local", "panne", "plafond"])
+def test_seules_les_annonces_issues_d_un_appel_portent_son_cout(client, banc, monkeypatch, cas):
+    double, _, _ = banc
+    if cas == "panne":
+        double._repondre = lambda r: PANNE if r.modele == "gpt-6-sol" else repondre(r)
+    if cas == "plafond":
+        # L’ouverture a un coût, l’annonce de clôture qui suit n’en a pas.
+        limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": 0.000001})
+        monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    identifiant, _ = lancer(client, LOCAL if cas == "local" else DEMANDE)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == ("plafond" if cas == "plafond" else "termine")
+    animations = [e for e in fil if e["type"] == "animation"]
+    assert animations and all(isinstance(e.get("issu_appel"), bool) for e in animations)
+    attendus = {
+        "cloud": ["table", "relance-1", "relance-2"],
+        "local": ["table", "relance-1"],
+        "panne": [],
+        "plafond": ["table"],
+    }
+    assert [e["tour"] for e in animations if e["issu_appel"]] == attendus[cas]
+    for e in animations:
+        if e["issu_appel"]:
+            cout = fil[e["seq"] - 2]
+            assert cout["type"] == "cout" and cout["agent"] == "therese"
+            assert cout["tour"] == e["tour"]
+    assert animations[-1]["issu_appel"] is False
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    assert sum(e["type"] == "cout" for e in fil) == len(double.appels)

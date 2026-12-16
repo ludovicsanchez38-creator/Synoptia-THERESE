@@ -10,8 +10,8 @@ function ecouter(auditeur: () => void) {
   return () => { auditeurs.delete(auditeur); };
 }
 
-export function signalerAccordDebat(id: string) {
-  accord = { id, timestamp: new Date().toISOString() };
+export function signalerAccordDebat(id: string, timestamp = new Date().toISOString()) {
+  accord = { id, timestamp };
   auditeurs.forEach(f => f());
 }
 

@@ -53,8 +53,10 @@ class EnCours:
             await self.debat.animer("Je n’ai pas pu terminer le débat.")
         finally:
             try:
-                if not self.debat.table.local and not consentements.clore_accord_debat(
-                    self.debat.fil.id
+                # Le suivi de l’arrêt peut encore tenir le verrou SQLite.
+                # Sa validation doit pouvoir avancer sur la boucle asynchrone.
+                if not self.debat.table.local and not await asyncio.to_thread(
+                    consentements.clore_accord_debat, self.debat.fil.id
                 ):
                     try:
                         await self.debat.animer(

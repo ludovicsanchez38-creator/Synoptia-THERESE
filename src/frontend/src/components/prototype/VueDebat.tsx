@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { formaterCout } from '../../lib/coutAffiche';
+import { formaterCout, formaterPlafondDebat } from '../../lib/coutAffiche';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import type { EvenementDebat, MontantDebat, TourDebat } from '../../services/api/board';
 import './VueDebat.css';
@@ -22,7 +22,7 @@ const etats = {
 };
 
 function prix(local: boolean, montant?: MontantDebat, place?: PlaceDebat) {
-  if (local) return 'local, sans coût';
+  if (local || place?.fournisseur === 'ollama') return 'local, sans coût';
   if (place?.tarif_connu === false || montant?.tarif_connu === false) return 'tarif inconnu';
   if (!montant) return '';
   if (montant.cout_usd == null) return 'tarif inconnu';
@@ -37,11 +37,11 @@ function Cout({ vue }: { vue: Vue }) {
   const bilan = vue.fin && !vue.cout ? 'Aucun coût enregistré' : montant;
   const indications = [bilan, vue.tarifInconnu && 'tarif inconnu'].filter(Boolean);
   return (
-    <p aria-label="Coût du débat" className="text-sm text-text-muted">
+    <p aria-label="Coût du débat" className="text-sm leading-4 text-text-muted">
       {vue.ouverture.mode === 'sovereign' ? 'local, sans coût' : (
         <>
           {indications.join(montant ? ' et ' : ' · ') || 'En attente du premier coût'}
-          {' · Plafond '}{formaterCout(vue.ouverture.plafond_usd)}
+          {' · Plafond '}{formaterPlafondDebat(vue.ouverture.plafond_usd)}
         </>
       )}
     </p>
@@ -123,11 +123,12 @@ function Journal({ vue }: { vue: Vue }) {
       aria-relevant="additions" className="divide-y divide-border">
       {vue.repliques.map(r => {
         const p = vue.parId.get(r.agent);
-        const montant = p && prix(local, r.cout, p);
+        const annonce = r.type === 'animation' && r.issu_appel === false;
+        const montant = p && !annonce && prix(local, r.cout, p);
         return (
           <article key={r.seq} data-seq={r.seq} className="flex gap-2 py-3 text-sm">
             {p && <CharacterPortrait index={p.place} className="h-8 w-8 rounded-full" />}
-            <div className={p ? 'min-w-0 flex-1' : 'ml-10 min-w-0 flex-1 rounded-md bg-accent-tint p-3'}>
+            <div className={p ? 'min-w-0 flex-1' : 'debat-intervention ml-10 min-w-0 flex-1 rounded-md bg-accent-tint p-3'}>
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <strong>{nom(vue, r.agent)}</strong>
                 {p && <span className="text-text-muted">{p.modele}</span>}
@@ -221,8 +222,10 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
 }) {
   const vue = useMemo(() => lireDebat(fil), [fil]);
   const contenu = useRef<HTMLDivElement>(null);
+  const conclusion = useRef<HTMLDivElement>(null);
   const suivre = useRef(true);
   const enDirect = Boolean(direct);
+  const compact = enDirect && !vue.fin;
   const derniere = vue.repliques.at(-1);
   useLayoutEffect(() => {
     const zone = contenu.current;
@@ -230,8 +233,17 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
     // Le dirigeant peut relire une ancienne réponse sans perdre sa place.
     // Son propre envoi le ramène à sa nouvelle intervention.
     if (derniere?.type === 'intervention') suivre.current = true;
-    if (suivre.current) zone.scrollTop = zone.scrollHeight;
-  }, [derniere?.seq, derniere?.type, enDirect]);
+    if (!suivre.current) return;
+    if (vue.fin) {
+      // Dans le petit volet, à la clôture, le défilement passe au parent
+      // commun à la salle et au fil. Viser le début de la conclusion dans
+      // les deux dispositions, même si la dernière parole est déjà arrivée.
+      const cible = conclusion.current ?? zone.querySelector('[role="log"] article:last-child');
+      cible?.scrollIntoView?.({ block: 'start' });
+    } else {
+      zone.scrollTop = zone.scrollHeight;
+    }
+  }, [derniere?.seq, derniere?.type, enDirect, vue.fin]);
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-text [overflow-wrap:anywhere]" data-testid="debat">
       <Frise vue={vue} />
@@ -258,14 +270,14 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
               </p>
             ))}
             <Journal vue={vue} />
-            {children?.(vue)}
+            {children && <div ref={vue.synthese ? conclusion : undefined}>{children(vue)}</div>}
           </div>
         </div>
       </div>
       <footer className="shrink-0 space-y-1 border-t border-border pt-1">
-        <div className="flex flex-wrap items-center justify-between gap-1">
+        <div className={`flex items-center justify-between gap-1${compact ? '' : ' flex-wrap'}`}>
           <Cout vue={vue} />
-          {(!direct || vue.fin) && <ExportDebat id={vue.ouverture.debat_id} />}
+          <ExportDebat id={vue.ouverture.debat_id} compact={compact} />
           {vue.fin && nouvelleQuestion && <Button size="sm" onClick={nouvelleQuestion}>Nouvelle question</Button>}
         </div>
         {direct && !vue.fin && <Commandes direct={direct} />}

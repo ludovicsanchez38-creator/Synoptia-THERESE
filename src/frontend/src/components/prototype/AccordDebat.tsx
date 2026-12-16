@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react';
-import { formaterCout } from '../../lib/coutAffiche';
+import { formaterPlafondDebat } from '../../lib/coutAffiche';
 import { estModeleOllamaCloud } from '../../lib/ollamaCloud';
 import { ORDRE_DES_CONSEILLERS } from '../../lib/fournisseursDuBoard';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
@@ -63,7 +63,7 @@ export function AccordDebat({ demande, carte, confirmer, annuler, enCours = fals
             <strong>{carte.appels_max} appels au plus</strong>, secondes chances comprises.
             {local
               ? ' Un tour de table puis une relance en local, sans coût. Tout reste sur cette machine, sans recherche web ni repli Cloud.'
-              : ' Deux relances. Plafond de ' + formaterCout(carte.plafond_usd) + '.'}
+              : ' Deux relances. Plafond de ' + formaterPlafondDebat(carte.plafond_usd) + '.'}
           </p>
           {inconnu && (
             <p className="font-semibold text-warning">

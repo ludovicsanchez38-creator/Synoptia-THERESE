@@ -12,6 +12,19 @@ import {
   enregistrerPlafondsDebat, lirePlafondsDebat, type PlafondsDebat,
 } from '../../services/api/escalation';
 
+/** La même précision dans les deux modes, même quand la dépense est minime. */
+function depense(cumul: api.DailyUsage | api.MonthlyUsage) {
+  const montant = cumul.cost_eur;
+  if (cumul.tarif_inconnu_board && montant === 0) return 'tarif inconnu';
+  const connu = montant > 0 && montant < 0.0001 ? `< 0.0001 ${UNITE_COUT}` : formaterCout(montant, 4);
+  return cumul.tarif_inconnu_board ? `${connu} et tarif inconnu` : connu;
+}
+
+function plafondAffiche(montant: number) {
+  if (Number(montant.toFixed(2)) === montant) return formaterCout(montant);
+  return `${montant.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 17 })} ${UNITE_COUT}`;
+}
+
 export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } = {}) {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState<api.EscalationStatus | null>(null);
@@ -68,20 +81,20 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
           <Button variant="ghost" size="sm" onClick={() => void loadData()}>Réessayer</Button>
         </div>}
         {!loading && !error && mois && <>
-          <p>Coût estimé ce mois <strong className="ml-1 tabular-nums">{formaterCout(mois.cost_eur, 4)}</strong></p>
+          <p>Coût estimé ce mois <strong className="ml-1 tabular-nums">{depense(mois)}</strong></p>
           <details>
             <summary className="min-h-9 cursor-pointer py-2 text-accent-cyan-ink underline">Voir le détail de la consommation</summary>
             <dl className="space-y-1 text-text-muted">
               {jour && <div className="grid grid-cols-[1fr_auto] gap-3">
                 <dt>Aujourd’hui</dt>
                 <dd>
-                  {jour.total_tokens.toLocaleString('fr-FR')} jetons · {formaterCout(jour.cost_eur, 4)}
-                  {typeof jour.daily_budget_usd === 'number' && jour.daily_budget_usd > 0 && <> · plafond {formaterCout(jour.daily_budget_usd)}</>}
+                  {jour.total_tokens.toLocaleString('fr-FR')} jetons · {depense(jour)}
+                  {typeof jour.daily_budget_usd === 'number' && jour.daily_budget_usd > 0 && <> · plafond {plafondAffiche(jour.daily_budget_usd)}</>}
                 </dd>
               </div>}
               <div className="grid grid-cols-[1fr_auto] gap-3">
                 <dt>Ce mois</dt>
-                <dd>{mois.total_tokens.toLocaleString('fr-FR')} jetons · {formaterCout(mois.cost_eur, 4)}</dd>
+                <dd>{mois.total_tokens.toLocaleString('fr-FR')} jetons · {depense(mois)}</dd>
               </div>
             </dl>
           </details>
@@ -155,7 +168,7 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
             </div>
             <div className="p-3 bg-background/40 rounded-md border border-border/30">
               <p className="text-xl font-bold text-text">
-                {formaterCout(status.daily_usage.cost_eur)}
+                {depense(status.daily_usage)}
               </p>
               <p className="text-xs text-text-muted">Coût</p>
             </div>
@@ -192,7 +205,7 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
             </div>
             <div className="p-3 bg-background/40 rounded-md border border-border/30">
               <p className="text-xl font-bold text-text">
-                {formaterCout(status.monthly_usage.cost_eur)}
+                {depense(status.monthly_usage)}
               </p>
               <p className="text-xs text-text-muted">Coût total</p>
             </div>

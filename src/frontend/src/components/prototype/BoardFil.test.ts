@@ -64,3 +64,29 @@ describe('Fil du débat', () => {
     expect(vue.tarifInconnu).toBe(true);
   });
 });
+
+describe('Messages de Thérèse et coût de l’appel précédent', () => {
+  const cout = { type: 'cout', t, seq: 2, tour, agent: 'therese', cout_usd: 0.0001917, tarif_connu: true,
+    total_usd: 0.0001917, appels: 1, detail: { therese: { cout_usd: 0.0001917, tarif_connu: true } } } as const;
+  const animation = { type: 'animation', agent: 'therese', t, seq: 3, tour, texte: 'Le débat est arrêté.' } as const;
+  const fin = { type: 'fin', seq: 4, t, raison: 'arret' } as const;
+
+  it.each([
+    animation,
+    { ...animation, issu_appel: false, texte: 'Je clos la séance.' },
+  ])('laisse la dépense au total quand une réponse manque avant « $texte »', annonce => {
+    const vue = lireDebat([ouverture, cout, annonce, fin]);
+    expect(vue.repliques[0].cout).toBeUndefined();
+    expect(vue.cout).toBe(cout);
+    expect(vue.cout?.detail.therese.cout_usd).toBe(0.0001917);
+    expect(vue.fin).toBe('arret');
+  });
+
+  it.each([
+    { ...animation, texte: 'Voici la question.' },
+    { ...animation, issu_appel: true },
+  ])('garde le prix de la réponse « $texte » et respecte le signal du moteur', reponse => {
+    const vue = lireDebat([ouverture, cout, reponse, { ...animation, seq: 4 }, { ...fin, seq: 5 }]);
+    expect(vue.repliques.map(r => r.cout)).toEqual([cout, undefined]);
+  });
+});

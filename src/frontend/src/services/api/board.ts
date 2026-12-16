@@ -56,6 +56,8 @@ export interface CoutAvis {
   /** Montant en dollars. Une décision de 0.91 ne portait pas de drapeau. */
   cost_eur?: number | null;
   tarif_connu?: boolean | null;
+  /** La synthèse a tourné sur ce poste, même si les avis viennent du Cloud. */
+  local?: boolean | null;
 }
 
 export interface BoardDeliberationChunk extends CoutAvis {
@@ -248,11 +250,11 @@ export type CoutDebat = AuTour & MontantDebat & {
 export type EvenementDebat =
   | OuvertureDebat
   | CoutDebat
-  | (AuTour & { type: 'animation'; agent: 'therese'; texte: string })
+  | (AuTour & { type: 'animation'; agent: 'therese'; texte: string; issu_appel?: boolean })
   | (AuTour & { type: 'reflexion' })
   | (AuTour & { type: 'donne_parole' })
   | (AuTour & { type: 'main'; levee: boolean; raison: string })
-  | (AuTour & { type: 'parole'; texte: string; repond_a: string | null; duree_s: number; synthese?: BoardSynthesis })
+  | (AuTour & { type: 'parole'; texte: string; repond_a: string | null; duree_s: number; synthese?: BoardSynthesis; synthese_disponible?: boolean })
   | (EntreeDebat & { type: 'intervention'; agent: 'vous'; texte: string })
   | (AuTour & { type: 'erreur'; message: string; ecarte: boolean })
   | (EntreeDebat & { type: 'fin'; raison: FinDebat });
