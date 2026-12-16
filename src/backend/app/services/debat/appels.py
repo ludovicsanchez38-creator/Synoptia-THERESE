@@ -60,7 +60,7 @@ class Appels:
         self.montants: dict[str, list[float]] = defaultdict(list)
         self.maximum = int(table.ouverture["appels_max"])
         self.arret: str | None = None
-        self.annulation_differee = False
+        self.annulation_demandee = False
         self.detail: dict[str, dict[str, Any]] = {
             p["id"]: dict(
                 cout_usd=0.0 if p["tarif_connu"] else None,
@@ -76,11 +76,12 @@ class Appels:
         return self.fin - monotonic()
 
     def verifier(self) -> None:
-        if self.annulation_differee:
+        if self.annulation_demandee:
             raise asyncio.CancelledError
         if self.arret:
             raise Plafond(self.arret)
         if self.reste() <= 0:
+            self.fil.fermer_parole()
             raise Plafond("La durée du débat est atteinte.")
 
     def disponible(self, synthese: bool = False) -> bool:
@@ -166,6 +167,7 @@ class Appels:
         total = fsum(m for place in self.montants.values() for m in place)
         if token_tracker.plafond_atteint(total, self.table.limites.plafond_usd):
             self.arret = "Le plafond de dépense du débat est atteint."
+            self.fil.fermer_parole()
         await self.fil.ajouter(
             "cout",
             agent=agent,
@@ -218,8 +220,12 @@ class Appels:
                         )
                 except board.PlafondBoardAtteint as refus:
                     self.arret = str(refus)
+                    self.fil.fermer_parole()
                     raise Plafond(self.arret) from refus
-                except (Plafond, TourManque, consentements.AccordEnvoiRequis):
+                except consentements.AccordEnvoiRequis:
+                    self.fil.fermer_parole()
+                    raise
+                except (Plafond, TourManque):
                     raise
                 except Exception as erreur:
                     # Même un flux interrompu peut avoir consommé le dernier
@@ -266,6 +272,13 @@ class Appels:
                     # Le budget peut aussi avoir changé pendant la lecture de la fiche.
                     verifier_budget_cloud()
                 board.verifier_plafonds_board(modele, entree, message=self.table.demande.question)
+                # Le service Cloud peut avoir coupé le milieu du message unique,
+                # donc une condition du dirigeant ou le bloc des avis des autres.
+                if contexte.caracteres_retires:
+                    raise TourManque(
+                        "n’a pas reçu la demande. Le contexte et les échanges sont trop longs "
+                        "pour ce modèle"
+                    )
                 if not self.table.local:
                     consentements.exiger_accord("llm", "board-debat", debat_id=self.fil.id)
                 self.nombre += 1
@@ -278,6 +291,10 @@ class Appels:
                     enable_grounding=False,
                 ):
                     texte += morceau
+                # Un transport qui se ferme sans propager l’annulation
+                # peut avoir livré un fragment. Seul le coût est alors acquis.
+                if self.annulation_demandee:
+                    raise asyncio.CancelledError
                 termine = True
         finally:
             # Une réponse vide peut avoir épuisé tout son budget de sortie.
@@ -292,7 +309,7 @@ class Appels:
                     # contrôle, avant toute reprise ou tout nouvel envoi.
                     if not termine:
                         raise
-                    self.annulation_differee = True
+                    self.annulation_demandee = True
                 finally:
                     self.en_releve.discard(agent)
         return texte, normalize_finish_reason(motif.get("stop_reason", "")), mesure

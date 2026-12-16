@@ -114,6 +114,11 @@ class Fil:
         self.evenements = [ouverture]
         self._changement = asyncio.Condition()
         self._diffusion_interrompue = False
+        self._interventions_closes = False
+
+    def fermer_parole(self) -> None:
+        """Le fil continue de diffuser les derniers coûts et la raison de fin."""
+        self._interventions_closes = True
 
     @classmethod
     async def ouvrir(cls, identifiant: str, demande: BoardRequest, carte: dict[str, Any]) -> "Fil":
@@ -173,13 +178,9 @@ class Fil:
             async with self._changement:
                 if self.ferme:
                     raise ValueError("Le débat est clos.")
-                # Une intervention peut avoir attendu ce verrou pendant que
-                # Thérèse commençait la synthèse. Ne confirmer que les messages
-                # qui pourront encore figurer dans sa dernière requête.
-                if type_ == "intervention" and any(
-                    e["type"] == "reflexion" and e.get("tour") == "synthese"
-                    for e in self.evenements
-                ):
+                # Une intervention peut avoir attendu ce verrou pendant
+                # l’arrêt du débat ou le départ de la synthèse.
+                if type_ == "intervention" and self._interventions_closes:
                     raise ValueError("La prise de parole est terminée.")
                 ev = _evenement(len(self.evenements) + 1, type_, **champs)
                 async with get_session_context() as session:
@@ -191,6 +192,8 @@ class Fil:
                         ligne.web_sources = json.dumps(sources, ensure_ascii=False)
                     if usage_synthese is not None:
                         ligne.synthesis_usage = json.dumps(usage_synthese, ensure_ascii=False)
+                if type_ == "reflexion" and ev.get("tour") == "synthese":
+                    self.fermer_parole()
                 self.evenements.append(ev)
                 self._changement.notify_all()
 
@@ -332,6 +335,8 @@ def markdown(ligne: BoardDecisionDB) -> str:
             lignes.extend([f"### {etape} · {nom}", _brut(ev.get("texte") or ev.get("message", ""))])
             if "synthese" in ev and _synthese_disponible(ev):
                 synthese = ev["synthese"]
+                if synthese["recommendation"] != ev["texte"]:
+                    lignes.extend(["#### Recommandation", _brut(synthese["recommendation"])])
                 for titre, champ in (
                     ("Accords", "consensus_points"),
                     ("Désaccords", "divergence_points"),

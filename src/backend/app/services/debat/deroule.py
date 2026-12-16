@@ -298,7 +298,12 @@ class Debat:
             # Les originaux sont déjà dans le fil. Une citation raccourcie
             # ou remise en forme pourrait contredire le dirigeant.
             citation = "Vous intervenez. " + " / ".join(nouveaux)
-            if len(citation) > 1200 or regles.nettoyer(citation, 1200) != citation:
+            # Ne pas réinterpréter un « ** » du dirigeant comme du gras ou une puissance.
+            if (
+                len(citation) > 1200
+                or "**" in citation
+                or regles.nettoyer(citation, 1200) != citation
+            ):
                 objet = (
                     "ton intervention"
                     if len(nouveaux) == 1
@@ -394,9 +399,7 @@ class Debat:
         absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
         try:
             synthese = _lire_synthese(r.texte if r else "")
-            synthese.recommendation = regles.nettoyer(
-                synthese.recommendation, 1200 - len(absences)
-            )
+            synthese.recommendation = regles.nettoyer(synthese.recommendation, maximum=None)
             if not board.contenu_exploitable(synthese.recommendation) or synthese.confidence not in (
                 "low",
                 "medium",
@@ -411,11 +414,16 @@ class Debat:
         else:
             disponible = True
         synthese.recommendation += absences
+        # La limite vaut pour la réplique. Couper la décision, même en fin
+        # de phrase, pourrait effacer une condition ajoutée juste après.
+        texte = synthese.recommendation
+        if len(texte) > 1200:
+            texte = "Lis ma recommandation complète dans la synthèse ci-dessous."
         await self.fil.ajouter(
             "parole",
             agent="therese",
             tour=self.tour,
-            texte=synthese.recommendation,
+            texte=texte,
             synthese=synthese.model_dump(),
             synthese_disponible=disponible,
             duree_s=r.duree_s if r else 0,

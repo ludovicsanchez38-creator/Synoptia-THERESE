@@ -25,8 +25,12 @@ class EnCours:
 
     def arreter(self) -> None:
         if not self.arrete and self.production is not None and not self.production.done():
+            # Une erreur de fermeture du transport peut masquer CancelledError.
+            # Interdire tout nouvel envoi même dans ce cas, pour toute la table.
+            self.debat.appels.annulation_demandee = True
             self.production.cancel()
         self.arrete = True
+        self.debat.fil.fermer_parole()
 
     async def conduire(self) -> None:
         raison, etat = "erreur", EtatTache.FAILED
@@ -35,7 +39,12 @@ class EnCours:
             if self.arrete:
                 raise asyncio.CancelledError
             self.production = asyncio.create_task(self.debat.conduire())
-            await self.production
+            try:
+                await self.production
+            finally:
+                # Ne plus confirmer de message pendant l’annonce de fin
+                # ni pendant la clôture du journal des accords.
+                self.debat.fil.fermer_parole()
             raison, etat = "termine", EtatTache.DONE
         except asyncio.CancelledError:
             raison, etat = "arret", EtatTache.CANCELLED

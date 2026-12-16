@@ -1800,3 +1800,319 @@ def test_le_relais_ne_deforme_pas_les_interventions(client, banc, monkeypatch, d
     assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
     export = client.get(f"{URL}/{identifiant}/markdown").text
     assert export.count(debut) == 1 and relais["texte"] in export
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+def test_le_calcul_du_conseiller_reste_lisible_jusqua_la_decision(client, banc, demande):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    calcul = "10**3 + 5**2"
+    avis = f"Budget de {calcul}, soit 1 025 €."
+    recommandation = f"Prévoir {calcul} euros."
+
+    def chiffrer(r):
+        texte = consigne(r)
+        if "Étape du débat : avis" in texte and "Ta place est analyst." in texte:
+            return Reponse(avis)
+        if "Étape du débat : synthèse" in texte:
+            conclusion = dict(json.loads(SYNTHESE.texte), recommendation=recommandation)
+            return Reponse(json.dumps(conclusion))
+        return repondre(r)
+
+    double._repondre = chiffrer
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil
+    assert next(a["content"] for a in detail["opinions"] if a["role"] == "analyst") == avis
+    assert avis in double.appels[-1].messages[-1]["content"]
+    assert fil[-2]["texte"] == detail["synthesis"]["recommendation"] == recommandation
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert export.count(r"10\*\*3 + 5\*\*2") == 2
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+@pytest.mark.parametrize("absents", [True, False], ids=["avis-manques", "longue"])
+def test_la_synthese_conserve_la_condition_finale(client, banc, demande, absents):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    condition = (
+        "Mais si tu perds deux jours par mois, garde le tarif actuel pour les clients "
+        "qui te garantissent douze jours par mois."
+    )
+    bilan = "Le contrat reste à vérifier. " * (31 if absents else 39)
+    recommandation = bilan + "Passe à 1 100 €. " + condition
+    synthese = dict(
+        consensus_points=[],
+        divergence_points=[],
+        recommendation=recommandation,
+        confidence="medium",
+        next_steps=[],
+    )
+    sortie = json.dumps(synthese, ensure_ascii=False, separators=(",", ":"))
+    if absents:
+        assert len(sortie) <= 1200
+    else:
+        assert len(recommandation) > 1200
+
+    def conclure(r):
+        texte = consigne(r)
+        if "Étape du débat : synthèse" in texte:
+            return Reponse(sortie)
+        if absents and any(f"Ta place est {role}." in texte for role in ROLES[1:]):
+            return VIDE_STOP
+        return repondre(r)
+
+    double._repondre = conclure
+    demande = dict(demande, question="Passer de 950 à 1 100 € par jour ?")
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    parole = fil[-2]
+    assert parole["synthese_disponible"] and len(parole["texte"]) <= 1200
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil and detail["synthesis"] == parole["synthese"]
+    decision = detail["synthesis"]["recommendation"]
+    assert decision.startswith(recommandation)
+    if absents:
+        assert "Le Stratège (Tour de table)" in decision
+    else:
+        assert decision == recommandation
+    assert client.get("/api/board/decisions").json()[0]["recommendation"] == decision
+    assert "Passe à 1 100 €." not in parole["texte"]
+    assert "recommandation complète" in parole["texte"]
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert parole["texte"] in export and export.count(decision) == 1
+
+
+@pytest.mark.parametrize("fournisseur", ["grok", "openai"], ids=["conseiller", "animatrice"])
+def test_un_fil_trop_long_ne_part_pas_ampute_en_cloud(client, banc, monkeypatch, fournisseur):
+    from app.services.debat.fil import Fil
+
+    from tests.doubles_board import Reponse
+
+    double, _, compteur = banc
+    service = llm.get_llm_service_for_provider
+    ajouter = Fil.ajouter
+    condition = "Je refuse si la baisse dépasse 400 €. Vérifier aussi 10**3."
+
+    def place_limitee(nom, **options):
+        modele = service(nom, **options)
+        if nom == fournisseur:
+            # L’ouverture et les premiers avis tiennent, puis le fil dépasse la place restante.
+            modele.config.context_window = modele.config.max_tokens + 1100
+        return modele
+
+    async def intervenir(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if type_ == "animation" and ev["tour"] == "relance-1" and "Qui veut" in ev["texte"]:
+            await ajouter(self, "intervention", agent="vous", texte=condition)
+        return ev
+
+    avis = Reponse("Vérifier le bail du local. " * 43)
+    double._repondre = lambda r: avis if "Étape du débat : avis" in consigne(r) else repondre(r)
+    relever = Mock(wraps=compteur.record_usage)
+    monkeypatch.setattr(compteur, "record_usage", relever)
+    monkeypatch.setattr(llm, "get_llm_service_for_provider", place_limitee)
+    monkeypatch.setattr(Fil, "ajouter", intervenir)
+    identifiant, _ = lancer(client)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine"
+    assert sum(e.get("tour") == "table" and e["type"] == "parole" for e in fil) == 5
+    assert len(double.appels) == relever.call_count == sum(e["type"] == "cout" for e in fil)
+    for appel in double.appels[6:]:
+        donnees = appel.messages[-1]["content"]
+        assert condition in donnees
+        lignes = json.loads(donnees.split("<<<FIL\n")[1].split("\nFIL>>>")[0])
+        assert ["vous", condition] in lignes
+    erreurs = [e for e in fil if e["type"] == "erreur"]
+    assert erreurs and all("contexte" in e["message"] for e in erreurs)
+    if fournisseur == "grok":
+        assert [(e["agent"], e["tour"], e["ecarte"]) for e in erreurs] == [
+            ("devil", "relance-1", False),
+            ("devil", "relance-2", True),
+        ]
+        assert fil[-2]["synthese_disponible"] and "Avis manqués" in fil[-2]["texte"]
+    else:
+        assert all(e["agent"] == "therese" for e in erreurs)
+        assert not fil[-2]["synthese_disponible"]
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert erreurs[0]["message"] in export and "Je refuse si la baisse dépasse 400 €." in export
+
+
+@pytest.mark.parametrize("raison", ["plafond", "erreur"])
+def test_intervention_apres_annonce_de_cloture(client, banc, monkeypatch, raison):
+    import asyncio
+    import threading
+
+    from app.services.debat.deroule import Debat
+
+    double, web, compteur = banc
+    ouverture, suite = threading.Event(), threading.Event()
+    annonce, fin = threading.Event(), threading.Event()
+    recherche = Debat._recherche
+    clore = consentements.clore_accord_debat
+
+    async def attendre_intervention(self):
+        ouverture.set()
+        await asyncio.to_thread(suite.wait, 5)
+        await recherche(self)
+
+    def attendre_fin(identifiant):
+        # La phrase de clôture est déjà visible, le journal est encore occupé.
+        annonce.set()
+        fin.wait(5)
+        return clore(identifiant)
+
+    monkeypatch.setattr(Debat, "_recherche", attendre_intervention)
+    monkeypatch.setattr(consentements, "clore_accord_debat", attendre_fin)
+    identifiant, _ = lancer(client)
+    url = f"{URL}/{identifiant}"
+    tardif = "Je retire mon accord pour le samedi."
+    try:
+        assert ouverture.wait(5)
+        avant = client.post(url + "/interventions", json={"texte": "Vérifie le bail."})
+        assert avant.status_code == 200
+        if raison == "plafond":
+            compteur.set_limits(token_tracker.TokenLimits(daily_budget_usd=0.01))
+            compteur.record_usage("fil", "mistral-large-latest", "mistral", 5_000, 0)
+        else:
+            retrait = client.post(
+                "/api/consents",
+                json=dict(purpose="llm", provider="board-debat", granted=False, text_version="3"),
+            )
+            assert retrait.status_code == 200 and not retrait.json()["grants"]
+        suite.set()
+        assert annonce.wait(5)
+        refus = client.post(url + "/interventions", json={"texte": tardif})
+    finally:
+        suite.set()
+        fin.set()
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == raison and len(double.appels) == 1
+    web.assert_not_awaited()
+    assert refus.status_code == 409
+    assert "prise de parole est terminée" in refus.json()["message"]
+    assert [e for e in fil if e["type"] == "intervention"] == [avant.json()]
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    export = client.get(url + "/markdown").text
+    assert avant.json()["texte"] in export and tardif not in export
+
+
+def test_intervention_pendant_le_dernier_releve_du_plafond(client, banc, monkeypatch):
+    import asyncio
+    import threading
+    from dataclasses import replace
+
+    from app.services.debat.fil import Fil
+
+    double, web, _ = banc
+    limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": 0.01})
+    monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    double._repondre = lambda r: replace(repondre(r), entree=1000, sortie=800)
+    releve, suite = threading.Event(), threading.Event()
+    ajouter = Fil.ajouter
+
+    async def attendre_releve(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if type_ == "cout":
+            releve.set()
+            await asyncio.to_thread(suite.wait, 5)
+        return ev
+
+    monkeypatch.setattr(Fil, "ajouter", attendre_releve)
+    identifiant, _ = lancer(client)
+    try:
+        assert releve.wait(5)
+        refus = client.post(f"{URL}/{identifiant}/interventions", json={"texte": "Et le bail ?"})
+    finally:
+        suite.set()
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "plafond" and len(double.appels) == 1
+    assert [e["total_usd"] for e in fil if e["type"] == "cout"] == [0.01]
+    web.assert_not_awaited()
+    assert refus.status_code == 409
+    assert not any(e["type"] == "intervention" for e in fil)
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+@pytest.mark.parametrize("etape", ["ouverture", "réponse", "synthèse"])
+def test_arret_meme_si_la_fermeture_du_flux_echoue(client, banc, monkeypatch, demande, etape):
+    import asyncio
+    import threading
+
+    import httpx
+
+    from tests.doubles_board import SILENCE
+
+    double, web, _ = banc
+    attente = threading.Event()
+    envoyer = httpx.AsyncClient.send
+
+    def reponse(requete):
+        if not attente.is_set() and f"Étape du débat : {etape}." in consigne(requete):
+            attente.set()
+            return SILENCE
+        return repondre(requete)
+
+    async def fermer_en_erreur(self, *args, **options):
+        try:
+            return await envoyer(self, *args, **options)
+        except asyncio.CancelledError as exc:
+            # La fermeture du transport échoue pendant l’annulation de la lecture.
+            raise httpx.CloseError("Échec de fermeture du flux") from exc
+
+    double._repondre = reponse
+    monkeypatch.setattr(httpx.AsyncClient, "send", fermer_en_erreur)
+    identifiant, _ = lancer(client, demande)
+    url = f"{URL}/{identifiant}"
+    assert attente.wait(5)
+    nombre = len(double.appels)
+    assert client.post(url + "/arret").status_code == 200
+    fil = flux(client, identifiant)
+    assert len(double.appels) == nombre
+    assert sum(e["type"] == "cout" for e in fil) == nombre
+    assert fil[-1]["raison"] == "arret"
+    assert fil[-2]["texte"] == "Le débat est arrêté."
+    assert not any(e["type"] == "erreur" or "synthese" in e for e in fil)
+    if etape == "ouverture":
+        web.assert_not_awaited()
+    assert client.get("/api/board/decisions/" + identifiant).json()["fil"] == fil
+    assert client.get(url + "/markdown").text.endswith("## Débat arrêté\n")
+
+
+@pytest.mark.parametrize("demande", [DEMANDE, LOCAL], ids=["cloud", "local"])
+def test_arret_quand_le_flux_se_termine_sur_un_fragment(client, banc, monkeypatch, demande):
+    import asyncio
+    import threading
+
+    double, web, _ = banc
+    attente = threading.Event()
+    lire = llm.LLMService.stream_response
+
+    async def interrompre(self, contexte, **options):
+        async for morceau in lire(self, contexte, **options):
+            yield morceau
+            if not attente.is_set():
+                attente.set()
+                try:
+                    await asyncio.wait_for(asyncio.Future(), 5)
+                except asyncio.CancelledError:
+                    # Le transport termine l’itération sans propager l’annulation.
+                    return
+
+    monkeypatch.setattr(llm.LLMService, "stream_response", interrompre)
+    identifiant, _ = lancer(client, demande)
+    url = f"{URL}/{identifiant}"
+    assert attente.wait(5)
+    assert client.post(url + "/arret").status_code == 200
+    fil = flux(client, identifiant)
+    assert len(double.appels) == sum(e["type"] == "cout" for e in fil) == 1
+    assert [e["texte"] for e in fil if "texte" in e] == ["Le débat est arrêté."]
+    assert fil[-1]["raison"] == "arret"
+    assert AVIS.texte not in client.get(url + "/markdown").text
+    web.assert_not_awaited()
