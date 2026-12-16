@@ -2935,6 +2935,8 @@ async def send_message(
 
     # B-482 : le budget voit le prompt préparé. Le plafond de taille, lui,
     # ne vise que le dernier message.
+    if config_tour.provider.value == "chatgpt" and dossier is None:
+        context.conversation_chatgpt = True
     verdict_plafonds = _controle_du_prompt(llm_service, context)
     if not verdict_plafonds["allowed"]:
         return ChatResponse(
@@ -3827,6 +3829,13 @@ async def _do_stream_response(
 
     llm_service = get_llm_service()
     config_tour = dossier.config if dossier else llm_service.config
+    if config_tour.provider.value == "chatgpt":
+        if skill_id or dossier:
+            from app.services.chatgpt import OUTILS
+
+            yield f"data: {json.dumps({'type': 'error', 'content': OUTILS}, ensure_ascii=False)}\n\n"
+            return
+        disable_tools = True
     attente = attente or _AttenteReponse()
     attente.fournisseur = config_tour.provider.value
     attente.modele = config_tour.model
@@ -4377,6 +4386,8 @@ async def _do_stream_response(
 
     # B-482 / B-486 : les plafonds s'appliquent AVANT l'appel au modèle.
     # La taille du message et le coût du prompt préparé sont deux mesures.
+    if config_tour.provider.value == "chatgpt" and dossier is None:
+        context.conversation_chatgpt = True
     verdict_plafonds = _controle_du_prompt(llm_service, context)
     if not verdict_plafonds["allowed"]:
         yield f"data: {json.dumps({'type': 'error', 'content': 'Désolée : ' + ' '.join(verdict_plafonds['errors'])}, ensure_ascii=False)}\n\n"
@@ -5124,7 +5135,7 @@ async def _do_stream_response(
     # L'extraction continue en arrière-plan sans bloquer le stream SSE
     # NOTE: On ne passe PAS la session FastAPI car elle sera fermée après la requête.
     # La background task crée sa propre session via get_session_context().
-    if dossier is None:
+    if dossier is None and config_tour.provider.value != "chatgpt":
         asyncio.create_task(
             _extract_entities_background(
                 user_message=user_message,

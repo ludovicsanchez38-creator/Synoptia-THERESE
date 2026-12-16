@@ -140,7 +140,7 @@ async def _identite(http: httpx.AsyncClient, jeton: str, client_id: str, nonce: 
         raise ErreurChatGPT(IDENTITE) from None
 
 
-def _code(reponse: httpx.Response) -> str:
+def code_erreur(reponse: httpx.Response) -> str:
     try:
         motif = reponse.json().get("error")
         return str(motif.get("code")) if isinstance(motif, dict) else str(motif)
@@ -217,7 +217,7 @@ async def acces(compte: str, modele: str) -> str:
                         "resource": RESSOURCE, "refresh_token": fiche["refresh_token"],
                     })
                 if reponse.status_code != 200:
-                    code = _code(reponse)
+                    code = code_erreur(reponse)
                     if code in {"invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
                                 "refresh_token_invalidated", "refresh_token_reused"}:
                         _deconnecter(fiche)
@@ -305,7 +305,7 @@ class Tentative:
                 "client_id": identifiant, "redirect_uri": self.retour, "resource": RESSOURCE,
             })
             if reponse.status_code != 200:
-                raise erreur(_code(reponse), reponse.status_code)
+                raise erreur(code_erreur(reponse), reponse.status_code)
             jetons = reponse.json()
             identite = await _identite(http, jetons["id_token"], identifiant, self.nonce)
             async with _VERROU:
@@ -331,7 +331,7 @@ class Tentative:
                         "Authorization": "Bearer " + session["access_token"],
                     })
                     if catalogue.status_code != 200:
-                        raise erreur(_code(catalogue), catalogue.status_code)
+                        raise erreur(code_erreur(catalogue), catalogue.status_code)
                     modeles = [{"id": m["slug"], "nom": m["display_name"]}
                                for m in catalogue.json()["models"] if m.get("visibility") == "list"]
                     if not modeles:
@@ -390,3 +390,10 @@ def resultat(identifiant: str, annuler: bool = False) -> dict[str, Any]:
     if tentative.resultat["etat"] != "attente":
         _tentatives.pop(identifiant, None)
     return tentative.resultat
+
+
+def modeles_disponibles(compte: str | None) -> list[str]:
+    for fiche in comptes():
+        if fiche["id"] == compte and fiche["connecte"] and fiche["autorise"]:
+            return [modele["id"] for modele in fiche["modeles"]]
+    return []

@@ -1585,6 +1585,20 @@ async def get_llm_config(session: AsyncSession = Depends(get_session)):
     service = get_llm_service()
     config = service.config
 
+    if config.provider.value == "chatgpt":
+        from ..services import chatgpt
+        from ..services.memory_card_context import destination_cloud, libelle_destination
+
+        try:
+            modeles = chatgpt.modeles_disponibles(config.compte_chatgpt)
+        except chatgpt.ErreurChatGPT:
+            modeles = []
+        return LLMConfigResponse(
+            provider="chatgpt", model=config.model, compte_chatgpt=config.compte_chatgpt,
+            consent_provider=destination_cloud(config), consent_label=libelle_destination(config),
+            available_models=modeles, available=config.model in modeles,
+        )
+
     # Get available models for the provider (source unique partagee avec POST)
     available_models = await _available_models_for(config.provider.value)
     config_available = (
@@ -1654,6 +1668,33 @@ async def set_llm_config(
     """
     import app.services.llm as llm_module
     from app.services.llm import LLMConfig, LLMProvider, LLMService
+
+    if request.provider == "chatgpt":
+        from ..services import chatgpt
+        from ..services.providers.base import Abonnement
+
+        compte = request.compte_chatgpt
+        courant = llm_module._llm_service
+        if compte is None and courant and courant.config.provider == Abonnement.CHATGPT:
+            compte = courant.config.compte_chatgpt
+        if not compte or request.base_url is not None:
+            raise HTTPException(400, "Sélectionne un compte ChatGPT connecté, sans adresse personnalisée.")
+        try:
+            if request.model not in chatgpt.modeles_disponibles(compte):
+                raise HTTPException(400, "Choisis un modèle disponible pour ce compte ChatGPT.")
+        except chatgpt.ErreurChatGPT as exc:
+            raise HTTPException(409, str(exc)) from None
+        choix = LLMConfig(provider=Abonnement.CHATGPT, model=request.model, compte_chatgpt=compte)
+        for cle, valeur in (("llm_provider", "chatgpt"), ("llm_model", request.model), ("llm_compte_chatgpt", compte)):
+            ancienne = (await session.execute(select(Preference).where(Preference.key == cle))).scalar_one_or_none()
+            if ancienne:
+                ancienne.value = valeur
+                ancienne.updated_at = datetime.now(UTC)
+            else:
+                session.add(Preference(key=cle, value=valeur, category="llm"))
+        await session.commit()
+        llm_module._llm_service = LLMService(choix)
+        return await get_llm_config(session)
 
     # Validate provider
     try:
@@ -2046,7 +2087,7 @@ async def clear_llm_config(session: AsyncSession = Depends(get_session)) -> dict
     from app.services import llm as llm_module
 
     resultat = await session.execute(
-        select(Preference).where(Preference.key.in_(["llm_provider", "llm_model", "llm_effort"]))
+        select(Preference).where(Preference.key.in_(["llm_provider", "llm_model", "llm_effort", "llm_compte_chatgpt"]))
     )
     for pref in resultat.scalars().all():
         await session.delete(pref)

@@ -122,6 +122,22 @@ class Autorisation:
             self.validations.append(h.headers.get("Authorization") == "Bearer " + self.acces)
             return envoyer({"models": [dict(visibility="hide", slug="cache", display_name="Autre"),
                                        dict(visibility="list", slug=self.modele, display_name="Sol")]})
+        if chemin == "/v1/responses":
+            self.validations.append(h.headers.get("Authorization") == "Bearer " + self.acces)
+            self.corps.append(json.loads(h.rfile.read(int(h.headers["Content-Length"]))))
+            if self.scenario.startswith("subscription_"):
+                return envoyer({"error": {"code": self.scenario, "message": self.acces}}, 403)
+            h.send_response(200)
+            h.send_header("Content-Type", "text/event-stream")
+            h.end_headers()
+            evenements = [{"type": "response.output_text.delta", "delta": "La lune est ronde."}]
+            if self.scenario != "coupe":
+                evenements.append({"type": "response.completed", "response": {
+                    "status": "completed", "usage": {"input_tokens": 64, "output_tokens": 6},
+                }})
+            for evenement in evenements:
+                h.wfile.write(("data: " + json.dumps(evenement) + "\n\n").encode())
+            return
         return envoyer({}, 404)
 
 
@@ -262,6 +278,136 @@ def test_session_renouvelee_puis_revoquee(client, autorisation):
     assert not client.get(RACINE).json()["comptes"][0]["connecte"]
 
 
+
+@pytest.fixture
+def choix(client, autorisation, monkeypatch):
+    from app.services import llm, token_tracker
+
+    monkeypatch.setattr(llm, "_llm_service", None)
+    monkeypatch.setattr(token_tracker.TokenTracker, "_instance", None)
+    monkeypatch.setattr(token_tracker.TokenTracker, "_charger_depuis_le_disque", lambda self: True)
+    monkeypatch.setattr(token_tracker.TokenTracker, "_sauver_sur_le_disque", lambda self: None)
+    monkeypatch.setattr(token_tracker, "_token_tracker", token_tracker.TokenTracker())
+    return dict(provider="chatgpt", model=autorisation.modele, compte_chatgpt=_connexion(client)["compte"])
+
+
+def _activer(client, choix):
+    from app.services.consentements import TEXT_VERSION, enregistrer_accord
+
+    reponse = client.post("/api/config/llm", json=choix)
+    assert reponse.status_code == 200
+    config = reponse.json()
+    assert config["available"] and config["available_models"] == [choix["model"]]
+    assert config["consent_provider"] == "chatgpt-" + choix["compte_chatgpt"]
+    enregistrer_accord("llm", config["consent_provider"], True, TEXT_VERSION, [])
+    return config
+
+
+def _envoyer(client, flux):
+    reponse = client.post("/api/chat/send", json={
+        "message": "Quelle est la forme de la lune ?", "include_memory": False, "stream": flux,
+    })
+    assert reponse.status_code == 200
+    if flux:
+        return [json.loads(ligne[6:]) for ligne in reponse.text.splitlines() if ligne.startswith("data: {")]
+    return [reponse.json()]
+
+
+@pytest.mark.parametrize("flux", [True, False])
+def test_conversation_responses_puis_deconnexion(client, autorisation, choix, flux, caplog):
+    from app.models.database import get_sync_connection
+    from app.services import llm
+
+    config = _activer(client, choix)
+    llm._llm_service = None
+    assert client.get("/api/config/llm").json() == config
+    assert llm.get_llm_service().config.api_key is None
+    messages = _envoyer(client, flux)
+    assert len(autorisation.corps) == 1
+    demande, = autorisation.corps
+    assert demande["model"] == autorisation.modele and demande["store"] is False and demande["stream"] is True
+    assert set(demande) == {"model", "input", "instructions", "store", "stream"}
+    assert demande["input"][-1]["role"] == "user" and "lune" in str(demande["input"])
+    assert "La lune est ronde." in str(messages)
+    assert all(autorisation.validations)
+    if flux:
+        assert messages[-1]["usage"] == {
+            "input_tokens": 64, "output_tokens": 6, "provider": "chatgpt", "model": autorisation.modele,
+        }
+    with get_sync_connection() as connexion:
+        tables = connexion.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'").scalars().all()
+        contenu = " ".join(str(tuple(ligne)) for table in tables
+                           for ligne in connexion.exec_driver_sql('SELECT * FROM "' + table.replace('"', '""') + '"'))
+    traces = contenu + caplog.text + str(messages) + str(demande) + str(config)
+    assert not any(val in traces for val in (autorisation.id_token, autorisation.acces, autorisation.renouvellement))
+    client.post(RACINE + "/deconnexion", json={"compte": choix["compte_chatgpt"]})
+    assert not client.get("/api/config/llm").json()["available"]
+    assert "Reconnecte" in str(_envoyer(client, flux))
+    assert len(autorisation.corps) == 1
+
+
+@pytest.mark.parametrize(("motif", "message"), [
+    ("subscription_sharing_user_not_eligible", "espace de travail"),
+    ("subscription_sharing_usage_limit_exceeded", "limite"),
+    ("subscription_sharing_unsupported_capability", "indisponibles"),
+    ("coupe", "interrompue"),
+])
+def test_erreur_sans_bascule_ni_reprise(client, choix, autorisation, caplog, motif, message):
+    _activer(client, choix)
+    autorisation.scenario = motif
+    evenements = _envoyer(client, True)
+    fuite = autorisation.acces in str(evenements) + caplog.text
+    assert not fuite
+    assert message in str(evenements) and len(autorisation.corps) == 1
+
+
+def test_destinataire_explicite_et_modele_du_compte(client, choix, autorisation):
+    from app.services.consentements import TEXT_VERSION, enregistrer_accord
+
+    for modification in ({"base_url": "https://example.invalid"}, {"model": "cache"}, {"compte_chatgpt": "inconnu"}):
+        assert client.post("/api/config/llm", json=choix | modification).status_code == 400
+    assert client.post("/api/config/llm", json=choix).status_code == 200
+    for destinataire in ("openai", "chatgpt", "chatgpt-autre", "board"):
+        enregistrer_accord("llm", destinataire, True, TEXT_VERSION, [])
+    _envoyer(client, False)
+    assert not autorisation.corps
+
+
+def test_aucune_execution_de_competence_par_abonnement(client, choix, autorisation):
+    _activer(client, choix)
+    reponse = client.post("/api/chat/send", json={
+        "message": "Quels sont les mois de printemps ?", "include_memory": False,
+        "stream": True, "skill_id": "competence-essai-inexistante",
+    })
+    assert reponse.status_code == 200 and not autorisation.corps
+    assert "conversation" in reponse.text
+
+
+def test_abonnement_reserve_au_chat_meme_avec_accord_board(client, choix, autorisation):
+    import asyncio
+
+    from app.services.consentements import TEXT_VERSION, enregistrer_accord
+    from app.services.context import ContextWindow
+    from app.services.error_handler import ErreurPourEcran
+    from app.services.llm import get_llm_service
+    from app.services.providers.base import Message
+
+    _activer(client, choix)
+    enregistrer_accord("llm", "board", True, TEXT_VERSION, [])
+    service = get_llm_service()
+
+    async def appel(contexte):
+        return [ev async for ev in service.stream_response_with_tools(contexte, None)]
+
+    for board in (False, True):
+        contexte = ContextWindow(messages=[Message(role="user", content="Question de fond", contient_documents=False)])
+        contexte.accord_board = board
+        contexte.conversation_chatgpt = board
+        with pytest.raises(ErreurPourEcran, match="réservé"):
+            asyncio.run(appel(contexte))
+    assert not autorisation.corps
+
+
 @pytest.mark.parametrize("modele", ["gpt-4o", "gpt-6.2-sol", "modele-sans-prix"])
 def test_forfait_compte_les_jetons_sans_tarif_api(modele, monkeypatch, caplog):
     import logging
@@ -269,7 +415,7 @@ def test_forfait_compte_les_jetons_sans_tarif_api(modele, monkeypatch, caplog):
     from app.services.token_tracker import TokenTracker
 
     monkeypatch.setattr(TokenTracker, "_instance", None)
-    monkeypatch.setattr(TokenTracker, "_charger_depuis_le_disque", lambda self: None)
+    monkeypatch.setattr(TokenTracker, "_charger_depuis_le_disque", lambda self: True)
     compteur = TokenTracker()
     monkeypatch.setattr(compteur, "_sauver_sur_le_disque", lambda: None)
     monkeypatch.setattr(compteur, "_charger_limites_si_besoin", lambda: None)

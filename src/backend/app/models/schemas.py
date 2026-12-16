@@ -927,6 +927,7 @@ class LLMConfigUpdate(BaseModel):
     provider: Literal[
         "anthropic",
         "openai",
+        "chatgpt",
         "gemini",
         "mistral",
         "grok",
@@ -945,6 +946,7 @@ class LLMConfigUpdate(BaseModel):
         "ollama",
     ]
     model: str
+    compte_chatgpt: str | None = None
     # Dette 0.43.4 : l'adresse Qwen contient l'identifiant d'espace de travail
     # du compte - sans ce champ, le fournisseur ne marchait pour personne.
     # None = conserver l'adresse deja enregistree ; "" = l'effacer.
@@ -962,6 +964,7 @@ class LLMConfigResponse(BaseModel):
 
     provider: str
     model: str
+    compte_chatgpt: str | None = None
     available_models: list[str] = []
     available: bool = False
     effort: str | None = None  # Effort de raisonnement courant (None = Auto)
