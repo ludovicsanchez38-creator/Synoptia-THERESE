@@ -213,3 +213,32 @@ async def test_dix_centimes_deja_payes_bloquent_aussi_le_hors_grille(client, pre
     assert fil[-1]["type"] == "error"
     assert motif in fil[-1]["content"] and CHEMIN_DES_LIMITES in fil[-1]["content"]
     assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+async def test_plafonds_illisibles_pas_de_depart_avec_les_defauts(client, preparer, monkeypatch, champ):
+    """Le profil est ouvert, mais son budget ne peut pas être relu au premier geste."""
+    from sqlalchemy.exc import OperationalError
+
+    double = await preparer(AVIS, SYNTHESE)
+    limites = TokenLimits(**{champ: 0.01})
+    assert (await client.post("/api/escalation/limits", json=limites.to_dict())).status_code == 200
+    compteur = object.__new__(TokenTracker)
+    compteur._initialized = False
+    compteur.__init__()
+    compteur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+    monkeypatch.setattr(token_tracker, "_token_tracker", compteur)
+    with monkeypatch.context() as panne:
+        verrou = OperationalError("lecture", {}, RuntimeError("base occupée"))
+        panne.setattr("app.models.database.get_sync_connection", Mock(side_effect=verrou))
+        fil = await _lancer(client)
+    assert not double.journal
+    assert not board.BoardService._search_web_for_context.called
+    assert fil[-1]["type"] == "error" and CHEMIN_DES_LIMITES in fil[-1]["content"]
+    assert "base occupée" not in fil[-1]["content"]
+    # À la demande suivante, le plafond choisi doit reprendre la main.
+    suite = await _lancer(client)
+    assert not double.journal
+    assert suite[-1]["type"] == "error" and CHEMIN_DES_LIMITES in suite[-1]["content"]
+    assert compteur.get_limits() == limites
+    assert (await client.get("/api/board/decisions")).json() == []

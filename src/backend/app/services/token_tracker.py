@@ -834,6 +834,20 @@ class TokenTracker:
             "errors": [],
         }
 
+        # Sans profil ouvert, le compteur autonome utilise ses propres
+        # limites. Sur un profil ouvert, une erreur de lecture ne vaut pas
+        # accord pour utiliser les budgets par défaut. Réessayer au prochain geste.
+        if board and not local and not self._limites_chargees:
+            from app.models import database
+
+            if database.sync_engine is not None:
+                result["allowed"] = False
+                result["errors"].append(
+                    "Impossible de vérifier les plafonds du jour et du mois. "
+                    f"Réessaie ou vérifie tes réglages dans {CHEMIN_DES_LIMITES}."
+                )
+                return result
+
         if model and not local and not self.tarif_connu(model):
             result["warnings"].append(
                 f"Modèle hors grille tarifaire ({model}) : son coût n'est pas compté "
