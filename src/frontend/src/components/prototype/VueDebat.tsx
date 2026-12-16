@@ -252,7 +252,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
             {contexte && <p className="whitespace-pre-wrap text-sm text-text-muted">{contexte}</p>}
             {vue.incidents.map(e => (
               <p key={e.seq} className="mb-1 text-sm text-warning">
-                {etapesDebat[e.tour]} · {nom(vue, e.agent)} · {e.message}
+                {etapesDebat[e.tour]} · {e.message.startsWith(nom(vue, e.agent)) ? e.message : nom(vue, e.agent) + ' · ' + e.message}
               </p>
             ))}
             <Journal vue={vue} />

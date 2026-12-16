@@ -75,3 +75,13 @@ it('affiche le texte brut et évite le coût Cloud et la seconde relance en loca
   expect(screen.getByText('local, sans coût', { selector: 'footer *' })).toBeVisible();
   expect(screen.queryByText(/tarif inconnu|\$/)).toBeNull();
 });
+
+it('situe l’incident dans son tour et ne répète pas le nom du conseiller', () => {
+  const { rerender } = render(<VueDebat fil={fil.slice(0, 62)} />);
+  const alerte = screen.getByText(/Le Stratège passe son tour/);
+  expect(alerte.textContent).toBe('Relance 2 · Le Stratège passe son tour. Son service ne répond pas.');
+  const dernier = fil[61];
+  if (dernier.type !== 'erreur') throw new Error('Incident manquant');
+  rerender(<VueDebat fil={[...fil.slice(0, 61), { ...dernier, message: 'Service indisponible.' }]} />);
+  expect(screen.getByText(/Service indisponible/).textContent).toBe('Relance 2 · Le Stratège · Service indisponible.');
+});
