@@ -61,6 +61,10 @@ export interface BoardRunState {
   error: string | null;
 }
 
+type SourceDebat =
+  | { demande: BoardRequest; carte: PreparationDebat }
+  | { reprise: BoardDecisionResponse; mode: BoardMode };
+
 const idleRun: BoardRunState = {
   status: 'idle', question: '', context: '', mode: 'cloud', phase: '',
   isSearchingWeb: false, webSearchMessage: null, advisors: {}, synthesis: null, decisionId: null, error: null,
@@ -81,7 +85,7 @@ export function usePrototypeBoardData(enabled = true) {
   const processingTaskId = useRef<string | null>(null);
   const running = useRef(false);
 
-  const refresh = useCallback(async () => {
+  const chargerHistorique = useCallback(async () => {
     const activeRequest = ++historyRequestId.current;
     setResource({ status: 'loading', data: null, error: null });
     try {
@@ -91,6 +95,7 @@ export function usePrototypeBoardData(enabled = true) {
       ]);
       if (activeRequest !== historyRequestId.current) return;
       setResource({ status: 'ready', data: { decisions, advisors }, error: null });
+      return decisions.find(d => d.debat && d.raison === null);
     } catch {
       if (activeRequest !== historyRequestId.current) return;
       setResource({
@@ -121,7 +126,7 @@ export function usePrototypeBoardData(enabled = true) {
     if (selectedDecisionId.current) await openDecision(selectedDecisionId.current);
   }, [openDecision]);
 
-  const demarrerDebat = useCallback(async (demande: BoardRequest, carte: PreparationDebat) => {
+  const suivreDebat = useCallback(async (source: SourceDebat) => {
     running.current = true;
     const controller = new AbortController();
     abortController.current = controller;
@@ -134,17 +139,22 @@ export function usePrototypeBoardData(enabled = true) {
       }
     }
 
+    const reprise = 'reprise' in source;
     let id: string;
     try {
-      id = (await lancerDebat(demande, carte)).debat_id;
+      id = reprise
+        ? source.reprise.id
+        : (await lancerDebat(source.demande, source.carte)).debat_id;
     } catch (e) {
       liberer();
       throw e; // Le formulaire reste monté avec la question et les choix.
     }
     if (signal.aborted) return;
 
-    if (carte.mode === 'cloud') {
-      signalerAccordDebat(id);
+    const { question, context } = reprise ? source.reprise : source.demande;
+    const mode = reprise ? source.mode : source.carte.mode;
+    if (mode === 'cloud') {
+      signalerAccordDebat(id, reprise ? source.reprise.created_at : undefined);
       signal.addEventListener('abort', () => retirerAccordDebat(id), { once: true });
     }
     let recevoir: (e: EvenementDebat) => void;
@@ -153,8 +163,9 @@ export function usePrototypeBoardData(enabled = true) {
       arreter: async () => { await arreterDebat(id); },
     };
     setRun({
-      ...idleRun, question: demande.question, context: demande.context ?? '', mode: carte.mode,
-      status: 'running', phase: 'Ouverture du débat', decisionId: id, debat: { ...commandes, fil: [] },
+      ...idleRun, question, context: context ?? '', mode,
+      status: 'running', phase: reprise ? 'Reprise du débat' : 'Ouverture du débat',
+      decisionId: id, debat: { ...commandes, fil: [] },
     });
 
     // Masquer le volet ne démonte pas ce lecteur. Seule la fin envoyée
@@ -174,7 +185,7 @@ export function usePrototypeBoardData(enabled = true) {
         if (fin) {
           retirerAccordDebat(id);
           liberer();
-          void refresh();
+          void chargerHistorique();
         }
       },
       coupure: () => setRun(avant => ({ ...avant, error: 'Connexion interrompue. Reprise du débat en cours…' })),
@@ -187,7 +198,16 @@ export function usePrototypeBoardData(enabled = true) {
         error: e instanceof Error ? e.message : 'Impossible de relire ce débat.',
       }));
     });
-  }, [refresh]);
+  }, [chargerHistorique]);
+
+  const refresh = useCallback(async () => {
+    const reprise = await chargerHistorique();
+    // Une fenêtre rechargée a perdu son lecteur. Le moteur garde le débat
+    // et ses accords. Une simple réouverture du volet garde aussi le lecteur.
+    if (!reprise || running.current) return;
+    const { mode } = reprise;
+    if (mode === 'cloud' || mode === 'sovereign') await suivreDebat({ reprise, mode });
+  }, [chargerHistorique, suivreDebat]);
 
   const startDeliberation = useCallback(async (request: BoardRequest, carte?: PreparationDebat) => {
     if (running.current) return;
@@ -200,7 +220,7 @@ export function usePrototypeBoardData(enabled = true) {
       }));
       return;
     }
-    if (carte) return demarrerDebat(request, carte);
+    if (carte) return suivreDebat({ demande: request, carte });
     if ((request.mode || 'cloud') === 'cloud' && !hasCloudConsent('llm', 'board')) {
       setRun((current) => ({
         ...current,
@@ -353,7 +373,7 @@ export function usePrototypeBoardData(enabled = true) {
       if (abortController.current === controller) abortController.current = null;
       running.current = false;
     }
-  }, [demarrerDebat, refresh]);
+  }, [suivreDebat, refresh]);
 
   const cancelDeliberation = useCallback(() => {
     // Chemin canonique d'abord (le backend arrête réellement le travail),
