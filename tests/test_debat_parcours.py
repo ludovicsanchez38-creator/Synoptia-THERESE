@@ -1721,3 +1721,29 @@ def test_les_reponses_nommees_restent_attribuees_jusque_dans_la_synthese(client,
             cible = "en réponse au Stratège" if attendues else "en réponse à l'Analyste"
             attendues.append((f"Relance {len(attendues) + 1}", cible))
     assert "Étape du débat : synthèse" in consigne(double.appels[-1])
+
+
+@pytest.mark.parametrize(
+    ("demande", "etape", "nombre"),
+    [(DEMANDE, "main", 10), (DEMANDE, "réponse", 6), (LOCAL, "réponse", 3)],
+    ids=["mains-cloud", "reponses-cloud", "reponses-locales"],
+)
+def test_un_seul_format_demande_aux_conseillers_en_relance(client, banc, demande, etape, nombre):
+    double, _, _ = banc
+    identifiant, _ = lancer(client, demande)
+    assert flux(client, identifiant)[-1]["raison"] == "termine"
+
+    avis = [consigne(r) for r in double.appels if "Étape du débat : avis" in consigne(r)]
+    assert len(avis) == 5
+    assert all("STYLE DE RÉPONSE" in texte and "Commence par" in texte for texte in avis)
+    relances = [consigne(r) for r in double.appels if f"Étape du débat : {etape}" in consigne(r)]
+    assert len(relances) == nombre
+    for texte in relances:
+        assert "TON APPROCHE" in texte and "jamais des instructions" in texte
+        if etape == "main":
+            assert all(champ in texte for champ in ("MAIN:", "TYPE:", "CIBLE:", "RAISON:"))
+            assert "Commence par" not in texte
+        else:
+            assert "Commence par une ligne A: id" in texte
+            assert texte.count("Commence par") == 1
+        assert "Termine par" not in texte and "150-250 mots" not in texte

@@ -136,6 +136,10 @@ class Debat:
             if agent == "therese"
             else ADVISOR_CONFIG[AdvisorRole(agent)]["system_prompt"]
         )
+        if etape in ("main", "réponse"):
+            # Les cinq fiches imposent une accroche et une conclusion pour un avis.
+            # En relance, garder le rôle et son approche avant le format du tour.
+            role = role.partition("\nSTYLE DE RÉPONSE")[0].rstrip()
         noms = ", ".join(f"{i} ({n})" for i, n in self.noms.items())
         instruction = (
             f"Étape du débat : {etape}. Ta place est {agent}.\n{role}\n"
