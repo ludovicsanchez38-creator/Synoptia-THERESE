@@ -40,6 +40,7 @@ from app.services.skills.formules_tableur import (
     valeurs_des_formules,
     verifier_classeur,
 )
+from app.services.skills.graphiques_classeur import extraire_consignes, poser_graphiques
 from app.services.skills.markdown_table import cellules_markdown
 from app.services.skills.taux_en_fraction import format_du_taux, fractions_des_taux
 from openpyxl import Workbook
@@ -165,6 +166,7 @@ Utilise le format tableau Markdown standard :
 - Les nombres doivent être écrits sans formatage (ex: 1500, pas 1 500 €)
 - Tu peux créer plusieurs tableaux (= plusieurs onglets)
 - Ajoute un tableau de résumé si pertinent
+- Pour un graphique, ajoute sous le tableau une ligne « Graphique : courbe ; X = Date ; Y = Cours » (courbe, barres ou secteurs ; X et Y sont des titres de colonnes)
 - Une formule s'écrit en anglais avec des virgules : =SUM(B2:B5), =IF(C2>0,B2/C2,0), jamais =SOMME(B2;B5)
 - Dans une formule, la ligne d'en-tête du tableau est la ligne 1 et la première ligne de données la ligne 2 ; une ligne vide entre deux tableaux d'un même onglet compte aussi pour une ligne
 
@@ -185,7 +187,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         Returns:
             Résultat avec chemin vers le fichier généré
         """
-        wb = self.construire_classeur(params)
+        wb, constats = self.construire_classeur_et_constats(params)
         wb.save(str(output_path))
 
         # Calculer la taille
@@ -200,6 +202,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             file_size=file_size,
             mime_type=self.get_mime_type(),
             format=self.output_format,
+            constats_graphiques=constats,
         )
 
     def construire_classeur(self, params: SkillParams) -> Workbook:
@@ -208,7 +211,17 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         0.90.2 (Nadia, défaut 4) : l'aperçu de la carte lit ce même classeur,
         construit par ce même code, pour montrer ce qui sera écrit.
         """
-        tables = self._parse_markdown_tables(params.content)
+        return self.construire_classeur_et_constats(params)[0]
+
+    def construire_classeur_et_constats(self, params: SkillParams) -> tuple[Workbook, list[str]]:
+        """Le classeur, et les graphiques qui n'ont pas pu être posés (raison en clair).
+
+        0.92 (défauts du 14/12, point 7) : les lignes « Graphique : … » du
+        modèle, ou la demande d'un graphique, posent de vrais graphiques sur
+        les cellules remplies (`graphiques_classeur`).
+        """
+        contenu, consignes = extraire_consignes(params.content)
+        tables = self._parse_markdown_tables(contenu)
         if not tables:
             # Revue 30/08 : sans tableau compris, le repli inventait les
             # colonnes A/B/C et livrait un classeur vide. Échec franc.
@@ -274,9 +287,13 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
             self._auto_fit_columns(ws)
+        constats = poser_graphiques(
+            wb, _tableaux_du_repli(poses), consignes,
+            demandes=params.metadata.get("_graphiques_demandes") is True,
+        )
         # Sans valeur en cache, demander au tableur de tout recalculer.
         wb.calculation.fullCalcOnLoad = True
-        return wb
+        return wb, constats
 
     @staticmethod
     def _sections_du_meme_onglet(tables: list[dict[str, Any]]) -> None:

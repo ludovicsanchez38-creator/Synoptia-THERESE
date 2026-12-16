@@ -282,7 +282,8 @@ GENERATE_DOCUMENT_TOOL = {
                     "type": "string",
                     "description": (
                         "Contenu complet. Pour xlsx : tableau Markdown avec | entre les colonnes "
-                        "et = au début de chaque formule."
+                        "et = au début de chaque formule. Graphique : une ligne sous le tableau, "
+                        "« Graphique : courbe ; X = Date ; Y = Cours » (courbe, barres ou secteurs)."
                     ),
                 },
             },
@@ -989,6 +990,7 @@ async def _generate_document(
                 "_taux_tva_facturation": args.get("_taux_tva_facturation"),
                 "_formules_facturation": args.get("_formules_facturation") is True,
                 "_reglement_inconnu": args.get("_reglement_inconnu") is True,
+                "_graphiques_demandes": args.get("_graphiques_demandes") is True,
             }),
             content,
         ))
