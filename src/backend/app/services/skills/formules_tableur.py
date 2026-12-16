@@ -33,6 +33,7 @@ import unicodedata
 import zipfile
 from copy import copy
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -590,6 +591,29 @@ def texte_incompatible_avec_une_date(valeur: Any) -> bool:
     return isinstance(valeur, str) and bool(valeur.strip()) and not re.search(r"\d", valeur)
 
 
+#: Origine des numéros de série des dates du tableur (système 1900).
+_ORIGINE_DES_DATES = date(1899, 12, 30)
+
+
+def _serie_de_date(valeur: date) -> float:
+    """Numéro de série d'une date ou d'un horodatage, comme le tableur le calcule."""
+    if isinstance(valeur, datetime):
+        jours = (valeur.date() - _ORIGINE_DES_DATES).days
+        return jours + (valeur.hour * 3600 + valeur.minute * 60 + valeur.second) / 86400
+    return float((valeur - _ORIGINE_DES_DATES).days)
+
+
+def _comme_nombre(valeur: Any) -> float | None:
+    """Un nombre ou une date de cellule, en nombre ; None pour tout le reste."""
+    if isinstance(valeur, bool):
+        return None
+    if isinstance(valeur, (int, float)):
+        return float(valeur)
+    if isinstance(valeur, date):
+        return _serie_de_date(valeur)
+    return None
+
+
 def _nombre(valeur: Any) -> float:
     valeur = _scalaire(valeur)
     if valeur is None:
@@ -598,6 +622,9 @@ def _nombre(valeur: Any) -> float:
         return 1.0 if valeur else 0.0
     if isinstance(valeur, (int, float)):
         return float(valeur)
+    if isinstance(valeur, date):
+        # 0.92 (D-04) : une date de cellule entre dans les calculs comme dans le tableur.
+        return _serie_de_date(valeur)
     if isinstance(valeur, str):
         lu = lire_nombre(valeur)
         if lu is not None:
@@ -621,8 +648,10 @@ def _booleen(valeur: Any) -> bool:
 def _critere(critere: Any) -> Any:
     """Fonction de test d'une valeur pour NB.SI, SOMME.SI..."""
     critere = _scalaire(critere)
+    if isinstance(critere, date):
+        critere = _serie_de_date(critere)
     if isinstance(critere, (int, float)) and not isinstance(critere, bool):
-        return lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) == float(critere)
+        return lambda v: (n := _comme_nombre(v)) is not None and n == float(critere)
     texte = _texte_de(critere)
     trouve = re.match(r"^(<=|>=|<>|=|<|>)?(.*)$", texte, re.S)
     assert trouve is not None
@@ -632,7 +661,9 @@ def _critere(critere: Any) -> Any:
         n = float(nombre_cible.valeur)
 
         def _test_nombre(v: Any) -> bool:
-            if not isinstance(v, (int, float)) or isinstance(v, bool):
+            # 0.92 (D-04) : une date de la plage se compare par son numéro de série.
+            v = _comme_nombre(v)
+            if v is None:
                 return operateur == "<>"
             return {
                 "=": v == n, "<>": v != n, "<": v < n,
@@ -649,6 +680,13 @@ def _critere(critere: Any) -> Any:
         return not egal if operateur == "<>" else False
 
     return _test_texte
+
+
+def _sans_erreur_retenue(valeur: Any) -> Any:
+    """Une cellule en erreur retenue par un critère fait échouer le calcul, comme dans le tableur."""
+    if isinstance(valeur, _ErreurExcel):
+        raise valeur
+    return valeur
 
 
 class _Evaluateur:
@@ -682,7 +720,10 @@ class _Evaluateur:
         self.memo[cle] = valeur
         return valeur
 
-    def reference(self, texte: str, feuille: Any) -> Any:
+    def bornes(self, texte: str, feuille: Any) -> tuple[Any, int, int, int, int, bool]:
+        """La feuille et les bornes d'une référence, sans rien évaluer.
+
+        Une colonne ou une ligne entière s'arrête à la zone utilisée de la feuille."""
         if "!" in texte:
             nom, _, adresse = texte.rpartition("!")
             if nom.startswith("'") and nom.endswith("'"):
@@ -704,7 +745,11 @@ class _Evaluateur:
         lig_max = min(lig_max or feuille.max_row, feuille.max_row)
         if (col_max - col_min + 1) * (lig_max - lig_min + 1) > 20000:
             raise _NonEvaluable("plage trop grande")
-        if ":" not in adresse:
+        return feuille, col_min, lig_min, col_max, lig_max, ":" in adresse
+
+    def reference(self, texte: str, feuille: Any) -> Any:
+        feuille, col_min, lig_min, col_max, lig_max, plage = self.bornes(texte, feuille)
+        if not plage:
             return self.cellule(feuille, lig_min, col_min)
         return _Plage([
             [self._sans_erreur(feuille, ligne, colonne) for colonne in range(col_min, col_max + 1)]
@@ -821,14 +866,16 @@ class _Evaluateur:
             pleines = sum(1 for v in valeurs if v not in (None, ""))
             return float(pleines if nom == "COUNTA" else len(valeurs) - pleines)
         if nom in ("COUNTIF", "SUMIF", "AVERAGEIF"):
-            plage = self._plat(arguments[0], feuille)
+            # 0.92 (D-04) : une cellule en erreur ne compte que si sa ligne est retenue.
+            plage = self._plat_tolerant(arguments[0], feuille)
             test = _critere(self.evaluer(arguments[1], feuille))
             if nom == "COUNTIF":
-                return float(sum(1 for v in plage if test(v)))
-            cibles = self._plat(arguments[2], feuille) if len(arguments) > 2 else plage
+                return float(sum(1 for v in plage if not isinstance(v, _ErreurExcel) and test(v)))
+            cibles = self._plat_tolerant(arguments[2], feuille) if len(arguments) > 2 else plage
             retenus = [
-                float(c) for v, c in zip(plage, cibles, strict=False)
-                if test(v) and isinstance(c, (int, float)) and not isinstance(c, bool)
+                float(_sans_erreur_retenue(c)) for v, c in zip(plage, cibles, strict=False)
+                if not isinstance(v, _ErreurExcel) and test(v)
+                and (isinstance(c, _ErreurExcel) or (isinstance(c, (int, float)) and not isinstance(c, bool)))
             ]
             if nom == "SUMIF":
                 return sum(retenus)
@@ -840,22 +887,43 @@ class _Evaluateur:
             paires = arguments[debut:]
             if len(paires) % 2:
                 raise _NonEvaluable(nom)
-            plages = [self._plat(paires[i], feuille) for i in range(0, len(paires), 2)]
+            plages = [self._plat_tolerant(paires[i], feuille) for i in range(0, len(paires), 2)]
             tests = [_critere(self.evaluer(paires[i + 1], feuille)) for i in range(0, len(paires), 2)]
             taille = min(len(p) for p in plages)
-            gardes = [i for i in range(taille) if all(t(p[i]) for p, t in zip(plages, tests, strict=False))]
+            gardes = [i for i in range(taille) if all(
+                not isinstance(p[i], _ErreurExcel) and t(p[i]) for p, t in zip(plages, tests, strict=False))]
             if nom == "COUNTIFS":
                 return float(len(gardes))
-            cibles = self._plat(arguments[0], feuille)
+            cibles = self._plat_tolerant(arguments[0], feuille)
             retenus = [
-                float(cibles[i]) for i in gardes
-                if i < len(cibles) and isinstance(cibles[i], (int, float)) and not isinstance(cibles[i], bool)
+                float(_sans_erreur_retenue(cibles[i])) for i in gardes
+                if i < len(cibles) and (isinstance(cibles[i], _ErreurExcel)
+                                        or (isinstance(cibles[i], (int, float)) and not isinstance(cibles[i], bool)))
             ]
             if nom == "SUMIFS":
                 return sum(retenus)
             if not retenus:
                 raise _ErreurExcel("#DIV/0!")
             return sum(retenus) / len(retenus)
+        if nom in ("MAXIFS", "MINIFS"):
+            # 0.92 (D-04) : sans correspondance, le tableur rend 0.
+            paires = arguments[1:]
+            if len(paires) % 2 or not paires:
+                raise _NonEvaluable(nom)
+            plages = [self._plat_tolerant(paires[i], feuille) for i in range(0, len(paires), 2)]
+            tests = [_critere(self.evaluer(paires[i + 1], feuille)) for i in range(0, len(paires), 2)]
+            cibles = self._plat_tolerant(arguments[0], feuille)
+            taille = min(len(cibles), *(len(p) for p in plages))
+            retenus = [n for i in range(taille)
+                       if all(not isinstance(p[i], _ErreurExcel) and t(p[i]) for p, t in zip(plages, tests, strict=False))
+                       if (n := _comme_nombre(_sans_erreur_retenue(cibles[i]))) is not None]
+            return (max if nom == "MAXIFS" else min)(retenus) if retenus else 0.0
+        if nom == "DATE" and len(arguments) == 3:
+            return self._date(*(int(_nombre(self.evaluer(a, feuille))) for a in arguments))
+        if nom == "MATCH" and len(arguments) in (2, 3):
+            return self._match(arguments, feuille)
+        if nom == "INDEX" and len(arguments) in (2, 3):
+            return self._index(arguments, feuille)
         if nom == "SUMPRODUCT":
             plages = [self._plat(a, feuille) for a in arguments]
             if len({len(p) for p in plages}) != 1:
@@ -925,6 +993,96 @@ class _Evaluateur:
         if nom in ("TRUE", "FALSE"):
             return nom == "TRUE"
         raise _NonEvaluable(nom)
+
+    # 0.92 (vague de personas du 16/12, D-04) : les recherches de dates.
+    @staticmethod
+    def _date(annee: int, mois: int, jour: int) -> float:
+        if 0 <= annee < 1900:
+            annee += 1900
+        annee_finale, mois_final = divmod(annee * 12 + mois - 1, 12)
+        if not 1900 <= annee_finale <= 9999:
+            raise _ErreurExcel("#NUM!")
+        return float((date(annee_finale, mois_final + 1, 1) - _ORIGINE_DES_DATES).days + jour - 1)
+
+    def _cellules_tolerantes(self, argument: Any, feuille: Any) -> list[list[Any]]:
+        """Les valeurs d'une plage où une cellule en erreur ne trouve rien (sans tout faire échouer)."""
+        if argument[0] != "ref":
+            valeur = self.evaluer(argument, feuille)
+            return valeur.valeurs if isinstance(valeur, _Plage) else [[valeur]]
+        cible, col_min, lig_min, col_max, lig_max, _ = self.bornes(argument[1], feuille)
+        lignes: list[list[Any]] = []
+        for ligne in range(lig_min, lig_max + 1):
+            rangee: list[Any] = []
+            for colonne in range(col_min, col_max + 1):
+                try:
+                    rangee.append(self.cellule(cible, ligne, colonne))
+                except _ErreurExcel as erreur:
+                    if erreur.code == "circulaire":
+                        raise  # une boucle reste une boucle, retenue ou non
+                    rangee.append(erreur)
+            lignes.append(rangee)
+        return lignes
+
+    def _plat_tolerant(self, argument: Any, feuille: Any) -> list[Any]:
+        return [v for ligne in self._cellules_tolerantes(argument, feuille) for v in ligne]
+
+    def _match(self, arguments: list[Any], feuille: Any) -> float:
+        cherche = _scalaire(self.evaluer(arguments[0], feuille))
+        genre = int(_nombre(self.evaluer(arguments[2], feuille))) if len(arguments) > 2 else 1
+        lignes = self._cellules_tolerantes(arguments[1], feuille)
+        if len(lignes) != 1 and any(len(r) != 1 for r in lignes):
+            raise _ErreurExcel("#N/A")
+        valeurs = lignes[0] if len(lignes) == 1 else [r[0] for r in lignes]
+        nombre = _comme_nombre(cherche)
+        if genre == 0:
+            if nombre is not None:
+                for position, v in enumerate(valeurs, start=1):
+                    if _comme_nombre(v) == nombre:
+                        return float(position)
+            elif isinstance(cherche, str):
+                motif = cherche.lower()
+                for position, v in enumerate(valeurs, start=1):
+                    if isinstance(v, str) and fnmatch.fnmatchcase(v.lower(), motif):
+                        return float(position)
+            else:
+                raise _NonEvaluable("MATCH")
+            raise _ErreurExcel("#N/A")
+        if nombre is None:
+            raise _NonEvaluable("MATCH approché sur un texte")
+        # Recherche approchée sur une plage triée : la dernière valeur du même
+        # genre qui ne dépasse pas (genre 1) ou n'est pas sous (genre -1) la cible.
+        trouve = None
+        for position, v in enumerate(valeurs, start=1):
+            n = _comme_nombre(v)
+            if n is not None and (n <= nombre if genre > 0 else n >= nombre):
+                trouve = position
+        if trouve is None:
+            raise _ErreurExcel("#N/A")
+        return float(trouve)
+
+    def _index(self, arguments: list[Any], feuille: Any) -> Any:
+        ligne = int(_nombre(self.evaluer(arguments[1], feuille)))
+        colonne = int(_nombre(self.evaluer(arguments[2], feuille))) if len(arguments) > 2 else None
+        if arguments[0][0] != "ref":
+            raise _NonEvaluable("INDEX sur un calcul")
+        cible, col_min, lig_min, col_max, lig_max, _ = self.bornes(arguments[0][1], feuille)
+        hauteur, largeur = lig_max - lig_min + 1, col_max - col_min + 1
+        if colonne is None:
+            if largeur == 1:
+                colonne = 1
+            elif hauteur == 1:
+                ligne, colonne = 1, ligne
+            else:
+                raise _NonEvaluable("INDEX sans colonne")
+        if ligne < 1 or colonne < 1:
+            raise _NonEvaluable("INDEX sur une ligne ou une colonne entière")
+        adresse = arguments[0][1].rpartition("!")[2].replace("$", "")
+        _, _, col_declaree, lig_declaree = range_boundaries(adresse)
+        if ligne > (lig_declaree or 1048576) - lig_min + 1 or colonne > (col_declaree or 16384) - col_min + 1:
+            raise _ErreurExcel("#REF!")
+        if ligne > hauteur or colonne > largeur:
+            return None  # au-delà de la zone utilisée : une cellule vide
+        return self.cellule(cible, lig_min + ligne - 1, col_min + colonne - 1)
 
 
 def _fonctions_de(formule: str) -> list[str]:
