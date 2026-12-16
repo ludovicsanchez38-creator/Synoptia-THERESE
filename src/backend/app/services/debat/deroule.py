@@ -328,13 +328,22 @@ class Debat:
         r = await self.consulter(
             "therese",
             "synthèse",
-            "Tiens compte de toutes les interventions, même de la dernière. Conclus en JSON seul "
-            "avec les champs consensus_points, divergence_points et next_steps (listes de phrases), "
-            'recommendation (une ou deux phrases), confidence ("low", "medium" ou "high").',
+            "Tiens compte de toutes les interventions, même de la dernière. "
+            "Complète cet objet JSON sans traduire les clés. Renvoie uniquement cet objet, "
+            "sans titre ni balises.\n"
+            '{"consensus_points":[],"divergence_points":[],"recommendation":"",'
+            '"confidence":"","next_steps":[]}\n'
+            "Écris les accords, les divergences et les prochaines étapes en listes de phrases. "
+            "Donne une recommandation concrète en une ou deux phrases. "
+            'Pour confidence, choisis exactement "low", "medium" ou "high".',
         )
         absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
         try:
-            texte = r.texte.strip().removeprefix("```json").strip("` \n") if r else ""
+            texte = r.texte.strip() if r else ""
+            # Accepter un bloc JSON unique, sans extraire une proposition
+            # citée au milieu d’un commentaire ou de plusieurs réponses.
+            if texte.startswith("```") and texte.endswith("```"):
+                texte = re.sub(r"^\s*json\s*", "", texte[3:-3], flags=re.IGNORECASE).strip()
             synthese = BoardSynthesis.model_validate_json(texte)
             synthese.recommendation = regles.nettoyer(
                 synthese.recommendation, 1200 - len(absences)

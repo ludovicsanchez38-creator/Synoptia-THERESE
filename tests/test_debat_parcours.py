@@ -1206,3 +1206,35 @@ def test_budget_cloud_avec_therese_sur_ollama(client, banc, monkeypatch, champ, 
     assert len(double.appels) == seuil == sum(e["type"] == "cout" for e in fil)
     if not seuil:
         assert not double.journal
+
+
+@pytest.mark.parametrize(
+    ("habillage", "valide"),
+    [
+        ("{}", True),
+        ("```JSON\r\n{}\r\n```", True),
+        ("``` json\n{}\n```", True),
+        ("{}\n{}", False),
+        ("Proposition abandonnée : {}", False),
+    ],
+    ids=["brut", "majuscules", "espace", "deux-choix", "citation"],
+)
+def test_synthese_json_du_debat(client, banc, habillage, valide):
+    from tests.doubles_board import Reponse
+
+    double, _, _ = banc
+    sortie = habillage.replace("{}", SYNTHESE.texte)
+    double._repondre = lambda r: (
+        Reponse(sortie) if "Étape du débat : synthèse" in consigne(r) else repondre(r)
+    )
+    identifiant, _ = lancer(client, LOCAL)
+    fil = flux(client, identifiant)
+    assert len(double.appels) == 11 and fil[-1]["raison"] == "termine"
+    assert fil[-2]["synthese_disponible"] is valide
+    decision = client.get("/api/board/decisions/" + identifiant).json()
+    assert decision["synthesis"] == fil[-2]["synthese"]
+    if valide:
+        assert decision["synthesis"] == json.loads(SYNTHESE.texte)
+    else:
+        assert fil[-2]["texte"] == "Je n’ai pas pu produire la synthèse."
+    assert "Essayer un atelier en ligne" not in consigne(double.appels[-1])
