@@ -43,6 +43,8 @@ from app.services.providers import (
 
 # Fournisseurs ajoutés le 24/08/2026 : tous compatibles OpenAI, ils héritent
 # d'OpenAIProvider et donc de sa boucle d'outils.
+from app.services.providers.base import Abonnement
+from app.services.providers.chatgpt import ChatGPTProvider
 from app.services.providers.glm import GLMProvider
 from app.services.providers.kimi import KimiProvider
 from app.services.providers.minimax import MiniMaxProvider
@@ -590,12 +592,13 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         selected_provider = None
         selected_model = None
         selected_effort = None
+        compte_chatgpt = None
         try:
             from app.models.database import get_sync_connection
             from sqlalchemy import text
 
             with get_sync_connection() as conn:
-                for key in ("llm_provider", "llm_model", "llm_effort"):
+                for key in ("llm_provider", "llm_model", "llm_effort", "llm_compte_chatgpt"):
                     result = conn.execute(
                         text("SELECT value FROM preferences WHERE key = :key"),
                         {"key": key},
@@ -604,6 +607,8 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
                     if row and row[0]:
                         if key == "llm_provider":
                             selected_provider = row[0]
+                        elif key == "llm_compte_chatgpt":
+                            compte_chatgpt = row[0]
                         elif key == "llm_model":
                             selected_model = row[0]
                         elif row[0] in ("low", "medium", "high", "xhigh", "max"):
@@ -617,6 +622,9 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
             ) from e
 
         logger.info(f"LLM preferences from DB: provider={selected_provider}, model={selected_model}")
+
+        if selected_provider == Abonnement.CHATGPT:
+            return LLMConfig(Abonnement.CHATGPT, selected_model or "", compte_chatgpt=compte_chatgpt)
 
         # 0.48 : la table DÉRIVE du catalogue neutre (tête de liste =
         # frontier) - plus aucun modèle codé en dur qui périme en silence.
@@ -713,6 +721,7 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         if self._provider is None:
             client = await self._get_client()
             provider_map = {
+                Abonnement.CHATGPT: ChatGPTProvider,
                 LLMProvider.ANTHROPIC: AnthropicProvider,
                 LLMProvider.OPENAI: OpenAIProvider,
                 LLMProvider.GEMINI: GeminiProvider,
@@ -745,6 +754,7 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         # levait ImportError à chaque appel. Les classes sont déjà importées
         # en tête de module, comme pour le fournisseur partagé.
         provider_map = {
+            Abonnement.CHATGPT: ChatGPTProvider,
             LLMProvider.ANTHROPIC: AnthropicProvider,
             LLMProvider.OPENAI: OpenAIProvider,
             LLMProvider.GEMINI: GeminiProvider,
@@ -953,9 +963,14 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
 
                 # B-1155 : panne comptée ci-dessus sur la forme brute ; l'écran
                 # reçoit le message traduit.
-                raise ErreurPourEcran(
-                    message_fournisseur_pour_ecran(event.content or "Erreur du fournisseur LLM")
-                )
+                message = message_fournisseur_pour_ecran(event.content or "Erreur du fournisseur LLM")
+                if getattr(context, "accord_board", False) and not getattr(context, "accord_debat", None):
+                    # Avis rapide conserve le motif sans exposer le nom de l’exception réseau.
+                    if message == "Erreur réseau vers le service d'IA (ReadError)":
+                        message = "La connexion au service d’IA a été interrompue. Réessaie dans un instant."
+                    elif message.startswith("Erreur réseau vers Ollama (ReadError)"):
+                        message = "La connexion à Ollama a été interrompue. Vérifie que le service est lancé."
+                raise ErreurPourEcran(message)
             elif event.type == "done":
                 if usage_sink is not None:
                     event.renseigner_usage(usage_sink)
@@ -979,6 +994,20 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
         from app.services.error_handler import ErreurPourEcran
         from app.services.providers.base import BaseProvider
 
+        def verifier() -> None:
+            if config.provider == Abonnement.CHATGPT:
+                if (getattr(context, "conversation_chatgpt", False) is not True
+                        or getattr(context, "accord_board", False)
+                        or getattr(context, "accord_debat", None)
+                        or methode != "stream"
+                        or get_llm_service().config != config
+                        or provider.config.compte_chatgpt != config.compte_chatgpt):
+                    raise ErreurPourEcran(
+                        "Le forfait ChatGPT est réservé à la conversation avec le compte choisi. "
+                        "Vérifie ton service d’IA."
+                    )
+            verifier_envoi_llm(config, context)
+
         if isinstance(provider, BaseProvider):
             if (provider.config.provider, provider.config.model, provider.config.base_url) != (
                 config.provider, config.model, config.base_url
@@ -988,8 +1017,8 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
                 )
             provider = copy(provider)
             provider.debat = isinstance(getattr(context, "accord_debat", None), str)
-            provider.client = TransportAvecAccord(provider.client, lambda: verifier_envoi_llm(config, context))
-        verifier_envoi_llm(config, context)
+            provider.client = TransportAvecAccord(provider.client, verifier)
+        verifier()
         context.memory_transmitted = getattr(context, "memory_used", None)
         async for event in getattr(provider, methode)(*args, **kwargs):
             yield event

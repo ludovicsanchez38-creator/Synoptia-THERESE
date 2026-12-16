@@ -18,10 +18,11 @@ from app.models.schemas_escalation import (
 )
 from app.services.token_tracker import (
     TokenLimits,
+    TokenTracker,
     detect_uncertainty,
     get_token_tracker,
 )
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -231,17 +232,25 @@ async def check_limits(
 # ============================================================
 
 
+def _compteur_lisible() -> TokenTracker:
+    """Les réglages ne doivent pas afficher zéro si le cumul manque."""
+    compteur = get_token_tracker()
+    if not compteur.actualiser_cumuls():
+        raise HTTPException(503, "Impossible de lire tes dépenses. Réessaie dans un instant.")
+    return compteur
+
+
 @router.get("/usage/daily")
 async def get_daily_usage():
     """Get today's token usage summary."""
-    tracker = get_token_tracker()
+    tracker = _compteur_lisible()
     return _avec_montants_usd(tracker.get_daily_usage())
 
 
 @router.get("/usage/monthly")
 async def get_monthly_usage():
     """Get this month's token usage summary."""
-    tracker = get_token_tracker()
+    tracker = _compteur_lisible()
     return _avec_montants_usd(tracker.get_monthly_usage())
 
 
@@ -266,7 +275,7 @@ async def get_usage_history(
 @router.get("/usage/stats")
 async def get_usage_stats():
     """Get overall usage statistics."""
-    tracker = get_token_tracker()
+    tracker = _compteur_lisible()
     # B-1475 : les champs `cost_eur`/`budget_eur` portent des dollars (grille
     # de GET /prices) ; la réponse dit son unité en attendant leur renommage.
     return {**tracker.get_stats(), "currency": "USD"}
@@ -353,7 +362,7 @@ async def get_escalation_status(
     session: AsyncSession = Depends(get_session),
 ):
     """Get combined escalation and limits status."""
-    tracker = get_token_tracker()
+    tracker = _compteur_lisible()
 
     return {
         "daily_usage": _avec_montants_usd(tracker.get_daily_usage()),

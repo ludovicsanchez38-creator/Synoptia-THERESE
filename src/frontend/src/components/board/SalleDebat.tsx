@@ -36,6 +36,32 @@ function nomPlace(place: PlaceSalle) {
   ].filter(Boolean).join(', ');
 }
 
+// Le bouton suivant reçoit le focus dès l’appui. Garder le détail affiché
+// jusqu’au relâchement évite de déplacer ce bouton sous le pointeur, même
+// si la main se baisse entre-temps. Les places continuent à suivre le fil.
+function useDetailPendantAppui(place?: PlaceSalle) {
+  const [appui, retenir] = useState<PlaceSalle>();
+  const detail = appui ?? place;
+
+  useLayoutEffect(() => {
+    if (!detail) return;
+    const debut = () => retenir(detail);
+    const fin = () => retenir(undefined);
+    document.addEventListener('pointerdown', debut, true);
+    document.addEventListener('pointerup', fin, true);
+    document.addEventListener('pointercancel', fin, true);
+    window.addEventListener('blur', fin);
+    return () => {
+      document.removeEventListener('pointerdown', debut, true);
+      document.removeEventListener('pointerup', fin, true);
+      document.removeEventListener('pointercancel', fin, true);
+      window.removeEventListener('blur', fin);
+    };
+  }, [detail]);
+
+  return detail;
+}
+
 /** La place manque aussi dans le volet d'une grande fenêtre.
  * Seul un changement de format rétablit le repli automatique. */
 function useOuvertureSalle() {
@@ -89,7 +115,7 @@ export function SalleDebat({
   // L'index de l'atlas appartient au rôle, jamais à l'ordre d'arrivée des avis.
   const dirigeant: PlaceSalle = vousParlez ? { ...VOUS, etat: 'parole' } : VOUS;
   const participants = [...places, dirigeant];
-  const detail = participants.find(p => p.id === (survol ?? focus));
+  const detail = useDetailPendantAppui(participants.find(p => p.id === (survol ?? focus)));
 
   return (
     <section ref={cadre} className="salle-debat" aria-label="Salle du débat">
@@ -163,7 +189,7 @@ export function SalleDebat({
         <p aria-hidden="true" className="salle-detail">
           <strong className="text-text">{detail.personnage}</strong>
           {detail.id === 'vous'
-            ? (vousParlez ? ' avez la parole' : ' · À table')
+            ? (detail.etat === 'parole' ? ' avez la parole' : ' · À table')
             : <> · {detail.modele} ({libelleDuFournisseur(detail.fournisseur)}) · {ETATS[detail.etat].texte}</>}
           {motif(detail) && <span className="block text-text">{motif(detail)}</span>}
         </p>

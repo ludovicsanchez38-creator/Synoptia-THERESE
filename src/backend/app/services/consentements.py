@@ -20,6 +20,9 @@ TEXT_VERSION = "3"
 # La carte du débat est émise et enregistrée par le moteur, séparément
 # des accords v3 de l’interface (dont Avis rapide).
 VERSION_DEBAT = "4"
+# Un seul Board à la fois. Une ligne du journal, même restaurée, ne suffit
+# pas à rouvrir le débat qui l’a créée.
+_debat_en_cours: str | None = None
 CATEGORIES_DEBAT = (
     "question", "contexte utile", "profil local utile", "résultats web",
     "avis des autres conseillers", "interventions du dirigeant",
@@ -107,7 +110,9 @@ def accord_valide(
         with get_sync_session() as session:
             row = _dernier(session, purpose, provider)
             if provider == "board-debat":
-                if not debat_id or not row or row.event_id != debat_id or row.text_version != VERSION_DEBAT:
+                if not debat_id or debat_id != _debat_en_cours:
+                    return False
+                if not row or row.event_id != debat_id or row.text_version != VERSION_DEBAT:
                     return False
                 categories = (*categories, *CATEGORIES_DEBAT)
             return bool(row and row.granted and set(categories) <= set(json.loads(row.data_categories)))
@@ -168,7 +173,10 @@ def accords_courants() -> list[dict[str, Any]]:
     latest = {(r['purpose'], r['provider']): r for r in historique()}
     return [dict(purpose=r['purpose'], provider=r['provider'], timestamp=r['occurred_at'],
                  dataCategories=json.loads(r['data_categories']), textVersion=r['text_version'])
-            for r in latest.values() if r['granted']]
+            for r in latest.values() if r['granted'] and (
+                r['provider'] != 'board-debat'
+                or accord_valide(r['purpose'], r['provider'], debat_id=r['event_id'])
+            )]
 
 
 class AccordEnvoiRequis(ErreurPourEcran):
@@ -176,14 +184,28 @@ class AccordEnvoiRequis(ErreurPourEcran):
 
 
 def ouvrir_accord_debat(debat_id: str) -> None:
-    enregistrer_accord("llm", "board-debat", True, VERSION_DEBAT, list(CATEGORIES_DEBAT), debat_id)
-
-
-def clore_accord_debat(debat_id: str) -> None:
-    """Ne pas retirer un accord plus récent lors d’une clôture tardive."""
+    global _debat_en_cours
     with _VERROU:
-        if accord_valide("llm", "board-debat", debat_id=debat_id):
+        enregistrer_accord("llm", "board-debat", True, VERSION_DEBAT, list(CATEGORIES_DEBAT), debat_id)
+        _debat_en_cours = debat_id
+
+
+def clore_accord_debat(debat_id: str) -> bool:
+    """L’accord expire même si le journal ne peut pas enregistrer sa clôture."""
+    global _debat_en_cours
+    with _VERROU:
+        if _debat_en_cours == debat_id:
+            _debat_en_cours = None
+        try:
+            # Au redémarrage aussi, clore uniquement la ligne du débat interrompu.
+            with get_sync_session() as session:
+                ligne = _dernier(session, "llm", "board-debat")
+                if not ligne or not ligne.granted or ligne.event_id != debat_id:
+                    return True
             enregistrer_accord("llm", "board-debat", False, VERSION_DEBAT, [])
+        except Exception:
+            return False
+        return True
 
 
 def verifier_accord_debat(debat_id: str) -> None:

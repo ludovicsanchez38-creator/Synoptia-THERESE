@@ -127,3 +127,15 @@ def test_la_projection_atteint_exactement_dix_centimes_sans_arrondir_au_centime(
     with pytest.raises(board.PlafondBoardAtteint) as refus:
         board.verifier_plafonds_board(_service(), "avis " * 2_500)
     assert CHEMIN_DES_LIMITES in str(refus.value)
+
+
+def test_la_sortie_inconnue_ne_reserve_pas_de_jetons_avant_la_reponse(traceur):
+    traceur.set_limits(TokenLimits(daily_output_limit=100))
+    traceur.record_usage("fil", MODELE, "mistral", 1, 99)
+    board.verifier_plafonds_board(_service(INCONNU), "Un avis ?")
+    assert traceur.get_daily_usage()["output_tokens"] == 99
+    board.BoardService().compter_appel(
+        _service(INCONNU), "Un avis ?", "Oui", {"input_tokens": 4, "output_tokens": 2},
+    )
+    with pytest.raises(board.PlafondBoardAtteint, match="101 jetons sur 100"):
+        board.verifier_plafonds_board(_service(INCONNU), "Ensuite ?")

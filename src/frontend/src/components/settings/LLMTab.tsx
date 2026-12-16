@@ -1,3 +1,4 @@
+import { ConnexionChatGPT } from '../llm/ConnexionChatGPT';
 import { GuidePremierServiceIA } from '../llm/GuidePremierServiceIA';
 // Onglet configuration LLM - Paramètres THERESE
 // Sélection provider, clé API, modèle, transcription vocale, recherche web, images, extraction auto
@@ -104,6 +105,7 @@ export interface LLMTabProps {
    */
   cleInvalide?: boolean;
   setError: (v: string | null) => void;
+  onChoixChatGPT?: (config: api.LLMConfig) => void;
   onSelectProvider: (provider: api.LLMProvider) => void;
   onSelectModel: (modelId: string) => void;
   onSaveApiKey: () => void;
@@ -129,6 +131,7 @@ export function LLMTab({
   error,
   cleInvalide = false,
   setError,
+  onChoixChatGPT,
   onSelectProvider,
   onSelectModel,
   onSaveApiKey,
@@ -154,7 +157,7 @@ export function LLMTab({
   const [catalogueDynamique, setCatalogueDynamique] = useState<ModeleDecore[] | null>(null);
   useEffect(() => {
     setCatalogueDynamique(null);
-    if (selectedProvider === 'ollama') return;
+    if (selectedProvider === 'ollama' || selectedProvider === 'chatgpt') return;
     let annule = false;
     void chargerCatalogue(selectedProvider).then((modeles) => {
       if (!annule) setCatalogueDynamique(modeles);
@@ -285,6 +288,8 @@ export function LLMTab({
         retesting={retestingOllama}
       />
 
+      <ConnexionChatGPT actif={selectedProvider === 'chatgpt'} onChoix={(configuration) => onChoixChatGPT?.(configuration)} />
+
       <Carte as="section" aria-labelledby="settings-ia-title">
         <CarteTete
           idTitre="settings-ia-title"
@@ -369,7 +374,7 @@ export function LLMTab({
           empilés. Elle n'est jamais conditionnée au catalogue : un fournisseur
           venu du serveur et absent de `FOURNISSEURS` a quand même une clé à
           saisir, et une carte conditionnée la lui retirerait. */}
-      <Carte as="section" aria-labelledby="settings-service-title">
+      {selectedProvider !== 'chatgpt' && <Carte as="section" aria-labelledby="settings-service-title">
         <CarteTete
           niveau="h3"
           idTitre="settings-service-title"
@@ -512,7 +517,7 @@ export function LLMTab({
           onSelectModel={onSelectModel}
           selectedProvider={selectedProvider}
         />
-      </Carte>
+      </Carte>}
 
       {/* Adresse d'espace de travail Qwen (dette 0.43.4) : l'URL contient
           l'identifiant du compte, le défaut ne peut fonctionner pour personne. */}

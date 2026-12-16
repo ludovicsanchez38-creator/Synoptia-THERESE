@@ -219,3 +219,17 @@ it('Avis rapide prévient si un modèle choisi ou la synthèse échappe aux plaf
   expect(ligne).not.toHaveTextContent('Visionnaire');
   expect(lancer).not.toHaveBeenCalled();
 });
+
+it.each([{ disponibles: [] }, { disponibles: UNE_CLE.disponibles }])('explique le refus du principal ChatGPT avant tout accord, cas %#', async ({ disponibles }) => {
+  apiMocks.getFournisseursDuBoard.mockResolvedValue({ ...UNE_CLE, disponibles, synthese: 'chatgpt' });
+  const lancer = canevas();
+  const alerte = await screen.findByText('L’abonnement ChatGPT est réservé au chat, choisis un service avec clé ou Ollama comme service principal pour utiliser le Board.');
+  expect(alerte).toBeVisible();
+  expect(screen.queryByText(/La synthèse est rédigée par ton service principal/)).toBeNull();
+  expect(screen.getByRole('button', { name: /Ouvrir Paramètres/ })).toBeVisible();
+  preparer();
+  expect(await screen.findByTestId('board-fournisseurs')).toBeVisible();
+  await waitFor(() => expect(apiMocks.getFournisseursDuBoard).toHaveBeenCalledTimes(2));
+  expect(screen.queryByTestId('board-confirmation')).toBeNull();
+  expect(lancer).not.toHaveBeenCalled();
+});

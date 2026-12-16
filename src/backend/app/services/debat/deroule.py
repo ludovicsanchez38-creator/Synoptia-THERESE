@@ -12,7 +12,7 @@ from app.services import board, web_search
 from app.services.consentements import verifier_accord_debat
 
 from . import regles
-from .appels import RESERVE_SYNTHESE, Appels, Reponse, TourManque
+from .appels import RESERVE_SYNTHESE, Appels, Plafond, Reponse, TourManque
 from .carte import Table
 from .fil import ETAPES, Fil
 
@@ -112,20 +112,23 @@ class Debat:
                 agent, self.tour, systeme, donnees, main=etape == "main"
             )
         except TourManque as panne:
-            self.pannes[agent] += 1
-            ecarte = agent != "therese" and self.pannes[agent] >= 2
-            message = f"{self.noms[agent]} {panne}."
-            if agent != "therese":
-                self.absences.append(f"{self.noms[agent]} ({ETAPES[self.tour]})")
-                message += (
-                    " Sa place restera vide." if ecarte else " Nous poursuivons sans cet avis."
-                )
-            await self.fil.ajouter(
-                "erreur", agent=agent, tour=self.tour, message=message, ecarte=ecarte
-            )
-            if agent != "therese":
-                await self.animer(message)
+            await self._signaler_panne(agent, str(panne))
             return None
+
+    async def _signaler_panne(self, agent: str, cause: str) -> None:
+        self.pannes[agent] += 1
+        ecarte = agent != "therese" and self.pannes[agent] >= 2
+        message = f"{self.noms[agent]} {cause}."
+        if agent != "therese":
+            self.absences.append(f"{self.noms[agent]} ({ETAPES[self.tour]})")
+            message += (
+                " Sa place restera vide." if ecarte else " Nous poursuivons sans cet avis."
+            )
+        await self.fil.ajouter(
+            "erreur", agent=agent, tour=self.tour, message=message, ecarte=ecarte
+        )
+        if agent != "therese":
+            await self.animer(message)
 
     async def _ensemble(
         self, agents: list[str], action: Callable[[str], Coroutine[Any, Any, None]]
@@ -155,6 +158,9 @@ class Debat:
         try:
             # Le dirigeant peut retirer son accord pendant l’ouverture.
             verifier_accord_debat(self.fil.id)
+            # L’ouverture a pu épuiser le budget du jour ou du mois.
+            # La recherche elle-même ne consomme aucun jeton de modèle.
+            board.verifier_plafonds_board(self.table.services["therese"], "")
             async with asyncio.timeout(min(20, self.appels.reste())):
                 resultat = await self.appels.board._web_search.search(
                     self.table.demande.question, max_results=5
@@ -163,12 +169,17 @@ class Debat:
                 await self.animer("La recherche web est indisponible.")
             elif resultat.results:
                 self.web = web_search.formater_resultats_pour_llm(resultat)
+                if not self.web.strip():
+                    await self.animer("Je n’ai pas pu partager les résultats web avec la table.")
+                    return
                 sources = [
                     dict(title=r.title, url=r.url, snippet=r.snippet) for r in resultat.results
                 ]
                 await self.animer("Je partage les résultats web avec la table.", sources=sources)
             else:
                 await self.animer("La recherche web n’a donné aucun résultat.")
+        except board.PlafondBoardAtteint as refus:
+            raise Plafond(str(refus)) from refus
         except web_search.RechercheWebRefusee:
             await self.animer("La recherche web est coupée.")
         except (TimeoutError, OSError):
@@ -190,6 +201,11 @@ class Debat:
         if reponse is None:
             return
         texte, vise = regles.analyser_parole(reponse.texte, IDS - {agent})
+        # Une adresse ou la signature du conseiller ne constitue pas un avis.
+        texte = regles.nettoyer(texte, 1200, self.noms[agent])
+        if not board.contenu_exploitable(texte):
+            await self._signaler_panne(agent, "n’a rien répondu")
+            return
         if not table:
             if cible == agent:
                 cible = None
@@ -204,7 +220,7 @@ class Debat:
             agent=agent,
             tour=self.tour,
             duree_s=reponse.duree_s,
-            texte=regles.nettoyer(texte, 1200, self.noms[agent]),
+            texte=texte,
             repond_a=None if table else vise,
             usage=usage,
         )
@@ -274,14 +290,22 @@ class Debat:
         if not ordre:
             await self.animer("Pas de nouvelle prise de parole à ce tour.")
             return
-        await self.animer(
-            annonce
-            if annonce and ordre == proposition
-            else "La parole est à " + ", puis ".join(self.noms[a] for a in ordre) + "."
-        )
-        for a in ordre:
+        if not annonce or ordre != proposition:
+            noms = (regles.destinataire(self.noms[a]) for a in ordre)
+            annonce = "La parole est " + ", puis ".join(noms) + "."
+        await self.animer(annonce)
+        while ordre:
             if self.appels.reste() < RESERVE_SYNTHESE + 20 or not self.appels.disponible():
                 break
+            # Si le premier invité a passé son tour, le dernier à avoir
+            # réellement parlé est encore celui de la relance précédente.
+            if ordre[0] == self.dernier:
+                if len(ordre) == 1:
+                    await self.animer("Pas de nouvelle prise de parole à ce tour.")
+                    break
+                ordre[0], ordre[1] = ordre[1], ordre[0]
+                await self.animer(f"La parole est {regles.destinataire(self.noms[ordre[0]])}.")
+            a = ordre.pop(0)
             await self._parole(a, mains[a].cible, a in adresses)
 
     async def _conclure(self) -> None:
@@ -294,10 +318,14 @@ class Debat:
             "avec les champs consensus_points, divergence_points et next_steps (listes de phrases), "
             'recommendation (une ou deux phrases), confidence ("low", "medium" ou "high").',
         )
+        absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
         try:
             texte = r.texte.strip().removeprefix("```json").strip("` \n") if r else ""
             synthese = BoardSynthesis.model_validate_json(texte)
-            if not synthese.recommendation.strip() or synthese.confidence not in (
+            synthese.recommendation = regles.nettoyer(
+                synthese.recommendation, 1200 - len(absences)
+            )
+            if not board.contenu_exploitable(synthese.recommendation) or synthese.confidence not in (
                 "low",
                 "medium",
                 "high",
@@ -307,10 +335,7 @@ class Debat:
             synthese = BoardSynthesis(
                 recommendation="Je n’ai pas pu produire la synthèse.", confidence="low"
             )
-        absences = " Avis manqués : " + ", ".join(self.absences) + "." if self.absences else ""
-        synthese.recommendation = (
-            regles.nettoyer(synthese.recommendation, 1200 - len(absences)) + absences
-        )
+        synthese.recommendation += absences
         await self.fil.ajouter(
             "parole",
             agent="therese",

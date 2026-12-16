@@ -150,7 +150,13 @@
 
 .salle-cadre[data-ouverte="false"] .salle-medaillon { width: 36px; }
 .salle-cadre[data-ouverte="false"] .salle-medaillon + .salle-legende { display: none; }
-.salle-cadre[data-ouverte="false"] [data-place="vous"] .salle-medaillon { width: 42px; }
+
+/* La place sans portrait doit garder « Vous » entier sous le signe de parole. */
+.salle-cadre [data-place="vous"] .salle-medaillon {
+  min-width: calc(3em + 12px);
+  white-space: nowrap;
+}
+.salle-cadre [data-place="vous"] .salle-medaillon svg { top: -8px; }
 
 /* Le fil peut être plus bas que la table ouverte. Le motif reste dans la
    zone visible sans intercepter les clics sur les autres sièges. */

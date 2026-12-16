@@ -24,6 +24,7 @@ import { Carte } from '../ui/Carte';
 export const LIEN_SECURITE = 'https://github.com/ludovicsanchez38-creator/Synoptia-THERESE/blob/main/SECURITY.md';
 
 interface SecurityStepProps {
+  destinationCompte?: string;
   provider: LLMProvider | null;
   onNext: () => void;
   onBack: () => void;
@@ -67,14 +68,14 @@ const severityLabels = {
 };
 
 
-export function SecurityStep({ provider, onNext, onBack }: SecurityStepProps) {
+export function SecurityStep({ provider, destinationCompte, onNext, onBack }: SecurityStepProps) {
   const [acknowledged, setAcknowledged] = useState(false);
   // B-541 : la case suit le fournisseur affiché. Revenir en arrière changer de
   // fournisseur repart d'une case vide, sinon l'accord pouvait être enregistré
   // pour un fournisseur avec une case cochée pour un autre.
   useEffect(() => {
     setAcknowledged(false);
-  }, [provider]);
+  }, [provider, destinationCompte]);
   const [expanded, setExpanded] = useState<number | null>(null);
   // B-1344 : un risque déplié en bas de liste restait sous le bord ; on
   // l'amène sous les yeux une fois son explication rendue.
@@ -231,7 +232,7 @@ export function SecurityStep({ provider, onNext, onBack }: SecurityStepProps) {
             Je consens au transfert de mes données vers {providerLabel}
           </p>
           <p id="security-consent-details" className="text-text-muted mt-1">
-            Données transmises : mes messages, le contexte utile et {TOOL_READ_DATA_CATEGORY}. J'accepte que ces données soient envoyées à {providerLabel}{' '}
+            {provider === 'chatgpt' ? 'Mes messages et le contexte utile sont transmis.' : <>Données transmises : mes messages, le contexte utile et {TOOL_READ_DATA_CATEGORY}.</>} J'accepte que ces données soient envoyées à {providerLabel}{' '}
             pour traitement. Je comprends les risques et m'engage à ne pas partager de données sensibles
             (mots de passe, données clients, informations confidentielles).
           </p>
@@ -263,7 +264,11 @@ export function SecurityStep({ provider, onNext, onBack }: SecurityStepProps) {
               // demande son propre accord sous 'documents' à la première pièce
               // jointe ; l'annoncer ici serait enregistrer un accord que la clé
               // écrite ne porte pas.
-              grantCloudConsent('llm', provider, ['messages', 'contexte utile', TOOL_READ_DATA_CATEGORY]);
+              if (provider === 'chatgpt') {
+                if (destinationCompte) grantCloudConsent('llm', destinationCompte, ['messages', 'contexte utile']);
+              } else {
+                grantCloudConsent('llm', provider, ['messages', 'contexte utile', TOOL_READ_DATA_CATEGORY]);
+              }
             }
             onNext();
           }}
