@@ -38,6 +38,20 @@ describe('n-B-049 : enregistrement des consentements cloud', () => {
     vi.mocked(request).mockResolvedValue({});
   });
 
+  it('distingue l’accord de chaque débat de celui d’Avis rapide, même déjà accordé', async () => {
+    render(<PrivacyTab />);
+    await screen.findByRole('heading', { name: 'Consentements cloud' });
+    const accords = section('Consentements cloud');
+    expect(accords.getByText(/Avis rapide/)).toHaveTextContent("jusqu'à six appels");
+    const debat = accords.getByText(/25 appels/);
+    expect(debat).toHaveTextContent(/avis des autres conseillers/);
+    expect(debat).toHaveTextContent(/interventions du dirigeant/);
+    expect(debat).toHaveTextContent(/chaque débat/);
+    fireEvent.click(accords.getByRole('button', { name: 'Autoriser le Board cloud' }));
+    expect(hasCloudConsent('llm', 'board')).toBe(true);
+    expect(hasCloudConsent('llm', 'board-debat')).toBe(false);
+    expect(accords.getByText(/25 appels/)).toBeVisible();
+  });
   it('distingue au clavier deux usages chez Gemini et le même usage chez OpenRouter', async () => {
     grantCloudConsent('llm', 'gemini');
     grantCloudConsent('documents', 'gemini');

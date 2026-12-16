@@ -28,9 +28,10 @@ from app.models.board import (
     FournisseursDuBoard,
     ModeleDuBoard,
 )
-from app.models.entities import BoardDecisionDB
+from app.models.entities import BoardDecisionDB, Preference
+from app.models.schemas_escalation import PlafondsDebat, PlafondsParMode
+from app.services import token_tracker
 from app.services.circuit_breaker import get_circuit_breaker
-from app.services.error_handler import ErreurPourEcran
 from app.services.llm import (
     LLMProvider,
     get_llm_service,
@@ -50,6 +51,8 @@ from app.services.user_profile import get_cached_profile
 from app.services.web_search import RechercheWebRefusee, get_web_search_service
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
+
+from .error_handler import ErreurPourEcran
 
 logger = logging.getLogger(__name__)
 
@@ -571,17 +574,35 @@ def _service_principal() -> str | None:
 async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     disponibles = fournisseurs_avec_cle()
     principal = _service_principal()
-    listes = {f: await modeles_du_board(f) for f in disponibles}
+    modele_principal = None
+    if principal:
+        try:
+            config = get_llm_service().config
+            if config.provider.value == principal:
+                modele_principal = config.model
+        except Exception:
+            logger.debug("Le modèle de synthèse n’a pas pu être lu.")
+    offres = []
+    for fournisseur in disponibles:
+        modele = frontier(fournisseur)
+        offres.append(FournisseurDuBoard(
+            fournisseur=fournisseur,
+            modele=modele,
+            tarif_connu=tarif_connu_board(fournisseur, modele) if modele else None,
+            modeles=[
+                ModeleDuBoard(
+                    id=m, nom=libelle_modele(m), tarif_connu=tarif_connu_board(fournisseur, m),
+                )
+                for m in await modeles_du_board(fournisseur)
+            ],
+        ))
     return FournisseursDuBoard(
         synthese=principal,
-        disponibles=[
-            FournisseurDuBoard(
-                fournisseur=f,
-                modele=frontier(f),
-                modeles=[ModeleDuBoard(id=m, nom=libelle_modele(m)) for m in listes[f]],
-            )
-            for f in disponibles
-        ],
+        synthese_modele=modele_principal,
+        synthese_tarif_connu=(
+            tarif_connu_board(principal, modele_principal) if principal and modele_principal else None
+        ),
+        disponibles=offres,
         par_defaut={
             role.value: f for role, f in choix_par_defaut(disponibles, principal=principal).items()
         },
@@ -653,6 +674,82 @@ def _refus_modele_cloud(modele: str) -> str:
         "par ollama.com. Choisis un modèle installé sur ton ordinateur."
     )
 
+
+class PlafondBoardAtteint(ErreurPourEcran):
+    """Le débat se clôt pour plafond, même si seul un conseiller est bloqué."""
+
+
+def plafonds_debat(*, local: bool) -> PlafondsDebat:
+    """Relire le choix enregistré avant le débat, même au premier lancement."""
+    from app.models.database import get_sync_session
+
+    try:
+        with get_sync_session() as session:
+            valeur = session.exec(
+                select(Preference.value).where(Preference.key == "plafonds_debat")
+            ).one_or_none()
+        modes = PlafondsParMode.depuis_preference(valeur)
+    except Exception as erreur:
+        # Des préférences illisibles ne valent pas accord pour dépenser 3 $.
+        raise ErreurPourEcran(
+            "Impossible de lire les plafonds du débat. Vérifie-les dans Paramètres."
+        ) from erreur
+    if local:
+        return PlafondsDebat(**modes.local.model_dump())
+    return modes.cloud
+
+
+def tarif_connu_board(fournisseur: str, modele: str) -> bool:
+    """Ollama est sans coût, même si le nom du modèle figure dans la grille."""
+    if fournisseur == LLMProvider.OLLAMA.value:
+        return True
+    return bool(token_tracker.get_token_tracker().tarif_connu(modele))
+
+
+def _jetons_estimes(texte: str) -> int:
+    return len(texte.split()) * 2
+
+
+def verifier_plafonds_board(
+    llm_service: Any, input_text: str, *, message: str | None = None,
+) -> None:
+    """À appeler sous le sémaphore, juste avant chaque envoi, reprises comprises.
+
+    Comme le chat, on projette le coût de tout le prompt. Seule la question
+    compte pour la limite de taille d'un message, sans le fil des conseillers.
+    """
+    config = llm_service.config
+    verdict = token_tracker.get_token_tracker().check_limits(
+        _jetons_estimes(input_text),
+        model=config.model,
+        local=config.provider.value == LLMProvider.OLLAMA.value,
+        taille_message=_jetons_estimes(message) if message is not None else None,
+        board=True,
+    )
+    _exiger_plafonds_board(verdict)
+
+
+def _exiger_plafonds_board(verdict: dict[str, Any]) -> None:
+    if not verdict["allowed"]:
+        raise PlafondBoardAtteint(" ".join(verdict["errors"]))
+
+
+def _mesure_board(
+    llm_service: Any, entree: str, sortie: str, usage: dict[str, int],
+) -> dict[str, Any]:
+    """Sans mesure du prix, conserver le nombre de jetons et la destination."""
+    fournisseur = llm_service.config.provider.value
+    local = fournisseur == LLMProvider.OLLAMA.value
+    return {
+        "provider": fournisseur,
+        "model": llm_service.config.model,
+        "input_tokens": usage.get("input_tokens", _jetons_estimes(entree)),
+        "output_tokens": usage.get("output_tokens", _jetons_estimes(sortie)),
+        "cost_eur": 0.0 if local else None,
+        "tarif_connu": local,
+    }
+
+
 class BoardService:
     """Service pour les délibérations du board."""
 
@@ -665,7 +762,7 @@ class BoardService:
         # tout verdict cancelled/done.
         self._persistance_en_cours: "asyncio.Task[None] | None" = None
         self._last_web_sources: list[dict[str, str]] = []
-        self._last_synthesis_usage: dict[str, str | int | float] = {}
+        self._last_synthesis_usage: dict[str, str | int | float | bool | None] = {}
         # Validation unique au premier usage
         if not BoardService._providers_validated:
             validate_advisor_providers()
@@ -733,48 +830,45 @@ class BoardService:
 
     def _track_usage(
         self,
-        llm_service,
+        llm_service: Any,
         input_text: str,
         output_text: str,
-        usage_sink: dict | None = None,
-    ) -> dict[str, str | int | float]:
-        """BUG-027 : alimente le token tracker global pour les appels LLM du board.
-
-        Sans ça, l'usage quotidien/mensuel sous-comptait les délibérations (le board
-        faisait de vrais appels providers sans jamais nourrir le tracker) - rapport
-        Syn 14/06. Usage réel (usage_sink, cf llm.py stream_response) quand
-        disponible, sinon estimation ~2 tokens/mot en filet (providers pas
-        encore migrés, cf CLAUDE.md).
-        conversation_id="board" : simple étiquette (le tracker ne pose pas de FK)."""
-        usage_sink = usage_sink or {}
+        usage_sink: dict[str, int] | None = None,
+    ) -> dict[str, Any]:
+        """BUG-027. Un seul enregistrement par appel, même sans texte en sortie."""
+        usage = usage_sink or {}
+        mesure = _mesure_board(llm_service, input_text, output_text, usage)
         try:
-            from app.services.token_tracker import get_token_tracker
-            input_tokens = usage_sink.get("input_tokens") or len(input_text.split()) * 2
-            output_tokens = usage_sink.get("output_tokens") or len(output_text.split()) * 2
-            record = get_token_tracker().record_usage(
+            record = token_tracker.get_token_tracker().record_usage(
                 conversation_id="board",
-                model=llm_service.config.model,
-                provider=llm_service.config.provider.value,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                cache_anthropic=CacheAnthropic.depuis_usage(usage_sink),
+                model=mesure["model"],
+                provider=mesure["provider"],
+                input_tokens=mesure["input_tokens"],
+                output_tokens=mesure["output_tokens"],
+                cache_anthropic=CacheAnthropic.depuis_usage(usage),
+                local=mesure["provider"] == LLMProvider.OLLAMA.value,
             )
-            return {
-                "provider": llm_service.config.provider.value,
-                "model": llm_service.config.model,
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "cost_eur": record.cost_eur,
-            }
-        except Exception as e:
-            logger.debug(f"Board token tracking ignoré: {e}")
-            return {
-                "provider": llm_service.config.provider.value,
-                "model": llm_service.config.model,
-                "input_tokens": usage_sink.get("input_tokens") or len(input_text.split()) * 2,
-                "output_tokens": usage_sink.get("output_tokens") or len(output_text.split()) * 2,
-                "cost_eur": 0.0,
-            }
+            mesure["cost_eur"] = record.cost_eur
+            mesure["tarif_connu"] = record.cost_eur is not None
+        except Exception:
+            logger.warning("Le compteur du Board n’a pas enregistré cet appel.")
+        return mesure
+
+    def compter_appel(
+        self,
+        llm_service: Any,
+        input_text: str,
+        output_text: str,
+        usage_sink: dict[str, int] | None = None,
+    ) -> dict[str, Any]:
+        """D5. Une panne du relevé ne fait ni perdre l'avis ni inventer un prix."""
+        try:
+            mesure = self._track_usage(llm_service, input_text, output_text, usage_sink)
+            if mesure:
+                return mesure
+        except Exception:
+            logger.warning("Le coût de cet appel du Board n’a pas pu être établi.")
+        return _mesure_board(llm_service, input_text, output_text, usage_sink or {})
 
     async def deliberate(
         self,
@@ -815,6 +909,10 @@ class BoardService:
                 request.fournisseurs, advisors, disponibles,
                 principal=default_llm.config.provider.value,
             )
+            # D5. Si le budget est déjà épuisé, ne pas même interroger le
+            # catalogue en ligne ou lancer la recherche web. Le prompt complet
+            # sera vérifié séparément au départ de chaque appel.
+            _exiger_plafonds_board(token_tracker.get_token_tracker().check_limits(0, board=True))
             # La liste en ligne n'est lue que pour un modèle hors catalogue.
             listes_en_ligne: dict[str, list[str]] = {}
             for role_demande, fournisseur_demande in fournisseurs_resolus.items():
@@ -991,7 +1089,9 @@ class BoardService:
                 context.accord_board = True
 
                 full_content = ""
-                usage_sink: dict = {}
+                usage_sink: dict[str, int] = {}
+                entree = advisor_system + "\n" + context_msg
+                verifier_plafonds_board(llm_service, entree, message=request.question)
                 try:
                     async for chunk in llm_service.stream_response(context, usage_sink=usage_sink, raise_on_error=True):
                         full_content += chunk
@@ -1012,6 +1112,7 @@ class BoardService:
                         f"Le conseiller {config['name']} n'a pas pu répondre via Ollama."
                     ) from e
 
+                usage = self.compter_appel(llm_service, entree, full_content, usage_sink)
                 # Revue Soso S2-1 : même garde qu'en cloud - un flux sans texte
                 # n'est pas un avis (le modèle local peut terminer à vide).
                 if not contenu_exploitable(full_content):
@@ -1019,22 +1120,12 @@ class BoardService:
                         f"Le conseiller {config['name']} n'a rien répondu."
                     )
 
-                usage = self._track_usage(
-                    llm_service,
-                    advisor_system + context_msg,
-                    full_content,
-                    usage_sink,
-                ) or {}
                 opinions.append(AdvisorOpinion(
                     role=role,
                     name=config["name"],
                     emoji=config["emoji"],
                     content=full_content,
-                    provider=str(usage.get("provider") or llm_service.config.provider.value),
-                    model=str(usage.get("model") or llm_service.config.model),
-                    input_tokens=int(usage.get("input_tokens") or 0),
-                    output_tokens=int(usage.get("output_tokens") or 0),
-                    cost_eur=float(usage.get("cost_eur") or 0.0),
+                    **usage,
                 ))
 
                 yield BoardDeliberationChunk(
@@ -1044,6 +1135,8 @@ class BoardService:
                     emoji=config["emoji"],
                     provider=actual_provider,
                     content=full_content,
+                    cost_eur=usage["cost_eur"],
+                    tarif_connu=usage["tarif_connu"],
                 )
 
         else:
@@ -1061,8 +1154,11 @@ class BoardService:
                 for _, prov in advisor_services.values()
             }
 
-            async def process_advisor(role: AdvisorRole):
-                """Process a single advisor and put chunks in the queue."""
+            refus_plafond: PlafondBoardAtteint | None = None
+
+            async def process_advisor(role: AdvisorRole) -> None:
+                """Un avis sous sémaphore, relevé avant de libérer la place."""
+                nonlocal refus_plafond
                 config = ADVISOR_CONFIG[role]
                 llm_service, actual_provider = advisor_services[role]
 
@@ -1082,13 +1178,17 @@ class BoardService:
                 context.accord_board = True
 
                 full_content = ""
-                usage_sink: dict = {}
+                usage_sink: dict[str, int] = {}
+                entree = advisor_system + "\n" + context_msg
                 try:
                     # Sémaphore par fournisseur : au plus 2 appels simultanés sur
                     # une même clé (anti-429). advisor_start a déjà été émis, donc
                     # l'UI montre tous les conseillers « en réflexion » pendant
                     # que les appels s'étalent.
                     async with provider_semaphores[actual_provider]:
+                        if refus_plafond is not None:
+                            return
+                        verifier_plafonds_board(llm_service, entree, message=request.question)
                         with _autoriser_requete_board(actual_provider):
                             async for chunk in llm_service.stream_response(context, usage_sink=usage_sink, raise_on_error=True):
                                 full_content += chunk
@@ -1100,6 +1200,10 @@ class BoardService:
                                     provider=actual_provider,
                                     content=chunk,
                                 ))
+                        usage = self.compter_appel(llm_service, entree, full_content, usage_sink)
+                except PlafondBoardAtteint as refus:
+                    refus_plafond = refus
+                    return
                 except ErreurPourEcran as e:
                     # Passe 6 (F2) : ce message est DÉJÀ écrit pour l'écran
                     # (frontière posée à la source des providers) - le
@@ -1113,22 +1217,12 @@ class BoardService:
                         f"Le conseiller {config['name']} n'a pas pu terminer son avis."
                     ) from e
 
-                usage = self._track_usage(
-                    llm_service,
-                    advisor_system + context_msg,
-                    full_content,
-                    usage_sink,
-                ) or {}
                 opinions_dict[role] = AdvisorOpinion(
                     role=role,
                     name=config["name"],
                     emoji=config["emoji"],
                     content=full_content,
-                    provider=str(usage.get("provider") or llm_service.config.provider.value),
-                    model=str(usage.get("model") or llm_service.config.model),
-                    input_tokens=int(usage.get("input_tokens") or 0),
-                    output_tokens=int(usage.get("output_tokens") or 0),
-                    cost_eur=float(usage.get("cost_eur") or 0.0),
+                    **usage,
                 )
 
                 # Revue Soso S2-1 : raise_on_error ne couvre que les
@@ -1147,6 +1241,8 @@ class BoardService:
                     emoji=config["emoji"],
                     provider=actual_provider,
                     content=full_content,
+                    cost_eur=usage["cost_eur"],
+                    tarif_connu=usage["tarif_connu"],
                 ))
 
             tasks = [asyncio.create_task(process_advisor(role)) for role in advisors]
@@ -1181,6 +1277,8 @@ class BoardService:
                 await asyncio.gather(*tasks, return_exceptions=True)
                 await asyncio.gather(monitor, return_exceptions=True)
 
+            if refus_plafond is not None:
+                raise refus_plafond
             advisor_errors = [
                 result for result in task_results
                 if isinstance(result, BaseException)
@@ -1244,6 +1342,8 @@ class BoardService:
         yield BoardDeliberationChunk(
             type="synthesis_chunk",
             content=json.dumps(synthesis.model_dump(), ensure_ascii=False),
+            cost_eur=self._last_synthesis_usage.get("cost_eur"),
+            tarif_connu=self._last_synthesis_usage.get("tarif_connu"),
         )
 
         yield BoardDeliberationChunk(
@@ -1372,16 +1472,13 @@ Réponds UNIQUEMENT avec le JSON, sans texte avant ou après."""
 
         # Generate synthesis
         full_response = ""
-        usage_sink: dict = {}
+        usage_sink: dict[str, int] = {}
+        entree = (getattr(context, "system_prompt", None) or "") + "\n" + synthesis_prompt
+        verifier_plafonds_board(llm_service, entree, message=question)
         with _autoriser_requete_board(llm_service.config.provider.value):
             async for chunk in llm_service.stream_response(context, usage_sink=usage_sink, raise_on_error=True):
                 full_response += chunk
-        self._last_synthesis_usage = self._track_usage(
-            llm_service,
-            synthesis_prompt,
-            full_response,
-            usage_sink,
-        ) or {}
+        self._last_synthesis_usage = self.compter_appel(llm_service, entree, full_response, usage_sink)
 
         # Parse JSON response
         try:
@@ -1450,7 +1547,10 @@ Réponds UNIQUEMENT avec le JSON, sans texte avant ou après."""
         opinions_data = json.loads(db.opinions)
         synthesis_data = json.loads(db.synthesis)
 
-        return BoardDecision(
+        from app.services.debat.fil import DecisionAvecFil
+
+        return DecisionAvecFil(
+            fil_debat=getattr(db, "fil_debat", None),
             id=db.id,
             question=db.question,
             context=db.context,

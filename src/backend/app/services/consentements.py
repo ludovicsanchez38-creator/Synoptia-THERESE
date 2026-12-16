@@ -17,6 +17,13 @@ from .error_handler import ErreurPourEcran
 
 _VERROU = RLock()
 TEXT_VERSION = "3"
+# La carte du débat est émise et enregistrée par le moteur, séparément
+# des accords v3 de l’interface (dont Avis rapide).
+VERSION_DEBAT = "4"
+CATEGORIES_DEBAT = (
+    "question", "contexte utile", "profil local utile", "résultats web",
+    "avis des autres conseillers", "interventions du dirigeant",
+)
 
 
 def _journal_restauration() -> Path:
@@ -91,12 +98,18 @@ def _dernier(session: Session, purpose: str, provider: str) -> CloudConsent | No
     ).order_by(col(CloudConsent.id).desc())).first()
 
 
-def accord_valide(purpose: str, provider: str, categories: tuple[str, ...] = ()) -> bool:
+def accord_valide(
+    purpose: str, provider: str, categories: tuple[str, ...] = (), *, debat_id: str | None = None,
+) -> bool:
     try:
         if _restauration_en_attente():
             return False
         with get_sync_session() as session:
             row = _dernier(session, purpose, provider)
+            if provider == "board-debat":
+                if not debat_id or not row or row.event_id != debat_id or row.text_version != VERSION_DEBAT:
+                    return False
+                categories = (*categories, *CATEGORIES_DEBAT)
             return bool(row and row.granted and set(categories) <= set(json.loads(row.data_categories)))
     except Exception:
         # Une base inaccessible ne vaut jamais accord.
@@ -162,7 +175,25 @@ class AccordEnvoiRequis(ErreurPourEcran):
     """Un refus d'envoi ne doit jamais être masqué par un repli fonctionnel."""
 
 
-def exiger_accord(purpose: str, provider: str) -> None:
+def ouvrir_accord_debat(debat_id: str) -> None:
+    enregistrer_accord("llm", "board-debat", True, VERSION_DEBAT, list(CATEGORIES_DEBAT), debat_id)
+
+
+def clore_accord_debat(debat_id: str) -> None:
+    """Ne pas retirer un accord plus récent lors d’une clôture tardive."""
+    with _VERROU:
+        if accord_valide("llm", "board-debat", debat_id=debat_id):
+            enregistrer_accord("llm", "board-debat", False, VERSION_DEBAT, [])
+
+
+def verifier_accord_debat(debat_id: str) -> None:
+    if not accord_valide("llm", "board-debat", debat_id=debat_id):
+        raise AccordEnvoiRequis(
+            "Ton accord pour ce débat est nécessaire. Vérifie les destinataires et confirme le débat."
+        )
+
+
+def exiger_accord(purpose: str, provider: str, *, debat_id: str | None = None) -> None:
     try:
         en_attente = _restauration_en_attente()
     except Exception:
@@ -172,6 +203,9 @@ def exiger_accord(purpose: str, provider: str) -> None:
             "Les accords n’ont pas pu être rétablis après la restauration. Aucun envoi cloud n’est autorisé. "
             "Relance la restauration de ta sauvegarde pour reprendre cette étape."
         )
+    if provider == "board-debat" and purpose == "llm":
+        verifier_accord_debat(debat_id or "")
+        return
     if not accord_valide(purpose, provider):
         conseil = "Autorise cet envoi dans THÉRÈSE avant de réessayer."
         if purpose == "llm" and provider != "board":
@@ -188,6 +222,12 @@ def verifier_envoi_llm(config: Any, context: Any) -> None:
 
     destination = destination_cloud(config)
     if destination is None:
+        return
+    # Le moteur exige l’accord une fois par appel. Le transport le relit
+    # aussi à chaque remise HTTP, après toute attente asynchrone.
+    debat_id = getattr(context, "accord_debat", None)
+    if isinstance(debat_id, str):
+        verifier_accord_debat(debat_id)
         return
     if getattr(context, 'accord_board', False) is True:
         exiger_accord('llm', 'board')

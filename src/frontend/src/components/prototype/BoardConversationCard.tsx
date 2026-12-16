@@ -24,7 +24,10 @@ import type {
   BoardMode,
   BoardRequest,
   BoardSynthesis,
+  CoutAvis,
 } from '../../services/api/board';
+import { VueDebat } from './VueDebat';
+import { finsDebat } from './filDebat';
 import { CharacterPortrait } from './DecisionMissionPrototype';
 import type { BoardRunState, BoardWorkspaceData, PrototypeAdvisorState } from './usePrototypeBoardData';
 import type { ReadResource } from './usePrototypeReadData';
@@ -290,7 +293,9 @@ export function BoardHistoryCard({
               key={decision.id}
               domaine="prospects"
               puce={<History aria-hidden="true" className={ICONE} />}
-              titre={decision.question}
+              titre={decision.debat
+                ? `${decision.raison ? finsDebat[decision.raison] : 'Débat en cours'} · ${decision.question}`
+                : decision.question}
               detail={decision.recommendation}
               coupe
               className="@max-[34rem]:grid-cols-[2rem_minmax(0,1fr)] @max-[34rem]:gap-y-1 @max-[34rem]:[&>div:last-child]:col-start-2 @max-[34rem]:[&>div:last-child]:flex-wrap @max-[34rem]:[&_.truncate]:line-clamp-2 @max-[34rem]:[&_.truncate]:whitespace-normal @max-[34rem]:[&_.truncate]:text-clip"
@@ -300,9 +305,11 @@ export function BoardHistoryCard({
                     {formatDate(decision.created_at)}
                     {decision.mode ? ` · ${segmentDeMode(decision.mode, false)}` : ''}
                   </span>
-                  <Etiquette ton={tonDuConsensus(decision.confidence)}>
-                    {confidenceLabel(decision.confidence)}
-                  </Etiquette>
+                  {!decision.debat && (
+                    <Etiquette ton={tonDuConsensus(decision.confidence)}>
+                      {confidenceLabel(decision.confidence)}
+                    </Etiquette>
+                  )}
                   <ChevronRight aria-hidden="true" className={ICONE} />
                 </>
               }
@@ -506,16 +513,25 @@ function AvisRepliable({ contenu }: { contenu: string }) {
   );
 }
 
+function coutAvis(usage: CoutAvis, mode?: string): string {
+  if (usage.tarif_connu != null && mode === 'sovereign') return 'local, sans coût';
+  if (usage.tarif_connu === false) return 'tarif inconnu';
+  return typeof usage.cost_eur === 'number' ? formaterCout(usage.cost_eur, 4) : '';
+}
+
 function AdvisorOpinionCard({
+  mode,
   advisor,
   info,
   enCours,
 }: {
+  mode: BoardMode;
   advisor?: PrototypeAdvisorState;
   info: AdvisorInfo;
   enCours: boolean;
 }) {
   const contenu = advisor?.content ?? '';
+  const cout = advisor && coutAvis(advisor, mode);
   const aDuContenu = contenu.trim().length > 0;
   const streaming = enCours && Boolean(advisor?.isRunning);
   // 0.91 (17 quindecies) : le modèle aussi, comme dans l'historique, pour
@@ -544,6 +560,7 @@ function AdvisorOpinionCard({
         {icone}
       </div>
 
+      {cout && <p className="text-sm text-text-muted">{cout}</p>}
       {aDuContenu ? (
         streaming ? (
           <p className="mt-3 whitespace-pre-wrap text-sm leading-5 text-text">
@@ -568,7 +585,8 @@ function AdvisorOpinionCard({
   );
 }
 
-function CarteAvisSauvegarde({ opinion }: { opinion: BoardDecisionDetail['opinions'][number] }) {
+function CarteAvisSauvegarde({ opinion, mode }: { mode?: string; opinion: BoardDecisionDetail['opinions'][number] }) {
+  const cout = coutAvis(opinion, mode);
   const aDuContenu = opinion.content.trim().length > 0;
   return (
     <Carte as="section" className="p-3">
@@ -581,11 +599,12 @@ function CarteAvisSauvegarde({ opinion }: { opinion: BoardDecisionDetail['opinio
           {(opinion.provider || opinion.model) && (
             <p className="truncate text-sm text-text-muted">
               {opinion.provider || 'provider inconnu'} · {opinion.model || 'modèle non mesuré'}
-              {typeof opinion.cost_eur === 'number' ? ` · ${formaterCout(opinion.cost_eur, 4)}` : ''}
+              {opinion.tarif_connu == null && cout && ' · ' + cout}
             </p>
           )}
         </div>
       </div>
+      {opinion.tarif_connu != null && cout && <p className="text-sm text-text-muted">{cout}</p>}
       {aDuContenu ? (
         <AvisRepliable contenu={opinion.content} />
       ) : (
@@ -629,6 +648,7 @@ function BoardRunView({
   onHide?: () => void;
   onReset: () => void;
 }) {
+  const coutSynthese = run.synthesisUsage && coutAvis(run.synthesisUsage, run.mode);
   const completed = Object.values(run.advisors).filter((advisor) => advisor.isComplete).length;
   const [cancelConfirmationOpen, setCancelConfirmationOpen] = useState(false);
   const enCours = run.status === 'running';
@@ -683,10 +703,11 @@ function BoardRunView({
 
       {(run.synthesis || enCours) && <CarteSynthese synthesis={run.synthesis} />}
 
+      {coutSynthese && <p className="text-sm text-text-muted">Synthèse · {coutSynthese}</p>}
       <div className={GRILLE_AVIS}>{advisorOrder.map((role) => {
         const info = advisors.find((advisor) => advisor.role === role)
           || { role, name: NOMS_DES_CONSEILLERS[role], emoji: '', color: '', personality: '' };
-        return <AdvisorOpinionCard key={role} advisor={run.advisors[role]} info={info} enCours={enCours} />;
+        return <AdvisorOpinionCard key={role} mode={run.mode} advisor={run.advisors[role]} info={info} enCours={enCours} />;
       })}</div>
 
       {run.synthesis && <Divergences synthesis={run.synthesis} />}
@@ -804,7 +825,7 @@ function NewBoardForm({
     });
   }, [mode, ollama.modeles]);
   const [confirmationSnapshot, setConfirmationSnapshot] = useState<
-    (BoardRequest & { advisorCount: number; choix: ChoixDuConseiller[] | null }) | null
+    (BoardRequest & { advisorCount: number; tarifsInconnus: string[]; choix: ChoixDuConseiller[] | null }) | null
   >(null);
   const [error, setError] = useState<string | null>(null);
   const titreConfirmation = useId();
@@ -847,6 +868,7 @@ function NewBoardForm({
       return;
     }
     let choix: ChoixDuConseiller[] | null = null;
+    let tarifsInconnus: string[] = [];
     let demandeFournisseurs: Record<string, string> | undefined;
     let demandeModeles: Record<string, string> | undefined;
     if (mode === 'cloud') {
@@ -857,11 +879,12 @@ function NewBoardForm({
         return;
       }
       choix = verification.choix;
+      tarifsInconnus = verification.tarifsInconnus;
       demandeFournisseurs = verification.fournisseurs;
       demandeModeles = verification.modeles;
     }
     setError(null);
-    setConfirmationSnapshot({ ...snapshot, fournisseurs: demandeFournisseurs, modeles: demandeModeles, choix });
+    setConfirmationSnapshot({ ...snapshot, fournisseurs: demandeFournisseurs, modeles: demandeModeles, choix, tarifsInconnus });
   }
 
   function confirmStart() {
@@ -1039,7 +1062,7 @@ function NewBoardForm({
           <div className="flex items-start gap-2 text-sm text-accent">
             <ShieldCheck aria-hidden="true" className={`${ICONE} shrink-0`} />
             <div>
-              <strong id={titreConfirmation}>Confirmer le lancement du Board</strong>
+              <strong id={titreConfirmation}>Confirmer le lancement du Board · Avis rapide</strong>
               <p className="mt-1 font-semibold">Question : {confirmationSnapshot.question}</p>
               {confirmationSnapshot.context && <p>Contexte : {confirmationSnapshot.context}</p>}
               <p>Mode : {confirmationSnapshot.mode === 'cloud' ? 'Cloud avec recherche web' : 'Souverain via Ollama local'}</p>
@@ -1051,6 +1074,12 @@ function NewBoardForm({
                     <li key={role}>{NOMS_DES_CONSEILLERS[role]} : {confirmationSnapshot.ollama_models?.[role] ?? 'choisi par le moteur'}</li>
                   ))}
                 </ul>
+              )}
+              {confirmationSnapshot.tarifsInconnus.length > 0 && (
+                <p className="mt-1 font-semibold text-warning">
+                  Les plafonds du jour et du mois ne comptent pas les appels à tarif inconnu
+                  {' ('}{confirmationSnapshot.tarifsInconnus.join(', ')}).
+                </p>
               )}
               {/* B-1463 : comme BoardPanel (B-642), le paragraphe du cloud ne
                   s'affiche plus sous un lancement 100 % local. */}
@@ -1149,13 +1178,32 @@ function SuppressionDeLaDecision({ onDelete, decritPar }: { onDelete: () => Prom
 
 function DecisionDetail({ decision, onDelete }: { decision: BoardDecisionDetail; onDelete?: (id: string) => Promise<void> }) {
   const idQuestion = useId();
+  if (decision.debat) {
+    const fil = decision.fil;
+    if (fil?.[0]?.type !== 'ouverture') {
+      return <Alerte titre="Le fil du débat est indisponible.">Rouvre la décision depuis l’historique.</Alerte>;
+    }
+    return (
+      <div className="h-full" data-testid="board-decision-detail">
+        <VueDebat key={decision.id} fil={fil} contexte={decision.context} idQuestion={idQuestion}>
+          {({ synthese, fin }) => (
+            <div className="space-y-3">
+              {synthese && <><CarteSynthese synthesis={synthese} /><Divergences synthesis={synthese} /></>}
+              {fin && onDelete && <SuppressionDeLaDecision onDelete={() => onDelete(decision.id)} decritPar={idQuestion} />}
+            </div>
+          )}
+        </VueDebat>
+      </div>
+    );
+  }
+  const coutSynthese = decision.synthesis_usage && coutAvis(decision.synthesis_usage, decision.mode);
   return (
     <div className="space-y-4" data-testid="board-decision-detail">
       <CarteQuestion question={decision.question} contexte={decision.context} meta={metaDuDetail(decision)} idQuestion={idQuestion} />
       <CarteSynthese synthesis={decision.synthesis} />
       <div className={GRILLE_AVIS}>
         {decision.opinions.map((opinion) => (
-          <CarteAvisSauvegarde key={opinion.role} opinion={opinion} />
+          <CarteAvisSauvegarde key={opinion.role} mode={decision.mode} opinion={opinion} />
         ))}
       </div>
       <Divergences synthesis={decision.synthesis} />
@@ -1188,7 +1236,7 @@ function DecisionDetail({ decision, onDelete }: { decision: BoardDecisionDetail;
       {decision.synthesis_usage && (decision.synthesis_usage.provider || decision.synthesis_usage.model) && (
         <div className="rounded-md border border-accent-cyan/30 bg-accent-tint px-3 py-2 text-sm text-accent">
           Synthèse : {decision.synthesis_usage.provider || 'provider inconnu'} · {decision.synthesis_usage.model || 'modèle non mesuré'}
-          {typeof decision.synthesis_usage.cost_eur === 'number' ? ` · ${formaterCout(decision.synthesis_usage.cost_eur, 4)}` : ''}
+          {coutSynthese && ' · ' + coutSynthese}
         </div>
       )}
 
@@ -1237,6 +1285,7 @@ export function BoardWorkspaceCanvas({
   const dansLeVolet = useDansLeVolet();
   const ecranUnique = onOpenDecision !== undefined;
   const surUneDecision = !showRun && target !== 'new-board' && target !== 'current';
+  const relitDebat = surUneDecision && decisionResource?.status === 'ready' && decisionResource.data.debat;
 
   return (
     <div className="flex h-full flex-col">
@@ -1261,7 +1310,7 @@ export function BoardWorkspaceCanvas({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className={`min-h-0 flex-1 overflow-y-auto p-5 ${relitDebat ? '[@media(max-height:600px)]:py-1' : ''}`}>
         {/* Q6 : dans l'écran Décision unique, la question reste posable même si
             l'historique ne se lit pas (comme le Board complet) : la carte des
             décisions précédentes dit alors son erreur, avec Réessayer. */}
@@ -1307,7 +1356,7 @@ export function BoardWorkspaceCanvas({
 
       {ecranUnique && surUneDecision ? (
         // Q6 : d'une décision passée, on revient à la question (ou au Board en cours).
-        <div className="border-t border-border bg-surface p-4">
+        <div className={`border-t border-border bg-surface p-4 ${relitDebat ? '[@media(max-height:600px)]:py-1.5' : ''}`}>
           <Button variant="secondary" size="md" className="gap-1.5" onClick={onReset}>
             {run.status === 'running' ? 'Revenir à la délibération en cours' : <><Plus className={ICONE} />Nouvelle question</>}
           </Button>

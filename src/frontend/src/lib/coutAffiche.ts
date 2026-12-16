@@ -21,3 +21,29 @@ export function formaterCout(
   if (typeof montant !== 'number' || Number.isNaN(montant)) return '—';
   return `${montant.toFixed(decimales)} ${UNITE_COUT}`;
 }
+
+/** En 0.91, le tarif n’était pas renseigné. Garder alors le montant d’origine. */
+export function formaterCoutBoard(
+  montant: number | null | undefined,
+  tarifConnu?: boolean | null,
+  local = false,
+  decimales = 2,
+): string {
+  if (local) return 'local, sans coût';
+  if (tarifConnu === false) return 'tarif inconnu';
+  return formaterCout(montant, decimales);
+}
+
+/** Le total ne comprend que les appels chiffrés. Une place peut manquer. */
+export function formaterTotalBoard(
+  montantConnu: number,
+  tarifInconnu: boolean,
+  local = false,
+): string {
+  if (local) return 'local, sans coût';
+  if (tarifInconnu && !montantConnu) return 'tarif inconnu';
+  const montant = montantConnu > 0 && montantConnu < 0.0001
+    ? `< 0.0001 ${UNITE_COUT}`
+    : formaterCout(montantConnu, montantConnu > 0 && montantConnu < 0.01 ? 4 : 2);
+  return tarifInconnu ? `${montant} et tarif inconnu` : montant;
+}

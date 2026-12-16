@@ -328,6 +328,25 @@ Sans aucune clé d’IA, l’écran le dit et propose **Ouvrir Paramètres > Ser
 
 L'historique des décisions est sauvegardé et consultable sous **Décisions précédentes**.
 
+**Ce que couvre ton accord**
+
+Pour **Avis rapide**, la carte récapitule la question et les destinataires. En Cloud, les cinq avis et leur synthèse peuvent consommer jusqu’à six appels. Une place affichée au **tarif inconnu** peut entraîner des frais que les plafonds du jour et du mois ne comptent pas.
+
+Pour un **débat Cloud**, tu confirmes chaque débat séparément, même si tu as autorisé le Board dans **Sécurité et confidentialité**. Vérifie les services et les modèles de Thérèse et des cinq conseillers avant de confirmer. Chacun peut recevoir ta question, le contexte et le profil utiles, les résultats de la recherche web si elle est active, les autres avis et tes interventions. L’accord couvre jusqu’à 25 appels, secondes chances comprises. Il prend fin avec le débat. En mode **souverain**, Ollama travaille sur cette machine, sans recherche web ni passage au Cloud. Le débat court comporte une relance et 11 appels au plus.
+
+**Retrouver un débat**
+
+Dans **Décisions précédentes**, ouvre la question. Le fil reste consultable après un arrêt ou une interruption. Choisis **Exporter en Markdown** pour garder une copie du débat, y compris les interventions, le coût et le motif de fin. Vérifie son contenu avant de transmettre le fichier.
+
+**Régler les plafonds du débat**
+
+Ouvre **Paramètres > Service d’IA > Plafonds du débat**. En mode Contributeur, ouvre **Avancé > Limites & Consommation > Plafonds du débat**.
+
+- En Cloud, le coût maximal d’un débat est fixé au départ à **3 $**. Les plafonds du jour et du mois s’appliquent aussi. Si tu vois **tarif inconnu**, les frais de ce modèle ne sont pas inclus dans le total ni dans ces plafonds.
+- En Cloud comme en local, les durées initiales sont de **900 secondes** pour le débat (15 minutes) et **210 secondes** pour une réplique (3 minutes 30). Si ton ordinateur met plus de temps à répondre, tu peux augmenter les durées locales sans changer celles du Cloud. Ollama en local ne consomme aucun crédit Cloud.
+
+Clique sur **Enregistrer les plafonds**. Tes réglages s’appliqueront au prochain débat.
+
 ---
 
 ### 6. Calculateurs financiers et décisionnels

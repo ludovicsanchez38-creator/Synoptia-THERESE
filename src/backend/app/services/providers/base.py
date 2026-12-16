@@ -361,6 +361,10 @@ def message_erreur_http(provider: LLMProvider | None, status_code: int) -> str:
 class BaseProvider(ABC):
     """Abstract base class for LLM providers."""
 
+    # D6 et R2. Seul le débat compte et décide de toute seconde tentative.
+    # Ce drapeau est posé sur la copie propre à l’envoi.
+    debat = False
+
     def __init__(self, config: LLMConfig, client: httpx.AsyncClient):
         self.config = config
         self.client = client

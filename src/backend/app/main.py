@@ -284,6 +284,15 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("Ménage des audios temporaires en échec")
 
+    # Après migration, un fil sans fin appartient au moteur précédent.
+    # Un historique illisible ne doit pas bloquer les autres services.
+    try:
+        from app.services.debat import clore_interrompus
+
+        await clore_interrompus()
+    except Exception:
+        logger.warning("La reprise des débats interrompus a échoué.")
+
     # J1a : reprendre les traitements laissés « en cours » par une exécution
     # précédente. Sans ce ménage, un arrêt brutal laisse une tâche affichée
     # comme active pour toujours ; côté Atelier, elle bloque même toute

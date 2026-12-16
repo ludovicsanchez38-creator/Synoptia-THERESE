@@ -255,7 +255,7 @@ class TestMigration:
         conn.execute("CREATE TABLE contacts (id TEXT PRIMARY KEY)")
         conn.execute(
             "CREATE TABLE board_decisions ("
-            "id TEXT PRIMARY KEY, web_sources TEXT, synthesis_usage TEXT)"
+            "id TEXT PRIMARY KEY, web_sources TEXT, synthesis_usage TEXT, fil_debat TEXT)"
         )
         conn.execute(
             "CREATE TABLE agent_tasks ("

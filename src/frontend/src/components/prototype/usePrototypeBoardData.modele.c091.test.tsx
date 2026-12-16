@@ -43,3 +43,20 @@ describe('usePrototypeBoardData : le modèle de chaque conseiller', () => {
     expect(result.current.run.advisors.analyst?.provider).toBe('synthetic');
   });
 });
+
+it('conserve le tarif inconnu des avis et de la synthèse dans le flux', async () => {
+  vi.mocked(window.localStorage.getItem).mockReturnValue(JSON.stringify({
+    version: '2', grants: { 'llm:board': { purpose: 'llm', provider: 'board', timestamp: '2026-12-16T10:00:00Z' } },
+  }));
+  vi.mocked(streamDeliberation).mockImplementation(() => trames([
+    { type: 'advisor_start', role: 'analyst', name: "L'Analyste", provider: 'synthetic', model: 'exemple', content: '' },
+    { type: 'advisor_chunk', role: 'analyst', content: 'Oui.' },
+    { type: 'advisor_done', role: 'analyst', content: '', cost_eur: null, tarif_connu: false },
+    { type: 'synthesis_chunk', content: '{"recommendation":"Tester"}', cost_eur: null, tarif_connu: false },
+    { type: 'error', content: 'arrêt du test' },
+  ]));
+  const { result } = renderHook(() => usePrototypeBoardData(false));
+  await act(async () => result.current.startDeliberation({ question: 'Ouvrir un second atelier ?', mode: 'cloud' }));
+  expect(result.current.run.advisors.analyst).toMatchObject({ tarif_connu: false, cost_eur: null });
+  expect(result.current.run.synthesisUsage).toMatchObject({ tarif_connu: false, cost_eur: null });
+});
