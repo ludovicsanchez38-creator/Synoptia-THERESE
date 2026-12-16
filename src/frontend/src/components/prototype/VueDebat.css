@@ -66,7 +66,7 @@
     gap: 0;
   }
 
-  .debat-corps:not(.debat-clos) article {
+  .debat-corps:not(.debat-clos) :is(article, .debat-intervention) {
     padding-block: 0.125rem;
   }
 }

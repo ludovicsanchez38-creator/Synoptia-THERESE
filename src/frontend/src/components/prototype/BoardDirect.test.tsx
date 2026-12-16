@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { BoardWorkspaceCanvas } from './BoardConversationCard';
+import * as apiBoard from '../../services/api/board';
 import { fil, ouverture } from './exempleDebat.testUtils';
 import type { BoardRunState } from './usePrototypeBoardData';
 
@@ -122,4 +123,42 @@ it('ne déplace pas le fil à la clôture si le dirigeant relit un avis', () => 
   rerender(direct(fil.length));
   expect(deplacements).toHaveLength(0);
   expect(zone.scrollTop).toBe(200);
+});
+
+it('laisse exporter les échanges en cours sans attendre la clôture ni masquer l’arrêt', () => {
+  const { rerender } = render(direct(26));
+  const exporter = () => screen.getByRole('button', { name: 'Exporter en Markdown' });
+  const bouton = exporter();
+  expect(bouton).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Arrêter le débat' })).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Intervenir dans le débat' })).toBeVisible();
+  bouton.focus();
+  rerender(direct(54));
+  expect(exporter()).toHaveFocus();
+  rerender(direct(fil.length));
+  expect(exporter()).toBe(bouton);
+  expect(exporter()).toHaveFocus();
+});
+
+it('garde le bouton dans le parcours clavier et évite le double export en cours', async () => {
+  let terminer!: () => void;
+  const exportation = vi.spyOn(apiBoard, 'exporterDebat').mockImplementation(() =>
+    new Promise(resolve => { terminer = () => resolve('browser_download_started'); }));
+  try {
+    render(direct(26));
+    const bouton = screen.getByRole('button', { name: 'Exporter en Markdown' });
+    bouton.focus();
+    fireEvent.click(bouton);
+    expect(bouton).toHaveAttribute('aria-disabled', 'true');
+    expect(bouton).toBeEnabled();
+    fireEvent.click(bouton);
+    expect(exportation).toHaveBeenCalledOnce();
+    expect(exportation).toHaveBeenCalledWith(ouverture.debat_id);
+    await act(async () => terminer());
+    expect(bouton).toHaveFocus();
+    expect(bouton).toHaveAttribute('aria-disabled', 'false');
+    expect(screen.getByText('Export lancé.')).toBeVisible();
+  } finally {
+    exportation.mockRestore();
+  }
 });

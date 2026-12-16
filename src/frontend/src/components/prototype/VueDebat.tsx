@@ -37,7 +37,7 @@ function Cout({ vue }: { vue: Vue }) {
   const bilan = vue.fin && !vue.cout ? 'Aucun coût enregistré' : montant;
   const indications = [bilan, vue.tarifInconnu && 'tarif inconnu'].filter(Boolean);
   return (
-    <p aria-label="Coût du débat" className="text-sm text-text-muted">
+    <p aria-label="Coût du débat" className="text-sm leading-4 text-text-muted">
       {vue.ouverture.mode === 'sovereign' ? 'local, sans coût' : (
         <>
           {indications.join(montant ? ' et ' : ' · ') || 'En attente du premier coût'}
@@ -127,7 +127,7 @@ function Journal({ vue }: { vue: Vue }) {
         return (
           <article key={r.seq} data-seq={r.seq} className="flex gap-2 py-3 text-sm">
             {p && <CharacterPortrait index={p.place} className="h-8 w-8 rounded-full" />}
-            <div className={p ? 'min-w-0 flex-1' : 'ml-10 min-w-0 flex-1 rounded-md bg-accent-tint p-3'}>
+            <div className={p ? 'min-w-0 flex-1' : 'debat-intervention ml-10 min-w-0 flex-1 rounded-md bg-accent-tint p-3'}>
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <strong>{nom(vue, r.agent)}</strong>
                 {p && <span className="text-text-muted">{p.modele}</span>}
@@ -224,6 +224,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
   const conclusion = useRef<HTMLDivElement>(null);
   const suivre = useRef(true);
   const enDirect = Boolean(direct);
+  const compact = enDirect && !vue.fin;
   const derniere = vue.repliques.at(-1);
   useLayoutEffect(() => {
     const zone = contenu.current;
@@ -273,9 +274,9 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
         </div>
       </div>
       <footer className="shrink-0 space-y-1 border-t border-border pt-1">
-        <div className="flex flex-wrap items-center justify-between gap-1">
+        <div className={`flex items-center justify-between gap-1${compact ? '' : ' flex-wrap'}`}>
           <Cout vue={vue} />
-          {(!direct || vue.fin) && <ExportDebat id={vue.ouverture.debat_id} />}
+          <ExportDebat id={vue.ouverture.debat_id} compact={compact} />
           {vue.fin && nouvelleQuestion && <Button size="sm" onClick={nouvelleQuestion}>Nouvelle question</Button>}
         </div>
         {direct && !vue.fin && <Commandes direct={direct} />}
