@@ -56,6 +56,7 @@ class Appels:
         self._fiches_locales: dict[tuple[str, str], FicheLocale] = {}
         self.nombre = 0
         self.prevus = 0
+        self.en_releve: set[str] = set()
         self.montants: dict[str, list[float]] = defaultdict(list)
         self.maximum = int(table.ouverture["appels_max"])
         self.arret: str | None = None
@@ -226,8 +227,11 @@ class Appels:
                     if isinstance(erreur, TimeoutError):
                         raise TourManque("n’a pas répondu à temps") from erreur
                     raise TourManque("n’a pas pu répondre") from erreur
+                # Le montant est déjà compté et tout nouvel envoi est bloqué.
+                # Laisser le déroulé écrire la réponse complète avant la clôture.
                 if board.contenu_exploitable(texte):
                     return Reponse(texte, round(monotonic() - debut, 3), usage)
+                self.verifier()
                 if texte.strip() or motif != "length":
                     if seconde:
                         break
@@ -274,6 +278,9 @@ class Appels:
             # Une réponse vide peut avoir épuisé tout son budget de sortie.
             if parti:
                 mesure = self.board.compter_appel(modele, entree, texte, usage)
-                await self._compter(agent, tour, mesure)
-        self.verifier()
+                self.en_releve.add(agent)
+                try:
+                    await self._compter(agent, tour, mesure)
+                finally:
+                    self.en_releve.discard(agent)
         return texte, normalize_finish_reason(motif.get("stop_reason", "")), mesure

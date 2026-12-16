@@ -1374,3 +1374,46 @@ def test_une_place_sur_un_autre_modele_local(client, banc, monkeypatch, fenetre)
         assert all(o["num_ctx"] == (24576 if fenetre == 24576 else 32000) for o in options)
     assert len(double.appels) == sum(e["type"] == "cout" for e in fil)
     web.assert_not_awaited()
+
+
+@pytest.mark.parametrize("nombre", [1, 6, 13, 25], ids=["ouverture", "avis", "relance", "synthese"])
+def test_conserver_la_reponse_complete_qui_atteint_le_plafond(client, banc, monkeypatch, nombre):
+    from dataclasses import replace
+
+    double, web, _ = banc
+    plafond = nombre / 100
+    limites = board.plafonds_debat(local=False).model_copy(update={"plafond_usd": plafond})
+    monkeypatch.setattr(board, "plafonds_debat", lambda *, local: limites)
+    double._repondre = lambda r: replace(repondre(r), entree=1000, sortie=800)
+    demande = dict(
+        question=QUESTION,
+        fournisseurs=dict.fromkeys(ROLES, "openai"),
+        modeles=dict.fromkeys(ROLES, "gpt-6-sol"),
+    )
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    couts = [e for e in fil if e["type"] == "cout"]
+    assert fil[-1]["raison"] == "plafond" and "dépense du débat" in fil[-2]["texte"]
+    assert len(double.appels) == len(couts) == nombre and couts[-1]["total_usd"] == plafond
+    assert web.await_count == (0 if nombre == 1 else 1)
+    detail = client.get("/api/board/decisions/" + identifiant).json()
+    assert detail["fil"] == fil
+    export = client.get(f"{URL}/{identifiant}/markdown").text
+    assert "## Débat arrêté par le contrôle des plafonds" in export
+    assert fil[-2]["texte"] in export
+    derniere = fil[-3]
+    assert derniere.get("agent") == couts[-1]["agent"]
+    if nombre == 1:
+        assert derniere["type"] == "animation" and derniere["texte"] == AVIS.texte
+    elif nombre == 6:
+        assert derniere["type"] == "parole" and derniere["tour"] == "table"
+        assert len(detail["opinions"]) == 5
+    elif nombre == 13:
+        assert derniere["type"] == "parole" and derniere["tour"] == "relance-1"
+        assert derniere["repond_a"] and "Un seul samedi" in derniere["texte"]
+    else:
+        assert derniere["type"] == "parole" and derniere["synthese_disponible"]
+        assert derniere["synthese"] == detail["synthesis"] == json.loads(SYNTHESE.texte)
+        assert detail["synthesis_usage"]["cost_eur"] == 0.01
+    assert derniere["texte"] in export
+    assert len(double.appels) == nombre

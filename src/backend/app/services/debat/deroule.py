@@ -151,12 +151,16 @@ class Debat:
             for agent in agents:
                 await action(agent)
             return
-        taches = [asyncio.create_task(action(agent)) for agent in agents]
+        taches = {asyncio.create_task(action(agent)): agent for agent in agents}
         try:
             await asyncio.gather(*taches)
         finally:
             # Aussi en cas de plafond dans une branche ou d’arrêt par le dirigeant.
-            for tache in taches:
+            for tache, agent in taches.items():
+                # Un autre avis peut avoir terminé son appel et attendre
+                # l’écriture du coût. Le plafond ne doit pas effacer cet avis.
+                if self.appels.arret and agent in self.appels.en_releve:
+                    continue
                 if not tache.done() and not tache.cancelling():
                     tache.cancel()
             await asyncio.gather(*taches, return_exceptions=True)
@@ -218,6 +222,7 @@ class Debat:
         # Une adresse ou la signature du conseiller ne constitue pas un avis.
         texte = regles.nettoyer(texte, 1200, self.noms[agent])
         if not board.contenu_exploitable(texte):
+            self.appels.verifier()
             await self._signaler_panne(agent, "n’a rien répondu")
             return
         if not table:
@@ -238,6 +243,7 @@ class Debat:
             repond_a=None if table else vise,
             usage=usage,
         )
+        self.appels.verifier()
 
     def _minimum_relance(self, actifs: list[str]) -> int:
         # Un choix et une réponse, plus les mains en Cloud.
@@ -272,6 +278,7 @@ class Debat:
                 await self.fil.ajouter(
                     "main", agent=agent, tour=self.tour, levee=main.levee, raison=main.raison
                 )
+                self.appels.verifier()
 
         if self.table.local:
             mains = {a: regles.Main(True) for a in actifs}
@@ -291,6 +298,7 @@ class Debat:
             "Réponds en deux lignes.\nPAROLE: id, id, id\nANNONCE: une phrase.",
             "\n" + _bloc("CANDIDATS", json.dumps(details, ensure_ascii=False)),
         )
+        self.appels.verifier()
         proposition, annonce = regles.analyser_choix(r.texte if r else "", set(mains))
         # Recalculer après les mains. Un conseiller écarté à la deuxième
         # panne ne demandera plus la parole au tour suivant.
@@ -373,6 +381,7 @@ class Debat:
             repond_a=None,
             usage_synthese=r.usage if r else None,
         )
+        self.appels.verifier()
 
     async def conduire(self) -> None:
         nombre = 1 if self.table.local else 2
@@ -390,6 +399,7 @@ class Debat:
             if r
             else "Premier tour de table. Chacun donne son avis avant les échanges."
         )
+        self.appels.verifier()
         await self._recherche()
         await self._ensemble(CONSEILLERS, self._parole)
         if len(self.absences) < len(CONSEILLERS):
