@@ -126,11 +126,19 @@ class Debat:
             ]
         )
 
+    async def _reflechir(self, agent: str) -> None:
+        self.appels.verifier()
+        await self.fil.ajouter("reflexion", agent=agent, tour=self.tour)
+
     async def consulter(
         self, agent: str, etape: str, consigne: str, complement: str = ""
     ) -> Reponse | None:
-        self.appels.verifier()
-        await self.fil.ajouter("reflexion", agent=agent, tour=self.tour)
+        await self._reflechir(agent)
+        return await self._interroger(agent, etape, consigne, complement)
+
+    async def _interroger(
+        self, agent: str, etape: str, consigne: str, complement: str = ""
+    ) -> Reponse | None:
         role = (
             "Tu es Thérèse, l’animatrice de la réunion."
             if agent == "therese"
@@ -229,12 +237,22 @@ class Debat:
         except (TimeoutError, OSError):
             await self.animer("La recherche web est indisponible.")
 
+    def _interventions_en_attente(self) -> list[str]:
+        return [
+            e["texte"] for e in self.fil.evenements[self.relais :] if e["type"] == "intervention"
+        ]
+
     async def _parole(
         self, agent: str, main: regles.Main | None = None, adresse: bool = False
     ) -> None:
         table = self.tour == "table"
         if not table:
             await self.fil.ajouter("donne_parole", agent=agent, tour=self.tour)
+        await self._reflechir(agent)
+        # Lire les mêmes interventions que le conseiller, sans les retirer
+        # du relais suivant ni lui attribuer un message arrivé après l’envoi.
+        if not table and not adresse:
+            adresse = agent in _destinataires(self._interventions_en_attente(), self.places)
         consigne = (
             "Donne ton premier avis indépendant sur la question."
             if table
@@ -250,7 +268,9 @@ class Debat:
             complement = "\n" + _bloc("MAIN", json.dumps(rappel, ensure_ascii=False))
         if adresse:
             consigne += " Le dirigeant s’adresse à toi. Réponds-lui en priorité."
-        reponse = await self.consulter(agent, "avis" if table else "réponse", consigne, complement)
+        reponse = await self._interroger(
+            agent, "avis" if table else "réponse", consigne, complement
+        )
         if reponse is None:
             return
         texte, vise = regles.analyser_parole(reponse.texte, IDS)
@@ -289,9 +309,7 @@ class Debat:
         self.appels.prevus = minimum * (1 + suivantes)
         self.tour = f"relance-{numero}"
         # Les messages reçus pendant cette relance restent prioritaires à la suivante.
-        nouveaux = [
-            e["texte"] for e in self.fil.evenements[self.relais :] if e["type"] == "intervention"
-        ]
+        nouveaux = self._interventions_en_attente()
         self.relais = len(self.fil.evenements)
         adresses = _destinataires(nouveaux, self.places)
         if nouveaux:
