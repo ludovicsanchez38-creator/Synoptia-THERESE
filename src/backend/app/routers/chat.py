@@ -13,6 +13,7 @@ import re
 import subprocess
 import time
 import unicodedata
+import uuid
 from contextvars import copy_context
 from copy import copy
 from dataclasses import dataclass
@@ -37,11 +38,19 @@ from app.models.schemas import (
     StreamChunk,
 )
 from app.services import (
+    accord_de_tache,
     dossier_projet,
     dossiers_du_chat,
     mcp_odoo,
     project_sync_service,
     resultats_fichiers,
+)
+from app.services.accord_de_tache import (
+    LIMITE_APPELS,
+    AccordDeTache,
+    CompteDesOutils,
+    deja_fait,
+    libelle_du_compte,
 )
 from app.services.adresse_web_fichiers import (
     PHRASE_APRES_ACCORD,
@@ -153,10 +162,12 @@ from app.services.tool_confirmations import (
     heriter_du_tour,
     nouveau_tour,
     pop_pending,
+    proposition_d_accord_de_tache,
     refus_de_document,
     register_pending,
     requires_confirmation,
     tour_de_la_carte,
+    tour_du_fil,
 )
 from app.services.tool_selection import domaines_demandes
 from app.services.web_search import (
@@ -1280,6 +1291,9 @@ async def cancel_generation(conversation_id: str):
     # ProcessingTask, la demande suit le chemin canonique (cancel_requested +
     # adaptateur -> drapeau historique). Repli sur le drapeau seul pendant la
     # fenêtre où la ligne n'existe pas encore.
+    # 0.92 : « Arrêter » arrête aussi une tâche menée sous accord.
+    tache_arretee = accord_de_tache.arreter(conversation_id)
+
     from app.models.database import get_session_context as _ctx
     from app.models.processing import ProcessingTask as _PT
     from app.services import traitements as _traitements
@@ -1307,11 +1321,26 @@ async def cancel_generation(conversation_id: str):
             "generation_id": _generation.id,
         }
 
-    cancelled = _cancel_generation(conversation_id)
+    cancelled = _cancel_generation(conversation_id) or tache_arretee
     return {
         "cancelled": cancelled,
         "conversation_id": conversation_id,
     }
+
+
+@router.get("/conversations/{conversation_id}/tache")
+async def etat_de_la_tache(conversation_id: str) -> dict[str, Any]:
+    """0.92 : le compte de la tâche menée sous accord, pour l'écran."""
+    accord = accord_de_tache.accord_du_fil(conversation_id)
+    if accord is None:
+        return {"en_cours": False, "faits": 0, "maximum": LIMITE_APPELS}
+    return {"en_cours": True, **accord.compte.pour_l_ecran()}
+
+
+@router.post("/conversations/{conversation_id}/tache/arreter")
+async def arreter_la_tache(conversation_id: str) -> dict[str, bool]:
+    """0.92 : le bouton d'arrêt de la tâche ; l'outil en cours finit, aucun autre ne part."""
+    return {"arretee": accord_de_tache.arreter(conversation_id)}
 
 
 class DeepResearchRequest(BaseModel):
@@ -4354,7 +4383,10 @@ async def _do_stream_response(
     tool_calls_collected: list[ToolCall] = []
     # 0.48 : content brut du tour (mode reasoning Mistral), a rejouer tel quel
     assistant_brut_collected: list[Any] | None = None
-    max_tool_iterations = 5  # Prevent infinite tool loops
+    # 0.92 (décision de Ludo du 16/12) : 25 appels d'outils exécutés par
+    # message, comptés à l'écran ; autant de tours de modèle au plus.
+    max_tool_iterations = LIMITE_APPELS
+    compte_outils = CompteDesOutils()
     echec_suite: dict[str, bool] = {}
     # Usage réel (dette 14/06/2026) : accumulé sur TOUS les tours d'outils (un
     # tour = un appel API = son propre usage). "estimated" passe à True dès
@@ -4506,6 +4538,7 @@ async def _do_stream_response(
                         contexte=contexte,
                         assistant_content_brut=assistant_brut_collected,
                         echec_suite=echec_suite,
+                        compte=compte_outils,
                         page_projet=page_projet,
                         tableur_demande=tableur_demande,
                         lecture_agenda_seule=(
@@ -4828,7 +4861,7 @@ async def _do_stream_response(
                     llm_service, mcp_service, context, texte_relance, appels_relance, outils_relance,
                     conversation_id, max_tool_iterations, session=session, usage_totals=usage_totals,
                     tool_outcomes=tool_outcomes, contexte=contexte, assistant_content_brut=brut_relance,
-                    echec_suite=echec_suite,
+                    echec_suite=echec_suite, compte=compte_outils,
                     page_projet=page_projet,
                     tableur_demande=tableur_demande,
                 ):
@@ -4911,7 +4944,9 @@ async def _do_stream_response(
         yield f"data: {json.dumps(chunk.model_dump())}\n\n"
 
     if echec_suite.get("limite_outils"):
-        annonce = "\n\nJ’ai atteint la limite d’étapes pour ce message. Tu peux me demander de reprendre."
+        # 0.92 : la limite se dit avec le compte et ce qui est déjà fait, et
+        # propose de continuer ; aucun outil n'est resté à moitié exécuté.
+        annonce = "\n\n" + _annonce_de_limite(compte_outils, tool_outcomes)
         full_content += annonce
         chunk = StreamChunk(type="text", content=annonce, conversation_id=conversation_id)
         yield f"data: {json.dumps(chunk.model_dump())}\n\n"
@@ -5756,9 +5791,17 @@ async def _executer_outils_et_continuer(
     lecture_agenda_seule: bool = False,
     tableur_demande: bool = False,
     apres_recherche_confirmee: bool = False,
+    compte: CompteDesOutils | None = None,
+    accord: AccordDeTache | None = None,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
+
+    0.92 : `compte` porte les appels réellement exécutés (limite de 25 par
+    message, montrée à l'écran). `accord` est l'accord de tâche donné par la
+    personne sur une carte ; seul le chemin lancé par cette confirmation le
+    passe, et il ne fait qu'exécuter sans carte, après la même préparation
+    que la carte, les appels qu'il couvre (`AccordDeTache.motif_de_carte`).
 
     Handles recursive tool calling up to max_iterations. prior_turns porte
     les tours d'outils déjà joués dans CETTE réponse : ils sont rejoués dans
@@ -5845,6 +5888,16 @@ async def _executer_outils_et_continuer(
     annonces_non_proposes: list[str] = []
     facturation_a_confirmer = False
     regle_du_projet_enregistree = False
+    limite_atteinte = False
+
+    def refuser_pour_limite(appel: ToolCall) -> None:
+        # 0.92 : la limite est atteinte avant cet appel ; il ne part pas.
+        refus_limite = (
+            f"Limite de {compte.maximum if compte else LIMITE_APPELS} étapes atteinte pour ce message : "
+            "cet appel n'a pas été exécuté."
+        )
+        tool_results.append(ToolResult(tool_call_id=appel.id, result=refus_limite, is_error=True))
+        exec_records.append((appel.name, refus_limite, True))
 
     def evenement_confirmation(
         nom: str, arguments: dict[str, Any], *, arguments_publics: dict[str, Any] | None = None,
@@ -5855,7 +5908,8 @@ async def _executer_outils_et_continuer(
         )
         pour_l_ecran = arguments_de_page_pour_l_ecran(arguments) or arguments
         carte = StreamChunk(type="confirmation_required", conversation_id=conversation_id, tool_name=nom,
-                            confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": pour_l_ecran})
+                            confirmation={"confirmation_id": identifiant, "tool_name": nom, "arguments": pour_l_ecran}
+                            | proposition_d_accord_de_tache(nom))
         return f"data: {json.dumps(carte.model_dump())}\n\n"
 
     def annulation_observee() -> bool:
@@ -6206,6 +6260,34 @@ async def _executer_outils_et_continuer(
                         demande_document, re.IGNORECASE,
                     )
                 )
+            if accord is not None and tc.name in accord_de_tache.OUTILS_COUVERTS:
+                motif_carte = accord.motif_de_carte(tc.name, pending_arguments)
+                if (motif_carte is None
+                        and accord_de_tache.OUTILS_COUVERTS[tc.name].genre != accord_de_tache.CREATION_LOCALE
+                        and not _documents_permis_sans_carte(pending_arguments, context, llm_service)):
+                    # Même règle que la carte confirmée (`_executer_action_confirmee`) :
+                    # l'accord de tâche n'élargit pas l'accord « documents ».
+                    motif_carte = "accord « documents » absent pour le fournisseur actuel"
+                if motif_carte is None:
+                    if compte is not None and compte.atteint():
+                        refuser_pour_limite(tc)
+                        limite_atteinte = True
+                        continue
+                    if annulation_observee():
+                        return
+                    logger.info("Accord de tâche : %s exécuté sans carte", tc.name)
+                    texte_couvert, erreur_couverte = await _executer_sous_accord(
+                        tc.name, pending_arguments, conversation_id, session, accord,
+                    )
+                    yield f"data: {json.dumps(StreamChunk(type='tool_result', conversation_id=conversation_id, content=f'[{tc.name}] ' + ('Erreur' if erreur_couverte else 'OK')).model_dump())}\n\n"
+                    tool_results.append(ToolResult(tool_call_id=tc.id, result=texte_couvert, is_error=erreur_couverte))
+                    exec_records.append((tc.name, texte_couvert, erreur_couverte))
+                    accord.noter(tc.name, texte_couvert, erreur_couverte)
+                    if compte is not None:
+                        compte.compter()
+                        yield _evenement_du_compte(compte, conversation_id)
+                    continue
+                logger.info("Accord de tâche : %s garde sa carte (%s)", tc.name, motif_carte)
             logger.info(
                 "Outil sensible %s mis en attente de confirmation utilisateur "
                 "(NON exécuté), clés d'arguments : %s",
@@ -6269,6 +6351,11 @@ async def _executer_outils_et_continuer(
                 is_error=False,
             ))
             exec_records.append((tc.name, _ATTENTE_CONFIRMATION, False))
+            continue
+
+        if compte is not None and compte.atteint():
+            refuser_pour_limite(tc)
+            limite_atteinte = True
             continue
 
         logger.info(
@@ -6563,6 +6650,11 @@ async def _executer_outils_et_continuer(
         exec_records.append(
             (tc.name, str(result.result or "") if result.success else f"Error: {result.error}", not result.success)
         )
+        if accord is not None:
+            accord.noter(tc.name, exec_records[-1][1], not result.success)
+        if compte is not None:
+            compte.compter()
+            yield _evenement_du_compte(compte, conversation_id)
 
     if lot_recherches:
         yield evenement_confirmation("web_search", _carte_de_recherches(lot_recherches))
@@ -6611,6 +6703,15 @@ async def _executer_outils_et_continuer(
     # alors que l'utilisateur vient d'arrêter pendant le dernier outil.
     if annulation_observee():
         logger.info("Annulation demandée : pas de nouveau tour après les outils")
+        return
+
+    if limite_atteinte:
+        # 0.92 : à la limite, aucun nouveau tour de modèle ; l'appelant le dit.
+        logger.info("Limite de %s appels d'outils atteinte", compte.maximum if compte else LIMITE_APPELS)
+        if echec_suite is not None:
+            echec_suite["limite_outils"] = True
+        if contact_differe is not None:
+            yield evenement_confirmation("create_contact", contact_differe)
         return
 
     if regle_du_projet_enregistree:
@@ -6867,6 +6968,8 @@ async def _executer_outils_et_continuer(
                     page_projet=page_projet,
                     tableur_demande=tableur_demande,
                     apres_recherche_confirmee=apres_recherche_confirmee,
+                    compte=compte,
+                    accord=accord,
                     # Le tour qui vient de se jouer rejoint l'historique :
                     # le prochain continue_with_tool_results rejouera TOUS
                     # les tours dans l'ordre avant le nouveau.
@@ -7038,7 +7141,7 @@ async def _executer_les_recherches(arguments: dict[str, Any]) -> list[tuple[dict
 
 async def _outils_de_reprise(
     session: AsyncSession, arguments: dict[str, Any], conversation_id: str | None,
-    llm: Any, context: Any,
+    llm: Any, context: Any, *, accord: AccordDeTache | None = None,
 ) -> list[dict[str, Any]]:
     """Les outils du tour d'origine encore disponibles, sans le web.
 
@@ -7047,18 +7150,23 @@ async def _outils_de_reprise(
     une reprise à son tour. Une carte d'avant la 0.91 ne connaît pas ses
     outils : elle reçoit le seul generate_document, cas du constat de Ludo.
     Sans fil, aucune carte ne pourrait s'afficher : aucun outil.
+
+    0.92 : sous accord de tâche, les outils web du tour restent offerts ; ils
+    s'exécutent sans carte dans les bornes de l'accord, sinon par une carte.
     """
     if conversation_id is None:
         return []
     noms = arguments.get("_outils_du_tour")
     if not isinstance(noms, list) or not all(isinstance(n, str) for n in noms):
         noms = ["generate_document"]
-    voulus = set(noms) - _OUTILS_WEB
+    voulus = set(noms) if accord is not None else set(noms) - _OUTILS_WEB
     if not voulus:
         return []
     from app.services.workspace_tools import outils_workspace_disponibles
 
     candidats = list(MEMORY_TOOLS) + await outils_workspace_disponibles(session, WORKSPACE_TOOLS)
+    if accord is not None:
+        candidats += web_tools()
     try:
         candidats += get_mcp_service().get_tools_for_llm() or []
     except Exception:
@@ -7081,7 +7189,8 @@ async def _outils_de_reprise(
 async def _jouer_la_reprise(
     llm: Any, context: Any, appels: list[ToolCall], resultats: list[ToolResult],
     outils: list[dict[str, Any]], conversation_id: str | None, session: AsyncSession,
-    usage: dict[str, int],
+    usage: dict[str, int], accord: AccordDeTache | None = None,
+    echec: dict[str, bool] | None = None,
 ) -> tuple[str, list[dict[str, Any]], str | None, bool]:
     """Un essai : la suite sur les résultats, puis la boucle d'outils habituelle.
 
@@ -7123,11 +7232,16 @@ async def _jouer_la_reprise(
         for r in resultats
     ])
     apres_outil = True
+    # 0.92 : sous accord de tâche, la reprise va jusqu'à la limite de la tâche
+    # (25 appels comptés depuis la recherche confirmée) et s'arrête au bouton.
     async for bloc in _execute_tools_and_continue(
         llm, get_mcp_service(), context, texte, appels_suivants, outils, conversation_id,
-        _ITERATIONS_REPRISE, session=session, prior_turns=[tour_recherche],
-        usage_totals=totaux, tool_outcomes=[], contexte=ContexteExecution(),
+        accord.compte.maximum if accord is not None else _ITERATIONS_REPRISE,
+        session=session, prior_turns=[tour_recherche],
+        usage_totals=totaux, tool_outcomes=[],
+        contexte=accord.contexte if accord is not None else ContexteExecution(),
         assistant_content_brut=brut, apres_recherche_confirmee=True,
+        compte=accord.compte if accord is not None else None, accord=accord, echec_suite=echec,
     ):
         try:
             evenement = json.loads(bloc.removeprefix("data: "))
@@ -7154,9 +7268,13 @@ async def _jouer_la_reprise(
 
 async def _repondre_apres_recherches(
     arguments: dict[str, Any], lot: list[tuple[dict[str, Any], str]], conversation_id: str | None,
-    session: AsyncSession,
+    session: AsyncSession, accord: AccordDeTache | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Une seule reprise pour tout le lot confirmé ; rend le texte et les cartes."""
+    """Une seule reprise pour tout le lot confirmé ; rend le texte et les cartes.
+
+    0.92 : avec un accord de tâche, la reprise garde les outils web et mène
+    la tâche jusqu'au livrable, dans la limite des 25 appels de la tâche.
+    """
     llm = get_llm_service()
     messages = reprendre_messages_differes(arguments.get("_web_messages", []))
     messages, avis = filtrer_historique(messages, llm.config)
@@ -7179,7 +7297,7 @@ async def _repondre_apres_recherches(
         or any(m.contient_documents or m.images for m in messages)
     )
     context.memory_cards_enabled = False
-    outils = await _outils_de_reprise(session, arguments, conversation_id, llm, context)
+    outils = await _outils_de_reprise(session, arguments, conversation_id, llm, context, accord=accord)
     consigne = (
         "\nLa recherche web a été confirmée et exécutée. Reprends la demande "
         "de l'utilisateur à partir de ses résultats, en français. Cite les sources "
@@ -7188,7 +7306,21 @@ async def _repondre_apres_recherches(
         "Ne recopie pas la liste brute ni ses marqueurs internes. Si la recherche "
         "a échoué ou ne suffit pas, dis-le sans inventer de réponse ou de source.\n"
     )
-    if outils:
+    if outils and accord is not None:
+        from app.services.tool_capabilities import capacites_outils
+        noms = [o["function"]["name"] for o in outils]
+        consigne += (
+            f"L'utilisateur a donné son accord pour toute la tâche : {_ce_que_couvre_l_accord(noms)} "
+            "s'exécutent sans nouvelle carte. Enchaîne les étapes nécessaires (autres recherches, "
+            "lecture des pages trouvées, création du fichier demandé) jusqu'au livrable, sans demander "
+            "de confirmation et sans t'arrêter pour annoncer l'étape suivante. Une adresse web ne se lit "
+            "sans carte que si l'utilisateur l'a écrite ou qu'une recherche de cette tâche l'a rendue : "
+            "recopie-la telle quelle, sans rien y ajouter. Tout ce qui envoie ou écrit chez quelqu'un "
+            "d'autre garde sa carte. "
+            f"Tu as au plus {accord.compte.maximum} étapes pour toute la tâche, dont "
+            f"{accord.compte.faits} déjà faites.\n" + capacites_outils(noms)
+        )
+    elif outils:
         from app.services.tool_capabilities import capacites_outils
         noms = [o["function"]["name"] for o in outils]
         consigne += (
@@ -7215,13 +7347,20 @@ async def _repondre_apres_recherches(
     texte, motif, erreur = "", None, False
     annonce_sans_carte = False
     relance = ""
+    echec: dict[str, bool] = {}
+    faits_avant = accord.compte.faits if accord is not None else 0
     try:
         for essai in range(2):
             if essai:
                 context.system_prompt += relance
             texte, cartes, motif, erreur = await _jouer_la_reprise(
                 llm, context, appels, resultats, outils, conversation_id, session, usage,
+                accord=accord, echec=echec,
             )
+            if accord is not None and (accord.arretee() or echec.get("limite_outils")
+                                       or accord.compte.faits > faits_avant):
+                # Une étape a été faite : une relance rejouerait la tâche.
+                break
             if (not cartes and not erreur and not _phrase_arret(motif)
                     and not en_attente_du_fil(conversation_id) and _annonce_sans_outil(texte)):
                 # La carte de recherche est déjà consommée. Une action annoncée
@@ -7238,7 +7377,16 @@ async def _repondre_apres_recherches(
             relance = _RELANCE_REPRISE_VIDE
     except Exception as exc:
         texte += "\n\nRecherche effectuée, mais la rédaction a échoué : " + message_pour_ecran(exc, ou="pendant la génération")
-    if not texte.strip():
+    fin_de_tache = ""
+    if accord is not None and accord.arretee():
+        fin_de_tache = _annonce_d_arret(accord.compte, accord.resultats)
+    elif accord is not None and echec.get("limite_outils"):
+        fin_de_tache = _annonce_de_limite(accord.compte, accord.resultats)
+    if fin_de_tache:
+        texte = (texte.strip() + "\n\n" if texte.strip() else "") + fin_de_tache
+    elif accord is not None and not texte.strip() and accord.compte.faits > faits_avant:
+        texte = deja_fait(_executes(accord.resultats))
+    elif not texte.strip():
         texte = _REPRISE_EN_CARTE if cartes else (
             _PHRASE_ANNONCE_SANS_OUTIL if annonce_sans_carte else _REPRISE_VIDE
         )
@@ -7278,6 +7426,8 @@ class ConfirmToolRequest(BaseModel):
     approved: bool
     conversation_id: str | None = None
     dossier_choisi: str | None = None
+    #: 0.92 : « Autoriser toute la tâche » sur une carte qui le propose.
+    accord_tache: bool = False
 
 
 def _confirmation_tache_apres_contact(
@@ -7378,7 +7528,25 @@ async def confirm_tool(
                     payload["message_id"] = recu.id
                 await terminer(trace_id, tool_name, json.dumps({"success": payload["status"] == "executed"}))
             else:
-                payload = await _executer_action_confirmee(tool_name, arguments, conversation_id, session, trace_id)
+                # 0.92 : l'accord de tâche ne naît qu'ici, du geste de la personne,
+                # sur une carte qui le propose ; il est clos à la fin de la tâche.
+                accord = None
+                if (request.accord_tache and conversation_id is not None
+                        and tool_name in accord_de_tache.OUTILS_QUI_OUVRENT):
+                    accord = accord_de_tache.ouvrir(
+                        conversation_id, tour_du_fil(conversation_id),
+                        accord_de_tache.demande_de_la_personne(arguments.get("_web_messages")),
+                    )
+                try:
+                    # Hors accord de tâche, l'appel reste celui d'avant.
+                    payload = await (_executer_action_confirmee(
+                        tool_name, arguments, conversation_id, session, trace_id, accord=accord,
+                    ) if accord is not None else _executer_action_confirmee(
+                        tool_name, arguments, conversation_id, session, trace_id,
+                    ))
+                finally:
+                    if accord is not None:
+                        accord_de_tache.clore(accord)
         except HTTPException:
             await terminer(trace_id, tool_name, '{"success":false}')
             raise
@@ -7535,6 +7703,100 @@ def _motif_outil_non_propose(
     return MOTIF_NON_PROPOSE, RESULTAT_OUTIL_NON_PROPOSE.format(nom=nom)
 
 
+# ============================================================
+# 0.92 : accord de tâche et limite de 25 appels (décision de Ludo du 16/12)
+# ============================================================
+
+
+def _evenement_du_compte(compte: CompteDesOutils, conversation_id: str | None) -> str:
+    """Le compte des appels exécutés, pour l'écran (ligne sous la réponse en cours)."""
+    chunk = StreamChunk(type="status", content=libelle_du_compte(compte), conversation_id=conversation_id)
+    return "data: " + json.dumps(chunk.model_dump() | {"compte": compte.pour_l_ecran()}, ensure_ascii=False) + "\n\n"
+
+
+def _executes(resultats: list[tuple[str, str, bool]]) -> list[tuple[str, str, bool]]:
+    """Les outils réellement exécutés : ni carte en attente, ni refus."""
+    return [(nom, resultat, erreur) for nom, resultat, erreur in resultats
+            if not erreur and _ATTENTE_CONFIRMATION not in resultat]
+
+
+def _annonce_de_limite(compte: CompteDesOutils, resultats: list[tuple[str, str, bool]]) -> str:
+    """Ce que lit la personne quand la limite d'appels est atteinte."""
+    return (
+        f"J’ai atteint la limite d’étapes pour ce message : {compte.faits} étapes faites "
+        f"sur {compte.maximum}. {deja_fait(_executes(resultats))} Aucune étape n’est restée à "
+        "moitié faite. Écris « continue » pour que je reprenne là où je me suis arrêtée."
+    )
+
+
+def _annonce_d_arret(compte: CompteDesOutils, resultats: list[tuple[str, str, bool]]) -> str:
+    """Ce que lit la personne quand elle a arrêté la tâche."""
+    etapes = "étape faite" if compte.faits == 1 else "étapes faites"
+    return (
+        f"Tâche arrêtée à ta demande, après {compte.faits} {etapes}. "
+        f"{deja_fait(_executes(resultats))} Aucune étape n’est restée à moitié faite, "
+        "et rien d’autre ne partira sans ton accord."
+    )
+
+
+def _ce_que_couvre_l_accord(noms: list[str]) -> str:
+    """Les outils couverts, en mots, pour la consigne de la reprise."""
+    mots = {"web_search": "les recherches web", "browser_navigate": "la lecture de pages web",
+            "generate_document": "la création du fichier demandé"}
+    couverts = [mots.get(nom, f"l'outil {nom}") for nom in accord_de_tache.OUTILS_COUVERTS if nom in noms]
+    if not couverts:
+        return "les étapes de la tâche"
+    return couverts[0] if len(couverts) == 1 else ", ".join(couverts[:-1]) + " et " + couverts[-1]
+
+
+def _documents_permis_sans_carte(arguments: dict[str, Any], context: Any, llm_service: Any) -> bool:
+    """Jumeau du contrôle de `_executer_action_confirmee` sur la recherche web :
+    une action réseau qui peut reprendre des documents exige l'accord « documents »."""
+    if arguments.get("_provenance_documents") == "sans_document":
+        return True
+    from app.services.memory_card_context import documents_autorises
+
+    config = getattr(context, "config_effective", None) or getattr(llm_service, "config", None)
+    try:
+        return bool(documents_autorises(config, None))
+    except Exception:
+        return False
+
+
+async def _executer_sous_accord(
+    nom: str, arguments: dict[str, Any], conversation_id: str | None,
+    session: AsyncSession | None, accord: AccordDeTache,
+) -> tuple[str, bool]:
+    """Exécute un appel couvert par l'accord, comme une carte confirmée.
+
+    Mêmes arguments que la carte (préparés par la boucle), même fonction que
+    le clic sur « Confirmer » : contrôles, journal des actions, fichiers et
+    reçu. Seule la recherche web part directement, sans relancer de reprise.
+    Rend le texte pour le modèle et l'indicateur d'erreur.
+    """
+    if nom == "web_search":
+        faites = await _executer_les_recherches(arguments)
+        return "\n\n".join(resultat for _, resultat in faites), False
+    if session is None:
+        return "L'action n'a pas pu être faite : aucune session.", True
+    from app.services.action_journal import commencer
+
+    trace_id = await commencer(f"tache-{uuid.uuid4().hex}", arguments, conversation_id, True, nom)
+    try:
+        payload = await _executer_action_confirmee(nom, arguments, conversation_id, session, trace_id)
+    except HTTPException as exc:
+        return f"L'action n'a pas abouti : {exc.detail}", True
+    fichiers = list(payload.get("skill_files") or [])
+    accord.fichiers.extend(fichiers)
+    texte = str(payload.get("result") or "")
+    if payload.get("status") != "executed":
+        return texte or "L'action n'a pas abouti.", True
+    if nom == "generate_document" and fichiers:
+        texte += (" Le fichier est créé et proposé au téléchargement sous la réponse : n'en crée pas un "
+                  "second ; dis à l'utilisateur ce qu'il contient et ce qui manque, s'il manque quelque chose.")
+    return texte or "Action exécutée.", False
+
+
 #: La trace d'un tour de carte (lot mistral-outil), mesurée chez Mistral.
 TRACE_TOUR_DE_CARTE = ("[Trace du logiciel : la carte annoncée dans cette réponse venait d'un appel d'outil. "
                        "Écrire qu'une carte attend ne crée aucune carte : seul un appel d'outil en crée une.]")
@@ -7664,7 +7926,7 @@ async def _ecrire_page_du_projet(
 
 async def _executer_action_confirmee(
     tool_name: str, arguments: dict[str, Any], conversation_id: str | None,
-    session: AsyncSession, trace_id: str,
+    session: AsyncSession, trace_id: str, accord: AccordDeTache | None = None,
 ) -> dict[str, Any]:
     from app.services.action_journal import terminer
 
@@ -7801,6 +8063,12 @@ async def _executer_action_confirmee(
         # 0.91 : une carte peut porter un lot ; chaque requête part, une fois.
         recherches_faites = await _executer_les_recherches(arguments)
         result = "\n\n".join(resultat for _, resultat in recherches_faites)
+        if accord is not None:
+            # 0.92 : les recherches de la carte comptent dans les 25 de la tâche,
+            # et leurs adresses peuvent être lues sans carte.
+            for _, resultat in recherches_faites:
+                accord.compte.compter()
+                accord.noter("web_search", resultat, False)
     elif tool_name == "browser_navigate":
         result = await execute_browser_action(arguments)
     elif tool_name in MEMORY_TOOL_NAMES:
@@ -7828,8 +8096,10 @@ async def _executer_action_confirmee(
     cartes_suivantes: list[dict[str, Any]] = []
     if tool_name == "web_search":
         result, cartes_suivantes = await _repondre_apres_recherches(
-            arguments, recherches_faites, conversation_id, session,
+            arguments, recherches_faites, conversation_id, session, accord=accord,
         )
+        if accord is not None:
+            fichiers = [*fichiers, *accord.fichiers]
     # B-1448 : ce texte s'affiche à l'utilisatrice, pas au modèle.
     if tool_name == "generate_document":
         result = texte_du_document_pour_l_ecran(result)
@@ -7851,6 +8121,8 @@ async def _executer_action_confirmee(
     if cartes_suivantes:
         # 0.91 : les actions préparées pendant la reprise, une carte chacune.
         payload["confirmations"] = cartes_suivantes
+    if accord is not None:
+        payload["tache"] = accord.compte.pour_l_ecran() | {"arretee": accord.arretee()}
     if conversation_id is not None and (texte_recu := _recu_de_creation(tool_name, result, arguments, payload["result"])):
         # 0.91 (lot phrases, Nadia) : le reçu d'une création confirmée n'était
         # que dans l'interface. Au tour suivant, le modèle relisait sa

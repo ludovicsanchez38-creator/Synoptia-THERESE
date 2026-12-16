@@ -182,7 +182,8 @@ async def test_le_chat_annonce_la_limite_quand_la_note_word_n_a_pas_ete_creee(cl
     })
 
     assert reponse.status_code == 200, reponse.text
-    assert lecture.await_count == modele.suites == 5
+    # 0.92 (décision de Ludo du 16/12) : la limite passe de 5 à 25 appels par message.
+    assert lecture.await_count == modele.suites == 25
     evenements = [json.loads(ligne[6:]) for ligne in reponse.text.splitlines() if ligne.startswith("data: ")]
     assert not any(evenement["type"] == "confirmation_required" for evenement in evenements)
     assert any("limite d’étapes" in evenement["content"] for evenement in evenements if evenement["type"] == "text")
