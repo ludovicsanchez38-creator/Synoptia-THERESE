@@ -10,6 +10,7 @@ import os
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from math import isclose, isfinite
 from pathlib import Path
 from typing import Any
@@ -405,9 +406,20 @@ def plafond_atteint(montant: float, plafond: float) -> bool:
     return montant >= plafond or isclose(montant, plafond, rel_tol=1e-12)
 
 
-def _dollars(montant: float) -> str:
+def _dollars(montant: float, decimales: int = 2) -> str:
     """Montant lisible dans une phrase française : 4,99 $."""
-    return f"{montant:.2f}".replace(".", ",") + " $"
+    return f"{montant:.{decimales}f}".replace(".", ",") + " $"
+
+
+def _depense_board(cumul: float, projection: float, plafond: float) -> str:
+    """Un appel refusé n'est jamais présenté comme une dépense déjà engagée."""
+    # La forme décimale évite de lire 2e-06 comme un montant sans décimales.
+    fraction = format(Decimal(str(plafond)), "f").partition(".")[2]
+    precision = max(2, len(fraction))
+    limite = _dollars(plafond, precision)
+    if plafond_atteint(cumul, plafond):
+        return f"Dépense estimée de {_dollars(cumul, precision)} sur {limite}."
+    return f"Cet appel porterait la dépense à {_dollars(projection, precision)} sur {limite}."
 
 
 def _jetons(nombre: int) -> str:
@@ -938,19 +950,27 @@ class TokenTracker:
 
         # 0.91 : le plafond du jour en dollars. Un modèle local ne coûte rien
         # et n'est jamais arrêté par lui.
+        refus_board: list[str] = []
         if not local and self._limits.daily_budget_usd > 0:
             depense_du_jour = self._today_cost + self.estimate_cost(
                 model or "default", input_tokens, output_tokens or 0
             )
             jour_pct = depense_du_jour / self._limits.daily_budget_usd * 100
             if plafond_atteint(depense_du_jour, self._limits.daily_budget_usd):
-                result["errors"].append(
-                    f"Plafond du jour atteint : ce message porterait la dépense d'aujourd'hui à "
-                    f"{_dollars(depense_du_jour)}, pour un plafond de "
-                    f"{_dollars(self._limits.daily_budget_usd)}. "
-                    "Le compteur repart à zéro à minuit, heure de Paris. "
-                    f"Pour continuer dès maintenant, relève le plafond du jour : {CHEMIN_DES_LIMITES}."
-                )
+                if board:
+                    depense = _depense_board(self._today_cost, depense_du_jour, self._limits.daily_budget_usd)
+                    refus_board.append(
+                        f"Plafond du jour atteint. {depense} "
+                        "Le compteur du jour repart à zéro à minuit, heure de Paris."
+                    )
+                else:
+                    result["errors"].append(
+                        f"Plafond du jour atteint : ce message porterait la dépense d'aujourd'hui à "
+                        f"{_dollars(depense_du_jour)}, pour un plafond de "
+                        f"{_dollars(self._limits.daily_budget_usd)}. "
+                        "Le compteur repart à zéro à minuit, heure de Paris. "
+                        f"Pour continuer dès maintenant, relève le plafond du jour : {CHEMIN_DES_LIMITES}."
+                    )
                 result["allowed"] = False
             elif jour_pct >= self._limits.warn_at_percentage:
                 result["warnings"].append(
@@ -984,17 +1004,27 @@ class TokenTracker:
         if self._limits.monthly_budget_eur > 0 and plafond_atteint(
             projected_month_cost, self._limits.monthly_budget_eur
         ):
-            result["errors"].append(
-                f"Budget mensuel atteint: {projected_month_cost:.2f} USD "
-                f"(budget: {self._limits.monthly_budget_eur:.2f} USD). "
-                f"Pour relever le plafond du mois, ouvre {CHEMIN_DES_LIMITES}."
-            )
+            if board:
+                refus_board.append(
+                    "Budget mensuel atteint. "
+                    + _depense_board(self._month_cost, projected_month_cost, self._limits.monthly_budget_eur)
+                )
+            else:
+                result["errors"].append(
+                    f"Budget mensuel atteint: {projected_month_cost:.2f} USD "
+                    f"(budget: {self._limits.monthly_budget_eur:.2f} USD). "
+                    f"Pour relever le plafond du mois, ouvre {CHEMIN_DES_LIMITES}."
+                )
             result["allowed"] = False
         elif budget_pct >= self._limits.warn_at_percentage:
             result["warnings"].append(
                 f"Budget mensuel: {budget_pct:.0f}% "
                 f"({projected_month_cost:.2f} / {self._limits.monthly_budget_eur:.2f} USD)"
             )
+
+        if refus_board:
+            refus_board.append(f"Pour modifier tes plafonds, ouvre {CHEMIN_DES_LIMITES}.")
+            result["errors"].append(" ".join(refus_board))
 
         return result
 

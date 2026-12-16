@@ -483,3 +483,41 @@ async def test_plafond_du_jour_en_sortie_avant_le_premier_avis_ou_la_synthese(
     assert fil[-1]["type"] == "error"
     assert "sortie" in fil[-1]["content"] and CHEMIN_DES_LIMITES in fil[-1]["content"]
     assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize(("champ", "motif"), [
+    ("daily_budget_usd", "Plafond du jour atteint"),
+    ("monthly_budget_eur", "Budget mensuel atteint"),
+])
+@pytest.mark.parametrize(("montant", "jetons", "affiche"), [
+    (0.001, 500, "0,001 $"),
+    (0.015, 7_500, "0,015 $"),
+    (0.000002, 1, "0,000002 $"),
+])
+async def test_le_refus_garde_les_decimales_du_plafond(
+    client, preparer, traceur, champ, motif, montant, jetons, affiche,
+):
+    double = await preparer(AVIS, SYNTHESE)
+    limites = TokenLimits(**{champ: montant})
+    assert (await client.post("/api/escalation/limits", json=limites.to_dict())).status_code == 200
+    traceur.record_usage("fil", MODELE, "mistral", jetons, 0)
+    fil = await _lancer(client)
+    assert not double.journal and not board.BoardService._search_web_for_context.called
+    assert fil[-1]["type"] == "error"
+    refus = fil[-1]["content"]
+    assert motif in refus and CHEMIN_DES_LIMITES in refus
+    assert refus.count(affiche) == 2, refus
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+async def test_avis_rapide_cloud_avec_synthese_locale_garde_le_plafond(
+    client, preparer, traceur, monkeypatch, champ,
+):
+    double = await preparer(AVIS, SYNTHESE)
+    principal = LLMService(LLMConfig(provider=LLMProvider.OLLAMA, model="local:8b"))
+    monkeypatch.setattr(board, "get_llm_service", lambda: principal)
+    traceur.set_limits(TokenLimits(**{champ: 0.01}))
+    traceur.record_usage("fil", MODELE, "mistral", 5_000, 0)
+    fil = await _lancer(client, fournisseurs={"analyst": "mistral"})
+    assert not double.journal and not board.BoardService._search_web_for_context.called
+    assert fil[-1]["type"] == "error" and CHEMIN_DES_LIMITES in fil[-1]["content"]
