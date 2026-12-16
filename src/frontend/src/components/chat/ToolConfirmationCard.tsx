@@ -155,7 +155,11 @@ const TITRES_DES_OUTILS: Record<string, string> = {
   web_search: 'Confirmer la recherche sur le web',
   browser_navigate: 'Confirmer la navigation web',
   telecharger_donnees_web: 'Confirmer le téléchargement des données',
+  poursuivre_la_tache: 'Continuer la tâche : 25 étapes de plus',
 };
+
+/** 0.92 (réglage 1 de Ludo du 16/12) : les cartes qui peuvent ouvrir un accord de tâche. */
+const OUTILS_QUI_OUVRENT = new Set(['web_search', 'browser_navigate', 'telecharger_donnees_web']);
 
 const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   title: 'Titre',
@@ -451,10 +455,14 @@ function montrerLeRecu(conversationId: string) {
   else setTimeout(ramener, 0);
 }
 
-/** 0.92 : ce que couvre « Autoriser toute la tâche », dit sur la carte (décision de Ludo du 16/12). */
+/** 0.92 : ce que couvre « Autoriser toute la tâche », dit sur la carte (réglage 4 de Ludo du 16/12, mot pour mot). */
 export const PORTEE_DE_L_ACCORD_DE_TACHE = 'Toute la tâche : THÉRÈSE enchaîne les recherches, lit les pages '
-  + 'trouvées et crée le fichier demandé sans autre carte, 25 étapes au plus. Un mail, un rendez-vous ou '
-  + 'un envoi par un connecteur te sera toujours demandé.';
+  + 'ou télécharge les données qu’elle trouve et crée le fichier demandé sans autre carte, 25 étapes au plus. '
+  + 'Un mail, un rendez-vous ou un envoi par un connecteur te sera toujours demandé.';
+
+/** 0.92 (réglage 3 de Ludo) : ce que dit la carte « 25 étapes de plus ». */
+export const PORTEE_DE_LA_POURSUITE = 'THÉRÈSE reprend la même tâche, avec le même accord, pour 25 étapes '
+  + 'de plus au plus. Un mail, un rendez-vous ou un envoi par un connecteur te sera toujours demandé.';
 
 /**
  * 0.92 : pendant une tâche menée sous accord, le compte des étapes faites et
@@ -466,7 +474,8 @@ function ProgresDeLaTache({ conversationId }: { conversationId: string }) {
   useEffect(() => {
     let actif = true;
     const lire = () => {
-      void etatDeLaTache(conversationId).then((etat) => {
+      // Une lecture impossible n'affiche rien : la carte reste celle d'avant.
+      void Promise.resolve().then(() => etatDeLaTache(conversationId)).then((etat) => {
         if (actif) setCompte(etat.en_cours ? { faits: etat.faits, maximum: etat.maximum } : null);
       }).catch(() => undefined);
     };
@@ -576,7 +585,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
                 : TITRES_DES_OUTILS[toolName] ?? `Confirmer l’action ${toolName}`);
 
   // 0.92 : seule une carte que le moteur marque peut ouvrir un accord de tâche.
-  const tachePossible = confirmation.accord_tache_possible === true && toolName === 'web_search';
+  const tachePossible = confirmation.accord_tache_possible === true && OUTILS_QUI_OUVRENT.has(toolName);
+  const poursuite = toolName === 'poursuivre_la_tache';
   const idPortee = tachePossible ? `portee-tache-${confirmation.confirmation_id}` : undefined;
 
   async function handle(approved: boolean, bouton: HTMLButtonElement, toutLaTache = false) {
@@ -768,10 +778,14 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
           <Detail label="Dans le projet">{cheminPage}</Detail>
           <ContenuMarkdown contenu={value(confirmation.arguments, 'content')} />
         </dl>
+      ) : poursuite ? (
+        <p className="mb-2 text-sm text-text">{PORTEE_DE_LA_POURSUITE}</p>
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
       {tachePossible && <p id={idPortee} className="mb-2 text-xs text-text-muted">{PORTEE_DE_L_ACCORD_DE_TACHE}</p>}
       {!choixEnEntete && choix}
-      {tachePossible && busy === 'approve' && <ProgresDeLaTache conversationId={confirmation.conversationId} />}
+      {/* Le compte et l'arrêt ne s'affichent que si le moteur dit qu'une tâche tourne
+          (accord donné ici, ou tâche reprise après un oui en cours de route). */}
+      {busy === 'approve' && <ProgresDeLaTache conversationId={confirmation.conversationId} />}
     </div>
   );
 }
