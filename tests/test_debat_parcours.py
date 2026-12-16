@@ -571,3 +571,39 @@ def test_arret_au_centime_du_plafond_du_debat(client, banc, monkeypatch, plafond
     assert {e["cout_usd"] for e in couts} == {0.01}
     assert len(double.appels) == len(couts) == nombre
     assert [e["total_usd"] for e in couts] == [n / 100 for n in range(1, nombre + 1)]
+
+
+@pytest.mark.parametrize("demande", [LOCAL, DEMANDE], ids=["local", "cloud"])
+def test_les_reprises_ne_privent_pas_un_conseiller_de_son_premier_avis(client, banc, demande):
+    double, _, _ = banc
+    deja_vus = set()
+
+    def trop_long_une_fois(r):
+        texte = consigne(r)
+        if "Étape du débat : avis" in texte or "Étape du débat : ouverture" in texte:
+            if texte not in deja_vus:
+                deja_vus.add(texte)
+                return VIDE_LENGTH
+        return repondre(r)
+
+    double._repondre = trop_long_une_fois
+    identifiant, _ = lancer(client, demande)
+    fil = flux(client, identifiant)
+    assert fil[-1]["raison"] == "termine" and fil[-2]["tour"] == "synthese"
+    assert len(double.appels) == fil[0]["appels_max"] == sum(e["type"] == "cout" for e in fil)
+    avis = [r for r in double.appels if "Étape du débat : avis" in consigne(r)]
+    for role in ROLES:
+        assert 1 <= sum(f"Ta place est {role}." in consigne(r) for r in avis) <= 2
+    for evenement in fil:
+        if evenement["type"] == "erreur":
+            assert any(
+                e["type"] == "cout"
+                and e["agent"] == evenement["agent"]
+                and e["tour"] == evenement["tour"]
+                and e["seq"] < evenement["seq"]
+                for e in fil
+            )
+    assert any(e["tour"] == "relance-1" for e in fil if e["type"] == "parole")
+    if demande is DEMANDE:
+        assert sum(e["type"] == "main" for e in fil) == 10
+        assert any(e["tour"] == "relance-2" for e in fil if e["type"] == "parole")

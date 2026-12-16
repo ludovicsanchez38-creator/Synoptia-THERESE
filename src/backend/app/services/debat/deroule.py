@@ -212,7 +212,13 @@ class Debat:
             usage=usage,
         )
 
-    async def _relance(self, numero: int, actifs: list[str]) -> None:
+    def _minimum_relance(self, actifs: list[str]) -> int:
+        # Un choix et une réponse, plus les mains en Cloud.
+        return 2 + (0 if self.table.local else len(actifs))
+
+    async def _relance(self, numero: int, actifs: list[str], suivantes: int) -> None:
+        minimum = self._minimum_relance(actifs)
+        self.appels.prevus = minimum * (1 + suivantes)
         self.tour = f"relance-{numero}"
         # Les messages reçus pendant cette relance restent prioritaires à la suivante.
         nouveaux = [
@@ -259,9 +265,15 @@ class Debat:
             "\n" + _bloc("CANDIDATS", json.dumps(details, ensure_ascii=False)),
         )
         proposition, annonce = regles.analyser_choix(r.texte if r else "", set(mains))
+        # Recalculer après les mains. Un conseiller écarté à la deuxième
+        # panne ne demandera plus la parole au tour suivant.
+        restants = [a for a in actifs if self.pannes[a] < 2]
+        self.appels.prevus = self._minimum_relance(restants) * suivantes
         ordre = regles.choisir_orateurs(
             proposition, mains, adresses, self.dernier, 3, set(mains), CONSEILLERS
         )
+        ordre = ordre[: self.appels.libres()]
+        self.appels.prevus += len(ordre)
         if not ordre:
             await self.animer("Pas de nouvelle prise de parole à ce tour.")
             return
@@ -315,6 +327,9 @@ class Debat:
 
     async def conduire(self) -> None:
         nombre = 1 if self.table.local else 2
+        # Les secondes chances prennent des appels facultatifs, sans
+        # supprimer un premier avis, une relance entière ou la conclusion.
+        self.appels.prevus = 1 + len(CONSEILLERS) + nombre * self._minimum_relance(CONSEILLERS)
         r = await self.consulter(
             "therese",
             "ouverture",
@@ -336,5 +351,5 @@ class Debat:
                 if self.appels.reste() < RESERVE_SYNTHESE + 150:
                     await self.animer("Le temps file, on passe à la synthèse.")
                     break
-                await self._relance(numero, actifs)
+                await self._relance(numero, actifs, nombre - numero)
         await self._conclure()

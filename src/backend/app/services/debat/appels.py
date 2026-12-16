@@ -40,6 +40,7 @@ class Appels:
         self.fin = monotonic() + float(table.limites.duree_s)
         self.semaphores: dict[str, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(2))
         self.nombre = 0
+        self.prevus = 0
         self.montants: dict[str, list[float]] = defaultdict(list)
         self.maximum = int(table.ouverture["appels_max"])
         self.arret: str | None = None
@@ -66,6 +67,10 @@ class Appels:
     def disponible(self, synthese: bool = False) -> bool:
         # Même en cas de seconde chance, garder le dernier appel pour la synthèse.
         return self.nombre < self.maximum - (0 if synthese else 1)
+
+    def libres(self) -> int:
+        """Envois disponibles en plus des prises de parole prévues et de la synthèse."""
+        return max(0, self.maximum - self.nombre - self.prevus - 1)
 
     async def _compter(self, agent: str, tour: str, mesure: dict[str, Any]) -> None:
         montant = mesure.get("cost_eur")
@@ -104,6 +109,10 @@ class Appels:
         duree = 120 if main else (90 if agent == "therese" else self.table.limites.replique_s)
         async with self.semaphores[fournisseur]:
             self.verifier()
+            # La réservation ne se libère qu’une fois le sémaphore obtenu.
+            # Un conseiller en attente garde ainsi son tour face aux reprises.
+            if not synthese and self.prevus:
+                self.prevus -= 1
             debut = monotonic()
             delai = max(
                 MINIMUM_APPEL, min(duree, self.reste() - (0 if synthese else RESERVE_SYNTHESE))
@@ -114,6 +123,8 @@ class Appels:
                 if not self.disponible(synthese):
                     break
                 if seconde:
+                    if not synthese and not self.libres():
+                        break
                     if echeance - monotonic() < MINIMUM_APPEL:
                         break
                     try:
