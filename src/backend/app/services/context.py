@@ -8,6 +8,7 @@ Sprint 2 - PERF-2.1: Extracted from monolithic llm.py
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.envoi_fournisseur import SuiviGeneration
 from app.services.providers.base import LLMConfig, Message
 
 
@@ -52,6 +53,7 @@ class ContextWindow:
     memory_transmitted: list[str] | None = None
     # Chemins déjà lus avec accord, uniquement pour le contrôle des citations de ce tour.
     references_dossier: tuple[str, ...] = ()
+    suivi_generation: SuiviGeneration | None = None
 
     def estimate_tokens(self, text: str) -> int:
         """Rough token estimation (4 chars = 1 token for most languages)."""

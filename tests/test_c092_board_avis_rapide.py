@@ -449,7 +449,7 @@ async def test_coupure_apres_les_premiers_mots_comptee_sans_decision_partielle(
         assert cumul["total_tokens"] == sum(h["input_tokens"] + h["output_tokens"] for h in historique)
 
 
-async def test_refus_sans_texte_ni_jetons_ne_cree_pas_de_depense(client, preparer, traceur, monkeypatch):
+async def test_requete_recue_puis_erreur_http_sans_texte_ni_jetons(client, preparer, traceur, monkeypatch):
     from app.services.circuit_breaker import CircuitBreakerManager
 
     from tests.doubles_board import PANNE
@@ -459,8 +459,14 @@ async def test_refus_sans_texte_ni_jetons_ne_cree_pas_de_depense(client, prepare
     fil = await _lancer(client)
     assert len(double.appels) == 1
     assert fil[-1]["type"] == "error" and "La délibération est incomplète" in fil[-1]["content"]
-    assert not traceur.get_usage_history(conversation_id="board")
-    assert traceur.get_daily_usage()["cost_eur"] == traceur.get_monthly_usage()["cost_eur"] == 0
+    # La demande est partie. Le fournisseur ne donne pas sa consommation.
+    releve, = traceur.get_usage_history(conversation_id="board")
+    assert releve["input_tokens"] > 0 and releve["output_tokens"] == 0
+    assert releve["model"] == double.appels[0].modele
+    montant = traceur.estimate_cost(double.appels[0].modele, releve["input_tokens"], 0)
+    assert montant > 0 and releve["cost_eur"] == montant
+    assert traceur.get_daily_usage()["cost_eur"] == traceur.get_monthly_usage()["cost_eur"] == montant
+    assert fil[-1]["releves"]["analyst"]["cost_eur"] == montant
 
 
 @pytest.mark.parametrize("local", [False, True])

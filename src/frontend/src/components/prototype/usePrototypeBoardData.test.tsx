@@ -171,6 +171,41 @@ describe('usePrototypeBoardData', () => {
     await act(async () => first);
   });
 
+  it.each(['cancelled', 'error'] as const)('conserve les coûts sans valider les avis interrompus (%s)', async (type) => {
+    consentCloud();
+    let terminer!: () => void;
+    const attente = new Promise<void>((resolve) => { terminer = resolve; });
+    vi.mocked(annulerTraitement).mockResolvedValue({ state: 'cancel_requested', resultat: 'stopped', transmise: true });
+    vi.mocked(streamDeliberation).mockImplementation(async function* (_demande, signal) {
+      yield { type: 'task', content: 'traitement-42' };
+      yield { type: 'advisor_start', role: 'analyst', content: '' };
+      yield { type: 'advisor_start', role: 'strategist', content: '' };
+      await attente;
+      if (signal?.aborted) return;
+      yield {
+        type, content: '', releves: {
+          analyst: { cost_eur: 0.002, tarif_connu: true },
+          strategist: { cost_eur: null, tarif_connu: false },
+        },
+      };
+    });
+    const { result } = renderHook(() => usePrototypeBoardData(true));
+    await waitFor(() => expect(result.current.resource.status).toBe('ready'));
+    let deliberation!: Promise<void>;
+    act(() => { deliberation = result.current.startDeliberation({ question: decision.question, mode: 'cloud' }); });
+    await waitFor(() => expect(result.current.run.advisors.strategist).toBeDefined());
+    if (type === 'cancelled') {
+      await act(async () => { result.current.cancelDeliberation(); });
+      expect(annulerTraitement).toHaveBeenCalledWith('traitement-42');
+    }
+    await act(async () => { terminer(); await deliberation; });
+    const { run } = result.current;
+    expect(run.status).toBe(type);
+    expect(run.decisionId).toBeNull();
+    expect(run.advisors.analyst).toMatchObject({ isComplete: false, cost_eur: 0.002, tarif_connu: true });
+    expect(run.advisors.strategist).toMatchObject({ isComplete: false, cost_eur: null, tarif_connu: false });
+  });
+
   it('annule par le chemin canonique, jamais par le seul abort local', async () => {
     consentCloud();
     let release: (() => void) | undefined;

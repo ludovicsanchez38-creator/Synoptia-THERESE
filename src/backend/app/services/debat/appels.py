@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 from app.services import board, consentements, http_client, token_tracker
+from app.services.envoi_fournisseur import SuiviGeneration
 from app.services.memory_card_context import compter_payload, destination_cloud
 from app.services.ollama_budget import fenetre_ollama
 from app.services.providers.base import normalize_finish_reason
@@ -259,7 +260,7 @@ class Appels:
         usage: dict[str, int] = {}
         motif: dict[str, str] = {}
         texte = ""
-        parti = False
+        contexte.suivi_generation = suivi = SuiviGeneration()
         termine = False
         try:
             async with asyncio.timeout(echeance - monotonic()):
@@ -282,7 +283,6 @@ class Appels:
                 if not self.table.local:
                     consentements.exiger_accord("llm", "board-debat", debat_id=self.fil.id)
                 self.nombre += 1
-                parti = True
                 async for morceau in modele.stream_response(
                     contexte,
                     raise_on_error=True,
@@ -297,8 +297,9 @@ class Appels:
                     raise asyncio.CancelledError
                 termine = True
         finally:
-            # Une réponse vide peut avoir épuisé tout son budget de sortie.
-            if parti:
+            # Un refus avant transport ne consomme rien. Un arrêt après
+            # envoi peut survenir avant le premier mot ou relevé de jetons.
+            if suivi.partie or termine or texte or usage:
                 mesure = self.board.compter_appel(modele, entree, texte, usage)
                 self.en_releve.add(agent)
                 try:

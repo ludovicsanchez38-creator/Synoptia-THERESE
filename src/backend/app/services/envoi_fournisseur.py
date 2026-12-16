@@ -34,10 +34,28 @@ def appeler_avec_accord(verifier: Callable[[], None], appel: Callable[[], T]) ->
     return appel()
 
 
+class SuiviGeneration:
+    """Un suivi par génération du Board, sans conserver la requête ni les en-têtes."""
+
+    def __init__(self) -> None:
+        self.partie = False
+        self._tunnel = False
+
+    async def trace(self, evenement: str, info: dict[str, Any]) -> None:
+        # HTTP/1.1 et HTTP/2. Un éventuel CONNECT du proxy n'est pas la génération.
+        if evenement.endswith(".send_request_body.started"):
+            self._tunnel = info["request"].method == b"CONNECT"
+        elif not self._tunnel and evenement.endswith(".send_request_body.complete"):
+            self.partie = True
+
+
 class TransportAvecAccord:
     """Garde propre à l'appel ; aucune redirection ne contourne sa destination."""
 
-    def __init__(self, client: Any, verifier: Callable[[], None]):
+    def __init__(
+        self, client: Any, verifier: Callable[[], None], suivi: SuiviGeneration | None = None,
+    ):
+        self._suivi = suivi
         self._client = client
         self._verifier = verifier
 
@@ -45,7 +63,13 @@ class TransportAvecAccord:
     async def stream(self, *args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         self._verifier()
         kwargs['follow_redirects'] = False
+        if self._suivi is not None:
+            kwargs["extensions"] = {**(kwargs.get("extensions") or {}), "trace": self._suivi.trace}
         async with self._client.stream(*args, **kwargs) as response:
+            if self._suivi is not None:
+                # Même un retour HTTP d'erreur atteste l'envoi. Avant le
+                # premier en-tête de réponse, seule la trace fait foi.
+                self._suivi.partie = True
             self._refuser_redirection(response)
             yield response
 

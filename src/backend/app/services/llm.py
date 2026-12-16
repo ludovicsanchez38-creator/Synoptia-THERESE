@@ -1017,7 +1017,8 @@ AUTORISÉ : les listes à puces (- point clé : valeur).{therese_md}
                 )
             provider = copy(provider)
             provider.debat = isinstance(getattr(context, "accord_debat", None), str)
-            provider.client = TransportAvecAccord(provider.client, verifier)
+            suivi = getattr(context, "suivi_generation", None)
+            provider.client = TransportAvecAccord(provider.client, verifier, suivi)
         verifier()
         context.memory_transmitted = getattr(context, "memory_used", None)
         async for event in getattr(provider, methode)(*args, **kwargs):

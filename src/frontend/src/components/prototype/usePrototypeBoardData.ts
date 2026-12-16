@@ -248,6 +248,16 @@ export function usePrototypeBoardData(enabled = true) {
     try {
       for await (const chunk of streamDeliberation(request, controller.signal)) {
         if (controller.signal.aborted) break;
+        const releves = chunk.releves;
+        if (releves && (chunk.type === 'cancelled' || chunk.type === 'error')) {
+          setRun((current) => {
+            const advisors = { ...current.advisors };
+            for (const [role, mesure] of Object.entries(releves)) {
+              if (advisors[role]) advisors[role] = { ...advisors[role], ...mesure, isRunning: false };
+            }
+            return { ...current, advisors, synthesisUsage: releves.synthesis ?? current.synthesisUsage };
+          });
+        }
         if (chunk.type === 'task') {
           processingTaskId.current = chunk.content || null;
         } else if (chunk.type === 'cancelled') {
@@ -381,11 +391,9 @@ export function usePrototypeBoardData(enabled = true) {
   }, [suivreDebat, refresh]);
 
   const cancelDeliberation = useCallback(() => {
-    // Chemin canonique d'abord (le backend arrête réellement le travail),
-    // transport ensuite - un abort seul laissait les conseillers tourner.
-    void annulerDeliberation(processingTaskId.current, () => {
-      abortController.current?.abort();
-    });
+    // Une réponse tardive ne doit pas couper la délibération suivante.
+    const controller = abortController.current;
+    void annulerDeliberation(processingTaskId.current, () => controller?.abort(), true);
   }, []);
 
   const resetRun = useCallback(() => {
