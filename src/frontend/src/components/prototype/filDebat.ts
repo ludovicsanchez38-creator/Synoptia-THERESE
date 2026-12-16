@@ -99,3 +99,8 @@ export function lireDebat(fil: readonly EvenementDebat[]) {
   }
   return { ouverture, places, parId, tour, orateur, fin, incidents, repliques, cout, tarifInconnu, synthese };
 }
+
+export const categoriesDebat = [
+  'question', 'contexte utile', 'profil local utile', 'résultats web',
+  'avis des autres conseillers', 'interventions du dirigeant',
+] as const;

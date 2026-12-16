@@ -242,3 +242,8 @@ export type EvenementDebat =
   | (EntreeDebat & { type: 'intervention'; agent: 'vous'; texte: string })
   | (AuTour & { type: 'erreur'; message: string; ecarte: boolean })
   | (EntreeDebat & { type: 'fin'; raison: FinDebat });
+
+export interface PreparationDebat extends FormatDebat {
+  empreinte: string;
+  categories: string[];
+}
