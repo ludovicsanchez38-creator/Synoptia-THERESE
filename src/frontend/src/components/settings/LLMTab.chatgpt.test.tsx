@@ -30,6 +30,10 @@ it('les réglages retrouvent le modèle choisi et déconnectent le compte sans t
     ollamaStatus={null} ollamaModels={[]} systemResources={null} saving={false} saved={false}
     error={null} setError={vi.fn()} onSelectProvider={changer} onSelectModel={vi.fn()} onSaveApiKey={vi.fn()} />);
   expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('Forfait ChatGPT');
+  expect(screen.getByText(
+    "À la connexion, OpenAI vérifie si ton compte et ton espace de travail permettent d'utiliser ton forfait dans THÉRÈSE.",
+  )).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Forfait ChatGPT' })).not.toHaveTextContent(/\b(Go|Plus|Pro|Business)\b/);
   expect(document.getElementById('settings-api-key')).toBeNull();
   expect(await screen.findByLabelText('Modèle du forfait')).toHaveValue('lune');
   fireEvent.click(screen.getByRole('button', { name: 'Déconnecter ce compte' }));

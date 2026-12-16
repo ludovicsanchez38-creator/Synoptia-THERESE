@@ -49,7 +49,10 @@ async function debut() {
   render(<LLMStep onNext={appels.suite} onBack={vi.fn()} />);
   const bouton = await screen.findByRole('button', { name: 'Continue with ChatGPT' });
   expect(bouton).toHaveAttribute('data-oai-siwc-button');
-  expect(screen.getByText(/OpenAI.*Go.*Plus.*Pro.*Business/)).toBeInTheDocument();
+  expect(screen.getByText(
+    "À la connexion, OpenAI vérifie si ton compte et ton espace de travail permettent d'utiliser ton forfait dans THÉRÈSE.",
+  )).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Forfait ChatGPT' })).not.toHaveTextContent(/\b(Go|Plus|Pro|Business)\b/);
   expect(screen.getByText(/aperçu/i)).toBeInTheDocument();
   fireEvent.click(bouton);
   await waitFor(() => expect(appels.ouvrir).toHaveBeenCalledWith(url));

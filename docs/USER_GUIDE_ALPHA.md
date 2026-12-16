@@ -148,7 +148,7 @@ Si le service d’IA choisi ne peut pas répondre, le bandeau du chat explique l
 2. Vérifie le compte, choisis le **Modèle du forfait** et clique sur **Utiliser ce forfait pour le chat**. L’accord pour transmettre tes messages à ce compte se donne séparément.
 3. Pour couper l’accès, choisis le compte puis **Déconnecter ce compte**. Tes conversations restent sur ce poste.
 
-OpenAI cite Go, Plus, Pro et Business pour les applications compatibles. À la connexion, OpenAI vérifie si ton compte et ton espace de travail permettent cet usage dans THÉRÈSE. En cas de refus ou de limite atteinte, THÉRÈSE te prévient. Elle ne passe pas d’office à une clé d’API. Les outils et le Board restent en dehors de ce forfait.
+À la connexion, OpenAI vérifie si ton compte et ton espace de travail permettent d'utiliser ton forfait dans THÉRÈSE. En cas de refus ou de limite atteinte, THÉRÈSE te prévient. Elle ne passe pas d’office à une clé d’API. Les outils et le Board restent en dehors de ce forfait.
 
 **Exemples de services et de modèles proposés**
 

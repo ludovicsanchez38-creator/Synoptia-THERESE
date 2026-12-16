@@ -14,6 +14,10 @@ it('ouvre le guide embarqué et la page sécurité depuis l’aide', () => {
   const guide = screen.getByRole('article', { name: 'Guide des testeurs' });
   expect(within(guide).getByRole('heading', { name: 'Guide des testeurs de THÉRÈSE' })).toBeVisible();
   expect(within(guide).getByText(/les PDF de devis et de factures peuvent échouer/)).toBeVisible();
+  expect(guide).toHaveTextContent(
+    "À la connexion, OpenAI vérifie si ton compte et ton espace de travail permettent d'utiliser ton forfait dans THÉRÈSE.",
+  );
+  expect(guide).not.toHaveTextContent(/Go, Plus, Pro et Business/);
   const joindre = within(guide).getByText('Joindre des fichiers', { exact: true });
   expect(joindre).toBeVisible();
   expect(joindre.closest('p')).toHaveTextContent('25 Mo');

@@ -177,7 +177,7 @@ export function ConnexionChatGPT({ actif, onChoix }: {
       {actif
         ? <h3 className="font-semibold">Forfait ChatGPT · Aperçu · Service choisi</h3>
         : <p className="font-semibold">Forfait ChatGPT · Aperçu</p>}
-      <p>OpenAI cite Go, Plus, Pro et Business pour les applications compatibles. À la connexion, OpenAI vérifie si ton compte et ton espace de travail permettent cet usage dans THÉRÈSE.</p>
+      <p>À la connexion, OpenAI vérifie si ton compte et ton espace de travail permettent d'utiliser ton forfait dans THÉRÈSE.</p>
       <p className="text-text-muted">THÉRÈSE est gratuite. Les réponses utilisent ton forfait ou tes crédits ChatGPT. Conversation texte uniquement, sans outils ni Board. <UtilisationChatGPT /></p>
       {comptes.length > 0 && (
         <label className="block">Compte ChatGPT
