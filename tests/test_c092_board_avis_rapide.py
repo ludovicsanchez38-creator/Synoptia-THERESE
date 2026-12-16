@@ -156,3 +156,43 @@ async def test_pas_de_seconde_chance_sur_un_avis_vide_mais_paye(client, preparer
     assert "La délibération est incomplète" in fil[-1]["content"]
     assert traceur.get_daily_usage()["output_tokens"] == VIDE_LENGTH.sortie
     assert (await client.get("/api/board/decisions")).json() == []
+
+
+@pytest.mark.parametrize("source", ["historique", "export", "compteur"])
+@pytest.mark.parametrize("conseiller,animatrice", [
+    (HORS_GRILLE, HORS_GRILLE), (HORS_GRILLE, MODELE), (MODELE, HORS_GRILLE),
+])
+async def test_tarifs_retrouves(client, preparer, source, conseiller, animatrice):
+    double = await preparer(AVIS, SYNTHESE, synthese=animatrice)
+    fil = await _lancer(client, modeles={"analyst": conseiller})
+    assert fil[-1]["type"] == "done"
+    identifiant = fil[-1]["content"]
+    if source == "compteur":
+        reponse = await client.get("/api/escalation/usage/history?conversation_id=board")
+        assert reponse.status_code == 200 and reponse.json()["count"] == 2
+        mesures = reponse.json()["history"]
+    else:
+        if source == "historique":
+            ligne, = (await client.get("/api/board/decisions")).json()
+            assert ligne["id"] == identifiant
+            reponse = await client.get("/api/board/decisions/" + ligne["id"])
+            decision = reponse.json()
+        else:
+            reponse = await client.get("/api/data/export")
+            decision, = reponse.json()["board_decisions"]
+        assert reponse.status_code == 200 and decision["id"] == identifiant
+        avis, = decision["opinions"]
+        synthese = decision["synthesis_usage"]
+        # La colonne synthesis_usage est encore du JSON texte dans l’export 0.91.
+        mesures = [avis, json.loads(synthese) if isinstance(synthese, str) else synthese]
+    assert TEMOIN not in reponse.text
+    assert len(double.appels) == len(mesures) == 2
+    assert sorted(m["model"] for m in mesures) == sorted(r.modele for r in double.appels)
+    assert sum(m["model"] == HORS_GRILLE for m in mesures) == [conseiller, animatrice].count(HORS_GRILLE)
+    for mesure in mesures:
+        if mesure["model"] == HORS_GRILLE:
+            assert mesure["cost_eur"] is None
+            assert mesure["tarif_connu"] is False
+        else:
+            assert mesure["cost_eur"] > 0
+            assert mesure["tarif_connu"] is True
