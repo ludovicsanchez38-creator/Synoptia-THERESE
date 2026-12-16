@@ -13,6 +13,14 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "- **web_search** pour consulter un site, l’actualité ou des informations récentes. "
             "Une seule carte regroupe les recherches du tour. Elles attendent un seul accord.\n"
         )
+    if "telecharger_donnees_web" in tool_names:
+        capabilities += (
+            "- **telecharger_donnees_web** : récupère un fichier CSV ou JSON public par son adresse. "
+            "Ne lit ni une page web ni un fichier local. Pour mettre ces données dans un classeur, "
+            "écris la ligne [[telechargement:ADRESSE]] seule dans content de generate_document : "
+            "l'application y place le tableau complet. Ne recopie pas les lignes à la main et "
+            "n'annonce aucune donnée avant le résultat de l'outil.\n"
+        )
     if "browser_navigate" in tool_names:
         capabilities += "- **browser_navigate** : Navigue sur une page web, extrait le contenu, interagit (clic, formulaire, liens, screenshot). Utilise-le quand l'utilisateur demande d'aller sur un site précis.\n"
     # Une capacité par outil, chacune gardée par SON nom. Les paires

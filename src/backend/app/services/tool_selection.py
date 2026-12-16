@@ -10,7 +10,7 @@ GROUPES = {
  'factures': {'create_invoice', 'search_invoices', 'invoice_totals'},
  'fichiers': {'search_files', 'read_file', 'generate_document'},
  'memoire': {'upsert_memory_card', 'create_contact', 'create_project', 'read_contact'},
- 'web': {'web_search', 'browser_navigate'},
+ 'web': {'web_search', 'browser_navigate', 'telecharger_donnees_web'},
 }
 MOTS = {
  'agenda': r'agenda|calendrier|rendez|rdv|reunion|demain|aujourd',

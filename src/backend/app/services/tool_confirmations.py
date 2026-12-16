@@ -440,7 +440,7 @@ def _donnees_excel_a_remettre_en_tableau(contenu: str) -> bool:
     return False
 
 
-def refus_de_document(arguments: dict[str, Any]) -> str | None:
+def refus_de_document(arguments: dict[str, Any], *, conversation_id: str | None = None) -> str | None:
     """Quatrième vague (Karim, Mistral, 08/12, N1) : un appel de
     `generate_document` sans `format` ni `title`, avec une clé parasite
     (« , »), passait en carte sans ligne Format et le Word par défaut sortait
@@ -452,6 +452,10 @@ def refus_de_document(arguments: dict[str, Any]) -> str | None:
     if not isinstance(fmt, str) or fmt.strip().lower() not in _FORMATS_DU_DOCUMENT:
         problemes.append("« format » manque ou n'est pas docx, pptx, xlsx ou pdf")
     contenu = arguments.get("content")
+    # 0.92 : un repère [[telechargement:…]] sans téléchargement de ce fil.
+    from app.services.telechargement_web import refus_de_reference
+    if refus_telechargement := refus_de_reference(contenu, conversation_id):
+        problemes.append(refus_telechargement)
     if not isinstance(contenu, str) or not contenu.strip():
         problemes.append("« content » est vide")
     elif isinstance(fmt, str) and fmt.strip().lower() == "xlsx" and _donnees_excel_a_remettre_en_tableau(contenu):
@@ -471,6 +475,12 @@ def refus_de_document(arguments: dict[str, Any]) -> str | None:
         problemes.append("clés inconnues : " + ", ".join(parasites))
     if not problemes:
         return None
+    if problemes == [refus_telechargement]:
+        return (
+            "Appel refusé : aucun document n'a été créé et aucune carte n'a été montrée à "
+            f"l'utilisateur ({refus_telechargement}). N'annonce aucun document ni aucune carte "
+            "avant que cet appel soit accepté."
+        )
     return (
         "Appel refusé : aucun document n'a été créé et aucune carte n'a été montrée à "
         "l'utilisateur (" + " ; ".join(problemes) + "). Refais maintenant l'appel de "
@@ -481,7 +491,9 @@ def refus_de_document(arguments: dict[str, Any]) -> str | None:
     )
 
 
-def canoniser_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def canoniser_arguments(
+    tool_name: str, arguments: dict[str, Any], *, conversation_id: str | None = None,
+) -> dict[str, Any]:
     """Ramène les alias d'un outil sensible sur les noms qu'il lit vraiment.
 
     Relevé par la relecture adversariale : `_send_email` ne lit que `body`. Un
@@ -491,7 +503,16 @@ def canoniser_arguments(tool_name: str, arguments: dict[str, Any]) -> dict[str, 
     ce qui partira.
 
     Un `body` déjà présent fait autorité : on ne l'écrase jamais.
+
+    0.92 : pour generate_document, chaque repère [[telechargement:ADRESSE]]
+    devient le tableau téléchargé dans ce fil ; la carte, l'aperçu et le
+    fichier lisent les mêmes cellules.
     """
+    if tool_name == "generate_document":
+        from app.services.telechargement_web import inserer_les_telechargements
+
+        avec_donnees: dict[str, Any] = inserer_les_telechargements(arguments, conversation_id)
+        return avec_donnees
     if _base_tool_name(tool_name) != "send_email":
         return arguments
 
