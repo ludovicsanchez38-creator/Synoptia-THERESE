@@ -188,7 +188,8 @@ async def test_un_echec_odoo_dit_sa_cause_et_garde_la_trace_pour_l_ecran_seuleme
 async def test_un_autre_connecteur_garde_la_phrase_d_avant(monkeypatch):
     payload, ecrits = await _confirmer(
         monkeypatch, ToolCallResult("x", "0fc69b51", False, error="boom"), args=("mcp-server-time",))
-    assert payload["result"] == "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
+    # 0.92 (réglage 5 de Ludo du 16/12) : la phrase générique n'accuse plus l'accès.
+    assert payload["result"] == "Le connecteur a répondu par une erreur : l’action n’a pas été faite."
     assert "detail_technique" not in payload
 
 

@@ -103,7 +103,8 @@ async def test_refus_connecteur_confirme_reste_un_refus(client, monkeypatch, tmp
     assert confirmation.status_code == 200
     assert confirmation.json()["status"] == "refused"
     refus = confirmation.json()["result"]
-    assert "Le connecteur n’a pas pu effectuer l’action" in refus
+    # 0.92 (réglage 5 de Ludo du 16/12) : phrase générique qui n'accuse plus l'accès.
+    assert "Le connecteur a répondu par une erreur" in refus
     assert not dossier.exists()
 
     async with get_session_context() as session:
@@ -129,5 +130,8 @@ async def test_refus_connecteur_confirme_reste_un_refus(client, monkeypatch, tmp
         "message": "Est-ce fait ?", "conversation_id": conversation_id, "stream": True,
     })
     assert tour.status_code == 200
-    assert refus in historique
+    # 0.92 (réglage 5) : l'échec après un oui est relu comme tel, motif compris,
+    # jamais comme un refus de la personne.
+    assert any(refus in texte and "a confirmé la carte ; l'action a été tentée et a échoué" in texte
+               for texte in historique)
     assert all("Détail privé fictif" not in texte for texte in historique)

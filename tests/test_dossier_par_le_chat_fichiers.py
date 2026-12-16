@@ -482,4 +482,6 @@ async def test_arret_d_un_autre_connecteur_garde_le_refus_generique(client, monk
     resultat = SimpleNamespace(success=False, error="Server not running", result=None)
     recu = await _confirmer(client, monkeypatch, _service(resultat, commande="tiers"), "fichiers__search_files", {})
     assert recu["status"] == "refused"
-    assert recu["result"] == "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
+    # 0.92 (réglage 5 de Ludo du 16/12) : la cause reconnue est dite, sans accuser l'accès.
+    assert recu["result"] == (
+        "Le connecteur n’est pas démarré : l’action n’a pas été faite. Démarre-le dans Connecteurs, puis réessaie.")

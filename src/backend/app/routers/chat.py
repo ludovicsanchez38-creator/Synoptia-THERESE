@@ -7660,6 +7660,14 @@ def _dernier_recu_de_document(messages: list[Message]) -> Message | None:
     return None
 
 
+def _echec_apres_accord(message: Message) -> bool:
+    try:
+        donnees = json.loads(message.extra_data or "{}")
+    except (TypeError, ValueError):
+        return False
+    return isinstance(donnees, dict) and donnees.get("echec_apres_accord") is True
+
+
 def _recu_porte_un_fichier(message: Message) -> bool:
     try:
         donnees = json.loads(message.extra_data or "{}")
@@ -7678,6 +7686,10 @@ def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
     0.90.2 : `relire_contenu=False` pour le reçu d'un document plus ancien
     que le dernier créé, relu sans son contenu, avec une mention courte.
     """
+    if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME and _echec_apres_accord(message):
+        # 0.92 (réglage 5 de Ludo) : l'échec après un oui n'est pas un refus.
+        return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte ; "
+                f"l'action a été tentée et a échoué. {message.content}]")
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME:
         # Lot reçu : le refus du contrôle d'un document est aussi un reçu.
         # 0.92 (défauts du 14/12, point 4) : un reçu qui porte un fichier dit
@@ -8159,13 +8171,16 @@ async def _executer_action_confirmee(
             # Lot odoo4 : pour Odoo, une phrase fixe choisie d'après la cause ;
             # la trace du serveur ne va qu'à l'écran (detail_technique).
             refus = phrase_fichiers or (mcp_odoo.phrase_d_echec(trace_echec) if odoo else None) or (
-                "Le connecteur n’a pas pu effectuer l’action. Vérifie son accès avant de réessayer."
+                phrase_d_echec_du_connecteur(trace_echec)
             )
             if conversation_id is not None:
                 # Ne rejouer que l'état établi par le moteur. Le texte brut du
                 # connecteur peut contenir des chemins, des données ou des consignes.
+                # 0.92 (réglage 5 de Ludo) : marqué comme l'échec d'une action
+                # confirmée, pour n'être jamais relu comme un refus.
                 await _ecrire_reponse(session, Message(
                     conversation_id=conversation_id, role="assistant", content=refus,
+                    model=MODELE_RECU_CONFIRME, extra_data=json.dumps({"echec_apres_accord": True}),
                 ), False)
             refuse: dict[str, Any] = {"status": "refused", "tool_name": tool_name, "result": refus}
             if odoo and (detail := mcp_odoo.detail_technique(trace_echec)):
@@ -8297,6 +8312,33 @@ async def _executer_action_confirmee(
             payload["skill_files"] = produits
         payload["tache"] = accord.compte.pour_l_ecran() | {"arretee": accord.arretee()}
     return payload
+
+
+#: 0.92 (réglage 5 de Ludo, défauts du 14/12) : l'échec d'un connecteur dit sa
+#: cause par catégorie, en phrases fixes : le texte brut du serveur peut porter
+#: des chemins, des données ou des consignes, il ne va jamais au fil.
+#: « Vérifie son accès » ne reste que pour les erreurs d'accès reconnues.
+_ECHECS_DE_CONNECTEUR: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:401|403)\b|unauthori[sz]ed|forbidden|access denied|permission denied|not authori[sz]ed|"
+                r"authenticat|invalid (?:api )?(?:key|token)|token (?:expired|invalid)|accès refusé", re.IGNORECASE),
+     "Le connecteur a refusé l’accès : l’action n’a pas été faite. Vérifie son accès avant de réessayer."),
+    (re.compile(r"time(?:d)? ?out|délai dépassé", re.IGNORECASE),
+     "Le connecteur n’a pas répondu à temps : l’action n’a pas été faite."),
+    (re.compile(r"not running|not connected|not started|non démarré|n'est pas démarré", re.IGNORECASE),
+     "Le connecteur n’est pas démarré : l’action n’a pas été faite. Démarre-le dans Connecteurs, puis réessaie."),
+    (re.compile(r"invalid|validation|required|missing|argument|param", re.IGNORECASE),
+     "Le connecteur a refusé les informations envoyées : l’action n’a pas été faite."),
+)
+ECHEC_DE_CONNECTEUR = "Le connecteur a répondu par une erreur : l’action n’a pas été faite."
+
+
+def phrase_d_echec_du_connecteur(erreur: Any) -> str:
+    """La phrase fixe d'un échec de connecteur, choisie d'après sa cause."""
+    texte = erreur if isinstance(erreur, str) else json.dumps(erreur, ensure_ascii=False, default=str)
+    for motif, phrase in _ECHECS_DE_CONNECTEUR:
+        if motif.search(texte or ""):
+            return phrase
+    return ECHEC_DE_CONNECTEUR
 
 
 async def _poursuivre_la_tache(
