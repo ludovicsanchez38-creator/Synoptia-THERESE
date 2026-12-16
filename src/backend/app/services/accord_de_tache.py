@@ -60,8 +60,10 @@ OUTILS_COUVERTS: dict[str, OutilCouvert] = {
     "web_search": OutilCouvert(RECHERCHE, "recherche sur le web", "recherches sur le web"),
     "browser_navigate": OutilCouvert(LECTURE_D_ADRESSE, "page web lue", "pages web lues"),
     "generate_document": OutilCouvert(CREATION_LOCALE, "fichier créé", "fichiers créés"),
-    # À la fusion du couloir telecharger, cette ligne seule :
-    # "telecharger_donnees_web": OutilCouvert(LECTURE_D_ADRESSE, "téléchargement de données", "téléchargements de données"),
+    # 0.92 (choix 3 de Ludo du 16/12) : adresses publiques et taille bornées par
+    # l'outil lui-même (services/telechargement_web.py), provenance ici.
+    "telecharger_donnees_web": OutilCouvert(LECTURE_D_ADRESSE, "téléchargement de données",
+                                            "téléchargements de données"),
 }
 
 #: Les cartes qui proposent « Autoriser toute la tâche ». La suite de la tâche

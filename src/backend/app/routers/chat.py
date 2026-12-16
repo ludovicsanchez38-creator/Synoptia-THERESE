@@ -5104,6 +5104,9 @@ async def _do_stream_response(
                         "download_url": result.download_url,
                         "format": skill.output_format.value,
                         "gabarit_standard": result.gabarit_standard,
+                        # 0.92 : ce que le contrôle du fichier a constaté
+                        # (graphiques absents, formules sur du vide).
+                        "avertissement": getattr(result, "avertissement", None),
                         # Dossier local des sorties, pour « Afficher dans le
                         # dossier » côté desktop.
                         "local_dir": str(registry.output_dir),
@@ -7386,6 +7389,10 @@ async def _repondre_apres_recherches(
         texte = (texte.strip() + "\n\n" if texte.strip() else "") + fin_de_tache
     elif accord is not None and not texte.strip() and accord.compte.faits > faits_avant:
         texte = deja_fait(_executes(accord.resultats))
+    if accord is not None and (manques := _ce_que_disent_les_recus(accord.fichiers, texte)):
+        # Sous accord, aucun reçu ne s'affiche entre les étapes : la réponse
+        # finale reprend, mot pour mot, ce que le contrôle du fichier a constaté.
+        texte = (texte.strip() + "\n\n" if texte.strip() else "") + manques
     elif not texte.strip():
         texte = _REPRISE_EN_CARTE if cartes else (
             _PHRASE_ANNONCE_SANS_OUTIL if annonce_sans_carte else _REPRISE_VIDE
@@ -7763,6 +7770,21 @@ def _documents_permis_sans_carte(arguments: dict[str, Any], context: Any, llm_se
         return False
 
 
+def _ce_que_disent_les_recus(fichiers: list[dict[str, Any]], texte: str) -> str:
+    """Les avertissements des fichiers de la tâche absents du texte, en « À savoir »."""
+    from app.services.workspace_tools import _AVIS_DU_DOCUMENT
+
+    avis: list[str] = []
+    for fichier in fichiers:
+        avertissement = fichier.get("avertissement")
+        if not isinstance(avertissement, str) or not avertissement.strip() or avertissement in texte:
+            continue
+        nom = fichier.get("file_name")
+        prefixe = f"{nom} : " if len(fichiers) > 1 and isinstance(nom, str) else ""
+        avis.append(f"{_AVIS_DU_DOCUMENT}{prefixe}{avertissement.strip()}")
+    return "\n\n".join(dict.fromkeys(avis))
+
+
 async def _executer_sous_accord(
     nom: str, arguments: dict[str, Any], conversation_id: str | None,
     session: AsyncSession | None, accord: AccordDeTache,
@@ -7782,8 +7804,11 @@ async def _executer_sous_accord(
     from app.services.action_journal import commencer
 
     trace_id = await commencer(f"tache-{uuid.uuid4().hex}", arguments, conversation_id, True, nom)
+    brut: list[str] = []
     try:
-        payload = await _executer_action_confirmee(nom, arguments, conversation_id, session, trace_id)
+        payload = await _executer_action_confirmee(
+            nom, arguments, conversation_id, session, trace_id, pour_le_modele=brut,
+        )
     except HTTPException as exc:
         return f"L'action n'a pas abouti : {exc.detail}", True
     fichiers = list(payload.get("skill_files") or [])
@@ -7791,6 +7816,9 @@ async def _executer_sous_accord(
     texte = str(payload.get("result") or "")
     if payload.get("status") != "executed":
         return texte or "L'action n'a pas abouti.", True
+    if nom != "generate_document" and brut:
+        # Le texte de l'écran d'un téléchargement n'a ni le repère ni la consigne.
+        texte = brut[0]
     if nom == "generate_document" and fichiers:
         texte += (" Le fichier est créé et proposé au téléchargement sous la réponse : n'en crée pas un "
                   "second ; dis à l'utilisateur ce qu'il contient et ce qui manque, s'il manque quelque chose.")
@@ -7927,6 +7955,7 @@ async def _ecrire_page_du_projet(
 async def _executer_action_confirmee(
     tool_name: str, arguments: dict[str, Any], conversation_id: str | None,
     session: AsyncSession, trace_id: str, accord: AccordDeTache | None = None,
+    pour_le_modele: list[str] | None = None,
 ) -> dict[str, Any]:
     from app.services.action_journal import terminer
 
@@ -8087,6 +8116,10 @@ async def _executer_action_confirmee(
         result = await execute_workspace_tool(
             tool_name, arguments, session, conversation_id=conversation_id
         )
+    if pour_le_modele is not None:
+        # 0.92 : sous accord de tâche, le modèle lit le retour entier de l'outil
+        # (repère et consigne d'un téléchargement), l'écran sa seule phrase.
+        pour_le_modele.append(result)
     # generate_document n'écrit plus pendant le flux : la carte a coupé
     # l'exécution. Sans collecteur ici, record_generated_file est un no-op
     # et l'utilisateur confirme un document qu'il ne peut pas télécharger
