@@ -2,6 +2,8 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } fro
 import { formaterCout } from '../../lib/coutAffiche';
 import { libelleDuFournisseur } from '../../lib/libellesFournisseurs';
 import type { EvenementDebat, MontantDebat, TourDebat } from '../../services/api/board';
+import './VueDebat.css';
+import { SalleDebat } from '../board/SalleDebat';
 import { Button } from '../ui/Button';
 import { Textarea } from '../ui/Textarea';
 import { ExportDebat } from './ExportDebat';
@@ -78,6 +80,11 @@ function Places({ vue }: { vue: Vue }) {
   const [id, choisir] = useState<string>();
   const idFiche = useId();
   const liste = useRef<HTMLDivElement>(null);
+  const fiche = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // Une mise à jour de la parole ou du coût ne déplace jamais la lecture.
+    if (id) fiche.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [id]);
   function fermer() {
     liste.current?.querySelector<HTMLButtonElement>(`button[aria-controls="${idFiche}"]`)?.focus();
     choisir(undefined);
@@ -86,25 +93,12 @@ function Places({ vue }: { vue: Vue }) {
   const montant = place && prix(vue.ouverture.mode === 'sovereign', vue.cout?.detail[place.id], place);
   return (
     <div ref={liste} className="space-y-2">
-      <div role="group" aria-label="Places du débat" className="flex flex-wrap gap-1">
-        {[...vue.places.map(p => p.id), 'vous'].map(cle => {
-          const p = vue.parId.get(cle);
-          const etat = p?.etat ?? (vue.orateur === cle ? 'parole' : 'table');
-          return (
-            <Button key={cle} variant="secondary" size="sm"
-              className="h-auto min-h-8 max-w-full flex-wrap gap-1 px-2"
-              aria-expanded={id === cle} aria-controls={id === cle ? idFiche : undefined}
-              aria-label={[nom(vue, cle), p?.modele, etats[etat], p?.raison].filter(Boolean).join(', ')}
-              title={p?.raison || p?.modele}
-              onClick={() => choisir(id === cle ? undefined : cle)}>
-              {nom(vue, cle)}
-              {etat !== 'table' && <span className="text-accent"> · {etats[etat]}</span>}
-            </Button>
-          );
-        })}
-      </div>
+      <SalleDebat places={vue.places} vousParlez={vue.orateur === 'vous'}
+        onOuvrirFiche={cle => choisir(id === cle ? undefined : cle)}
+        ficheOuverte={id ? { place: id, panneau: idFiche } : undefined} />
       {id && (
-        <section id={idFiche} aria-label={nom(vue, id)} className="rounded-md border border-border bg-surface p-3 text-sm">
+        <section ref={fiche} id={idFiche} aria-label={nom(vue, id)}
+          className="debat-fiche rounded-md border border-border bg-surface p-2 text-sm">
           <strong>{nom(vue, id)}</strong>
           {place ? (
             <>
@@ -240,25 +234,31 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion, message,
     <div className="flex h-full min-h-0 flex-col gap-2 text-text [overflow-wrap:anywhere]" data-testid="debat">
       <Frise vue={vue} />
       {message && <p role="status" className="text-sm text-warning">{message}</p>}
-      <div ref={contenu} role="region" aria-label="Fil du débat" tabIndex={0}
-        className="min-h-0 flex-1 overflow-y-auto pe-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-        onScroll={e => {
-          const zone = e.currentTarget;
-          suivre.current = zone.scrollHeight - zone.clientHeight - zone.scrollTop < 36;
-        }}>
-        <p className="text-sm text-text-muted">
-          {vue.ouverture.mode === 'sovereign' ? 'Souverain' : 'Cloud'} · {new Date(vue.ouverture.t).toLocaleString('fr-FR')}
-        </p>
-        <p id={idQuestion} className="font-semibold">{vue.ouverture.sujet}</p>
-        {contexte && <p className="whitespace-pre-wrap text-sm text-text-muted">{contexte}</p>}
-        <div className="my-2"><Places vue={vue} /></div>
-        {vue.incidents.map(e => (
-          <p key={e.seq} className="mb-1 text-sm text-warning">
-            {etapesDebat[e.tour]} · {nom(vue, e.agent)} · {e.message}
-          </p>
-        ))}
-        <Journal vue={vue} />
-        {children?.(vue)}
+      <div className="debat-espace min-h-0 flex-1">
+        <div className="debat-corps">
+          <div className="debat-places">
+            <Places vue={vue} />
+          </div>
+          <div ref={contenu} role="region" aria-label="Fil du débat" tabIndex={0}
+            className="min-h-0 flex-1 overflow-y-auto pe-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+            onScroll={e => {
+              const zone = e.currentTarget;
+              suivre.current = zone.scrollHeight - zone.clientHeight - zone.scrollTop < 36;
+            }}>
+            <p className="text-sm text-text-muted">
+              {vue.ouverture.mode === 'sovereign' ? 'Souverain' : 'Cloud'} · {new Date(vue.ouverture.t).toLocaleString('fr-FR')}
+            </p>
+            <p id={idQuestion} className="font-semibold">{vue.ouverture.sujet}</p>
+            {contexte && <p className="whitespace-pre-wrap text-sm text-text-muted">{contexte}</p>}
+            {vue.incidents.map(e => (
+              <p key={e.seq} className="mb-1 text-sm text-warning">
+                {etapesDebat[e.tour]} · {nom(vue, e.agent)} · {e.message}
+              </p>
+            ))}
+            <Journal vue={vue} />
+            {children?.(vue)}
+          </div>
+        </div>
       </div>
       <footer className="shrink-0 space-y-1 border-t border-border pt-1">
         <div className="flex flex-wrap items-center justify-between gap-1">

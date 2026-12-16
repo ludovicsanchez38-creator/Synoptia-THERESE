@@ -72,3 +72,21 @@ it('rend le focus à la place qui a ouvert la fiche même si son état a changé
   fireEvent.click(fermer);
   expect(place).toHaveFocus();
 });
+
+it('réunit les sept places et leurs fiches dans la salle, y compris en repli', () => {
+  const { rerender } = render(direct(26));
+  const places = screen.getByRole('list', { name: 'Participants' });
+  expect(within(places).getAllByRole('button')).toHaveLength(7);
+  const analyste = within(places).getByRole('button', { name: /Analyste.*OpenAI.*Main levée.*fréquentation/ });
+  fireEvent.click(analyste);
+  const fiche = screen.getByRole('region', { name: /Analyste/ });
+  expect(analyste).toHaveAttribute('aria-controls', fiche.id);
+  expect(fiche).toHaveTextContent('0.0050 $');
+  fireEvent.click(screen.getByRole('button', { name: /Replier la salle|Voir la salle/ }));
+  expect(within(places).getAllByRole('button')).toHaveLength(7);
+  rerender(direct(39));
+  fireEvent.click(within(places).getByRole('button', { name: 'Vous avez la parole' }));
+  expect(screen.getByRole('region', { name: 'Vous' })).toHaveTextContent('Tes interventions');
+  rerender(direct(62));
+  expect(within(places).getByRole('button', { name: /Stratège.*Absent/ })).toBeVisible();
+});
