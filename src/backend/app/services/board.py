@@ -40,6 +40,7 @@ from app.services.llm import (
     load_therese_md,
 )
 from app.services.llm import Message as LLMMessage
+from app.services.memory_card_context import destination_cloud
 from app.services.modeles_catalogue import (
     frontier,
     libelle_modele,
@@ -589,11 +590,16 @@ async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     disponibles = fournisseurs_avec_cle()
     principal = _service_principal()
     modele_principal = None
+    tarif_principal = None
     if principal:
         try:
             config = get_llm_service().config
             if config.provider.value == principal:
                 modele_principal = config.model
+                if modele_principal:
+                    tarif_principal = _ollama_local(config) or token_tracker.get_token_tracker().tarif_connu(
+                        modele_principal
+                    )
         except Exception:
             logger.debug("Le modèle de synthèse n’a pas pu être lu.")
     offres = []
@@ -613,9 +619,7 @@ async def fournisseurs_pour_l_ecran() -> FournisseursDuBoard:
     return FournisseursDuBoard(
         synthese=principal,
         synthese_modele=modele_principal,
-        synthese_tarif_connu=(
-            tarif_connu_board(principal, modele_principal) if principal and modele_principal else None
-        ),
+        synthese_tarif_connu=tarif_principal,
         disponibles=offres,
         par_defaut={
             role.value: f for role, f in choix_par_defaut(disponibles, principal=principal).items()
@@ -713,6 +717,11 @@ def plafonds_debat(*, local: bool) -> PlafondsDebat:
     return modes.cloud
 
 
+def _ollama_local(config: Any) -> bool:
+    """Le service principal peut aussi être un serveur distant ou Ollama Cloud."""
+    return config.provider.value == LLMProvider.OLLAMA.value and destination_cloud(config) is None
+
+
 def tarif_connu_board(fournisseur: str, modele: str) -> bool:
     """Ollama est sans coût, même si le nom du modèle figure dans la grille."""
     if fournisseur == LLMProvider.OLLAMA.value:
@@ -736,7 +745,7 @@ def verifier_plafonds_board(
     verdict = token_tracker.get_token_tracker().check_limits(
         _jetons_estimes(input_text),
         model=config.model,
-        local=config.provider.value == LLMProvider.OLLAMA.value,
+        local=_ollama_local(config),
         taille_message=_jetons_estimes(message) if message is not None else None,
         board=True,
     )
@@ -758,9 +767,10 @@ def _mesure_board(
 ) -> dict[str, Any]:
     """Sans mesure du prix, conserver le nombre de jetons et la destination."""
     fournisseur = llm_service.config.provider.value
-    local = fournisseur == LLMProvider.OLLAMA.value
+    local = _ollama_local(llm_service.config)
     return {
         "provider": fournisseur,
+        "local": local,
         "model": llm_service.config.model,
         "input_tokens": usage.get("input_tokens", _jetons_estimes(entree)),
         "output_tokens": usage.get("output_tokens", _jetons_estimes(sortie)),
@@ -881,7 +891,7 @@ class BoardService:
                 input_tokens=mesure["input_tokens"],
                 output_tokens=mesure["output_tokens"],
                 cache_anthropic=CacheAnthropic.depuis_usage(usage),
-                local=mesure["provider"] == LLMProvider.OLLAMA.value,
+                local=mesure["local"],
             )
             mesure["cost_eur"] = record.cost_eur
             mesure["tarif_connu"] = record.cost_eur is not None
@@ -1357,7 +1367,7 @@ class BoardService:
             opinions = [opinions_dict[role] for role in advisors if role in opinions_dict]
 
         # --- Synthèse ---
-        if default_llm is not None and default_llm.config.provider == LLMProvider.OLLAMA:
+        if default_llm is not None and _ollama_local(default_llm.config):
             # Les avis Cloud ont pu épuiser le budget. La synthèse locale
             # ne le vérifierait pas, puisqu’elle est gratuite.
             verifier_budget_cloud()
@@ -1407,6 +1417,9 @@ class BoardService:
         yield BoardDeliberationChunk(
             type="synthesis_chunk",
             content=json.dumps(synthesis.model_dump(), ensure_ascii=False),
+            provider=self._last_synthesis_usage.get("provider"),
+            model=self._last_synthesis_usage.get("model"),
+            local=self._last_synthesis_usage.get("local"),
             cost_eur=self._last_synthesis_usage.get("cost_eur"),
             tarif_connu=self._last_synthesis_usage.get("tarif_connu"),
         )

@@ -597,3 +597,60 @@ async def test_plafond_atteint_pendant_la_lecture_des_modeles(
     assert not double.journal
     board.sonder_catalogue.assert_not_awaited()
     board.BoardService._search_web_for_context.assert_not_awaited()
+
+
+@pytest.mark.parametrize("service", ["cloud", "hors_grille", "mixte", "local"])
+async def test_origine_du_cout_de_synthese_en_direct_et_en_relecture(
+    client, preparer, monkeypatch, service,
+):
+    """Le mode Cloud n'exclut pas une synthèse locale par Ollama."""
+    local = service == "local"
+    ollama = local or service == "mixte"
+    modele = HORS_GRILLE if service == "hors_grille" else MODELE
+    double = await preparer(AVIS, SYNTHESE, local=local, synthese=modele)
+    if service == "mixte":
+        principal = LLMService(LLMConfig(provider=LLMProvider.OLLAMA, model="local:8b"))
+        monkeypatch.setattr(board, "get_llm_service", lambda: principal)
+    fil = await _lancer(client, mode="sovereign" if local else "cloud")
+    decision = await _relire(client, fil)
+    assert len(double.appels) == 2
+    synthese, = [e for e in fil if e["type"] == "synthesis_chunk"]
+    for mesure in (decision["synthesis_usage"], synthese):
+        assert mesure["provider"] == ("ollama" if ollama else "mistral")
+        assert mesure["local"] is ollama
+        assert mesure["model"] == double.appels[-1].modele
+        assert mesure["tarif_connu"] is (service != "hors_grille")
+        if ollama:
+            assert mesure["cost_eur"] == 0
+        elif service == "hors_grille":
+            assert mesure["cost_eur"] is None
+        else:
+            assert mesure["cost_eur"] > 0
+
+
+@pytest.mark.parametrize(("modele", "adresse"), [
+    ("qwen3:cloud", "http://127.0.0.1:11434"),
+    ("qwen3:8b", "http://serveur-essai.invalid:11434"),
+])
+async def test_synthese_ollama_hors_du_poste_ne_vaut_pas_zero_en_cloud(
+    client, preparer, traceur, monkeypatch, modele, adresse,
+):
+    """Le nom du fournisseur seul ne suffit pas à reconnaître un modèle local."""
+    double = await preparer(AVIS, SYNTHESE)
+    config = LLMConfig(provider=LLMProvider.OLLAMA, model=modele, base_url=adresse)
+    monkeypatch.setattr(board, "get_llm_service", lambda: LLMService(config))
+    carte = (await client.get("/api/board/fournisseurs")).json()
+    assert not double.appels
+    fil = await _lancer(client, modeles={"analyst": MODELE})
+    decision = await _relire(client, fil)
+    assert [r.modele for r in double.appels] == [MODELE, modele]
+    assert carte["synthese_tarif_connu"] is False
+    synthese, = [e for e in fil if e["type"] == "synthesis_chunk"]
+    for mesure in (decision["synthesis_usage"], synthese):
+        assert mesure["provider"] == "ollama" and mesure["model"] == modele
+        assert mesure["local"] is False
+        assert mesure["tarif_connu"] is False and mesure["cost_eur"] is None
+    historique = traceur.get_usage_history(conversation_id="board")
+    assert len(historique) == 2 and historique[0]["cost_eur"] is None
+    assert historique[0]["tarif_connu"] is False
+    assert adresse not in str((fil, decision, historique))
