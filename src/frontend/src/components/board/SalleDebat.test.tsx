@@ -49,6 +49,31 @@ describe('Salle du débat', () => {
     expect(screen.getByRole('button', { name: 'Replier la salle' })).toBeVisible();
   });
 
+  it('reste stable quand la barre de défilement du volet prend ou rend huit pixels', () => {
+    render(<SalleDebat places={places} onOuvrirFiche={vi.fn()} />);
+    const cadre = screen.getByRole('region', { name: 'Salle du débat' });
+    const bascule = screen.getByRole('button', { name: /la salle$/ });
+    function mesurer(largeur: number, ouverte: boolean) {
+      Object.defineProperty(cadre, 'clientWidth', { configurable: true, value: largeur });
+      fireEvent.resize(window);
+      expect(bascule).toHaveAttribute('aria-expanded', String(ouverte));
+    }
+
+    mesurer(400, true);
+    const analyste = bouton('Analyste');
+    act(() => analyste.focus());
+    mesurer(392, true);
+    mesurer(400, true);
+    expect(analyste).toHaveFocus();
+    mesurer(360, false);
+    mesurer(368, false);
+    fireEvent.click(bascule);
+    mesurer(360, true);
+    mesurer(440, true);
+    fireEvent.click(bascule);
+    mesurer(448, false);
+  });
+
   it('garde le focus et renouvelle la raison de la main au fil des relances', async () => {
     const ouvrir = vi.fn();
     const salle = (etat: PlaceSalle['etat'], raison?: string) => (

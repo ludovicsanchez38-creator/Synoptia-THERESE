@@ -49,7 +49,10 @@ function useOuvertureSalle() {
     const mesurer = () => {
       const largeur = element.clientWidth;
       if (!largeur) return;
-      const manqueDePlace = largeur < 400 || window.innerHeight < 760;
+      // Une salle ouverte peut faire apparaître la barre de défilement du volet.
+      // Garder 20 px de marge au repli évite une alternance à chaque mesure.
+      const seuil = compact === false ? 380 : 400;
+      const manqueDePlace = largeur < seuil || window.innerHeight < 760;
       if (compact !== manqueDePlace) {
         compact = manqueDePlace;
         choisir(!compact);
