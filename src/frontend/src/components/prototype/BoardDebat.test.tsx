@@ -85,3 +85,15 @@ it('situe l’incident dans son tour et ne répète pas le nom du conseiller', (
   rerender(<VueDebat fil={[...fil.slice(0, 61), { ...dernier, message: 'Service indisponible.' }]} />);
   expect(screen.getByText(/Service indisponible/).textContent).toBe('Relance 2 · Le Stratège · Service indisponible.');
 });
+
+it('garde la raison donnée par Thérèse sans annoncer un dépassement si les dépenses sont inconnues', () => {
+  const motif = 'Les dépenses n’ont pas pu être lues.';
+  render(<VueDebat direct={direct()} fil={[
+    fil[0],
+    { type: 'animation', agent: 'therese', seq: 2, t: fil[0].t, tour: 'table', texte: motif },
+    { type: 'fin', seq: 3, t: fil[0].t, raison: 'plafond' },
+  ]} />);
+  expect(screen.getByRole('status')).toHaveTextContent('Débat arrêté par le contrôle des plafonds');
+  expect(screen.getByRole('log')).toHaveTextContent(motif);
+  expect(screen.queryByText(/Plafond atteint/)).toBeNull();
+});
