@@ -174,13 +174,33 @@ class Fil:
                 return
 
 
+def lire_fil(brut: str | None) -> list[Evenement]:
+    """Isoler un fil illisible sans écraser sa valeur ni bloquer les autres décisions."""
+    if not brut:
+        return []
+    try:
+        fil = json.loads(brut)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(fil, list) or not fil:
+        return []
+    for seq, ev in enumerate(fil, 1):
+        if not isinstance(ev, dict) or ev.get("seq") != seq or not isinstance(ev.get("type"), str):
+            return []
+        if ev["type"] == "fin" and (seq != len(fil) or ev.get("raison") not in tuple(FINS)):
+            return []
+    if fil[0]["type"] != "ouverture" or not isinstance(fil[0].get("participants"), list):
+        return []
+    return fil
+
+
 async def clore_interrompus() -> None:
     """Au démarrage du moteur, avant d’accepter un nouveau lancement."""
     interrompus = []
     async with get_session_context() as session:
         requete = select(BoardDecisionDB).where(col(BoardDecisionDB.fil_debat).is_not(None))
         for ligne in (await session.execute(requete)).scalars():
-            fil = json.loads(ligne.fil_debat)
+            fil = lire_fil(ligne.fil_debat)
             if fil and fil[-1]["type"] != "fin":
                 _appliquer(ligne, fil, _evenement(len(fil) + 1, "fin", raison="interrompu"))
                 interrompus.append(ligne.id)
@@ -206,7 +226,7 @@ def _montant(valeur: float | None) -> str:
 
 
 def markdown(ligne: BoardDecisionDB) -> str:
-    fil = json.loads(ligne.fil_debat or "[]")
+    fil = lire_fil(ligne.fil_debat)
     if not fil:
         raise ValueError("Cette décision n’a pas de fil de débat.")
     local = ligne.mode == "sovereign"

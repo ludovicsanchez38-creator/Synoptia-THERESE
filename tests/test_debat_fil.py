@@ -125,3 +125,23 @@ async def test_export_arrete_marque_absence_et_tarif_inconnu(db_session):
     ):
         assert attendu in texte
     assert "0,00 $" not in texte
+
+
+async def test_un_fil_endommage_ne_bloque_ni_la_reprise_ni_la_liste(db_session):
+    from app.routers import board
+
+    await Fil.ouvrir("invalide", DEMANDE, OUVERTURE)
+    async with get_session_context() as session:
+        ligne = await session.get(BoardDecisionDB, "invalide")
+        ligne.fil_debat = '[{"seq":1'
+    await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    await clore_interrompus()
+    historique = await board.list_decisions(limit=50, session=db_session)
+    assert {d.id: d.raison for d in historique} == {"invalide": "erreur", "debat": "interrompu"}
+    assert (await db_session.get(BoardDecisionDB, "invalide")).fil_debat == '[{"seq":1'
+    from fastapi import HTTPException
+
+    for consultation in (board.suivre_debat("invalide", 0, 0), board.exporter_debat("invalide")):
+        with pytest.raises(HTTPException) as erreur:
+            await consultation
+        assert erreur.value.status_code == 409

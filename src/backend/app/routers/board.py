@@ -24,7 +24,7 @@ from app.models.database import get_session, get_session_context
 from app.models.entities import BoardDecisionDB
 from app.services.board import BoardService
 from app.services.debat import carte, pilotage
-from app.services.debat.fil import Evenement, ResumeDebat, markdown
+from app.services.debat.fil import Evenement, ResumeDebat, lire_fil, markdown
 from app.services.error_handler import ErreurPourEcran, message_pour_ecran
 from app.services.traitements import TraitementHandle
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -211,7 +211,7 @@ async def lancer_debat(confirmation: carte.Confirmation) -> dict[str, str]:
 async def _lire_debat(identifiant: str) -> BoardDecisionDB:
     async with get_session_context() as session:
         ligne = await session.get(BoardDecisionDB, identifiant)
-        if ligne is None or not ligne.fil_debat:
+        if ligne is None or ligne.fil_debat is None:
             raise HTTPException(404, "Débat introuvable.")
         session.expunge(ligne)
         return ligne
@@ -223,7 +223,9 @@ async def suivre_debat(identifiant: str, apres: int = Query(default=0, ge=0),
     debut = max(apres, dernier)
     actif = pilotage.retrouver(identifiant)
     # Ne pas retenir une connexion SQL pendant la diffusion du fil.
-    sauvegarde = [] if actif else json.loads((await _lire_debat(identifiant)).fil_debat or "[]")
+    sauvegarde = [] if actif else lire_fil((await _lire_debat(identifiant)).fil_debat)
+    if not actif and not sauvegarde:
+        raise HTTPException(409, "Le fil de ce débat est illisible.")
 
     async def evenements() -> AsyncIterator[Evenement]:
         if actif is not None:
@@ -267,15 +269,20 @@ async def arreter_debat(identifiant: str) -> dict[str, str]:
 
 @router.get("/debats/{identifiant}/markdown")
 async def exporter_debat(identifiant: str) -> PlainTextResponse:
-    return PlainTextResponse(markdown(await _lire_debat(identifiant)), media_type="text/markdown")
+    ligne = await _lire_debat(identifiant)
+    try:
+        texte = markdown(ligne)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise HTTPException(409, "Le fil de ce débat est illisible.") from exc
+    return PlainTextResponse(texte, media_type="text/markdown")
 
 
 def _informations(decision: Any, *, detail: bool = False) -> dict[str, Any]:
     contenu = getattr(decision, "fil_debat", None)
-    if not contenu:
+    if contenu is None:
         return {}
-    fil = json.loads(contenu)
-    raison = fil[-1]["raison"] if fil and fil[-1]["type"] == "fin" else None
+    fil = lire_fil(contenu)
+    raison = fil[-1].get("raison") if fil else "erreur"
     return {"debat": True, "raison": raison, **({"fil": fil} if detail else {})}
 
 
