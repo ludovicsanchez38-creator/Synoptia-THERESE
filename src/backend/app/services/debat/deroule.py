@@ -13,7 +13,7 @@ from app.services.consentements import verifier_accord_debat
 from app.services.modeles_catalogue import libelle_modele
 
 from . import regles
-from .appels import RESERVE_SYNTHESE, Appels, Plafond, Reponse, TourManque
+from .appels import RESERVE_SYNTHESE, Appels, Plafond, Reponse, TourManque, verifier_budget_cloud
 from .carte import Table
 from .fil import ETAPES, SYNTHESE_INDISPONIBLE, Fil
 
@@ -174,7 +174,7 @@ class Debat:
             verifier_accord_debat(self.fil.id)
             # L’ouverture a pu épuiser le budget du jour ou du mois.
             # La recherche elle-même ne consomme aucun jeton de modèle.
-            board.verifier_plafonds_board(self.table.services["therese"], "")
+            verifier_budget_cloud()
             async with asyncio.timeout(min(20, self.appels.reste())):
                 resultat = await self.appels.board._web_search.search(
                     self.table.demande.question, max_results=5

@@ -1161,3 +1161,48 @@ def test_arret_pendant_la_lecture_de_la_fiche_locale(client, banc, monkeypatch):
     assert not double.appels and not any(e["type"] == "cout" for e in fil)
     assert [r.chemin for r in double.journal] == ["/api/show"]
     web.assert_not_awaited()
+
+
+@pytest.mark.parametrize("champ", ["daily_budget_usd", "monthly_budget_eur"])
+@pytest.mark.parametrize("etape", ["ouverture", "recherche", "synthese", "local"])
+def test_budget_cloud_avec_therese_sur_ollama(client, banc, monkeypatch, champ, etape):
+    from app.services.debat.fil import Fil
+
+    double, web, compteur = banc
+    config = llm.LLMConfig(llm.LLMProvider.OLLAMA, "qwen3:8b")
+    monkeypatch.setattr(board, "get_llm_service", lambda: llm.LLMService(config))
+    compteur.set_limits(token_tracker.TokenLimits(**{champ: 0.1}))
+
+    def epuiser_budget():
+        compteur.record_usage("autre-fil", "mistral-large-latest", "mistral", 50_000, 0)
+
+    # Une autre conversation peut épuiser le budget pendant le débat.
+    ajouter = Fil.ajouter
+    seuil = {"ouverture": 0, "recherche": 1, "synthese": 24, "local": 0}[etape]
+
+    async def au_dernier_appel(self, type_, **champs):
+        ev = await ajouter(self, type_, **champs)
+        if type_ == "cout" and ev["appels"] == seuil:
+            epuiser_budget()
+        return ev
+
+    monkeypatch.setattr(Fil, "ajouter", au_dernier_appel)
+    if not seuil:
+        epuiser_budget()
+    identifiant, _ = lancer(client, LOCAL if etape == "local" else DEMANDE)
+    fil = flux(client, identifiant)
+    if etape == "local":
+        assert fil[-1]["raison"] == "termine" and len(double.appels) == 11
+        assert {r.modele for r in double.appels} == {"qwen3:8b"}
+        web.assert_not_awaited()
+        return
+    assert fil[-1]["raison"] == "plafond"
+    assert token_tracker.CHEMIN_DES_LIMITES in fil[-2]["texte"]
+    assert client.get("/api/board/decisions").json()[0]["recommendation"] == fil[-2]["texte"]
+    if etape == "synthese":
+        web.assert_awaited_once()
+    else:
+        web.assert_not_awaited()
+    assert len(double.appels) == seuil == sum(e["type"] == "cout" for e in fil)
+    if not seuil:
+        assert not double.journal

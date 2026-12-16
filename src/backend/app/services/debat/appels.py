@@ -27,6 +27,11 @@ class TourManque(Exception):
     """Une seule place est en échec. La cause est écrite pour le dirigeant."""
 
 
+def verifier_budget_cloud() -> None:
+    """Vérifier le budget du débat Cloud sans attribuer de coût à Ollama ou au web."""
+    board._exiger_plafonds_board(token_tracker.get_token_tracker().check_limits(0, board=True))
+
+
 @dataclass
 class Reponse:
     texte: str
@@ -83,6 +88,8 @@ class Appels:
         adresse = (config.base_url or "http://localhost:11434").rstrip("/")
         cle = (adresse, config.model)
         if cle not in self._sans_raisonnement:
+            if not self.table.local:
+                verifier_budget_cloud()
             # /api/show ne reçoit que le modèle. Aucun échange ni essai
             # de génération supplémentaire, même si plusieurs places le partagent.
             self._sans_raisonnement[cle] = False
@@ -217,6 +224,10 @@ class Appels:
                 # sa lecture ne doit compter ni appel de modèle ni jetons.
                 await self._adapter_effort_local(modele)
                 self.verifier()
+                if not self.table.local and modele.config.provider.value == "ollama":
+                    # Même avec une animatrice locale, le débat reste en Cloud.
+                    # Le budget peut aussi avoir changé pendant la lecture de la fiche.
+                    verifier_budget_cloud()
                 board.verifier_plafonds_board(modele, entree, message=self.table.demande.question)
                 if not self.table.local:
                     consentements.exiger_accord("llm", "board-debat", debat_id=self.fil.id)
