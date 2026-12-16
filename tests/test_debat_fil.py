@@ -378,3 +378,62 @@ async def test_export_ancien_sans_synthese_ne_suppose_aucun_consensus(db_session
     export = markdown(await lire())
     assert texte in export
     assert "Confiance" not in export
+
+
+async def test_cloture_de_l_accord_pendant_une_ecriture_du_suivi(db_session, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.models.processing import EtatTache
+    from app.services import consentements
+    from app.services.debat.deroule import Debat
+    from app.services.debat.pilotage import EnCours
+    from sqlalchemy import text
+
+    fil = await Fil.ouvrir("debat", DEMANDE, OUVERTURE)
+    consentements.ouvrir_accord_debat(fil.id)
+    clore = consentements.clore_accord_debat
+    boucle = asyncio.get_running_loop()
+    cloture = asyncio.Event()
+    verrou = asyncio.Event()
+
+    def debut_cloture(identifiant):
+        boucle.call_soon_threadsafe(cloture.set)
+        return clore(identifiant)
+
+    async def ecrire_suivi():
+        # Même verrou SQLite que la mise à jour du traitement à l’arrêt.
+        async with get_session_context() as session:
+            await session.execute(text("BEGIN IMMEDIATE"))
+            verrou.set()
+            await asyncio.wait_for(cloture.wait(), 10)
+
+    async def arreter():
+        raise asyncio.CancelledError
+
+    suivi = SimpleNamespace(terminer=AsyncMock())
+    debat = SimpleNamespace(
+        fil=fil, tour="table", table=SimpleNamespace(local=False), conduire=arreter
+    )
+
+    async def annoncer(texte):
+        await Debat.animer(debat, texte)
+        if texte == "Le débat est arrêté.":
+            await verrou.wait()
+
+    debat.animer = annoncer
+    monkeypatch.setattr(consentements, "clore_accord_debat", debut_cloture)
+
+    async def suivi_en_attente():
+        async for ev in fil.suivre(1):
+            if ev["type"] == "animation":
+                await ecrire_suivi()
+                return
+
+    await asyncio.gather(suivi_en_attente(), EnCours(debat, suivi).conduire())
+    assert [ev["type"] for ev in fil.evenements] == ["ouverture", "animation", "fin"]
+    assert fil.evenements[-1]["raison"] == "arret"
+    assert not consentements.accord_valide("llm", "board-debat", debat_id=fil.id)
+    journal = [e for e in consentements.historique() if e["provider"] == "board-debat"]
+    assert [e["granted"] for e in journal] == [True, False]
+    suivi.terminer.assert_awaited_once_with(EtatTache.CANCELLED)
