@@ -2,10 +2,10 @@
 s'affichait alors qu'elle serait refusée au clic, dès qu'un document avait été
 joint.
 
-Constat (Camille, Mistral) : notes jointes, carte « Confirmer le brouillon de
+Constat (Mistral) : notes jointes, carte « Confirmer le brouillon de
 facture ou de devis » juste, « Valide la carte » ; au clic, « Rien n'a été
 enregistré. Un document a été utilisé dans cette conversation… ». La règle de
-provenance ne change pas (elle revient à Ludo) : seule la carte vouée à
+provenance ne change pas (elle relève d'une décision de produit) : seule la carte vouée à
 l'échec disparaît. La personne lit la même phrase, au moment de la demande.
 
 Données inventées.

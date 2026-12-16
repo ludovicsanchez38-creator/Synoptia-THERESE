@@ -1,7 +1,7 @@
 """0.92, vague de personas du 16/12 (défaut D-04) : un classeur livré avec 21
 formules en erreur, que l'avertissement minimisait.
 
-Constat (Karim, Kimi) : la feuille de résumé cherche des dates
+Constat (Kimi) : la feuille de résumé cherche des dates
 (`INDEX(B:B,MATCH(DATE(2026,9,30),A:A,1))`, `AVERAGEIFS(B:B,A:A,">="&DATE(…))`)
 dans les colonnes de sa propre feuille, qui ne portent que des libellés, au
 lieu de la feuille des données. À l'ouverture : #N/A et #DIV/0! partout, et

@@ -117,7 +117,7 @@ async def test_une_carte_soeur_d_adresse_fabriquee_ou_hors_accord_garde_sa_carte
 async def test_une_carte_de_tache_qui_attend_ne_fait_pas_dire_que_l_outil_manque(
     client, monkeypatch, registre_office, _reseau_joue,  # noqa: F811
 ):
-    """Hélène : téléchargement et tâche nés au même tour. Après l'accord, la
+    """Constat : téléchargement et tâche nés au même tour. Après l'accord, la
     reprise sait que la carte de tâche attend, et la réponse le dit."""
     await _fil(client)
     modele = ModeleQuiLit(_classeur_puis_fin)

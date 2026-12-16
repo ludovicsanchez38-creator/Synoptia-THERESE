@@ -1,7 +1,7 @@
 """0.92, vague de personas du 16/12 (défaut D-13) : deux graphiques
 identiques, le second annoncé « sur le T4 ».
 
-Constat (Karim, Mistral) : le classeur porte deux tableaux Date / Clôture,
+Constat (Mistral) : le classeur porte deux tableaux Date / Clôture,
 toute la période puis le trimestre. Deux consignes de courbe sur les mêmes
 colonnes prenaient toutes deux le premier tableau.
 

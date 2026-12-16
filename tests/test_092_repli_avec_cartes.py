@@ -1,7 +1,7 @@
 """0.92, vague de personas du 16/12 (défaut D-06) : « Je n'ai pas réussi à
 formuler de réponse… Reformule » affiché au-dessus de deux cartes justes.
 
-Constat (Camille, DeepSeek) : le modèle n'écrit rien, deux cartes (contact,
+Constat (DeepSeek) : le modèle n'écrit rien, deux cartes (contact,
 projet) attendent, et une troisième étape a été refusée. Le repli ne
 désignait les cartes que si TOUS les résultats étaient des mises en attente.
 """
