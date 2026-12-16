@@ -205,13 +205,16 @@ class Fil:
             await ecriture
             raise
 
+    async def attendre_suite(self, apres: int) -> None:
+        """Attendre une publication ou la clôture sans avancer le curseur du lecteur."""
+        async with self._changement:
+            await self._changement.wait_for(lambda: len(self.evenements) > apres or self.ferme)
+
     async def suivre(self, apres: int) -> AsyncIterator[Evenement]:
         while True:
-            async with self._changement:
-                while len(self.evenements) <= apres and not self.ferme:
-                    await self._changement.wait()
-                suite = self.evenements[apres:]
-                fini = self.ferme
+            await self.attendre_suite(apres)
+            suite = self.evenements[apres:]
+            fini = self.ferme
             for ev in suite:
                 yield ev
                 apres = ev["seq"]
