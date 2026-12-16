@@ -28,7 +28,7 @@ import type {
   PreparationDebat,
 } from '../../services/api/board';
 import { AccordDebat } from './AccordDebat';
-import { VueDebat } from './VueDebat';
+import { OuvertureEnCours, VueDebat } from './VueDebat';
 import { finsDebat } from './filDebat';
 import { CharacterPortrait } from './DecisionMissionPrototype';
 import type { BoardRunState, BoardWorkspaceData, PrototypeAdvisorState } from './usePrototypeBoardData';
@@ -660,6 +660,24 @@ function BoardRunView({
   useEffect(() => {
     if (enCours && cancelConfirmationOpen) continuerRef.current?.focus();
   }, [enCours, cancelConfirmationOpen]);
+
+  if (run.debat) {
+    const direct = { ...run.debat, masquer: onHide };
+    if (!run.debat.fil.length) {
+      return <OuvertureEnCours question={run.question} message={run.error || run.phase} direct={direct} />;
+    }
+    return (
+      <VueDebat key={run.decisionId} fil={run.debat.fil} contexte={run.context}
+        direct={direct} message={run.error} nouvelleQuestion={onReset}>
+        {({ synthese }) => synthese && (
+          <div className="space-y-3">
+            <CarteSynthese synthesis={synthese} />
+            <Divergences synthesis={synthese} />
+          </div>
+        )}
+      </VueDebat>
+    );
+  }
 
   return (
     <div className="space-y-4" data-testid="board-run-view">
@@ -1353,7 +1371,7 @@ export function BoardWorkspaceCanvas({
   const dansLeVolet = useDansLeVolet();
   const ecranUnique = onOpenDecision !== undefined;
   const surUneDecision = !showRun && target !== 'new-board' && target !== 'current';
-  const relitDebat = surUneDecision && decisionResource?.status === 'ready' && decisionResource.data.debat;
+  const debatVisible = (showRun && run.debat) || (surUneDecision && decisionResource?.status === 'ready' && decisionResource.data.debat);
 
   return (
     <div className="flex h-full flex-col">
@@ -1378,7 +1396,7 @@ export function BoardWorkspaceCanvas({
         </div>
       )}
 
-      <div className={`min-h-0 flex-1 overflow-y-auto p-5 ${preparerDebat && !showRun && !surUneDecision ? '[container-type:size]' : ''} ${relitDebat ? '[@media(max-height:600px)]:py-1' : ''}`}>
+      <div className={`min-h-0 flex-1 overflow-y-auto p-5 ${preparerDebat && !showRun && !surUneDecision ? '[container-type:size]' : ''} ${debatVisible ? '[@media(max-height:600px)]:py-1' : ''}`}>
         {/* Q6 : dans l'écran Décision unique, la question reste posable même si
             l'historique ne se lit pas (comme le Board complet) : la carte des
             décisions précédentes dit alors son erreur, avec Réessayer. */}
@@ -1424,7 +1442,7 @@ export function BoardWorkspaceCanvas({
 
       {ecranUnique && surUneDecision ? (
         // Q6 : d'une décision passée, on revient à la question (ou au Board en cours).
-        <div className={`border-t border-border bg-surface p-4 ${relitDebat ? '[@media(max-height:600px)]:py-1.5' : ''}`}>
+        <div className={`border-t border-border bg-surface p-4 ${debatVisible ? '[@media(max-height:600px)]:py-1.5' : ''}`}>
           <Button variant="secondary" size="md" className="gap-1.5" onClick={onReset}>
             {run.status === 'running' ? 'Revenir à la délibération en cours' : <><Plus className={ICONE} />Nouvelle question</>}
           </Button>

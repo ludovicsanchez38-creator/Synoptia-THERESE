@@ -77,10 +77,15 @@ function Frise({ vue }: { vue: Vue }) {
 function Places({ vue }: { vue: Vue }) {
   const [id, choisir] = useState<string>();
   const idFiche = useId();
+  const liste = useRef<HTMLDivElement>(null);
+  function fermer() {
+    liste.current?.querySelector<HTMLButtonElement>(`button[aria-controls="${idFiche}"]`)?.focus();
+    choisir(undefined);
+  }
   const place = id ? vue.parId.get(id) : undefined;
   const montant = place && prix(vue.ouverture.mode === 'sovereign', vue.cout?.detail[place.id], place);
   return (
-    <div className="space-y-2">
+    <div ref={liste} className="space-y-2">
       <div role="group" aria-label="Places du débat" className="flex flex-wrap gap-1">
         {[...vue.places.map(p => p.id), 'vous'].map(cle => {
           const p = vue.parId.get(cle);
@@ -108,7 +113,7 @@ function Places({ vue }: { vue: Vue }) {
               {montant && <p>Coût cumulé · {montant}</p>}
             </>
           ) : <p>Tes interventions font partie du fil.</p>}
-          <Button size="sm" variant="ghost" onClick={() => choisir(undefined)}>Fermer la fiche</Button>
+          <Button size="sm" variant="ghost" onClick={fermer}>Fermer la fiche</Button>
         </section>
       )}
     </div>
@@ -149,7 +154,7 @@ function Journal({ vue }: { vue: Vue }) {
   );
 }
 
-function Commandes({ direct }: { direct: CommandesDebat }) {
+function Commandes({ direct, ouverture = false }: { direct: CommandesDebat; ouverture?: boolean }) {
   const [texte, saisir] = useState('');
   const [envoi, envoyer] = useState(false);
   const [arret, arreter] = useState(false);
@@ -176,13 +181,13 @@ function Commandes({ direct }: { direct: CommandesDebat }) {
   return (
     <>
       {erreur && <p role="alert" className="text-sm text-error">{erreur}</p>}
-      <div className="flex items-center gap-2">
+      {!ouverture && <div className="flex items-center gap-2">
         <Textarea rows={1} maxLength={1200} aria-label="Intervenir dans le débat"
           className="max-h-24 min-w-0 flex-1 text-sm" placeholder="Intervenir dans le débat…"
           value={texte} readOnly={envoi || arret} onChange={e => saisir(e.target.value)} />
         <Button size="sm" aria-disabled={!texte.trim() || envoi || arret}
           className="aria-disabled:opacity-60" onClick={() => void agir('intervenir')}>Envoyer</Button>
-      </div>
+      </div>}
       <div className="flex flex-wrap items-center justify-between gap-1">
         {direct.masquer && <Button variant="ghost" size="sm" className="px-1" onClick={direct.masquer}>Continuer en arrière-plan</Button>}
         <Button variant="danger" size="sm" aria-disabled={arret} onClick={() => void agir('arreter')}>
@@ -193,7 +198,25 @@ function Commandes({ direct }: { direct: CommandesDebat }) {
   );
 }
 
-export function VueDebat({ fil, contexte, direct, children, idQuestion }: {
+export function OuvertureEnCours({ question, message, direct }: {
+  question: string;
+  message: string;
+  direct: CommandesDebat;
+}) {
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <div className="min-h-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
+        <p className="font-semibold">{question}</p>
+        <p role="status">{message}</p>
+      </div>
+      <Commandes direct={direct} ouverture />
+    </div>
+  );
+}
+
+export function VueDebat({ fil, contexte, direct, children, idQuestion, message, nouvelleQuestion }: {
+  message?: string | null;
+  nouvelleQuestion?: () => void;
   fil: readonly EvenementDebat[];
   contexte?: string | null;
   idQuestion?: string;
@@ -216,6 +239,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion }: {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-text [overflow-wrap:anywhere]" data-testid="debat">
       <Frise vue={vue} />
+      {message && <p role="status" className="text-sm text-warning">{message}</p>}
       <div ref={contenu} role="region" aria-label="Fil du débat" tabIndex={0}
         className="min-h-0 flex-1 overflow-y-auto pe-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
         onScroll={e => {
@@ -240,6 +264,7 @@ export function VueDebat({ fil, contexte, direct, children, idQuestion }: {
         <div className="flex flex-wrap items-center justify-between gap-1">
           <Cout vue={vue} />
           {(!direct || vue.fin) && <ExportDebat id={vue.ouverture.debat_id} />}
+          {vue.fin && nouvelleQuestion && <Button size="sm" onClick={nouvelleQuestion}>Nouvelle question</Button>}
         </div>
         {direct && !vue.fin && <Commandes direct={direct} />}
       </footer>

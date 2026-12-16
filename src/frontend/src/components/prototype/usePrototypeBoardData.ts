@@ -13,7 +13,9 @@ import {
   type BoardRequest,
   type BoardSynthesis,
   type CoutAvis,
+  type EvenementDebat,
 } from '../../services/api/board';
+import type { CommandesDebat } from './VueDebat';
 import type { ReadResource } from './usePrototypeReadData';
 import { hasCloudConsent } from '../../lib/consent';
 
@@ -36,6 +38,7 @@ export interface BoardWorkspaceData {
 export type BoardRunStatus = 'idle' | 'running' | 'complete' | 'error' | 'persistence_error' | 'cancelled';
 
 export interface BoardRunState {
+  debat?: CommandesDebat & { fil: EvenementDebat[] };
   status: BoardRunStatus;
   question: string;
   context: string;
