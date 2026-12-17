@@ -1316,7 +1316,53 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
         except Exception as erreur:  # noqa: BLE001 - la phrase ne casse jamais le refus
             logger.debug("Diagnostic d'onglet impossible : %s", erreur)
     erreurs.extend(phrases_d_onglet_manquant(totaux_sans_onglet(classeur)))
+    try:
+        erreurs = _dire_les_onglets_inconnus(classeur.sheetnames, erreurs)
+    except Exception as erreur:  # noqa: BLE001 - la phrase ne casse jamais le refus
+        logger.debug("Diagnostic d'onglet inconnu impossible : %s", erreur)
     return erreurs
+
+
+_REFERENCE_D_ONGLET = re.compile(r"(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))!")
+
+
+def _dire_les_onglets_inconnus(onglets: list[str], erreurs: list[str]) -> list[str]:
+    """0.92 (N-03) : une formule vers un onglet qui n'existe pas.
+
+    Le générateur nomme chaque onglet d'après le titre de son tableau ; le
+    modèle, qui ne voit pas ces noms, en devinait d'autres et lisait trente
+    fois « donne #REF! (référence hors du classeur) ». Ces erreurs laissent
+    la place à une phrase qui cite les onglets visés et les onglets présents.
+    """
+    presents = set(onglets)
+    inconnus: list[str] = []
+    gardees: list[str] = []
+    exemple = ""
+    for erreur in erreurs:
+        formule = erreur.partition(" ")[2]
+        vises = [
+            (cite.replace("''", "'") if cite else nu)
+            for cite, nu in _REFERENCE_D_ONGLET.findall(formule.partition(" donne ")[0])
+        ]
+        absents = [nom for nom in vises if nom not in presents]
+        if erreur.endswith("donne #REF! (référence hors du classeur)") and absents:
+            exemple = exemple or erreur.removesuffix(" donne #REF! (référence hors du classeur)")
+            inconnus.extend(nom for nom in absents if nom not in inconnus)
+            continue
+        gardees.append(erreur)
+    if not inconnus:
+        return erreurs
+    cites = ", ".join(f"« {nom} »" for nom in inconnus[:5])
+    if len(inconnus) > 5:
+        cites += f" et {len(inconnus) - 5} autre(s)"
+    liste = ", ".join(f"« {nom} »" for nom in onglets[:40])
+    phrase = (
+        f"Des formules visent des onglets qui n'existent pas dans ce classeur : {cites} (par exemple {exemple}). "
+        f"Les onglets du classeur sont : {liste}. Écris les formules avec ces noms exacts, entre "
+        "apostrophes s'ils contiennent une espace (depuis un tableau Markdown, chaque onglet prend le titre "
+        "« ## » qui précède son tableau)."
+    )
+    return [phrase, *gardees]
 
 
 def _dire_l_onglet_manquant(classeur: Any, erreurs: list[str]) -> list[str]:
