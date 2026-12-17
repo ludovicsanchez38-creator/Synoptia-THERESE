@@ -167,10 +167,11 @@ class TestB467LaVoixNeRecopiePasLeTechnique:
 
 class TestB468LePdfPorteLeStatutEffectif:
     @pytest.mark.asyncio
-    async def test_une_facture_envoyee_echue_est_en_retard_sur_le_pdf(self, client, monkeypatch, tmp_path):
+    async def test_une_facture_envoyee_echue_est_en_retard_sur_le_pdf(self, client, db_session, monkeypatch, tmp_path):
         from datetime import UTC, datetime, timedelta
         from unittest.mock import AsyncMock
 
+        from app.models.entities import Invoice
         from app.routers import invoices
         from pypdf import PdfReader
 
@@ -185,20 +186,26 @@ class TestB468LePdfPorteLeStatutEffectif:
             "/api/memory/contacts",
             json={"first_name": "Paul", "last_name": "Durand", "email": "paul@durand.test", "address": "3 rue du Client, Lyon"},
         )
-        hier = (datetime.now(UTC) - timedelta(days=3)).isoformat()
         piece = await client.post(
             "/api/invoices/",
             json={
                 "contact_id": contact.json()["id"],
                 "document_type": "facture",
-                "due_date": hier,
                 "lines": [{"description": "Conseil", "quantity": 1, "unit_price_ht": 100, "tva_rate": 20}],
             },
         )
         assert piece.status_code == 200, piece.text
         envoi = await client.put(f"/api/invoices/{piece.json()['id']}", json={"status": "sent"})
         assert envoi.status_code == 200, envoi.text
-        assert envoi.json()["status"] == "overdue", "la liste dit déjà « en retard »"
+        # 0.92 (N-09) : une échéance ne peut plus précéder l'émission. La
+        # facture vieillit donc en base : envoyée il y a 33 jours, due il y a 3.
+        facture = await db_session.get(Invoice, piece.json()["id"])
+        maintenant = datetime.now(UTC).replace(tzinfo=None)
+        facture.issue_date = maintenant - timedelta(days=33)
+        facture.due_date = maintenant - timedelta(days=3)
+        await db_session.commit()
+        relue = await client.get(f"/api/invoices/{piece.json()['id']}")
+        assert relue.json()["status"] == "overdue", "la liste dit déjà « en retard »"
 
         pdf = await client.get(f"/api/invoices/{piece.json()['id']}/pdf")
         assert pdf.status_code == 200, pdf.text[:200]

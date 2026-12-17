@@ -692,6 +692,16 @@ def _date_du_client(valeur: str, champ: str) -> datetime:
         ) from invalide
 
 
+ECHEANCE_AVANT_EMISSION = "La date d’échéance doit être le jour de l’émission ou après."
+
+
+def _verifier_l_echeance(emission: datetime, echeance: datetime) -> None:
+    """0.92, troisième vague (N-09) : une échéance avant l'émission rendait la
+    facture « en retard » dès son envoi (une année fausse, acceptée telle quelle)."""
+    if echeance.date() < emission.date():
+        raise HTTPException(422, ECHEANCE_AVANT_EMISSION)
+
+
 def _validite_du_devis(
     emission: datetime, echeance: datetime | None, duree: int | None,
 ) -> tuple[datetime, int]:
@@ -1043,6 +1053,7 @@ async def create_invoice(
         due_date, validite_jours = _validite_du_devis(issue_date, echeance_saisie, validite_jours)
     else:
         due_date = echeance_saisie if echeance_saisie is not None else issue_date + timedelta(days=30)
+        _verifier_l_echeance(issue_date, due_date)
 
     # Le rollback d'une reprise expire les objets chargés : le contact serait
     # relu paresseusement au tour suivant, ce qu'une session async interdit.
@@ -1277,6 +1288,8 @@ async def update_invoice(
             echeance, duree = _validite_du_devis(emission, echeance, duree)
         else:
             echeance, duree = None, None
+    elif echeance is not None or request.issue_date is not None:
+        _verifier_l_echeance(emission, echeance if echeance is not None else invoice.due_date)
     if request.issue_date is not None:
         invoice.issue_date = emission
     if echeance is not None:

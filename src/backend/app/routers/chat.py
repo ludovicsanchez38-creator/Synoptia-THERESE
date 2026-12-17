@@ -5441,6 +5441,32 @@ async def _reprendre_tache_liee(
     return None
 
 
+def _echeance_avant_emission(arguments: dict[str, Any]) -> str | None:
+    """Le refus à rendre au modèle si l'échéance d'un brouillon précède son émission."""
+    from datetime import datetime, timedelta
+
+    from app.routers.invoices import _date_demission
+
+    echeance_brute, emission_brute = arguments.get("due_date"), arguments.get("issue_date")
+    if not isinstance(echeance_brute, str) or not echeance_brute.strip():
+        return None
+    try:
+        echeance = datetime.fromisoformat(echeance_brute.strip().replace("Z", ""))
+        emission = (datetime.fromisoformat(emission_brute.strip().replace("Z", ""))
+                    if isinstance(emission_brute, str) and emission_brute.strip() else _date_demission())
+    except ValueError:
+        return None
+    devis = arguments.get("document_type") == "devis"
+    if echeance.date() > emission.date() or (not devis and echeance.date() == emission.date()):
+        return None
+    defaut = emission + timedelta(days=30)
+    return (
+        f"Aucune carte préparée : l’échéance du {echeance:%d/%m/%Y} tombe avant la date d’émission du "
+        f"{emission:%d/%m/%Y}. Vérifie l’année. Si l’utilisateur n’a pas demandé d’échéance précise, "
+        f"rappelle create_invoice sans due_date : elle sera fixée au {defaut:%d/%m/%Y} (30 jours)."
+    )
+
+
 def _outils_pour_relancer_l_annonce(
     outils: list[dict[str, Any]], cartes: list[dict[str, Any]], texte: str, demande: str,
 ) -> list[dict[str, Any]]:
@@ -6149,6 +6175,15 @@ async def _executer_outils_et_continuer(
             if motif_ecriture not in annonces_non_proposes and not any(r == motif_ecriture for _, r, _ in tool_outcomes):
                 annonces_non_proposes.append(motif_ecriture)
             exec_records.append((tc.name, motif_ecriture, True))
+            continue
+
+        if tc.name == "create_invoice" and (refus_echeance := _echeance_avant_emission(tc.arguments)) is not None:
+            # 0.92, troisième vague (N-09) : pas de carte pour une échéance
+            # antérieure à l'émission (erreur d'année du modèle). Le modèle la
+            # corrige ; le module refuse aussi ces dates à l'enregistrement.
+            logger.info("create_invoice écarté avant la carte : échéance antérieure à l'émission")
+            tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_echeance, is_error=True))
+            exec_records.append((tc.name, refus_echeance, True))
             continue
 
         if tc.name == "create_task" and tc.arguments.get("lier_au_contact_en_attente") is True:
