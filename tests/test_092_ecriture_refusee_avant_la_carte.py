@@ -71,3 +71,35 @@ async def test_sans_document_la_carte_d_ecriture_reste():
     cartes = [e for e in evenements if e.get("type") == "confirmation_required"]
     assert [c["confirmation"]["tool_name"] for c in cartes] == ["create_task"]
     assert chat.REFUS_ECRITURE_APRES_DOCUMENT not in _texte(evenements)
+
+
+@pytest.mark.asyncio
+async def test_apres_le_refus_le_document_reste_propose_et_l_ecriture_ne_l_est_plus():
+    """0.92, seconde vague (N-07) : après le refus, Kimi renvoyait vers la
+    fiche et le module Devis ; le PDF demandé n'arrivait qu'à la troisième
+    demande. Le modèle apprend que generate_document reste permis, et les
+    écritures fermées ne lui sont plus proposées dans cette réponse."""
+    offerts: list[list[str]] = []
+    original = chat._execute_tools_and_continue
+
+    class Modele:
+        config = None
+        resultats: list = []
+
+        async def continue_with_tool_results(self, contexte, texte, appels, resultats, tools=None, *a, **k):
+            self.resultats.append(resultats)
+            offerts.append([(o.get("function") or {}).get("name") for o in (tools or [])])
+            from app.services.providers.base import StreamEvent
+            yield StreamEvent(type="text", content="Suite.")
+            yield StreamEvent(type="done", stop_reason="end_turn")
+
+    from tests.test_092_accord_de_tache import FIL, _outil
+    modele = Modele()
+    [c async for c in original(
+        modele, None, _contexte(contient_documents=True), "",
+        [ToolCall(id="t1", name="create_invoice", arguments=DEVIS)],
+        [_outil(n) for n in ("create_invoice", "create_contact", "generate_document")], FIL, 3,
+        session=MagicMock())]
+    rendu = modele.resultats[0][0]
+    assert "generate_document" in rendu.result
+    assert offerts[0] == ["generate_document"]

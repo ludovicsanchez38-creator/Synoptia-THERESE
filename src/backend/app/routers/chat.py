@@ -6068,7 +6068,15 @@ async def _executer_outils_et_continuer(
             # personne lit pourquoi et le modèle n'annonce aucune carte.
             logger.info("%s refusé avant la carte : origine %s", tc.name, origine_ecriture)
             motif_ecriture = MOTIF_ECRITURE_INCONNUE if origine_ecriture == "inconnue" else MOTIF_ECRITURE_DOCUMENT
-            tool_results.append(ToolResult(tool_call_id=tc.id, is_error=True, result=RESULTAT_ECRITURE_FERMEE))
+            # 0.92, seconde vague (N-07) : le PDF demandé n'arrivait qu'à la
+            # troisième demande. Le modèle apprend que le document reste
+            # permis, et les écritures fermées ne lui sont plus proposées.
+            document_permis = any(_nom_d_outil(o) == "generate_document" for o in tools)
+            tool_results.append(ToolResult(
+                tool_call_id=tc.id, is_error=True,
+                result=RESULTAT_ECRITURE_FERMEE + (RESULTAT_DOCUMENT_ENCORE_PERMIS if document_permis else ""),
+            ))
+            tools = [o for o in tools if _nom_d_outil(o) not in ECRITURES_SANS_DOCUMENT]
             if motif_ecriture not in annonces_non_proposes and not any(r == motif_ecriture for _, r, _ in tool_outcomes):
                 annonces_non_proposes.append(motif_ecriture)
             exec_records.append((tc.name, motif_ecriture, True))
@@ -7960,6 +7968,10 @@ def refus_d_ecriture_documentaire(origine: Any) -> str:
 
 MOTIF_ECRITURE_DOCUMENT = "écriture fermée avant la carte : un document a servi dans cette conversation"
 MOTIF_ECRITURE_INCONNUE = "écriture fermée avant la carte : origine non vérifiable dans cette conversation"
+RESULTAT_DOCUMENT_ENCORE_PERMIS = (
+    " generate_document reste permis : si la demande comprend un fichier (PDF, Word, Excel, PowerPoint), "
+    "appelle generate_document dans cette même réponse, sans renvoyer l'utilisateur vers un formulaire "
+    "pour ce fichier.")
 RESULTAT_ECRITURE_FERMEE = (
     "Aucune carte n'a été préparée et rien n'a été enregistré : dans cette conversation, l'application "
     "n'enregistre ni contact, ni projet, ni tâche, ni devis ou facture, ni rendez-vous, parce que leur "
