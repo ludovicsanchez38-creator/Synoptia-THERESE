@@ -149,6 +149,7 @@ from app.services.slash_commands import (
 from app.services.token_tracker import AppelModele, detect_uncertainty, get_token_tracker
 from app.services.tool_confirmations import (
     CARTE_REMPLACEE,
+    FICHIER_AVANT_LES_DONNEES,
     OUTILS_DOSSIER_LOCAL,
     OUVRIR_DOSSIER,
     _base_tool_name,
@@ -159,6 +160,8 @@ from app.services.tool_confirmations import (
     cartes_du_fil,
     empreinte_action,
     en_attente_du_fil,
+    en_attente_sauf_fichiers_a_refaire,
+    fichiers_a_refaire,
     heriter_du_tour,
     nouveau_tour,
     pop_pending,
@@ -5387,6 +5390,23 @@ _CONSIGNE_TACHE_LIEE = (
     "Appelle maintenant create_task avec lier_au_contact_en_attente=true, sans contact_id, "
     "avec le titre et l’échéance demandés. N’appelle aucun autre outil."
 )
+#: 0.92 (décision du 17/12) : la carte d'un fichier préparé au même
+#: tour que des téléchargements reste ; le moteur dit qu'il sera refait après.
+_PHRASE_FICHIER_A_REFAIRE = (
+    "La carte du fichier a été préparée avant d'avoir les données : le fichier sera refait après {sources}."
+)
+_LIBELLES_DES_SOURCES = {
+    "telecharger_donnees_web": "les téléchargements", "browser_navigate": "la lecture des pages",
+    "web_search": "les recherches",
+}
+
+
+def _sources_du_meme_tour(appels: list[ToolCall]) -> str:
+    """Les étapes de ce tour qui apportent des données, dites en mots d'usage ; vide sans elles."""
+    libelles = list(dict.fromkeys(_LIBELLES_DES_SOURCES[a.name] for a in appels if a.name in _LIBELLES_DES_SOURCES))
+    return " et ".join(libelles)
+
+
 _PHRASE_TACHE_APRES_CONTACT = "La tâche de rappel te sera proposée après ton accord sur le contact."
 _PHRASE_TACHE_NON_PREPAREE = (
     "Je n'ai pas pu préparer la tâche de rappel demandée. Confirme le contact, puis redemande-la moi."
@@ -6041,8 +6061,9 @@ async def _executer_outils_et_continuer(
         and ("create_task" in tool_names or "taches" in domaines_demandes(context.messages[-1:])
              or _demande_de_rappel(context))
     )
-    # 0.92, troisième vague : une relance demandée a sa carte ou une phrase vraie.
-    phrases_tache: list[str] = []
+    # 0.92, troisième vague : une relance demandée a sa carte ou une phrase vraie ;
+    # un fichier préparé avant ses données le dit (décision du 17/12).
+    phrases_moteur: list[str] = []
     contact_differe: dict[str, Any] | None = None
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
@@ -6535,6 +6556,19 @@ async def _executer_outils_et_continuer(
                     "Demande à l’utilisateur de confirmer cette carte pour lancer les recherches."
                 )
             else:
+                if tc.name == "generate_document" and accord is None and (
+                        sources := _sources_du_meme_tour(allowed_calls)):
+                    # 0.92 (décision du 17/12) : ce fichier est préparé
+                    # avant les données de ce tour. Sa carte reste ; le moteur
+                    # dit qu'il sera refait après, et la reprise le refait.
+                    pending_arguments[FICHIER_AVANT_LES_DONNEES] = True
+                    consigne_suite += (
+                        " Ce fichier est préparé avant les données de ce tour : il sera refait après "
+                        f"{sources}, avec leurs données. Dis-le en une phrase."
+                    )
+                    phrase_fichier = _PHRASE_FICHIER_A_REFAIRE.format(sources=sources)
+                    if phrase_fichier not in phrases_moteur:
+                        phrases_moteur.append(phrase_fichier)
                 yield evenement_confirmation(tc.name, pending_arguments, arguments_publics=arguments_publics)
             tool_results.append(ToolResult(
                 tool_call_id=tc.id,
@@ -7103,9 +7137,9 @@ async def _executer_outils_et_continuer(
                                 "obtenue" if relance_tache is not None else "absente")
                     if relance_tache is not None:
                         appels_tache_liee = [relance_tache]
-                        phrases_tache.append(_PHRASE_TACHE_APRES_CONTACT)
+                        phrases_moteur.append(_PHRASE_TACHE_APRES_CONTACT)
                     else:
-                        phrases_tache.append(_PHRASE_TACHE_NON_PREPAREE)
+                        phrases_moteur.append(_PHRASE_TACHE_NON_PREPAREE)
                 tache = None
                 if len(appels_tache_liee) == 1 and origine_contexte(context) == "sans_document":
                     tache = arguments_tache_apres_contact(appels_tache_liee[0].arguments)
@@ -7275,7 +7309,7 @@ async def _executer_outils_et_continuer(
     if contact_differe is not None and not annulation_observee():
         yield evenement_confirmation("create_contact", contact_differe)
 
-    for phrase in phrases_tache:
+    for phrase in phrases_moteur:
         if annulation_observee():
             break
         # Texte du moteur : il reste dans le message, jamais dans une génération.
@@ -7408,7 +7442,9 @@ async def _outils_de_reprise(
         if isinstance(nom, str) and nom in voulus and nom not in vus:
             vus.add(nom)
             outils.append(outil)
-    outils = retirer_outils_deja_en_attente(outils, en_attente_du_fil(conversation_id))
+    # 0.92 (décision du 17/12) : une carte de fichier préparée avant les
+    # données ne retire pas l'outil de fichier ; le fichier se refait avec elles.
+    outils = retirer_outils_deja_en_attente(outils, en_attente_sauf_fichiers_a_refaire(conversation_id))
     outils = _sans_substituts_des_cartes(outils, en_attente_du_fil(conversation_id))
     config = getattr(context, "config_effective", None) or getattr(llm, "config", None)
     if isinstance(config, LLMConfig):
@@ -7637,8 +7673,12 @@ async def _repondre_apres_recherches(
         consigne += "Aucun autre outil n'est disponible dans ce tour.\n"
     # D-01 : sous accord, une carte d'un autre outil née au même tour attend
     # encore ; le modèle le sait, au lieu de conclure que l'outil manque.
+    a_refaire = set(fichiers_a_refaire(conversation_id))
     qui_attendent = {c["confirmation_id"]: c["tool_name"] for c in cartes_du_fil(conversation_id)
-                     if c["tool_name"] != accord_de_tache.POURSUIVRE} if accord is not None else {}
+                     if c["tool_name"] != accord_de_tache.POURSUIVRE
+                     and c["confirmation_id"] not in a_refaire} if accord is not None else {}
+    if a_refaire and any(o["function"]["name"] == "generate_document" for o in outils):
+        consigne += CONSIGNE_FICHIER_A_REFAIRE
     if qui_attendent:
         consigne += CONSIGNE_CARTES_QUI_ATTENDENT.format(actions=_libelles_des_cartes(list(qui_attendent.values())))
     context.system_prompt = (context.system_prompt or "") + consigne
@@ -8251,6 +8291,13 @@ _LIBELLES_DES_CARTES = {
     "send_email": "le mail", "generate_document": "le fichier", "web_search": "une recherche",
     "browser_navigate": "une page à lire", "telecharger_donnees_web": "un téléchargement",
 }
+#: 0.92 (décision du 17/12) : la carte du fichier préparée avant les
+#: données reste affichée ; à la reprise, le modèle refait le fichier avec elles.
+CONSIGNE_FICHIER_A_REFAIRE = (
+    "La carte de fichier affichée plus haut a été préparée avant ces données, sans elles. Elle reste affichée : "
+    "refais maintenant le fichier demandé avec generate_document, à partir des données obtenues, et dis que "
+    "ce nouveau fichier remplace celui de la carte.\n"
+)
 CONSIGNE_CARTES_QUI_ATTENDENT = (
     "Ces actions attendent encore l'accord de l'utilisateur sur leur carte, affichée plus haut : {actions}. "
     "Elles ne font pas partie de la tâche autorisée. Ne dis pas que tu ne peux pas les faire ni que l'outil "

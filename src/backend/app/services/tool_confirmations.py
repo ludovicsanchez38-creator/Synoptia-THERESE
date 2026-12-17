@@ -235,6 +235,30 @@ def register_pending(
     return confirmation_id
 
 
+#: 0.92 (décision du 17/12) : marque d'une carte de fichier née au même
+#: tour que des recherches, des pages ou des téléchargements, donc préparée
+#: sans leurs données. La carte reste affichée ; le fichier est refait après.
+FICHIER_AVANT_LES_DONNEES = "_fichier_avant_les_donnees"
+
+
+def _fichier_avant_les_donnees(nom: str, arguments: Any) -> bool:
+    lire = getattr(arguments, "get", None)
+    return nom == "generate_document" and callable(lire) and lire(FICHIER_AVANT_LES_DONNEES) is True
+
+
+def fichiers_a_refaire(conversation_id: str | None) -> list[str]:
+    """Les cartes de fichier de ce fil préparées avant leurs données."""
+    return [ident for ident, (nom, arguments, fil) in _pending.items()
+            if fil == conversation_id and _fichier_avant_les_donnees(nom, arguments)]
+
+
+def en_attente_sauf_fichiers_a_refaire(conversation_id: str | None) -> list[dict[str, Any]]:
+    """Comme `en_attente_du_fil`, sans les cartes de fichier à refaire : leur
+    outil reste offert, pour refaire le fichier avec les données obtenues."""
+    return [{"tool_name": nom} for nom, arguments, fil in _pending.values()
+            if fil == conversation_id and not _fichier_avant_les_donnees(nom, arguments)]
+
+
 def en_attente_du_fil(conversation_id: str | None) -> list[dict[str, Any]]:
     """Outils dont une action attend encore l'accord dans ce fil (0.91).
 
