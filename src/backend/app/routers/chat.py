@@ -4813,6 +4813,13 @@ async def _do_stream_response(
             outils_relance = _outils_pour_relancer_l_annonce(
                 tools, en_attente_du_fil(conversation_id), contenu_modele, user_message,
             )
+        elif (tools and dossier is None and "generate_document" in noms_offerts
+              and _FICHIER_DIT_PRET.search(contenu_modele)
+              and not await _documents_crees_dans_la_conversation(session, conversation_id)):
+            # 0.92, seconde vague (N-04) : « Le document Word est prêt :
+            # Télécharger… » sans aucun appel d'outil ni fichier dans le fil.
+            # Même filet que la carte annoncée : une relance, puis la phrase vraie.
+            outils_relance = tools
         if avis_carte and not en_attente_du_fil(conversation_id):
             carte_absente = True
             avis_tour.append(avis_carte)
@@ -5304,6 +5311,17 @@ _MOTIFS_ANNONCE_SANS_OUTIL = re.compile(
     r"|\bune carte (?:attend|est affichée|s'affiche)"
     r"|\bj'appelle (?:maintenant |donc |directement )?l'outil"
     r"|```json\s*\{[^`]*\"(?:format\"\s*:\s*\"(?:pptx|docx|xlsx|pdf)|(?:tool|tool_name|function|action)\"\s*:\s*\"\w+_\w+)",
+    re.IGNORECASE,
+)
+
+#: 0.92, seconde vague (N-04) : un fichier dit prêt, en tête de phrase
+#: (« Le document Word est prêt », « Ton classeur est disponible »). Une
+#: question (« dis-moi si le document est prêt ») ou un futur ne compte pas.
+_FICHIER_DIT_PRET = re.compile(
+    r"(?:^|[.!?:]\s+|\n)[\W_]*(?:le|ton|votre|ce|ta|la)\s+"
+    r"(?:document|fichier|classeur|tableur|word|pdf|excel|powerpoint|diaporama|présentation|presentation)"
+    r"(?:\s+(?:word|excel|pdf|powerpoint|\w+\.(?:docx|xlsx|pptx|pdf)))?"
+    r"\s+(?:est|a été)\s+(?:prêt|prête|disponible|créé|créée|généré|générée)\b",
     re.IGNORECASE,
 )
 
