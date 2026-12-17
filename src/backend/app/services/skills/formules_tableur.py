@@ -1241,6 +1241,109 @@ def plage_decalee(feuille: Any, formule: str) -> str | None:
     )
 
 
+# 0.92.1 (vague de personas du 17/12, D-15) : le même récapitulatif de trente
+# relevés, posé en bas de feuille, chaque somme glissée d'une ligne vers le
+# bas : =SUM(B5:B34) pour des données en B4:B33. Le premier jour était
+# oublié, la ligne vide d'après prise : aucun en-tête dans la plage, donc
+# rien pour plage_decalee, et trente totaux faux annoncés justes.
+_SOMME_D_UNE_PLAGE = re.compile(
+    r"\bSUM\(\s*(?:(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))!)?"
+    r"\$?([A-Z]{1,3})\$?(\d+)\s*:\s*\$?([A-Z]{1,3})\$?(\d+)\s*\)",
+    re.IGNORECASE,
+)
+
+
+def _cellule_vide(valeur: Any) -> bool:
+    return valeur is None or (isinstance(valeur, str) and not valeur.strip())
+
+
+def _glissement(feuille: Any, colonne: int, haut: int, bas: int) -> tuple[int, int] | None:
+    """(première, dernière) ligne de la série que la plage haut:bas recouvre
+    décalée en entier, ou None.
+
+    Vers le bas : la plage part à l'intérieur d'une série de nombres saisis,
+    va jusqu'à sa fin, puis prend autant de cellules vides qu'elle a laissé
+    de lignes au début. Vers le haut, l'inverse. Une plage qui couvre la
+    série, qui s'arrête en son milieu, ou qui ne prend pas exactement autant
+    de vide qu'elle laisse de nombres, n'est pas visée.
+    """
+    if bas - haut < 2:
+        return None
+
+    def valeur(ligne: int) -> Any:
+        return feuille.cell(row=ligne, column=colonne).value if ligne >= 1 else None
+
+    if _nombre_saisi(valeur(haut)) and _nombre_saisi(valeur(haut - 1)):
+        fin = haut
+        while fin < bas and _nombre_saisi(valeur(fin + 1)):
+            fin += 1
+        pas = bas - fin
+        if fin - haut < 1 or pas < 1 or not all(_cellule_vide(valeur(lig)) for lig in range(fin + 1, bas + 1)):
+            return None
+        if all(_nombre_saisi(valeur(lig)) for lig in range(haut - pas, haut)) and not _nombre_saisi(
+            valeur(haut - pas - 1)
+        ):
+            return haut - pas, fin
+        return None
+    if _nombre_saisi(valeur(bas)) and _nombre_saisi(valeur(bas + 1)):
+        debut = bas
+        while debut > haut and _nombre_saisi(valeur(debut - 1)):
+            debut -= 1
+        pas = debut - haut
+        if bas - debut < 1 or pas < 1 or not all(_cellule_vide(valeur(lig)) for lig in range(haut, debut)):
+            return None
+        if all(_nombre_saisi(valeur(lig)) for lig in range(bas + 1, bas + pas + 1)) and not _nombre_saisi(
+            valeur(bas + pas + 1)
+        ):
+            return debut, bas + pas
+        return None
+    return None
+
+
+def plage_glissee(classeur: Any, feuille: Any, formule: str) -> str | None:
+    """Une somme dont la plage est une série de nombres décalée en entier.
+
+    Chaque `SUM(Xa:Xb)` d'une seule colonne de la formule est lu, sur son
+    onglet quand il est nommé. La phrase cite la plage écrite et la plage
+    juste, pour la première, et compte les autres.
+    """
+    fautives: list[tuple[str, str, int, int, int, int]] = []
+    for cite, nu, col1, debut, col2, fin in _SOMME_D_UNE_PLAGE.findall(formule):
+        if col1.upper() != col2.upper():
+            continue
+        nom = cite.replace("''", "'") if cite else nu
+        if nom and nom not in classeur.sheetnames:
+            continue
+        cible = classeur[nom] if nom else feuille
+        haut, bas = sorted((int(debut), int(fin)))
+        if bas > cible.max_row + 1:
+            continue
+        serie = _glissement(cible, column_index_from_string(col1.upper()), haut, bas)
+        if serie:
+            ou = f"'{nom}'!" if nom and not re.fullmatch(r"[^\W\d]\w*", nom) else (f"{nom}!" if nom else "")
+            fautives.append((ou, col1.upper(), haut, bas, *serie))
+    if not fautives:
+        return None
+    ou, lettre, haut, bas, premiere, derniere = fautives[0]
+    if haut > premiere:
+        laisse = f"{lettre}{premiere}" if haut - premiere == 1 else f"{lettre}{premiere} à {lettre}{haut - 1}"
+        prend = f"{lettre}{derniere + 1}" if bas - derniere == 1 else f"{lettre}{derniere + 1} à {lettre}{bas}"
+        sens = "vers le bas"
+        detail = f"elle laisse {laisse}, le début du tableau, et prend {prend}, vide sous le tableau"
+    else:
+        laisse = f"{lettre}{derniere}" if derniere - bas == 1 else f"{lettre}{bas + 1} à {lettre}{derniere}"
+        prend = f"{lettre}{haut}" if premiere - haut == 1 else f"{lettre}{haut} à {lettre}{premiere - 1}"
+        sens = "vers le haut"
+        detail = f"elle laisse {laisse}, la fin du tableau, et prend {prend}, vide au-dessus du tableau"
+    phrase = (
+        f"additionne une plage glissée {sens} : {ou}{lettre}{haut}:{lettre}{bas} au lieu de "
+        f"{ou}{lettre}{premiere}:{lettre}{derniere} ; {detail}"
+    )
+    if len(fautives) > 1:
+        phrase += f" ; et {len(fautives) - 1} autre(s) plage(s) de cette formule glissée(s) de même"
+    return phrase + ". Écris chaque plage de la première à la dernière ligne de son tableau."
+
+
 #: 0.92 (rejeu de D-04) : formules qui filtrent ou cherchent dans une série.
 _A_CRITERES = re.compile(
     r"\b(?:_xlfn\.)?(?:SUMIFS?|AVERAGEIFS?|COUNTIFS?|MAXIFS|MINIFS|LOOKUP|MATCH|XMATCH|XLOOKUP|INDEX)\s*\(",
@@ -1342,6 +1445,9 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
                     continue
                 if decalage := plage_decalee(feuille, valeur):
                     erreurs.append(f"{adresse} {valeur} {decalage}")
+                    continue
+                if glissee := plage_glissee(classeur, feuille, valeur):
+                    erreurs.append(f"{adresse} {valeur} {glissee}")
                     continue
                 if tronquee := plage_tronquee(classeur, feuille, valeur):
                     erreurs.append(f"{adresse} {valeur} {tronquee}")
