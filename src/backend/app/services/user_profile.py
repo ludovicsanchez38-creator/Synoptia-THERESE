@@ -160,6 +160,16 @@ class UserProfile:
         # Identité légale / facturation : injectée pour que l'assistant ne l'INVENTE
         # JAMAIS dans les documents (P0-PROD-2, constat C7 : SIRET/NDA hallucinés).
         legal = []
+        # 0.92, troisième vague (N-08) : l'adresse saisie restait « à compléter »
+        # dans les propositions rédigées par le modèle, qui ne la voyait pas.
+        if (forme := (self.legal_form or "").strip()):
+            legal.append(f"forme juridique {forme}")
+        if (capital := (self.share_capital or "").strip()):
+            legal.append(f"capital social {capital}" + ("" if _UNITES_DU_CAPITAL.search(capital) else " €"))
+        if (adresse := (self.address or "").strip()):
+            legal.append(f"adresse {adresse}")
+        if (facturation := (self.billing_address or "").strip()) and facturation != adresse:
+            legal.append(f"adresse de facturation {facturation}")
         if self.siret:
             legal.append(f"SIRET {self.siret}")
         if self.tva_intra:
