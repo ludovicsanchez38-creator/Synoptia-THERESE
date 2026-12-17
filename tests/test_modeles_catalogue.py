@@ -27,7 +27,7 @@ class TestLesFrontiers:
             # Passe 3 : Grok 4.7 et Gemini 3.8 Flash sont les têtes.
             # Le test figeait grok-4.6 et gemini-3.7-flash.
             "gemini": "gemini-3.8-flash",
-            "mistral": "mistral-large-4-0",
+            "mistral": "mistral-5-0-flash",
             "grok": "grok-4.7",
         }
         for fournisseur, frontier in attendus.items():
@@ -350,7 +350,7 @@ class TestLesFrontiersSontTarifes:
     ("anthropic", ["claude-opus-5-5", "claude-fable-5-2"]),
     ("openai", ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-sol"]),
     ("gemini", ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]),
-    ("mistral", ["mistral-large-4-0"]),
+    ("mistral", ["mistral-5-0-flash", "mistral-5-flash", "mistral-5-0-nano", "mistral-5-nano", "mistral-large-4-0"]),
     ("glm", ["glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"]),
     ("kimi", ["kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"]),
     ("qwen", ["qwen3.8-max", "qwen4-max", "qwen3.8-flash"]),

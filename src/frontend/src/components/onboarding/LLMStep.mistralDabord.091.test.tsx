@@ -67,7 +67,7 @@ describe('0.91 : Mistral proposé en premier à la mise en route', () => {
     expect(radios[0]).toHaveAttribute('aria-checked', 'true');
     expect(radios[0]).toHaveTextContent('Recommandé');
     expect(screen.getByRole('radio', { name: /Claude \(Anthropic\)/ })).not.toHaveTextContent('Recommandé');
-    expect((screen.getByLabelText('Modèle') as HTMLSelectElement).value).toBe('mistral-large-4-0');
+    expect((screen.getByLabelText('Modèle') as HTMLSelectElement).value).toBe('mistral-5-0-flash');
   });
 
   it('Ollama détecté sans modèle qui tienne en mémoire : Mistral suit Ollama et reste présélectionné', async () => {

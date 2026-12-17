@@ -159,6 +159,22 @@
   ],
   "mistral": [
     {
+      "id": "mistral-5-0-flash",
+      "name": "Mistral 5.0 Flash"
+    },
+    {
+      "id": "mistral-5-flash",
+      "name": "Mistral 5 Flash"
+    },
+    {
+      "id": "mistral-5-0-nano",
+      "name": "Mistral 5.0 Nano"
+    },
+    {
+      "id": "mistral-5-nano",
+      "name": "Mistral 5 Nano"
+    },
+    {
       "id": "mistral-large-4-0",
       "name": "Mistral Large 4.0"
     },

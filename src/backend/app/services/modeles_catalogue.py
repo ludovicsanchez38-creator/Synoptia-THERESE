@@ -51,6 +51,8 @@ class FicheModele:
     limite_sortie_fournisseur: int | None = None
     #: L'API accepte d'omettre max_tokens et le fournisseur ne chiffre pas de plafond.
     omettre_max_tokens: bool = False
+    #: L'API refuse la température de THÉRÈSE : le paramètre n'est pas envoyé.
+    temperature_refusee: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,18 @@ def _sortie_recommandee_synthetic(contexte: int) -> int:
     """
     return min(_SORTIE_SYNTHETIC, contexte // 4)
 
+
+# Mistral 5 Flash et Nano, préversion publique du 17/12/2026. Fiches
+# docs.mistral.ai/models/mistral-5-flash et mistral-5-nano : « Context
+# window 1M », « Max output 256K », version « v 5.0 », deux identifiants
+# chacun. 256K est lu 256 000, comme les autres plafonds « K » du catalogue.
+# La page Reasoning ne cite aucun de ces identifiants : aucun effort envoyé.
+# La fiche ne parle pas de température ; l'API réelle refuse 0.7 sur les
+# quatre identifiants (17/12/2026) : « temperature is controlled by
+# reasoning_effort for this model; omit it or use 1.0. » On l'omet.
+_MISTRAL_5 = FicheModele(
+    context_window=1_000_000, limite_sortie_fournisseur=256_000, temperature_refusee=True,
+)
 
 _FICHE_INKLING_SYNTHETIC = FicheModele(
     effort={"low": "low", "medium": "medium", "xhigh": "xhigh", "max": "xhigh"},
@@ -338,7 +352,15 @@ CATALOGUE: dict[str, FicheFournisseur] = {
         modeles=(
             # ID ÉPINGLÉ en tête : un alias -latest bouge silencieusement
             # et aveuglerait la sonde de dérive (design 0.48).
-            "mistral-large-4-0",      # Version épinglée (recommandée)
+            # 17/12/2026 : Mistral 5 Flash devient le défaut. La fiche affiche
+            # « v 5.0 » et deux identifiants sans dire lequel est l'alias ;
+            # la tête est celui qui porte le numéro de version, comme
+            # mistral-large-4-0 et mistral-medium-3-5 avant lui.
+            "mistral-5-0-flash",      # Préversion publique, version 5.0 (recommandée)
+            "mistral-5-flash",        # Préversion publique, même fiche
+            "mistral-5-0-nano",       # Préversion publique, version 5.0, petit modèle
+            "mistral-5-nano",         # Préversion publique, même fiche
+            "mistral-large-4-0",      # Version épinglée, défaut jusqu'à la 0.92
             "mistral-medium-3-5",     # Déprécié, conservé pour les préférences
             "mistral-large-4",        # Préversion publique, 09/10/2026
             "mistral-medium-latest",  # Pointeur perpétuel (choix utilisateur)
@@ -350,6 +372,10 @@ CATALOGUE: dict[str, FicheFournisseur] = {
             "ministral-3b-2512",      # Le plus petit
         ),
         fiches={
+            **{
+                modele: _MISTRAL_5
+                for modele in ("mistral-5-0-flash", "mistral-5-flash", "mistral-5-0-nano", "mistral-5-nano")
+            },
             "mistral-large-4-0": FicheModele(
                 effort={"low": "low", "medium": "medium", "high": "high", "max": "high"},
                 context_window=1_000_000,
@@ -564,11 +590,14 @@ def frontier(fournisseur: str) -> str | None:
 
 
 # 0.91 (plan, point 3) : un modèle que le fournisseur retire sort du
-# catalogue, et la préférence qui le visait bascule sur le défaut du même
-# fournisseur (`reporter_les_modeles_retires` au démarrage, et à la lecture
-# par `modele_en_service`). Le prix reste dans `token_tracker` pour l'historique.
+# catalogue, et la préférence qui le visait bascule sur un modèle en service
+# du même fournisseur (`reporter_les_modeles_retires` au démarrage, et à la
+# lecture par `modele_en_service`). Le prix reste dans `token_tracker` pour
+# l'historique.
 MODELES_RETIRES: dict[str, str] = {
-    "codestral-2508": "mistral-large-4-0",  # Retiré par Mistral le 31/12/2026
+    # Retiré par Mistral le 31/12/2026. Le report choisi en 0.91 reste sur
+    # Large 4.0 : le défaut Mistral 5 Flash est une préversion.
+    "codestral-2508": "mistral-large-4-0",
 }
 
 
@@ -625,6 +654,12 @@ def limite_sortie_fournisseur(modele: str) -> int | None:
     if fiche is None:
         return None
     return fiche.limite_sortie_fournisseur
+
+
+def temperature_refusee(modele: str) -> bool:
+    """Vrai quand l'API du fournisseur refuse la température pour ce modèle."""
+    fiche = _FICHES_PAR_MODELE.get(modele)
+    return fiche is not None and fiche.temperature_refusee
 
 
 def omettre_plafond_par_defaut(modele: str) -> bool:

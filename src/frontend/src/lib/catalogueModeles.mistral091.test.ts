@@ -13,10 +13,11 @@ describe('0.91 : catalogue Mistral', () => {
     expect(decorer(['mistral-large-2512'], 'mistral')[0].badge).toBe('Retrait le 30/04/2027');
   });
 
-  it('le repli hors ligne ouvre sur Mistral Large 4.0 et ne propose plus codestral-2508', () => {
+  it('le repli hors ligne ouvre sur Mistral 5.0 Flash (0.92.1) et ne propose plus codestral-2508', () => {
     const ids = catalogueGenere.mistral.map((m) => m.id);
-    expect(ids[0]).toBe('mistral-large-4-0');
+    expect(ids[0]).toBe('mistral-5-0-flash');
     expect(ids).not.toContain('codestral-2508');
-    expect(decorer(['mistral-large-4-0'], 'mistral')[0].badge).toBe('Recommandé');
+    expect(decorer(['mistral-5-0-flash'], 'mistral')[0].badge).toBe('Préversion');
+    expect(ids).toContain('mistral-large-4-0');
   });
 });

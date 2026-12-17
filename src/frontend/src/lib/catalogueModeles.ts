@@ -87,6 +87,11 @@ export const DECORATIONS: Record<string, { name: string; badge?: string }> = {
   // Déprécié par Mistral (plan 0.91, point 3) : proposé, date de retrait dite.
   'mistral-large-2512': { name: 'Mistral Large 2512', badge: 'Retrait le 30/04/2027' },
   'mistral-large-4': { name: 'Mistral Large 4', badge: 'Préversion' },
+  // 17/12/2026 : « Public Preview » sur les deux fiches Mistral 5.
+  'mistral-5-0-flash': { name: 'Mistral 5.0 Flash', badge: 'Préversion' },
+  'mistral-5-flash': { name: 'Mistral 5 Flash', badge: 'Préversion' },
+  'mistral-5-0-nano': { name: 'Mistral 5.0 Nano', badge: 'Préversion' },
+  'mistral-5-nano': { name: 'Mistral 5 Nano', badge: 'Préversion' },
 };
 
 const cache = new Map<string, ModeleDecore[]>();

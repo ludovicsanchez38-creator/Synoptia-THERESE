@@ -68,7 +68,7 @@ TETES = {
     "anthropic": "claude-opus-5-5",
     "openai": "gpt-6.2-sol",
     "gemini": "gemini-3.8-flash",
-    "mistral": "mistral-large-4-0",
+    "mistral": "mistral-5-0-flash",  # 0.92.1 : Mistral 5 Flash, préversion du 17/12/2026
     "grok": "grok-4.7",
 }
 
@@ -107,6 +107,10 @@ ORDRE = {
         "gemini-2.5-flash",
     ),
     "mistral": (
+        "mistral-5-0-flash",
+        "mistral-5-flash",
+        "mistral-5-0-nano",
+        "mistral-5-nano",
         "mistral-large-4-0",
         "mistral-medium-3-5",
         "mistral-large-4",
@@ -641,6 +645,6 @@ def test_les_agents_recoivent_les_modeles_a_outils_documentes():
     assert premiers["gemini"] == "gemini-3.8-flash"
     assert premiers["openai"] == "gpt-6.2-sol"
     assert premiers["anthropic"] == "claude-opus-5-5"
-    assert premiers["mistral"] == "mistral-large-4-0"
+    assert premiers["mistral"] == "mistral-5-0-flash"
     assert par_id["mistral-medium-3-5"]["name"] == "Mistral Medium 3.5"
     assert AgentConfig(id="a", name="a", description="a").default_model == "claude-sonnet-4-6"

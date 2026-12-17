@@ -68,6 +68,12 @@ AVAILABLE_MODELS = [
     {"id": "grok-4.3", "name": "Grok 4.3", "provider": "grok"},
     # Mistral. Large 4 : function calling documenté sur Chat Completions
     # (docs.mistral.ai/models/mistral-large-4), donc éligible aux outils.
+    # Mistral 5 (17/12/2026) : « Function Calling » figure dans les deux
+    # fiches docs.mistral.ai/models/mistral-5-flash et mistral-5-nano.
+    {"id": "mistral-5-0-flash", "name": "Mistral 5.0 Flash", "provider": "mistral"},
+    {"id": "mistral-5-flash", "name": "Mistral 5 Flash", "provider": "mistral"},
+    {"id": "mistral-5-0-nano", "name": "Mistral 5.0 Nano", "provider": "mistral"},
+    {"id": "mistral-5-nano", "name": "Mistral 5 Nano", "provider": "mistral"},
     {"id": "mistral-large-4-0", "name": "Mistral Large 4.0", "provider": "mistral"},
     {"id": "mistral-medium-3-5", "name": "Mistral Medium 3.5", "provider": "mistral"},
     {"id": "mistral-large-4", "name": "Mistral Large 4", "provider": "mistral"},

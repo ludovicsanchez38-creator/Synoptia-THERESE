@@ -87,7 +87,7 @@ describe('P-111 : le choix local proposé d’abord', () => {
     fireEvent.click(screen.getByText('Sur ton ordinateur : installer Ollama gratuitement'));
     await waitFor(() => expect(screen.getByRole('link', { name: 'Télécharger Ollama' })).toBeVisible());
     expect(screen.getByText('ollama run qwen3.5:4b')).toBeVisible();
-    expect((screen.getByLabelText('Modèle') as HTMLSelectElement).value).toBe('mistral-large-4-0');
+    expect((screen.getByLabelText('Modèle') as HTMLSelectElement).value).toBe('mistral-5-0-flash');
 
   });
 

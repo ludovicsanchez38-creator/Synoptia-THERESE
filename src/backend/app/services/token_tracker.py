@@ -171,6 +171,15 @@ TOKEN_PRICES = {
     "gemini-3.1-pro-preview": {"input": 2.00, "output": 12.00},
     "gemini-3.5-flash": {"input": 1.50, "output": 9.00},
     "gemini-3.1-flash-lite": {"input": 0.25, "output": 1.50},
+    # Mistral 5, préversion (mistral.ai/news/mistral-5, 17/12/2026) : « Mistral 5
+    # Flash is priced at $0.21 input / M, $0.025 cached input / M, and $0.60
+    # output / M tokens, with Mistral 5 Nano at: $0.105 input / M, $0.0125
+    # cached input / M, and $0.30 output / M tokens ». L'entrée en cache n'a
+    # pas de place dans cette table : le compteur garde le tarif d'entrée.
+    "mistral-5-0-flash": {"input": 0.21, "output": 0.60},
+    "mistral-5-flash": {"input": 0.21, "output": 0.60},
+    "mistral-5-0-nano": {"input": 0.105, "output": 0.30},
+    "mistral-5-nano": {"input": 0.105, "output": 0.30},
     # Mistral (alias evergreen)
     "mistral-large-4-0": {"input": 0.70, "output": 2.10},
     "mistral-medium-3-5": {"input": 1.50, "output": 7.50},

@@ -60,15 +60,21 @@ class MistralProvider(BaseProvider):
         messages: list[dict],
         tools: list[dict] | None = None,
     ) -> dict:
+        # Import local : le catalogue importe providers.base (cycle).
+        from app.services.modeles_catalogue import temperature_refusee
+
         request_body: dict = {
             "model": self.config.model,
-            "temperature": self.config.temperature,
             "messages": messages,
             "stream": True,
             # Usage réel (dette 14/06/2026) : sans ce flag, le chunk usage final
             # n'est pas envoyé du tout par l'API en streaming.
             "stream_options": {"include_usage": True},
         }
+        # Mistral 5 (17/12/2026) : l'API refuse 0.7 avec « temperature is
+        # controlled by reasoning_effort for this model; omit it or use 1.0. »
+        if not temperature_refusee(self.config.model):
+            request_body["temperature"] = self.config.temperature
         plafond = plafond_sortie_a_envoyer(self.config.model, self.config.max_tokens)
         if plafond is not None:
             request_body["max_tokens"] = plafond

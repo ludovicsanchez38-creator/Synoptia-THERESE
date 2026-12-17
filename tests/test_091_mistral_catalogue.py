@@ -1,8 +1,8 @@
 """0.91, point 3 du plan : catalogue Mistral à jour.
 
 Mistral retire `codestral-2508` le 31/12/2026 : il sort du catalogue, et une
-préférence qui le vise bascule sur le défaut Mistral (`mistral-large-4-0`)
-sans toucher au fournisseur ni à l'effort choisis. `mistral-large-2512` est
+préférence qui le vise bascule sur `mistral-large-4-0`, défaut Mistral de la 0.91
+(le défaut est Mistral 5 Flash depuis la 0.92.1), sans toucher au fournisseur ni à l'effort choisis. `mistral-large-2512` est
 déprécié (retrait le 30/04/2027) mais fonctionne encore : il reste proposé.
 """
 
@@ -20,9 +20,10 @@ from app.services.modeles_catalogue import (
 RACINE = Path(__file__).resolve().parents[1]
 
 
-def test_codestral_2508_sort_du_catalogue_et_le_defaut_reste_large_4_0():
+def test_codestral_2508_sort_du_catalogue_et_large_4_0_reste_propose():
     assert "codestral-2508" not in modeles_ordonnes("mistral")
-    assert frontier("mistral") == "mistral-large-4-0"
+    assert frontier("mistral") == "mistral-5-0-flash"
+    assert "mistral-large-4-0" in modeles_ordonnes("mistral")
     assert "mistral-large-2512" in modeles_ordonnes("mistral")
 
 
@@ -32,7 +33,7 @@ def test_le_catalogue_de_l_interface_ne_propose_plus_codestral_2508():
     )
     ids = [m["id"] for m in contenu["mistral"]]
     assert "codestral-2508" not in ids
-    assert ids[0] == "mistral-large-4-0"
+    assert ids[0] == "mistral-5-0-flash"
 
 
 def test_un_modele_retire_bascule_sur_le_defaut_les_autres_traversent():
