@@ -270,6 +270,24 @@
       "url": "http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/glibc_2.35-0ubuntu3.18.dsc",
       "sha256": "0d3bbdf965ca027d7cba53a565e08e73d0efcb869a881f6d346682c5ee7bb050",
       "octets": 8888
+    },
+    {
+      "paquet_source": "glibc",
+      "version": "2.35-0ubuntu3.19",
+      "suite": "jammy-security",
+      "fichier": "glibc_2.35-0ubuntu3.19.debian.tar.xz",
+      "url": "http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/glibc_2.35-0ubuntu3.19.debian.tar.xz",
+      "sha256": "2bfce7e90af197568ee0e176ab08bb0df5696a2b7c5927cae655ea3da4682d3e",
+      "octets": 988084
+    },
+    {
+      "paquet_source": "glibc",
+      "version": "2.35-0ubuntu3.19",
+      "suite": "jammy-security",
+      "fichier": "glibc_2.35-0ubuntu3.19.dsc",
+      "url": "http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/glibc_2.35-0ubuntu3.19.dsc",
+      "sha256": "6d92cce9e459cc392e37506c1d686a757150daf80ee60e2471b32ffe9ab79b4e",
+      "octets": 8888
     }
   ],
   "rapprochement_c8": {

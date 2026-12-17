@@ -1,6 +1,6 @@
 THÉRÈSE — Licences des composants tiers
 Sources correspondantes : pièce jointe THERESE-sources-copyleft.tar.gz de la release de la même version, https://github.com/ludovicsanchez38-creator/Synoptia-THERESE/releases. Disponibilité : pendant toute la distribution des binaires, au minimum trois ans après leur dernière distribution et aussi longtemps qu'un support ou des pièces de rechange sont proposés pour cette version (engagement conservateur GPL-3.0, §6b ; fourniture par téléchargement simultané selon §6d).
-Empreinte des verrous : ca5b9c12735d01058fa0db71fbee12b8b319f310f8f6b11ce6352bf29f847727
+Empreinte des verrous : 5401bbf0bf3fa994bc8f1d1278c631b9b0bdba5474cd06daff4612528f88b44d
 Inventaire conservateur : dépendances de production, de build, de test et variantes de plateformes verrouillées.
 La présence dans ce document ne signifie pas que le composant est embarqué.
 Les notices des roues natives sélectionnées complètent celles des sources.
@@ -107406,6 +107406,30 @@ Distribution : Ubuntu 22.04 amd64
 Licence : X11
 SHA-256 : 27077a423f6913f5deac7e36af835dd6b17e660414789836fc4cdc684f88dab0
 Source : ncurses 6.3-2ubuntu0.4
+libgcc_s.so.1 — libgcc-s1 12.3.0-1ubuntu1~22.04.4
+Distribution : Ubuntu 22.04 amd64
+Licence : GPL-3.0-or-later WITH GCC-exception-3.1
+SHA-256 : 0a6525adbd6149e3a2f116cf4b97d340fec43d7dc8bbce7bb9432c29f4b43ebe
+Source : gcc-12 12.3.0-1ubuntu1~22.04.4
+ATTENTION COPYLEFT — exception GCC Runtime Library 3.1
+libmvec.so.1 — libc6 2.35-0ubuntu3.19
+Distribution : Ubuntu 22.04 amd64
+Licence : LGPL-2.1-or-later
+SHA-256 : 7e6ce19de1a7d898a4d664091cb4c53e913484ba0896478f928e8615ed7049e8
+Source : glibc 2.35-0ubuntu3.19
+ATTENTION COPYLEFT — sources jointes
+libobjc.so.4 — libobjc4 12.3.0-1ubuntu1~22.04.4
+Distribution : Ubuntu 22.04 amd64
+Licence : GPL-3.0-or-later WITH GCC-exception-3.1
+SHA-256 : b556ca385bc6101759bb3013939608e736b43231294c2ac11d50a963e48e4468
+Source : gcc-12 12.3.0-1ubuntu1~22.04.4
+ATTENTION COPYLEFT — exception GCC Runtime Library 3.1
+libstdc++.so.6 — libstdc++6 12.3.0-1ubuntu1~22.04.4
+Distribution : Ubuntu 22.04 amd64
+Licence : GPL-3.0-or-later WITH GCC-exception-3.1
+SHA-256 : a58559c8d461069e207ea5030e509512f85e8a31bd5a4fa3767180d356873b6d
+Source : gcc-12 12.3.0-1ubuntu1~22.04.4
+ATTENTION COPYLEFT — exception GCC Runtime Library 3.1
 Python.framework/Versions/3.13/Python — CPython 3.13.17
 Distribution : python.org CPython 3.13.17 macOS 11+ universal2
 Licence : PSF-2.0

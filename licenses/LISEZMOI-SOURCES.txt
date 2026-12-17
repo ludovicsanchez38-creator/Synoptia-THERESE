@@ -4,8 +4,9 @@ Les deux archives de la même release sont complémentaires :
 - THERESE-sources-copyleft.tar.gz : composants des verrous Python/Cargo/npm,
   recettes des roues, correctifs et archives de construction épinglés ;
 - THERESE-sources-systeme-linux.tar.gz : paquets source Ubuntu complets
-  readline 8.1.2-1, gdbm 1.23-1, glibc 2.35-0ubuntu3.18, notices et preuve
-  de rapprochement SHA-256 des bibliothèques Linux.
+  readline 8.1.2-1, gdbm 1.23-1, glibc 2.35-0ubuntu3.18 et 2.35-0ubuntu3.19
+  (même archive amont, correctifs propres à chaque révision), notices et
+  preuve de rapprochement SHA-256 des bibliothèques Linux.
 
 Les versions viennent des paquets et des recettes ; un SONAME ne donne pas
 une version source. system-libraries.lock.json fixe fichiers, versions,
@@ -22,7 +23,10 @@ Reconstruction des bibliothèques de distribution
 Dans une VM Ubuntu 22.04 amd64 de développement, conserver tous les fichiers
 .dsc, .orig.tar.*, .debian.tar.* du même composant dans sources/. Installer
 les outils de construction Debian (build-essential, dpkg-dev, devscripts).
-Exemple glibc, dont libmvec.so.1 est la bibliothèque distribuée :
+Exemple glibc, dont libmvec.so.1 est la bibliothèque distribuée. Prendre la
+révision indiquée pour libmvec.so.1 dans system-libraries.json de
+l'application (ici 2.35-0ubuntu3.18 ; remplacer par 2.35-0ubuntu3.19 le cas
+échéant) :
 
   cd sources
   dpkg-source -x glibc_2.35-0ubuntu3.18.dsc glibc-modifiee

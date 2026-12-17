@@ -2,7 +2,7 @@
   "schema": 1,
   "evidence": {
     "path": "licenses/system-linux/evidence-v0820.json",
-    "sha256": "a93a212c2277e454a1483dd7ce3874679e6763711fc6f85280cfc1a032976d4f"
+    "sha256": "ae617afd2c3123d71bf0736faa3815aa4127f2e0a7a47e3605e45870a98f9692"
   },
   "libraries": [
     {
@@ -347,7 +347,7 @@
   ],
   "linux_update_evidence": {
     "path": "licenses/system-linux/evidence-jammy-20261207.json",
-    "sha256": "a5a0dd19b13a8ca48dec7e11a08dabd97a2c6103dc0cdd44317a8bd950aba486"
+    "sha256": "5a62d5e8b34acb17d89cffc878893ce546919e0e1aba4219f762c8c5881de991"
   },
   "linux_updates": [
     {
@@ -444,6 +444,82 @@
       "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo6_6.3-2ubuntu0.4_amd64.deb",
       "binary_package_sha256": "6f838f7a505210f1e7dfb779714aecbed5e14a1855aebe3e10ad8ed3077f883d",
       "binary_member": "lib/x86_64-linux-gnu/libtinfo.so.6.3"
+    },
+    {
+      "name": "libgcc_s.so.1",
+      "sha256": "0a6525adbd6149e3a2f116cf4b97d340fec43d7dc8bbce7bb9432c29f4b43ebe",
+      "platform": "Linux",
+      "distribution": "Ubuntu 22.04 amd64",
+      "package": "libgcc-s1",
+      "version": "12.3.0-1ubuntu1~22.04.4",
+      "source_package": "gcc-12",
+      "source_version": "12.3.0-1ubuntu1~22.04.4",
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "notice": {
+        "path": "licenses/system-linux/gcc-12.copyright",
+        "sha256": "da8191658b3452ce9caf31638ba61dab31a38c619fa39df119812e050f592fd3"
+      },
+      "source_required": false,
+      "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libgcc-s1_12.3.0-1ubuntu1~22.04.4_amd64.deb",
+      "binary_package_sha256": "23e674042c3d4f918756499ace5cb6bed6a17bf829cf7c0cad7491389429941d",
+      "binary_member": "lib/x86_64-linux-gnu/libgcc_s.so.1"
+    },
+    {
+      "name": "libmvec.so.1",
+      "sha256": "7e6ce19de1a7d898a4d664091cb4c53e913484ba0896478f928e8615ed7049e8",
+      "platform": "Linux",
+      "distribution": "Ubuntu 22.04 amd64",
+      "package": "libc6",
+      "version": "2.35-0ubuntu3.19",
+      "source_package": "glibc",
+      "source_version": "2.35-0ubuntu3.19",
+      "license": "LGPL-2.1-or-later",
+      "notice": {
+        "path": "licenses/system-linux/glibc.copyright",
+        "sha256": "d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265"
+      },
+      "source_required": true,
+      "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6_2.35-0ubuntu3.19_amd64.deb",
+      "binary_package_sha256": "9ee418dd0a499842f5b59f9698c49ed7a94e2e10b0ca6110563a6ab7a0f9e44a",
+      "binary_member": "lib/x86_64-linux-gnu/libmvec.so.1"
+    },
+    {
+      "name": "libobjc.so.4",
+      "sha256": "b556ca385bc6101759bb3013939608e736b43231294c2ac11d50a963e48e4468",
+      "platform": "Linux",
+      "distribution": "Ubuntu 22.04 amd64",
+      "package": "libobjc4",
+      "version": "12.3.0-1ubuntu1~22.04.4",
+      "source_package": "gcc-12",
+      "source_version": "12.3.0-1ubuntu1~22.04.4",
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "notice": {
+        "path": "licenses/system-linux/gcc-12.copyright",
+        "sha256": "da8191658b3452ce9caf31638ba61dab31a38c619fa39df119812e050f592fd3"
+      },
+      "source_required": false,
+      "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/universe/g/gcc-12/libobjc4_12.3.0-1ubuntu1~22.04.4_amd64.deb",
+      "binary_package_sha256": "8448a4da32fa5b5c765a49fb78e6fcd05ebe06d69aed2cb05d5f2b2c65586796",
+      "binary_member": "usr/lib/x86_64-linux-gnu/libobjc.so.4.0.0"
+    },
+    {
+      "name": "libstdc++.so.6",
+      "sha256": "a58559c8d461069e207ea5030e509512f85e8a31bd5a4fa3767180d356873b6d",
+      "platform": "Linux",
+      "distribution": "Ubuntu 22.04 amd64",
+      "package": "libstdc++6",
+      "version": "12.3.0-1ubuntu1~22.04.4",
+      "source_package": "gcc-12",
+      "source_version": "12.3.0-1ubuntu1~22.04.4",
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "notice": {
+        "path": "licenses/system-linux/gcc-12.copyright",
+        "sha256": "da8191658b3452ce9caf31638ba61dab31a38c619fa39df119812e050f592fd3"
+      },
+      "source_required": false,
+      "binary_package_url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libstdc++6_12.3.0-1ubuntu1~22.04.4_amd64.deb",
+      "binary_package_sha256": "3adcb21e6514b92ba94c3b02b2df76b533e8341e2b967b4b7c195784bbac934a",
+      "binary_member": "usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30"
     }
   ],
   "sources": [
@@ -533,6 +609,22 @@
       "filename": "glibc_2.35-0ubuntu3.18.dsc",
       "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/glibc_2.35-0ubuntu3.18.dsc",
       "sha256": "0d3bbdf965ca027d7cba53a565e08e73d0efcb869a881f6d346682c5ee7bb050",
+      "size": 8888
+    },
+    {
+      "package": "glibc",
+      "version": "2.35-0ubuntu3.19",
+      "filename": "glibc_2.35-0ubuntu3.19.debian.tar.xz",
+      "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/glibc_2.35-0ubuntu3.19.debian.tar.xz",
+      "sha256": "2bfce7e90af197568ee0e176ab08bb0df5696a2b7c5927cae655ea3da4682d3e",
+      "size": 988084
+    },
+    {
+      "package": "glibc",
+      "version": "2.35-0ubuntu3.19",
+      "filename": "glibc_2.35-0ubuntu3.19.dsc",
+      "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/glibc_2.35-0ubuntu3.19.dsc",
+      "sha256": "6d92cce9e459cc392e37506c1d686a757150daf80ee60e2471b32ffe9ab79b4e",
       "size": 8888
     }
   ],

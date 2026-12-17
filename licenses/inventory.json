@@ -1,5 +1,5 @@
 {
-  "locks": "ca5b9c12735d01058fa0db71fbee12b8b319f310f8f6b11ce6352bf29f847727",
+  "locks": "5401bbf0bf3fa994bc8f1d1278c631b9b0bdba5474cd06daff4612528f88b44d",
   "packages": [
     {
       "id": "cargo:adler2@2.0.1",

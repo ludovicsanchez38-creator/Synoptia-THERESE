@@ -166,7 +166,7 @@ class WindowsCatalogTests(unittest.TestCase):
             'licenses/cpython-components.lock.json:files': '446a02c3f2acfef8df12d0d6b8ebd7aee5adbc0d0bf344e6bfca61f742bd5583',
             'licenses/cpython-components.lock.json:macos_components': '7df04effeedb9754fcc482f6a8d077ee9176f20878db3aec3768608e9ce532c9',
             'licenses/cpython-components.lock.json:macos_files': 'f686d164a8854478a0a209a643b385bbd2ad210bbc72babe6879016b0c9de604',
-            'licenses/system-linux/evidence-v0820.json': 'a93a212c2277e454a1483dd7ce3874679e6763711fc6f85280cfc1a032976d4f',
+            'licenses/system-linux/evidence-v0820.json': 'ae617afd2c3123d71bf0736faa3815aa4127f2e0a7a47e3605e45870a98f9692',
             'licenses/cpython/evidence-v0820.json': '11116ab401bbff6d8e2c09c3292d9385bc7f1682a448bbfb98a0b0b778dcb151',
             'licenses/system-macos/evidence-v0830.json': 'f27d2e7e6df3847f4c88b6f59517e4c625fa2b55dc88788f5ce6c9fb4234d624',
             'licenses/cpython/evidence-v0830-macos.json': 'e960f6fa65026e40ae37af91ae64b0cea16a09ce2ea5bc21caaca1aabd4ed786',

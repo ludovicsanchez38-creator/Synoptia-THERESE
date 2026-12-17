@@ -54,6 +54,87 @@
       "deb": "pool/main/n/ncurses/libtinfo6_6.3-2ubuntu0.4_amd64.deb",
       "deb_sha256": "6f838f7a505210f1e7dfb779714aecbed5e14a1855aebe3e10ad8ed3077f883d",
       "sha256_dans_le_deb": "27077a423f6913f5deac7e36af835dd6b17e660414789836fc4cdc684f88dab0"
+    },
+    "libgcc_s.so.1": {
+      "paquet": "libgcc-s1",
+      "version": "12.3.0-1ubuntu1~22.04.4",
+      "suite": "jammy-security",
+      "source": "gcc-12",
+      "fichier": "lib/x86_64-linux-gnu/libgcc_s.so.1",
+      "deb": "pool/main/g/gcc-12/libgcc-s1_12.3.0-1ubuntu1~22.04.4_amd64.deb",
+      "deb_sha256": "23e674042c3d4f918756499ace5cb6bed6a17bf829cf7c0cad7491389429941d",
+      "sha256_dans_le_deb": "0a6525adbd6149e3a2f116cf4b97d340fec43d7dc8bbce7bb9432c29f4b43ebe",
+      "image_runner": "20261213.390.1"
+    },
+    "libmvec.so.1": {
+      "paquet": "libc6",
+      "version": "2.35-0ubuntu3.19",
+      "suite": "jammy-security",
+      "source": "glibc",
+      "fichier": "lib/x86_64-linux-gnu/libmvec.so.1",
+      "deb": "pool/main/g/glibc/libc6_2.35-0ubuntu3.19_amd64.deb",
+      "deb_sha256": "9ee418dd0a499842f5b59f9698c49ed7a94e2e10b0ca6110563a6ab7a0f9e44a",
+      "sha256_dans_le_deb": "7e6ce19de1a7d898a4d664091cb4c53e913484ba0896478f928e8615ed7049e8",
+      "image_runner": "20261213.390.1"
+    },
+    "libobjc.so.4": {
+      "paquet": "libobjc4",
+      "version": "12.3.0-1ubuntu1~22.04.4",
+      "suite": "jammy-security",
+      "source": "gcc-12",
+      "fichier": "usr/lib/x86_64-linux-gnu/libobjc.so.4.0.0",
+      "deb": "pool/universe/g/gcc-12/libobjc4_12.3.0-1ubuntu1~22.04.4_amd64.deb",
+      "deb_sha256": "8448a4da32fa5b5c765a49fb78e6fcd05ebe06d69aed2cb05d5f2b2c65586796",
+      "sha256_dans_le_deb": "b556ca385bc6101759bb3013939608e736b43231294c2ac11d50a963e48e4468",
+      "image_runner": "20261213.390.1"
+    },
+    "libstdc++.so.6": {
+      "paquet": "libstdc++6",
+      "version": "12.3.0-1ubuntu1~22.04.4",
+      "suite": "jammy-security",
+      "source": "gcc-12",
+      "fichier": "usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30",
+      "deb": "pool/main/g/gcc-12/libstdc++6_12.3.0-1ubuntu1~22.04.4_amd64.deb",
+      "deb_sha256": "3adcb21e6514b92ba94c3b02b2df76b533e8341e2b967b4b7c195784bbac934a",
+      "sha256_dans_le_deb": "a58559c8d461069e207ea5030e509512f85e8a31bd5a4fa3767180d356873b6d",
+      "image_runner": "20261213.390.1"
+    }
+  },
+  "rapprochement_20261213": {
+    "image_runner": "20261213.390.1",
+    "notice_runner": "https://github.com/actions/runner-images/blob/ubuntu22/20261213.390/images/ubuntu/Ubuntu2204-Readme.md",
+    "notice_runner_sha256": "c5bb0537f1e247d492543ae30f10a096f76c89c730531f952a7ff45fb1a576e3",
+    "notice_runner_glibc": "libc6-dev 2.35-0ubuntu3.19",
+    "releve": "scripts/system_libraries.py inventory --platform Linux, refus des quatre empreintes ci-dessus",
+    "date": "2026-12-17",
+    "signature_archive": "F6ECB3762474EDA9D21B7022871920D1991BC93C",
+    "indexes": {
+      "jammy-security/main/binary-amd64/Packages.xz": "d4dd69d097ec675032fc3c3d12c95c97dee628bccdf2d5f3a70f940cf986ba38",
+      "jammy-security/universe/binary-amd64/Packages.xz": "075a2fcfb5249b66c37745939fec64c9b0f789d78b1042bb89452c93f1ec8010",
+      "jammy-security/main/source/Sources.xz": "62a1a5809955ff15b2b37248581f4987642a12aebe357778cc4699cd86eb00bb",
+      "jammy-updates/main/binary-amd64/Packages.xz": "9b6810a7a6254ee1b8732b3bcf2da58709f13a8b7b106db533bc15716c5e333b",
+      "jammy-updates/main/source/Sources.xz": "e6403f0a9f6931c64b42c7371d3c4ef7f3c1617a4e6f6d58d08b18fcde54aaeb"
+    },
+    "gcc-12": {
+      "version": "12.3.0-1ubuntu1~22.04.4",
+      "publication": "jammy-security, publiée le 2026-12-11, remplacée le 2026-12-14 par 12.3.0-1ubuntu1~22.04.5",
+      "preuve_deb": "https://api.launchpad.net/devel/ubuntu/+archive/primary/+binarypub/<id>?ws.op=binaryFileUrls&include_meta=true",
+      "binarypub": {
+        "libgcc-s1": 255822977,
+        "libstdc++6": 255822921,
+        "libobjc4": 255822935
+      },
+      "telechargement": "https://launchpad.net/ubuntu/+archive/primary/+files/",
+      "notice_dans_le_deb": "gcc-12-base_12.3.0-1ubuntu1~22.04.4_amd64.deb:usr/share/doc/gcc-12-base/copyright",
+      "notice_deb_sha256": "fc103a4f6b6042ae7d66947af05d987d14f4535c5ea7da3e7d5e9c6345928669",
+      "notice_sha256": "da8191658b3452ce9caf31638ba61dab31a38c619fa39df119812e050f592fd3"
+    },
+    "glibc": {
+      "version": "2.35-0ubuntu3.19",
+      "publication": "jammy-security et jammy-updates, index signés du 2026-12-17",
+      "notice_dans_le_deb": "usr/share/doc/libc6/copyright",
+      "notice_sha256": "d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265",
+      "sources_partagees": "glibc_2.35.orig.tar.xz et sa signature : mêmes empreintes que pour 2.35-0ubuntu3.18"
     }
   }
 }

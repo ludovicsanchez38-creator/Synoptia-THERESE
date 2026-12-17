@@ -121,7 +121,7 @@ class MacOSCatalogTests(unittest.TestCase):
             'licenses/system-libraries.lock.json:libraries': '6266c3147705564218a63f40ecac536dbacf4f63206a74d164df542846a6e096',
             'licenses/cpython-components.lock.json:components': 'bbce12bd0a722ef7ba9d91ff851685cb8571180e75345fc445b0768ad6c22647',
             'licenses/cpython-components.lock.json:files': '446a02c3f2acfef8df12d0d6b8ebd7aee5adbc0d0bf344e6bfca61f742bd5583',
-            'licenses/system-linux/evidence-v0820.json': 'a93a212c2277e454a1483dd7ce3874679e6763711fc6f85280cfc1a032976d4f',
+            'licenses/system-linux/evidence-v0820.json': 'ae617afd2c3123d71bf0736faa3815aa4127f2e0a7a47e3605e45870a98f9692',
             'licenses/cpython/evidence-v0820.json': '11116ab401bbff6d8e2c09c3292d9385bc7f1682a448bbfb98a0b0b778dcb151',
         }
         for name, digest in expected.items():

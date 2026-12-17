@@ -89,8 +89,8 @@ class SystemLibraryTests(unittest.TestCase):
         catalog = self.m.load_catalog(ROOT)
         self.assertEqual(len(catalog['libraries']), 18)
         self.assertEqual({s['package'] for s in catalog['sources']}, {'readline', 'gdbm', 'glibc'})
-        self.assertEqual(len(catalog['sources']), 11)
-        self.assertEqual(sum(s['size'] for s in catalog['sources']), 23314008)
+        self.assertEqual(len(catalog['sources']), 13)
+        self.assertEqual(sum(s['size'] for s in catalog['sources']), 24310980)
 
     def test_glibc_runner_octets_link_to_exact_corresponding_sources(self):
         catalog = self.m.load_catalog(ROOT)
@@ -108,6 +108,8 @@ class SystemLibraryTests(unittest.TestCase):
             (version, f'glibc_{version}.debian.tar.xz'),
             (version, 'glibc_2.35.orig.tar.xz'),
             (version, 'glibc_2.35.orig.tar.xz.asc'),
+            ('2.35-0ubuntu3.19', 'glibc_2.35-0ubuntu3.19.dsc'),
+            ('2.35-0ubuntu3.19', 'glibc_2.35-0ubuntu3.19.debian.tar.xz'),
         })
 
     def test_catalog_omitted_source_or_unknown_license_is_rejected(self):
@@ -171,6 +173,45 @@ class SystemLibraryTests(unittest.TestCase):
                 identite.return_value = (paquet, '6.3-2ubuntu0.3', 'ncurses', '6.3-2ubuntu0.3')
                 with self.assertRaisesRegex(ValueError, 'paquet'):
                     self.m.match_system(chemin, empreinte, catalog, 'Linux')
+
+    def test_jammy_20261213_gcc12_et_glibc_reconnus_sans_ecarter_les_precedents(self):
+        # Image 20261213.390.1 : gcc-12 ~22.04.4 et glibc 3.19 ; l'image
+        # 20261207.385.1 (gcc-12 ~22.04.3, glibc 3.18) reste reconnue.
+        catalog = self.m.load_catalog(ROOT)
+        gcc, gcc_avant = '12.3.0-1ubuntu1~22.04.4', '12.3.0-1ubuntu1~22.04.3'
+        glibc, glibc_avant = '2.35-0ubuntu3.19', '2.35-0ubuntu3.18'
+        gcc_licence = 'GPL-3.0-or-later WITH GCC-exception-3.1'
+        attendus = (
+            ('/lib/x86_64-linux-gnu/libgcc_s.so.1', 'libgcc-s1', 'gcc-12', gcc_licence, False, (
+                (gcc, '0a6525adbd6149e3a2f116cf4b97d340fec43d7dc8bbce7bb9432c29f4b43ebe'),
+                (gcc_avant, 'fc9d43b2f6c20e53b009238f767c5b949d202389e20de9e202ea684b4ba3729a'))),
+            ('/lib/x86_64-linux-gnu/libmvec.so.1', 'libc6', 'glibc', 'LGPL-2.1-or-later', True, (
+                (glibc, '7e6ce19de1a7d898a4d664091cb4c53e913484ba0896478f928e8615ed7049e8'),
+                (glibc_avant, 'e07a4307ab7c2552119fcf92e590936c55bba932ce239c45e3666432174557f2'))),
+            ('/usr/lib/x86_64-linux-gnu/libobjc.so.4.0.0', 'libobjc4', 'gcc-12', gcc_licence, False, (
+                (gcc, 'b556ca385bc6101759bb3013939608e736b43231294c2ac11d50a963e48e4468'),
+                (gcc_avant, next(r['sha256'] for r in catalog['libraries'] if r['name'] == 'libobjc.so.4')))),
+            ('/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30', 'libstdc++6', 'gcc-12', gcc_licence, False, (
+                (gcc, 'a58559c8d461069e207ea5030e509512f85e8a31bd5a4fa3767180d356873b6d'),
+                (gcc_avant, next(r['sha256'] for r in catalog['libraries'] if r['name'] == 'libstdc++.so.6')))),
+        )
+        for chemin, paquet, source, licence, sources_requises, versions in attendus:
+            for (version, empreinte), (autre, _) in zip(versions, reversed(versions), strict=True):
+                with self.subTest(chemin=chemin, version=version), patch.object(self.m, 'dpkg_identity') as identite:
+                    identite.return_value = (paquet, version, source, version)
+                    ligne = self.m.match_system(Path(chemin), empreinte, catalog, 'Linux')
+                    self.assertEqual(ligne['origin'], f'system:{paquet}@{version}')
+                    self.assertEqual(ligne['license'], licence)
+                    self.assertEqual((ligne['source_package'], ligne['source_version']), (source, version))
+                    self.assertEqual(ligne['source_required'], sources_requises)
+                    identite.return_value = (paquet, autre, source, autre)
+                    with self.assertRaisesRegex(ValueError, 'paquet'):
+                        self.m.match_system(Path(chemin), empreinte, catalog, 'Linux')
+        fichiers = {s['filename'] for s in catalog['sources'] if s['package'] == 'glibc'}
+        for version in (glibc, glibc_avant):
+            with self.subTest(sources=version):
+                self.assertTrue({f'glibc_{version}.dsc', f'glibc_{version}.debian.tar.xz',
+                                 'glibc_2.35.orig.tar.xz', 'glibc_2.35.orig.tar.xz.asc'} <= fichiers)
 
     def test_source_assembly_rejects_corrupted_cached_bytes(self):
         catalog = self.m.load_catalog(ROOT)
@@ -369,7 +410,7 @@ class UbuntuSourceDownloadTests(unittest.TestCase):
     def test_nominal_assembly_preserves_bytes_lock_and_counts(self):
         sources = [self.fixture(s) for s in self.catalog['sources']]
         with self.responses({s['url']: (200, {}, self.raw) for s in sources}) as requests:
-            self.assertEqual(self.assemble(sources), (11, 11 * len(self.raw)))
+            self.assertEqual(self.assemble(sources), (13, 13 * len(self.raw)))
         self.assertEqual(requests, [s['url'] for s in sources])
         for source in sources:
             self.assertEqual((self.folder / 'assembled/sources' / source['filename']).read_bytes(), self.raw)
