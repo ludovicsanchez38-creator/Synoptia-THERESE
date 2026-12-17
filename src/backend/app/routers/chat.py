@@ -7208,11 +7208,72 @@ async def _outils_de_reprise(
             vus.add(nom)
             outils.append(outil)
     outils = retirer_outils_deja_en_attente(outils, en_attente_du_fil(conversation_id))
+    outils = _sans_substituts_des_cartes(outils, en_attente_du_fil(conversation_id))
     config = getattr(context, "config_effective", None) or getattr(llm, "config", None)
     if isinstance(config, LLMConfig):
         from app.services.memory_card_context import alleger_outils_locaux
         outils = alleger_outils_locaux(context, config, outils)
     return outils
+
+
+#: 0.92, seconde vague (N-02) : l'outil qu'un modèle prend à la place d'un
+#: autre dont la carte attend (une tâche devient un rendez-vous). Tant que la
+#: carte attend, le substitut n'est pas offert à la reprise : la personne n'a
+#: pas à annuler un doublon.
+_SUBSTITUTS = {"create_task": {"create_calendar_event"}, "create_calendar_event": {"create_task"}}
+
+
+def _sans_substituts_des_cartes(
+    outils: list[dict[str, Any]], attente: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    bloques = set().union(*(_SUBSTITUTS.get(_base_tool_name(str(e.get("tool_name", ""))), set())
+                            for e in attente if isinstance(e, dict)))
+    if not bloques:
+        return outils
+    return [o for o in outils if _base_tool_name(o.get("function", {}).get("name", "")) not in bloques]
+
+
+#: Une phrase du modèle qui nie l'outil d'une carte affichée (N-02) : « je n'ai
+#: pas d'outil pour créer une tâche », « tu pourras la saisir directement ».
+_DEMENTI = re.compile(
+    r"\b(?:pas|aucun|aucune)\s+(?:d['’]\s*|de\s+)?(?:outil|fonction|moyen|possibilit[ée])"
+    r"|ne\s+(?:peux|sais|pourrai)\s+pas\s+(?:la\s+|le\s+|les\s+)?(?:cr[ée]er|enregistrer|ajouter|planifier)"
+    r"|ne\s+dispose\s+pas|peux\s+seulement\s+les\s+lire|ne\s+peux\s+que\s+les\s+lire"
+    r"|(?:la|le)\s+saisir\s+(?:toi-m[êe]me|directement|manuellement)|saisis-(?:la|le)",
+    re.IGNORECASE,
+)
+_NOMS_DES_CARTES = {
+    "create_task": r"t[âa]che", "create_calendar_event": r"rendez-vous|[ée]v[ée]nement|agenda",
+    "create_contact": r"contact", "create_project": r"projet", "create_invoice": r"devis|facture",
+}
+
+
+def sans_dementi_des_cartes(texte: str, noms: list[str]) -> str:
+    """Retire les phrases qui nient l'outil d'une carte qui attend encore (N-02).
+
+    La carte est à l'écran ; la phrase du moteur dit qu'elle attend. Une
+    phrase sur un autre sujet, ou sans carte qui attend, reste telle quelle.
+    """
+    motifs = [m for n in noms if (m := _NOMS_DES_CARTES.get(_base_tool_name(n)))]
+    if not motifs or not texte:
+        return texte
+    sujet = re.compile("|".join(motifs), re.IGNORECASE)
+    paragraphes = []
+    for paragraphe in texte.split("\n"):
+        phrases = re.split(r"(?<=[.!?…])\s+", paragraphe)
+        gardees = [ph for ph in phrases
+                   if not (_DEMENTI.search(ph) and (sujet.search(ph) or re.search(r"\bsaisi", ph, re.I)))]
+        if paragraphe.strip() and not gardees:
+            continue
+        paragraphes.append(" ".join(gardees))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(paragraphes)).strip()
+
+
+#: Résultat rendu au modèle, à la reprise, pour son appel resté en carte (N-02).
+RESULTAT_CARTE_QUI_ATTEND = (
+    f"Carte affichée à l'utilisateur, {_ATTENTE_CONFIRMATION} : {{action}} sera enregistrée quand il "
+    "l'aura confirmée. Elle ne fait pas partie de la tâche autorisée. Ne la rappelle pas, ne la remplace "
+    "par aucun autre outil et ne dis pas que l'outil manque : dis seulement qu'elle attend sa carte.")
 
 
 async def _jouer_la_reprise(
@@ -7388,6 +7449,15 @@ async def _repondre_apres_recherches(
         resultats = [ToolResult(tool_call_id=appel.id, is_error=erreur, result=(
             resultat if len(resultat) <= _BORNE_D_UNE_ETAPE else resultat[:_BORNE_D_UNE_ETAPE] + " [...tronqué]"))
             for appel, (_, _, resultat, erreur) in zip(appels, accord.etapes, strict=True)]
+        # N-02 : le modèle retrouve son propre appel resté en carte, avec le
+        # résultat « en attente » qu'il avait au tour d'origine.
+        for i, carte_qui_attend in enumerate(c for c in cartes_du_fil(conversation_id)
+                                             if c["confirmation_id"] in qui_attendent):
+            nom = carte_qui_attend["tool_name"]
+            publics = {k: v for k, v in (carte_qui_attend.get("arguments") or {}).items() if not k.startswith("_")}
+            appels.insert(i, ToolCall(id=f"attn{i:05d}", name=nom, arguments=publics))
+            resultats.insert(i, ToolResult(tool_call_id=f"attn{i:05d}", is_error=False, result=(
+                RESULTAT_CARTE_QUI_ATTEND.format(action=_libelles_des_cartes([nom])))))
     else:
         appels = [ToolCall(id=f"rech{i:05d}", name="web_search", arguments=_requete_publique(requete))
                   for i, (requete, _) in enumerate(lot)]
@@ -7462,7 +7532,9 @@ async def _repondre_apres_recherches(
         )
     else:
         texte = texte.strip()
-    if qui_attendent and set(qui_attendent) & {c["confirmation_id"] for c in cartes_du_fil(conversation_id)}:
+    if qui_attendent and (encore := set(qui_attendent) & {c["confirmation_id"] for c in cartes_du_fil(conversation_id)}):
+        # N-02 : le moteur, pas le modèle, garantit que la carte n'est pas niée.
+        texte = sans_dementi_des_cartes(texte, [qui_attendent[i] for i in encore])
         annonce = _ANNONCES_OUTIL_NON_PROPOSE[MOTIF_CARTE_EN_ATTENTE]
         if annonce not in texte:
             texte = (texte + "\n\n" if texte else "") + annonce
