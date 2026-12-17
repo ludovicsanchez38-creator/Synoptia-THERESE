@@ -3,6 +3,7 @@ import { ToolConfirmationCard } from '../chat/ToolConfirmationCard';
 import {
   ANCRE_CALQUE_CONFIRMATION_PX,
   hauteurMaxDeLaPile,
+  PILE_MAX_PX,
   reprendreLesCartesDuFil,
   useConfirmationsDeLaConversation,
   useToolConfirmationStore,
@@ -96,12 +97,17 @@ export function CommonToolConfirmationLayer() {
       setBasDuCalque(Math.max(0, window.innerHeight - zone.top + 8));
       setColonne(zone.width > 0 ? { gauche: zone.left, largeur: zone.width } : null);
       const fil = document.querySelector<HTMLElement>('[data-testid="chat-message-list"]')?.getBoundingClientRect();
+      const basDeLaPile = zone.top - 8;
       if (fil && fil.height > 0) {
-        const basDeLaPile = zone.top - 8;
         setHauteurMax(hauteurMaxDeLaPile(basDeLaPile - fil.top));
         setAncreCalque(Math.max(0, Math.round(fil.bottom - basDeLaPile)));
       } else {
-        setHauteurMax(null);
+        // 0.92 (N-05, 800 x 600) : un bandeau d'accord écrasait le fil à
+        // 0 px ; bornée sur la fenêtre seule, la pile montait au-dessus du
+        // bord haut et son premier bouton Confirmer devenait inatteignable.
+        // Elle ne dépasse plus la place qui reste au-dessus du composeur.
+        const place = Math.max(0, Math.floor(basDeLaPile - 8));
+        setHauteurMax(place < Math.min(PILE_MAX_PX, window.innerHeight - 256) ? place : null);
         setAncreCalque(ANCRE_CALQUE_CONFIRMATION_PX);
       }
     };
