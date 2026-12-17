@@ -5890,6 +5890,23 @@ def _recherche_partielle_sans_documents(nom: str, resultat: str) -> bool:
     return valeur.get("found") is False and valeur.get("documents") == []
 
 
+def _etape_qui_a_rapporte(nom: str, resultat: Any, erreur: bool) -> bool:
+    """0.92.1 (D-15) : une étape déjà faite, rendue à une reprise, a rapporté des données.
+
+    Trente téléchargements réussis, la carte « 25 étapes de plus », puis une
+    recherche de fichiers vide : la reprise ne les comptait pas, et la phrase
+    « aucun fichier » fermait la tâche sans classeur. Un refus rendu en JSON
+    (`success` faux, `error`) n'a rien rapporté.
+    """
+    if not isinstance(resultat, str) or not _resultat_exploitable(nom, resultat, erreur):
+        return False
+    try:
+        valeur = json.loads(resultat)
+    except (ValueError, TypeError):
+        return True
+    return not (isinstance(valeur, dict) and (valeur.get("success") is False or valeur.get("error")))
+
+
 def _resultat_exploitable(nom: str, resultat: str, erreur: bool) -> bool:
     if erreur:
         return False
@@ -5968,6 +5985,7 @@ async def _executer_outils_et_continuer(
     apres_recherche_confirmee: bool = False,
     compte: CompteDesOutils | None = None,
     accord: AccordDeTache | None = None,
+    resultats_deja_obtenus: bool = False,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
@@ -5993,6 +6011,10 @@ async def _executer_outils_et_continuer(
     faible enchaîne des outils sans jamais produire de texte : l'appelant peut
     alors remonter le résultat réel (ex. les emails lus) plutôt qu'une réponse
     vide.
+
+    resultats_deja_obtenus : une reprise de tâche rend au modèle des étapes
+    déjà faites (prior_turns) qui ont rapporté des données ; elles comptent
+    comme les résultats exploitables de cette réponse (D-15).
     """
     if remaining_iterations <= 0:
         logger.warning("Max tool iterations reached, stopping")
@@ -6904,7 +6926,7 @@ async def _executer_outils_et_continuer(
 
     # BUG-124 : mémoriser les résultats d'outils pour l'appelant, comme filet si
     # le modèle enchaîne des outils sans jamais produire de texte final.
-    resultat_precedent_exploitable = any(_resultat_exploitable(*r) for r in tool_outcomes)
+    resultat_precedent_exploitable = resultats_deja_obtenus or any(_resultat_exploitable(*r) for r in tool_outcomes)
     recherche_vide_deja_vue = any(
         _message_recherche_vide(nom, resultat) for nom, resultat, erreur in tool_outcomes if not erreur
     )
@@ -7226,6 +7248,7 @@ async def _executer_outils_et_continuer(
                     apres_recherche_confirmee=apres_recherche_confirmee,
                     compte=compte,
                     accord=accord,
+                    resultats_deja_obtenus=resultats_deja_obtenus,
                     # Le tour qui vient de se jouer rejoint l'historique :
                     # le prochain continue_with_tool_results rejouera TOUS
                     # les tours dans l'ordre avant le nouveau.
@@ -7569,6 +7592,10 @@ async def _jouer_la_reprise(
         contexte=accord.contexte if accord is not None else ContexteExecution(),
         assistant_content_brut=brut, apres_recherche_confirmee=True,
         compte=accord.compte if accord is not None else None, accord=accord, echec_suite=echec,
+        resultats_deja_obtenus=any(
+            _etape_qui_a_rapporte(appel.name, resultat.result, resultat.is_error)
+            for appel, resultat in zip(appels, resultats, strict=False)
+        ),
     ):
         try:
             evenement = json.loads(bloc.removeprefix("data: "))
