@@ -5606,6 +5606,40 @@ def _prevenir_creation_sans_source(tool_calls: list[ToolCall], tool_results: lis
             tr.result += _CREATION_SANS_SOURCE
 
 
+#: 0.92, seconde vague (N-01) : ce que lit le modèle relancé quand une
+#: recherche revient vide alors que la personne a joint un document.
+_RECHERCHE_VIDE_AVEC_DOCUMENT = (
+    "\nRien d'enregistré dans l'application ne correspond : c'est attendu pour un document que "
+    "l'utilisateur vient de joindre. Le document joint est plus haut dans la conversation : réponds à sa "
+    "demande à partir de ce document, sans dire que rien n'a été trouvé.\n"
+)
+
+
+def _document_joint_dans_le_fil(context: Any) -> bool:
+    """Un message de la personne porte un document avéré (pièce jointe, document lu).
+
+    Une origine seulement incertaine (ancien message, ancienne fiche) ne
+    compte pas : elle n'apporte pas de source à relire.
+    """
+    if getattr(context, "documents_averes", None) is False:
+        return False
+    return any(getattr(m, "role", None) == "user" and getattr(m, "contient_documents", None) is True
+               for m in getattr(context, "messages", None) or [])
+
+
+def _prevenir_recherche_vide_avec_document(
+    tool_calls: list[ToolCall], tool_results: list[ToolResult],
+) -> set[str]:
+    noms = {tc.id: tc.name for tc in tool_calls}
+    vides: set[str] = set()
+    for tr in tool_results:
+        nom = noms.get(tr.tool_call_id, "")
+        if not tr.is_error and isinstance(tr.result, str) and _message_recherche_vide(nom, tr.result) is not None:
+            tr.result += _RECHERCHE_VIDE_AVEC_DOCUMENT
+            vides.add(nom)
+    return vides
+
+
 #: 0.90.2 (lot retrouve, Nadia) : au plus autant de documents créés cités.
 _DOCUMENTS_CREES_CITES = 5
 
@@ -6791,7 +6825,15 @@ async def _executer_outils_et_continuer(
     sans_resultat = (recherches_vides or limites) and not (
         resultat_precedent_exploitable or any(_resultat_exploitable(*r) for r in exec_records)
     )
-    if sans_resultat and recherches_vides and not recherche_vide_deja_vue and _demande_de_creation(context):
+    if sans_resultat and recherches_vides and not recherche_vide_deja_vue and _document_joint_dans_le_fil(context):
+        # 0.92, seconde vague (N-01) : « relis ce devis » cherchait d'abord le
+        # devis dans la facturation, et la recherche vide remplaçait la
+        # relecture. La pièce jointe est une source : le modèle est relancé une
+        # fois, prévenu, sans la recherche qui vient de revenir vide.
+        vides = _prevenir_recherche_vide_avec_document(tool_calls, tool_results)
+        tools = [o for o in tools if _nom_d_outil(o) not in vides]
+        sans_resultat = False
+    elif sans_resultat and recherches_vides and not recherche_vide_deja_vue and _demande_de_creation(context):
         # 0.90.2 (lot premiere, Camille) : « crée un classeur de mes notes de
         # frais » cherchait par précaution et s'arrêtait sur « aucun fichier ».
         # Le modèle est relancé une fois, prévenu qu'il crée sans source.
