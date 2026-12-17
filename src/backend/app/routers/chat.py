@@ -5375,6 +5375,72 @@ _ANNONCE_DE_TACHE = re.compile(
 )
 
 
+# 0.92, troisième vague de personas : « rappelle-moi de le relancer dans une
+# semaine » est une demande de tâche, même sans le mot « tâche ».
+_DEMANDE_DE_RAPPEL = re.compile(
+    r"\brappelle[- ]moi\b|\bfais[- ]moi penser\b|\bpense à (?:le |la |les |l')?relancer\b"
+    r"|\bun rappel\b|\bt[âa]che\b",
+    re.IGNORECASE,
+)
+_CONSIGNE_TACHE_LIEE = (
+    " Aucune tâche n’a été préparée : la demande de rappel de l’utilisateur n’a pas encore de carte. "
+    "Appelle maintenant create_task avec lier_au_contact_en_attente=true, sans contact_id, "
+    "avec le titre et l’échéance demandés. N’appelle aucun autre outil."
+)
+_PHRASE_TACHE_APRES_CONTACT = "La tâche de rappel te sera proposée après ton accord sur le contact."
+_PHRASE_TACHE_NON_PREPAREE = (
+    "Je n'ai pas pu préparer la tâche de rappel demandée. Confirme le contact, puis redemande-la moi."
+)
+
+
+def _demande_de_rappel(context: ContextWindow) -> bool:
+    """Vrai si le dernier message de la personne demande une tâche ou un rappel."""
+    demande = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+    return isinstance(demande, str) and bool(_DEMANDE_DE_RAPPEL.search(demande.replace("’", "'")))
+
+
+async def _reprendre_tache_liee(
+    llm: LLMService, context: ContextWindow, contenu: str, appels: list[ToolCall], resultats: list[ToolResult],
+    outils: list[dict[str, Any]], brut: Any, usage: dict[str, Any] | None, prior_turns: list[ToolTurn] | None,
+) -> ToolCall | None:
+    """Redemander une seule fois la tâche liée au contact en attente, avec ce seul outil.
+
+    Le moteur garantit ainsi qu'une relance demandée a sa carte ou une phrase
+    vraie : il ne se fie pas à la réponse du modèle qui l'annonce en texte."""
+    outils_tache = [o for o in outils if _nom_d_outil(o) == "create_task"]
+    appel_contact = next((a for a in appels if a.name == "create_contact"), None)
+    if not outils_tache or appel_contact is None:
+        return None
+    reprise = [
+        ToolResult(tool_call_id=r.tool_call_id, is_error=r.is_error,
+                   result=r.result + _CONSIGNE_TACHE_LIEE if r.tool_call_id == appel_contact.id else r.result)
+        for r in resultats
+    ]
+    jetons = _jetons_de_continuation(context, contenu, appels, reprise, prior_turns)
+    if not _controle_du_prompt(llm, context, jetons)["allowed"]:
+        return None
+    propositions: list[ToolCall] = []
+    async for evenement in llm.continue_with_tool_results(
+        context, contenu, appels, reprise, outils_tache, prior_turns=prior_turns, assistant_content_brut=brut,
+    ):
+        if evenement.type == "tool_call" and evenement.tool_call:
+            propositions.append(evenement.tool_call)
+        elif evenement.type == "error":
+            return None
+        elif evenement.type == "done":
+            if usage is not None:
+                _noter_usage_d_appel(usage, evenement)
+            for appel in propositions:
+                # Cette relance ne porte que sur le contact en attente.
+                if appel.name == "create_task" and appel.arguments.get("contact_id") is None:
+                    appel.arguments.setdefault("lier_au_contact_en_attente", True)
+            taches = [a for a in propositions if a.name == "create_task"
+                      and not getattr(a, "arguments_invalides", False)
+                      and arguments_tache_apres_contact(a.arguments) is not None]
+            return taches[0] if len(taches) == 1 else None
+    return None
+
+
 def _outils_pour_relancer_l_annonce(
     outils: list[dict[str, Any]], cartes: list[dict[str, Any]], texte: str, demande: str,
 ) -> list[dict[str, Any]]:
@@ -5946,8 +6012,11 @@ async def _executer_outils_et_continuer(
         {"create_contact", "create_task"} <= noms_offerts
         and tool_names.count("create_contact") == 1
         and origine_contexte(context) == "sans_document"
-        and ("create_task" in tool_names or "taches" in domaines_demandes(context.messages[-1:]))
+        and ("create_task" in tool_names or "taches" in domaines_demandes(context.messages[-1:])
+             or _demande_de_rappel(context))
     )
+    # 0.92, troisième vague : une relance demandée a sa carte ou une phrase vraie.
+    phrases_tache: list[str] = []
     contact_differe: dict[str, Any] | None = None
     appels_tache_liee: list[ToolCall] = []
     lot_recherches: list[dict[str, Any]] = []
@@ -6084,6 +6153,7 @@ async def _executer_outils_et_continuer(
 
         if tc.name == "create_task" and tc.arguments.get("lier_au_contact_en_attente") is True:
             valide = peut_preparer_tache and arguments_tache_apres_contact(tc.arguments) is not None
+            logger.info("Tâche liée au contact au même tour : %s", "mise de côté" if valide else "refusée")
             if valide:
                 appels_tache_liee.append(tc)
             tool_results.append(ToolResult(
@@ -6981,6 +7051,26 @@ async def _executer_outils_et_continuer(
                 if not appels_tache_liee and event.stop_reason in ("tool_calls", "tool_use"):
                     appels_tache_liee = [a for a in new_tool_calls if a.name == "create_task"
                                          and a.arguments.get("lier_au_contact_en_attente") is True]
+                    if appels_tache_liee:
+                        logger.info("Tâche liée au contact reprise de la suite du modèle")
+                if (not appels_tache_liee and _demande_de_rappel(context)
+                        and origine_contexte(context) == "sans_document"):
+                    # 0.92, troisième vague (Mistral, une fois sur deux) : la
+                    # tâche annoncée en texte, jamais appelée. Une seule
+                    # relance, avec le seul outil de tâche ; sinon la phrase vraie.
+                    relance_tache = await _reprendre_tache_liee(
+                        llm_service, context, assistant_content, tool_calls, tool_results, tools,
+                        assistant_content_brut, usage_totals, prior_turns,
+                    )
+                    if annulation_observee():
+                        return
+                    logger.info("Tâche liée au contact redemandée une fois au modèle : %s",
+                                "obtenue" if relance_tache is not None else "absente")
+                    if relance_tache is not None:
+                        appels_tache_liee = [relance_tache]
+                        phrases_tache.append(_PHRASE_TACHE_APRES_CONTACT)
+                    else:
+                        phrases_tache.append(_PHRASE_TACHE_NON_PREPAREE)
                 tache = None
                 if len(appels_tache_liee) == 1 and origine_contexte(context) == "sans_document":
                     tache = arguments_tache_apres_contact(appels_tache_liee[0].arguments)
@@ -7149,6 +7239,14 @@ async def _executer_outils_et_continuer(
 
     if contact_differe is not None and not annulation_observee():
         yield evenement_confirmation("create_contact", contact_differe)
+
+    for phrase in phrases_tache:
+        if annulation_observee():
+            break
+        # Texte du moteur : il reste dans le message, jamais dans une génération.
+        yield "data: " + json.dumps(StreamChunk(
+            type="text", content="\n\n" + phrase, conversation_id=conversation_id,
+        ).model_dump() | {"annonce_moteur": True}, ensure_ascii=False) + "\n\n"
 
     for motif in annonces_non_proposes:
         if annulation_observee():
