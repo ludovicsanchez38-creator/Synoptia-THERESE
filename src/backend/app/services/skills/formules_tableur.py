@@ -1241,6 +1241,60 @@ def plage_decalee(feuille: Any, formule: str) -> str | None:
     )
 
 
+#: 0.92 (rejeu de D-04) : formules qui filtrent ou cherchent dans une série.
+_A_CRITERES = re.compile(
+    r"\b(?:_xlfn\.)?(?:SUMIFS?|AVERAGEIFS?|COUNTIFS?|MAXIFS|MINIFS|LOOKUP|MATCH|XMATCH|XLOOKUP|INDEX)\s*\(",
+    re.IGNORECASE,
+)
+_PLAGE_D_UNE_COLONNE = re.compile(
+    r"(?:(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))!)?\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)(?![\w(])",
+)
+
+
+def _saisi_en_serie(valeur: Any) -> bool:
+    return _nombre_saisi(valeur) or isinstance(valeur, (date, datetime))
+
+
+def plage_tronquee(classeur: Any, feuille: Any, formule: str) -> str | None:
+    """Une plage qui part du haut d'une série et laisse sa seule dernière ligne.
+
+    Kimi (rejeu de D-04) : un résumé mensuel en AVERAGEIFS, MAXIFS et LOOKUP
+    sur Cours!$B$4:$B$66, quand la série va jusqu'à la ligne 67. Aucune
+    valeur d'erreur, mais le dernier mois est faux. Une plage qui s'arrête au
+    milieu de la série (un mois voulu) n'est pas visée.
+    """
+    if not _A_CRITERES.search(formule):
+        return None
+    for cite, nu, col1, debut, col2, fin in _PLAGE_D_UNE_COLONNE.findall(_code(formule)):
+        if col1.upper() != col2.upper():
+            continue
+        nom = cite.replace("''", "'") if cite else nu
+        if nom and nom not in classeur.sheetnames:
+            continue
+        cible = classeur[nom] if nom else feuille
+        colonne = column_index_from_string(col1.upper())
+        haut, bas = sorted((int(debut), int(fin)))
+        if bas - haut < 2 or bas + 1 > cible.max_row:
+            continue
+
+        def valeur(ligne: int, cible: Any = cible, colonne: int = colonne) -> Any:
+            return cible.cell(row=ligne, column=colonne).value if ligne >= 1 else None
+
+        if (
+            _saisi_en_serie(valeur(haut)) and not _saisi_en_serie(valeur(haut - 1))
+            and _saisi_en_serie(valeur(bas)) and _saisi_en_serie(valeur(bas + 1))
+            and not _saisi_en_serie(valeur(bas + 2))
+        ):
+            lettre = col1.upper()
+            ou = f"'{nom}'!" if nom else ""
+            return (
+                f"laisse {ou}{lettre}{bas + 1}, la dernière ligne de la série qu'elle lit "
+                f"({ou}{lettre}{haut}:{lettre}{bas}) : le calcul ignore cette ligne. "
+                f"Étends chaque plage de la formule jusqu'à la ligne {bas + 1}."
+            )
+    return None
+
+
 def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
     """Erreurs du classeur, en français, une par formule fautive.
 
@@ -1288,6 +1342,9 @@ def verifier_classeur(chemin: Path | str, *, limite: int = 2000) -> list[str]:
                     continue
                 if decalage := plage_decalee(feuille, valeur):
                     erreurs.append(f"{adresse} {valeur} {decalage}")
+                    continue
+                if tronquee := plage_tronquee(classeur, feuille, valeur):
+                    erreurs.append(f"{adresse} {valeur} {tronquee}")
                     continue
                 try:
                     evaluateur.cellule(feuille, cellule.row, cellule.column)
