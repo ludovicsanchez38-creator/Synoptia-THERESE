@@ -142,11 +142,14 @@ async def test_plafond_avant_toute_requete(client, preparer, traceur, champ, mot
 
 @pytest.mark.parametrize("conseillers", [["analyst"], ["analyst", "strategist", "devil", "visionary"]])
 async def test_avis_cher_ni_synthese_ni_nouvelle_vague_ni_partiel(client, preparer, traceur, conseillers):
+    # Le plafond se règle sous le prix d'un seul avis cher, quel que soit le
+    # modèle de la place Mistral : avec Mistral 5 Flash, cet avis coûte environ
+    # 0,03 USD, et un plafond à 0,05 laissait partir une seconde requête.
     double = await preparer(CHER, CHER, AVIS, AVIS, SYNTHESE)
-    traceur.set_limits(TokenLimits(daily_budget_usd=0.05))
+    traceur.set_limits(TokenLimits(daily_budget_usd=0.02))
     fil = await _lancer(client, advisors=conseillers)
     assert 1 <= len(double.appels) <= min(2, len(conseillers))
-    assert traceur.get_daily_usage()["cost_eur"] >= 0.05
+    assert traceur.get_daily_usage()["cost_eur"] >= 0.02
     assert fil[-1]["type"] == "error" and "Plafond du jour atteint" in fil[-1]["content"]
     assert (await client.get("/api/board/decisions")).json() == []
 
