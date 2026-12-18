@@ -146,8 +146,16 @@ def _sortie_recommandee_synthetic(contexte: int) -> int:
 # La fiche ne parle pas de température ; l'API réelle refuse 0.7 sur les
 # quatre identifiants (17/12/2026) : « temperature is controlled by
 # reasoning_effort for this model; omit it or use 1.0. » On l'omet.
+# Ces modèles raisonnent sans qu'on le demande, et leur plafond de sortie
+# couvre la réflexion et le texte. Essai réel du 18/12/2026 (tâche en
+# plusieurs étapes, 59 réponses) : à 4 096 jetons, 12 finissaient en
+# « length », dont 8 avec 4 095 jetons de réflexion et aucun texte. Le
+# plafond par défaut suit celui des autres modèles qui raisonnent d'office.
 _MISTRAL_5 = FicheModele(
-    context_window=1_000_000, limite_sortie_fournisseur=256_000, temperature_refusee=True,
+    max_tokens_recommande=65_536,
+    context_window=1_000_000,
+    limite_sortie_fournisseur=256_000,
+    temperature_refusee=True,
 )
 
 _FICHE_INKLING_SYNTHETIC = FicheModele(

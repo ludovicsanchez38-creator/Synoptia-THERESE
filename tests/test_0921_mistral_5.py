@@ -22,6 +22,7 @@ from app.services.modeles_catalogue import (
     frontier,
     libelle_modele,
     limite_sortie_fournisseur,
+    max_tokens_recommande,
     modeles_ordonnes,
     resoudre_effort,
     temperature_refusee,
@@ -52,6 +53,24 @@ def test_fiche_publiee_contexte_sortie_sans_effort(modele):
     # La page Reasoning ne cite pas ces identifiants : rien n'est envoyé.
     for effort in ("low", "medium", "high", "max"):
         assert resoudre_effort(modele, effort, "mistral") is None
+
+
+@pytest.mark.parametrize("modele", MISTRAL_5)
+def test_le_plafond_de_sortie_couvre_la_reflexion(modele):
+    """Mistral 5 raisonne sans qu'on le demande et son plafond de sortie
+    couvre la réflexion et le texte. Essai réel du 18/12/2026 sur une tâche
+    en plusieurs étapes : à 4 096 jetons, 12 réponses sur 59 finissaient en
+    « length », dont 8 avec 4 095 jetons de réflexion et pas un caractère de
+    texte. Le plafond par défaut suit donc la recommandation du catalogue."""
+    assert max_tokens_recommande(modele) == 65_536
+    assert LLMConfig(LLMProvider.MISTRAL, modele).max_tokens == 65_536
+    # Un plafond explicite, autre que le défaut du produit, l'emporte.
+    assert LLMConfig(LLMProvider.MISTRAL, modele, max_tokens=2_000).max_tokens == 2_000
+
+
+@pytest.mark.parametrize("modele", ["mistral-large-4-0", "mistral-large-4", "mistral-medium-3-5"])
+def test_les_autres_modeles_mistral_gardent_le_plafond_du_produit(modele):
+    assert max_tokens_recommande(modele) is None
     assert LLMConfig(LLMProvider.MISTRAL, modele).max_tokens == LIMITE_SORTIE_PRODUIT
 
 
@@ -113,7 +132,7 @@ def test_la_temperature_n_est_pas_envoyee_a_mistral_5(modele):
     corps = _corps(modele)
     assert "temperature" not in corps
     assert "reasoning_effort" not in corps
-    assert corps["max_tokens"] == LIMITE_SORTIE_PRODUIT
+    assert corps["max_tokens"] == 65_536  # le plafond recommandé part bien dans le corps
 
 
 @pytest.mark.parametrize("modele", ["mistral-large-4-0", "mistral-medium-3-5", "mistral-small-2603"])
