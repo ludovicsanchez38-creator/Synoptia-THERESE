@@ -23,7 +23,7 @@
 
 ## Fonctionnalités
 
-- **Chat multi-LLM** - Claude, GPT, Gemini, Mistral, Grok, Infomaniak AI, Ollama (local)
+- **Chat multi-LLM** - Claude, GPT ou ton abonnement ChatGPT, Gemini, Mistral, Grok, DeepSeek, Qwen, Kimi, GLM, MiniMax, Perplexity, Infomaniak AI, OpenRouter, Synthetic, Ollama (local)
 - **Mémoire persistante** - Contacts, projets, fichiers : tout reste sur ta machine
 - **Email et Calendrier** - IMAP/Gmail, CalDAV/Google Calendar intégrés
 - **CRM et Facturation** - Local ou sync Google Sheets, PDF conforme, devises EUR/CHF/USD/GBP
@@ -50,7 +50,7 @@ THÉRÈSE embarque deux agents IA open source qui travaillent ensemble :
 
 ## Télécharger (bêta)
 
-> THÉRÈSE est en **bêta** avec 21 testeurs.
+> THÉRÈSE est en **bêta**, avec une communauté de 40 membres sur Discord.
 
 Les installeurs sont disponibles dans les [GitHub Releases](https://github.com/ludovicsanchez38-creator/Synoptia-THERESE/releases).
 
@@ -115,7 +115,7 @@ Installation depuis les sources : [docs/GETTING_STARTED.md](docs/GETTING_STARTED
 | Frontend | React 19, TypeScript 5, TailwindCSS 4, Zustand 5 |
 | Backend | Python 3.11+, FastAPI, SQLModel, SQLite |
 | Mémoire | Qdrant (vecteurs), sentence-transformers (embeddings) |
-| LLM | Anthropic, OpenAI, Google, Mistral, Grok, Infomaniak, DeepSeek, Ollama |
+| LLM | Anthropic, OpenAI (clé API ou abonnement ChatGPT), Google, Mistral, Grok, DeepSeek, Qwen, Kimi, GLM, MiniMax, Perplexity, Infomaniak, OpenRouter, Synthetic, Ollama |
 | Recherche web | Brave Search, SearXNG, DuckDuckGo |
 
 ## Structure du projet
@@ -145,7 +145,7 @@ Synoptia-THERESE/
 | [Contribuer](docs/CONTRIBUTING.md) | Guide de contribution |
 | [API](docs/API.md) | Documentation de l'API backend |
 | [Architecture](docs/architecture.md) | Architecture technique détaillée |
-| [Changelog](docs/CHANGELOG.md) | Historique des versions |
+| [Notes de version](docs/releases/) | Le détail de chaque version publiée |
 
 ## Sécurité
 
@@ -156,6 +156,8 @@ Voir [SECURITY.md](SECURITY.md) pour la politique de sécurité et le signalemen
 [AGPL-3.0](LICENSE) - Copyright (C) 2026 Synoptïa - Ludovic Sanchez <ludo@synoptia.fr>
 
 THÉRÈSE est un logiciel libre. Tu peux l'utiliser, le modifier et le redistribuer sous les termes de la licence AGPL-3.0. Si tu modifies THÉRÈSE et que des utilisateurs y accèdent (y compris via un réseau), tu dois publier ton code source modifié.
+
+THÉRÈSE restera gratuite et libre pour tout le monde, des indépendants aux grandes entreprises, sans version payante.
 
 ## Contribuer
 
