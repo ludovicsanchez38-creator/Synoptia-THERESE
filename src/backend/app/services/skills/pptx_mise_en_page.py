@@ -265,7 +265,8 @@ def _chiffres(toile: Toile, c: Composition, haut: float) -> None:
     # Une seule taille de chiffre pour toutes les cartes de la diapositive.
     ecart = 0.35
     plus_etroite = (LARGEUR - ecart * (max(len(r) for r in rangs) - 1)) / max(len(r) for r in rangs) - 0.6
-    taille = min(taille_qui_tient(v, plus_etroite, hauteur * 0.42, (54, 48, 44, 40, 36, 32, 28, 24, 20, 16), 0.62)
+    # Un chiffre ne se coupe pas en deux lignes : « 826 €/mois ».
+    taille = min(next((t for t in (54, 48, 44, 40, 36, 32, 28, 24, 20) if len(v) * t * 0.6 <= plus_etroite * 72), 18)
                  for v, _ in c.elements)
     taille_libelle = min(taille_qui_tient(lb, plus_etroite, hauteur * 0.42, (20, 18, 16, 14, 12)) for _, lb in c.elements)
     if not c.notes:
@@ -446,6 +447,7 @@ def _etapes(toile: Toile, c: Composition, haut: float) -> None:
     chiffres = all(re.fullmatch(r"\d{1,2}", repere) for repere, _ in c.elements)
     colonne = 0.75 if chiffres else min(3.4, max(1.6, max(len(r) for r, _ in c.elements) * 20 * 0.6 / 72 + 0.25))
     pas = min(1.15, (BAS_UTILE - haut) / n)
+    haut += (BAS_UTILE - haut - pas * n) * 0.25
     corps = LARGEUR - colonne - 0.25
     taille = min(taille_qui_tient(sans_marques(t), corps, pas - 0.2, (24, 22, 20, 18, 16, 14, 12)) for _, t in c.elements)
     repere_pt = min(taille, *(taille_qui_tient(r, colonne - 0.1, pas - 0.2, (22, 20, 18, 16, 14, 12), 0.6) for r, _ in c.elements))
@@ -490,6 +492,7 @@ def _cartes(toile: Toile, colonnes: list[tuple[str, list[str]]], haut: float) ->
     taille = next((t for t in (20, 18, 16, 14, 13, 12) if all(hauteur_de(c, t) <= place for _, c in colonnes)), 12)
     h_corps = max(hauteur_de(corps, taille) for _, corps in colonnes)
     hauteur = min(BAS_UTILE - haut, max(2.3, 0.65 + h_chef + 0.15 + h_corps))
+    haut += (BAS_UTILE - haut - hauteur) * 0.3
     for i, (chef, corps) in enumerate(colonnes):
         x = GAUCHE + i * (largeur + ecart)
         toile.bloc(x, haut, largeur, hauteur, p.surface)

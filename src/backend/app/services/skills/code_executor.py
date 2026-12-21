@@ -787,6 +787,46 @@ def _validate_imports(code: str, format_type: str) -> tuple[bool, str]:
     return True, ""
 
 
+#: Palette d'un code lancé sans demande : celle du thème par défaut.
+PALETTE_DU_BAC = {
+    "fond": "0B1226", "surface": "141D3A", "texte": "E6EDF7", "doux": "A9B8D8", "filet": "2B3658",
+    "accent": "22D3EE", "accent2": "E11D8D", "titre": "E6EDF7", "police_titre": "Arial", "police_corps": "Arial",
+}
+
+
+def _aides_word() -> dict[str, Any]:
+    """Ce que python-docx ne sait faire que par ses attributs privés, refusés
+    au code généré : fond d'une cellule, en-tête répété, largeurs."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm
+
+    def fond_cellule(cellule: Any, hexa: str) -> None:
+        proprietes = cellule._tc.get_or_add_tcPr()
+        for ancien in proprietes.findall(qn("w:shd")):
+            proprietes.remove(ancien)
+        fond = OxmlElement("w:shd")
+        for cle, valeur in (("val", "clear"), ("color", "auto"), ("fill", str(hexa).lstrip("#")[:6])):
+            fond.set(qn(f"w:{cle}"), valeur)
+        alignement = proprietes.find(qn("w:vAlign"))
+        if alignement is None:
+            proprietes.append(fond)
+        else:
+            alignement.addprevious(fond)
+
+    def repeter_entete(table: Any) -> None:
+        table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+
+    def largeurs(table: Any, centimetres: Any) -> None:
+        table.autofit = False
+        for colonne, valeur in zip(table.columns, centimetres, strict=False):
+            colonne.width = Cm(float(valeur))
+            for cellule in colonne.cells:
+                cellule.width = Cm(float(valeur))
+
+    return {"fond_cellule": fond_cellule, "repeter_entete": repeter_entete, "largeurs": largeurs}
+
+
 def _build_namespace(
     output_path: str, title: str, format_type: str, nb_slides: int = 10
 ) -> dict[str, Any]:
@@ -813,6 +853,8 @@ def _build_namespace(
         "title": title,
         "nb_slides": nb_slides,
         "SYNOPTIA_COLORS": SYNOPTIA_COLORS.copy(),
+        # 0.93 : les couleurs et polices du document (demande, charte, défaut).
+        "PALETTE": dict(PALETTE_DU_BAC),
         # Modules communs
         "datetime": datetime,
         "json": json,
@@ -846,6 +888,18 @@ def _build_namespace(
             "isinstance": isinstance,
             "type": type,
             "hasattr": hasattr,
+            # 0.93 : fonctions pures que le code des modèles emploie souvent ;
+            # leur absence renvoyait au gabarit pour un `any()`.
+            "any": any,
+            "all": all,
+            "next": next,
+            "iter": iter,
+            "divmod": divmod,
+            "pow": pow,
+            "chr": chr,
+            "ord": ord,
+            "format": format,
+            "frozenset": frozenset,
             "None": None,
             "True": True,
             "False": False,
@@ -854,6 +908,9 @@ def _build_namespace(
             "KeyError": KeyError,
             "IndexError": IndexError,
             "Exception": Exception,
+            "AttributeError": AttributeError,
+            "ZeroDivisionError": ZeroDivisionError,
+            "StopIteration": StopIteration,
             "__import__": _restricted_import(format_type),
         },
     }
@@ -903,6 +960,7 @@ def _build_namespace(
                 "Inches": Inches,
                 "RGBColor": RGBColor,
                 "WD_ALIGN_PARAGRAPH": WD_ALIGN_PARAGRAPH,
+                **_aides_word(),
             }
         )
     elif format_type == "pptx":
@@ -1373,6 +1431,10 @@ class CodeGenSkill(BaseSkill):
             # mais syntaxiquement valide, donc pas réparé par repair_truncated_code)
             code = _ensure_save_call(code)
 
+            if "PALETTE" in code:
+                # 0.93 : les couleurs du document, posées en tête du code.
+                code = f"PALETTE = {self._palette_du_code(params)!r}\n{code}"
+
             try:
                 logger.info(
                     f"[{self.skill_id}] Code Python détecté, exécution sandboxée..."
@@ -1382,7 +1444,7 @@ class CodeGenSkill(BaseSkill):
                     output_path=str(output_path),
                     title=params.title,
                     format_type=self.output_format.value,
-                    nb_slides=params.metadata.get("nb_slides", 10),
+                    nb_slides=params.metadata.get("_nb_diapositives") or params.metadata.get("nb_slides", 10),
                 )
 
                 # Vérifier que le fichier a été créé et contient du contenu
@@ -1483,6 +1545,19 @@ class CodeGenSkill(BaseSkill):
             result.file_path, params, code=code_tente, constats=result.constats_graphiques
         )
         return result
+
+    def _palette_du_code(self, params: SkillParams) -> dict[str, str]:
+        """Les couleurs du document pour le code du modèle : celles du gabarit."""
+        from app.services.style_document import palette_des_diapositives, palette_des_pages
+
+        demande = params.metadata.get("_style_demande")
+        lire = palette_des_diapositives if self.output_format.value == "pptx" else palette_des_pages
+        palette = lire(demande if isinstance(demande, dict) else None)
+        return {
+            "fond": palette.fond, "surface": palette.surface, "texte": palette.texte, "doux": palette.doux,
+            "filet": palette.filet, "accent": palette.accent_texte, "accent2": palette.accent2, "titre": palette.titre,
+            "police_titre": palette.police_titre, "police_corps": palette.police_corps,
+        }
 
     def _avertissement(
         self, chemin: Path, params: SkillParams, *, code: str | None, constats: list[str]

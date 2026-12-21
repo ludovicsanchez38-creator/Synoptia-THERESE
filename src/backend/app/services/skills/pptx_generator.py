@@ -527,13 +527,15 @@ def _espace_avant(taille: int, serre: bool = False) -> int:
     return round(taille / 3) if serre else round(taille * 2 / 3)
 
 
-def _mise_en_page_du_titre(titre: str) -> tuple[int, float, float]:
+def _mise_en_page_du_titre(titre: str, maximum_commun: int = 36) -> tuple[int, float, float]:
     """(taille en points, hauteur de la boîte, haut du trait), en pouces.
 
     Un titre qui tient sur une ligne garde 36 pt et son trait à 1,4 pouce.
     """
     taille, lignes = _TAILLES_DU_TITRE[-1][0], _lignes(titre, _TAILLES_DU_TITRE[-1][0], 0.6)
     for candidate, maximum in _TAILLES_DU_TITRE:
+        if candidate > maximum_commun:
+            continue
         lignes = _lignes(titre, candidate, 0.6)
         taille = candidate
         if lignes <= maximum:
@@ -639,8 +641,15 @@ def _coupe_en_colonnes(points: list[str], taille: int, serre: bool) -> tuple[int
     )
 
 
+def _taille_commune_des_titres(titres: list[str]) -> int:
+    """Une seule taille de titre dans la présentation : celle du plus long,
+    sans descendre pour un titre hors norme."""
+    return 30 if any(_mise_en_page_du_titre(titre)[0] < 36 for titre in titres) else 36
+
+
 def _geometrie(slide_data: dict[str, Any], exact: bool = False) -> dict[str, Any]:
-    taille_titre, hauteur_titre, haut_trait = _mise_en_page_du_titre(slide_data["title"])
+    taille_titre, hauteur_titre, haut_trait = _mise_en_page_du_titre(
+        slide_data["title"], int(slide_data.get("taille_titre") or 36))
     haut_corps = haut_trait + _ECART_TRAIT_CORPS_IN
     hauteur_corps = _HAUTEUR_DIAPO_IN - _MARGE_BAS_IN - haut_corps
     # Seconde vague (Camille, 07/12) : neuf liens et une note tiennent à
@@ -865,6 +874,24 @@ def _ajuster_au_nombre(slides: list[dict[str, Any]], cible: int) -> list[dict[st
     return slides
 
 
+def _couverture_ecrite(blocs: list[str], slides: list[dict[str, Any]]) -> tuple[str, str | None] | None:
+    """Le premier bloc est la couverture quand il n'a qu'un titre et une à
+    trois lignes courtes, sans puce, avant d'autres blocs. Sous un titre
+    différent de celui du fichier, il sortait en diapositive 2, juste après
+    une couverture vide (Kimi et Qwen, banc du 22/12)."""
+    if len(blocs) < 3 or len(blocs) != len(slides):
+        return None
+    lignes = [ligne.strip() for ligne in blocs[0].split("\n") if ligne.strip()]
+    if not re.match(r"^#{1,2}\s+\S", lignes[0]) or _TITRE_DE_COUVERTURE_RE.match(slides[0]["title"]):
+        return None
+    suite = lignes[1:]
+    if not 1 <= len(suite) <= 3 or any(
+            re.match(r"^(?:[-*]\s|\d+[.)]\s|\||#{1,6}\s|>)", ligne) or len(ligne) > 90 or "://" in ligne or est_un_chiffre(ligne)
+            for ligne in suite):
+        return None
+    return slides[0]["title"], "\n".join(_sans_italique(ligne) for ligne in suite)
+
+
 def lire_le_plan(
     contenu: str, titre_demande: str | None, nombre: int | None = None
 ) -> tuple[str, str | None, list[dict[str, Any]]]:
@@ -880,6 +907,8 @@ def lire_le_plan(
     if len(slides) > 2 and not slides[0]["points"] and _TITRE_DE_COUVERTURE_RE.match(slides[1]["title"]):
         # « # Carte de fidélité » puis « ## Diapositive 1 — Page de titre ».
         slides = [{**slides[1], "title": slides[0]["title"]}, *slides[2:]]
+    if couverture := _couverture_ecrite(blocs, slides):
+        return couverture[0], couverture[1], slides[1:]
     titre, sous_titre, corps = _separer_titre(slides, titre_demande)
     if nombre and len(slides) == nombre == len(corps):
         # Le modèle a écrit le compte exact : sa première diapositive est la
@@ -1127,9 +1156,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         self._add_title_slide(prs, titre, sous_titre, palette)
 
         # Slides de contenu
+        commune = _taille_commune_des_titres([s["title"] or titre for s in slides_content])
         for slide_data in slides_content:
-            if not slide_data["title"]:
-                slide_data = {**slide_data, "title": titre}
+            slide_data = {**slide_data, "title": slide_data["title"] or titre, "taille_titre": commune}
             for morceau in _tenir_dans_les_diapositives(slide_data, exact=nombre is not None):
                 self._add_content_slide(prs, morceau, palette, exact=nombre is not None)
 
@@ -1411,6 +1440,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         titre.text_frame.margin_left = titre.text_frame.margin_right = 0
         titre.left, titre.top = Inches(0.75), Inches(_HAUT_DU_TITRE_IN)
         titre.width, titre.height = Inches(11.833), Inches(geometrie["hauteur_titre"])
+        # Le titre se pose sur son trait, même s'il tient sur moins de lignes que prévu.
+        titre.text_frame.vertical_anchor = MSO_ANCHOR.BOTTOM
         paragraphe = titre.text_frame.paragraphs[0]
         ecrire_texte_formate(paragraphe, slide_data["title"], lien=palette.accent_texte)
         paragraphe.font.name = palette.police_titre

@@ -40,7 +40,7 @@ _VALEUR_EGALE_RE = re.compile(rf"^(?P<v>{_VALEUR})\s*[:=\u2013\u2014]\s*(?P<l>\D
 #: « 140 clients par jour » : le chiffre est 140, le reste le dit.
 _UNITE_COURTE = r"(?:k€|M€|€|euros?|%|millions?|milliards?|ans?|mois|jours?|semaines?|heures?|minutes?|min|pts?|m²|m2|m³|m3|kg|km|h)"
 _VALEUR_PUIS_LIBELLE_RE = re.compile(
-    rf"^(?P<v>{_NOMBRE}(?:\s?{_UNITE_COURTE}\b|\s?[€%])?{_SUFFIXE}?)\s*(?:[:\u2013\u2014-]\s*|\s)(?P<l>\D.{{2,}})$",
+    rf"^(?P<v>{_NOMBRE}(?:\s?{_UNITE_COURTE}\b|\s?[€%])?{_SUFFIXE}?)\s*(?:[:,\u2013\u2014-]\s*|\s)(?P<l>[^\d\s€%,;:].{{2,}})$",
     re.IGNORECASE,
 )
 _ANNEE_RE = re.compile(r"^(?:19|20)\d\d$")
@@ -150,9 +150,11 @@ def chiffre_et_libelle(point: str) -> tuple[str, str] | None:
         if (len(chef) <= 16 and re.match(r"^[+\-−~≈]?\s?\d", chef) and not _DATE_RE.match(chef)
                 and not _ANNEE_RE.match(chef) and len(reste) <= 90):
             return chef, reste
+        if (trouve.group("s1") or trouve.group("s2")) and re.match(r"^\d", chef):
+            return None  # « **200 points atteints** : … » est un repère
     texte = sans_marques(point)
-    if est_un_chiffre(texte):
-        return None  # « 200 points » seul n'a pas de libellé
+    if est_un_chiffre(texte) or _DATE_RE.match(texte):
+        return None  # « 200 points » seul, « 2 février 2027 : lancement »
     trouve = _VALEUR_EGALE_RE.match(texte)
     if trouve and est_un_chiffre(trouve.group("v")) and len(trouve.group("l")) <= 90:
         return trouve.group("v").strip(), trouve.group("l").strip()
@@ -370,6 +372,11 @@ def composer(titre: str, points: list[str]) -> Composition:
     if not points or any(_LIEN_RE.search(p) for p in points):
         return liste
     points = _sans_redite(points)
+    if len(points) >= 2 and all(re.fullmatch(r"\*\*[^*\n]+\*\*[.:]?", p.strip()) for p in points) and not any(
+            isinstance(p, ChiffreEnTitre) for p in points):
+        # Tout en gras : une liste, pas des sous-titres sans rien dessous.
+        points = [p.strip().rstrip(".:").strip("*").strip() for p in points]
+        liste = Composition(notes=list(points))
     if graphique := _graphique_dans(points):
         return graphique
     points = [p for p in points if not _GRAPHIQUE_RE.match(p.strip())] or points
@@ -410,7 +417,7 @@ def composer(titre: str, points: list[str]) -> Composition:
             chiffres.append(lu)
         else:
             autres.append(str(element))
-    if len(chiffres) == 1 and autres and re.fullmatch(r"\d{1,2}", chiffres[0][0]) and not points[0].startswith("**"):
+    if len(chiffres) == 1 and autres and re.fullmatch(r"\d{1,2}", chiffres[0][0]):
         chiffres = []  # « 1 salariée à mi-temps » n'est pas un chiffre clé
     if (chiffres and dates < 2 and not numerotes and len(chiffres) <= 6 and len(autres) <= max(2, len(chiffres) + 1)
             and sum(len(p) for p in autres) <= 260):

@@ -142,6 +142,7 @@ def test_un_chiffre_ne_passe_jamais_sous_le_mauvais_libelle():
      [("60 000 €", "Emprunt"), ("7 ans", "Durée"), ("826 €", "Mensualité (soit 9 912 €/an)")]),
     (["**+11,7 %** par rapport à l'an dernier", "1 240 entrées atelier"],
      [("+11,7 %", "par rapport à l'an dernier"), ("1 240", "entrées atelier")]),
+    (["380 900 € en 2026", "+39 900 €, soit +11,7 % en un an"], [("380 900 €", "en 2026"), ("+39 900 €", "soit +11,7 % en un an")]),
     (["200 points = un soin offert", "500 points = 60 € de remise"],
      [("200 points", "un soin offert"), ("500 points", "60 € de remise")]),
 ])
@@ -160,6 +161,9 @@ def test_les_chiffres_cles_sont_reconnus(points, attendus):
     ("L'équipe", ["Camille Arnaud, fondatrice", "1 salariée à mi-temps"], "liste"),
     ("Objectifs", ["**Atteindre 400 000 €**, soit 5 % de plus", "**Zéro retour**."], "liste"),
     ("Sources", ["[Ademe](https://www.ademe.fr)", "[Insee](https://www.insee.fr)"], "liste"),
+    ("Lancement", ["2 février 2027 : la carte est active", "Chaque euro rapporte un point", "La cliente repart informée"], "liste"),
+    ("L'équipe", ["**1 salariée à mi-temps** : recrutée pour l'ouverture", "**Camille Arnaud** : porteuse du projet"], "cartes"),
+    ("Objectifs", ["**400 000 € de chiffre d'affaires**", "**Zéro retour atelier**", "**Une embauche**"], "chiffres"),
     ("Financement", ["7 ans · 4,2 % · 826 € par mois", "Un prêt classique"], "liste"),
 ])
 def test_chaque_contenu_a_sa_mise_en_page(titre, points, genre):
@@ -243,3 +247,22 @@ async def test_ce_qui_manque_au_fichier_est_dit(tmp_path):
     complet = await PptxSkill(output_dir=tmp_path).execute(
         SkillParams(title="Garage", content=f"# Garage\n\n---\n\n{TRIMESTRES}", metadata=demande_lue(["2 diapos"], "pptx")))
     assert complet.avertissement is None
+
+
+@pytest.mark.asyncio
+async def test_la_couverture_du_modele_n_est_pas_doublee(tmp_path):
+    contenu = (
+        "## Des vitres propres, une copropriété valorisée\nAtelier Arnaud, lavage de vitres\nPrésentation aux syndics\n\n---\n\n"
+        "## Nos prestations\n- Halls\n- Paliers\n\n---\n\n## Contact\n- [téléphone]\n- [courriel]")
+    prs = await _pptx(tmp_path, "Atelier Arnaud, présentation aux copropriétés", contenu)
+    assert _titres(prs) == ["Des vitres propres, une copropriété valorisée", "Nos prestations", "Contact"]
+    assert "Présentation aux syndics" in prs.slides[0].placeholders[1].text_frame.text
+
+
+@pytest.mark.asyncio
+async def test_une_seule_taille_de_titre_dans_la_presentation(tmp_path):
+    contenu = ("# T\n\n---\n\n## Court\n- a\n- b\n\n---\n\n"
+               "## Un titre nettement plus long que les autres, qui demande plus de place\n- c\n- d")
+    prs = await _pptx(tmp_path, "T", contenu)
+    tailles = {s.shapes.title.text_frame.paragraphs[0].font.size.pt for s in list(prs.slides)[1:]}
+    assert len(tailles) == 1
