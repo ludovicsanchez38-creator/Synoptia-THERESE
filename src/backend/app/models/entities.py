@@ -468,6 +468,8 @@ class EmailMessage(SQLModel, table=True):
     attachment_count: int = 0
 
     ai_generation_id: str | None = None
+    # 0.93 : Message-ID du mail relancé, pour que la relance reste dans son fil.
+    in_reply_to: str | None = None
 
     # Body content
     body_plain: str | None = None
@@ -1029,6 +1031,47 @@ class EmailFollowUp(SQLModel, table=True):
     note: str | None = None
     status: str = Field(default="pending", index=True)  # pending, done, cancelled
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+    # 0.93 : « préviens-moi si je n'ai pas de réponse vendredi ». La relance
+    # porte alors sur un mail ENVOYÉ ; à l'échéance, THÉRÈSE regarde dans la
+    # boîte si une réponse est arrivée avant de prévenir.
+    attend_reponse: bool = Field(default=False)
+    message_rfc: str | None = None  # Message-ID du mail suivi, pour retrouver ses réponses
+    # repondu, sans_reponse, non_remis, indisponible ; None tant que rien n'est constaté
+    issue: str | None = None
+    issue_detail: str | None = None
+    verifie_le: str | None = None  # instant UTC du dernier regard dans la boîte
+
+
+# =============================================================================
+# PROGRAMMATIONS (0.93) : ce que THÉRÈSE prépare à une heure choisie
+# =============================================================================
+
+
+class Programmation(SQLModel, table=True):
+    """Un point qui revient certains jours, ou un rappel à une date et une heure.
+
+    Les heures sont celles du poste, sans fuseau : « 8 h » reste 8 h après un
+    changement d'heure ou un déplacement. Rien ne tourne quand THÉRÈSE est
+    fermée ; l'échéance manquée est rattrapée une seule fois à l'ouverture.
+    """
+
+    __tablename__ = "programmations"
+
+    id: str = Field(default_factory=generate_uuid, primary_key=True)
+    genre: str = Field(index=True)  # point, rappel
+    texte: str | None = None  # le rappel, dans les mots de la personne
+    heure: str  # HH:MM
+    jours: str | None = None  # point : jours ISO choisis, « 12345 » du lundi au vendredi
+    le: str | None = None  # rappel : AAAA-MM-JJ
+    actif: bool = Field(default=True, index=True)
+    # Le fil qui reçoit les points, un message par passage.
+    conversation_id: str | None = None
+    # Dernière échéance traitée (AAAA-MM-JJTHH:MM, heure du poste) : une échéance
+    # ne passe qu'une fois, même après plusieurs jours de fermeture.
+    derniere_echeance: str
+    dernier_passage: datetime | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 # =============================================================================

@@ -22,6 +22,7 @@ from app.services.email_cache import (
     lire_message_cache,
     lire_reference_cache,
 )
+from app.services.suivi_reponses import SANS_REPONSE, destinataires_du
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,16 +39,24 @@ def _follow_up_to_response(
     contact: Contact | None = None,
 ) -> FollowUpResponse:
     """Convertit un EmailFollowUp en FollowUpResponse."""
+    note = fu.note
+    correspondant = (message.from_name or message.from_email) if message else None
+    if fu.attend_reponse:
+        # 0.93 : mail envoyé dont on attend la réponse. C'est le destinataire qui compte.
+        correspondant = f"À {', '.join(destinataires_du(message))}" if message else None
+        note = note or fu.issue_detail or (
+            "Pas de réponse." if fu.issue == SANS_REPONSE else "Tu attends une réponse."
+        )
     return FollowUpResponse(
         id=fu.id,
         email_message_id=identifiant_fournisseur(message) if message else fu.email_message_id,
         contact_id=fu.contact_id,
         due_date=fu.due_date,
-        note=fu.note,
+        note=note,
         status=fu.status,
         created_at=fu.created_at,
         email_subject=message.subject if message else None,
-        email_from=(message.from_name or message.from_email) if message else None,
+        email_from=correspondant,
         contact_name=contact.display_name if contact else None,
     )
 
@@ -196,6 +205,10 @@ async def update_follow_up(
         if not contact:
             raise HTTPException(status_code=404, detail="Contact not found")
         follow_up.contact_id = request.contact_id
+
+    if follow_up.attend_reponse and (request.due_date is not None or request.status == "pending"):
+        # Une nouvelle date demande un nouveau regard dans la boîte.
+        follow_up.issue = follow_up.issue_detail = follow_up.verifie_le = None
 
     session.add(follow_up)
     await session.commit()

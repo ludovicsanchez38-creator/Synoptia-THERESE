@@ -152,6 +152,23 @@ class EmailProvider(ABC):
         """Lire les en-têtes reçus et envoyés, sans toucher à la boîte distante."""
         raise NotImplementedError
 
+    async def messages_apres_envoi(
+        self, *, message_rfc: str | None, fil: str | None, correspondants: list[str], depuis: datetime,
+    ) -> list[EmailMessageDTO]:
+        """0.93 : ce qui a pu répondre à un mail envoyé, cherché sur le serveur.
+
+        Réponses par en-têtes ou par fil, retours de remise, et derniers
+        messages des mêmes correspondants. En-têtes seulement, lecture seule.
+        Chercher sur le serveur évite la limite des cinquante derniers messages
+        de `lire_en_tetes_suivi` : dans une boîte active, une réponse y passerait
+        inaperçue et THÉRÈSE proposerait une relance de trop.
+        """
+        raise NotImplementedError
+
+    async def entetes_du_message(self, message_id: str) -> EmailMessageDTO:
+        """Message-ID, références et fil d'un message, sans son corps (0.93)."""
+        raise NotImplementedError
+
     # ============================================================
     # Message Operations
     # ============================================================

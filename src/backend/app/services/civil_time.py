@@ -33,6 +33,21 @@ def heure_locale(instant: datetime | None) -> datetime | None:
     return instant.astimezone()
 
 
+_JOURS = ('lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche')
+_MOIS = ('janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre',
+         'novembre', 'décembre')
+
+
+def jour_en_clair(jour: date) -> str:
+    """« vendredi 25 décembre », sans dépendre de la langue du système."""
+    quantieme = '1er' if jour.day == 1 else str(jour.day)
+    return f'{_JOURS[jour.weekday()]} {quantieme} {_MOIS[jour.month - 1]}'
+
+
+def heure_en_clair(instant: datetime) -> str:
+    return f'{instant.hour} h' + (f' {instant.minute:02d}' if instant.minute else '')
+
+
 def date_civile_paris(instant: datetime | None = None) -> date:
     """Retourne le jour métier à Paris pour un instant absolu."""
     valeur = instant or datetime.now(UTC)

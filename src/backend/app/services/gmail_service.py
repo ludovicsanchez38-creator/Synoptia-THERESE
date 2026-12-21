@@ -241,6 +241,10 @@ class GmailService:
         """
         return await self._request('GET', f'users/me/messages/{message_id}', params={'format': format})
 
+    async def get_thread(self, thread_id: str) -> dict:
+        """Les en-têtes des messages d'un fil, sans leur corps (0.93, suivi des réponses)."""
+        return await self._request('GET', f'users/me/threads/{thread_id}', params={'format': 'metadata'})
+
     async def send_message(
         self,
         to: list[str],

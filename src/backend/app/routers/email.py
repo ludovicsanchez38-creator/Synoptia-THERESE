@@ -51,6 +51,7 @@ from app.models.schemas_email import (
     UpdateSignatureRequest,
 )
 from app.routers.microsoft import router as microsoft_router
+from app.routers.suivi_reponses import router as suivi_reponses_router
 from app.services import traitements
 from app.services.email.base_provider import (
     EmailFolderDTO,
@@ -114,6 +115,7 @@ from sqlmodel import col, delete, select
 
 from ..services import courrier_en_attente
 from ..services.email.archive_locale import nom_piece_a_enregistrer, preparer_archive
+from ..services.suivi_reponses import clore_le_suivi_relance, effacer_les_suivis_du_compte
 
 logger = logging.getLogger(__name__)
 LIMITE_PIECES_JOINTES = 25_000_000
@@ -255,6 +257,7 @@ _MARGE_RAFRAICHISSEMENT = timedelta(seconds=120)
 
 router = APIRouter()
 router.include_router(microsoft_router)
+router.include_router(suivi_reponses_router)
 
 
 # ============================================================
@@ -896,6 +899,9 @@ async def disconnect_account(
         except Exception as e:
             # Ne pas bloquer la deconnexion si la revocation echoue
             logger.warning(f"Failed to revoke OAuth token for {account.email}: {e}. Continuing with deletion.")
+
+    # 0.93 : sans sa boîte, un mail suivi ne peut plus être vérifié.
+    await effacer_les_suivis_du_compte(session, account_id)
 
     # Delete messages
     statement = select(EmailMessage).where(EmailMessage.account_id == account_id)
@@ -1683,17 +1689,46 @@ async def _envoyer_et_ranger_relance(
         brouillon = await session.get(EmailMessage, identifiant)
         if brouillon is None or not brouillon.is_draft or brouillon.account_id != account.id:
             raise HTTPException(404, 'Ce brouillon de relance n’est plus disponible pour ce compte.')
+        if brouillon.in_reply_to:
+            request.in_reply_to = request.references = brouillon.in_reply_to
+            request.thread_id = brouillon.thread_id
         resultat = await _envoyer_courriel(request, account, session)
         await session.delete(brouillon)
         await courrier_en_attente.traiter(session, identifiant.removeprefix(courrier_en_attente.PREFIXE_BROUILLON))
+        await clore_le_suivi_relance(session, identifiant)
         await session.commit()
         return resultat
+
+
+async def _garder_dans_le_fil(request: SendEmailRequest, account: EmailAccount, session: AsyncSession) -> None:
+    """0.93 : une réponse porte les en-têtes du message reçu.
+
+    Sans eux, elle ouvrait un nouveau fil chez le destinataire, et « En attente »
+    croyait toujours devoir répondre. Un message d'origine illisible n'empêche
+    pas l'envoi que la personne vient de confirmer.
+    """
+    if not request.en_reponse_a or request.in_reply_to or account.provider == MICROSOFT_PROVIDER:
+        return
+    try:
+        provider = await _provider_pieces_recues(account.id, session)
+        origine = await provider.entetes_du_message(request.en_reponse_a)
+    except Exception as exc:
+        logger.info("Fil d'origine illisible, réponse envoyée hors fil (%s)", type(exc).__name__)
+        return
+    identifiants = re.findall(r'<[^<>\s]{1,900}>', origine.message_id or '')
+    if not identifiants:
+        return
+    chaine = [*re.findall(r'<[^<>\s]{1,900}>', origine.references or ''), identifiants[0]]
+    request.in_reply_to = identifiants[0]
+    request.references = ' '.join(dict.fromkeys(chaine[-20:]))
+    request.thread_id = origine.thread_id
 
 
 async def _envoyer_courriel(
     request: SendEmailRequest, account: EmailAccount, session: AsyncSession,
 ) -> dict[str, Any]:
     account_id = account.id
+    await _garder_dans_le_fil(request, account, session)
     pieces = _pieces_jointes(request.attachments)
     from app.services.provenance_store import provenance_mail
     marque_ia = await provenance_mail(session, request.ai_generation_id, request.ai_generation_source_account_id or account_id)
@@ -1739,6 +1774,8 @@ async def _envoyer_courriel(
             bcc=request.bcc or [],
             is_html=is_html,
             attachments=pieces,
+            in_reply_to=request.in_reply_to,
+            references=request.references,
             ai_provenance=marque_ia,
         )
         # B-819 : comme les branches IMAP, une panne SMTP se dit en 502 nommé,
@@ -1768,6 +1805,11 @@ async def _envoyer_courriel(
                 html=is_html,
                 attachments=pieces or None,
                 **parametres_mime(marque_ia),
+                # Transmis seulement quand ils existent : un envoi neuf reste l'appel d'avant.
+                **{cle: valeur for cle, valeur in (
+                    ("in_reply_to", request.in_reply_to), ("references", request.references),
+                    ("thread_id", request.thread_id),
+                ) if valeur},
             )
         except HTTPException as exc:
             if pieces and _est_refus_taille_gmail(exc):

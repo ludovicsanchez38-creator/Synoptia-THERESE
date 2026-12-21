@@ -116,6 +116,11 @@ class SendEmailRequest(BaseModel):
     bcc: list[str] | None = None
     html: bool = False
     attachments: list[EmailAttachment] = Field(default_factory=list)
+    # 0.93 : garder une réponse ou une relance dans le fil du message d'origine.
+    en_reponse_a: str | None = Field(default=None, max_length=1000)  # identifiant du message lu dans la boîte
+    in_reply_to: str | None = Field(default=None, max_length=1000, pattern=r'^<[^<>\s]+>$')
+    references: str | None = Field(default=None, max_length=20_000, pattern=r'^[^\r\n]*$')
+    thread_id: str | None = Field(default=None, max_length=200)
 
 
 class ModifyMessageRequest(BaseModel):

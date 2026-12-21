@@ -26,6 +26,7 @@ from app.models.entities import (
 from app.services.civil_time import date_civile_paris, instant_pour_ecran
 from app.services.email_cache import identifiant_fournisseur
 from app.services.invoice_status import statut_effectif_facture
+from app.services.suivi_reponses import destinataires_du
 from app.services.user_profile import get_cached_profile
 from fastapi import APIRouter, Depends
 from sqlalchemy import and_, func, or_
@@ -431,6 +432,11 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
             select(EmailFollowUp)
             .where(EmailFollowUp.status == "pending")
             .where(func.substr(EmailFollowUp.due_date, 1, 10) <= follow_up_horizon)
+            # 0.93 : tant que la boîte n'a rien dit, une réponse attendue n'est pas une tâche.
+            .where(or_(
+                EmailFollowUp.attend_reponse.is_(False),
+                EmailFollowUp.issue.in_(("sans_reponse", "non_remis")),
+            ))
             .order_by(EmailFollowUp.due_date.asc(), EmailFollowUp.id.asc())
         )
         follow_ups_total = await _compter(session, stmt_follow_ups)
@@ -462,7 +468,10 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
                 "email_from": (message.from_name or message.from_email) if message else None,
                 "contact_id": follow_up.contact_id,
                 "contact_name": contact.display_name if contact else None,
-            })
+            } | ({
+                # 0.93 : « non_remis » ou « sans_reponse », pour un mail envoyé et suivi seulement.
+                "issue": follow_up.issue, "destinataires": destinataires_du(message),
+            } if follow_up.attend_reponse else {}))
     except Exception as e:
         logger.warning(f"Erreur lecture relances email: {e}")
         indisponibles.append("relances_email")

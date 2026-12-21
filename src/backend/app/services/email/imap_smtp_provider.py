@@ -34,7 +34,7 @@ from app.services.email.base_provider import (
 )
 from app.services.error_handler import DossierArchivesAbsent, ErreurPourEcran
 from app.services.html_sanitizer import sanitize_html
-from imap_tools import AND, OR, MailAttachment, MailBox, MailMessage, MailMessageFlags
+from imap_tools import AND, OR, H, MailAttachment, MailBox, MailMessage, MailMessageFlags
 from imap_tools.errors import MailboxUidsError
 from imap_tools.folder import FolderInfo
 
@@ -418,6 +418,76 @@ class ImapSmtpProvider(EmailProvider):
 
         resultat: tuple[list[EmailMessageDTO], list[EmailMessageDTO], bool] = await self._run_imap_operation(
             lire, operation_name="IMAP lire le courrier en attente",
+        )
+        return resultat
+
+    async def entetes_du_message(self, message_id: str) -> EmailMessageDTO:
+        dossier, uid = self._dossier_et_uid(message_id)
+
+        def lire() -> EmailMessageDTO:
+            with self._connect_mailbox(initial_folder=None) as boite:
+                boite.folder.set(dossier, readonly=True)
+                for message in boite.fetch(AND(uid=uid), mark_seen=False, headers_only=True):
+                    dto = self._imap_to_dto(message, folder=dossier)
+                    dto.ajouter_entetes_de_suivi(message.headers)
+                    return dto
+                raise ValueError(f"Message {message_id} not found")
+
+        resultat: EmailMessageDTO = await self._run_imap_operation(lire, operation_name="IMAP lire les en-têtes")
+        return resultat
+
+    async def messages_apres_envoi(
+        self, *, message_rfc: str | None, fil: str | None, correspondants: list[str], depuis: datetime,
+    ) -> list[EmailMessageDTO]:
+        identifiant = message_rfc.strip() if message_rfc else None
+
+        def lire() -> list[EmailMessageDTO]:
+            trouves: dict[str, EmailMessageDTO] = {}
+            with self._connect_mailbox(initial_folder=None) as boite:
+                dossiers = self._dossiers_selectionnables(boite)
+                sorties = {self._selection_dossier_special(dossiers, rubrique) for rubrique in ("SENT", "DRAFT")}
+                archives = self._selection_dossier_special(dossiers, "ARCHIVE")
+                # La réception d'abord ; une règle peut avoir rangé la réponse ailleurs,
+                # les indésirables compris. Vingt-cinq dossiers bornent la lecture.
+                ordre = sorted(
+                    (nom for nom in dossiers if nom not in sorties),
+                    key=lambda nom: (nom != "INBOX", nom != archives, nom),
+                )[:25]
+                for nom in ordre:
+                    recherches: list[Any] = []
+                    if identifiant:
+                        recherches.append(AND(
+                            OR(header=[H("In-Reply-To", identifiant), H("References", identifiant)]),
+                            date_gte=depuis.date(),
+                        ))
+                    if nom in ("INBOX", archives):
+                        if identifiant:
+                            # Un serveur qui refuse un mail cite l'original dans le corps de son avis.
+                            recherches.append(AND(from_="mailer-daemon", text=identifiant, date_gte=depuis.date()))
+                        if correspondants:
+                            emetteurs = correspondants[:10]
+                            de = OR(from_=emetteurs) if len(emetteurs) > 1 else AND(from_=emetteurs[0])
+                            recherches.append(AND(de, date_gte=depuis.date()))
+                    if not recherches:
+                        continue
+                    boite.folder.set(nom, readonly=True)
+                    for rang, critere in enumerate(recherches):
+                        for message in boite.fetch(
+                            critere, reverse=True, limit=20, mark_seen=False, headers_only=True, bulk=True,
+                        ):
+                            dto = self._imap_to_dto(message, folder=nom)
+                            if dto.id in trouves:
+                                continue
+                            dto.ajouter_entetes_de_suivi(message.headers)
+                            dto.from_name = message.from_values.name if message.from_values else None
+                            if identifiant and rang == 1 and nom in ("INBOX", archives):
+                                # Trouvé par le corps : l'avis parle bien de ce mail, même sans en-tête de réponse.
+                                dto.references = f"{dto.references or ''} {identifiant}".strip()
+                            trouves[dto.id] = dto
+            return list(trouves.values())
+
+        resultat: list[EmailMessageDTO] = await self._run_imap_operation(
+            lire, operation_name="IMAP chercher une réponse",
         )
         return resultat
 
