@@ -25,6 +25,7 @@ LIGNES_PAR_RUBRIQUE = 6
 FRAICHEUR_DES_RECUS = timedelta(days=3)
 FRAICHEUR_DES_ENVOYES = timedelta(days=21)
 ATTENTE_DE_L_AGENDA_S = 20
+ATTENTE_DU_RESEAU_S = 25
 _SANS_REPONSE_POSSIBLE = re.compile(r'^(?:no[-_.]?reply|ne[-_.]?pas[-_.]?repondre|notifications?|newsletter|mailer-daemon|postmaster)\b', re.I)
 _NOMS_DES_SOURCES = {
     'calendrier': 'ton agenda', 'taches': 'tes tâches', 'relances_email': 'tes relances de mails',
@@ -142,8 +143,21 @@ async def _actualiser_les_agendas(session: AsyncSession, jour: date) -> list[str
     return muets
 
 
-async def composer_le_point(session: AsyncSession, maintenant: datetime) -> str:
-    """Le texte du point, en Markdown simple. N'écrit rien et n'envoie rien."""
+async def composer_le_point(session: AsyncSession, maintenant: datetime, *, patient: bool = False) -> str:
+    """Le texte du point, en Markdown simple. N'écrit rien et n'envoie rien.
+
+    `patient` : à l'heure dite, l'ordinateur sort parfois de veille et le réseau
+    n'est pas encore là. Un second essai évite un point qui s'excuse pour rien.
+    """
+    texte, reseau_muet = await _composer(session, maintenant)
+    if patient and reseau_muet:
+        await session.rollback()
+        await asyncio.sleep(ATTENTE_DU_RESEAU_S)
+        texte, _ = await _composer(session, maintenant)
+    return texte
+
+
+async def _composer(session: AsyncSession, maintenant: datetime) -> tuple[str, bool]:
     from app.routers import email as routeur_mail
     from app.routers.dashboard import get_today_dashboard
     from app.services.courrier_en_attente import relever
@@ -151,6 +165,7 @@ async def composer_le_point(session: AsyncSession, maintenant: datetime) -> str:
 
     aujourdhui = maintenant.date()
     pannes = [f'l’agenda « {_ligne(nom, 40)} »' for nom in await _actualiser_les_agendas(session, aujourdhui)]
+    reseau_muet = bool(pannes)
     donnees = await get_today_dashboard(session)
     pannes += [_NOMS_DES_SOURCES.get(cle, cle) for cle in donnees['indisponibles']]
     rubriques = rubriques_du_jour(donnees, aujourdhui)
@@ -158,15 +173,17 @@ async def composer_le_point(session: AsyncSession, maintenant: datetime) -> str:
         try:
             releve = await relever(session, routeur_mail._provider_pieces_recues, generation_des_donnees(), forcer=True)
             pannes += [f'la boîte {adresse}' for adresse in releve.comptes_indisponibles]
+            reseau_muet = reseau_muet or bool(releve.comptes_indisponibles)
             courrier = rubrique_du_courrier(releve.envoyes, releve.recus, datetime.now(UTC))
             rubriques += [courrier] if courrier else []
         except Exception as exc:
             logger.info('Courrier non relu pour le point (%s)', type(exc).__name__)
             pannes.append('ta boîte mail')
+            reseau_muet = True
     if not rubriques:
         rubriques = ['Rien ne presse : aucun rendez-vous, aucune échéance et aucune relance pour aujourd’hui.'
                      if not pannes else 'Rien ne remonte de ce que j’ai pu lire.']
     texte = f'**{jour_en_clair(aujourdhui).capitalize()}**\n\n' + '\n\n'.join(rubriques)
     if pannes:
         texte += f"\n\nJe n’ai pas pu lire {', '.join(dict.fromkeys(pannes))}. Ce qui en vient manque ici."
-    return texte
+    return texte, reseau_muet

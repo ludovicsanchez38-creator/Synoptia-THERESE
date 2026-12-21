@@ -161,7 +161,7 @@ async def _passer_un_point(session: AsyncSession, prog: Programmation, echeance:
 
     retard = maintenant - echeance > RETARD_TOLERE
     identifiant = prog.id
-    contenu = await composer_le_point(session, maintenant)
+    contenu = await composer_le_point(session, maintenant, patient=True)
     if retard:
         contenu = f'Préparé à l’ouverture : THÉRÈSE était fermée {quand_du_retard(echeance, maintenant)}.\n\n{contenu}'
     await session.rollback()

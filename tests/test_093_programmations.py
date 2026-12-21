@@ -116,7 +116,7 @@ async def test_un_fil_supprime_n_empeche_pas_le_point_suivant(client):
 async def test_arreter_pendant_la_preparation_n_ecrit_rien(client, monkeypatch):
     identifiant = await poser()
 
-    async def composer(_session, _maintenant):
+    async def composer(_session, _maintenant, **_options):
         assert (await client.delete(f'/api/programmations/{identifiant}')).status_code == 200
         return 'Trop tard.'
     monkeypatch.setattr('app.services.point_du_jour.composer_le_point', composer)
@@ -162,6 +162,20 @@ async def test_une_journee_vide_et_une_panne_ne_se_disent_pas_pareil(client, mon
         texte = await composer_le_point(session, datetime.now())
     assert 'Rien ne presse' not in texte
     assert 'Je n’ai pas pu lire la boîte atelier@example.test' in texte
+
+
+async def test_au_sortir_de_veille_le_point_laisse_une_seconde_chance_au_reseau(client, monkeypatch):
+    fournisseur = MagicMock()
+    fournisseur.lire_en_tetes_suivi = AsyncMock(return_value=([], [], False))
+    ouvrir = AsyncMock(side_effect=[TimeoutError, fournisseur])
+    monkeypatch.setattr(email, '_provider_pieces_recues', ouvrir)
+    monkeypatch.setattr('app.services.point_du_jour.ATTENTE_DU_RESEAU_S', 0)
+    async with get_session_context() as session:
+        session.add(EmailAccount(id='b', email='atelier@example.test', provider='imap'))
+    await poser()
+    assert await programmations.passer_les_echeances(a()) == 1
+    reponse, = [m for m in await lignes(Message) if m.role == 'assistant']
+    assert ouvrir.await_count == 2 and 'Je n’ai pas pu lire' not in reponse.content
 
 
 async def test_le_courrier_garde_les_vraies_personnes(client, monkeypatch):
