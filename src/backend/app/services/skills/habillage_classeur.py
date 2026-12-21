@@ -22,7 +22,7 @@ from typing import Any
 from app.services.skills.apercu_classeur import NOTE_DES_SAISIES, valeur_affichee
 from app.services.skills.formules_tableur import references_de, valeurs_des_formules
 from app.services.style_document import Palette, contraste, melange
-from openpyxl.formatting.rule import CellIsRule
+from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 _FOND_DE_SAISIE = "FFF8E1"
 #: Les mots d'une formule qui appellent un geste : « À recommander », « En retard ».
 _ALERTE_RE = re.compile(
-    r"\bà (?:re)?commander\b|réapprovisionn|\balerte\b|\brupture\b|\bretard\b|dépass|\burgent|insuffisant|\bmanqu|"
+    r"\bà commander\b|\brecommander\b|réapprovisionn|\balerte\b|\brupture\b|\bretard\b|dépass|\burgent|insuffisant|\bmanqu|"
     r"impayé|\bà relancer\b|\bcritique\b|sous le seuil", re.IGNORECASE)
 _SANS_ALERTE_RE = re.compile(r"\b(?:pas|aucune?|sans|hors)\b", re.IGNORECASE)
 _FOND_D_ALERTE, _ENCRE_D_ALERTE = "FCE4D6", "9C2F0B"
@@ -84,6 +84,8 @@ def _format_lisible(cellule: Any, valeur: Any, entete: str, libelle: str) -> str
     if (valeur is None and _est_formule(cellule.value) and "/" in cellule.value and "100" not in cellule.value
             and "€" not in entete + libelle and _TAUX_RE.search(libelle or entete)):
         return "0.0%"
+    if valeur is None and _est_formule(cellule.value) and re.search(r"€|\bEUR\b", libelle or entete):
+        return '#,##0.00 "€"'
     if valeur is None and _est_formule(cellule.value) and re.search(r"/|AVERAGE\(", cellule.value):
         return "#,##0.00"  # un quotient que le moteur ne sait pas calculer d'avance
     if not isinstance(valeur, (int, float)) or isinstance(valeur, bool):
@@ -104,12 +106,14 @@ def _pourcentage_herite(wb: Any, ws: Any, cellule: Any) -> str | None:
     dit rien : sous « Marge » vient « Chiffre d'affaires moyen par mois »."""
     if cellule.number_format != "General" or not _est_formule(cellule.value):
         return None
-    source, pied = None, False
+    source, pied, copie = None, False, None
     if copie := re.fullmatch(r"=(?:'([^']+)'!|([^'!]+)!)?\$?([A-Z]{1,3})\$?(\d+)", cellule.value):
         nom = copie.group(1) or copie.group(2) or ws.title
         source = wb[nom][f"{copie.group(3)}{copie.group(4)}"] if nom in wb.sheetnames else None
     elif "/" in cellule.value and cellule.row > 3:
         source, pied = ws.cell(row=cellule.row - 1, column=cellule.column), True
+    if copie and source is not None and source.number_format not in ("General", "@") and not source.is_date:
+        return str(source.number_format)  # un montant recopié reste un montant
     if source is None or "%" not in str(source.number_format):
         return None
     if pied and not all("%" in str(ws.cell(row=cellule.row - pas, column=cellule.column).number_format) for pas in (2, 3)):
@@ -139,20 +143,26 @@ def _montrer_les_alertes(ws: Any, donnees: list[int]) -> None:
     if not donnees:
         return
     alertes: dict[int, set[str]] = defaultdict(set)
+    debuts: set[str] = set()  # « Recommander » & 3 & « bouteilles » : le mot ouvre la réponse
     for ligne in donnees:
         for cellule in ws[ligne]:
             if _est_formule(cellule.value):
                 for mot in re.findall(r'"([^"]{2,40})"', cellule.value):
                     if _ALERTE_RE.search(mot) and not _SANS_ALERTE_RE.search(mot):
                         alertes[cellule.column].add(mot)
+                        if "&" in cellule.value:
+                            debuts.add(mot)
     for colonne, mots in alertes.items():
         lettre = get_column_letter(colonne)
         # En gras et parfois en capitales, le mot doit tenir dans sa colonne.
         ws.column_dimensions[lettre].width = max(ws.column_dimensions[lettre].width, max(map(len, mots)) * 1.35 + 3)
         for mot in sorted(mots):
-            ws.conditional_formatting.add(f"{lettre}{min(donnees)}:{lettre}{max(donnees)}", CellIsRule(
-                operator="equal", formula=[f'"{mot}"'], font=Font(bold=True, color=_ENCRE_D_ALERTE),
-                fill=PatternFill("solid", bgColor=_FOND_D_ALERTE, fgColor=_FOND_D_ALERTE)))
+            aspect = {"font": Font(bold=True, color=_ENCRE_D_ALERTE),
+                      "fill": PatternFill("solid", bgColor=_FOND_D_ALERTE, fgColor=_FOND_D_ALERTE)}
+            ws.conditional_formatting.add(
+                f"{lettre}{min(donnees)}:{lettre}{max(donnees)}",
+                FormulaRule(formula=[f'ISNUMBER(SEARCH("{mot.strip()}",{lettre}{min(donnees)}))'], **aspect) if mot in debuts
+                else CellIsRule(operator="equal", formula=[f'"{mot}"'], **aspect))
 
 
 def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
@@ -221,7 +231,7 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
                 cellule.fill = fond_saisie if saisie else fond_total if total else sans_fond
                 cellule.border = Border(bottom=filet, top=trait if total else None)
                 alignement = cellule.alignment.horizontal
-                if _est_formule(cellule.value) and isinstance(valeur, str) and re.search(r"[^\W\d_]{3}", valeur):
+                if _est_formule(cellule.value) and isinstance(valeur, str) and re.search(r"[^\W\d_]{2}", valeur):
                     alignement = "left"  # la réponse d'une formule en mots, « Stock OK »
                 longue = isinstance(valeur, str) and len(valeur) > 44
                 # Un texte après une colonne de chiffres ne se colle pas à eux.
@@ -240,6 +250,12 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
             attendue = (not any(_est_formule(ws.cell(row=ligne, column=c).value) for c in entete_de[ligne])
                         or any((ws.title, ligne, c) in saisies for c in entete_de[ligne]))
             a_remplir = len(entete_de[ligne]) >= 5 and vides >= 0.6 * len(entete_de[ligne]) and attendue
+            if a_remplir:
+                # Des cases, pas seulement des lignes : on y écrit.
+                for c in entete_de[ligne]:
+                    case = ws.cell(row=ligne, column=c)
+                    case.border = Border(left=filet, right=filet, top=filet, bottom=filet)
+                    ws.column_dimensions[get_column_letter(c)].width = max(largeurs[c], 14)
             ws.row_dimensions[ligne].height = 34 if a_remplir else 18 if plis <= 1 else 15 * plis + 4
         for ligne in entetes:
             plis = 1

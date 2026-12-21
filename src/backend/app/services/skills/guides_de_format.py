@@ -46,6 +46,7 @@ GUIDE_EXCEL = f"""
 ## Bien écrire un Excel
 - Un tableau Markdown par onglet, précédé de `## Nom court`. La première colonne a son propre en-tête (Désignation, Mois, Poste), jamais le titre du document.
 - Ce qui peut changer (prix, quantité, taux, salaire) a sa cellule, et les formules la lisent : aucun de ces nombres écrit dans une formule. Au-delà de cinq hypothèses, un onglet Hypothèses.
+- Garde tous les accents, noms d'onglets compris : 'Prévisionnel mensuel'!B4.
 - L'unité est dans l'en-tête, « Total HT (€) », et les nombres sont nus : 1250.5. Un taux s'écrit 20 %. Pas de colonne pour répéter « € ».
 - Une ligne Total ferme le tableau. Un récapitulatif (TVA par taux, synthèse) vient après une ligne vide, avec les mêmes colonnes.
 - Un graphique se demande sous le tableau : `Graphique : courbe ; X = Mois ; Y = Ventes, Achats` (courbe, barres ou secteurs), une ligne par graphique voulu.

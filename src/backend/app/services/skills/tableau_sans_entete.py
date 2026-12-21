@@ -13,6 +13,7 @@ Les références à ce tableau descendent alors d'une ligne, rien d'autre ne bou
 from __future__ import annotations
 
 import logging
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
@@ -36,13 +37,38 @@ def _descendre(formule: str) -> str:
     return "=" + "".join(morceaux)
 
 
+_SOMME_RE = re.compile(r"=SUM\(\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)", re.IGNORECASE)
+
+
+def _totaux_qui_partent_du_vide(wb: Any, lignes: dict[tuple[str, int], list[int]]) -> list[str]:
+    """« Total semaine » additionnait la ligne vide entre deux tableaux et les
+    deux premiers salariés, sans le troisième (planning du 21/12). La plage
+    part d'une ligne vide et s'arrête juste avant la dernière : elle descend
+    d'une ligne. Le contrôle du classeur ne le voyait pas, tout valait zéro."""
+    corriges = []
+    for feuille, _ in lignes:
+        ws = wb[feuille]
+        for ligne in lignes[(feuille, _)]:
+            for cellule in ws[ligne]:
+                trouve = _SOMME_RE.fullmatch(str(cellule.value or "").replace(" ", ""))
+                if not trouve or not trouve[1].upper() == trouve[3].upper() == cellule.column_letter:
+                    continue
+                debut, fin = int(trouve[2]), int(trouve[4])
+                bloc = [ws.cell(row=r, column=cellule.column) for r in range(debut + 1, ligne)]
+                if (fin == ligne - 2 and all(c.value in (None, "") for c in ws[debut])
+                        and all(c.data_type == "f" or isinstance(c.value, (int, float)) for c in bloc)):
+                    cellule.value = _descendre(str(cellule.value))
+                    corriges.append(feuille)
+    return corriges
+
+
 def rendre_l_entete_aux_formules(wb: Any, tableaux: Iterable[tuple[str, int, int]]) -> list[str]:
     """`tableaux` : (feuille, numéro du tableau, ligne de donnée) pour chaque
     ligne posée depuis le Markdown. Rend les onglets corrigés."""
     lignes: dict[tuple[str, int], list[int]] = defaultdict(list)
     for feuille, table, ligne in tableaux:
         lignes[(feuille, table)].append(ligne)
-    corriges = []
+    corriges = _totaux_qui_partent_du_vide(wb, lignes)
     for (feuille, _), rangs in lignes.items():
         ws = wb[feuille]
         formules, sauts = [], 0

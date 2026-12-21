@@ -275,3 +275,23 @@ async def test_une_colonne_de_taux_finit_par_un_taux(tmp_path):
                "| Mars | 27 | 90 | 30 % |\n| Total | =SUM(B2:B4) | =SUM(C2:C4) | =B5/C5 |\n")
     ws = (await _classeur(tmp_path, contenu, "occupation"))[1].worksheets[0]
     assert "%" in ws.cell(row=_cellule(ws, "Total").row, column=4).number_format
+
+
+async def test_un_total_ne_part_pas_de_la_ligne_vide(tmp_path):
+    """Vu le 21/12 (planning, Large) : « Total semaine » prenait la ligne vide et oubliait le salarié 3."""
+    contenu = ("| Salarié | Heures |\n| --- | ---: |\n| Salarié 1 | 7 |\n| Salarié 2 | 6 |\n| Salarié 3 | 5 |\n\n"
+               "| Total Salarié 1 | =B2 |\n| Total Salarié 2 | =B3 |\n| Total Salarié 3 | =B4 |\n| Total semaine | =SUM(B5:B7) |\n")
+    ws = (await _classeur(tmp_path, contenu, "un planning"))[1].worksheets[0]
+    premier = _cellule(ws, "Total Salarié 1").row
+    assert ws.cell(row=_cellule(ws, "Total semaine").row, column=2).value == f"=SUM(B{premier}:B{premier + 2})"
+
+
+async def test_une_reponse_composee_se_voit_aussi(tmp_path):
+    contenu = ("| Vin | Stock | Seuil | Statut |\n| --- | ---: | ---: | ---: |\n"
+               "| Bandol | 24 | 12 | =IF(B2<C2,\"Recommander \"&(C2-B2)&\" bouteilles\",\"OK\") |\n"
+               "| Cassis | 9 | 12 | =IF(B3<C3,\"Recommander \"&(C3-B3)&\" bouteilles\",\"OK\") |\n")
+    ws = (await _classeur(tmp_path, contenu, "mon stock"))[1].worksheets[0]
+    formules = [regle.formula[0] for plage in ws.conditional_formatting for regle in plage.rules]
+    assert len(formules) == 1 and "SEARCH(\"Recommander\"" in formules[0]
+    colonne = _cellule(ws, "Statut")
+    assert {ws.cell(row=colonne.row + i, column=4).alignment.horizontal for i in (0, 1, 2)} == {"left"}

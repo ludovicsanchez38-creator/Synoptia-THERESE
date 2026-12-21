@@ -33,3 +33,12 @@ def positions_des_sauts(lignes: list[str]) -> set[int]:
         elif ligne.strip():
             contenu_depuis = True
     return utiles
+
+
+_COUPURE_DE_MONTANT_RE = re.compile(
+    r"(?<=\d) (?=\d{3}(?!\d)|(?:€|%|k€|M€|°C|m²|m2|m³|m3|km|kg|cm|mm)(?!\w))|(?<=«) | (?=[?!»])")
+
+
+def montants_insecables(texte: str) -> str:
+    """Ni « 19 000 € » ni « ? » ne se coupent en fin de ligne."""
+    return _COUPURE_DE_MONTANT_RE.sub("\u00a0", texte)

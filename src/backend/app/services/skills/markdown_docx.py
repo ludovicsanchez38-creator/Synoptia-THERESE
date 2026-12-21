@@ -27,7 +27,7 @@ from docx.table import _Cell
 from docx.text.paragraph import Paragraph
 
 from .markdown_table import cellules_markdown
-from .marques_document import est_un_saut_de_page, positions_des_sauts
+from .marques_document import est_un_saut_de_page, montants_insecables, positions_des_sauts
 
 # Segments inline **gras**, *italique*, `code` - tout le reste (y compris les
 # * ou ` non appariés) est ajouté tel quel, jamais jeté.
@@ -211,18 +211,18 @@ def _render_blocks(
         elif line.startswith("|"):
             table_buffer.append(line)
         elif line.startswith("#### "):
-            doc.add_heading(texte_de_titre(line[5:]), level=4)
+            doc.add_heading(montants_insecables(texte_de_titre(line[5:])), level=4)
         elif line.startswith("### "):
-            doc.add_heading(texte_de_titre(line[4:]), level=3)
+            doc.add_heading(montants_insecables(texte_de_titre(line[4:])), level=3)
         elif line.startswith("## "):
-            doc.add_heading(texte_de_titre(line[3:]), level=2)
+            doc.add_heading(montants_insecables(texte_de_titre(line[3:])), level=2)
         elif line.startswith("# "):
             if first_h1_done:
-                doc.add_heading(texte_de_titre(line[2:]), level=1)
+                doc.add_heading(montants_insecables(texte_de_titre(line[2:])), level=1)
             else:
                 # Premier # = titre principal du document (style hero), les
                 # suivants redeviennent des Heading 1 ordinaires.
-                para = doc.add_heading(texte_de_titre(line[2:]), level=0)
+                para = doc.add_heading(montants_insecables(texte_de_titre(line[2:])), level=0)
                 _style_title(para, profile)
                 first_h1_done = True
         elif _HR_PATTERN.match(line):
@@ -477,6 +477,8 @@ def _add_preformatted(doc: DocumentObject, text: str) -> None:
 def _add_formatted_text(para: Paragraph, text: str) -> None:
     """Inline **gras**/*italique*/`code`. Les segments hors motifs (dont les
     * et ` non appariés) sont ajoutés tels quels : rien n'est jeté."""
+    # Une case qui ne porte qu'un montant n'a rien à couper.
+    text = montants_insecables(text) if len(text) > 24 else text
     pos = 0
     for m in _INLINE_PATTERN.finditer(text):
         if m.start() > pos:

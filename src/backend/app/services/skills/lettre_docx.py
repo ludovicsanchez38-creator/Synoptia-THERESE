@@ -125,6 +125,7 @@ def rendre_la_lettre(doc: Any, contenu: str) -> None:
         if signature:
             # La signature ne passe jamais seule à la page suivante.
             mise.left_indent = Cm(9)
-            mise.space_before = Pt(16 if i == politesse + 1 else 0)
+            # La place d'une signature à la main.
+            mise.space_before = Pt(48 if i == politesse + 1 else 0)
             mise.space_after = Pt(0)
         mise.keep_with_next = politesse - 1 <= i < len(corps) - 1

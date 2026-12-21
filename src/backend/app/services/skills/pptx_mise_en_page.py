@@ -15,6 +15,7 @@ import math
 import re
 from typing import Any
 
+from app.services.skills.marques_document import montants_insecables
 from app.services.style_document import Palette, contraste, lisible_sur, melange
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
@@ -46,15 +47,6 @@ _MISE_EN_FORME_RE = re.compile(
 def couleur(hexa: str) -> RGBColor:
     teinte: RGBColor = RGBColor.from_string(hexa.lstrip("#").upper())
     return teinte
-
-
-_COUPURE_DE_MONTANT_RE = re.compile(
-    r"(?<=\d) (?=\d{3}(?!\d)|(?:€|%|k€|M€|°C|m²|m2|m³|m3|km|kg|cm|mm)(?!\w))|(?<=«) | (?=[?!»])")
-
-
-def montants_insecables(texte: str) -> str:
-    """Ni « 19 000 € » ni « ? » ne se coupent en fin de ligne."""
-    return _COUPURE_DE_MONTANT_RE.sub("\u00a0", texte)
 
 
 def ecrire_texte_formate(paragraphe: Any, texte: str, adresses_nues: bool = False, lien: str = "22D3EE") -> None:
@@ -399,7 +391,7 @@ def _graphique(toile: Toile, c: Composition, haut: float) -> None:
     if graphe.has_legend:
         graphe.legend.position = XL_LEGEND_POSITION.RIGHT if secteurs else XL_LEGEND_POSITION.BOTTOM
         graphe.legend.include_in_layout = False
-        graphe.legend.font.size = Pt(16 if secteurs else 14)
+        graphe.legend.font.size = Pt((20 if len(c.categories) <= 6 else 16) if secteurs else 16)
         graphe.legend.font.color.rgb = couleur(p.texte)
     if secteurs or len(c.series) * len(c.categories) <= 14:
         trace.has_data_labels = True
@@ -501,7 +493,9 @@ def _cartes(toile: Toile, colonnes: list[tuple[str, list[str]]], haut: float) ->
         lignes = sum(_lignes_de_mots(sans_marques(t), taille, 0.55, (utile - retrait) * 72) for t in corps)
         return (lignes * taille * 1.3 + (len(corps) - 1) * taille * 0.5) / 72 + 0.05
 
-    taille = next((t for t in (20, 18, 16, 14, 13, 12) if all(hauteur_de(c, t) <= place for _, c in colonnes)), 12)
+    # Le titre d'une carte ne s'écrit jamais plus petit que son texte.
+    taille = next((t for t in (20, 18, 16, 14, 13, 12)
+                   if t <= max(chef_pt, 14) and all(hauteur_de(c, t) <= place for _, c in colonnes)), 12)
     h_corps = max(hauteur_de(corps, taille) for _, corps in colonnes)
     hauteur = min(BAS_UTILE - haut, max(2.3, 0.65 + h_chef + 0.15 + h_corps))
     haut += (BAS_UTILE - haut - hauteur) * 0.3

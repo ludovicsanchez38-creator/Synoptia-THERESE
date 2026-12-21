@@ -309,3 +309,13 @@ async def test_une_ligne_en_gras_que_rien_ne_suit_garde_sa_puce(tmp_path):
     paragraphes = [p for f in prs.slides[1].shapes if f.has_text_frame for p in f.text_frame.paragraphs if p.text]
     xml = [p._p.xml for p in paragraphes if "salariée" in p.text or "porteuse" in p.text]
     assert len(xml) == 2 and all("buChar" in x for x in xml)
+
+
+@pytest.mark.asyncio
+async def test_le_titre_d_une_carte_n_est_pas_plus_petit_que_son_texte(tmp_path):
+    points = "\n".join(f"- **{t}** : {c}" for t, c in (
+        ("Un interlocuteur unique", "vous échangez avec la dirigeante"), ("Un périmètre défini ensemble", "chaque surface est identifiée"),
+        ("Un calendrier concerté", "selon la résidence"), ("Un devis préalable", "avant toute intervention")))
+    prs = await _pptx(tmp_path, "Lavage de vitres", f"# Lavage de vitres\n\n---\n\n## Une gestion simple\n{points}")
+    tailles = {p.text: p.font.size.pt for f in prs.slides[1].shapes if f.has_text_frame for p in f.text_frame.paragraphs if p.text and p.font.size}
+    assert tailles["Un interlocuteur unique"] >= tailles["vous échangez avec la dirigeante"]

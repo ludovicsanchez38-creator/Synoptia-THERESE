@@ -22,6 +22,7 @@ from app.services.skills.code_executor import (
 from app.services.skills.guides_de_format import GUIDE_WORD
 from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
+from app.services.skills.marques_document import montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
 from app.services.style_document import Palette, charte_enregistree, palette_des_pages
 from docx import Document
@@ -83,7 +84,7 @@ def _corps_a_lire_de_loin(contenu: str) -> float:
     pour qu'une fiche courte garde sa page et la remplisse."""
     lignes = [ligne for ligne in contenu.split("\n") if ligne.strip()]
     poids = sum(max(1, math.ceil(len(ligne) / 45)) for ligne in lignes)
-    return next((taille for plafond, taille in ((15, 22.0), (19, 20.0), (24, 18.0), (32, 16.0)) if poids <= plafond), 14.0)
+    return next((taille for plafond, taille in ((12, 26.0), (15, 24.0), (19, 22.0), (24, 19.0), (32, 16.0)) if poids <= plafond), 14.0)
 
 
 class DocxSkill(CodeGenSkill):
@@ -161,11 +162,12 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         else:
             titre_du_contenu = self._titre_en_tete(contenu)
             if titre_du_contenu is None:
-                doc.add_heading(params.title, level=0)
+                doc.add_heading(montants_insecables(params.title), level=0)
             self._add_content(
                 doc, contenu, titre_deja_pose=titre_du_contenu is None, palette=palette
             )
             self._resserrer(doc)
+            self._titre_sur_une_ligne(doc)
 
         # Ajouter le footer Synoptia
         self._add_footer(doc, palette)
@@ -255,6 +257,21 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
                     bord.set(qn("w:color"), palette.accent)
                     for attribut in ("themeColor", "themeTint", "themeShade"):
                         bord.attrib.pop(qn(f"w:{attribut}"), None)
+
+    @staticmethod
+    def _titre_sur_une_ligne(doc: Any) -> None:
+        """Un titre qui déborde d'un mot se réduit un peu, plutôt que de
+        laisser ce mot seul sur une seconde ligne."""
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+
+        style, section = doc.styles["Title"], doc.sections[0]
+        utile = (section.page_width - section.left_margin - section.right_margin) / 12700
+        for paragraphe in [p for p in doc.paragraphs[:3] if p.style.name == "Title"]:
+            taille = float(style.font.size.pt)
+            large = stringWidth(paragraphe.text, "Helvetica-Bold", taille) * 0.97
+            if utile < large <= utile * 1.35:
+                for run in paragraphe.runs:
+                    run.font.size = Pt(math.floor(taille * utile / large * 2) / 2)
 
     @staticmethod
     def _resserrer(doc: Any) -> None:
@@ -369,7 +386,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         """
         # Pattern pour **gras**, *italique*, `code`
         pattern = r'(\*\*.*?\*\*|\*.*?\*|`.*?`|[^*`]+)'
-        parts = re.findall(pattern, text)
+        parts = re.findall(pattern, montants_insecables(text) if len(text) > 24 else text)
 
         for part in parts:
             if part.startswith('**') and part.endswith('**'):

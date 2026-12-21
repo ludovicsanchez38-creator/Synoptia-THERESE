@@ -531,12 +531,13 @@ def _lignes(texte: str, taille: float, chasse: float, largeur: float = _LARGEUR_
 
 
 def _lignes_du_titre(titre: str, taille: float) -> int:
-    """0.93 : mesuré sur Arial gras (même chasse que Helvetica), avec 12 % de
-    marge pour une police de remplacement plus large. L'estimation à 0,6 em
-    comptait deux lignes pour un titre qui tenait sur une."""
+    """0.93 : mesuré sur Arial gras (même chasse que Helvetica). L'estimation à
+    0,6 em comptait deux lignes pour un titre qui tenait sur une, et laissait
+    un vide au-dessus de tous les titres. Avec une police plus large, le titre
+    déborde vers le haut de la diapositive : il est posé sur son trait."""
     from reportlab.pdfbase.pdfmetrics import stringWidth
 
-    largeur, lignes, courante = _LARGEUR_UTILE_PT / 1.12, 1, ""
+    largeur, lignes, courante = _LARGEUR_UTILE_PT / 1.03, 1, ""
     for mot in sans_marques(titre).split():
         essai = f"{courante} {mot}".strip()
         if courante and stringWidth(essai, "Helvetica-Bold", taille) > largeur:

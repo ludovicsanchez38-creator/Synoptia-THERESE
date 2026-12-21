@@ -218,3 +218,15 @@ async def test_gros_caracteres_a_lire_de_loin(tmp_path):
     assert liste.left_indent.pt >= doc.styles["Normal"].font.size.pt * 1.5, "« 1. » ne colle pas au texte"
     ordinaire = await _word(tmp_path, fiche, "Une fiche Word")
     assert ordinaire.styles["Normal"].font.size.pt == 11
+
+
+async def test_un_montant_ne_se_coupe_pas_dans_un_paragraphe(tmp_path):
+    doc = await _word(tmp_path, "# Budget\n\nLe budget global est de 162 000,00 € pour toute la maison.\n\n| Poste | Prix |\n| --- | --- |\n| Roses | 12,50 € |\n")
+    assert any("162\u00a0000,00\u00a0€" in p.text for p in doc.paragraphs)
+    assert doc.tables[0].rows[1].cells[1].text == "12,50 €", "une case d'un seul montant reste telle quelle"
+
+
+async def test_la_lettre_laisse_la_place_de_signer(tmp_path):
+    doc = await _word(tmp_path, LETTRE)
+    nom = [p for p in doc.paragraphs if p.text.startswith("Camille Arnaud")][-1]
+    assert nom.paragraph_format.space_before.pt >= 40
