@@ -36,6 +36,7 @@ from app.services.meeting_notes import liens
 from app.services.memory_card_tools import MEMORY_CARD_TOOL
 from app.services.notes_crm import jour_chronologique_activite, metadonnees_note_datee
 from app.services.qdrant import get_qdrant_service
+from app.services.suivi_client import CONSIGNE_DU_SUIVI, realisations
 from sqlalchemy import case, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -1083,6 +1084,17 @@ async def fiche_selon_le_contrat(
     }
 
 
+async def _realisations_ou_rien(
+    contact: Contact, session: AsyncSession, scope: str | None, scope_id: str | None, conversation_id: str | None,
+) -> dict[str, Any]:
+    """0.93 : le suivi complète la fiche ; une lecture en échec ne la retire pas."""
+    try:
+        return await realisations(contact, session, scope=scope, scope_id=scope_id, conversation_id=conversation_id)
+    except Exception:  # noqa: BLE001 - la fiche reste utile sans son suivi
+        logger.exception("Suivi du contact illisible")
+        return {"indisponible": "le suivi n'a pas pu être lu : dis-le, sans conclure qu'il n'y a rien"}
+
+
 async def execute_read_contact(
     arguments: dict[str, Any],
     session: AsyncSession,
@@ -1169,8 +1181,12 @@ async def execute_read_contact(
             ensure_ascii=False,
         )
 
-    contacts_out = [await fiche_selon_le_contrat(c, session) for c in matches[:5]]
-    consigne = CONSIGNE_DE_LECTURE
+    contacts_out = [
+        await fiche_selon_le_contrat(c, session)
+        | {"realisations": await _realisations_ou_rien(c, session, scope, scope_id, conversation_id)}
+        for c in matches[:5]
+    ]
+    consigne = CONSIGNE_DE_LECTURE + CONSIGNE_DU_SUIVI
     if len(contacts_out) > 1:
         consigne += (
             " Présente chaque fiche séparément. Si la demande vise une seule personne, "
