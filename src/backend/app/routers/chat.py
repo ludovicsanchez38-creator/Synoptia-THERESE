@@ -166,9 +166,11 @@ from app.services.tool_confirmations import (
     nouveau_tour,
     pop_pending,
     proposition_d_accord_de_tache,
+    rattacher_la_tache_au_contact,
     refus_de_document,
     register_pending,
     requires_confirmation,
+    tache_deja_en_attente,
     tour_de_la_carte,
     tour_du_fil,
 )
@@ -5461,6 +5463,28 @@ async def _reprendre_tache_liee(
     return None
 
 
+def _taches_du_second_tour(appels: list[ToolCall], conversation_id: str) -> tuple[list[ToolCall], bool]:
+    """0.93 (piste n° 8 de la 0.92) : les tâches appelées après une première carte.
+
+    La garde BUG-121 arrête la chaîne dès qu'une action attend un accord ; une
+    tâche appelée seulement ensuite disparaissait sans carte et sans phrase. Rend
+    les tâches à mettre en carte, et vrai si l'une d'elles a rejoint le contact.
+    """
+    a_presenter: list[ToolCall] = []
+    rattachee = False
+    for appel in appels:
+        if (appel.name != "create_task" or getattr(appel, "arguments_invalides", False)
+                or tache_deja_en_attente(conversation_id, appel.arguments)):
+            continue
+        liee = arguments_tache_apres_contact(appel.arguments)
+        if liee is not None and rattacher_la_tache_au_contact(conversation_id, liee):
+            rattachee = True
+            continue
+        appel.arguments.pop("lier_au_contact_en_attente", None)
+        a_presenter.append(appel)
+    return a_presenter, rattachee
+
+
 def _echeance_avant_emission(arguments: dict[str, Any]) -> str | None:
     """Le refus à rendre au modèle si l'échéance d'un brouillon précède son émission."""
     from datetime import datetime, timedelta
@@ -5986,9 +6010,13 @@ async def _executer_outils_et_continuer(
     compte: CompteDesOutils | None = None,
     accord: AccordDeTache | None = None,
     resultats_deja_obtenus: bool = False,
+    apres_une_carte: bool = False,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
+
+    0.93 : `apres_une_carte` marque le seul tour repris après une première
+    carte, pour ses tâches ; il n'en ouvre pas un autre.
 
     0.92 : `compte` porte les appels réellement exécutés (limite de 25 par
     message, montrée à l'écran). `accord` est l'accord de tâche donné par la
@@ -7222,10 +7250,21 @@ async def _executer_outils_et_continuer(
             # PAS la chaîne d'outils. Le modèle a déjà sa carte de confirmation ;
             # continuer laisserait un modèle faible re-émettre send_email en boucle
             # (4 cartes quasi identiques observées, args hallucinés body/content).
+            tache_a_presenter = False
+            # 0.93 : seule exception, la tâche demandée qui n'arrive qu'ici ; elle
+            # a sa carte, une seule fois, et le tour n'offre plus que cet outil.
+            if (new_tool_calls and fin_outils and sensitive_pending and not apres_une_carte
+                    and "create_task" in noms_offerts and not annulation_observee()):
+                new_tool_calls, rattachee = _taches_du_second_tour(new_tool_calls, conversation_id)
+                if rattachee and _PHRASE_TACHE_APRES_CONTACT not in phrases_moteur:
+                    phrases_moteur.append(_PHRASE_TACHE_APRES_CONTACT)
+                tache_a_presenter = bool(new_tool_calls)
+                if tache_a_presenter:
+                    tools = [o for o in tools if _nom_d_outil(o) == "create_task"]
             if (
                 new_tool_calls
                 and fin_outils
-                and not sensitive_pending
+                and (not sensitive_pending or tache_a_presenter)
             ):
                 # Recursive call for chained tools
                 async for nested_event in _execute_tools_and_continue(
@@ -7249,6 +7288,7 @@ async def _executer_outils_et_continuer(
                     compte=compte,
                     accord=accord,
                     resultats_deja_obtenus=resultats_deja_obtenus,
+                    apres_une_carte=apres_une_carte or tache_a_presenter,
                     # Le tour qui vient de se jouer rejoint l'historique :
                     # le prochain continue_with_tool_results rejouera TOUS
                     # les tours dans l'ordre avant le nouveau.
