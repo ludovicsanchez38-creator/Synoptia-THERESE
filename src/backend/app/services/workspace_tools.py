@@ -405,6 +405,8 @@ WORKSPACE_TOOL_NAMES = {t["function"]["name"] for t in WORKSPACE_TOOLS}
 # s'exécute ici, dans la boucle comme après une carte (aucun aiguillage à
 # ajouter dans le chat).
 WORKSPACE_TOOL_NAMES.add("telecharger_donnees_web")
+# 0.93 : offerts selon la demande (`calcul_exact.outils_de_calcul`).
+WORKSPACE_TOOL_NAMES |= {"calculer", "totaux_des_telechargements"}
 
 
 # ============================================================
@@ -458,6 +460,10 @@ async def execute_workspace_tool(
 
         telecharge: str = await executer_telechargement(arguments, conversation_id)
         return telecharge
+    if tool_name in ("calculer", "totaux_des_telechargements"):
+        from app.services.calcul_exact import executer_calcul, executer_totaux
+
+        return executer_calcul(arguments) if tool_name == "calculer" else executer_totaux(arguments, conversation_id)
     _dossier = await _dossier_de_la_conversation(conversation_id, session)
     if tool_name in NOMS_OUTILS_METIER:
         return str(await executer_outil_metier(tool_name, arguments, session, _dossier))

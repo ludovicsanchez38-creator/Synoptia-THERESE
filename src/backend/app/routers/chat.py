@@ -57,6 +57,7 @@ from app.services.adresse_web_fichiers import (
     adresse_web_donnee_a_un_outil_de_fichiers,
     consigne_pour_le_modele,
 )
+from app.services.calcul_exact import OUTIL_CALCULER, OUTIL_TOTAUX, outils_de_calcul
 from app.services.chat_actions import (
     ParsedChatAction,
     available_actions_text,
@@ -148,6 +149,7 @@ from app.services.slash_commands import (
     parse_inline_commands,
     parse_slash_command,
 )
+from app.services.telechargement_web import note_des_depots, reponse_du_depot
 from app.services.token_tracker import AppelModele, detect_uncertainty, get_token_tracker
 from app.services.tool_confirmations import (
     CARTE_REMPLACEE,
@@ -4183,6 +4185,8 @@ async def _do_stream_response(
         # (dépendance optionnelle e2e, absente de l'app packagée).
         if web_search_enabled and config_tour.provider.value != "gemini":
             tools = web_tools() + tools
+        # 0.93 : calcul exact et totaux, seulement quand la demande en parle.
+        tools = tools + outils_de_calcul(_messages_de_la_personne(context, 3), conversation_id)
 
         # Une action sensible déjà en attente ne doit pas être re-proposée au
         # modèle : sinon il la rappelle et une seconde carte s'affiche pour la
@@ -4315,6 +4319,9 @@ async def _do_stream_response(
             "sans faire examiner ni créer le dossier de destination : l’écriture signalera un dossier indisponible. "
             "Préserve les fichiers sources et n’annonce l’écriture qu’après confirmation et réussite."
         )
+    if "generate_document" in noms_offerts and dossier is None:
+        # 0.93 : les données déjà reçues restent utilisables au message suivant.
+        context.system_prompt = (context.system_prompt or "") + note_des_depots(conversation_id)
     if "generate_document" in noms_offerts and not skill_id and dossier is None:
         # 0.93 : comment écrire pour ce format, seulement quand il est nommé.
         # Pas sur l'analyse d'un dossier, déjà ajustée à la fenêtre du modèle.
@@ -6282,6 +6289,13 @@ async def _executer_outils_et_continuer(
             exec_records.append((tc.name, refus_doc, True))
             continue
 
+        if tc.name == "telecharger_donnees_web" and (deja_recu := reponse_du_depot(
+                tc.arguments, conversation_id, "\n".join(_messages_de_la_personne(context, 1)))) is not None:
+            # 0.93 (décision du 17/12) : déjà téléchargé ici, ni carte ni réseau.
+            tool_results.append(ToolResult(tool_call_id=tc.id, result=deja_recu))
+            exec_records.append((tc.name, deja_recu, False))
+            continue
+
         if requires_confirmation(tc.name):
             arguments_appel = tc.arguments
             if tc.name == "create_project" and session is not None and conversation_id:
@@ -7467,6 +7481,7 @@ async def _outils_de_reprise(
     from app.services.workspace_tools import outils_workspace_disponibles
 
     candidats = list(MEMORY_TOOLS) + await outils_workspace_disponibles(session, WORKSPACE_TOOLS)
+    candidats += [OUTIL_CALCULER, OUTIL_TOTAUX]
     if accord is not None:
         candidats += web_tools()
     try:

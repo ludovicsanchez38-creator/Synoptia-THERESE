@@ -7,10 +7,10 @@ GROUPES = {
  'agenda': {'list_calendar_events', 'create_calendar_event'},
  'courrier': {'read_emails', 'search_emails', 'summarize_emails', 'send_email'},
  'taches': {'list_tasks', 'create_task'},
- 'factures': {'create_invoice', 'search_invoices', 'invoice_totals'},
+ 'factures': {'create_invoice', 'search_invoices', 'invoice_totals', 'calculer'},
  'fichiers': {'search_files', 'read_file', 'generate_document'},
  'memoire': {'upsert_memory_card', 'create_contact', 'create_project', 'read_contact'},
- 'web': {'web_search', 'browser_navigate', 'telecharger_donnees_web'},
+ 'web': {'web_search', 'browser_navigate', 'telecharger_donnees_web', 'totaux_des_telechargements'},
 }
 MOTS = {
  'agenda': r'agenda|calendrier|rendez|rdv|reunion|demain|aujourd',

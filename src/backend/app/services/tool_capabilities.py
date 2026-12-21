@@ -21,6 +21,16 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "l'application y place le tableau complet. Ne recopie pas les lignes à la main et "
             "n'annonce aucune donnée avant le résultat de l'outil.\n"
         )
+    if "totaux_des_telechargements" in tool_names:
+        capabilities += (
+            "- **totaux_des_telechargements** : additionne une colonne des fichiers déjà téléchargés ici, sur toutes "
+            "leurs lignes. Ne compte jamais de tête sur l'aperçu.\n"
+        )
+    if "calculer" in tool_names:
+        capabilities += (
+            "- **calculer** : refait un calcul exact. Pour relire un devis ou une facture, recalcule chaque ligne, "
+            "le total HT, la TVA par taux et le TTC avec le montant annoncé, avant de dire ce qui est juste.\n"
+        )
     if "browser_navigate" in tool_names:
         capabilities += "- **browser_navigate** : Navigue sur une page web, extrait le contenu, interagit (clic, formulaire, liens, screenshot). Utilise-le quand l'utilisateur demande d'aller sur un site précis.\n"
     # Une capacité par outil, chacune gardée par SON nom. Les paires

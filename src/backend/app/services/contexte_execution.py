@@ -49,6 +49,9 @@ CLASSIFICATION_DES_OUTILS: dict[str, str] = {
     "search_invoices": LECTURE_SEULE,
     # B3 : totalise l'encours en base, ne sort pas de la machine.
     "invoice_totals": LECTURE_SEULE,
+    # 0.93 : calculs et totaux locaux, sans écriture ni envoi.
+    "calculer": LECTURE_SEULE,
+    "totaux_des_telechargements": LECTURE_SEULE,
     "search_files": LECTURE_SEULE,
     "read_file": LECTURE_SEULE,
     # Outils intégrés
