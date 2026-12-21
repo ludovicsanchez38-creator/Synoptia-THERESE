@@ -67,7 +67,12 @@ from app.services.chat_actions import (
 from app.services.civilite_contact import ranger_civilite
 from app.services.cloisonnement import cloison_contacts, souvenirs_globaux_visibles
 from app.services.contexte_execution import ContexteExecution
-from app.services.demandes_programmees import carte_du_briefing, carte_locale, lire_un_rappel
+from app.services.demandes_programmees import (
+    REPONSE_POINT,
+    carte_du_briefing,
+    carte_locale,
+    lire_un_rappel,
+)
 from app.services.entity_extractor import (
     get_entity_extractor,
 )
@@ -118,7 +123,6 @@ from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
 from app.services.premiers_gestes import (
-    REPONSE_BRIEFING_RECURRENCE,
     REPONSE_CONSIGNES_PROJET,
     REPONSE_RAPPEL,
     demande_de_briefing_recurrent,
@@ -2310,7 +2314,7 @@ async def send_message(
             return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream,
                                                 carte_locale=lire_un_rappel(request.message, datetime.now()))
         if demande_de_briefing_recurrent(request.message):
-            return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream,
+            return await _reponse_premier_geste(session, user_message, REPONSE_POINT, request.stream,
                                                 carte_locale=carte_du_briefing(request.message))
         if (programmee := carte_locale(request.message, datetime.now())) is not None:
             return await _reponse_premier_geste(session, user_message, programmee[0], request.stream, carte_locale=programmee[1])

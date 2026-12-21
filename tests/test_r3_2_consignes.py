@@ -84,9 +84,10 @@ async def test_briefing_local_apres_vouvoyez_moi(profil, client, fournisseur, st
     else:
         assert reponse.json()["confirmations"] is None
         texte = reponse.json()["content"]
-    assert "Je ne peux pas générer ce briefing automatiquement" in texte
+    # 0.93 : le point se programme, la réponse n'annonce plus une limite levée.
+    assert texte.startswith("Voici ce que contiendra ce point")
     assert "tu " not in texte.casefold()
-    assert "à la demande" in texte
+    assert "Je ne peux pas" not in texte
     assert (await client.get(url)).json()["content"] == "Vouvoyez-moi."
 
 

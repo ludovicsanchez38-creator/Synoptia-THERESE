@@ -22,8 +22,9 @@ async def test_propose_une_echeance_sans_modele_ni_rendez_vous(client, texte, st
     else:
         contenu = reponse.json()["content"]
         assert reponse.json()["confirmations"] is None
-    assert "Je ne sais pas encore sonner à l’heure dite." in contenu
-    assert "échéance" in contenu
+    # 0.93 : le rappel existe ; la réponse dit où et quand il s'affiche.
+    assert "s’affichera dans THÉRÈSE à l’heure dite" in contenu
+    assert "prochaine ouverture" in contenu and "ne sais pas" not in contenu
 
 
 async def test_demande_locale_inconnue_ne_part_pas_au_modele(client):
@@ -69,4 +70,6 @@ async def test_briefing_recurrent_ne_devient_pas_un_rendez_vous_unique(client, m
     evenements = _parse_chunks(reponse.text.splitlines())
     assert [e["tool_name"] for e in evenements if e["type"] == "confirmation_required"] == []
     assert [e["type"] for e in evenements] == ["text", "done"]
-    assert "générer ce briefing automatiquement" in evenements[0]["content"]
+    # 0.93 : ce qui se programme est le point ; la carte porte son heure et ses jours.
+    assert evenements[0]["content"].startswith("Voici ce que contiendra ce point")
+    assert evenements[1]["carte_locale"] == {"type": "point", "heure": "08:00", "jours": "1234567"}
