@@ -5,7 +5,12 @@ from datetime import date, datetime
 from pathlib import Path
 
 import pytest
-from app.services.demandes_programmees import carte_locale, lire_un_point, lire_un_rappel, lire_un_suivi
+from app.services.demandes_programmees import (
+    carte_locale,
+    lire_un_point,
+    lire_un_rappel,
+    lire_un_suivi,
+)
 
 TABLE = json.loads((Path(__file__).parent / "donnees/demandes_programmees.json").read_text(encoding="utf-8"))
 LUNDI = date(2026, 12, 21)
