@@ -259,7 +259,8 @@ def _chiffres(toile: Toile, c: Composition, haut: float) -> None:
             toile.bloc(7.45, haut + 0.55, 0.05, 2.9, p.accent)
             _notes(toile, c.notes, haut + 0.7, gauche=7.8, largeur=4.78, tailles=(22, 20, 18, 16, 14, 12))
         return
-    rangs = [c.elements] if n <= 4 else [c.elements[:3], c.elements[3:]]
+    # Quatre chiffres en deux rangs de deux : ils restent grands.
+    rangs = [c.elements] if n <= 3 else [c.elements[:2], c.elements[2:]] if n == 4 else [c.elements[:3], c.elements[3:]]
     place = BAS_UTILE - haut - (0.35 + 0.42 * len(c.notes) if c.notes else 0)
     hauteur = min(2.7 if len(rangs) == 1 else 2.05, (place - 0.3 * (len(rangs) - 1)) / len(rangs))
     # Une seule taille de chiffre pour toutes les cartes de la diapositive.

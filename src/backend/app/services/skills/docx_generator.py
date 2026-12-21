@@ -18,8 +18,10 @@ from app.services.skills.code_executor import (
     CodeGenSkill,
     retirer_code_python,
 )
+from app.services.skills.guides_de_format import GUIDE_WORD
 from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
+from app.services.skills.prompts_de_code import PROMPTS
 from app.services.style_document import Palette, charte_enregistree, palette_des_pages
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -93,81 +95,9 @@ class DocxSkill(CodeGenSkill):
         super().__init__(output_dir)
 
     def get_system_prompt_addition(self) -> str:
-        """Instructions pour le LLM : générer du code Python python-docx."""
-        return """
-## Instructions pour génération de document Word
-
-Tu dois générer un **bloc de code Python** complet utilisant la bibliothèque `python-docx`.
-Le code sera exécuté dans un environnement sandboxé avec les variables suivantes pré-injectées :
-- `output_path` (str) : chemin où sauvegarder le fichier .docx
-- `title` (str) : sujet demandé par l'utilisateur (utilise-le comme inspiration, mais génère un titre professionnel et pertinent pour le heading principal, PAS le prompt brut)
-- `SYNOPTIA_COLORS` (dict) : palette de couleurs Synoptia
-
-### Imports disponibles
-docx (Document), docx.shared (Cm, Pt, Inches, RGBColor), docx.enum.text (WD_ALIGN_PARAGRAPH), docx.enum.style (WD_STYLE_TYPE), docx.enum.table, docx.oxml.ns (qn), datetime, json, re, math, Decimal
-
-### Règles impératives
-1. **Police** : Calibri 11pt pour le corps, Outfit pour les titres
-2. **Titres** : `doc.add_heading(text, level=0/1/2/3)` avec couleurs Synoptia
-   - Heading 0 : titre principal, 28pt, bold, couleur #0F1E6D
-   - Heading 1 : 24pt, bold, couleur #0F1E6D
-   - Heading 2 : 18pt, bold, couleur #1733A6
-   - Heading 3 : 14pt, bold, couleur #0F1E6D
-3. **Mise en forme** :
-   - **Gras** : `run.bold = True`
-   - *Italique* : `run.italic = True`
-   - Listes à puces : `doc.add_paragraph(text, style='List Bullet')`
-   - Listes numérotées : `doc.add_paragraph(text, style='List Number')`
-4. **Tableaux** : `doc.add_table(rows, cols, style='Table Grid')` avec style professionnel
-   - Header row en bold avec fond coloré
-   - Bordures fines
-5. **Mise en page** :
-   - Marges : 2.5 cm (ou Inches(1))
-   - Espacement : line_spacing = 1.15, space_after = Pt(10)
-6. **Footer** : "Rédigé avec l’IA de THÉRÈSE" centré, 9pt, italique, couleur #A9B8D8
-7. **Structure** :
-   - Introduction (contexte, objectif)
-   - Corps (sections logiques avec titres)
-   - Conclusion (résumé, prochaines étapes)
-8. **Finir par** : `doc.save(output_path)`
-
-IMPORTANT : Ne pas ajouter de bloc récapitulatif (Sujet / Action / Date) à la fin du document. Le document se termine avec le contenu demandé uniquement (ou le footer Synoptïa si applicable). Ce bloc est réservé aux réponses chat.
-
-### Structure du code
-
-```python
-from docx import Document
-from docx.shared import Pt, Cm, Inches, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-
-doc = Document()
-
-# Configuration styles
-style = doc.styles['Normal']
-style.font.name = 'Calibri'
-style.font.size = Pt(11)
-
-# Titre principal
-doc.add_heading(title, level=0)
-
-# ... contenu du document ...
-
-# Footer
-section = doc.sections[-1]
-footer = section.footer
-footer.is_linked_to_previous = False
-para = footer.paragraphs[0]
-para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-run = para.add_run("Rédigé avec l’IA de THÉRÈSE")
-run.font.size = Pt(9)
-run.font.italic = True
-run.font.color.rgb = RGBColor(0xA9, 0xB8, 0xD8)
-
-doc.save(output_path)
-```
-
-Génère UNIQUEMENT le bloc ```python``` avec le code complet. Pas d'explication avant ou après.
-"""
+        """Consigne de la voie code (0.93) : la même que dans une conversation.
+        Les couleurs viennent de la demande, plus de ce texte."""
+        return PROMPTS["docx"]
 
     def get_markdown_prompt_addition(self) -> str:
         """Instructions Markdown pour modèles non code-capable."""
@@ -190,7 +120,7 @@ Utilise :
 3. Conclusion (résumé, prochaines étapes)
 
 NE génère PAS de code Python. Écris directement le contenu textuel du document.
-"""
+""" + GUIDE_WORD
 
     async def _fallback_execute(
         self, params: SkillParams, file_id: str, output_path: Path
@@ -246,9 +176,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             format=self.output_format,
         )
 
-    def _setup_styles(self, doc: Any, palette: Palette) -> None:
+    def _setup_styles(self, doc: Any, palette: Palette | None = None) -> None:
         """Page A4, polices et couleurs du document, dans les styles : ce que
         la personne ajoute ensuite dans Word suit la même mise en forme."""
+        palette = palette or palette_des_pages(None)
         charte = charte_enregistree()
         for section in doc.sections:
             section.page_width, section.page_height = Mm(210), Mm(297)

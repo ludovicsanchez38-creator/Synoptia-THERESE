@@ -13,6 +13,7 @@ from typing import Any
 
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.code_executor import CodeGenSkill, LivrableInexploitable
+from app.services.skills.guides_de_format import GUIDE_POWERPOINT
 from app.services.skills.marques_document import est_un_saut_de_page
 from app.services.skills.pptx_composition import (
     MAX_LIGNES_DE_TABLEAU,
@@ -32,7 +33,13 @@ from app.services.skills.pptx_mise_en_page import (
     poser_puce,
     preparer_les_modeles,
 )
-from app.services.style_document import PALETTE_PAR_DEFAUT, Palette, palette_des_diapositives
+from app.services.skills.prompts_de_code import PROMPTS
+from app.services.style_document import (
+    PALETTE_PAR_DEFAUT,
+    POLICE_DES_DIAPOSITIVES,
+    Palette,
+    palette_des_diapositives,
+)
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
@@ -944,106 +951,9 @@ class PptxSkill(CodeGenSkill):
         super().__init__(output_dir)
 
     def get_system_prompt_addition(self) -> str:
-        """Instructions pour le LLM : générer du code Python python-pptx."""
-        return """
-## Instructions pour génération de présentation PowerPoint
-
-Tu dois générer un **bloc de code Python** complet utilisant la bibliothèque `python-pptx`.
-Le code sera exécuté dans un environnement sandboxé avec les variables suivantes pré-injectées :
-- `output_path` (str) : chemin où sauvegarder le fichier .pptx
-- `title` (str) : sujet demandé par l'utilisateur (utilise-le comme inspiration, mais génère un titre professionnel et pertinent pour la slide de titre, PAS le prompt brut)
-- `nb_slides` (int) : nombre de slides demandé par l'utilisateur. RESPECTE exactement ce nombre (slide de titre + slides de contenu + slide de fin = nb_slides total)
-- `SYNOPTIA_COLORS` (dict) : palette de couleurs Synoptia
-
-### Imports disponibles
-pptx (Presentation), pptx.util (Inches, Pt, Cm, Emu), pptx.dml.color (RGBColor), pptx.enum.text (PP_ALIGN, MSO_ANCHOR), pptx.enum.shapes, datetime, json, re, math, Decimal
-
-### Règles impératives
-1. **Format** : 16:9 (13.333 x 7.5 inches)
-   ```python
-   prs.slide_width = Inches(13.333)
-   prs.slide_height = Inches(7.5)
-   ```
-2. **Dark theme Synoptia** :
-   - Fond : #0B1226 (background)
-   - Texte principal : #E6EDF7
-   - Accent cyan : #22D3EE (titres, barres, éléments clés)
-   - Accent magenta : #E11D8D (chiffres importants)
-   - Surface : #131B35 (cartes, encadrés)
-3. **Layout** : Toujours utiliser blank layout (index 6), pas de placeholders pré-définis
-   ```python
-   blank_layout = prs.slide_layouts[6]
-   slide = prs.slides.add_slide(blank_layout)
-   ```
-4. **Fond de chaque slide** :
-   ```python
-   background = slide.background
-   fill = background.fill
-   fill.solid()
-   fill.fore_color.rgb = RGBColor(0x0B, 0x12, 0x26)
-   ```
-5. **Titre de slide** : Outfit, 36pt, bold, couleur RGBColor(0xE6, 0xED, 0xF7) (text_primary #E6EDF7), position top-left, avec retour à la ligne. Un titre de plus de 40 caractères passe à 30pt sur deux lignes, dans une boîte de 1.35 pouce de haut. Jamais de préfixe « Slide 2 — » ou « Diapo 3 : » dans un titre : le titre seul.
-   ```python
-   title_box = slide.shapes.add_textbox(Inches(0.75), Inches(0.5), Inches(11.833), Inches(0.85))  # Inches(1.35) sur deux lignes
-   title_box.text_frame.word_wrap = True
-   ```
-6. **Barre accent cyan** SOUS la boîte du titre, jamais dedans (sinon elle barre un titre de deux lignes) :
-   ```python
-   bar = slide.shapes.add_shape(1, Inches(0.75), title_box.top + title_box.height + Inches(0.05), Inches(2), Inches(0.05))
-   bar.fill.solid()
-   bar.fill.fore_color.rgb = RGBColor(0x22, 0xD3, 0xEE)
-   bar.line.fill.background()
-   ```
-7. **Variété de slides** (ne pas faire que des bullet points) :
-   - Slide titre : titre centré 54pt + sous-titre
-   - Slide contenu : titre + 3-5 bullet points
-   - Slide 2 colonnes : split gauche/droite pour comparaisons
-   - Slide chiffres clés : 2-4 gros chiffres avec labels
-   - Slide citation : texte centré en italique avec guillemets
-   - Slide tableau : grille de données
-8. **Texte** : Inter 24pt pour le corps, `word_wrap = True`, boîte qui commence 0.4 pouce sous la barre et s'arrête 0.45 pouce avant le bas. Points longs : 20pt, 18pt puis 16pt. Seulement si le texte ne tient pas à 16pt (jamais pour un simple nombre de points), continue sur une slide « Titre (suite) » : ne coupe jamais le texte, ne le laisse jamais déborder en bas
-9. **Pas de slide de fin « Merci »** : le nombre de slides est celui annoncé à l'utilisateur. "Rédigé avec l’IA de THÉRÈSE" en 12pt muted, centré en bas de la slide titre. Une seule slide titre (le titre n'apparaît qu'une fois)
-10. **Finir par** : `prs.save(output_path)`
-
-**INTERDIT** : Ne jamais mettre de balises Markdown (`**`, `*`, `~~`, `_`) dans le texte des slides. Texte brut uniquement.
-
-**INTERDIT** : Ne pas ajouter de bloc récapitulatif (Sujet / Action / Date) après la présentation. Le code se termine par `prs.save(output_path)` sans aucun autre output.
-
-### Structure du code
-
-```python
-from pptx import Presentation
-from pptx.util import Inches, Pt, Cm
-from pptx.dml.color import RGBColor
-from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-
-prs = Presentation()
-prs.slide_width = Inches(13.333)
-prs.slide_height = Inches(7.5)
-
-# Helper pour fond sombre
-def set_bg(slide):
-    bg = slide.background
-    fill = bg.fill
-    fill.solid()
-    fill.fore_color.rgb = RGBColor(0x0B, 0x12, 0x26)
-
-# Slide 1 : Titre
-blank = prs.slide_layouts[6]
-slide = prs.slides.add_slide(blank)
-set_bg(slide)
-# ... titre centré ...
-
-# Slides de contenu
-# ... variété de layouts ...
-
-# Pas de slide finale : la dernière slide est celle du plan (souvent Sources)
-
-prs.save(output_path)
-```
-
-Génère UNIQUEMENT le bloc ```python``` avec le code complet. Pas d'explication avant ou après.
-"""
+        """Consigne de la voie code (0.93) : la même que dans une conversation.
+        Les couleurs viennent de la demande, plus de ce texte."""
+        return PROMPTS["pptx"]
 
     def get_markdown_prompt_addition(self) -> str:
         """Instructions Markdown pour modèles non code-capable."""
@@ -1074,7 +984,7 @@ Reprends TOUT le contenu déjà montré à l'utilisateur dans la conversation : 
 - Point d'analyse 2
 
 NE génère PAS de code Python. Écris directement le contenu textuel des slides.
-"""
+""" + GUIDE_POWERPOINT
 
     def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
         """0.91 : le préfixe « Slide 2 — » laissé par le code est retiré.
@@ -1490,7 +1400,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 sous_titre = _ligne_de_sous_titre(point)
                 corps = _taille_du_point(point, taille, geometrie["serre"], geometrie["sources"])
                 ecrire_texte_formate(p, point, adresses_nues=True, lien=palette.accent_texte)
-                p.font.name = palette.police_corps
+                p.font.name = "Arial"
+                if palette.police_corps != POLICE_DES_DIAPOSITIVES:
+                    p.font.name = palette.police_corps
                 p.font.size = Pt(corps)
                 p.font.color.rgb = couleur(palette.texte)
                 p.space_before = Pt(geometrie["espace_avant"])

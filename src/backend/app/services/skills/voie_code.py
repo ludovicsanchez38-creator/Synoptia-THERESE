@@ -13,15 +13,19 @@ diapositives faux. La personne le lit en une phrase.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import unicodedata
 from pathlib import Path
 from typing import Any
 
+from app.services.providers.base import LLMProvider
+from app.services.skills.base import SkillExecuteRequest, SkillExecuteResponse
 from app.services.skills.code_executor import extract_python_code
 from app.services.skills.model_capability import admis_en_conversation
 from app.services.skills.prompts_de_code import PROMPTS
+from app.services.skills.registry import SkillsRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +151,7 @@ def ce_qui_manque(chemin: Path, contenu: str, fmt: str, demande: dict[str, Any])
         if isinstance(nombre, int) and nombre != obtenu:
             manques.append(f"{obtenu} diapositives au lieu de {nombre}")
         manques += _formes_hors_page(prs)
+        manques += _graphiques_illisibles(prs)
     graphiques = len(re.findall(r"(?im)^\W*graphique\W*:", contenu))
     if graphiques and _graphiques_du_fichier(chemin, fmt) < graphiques:
         manques.append("un graphique prévu est absent")
@@ -165,6 +170,27 @@ def _formes_hors_page(prs: Any) -> list[str]:
     return []
 
 
+def _graphiques_illisibles(prs: Any) -> list[str]:
+    """Sur un fond sombre, un graphique sans couleur de texte a ses étiquettes
+    noires : elles ne se lisent pas."""
+    from app.services.style_document import est_sombre
+
+    for rang, slide in enumerate(prs.slides, start=1):
+        fond = slide.background.fill
+        if fond.type != 1 or not est_sombre(str(fond.fore_color.rgb)):
+            continue
+        for forme in slide.shapes:
+            if getattr(forme, "has_chart", False) and forme.has_chart:
+                espace = forme.chart._chartSpace
+                if espace.xpath("./c:txPr//a:solidFill"):
+                    continue
+                ecrits = espace.xpath(
+                    ".//c:catAx[not(c:delete/@val='1')] | .//c:valAx[not(c:delete/@val='1')] | .//c:legend")
+                if any(not e.xpath("./c:txPr//a:solidFill") for e in ecrits):
+                    return [f"le texte du graphique ne se lit pas sur la diapositive {rang}"]
+    return []
+
+
 def _graphiques_du_fichier(chemin: Path, fmt: str) -> int:
     import zipfile
 
@@ -175,27 +201,36 @@ def _graphiques_du_fichier(chemin: Path, fmt: str) -> int:
 # --- L'appel ----------------------------------------------------------------------------
 
 
-async def code_pour(
-    fmt: str, titre: str, contenu: str, arguments: dict[str, Any], service: Any | None = None,
-) -> str | None:
-    """Le code de mise en page écrit par le modèle de la conversation, ou None
-    quand cette voie n'est pas ouverte. Aucune erreur ne remonte."""
-    if fmt not in PROMPTS:
-        return None
-    from app.services.agents import bac_a_sable
-    from app.services.llm import get_llm_service
-
-    service = service or get_llm_service()
-    fournisseur, modele = service.config.provider, service.config.model
-    if not admis_en_conversation(fournisseur, modele, fmt):
-        return None
-    # Le document revient au modèle qui l'a écrit, jamais à un autre : si le
-    # choix a changé depuis la carte, le gabarit suffit.
+def _voie_ouverte(fmt: str, arguments: dict[str, Any]) -> tuple[LLMProvider, str] | None:
+    """Le modèle qui a écrit le contenu, s'il est admis sur ce format."""
     provenance = arguments.get("_ai_provenance")
     origine = provenance.get("fournisseur_modele") if isinstance(provenance, dict) else None
-    if origine != f"{fournisseur.value}/{modele}":
+    if fmt not in PROMPTS or not isinstance(origine, str) or "/" not in origine:
         return None
-    if await bac_a_sable.confinement_indisponible():
+    nom, _, modele = origine.partition("/")
+    try:
+        fournisseur = LLMProvider(nom)
+    except ValueError:
+        return None
+    return (fournisseur, modele) if admis_en_conversation(fournisseur, modele, fmt) else None
+
+
+async def code_pour(fmt: str, titre: str, contenu: str, arguments: dict[str, Any]) -> str | None:
+    """Le code de mise en page écrit par le modèle de la conversation.
+
+    None : cette voie n'est pas ouverte, le gabarit est la voie normale.
+    Chaîne vide : elle l'était et n'a rien donné. Aucune erreur ne remonte."""
+    from app.services.agents import bac_a_sable
+
+    ouverte = _voie_ouverte(fmt, arguments)
+    if ouverte is None or await bac_a_sable.confinement_indisponible():
+        return None
+    from app.services.llm import get_llm_service
+
+    service = get_llm_service()
+    if (service.config.provider, service.config.model) != ouverte:
+        # Le document ne part pas chez un autre modèle que celui qui l'a
+        # écrit : si le choix a changé depuis la carte, le gabarit suffit.
         return None
     consigne = consigne_de_code(fmt, titre, contenu, arguments)
     usage: dict[str, int] = {}
@@ -207,8 +242,46 @@ async def code_pour(
         )
     except Exception as exc:  # noqa: BLE001 - accord absent, panne, limite : le gabarit prend le relais
         logger.info("Voie code : le modèle n'a pas répondu (%s), gabarit", type(exc).__name__)
-        return None
+        return ""
     from app.services.token_tracker import enregistrer_usage_llm
 
     enregistrer_usage_llm(service, usage, f"skill:{fmt}-code", consigne, reponse)
-    return f"```python\n{code}\n```" if (code := extract_python_code(reponse)) else ""
+    code = extract_python_code(reponse)
+    return f"```python\n{code}\n```" if code else ""
+
+
+async def produire(
+    registre: SkillsRegistry, skill_id: str, requete: SkillExecuteRequest, contenu: str, arguments: dict[str, Any],
+) -> SkillExecuteResponse:
+    """Le fichier d'un contenu accepté : par le code quand la voie est ouverte
+    et que le fichier dit ce que la carte montrait, sinon par le gabarit."""
+    skill = registre.get(skill_id)
+    fmt = skill.output_format.value if skill is not None else ""
+    titre = requete.title or requete.prompt
+    code = await code_pour(fmt, titre, contenu, arguments)
+    if code is None:
+        return await registre.execute(skill_id, requete, contenu)
+    if code:
+        contexte = dict(requete.context)
+        if fmt == "pptx":
+            contexte["nb_slides"] = nombre_de_slides(contenu, titre, arguments)
+        essai = await registre.execute(skill_id, requete.model_copy(update={"context": contexte}), code)
+        if essai.success and essai.file_name:
+            chemin = Path(registre.output_dir) / essai.file_name
+            manques = ["le code n'a pas produit le fichier"] if essai.gabarit_standard else await asyncio.to_thread(
+                _controle, chemin, contenu, fmt, arguments)
+            if not manques:
+                return essai
+            logger.info("Voie code écartée, gabarit : %s", " ; ".join(manques))
+            chemin.unlink(missing_ok=True)
+    secours = await registre.execute(skill_id, requete, contenu)
+    if secours.success:
+        secours.avertissement = " ".join(p for p in (PHRASE_DU_RETOUR_AU_GABARIT, secours.avertissement) if p)
+    return secours
+
+
+def _controle(chemin: Path, contenu: str, fmt: str, arguments: dict[str, Any]) -> list[str]:
+    try:
+        return ce_qui_manque(chemin, contenu, fmt, arguments)
+    except Exception as exc:  # noqa: BLE001 - un fichier qu'on ne sait pas relire ne se livre pas
+        return [f"fichier illisible ({type(exc).__name__})"]

@@ -986,6 +986,7 @@ async def _generate_document(
     """
     from app.services.skills import get_skills_registry
     from app.services.skills.base import SkillExecuteRequest
+    from app.services.skills.voie_code import produire
 
     fmt = (args.get("format") or "docx").lower()
     skill_id = _DOC_SKILL_IDS.get(fmt)
@@ -1016,8 +1017,10 @@ async def _generate_document(
         # au porteur s'il est vivant, et à une continuation détachée s'il
         # est mort (déconnexion réelle : aucun token posé, mais le fichier
         # produit dans un flux mort ne doit ni rester ni faire une carte).
-        geste = asyncio.create_task(registry.execute(
-            skill_id,
+        # 0.93 : par le code du modèle quand il est admis et confiné, sinon
+        # par le gabarit (`voie_code.produire`).
+        geste = asyncio.create_task(produire(
+            registry, skill_id,
             SkillExecuteRequest(prompt=title or content[:120], title=title, context={
                 "_ai_provenance": args.get("_ai_provenance"),
                 "_filtres_colonnes": args.get("_filtres_colonnes") is True,
@@ -1030,7 +1033,7 @@ async def _generate_document(
                 "_graphiques_demandes": args.get("_graphiques_demandes") is True,
                 **{cle: args[cle] for cle in ("_demande_lue", "_style_demande", "_nb_diapositives") if cle in args},
             }),
-            content,
+            content, args,
         ))
         _generations_en_cours.add(geste)
         geste.add_done_callback(_generations_en_cours.discard)

@@ -1,66 +1,36 @@
-# Skill: Présentation PowerPoint (pptx-pro)
+# Skill : présentation PowerPoint (pptx-pro)
 
-## Description
+## Ce qu'il fait
 
-Génère des présentations PowerPoint (.pptx) avec le thème dark premium Synoptïa.
+Transforme un contenu en Markdown en diapositives composées : chiffres en grand, cartes, étapes, tableau, graphique natif, phrase, citation ou liste, selon ce que chaque diapositive contient. Le nombre de diapositives demandé est tenu, couverture comprise.
 
-## Format de sortie
-
-Le LLM doit générer du contenu en **Markdown structuré** avec des séparateurs de slides.
-
-### Structure attendue
+## Ce que le modèle écrit
 
 ```markdown
-# Titre de la Présentation
-Sous-titre ou tagline
+## Titre de la présentation
+Une ligne de sous-titre
 
 ---
 
-## Slide 2 - Contexte
-- Point clé 1
-- Point clé 2
-- Point clé 3
+## Une année en hausse
+- **12 500 €** : chiffre d'affaires de mai
+- **+8 %** : par rapport à avril
 
 ---
 
-## Slide 3 - Problématique
-Texte explicatif de la problématique.
-
-- Élément A
-- Élément B
-
----
-
-## Slide 4 - Solution
-Description de la solution proposée.
-
----
-
-## Merci !
-Contact : ludo@synoptia.fr
+## Les ventes par mois
+| Mois | Ventes (€) |
+| --- | --- |
+| Avril | 11574 |
+| Mai | 12500 |
+Graphique : barres ; X = Mois ; Y = Ventes (€)
 ```
 
-## Règles de formatage
+Un bloc entre deux `---` est une diapositive, ouverte par un seul titre. Aucune consigne graphique dans le contenu : l'aspect demandé va dans `style`.
 
-1. **Première slide** : `# Titre` suivi d'une ligne de sous-titre
-2. **Séparateurs** : Utiliser `---` pour séparer les slides
-3. **Titres de slide** : `## Titre de la slide`
-4. **Bullet points** : `-` ou `*` pour les listes
-5. **Dernière slide** : Message de fin (remerciements, contact)
-6. **Maximum** : 6-8 slides recommandé, 4-5 points par slide
+## Aspect
 
-## Charte Synoptïa (Dark Theme)
+Dans cet ordre : ce que l'utilisateur demande, la charte enregistrée dans les Paramètres, puis le défaut ci-dessous.
 
-- **Fond** : #0B1226 (bleu nuit)
-- **Texte principal** : #E6EDF7 (blanc cassé)
-- **Titres** : #22D3EE (cyan accent)
-- **Accents** : #E11D8D (magenta), #2451FF (bleu)
-- **Police** : Outfit (titres), Inter (corps)
-
-## Exemples d'usage
-
-- Pitch deck client
-- Présentation de projet
-- Formation / Workshop
-- Bilan trimestriel
-- Réunion d'équipe
+- **Police** : Arial (titres), Arial (corps)
+- **Fond** : #0B1226, texte #E6EDF7, accent #22D3EE, second accent #E11D8D

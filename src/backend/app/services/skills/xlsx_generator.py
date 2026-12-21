@@ -47,8 +47,10 @@ from app.services.skills.formules_tableur import (
     verifier_classeur,
 )
 from app.services.skills.graphiques_classeur import extraire_consignes, poser_graphiques
+from app.services.skills.guides_de_format import GUIDE_EXCEL
 from app.services.skills.habillage_classeur import habiller, preparer_l_impression
 from app.services.skills.markdown_table import cellules_markdown
+from app.services.skills.prompts_de_code import PROMPTS
 from app.services.skills.taux_en_fraction import format_du_taux, fractions_des_taux
 from app.services.style_document import palette_des_pages
 from openpyxl import Workbook
@@ -96,60 +98,9 @@ class XlsxSkill(CodeGenSkill):
         super().__init__(output_dir)
 
     def get_system_prompt_addition(self) -> str:
-        """Instructions pour le LLM : générer du code Python openpyxl."""
-        return """
-## Instructions pour génération de fichier Excel
-
-Tu dois générer un **bloc de code Python** complet utilisant la bibliothèque `openpyxl`.
-Le code sera exécuté dans un environnement sandboxé avec les variables suivantes pré-injectées :
-- `output_path` (str) : chemin où sauvegarder le fichier .xlsx
-- `title` (str) : sujet demandé par l'utilisateur (utilise-le comme inspiration, mais génère un titre professionnel et pertinent, PAS le prompt brut)
-- `SYNOPTIA_COLORS` (dict) : palette de couleurs Synoptia
-
-### Imports disponibles
-openpyxl (Workbook, Font, PatternFill, Alignment, Border, Side, BarChart, LineChart, PieChart, Reference, get_column_letter), datetime, json, re, math, Decimal
-
-### Règles impératives
-1. **Formules Excel** : utilise des formules Excel natives (=SUM, =AVERAGE, =IF, =VLOOKUP), en anglais et avec des virgules (=SUM(B2:B5), jamais =SOMME(B2;B5)). Ne JAMAIS calculer en Python et écrire le résultat. Excel doit pouvoir recalculer.
-2. **Multi-onglets** : crée plusieurs feuilles si le contenu le justifie (ex: Données, Résumé, Graphiques)
-3. **Graphiques** : utilise openpyxl.chart (BarChart, LineChart, PieChart) pour visualiser les données quand c'est pertinent
-4. **Formatage nombres** :
-   - Monétaire : `cell.number_format = '#,##0.00 €'`
-   - Pourcentages : `cell.number_format = '0.0%'`
-   - Négatifs entre parenthèses : `cell.number_format = '#,##0.00;(#,##0.00)'`
-5. **Couleurs financières** :
-   - Bleu (inputs utilisateur) : `Font(color="3B82F6")`
-   - Noir (formules calculées) : `Font(color="1A1A2E")`
-   - Vert (liens entre feuilles) : `Font(color="22C55E")`
-6. **Style header** : fond `PatternFill(start_color="0F1E6D", fill_type="solid")`, texte `Font(bold=True, color="E6EDF7")`
-7. **Alternance lignes** : une ligne sur deux avec fond `PatternFill(start_color="F5F7FA", fill_type="solid")`
-8. **Auto-fit colonnes** : ajuster la largeur des colonnes au contenu
-9. **Footer** : dernière ligne = "Rédigé avec l’IA de THÉRÈSE" en italique gris
-10. **Finir par** : `wb.save(output_path)`
-
-**RÈGLE ABSOLUE** : Si les données demandées ne sont pas présentes dans le contexte fourni (contacts, projets, fichiers joints), NE PAS inventer de données. Générer à la place un modèle de tableau avec des en-têtes appropriés et des exemples de lignes clairement marquées comme "[Exemple - à remplacer]". Mentionner dans une cellule colorée : "Données non disponibles - modèle vierge fourni".
-
-**INTERDIT** : Ne pas ajouter de bloc récapitulatif (Sujet / Action / Date) après le fichier. Le code se termine par `wb.save(output_path)`.
-
-### Structure du code
-
-```python
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.chart import BarChart, Reference
-from openpyxl.utils import get_column_letter
-
-wb = Workbook()
-ws = wb.active
-ws.title = "Données"
-
-# ... construction du tableur ...
-
-wb.save(output_path)
-```
-
-Génère UNIQUEMENT le bloc ```python``` avec le code complet. Pas d'explication avant ou après.
-"""
+        """Consigne de la voie code (0.93) : la même que dans une conversation.
+        Les couleurs viennent de la demande, plus de ce texte."""
+        return PROMPTS["xlsx"]
 
     def get_markdown_prompt_addition(self) -> str:
         """Instructions Markdown pour modèles non code-capable."""
@@ -179,7 +130,7 @@ Utilise le format tableau Markdown standard :
 - Dans une formule, la ligne d'en-tête du tableau est la ligne 1 et la première ligne de données la ligne 2 ; une ligne vide entre deux tableaux d'un même onglet compte aussi pour une ligne
 
 NE génère PAS de code Python. Écris directement les tableaux de données.
-"""
+""" + GUIDE_EXCEL
 
     async def _fallback_execute(
         self, params: SkillParams, file_id: str, output_path: Path
@@ -659,12 +610,12 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         header_fill = PatternFill(start_color=SYNOPTIA_COLORS["header_bg"],
                                   end_color=SYNOPTIA_COLORS["header_bg"],
                                   fill_type="solid")
-        header_font = Font(name="Outfit", size=11, bold=True,
+        header_font = Font(name="Calibri", size=11, bold=True,
                           color=SYNOPTIA_COLORS["header_text"])
-        data_font = Font(name="Inter", size=10)
-        data_font_bold = Font(name="Inter", size=10, bold=True)
-        formula_font = Font(name="Inter", size=10, color=SYNOPTIA_COLORS["formula_black"])
-        formula_font_bold = Font(name="Inter", size=10, bold=True,
+        data_font = Font(name="Calibri", size=10)
+        data_font_bold = Font(name="Calibri", size=10, bold=True)
+        formula_font = Font(name="Calibri", size=10, color=SYNOPTIA_COLORS["formula_black"])
+        formula_font_bold = Font(name="Calibri", size=10, bold=True,
                                  color=SYNOPTIA_COLORS["formula_black"])
         alt_fill = PatternFill(start_color=SYNOPTIA_COLORS["row_alt"],
                                end_color=SYNOPTIA_COLORS["row_alt"],
@@ -690,7 +641,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=largeur)
         title_cell = ws.cell(row=1, column=1)
         title_cell.value = titre or (tables[0].get("title", title) if tables else title)
-        title_cell.font = Font(name="Outfit", size=16, bold=True,
+        title_cell.font = Font(name="Calibri", size=16, bold=True,
                               color=SYNOPTIA_COLORS["header_bg"])
         title_cell.alignment = center_align
         ws.row_dimensions[1].height = 30
@@ -707,7 +658,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
             if numero and data.get("_intertitre"):
                 intertitre = ws.cell(row=ligne, column=1)
                 intertitre.value = data["_intertitre"]
-                intertitre.font = Font(name="Outfit", size=12, bold=True,
+                intertitre.font = Font(name="Calibri", size=12, bold=True,
                                        color=SYNOPTIA_COLORS["header_bg"])
                 poses.append(_Pose(ws.title, ligne, "vide", numero, markdown))
                 ligne += 1
@@ -777,7 +728,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         # Footer Synoptia, deux lignes sous le dernier tableau
         footer_row = ligne + 2
         ws.cell(row=footer_row, column=1).value = "Rédigé avec l’IA de THÉRÈSE"
-        ws.cell(row=footer_row, column=1).font = Font(name="Inter", size=8, italic=True,
+        ws.cell(row=footer_row, column=1).font = Font(name="Calibri", size=8, italic=True,
                                                       color="999999")
         return poses
 

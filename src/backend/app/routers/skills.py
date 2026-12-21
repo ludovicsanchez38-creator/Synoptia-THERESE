@@ -151,6 +151,7 @@ async def execute_skill(
             capability = get_model_capability(
                 llm_service.config.provider,
                 llm_service.config.model,
+                *([skill.output_format.value] if isinstance(skill, CodeGenSkill) else []),
             )
             sans_confinement = isinstance(skill, CodeGenSkill) and await bac_a_sable.confinement_indisponible()
             if capability == "code" and not sans_confinement:

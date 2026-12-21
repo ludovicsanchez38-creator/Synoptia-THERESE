@@ -1,53 +1,22 @@
-# Skill: Document Word Professionnel (docx-pro)
+# Skill : document Word (docx-pro)
 
-## Description
+## Ce qu'il fait
 
-Génère des documents Word (.docx) professionnels avec la charte graphique Synoptïa.
+Transforme un contenu en Markdown en document Word au format A4, prêt à envoyer : titres et styles modifiables dans Word, tableaux composés, courrier disposé comme une lettre.
 
-## Format de sortie
+## Ce que le modèle écrit
 
-Le LLM doit générer du contenu en **Markdown structuré** qui sera converti en Word.
+- `# Titre` une fois, `##` pour les parties, `###` pour les sous-parties.
+- Listes `-` ou `1.`, `**gras**`, `*italique*`, `> ` pour un encadré.
+- Tableaux Markdown : l'en-tête, une ligne `| --- |`, les données, les totaux en dernier.
+- `[saut de page]`, seul sur sa ligne, commence une nouvelle page.
+- Un courrier n'a pas de titre : expéditeur, destinataire, date, objet, appel, corps, politesse, signature.
 
-### Structure attendue
+Les consignes complètes sont dans `guides_de_format.py` et `prompts_de_code.py`.
 
-```markdown
-# Titre Principal du Document
+## Aspect
 
-## Section 1
-Contenu de la section avec du texte **en gras** et *en italique*.
+Dans cet ordre : ce que l'utilisateur demande, la charte enregistrée dans les Paramètres, puis le défaut ci-dessous.
 
-- Point 1
-- Point 2
-- Point 3
-
-## Section 2
-Autre contenu...
-
-### Sous-section
-Texte détaillé...
-```
-
-## Règles de formatage
-
-1. **Titres** : Utiliser `#` pour le titre principal, `##` pour les sections, `###` pour les sous-sections
-2. **Listes** : Utiliser `-` ou `*` pour les listes à puces
-3. **Emphase** : `**gras**` et `*italique*` supportés
-4. **Pas de tableaux complexes** : Préférer les listes
-
-## Charte Synoptïa
-
-- **Police** : Outfit (titres), Calibri (corps)
-- **Couleurs** :
-  - Fond : #FFFFFF
-  - Texte : #0B1226
-  - Accent primaire : #2451FF
-  - Accent cyan : #22D3EE
-  - Accent magenta : #E11D8D
-
-## Exemples d'usage
-
-- Propositions commerciales
-- Rapports d'audit
-- Comptes-rendus de réunion
-- Documentation technique
-- Contrats et devis
+- **Police** : Calibri (titres), Calibri (corps)
+- **Titres** : #0F1E6D, texte #1A1A2E, papier blanc
