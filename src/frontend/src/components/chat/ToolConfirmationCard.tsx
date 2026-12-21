@@ -12,6 +12,7 @@ import {
 import { arreterLaTache, confirmTool, etatDeLaTache } from '../../services/api/chat';
 import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
+import { joursEnClair } from '../../lib/joursEnClair';
 import { libelleDuCompte, useChatStore, type CompteEtapes } from '../../stores/chatStore';
 import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
 import { Button } from '../ui/Button';
@@ -149,6 +150,7 @@ const CHAMPS_EMAIL_AFFICHES = new Set(['to', 'cc', 'subject', 'body', 'is_html',
 // (B-1454). Une clé inconnue (outil de connecteur) garde son nom.
 const TITRES_DES_OUTILS: Record<string, string> = {
   create_task: 'Confirmer la création de la tâche',
+  programmer: 'Confirmer la programmation',
   create_invoice: 'Confirmer le brouillon de facture ou de devis',
   create_contact: 'Confirmer la création du contact',
   create_project: 'Confirmer la création du projet',
@@ -164,6 +166,13 @@ const OUTILS_QUI_OUVRENT = new Set(['web_search', 'browser_navigate', 'telecharg
 const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   title: 'Titre',
   due_date: 'Échéance',
+  prevenir_sans_reponse_le: 'Me prévenir sans réponse le',
+  type: 'Quoi',
+  heure: 'Heure',
+  jours: 'Jours',
+  date: 'Date',
+  texte: 'Me rappeler de',
+  destinataire: 'Destinataire du mail suivi',
   priority: 'Priorité',
   contact_id: 'Client',
   contact_name: 'Contact',
@@ -207,6 +216,7 @@ function resumeDeCarte(confirmation: PendingConfirmation): string | null {
 // « null » ni de code anglais (« high », « EUR ») : le nom du client vient
 // du moteur (`_contact_ecran`), les montants s'écrivent en euros.
 const VALEURS_EN_FRANCAIS: Record<string, Record<string, string>> = {
+  type: { point: 'Point du jour qui revient', rappel: 'Rappel', alerte_sans_reponse: 'Alerte si un mail reste sans réponse' },
   priority: { low: 'Basse', medium: 'Normale', normal: 'Normale', high: 'Haute', urgent: 'Urgente' },
   document_type: { devis: 'Devis', facture: 'Facture', avoir: 'Avoir', quote: 'Devis', invoice: 'Facture' },
   currency: { EUR: 'Euro (€)', CHF: 'Franc suisse (CHF)', USD: 'Dollar américain ($)', GBP: 'Livre sterling (£)', CAD: 'Dollar canadien ($ CA)' },
@@ -260,9 +270,10 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
   }
   if (typeof raw === 'boolean') return [libelle, raw ? 'oui' : 'non'];
   if (typeof raw === 'string') {
+    if (key === 'jours' && /^[1-7]+$/.test(raw)) return [libelle, joursEnClair(raw)];
     const traduit = VALEURS_EN_FRANCAIS[key]?.[raw];
     if (traduit) return [libelle, traduit];
-    return [libelle, ['due_date', 'issue_date', 'start', 'end', 'valid_until'].includes(key) ? dateDeConfirmation(raw) : raw];
+    return [libelle, ['due_date', 'issue_date', 'start', 'end', 'valid_until', 'date'].includes(key) ? dateDeConfirmation(raw) : raw];
   }
   if (Array.isArray(raw) && raw.every((element) => typeof element === 'string' || typeof element === 'number')) {
     return raw.length ? [libelle, raw.join(', ')] : null;

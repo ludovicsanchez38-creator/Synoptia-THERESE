@@ -44,7 +44,19 @@ export interface MessageSkillFile {
 
 export interface MemoryReceipt { id: string; version: number; operation: string }
 
+/** 0.93 : ce qui se règle sous une réponse du poste (point, rappel, suivi d'une réponse). */
+export interface CarteLocale {
+  type: 'point' | 'rappel' | 'suivi';
+  heure?: string | null;
+  jours?: string | null;
+  le?: string | null;
+  texte?: string | null;
+  destinataire?: string | null;
+  echeance?: string | null;
+}
+
 export interface Message {
+  carteLocale?: CarteLocale;
   dossierCree?: string;
   /** Lot odoo4 : message d'origine d'un échec de connecteur, texte inerte, écran seulement. */
   detailTechnique?: string;

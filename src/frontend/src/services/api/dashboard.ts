@@ -57,6 +57,9 @@ export interface DashboardFollowUp {
   email_from: string | null;
   contact_id: string | null;
   contact_name: string | null;
+  /** 0.93 : seulement pour un mail envoyé dont la réponse est suivie. */
+  issue?: 'sans_reponse' | 'non_remis';
+  destinataires?: string[];
 }
 
 export interface DashboardProspect {

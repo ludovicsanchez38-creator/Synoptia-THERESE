@@ -136,7 +136,7 @@ async def test_sans_reponse_a_la_date_une_seule_alerte(client, boite):
     assert await suivi_reponses.verifier_les_echeances(instant=dans(9)) == 0
     alerte, = await alertes()
     assert alerte.title == 'Pas de réponse à ton mail'
-    assert CLIENTE in alerte.message and OBJET in alerte.message
+    assert CLIENTE in alerte.message and f'«\u00a0{OBJET}\u00a0»' in alerte.message
     assert alerte.action_url == f'/email/suivis/{suivi["id"]}'
     etat, = (await client.get('/api/email/suivis')).json()
     assert (etat['statut'], etat['issue']) == ('pending', 'sans_reponse')

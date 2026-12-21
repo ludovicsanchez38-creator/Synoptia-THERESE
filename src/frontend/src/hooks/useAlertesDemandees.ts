@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { alertesAMontrer, markNotificationRead, type AppNotification } from '../services/api/notifications';
-import { useChatStore } from '../stores/chatStore';
+import { ouvrirLeFil, relireLeFil } from '../lib/filDuServeur';
 import { useDemoStore } from '../stores/demoStore';
 import { useEmailStore } from '../stores/emailStore';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -15,8 +15,12 @@ export function ouvrirDepuisLAlerte(alerte: Pick<AppNotification, 'action_url'>)
       useNavigationStore.getState().setView('email');
     };
   }
-  const fil = /^\/conversations\/([\w-]+)$/.exec(alerte.action_url ?? '')?.[1];
-  return fil ? () => useChatStore.getState().loadConversation(fil) : null;
+  const fil = filDeLAlerte(alerte);
+  return fil ? () => { void ouvrirLeFil(fil); } : null;
+}
+
+function filDeLAlerte(alerte: Pick<AppNotification, 'action_url'>): string | undefined {
+  return /^\/conversations\/([\w-]+)$/.exec(alerte.action_url ?? '')?.[1];
 }
 
 /**
@@ -43,6 +47,9 @@ export function useAlertesDemandees(actif: boolean) {
           if (!montrees.current.has(alerte.id)) {
             montrees.current.add(alerte.id);
             const ouvrir = ouvrirDepuisLAlerte(alerte);
+            // Le fil du point rejoint « Récents » même si l'alerte est fermée sans l'ouvrir.
+            const fil = filDeLAlerte(alerte);
+            if (fil) void relireLeFil(fil).catch(() => undefined);
             useStatusStore.getState().addNotification({
               type: 'info', title: alerte.title, message: alerte.message, duration: 0,
               ...(ouvrir ? { action: { label: alerte.action_label ?? 'Ouvrir', onClick: ouvrir } } : {}),

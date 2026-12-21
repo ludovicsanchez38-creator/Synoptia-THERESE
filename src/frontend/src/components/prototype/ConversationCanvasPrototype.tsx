@@ -73,6 +73,7 @@ import {
   type MeetingTarget,
 } from './MeetingConversationCard';
 import { TodayDashboardCard } from './TodayDashboardCard';
+import { LigneDuPoint } from '../programmation/LigneDuPoint';
 import { ligneDuJour } from './ligneDuJour';
 import { IndiceDeDefilement } from './IndiceDeDefilement';
 import { destinationDuPoint } from '../../lib/pointDAttention';
@@ -2945,6 +2946,11 @@ export function ConversationCanvasPrototype() {
                       onOpenItem={(item) => {
                         // B-563 : un point d'attention nommé ouvre l'objet
                         // précis quand on le connaît, pas la liste du module.
+                        if (item.suiviId) {
+                          useEmailStore.setState({ enAttenteDemandee: true, suiviDemande: item.suiviId });
+                          openEmbeddedView('email');
+                          return;
+                        }
                         const cible = destinationDuPoint(item);
                         if (cible.kind === 'invoice') {
                           setSelectedInvoiceId(cible.id);
@@ -2966,6 +2972,8 @@ export function ConversationCanvasPrototype() {
                         // B-1436 : geste explicite, l'assistant s'ouvre.
                         if (openEmbeddedView('email')) demanderLaConnexionEmail();
                       }}
+                      sousLeTitre={<LigneDuPoint montrer="programme" />}
+                      pied={<LigneDuPoint montrer="propose" />}
                     />
                     {/* P-135 : ce qui vient sur sept jours, et deux chiffres sourcés. */}
                     <CetteSemaine

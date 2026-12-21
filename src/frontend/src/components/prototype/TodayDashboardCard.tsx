@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { useDemoMask } from '../../hooks';
 import {
@@ -92,6 +92,8 @@ export function TodayDashboardCard({
   onOpenItem,
   setup = null,
   onSetupEmail,
+  sousLeTitre = null,
+  pied = null,
 }: {
   resource: ReadResource<TodayDashboard>;
   onRetry: () => void;
@@ -105,6 +107,9 @@ export function TodayDashboardCard({
       ne peut rien préparer. La coque charge le SetupStatus et le passe. */
   setup?: SetupStatus | null;
   onSetupEmail?: () => void;
+  /** 0.93 : le point qui revient, sous le titre une fois programmé, proposé au pied sinon. */
+  sousLeTitre?: ReactNode;
+  pied?: ReactNode;
 }) {
   // Le masque du mode démo : l'écran par défaut ne laisse aucun vrai nom.
   const { maskText } = useDemoMask();
@@ -218,6 +223,8 @@ export function TodayDashboardCard({
           </>
         }
       />
+
+      {sousLeTitre}
 
       {/* Le variateur (plan du 29/08) : trois mots écrits, un seul choix
           (radiogroup), habillé des segments de la DA. Il n'apparaît que
@@ -418,6 +425,7 @@ export function TodayDashboardCard({
           ))}
         </div>
       )}
+      {pied}
     </Carte>
   );
 }

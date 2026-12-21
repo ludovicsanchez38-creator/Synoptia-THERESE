@@ -1,3 +1,5 @@
+import { demandeProgrammee } from './demandesProgrammees';
+
 const RAPPEL_HORAIRE = /^(?:rappelle[- ]moi|(?:peux[- ]tu|tu peux) me rappeler)(?:\s+(?:demain|aujourd[’']hui|ce soir|le \d{1,2} [a-zéû]+(?: \d{4})?))?\s+[àa]\s+(?:[01]?\d|2[0-3])(?:\s*h(?:\s*[0-5]\d)?|:[0-5]\d)\b(?:[ .?!,;].*)?$/iu;
 
 // Même limite que _BRIEFING_RECURRENCE dans premiers_gestes.py. En JavaScript,
@@ -77,7 +79,7 @@ const LIEU_EN_REPONSE = /^(?:(?:ok|oui)[\s,]+)?(?:(?:sur|dans)\s+(?:(?:mon|le|me
 
 export function demandeLocale(texte: string, dossierÀNommer = false, dossierÀPlacer = false): boolean {
   const message = texte.trim();
-  return RAPPEL_HORAIRE.test(message) || BRIEFING_RECURRENT.test(message) || demandeDeDossier(message)
+  return RAPPEL_HORAIRE.test(message) || BRIEFING_RECURRENT.test(message) || demandeProgrammee(message) || demandeDeDossier(message)
     || (dossierÀNommer && nomEnReponse(message))
     || (dossierÀPlacer && LIEU_EN_REPONSE.test(message));
 }

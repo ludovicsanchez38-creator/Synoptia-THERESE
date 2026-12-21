@@ -205,12 +205,12 @@ def alerte_du_suivi(suivi: EmailFollowUp, message: EmailMessage | None) -> Notif
     objet = (message.subject if message else None) or 'Sans objet'
     a_qui = ', '.join(destinataires_du(message)) or 'ton destinataire'
     if suivi.issue == SANS_REPONSE:
-        titre, texte = 'Pas de réponse à ton mail', f'{a_qui} n’a pas répondu à « {objet} ».'
+        titre, texte = 'Pas de réponse à ton mail', f'{a_qui} n’a pas répondu à «\u00a0{objet}\u00a0».'
     elif suivi.issue == NON_REMIS:
-        titre, texte = 'Ton mail n’a pas été remis', f'« {objet} » n’est pas arrivé chez {a_qui}. Vérifie l’adresse.'
+        titre, texte = 'Ton mail n’a pas été remis', f'«\u00a0{objet}\u00a0» n’est pas arrivé chez {a_qui}. Vérifie l’adresse.'
     elif suivi.issue == INDISPONIBLE:
         titre = 'Je n’ai pas pu regarder ta boîte'
-        texte = f'Je ne sais pas si {a_qui} a répondu à « {objet} ». Je réessaie tant que THÉRÈSE est ouverte.'
+        texte = f'Je ne sais pas si {a_qui} a répondu à «\u00a0{objet}\u00a0». Je réessaie tant que THÉRÈSE est ouverte.'
     else:
         return None
     if suivi.issue == SANS_REPONSE and suivi.issue_detail:
