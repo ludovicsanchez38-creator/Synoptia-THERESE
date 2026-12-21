@@ -81,6 +81,9 @@ def _format_lisible(cellule: Any, valeur: Any, entete: str, libelle: str) -> str
     tels quels."""
     if cellule.number_format not in ("General", "0"):
         return None
+    if (valeur is None and _est_formule(cellule.value) and "/" in cellule.value and "100" not in cellule.value
+            and "€" not in entete + libelle and _TAUX_RE.search(libelle or entete)):
+        return "0.0%"
     if valeur is None and _est_formule(cellule.value) and re.search(r"/|AVERAGE\(", cellule.value):
         return "#,##0.00"  # un quotient que le moteur ne sait pas calculer d'avance
     if not isinstance(valeur, (int, float)) or isinstance(valeur, bool):
@@ -93,6 +96,20 @@ def _format_lisible(cellule: Any, valeur: Any, entete: str, libelle: str) -> str
     if arrondi.is_integer():
         return "#,##0" if abs(arrondi) >= 1000 or _est_formule(cellule.value) else None
     return "#,##0.00" if round(arrondi, 1) != arrondi or abs(arrondi) < 10 else "#,##0.0"
+
+
+def _pourcentage_herite(wb: Any, ws: Any, cellule: Any) -> str | None:
+    """Une formule qui recopie un taux, ou qui divise au pied d'une colonne de
+    taux, est un taux : « 52,2 % », pas « 0,52 »."""
+    if cellule.number_format != "General" or not _est_formule(cellule.value):
+        return None
+    source = None
+    if copie := re.fullmatch(r"=(?:'([^']+)'!|([^'!]+)!)?\$?([A-Z]{1,3})\$?(\d+)", cellule.value):
+        nom = copie.group(1) or copie.group(2) or ws.title
+        source = wb[nom][f"{copie.group(3)}{copie.group(4)}"] if nom in wb.sheetnames else None
+    elif "/" in cellule.value and cellule.row > 1:
+        source = ws.cell(row=cellule.row - 1, column=cellule.column)
+    return str(source.number_format) if source is not None and "%" in str(source.number_format) else None
 
 
 def _largeurs(ws: Any, lignes: Iterable[int], entetes: Iterable[int], affiches: dict[tuple[int, int], str]) -> dict[int, float]:
@@ -183,6 +200,8 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
             total = any(isinstance(c.value, str) and _TOTAL_RE.match(c.value) for c in cellules)
             for cellule in cellules:
                 valeur = calcules.get((ws.title, ligne, cellule.column), cellule.value) if _est_formule(cellule.value) else cellule.value
+                if herite := _pourcentage_herite(wb, ws, cellule):
+                    cellule.number_format = herite
                 if nouveau := _format_lisible(cellule, valeur, entete_de[ligne].get(cellule.column, ""),
                                                   str(cellules[0].value or "") if cellule.column > 1 else ""):
                     cellule.number_format = nouveau

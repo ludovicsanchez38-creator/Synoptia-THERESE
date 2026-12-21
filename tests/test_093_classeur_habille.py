@@ -210,3 +210,52 @@ async def test_un_recapitulatif_court_garde_la_largeur_du_tableau(tmp_path):
     ws = (await _classeur(tmp_path, contenu, "mon devis"))[1].worksheets[0]
     ttc = _cellule(ws, "Total TTC").row
     assert {ws.cell(row=ttc, column=c).fill.fgColor.rgb for c in (1, 4)} == {ws.cell(row=ttc, column=1).fill.fgColor.rgb}
+
+
+ANNUEL = """## Mensuel
+| Mois | Ventes (€) | Occupation |
+| --- | ---: | ---: |
+| Janvier | 1000 | 30 % |
+| Février | 3000 | 50 % |
+| Total | =SUM(B2:B3) | =B4/10000 |
+
+## Annuel
+| Poste | Valeur | Détail |
+| --- | ---: | --- |
+| Occupation | =Mensuel!C4 | moyenne |
+| Ventes (€) | =Mensuel!B4 | total |
+| Crédit (€) | 1200 | douze mensualités |
+| Énergie (€) | 300 | |
+| Assurance (€) | 100 | |
+| Charges fixes (€) | =SUM({c}:{e}) | |
+| Linge (€) | 50 | |
+| Total charges (€) | ={f}+{g} | |
+| Résultat (€) | ={b}-{h} | |
+| Marge | ={i}/{b} | |
+
+Graphique : secteurs ; X = Poste ; Y = Valeur
+"""
+
+
+async def _annuel(tmp_path, premiere_ligne: int):
+    """Les mêmes formules, comptées avec (2) ou sans (1) la ligne d'en-tête."""
+    noms = {lettre: f"B{premiere_ligne + rang}" for rang, lettre in enumerate("abcdefghi")}
+    wb = (await _classeur(tmp_path, ANNUEL.format(**noms), "mon prévisionnel"))[1]
+    ws = wb["Annuel"]
+    return ws, {str(c.value): ws.cell(row=c.row, column=2).value for rangee in ws.iter_rows(max_col=1) for c in rangee if c.value}
+
+
+async def test_des_formules_qui_oublient_l_en_tete_sont_rendues_justes(tmp_path):
+    """Vu le 21/12 (Kimi) : 75 033 € de charges dans l'onglet annuel pour 32 720 € dans l'onglet mensuel."""
+    _, juste = await _annuel(tmp_path / "a", 2)
+    ws, oublie = await _annuel(tmp_path / "b", 1)
+    assert oublie == juste
+    credit = _cellule(ws, "Crédit (€)").row
+    assert juste["Charges fixes (€)"] == f"=SUM(B{credit}:B{credit + 2})"
+
+
+async def test_un_taux_recopie_reste_un_taux_et_un_camembert_ne_melange_pas_les_unites(tmp_path):
+    ws, _ = await _annuel(tmp_path, 2)
+    for poste in ("Occupation", "Marge"):
+        assert "%" in ws.cell(row=_cellule(ws, poste).row, column=2).number_format, poste
+    assert not ws._charts

@@ -262,6 +262,16 @@ def _colonne_de_dates(tableau: _Tableau, colonne: int) -> bool:
     return dates * 2 >= len(valeurs)
 
 
+def _parts_impossibles(tableau: _Tableau, colonne: int) -> str | None:
+    """Un camembert partage un total : ni « Nuits, Taux, Montant » dans une
+    même colonne, ni quinze parts illisibles."""
+    formats = [str(tableau.feuille.cell(row=ligne, column=colonne).number_format or "") for ligne in tableau.lignes]
+    unites = {"%" if "%" in f else "€" if "€" in f else "" for f in formats}
+    if len(unites) > 1:
+        return "la colonne mélange des unités"
+    return f"{len(tableau.lignes)} parts, ce serait illisible" if len(tableau.lignes) > 10 else None
+
+
 def _en_pourcentage(tableau: _Tableau, colonne: int) -> bool:
     return "%" in (tableau.feuille.cell(row=tableau.lignes[0], column=colonne).number_format or "")
 
@@ -380,6 +390,9 @@ def poser_graphiques(
         if not gardees:
             if not ys:
                 constats.append("graphique non créé : aucune colonne de nombres à représenter")
+            continue
+        if consigne.genre == "secteurs" and (motif := _parts_impossibles(tableau, gardees[0])):
+            constats.append(f"pas de camembert pour « {entetes[gardees[0]]} » : {motif}")
             continue
         genre = consigne.genre or ("courbe" if x is not None and _colonne_de_dates(tableau, x) else "barres")
         graphique: Any

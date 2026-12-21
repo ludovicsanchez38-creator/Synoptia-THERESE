@@ -51,6 +51,7 @@ from app.services.skills.guides_de_format import GUIDE_EXCEL
 from app.services.skills.habillage_classeur import habiller, preparer_l_impression
 from app.services.skills.markdown_table import cellules_markdown
 from app.services.skills.prompts_de_code import PROMPTS
+from app.services.skills.tableau_sans_entete import rendre_l_entete_aux_formules
 from app.services.skills.taux_en_fraction import format_du_taux, fractions_des_taux
 from app.services.style_document import palette_des_pages
 from openpyxl import Workbook
@@ -261,6 +262,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._somme_de_bloc_decalee(wb, poses)
         self._formules_par_ligne(wb, poses)
         self._formule_isolee_qui_lit_une_autre_ligne(wb, poses)
+        rendre_l_entete_aux_formules(wb, [(p.feuille, p.table, p.ligne) for p in poses if p.genre == "donnee" and p.markdown])
         # 0.90.2 : la somme d'une colonne se range sous cette colonne ; ce
         # qui ne se range pas est refusé par `verifier_classeur`.
         sommes_hors_de_leur_colonne(wb, corriger=True)
