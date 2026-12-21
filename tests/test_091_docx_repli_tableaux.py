@@ -188,8 +188,9 @@ async def test_un_tableau_sans_ligne_de_separation_reste_un_tableau(tmp_path: Pa
 
 
 @pytest.mark.asyncio
-async def test_le_pied_du_chat_reste_celui_du_skill(tmp_path: Path):
-    """Le profil d'export de l'Atelier ne s'applique pas aux pièces du chat."""
+async def test_le_pied_du_chat_porte_la_seule_mention_de_l_ia(tmp_path: Path):
+    """0.93 : la charte enregistrée habille aussi les pièces du chat (couleurs, police,
+    marges) ; leur pied de page garde la seule mention de l'IA."""
     doc = await _produire(tmp_path, "Proposition Forges", PROPOSITION_KARIM)
 
     pied = doc.sections[-1].footer.paragraphs[0].text
