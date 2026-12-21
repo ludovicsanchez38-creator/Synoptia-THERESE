@@ -6,7 +6,7 @@
  */
 
 import { useDemandeDeConnexionEmail, type ConnexionEmail } from '../../lib/demandeDeConnexionEmail';
-import { citerPourReponse, destinatairesDeReponse } from '../../lib/reponseCourriel';
+import { citerPourReponse, destinatairesDeReponse, objetDeReponse } from '../../lib/reponseCourriel';
 import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -430,7 +430,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
       onOuvrir={(compteId, message) => {
         setCurrentAccount(compteId);
         startComposing(
-          destinatairesDeReponse(message), `Re: ${message.subject || ''}`,
+          destinatairesDeReponse(message), objetDeReponse(message.subject),
           citerPourReponse(message), message.reply_to_emails ?? [], undefined, compteId, message.id,
         );
         setTriMultiBoitesOuvert(false);
