@@ -12,7 +12,8 @@ _RAPPEL_HORAIRE = re.compile(
 
 REPONSE_RAPPEL = (
     "Je ne sais pas encore sonner à l’heure dite. "
-    "Veux-tu que je prépare une tâche avec une échéance ?"
+    "Je peux afficher ce rappel dans THÉRÈSE à son échéance, ou à la prochaine ouverture si elle est fermée. "
+    "Le texte et l’heure se vérifient ci-dessous."
 )
 
 
@@ -29,8 +30,9 @@ _BRIEFING_RECURRENCE = re.compile(
 )
 
 REPONSE_BRIEFING_RECURRENCE = (
-    "Je ne peux pas générer ce briefing automatiquement à intervalles réguliers. "
-    "Je peux le préparer à la demande dans cette conversation."
+    "Je ne peux pas générer ce briefing automatiquement tel qu’il est écrit dans une conversation : il se refait à la demande. "
+    "Ce qui peut revenir tout seul, c’est le point de la journée : rendez-vous, tâches, relances, factures en retard et "
+    "mails sans réponse. L’heure et les jours se règlent ci-dessous."
 )
 
 

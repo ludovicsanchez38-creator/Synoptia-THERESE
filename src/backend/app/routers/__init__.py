@@ -56,6 +56,7 @@ from app.routers.planning import router as planning_router
 from app.routers.prestations import router as prestations_router
 
 # Bibliothèque de prompts prêts à l'emploi
+from app.routers.programmations import router as programmations_router
 from app.routers.prompts import router as prompts_router
 
 # Phase 6 RGPD Compliance
@@ -98,6 +99,7 @@ __all__ = [
     "tools_router",  # V3 - Installed Tools
     "agents_router",  # v0.5 - Agents IA Embarqués (Atelier)
     "browser_router",  # v0.6 - Browser Automation
+    "programmations_router",  # 0.93 - point qui revient, rappels
     "notifications_router",  # US-004 - Notifications push in-app
     "dashboard_router",  # US-005 - Dashboard Ma journée
     "follow_ups_router",  # Email Backlog - Follow-ups

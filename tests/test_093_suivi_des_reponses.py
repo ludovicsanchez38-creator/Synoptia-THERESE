@@ -288,3 +288,20 @@ async def test_relances_et_alertes_nomme_le_destinataire_et_reporter_relance_le_
     await client.put(f'/api/follow-ups/{suivi["id"]}', json={'due_date': (date_civile_paris() + timedelta(days=3)).isoformat()})
     assert await suivi_reponses.verifier_les_echeances(instant=dans(2)) == 0
     assert await suivi_reponses.verifier_les_echeances(instant=dans(3)) == 1
+
+
+async def test_choisir_un_mail_dans_la_liste_des_derniers_envoyes(client, boite):
+    envoye = mail('Sent::4', de=COMPTE, vers=CLIENTE, rfc=RFC)
+    boite.lire_en_tetes_suivi.return_value = ([], [envoye, mail('Sent::3', de=COMPTE, vers='autre@example.test', il_y_a=timedelta(hours=1))], False)
+    boite.entetes_du_message = AsyncMock(return_value=envoye)
+    recents = (await client.get('/api/email/envois/recents')).json()
+    assert recents['branche'] and [e['message_id'] for e in recents['envois']] == ['Sent::4', 'Sent::3']
+    choisi = recents['envois'][0]
+    suivi = await client.post('/api/email/suivis', json={
+        'account_id': choisi['account_id'], 'message_id': choisi['message_id'], 'message_rfc': choisi['message_rfc'],
+        'echeance': (date_civile_paris() + timedelta(days=2)).isoformat()})
+    assert suivi.status_code == 200 and suivi.json()['destinataires'] == [CLIENTE]
+
+
+async def test_sans_boite_la_liste_le_dit(client):
+    assert (await client.get('/api/email/envois/recents')).json() == {'branche': False, 'envois': [], 'indisponibles': []}

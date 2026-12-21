@@ -445,6 +445,7 @@ def empreinte_action(tool_name: str, arguments: dict[str, Any]) -> str | None:
     connus = {
         "to", "cc", "subject", "is_html", *_ALIAS_CORPS,
         "_compte_ecran", "_confirmation_destination", "_ai_provenance", "_provenance_documents",
+        "prevenir_sans_reponse_le",
     }
     if arguments.keys() - connus:
         # Une copie cachée, une pièce jointe ou tout autre champ inconnu peut

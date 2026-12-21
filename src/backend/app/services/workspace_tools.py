@@ -148,6 +148,10 @@ SEND_EMAIL_TOOL = {
                     "type": "boolean",
                     "description": "Si true, le body est du HTML (defaut: false)",
                 },
+                "prevenir_sans_reponse_le": {
+                    "type": "string",
+                    "description": "AAAA-MM-JJ, seulement si l'utilisateur veut etre prevenu sans reponse a cette date",
+                },
             },
             "required": ["to", "subject", "body"],
         },
@@ -1651,11 +1655,15 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
             is_html=is_html,
             ai_provenance=args.get('_ai_provenance'),
         )
+        depuis = datetime.now(UTC)
         # BUG-085 : timeout de 30s pour l'envoi (evite les spinners infinis)
         recu = await asyncio.wait_for(provider.send_message(request), timeout=30.0)
         if not recu:
             return echec("Envoi demandé ; accusé non reçu. Vérifie avant de réessayer.", indetermine=True)
-        return ResultatOutil(f"Email envoye avec succes a {to_addr} (sujet: {subject})",
+        constat = await _constater_l_envoi(
+            session, provider, to_addr, subject, recu, depuis, args.get("prevenir_sans_reponse_le"),
+        )
+        return ResultatOutil(f"Email envoye avec succes a {to_addr} (sujet: {subject}){constat}",
                              {"success": True, "message_id": recu})
     except asyncio.TimeoutError:
         logger.error("Timeout envoi email a %s", to_addr)
@@ -1678,6 +1686,45 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
                 "Vérifie ta connexion internet et la configuration SMTP."
             )
         return echec("Erreur lors de l'envoi de l'email. Le détail est au journal.", indetermine=True)
+
+
+async def _constater_l_envoi(
+    session: AsyncSession, provider: Any, destinataire: str, objet: str, recu: str, depuis: datetime,
+    prevenir_le: Any,
+) -> str:
+    """0.93 : le mail est-il dans les messages envoyés, et faut-il surveiller sa réponse ?
+
+    L'envoi a réussi avant d'arriver ici : une vérification qui échoue ne le
+    transforme pas en erreur, elle ne dit simplement rien de plus.
+    """
+    import asyncio
+
+    from app.routers import suivi_reponses as routes
+    from app.services import suivi_reponses
+
+    phrase = ""
+    try:
+        cherche = suivi_reponses.EnvoiCherche((destinataire,), objet, depuis, str(recu))
+        constat = await asyncio.wait_for(suivi_reponses.retrouver_envoi(provider, cherche), timeout=15)
+        if constat.message is None:
+            phrase = ". Copie pas encore retrouvée dans les messages envoyés"
+        elif constat.etat == suivi_reponses.NON_REMIS:
+            return ". Attention : le serveur vient de le renvoyer, il n'a pas été remis. Vérifie l'adresse"
+        else:
+            phrase = ". Retrouvé dans les messages envoyés"
+        if prevenir_le and constat.message is not None:
+            compte, _ = await _resoudre_compte_email(session, _id_compte_demande())
+            await routes._garder_en_cache(session, constat.message, compte.id)
+            suivi = await routes.suivre_une_reponse(routes.DemandeSuivi.model_validate({
+                "account_id": compte.id, "message_id": constat.message.id,
+                "message_rfc": constat.message.message_id, "echeance": prevenir_le,
+            }), session)
+            return phrase + f". Réponse surveillée : la boîte sera regardée {suivi['echeance_en_clair']}"
+    except Exception as exc:
+        logger.info("Constat après envoi indisponible (%s)", type(exc).__name__)
+    if prevenir_le:
+        phrase += ". La réponse n'est pas surveillée : pose le suivi dans Mail, En attente"
+    return phrase
 
 
 async def _search_emails(args: dict, session: AsyncSession) -> str:

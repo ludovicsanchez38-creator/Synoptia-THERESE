@@ -126,12 +126,9 @@ async def verifier_un_envoi(
     return {'etat': constat.etat, 'message': _resume_envoi(constat.message, compte)}
 
 
-@router.get('/envois/recents')
-async def envois_recents(reponse: Response, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
-    """Les derniers mails envoyés, pour choisir celui dont on attend la réponse."""
-    reponse.headers['Cache-Control'] = 'no-store'
-    comptes = (await session.execute(select(EmailAccount).order_by(col(EmailAccount.email)))).scalars().all()
-    envois: list[dict[str, Any]] = []
+async def _derniers_envois(session: AsyncSession) -> tuple[list[tuple[EmailMessageDTO, EmailAccount]], list[EmailAccount], list[str]]:
+    comptes = list((await session.execute(select(EmailAccount).order_by(col(EmailAccount.email)))).scalars().all())
+    envois: list[tuple[EmailMessageDTO, EmailAccount]] = []
     indisponibles: list[str] = []
     for compte in comptes:
         try:
@@ -141,9 +138,20 @@ async def envois_recents(reponse: Response, session: AsyncSession = Depends(get_
             logger.info('Derniers envois illisibles (%s, %s)', compte.provider, type(exc).__name__)
             indisponibles.append(compte.email)
             continue
-        envois += [_resume_envoi(dto, compte) for dto in envoyes if dto.to_emails and dto.date and not dto.automatique]
-    envois.sort(key=lambda envoi: str(envoi['date']), reverse=True)
-    return {'branche': bool(comptes), 'envois': envois[:8], 'indisponibles': indisponibles}
+        envois += [(dto, compte) for dto in envoyes if dto.to_emails and dto.date and not dto.automatique]
+    envois.sort(key=lambda envoi: envoi[0].date.isoformat() if envoi[0].date else '', reverse=True)
+    return envois[:8], comptes, indisponibles
+
+
+@router.get('/envois/recents')
+async def envois_recents(reponse: Response, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Les derniers mails envoyés, pour choisir celui dont on attend la réponse."""
+    reponse.headers['Cache-Control'] = 'no-store'
+    envois, comptes, indisponibles = await _derniers_envois(session)
+    return {
+        'branche': bool(comptes), 'envois': [_resume_envoi(dto, compte) for dto, compte in envois],
+        'indisponibles': indisponibles,
+    }
 
 
 @router.get('/suivis')
@@ -171,7 +179,7 @@ async def suivre_une_reponse(demande: DemandeSuivi, session: AsyncSession = Depe
         # Le mail vient de la liste des derniers envois, pas encore gardée ici.
         try:
             provider = await _ouvrir()(demande.account_id, session)
-            dto = await provider.get_message(demande.message_id)
+            dto = await provider.entetes_du_message(demande.message_id)
         except Exception as exc:
             logger.info('Mail à suivre illisible (%s)', type(exc).__name__)
             raise HTTPException(502, 'Je n’ai pas retrouvé ce mail dans ta boîte. Réessaie.') from None
@@ -267,3 +275,25 @@ async def preparer_la_relance(
     await session.commit()
     return courrier_en_attente.resume_brouillon(brouillon)
 
+
+
+async def dernier_envoi_a(session: AsyncSession, destinataire: str) -> dict[str, Any] | None:
+    """Le dernier mail envoyé à cette personne, reconnue à son adresse ou au nom de sa fiche."""
+    from app.models.entities import Contact
+
+    voulu = destinataire.strip().casefold()
+    if not voulu:
+        return None
+    adresses = {voulu} if '@' in voulu else set()
+    if not adresses:
+        mots = [mot for mot in voulu.replace('.', ' ').split() if mot not in ('m', 'mme', 'mlle', 'monsieur', 'madame')]
+        for fiche in (await session.execute(select(Contact).where(col(Contact.email).is_not(None)))).scalars():
+            nom = f'{fiche.first_name or ""} {fiche.last_name or ""} {fiche.company or ""}'.casefold().split()
+            if mots and all(mot in nom for mot in mots):
+                adresses.add((fiche.email or '').strip().casefold())
+    for dto, compte in (await _derniers_envois(session))[0]:
+        cibles = {adresse.casefold() for adresse in dto.to_emails}
+        if cibles & adresses or (not adresses and any(voulu.split()[-1] in cible for cible in cibles)):
+            await _garder_en_cache(session, dto, compte.id)
+            return _resume_envoi(dto, compte)
+    return None

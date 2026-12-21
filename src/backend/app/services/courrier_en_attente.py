@@ -217,10 +217,13 @@ def verrou_brouillon(identifiant: str) -> asyncio.Lock:
     return _VERROUS_BROUILLON.setdefault(identifiant, asyncio.Lock())
 
 
-async def relever(session: AsyncSession, ouvrir: OuvrirProvider, generation: int) -> Releve:
+async def relever(
+    session: AsyncSession, ouvrir: OuvrirProvider, generation: int, *, forcer: bool = False,
+) -> Releve:
+    """`forcer` : relève demandée autrement que par le rendez-vous courrier (point du jour, 0.93)."""
     releve = Releve([], [], [], [])
     reglages = await lire_reglages(session)
-    if not reglages.actif:
+    if not reglages.actif and not forcer:
         return releve
     autoriser_les_ecritures(generation)
     maintenant = datetime.now(UTC)

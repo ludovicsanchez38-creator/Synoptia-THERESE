@@ -1,0 +1,41 @@
+{
+  "note": "Table commune au moteur (services/demandes_programmees.py) et à l'écran (lib/demandesProgrammees.ts). Référence : lundi 21 décembre 2026 à 22 h.",
+  "reconnues": [
+    {"texte": "Prépare-moi un point tous les matins à 8 h", "type": "point", "heure": "08:00", "jours": "1234567"},
+    {"texte": "Prépare moi un point tous les matins à 8h30.", "type": "point", "heure": "08:30", "jours": "1234567"},
+    {"texte": "Peux-tu me faire un point chaque matin à 7 heures ?", "type": "point", "heure": "07:00", "jours": "1234567"},
+    {"texte": "Fais-moi le point tous les jours à 18:15", "type": "point", "heure": "18:15", "jours": "1234567"},
+    {"texte": "Tous les matins à 8h, prépare-moi un point.", "type": "point", "heure": "08:00", "jours": "1234567"},
+    {"texte": "Chaque matin, fais-moi un petit point à 9 h", "type": "point", "heure": "09:00", "jours": "1234567"},
+    {"texte": "Je voudrais un point de ma journée du lundi au vendredi à 7h45 stp", "type": "point", "heure": "07:45", "jours": "12345"},
+    {"texte": "Prépare-moi un briefing tous les jours ouvrés à 8 h", "type": "point", "heure": "08:00", "jours": "12345"},
+    {"texte": "Fais-moi un récap tous les soirs", "type": "point", "heure": "18:00", "jours": "1234567"},
+    {"texte": "Prépare-moi un point tous les lundis à 9 h", "type": "point", "heure": "09:00", "jours": "1"},
+    {"texte": "Prépare-moi un brief tous les matins", "type": "point", "heure": "08:00", "jours": "1234567"},
+    {"texte": "Envoie-moi un point quotidien à 8 h", "type": "point", "heure": "08:00", "jours": "1234567"},
+    {"texte": "Préviens-moi si je n’ai pas de réponse vendredi", "type": "suivi", "echeance": "2026-12-25", "destinataire": null},
+    {"texte": "Préviens moi si je n'ai pas de réponse d'ici vendredi.", "type": "suivi", "echeance": "2026-12-25", "destinataire": null},
+    {"texte": "Alerte-moi si je n’ai toujours pas reçu de réponse dans 3 jours", "type": "suivi", "echeance": "2026-12-24", "destinataire": null},
+    {"texte": "Peux-tu me prévenir si Mme Garcia ne m’a pas répondu avant lundi ?", "type": "suivi", "echeance": "2026-12-28", "destinataire": "Mme Garcia"},
+    {"texte": "Préviens-moi si m.garcia@clients.test ne répond pas d’ici le 29 décembre", "type": "suivi", "echeance": "2026-12-29", "destinataire": "m.garcia@clients.test"},
+    {"texte": "Préviens-moi si je n’ai pas de réponse de Mme Garcia dans une semaine", "type": "suivi", "echeance": "2026-12-28", "destinataire": "Mme Garcia"},
+    {"texte": "Dis-moi si personne n’a répondu mercredi", "type": "suivi", "echeance": "2026-12-23", "destinataire": null},
+    {"texte": "Préviens-moi si je n’ai pas de réponse", "type": "suivi", "echeance": null, "destinataire": null}
+  ],
+  "ordinaires": [
+    "Prépare-moi un point sur les ventes tous les matins à 8 h",
+    "Fais-moi un point",
+    "Prépare-moi un point pour demain à 8 h",
+    "Prépare-moi un point tous les matins à 8 h et envoie-le à Paul",
+    "Prépare-moi un point tous les matins à 25 h",
+    "Rédige un briefing chaque matin.",
+    "Programme ce briefing demain.",
+    "Tous les matins à 8 h, je prends un café",
+    "Comment préparer un point tous les matins à 8 h ?",
+    "Préviens-moi quand le devis est prêt",
+    "Préviens Mme Garcia si je n’ai pas de réponse vendredi",
+    "Préviens-moi si je n’ai pas de réponse vendredi et relance-la",
+    "Que faire si je n’ai pas de réponse vendredi ?",
+    "Préviens-moi si je n’ai pas de réponse au sujet du chantier de la rue des Lilas vendredi"
+  ]
+}

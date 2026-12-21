@@ -185,6 +185,7 @@ class StreamChunk(BaseModel):
     skill_file: dict | None = None  # For skill_file type (auto-detected skill execution)
     confirmation: dict | None = None  # US-002 : action sensible en attente de validation
     client_action: dict[str, str] | None = None  # Actions déterministes : action à exécuter côté client
+    carte_locale: dict[str, str | None] | None = None  # 0.93 : point, rappel ou suivi à régler sous la réponse (event done)
     provider: str | None = None  # P0-IA-3 : provider LLM utilisé (event done)
 
 

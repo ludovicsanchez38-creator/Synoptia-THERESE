@@ -65,6 +65,7 @@ from app.services.chat_actions import (
 from app.services.civilite_contact import ranger_civilite
 from app.services.cloisonnement import cloison_contacts, souvenirs_globaux_visibles
 from app.services.contexte_execution import ContexteExecution
+from app.services.demandes_programmees import carte_du_briefing, carte_locale, lire_un_rappel
 from app.services.entity_extractor import (
     get_entity_extractor,
 )
@@ -122,6 +123,7 @@ from app.services.premiers_gestes import (
     demande_de_rappel_horaire,
     demande_de_sauvegarde_des_consignes,
 )
+from app.services.programmations import MODELE_DU_POINT
 from app.services.provenance_documents import (
     AVIS_HISTORIQUE,
     copier_messages_differes,
@@ -2074,10 +2076,10 @@ async def previsualiser_dossier_projet(
 async def _reponse_premier_geste(
     session: AsyncSession, user_message: Message, contenu: str, stream: bool,
     *, carte: dict[str, Any] | None = None, lieu_en_attente: str | None = None,
-    nom_a_placer: str | None = None,
+    nom_a_placer: str | None = None, carte_locale: dict[str, Any] | None = None,
 ) -> ChatResponse | StreamingResponse:
     _marquer_deterministe(user_message)
-    attente: dict[str, str] = {}
+    attente: dict[str, Any] = {"carte_locale": carte_locale} if carte_locale else {}
     if lieu_en_attente:
         attente["dossier_a_nommer"] = lieu_en_attente
     if nom_a_placer is not None:
@@ -2103,7 +2105,7 @@ async def _reponse_premier_geste(
             yield f"data: {accord.model_dump_json()}\n\n"
         for evenement in (
             StreamChunk(type="text", content=contenu, conversation_id=fil),
-            StreamChunk(type="done", conversation_id=fil, message_id=assistant.id),
+            StreamChunk(type="done", conversation_id=fil, message_id=assistant.id, carte_locale=carte_locale),
         ):
             yield f"data: {evenement.model_dump_json()}\n\n"
 
@@ -2286,9 +2288,13 @@ async def send_message(
 
     if not (dossier or request.rfc_source_ids or request.file_paths or request.skill_id or reprise):
         if demande_de_rappel_horaire(request.message):
-            return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
+            return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream,
+                                                carte_locale=lire_un_rappel(request.message, datetime.now()))
         if demande_de_briefing_recurrent(request.message):
-            return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream)
+            return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream,
+                                                carte_locale=carte_du_briefing(request.message))
+        if (programmee := carte_locale(request.message, datetime.now())) is not None:
+            return await _reponse_premier_geste(session, user_message, programmee[0], request.stream, carte_locale=programmee[1])
         # Dans un fil général aussi, ces consignes visent un projet.
         # Les confier à la mémoire ici créerait une fiche de portée générale.
         if demande_de_sauvegarde_des_consignes(request.message):
@@ -8108,6 +8114,10 @@ def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
     0.90.2 : `relire_contenu=False` pour le reçu d'un document plus ancien
     que le dernier créé, relu sans son contenu, avec une mention courte.
     """
+    if message.role == "assistant" and message.model == MODELE_DU_POINT:
+        # 0.93 : le point cite des titres de rendez-vous et de mails écrits par d'autres.
+        from app.services.prompt_security import get_prompt_security
+        return get_prompt_security().sanitize_for_context(message.content or "", source="point")
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME and _echec_apres_accord(message):
         # 0.92 (réglage 5 de Ludo) : l'échec après un oui n'est pas un refus.
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte ; "
@@ -8182,7 +8192,7 @@ RESULTAT_CARTE_EN_ATTENTE = (
 #: Écritures persistantes sans provenance par champ (relecture 7) : fermées dès
 #: que l'origine du contexte n'est pas « sans_document ».
 ECRITURES_SANS_DOCUMENT = frozenset({
-    'create_contact', 'create_project', 'create_task', 'create_invoice', 'create_calendar_event',
+    'create_contact', 'create_project', 'create_task', 'create_invoice', 'create_calendar_event', 'programmer',
 })
 #: Tour 10 (relecture 9) : la vraie cause, sans parler d'un document qui
 #: n'existe pas, et ce que l'attestation change ou non.

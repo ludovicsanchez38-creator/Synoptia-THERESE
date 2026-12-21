@@ -22,6 +22,7 @@ from app.models.entities import (
     Task,
 )
 from app.services.civil_time import date_civile_paris
+from app.services.programmations import passer_les_echeances
 from app.services.suivi_reponses import SOURCE_SUIVI, verifier_les_echeances
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -425,6 +426,10 @@ async def planifier_notifications() -> None:
             await verifier_les_echeances()
         except Exception as exc:
             logger.warning('Suivi des réponses indisponible (%s)', type(exc).__name__)
+        try:
+            await passer_les_echeances()
+        except Exception as exc:
+            logger.warning('Point ou rappel programmé indisponible (%s)', type(exc).__name__)
         if horloge() >= prochaine_generation:
             try:
                 await generate_automatic_notifications()
