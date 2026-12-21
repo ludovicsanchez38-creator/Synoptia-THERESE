@@ -249,6 +249,21 @@ def _notes(toile: Toile, notes: list[str], haut: float, *, gauche: float = GAUCH
             poser_puce(paragraphe, taille, toile.p.accent)
 
 
+_NOMBRE_PUIS_MOTS_RE = re.compile(r"^((?:[+\-−–~≈]\s?)?\d[\d\s\u00a0\u202f]*(?:[.,]\d+)?)\s+([^\W\d_].{3,})$")
+
+
+def _nombre_seul(valeur: str, libelle: str) -> tuple[str, str]:
+    """(« 140 clients/jour », « Du mardi au vendredi ») -> (« 140 »,
+    « clients/jour, du mardi au vendredi »). « 7 ans » reste entier."""
+    trouve = _NOMBRE_PUIS_MOTS_RE.match(valeur.strip())
+    if not trouve:
+        return valeur, libelle
+    premier = libelle.split(" ")[0].lower() if libelle else ""
+    if premier in ("du", "de", "des", "le", "la", "les", "un", "une", "contre", "soit", "par", "pour", "en", "au", "sur", "dès", "dont"):
+        libelle = libelle[0].lower() + libelle[1:]
+    return trouve[1].strip(), f"{trouve[2]}, {libelle}" if libelle else trouve[2]
+
+
 def _chiffres(toile: Toile, c: Composition, haut: float) -> None:
     p, n = toile.p, len(c.elements)
     if n == 1:
@@ -270,9 +285,19 @@ def _chiffres(toile: Toile, c: Composition, haut: float) -> None:
     ecart = 0.35
     plus_etroite = (LARGEUR - ecart * (max(len(r) for r in rangs) - 1)) / max(len(r) for r in rangs) - 0.6
     # Un chiffre ne se coupe pas en deux lignes : « 826 €/mois ».
-    taille = min(next((t for t in (54, 48, 44, 40, 36, 32, 28, 24, 20) if len(v) * t * 0.6 <= plus_etroite * 72), 18)
-                 for v, _ in c.elements)
-    taille_libelle = min(taille_qui_tient(lb, plus_etroite, hauteur * 0.42, (20, 18, 16, 14, 12)) for _, lb in c.elements)
+    def commune(elements: list[tuple[str, str]]) -> int:
+        return min(next((t for t in (54, 48, 44, 40, 36, 32, 28, 24, 20) if len(v) * t * 0.6 <= plus_etroite * 72), 18)
+                   for v, _ in elements)
+
+    elements = c.elements
+    taille = commune(elements)
+    if taille < 40:
+        # « 140 clients/jour » ne rapetisse pas « 9 € » : le nombre en grand,
+        # ce qu'il compte dans le libellé.
+        elements = [_nombre_seul(v, lb) for v, lb in elements]
+        taille = commune(elements)
+        rangs = [elements[sum(len(r) for r in rangs[:i]):][:len(rang)] for i, rang in enumerate(rangs)]
+    taille_libelle = min(taille_qui_tient(lb, plus_etroite, hauteur * 0.42, (20, 18, 16, 14, 12)) for _, lb in elements)
     if not c.notes:
         # Le bloc descend un peu quand rien ne le suit.
         haut += (BAS_UTILE - haut - hauteur * len(rangs) - 0.3 * (len(rangs) - 1)) * 0.3

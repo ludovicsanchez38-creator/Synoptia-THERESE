@@ -319,3 +319,12 @@ async def test_le_titre_d_une_carte_n_est_pas_plus_petit_que_son_texte(tmp_path)
     prs = await _pptx(tmp_path, "Lavage de vitres", f"# Lavage de vitres\n\n---\n\n## Une gestion simple\n{points}")
     tailles = {p.text: p.font.size.pt for f in prs.slides[1].shapes if f.has_text_frame for p in f.text_frame.paragraphs if p.text and p.font.size}
     assert tailles["Un interlocuteur unique"] >= tailles["vous échangez avec la dirigeante"]
+
+
+@pytest.mark.asyncio
+async def test_une_unite_longue_ne_rapetisse_pas_les_chiffres(tmp_path):
+    prs = await _pptx(tmp_path, "Boulangerie", "# Boulangerie\n\n---\n\n## L'offre et les prix\n- **9 €** : panier moyen\n"
+                      "- **140 clients/jour** : du mardi au vendredi\n- **220 clients** : le samedi")
+    tailles = {p.text: p.font.size.pt for f in prs.slides[1].shapes if f.has_text_frame for p in f.text_frame.paragraphs if p.text and p.font.size}
+    assert min(tailles["9\u00a0€"], tailles["140"], tailles["220"]) >= 48
+    assert "Clients/jour, du mardi au vendredi" in tailles
