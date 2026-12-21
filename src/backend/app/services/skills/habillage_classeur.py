@@ -39,18 +39,29 @@ def _est_formule(valeur: Any) -> bool:
     return isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1
 
 
-def _cases_de_saisie(wb: Any) -> set[tuple[str, int, int]]:
-    """Les nombres écrits qu'une formule lit un par un : une quantité, un prix,
-    un taux. Ceux qu'une somme parcourt en bloc sont des données."""
+def _cases_de_saisie(wb: Any, lignes_de_donnees: set[tuple[str, int]]) -> set[tuple[str, int, int]]:
+    """Les nombres écrits qu'une formule lit un par un (une quantité, un prix,
+    un taux) et les cases vides qu'une formule attend (un planning à remplir).
+    Ceux qu'une somme parcourt en bloc sont des données."""
     lues: set[tuple[str, int, int]] = set()
+    vides: set[tuple[str, int, int]] = set()
     for ws in wb.worksheets:
         for rangee in ws.iter_rows():
             for cellule in rangee:
                 if _est_formule(cellule.value):
                     for feuille, c1, l1, c2, l2 in references_de(cellule.value, ws.title):
-                        if (c1, l1) == (c2, l2) and feuille in wb.sheetnames:
+                        if feuille not in wb.sheetnames:
+                            continue
+                        if (c1, l1) == (c2, l2):
                             lues.add((feuille, l1, c1))
-    return {
+                        if (c2 - c1 + 1) * (l2 - l1 + 1) <= 600:
+                            vides.update(
+                                (feuille, ligne, colonne)
+                                for ligne in range(l1, l2 + 1) if (feuille, ligne) in lignes_de_donnees
+                                for colonne in range(c1, c2 + 1)
+                                if wb[feuille].cell(row=ligne, column=colonne).value in (None, "")
+                                and not _TOTAL_RE.match(str(wb[feuille].cell(row=ligne, column=1).value or "")))
+    return vides | {
         (feuille, ligne, colonne) for feuille, ligne, colonne in lues
         if isinstance(valeur := wb[feuille].cell(row=ligne, column=colonne).value, (int, float, datetime.date))
         and not isinstance(valeur, bool)
@@ -99,7 +110,7 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
         calcules = valeurs_des_formules(wb)
     except Exception:  # noqa: BLE001 - sans calcul, les formats se devinent moins bien
         calcules = {}
-    saisies = _cases_de_saisie(wb)
+    saisies = _cases_de_saisie(wb, {(p.feuille, p.ligne) for p in poses if p.genre == "donnee"})
     accent = palette.accent if contraste("FFFFFF", palette.accent) >= 4.5 or contraste("111111", palette.accent) >= 7 else palette.accent_texte
     encre = "FFFFFF" if contraste("FFFFFF", accent) >= 4.5 else "111111"
     fond_entete, fond_total = PatternFill("solid", fgColor=accent), PatternFill("solid", fgColor=melange("FFFFFF", accent, 0.1))

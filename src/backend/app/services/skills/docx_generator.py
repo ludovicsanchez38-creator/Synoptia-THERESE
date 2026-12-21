@@ -312,6 +312,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         for avant, apres in zip(paragraphes, paragraphes[1:], strict=False):
             if repere(avant) and repere(apres) and avant._p.getnext() is apres._p:
                 avant.paragraph_format.space_after = Pt(1)
+            if avant.style.name.startswith("List") and not apres.style.name.startswith("List"):
+                avant.paragraph_format.space_after = Pt(8)
         # Une ligne ne reste pas seule sur la dernière page.
         for paragraphe in [p for p in paragraphes if p.text.strip()][-3:-1]:
             paragraphe.paragraph_format.keep_with_next = True

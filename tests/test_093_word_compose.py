@@ -192,3 +192,17 @@ def test_le_modele_connait_la_marque():
 
     contenu = GENERATE_DOCUMENT_TOOL["function"]["parameters"]["properties"]["content"]["description"]
     assert "[saut de page]" in contenu and "[saut de page]" in GENERATE_DOCUMENT_TOOL["function"]["description"]
+
+
+@pytest.mark.asyncio
+async def test_des_lignes_courtes_qui_se_suivent_forment_un_bloc(tmp_path):
+    doc = await _word(tmp_path, "# Offre\n\nAtelier Arnaud\nForcalquier\n[téléphone]\n\nVoici notre proposition.")
+    espaces = {p.text: p.paragraph_format.space_after for p in doc.paragraphs}
+    assert espaces["Atelier Arnaud"] == espaces["Forcalquier"] and espaces["Atelier Arnaud"].pt == 1
+    assert espaces["[téléphone]"] is None
+
+
+@pytest.mark.asyncio
+async def test_le_point_d_exclamation_ne_reste_pas_seul(tmp_path):
+    doc = await _word(tmp_path, "# Bienvenue à Banon !\n\nBonjour à tous.\n\nÀ bientôt.")
+    assert next(p for p in doc.paragraphs if p.style.name == "Title").text == "Bienvenue à Banon\u00a0!"

@@ -143,6 +143,8 @@ def texte_de_titre(texte: str) -> str:
     trouve = re.fullmatch(r"(\*\*|__)(.+?)\1", texte)
     if trouve:
         texte = trouve.group(2).strip()
+    # 0.93 : « Bienvenue à Banon ! » ne laisse plus son « ! » seul à la ligne.
+    texte = re.sub(r" (?=[!?;:»]($|\s))", "\u00a0", texte)
     return re.sub(r"\*\*(.+?)\*\*", r"\1", texte)
 
 
@@ -246,8 +248,18 @@ def _render_blocks(
         else:
             para = doc.add_paragraph()
             _add_formatted_text(para, line)
+            if palette is not None and _ligne_courte(line):
+                # 0.93 : des lignes courtes qui se suivent sans ligne vide
+                # (une adresse, un en-tête) forment un bloc.
+                suivante = lignes[position + 1].strip() if position + 1 < len(lignes) else ""
+                if suivante and _ligne_courte(suivante):
+                    para.paragraph_format.space_after = Pt(1)
 
     _flush_table(doc, table_buffer, palette)
+
+
+def _ligne_courte(ligne: str) -> bool:
+    return len(ligne) <= 80 and not _DEBUT_BLOC.match(ligne) and "|" not in ligne and not est_un_saut_de_page(ligne)
 
 
 def _saut_de_page(doc: DocumentObject) -> None:

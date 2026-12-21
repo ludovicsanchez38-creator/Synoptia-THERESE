@@ -420,6 +420,10 @@ def poser_graphiques(
             graphique.y_axis.delete = False
             if x is not None and _colonne_de_dates(tableau, x):
                 graphique.x_axis.number_format = "dd/mm/yyyy"
+        if palette is not None and not consigne.titre:
+            # La légende nomme déjà les séries ; l'unité est sur l'axe.
+            graphique.title = (str(ws["A1"].value or ws.title) if len(gardees) > 1
+                               else re.sub(r"\s*\((?:€|%)\)\s*$", "", entetes[gardees[0]]))
         _poser(graphique, ws, entetes, tableau.entete, poses_par_feuille, palette,
                parts=len(tableau.lignes) if isinstance(graphique, PieChart) else None)
     return constats
@@ -441,7 +445,9 @@ def _poser(
             premiere = graphique.series[0].val.numRef.f if graphique.series else ""
             reference = re.search(r"\$([A-Z]+)\$(\d+)", str(premiere))
             if reference:
-                graphique.y_axis.number_format = ws[f"{reference.group(1)}{reference.group(2)}"].number_format
+                # Les montants d'un axe n'ont pas besoin de leurs centimes.
+                graphique.y_axis.number_format = re.sub(
+                    r"0\.0+(?!%)", "0", ws[f"{reference.group(1)}{reference.group(2)}"].number_format)
             if isinstance(graphique, BarChart):
                 graphique.gapWidth = 60
     rang = poses_par_feuille.get(ws.title, 0)

@@ -155,3 +155,16 @@ async def test_le_graphique_d_un_tableau_large_se_pose_dessous(tmp_path):
     _, wb = await _classeur(tmp_path, contenu)
     ancre = wb.active._charts[0].anchor._from
     assert ancre.col == 0 and ancre.row > 6
+
+
+@pytest.mark.asyncio
+async def test_un_planning_vide_montre_ses_cases_a_remplir(tmp_path):
+    contenu = ("## Planning\n| Salarié | Début | Fin | Heures |\n|---|---|---|---|\n"
+               '| [Salarié 1] | | | =IF(OR(B2="",C2=""),0,C2-B2) |\n| [Salarié 2] | | | =IF(OR(B3="",C3=""),0,C3-B3) |\n'
+               "| Total | | | =SUM(D2:D3) |")
+    _, wb = await _classeur(tmp_path, contenu)
+    ws = wb.active
+    ligne = _cellule(ws, "[Salarié 1]").row
+    assert all(ws.cell(row=ligne, column=c).fill.fgColor.rgb.endswith("FFF8E1") for c in (2, 3))
+    total = _cellule(ws, "Total").row
+    assert not ws.cell(row=total, column=2).fill.fgColor.rgb.endswith("FFF8E1")
