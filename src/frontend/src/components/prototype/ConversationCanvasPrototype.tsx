@@ -1310,6 +1310,8 @@ export function ConversationCanvasPrototype() {
   const [composerClearance, setComposerClearance] = useState(224);
   const createConversation = useChatStore((state) => state.createConversation);
   const isStreaming = useChatStore((state) => state.isStreaming);
+  // 0.93 : après un envoi, la colonne ne dit plus « aucun envoi » à côté du reçu.
+  const mailVientDePartir = useEmailStore((etat) => etat.dernierEnvoi !== null);
   const openSettings = usePanelStore((state) => state.openSettings);
   const showShortcuts = usePanelStore((state) => state.showShortcuts);
   const openShortcuts = usePanelStore((state) => state.openShortcuts);
@@ -2613,8 +2615,6 @@ export function ConversationCanvasPrototype() {
   // « aucun envoi » tant qu'elle est là ; la réponse préparée depuis la
   // conversation, elle, reste un brouillon.
   const redactionQuiEnvoie = scenario === 'email' && redactionLibre && vueDuCadre === 'email';
-  // 0.93 : après un envoi, la colonne ne dit plus « aucun envoi » à côté du reçu.
-  const mailVientDePartir = useEmailStore((etat) => etat.dernierEnvoi !== null);
   const canevasDuParcours = scenario === 'today' ? null : (
     <ContextCanvas
                     masque={!parcoursOuvert}
