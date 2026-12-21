@@ -255,8 +255,7 @@ async def produire(
 ) -> SkillExecuteResponse:
     """Le fichier d'un contenu accepté : par le code quand la voie est ouverte
     et que le fichier dit ce que la carte montrait, sinon par le gabarit."""
-    skill = registre.get(skill_id)
-    fmt = skill.output_format.value if skill is not None else ""
+    fmt = skill_id.removesuffix("-pro")
     titre = requete.title or requete.prompt
     code = await code_pour(fmt, titre, contenu, arguments)
     if code is None:
