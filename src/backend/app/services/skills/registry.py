@@ -355,7 +355,12 @@ class SkillsRegistry:
 
     @property
     def output_dir(self) -> Path:
-        """Répertoire de sortie des fichiers."""
+        """Répertoire de sortie des fichiers.
+
+        Restaurer une sauvegarde sans document produit efface ce dossier
+        pendant que le registre vit : on le recrée à la demande.
+        """
+        self._output_dir.mkdir(parents=True, exist_ok=True)
         return self._output_dir
 
 
