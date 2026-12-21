@@ -90,6 +90,11 @@ def heriter_du_tour(tour: int | None) -> Iterator[None]:
         _tour_herite.reset(jeton)
 
 
+def tour_de_l_accord() -> int | None:
+    """Pendant l'exécution d'une carte confirmée : le tour qui l'a fait naître."""
+    return _tour_herite.get()
+
+
 def tour_de_la_carte(confirmation_id: str) -> int | None:
     """Tour de naissance d'une carte encore en attente (None si inconnue)."""
     if confirmation_id not in _pending:

@@ -129,6 +129,13 @@ CREATE_PROJECT_TOOL = {
                     "type": "number",
                     "description": "Budget du projet en euros (optionnel)",
                 },
+                "lier_au_contact_en_attente": {
+                    "type": "boolean",
+                    "description": (
+                        "Vrai uniquement si le projet concerne le contact en cours de création dans ce tour. "
+                        "L'application le rattache à sa fiche."
+                    ),
+                },
             },
             "required": ["name"],
         },
@@ -871,8 +878,13 @@ async def execute_create_project(
         if arguments.get("budget") not in (None, "") and budget_retenu is None:
             ecarte.append(f"budget « {arguments.get('budget')} » illisible, non enregistré")
         async with _ctx() as session_geste:
+            # 0.93 : la fiche créée au même tour, posée par le moteur seul.
+            contact_id = arguments.get("_contact_id")
+            if contact_id is not None and await session_geste.get(Contact, contact_id) is None:
+                contact_id = None
             project = Project(
                 name=name,
+                contact_id=contact_id,
                 description=arguments.get("description"),
                 status=statut_retenu or "active",
                 budget=budget_retenu,
@@ -927,6 +939,7 @@ async def execute_create_project(
             reponse: dict[str, Any] = {
                 "success": True,
                 "project_id": project.id,
+                "contact_id": project.contact_id,
                 "name": project.name,
                 "message": f"Projet '{project.name}' créé avec succès.",
             }

@@ -44,6 +44,7 @@ from app.services import (
     mcp_odoo,
     origines_documentaires,
     project_sync_service,
+    projet_du_contact,
     resultats_fichiers,
 )
 from app.services.accord_de_tache import (
@@ -6456,8 +6457,19 @@ async def _executer_outils_et_continuer(
                     "chemin": chemin,
                     "afficher": bool(_OUVRIR_LA_PAGE.search(demande_page)),
                 }
+            consigne_suite = ""
             if tc.name == "create_contact":
                 pending_arguments.pop("_tache_apres_contact", None)
+                projet_du_contact.oublier_les_cles_du_moteur(pending_arguments)
+            if tc.name == "create_project":
+                # 0.93 (décision du 17/12) : le projet né avec la fiche d'un contact la rejoint.
+                derniere_demande = next(
+                    (m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)), "")
+                fiche = projet_du_contact.fiche_du_projet(pending_arguments, [
+                    ranger_civilite(a.arguments, derniere_demande) for a in allowed_calls
+                    if a.name == "create_contact" and not getattr(a, "arguments_invalides", False)])
+                consigne_suite = projet_du_contact.preparer_la_carte(
+                    pending_arguments, fiche, await _contact_deja_present(session, fiche, conversation_id) if fiche else None)
             # Les arguments générés peuvent eux-mêmes citer le contexte.
             # La confirmation d'un outil n'accorde aucune finalité IA.
             # Tour 7 : trois niveaux. « inconnue » (ancien message, ancienne
@@ -6539,7 +6551,6 @@ async def _executer_outils_et_continuer(
                     contact_carte = await session.get(Contact, identifiant_contact)
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
-            consigne_suite = ""
             if tc.name == "create_task" and any(
                 carte["tool_name"] == "create_invoice" for carte in en_attente_du_fil(conversation_id)
             ):
@@ -8918,6 +8929,11 @@ async def _executer_action_confirmee(
         "tool_name": tool_name,
         "result": resultat_pour_l_ecran(tool_name, result),
     }
+    # 0.93 : le projet et la fiche du même tour se rejoignent au second oui.
+    if tool_name == "create_contact":
+        payload["result"] += await projet_du_contact.apres_la_fiche(session, arguments, result, conversation_id)
+    elif tool_name == "create_project":
+        payload["result"] += projet_du_contact.apres_le_projet(arguments, result, conversation_id)
     if fichiers:
         payload["skill_files"] = fichiers
     if cartes_suivantes:

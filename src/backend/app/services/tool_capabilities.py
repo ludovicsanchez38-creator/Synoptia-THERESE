@@ -45,6 +45,11 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
         capabilities += "- **create_contact** : Creer un contact en memoire.\n"
     if "create_project" in tool_names:
         capabilities += "- **create_project** : Creer un projet en memoire.\n"
+        if "create_contact" in tool_names:
+            capabilities += (
+                "  Si ce projet concerne le contact à créer au même moment, prépare les deux outils et passe "
+                "lier_au_contact_en_attente=true au projet.\n"
+            )
     if "read_emails" in tool_names:
         capabilities += "- **read_emails** : Lire les emails de l'utilisateur.\n"
     if "send_email" in tool_names:
