@@ -137,7 +137,11 @@ async def _fil_du_point(session: AsyncSession, prog: Programmation) -> Conversat
 async def deposer_le_point(
     session: AsyncSession, prog: Programmation, contenu: str, maintenant: datetime, demande: str,
 ) -> Conversation:
-    """Deux messages dans le fil du point : ce qui l'a déclenché, puis le point. L'appelant commit."""
+    """Deux messages dans le fil du point : ce qui l'a déclenché, puis le point. L'appelant commit.
+
+    Un point qui cite une fiche tirée d'un document en garde l'origine : à la
+    question suivante, il ne repart vers un service d'IA que sous l'accord « documents »."""
+    from app.services.origines_documentaires import contexte_a_marquer, noter_les_documents
     from app.services.provenance_documents import memoriser_provenance
 
     fil = await _fil_du_point(session, prog)
@@ -147,9 +151,10 @@ async def deposer_le_point(
         conversation_id=fil.id, role='assistant', content=contenu, model=MODELE_DU_POINT,
         created_at=instant + timedelta(milliseconds=1),
     )
-    for message in (question, reponse):
-        memoriser_provenance(message, False)
-        session.add(message)
+    memoriser_provenance(question, False)
+    if memoriser_provenance(reponse, await contexte_a_marquer(session)) == 'documents':
+        noter_les_documents(reponse)
+    session.add_all([question, reponse])
     fil.updated_at = instant
     prog.dernier_passage = instant
     session.add_all([fil, prog])

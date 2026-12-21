@@ -16,6 +16,7 @@ from typing import Any
 from app.models.entities import Calendar, EmailAccount
 from app.services.civil_time import heure_en_clair, jour_en_clair
 from app.services.courrier_en_attente import Courrier
+from app.services.origines_documentaires import masquer, noter_lecture
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -31,6 +32,11 @@ _NOMS_DES_SOURCES = {
     'calendrier': 'ton agenda', 'taches': 'tes tâches', 'relances_email': 'tes relances de mails',
     'factures': 'tes factures', 'prospects': 'tes relances de clients',
 }
+#: Les fiches que le point cite : genre, rubrique de la journée, champ de l'identifiant.
+_FICHES_CITEES = (
+    ('event', 'events', 'id'), ('task', 'urgent_tasks', 'id'), ('contact', 'due_follow_ups', 'contact_id'),
+    ('contact', 'stale_prospects', 'id'), ('invoice', 'overdue_invoices', 'id'), ('contact', 'overdue_invoices', 'contact_id'),
+)
 
 
 def _ligne(valeur: str | None, longueur: int = 110) -> str:
@@ -149,6 +155,7 @@ async def composer_le_point(session: AsyncSession, maintenant: datetime, *, pati
     `patient` : à l'heure dite, l'ordinateur sort parfois de veille et le réseau
     n'est pas encore là. Un second essai évite un point qui s'excuse pour rien.
     """
+    masquer(False)  # Tout se lit : le point reste sur l'ordinateur. Les fiches citées se notent (`deposer_le_point`).
     texte, reseau_muet = await _composer(session, maintenant)
     if patient and reseau_muet:
         await session.rollback()
@@ -167,6 +174,8 @@ async def _composer(session: AsyncSession, maintenant: datetime) -> tuple[str, b
     pannes = [f'l’agenda « {_ligne(nom, 40)} »' for nom in await _actualiser_les_agendas(session, aujourdhui)]
     reseau_muet = bool(pannes)
     donnees = await get_today_dashboard(session)
+    for genre, rubrique, champ in _FICHES_CITEES:
+        noter_lecture(genre, [fiche.get(champ) for fiche in donnees[rubrique]])
     pannes += [_NOMS_DES_SOURCES.get(cle, cle) for cle in donnees['indisponibles']]
     rubriques = rubriques_du_jour(donnees, aujourdhui)
     if await session.scalar(select(col(EmailAccount.id)).limit(1)) is not None:
