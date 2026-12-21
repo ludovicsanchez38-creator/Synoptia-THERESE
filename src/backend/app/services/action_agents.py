@@ -252,6 +252,16 @@ def reload_agent_definitions() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _masquer_les_fiches_sans_accord() -> None:
+    from app.services.llm import get_llm_service
+    from app.services.origines_documentaires import masquer, masquer_sans_accord
+
+    try:
+        masquer_sans_accord(get_llm_service().config)
+    except Exception:
+        masquer(True)
+
+
 async def _gather_local_context(
     tools: list[str], params: dict[str, str] | None = None
 ) -> str:
@@ -758,7 +768,9 @@ class ActionRunner:
         if on_progress:
             on_progress(task)
 
-        # Rassembler le contexte local
+        # Rassembler le contexte local (0.93 : sans les fiches nées d'un
+        # document quand le fournisseur n'en a pas reçu l'accord).
+        _masquer_les_fiches_sans_accord()
         local_context = await _gather_local_context(agent_def.tools, params)
 
         # Obtenir le service LLM

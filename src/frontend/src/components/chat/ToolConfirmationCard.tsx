@@ -14,6 +14,7 @@ import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
 import { libelleDuCompte, useChatStore, type CompteEtapes } from '../../stores/chatStore';
 import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
+import { nommerLesDocuments } from '../../lib/nommerLesDocuments';
 import { Button } from '../ui/Button';
 import { CompactMarkdown } from '../ui/CompactMarkdown';
 import { Spinner } from '../ui/Spinner';
@@ -317,6 +318,69 @@ function GenericDetails({ confirmation }: { confirmation: PendingConfirmation })
   );
 }
 
+/** 0.93 (décision du 17/12) : ce que dit la carte d'une écriture tirée d'un document. */
+export const CONSIGNE_DES_CHAMPS = 'Coche chaque ligne après l’avoir vérifiée. La fiche gardera cette origine.';
+
+const LIBELLES_DU_RENDEZ_VOUS: Record<string, string> = {
+  summary: 'Événement', start: 'Début', end: 'Fin', timezone: 'Fuseau', location: 'Lieu', attendees: 'Participants',
+  all_day: 'Toute la journée', contact_id: 'Contact', project_id: 'Projet',
+};
+
+/** Les champs que le moteur demande de valider un à un, ou null pour une carte ordinaire. */
+function champsDemandes(confirmation: PendingConfirmation): string[] | null {
+  const champs = confirmation.arguments._champs_a_valider;
+  return Array.isArray(champs) && champs.length > 0 && champs.every((c) => typeof c === 'string') ? champs : null;
+}
+
+/** Aucun champ demandé ne disparaît : à défaut de libellé, sa clé et sa valeur brutes se lisent. */
+function champLisible(champ: string, args: Record<string, unknown>): [string, ReactNode] {
+  const rang = champ.startsWith('lines.') ? Number(champ.slice(6)) : null;
+  if (rang !== null) {
+    const ligne = ligneDeCarte('lines', [lignesDuBrouillon(args)[rang]], { ...args, lines: [lignesDuBrouillon(args)[rang]] });
+    return [`Ligne ${rang + 1}`, ligne?.[1] ?? ''];
+  }
+  const nom = champ === 'contact_id' && typeof args.contact_name === 'string' && args.contact_name;
+  if (nom) return ['Contact', nom];
+  const lu = ligneDeCarte(champ, args[champ], args);
+  const libelle = LIBELLES_DES_ARGUMENTS[champ] ?? LIBELLES_DU_RENDEZ_VOUS[champ] ?? champ;
+  if (lu) return [libelle, lu[1]];
+  const brut = args[champ];
+  return [libelle, typeof brut === 'string' ? brut : JSON.stringify(brut)];
+}
+
+function ChampsAValider({ confirmation, champs, coches, cocher }: {
+  confirmation: PendingConfirmation; champs: string[]; coches: string[]; cocher: (champ: string) => void;
+}) {
+  const reste = champs.filter((champ) => !coches.includes(champ)).length;
+  const destination = confirmation.arguments._confirmation_destination as { will_create_calendar?: boolean } | undefined;
+  return (
+    <fieldset className="m-0 mb-3 min-w-0 border-0 p-0 text-xs">
+      <legend className="mb-2 p-0 text-text [overflow-wrap:anywhere]">
+        Informations tirées de {nommerLesDocuments(confirmation.arguments._documents_d_origine)}. {CONSIGNE_DES_CHAMPS}
+      </legend>
+      <div className="space-y-1.5">
+        {champs.map((champ) => {
+          const [libelle, contenu] = champLisible(champ, confirmation.arguments);
+          return (
+            <label key={champ} className="flex cursor-pointer items-start gap-2">
+              <input type="checkbox" checked={coches.includes(champ)} onChange={() => cocher(champ)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent)]" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                <span className="text-text-muted">{libelle} : </span>
+                <span className="whitespace-pre-wrap text-text [&>div]:inline">{contenu}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {destination?.will_create_calendar && <p className="mt-2 text-text">La confirmation créera aussi « Mon calendrier ».</p>}
+      <p role="status" className="mt-2 text-text-muted">
+        {reste === 0 ? 'Tout est vérifié.' : reste === 1 ? 'Il reste une ligne à cocher.' : `Il reste ${reste} lignes à cocher.`}
+      </p>
+    </fieldset>
+  );
+}
+
 // 0.91 (17 duodecies) : les recherches d'un même tour forment une carte. La
 // liste se lit requête par requête, jamais en JSON.
 function requetesDuLot(argumentsValue: Record<string, unknown>): string[] | null {
@@ -573,6 +637,9 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
   // 0.91 (point 17 quinquies) : le dossier du volet devient le dossier de travail.
   const ouvrirDossier = confirmation.tool_name === 'ouvrir_dossier_volet';
   const choixEnCours = choisirDossier && busy === 'approve';
+  const champs = champsDemandes(confirmation);
+  const [coches, setCoches] = useState<string[]>([]);
+  const champsIncomplets = champs !== null && champs.some((champ) => !coches.includes(champ));
   const gesteLocal = choisirDossier || creerDossier || ouvrirDossier;
   const libelleDossier = value(confirmation.arguments, 'libelle');
   // 0.91 (lot dossier2) : chaque carte dit pour quel dossier elle demande l'accord.
@@ -633,6 +700,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         conversation_id: confirmation.conversationId,
         dossier_choisi: dossierChoisi,
         ...(approved && toutLaTache && tachePossible ? { accord_tache: true } : {}),
+        ...(approved && champs ? { champs_valides: coches } : {}),
       });
       if (!approved && gesteLocal) {
         addMessage({
@@ -692,6 +760,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         useToolConfirmationStore.getState().marquerRetiree(confirmation.confirmation_id);
         return;
       }
+      // Le moteur n'a rien enregistré et garde la carte : elle reste aussi à l'écran.
+      if (champs && error instanceof ApiError && error.status === 422) retirerLaCarte = false;
       addMessage({
         role: 'assistant',
         content: `Erreur lors de l’action : ${error instanceof Error ? error.message : 'inconnue'}`,
@@ -750,7 +820,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         variant="primary"
         size="sm"
         onClick={(event) => void handle(true, event.currentTarget)}
-        disabled={busy !== null && !choixEnCours}
+        disabled={(busy !== null && !choixEnCours) || champsIncomplets}
         aria-disabled={choixEnCours || undefined}
         aria-describedby={idEcriture ?? idListe}
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
@@ -798,6 +868,10 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         </dl>
       ) : poursuite ? (
         <p className="mb-2 text-sm text-text">{PORTEE_DE_LA_POURSUITE}</p>
+      ) : champs ? (
+        <ChampsAValider confirmation={confirmation} champs={champs} coches={coches} cocher={(champ) => {
+          setCoches((avant) => (avant.includes(champ) ? avant.filter((c) => c !== champ) : [...avant, champ]));
+        }} />
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
       {tachePossible && <p id={idPortee} className="mb-2 text-xs text-text-muted">{PORTEE_DE_L_ACCORD_DE_TACHE}</p>}
       {!choixEnEntete && choix}

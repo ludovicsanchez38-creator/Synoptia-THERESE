@@ -30,6 +30,7 @@ import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Segments } from '../ui/Segments';
 import { Textarea } from '../ui/Textarea';
+import { MentionDOrigine } from '../ui/OrigineDocument';
 import { ajouterJoursCivils, joursCivilsEntre, localDateKey } from '../../lib/civilDate';
 
 interface InvoiceFormProps {
@@ -798,6 +799,7 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
             et `onSubmit` était du code mort. L'attribut `form` rattache le
             bouton sans rien déplacer à l'écran. */}
         <form id={ID_FORMULAIRE} onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+          <MentionDOrigine documents={invoice?.documents_d_origine} />
           {billingMissing && billingMissing.length > 0 && (
             <div className={bandeauProfil}>
               <AlertTriangle className="h-[18px] w-[18px] shrink-0 mt-0.5" />

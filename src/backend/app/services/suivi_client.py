@@ -18,6 +18,7 @@ import unicodedata
 from typing import Any
 
 from app.models.entities import Contact, Conversation, Invoice, Message, Project, Task
+from app.services.origines_documentaires import noter_lecture
 from sqlalchemy import or_
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -74,6 +75,7 @@ async def realisations(
     projets = [p for p in visibles if p.contact_id == contact.id or (p.contact_id is None and _parle_de(p.name, noms))]
     ids = [p.id for p in projets if p.contact_id == contact.id]
     rendu: dict[str, Any] = {}
+    noter_lecture("project", [p.id for p in projets[:_PAR_GENRE]])
     if projets:
         rendu["projets"] = [
             {"nom": p.name, "statut": _STATUTS_DE_PROJET.get(p.status, p.status), "cree_le": _jour(p.created_at),
@@ -81,12 +83,13 @@ async def realisations(
             for p in projets[:_PAR_GENRE]
         ]
     taches = (await session.execute(
-        select(Task).where(or_(Task.contact_id == contact.id, col(Task.project_id).in_(ids)))  # type: ignore[arg-type]
+        select(Task).where(or_(Task.contact_id == contact.id, col(Task.project_id).in_(ids)))
         .order_by(col(Task.created_at).desc()).limit(5 * _PAR_GENRE)
     )).scalars().all()
     # Une tâche rangée dans un dossier qui ne se voit pas d'ici ne se voit pas non plus.
     dossiers_visibles = {p.id for p in visibles}
     taches = [t for t in taches if t.project_id is None or t.project_id in dossiers_visibles][:_PAR_GENRE]
+    noter_lecture("task", [t.id for t in taches])
     if taches:
         rendu["taches"] = [
             {"titre": t.title, "statut": _STATUTS_DE_TACHE.get(t.status, t.status), "echeance": _jour(t.due_date),
@@ -95,6 +98,7 @@ async def realisations(
     pieces = (await session.execute(
         select(Invoice).where(Invoice.contact_id == contact.id).order_by(col(Invoice.issue_date).desc()).limit(_PAR_GENRE)
     )).scalars().all()
+    noter_lecture("invoice", [f.id for f in pieces])
     if pieces:
         rendu["devis_et_factures"] = [
             {"numero": f.invoice_number, "type": f.document_type, "total_ttc": f"{f.total_ttc:.2f} {f.currency}",

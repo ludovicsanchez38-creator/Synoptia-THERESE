@@ -38,6 +38,7 @@ from app.services.invoice_pdf import (
     mention_penalite_taux,
 )
 from app.services.invoice_status import statut_effectif_facture
+from app.services.origines_documentaires import documents_par_fiche
 from app.services.user_profile import UserProfile, get_cached_profile
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pypdf import PdfReader
@@ -936,7 +937,9 @@ async def list_invoices(
     result = await session.execute(statement)
     invoices = result.scalars().all()
 
-    return [_invoice_to_response(invoice) for invoice in invoices]
+    origines = await documents_par_fiche(session, "invoice", [invoice.id for invoice in invoices])
+    return [_invoice_to_response(invoice).model_copy(update={"documents_d_origine": origines.get(invoice.id, [])})
+            for invoice in invoices]
 
 
 @router.get("/{invoice_id}", response_model=InvoiceResponse)
@@ -952,7 +955,8 @@ async def get_invoice(
     if not invoice:
         raise HTTPException(status_code=404, detail="Pièce introuvable.")
 
-    return _invoice_to_response(invoice)
+    origines = await documents_par_fiche(session, "invoice", [invoice.id])
+    return _invoice_to_response(invoice).model_copy(update={"documents_d_origine": origines.get(invoice.id, [])})
 
 
 # Les statuts, par type de document. Un devis s'accepte ou se refuse ; une

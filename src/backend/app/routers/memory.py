@@ -30,6 +30,7 @@ from app.routers.memory_drafts import router as brouillons_router
 from app.services.action_journal import clause_du_contact as clause_activites_du_contact
 from app.services.audit import AuditAction, log_activity
 from app.services.civil_time import date_civile_paris
+from app.services.origines_documentaires import documents_par_fiche
 from app.services.projet_ensemble import (
     LIMITE_MAXIMALE,
     LIMITE_PAR_DEFAUT,
@@ -788,6 +789,15 @@ def _contact_to_response(contact: Contact) -> ContactResponse:
         created_at=contact.created_at,
         updated_at=contact.updated_at,
     )
+
+
+@router.get("/origines/{genre}/{identifiant}")
+async def origine_de_la_fiche(
+    genre: Literal["contact", "project", "task", "invoice", "event"], identifiant: str,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, list[str]]:
+    """0.93 : les documents dont cette fiche a été tirée ; aucun pour une fiche ordinaire."""
+    return {"documents": (await documents_par_fiche(session, genre, [identifiant])).get(identifiant, [])}
 
 
 @router.get("/contacts", response_model=list[ContactResponse])

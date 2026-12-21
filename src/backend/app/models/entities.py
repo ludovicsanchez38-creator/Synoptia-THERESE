@@ -1133,3 +1133,19 @@ class MemoryCardUse(SQLModel, table=True):
     version: int
     operation: str
     blocked: bool = False
+
+
+class OrigineDocumentaire(SQLModel, table=True):
+    """0.93 : une fiche écrite après la lecture d'un document garde son origine.
+
+    À part des fiches elles-mêmes : contacts, projets, tâches, pièces et
+    rendez-vous n'ont qu'une règle, écrite une fois
+    (`services/origines_documentaires.py`)."""
+
+    __tablename__ = "origines_documentaires"
+
+    entity_type: str = Field(primary_key=True)  # contact, project, task, invoice, event
+    entity_id: str = Field(primary_key=True)
+    documents: str  # JSON : noms des documents
+    conversation_id: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

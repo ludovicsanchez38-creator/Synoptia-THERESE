@@ -17,6 +17,7 @@ from typing import Any
 
 from app.services.contexte_execution import ContexteExecution
 from app.services.error_handler import ErreurPourEcran
+from app.services.origines_documentaires import noter_lecture
 from app.services.outils_metier import NOMS_OUTILS_METIER, OUTILS_METIER, executer_outil_metier
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -463,7 +464,9 @@ async def execute_workspace_tool(
     if tool_name in ("calculer", "totaux_des_telechargements"):
         from app.services.calcul_exact import executer_calcul, executer_totaux
 
-        return executer_calcul(arguments) if tool_name == "calculer" else executer_totaux(arguments, conversation_id)
+        resultat_calcul: str = (executer_calcul(arguments) if tool_name == "calculer"
+                                else executer_totaux(arguments, conversation_id))
+        return resultat_calcul
     _dossier = await _dossier_de_la_conversation(conversation_id, session)
     if tool_name in NOMS_OUTILS_METIER:
         return str(await executer_outil_metier(tool_name, arguments, session, _dossier))
@@ -859,6 +862,7 @@ async def _invoice_totals(
         )
     )
     documents = list(lignes.scalars().all())
+    noter_lecture("invoice", [d.id for d in documents])
     return json.dumps(_totaux_des_documents(documents, maintenant), ensure_ascii=False)
 
 
@@ -905,6 +909,7 @@ async def _search_invoices(
 
     from app.services.invoice_pdf import libelle_statut_pdf
 
+    noter_lecture("invoice", [piece.id for piece, _ in rows])
     types = {"facture": "Facture", "devis": "Devis", "avoir": "Avoir"}
     lines = []
     for invoice, contact in rows:

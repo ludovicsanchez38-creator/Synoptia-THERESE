@@ -15,6 +15,7 @@ import { Alerte } from '../ui/Alerte';
 import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
+import { OrigineDocument } from '../ui/OrigineDocument';
 import { entreeValide } from '../../lib/entreeValide';
 import { gesteBloqueEnDemo } from '../../lib/gesteEnDemo';
 
@@ -252,6 +253,7 @@ export function ContactModal({ isOpen, onClose, onSaved, contact, prerempli }: C
                   Désactive le mode démo dans les paramètres pour {isEditing ? 'modifier ce contact' : 'créer un contact'}.
                 </Alerte>
               )}
+              <OrigineDocument genre="contact" id={contact?.id} />
               {/* Name row */}
               <div className="grid grid-cols-2 gap-4">
                 <FormField label="Prénom" htmlFor="contactmodal-prenom">

@@ -13,6 +13,7 @@ from app.models.entities import Contact, Project
 from app.models.schemas_skills import ExecuteSkillRequest, SkillInfo
 from app.services.agents import bac_a_sable
 from app.services.llm import LLMService, get_llm_service
+from app.services.origines_documentaires import masquer_sans_accord
 from app.services.skills import (
     SkillExecuteRequest,
     SkillExecuteResponse,
@@ -116,6 +117,7 @@ async def execute_skill(
 
         # 2. Récupérer la mémoire (contacts et projets)
         from sqlmodel import select
+        masquer_sans_accord(get_llm_service().config)
         contacts_result = await session.execute(select(Contact).limit(50))
         contacts = contacts_result.scalars().all()
 

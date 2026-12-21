@@ -35,6 +35,7 @@ from app.services.crm_utils import DEFINITIONS_ETAPES, libelle_d_etape
 from app.services.meeting_notes import liens
 from app.services.memory_card_tools import MEMORY_CARD_TOOL
 from app.services.notes_crm import jour_chronologique_activite, metadonnees_note_datee
+from app.services.origines_documentaires import noter_lecture
 from app.services.qdrant import get_qdrant_service
 from app.services.suivi_client import CONSIGNE_DU_SUIVI, realisations
 from sqlalchemy import case, func, or_
@@ -1089,7 +1090,9 @@ async def _realisations_ou_rien(
 ) -> dict[str, Any]:
     """0.93 : le suivi complète la fiche ; une lecture en échec ne la retire pas."""
     try:
-        return await realisations(contact, session, scope=scope, scope_id=scope_id, conversation_id=conversation_id)
+        suivi: dict[str, Any] = await realisations(
+            contact, session, scope=scope, scope_id=scope_id, conversation_id=conversation_id)
+        return suivi
     except Exception:  # noqa: BLE001 - la fiche reste utile sans son suivi
         logger.exception("Suivi du contact illisible")
         return {"indisponible": "le suivi n'a pas pu être lu : dis-le, sans conclure qu'il n'y a rien"}
@@ -1181,6 +1184,7 @@ async def execute_read_contact(
             ensure_ascii=False,
         )
 
+    noter_lecture("contact", [c.id for c in matches[:5]])
     contacts_out = [
         await fiche_selon_le_contrat(c, session)
         | {"realisations": await _realisations_ou_rien(c, session, scope, scope_id, conversation_id)}

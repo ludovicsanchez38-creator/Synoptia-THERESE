@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from app.models.schemas import CreateInvoiceRequest, CreateTaskRequest
+from app.services.origines_documentaires import noter_lecture
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -79,6 +80,7 @@ async def executer_outil_metier(
                 status=arguments.get('status'), priority=arguments.get('priority'),
                 project_id=project_id, contact_id=None, limit=200, offset=0, session=session,
             )
+            noter_lecture('task', [t.id for t in lignes])
             return json.dumps({'tasks': [t.model_dump() for t in lignes], 'limit': 200}, ensure_ascii=False)
         if nom == 'create_task':
             demande = CreateTaskRequest.model_validate({

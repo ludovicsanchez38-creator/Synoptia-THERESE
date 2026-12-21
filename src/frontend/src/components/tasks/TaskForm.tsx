@@ -24,6 +24,7 @@ import { Select } from '../ui/Select';
 import { Textarea } from '../ui/Textarea';
 import * as api from '../../services/api';
 import { Spinner } from '../ui/Spinner';
+import { OrigineDocument } from '../ui/OrigineDocument';
 import { useAbandonDeSaisie } from '../../hooks/useAbandonDeSaisie';
 import { entreeValide } from '../../lib/entreeValide';
 
@@ -343,6 +344,7 @@ export function TaskForm() {
       )}
       {/* Form */}
       <fieldset disabled={saving || tacheIndisponible} className="m-0 min-w-0 flex-1 overflow-y-auto border-0 px-4 py-4 space-y-4">
+        <OrigineDocument genre="task" id={currentTaskId} />
         {/* Réservée aux échecs de sauvegarde : un titre manquant se dit sous
             son champ, pas dans un bandeau. */}
         {error && (

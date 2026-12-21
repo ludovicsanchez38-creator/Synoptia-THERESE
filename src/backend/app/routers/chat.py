@@ -42,6 +42,7 @@ from app.services import (
     dossier_projet,
     dossiers_du_chat,
     mcp_odoo,
+    origines_documentaires,
     project_sync_service,
     resultats_fichiers,
 )
@@ -158,6 +159,7 @@ from app.services.tool_confirmations import (
     OUVRIR_DOSSIER,
     _base_tool_name,
     arguments_de_page_pour_l_ecran,
+    arguments_en_attente,
     canoniser_arguments,
     canoniser_pour_connecteur,
     carte_retiree,
@@ -1057,6 +1059,13 @@ async def _get_memory_context(
             provisoires = set((await session.execute(select(FileMetadata.id).where(
                 col(FileMetadata.id).in_(ids_fichiers), FileMetadata.scope_provisoire.is_(True),
             ))).scalars())
+        # 0.93 : l'index ne sait pas d'où vient une fiche ; la base, si.
+        issues_de_documents: set[tuple[str, str]] = set()
+        for genre in ("contact", "project"):
+            ids_du_genre = [hit["entity_id"] for hit in results if hit.get("type") == genre and hit.get("entity_id")]
+            if ids_du_genre and isinstance(session, AsyncSession):
+                issues_de_documents |= {
+                    (genre, i) for i in await origines_documentaires.ids_documentaires(session, genre, ids_du_genre)}
 
         # Format results into context string
         seen_files = set()  # Track seen files to avoid duplicates
@@ -1068,6 +1077,11 @@ async def _get_memory_context(
             metadata = hit.get("metadata", {})
             score = hit.get("score", 0)
             bloc: str | None = None
+            issue_d_un_document = (memory_type, hit.get("entity_id")) in issues_de_documents
+            if issue_d_un_document:
+                if not inclure_fichiers:
+                    continue
+                origines_documentaires.noter_lecture(memory_type, [hit["entity_id"]])
 
             if memory_type == "owner" and hit.get("entity_id") == "owner_profile" and isinstance(text, str):
                 from app.services.user_profile import texte_du_profil_indexe
@@ -1116,7 +1130,7 @@ async def _get_memory_context(
                     enveloppe = ""
                 if enveloppe:
                     context_parts.append(enveloppe)
-                    contient_documents |= memory_type == "file"
+                    contient_documents |= memory_type == "file" or issue_d_un_document
 
             logger.debug(f"Memory context hit: {memory_type} (score={score:.2f})")
 
@@ -1251,6 +1265,7 @@ async def _extract_entities_background(
             if reglage is not None and (reglage.value or "").strip().lower() == "false":
                 return
             extractor = get_entity_extractor()
+            origines_documentaires.masquer_sans_accord(getattr(llm_service or get_llm_service(), "config", None))
             contact_names, project_names = await _get_existing_entity_names(session)
             source = await session.get(Message, message_id)
             # Cette tâche peut démarrer après un retrait. La copie de texte
@@ -2807,6 +2822,7 @@ async def send_message(
 
     llm_service = get_llm_service()
     config_tour = dossier.config if dossier else llm_service.config
+    origines_documentaires.masquer_sans_accord(config_tour)
     history, avis_historique = _historique_transmis(history, config_tour)
     if avis_historique:
         avis_reponse.append(avis_historique)
@@ -3647,6 +3663,9 @@ async def _ecrire_reponse(
     écrit, et l'appelant s'arrête là.
     """
     memoriser_provenance(message, contient_documents)
+    if contient_documents:
+        await origines_documentaires.contexte_a_marquer(session)
+        origines_documentaires.noter_les_documents(message)
     session.add(message)
     await session.flush()
     existe = (await session.execute(
@@ -3875,6 +3894,7 @@ async def _do_stream_response(
 
     llm_service = get_llm_service()
     config_tour = dossier.config if dossier else llm_service.config
+    origines_documentaires.masquer_sans_accord(config_tour)
     if config_tour.provider.value == "chatgpt":
         if skill_id or dossier:
             from app.services.chatgpt import OUTILS
@@ -6123,10 +6143,14 @@ async def _executer_outils_et_continuer(
         tool_results.append(ToolResult(tool_call_id=appel.id, result=refus_limite, is_error=True))
         exec_records.append((appel.name, refus_limite, True))
 
+    #: 0.93 : les documents que nomme la carte d'une écriture tirée d'un document.
+    documents_d_origine: list[str] = []
+
     def evenement_confirmation(
         nom: str, arguments: dict[str, Any], *, arguments_publics: dict[str, Any] | None = None,
         tache: dict[str, Any] | None = None,
     ) -> str:
+        origines_documentaires.poser_les_champs(nom, arguments, documents_d_origine)
         identifiant = register_pending(
             nom, arguments, conversation_id, public_arguments=arguments_publics, tache_apres_contact=tache,
         )
@@ -6219,22 +6243,32 @@ async def _executer_outils_et_continuer(
             ))
             continue
 
-        if tc.name in ECRITURES_SANS_DOCUMENT and (origine_ecriture := origine_contexte(context)) != "sans_document":
+        if (tc.name in ECRITURES_SANS_DOCUMENT and (origine_ecriture := origine_contexte(context)) != "sans_document"
+                and not (origine_ecriture == "documents" and await _origine_conservable(
+                    tc.name, session, context.config_effective or llm_service.config)
+                    and (documents_d_origine := await origines_documentaires.documents_du_fil(session, conversation_id)))):
             # 0.92 (vague de personas du 16/12, D-03) : pas de carte vouée à
             # l'échec. Cette écriture serait refusée au clic (même règle, même
             # phrase, dans `_executer_action_confirmee`) : elle l'est ici, la
             # personne lit pourquoi et le modèle n'annonce aucune carte.
             logger.info("%s refusé avant la carte : origine %s", tc.name, origine_ecriture)
-            motif_ecriture = MOTIF_ECRITURE_INCONNUE if origine_ecriture == "inconnue" else MOTIF_ECRITURE_DOCUMENT
+            # 0.93 : seul l'agenda distant reste fermé quand l'origine se garde.
+            agenda_seul = tc.name == "create_calendar_event" and origine_ecriture == "documents" and bool(
+                origines_documentaires.ecriture_possible(session, context.config_effective or llm_service.config, tc.name)
+                and await origines_documentaires.documents_du_fil(session, conversation_id))
+            motif_ecriture = (MOTIF_AGENDA_DISTANT if agenda_seul
+                              else MOTIF_ECRITURE_INCONNUE if origine_ecriture == "inconnue" else MOTIF_ECRITURE_DOCUMENT)
             # 0.92, seconde vague (N-07) : le PDF demandé n'arrivait qu'à la
             # troisième demande. Le modèle apprend que le document reste
             # permis, et les écritures fermées ne lui sont plus proposées.
             document_permis = any(_nom_d_outil(o) == "generate_document" for o in tools)
             tool_results.append(ToolResult(
                 tool_call_id=tc.id, is_error=True,
-                result=RESULTAT_ECRITURE_FERMEE + (RESULTAT_DOCUMENT_ENCORE_PERMIS if document_permis else ""),
+                result=(RESULTAT_AGENDA_DISTANT_FERME if agenda_seul else RESULTAT_ECRITURE_FERMEE)
+                + (RESULTAT_DOCUMENT_ENCORE_PERMIS if document_permis else ""),
             ))
-            tools = [o for o in tools if _nom_d_outil(o) not in ECRITURES_SANS_DOCUMENT]
+            fermes = {tc.name} if agenda_seul else ECRITURES_SANS_DOCUMENT
+            tools = [o for o in tools if _nom_d_outil(o) not in fermes]
             if motif_ecriture not in annonces_non_proposes and not any(r == motif_ecriture for _, r, _ in tool_outcomes):
                 annonces_non_proposes.append(motif_ecriture)
             exec_records.append((tc.name, motif_ecriture, True))
@@ -6921,6 +6955,19 @@ async def _executer_outils_et_continuer(
             result.result if result.success or tc.name == "upsert_memory_card"
             else f"Error: {result.error}"
         )
+        if result.success and isinstance(lu_par_le_modele, str) and (
+                note_masquees := await origines_documentaires.note_des_fiches_masquees(session, tc.name)):
+            lu_par_le_modele += "\n\n" + note_masquees
+            if origines_documentaires.avis_a_donner():
+                yield "data: " + json.dumps(StreamChunk(
+                    type="text", content=origines_documentaires.AVIS_DES_FICHES_MASQUEES + "\n\n",
+                    conversation_id=conversation_id,
+                ).model_dump(), ensure_ascii=False) + "\n\n"
+        if await origines_documentaires.contexte_a_marquer(session):
+            # 0.93 : une fiche née d'un document vient d'être lue ; ce qui en
+            # sera recopié garde cette origine.
+            context.contient_documents = True
+            context.documents_averes = True
         tool_results.append(ToolResult(
             tool_call_id=tc.id,
             result=lu_par_le_modele,
@@ -7664,6 +7711,7 @@ async def _repondre_apres_recherches(
     la tâche jusqu'au livrable, dans la limite des 25 appels de la tâche.
     """
     llm = get_llm_service()
+    origines_documentaires.masquer_sans_accord(llm.config)
     messages = reprendre_messages_differes(arguments.get("_web_messages", []))
     messages, avis = filtrer_historique(messages, llm.config)
     if not messages:
@@ -7874,10 +7922,13 @@ class ConfirmToolRequest(BaseModel):
     dossier_choisi: str | None = None
     #: 0.92 : « Autoriser toute la tâche » sur une carte qui le propose.
     accord_tache: bool = False
+    #: 0.93 : les champs cochés un à un, sur la carte d'une écriture née d'un document.
+    champs_valides: list[str] | None = None
 
 
 def _confirmation_tache_apres_contact(
-    tache: dict[str, Any], resultat: str, conversation_id: str | None,
+    tache: dict[str, Any], resultat: str, conversation_id: str | None, origine: str = "sans_document",
+    documents: list[str] | None = None,
 ) -> dict[str, Any] | None:
     try:
         recu = json.loads(resultat)
@@ -7889,11 +7940,14 @@ def _confirmation_tache_apres_contact(
     nom = recu.get("display_name")
     if not isinstance(contact_id, str) or not contact_id or not isinstance(nom, str) or not nom:
         return None
-    arguments = {**tache, "contact_id": contact_id, "_provenance_documents": "sans_document"}
+    arguments = {**tache, "contact_id": contact_id, "_provenance_documents": origine}
+    origines_documentaires.poser_les_champs("create_task", arguments, documents or [])
+    champs = {cle: arguments[cle] for cle in (origines_documentaires.CHAMPS, origines_documentaires.DOCUMENTS)
+              if cle in arguments}
     return {
         "confirmation_id": register_pending("create_task", arguments, conversation_id),
         "tool_name": "create_task",
-        "arguments": {**tache, "contact_name": nom},
+        "arguments": {**tache, "contact_name": nom, **champs},
     }
 
 
@@ -7925,6 +7979,11 @@ async def confirm_tool(
     explicite de l'utilisateur dans le fil d'origine. La boucle d'outils met
     l'action en attente avant toute exécution (US-002)."""
     tour_de_la_carte_confirmee = tour_de_la_carte(request.confirmation_id)
+    en_attente = arguments_en_attente(request.confirmation_id, fil=request.conversation_id) or {}
+    champs_verifies = origines_documentaires.ecriture_validee(en_attente, request.champs_valides)
+    if request.approved and origines_documentaires.CHAMPS in en_attente and not champs_verifies:
+        # 0.93 : la carte reste là, rien n'est consommé ni enregistré.
+        raise HTTPException(status_code=422, detail=origines_documentaires.REFUS_CHAMPS_NON_VALIDES)
     action = pop_pending(request.confirmation_id, fil=request.conversation_id)
     if action is None and carte_retiree(request.confirmation_id, fil=request.conversation_id):
         # 0.90.2 (décision de Ludo du 08/12) : une demande plus récente a
@@ -8007,13 +8066,17 @@ async def confirm_tool(
                                      "status": "cancelled", "tool_name": tool_name,
                                      "result": "Cette tâche n’est plus en cours : rien n’est reparti."})
                     else:
-                        # Hors accord de tâche, l'appel reste celui d'avant.
-                        rendu = await (_executer_action_confirmee(
-                            tool_name, arguments, conversation_id, session, trace_id, accord=accord,
-                            tour_des_soeurs=tour_des_soeurs,
-                        ) if accord is not None else _executer_action_confirmee(
-                            tool_name, arguments, conversation_id, session, trace_id,
-                        ))
+                        # 0.93 : la fiche née d'un document garde son origine.
+                        with (origines_documentaires.ecriture_documentaire(
+                                conversation_id, arguments[origines_documentaires.DOCUMENTS]) if champs_verifies
+                              else contextlib.nullcontext()):
+                            # Hors accord de tâche, l'appel reste celui d'avant.
+                            rendu = await (_executer_action_confirmee(
+                                tool_name, arguments, conversation_id, session, trace_id, accord=accord,
+                                tour_des_soeurs=tour_des_soeurs,
+                            ) if accord is not None else _executer_action_confirmee(
+                                tool_name, arguments, conversation_id, session, trace_id,
+                            ))
                     payload = rendu
                 finally:
                     if accord is not None:
@@ -8171,8 +8234,10 @@ RESULTAT_CARTE_EN_ATTENTE = (
 #: Après une recherche validée, rien n'est ajouté : la réponse rédigée sur les
 #: résultats reste telle quelle (tests/test_091_reprise_apres_recherche.py) et
 #: c'est le résultat rendu au modèle qui porte la cause.
-#: Écritures persistantes sans provenance par champ (relecture 7) : fermées dès
-#: que l'origine du contexte n'est pas « sans_document ».
+#: Écritures persistantes. Depuis la 0.93, une écriture née d'un document
+#: s'ouvre par une carte champ par champ, si son origine peut être gardée
+#: (`services/origines_documentaires.py`). Une origine seulement « inconnue »
+#: les ferme, comme avant (relecture 7).
 ECRITURES_SANS_DOCUMENT = frozenset({
     'create_contact', 'create_project', 'create_task', 'create_invoice', 'create_calendar_event',
 })
@@ -8193,11 +8258,37 @@ REFUS_ECRITURE_APRES_DOCUMENT = (
     "Tu peux aussi saisir les informations directement dans le formulaire.")
 
 
+async def _origine_conservable(outil: str, session: Any, config: Any) -> bool:
+    """0.93 : après un document, l'écriture s'ouvre si l'origine peut être
+    gardée (accord « documents » du fournisseur, agenda local)."""
+    if not origines_documentaires.ecriture_possible(session, config, outil):
+        return False
+    if outil != "create_calendar_event":
+        return True
+    from app.services.workspace_tools import get_calendar_confirmation_destination
+
+    try:
+        destination = await get_calendar_confirmation_destination(session)
+    except Exception:
+        logger.debug("Destination agenda illisible après un document")
+        return False
+    local: bool = origines_documentaires.agenda_local({"_confirmation_destination": destination})
+    return local
+
+
 def refus_d_ecriture_documentaire(origine: Any) -> str:
     """La phrase qui dit pourquoi une écriture persistante est fermée, selon l'origine."""
     return REFUS_ECRITURE_ORIGINE_INCONNUE if origine == 'inconnue' else REFUS_ECRITURE_APRES_DOCUMENT
 
 
+MOTIF_AGENDA_DISTANT = "écriture fermée avant la carte : l'agenda connecté ne garde pas l'origine du document"
+REFUS_AGENDA_DISTANT = (
+    "Le rendez-vous n’a pas été préparé : un document a servi dans cette conversation et ton agenda connecté ne "
+    "peut pas garder cette origine. Rien n’a été enregistré. Saisis-le dans Agenda, ou choisis ton agenda local.")
+RESULTAT_AGENDA_DISTANT_FERME = (
+    "Aucune carte n'a été préparée et rien n'a été enregistré : l'agenda connecté ne peut pas garder l'origine d'un "
+    "document. L'application l'explique à l'utilisateur. N'annonce aucun rendez-vous ; les autres outils restent "
+    "permis.")
 MOTIF_ECRITURE_DOCUMENT = "écriture fermée avant la carte : un document a servi dans cette conversation"
 MOTIF_ECRITURE_INCONNUE = "écriture fermée avant la carte : origine non vérifiable dans cette conversation"
 RESULTAT_DOCUMENT_ENCORE_PERMIS = (
@@ -8213,6 +8304,7 @@ _ANNONCES_OUTIL_NON_PROPOSE = {
     MOTIF_CARTE_EN_ATTENTE: (
         "Une carte affichée plus haut attend encore ta validation : l’action partira quand tu l’auras "
         "confirmée."),
+    MOTIF_AGENDA_DISTANT: REFUS_AGENDA_DISTANT,
     MOTIF_ECRITURE_DOCUMENT: REFUS_ECRITURE_APRES_DOCUMENT,
     MOTIF_ECRITURE_INCONNUE: REFUS_ECRITURE_ORIGINE_INCONNUE,
 }
@@ -8602,14 +8694,12 @@ async def _executer_action_confirmee(
         await terminer(trace_id, tool_name, '{"success":false}')
         return {"status": "refused", "tool_name": tool_name, "result": result}
 
-    # Ces objets persistants n'ont pas encore de provenance par champ : leur
-    # relecture (list_tasks, read_contact, recherche mémoire…) part sous le
-    # seul accord « llm ». Toute origine autre que « sans_document » ferme
-    # donc l'écriture, même avec l'accord documents : après un retrait, la
-    # source resterait filtrée mais sa copie partirait (relecture 7).
+    # Une écriture dont l'origine n'est pas « sans_document » reste fermée ici,
+    # sauf celle dont la personne vient de valider chaque champ (`geste`) :
+    # la fiche garde alors son origine et suit l'accord « documents ».
     # Une origine seulement inconnue (conversation antérieure à la mise à
     # jour, ancienne fiche) reçoit un message distinct, avec ses sorties.
-    if (tool_name in ECRITURES_SANS_DOCUMENT
+    if (tool_name in ECRITURES_SANS_DOCUMENT and not origines_documentaires.en_ecriture()
             and arguments.get('_provenance_documents') != 'sans_document'):
         result = refus_d_ecriture_documentaire(arguments.get('_provenance_documents'))
         await terminer(trace_id, tool_name, '{"success":false}')
@@ -8788,7 +8878,7 @@ async def _executer_action_confirmee(
         # tâche introuvable y laisse aussi son refus pour le tour suivant.
         recu = Message(conversation_id=conversation_id, role="assistant", content=texte_recu,
                        model=MODELE_RECU_CONFIRME)
-        if await _ecrire_reponse(session, recu, False):
+        if await _ecrire_reponse(session, recu, origines_documentaires.en_ecriture()):
             payload["message_id"] = recu.id
     elif conversation_id is not None and tool_name == "generate_document":
         # 0.91 (lot reçu, Karim, Camille, Bruno) : sans reçu écrit ici,
@@ -8811,7 +8901,9 @@ async def _executer_action_confirmee(
         if await _ecrire_reponse(session, recu, {"sans_document": False, "documents": True}.get(origine_page)):
             payload["message_id"] = recu.id
     if tool_name == "create_contact" and (tache := arguments.get("_tache_apres_contact")):
-        suite = _confirmation_tache_apres_contact(tache, result, conversation_id)
+        suite = _confirmation_tache_apres_contact(
+            tache, result, conversation_id, str(arguments.get("_provenance_documents") or "inconnue"),
+            arguments.get(origines_documentaires.DOCUMENTS))
         if suite is not None:
             payload["confirmation"] = suite
     if accord is not None and tool_name != "web_search":

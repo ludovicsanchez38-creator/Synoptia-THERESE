@@ -43,6 +43,8 @@ export interface Invoice {
   payment_date: string | null;
   /** P-139 : date du premier envoi ; absente sur les pièces anciennes. */
   sent_at?: string | null;
+  /** 0.93 : documents dont ce brouillon a été tiré. */
+  documents_d_origine?: string[];
   created_at: string;
   updated_at: string;
   lines: InvoiceLine[];

@@ -21,6 +21,7 @@ import { Input } from '../ui/Input';
 import { Segments } from '../ui/Segments';
 import { Select } from '../ui/Select';
 import { Textarea } from '../ui/Textarea';
+import { OrigineDocument } from '../ui/OrigineDocument';
 import { useDemoMask } from '../../hooks/useDemoMask';
 import { useDemoStore } from '../../stores/demoStore';
 import { useStatusStore } from '../../stores/statusStore';
@@ -496,6 +497,7 @@ export function ProjectModal({ isOpen, onClose, onSaved, project, fermerSiIntact
                   Désactive le mode démo dans les paramètres pour modifier ce projet.
                 </Alerte>
               )}
+              <OrigineDocument genre="project" id={project?.id} />
               {/* P-148 : en édition, la fenêtre montre d'abord ce que le projet
                   rassemble, puis ses sections existantes, puis le formulaire. */}
               {isEditing && project && (

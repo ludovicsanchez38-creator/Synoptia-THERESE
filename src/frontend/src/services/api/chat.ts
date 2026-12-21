@@ -507,7 +507,7 @@ export function ouvrirDossierCree(messageId: string): Promise<{ ouvert: boolean 
 export async function confirmTool(
   confirmationId: string,
   approved: boolean,
-  decision: { conversation_id: string; dossier_choisi?: string; accord_tache?: boolean },
+  decision: { conversation_id: string; dossier_choisi?: string; accord_tache?: boolean; champs_valides?: string[] },
 ): Promise<ConfirmToolResponse> {
   const resultat = await request<ConfirmToolResponse>('/api/chat/confirm-tool', {
     method: 'POST',

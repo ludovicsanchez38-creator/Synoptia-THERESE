@@ -803,7 +803,7 @@ def apply_adhoc_migrations(db_path) -> None:
 # Le test tests/test_alembic_stamp.py vérifie que cette constante suit la
 # vraie tête de src/backend/alembic/versions (épinglée en dur pour que
 # l'app PACKAGÉE puisse estampiller sans embarquer le dossier alembic/).
-ALEMBIC_HEAD_REVISION = "c092fil"
+ALEMBIC_HEAD_REVISION = "c093origine"
 
 
 def tables_de_synchronisation() -> tuple[str, ...]:

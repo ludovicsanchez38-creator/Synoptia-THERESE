@@ -25,6 +25,7 @@ from app.services.calendar.base_provider import (
     UpdateEventRequest,
 )
 from app.services.civil_time import PARIS
+from app.services.origines_documentaires import noter_lecture
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -385,6 +386,7 @@ class LocalCalendarProvider(CalendarProvider):
 
         result = await self._session.execute(statement)
         events = result.scalars().all()
+        noter_lecture("event", [event.id for event in events])
 
         if expand_recurring:
             if time_min is None or time_max is None:

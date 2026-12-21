@@ -46,6 +46,7 @@ from app.models.entities import (
     MemoryCardUse,
     Message,
     Notification,
+    OrigineDocumentaire,
     PlanningResource,
     PlanningSnapshot,
     Preference,
@@ -670,6 +671,8 @@ def _assembler_export_rgpd() -> dict[str, Any]:
             # P-132 : les prestations parlent le pipeline (`phase` vaut
             # discovery, signature… au lieu de piste, gagne…), d'où 1.5.
             "data_format_version": "1.6",
+            "origines_documentaires": [
+                _export_row(o) for o in session.execute(select(OrigineDocumentaire)).scalars().all()],
             "memory_cards": [_export_row(f) for f in session.execute(select(MemoryCard)).scalars().all()],
             "profil": _profil_pour_export(),
             "variables": [
@@ -1114,6 +1117,7 @@ async def _supprimer_toutes_les_donnees(session: AsyncSession) -> dict[str, Any]
     # Supprimer dans l'ordre (FK en premier)
     await session.execute(delete(MemoryCardUse))
     await session.execute(delete(MemoryCard))
+    await session.execute(delete(OrigineDocumentaire))
     # -- Tables agents
     await session.execute(delete(CodeChange))
     await session.execute(delete(AgentMessage))
