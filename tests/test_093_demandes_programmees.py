@@ -5,7 +5,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import pytest
-from app.services.demandes_programmees import lire_un_point, lire_un_rappel, lire_un_suivi
+from app.services.demandes_programmees import carte_locale, lire_un_point, lire_un_rappel, lire_un_suivi
 
 TABLE = json.loads((Path(__file__).parent / "donnees/demandes_programmees.json").read_text(encoding="utf-8"))
 LUNDI = date(2026, 12, 21)
@@ -36,3 +36,7 @@ def test_rappel_horaire(texte, attendu):
 
 def test_un_jour_nomme_est_toujours_a_venir():
     assert lire_un_suivi("Préviens-moi si je n'ai pas de réponse lundi", LUNDI)["echeance"] == "2026-12-28"
+
+
+def test_un_long_message_part_au_modele():
+    assert carte_locale("Préviens-moi si a@" + "a." * 10_000, datetime(2026, 12, 21, 22, 0)) is None

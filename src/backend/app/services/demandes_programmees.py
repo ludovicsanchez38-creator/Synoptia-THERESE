@@ -65,6 +65,8 @@ _RAPPEL = re.compile(
 )
 
 
+#: Ces demandes tiennent en une phrase. Au-delà, le modèle lit le message.
+LONGUEUR_MAXIMALE = 300
 REPONSE_POINT = (
     "Voici ce que contiendra ce point : rendez-vous, tâches, relances, factures en retard et, si une boîte est branchée, "
     "mails sans réponse. Il s’écrit sur l’ordinateur, sans service d’IA. L’heure et les jours se règlent ci-dessous."
@@ -182,6 +184,8 @@ def carte_du_briefing(message: str) -> dict[str, Any]:
 
 def carte_locale(message: str, maintenant: datetime) -> tuple[str, dict[str, Any]] | None:
     """La réponse et la carte d'une demande reconnue sur le poste, ou None."""
+    if len(message) > LONGUEUR_MAXIMALE:
+        return None
     point = lire_un_point(message)
     if point is not None:
         return REPONSE_POINT, point

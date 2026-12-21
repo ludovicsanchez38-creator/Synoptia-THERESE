@@ -34,7 +34,11 @@ const SUIVI = new RegExp(
   + `)(?:\\s+${DATE})?${POLITESSE}${FIN}`, 'iu');
 const NOM_PROPRE = /^(?:(?:M\.|Mme|Mlle|Monsieur|Madame)\s+)?[A-ZÀ-Ý][\p{L}\p{N}_'’-]*(?:\s+[A-ZÀ-Ý][\p{L}\p{N}_'’-]*){0,2}$|^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
+/** Même borne que LONGUEUR_MAXIMALE dans le moteur. */
+const LONGUEUR_MAXIMALE = 300;
+
 export function demandeProgrammee(message: string): boolean {
+  if (message.length > LONGUEUR_MAXIMALE) return false;
   const texte = message.replace(/[\u00a0\u202f\s]+/gu, ' ').trim();
   const point = POINT_APRES.exec(texte);
   if (point) return Boolean(point.groups?.frequence) || /quotidien/iu.test(point.groups?.nature ?? '');
