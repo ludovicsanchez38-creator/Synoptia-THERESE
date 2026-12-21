@@ -15,7 +15,8 @@ from collections.abc import Sequence
 _COMMUN = """
 - Écris le document fini, tel que son lecteur le lira. Aucun commentaire sur le document, aucune consigne de mise en page : si l'utilisateur demande un aspect (couleurs, fond, police), il va dans `style`.
 - Reprends chaque chiffre, date et nom donnés, exactement. Calcule totaux, écarts et pourcentages, et relis-les un par un avant d'envoyer.
-- N'invente ni prix, ni référence, ni engagement, ni article de loi. Ce qui manque s'écrit entre crochets : [téléphone]. Ne remplis pas une page de crochets : une partie dont tu ne sais rien ne s'écrit pas.
+- Le lecteur du document est un tiers : vouvoie-le, même si tu tutoies l'utilisateur, sauf s'il demande le tutoiement.
+- N'invente ni prix, ni référence, ni engagement, ni article de loi, ni délai, ni garantie, ni assurance, ni taux de satisfaction ou de ponctualité : le lecteur les croirait. Ce qui manque s'écrit entre crochets : [téléphone]. Ne remplis pas une page de crochets : une partie dont tu ne sais rien ne s'écrit pas.
 - Une demande courte suffit presque toujours : prépare le document maintenant avec ce que tu as, puis propose en une phrase ce qui l'améliorerait. Ne pose une question d'abord que si le sujet lui-même manque.
 """
 

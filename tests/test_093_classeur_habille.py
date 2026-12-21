@@ -185,3 +185,28 @@ async def test_ce_qui_appelle_un_geste_se_voit(tmp_path):
     statut = _cellule(ws, "Statut")
     dessous = ws.cell(row=statut.row + 1, column=statut.column)
     assert dessous.alignment.horizontal == statut.alignment.horizontal == "left"
+
+
+async def test_une_part_du_chiffre_d_affaires_est_un_pourcentage(tmp_path):
+    """Vu le 21/12 : « Part du CA » affichait 0,44 €."""
+    contenu = ("| Famille | Total 6 mois (€) | Part du CA |\n| --- | ---: | ---: |\n| Fruits | 31210 | =B2/B$4 |\n"
+               "| Fromages | 19790 | =B3/B$4 |\n| Total | =SUM(B2:B3) | =SUM(C2:C3) |\n")
+    ws = (await _classeur(tmp_path, contenu, "mes ventes"))[1].worksheets[0]
+    entete = _cellule(ws, "Part du CA")
+    formats = {ws.cell(row=entete.row + i, column=entete.column).number_format for i in (1, 2)}
+    assert all("%" in f and "€" not in f for f in formats), formats
+
+
+async def test_un_planning_vide_laisse_la_place_d_ecrire(tmp_path):
+    jours = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"]
+    contenu = (f"| Salarié | {' | '.join(jours)} |\n|{' --- |' * 6}\n" + "".join(f"| Salarié {i} |{'  |' * 5}\n" for i in (1, 2)))
+    ws = (await _classeur(tmp_path, contenu, "un planning"))[1].worksheets[0]
+    assert ws.row_dimensions[_cellule(ws, "Salarié 1").row].height >= 30
+
+
+async def test_un_recapitulatif_court_garde_la_largeur_du_tableau(tmp_path):
+    contenu = ("| Poste | HT (€) | TVA (€) | TTC (€) |\n| --- | ---: | ---: | ---: |\n| Terre | 576 | 115.2 | 691.2 |\n\n"
+               "| Total HT | 576 | | |\n| --- | ---: | ---: | ---: |\n| TVA 20 % | | 115.2 | |\n| Total TTC | | | 691.2 |\n")
+    ws = (await _classeur(tmp_path, contenu, "mon devis"))[1].worksheets[0]
+    ttc = _cellule(ws, "Total TTC").row
+    assert {ws.cell(row=ttc, column=c).fill.fgColor.rgb for c in (1, 4)} == {ws.cell(row=ttc, column=1).fill.fgColor.rgb}

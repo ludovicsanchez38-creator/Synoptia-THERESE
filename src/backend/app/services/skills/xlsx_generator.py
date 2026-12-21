@@ -363,7 +363,7 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
 
     def _nom_onglet(self, titre: str, pris: set[str]) -> str:
         brut = re.sub(r"[\[\]:*?/\\]", " ", titre).strip() or "Données"
-        brut = brut[:31]
+        brut = brut[:31].rstrip()
         nom = brut
         indice = 2
         while nom in pris:
@@ -2714,7 +2714,9 @@ def _entete_monetaire(entete: Any) -> bool:
     texte = entete.strip()
     if "€" in texte or re.search(r"\bEUR\b", texte):
         return True
-    if re.search(r"\btaux\b|\bjours?\b|\bdates?\b|quantit|\bnombre\b", texte, re.IGNORECASE):
+    # 0.93 : « Part du CA » affichait 0,44 €.
+    if re.search(r"\btaux\b|\bjours?\b|\bdates?\b|quantit|\bnombre\b|^(?:parts?|poids|proportion|ratio|pourcentage)\b",
+                 texte, re.IGNORECASE):
         return False
     if "%" in texte and not re.search(r"\bTVA\b", texte, re.IGNORECASE):
         return False

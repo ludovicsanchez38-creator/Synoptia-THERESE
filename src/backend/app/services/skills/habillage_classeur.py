@@ -170,6 +170,12 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
                 while rang and rang[-1].value in (None, ""):
                     rang.pop()
                 courant = {c.column: str(c.value or "") for c in rang}
+            elif pose.genre == "donnee" and courant:
+                # Un récapitulatif dont l'en-tête est plus court que ses lignes :
+                # tout le tableau prend la même largeur.
+                plein = max((c.column for c in ws[pose.ligne] if c.value not in (None, "")), default=0)
+                for colonne in range(max(courant) + 1, plein + 1):
+                    courant[colonne] = ""
             entete_de[pose.ligne] = courant
         for ligne in donnees:
             largeur = max([*entete_de[ligne], 1]) if entete_de[ligne] else ws.max_column
@@ -204,7 +210,10 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
         for ligne in donnees:
             plis = max((math.ceil(len(texte) * 1.05 / largeurs[colonne]) for (rang_lu, colonne), texte in affiches.items()
                         if rang_lu == ligne), default=1)
-            ws.row_dimensions[ligne].height = 18 if plis <= 1 else 15 * plis + 4
+            # Un planning vide se remplit aussi au stylo : des lignes hautes.
+            vides = sum(ws.cell(row=ligne, column=c).value in (None, "") for c in entete_de[ligne])
+            a_remplir = len(entete_de[ligne]) >= 5 and vides >= 0.6 * len(entete_de[ligne])
+            ws.row_dimensions[ligne].height = 34 if a_remplir else 18 if plis <= 1 else 15 * plis + 4
         for ligne in entetes:
             plis = 1
             for cellule in ws[ligne]:

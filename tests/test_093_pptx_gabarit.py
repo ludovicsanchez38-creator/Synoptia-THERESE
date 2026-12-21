@@ -301,3 +301,11 @@ def test_un_calcul_ne_devient_pas_un_chiffre_cle():
 
     assert chiffre_et_libelle("Recettes – dépenses = résultat : 48 200 € – 45 750 € = 2 450 €") is None
     assert chiffre_et_libelle("500 points = 60 € de remise") == ("500 points", "60 € de remise")
+
+
+@pytest.mark.asyncio
+async def test_une_ligne_en_gras_que_rien_ne_suit_garde_sa_puce(tmp_path):
+    prs = await _pptx(tmp_path, "Boulangerie bio", "# Boulangerie bio\n\n---\n\n## L'équipe\n- Camille Arnaud, porteuse du projet depuis deux ans\n- **1 salariée à mi-temps**")
+    paragraphes = [p for f in prs.slides[1].shapes if f.has_text_frame for p in f.text_frame.paragraphs if p.text]
+    xml = [p._p.xml for p in paragraphes if "salariée" in p.text or "porteuse" in p.text]
+    assert len(xml) == 2 and all("buChar" in x for x in xml)

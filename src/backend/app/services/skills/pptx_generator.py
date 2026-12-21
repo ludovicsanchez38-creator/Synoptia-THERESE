@@ -1431,7 +1431,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
 
             for i, point in enumerate(morceau):
                 p = content_frame.paragraphs[0] if i == 0 else content_frame.add_paragraph()
-                sous_titre = _ligne_de_sous_titre(point)
+                # Un sous-titre annonce quelque chose : une ligne en gras que rien
+                # ne suit est un point comme les autres, avec sa puce.
+                sous_titre = (_ligne_de_sous_titre(point) and i + 1 < len(morceau)
+                              and not _ligne_de_sous_titre(morceau[i + 1]))
                 corps = _taille_du_point(point, taille, geometrie["serre"], geometrie["sources"])
                 ecrire_texte_formate(p, point, adresses_nues=True, lien=palette.accent_texte)
                 p.font.name = "Arial"
