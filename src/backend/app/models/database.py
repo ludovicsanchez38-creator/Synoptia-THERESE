@@ -85,6 +85,16 @@ PROGRAMMATIONS_TABLE = """
         updated_at DATETIME NOT NULL
     )
 """
+ORIGINES_DOCUMENTAIRES_TABLE = """
+    CREATE TABLE IF NOT EXISTS origines_documentaires (
+        entity_type VARCHAR NOT NULL,
+        entity_id VARCHAR NOT NULL,
+        documents VARCHAR NOT NULL,
+        conversation_id VARCHAR,
+        created_at DATETIME NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+    )
+"""
 
 ATELIER_HISTORY_COLUMN_DEFINITIONS: dict[str, str] = {
     "run_phase": "TEXT",
@@ -399,6 +409,23 @@ def migrer_les_phases_de_prestation(conn: Any) -> int:
             ", ".join(f"{valeur!r} ({nombre})" for valeur, nombre in nouvelles),
         )
     return reecrites
+
+
+def completer_le_schema_093(conn: Any) -> None:
+    """0.93 (c093quotidien, c093origine) : suivi de la réponse à un mail envoyé,
+    programmations, origine des fiches écrites après un document."""
+    relances = {row[1] for row in conn.execute('PRAGMA table_info(email_follow_ups)')}
+    for nom, definition in SUIVI_REPONSE_COLUMN_DEFINITIONS.items():
+        if relances and nom not in relances:
+            conn.execute(f'ALTER TABLE email_follow_ups ADD COLUMN {nom} {definition}')
+    messages = {row[1] for row in conn.execute('PRAGMA table_info(email_messages)')}
+    if messages and 'in_reply_to' not in messages:
+        conn.execute('ALTER TABLE email_messages ADD COLUMN in_reply_to VARCHAR')
+    conn.execute(PROGRAMMATIONS_TABLE)
+    for colonne in ('genre', 'actif'):
+        conn.execute(f'CREATE INDEX IF NOT EXISTS ix_programmations_{colonne} ON programmations ({colonne})')
+    conn.execute(ORIGINES_DOCUMENTAIRES_TABLE)
+    conn.commit()
 
 
 def apply_adhoc_migrations(db_path) -> None:
@@ -815,17 +842,7 @@ def apply_adhoc_migrations(db_path) -> None:
         if colonnes_fiches and 'provenance_documents' not in colonnes_fiches:
             conn.execute("ALTER TABLE memory_cards ADD COLUMN provenance_documents TEXT NOT NULL DEFAULT 'inconnue'")
             conn.commit()
-        # 0.93 (c093quotidien) : suivi de la réponse à un mail envoyé, programmations.
-        colonnes_relances = {row[1] for row in conn.execute('PRAGMA table_info(email_follow_ups)')}
-        for nom, definition in SUIVI_REPONSE_COLUMN_DEFINITIONS.items():
-            if colonnes_relances and nom not in colonnes_relances:
-                conn.execute(f'ALTER TABLE email_follow_ups ADD COLUMN {nom} {definition}')
-        if colonnes_mail_ia and 'in_reply_to' not in colonnes_mail_ia:
-            conn.execute('ALTER TABLE email_messages ADD COLUMN in_reply_to VARCHAR')
-        conn.execute(PROGRAMMATIONS_TABLE)
-        for colonne in ('genre', 'actif'):
-            conn.execute(f'CREATE INDEX IF NOT EXISTS ix_programmations_{colonne} ON programmations ({colonne})')
-        conn.commit()
+        completer_le_schema_093(conn)
         from app.models.activity_migration import migrer_activites
         migrer_activites(conn)
         from app.models.meeting_note_migration import lier_notes_heritees
@@ -898,6 +915,9 @@ def ensure_alembic_stamp(db_path) -> None:
             # l'ancienne tête ; une identité irrécupérable interrompt
             # le ré-estampillage, conformément au contrat fail-closed.
             _ensure_invoice_client_snapshot(conn)
+            # Même raison pour la 0.93 : une base 0.92 estampillée à la tête
+            # sans ces tables ferait sauter les deux migrations.
+            completer_le_schema_093(conn)
             inv_cols = {
                 row[1]
                 for row in conn.execute("PRAGMA table_info(invoices)")
