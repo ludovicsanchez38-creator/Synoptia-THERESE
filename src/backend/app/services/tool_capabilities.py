@@ -74,7 +74,7 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             )
     if "programmer" in tool_names:
         capabilities += (
-            "- **programmer** : Faire revenir un point du jour (agenda, tâches, relances, factures, mails), poser un rappel "
+            "- **programmer** : Faire revenir un point du jour (agenda, tâches, relances, factures, mails), poser un rappel unique "
             "à une heure précise, ou alerter si un mail envoyé reste sans réponse. Rien d'autre ne se répète : dis-le si "
             "on te demande de refaire seul une recherche, un document ou un envoi. THÉRÈSE doit être ouverte ; sinon, "
             "l'échéance est rattrapée une fois à l'ouverture.\n"

@@ -66,7 +66,7 @@ OUTILS_METIER = [
     # 0.93 : le même réglage que la carte locale (services/demandes_programmees.py),
     # pour les demandes dites autrement.
     _outil('programmer', (
-        'Programmer un point du jour qui se répète, un rappel à une heure précise, ou une alerte si un mail ENVOYÉ reste '
+        'Programmer un point du jour qui se répète, un rappel UNIQUE à une date et une heure, ou une alerte si un mail ENVOYÉ reste '
         'sans réponse. Écriture seulement après Confirmer. Sans heure précise, un rappel est une tâche : create_task.'
     ), {
         'type': {'type': 'string', 'enum': ['point', 'rappel', 'alerte_sans_reponse'], 'description': (

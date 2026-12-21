@@ -128,7 +128,15 @@ Une pression sur Entrée envoie ta demande une seule fois. La demande tapée sur
 
 **Cartes de confirmation**. Une carte en attente se place au-dessus de la saisie. Tu la retrouves en revenant dans la conversation ou après un rechargement, et une carte déjà confirmée ne redevient pas cliquable. Quand une nouvelle carte de confirmation apparaît, elle retire les cartes en attente des demandes précédentes : seule la dernière reste à confirmer. Les cartes se lisent en mots, avec le nom du client plutôt qu’un identifiant.
 
-Pour confirmer ou annuler une action, retourne à la conversation qui l’a proposée. Si un connecteur rend un refus, vérifie son accès avant de réessayer. Pour une demande de rappel horaire, Thérèse explique qu’elle ne sait pas encore sonner et te propose une tâche avec une échéance.
+Pour confirmer ou annuler une action, retourne à la conversation qui l’a proposée. Si un connecteur rend un refus, vérifie son accès avant de réessayer.
+
+**Un point qui revient.** Écris « Prépare-moi un point tous les matins à 8 h ». Une carte reprend l’heure et les jours : ajuste-les, puis clique sur **Programmer ce point**. Le point rassemble tes rendez-vous, tes tâches, tes relances, tes factures en retard et, si ta boîte est branchée, les mails sans réponse. Il s’écrit sur ton ordinateur, sans service d’IA, dans une seule conversation, **Point du matin**. L’accueil indique le prochain passage ; **Régler** permet de changer l’heure ou les jours, de voir le point tout de suite ou de l’arrêter.
+
+**Un rappel à l’heure dite.** Écris « Rappelle-moi demain à 10 h d’appeler Mme Garcia », vérifie le texte, le jour et l’heure, puis clique sur **Programmer ce rappel**. Il s’affiche dans THÉRÈSE, sans sonner. Les rappels à venir se retrouvent et s’annulent sur l’accueil, sous **Régler**.
+
+**Si l’ordinateur est éteint ou THÉRÈSE fermée à l’heure prévue**, rien ne part et rien ne s’affiche. À la prochaine ouverture, le point ou le rappel manqué est rattrapé une seule fois, avec l’heure à laquelle il était prévu. Après une semaine d’absence, tu trouves un point, celui du jour. Si l’heure du jour est encore à venir, THÉRÈSE l’attend.
+
+Seul ce point revient tout seul. THÉRÈSE ne répète pas d’elle-même une recherche, un document ou un envoi, et ne relit pas les consignes d’un projet à chaque conversation.
 
 Une pièce jointe au chat reste dans son brouillon jusqu’à l’envoi. Pour la rendre retrouvable dans **Fichiers**, ouvre le picto **Fichiers** en haut à droite et utilise **Indexer ce fichier**.
 
@@ -504,11 +512,15 @@ Pour écrire un nouveau mail avec l’IA, clique sur **Nouveau message** dans le
 
 ![Fenêtre Brouillon du mail, avec la consigne, le ton et la longueur](guide-0.90.2/rediger-avec-therese.png)
 
-Dans le volet **Mail**, ouvre **En attente**, puis **Paramètres du rappel**, pour activer le rendez-vous du matin et choisir l’heure locale et le délai après un envoi. THÉRÈSE distingue **Envoyés sans réponse** et **Reçus auxquels répondre**. Clique sur **Traité** pour retirer une ligne du suivi ou sur **Préparer la relance** pour relire le brouillon avant de confirmer l’envoi dans le composeur.
+Après **Confirmer et envoyer**, un reçu te dit si THÉRÈSE a retrouvé le mail dans tes messages envoyés. Si le serveur l’a déjà renvoyé, le reçu l’indique. Ce constat ne dit pas que ton destinataire l’a lu.
+
+**Attendre une réponse.** Sur ce reçu, choisis une date sous **Me prévenir si je n’ai pas de réponse avant**. Tu peux aussi écrire « Préviens-moi si je n’ai pas de réponse vendredi » dans une conversation, ou ouvrir **En attente** dans le volet **Mail** et cliquer sur **Suivre un mail envoyé**. À la date choisie, à 9 h, THÉRÈSE cherche une réponse dans ta boîte, en lecture seule. Si rien n’est arrivé, elle te prévient et l’accueil affiche le mail. **Relire la relance** ouvre un brouillon qui rappelle l’objet et la date : tu le corriges, puis tu confirmes l’envoi. Une relance ne part jamais seule, et THÉRÈSE la refuse si une réponse vient d’arriver. **Attendre encore** choisit une autre date, **Ne plus suivre** arrête le suivi. Tout reste sur ton ordinateur. THÉRÈSE fermée à la date prévue regarde ta boîte à l’ouverture suivante.
+
+Pour être rappelé chaque jour de tous les mails sans réponse, coche **Activer le rendez-vous courrier** dans **En attente**. **Paramètres du rappel** règle ensuite l’heure locale et le délai après un envoi. THÉRÈSE distingue **Envoyés sans réponse** et **Reçus auxquels répondre**. Clique sur **Traité** pour retirer une ligne du suivi ou sur **Préparer la relance** pour relire le brouillon avant de confirmer l’envoi dans le composeur.
 
 Dans le volet **Mail**, ouvre un message et clique sur **Répondre** : l’onglet **Rédaction** s’ouvre. Dans **Compte d’envoi**, choisis l’adresse du compte connecté qui doit répondre. Tu peux choisir un **Modèle de réponse** pour un devis, une demande d’informations ou un suivi de dossier. Clique sur **Insérer le modèle**, puis adapte le texte dans le brouillon. Clique sur **Envoyer**, relis l’adresse d’envoi, les destinataires et le message, puis clique sur **Confirmer et envoyer**. Avec **Répondre à tous**, vérifie aussi les personnes en copie.
 
-Si la connexion se coupe avant la confirmation d’un courriel, vérifie le dossier **Envoyés** et le résultat côté boîte avant de lancer un nouvel envoi. Un courriel peut avoir été remis même si sa copie IMAP dans **Envoyés** manque.
+Si la connexion se coupe avant la confirmation d’un courriel, clique sur **Vérifier dans mes messages envoyés** avant de lancer un nouvel envoi. Un courriel peut avoir été remis même si sa copie IMAP dans **Envoyés** manque.
 
 Depuis le lecteur, choisis **Exporter le message** pour enregistrer un ZIP contenant le courriel et ses pièces jointes. Extrais le ZIP puis ouvre `message.html` dans le dossier portant la date de l’export. Si la copie complète ne peut pas être vérifiée, THÉRÈSE demande de réessayer. En fenêtre étroite, le message s’ouvre sur toute la largeur. Revenir à la liste replace le focus du clavier sur le message que tu lisais, ou sur la recherche s’il a disparu.
 
@@ -719,14 +731,14 @@ Après une restauration interrompue, THÉRÈSE essaie de remettre ensemble la ba
   ne réinstalle pas une version plus ancienne après ce premier lancement. Tes
   sauvegardes (**Paramètres > Sécurité et confidentialité > Export et sauvegardes**) contiennent tout ce qu'il faut pour restaurer,
   y compris la clé de chiffrement - protège ces fichiers comme la base elle-même.
-- **Pas de notifications push** : les notifications ne sont pas encore implémentées.
+- **Pas de notifications du système** : un point, un rappel ou une réponse attendue s’affiche dans la fenêtre de THÉRÈSE, sans son et sans bannière du système.
 - **La compilation nécessite Xcode CLI tools (macOS)** : installe-les avec `xcode-select --install` avant de compiler. Sur Windows, il faut Visual Studio Build Tools.
 
 ### Fonctionnalités
 
 - **Email Gmail - deux approches** :
-  1. **Simple (recommandée)** : « SMTP / IMAP classique » dans l'assistant de connexion du volet **Mail**, preset
-     Gmail, avec un **mot de passe d'application** Google (myaccount.google.com/apppasswords,
+  1. **Simple (recommandée)** : « SMTP / IMAP classique » dans l'assistant de connexion du volet **Mail**. Ton adresse
+     Gmail suffit à régler les serveurs ; il faut un **mot de passe d'application** Google (myaccount.google.com/apppasswords,
      validation en 2 étapes requise sur le compte). Cette connexion ne demande pas de projet Google Cloud. Le mot de passe est chiffré localement.
   2. **Avancée (OAuth)** : accès API Gmail complet, mais demande de créer ses propres
      identifiants OAuth dans Google Cloud Console. À réserver aux utilisateurs à
