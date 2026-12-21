@@ -1265,6 +1265,7 @@ async def _get_email_provider(session: AsyncSession, account_id: str | None = No
         provider = get_email_provider(
             "imap",
             email_address=account.email,
+            identifiant=account.imap_username,
             password=decrypt_value(account.imap_password) if account.imap_password else "",
             imap_host=account.imap_host or "",
             imap_port=account.imap_port or 993,

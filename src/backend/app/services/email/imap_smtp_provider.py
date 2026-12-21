@@ -35,7 +35,7 @@ from app.services.email.base_provider import (
 from app.services.error_handler import DossierArchivesAbsent, ErreurPourEcran
 from app.services.html_sanitizer import sanitize_html
 from imap_tools import AND, OR, H, MailAttachment, MailBox, MailMessage, MailMessageFlags
-from imap_tools.errors import MailboxUidsError
+from imap_tools.errors import MailboxLoginError, MailboxUidsError
 from imap_tools.folder import FolderInfo
 
 logger = logging.getLogger(__name__)
@@ -169,6 +169,21 @@ def _humanize_imap_error(e: Exception) -> str:
     return f"IMAP : {text}"
 
 
+def _refus_d_identifiants(e: Exception) -> bool:
+    """Le serveur a répondu et n'a pas reconnu la personne : ni réseau, ni port, ni certificat."""
+    return isinstance(e, (MailboxLoginError, aiosmtplib.SMTPAuthenticationError))
+
+
+#: Ce qui bloque le plus souvent après un refus, chez une messagerie donnée.
+_AIDE_APRES_UN_REFUS = {
+    "orange.fr": (
+        "Chez Orange, si tu as déjà créé un mot de passe dédié aux logiciels de messagerie, c'est le seul accepté. "
+        "Vérifie aussi que les accès sont actifs dans ta messagerie sur orange.fr : « Tous les paramètres », "
+        "« Sécurité », « Protocoles POP ou IMAP »."
+    ),
+}
+
+
 def _make_ssl_context() -> ssl.SSLContext:
     """
     Create a permissive SSL context for private/self-signed IMAP servers.
@@ -203,6 +218,7 @@ class ImapSmtpProvider(EmailProvider):
         use_ssl: bool = True,
         smtp_use_tls: bool = True,
         allow_insecure_tls: bool = False,
+        identifiant: str | None = None,
     ):
         """
         Initialize IMAP/SMTP provider.
@@ -216,8 +232,10 @@ class ImapSmtpProvider(EmailProvider):
             smtp_port: SMTP server port (default 587 for TLS)
             use_ssl: Use SSL for IMAP connection
             smtp_use_tls: Use STARTTLS for SMTP
+            identifiant: Nom de connexion, quand ce n'est pas l'adresse entière
         """
         self._email = email_address
+        self.identifiant = identifiant or email_address
         self._password = password
         self._imap_host = imap_host
         self._imap_port = imap_port
@@ -332,7 +350,7 @@ class ImapSmtpProvider(EmailProvider):
         """
         try:
             mb = self._create_mailbox(timeout=timeout)
-            return mb.login(self._email, self._password, initial_folder=initial_folder)
+            return mb.login(self.identifiant, self._password, initial_folder=initial_folder)
         except ssl.SSLError as e:
             if not self._allow_insecure_tls:
                 logger.error(
@@ -348,7 +366,7 @@ class ImapSmtpProvider(EmailProvider):
                 f"(consenti explicitement pour ce compte) : {e}"
             )
             mb = self._create_mailbox_permissive(timeout=timeout)
-            return mb.login(self._email, self._password, initial_folder=initial_folder)
+            return mb.login(self.identifiant, self._password, initial_folder=initial_folder)
 
     async def _run_imap_operation(
         self,
@@ -714,7 +732,7 @@ class ImapSmtpProvider(EmailProvider):
                 msg,
                 hostname=self._smtp_host,
                 port=self._smtp_port,
-                username=self._email,
+                username=self.identifiant,
                 password=self._password,
                 use_tls=not self._smtp_use_tls,
                 start_tls=self._smtp_use_tls,
@@ -1166,7 +1184,29 @@ class ImapSmtpProvider(EmailProvider):
         """Respecte le contrat commun des fournisseurs de messagerie."""
         return bool((await self.test_connection_details())["success"])
 
+    def _autre_identifiant(self) -> str | None:
+        """La Poste : l'aide officielle donne « prenom.nom » pour identifiant sur
+        une page, l'adresse sur une autre. On essaie l'adresse, puis le nom seul."""
+        nom, _, domaine = self._email.partition("@")
+        return nom if domaine.lower() == "laposte.net" and self.identifiant == self._email else None
+
     async def test_connection_details(self) -> dict:
+        """Essaie l'envoi et la réception, avec délai ; garde l'identifiant qui passe."""
+        verdict = await self._essayer_la_connexion()
+        if verdict["refus"] and (autre := self._autre_identifiant()):
+            self.identifiant = autre
+            second = await self._essayer_la_connexion()
+            if second["success"]:
+                verdict = second
+            else:
+                self.identifiant = self._email
+        if verdict.pop("refus") and (
+            aide := next((a for domaine, a in _AIDE_APRES_UN_REFUS.items() if self._imap_host.endswith(domaine)), None)
+        ):
+            verdict["message"] += " " + aide
+        return verdict
+
+    async def _essayer_la_connexion(self) -> dict[str, Any]:
         """Test IMAP and SMTP connections with timeout."""
 
         # Test IMAP - uses the same _connect_mailbox as all other operations
@@ -1176,7 +1216,7 @@ class ImapSmtpProvider(EmailProvider):
                     return {"ok": True, "message": "IMAP OK"}
             except Exception as e:
                 logger.error(f"IMAP connection test failed: {e}")
-                return {"ok": False, "message": _humanize_imap_error(e)}
+                return {"ok": False, "message": _humanize_imap_error(e), "refus": _refus_d_identifiants(e)}
 
         loop = asyncio.get_running_loop()
         try:
@@ -1200,7 +1240,7 @@ class ImapSmtpProvider(EmailProvider):
                 timeout=IMAP_CONNECT_TIMEOUT,
             )
             await asyncio.wait_for(smtp.connect(), timeout=IMAP_CONNECT_TIMEOUT)
-            await smtp.login(self._email, self._password)
+            await smtp.login(self.identifiant, self._password)
             await smtp.quit()
             smtp_result = {"ok": True, "message": "SMTP OK"}
         except asyncio.TimeoutError:
@@ -1219,6 +1259,7 @@ class ImapSmtpProvider(EmailProvider):
             smtp_result = {
                 "ok": False,
                 "message": _humanize_smtp_error(e, self._smtp_port, self._smtp_use_tls),
+                "refus": _refus_d_identifiants(e),
             }
 
         success = imap_result["ok"] and smtp_result["ok"]
@@ -1237,6 +1278,7 @@ class ImapSmtpProvider(EmailProvider):
             "imap_ok": imap_result["ok"],
             "smtp_ok": smtp_result["ok"],
             "message": message,
+            "refus": bool(imap_result.get("refus") or smtp_result.get("refus")),
         }
 
     # ============================================================

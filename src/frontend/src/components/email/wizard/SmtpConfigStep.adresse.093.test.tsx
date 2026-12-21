@@ -26,7 +26,8 @@ describe('Brancher une boîte avec son adresse', () => {
     await screen.findByLabelText('Fournisseur email');
     saisir('Adresse email *', 'atelier@orange.fr');
     saisir('Mot de passe / App password *', 'secret-fictif');
-    expect(screen.getByText('Serveurs réglés pour Orange.')).toBeVisible();
+    // L'étape s'ouvre en fondu : sous charge, l'opacité n'est pas encore à 1.
+    await vi.waitFor(() => expect(screen.getByText('Serveurs réglés pour Orange.')).toBeVisible());
     for (const libelle of ['Serveur IMAP *', 'Port SMTP', 'Fournisseur email']) expect(screen.queryByLabelText(libelle)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
     await vi.waitFor(() => expect(fini).toHaveBeenCalled());
@@ -40,7 +41,7 @@ describe('Brancher une boîte avec son adresse', () => {
     render(<SmtpConfigStep onBack={vi.fn()} onSuccess={vi.fn()} />);
     await screen.findByLabelText('Fournisseur email');
     saisir('Adresse email *', 'atelier@gmail.com');
-    expect(screen.getByText(/mot de passe d’application/)).toBeVisible();
+    await vi.waitFor(() => expect(screen.getByText(/mot de passe d’application/)).toBeVisible());
     fireEvent.click(screen.getByRole('button', { name: 'Voir les serveurs' }));
     expect(screen.getByLabelText('Serveur IMAP *')).toHaveValue('imap.gmail.com');
   });

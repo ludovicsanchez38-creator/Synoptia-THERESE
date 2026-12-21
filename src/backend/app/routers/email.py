@@ -163,6 +163,7 @@ def _provider_imap(account: EmailAccount) -> EmailProvider:
     return get_email_provider(
         provider_type="imap",
         email_address=account.email,
+        identifiant=account.imap_username,
         password=decrypt_value(account.imap_password),
         imap_host=account.imap_host,
         imap_port=account.imap_port,
@@ -982,7 +983,7 @@ async def setup_imap_account(
         existing.provider = "imap"
         existing.imap_host = request.imap_host
         existing.imap_port = request.imap_port
-        existing.imap_username = request.email
+        existing.imap_username = sonde.identifiant
         existing.imap_password = mot_de_passe_chiffre
         existing.smtp_host = request.smtp_host
         existing.smtp_port = request.smtp_port
@@ -998,7 +999,7 @@ async def setup_imap_account(
             provider="imap",
             imap_host=request.imap_host,
             imap_port=request.imap_port,
-            imap_username=request.email,
+            imap_username=sonde.identifiant,
             imap_password=mot_de_passe_chiffre,
             smtp_host=request.smtp_host,
             smtp_port=request.smtp_port,
@@ -1198,6 +1199,7 @@ async def _list_messages_imap(
     provider = get_email_provider(
         provider_type="imap",
         email_address=account.email,
+        identifiant=getattr(account, "imap_username", None),
         password=decrypt_value(account.imap_password),
         imap_host=account.imap_host,
         imap_port=account.imap_port,
@@ -1761,6 +1763,7 @@ async def _envoyer_courriel(
         provider = get_email_provider(
             provider_type="imap",
             email_address=account.email,
+            identifiant=account.imap_username,
             password=decrypt_value(account.imap_password),
             imap_host=account.imap_host,
             imap_port=account.imap_port,
@@ -2204,6 +2207,7 @@ async def list_labels(
         provider = get_email_provider(
             provider_type="imap",
             email_address=account.email,
+            identifiant=account.imap_username,
             password=decrypt_value(account.imap_password),
             imap_host=account.imap_host,
             imap_port=account.imap_port,

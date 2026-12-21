@@ -34,6 +34,7 @@ def get_email_provider(
     smtp_use_tls: bool = True,
     allow_insecure_tls: bool = False,
     account_id: str | None = None,
+    identifiant: str | None = None,
 ) -> EmailProvider:
     """
     Create an email provider based on configuration.
@@ -54,6 +55,7 @@ def get_email_provider(
             smtp_port: SMTP port (default 587)
             use_ssl: Use SSL for IMAP
             smtp_use_tls: Use STARTTLS for SMTP
+            identifiant: Nom de connexion, quand ce n'est pas l'adresse entière
 
     Returns:
         EmailProvider instance
@@ -85,6 +87,7 @@ def get_email_provider(
             use_ssl=use_ssl,
             smtp_use_tls=smtp_use_tls,
             allow_insecure_tls=allow_insecure_tls,
+            identifiant=identifiant,
         )
 
     else:

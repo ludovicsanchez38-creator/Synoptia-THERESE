@@ -10,7 +10,7 @@ const DOMAINES: Record<string, string> = {
   'yahoo.com': 'yahoo', 'yahoo.fr': 'yahoo', 'ymail.com': 'yahoo',
   'orange.fr': 'orange', 'wanadoo.fr': 'orange',
   'free.fr': 'free',
-  'sfr.fr': 'sfr', 'neuf.fr': 'sfr',
+  'sfr.fr': 'sfr', 'neuf.fr': 'sfr', 'cegetel.net': 'sfr', '9online.fr': 'sfr',
   'laposte.net': 'laposte',
   'fastmail.com': 'fastmail', 'fastmail.fm': 'fastmail',
   'zoho.com': 'zoho',
@@ -24,11 +24,12 @@ const NOMS: Record<string, string> = {
   fastmail: 'Fastmail', zoho: 'Zoho', infomaniak: 'Infomaniak', ovh: 'OVH', outlook: 'Microsoft', protonmail: 'Proton Mail',
 };
 
-/** Ce que ces messageries demandent à la place du mot de passe habituel. */
+/** Le mot de passe que ces messageries attendent d'un logiciel, quand ce n'est pas l'habituel. */
 const MOT_DE_PASSE_A_PART: Record<string, string> = {
   gmail: 'Gmail demande un « mot de passe d’application », pas ton mot de passe habituel. Tu le crées sur myaccount.google.com/apppasswords (validation en deux étapes activée).',
   icloud: 'iCloud demande un « mot de passe pour application », pas ton mot de passe habituel. Tu le crées sur account.apple.com, rubrique Connexion et sécurité.',
   yahoo: 'Yahoo demande un « mot de passe d’application », pas ton mot de passe habituel. Tu le crées dans la sécurité de ton compte Yahoo.',
+  orange: 'Orange recommande un « mot de passe dédié » aux logiciels de messagerie. Une fois créé, il remplace ici celui de ton compte. Tu le crées sur espace-client.orange.fr/compte/securite#logiciels.',
   fastmail: 'Fastmail demande un « mot de passe d’application », pas ton mot de passe habituel.',
 };
 
