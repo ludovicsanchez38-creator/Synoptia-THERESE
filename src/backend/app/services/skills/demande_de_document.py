@@ -56,3 +56,21 @@ def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None =
     if fmt == "pptx" and (nombre := nombre_de_diapositives(messages)):
         lues["_nb_diapositives"] = nombre
     return lues
+
+
+CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives")
+#: Posée quand le moteur a lu les messages de la personne : le registre ne
+#: relit pas la demande dans le titre du document.
+DEMANDE_LUE = "_demande_lue"
+
+
+def poser_la_demande(arguments: dict[str, Any], messages: Sequence[str]) -> None:
+    """Pose sur la carte ce que la personne a demandé. Les clés sont toujours
+    celles du moteur : celles que le modèle aurait écrites sont retirées."""
+    for cle in CLES_DE_LA_DEMANDE:
+        arguments.pop(cle, None)
+    style = arguments.get("style")
+    fmt = str(arguments.get("format") or "").strip().lower()
+    arguments.update(demande_lue(messages, fmt, style if isinstance(style, str) else None))
+    arguments[DEMANDE_LUE] = True
+

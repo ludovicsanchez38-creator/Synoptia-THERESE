@@ -149,6 +149,12 @@ class SkillsRegistry:
                 from app.services.skills.graphiques_classeur import graphiques_demandes
 
                 metadata = {**metadata, "_graphiques_demandes": graphiques_demandes(request.prompt)}
+            if skill_id in ("pptx-pro", "docx-pro", "xlsx-pro") and "_demande_lue" not in metadata:
+                # 0.93 : lancé depuis le message lui-même (compétence, établi),
+                # le style et le nombre demandés se lisent ici.
+                from app.services.skills.demande_de_document import demande_lue
+
+                metadata = {**metadata, **demande_lue([request.prompt], skill.output_format.value)}
             params = SkillParams(
                 title=title,
                 content=llm_content,

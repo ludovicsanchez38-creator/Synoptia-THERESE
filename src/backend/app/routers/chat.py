@@ -140,6 +140,8 @@ from app.services.providers.base import (
 )
 from app.services.qdrant import get_qdrant_service
 from app.services.skills.base import SkillExecuteRequest
+from app.services.skills.demande_de_document import poser_la_demande
+from app.services.skills.guides_de_format import guide_pour
 from app.services.slash_commands import (
     SlashCommandOutcome,
     execute_slash_command_outcome,
@@ -4313,6 +4315,10 @@ async def _do_stream_response(
             "sans faire examiner ni créer le dossier de destination : l’écriture signalera un dossier indisponible. "
             "Préserve les fichiers sources et n’annonce l’écriture qu’après confirmation et réussite."
         )
+    if "generate_document" in noms_offerts and not skill_id and dossier is None:
+        # 0.93 : comment écrire pour ce format, seulement quand il est nommé.
+        # Pas sur l'analyse d'un dossier, déjà ajustée à la fenêtre du modèle.
+        context.system_prompt = (context.system_prompt or "") + guide_pour(_messages_de_la_personne(context, 2))
     tableur_demande = (
         not skill_id and "generate_document" in noms_offerts
         and (relance_tableur or planning_excel or demande_explicite_de_tableur(detection_source))
@@ -5040,6 +5046,7 @@ async def _do_stream_response(
             "_provenance_documents": origine_contexte(context),
         }
         _noter_sortie_demandee(arguments, detection_source)
+        poser_la_demande(arguments, _messages_de_la_personne(context))
         if _filtres_de_classeur_demandes(detection_source):
             arguments["_filtres_colonnes"] = True
         if _echeance_de_classeur_a_30_jours(detection_source):
@@ -5954,6 +5961,12 @@ async def _execute_tools_and_continue(*args: Any, **kwargs: Any) -> AsyncGenerat
         yield bloc
 
 
+def _messages_de_la_personne(context: ContextWindow, nombre: int = 4) -> list[str]:
+    """Ses derniers messages, le plus récent d'abord. Les pièces jointes n'y
+    sont pas : leur texte ne décide pas de l'aspect d'un document."""
+    return [m.content for m in reversed(context.messages) if m.role == "user" and isinstance(m.content, str)][:nombre]
+
+
 def _type_du_bloc(bloc: str) -> str | None:
     try:
         type_du_bloc = json.loads(bloc.removeprefix('data: ')).get('type')
@@ -6461,6 +6474,8 @@ async def _executer_outils_et_continuer(
 
                 demande_document = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
                 _noter_sortie_demandee(pending_arguments, demande_document)
+                # 0.93 : le style et le nombre demandés suivent le document.
+                poser_la_demande(pending_arguments, _messages_de_la_personne(context))
                 pending_arguments.pop("_filtres_colonnes", None)
                 pending_arguments.pop("_echeance_30_jours", None)
                 if str(pending_arguments.get("format", "")).strip().lower() == "xlsx":
@@ -7708,6 +7723,8 @@ async def _repondre_apres_recherches(
         consigne += CONSIGNE_FICHIER_A_REFAIRE
     if qui_attendent:
         consigne += CONSIGNE_CARTES_QUI_ATTENDENT.format(actions=_libelles_des_cartes(list(qui_attendent.values())))
+    if any(o["function"]["name"] == "generate_document" for o in outils):
+        consigne += guide_pour(_messages_de_la_personne(context, 2))
     context.system_prompt = (context.system_prompt or "") + consigne
     if accord is not None and accord.etapes:
         # 0.92 (réglages 1 et 3) : la reprise rend au modèle toutes les étapes

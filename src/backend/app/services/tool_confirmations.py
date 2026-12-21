@@ -465,7 +465,7 @@ def empreinte_action(tool_name: str, arguments: dict[str, Any]) -> str | None:
         return None
 
 
-_CLES_DU_DOCUMENT = frozenset({"format", "title", "content"})
+_CLES_DU_DOCUMENT = frozenset({"format", "title", "content", "style"})
 _FORMATS_DU_DOCUMENT = frozenset({"docx", "pptx", "xlsx", "pdf"})
 
 

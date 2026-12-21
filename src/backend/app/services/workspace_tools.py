@@ -278,12 +278,21 @@ GENERATE_DOCUMENT_TOOL = {
                     "description": "Format : pdf, docx (Word), pptx (PowerPoint) ou xlsx (Excel)",
                 },
                 "title": {"type": "string", "description": "Titre du document"},
+                "style": {
+                    "type": "string",
+                    "description": (
+                        "Seulement si l'utilisateur demande un aspect : fond, couleurs, police, avec ses mots "
+                        "(« fond blanc, accent terracotta »). Jamais de consigne graphique dans content."
+                    ),
+                },
                 "content": {
                     "type": "string",
                     "description": (
                         "Contenu complet. Pour xlsx : tableau Markdown avec | entre les colonnes "
                         "et = au début de chaque formule. Graphique : une ligne sous le tableau, "
                         "« Graphique : courbe ; X = Date ; Y = Cours » (courbe, barres ou secteurs). "
+                        "Pour pptx : un bloc par diapositive entre des lignes ---, ouvert par un seul « ## Titre » ; "
+                        "tableau et ligne Graphique y sont dessinés. "
                         # 0.93 (décision du 17/12) : la marque reconnue par le
                         # Word et le PDF.
                         "Pour docx et pdf : une partie sur une page à part commence par la ligne [saut de page], seule. "
@@ -1019,6 +1028,7 @@ async def _generate_document(
                 "_formules_facturation": args.get("_formules_facturation") is True,
                 "_reglement_inconnu": args.get("_reglement_inconnu") is True,
                 "_graphiques_demandes": args.get("_graphiques_demandes") is True,
+                **{cle: args[cle] for cle in ("_demande_lue", "_style_demande", "_nb_diapositives") if cle in args},
             }),
             content,
         ))
