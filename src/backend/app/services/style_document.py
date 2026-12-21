@@ -304,14 +304,45 @@ def style_dans(message: str) -> dict[str, Any] | None:
     return lu or None
 
 
+def _familles(texte: str) -> set[str]:
+    """Les couleurs nommées, sans nuance ni accord : « vertes », « vert sapin » -> vert."""
+    noms = (re.sub(r"(?:es|s|e)$", "", re.split(r"[\s-]", m[0])[0]) for m in _UNE_COULEUR_RE.finditer(_plat(texte)))
+    return {"blanc" if nom == "blanch" else nom for nom in noms}
+
+
+#: Fond et encre : le modèle les précise sans rien choisir à la place de la personne.
+_NEUTRES = _familles("blanc, noir, gris, anthracite, crème, ivoire, écru, beige")
+
+
+def _reprend_ses_couleurs(proposition: str, siennes: set[str]) -> bool:
+    """Le modèle ne propose que des couleurs écrites par la personne : « 5
+    diapositives, en vert et blanc » devient « fond blanc, accents vert foncé »."""
+    proposees = _familles(proposition)
+    vives = proposees - _NEUTRES
+    return vives <= siennes and (bool(vives) or len(proposees & siennes) >= 2)
+
+
+def _style_propose(proposition: str) -> dict[str, Any]:
+    """L'argument `style` ne parle que d'aspect : une couleur vive qu'aucune
+    tournure ne place (« vert profond pour les titres ») est l'accent."""
+    lu = style_dans(proposition) or style_dans(f"style : {proposition}") or {}
+    if "accents" not in lu and "titres" not in lu:
+        nommees = [m[0] for m in _UNE_COULEUR_RE.finditer(_plat(proposition))]
+        vives = [c for nom in nommees if not _familles(nom) <= _NEUTRES and (c := _couleur_lue(nom)) and c != lu.get("fond")]
+        if vives:
+            lu["accents"] = list(dict.fromkeys(vives))[:2]
+    return lu
+
+
 def style_demande(messages: Iterable[str], proposition_du_modele: str | None = None) -> dict[str, Any] | None:
     """Le style demandé dans la conversation, le message le plus récent d'abord.
 
     `proposition_du_modele` (argument `style` de l'outil) ne sert que si la
-    personne a parlé d'aspect sans que ses mots soient compris : le modèle
-    traduit, il ne choisit pas à sa place.
+    personne a parlé d'aspect sans que ses mots soient compris, ou si elle a
+    nommé elle-même ces couleurs : le modèle traduit, il ne choisit pas à sa place.
     """
     parle_de_style = False
+    siennes: set[str] = set()
     partiel: dict[str, Any] = {}
     for message in messages:
         if lu := style_dans(message):
@@ -323,9 +354,9 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
         if _RETOUR_CHARTE_RE.search(plat):
             return partiel or None
         parle_de_style = parle_de_style or bool(_PARLE_DE_STYLE_RE.search(plat))
-    if parle_de_style and proposition_du_modele:
-        propose = style_dans(proposition_du_modele) or style_dans(f"style : {proposition_du_modele}") or {}
-        return {**propose, **partiel} or None
+        siennes |= _familles(message or "")
+    if proposition_du_modele and (parle_de_style or _reprend_ses_couleurs(proposition_du_modele, siennes)):
+        return {**_style_propose(proposition_du_modele), **partiel} or None
     return partiel or None
 
 
