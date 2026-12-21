@@ -750,6 +750,9 @@ Après une restauration interrompue, THÉRÈSE essaie de remettre ensemble la ba
        « Gmail API » **et** « Google Calendar API ». Sans la seconde, la
        connexion Gmail fonctionne mais le calendrier renvoie « accès refusé ».
      - Écran de consentement : ajouter ton adresse Gmail comme utilisateur test.
+- **Boîtes Orange, Free, SFR et La Poste** : ton adresse et ton mot de passe suffisent, les serveurs se règlent seuls.
+  Orange recommande un **mot de passe dédié** (espace-client.orange.fr/compte/securite#logiciels) ; une fois créé, lui
+  seul fonctionne ici. En cas de refus, vérifie dans ta messagerie Orange que les accès POP et IMAP sont actifs.
 - **Panneau Calendrier Google** : nécessite la configuration OAuth (approche 2),
   avec l'API « Google Calendar » activée dans le même projet. Le calendrier
   local et CalDAV fonctionnent sans.

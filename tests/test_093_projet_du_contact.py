@@ -11,10 +11,12 @@ import json
 import httpx
 import pytest
 from app.routers import chat
+from app.services import origines_documentaires as od
 from app.services.llm import LLMService
-from app.services.projet_du_contact import fiche_du_projet
+from app.services.projet_du_contact import fiche_du_projet, preparer_la_carte
 from app.services.providers.base import LLMConfig, LLMProvider
 from app.services.providers.synthetic import SyntheticProvider
+from app.services.tool_confirmations import nouveau_tour, register_pending
 
 from tests.test_092_contact_projet_puis_tache import CONTACT, DEMANDE, PROJET, flux_texte
 from tests.test_chat_contact_puis_tache import flux_outils
@@ -126,3 +128,24 @@ def test_deux_fiches_au_meme_tour_seul_le_nom_tranche():
     assert fiche_du_projet(PROJET, [CONTACT, autre]) == CONTACT
     assert fiche_du_projet(SANS_NOM | {"lier_au_contact_en_attente": True}, [CONTACT, autre]) is None
     assert fiche_du_projet({"name": "Ferrier et Morel, atelier commun"}, [CONTACT, autre]) is None
+
+
+async def test_apres_un_document_les_deux_fiches_se_rejoignent_et_gardent_leur_origine(client, db_session):
+    """Les deux couloirs ensemble : cases à cocher, origine gardée, et le lien."""
+    fil, documents = "fil-document", ["notes-visite.md"]
+    nouveau_tour(fil)
+    projet, contact = dict(PROJET), dict(CONTACT)
+    preparer_la_carte(projet, CONTACT, None)
+    identifiants = {}
+    for outil, arguments in (("create_project", projet), ("create_contact", contact)):
+        arguments["_provenance_documents"] = "documents"
+        od.poser_les_champs(outil, arguments, documents)
+        identifiants[outil] = (register_pending(outil, arguments, fil), arguments["_champs_a_valider"])
+    assert "contact_name" in identifiants["create_project"][1], "le lien se vérifie comme le reste"
+    for identifiant, champs in identifiants.values():
+        reponse = await client.post("/api/chat/confirm-tool", json={
+            "confirmation_id": identifiant, "approved": True, "conversation_id": fil, "champs_valides": champs})
+        assert reponse.json()["status"] == "executed", reponse.text
+    enregistre = await _projet(client)
+    assert await od.ids_documentaires(db_session, "contact") == {enregistre["contact_id"]}
+    assert await od.ids_documentaires(db_session, "project") == {enregistre["id"]}
