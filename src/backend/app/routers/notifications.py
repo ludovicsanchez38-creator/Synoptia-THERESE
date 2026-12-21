@@ -57,6 +57,17 @@ async def get_unread_count(
     return NotificationCountResponse(unread_count=count)
 
 
+@router.get("/a-montrer")
+async def alertes_a_montrer(session: AsyncSession = Depends(get_session)) -> list[NotificationResponse]:
+    """0.93 : ce que la personne a demandé à savoir, pas encore montré à l'écran.
+
+    Seulement ses propres demandes (réponse attendue, point programmé, rappel) :
+    les alertes automatiques restent sur l'accueil.
+    """
+    alertes = await notification_service.alertes_demandees(session)
+    return [_notification_to_response(n) for n in alertes]
+
+
 @router.patch("/{notification_id}/read")
 async def mark_notification_read(
     notification_id: str,

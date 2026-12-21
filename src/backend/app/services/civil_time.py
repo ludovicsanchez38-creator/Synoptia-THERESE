@@ -1,6 +1,6 @@
 """Horloge civile commune aux écrans et relances métier."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -44,8 +44,9 @@ def jour_en_clair(jour: date) -> str:
     return f'{_JOURS[jour.weekday()]} {quantieme} {_MOIS[jour.month - 1]}'
 
 
-def heure_en_clair(instant: datetime) -> str:
-    return f'{instant.hour} h' + (f' {instant.minute:02d}' if instant.minute else '')
+def heure_en_clair(instant: datetime | time) -> str:
+    """« 22 h 02 », en espaces insécables : l'heure ne se coupe pas en fin de ligne."""
+    return f'{instant.hour}\u00a0h' + (f'\u00a0{instant.minute:02d}' if instant.minute else '')
 
 
 def date_civile_paris(instant: datetime | None = None) -> date:

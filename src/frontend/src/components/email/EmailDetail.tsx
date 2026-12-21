@@ -280,7 +280,7 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
     const recipients = adressesDeReponse();
     const subject = message ? `Re: ${message.subject || ''}` : '';
     setShowResponseModal(false);
-    startComposing(recipients, subject, response, message.reply_to_emails, generationId, accountId);
+    startComposing(recipients, subject, response, message.reply_to_emails, generationId, accountId, messageId);
   }
 
   // BUG-102 : construit une réponse citant le message d'origine (comme un vrai
@@ -296,7 +296,7 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
   function handleReply() {
     if (!message || message.reply_to_emails == null) return;
     startComposing(adressesDeReponse(), `Re: ${message.subject || ''}`, buildQuotedReply(), message.reply_to_emails,
-      undefined, accountId);
+      undefined, accountId, messageId);
   }
 
   function handleReplyAll() {
@@ -310,7 +310,7 @@ export function EmailDetail({ accountId, messageId, boutonRetourRef, onRetourLis
       return true;
     });
     startComposing(allRecipients, `Re: ${message.subject || ''}`, buildQuotedReply(), message.reply_to_emails,
-      undefined, accountId);
+      undefined, accountId, messageId);
   }
 
   function handleForward() {

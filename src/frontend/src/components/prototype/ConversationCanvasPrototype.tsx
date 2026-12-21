@@ -2612,6 +2612,8 @@ export function ConversationCanvasPrototype() {
   // « aucun envoi » tant qu'elle est là ; la réponse préparée depuis la
   // conversation, elle, reste un brouillon.
   const redactionQuiEnvoie = scenario === 'email' && redactionLibre && vueDuCadre === 'email';
+  // 0.93 : après un envoi, la colonne ne dit plus « aucun envoi » à côté du reçu.
+  const mailVientDePartir = useEmailStore((etat) => etat.dernierEnvoi !== null);
   const canevasDuParcours = scenario === 'today' ? null : (
     <ContextCanvas
                     masque={!parcoursOuvert}
@@ -3101,7 +3103,7 @@ export function ConversationCanvasPrototype() {
                             ? `${libelleCompteEmail(emailInboxResource.data.currentAccount.provider)} connecté`
                             : 'Mail'}
                         />
-                        <SourceChip icon={<ShieldCheck className="h-3 w-3" />} label={redactionQuiEnvoie ? 'Envoi après ta confirmation' : 'Brouillon confirmé, aucun envoi'} />
+                        <SourceChip icon={<ShieldCheck className="h-3 w-3" />} label={redactionQuiEnvoie ? 'Envoi après ta confirmation' : mailVientDePartir ? 'Mail envoyé, reçu dans Mail' : 'Brouillon confirmé, aucun envoi'} />
                       </>
                     ) : scenario === 'meeting' ? (
                       <>

@@ -8,6 +8,20 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { EmailAccount, EmailMessage, EmailLabel } from '../services/api';
+import type { VerificationEnvoi } from '../services/api/suiviReponses';
+
+/** 0.93 : le mail qui vient de partir, à retrouver dans les messages envoyés. En mémoire vive seulement. */
+export interface DernierEnvoi {
+  /** Unique par envoi : deux mails identiques ont chacun leur reçu. */
+  cle: string;
+  accountId: string;
+  destinataires: string[];
+  objet: string;
+  messageId?: string;
+  depuis: string;
+  /** Déjà constaté par la Rédaction, quand l'accusé du serveur s'était perdu. */
+  verification?: VerificationEnvoi;
+}
 
 interface EmailStore {
   // Accounts
@@ -39,6 +53,8 @@ interface EmailStore {
   // UI State
   isEmailPanelOpen: boolean;
   enAttenteDemandee: boolean;
+  /** 0.93 : le suivi désigné par une alerte, à montrer dans « En attente ». */
+  suiviDemande: string | null;
   isComposing: boolean;
   /**
    * Q1 de la carte des personas (Ludo, 05/12 à 19h10) : dans le volet, la
@@ -53,7 +69,9 @@ interface EmailStore {
   envoiBrouillon: { etat: 'en cours' | 'incertain' } | null;
   /** Identifiant du brouillon sauvegardé en cours de correction, en mémoire vive uniquement. */
   editingDraftId: string | null;
-  draftReply: { compteReceptionId: string; compteEnvoiId: string } | null;
+  /** `messageId` : le message auquel on répond, pour que la réponse reste dans son fil. */
+  draftReply: { compteReceptionId: string; compteEnvoiId: string; messageId?: string } | null;
+  dernierEnvoi: DernierEnvoi | null;
   draftRecipients: string[];
   draftReplyTo: string[];
   draftCc: string[];
@@ -73,7 +91,7 @@ interface EmailStore {
   setCompteEnvoiReponse: (accountId: string) => void;
   clearDraft: () => void;
   startComposing: (recipients: string[], subject: string, body: string, replyTo?: string[], generationId?: string,
-    compteReceptionId?: string) => void;
+    compteReceptionId?: string, messageId?: string) => void;
 
   // Auth
   needsReauth: boolean;
@@ -194,11 +212,13 @@ export const useEmailStore = create<EmailStore>()(
       editingDraftId: null,
       isEmailPanelOpen: false,
       enAttenteDemandee: false,
+      suiviDemande: null,
       isComposing: false,
       compositionDansLaRedaction: false,
       compositionRefusee: 0,
       envoiBrouillon: null,
       draftReply: null,
+      dernierEnvoi: null,
       draftRecipients: [],
       draftReplyTo: [],
       draftCc: [],
@@ -243,7 +263,7 @@ export const useEmailStore = create<EmailStore>()(
           isComposing: false,
           compositionDansLaRedaction: false,
         }),
-      startComposing: (recipients, subject, body, replyTo = [], generationId, compteReceptionId) => {
+      startComposing: (recipients, subject, body, replyTo = [], generationId, compteReceptionId, messageId) => {
         if (get().isComposing && get().compositionDansLaRedaction) {
           set({ compositionRefusee: get().compositionRefusee + 1 });
           return;
@@ -251,7 +271,9 @@ export const useEmailStore = create<EmailStore>()(
         set({
           envoiBrouillon: null,
           editingDraftId: null,
-          draftReply: compteReceptionId ? { compteReceptionId, compteEnvoiId: compteReceptionId } : null,
+          draftReply: compteReceptionId
+            ? { compteReceptionId, compteEnvoiId: compteReceptionId, ...(messageId ? { messageId } : {}) }
+            : null,
           draftRecipients: recipients,
           draftReplyTo: replyTo,
           draftCc: [],

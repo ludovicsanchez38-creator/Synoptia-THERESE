@@ -108,7 +108,7 @@ async def test_un_retour_de_remise_immediat_se_dit(client, boite):
 async def test_suivre_un_mail_puis_changer_la_date_garde_un_seul_suivi(client, boite):
     suivi = await suivre(client, boite)
     assert suivi['objet'] == OBJET and suivi['destinataires'] == [CLIENTE]
-    assert suivi['echeance_en_clair'].endswith('à 9 h')
+    assert suivi['echeance_en_clair'].endswith('à 9\u00a0h')
     report = await suivre(client, boite, jours=6)
     assert report['id'] == suivi['id'] and report['echeance'] != suivi['echeance']
     assert [s['id'] for s in (await client.get('/api/email/suivis')).json()] == [suivi['id']]

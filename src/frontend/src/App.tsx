@@ -11,6 +11,7 @@ import { GlobalErrorBoundary } from './components/ui/GlobalErrorBoundary';
 import { useHealthCheck } from './hooks/useHealthCheck';
 import { useAvisReglagesBot } from './hooks/useAvisReglagesBot';
 import { useRappelCourrier } from './hooks/useRappelCourrier';
+import { useAlertesDemandees } from './hooks/useAlertesDemandees';
 import { useFontSize, useAccessibilityStore } from './stores/accessibilityStore';
 import { usePanelStore } from './stores/panelStore';
 import { prefersReducedMotion, onReducedMotionChange } from './lib/accessibility';
@@ -32,6 +33,7 @@ const IS_TAURI_PRODUCTION = '__TAURI__' in window && !import.meta.env.DEV;
 
 function Rappels({ actif }: { actif: boolean }) {
   useRappelCourrier(actif);
+  useAlertesDemandees(actif);
   useAvisReglagesBot(actif);
   return null;
 }

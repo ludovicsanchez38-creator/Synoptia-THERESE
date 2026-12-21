@@ -35,7 +35,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from sqlmodel import select
+from sqlmodel import col, select
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -425,7 +425,7 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
         indisponibles.append("taches")
 
     # --- Relances email échues ou proches (J+2 maximum) ---
-    due_follow_ups = []
+    due_follow_ups: list[dict[str, Any]] = []
     follow_ups_total = 0
     try:
         stmt_follow_ups = (
@@ -434,8 +434,8 @@ async def get_today_dashboard(session: AsyncSession = Depends(get_session)):
             .where(func.substr(EmailFollowUp.due_date, 1, 10) <= follow_up_horizon)
             # 0.93 : tant que la boîte n'a rien dit, une réponse attendue n'est pas une tâche.
             .where(or_(
-                EmailFollowUp.attend_reponse.is_(False),
-                EmailFollowUp.issue.in_(("sans_reponse", "non_remis")),
+                col(EmailFollowUp.attend_reponse).is_(False),
+                col(EmailFollowUp.issue).in_(("sans_reponse", "non_remis")),
             ))
             .order_by(EmailFollowUp.due_date.asc(), EmailFollowUp.id.asc())
         )
