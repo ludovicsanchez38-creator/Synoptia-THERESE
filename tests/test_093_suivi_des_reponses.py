@@ -143,6 +143,25 @@ async def test_sans_reponse_a_la_date_une_seule_alerte(client, boite):
     boite.send_message.assert_not_called()
 
 
+async def test_une_fois_le_constat_fait_la_boite_n_est_plus_relue_chaque_minute(client, boite):
+    await suivre(client, boite)
+    for minute in range(5, 9):
+        await suivi_reponses.verifier_les_echeances(instant=dans(4, minute=minute))
+    assert boite.messages_apres_envoi.await_count == 1
+
+
+async def test_arreter_le_suivi_pendant_la_lecture_de_la_boite_ne_previent_pas(client, boite):
+    suivi = await suivre(client, boite)
+
+    async def lire(**_recherche):
+        assert (await client.delete(f'/api/email/suivis/{suivi["id"]}')).status_code == 200
+        return []
+    boite.messages_apres_envoi.side_effect = lire
+    assert await suivi_reponses.verifier_les_echeances(instant=dans(4)) == 0
+    assert await alertes() == []
+    assert (await client.get('/api/email/suivis')).json() == []
+
+
 async def test_une_reponse_arrivee_clot_le_suivi_sans_alerte(client, boite):
     await suivre(client, boite)
     boite.messages_apres_envoi.return_value = [mail('12', parent=RFC, objet='Re: Devis', from_name='Mme Garcia')]
@@ -305,3 +324,18 @@ async def test_choisir_un_mail_dans_la_liste_des_derniers_envoyes(client, boite)
 
 async def test_sans_boite_la_liste_le_dit(client):
     assert (await client.get('/api/email/envois/recents')).json() == {'branche': False, 'envois': [], 'indisponibles': []}
+
+
+async def test_anonymiser_la_personne_retire_ses_suivis_et_leurs_alertes(client, boite):
+    from app.models.entities import Contact, EmailMessage
+
+    await suivre(client, boite, jours=1)
+    async with get_session_context() as session:
+        session.add(Contact(id='c-garcia', first_name='Lucie', last_name='Garcia', email=CLIENTE))
+    await suivi_reponses.verifier_les_echeances(instant=dans(1))
+    assert len(await alertes()) == 1
+    assert (await client.post('/api/rgpd/anonymize/c-garcia', json={'reason': 'Demande'})).status_code == 200
+    assert await alertes() == []
+    async with get_session_context() as session:
+        for modele in (EmailFollowUp, EmailMessage):
+            assert (await session.execute(select(modele))).scalars().all() == []

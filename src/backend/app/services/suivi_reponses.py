@@ -317,3 +317,17 @@ async def effacer_les_suivis_du_compte(session: AsyncSession, account_id: str) -
     await session.execute(delete(EmailFollowUp).where(
         col(EmailFollowUp.attend_reponse).is_(True), col(EmailFollowUp.email_message_id).in_(messages),
     ))
+
+
+async def effacer_les_suivis_de_la_personne(session: AsyncSession, contact_id: str, adresse: str | None) -> None:
+    """Droit à l'effacement : les suivis de ses mails, leurs alertes et le mail gardé en cache. L'appelant commit."""
+    suivis = (await session.execute(select(EmailFollowUp).where(col(EmailFollowUp.attend_reponse).is_(True)))).scalars().all()
+    for suivi in suivis:
+        message = await session.get(EmailMessage, suivi.email_message_id)
+        ecrite_a = {_adresse(a) for a in destinataires_du(message)}
+        if suivi.contact_id != contact_id and not (adresse and _adresse(adresse) in ecrite_a):
+            continue
+        await session.execute(delete(Notification).where(col(Notification.action_url) == f'/email/suivis/{suivi.id}'))
+        await session.delete(suivi)
+        if message is not None:
+            await session.delete(message)
