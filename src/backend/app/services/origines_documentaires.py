@@ -41,6 +41,7 @@ from app.models.entities import (
     Task,
 )
 from sqlalchemy import event, insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 from sqlmodel import col, select
@@ -274,7 +275,12 @@ def _garder_l_origine(_mapper: Any, connexion: Any, cible: Any) -> None:
 
 def _oublier_l_origine(_mapper: Any, connexion: Any, cible: Any) -> None:
     table = OrigineDocumentaire.__table__
-    connexion.execute(table.delete().where(table.c.entity_type == TYPES[type(cible)], table.c.entity_id == cible.id))
+    try:
+        connexion.execute(table.delete().where(table.c.entity_type == TYPES[type(cible)], table.c.entity_id == cible.id))
+    except OperationalError as exc:
+        # Une base sans cette table n'a aucune origine à oublier : la fiche se supprime quand même.
+        if "no such table" not in str(exc.orig):
+            raise
 
 
 for _classe in TYPES:
