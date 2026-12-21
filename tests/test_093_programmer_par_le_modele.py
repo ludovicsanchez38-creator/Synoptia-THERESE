@@ -73,9 +73,10 @@ async def test_surveiller_la_reponse_d_une_personne_nommee(client, boite):
     assert suivi['echeance'] == dans(4)
 
 
-async def test_personne_inconnue_rien_n_est_surveille(client, boite):
+@pytest.mark.parametrize('qui', ['M. Dupond', 'le exemple', '', 'inconnu@example.test'])
+async def test_personne_inconnue_rien_n_est_surveille(client, boite, qui):
     recu = json.loads(await executer('programmer', {
-        'type': 'alerte_sans_reponse', 'destinataire': 'M. Dupond', 'date': dans(4)}))
+        'type': 'alerte_sans_reponse', 'destinataire': qui, 'date': dans(4)}))
     assert recu['success'] is False and 'aucun mail' in recu['message']
     assert (await client.get('/api/email/suivis')).json() == []
 
@@ -85,6 +86,15 @@ async def test_un_mail_envoye_depuis_la_conversation_est_constate_et_suivi(clien
         'to': CLIENTE, 'subject': 'Devis', 'body': 'Bonjour', 'prevenir_sans_reponse_le': dans(4)})
     assert 'Retrouvé dans les messages envoyés' in recu and 'Réponse surveillée' in recu
     assert len((await client.get('/api/email/suivis')).json()) == 1
+
+
+async def test_la_copie_en_retard_est_attendue_avant_de_renoncer(client, boite, monkeypatch):
+    monkeypatch.setattr(workspace_tools, 'ATTENTES_DE_LA_COPIE_S', (0, 0))
+    trouve = boite.lire_en_tetes_suivi.return_value
+    boite.lire_en_tetes_suivi.side_effect = [([], [], False), ([], [], False), trouve]
+    recu = await executer('send_email', {
+        'to': CLIENTE, 'subject': 'Devis', 'body': 'Bonjour', 'prevenir_sans_reponse_le': dans(4)})
+    assert 'Réponse surveillée' in recu
 
 
 async def test_une_verification_en_panne_ne_transforme_pas_l_envoi_en_erreur(client, boite):

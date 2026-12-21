@@ -1710,8 +1710,10 @@ async def _garder_dans_le_fil(request: SendEmailRequest, account: EmailAccount, 
     if not request.en_reponse_a or request.in_reply_to or account.provider == MICROSOFT_PROVIDER:
         return
     try:
-        provider = await _provider_pieces_recues(account.id, session)
-        origine = await provider.entetes_du_message(request.en_reponse_a)
+        # Borné : l'écran attend l'envoi 35 secondes au plus, cette lecture comprise.
+        async with asyncio.timeout(8):
+            provider = await _provider_pieces_recues(account.id, session)
+            origine = await provider.entetes_du_message(request.en_reponse_a)
     except Exception as exc:
         logger.info("Fil d'origine illisible, réponse envoyée hors fil (%s)", type(exc).__name__)
         return

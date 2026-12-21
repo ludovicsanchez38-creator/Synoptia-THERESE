@@ -128,6 +128,9 @@ describe('La réponse attendue', () => {
 
   it('ne choisit pas un mail au hasard quand la personne est inconnue', () => {
     expect(envoiVise([envoi], 'M. Dupond')).toBeNull();
+    expect(envoiVise([{ ...envoi, destinataires: ['m.martin@clients.test'] }], 'le client')).toBeNull();
+    expect(envoiVise([envoi], 'Lucie García')).toBeNull();
+    expect(envoiVise([envoi], 'Mme García')).toBe(envoi);
     expect(envoiVise([envoi], 'l.garcia@example.test')).toBe(envoi);
     expect(envoiVise([envoi], null)).toBe(envoi);
   });

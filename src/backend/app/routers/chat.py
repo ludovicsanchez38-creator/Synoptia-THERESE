@@ -8117,7 +8117,8 @@ def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
     if message.role == "assistant" and message.model == MODELE_DU_POINT:
         # 0.93 : le point cite des titres de rendez-vous et de mails écrits par d'autres.
         from app.services.prompt_security import get_prompt_security
-        return get_prompt_security().sanitize_for_context(message.content or "", source="point")
+        point: str = get_prompt_security().sanitize_for_context(message.content or "", source="point")
+        return point
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME and _echec_apres_accord(message):
         # 0.92 (réglage 5 de Ludo) : l'échec après un oui n'est pas un refus.
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte ; "

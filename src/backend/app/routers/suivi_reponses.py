@@ -67,7 +67,8 @@ def _echeance_a_venir(jour: date) -> str:
         raise HTTPException(422, 'Choisis une date à partir de demain.')
     if jour > date_civile_paris() + timedelta(days=courrier_en_attente.HORIZON_JOURS):
         raise HTTPException(422, f'Choisis une date dans les {courrier_en_attente.HORIZON_JOURS} prochains jours.')
-    return echeance_de_relance(jour.isoformat())
+    echeance: str = echeance_de_relance(jour.isoformat())
+    return echeance
 
 
 def _resume_envoi(dto: EmailMessageDTO, compte: EmailAccount) -> dict[str, Any]:
@@ -273,7 +274,8 @@ async def preparer_la_relance(
         session, suivi, message, compte, corps_original,
     )
     await session.commit()
-    return courrier_en_attente.resume_brouillon(brouillon)
+    a_relire: dict[str, Any] = courrier_en_attente.resume_brouillon(brouillon)
+    return a_relire
 
 
 
@@ -282,18 +284,18 @@ async def dernier_envoi_a(session: AsyncSession, destinataire: str) -> dict[str,
     from app.models.entities import Contact
 
     voulu = destinataire.strip().casefold()
-    if not voulu:
-        return None
     adresses = {voulu} if '@' in voulu else set()
+    mots = suivi_reponses.mots_du_nom(destinataire)
+    if not adresses and not mots:
+        return None
     if not adresses:
-        mots = [mot for mot in voulu.replace('.', ' ').split() if mot not in ('m', 'mme', 'mlle', 'monsieur', 'madame')]
         for fiche in (await session.execute(select(Contact).where(col(Contact.email).is_not(None)))).scalars():
-            nom = f'{fiche.first_name or ""} {fiche.last_name or ""} {fiche.company or ""}'.casefold().split()
-            if mots and all(mot in nom for mot in mots):
+            nom = suivi_reponses.mots_du_nom(f'{fiche.first_name or ""} {fiche.last_name or ""} {fiche.company or ""}')
+            if all(mot in nom for mot in mots):
                 adresses.add((fiche.email or '').strip().casefold())
     for dto, compte in (await _derniers_envois(session))[0]:
         cibles = {adresse.casefold() for adresse in dto.to_emails}
-        if cibles & adresses or (not adresses and any(voulu.split()[-1] in cible for cible in cibles)):
+        if cibles & adresses or (not adresses and any(suivi_reponses.nomme(cible, mots) for cible in cibles)):
             await _garder_en_cache(session, dto, compte.id)
             return _resume_envoi(dto, compte)
     return None

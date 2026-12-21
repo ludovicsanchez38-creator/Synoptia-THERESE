@@ -55,7 +55,8 @@ async def regler_le_point(reglage: ReglagePoint, session: AsyncSession = Depends
     prog = await programmations.regler_le_point(session, reglage.heure, reglage.jours)
     await session.commit()
     await session.refresh(prog)
-    return programmations.resume(prog)
+    regle: dict[str, Any] = programmations.resume(prog)
+    return regle
 
 
 @router.post('/point/maintenant')
@@ -90,7 +91,8 @@ async def poser_un_rappel(demande: DemandeRappel, session: AsyncSession = Depend
     session.add(prog)
     await session.commit()
     await session.refresh(prog)
-    return programmations.resume(prog, maintenant)
+    pose: dict[str, Any] = programmations.resume(prog, maintenant)
+    return pose
 
 
 @router.delete('/{programmation_id}')

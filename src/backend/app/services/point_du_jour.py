@@ -36,6 +36,8 @@ def _ligne(valeur: str | None, longueur: int = 110) -> str:
     """Un titre venu d'ailleurs (invitation, mail) sur une ligne, sans mise en forme active."""
     propre = ' '.join((valeur or '').split())
     propre = re.sub(r'([\\`*_\[\]<>#|])', r'\\\1', propre)
+    # Une adresse web citée dans un objet de mail reste du texte : aucun lien à cliquer dans le point.
+    propre = re.sub(r'(?i)\b(https?|ftp):(?=//)|\bwww\.', lambda m: m[0][:-1] + '\\' + m[0][-1], propre)
     return propre if len(propre) <= longueur else propre[:longueur].rsplit(' ', 1)[0] + '…'
 
 

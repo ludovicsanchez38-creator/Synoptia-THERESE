@@ -1688,6 +1688,9 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
         return echec("Erreur lors de l'envoi de l'email. Le détail est au journal.", indetermine=True)
 
 
+ATTENTES_DE_LA_COPIE_S = (2, 4)
+
+
 async def _constater_l_envoi(
     session: AsyncSession, provider: Any, destinataire: str, objet: str, recu: str, depuis: datetime,
     prevenir_le: Any,
@@ -1705,7 +1708,14 @@ async def _constater_l_envoi(
     phrase = ""
     try:
         cherche = suivi_reponses.EnvoiCherche((destinataire,), objet, depuis, str(recu))
-        constat = await asyncio.wait_for(suivi_reponses.retrouver_envoi(provider, cherche), timeout=15)
+        async with asyncio.timeout(20):
+            constat = await suivi_reponses.retrouver_envoi(provider, cherche)
+            for attente in ATTENTES_DE_LA_COPIE_S:
+                if constat.message is not None:
+                    break
+                # Microsoft range l'envoi avec quelques secondes de retard.
+                await asyncio.sleep(attente)
+                constat = await suivi_reponses.retrouver_envoi(provider, cherche)
         if constat.message is None:
             phrase = ". Copie pas encore retrouvée dans les messages envoyés"
         elif constat.etat == suivi_reponses.NON_REMIS:

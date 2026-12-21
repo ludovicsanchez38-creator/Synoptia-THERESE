@@ -146,7 +146,7 @@ async def test_le_contenu_dit_la_journee_et_neutralise_les_titres_venus_d_ailleu
         ))
     async with get_session_context() as session:
         texte = await composer_le_point(session, maintenant)
-    assert '10\u00a0h : Dégustation \\[clic\\](https://piege.test) \\*\\*urgent\\*\\* \\# Titre' in texte
+    assert '10\u00a0h : Dégustation \\[clic\\](https\\://piege.test) \\*\\*urgent\\*\\* \\# Titre' in texte
     assert 'Commander la farine (en retard depuis le' in texte and 'Lucie Garcia' in texte
     assert texte.index('Rendez-vous') < texte.index('À faire') < texte.index('À relancer')
 

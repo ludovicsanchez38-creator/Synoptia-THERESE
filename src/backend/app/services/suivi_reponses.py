@@ -12,6 +12,8 @@ d'IA n'est appelé.
 """
 
 import logging
+import re
+import unicodedata
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -22,7 +24,6 @@ from app.models.entities import EmailAccount, EmailFollowUp, EmailMessage, Notif
 from app.models.schemas import adresse_unique_valide
 from app.services.civil_time import heure_en_clair, heure_locale, jour_en_clair
 from app.services.email.base_provider import EmailMessageDTO, EmailProvider
-from app.services.email_cache import identifiant_fournisseur
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -34,8 +35,9 @@ REPONDU, SANS_REPONSE, NON_REMIS, INDISPONIBLE = 'repondu', 'sans_reponse', 'non
 RELANCE = 'relance'
 #: Derniers messages relus juste après un envoi pour le retrouver.
 DERNIERS_ENVOIS = 15
-#: Une boîte injoignable est regardée de nouveau après ce délai, sans harceler le serveur.
-DELAI_NOUVEL_ESSAI = timedelta(minutes=30)
+#: Une boîte injoignable est regardée de nouveau après ce délai. La première panne ne
+#: dérange personne : au démarrage de l'ordinateur, le réseau arrive souvent après THÉRÈSE.
+DELAI_NOUVEL_ESSAI = timedelta(minutes=10)
 _ROBOTS_DE_REMISE = ('mailer-daemon', 'postmaster')
 OuvrirProvider = Callable[[str, AsyncSession], Awaitable[EmailProvider]]
 
@@ -119,11 +121,12 @@ def juger_les_messages(
     destinataires: set[str], propres: set[str],
 ) -> ConstatReponse:
     """Dire ce que la boîte montre depuis l'envoi : réponse, refus de remise, ou rien."""
-    # Sans fil propre au fournisseur, le cache porte l'identifiant du message lui-même.
     depuis = envoye_le.replace(microsecond=0)
     recus = sorted(
         (dto for dto in messages if not dto.is_draft and _adresse(dto.from_email) not in propres
-         and (date := _instant(dto.date)) is not None and date >= depuis),
+         and (date := _instant(dto.date)) is not None
+         # Une réponse rattachée est postérieure par nature, même si l'horloge du correspondant retarde.
+         and (date >= depuis or _rattache(dto, message_rfc, fil))),
         key=lambda dto: _instant(dto.date) or depuis,
     )
     for dto in recus:
@@ -144,6 +147,19 @@ def juger_les_messages(
     if absence is not None:
         return ConstatReponse(SANS_REPONSE, f'Seule une réponse automatique est arrivée {_quand(absence)}.')
     return ConstatReponse(SANS_REPONSE)
+
+
+def mots_du_nom(nom: str) -> list[str]:
+    """« Mme Hélène Garcia » devient [helene, garcia] : sans accent ni civilité."""
+    sans_accent = ''.join(c for c in unicodedata.normalize('NFKD', nom.casefold()) if not unicodedata.combining(c))
+    return [mot for mot in re.split(r'[^a-z0-9]+', sans_accent) if mot not in ('', 'm', 'mme', 'mlle', 'monsieur', 'madame')]
+
+
+def nomme(adresse: str, mots: list[str]) -> bool:
+    """L'adresse porte-t-elle ce nom ? « garcia » dans l.garcia@…, pas « client » dans …@clients.fr."""
+    local = adresse.casefold().split('@', 1)[0]
+    morceaux = mots_du_nom(adresse)
+    return bool(mots) and all(mot in morceaux or (len(mot) >= 4 and mot in local) for mot in mots)
 
 
 def _nom(dto: EmailMessageDTO) -> str:
@@ -172,11 +188,14 @@ async def regarder_la_boite(session: AsyncSession, suivi: EmailFollowUp, ouvrir:
     message = await session.get(EmailMessage, suivi.email_message_id)
     if message is None:
         return ConstatReponse(INDISPONIBLE, 'La boîte de ce mail n’est plus branchée.')
-    comptes = (await session.execute(select(col(EmailAccount.email)))).scalars().all()
-    propres = {_adresse(adresse) for adresse in comptes}
+    comptes = (await session.execute(select(EmailAccount))).scalars().all()
+    propres = {_adresse(compte.email) for compte in comptes}
     destinataires = {_adresse(a) for a in destinataires_du(message)}
     envoye_le = _instant(message.date) or datetime.now(UTC)
-    fil = message.thread_id if message.thread_id != identifiant_fournisseur(message) else None
+    # IMAP n'a pas de fil : le cache y répète l'identifiant du message. Chez Gmail,
+    # le fil porte justement l'identifiant de son premier message : ne pas l'écarter.
+    sans_fil = any(c.id == message.account_id and c.provider == 'imap' for c in comptes)
+    fil = None if sans_fil else message.thread_id
     provider = await ouvrir(message.account_id, session)
     messages = await provider.messages_apres_envoi(
         message_rfc=suivi.message_rfc, fil=fil, correspondants=sorted(destinataires), depuis=envoye_le,
@@ -284,9 +303,12 @@ async def verifier_les_echeances(ouvrir: OuvrirProvider | None = None, instant: 
                 await session.refresh(suivi)
                 if suivi.status != 'pending':
                     continue
+                seconde_panne = suivi.issue == INDISPONIBLE
                 noter_le_constat(suivi, constat, absolu)
                 message = await session.get(EmailMessage, suivi.email_message_id)
                 alerte = alerte_du_suivi(suivi, message)
+                if constat.issue == INDISPONIBLE and not seconde_panne:
+                    alerte = None
                 if alerte is not None and await session.get(Notification, alerte.id) is None:
                     session.add(alerte)
                     alertes += 1

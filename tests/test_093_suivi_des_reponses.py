@@ -191,15 +191,40 @@ async def test_un_mail_refuse_par_le_serveur_se_dit_non_remis(client, boite):
     assert (await alertes())[0].title == 'Ton mail n’a pas été remis'
 
 
-async def test_boite_injoignable_a_la_date_alerte_puis_reessaie_et_conclut(client, boite):
+async def test_boite_injoignable_reessaie_avant_de_deranger_puis_conclut(client, boite):
     await suivre(client, boite)
     boite.messages_apres_envoi.side_effect = TimeoutError
-    assert await suivi_reponses.verifier_les_echeances(instant=dans(4)) == 1
+    # Réseau pas encore là au démarrage : aucune alerte, un nouvel essai dix minutes plus tard.
+    assert await suivi_reponses.verifier_les_echeances(instant=dans(4)) == 0
     assert await suivi_reponses.verifier_les_echeances(instant=dans(4, minute=10)) == 0
     assert boite.messages_apres_envoi.await_count == 1
+    assert await suivi_reponses.verifier_les_echeances(instant=dans(4, minute=16)) == 1
+    assert await suivi_reponses.verifier_les_echeances(instant=dans(4, minute=30)) == 0
     boite.messages_apres_envoi.side_effect = None
     assert await suivi_reponses.verifier_les_echeances(instant=dans(4, heure=10)) == 1
     assert {a.title for a in await alertes()} == {'Je n’ai pas pu regarder ta boîte', 'Pas de réponse à ton mail'}
+
+
+async def test_le_fil_gmail_porte_l_identifiant_de_son_premier_message(client, boite):
+    async with get_session_context() as session:
+        (await session.get(EmailAccount, 'atelier')).provider = 'gmail'
+    envoye = mail('g-1', de=COMPTE, vers=CLIENTE, rfc=RFC, thread_id='g-1')
+    boite.lire_en_tetes_suivi.return_value = ([], [envoye], False)
+    envoi = (await verifier(client, message_id='g-1'))['message']
+    await client.post('/api/email/suivis', json={
+        'account_id': 'atelier', 'message_id': 'g-1', 'message_rfc': envoi['message_rfc'],
+        'echeance': (date_civile_paris() + timedelta(days=4)).isoformat()})
+    # Une collègue répond depuis une autre adresse, sans en-tête de réponse.
+    boite.messages_apres_envoi.return_value = [mail('g-2', de='collegue@example.test', thread_id='g-1')]
+    assert await suivi_reponses.verifier_les_echeances(instant=dans(4)) == 0
+    assert boite.messages_apres_envoi.await_args.kwargs['fil'] == 'g-1'
+    assert (await client.get('/api/email/suivis')).json()[0]['issue'] == 'repondu'
+
+
+async def test_une_reponse_datee_par_une_horloge_en_retard_compte(client, boite):
+    await suivre(client, boite)
+    boite.messages_apres_envoi.return_value = [mail('17', parent=RFC, il_y_a=timedelta(minutes=20))]
+    assert await suivi_reponses.verifier_les_echeances(instant=dans(4)) == 0
 
 
 async def test_un_suivi_arrete_ne_regarde_plus_la_boite(client, boite):
