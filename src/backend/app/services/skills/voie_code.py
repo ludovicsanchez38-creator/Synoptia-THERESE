@@ -172,11 +172,17 @@ def _formes_hors_page(prs: Any) -> list[str]:
 
 def _graphiques_illisibles(prs: Any) -> list[str]:
     """Sur un fond sombre, un graphique sans couleur de texte a ses étiquettes
-    noires : elles ne se lisent pas."""
-    from app.services.style_document import est_sombre
+    noires. Et une part de la couleur du fond disparaît."""
+    from app.services.style_document import contraste, est_sombre
 
     for rang, slide in enumerate(prs.slides, start=1):
         fond = slide.background.fill
+        derriere = str(fond.fore_color.rgb) if fond.type == 1 else "FFFFFF"
+        for forme in slide.shapes:
+            if getattr(forme, "has_chart", False) and forme.has_chart:
+                pleins = forme.chart._chartSpace.xpath(".//c:ser/c:spPr/a:solidFill/a:srgbClr/@val | .//c:dPt/c:spPr/a:solidFill/a:srgbClr/@val")
+                if any(contraste(teinte, derriere) < 1.15 for teinte in pleins):
+                    return [f"une part du graphique se confond avec le fond sur la diapositive {rang}"]
         if fond.type != 1 or not est_sombre(str(fond.fore_color.rgb)):
             continue
         for forme in slide.shapes:

@@ -183,3 +183,32 @@ def test_le_controle_compare_les_nombres_pas_leur_ecriture():
     assert voie_code._nombres("1 250,00 € et 38 %") == {"1250", "38"}
     assert voie_code._nombres("82 000 €") == voie_code._nombres("82000")
     assert voie_code._nombres("le 5") == set(), "un chiffre isolé ne prouve rien"
+
+
+@pytest.mark.parametrize("teinte,defauts", [("FFFFFF", 1), ("1E4D37", 0)])
+def test_une_part_de_la_couleur_du_fond_est_refusee(teinte, defauts):
+    """Vu le 21/12 : « vert sapin et blanc », la seconde part du camembert était blanche sur blanc."""
+    from app.services.skills.voie_code import _graphiques_illisibles
+    from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
+    from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.util import Inches
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    donnees = CategoryChartData()
+    donnees.categories = ["Cotisations", "Tournoi"]
+    donnees.add_series("Recettes", [31500, 7400])
+    graphe = slide.shapes.add_chart(XL_CHART_TYPE.PIE, Inches(1), Inches(1), Inches(5), Inches(4), donnees).chart
+    part = graphe.plots[0].series[0].points[1].format.fill
+    part.solid()
+    part.fore_color.rgb = RGBColor.from_string(teinte)
+    assert len(_graphiques_illisibles(prs)) == defauts
+
+
+def test_le_second_accent_ne_se_confond_pas_avec_le_fond():
+    from app.services.style_document import contraste, palette_des_diapositives
+
+    assert contraste(palette_des_diapositives({"accents": ["1E4D37", "FFFFFF"]}).accent2, "FFFFFF") > 3
+    assert palette_des_diapositives({"fond": "FFFFFF", "accents": ["1E4D37", "C9A24A"]}).accent2 == "C9A24A"

@@ -389,6 +389,8 @@ def _palette(
         # « Fond blanc, accent blanc » n'aurait aucun accent visible.
         accent = encre
     deux_couleurs = accent2 is not None and contraste(accent2, fond) >= 1.3 and _ecart(accent, accent2) > 0.12
+    if accent2 is not None and not deux_couleurs:
+        accent2 = None  # « vert et blanc » sur fond blanc : le blanc est le fond, pas un second accent
     accent2 = accent2 or (melange(accent, encre, 0.55) if not sombre else melange(accent, "FFFFFF", 0.5))
     return Palette(
         origine=origine, fond=fond,
