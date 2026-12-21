@@ -7,6 +7,7 @@ Approche code-execution avec fallback parser legacy.
 
 import copy
 import logging
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -77,6 +78,14 @@ def _gras_litteral_repare(paragraphe: Any) -> bool:
     return True
 
 
+def _corps_a_lire_de_loin(contenu: str) -> float:
+    """« Gros caractères » : la taille du texte selon ce qu'il y a à dire,
+    pour qu'une fiche courte garde sa page et la remplisse."""
+    lignes = [ligne for ligne in contenu.split("\n") if ligne.strip()]
+    poids = sum(max(1, math.ceil(len(ligne) / 45)) for ligne in lignes)
+    return next((taille for plafond, taille in ((15, 22.0), (19, 20.0), (24, 18.0), (32, 16.0)) if poids <= plafond), 14.0)
+
+
 class DocxSkill(CodeGenSkill):
     """
     Skill de génération de documents Word.
@@ -138,9 +147,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             Résultat avec chemin vers le fichier généré
         """
         # Créer le document, au format A4 et aux couleurs demandées
-        palette = palette_des_pages(params.metadata.get("_style_demande"))
+        style = params.metadata.get("_style_demande")
+        palette = palette_des_pages(style)
         doc = Document()
-        self._setup_styles(doc, palette)
+        self._setup_styles(doc, palette, corps=_corps_a_lire_de_loin(params.content) if (style or {}).get("grand") else None)
 
         # 0.91 : un Markdown qui commence par « # Titre » porte son propre
         # titre. Le poser en plus du titre demandé l'affichait deux fois
@@ -177,7 +187,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             format=self.output_format,
         )
 
-    def _setup_styles(self, doc: Any, palette: Palette | None = None) -> None:
+    def _setup_styles(self, doc: Any, palette: Palette | None = None, corps: float | None = None) -> None:
         """Page A4, polices et couleurs du document, dans les styles : ce que
         la personne ajoute ensuite dans Word suit la même mise en forme."""
         palette = palette or palette_des_pages(None)
@@ -193,13 +203,30 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         styles = doc.styles
         normal = styles["Normal"]
         normal.font.name = palette.police_corps
-        normal.font.size = Pt(charte.body_size_pt if charte else 11)
+        normal.font.size = Pt(corps or (charte.body_size_pt if charte else 11))
+        # « Gros caractères » : les titres grandissent avec le texte, un peu moins.
+        echelle = 1 + (corps / 11 - 1) * 0.75 if corps else 1.0
         normal.font.color.rgb = RGBColor.from_string(palette.texte)
         normal.paragraph_format.space_after = Pt(7)
         normal.paragraph_format.line_spacing = 1.12
         for nom in ("List Bullet", "List Number"):
             if nom in styles:
-                styles[nom].paragraph_format.space_after = Pt(3)
+                liste = styles[nom].paragraph_format
+                liste.space_after = Pt(3)
+                if corps:
+                    # Le retrait suit la taille : « 1. » ne colle pas au texte.
+                    liste.left_indent, liste.first_line_indent = Pt(corps * 1.7), Pt(-corps * 1.7)
+
+        if corps:
+            # Le retrait des puces et des numéros vit aussi dans la numérotation.
+            retrait = str(round(corps * 1.7 * 20))
+            for niveau in doc.part.numbering_part.element.iter(qn("w:lvl")):
+                if niveau.get(qn("w:ilvl")) == "0" and (propre := niveau.find(qn("w:pPr"))) is not None:
+                    for taquets in propre.findall(qn("w:tabs")):
+                        propre.remove(taquets)
+                    if (bord := propre.find(qn("w:ind"))) is not None:
+                        bord.set(qn("w:left"), retrait)
+                        bord.set(qn("w:hanging"), retrait)
 
         for nom, taille, teinte, avant, apres in (
             ("Title", 26, palette.titre, 0, 10), ("Heading 1", 18, palette.titre, 18, 6),
@@ -216,7 +243,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
                 del police.attrib[attribut]
             for attribut in ("ascii", "hAnsi", "cs", "eastAsia"):
                 police.set(qn(f"w:{attribut}"), palette.police_titre)
-            style.font.size = Pt(taille)
+            style.font.size = Pt(round(taille * echelle * 2) / 2)
             style.font.bold = True
             style.font.color.rgb = RGBColor.from_string(teinte)
             style.paragraph_format.space_before = Pt(avant)

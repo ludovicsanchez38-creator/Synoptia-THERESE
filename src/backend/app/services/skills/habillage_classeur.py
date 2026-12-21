@@ -22,12 +22,19 @@ from typing import Any
 from app.services.skills.apercu_classeur import NOTE_DES_SAISIES, valeur_affichee
 from app.services.skills.formules_tableur import references_de, valeurs_des_formules
 from app.services.style_document import Palette, contraste, melange
+from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 logger = logging.getLogger(__name__)
 
 _FOND_DE_SAISIE = "FFF8E1"
+#: Les mots d'une formule qui appellent un geste : « À recommander », « En retard ».
+_ALERTE_RE = re.compile(
+    r"\bà (?:re)?commander\b|réapprovisionn|\balerte\b|\brupture\b|\bretard\b|dépass|\burgent|insuffisant|\bmanqu|"
+    r"impayé|\bà relancer\b|\bcritique\b|sous le seuil", re.IGNORECASE)
+_SANS_ALERTE_RE = re.compile(r"\b(?:pas|aucune?|sans|hors)\b", re.IGNORECASE)
+_FOND_D_ALERTE, _ENCRE_D_ALERTE = "FCE4D6", "9C2F0B"
 _ENCRE_DE_SAISIE = "1F4FBF"
 _TOTAL_RE = re.compile(
     r"^\s*(?:(?:montant|prix)\s+)?(?:(?:sous-)?total|net à payer|reste à payer|résultat|bénéfice|marge nette|solde)\b", re.IGNORECASE)
@@ -104,6 +111,28 @@ def _largeurs(ws: Any, lignes: Iterable[int], entetes: Iterable[int], affiches: 
     return largeurs
 
 
+def _montrer_les_alertes(ws: Any, donnees: list[int]) -> None:
+    """Une formule qui répond « À recommander » se voit d'un coup d'œil : la
+    couleur suit le résultat quand les chiffres changent."""
+    if not donnees:
+        return
+    alertes: dict[int, set[str]] = defaultdict(set)
+    for ligne in donnees:
+        for cellule in ws[ligne]:
+            if _est_formule(cellule.value):
+                for mot in re.findall(r'"([^"]{2,40})"', cellule.value):
+                    if _ALERTE_RE.search(mot) and not _SANS_ALERTE_RE.search(mot):
+                        alertes[cellule.column].add(mot)
+    for colonne, mots in alertes.items():
+        lettre = get_column_letter(colonne)
+        # En gras et parfois en capitales, le mot doit tenir dans sa colonne.
+        ws.column_dimensions[lettre].width = max(ws.column_dimensions[lettre].width, max(map(len, mots)) * 1.35 + 3)
+        for mot in sorted(mots):
+            ws.conditional_formatting.add(f"{lettre}{min(donnees)}:{lettre}{max(donnees)}", CellIsRule(
+                operator="equal", formula=[f'"{mot}"'], font=Font(bold=True, color=_ENCRE_D_ALERTE),
+                fill=PatternFill("solid", bgColor=_FOND_D_ALERTE, fgColor=_FOND_D_ALERTE)))
+
+
 def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
     """Couleurs du document, totaux, formats, largeurs."""
     try:
@@ -162,6 +191,8 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
                 cellule.fill = fond_saisie if saisie else fond_total if total else sans_fond
                 cellule.border = Border(bottom=filet, top=trait if total else None)
                 alignement = cellule.alignment.horizontal
+                if _est_formule(cellule.value) and isinstance(valeur, str) and re.search(r"[^\W\d_]{3}", valeur):
+                    alignement = "left"  # la réponse d'une formule en mots, « Stock OK »
                 longue = isinstance(valeur, str) and len(valeur) > 44
                 # Un texte après une colonne de chiffres ne se colle pas à eux.
                 retrait = 1 if alignement == "left" and cellule.column > 1 else 0
@@ -189,6 +220,7 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
                     indent=0 if a_droite or cellule.column == 1 else 1)
                 plis = max(plis, math.ceil((len(str(cellule.value or "")) + 1) / largeurs[cellule.column]))
             ws.row_dimensions[ligne].height = 22 if plis == 1 else 16 * min(plis, 3) + 4
+        _montrer_les_alertes(ws, donnees)
         for pose in rangs:
             if pose.genre == "vide" and ws.cell(row=pose.ligne, column=1).value:
                 ws.cell(row=pose.ligne, column=1).font = Font(name=titres, size=13, bold=True, color=palette.titre)

@@ -168,3 +168,20 @@ async def test_un_planning_vide_montre_ses_cases_a_remplir(tmp_path):
     assert all(ws.cell(row=ligne, column=c).fill.fgColor.rgb.endswith("FFF8E1") for c in (2, 3))
     total = _cellule(ws, "Total").row
     assert not ws.cell(row=total, column=2).fill.fgColor.rgb.endswith("FFF8E1")
+
+
+STOCK = """| Vin | Quantité | Seuil | Statut |
+| --- | ---: | ---: | ---: |
+| Bandol | 24 | 12 | =IF(B2<=C2,"À recommander","Pas d'alerte") |
+| Cassis | 9 | 12 | =IF(B3<=C3,"À recommander","Pas d'alerte") |
+"""
+
+
+async def test_ce_qui_appelle_un_geste_se_voit(tmp_path):
+    """Vu le 21/12 : « voir tout de suite ce qu'il faut recommander » ne donnait qu'un mot, collé à droite."""
+    ws = (await _classeur(tmp_path, STOCK, "suivre mon stock"))[1].worksheets[0]
+    regles = [(str(plage.sqref), regle.formula) for plage in ws.conditional_formatting for regle in plage.rules]
+    assert len(regles) == 1 and regles[0][1] == ['"À recommander"'], regles
+    statut = _cellule(ws, "Statut")
+    dessous = ws.cell(row=statut.row + 1, column=statut.column)
+    assert dessous.alignment.horizontal == statut.alignment.horizontal == "left"

@@ -23,6 +23,7 @@ from app.services.skills.pptx_composition import (
     composer,
     est_un_chiffre,
     graphiques_annonces,
+    sans_marques,
 )
 from app.services.skills.pptx_mise_en_page import (
     Toile,
@@ -529,6 +530,22 @@ def _lignes(texte: str, taille: float, chasse: float, largeur: float = _LARGEUR_
     return nombre
 
 
+def _lignes_du_titre(titre: str, taille: float) -> int:
+    """0.93 : mesuré sur Arial gras (même chasse que Helvetica), avec 12 % de
+    marge pour une police de remplacement plus large. L'estimation à 0,6 em
+    comptait deux lignes pour un titre qui tenait sur une."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    largeur, lignes, courante = _LARGEUR_UTILE_PT / 1.12, 1, ""
+    for mot in sans_marques(titre).split():
+        essai = f"{courante} {mot}".strip()
+        if courante and stringWidth(essai, "Helvetica-Bold", taille) > largeur:
+            lignes, courante = lignes + 1, mot
+        else:
+            courante = essai
+    return lignes
+
+
 def _espace_avant(taille: int, serre: bool = False) -> int:
     # Cinquième vague : au plus petit corps, l'écart entre deux paragraphes
     # passe des deux tiers au tiers de la taille avant toute « (suite) ».
@@ -540,11 +557,11 @@ def _mise_en_page_du_titre(titre: str, maximum_commun: int = 36) -> tuple[int, f
 
     Un titre qui tient sur une ligne garde 36 pt et son trait à 1,4 pouce.
     """
-    taille, lignes = _TAILLES_DU_TITRE[-1][0], _lignes(titre, _TAILLES_DU_TITRE[-1][0], 0.6)
+    taille, lignes = _TAILLES_DU_TITRE[-1][0], _lignes_du_titre(titre, _TAILLES_DU_TITRE[-1][0])
     for candidate, maximum in _TAILLES_DU_TITRE:
         if candidate > maximum_commun:
             continue
-        lignes = _lignes(titre, candidate, 0.6)
+        lignes = _lignes_du_titre(titre, candidate)
         taille = candidate
         if lignes <= maximum:
             break
@@ -656,8 +673,21 @@ def _taille_commune_des_titres(titres: list[str]) -> int:
 
 
 def _geometrie(slide_data: dict[str, Any], exact: bool = False) -> dict[str, Any]:
+    """Le titre se pose à la même hauteur sur toutes les diapositives
+    (`hauteur_titre`), sauf quand le corps a besoin de la place."""
+    commune = float(slide_data.get("hauteur_titre") or 0)
+    if commune:
+        sans = _geometrie({**slide_data, "hauteur_titre": 0}, exact)
+        avec = _geometrie_du_corps(slide_data, exact, commune)
+        return avec if (avec["taille_corps"], avec["colonnes"]) == (sans["taille_corps"], sans["colonnes"]) else sans
+    return _geometrie_du_corps(slide_data, exact, 0)
+
+
+def _geometrie_du_corps(slide_data: dict[str, Any], exact: bool, commune: float) -> dict[str, Any]:
     taille_titre, hauteur_titre, haut_trait = _mise_en_page_du_titre(
         slide_data["title"], int(slide_data.get("taille_titre") or 36))
+    if commune > hauteur_titre:
+        hauteur_titre, haut_trait = commune, _HAUT_DU_TITRE_IN + commune + 0.05
     haut_corps = haut_trait + _ECART_TRAIT_CORPS_IN
     hauteur_corps = _HAUTEUR_DIAPO_IN - _MARGE_BAS_IN - haut_corps
     # Seconde vague (Camille, 07/12) : neuf liens et une note tiennent à
@@ -1068,8 +1098,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
 
         # Slides de contenu
         commune = _taille_commune_des_titres([s["title"] or titre for s in slides_content])
+        hauteurs = [m[1] for s in slides_content if (m := _mise_en_page_du_titre(s["title"] or titre, commune))[0] >= 26]
         for slide_data in slides_content:
-            slide_data = {**slide_data, "title": slide_data["title"] or titre, "taille_titre": commune}
+            slide_data = {**slide_data, "title": slide_data["title"] or titre, "taille_titre": commune,
+                          "hauteur_titre": max(hauteurs, default=0) if commune < 36 else 0}
             for morceau in _tenir_dans_les_diapositives(slide_data, exact=nombre is not None):
                 self._add_content_slide(prs, morceau, palette, exact=nombre is not None)
 
@@ -1345,7 +1377,12 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         """Ajoute une slide de contenu."""
         slide, titre = self._nouvelle_diapositive(prs, palette)
         toile = Toile(slide, palette)
-        geometrie = _geometrie(slide_data, exact)
+        # 0.93 : chiffres clés, tableau, graphique, étapes, cartes, phrase ou
+        # citation quand les points en sont ; sinon la liste.
+        points = slide_data.get("points", [])
+        composition = composer(slide_data["title"], points)
+        geometrie = (_geometrie(slide_data, exact) if composition.genre == "liste"
+                     else _geometrie_du_corps(slide_data, exact, float(slide_data.get("hauteur_titre") or 0)))
 
         # Titre (0.91 : boîte à la hauteur du titre, retour à la ligne)
         titre.text_frame.margin_left = titre.text_frame.margin_right = 0
@@ -1364,10 +1401,6 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         # Barre accent sous le titre (0.91 : sous la boîte, jamais dedans)
         toile.bloc(0.75, geometrie["haut_trait"], 1.1, 0.05, palette.accent)
 
-        points = slide_data.get("points", [])
-        # 0.93 : chiffres clés, tableau, graphique, étapes, cartes, phrase ou
-        # citation quand les points en sont ; sinon la liste.
-        composition = composer(slide_data["title"], points)
         if not dessiner(toile, composition, geometrie["haut_corps"]):
             self._ajouter_la_liste(slide, composition.notes, geometrie, palette)
 

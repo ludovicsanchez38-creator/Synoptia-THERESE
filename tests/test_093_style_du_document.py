@@ -103,3 +103,21 @@ def test_le_texte_reste_lisible_quelle_que_soit_la_demande(message):
         assert style.contraste(palette.titre, palette.fond) >= 4.5
         assert style.contraste(palette.accent_texte, palette.fond) >= 4.5
         assert style.contraste(palette.doux, palette.fond) >= 4.5
+
+
+@pytest.mark.parametrize("message,attendu", [
+    ("Une fiche à afficher en cuisine. Gros caractères, bordeaux, qu'on la lise de loin.", {"accents": ["6E1B2E"], "grand": True}),
+    ("écrit en gros, à lire de loin", {"grand": True}),
+    ("en bleu marine et gros caractères", {"accents": ["14284B"], "grand": True}),
+])
+def test_une_affiche_se_lit_de_loin(message, attendu):
+    assert style.style_dans(message) == attendu
+
+
+def test_en_gros_ne_parle_pas_de_taille():
+    assert style.style_dans("En gros, je veux un compte rendu de la réunion avec les gros chantiers.") is None
+
+
+def test_plus_gros_garde_les_couleurs_deja_demandees():
+    assert style.style_demande(["En gros caractères s'il te plaît", "Une fiche Word, titres en vert foncé"]) == {
+        "titres": style.style_dans("titres en vert foncé")["titres"], "grand": True}

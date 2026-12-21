@@ -217,7 +217,7 @@ async def test_le_style_demande_colore_tout_le_fichier(tmp_path):
     assert _fonds(prs) == {"FFFFFF"}
     xml = "".join(s.part.blob.decode("utf-8") for s in prs.slides)
     assert "B8532F" in xml and "22D3EE" not in xml and "0B1226" not in xml
-    grands = [p.font.size.pt for f in prs.slides[2].shapes if f.has_text_frame for p in f.text_frame.paragraphs if "400 000" in p.text]
+    grands = [p.font.size.pt for f in prs.slides[2].shapes if f.has_text_frame for p in f.text_frame.paragraphs if "400\u00a0000" in p.text]
     assert grands and min(grands) >= 32, "les chiffres importants en grand"
 
 
@@ -266,3 +266,38 @@ async def test_une_seule_taille_de_titre_dans_la_presentation(tmp_path):
     prs = await _pptx(tmp_path, "T", contenu)
     tailles = {s.shapes.title.text_frame.paragraphs[0].font.size.pt for s in list(prs.slides)[1:]}
     assert len(tailles) == 1
+
+
+# --- Vu le 21/12 sur quatre demandes neuves (club de tennis, camionnette) ----------------------
+
+
+@pytest.mark.asyncio
+async def test_le_titre_reste_a_la_meme_hauteur_dans_toute_la_presentation(tmp_path):
+    long = "Les cotisations et la subvention de la mairie portent l'essentiel des recettes du club"
+    prs = await _pptx(tmp_path, "Club", "# Club\n\n---\n\n## Nos effectifs\n- 214 adhérents\n- 61 jeunes\n\n---\n\n"
+                      f"## {long}\n{TRIMESTRES}\n\n---\n\n## La question à voter\n- Approuvez-vous la participation du club ?")
+    bas = {round((s.shapes.title.top + s.shapes.title.height) / 914400, 2) for s in list(prs.slides)[1:]}
+    assert len(bas) == 1, bas
+
+
+@pytest.mark.asyncio
+async def test_vert_et_blanc_n_a_pas_de_part_blanche(tmp_path):
+    from app.services.style_document import contraste, palette_des_diapositives
+
+    parts = palette_des_diapositives({"accents": ["1E4D37", "FFFFFF"]}).suite(5)
+    assert len(set(parts)) == 5 and all(contraste(c, "FFFFFF") >= 1.3 for c in parts)
+    assert palette_des_diapositives({"fond": "FFFFFF", "accents": ["1E4D37", "C9A24A"]}).suite(2) == ["1E4D37", "C9A24A"]
+
+
+@pytest.mark.asyncio
+async def test_un_montant_ne_se_coupe_pas_en_fin_de_ligne(tmp_path):
+    prs = await _pptx(tmp_path, "Vote", "# Vote\n\n---\n\n## À voter\n- Approuvez-vous la participation du club à hauteur de 19 000 €, soit 50 % du devis ?")
+    texte = "".join(f.text_frame.text for f in prs.slides[1].shapes if f.has_text_frame)
+    assert "19\u00a0000\u00a0€" in texte and "50\u00a0%" in texte
+
+
+def test_un_calcul_ne_devient_pas_un_chiffre_cle():
+    from app.services.skills.pptx_composition import chiffre_et_libelle
+
+    assert chiffre_et_libelle("Recettes – dépenses = résultat : 48 200 € – 45 750 € = 2 450 €") is None
+    assert chiffre_et_libelle("500 points = 60 € de remise") == ("500 points", "60 € de remise")

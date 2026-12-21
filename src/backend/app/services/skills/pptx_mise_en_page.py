@@ -48,6 +48,15 @@ def couleur(hexa: str) -> RGBColor:
     return teinte
 
 
+_COUPURE_DE_MONTANT_RE = re.compile(
+    r"(?<=\d) (?=\d{3}(?!\d)|(?:€|%|k€|M€|°C|m²|m2|m³|m3|km|kg|cm|mm)(?!\w))|(?<=«) | (?=[?!»])")
+
+
+def montants_insecables(texte: str) -> str:
+    """Ni « 19 000 € » ni « ? » ne se coupent en fin de ligne."""
+    return _COUPURE_DE_MONTANT_RE.sub("\u00a0", texte)
+
+
 def ecrire_texte_formate(paragraphe: Any, texte: str, adresses_nues: bool = False, lien: str = "22D3EE") -> None:
     """Convertit les marques usuelles en styles et liens PowerPoint.
 
@@ -56,6 +65,7 @@ def ecrire_texte_formate(paragraphe: Any, texte: str, adresses_nues: bool = Fals
     longue adresse en lien sort de sa zone au rendu LibreOffice (vu le 08/12).
     """
     paragraphe.clear()
+    texte = montants_insecables(texte)
     debut = 0
     for occurrence in _MISE_EN_FORME_RE.finditer(texte):
         if occurrence.group("url_nue") is not None and not adresses_nues:

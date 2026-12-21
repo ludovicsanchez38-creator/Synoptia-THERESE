@@ -206,3 +206,15 @@ async def test_des_lignes_courtes_qui_se_suivent_forment_un_bloc(tmp_path):
 async def test_le_point_d_exclamation_ne_reste_pas_seul(tmp_path):
     doc = await _word(tmp_path, "# Bienvenue à Banon !\n\nBonjour à tous.\n\nÀ bientôt.")
     assert next(p for p in doc.paragraphs if p.style.name == "Title").text == "Bienvenue à Banon\u00a0!"
+
+
+async def test_gros_caracteres_a_lire_de_loin(tmp_path):
+    """Vu le 21/12 : une consigne de cuisine « gros caractères, bordeaux » sortait en 11 points bleus."""
+    fiche = "# Nettoyage de la chambre froide\n\n## Tous les lundis\n\n1. Vider les étagères\n2. Laver\n3. Rincer\n"
+    doc = await _word(tmp_path, fiche, "Une fiche à afficher en cuisine. Gros caractères, bordeaux, qu'on la lise de loin.")
+    assert doc.styles["Normal"].font.size.pt >= 18 and doc.styles["Title"].font.size.pt > 40
+    assert str(doc.styles["Heading 2"].font.color.rgb) == "6E1B2E"
+    liste = doc.styles["List Number"].paragraph_format
+    assert liste.left_indent.pt >= doc.styles["Normal"].font.size.pt * 1.5, "« 1. » ne colle pas au texte"
+    ordinaire = await _word(tmp_path, fiche, "Une fiche Word")
+    assert ordinaire.styles["Normal"].font.size.pt == 11

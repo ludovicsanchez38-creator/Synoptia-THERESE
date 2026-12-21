@@ -119,6 +119,17 @@ _STYLE_RE = re.compile(
     rf"\b(?:styles?|themes?|charte|palette|design|ambiance|look|tons?|teintes?|graphisme)\b{_ENTRE}(?P<c>{_SUITE_DE_COULEURS})"
     rf"|\b(?:{_DOCUMENTS})\s+(?:tout\s+)?en\s+(?P<c2>{_COULEUR}(?:{_LIEN}{_COULEUR})+)"
 )
+#: « Gros caractères, bordeaux » : la couleur suit ce qu'elle colore.
+_ECRITURE_RE = re.compile(
+    rf"\b(?:caracteres|lettres|ecriture)\s*,?\s*(?:en\s+|couleur\s+)?(?P<c>{_SUITE_DE_COULEURS})"
+    rf"|(?P<c2>{_SUITE_DE_COULEURS})\s*,?\s*(?:et\s+|en\s+)?(?:tres\s+)?(?:gros|grands?)\s+(?:caracteres|lettres)\b"
+)
+#: Un document qui se lit de loin : une affiche, une consigne au mur.
+_GRAND_RE = re.compile(
+    r"\b(?:gros|grands?)\s+(?:caracteres|texte|lettres)\b|\b(?:grosse|grande)\s+(?:police|ecriture|taille de (?:texte|police))\b"
+    r"|\b(?:ecri(?:t|te|s|re)|police|texte|caracteres)\s+(?:en\s+)?(?:tres\s+|bien\s+|assez\s+)?(?:gros|grands?)\b"
+    r"|\bli(?:se|sent|re|sible|sibles)\s+(?:meme\s+)?de\s+loin\b"
+)
 _UNE_COULEUR_RE = re.compile(_COULEUR)
 _NEGATION_RE = re.compile(r"(?:\bpas de|\bpas d'|\bpas en|\bsans|\bevite[rsz]?|\bni|\bjamais de|\bplus de|\bnon,?|\bau lieu d[eu])\s+(?:\w+\s+){0,2}$")
 _POLICE_RE = re.compile(r"\b(?:police|typo(?:graphie)?|font)\s+(?:de caracteres?\s+)?(?:en\s+|:\s*|=\s*)?(?P<p>arial|calibri|cambria|garamond|georgia|helvetica|verdana|trebuchet(?: ms)?|times(?: new roman)?|tahoma|century gothic|segoe ui|aptos|candara|corbel|constantia|palatino(?: linotype)?|book antiqua|rockwell|futura|gill sans(?: mt)?|didot|optima)\b")
@@ -128,7 +139,7 @@ _RETOUR_CHARTE_RE = re.compile(r"\b(?:ma|notre|la)\s+charte\b(?![^.\n]{0,60}#)|\
 #: propose le modèle n'est pas celui de la personne.
 _PARLE_DE_STYLE_RE = re.compile(
     r"\b(?:couleurs?|styles?|fonds?|themes?|charte|ambiance|tons?|design|look|police|typo|accents?|palette|sobre|"
-    r"elegante?|chic|chaleureu(?:x|se)|esprit|graphi(?:que|sme))\b"
+    r"elegante?|chic|chaleureu(?:x|se)|esprit|graphi(?:que|sme)|caracteres|lettres|ecriture)\b"
 )
 _AMBIANCE_RE = re.compile(
     rf"\b(?:styles?|themes?|ambiance|esprit|look|design|rendu|mise en page)\b{_ENTRE}(?P<a>clair|lumineu(?:x|se)|epuree?|"
@@ -260,7 +271,8 @@ def _trouver(motif: re.Pattern[str], texte: str) -> str | None:
 
 def style_dans(message: str) -> dict[str, Any] | None:
     """Le style que dit un message, ou None. Clés possibles : fond, accents
-    (liste), titres, police, theme, discret (thème qui cède à la charte)."""
+    (liste), titres, police, theme, discret (thème qui cède à la charte),
+    grand (gros caractères, à lire de loin)."""
     if not message:
         return None
     texte = _plat(message)
@@ -274,7 +286,7 @@ def style_dans(message: str) -> dict[str, Any] | None:
     if titres := _trouver(_TITRES_RE, texte):
         lu["titres"] = _couleur_lue(titres)
     if "accents" not in lu:
-        generales = _trouver(_COULEURS_DE_RE, texte) or _trouver(_STYLE_RE, texte)
+        generales = _trouver(_COULEURS_DE_RE, texte) or _trouver(_STYLE_RE, texte) or _trouver(_ECRITURE_RE, texte)
         couleurs = [c for c in _couleurs_lues(generales or "") if c not in (lu.get("fond"), lu.get("titres"))]
         if couleurs:
             lu["accents"] = couleurs
@@ -286,6 +298,8 @@ def style_dans(message: str) -> dict[str, Any] | None:
         theme = next((nom for motif, nom in _AMBIANCES if re.match(motif, ambiance)), None)
         lu["theme"] = theme or _THEME_DISCRET
         lu["discret"] = theme is None
+    if _GRAND_RE.search(texte):
+        lu["grand"] = True
     lu = {cle: valeur for cle, valeur in lu.items() if valeur}
     return lu or None
 
@@ -298,16 +312,21 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
     traduit, il ne choisit pas à sa place.
     """
     parle_de_style = False
+    partiel: dict[str, Any] = {}
     for message in messages:
         if lu := style_dans(message):
-            return lu
+            # « En plus gros » complète les couleurs déjà demandées.
+            partiel = {**lu, **partiel}
+            if any(cle in lu for cle in ("fond", "accents", "titres", "theme")):
+                return partiel
         plat = _plat(message or "")
         if _RETOUR_CHARTE_RE.search(plat):
-            return None
+            return partiel or None
         parle_de_style = parle_de_style or bool(_PARLE_DE_STYLE_RE.search(plat))
     if parle_de_style and proposition_du_modele:
-        return style_dans(proposition_du_modele) or style_dans(f"style : {proposition_du_modele}")
-    return None
+        propose = style_dans(proposition_du_modele) or style_dans(f"style : {proposition_du_modele}") or {}
+        return {**propose, **partiel} or None
+    return partiel or None
 
 
 # --- Palettes --------------------------------------------------------------------
@@ -330,6 +349,8 @@ class Palette:
     titre: str
     police_titre: str = POLICE_PAR_DEFAUT
     police_corps: str = POLICE_PAR_DEFAUT
+    #: La personne a nommé deux couleurs qui se voient sur ce fond.
+    deux_couleurs: bool = False
 
     @property
     def sombre(self) -> bool:
@@ -341,10 +362,15 @@ class Palette:
         Une seule couleur demandée : ses nuances et des gris, rien d'autre.
         Sinon l'accent, le second accent, puis des teintes qui s'en écartent."""
         if self.origine == "demande":
+            # Deux parts voisines se distinguent, et aucune ne se perd dans le
+            # fond : « vert et blanc » sur fond blanc n'a pas de part blanche.
             base = [
-                self.accent, melange(self.doux, self.fond, 0.25), melange(self.accent, self.fond, 0.5),
-                self.accent2, melange(self.doux, self.fond, 0.6), melange(self.accent, self.texte, 0.5),
+                self.accent, *([self.accent2] if self.deux_couleurs else []), melange(self.accent, self.fond, 0.5),
+                self.doux, melange(self.accent, self.fond, 0.74), melange(self.doux, self.fond, 0.45),
+                melange(self.accent, self.texte, 0.5), melange(self.doux, self.fond, 0.7),
             ]
+            base = [c for i, c in enumerate(base)
+                    if contraste(c, self.fond) >= 1.3 and all(_ecart(c, autre) > 0.06 for autre in base[:i])] or [self.accent]
         else:
             base = [self.accent, self.accent2, *("E07B2A", "0E8FA8", "7A9E3F", "8A8F98", "B8477F", "D9B23C")]
             base = [c for i, c in enumerate(base) if all(_ecart(c, autre) > 0.24 for autre in base[:i])]
@@ -362,6 +388,7 @@ def _palette(
     if contraste(accent, fond) < 1.25:
         # « Fond blanc, accent blanc » n'aurait aucun accent visible.
         accent = encre
+    deux_couleurs = accent2 is not None and contraste(accent2, fond) >= 1.3 and _ecart(accent, accent2) > 0.12
     accent2 = accent2 or (melange(accent, encre, 0.55) if not sombre else melange(accent, "FFFFFF", 0.5))
     return Palette(
         origine=origine, fond=fond,
@@ -369,6 +396,7 @@ def _palette(
         texte=encre, doux=lisible_sur(melange(encre, fond, 0.4), fond), filet=melange(encre, fond, 0.8),
         accent=accent, accent_texte=lisible_sur(accent, fond), accent2=accent2,
         titre=lisible_sur(titre, fond) if titre else encre, police_titre=police_titre, police_corps=police_corps,
+        deux_couleurs=deux_couleurs,
     )
 
 

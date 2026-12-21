@@ -153,6 +153,8 @@ def chiffre_et_libelle(point: str) -> tuple[str, str] | None:
         if (trouve.group("s1") or trouve.group("s2")) and re.match(r"^\d", chef):
             return None  # « **200 points atteints** : … » est un repère
     texte = sans_marques(point)
+    if re.search(r"\d[^=]*\s[+\-−–×x*/]\s*\d[^=]*=\s*\S*\d", texte):
+        return None  # « 48 200 € - 45 750 € = 2 450 € » : un calcul se lit en entier
     if est_un_chiffre(texte) or _DATE_RE.match(texte):
         return None  # « 200 points » seul, « 2 février 2027 : lancement »
     trouve = _VALEUR_EGALE_RE.match(texte)
