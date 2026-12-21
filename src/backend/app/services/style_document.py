@@ -1,0 +1,456 @@
+"""Style des documents produits : demande, puis charte, puis défaut (0.93).
+
+Avant la 0.93, « fond blanc, accent terracotta » était perdu : le PowerPoint
+sortait toujours sur fond marine et le Word toujours en bleu, quel que soit le
+modèle. La charte des Paramètres (« Profil d'export ») ne pilotait que les
+exports Word de l'Atelier.
+
+La règle est ici, à un seul endroit, pour Word, PowerPoint et Excel :
+
+1. ce que la personne demande dans ses messages ;
+2. la charte des Paramètres, si elle a été enregistrée ;
+3. le thème par défaut.
+
+La lecture de la demande est faite par le moteur, dans les mots de la
+personne. Elle ne retient une couleur que dans une tournure de style
+(« fond… », « accent… », « titres en… », « couleurs du salon : … ») : une
+façade à repeindre ou des poubelles jaunes ne colorent pas le document.
+"""
+
+from __future__ import annotations
+
+import colorsys
+import re
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from typing import Any
+
+from app.services.export_profile import ExportProfile, export_profile_path, load_export_profile
+
+# --- Couleurs nommées ---------------------------------------------------------
+
+#: Nom sans accent -> couleur. Les nuances (« foncé », « clair ») s'ajoutent.
+COULEURS: dict[str, str] = {
+    "blanc": "FFFFFF", "blanc casse": "FAF7F2", "creme": "FBF5EA", "ivoire": "FBF8EF", "ecru": "F5EFE0",
+    "beige": "E8DCC8", "sable": "E3D3B4", "noir": "111111", "anthracite": "2F343B", "gris anthracite": "2F343B",
+    "ardoise": "3F4A56", "gris ardoise": "3F4A56", "gris": "6B7280", "gris perle": "D5D8DC", "argent": "A8ADB4",
+    "taupe": "8B7D6B", "bleu": "1F5FBF", "bleu nuit": "0F1B3D", "bleu marine": "14284B", "marine": "14284B",
+    "bleu roi": "1E40AF", "bleu ciel": "5BA7DB", "bleu canard": "0F6674", "bleu petrole": "12525E",
+    "petrole": "12525E", "bleu electrique": "1D4ED8", "bleu acier": "3B6C94", "bleu lavande": "7C83C9",
+    "lavande": "8A7FC4", "indigo": "3F3D9E", "turquoise": "14A39A", "cyan": "0891B2", "azur": "2B7FC9",
+    "vert": "2E7D4F", "vert sapin": "1E4D37", "sapin": "1E4D37", "vert foret": "1F5B3A", "vert olive": "6B7440",
+    "olive": "6B7440", "vert sauge": "7D9179", "sauge": "7D9179", "vert d'eau": "7FB8A4", "vert pomme": "6FA82B",
+    "vert menthe": "5DB89A", "menthe": "5DB89A", "vert emeraude": "0F7F5C", "emeraude": "0F7F5C", "kaki": "6E6A45",
+    "vert bouteille": "17472F", "rouge": "C2282D", "rouge brique": "A3422C", "brique": "A3422C",
+    "bordeaux": "6E1B2E", "lie de vin": "5E1B2F", "grenat": "7A1E2C", "carmin": "9E1B32", "corail": "E2674F",
+    "saumon": "E48F77", "terracotta": "B8532F", "terre cuite": "B8532F", "rouille": "A4501F", "ocre": "C0882D",
+    "ocre jaune": "CF9A2F", "ocre rouge": "A4552F", "orange": "D9680F", "abricot": "E79A5C", "mandarine": "E0701A",
+    "jaune": "E3B019", "jaune moutarde": "C4921A", "moutarde": "C4921A", "dore": "C9A24A", "or": "C9A24A",
+    "miel": "CB8E22", "cuivre": "A9643A", "bronze": "8A6A3B", "marron": "6B4226", "brun": "5E3E2A",
+    "chocolat": "4E3023", "caramel": "A9683A", "camel": "B68A57", "rose": "C8447A", "rose poudre": "DDB0AE",
+    "vieux rose": "B5727A", "fuchsia": "C01F7A", "magenta": "BE1A78", "framboise": "B3224F", "violet": "6D3FA8",
+    "prune": "5A2A52", "aubergine": "45243F", "mauve": "9A78B8", "lilas": "A892CF", "parme": "A892CF",
+}
+
+_NUANCES = {
+    "fonce": -0.36, "foncee": -0.36, "sombre": -0.42, "profond": -0.32, "profonde": -0.32,
+    "clair": 0.42, "claire": 0.42, "pale": 0.55, "pastel": 0.55, "doux": 0.3, "douce": 0.3,
+}
+
+
+def _plat(texte: str) -> str:
+    """Minuscules sans accents, longueur et apostrophes régularisées."""
+    texte = unicodedata.normalize("NFKD", texte.replace("’", "'").replace("œ", "oe"))
+    return "".join(c for c in texte if not unicodedata.combining(c)).lower()
+
+
+_NOMS = "|".join(re.escape(nom).replace(r"\ ", r"[\s-]+") for nom in sorted(COULEURS, key=len, reverse=True))
+#: « vert foncé », « rouges », « #B8532F ».
+_COULEUR = (
+    rf"(?:#[0-9a-f]{{6}}\b|(?:{_NOMS})(?:e?s|e)?(?:[\s-]+(?:{'|'.join(_NUANCES)}|vif|vive|uni|mat)s?)?(?![\w-]))"
+)
+_LIEN = r"(?:\s*(?:,|/|\+|&|\bet\b|\bavec\b|\bou\b)\s*(?:(?:du|de la|le|la|un|une|en|touches? de|des touches de)\s+)?)"
+_SUITE_DE_COULEURS = rf"{_COULEUR}(?:{_LIEN}{_COULEUR})*"
+_ARTICLE = r"(?:\s+(?:en|de|un|une|le|la|du|est|sont|soit|:|couleur|tout|bien|sur)\b|\s*[:=(])*\s*"
+
+#: Les lieux dont les couleurs sont celles du document. « Couleurs de la
+#: façade », « couleur des volets » décrivent le sujet, pas le document.
+_PORTEURS = (
+    "salon|entreprise|boite|societe|boutique|marque|charte|logo|club|asso|association|restaurant|resto|gite|cabinet|"
+    "agence|ecole|equipe|commune|mairie|maison|magasin|atelier|garage|hotel|commerce|enseigne|domaine|ferme|studio|"
+    "site|etablissement|structure|activite|vitrine|epicerie|boulangerie|camping|mas|bureau|centre|institut"
+)
+_DOCUMENTS = (
+    "presentation|powerpoint|ppt|pptx|diaporama|slides?|diapos?|diapositives?|document|word|docx|excel|xlsx|"
+    "tableau|classeur|livret|fichier|rapport|dossier|plaquette|deck|support"
+)
+
+_FOND_RE = re.compile(rf"\bfonds?{_ARTICLE}(?P<c>{_COULEUR})")
+_FOND_CLAIR_RE = re.compile(r"\b(?:fonds?|theme|mode|version)\s+(?:bien\s+|plutot\s+)?(?P<t>clairs?|sombres?|fonces?|noirs?)\b")
+_ACCENT_RE = re.compile(
+    rf"\baccents?{_ARTICLE}(?P<c>{_SUITE_DE_COULEURS})"
+    rf"|\b(?:couleur|teinte)s?\s+(?:principale|dominante|d'accent)s?{_ARTICLE}(?P<c2>{_SUITE_DE_COULEURS})"
+    rf"|\b(?:touches?|pointes?|details?|filets?|rehauts?)\s+(?:de\s+|en\s+)?(?P<c3>{_SUITE_DE_COULEURS})"
+)
+_TITRES_RE = re.compile(
+    rf"\b(?:titres?|sous-titres?|en-?tetes?|bandeaux?|intitules?)\b[^.;:\n]{{0,30}}?\b(?:en|de couleur|couleur)\s+(?P<c>{_COULEUR})"
+    rf"|\b(?:titres?|en-?tetes?|bandeaux?)\s*:?\s+(?P<c2>{_COULEUR})"
+)
+_COULEURS_DE_RE = re.compile(
+    rf"\bcouleurs?\s+(?:du|de la|de l'|de l|de mon|de ma|de mes|de notre|de nos|de votre|des)\s*(?:{_PORTEURS})s?"
+    rf"[^.;\n]{{0,40}}?(?P<c>{_SUITE_DE_COULEURS})"
+    rf"|\b(?:mes|nos|vos|aux)\s+couleurs?\b[^.;\n]{{0,30}}?(?P<c2>{_SUITE_DE_COULEURS})"
+    rf"|\bcouleurs?\s*(?:a utiliser|souhaitees?|voulues?|du (?:document|powerpoint|fichier|word))?\s*[:=]\s*(?P<c3>{_SUITE_DE_COULEURS})"
+)
+#: Entre le mot de style et la couleur, seuls ces mots passent : « ton pierre
+#: et blanc cassé » (une façade) ou « maison provençale, volets bleus »
+#: décrivent le sujet.
+_ADJECTIFS_DE_STYLE = (
+    "sobres?|epuree?s?|aeree?s?|modernes?|simples?|elegante?s?|chics?|chaleureu(?:x|ses?)|claire?s?|lumineu(?:x|ses?)|"
+    "sombres?|minimalistes?|classiques?|professionnel(?:le)?s?|raffinee?s?|naturel(?:le)?s?|douce?s?|doux"
+)
+_ENTRE = (
+    rf"(?:[\s:,=()-]|\b(?:en|dans|les?|la|des?|du|et|avec|une?|tres|plutot|assez|bien|tons?|teintes?|couleurs?|"
+    rf"{_ADJECTIFS_DE_STYLE}|{_DOCUMENTS}|{_PORTEURS})\b){{0,14}}"
+)
+_STYLE_RE = re.compile(
+    rf"\b(?:styles?|themes?|charte|palette|design|ambiance|look|tons?|teintes?|graphisme)\b{_ENTRE}(?P<c>{_SUITE_DE_COULEURS})"
+    rf"|\b(?:{_DOCUMENTS})\s+(?:tout\s+)?en\s+(?P<c2>{_COULEUR}(?:{_LIEN}{_COULEUR})+)"
+)
+_UNE_COULEUR_RE = re.compile(_COULEUR)
+_NEGATION_RE = re.compile(r"(?:\bpas de|\bpas d'|\bpas en|\bsans|\bevite[rsz]?|\bni|\bjamais de|\bplus de|\bnon,?|\bau lieu d[eu])\s+(?:\w+\s+){0,2}$")
+_POLICE_RE = re.compile(r"\b(?:police|typo(?:graphie)?|font)\s+(?:de caracteres?\s+)?(?:en\s+|:\s*|=\s*)?(?P<p>arial|calibri|cambria|garamond|georgia|helvetica|verdana|trebuchet(?: ms)?|times(?: new roman)?|tahoma|century gothic|segoe ui|aptos|candara|corbel|constantia|palatino(?: linotype)?|book antiqua|rockwell|futura|gill sans(?: mt)?|didot|optima)\b")
+#: « Reprends ma charte » : la demande précédente ne vaut plus.
+_RETOUR_CHARTE_RE = re.compile(r"\b(?:ma|notre|la)\s+charte\b(?![^.\n]{0,60}#)|\bmes couleurs habituelles\b|\bstyle habituel\b|\bstyle par defaut\b")
+#: Mots qui montrent que la personne parle d'aspect : sans eux, le style que
+#: propose le modèle n'est pas celui de la personne.
+_PARLE_DE_STYLE_RE = re.compile(
+    r"\b(?:couleurs?|styles?|fonds?|themes?|charte|ambiance|tons?|design|look|police|typo|accents?|palette|sobre|"
+    r"elegante?|chic|chaleureu(?:x|se)|esprit|graphi(?:que|sme))\b"
+)
+_AMBIANCE_RE = re.compile(
+    rf"\b(?:styles?|themes?|ambiance|esprit|look|design|rendu|mise en page)\b{_ENTRE}(?P<a>clair|lumineu(?:x|se)|epuree?|"
+    r"minimaliste|sobre|professionnel(?:le)?|classique|institutionnel(?:le)?|corporate|sombre|nuit|chaleureu(?:x|se)|"
+    r"chaud|artisanal|terroir|provencale?|rustique|nature|naturel(?:le)?|vegetale?|ecologique|elegante?|chic|"
+    r"raffinee?|luxe|premium)\b"
+    rf"|\b(?:{_DOCUMENTS})\s+(?:tres\s+|plutot\s+|bien\s+|assez\s+)?(?P<b>sombre|sobre|epuree?|elegante?|chic|"
+    r"chaleureu(?:x|se)|minimaliste)\b"
+)
+#: Thèmes nommés par une ambiance : (fond, accent, second accent).
+THEMES: dict[str, tuple[str, str, str]] = {
+    "clair": ("FFFFFF", "1F4E79", "D9822B"),
+    "nuit": ("0B1226", "22D3EE", "E11D8D"),
+    "chaleureux": ("FCF7F0", "B8532F", "7D8F69"),
+    "nature": ("FFFFFF", "2F6B4F", "C0882D"),
+    "elegant": ("FBF9F5", "7A5C2E", "2F343B"),
+}
+_AMBIANCES = (
+    (r"clair|lumineu", "clair"), (r"sombre|nuit", "nuit"),
+    (r"chaleureu|chaud|artisanal|terroir|provencal|rustique", "chaleureux"),
+    (r"natur|vegetal|ecologique", "nature"), (r"elegant|chic|raffine|luxe|premium", "elegant"),
+)
+#: « Sobre », « professionnel » : la charte enregistrée y répond déjà.
+_THEME_DISCRET = "clair"
+
+POLICE_PAR_DEFAUT = "Calibri"
+
+
+# --- Calculs de couleur --------------------------------------------------------
+
+
+def _rvb(couleur: str) -> tuple[float, float, float]:
+    c = couleur.lstrip("#")
+    return int(c[0:2], 16) / 255, int(c[2:4], 16) / 255, int(c[4:6], 16) / 255
+
+
+def _hexa(r: float, v: float, b: float) -> str:
+    return "".join(f"{round(max(0.0, min(1.0, x)) * 255):02X}" for x in (r, v, b))
+
+
+def melange(a: str, b: str, part: float) -> str:
+    """`part` de b dans a (0 : a seul, 1 : b seul)."""
+    (r1, v1, b1), (r2, v2, b2) = _rvb(a), _rvb(b)
+    return _hexa(r1 + (r2 - r1) * part, v1 + (v2 - v1) * part, b1 + (b2 - b1) * part)
+
+
+def luminance(couleur: str) -> float:
+    def lineaire(x: float) -> float:
+        return x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4
+
+    r, v, b = (lineaire(x) for x in _rvb(couleur))
+    return 0.2126 * r + 0.7152 * v + 0.0722 * b
+
+
+def contraste(a: str, b: str) -> float:
+    haut, bas = sorted((luminance(a), luminance(b)), reverse=True)
+    return (haut + 0.05) / (bas + 0.05)
+
+
+def est_sombre(fond: str) -> bool:
+    """Le blanc s'y lit mieux que le noir."""
+    return contraste(fond, "FFFFFF") >= contraste(fond, "111111")
+
+
+def lisible_sur(couleur: str, fond: str, minimum: float = 4.5) -> str:
+    """La même teinte, foncée ou éclaircie jusqu'à se lire sur ce fond."""
+    vers = "FFFFFF" if est_sombre(fond) else "000000"
+    for pas in range(0, 21):
+        essai = melange(couleur, vers, pas / 20)
+        if contraste(essai, fond) >= minimum:
+            return essai
+    return vers
+
+
+def _nuance(couleur: str, delta: float) -> str:
+    teinte, clarte, saturation = colorsys.rgb_to_hls(*_rvb(couleur))
+    clarte = clarte * (1 + delta) if delta < 0 else clarte + (1 - clarte) * delta
+    return _hexa(*colorsys.hls_to_rgb(teinte, clarte, saturation))
+
+
+def _couleur_lue(texte: str) -> str | None:
+    """« vert fonce » ou « #b8532f » (texte déjà mis à plat) -> hexadécimal."""
+    texte = re.sub(r"[\s-]+", " ", texte.strip())
+    if texte.startswith("#"):
+        return texte[1:7].upper()
+    mots = texte.split(" ")
+    delta = 0.0
+    if len(mots) > 1 and texte not in COULEURS:
+        derniere = mots[-1].rstrip("s")
+        if derniere in _NUANCES or mots[-1] in _NUANCES:
+            delta = _NUANCES.get(derniere, _NUANCES.get(mots[-1], 0.0))
+            mots = mots[:-1]
+        elif derniere in ("vif", "vive", "uni", "mat"):
+            mots = mots[:-1]
+    nom = " ".join(mots)
+    for candidat in (nom, re.sub(r"(?:es|s|e)$", "", nom), re.sub(r"s$", "", nom)):
+        if candidat in COULEURS:
+            return _nuance(COULEURS[candidat], delta) if delta else COULEURS[candidat]
+    if nom == "blanche":
+        return COULEURS["blanc"]
+    return None
+
+
+def _couleurs_lues(texte: str) -> list[str]:
+    lues = [_couleur_lue(m.group(0)) for m in _UNE_COULEUR_RE.finditer(texte)]
+    return list(dict.fromkeys(c for c in lues if c))
+
+
+# --- Lecture de la demande ------------------------------------------------------
+
+
+def _trouver(motif: re.Pattern[str], texte: str) -> str | None:
+    """Premier passage du motif qui n'est pas nié (« pas de fond noir »)."""
+    for trouve in motif.finditer(texte):
+        if _NEGATION_RE.search(texte[: trouve.start()]):
+            continue
+        return next((g for g in trouve.groups() if g), None)
+    return None
+
+
+def style_dans(message: str) -> dict[str, Any] | None:
+    """Le style que dit un message, ou None. Clés possibles : fond, accents
+    (liste), titres, police, theme, discret (thème qui cède à la charte)."""
+    if not message:
+        return None
+    texte = _plat(message)
+    lu: dict[str, Any] = {}
+    if fond := _trouver(_FOND_RE, texte):
+        lu["fond"] = _couleur_lue(fond)
+    elif clarte := _trouver(_FOND_CLAIR_RE, texte):
+        lu["theme"] = "clair" if clarte.startswith("clair") else "nuit"
+    if accent := _trouver(_ACCENT_RE, texte):
+        lu["accents"] = _couleurs_lues(accent)
+    if titres := _trouver(_TITRES_RE, texte):
+        lu["titres"] = _couleur_lue(titres)
+    if "accents" not in lu:
+        generales = _trouver(_COULEURS_DE_RE, texte) or _trouver(_STYLE_RE, texte)
+        couleurs = [c for c in _couleurs_lues(generales or "") if c not in (lu.get("fond"), lu.get("titres"))]
+        if couleurs:
+            lu["accents"] = couleurs
+    if police := _trouver(_POLICE_RE, texte):
+        lu["police"] = {"trebuchet": "Trebuchet MS", "times": "Times New Roman", "segoe ui": "Segoe UI",
+                        "gill sans": "Gill Sans MT", "palatino": "Palatino Linotype",
+                        "trebuchet ms": "Trebuchet MS", "gill sans mt": "Gill Sans MT"}.get(police, police.title())
+    if not any(cle in lu for cle in ("fond", "accents", "theme")) and (ambiance := _trouver(_AMBIANCE_RE, texte)):
+        theme = next((nom for motif, nom in _AMBIANCES if re.match(motif, ambiance)), None)
+        lu["theme"] = theme or _THEME_DISCRET
+        lu["discret"] = theme is None
+    lu = {cle: valeur for cle, valeur in lu.items() if valeur}
+    return lu or None
+
+
+def style_demande(messages: Iterable[str], proposition_du_modele: str | None = None) -> dict[str, Any] | None:
+    """Le style demandé dans la conversation, le message le plus récent d'abord.
+
+    `proposition_du_modele` (argument `style` de l'outil) ne sert que si la
+    personne a parlé d'aspect sans que ses mots soient compris : le modèle
+    traduit, il ne choisit pas à sa place.
+    """
+    parle_de_style = False
+    for message in messages:
+        if lu := style_dans(message):
+            return lu
+        plat = _plat(message or "")
+        if _RETOUR_CHARTE_RE.search(plat):
+            return None
+        parle_de_style = parle_de_style or bool(_PARLE_DE_STYLE_RE.search(plat))
+    if parle_de_style and proposition_du_modele:
+        return style_dans(proposition_du_modele) or style_dans(f"style : {proposition_du_modele}")
+    return None
+
+
+# --- Palettes --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Palette:
+    """Les couleurs et polices d'un document. Hexadécimal sans « # »."""
+
+    origine: str  # « demande », « charte » ou « defaut »
+    fond: str
+    surface: str
+    texte: str
+    doux: str
+    filet: str
+    accent: str
+    #: L'accent quand il porte du texte : assez contrasté pour se lire.
+    accent_texte: str
+    accent2: str
+    titre: str
+    police_titre: str = POLICE_PAR_DEFAUT
+    police_corps: str = POLICE_PAR_DEFAUT
+
+    @property
+    def sombre(self) -> bool:
+        return est_sombre(self.fond)
+
+    def suite(self, nombre: int) -> list[str]:
+        """Couleurs d'un graphique : l'accent, le second, puis des dégradés."""
+        base = [
+            self.accent, self.accent2, melange(self.accent, self.fond, 0.45), melange(self.accent2, self.fond, 0.45),
+            self.doux, melange(self.accent, self.texte, 0.45), melange(self.doux, self.fond, 0.5),
+        ]
+        return [base[i % len(base)] for i in range(nombre)]
+
+
+def _palette(
+    origine: str, fond: str, accent: str, accent2: str | None = None, *, titre: str | None = None,
+    texte: str | None = None, police_titre: str = POLICE_PAR_DEFAUT, police_corps: str = POLICE_PAR_DEFAUT,
+) -> Palette:
+    sombre = est_sombre(fond)
+    encre = texte or ("F3F5F9" if sombre else melange("20242A", accent, 0.08))
+    if contraste(encre, fond) < 7:
+        encre = "FFFFFF" if sombre else "111111"
+    if contraste(accent, fond) < 1.25:
+        # « Fond blanc, accent blanc » n'aurait aucun accent visible.
+        accent = encre
+    accent2 = accent2 or (melange(accent, encre, 0.55) if not sombre else melange(accent, "FFFFFF", 0.5))
+    return Palette(
+        origine=origine, fond=fond,
+        surface=melange(fond, "FFFFFF", 0.08) if sombre else melange(fond, accent, 0.07),
+        texte=encre, doux=lisible_sur(melange(encre, fond, 0.4), fond), filet=melange(encre, fond, 0.8),
+        accent=accent, accent_texte=lisible_sur(accent, fond), accent2=accent2,
+        titre=lisible_sur(titre, fond) if titre else encre, police_titre=police_titre, police_corps=police_corps,
+    )
+
+
+#: Sans demande ni charte : la palette de THÉRÈSE, celle d'avant la 0.93.
+PALETTE_PAR_DEFAUT = Palette(
+    origine="defaut", fond="0B1226", surface="141D3A", texte="E6EDF7", doux="A9B8D8", filet="2B3658",
+    accent="22D3EE", accent_texte="22D3EE", accent2="E11D8D", titre="E6EDF7",
+)
+
+
+def charte_enregistree() -> ExportProfile | None:
+    """La charte des Paramètres, seulement si elle a été enregistrée : les
+    valeurs d'usine ne sont pas un choix de la personne."""
+    try:
+        if not export_profile_path().exists():
+            return None
+        profil, avertissement = load_export_profile()
+    except OSError:
+        return None
+    return None if avertissement else profil
+
+
+def _hexa_du_profil(valeur: str) -> str:
+    return valeur.lstrip("#").upper()
+
+
+def _de_la_demande(demande: dict[str, Any], charte: ExportProfile | None) -> dict[str, Any]:
+    """Fond, accents et titres lus, complétés sans contredire la personne."""
+    accents = [str(c) for c in demande.get("accents") or []]
+    fond, titres, theme = demande.get("fond"), demande.get("titres"), demande.get("theme")
+    accent2 = accents[1] if len(accents) > 1 else None
+    if theme and not fond and not accents:
+        fond, accents, accent2 = THEMES[theme][0], [THEMES[theme][1]], THEMES[theme][2]
+    if not fond and theme:
+        fond = THEMES[theme][0]
+    if not fond and len(accents) > 1:
+        # « Bleu nuit et doré » : la plus sombre fait le fond quand l'autre s'y lit.
+        sombre, autre = sorted(accents[:2], key=luminance)
+        if luminance(sombre) < 0.035 and contraste(sombre, autre) >= 4.5:
+            fond, accents, accent2 = sombre, [autre], melange(autre, "FFFFFF", 0.45)
+    fond = fond or "FFFFFF"
+    accent = next((c for c in accents if contraste(c, fond) >= 1.25), None) or titres
+    if accent is None:
+        repli = _hexa_du_profil(charte.h2_color) if charte else ("22D3EE" if est_sombre(fond) else "1F4E79")
+        accent = repli if contraste(repli, fond) >= 2 else lisible_sur(repli, fond)
+    return {"fond": fond, "accent": accent, "accent2": accent2 if accent2 != accent else None, "titre": titres}
+
+
+def _polices(demande: dict[str, Any] | None, charte: ExportProfile | None) -> tuple[str, str]:
+    if demande and demande.get("police"):
+        return str(demande["police"]), str(demande["police"])
+    if charte:
+        return charte.heading_font, charte.body_font
+    return POLICE_PAR_DEFAUT, POLICE_PAR_DEFAUT
+
+
+def _porte_des_couleurs(demande: dict[str, Any] | None, charte: ExportProfile | None) -> bool:
+    if not demande or (charte and demande.get("discret")):
+        return False
+    return any(demande.get(cle) for cle in ("fond", "accents", "titres", "theme"))
+
+
+def palette_des_diapositives(demande: dict[str, Any] | None) -> Palette:
+    """La palette d'un PowerPoint : demande, puis charte, puis défaut."""
+    charte = charte_enregistree()
+    police_titre, police_corps = _polices(demande, charte)
+    if demande and _porte_des_couleurs(demande, charte):
+        return _palette("demande", **_de_la_demande(demande, charte),
+                        police_titre=police_titre, police_corps=police_corps)
+    if charte:
+        return _palette(
+            "charte", "FFFFFF", _hexa_du_profil(charte.h2_color), _hexa_du_profil(charte.heading_color),
+            titre=_hexa_du_profil(charte.title_color), texte=_hexa_du_profil(charte.body_color),
+            police_titre=police_titre, police_corps=police_corps,
+        )
+    if police_titre != POLICE_PAR_DEFAUT:
+        return replace(PALETTE_PAR_DEFAUT, police_titre=police_titre, police_corps=police_corps)
+    return PALETTE_PAR_DEFAUT
+
+
+def palette_des_pages(demande: dict[str, Any] | None) -> Palette:
+    """La palette d'un Word ou d'un Excel : même ordre, toujours sur papier
+    blanc. Un fond demandé sombre donne la couleur des titres et des bandeaux."""
+    charte = charte_enregistree()
+    police_titre, police_corps = _polices(demande, charte)
+    if demande and _porte_des_couleurs(demande, charte):
+        lu = _de_la_demande(demande, charte)
+        accents = [lu["accent"], *([lu["accent2"]] if lu["accent2"] else [])]
+        if est_sombre(lu["fond"]):
+            accents = [lu["fond"], lu["accent"]]
+        if lu["titre"]:
+            accents = [lu["titre"], *[c for c in accents if c != lu["titre"]]]
+        return _palette("demande", "FFFFFF", accents[0], accents[1] if len(accents) > 1 else None,
+                        titre=accents[0], police_titre=police_titre, police_corps=police_corps)
+    if charte:
+        return _palette(
+            "charte", "FFFFFF", _hexa_du_profil(charte.heading_color), _hexa_du_profil(charte.h2_color),
+            titre=_hexa_du_profil(charte.title_color), texte=_hexa_du_profil(charte.body_color),
+            police_titre=police_titre, police_corps=police_corps,
+        )
+    return _palette("defaut", "FFFFFF", "0F1E6D", "1733A6", titre="0F1E6D", texte="1A1A2E",
+                    police_titre=police_titre, police_corps=police_corps)
