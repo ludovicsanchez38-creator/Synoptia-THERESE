@@ -460,6 +460,20 @@ export const PORTEE_DE_L_ACCORD_DE_TACHE = 'Toute la tâche : THÉRÈSE enchaîn
   + 'ou télécharge les données qu’elle trouve et crée le fichier demandé sans autre carte, 25 étapes au plus. '
   + 'Un mail, un rendez-vous ou un envoi par un connecteur te sera toujours demandé.';
 
+/** 0.93 : la mise en page écrite par le modèle dure une à deux minutes. */
+export const ATTENTE_DE_LA_MISE_EN_PAGE = 'Mise en page en cours. Elle peut demander une à deux minutes.';
+const DELAI_AVANT_DE_LE_DIRE = 6000;
+
+/** Rien pour un fichier prêt tout de suite ; au-delà, l'attente est dite. */
+function AttenteDuDocument() {
+  const [longue, setLongue] = useState(false);
+  useEffect(() => {
+    const minuterie = setTimeout(() => setLongue(true), DELAI_AVANT_DE_LE_DIRE);
+    return () => clearTimeout(minuterie);
+  }, []);
+  return longue ? <p role="status" className="mt-2 text-xs text-text">{ATTENTE_DE_LA_MISE_EN_PAGE}</p> : null;
+}
+
 /** 0.92 (réglage 3 de Ludo) : ce que dit la carte « 25 étapes de plus ». */
 export const PORTEE_DE_LA_POURSUITE = 'THÉRÈSE reprend la même tâche, avec le même accord, pour 25 étapes '
   + 'de plus au plus. Un mail, un rendez-vous ou un envoi par un connecteur te sera toujours demandé.';
@@ -790,6 +804,7 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
       {/* Le compte et l'arrêt ne s'affichent que si le moteur dit qu'une tâche tourne
           (accord donné ici, ou tâche reprise après un oui en cours de route). */}
       {busy === 'approve' && <ProgresDeLaTache conversationId={confirmation.conversationId} />}
+      {busy === 'approve' && isDocument && <AttenteDuDocument />}
     </div>
   );
 }

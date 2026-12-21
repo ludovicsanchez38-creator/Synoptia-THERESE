@@ -3,7 +3,7 @@ THÉRÈSE v2 - Quels modèles écrivent le code d'un document, et pour quel form
 
 0.93 : cette table est le seul endroit qui le dit. Elle vient d'une mesure,
 pas du nom du modèle (« large » ouvrait la voie code, « Flash » la fermait).
-Banc `documents` du 22/12/2026 : douze demandes, quatre par format, code
+Banc `documents` du 21/12/2026 : douze demandes, quatre par format, code
 exécuté dans un bac à sable sans réseau, fichier contrôlé (chiffres, texte,
 compte, graphiques, débordements) puis regardé à côté de celui du gabarit.
 Un modèle est admis sur un format quand au moins trois documents sur quatre

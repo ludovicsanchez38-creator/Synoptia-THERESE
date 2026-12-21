@@ -885,7 +885,7 @@ def _couverture_ecrite(blocs: list[str], slides: list[dict[str, Any]]) -> tuple[
     """Le premier bloc est la couverture quand il n'a qu'un titre et une à
     trois lignes courtes, sans puce, avant d'autres blocs. Sous un titre
     différent de celui du fichier, il sortait en diapositive 2, juste après
-    une couverture vide (Kimi et Qwen, banc du 22/12)."""
+    une couverture vide (Kimi et Qwen, banc du 21/12)."""
     if len(blocs) < 3 or len(blocs) != len(slides):
         return None
     lignes = [ligne.strip() for ligne in blocs[0].split("\n") if ligne.strip()]
