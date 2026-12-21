@@ -13,6 +13,7 @@ from typing import Any
 
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.code_executor import CodeGenSkill, LivrableInexploitable
+from app.services.skills.marques_document import est_un_saut_de_page
 from app.services.skills.pptx_composition import (
     MAX_LIGNES_DE_TABLEAU,
     ChiffreEnTitre,
@@ -791,7 +792,10 @@ def _sans_consignes_graphiques(contenu: str) -> str:
     if preambule and (_CONSIGNE_GRAPHIQUE_RE.match(preambule[0].strip())
                       or len(set(_MOT_D_ASPECT_RE.findall(" ".join(preambule).lower()))) >= 3):
         lignes = lignes[premier_titre:]
-    return "\n".join(ligne for ligne in lignes if not _NOTE_VISUELLE_RE.match(ligne) and not _ligne_d_aspect(ligne))
+    return "\n".join(
+        "\n---\n" if est_un_saut_de_page(ligne) else ligne
+        for ligne in lignes if not _NOTE_VISUELLE_RE.match(ligne) and not _ligne_d_aspect(ligne)
+    )
 
 
 def _blocs(contenu: str) -> list[str]:

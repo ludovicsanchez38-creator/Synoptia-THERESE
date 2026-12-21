@@ -14,6 +14,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import (
     Flowable,
     HRFlowable,
+    PageBreak,
     Paragraph,
     Preformatted,
     SimpleDocTemplate,
@@ -24,6 +25,7 @@ from reportlab.platypus import (
 
 from .base import BaseSkill, FileFormat, SkillParams, SkillResult
 from .markdown_table import cellules_markdown
+from .marques_document import est_un_saut_de_page, positions_des_sauts
 
 
 def _texte(texte: str) -> str:
@@ -145,6 +147,7 @@ class PdfSkill(BaseSkill):
         )
         elements: list[Flowable] = [Paragraph(_texte(params.title), styles["title"])]
         lignes = unicodedata.normalize("NFC", params.content).strip().splitlines()
+        sauts = positions_des_sauts(lignes)
         paragraphe: list[str] = []
 
         def terminer_paragraphe() -> None:
@@ -159,6 +162,10 @@ class PdfSkill(BaseSkill):
             puce = re.match(r"^(?:([-*+])|([0-9]+)[.)])\s+(.+)$", ligne)
             if not ligne:
                 terminer_paragraphe()
+            elif est_un_saut_de_page(ligne):
+                terminer_paragraphe()
+                if i in sauts:
+                    elements.append(PageBreak())
             elif ligne.startswith("```"):
                 terminer_paragraphe()
                 i += 1

@@ -267,7 +267,7 @@ GENERATE_DOCUMENT_TOOL = {
             "paragraphes, listes, tableaux simples), sans code Python. Excel : tableau Markdown "
             "avec | entre colonnes et | --- | --- | après l’en-tête (ligne 1). Ni CSV ni tabulations. "
             "Donne toute valeur calculée en formule anglaise (=D2+E2, =SUM(D2:D7), =EDATE(C2,1), "
-            "=TODAY()-C2). Dates en jj/mm/aaaa. Word : aucun saut de page."
+            "=TODAY()-C2). Dates en jj/mm/aaaa. Word : aucun saut de page sans [saut de page]."
         ),
         "parameters": {
             "type": "object",
@@ -284,11 +284,10 @@ GENERATE_DOCUMENT_TOOL = {
                         "Contenu complet. Pour xlsx : tableau Markdown avec | entre les colonnes "
                         "et = au début de chaque formule. Graphique : une ligne sous le tableau, "
                         "« Graphique : courbe ; X = Date ; Y = Cours » (courbe, barres ou secteurs). "
-                        # 0.92 (décision du 17/12) : le générateur Word ne pose
-                        # aucun saut de page ; la marque reconnue est prévue pour la 0.93.
-                        "Pour docx : le document Word ne pose aucun saut de page. Ne promets pas une partie "
-                        "« sur une page à part » : sépare-la par un titre. N'écris ni balise HTML ni marque "
-                        "de saut de page, elle apparaîtrait telle quelle."
+                        # 0.93 (décision du 17/12) : la marque reconnue par le
+                        # Word et le PDF.
+                        "Pour docx et pdf : une partie sur une page à part commence par la ligne [saut de page], seule. "
+                        "Sans elle, aucun saut de page. N'écris aucune balise HTML."
                     ),
                 },
             },

@@ -15,14 +15,19 @@ import re
 from pathlib import Path
 
 from app.services.export_profile import ExportProfile
+from app.services.style_document import Palette, contraste, melange
 from docx import Document
 from docx.document import Document as DocumentObject
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.table import WD_ALIGN_VERTICAL
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, RGBColor
+from docx.shared import Cm, Emu, Pt, RGBColor
+from docx.table import _Cell
 from docx.text.paragraph import Paragraph
 
 from .markdown_table import cellules_markdown
+from .marques_document import est_un_saut_de_page, positions_des_sauts
 
 # Segments inline **gras**, *italique*, `code` - tout le reste (y compris les
 # * ou ` non appariés) est ajouté tel quel, jamais jeté.
@@ -104,6 +109,7 @@ def ajouter_markdown(
     profile: ExportProfile | None = None,
     *,
     titre_deja_pose: bool = False,
+    palette: Palette | None = None,
 ) -> None:
     """Rend des blocs Markdown dans un document déjà ouvert (0.91).
 
@@ -115,12 +121,15 @@ def ajouter_markdown(
 
     `titre_deja_pose` : l'appelant a déjà écrit le titre du document, un
     premier `# ` devient alors un titre de niveau 1 et non un second héros.
+    `palette` (0.93) : les couleurs du document ; ses tableaux et encadrés
+    sont alors composés. Sans elle, rien ne change (exports de l'Atelier).
     """
     _render_blocks(
         doc,
         nettoyer_controles_xml(markdown),
         profile or ExportProfile(),
         first_h1_done=titre_deja_pose,
+        palette=palette,
     )
 
 
@@ -143,6 +152,7 @@ def _render_blocks(
     profile: ExportProfile,
     *,
     first_h1_done: bool = False,
+    palette: Palette | None = None,
 ) -> None:
     """Machine à états ligne par ligne - aucune branche ne jette de contenu."""
     in_code = False
@@ -150,6 +160,7 @@ def _render_blocks(
     id_liste = None
 
     lignes = markdown.split("\n")
+    sauts = positions_des_sauts(lignes)
     fin_tableau = 0
     for position, raw in enumerate(lignes):
         if position < fin_tableau:
@@ -164,9 +175,15 @@ def _render_blocks(
             continue
 
         if not line.startswith("|"):
-            _flush_table(doc, table_buffer)
+            _flush_table(doc, table_buffer, palette)
 
         if not line:
+            continue
+
+        if est_un_saut_de_page(line):
+            # 0.93 : la marque annoncée au modèle ; elle ne s'imprime jamais.
+            if position in sauts:
+                _saut_de_page(doc)
             continue
 
         element_numerote = _LISTE_NUMEROTEE.match(line)
@@ -184,11 +201,11 @@ def _render_blocks(
             and _ligne_de_tableau(line)
             and _separe_entete(line, lignes[position + 1])
         ):
-            _flush_table(doc, table_buffer)
+            _flush_table(doc, table_buffer, palette)
             fin_tableau = position + 2
             while fin_tableau < len(lignes) and _ligne_de_tableau(lignes[fin_tableau].strip()):
                 fin_tableau += 1
-            _flush_table(doc, [ligne.strip() for ligne in lignes[position:fin_tableau]])
+            _flush_table(doc, [ligne.strip() for ligne in lignes[position:fin_tableau]], palette)
         elif line.startswith("|"):
             table_buffer.append(line)
         elif line.startswith("#### "):
@@ -213,6 +230,8 @@ def _render_blocks(
             _add_formatted_text(para, line[2:])
             for run in para.runs:
                 run.italic = True
+            if palette is not None:
+                _encadre(para, palette)
         elif line.startswith("- ") or line.startswith("* "):
             para = doc.add_paragraph(style="List Bullet")
             _add_formatted_text(para, line[2:])
@@ -228,7 +247,44 @@ def _render_blocks(
             para = doc.add_paragraph()
             _add_formatted_text(para, line)
 
-    _flush_table(doc, table_buffer)
+    _flush_table(doc, table_buffer, palette)
+
+
+def _saut_de_page(doc: DocumentObject) -> None:
+    para = doc.add_paragraph()
+    para.paragraph_format.space_before = para.paragraph_format.space_after = Pt(0)
+    para.paragraph_format.line_spacing = Pt(1)
+    para.add_run().add_break(WD_BREAK.PAGE)
+
+
+def _ombrage(proprietes: object, teinte: str) -> None:
+    fond = OxmlElement("w:shd")
+    fond.set(qn("w:val"), "clear")
+    fond.set(qn("w:color"), "auto")
+    fond.set(qn("w:fill"), teinte)
+    proprietes.append(fond)  # type: ignore[attr-defined]
+
+
+def _encadre(para: Paragraph, palette: Palette) -> None:
+    """Une citation ou un « à retenir » : trait d'accent à gauche, fond léger."""
+    para.paragraph_format.left_indent = Cm(0.4)
+    proprietes = para._p.get_or_add_pPr()
+    bords = OxmlElement("w:pBdr")
+    gauche = OxmlElement("w:left")
+    for cle, valeur in (("val", "single"), ("sz", "18"), ("space", "8"), ("color", palette.accent)):
+        gauche.set(qn(f"w:{cle}"), valeur)
+    bords.append(gauche)
+    avant = proprietes.find(qn("w:spacing"))
+    if avant is None:
+        avant = proprietes.find(qn("w:ind"))
+    if avant is not None:
+        avant.addprevious(bords)
+        fond = OxmlElement("w:shd")
+        for cle, valeur in (("val", "clear"), ("color", "auto"), ("fill", palette.surface)):
+            fond.set(qn(f"w:{cle}"), valeur)
+        avant.addprevious(fond)
+    else:
+        proprietes.append(bords)
 
 
 def _ligne_de_tableau(ligne: str) -> bool:
@@ -255,7 +311,104 @@ def _nouvelle_liste_numerotee(doc: DocumentObject, debut: int) -> int:
     return int(liste.numId)
 
 
-def _flush_table(doc: DocumentObject, buffer: list[str]) -> None:
+_VALEUR_CHIFFREE = re.compile(r"^\s*(?:\*\*)?[+\-−–]?\s?\d[\d\s\u00a0\u202f.,]*\s*(?:€(?:\s*/\s*\w+\.?)?|%|[a-zA-Zµ²³°/]{0,8}\.?)?(?:\*\*)?\s*$")
+_LIGNE_DE_TOTAL = re.compile(r"^\s*(?:\*\*)?(?:(?:montant|prix)\s+)?(?:total|net à payer|reste à payer|solde à payer|à payer)\b", re.IGNORECASE)
+
+
+def _bords_de_cellule(cellule: _Cell, teinte: str) -> None:
+    bords = OxmlElement("w:tcBorders")
+    for cote in ("top", "left", "bottom", "right"):
+        bord = OxmlElement(f"w:{cote}")
+        bord.set(qn("w:val"), "single" if cote in ("top", "bottom") else "nil")
+        if cote in ("top", "bottom"):
+            bord.set(qn("w:sz"), "4")
+            bord.set(qn("w:color"), teinte)
+        bords.append(bord)
+    cellule._tc.get_or_add_tcPr().append(bords)
+
+
+def _largeurs_de_colonnes(lignes: list[list[str]], utile: int, taille: float) -> list[int]:
+    """Chaque colonne loge d'abord ce qui ne se coupe pas (un mot, un montant
+    entier), puis le reste se partage selon la longueur des textes."""
+    signe = taille * 0.56 * 12700
+    minimums, envies = [], []
+    for j in range(len(lignes[0])):
+        insecables = [len(c) if _VALEUR_CHIFFREE.match(c) else max((len(m) for m in c.split()), default=0)
+                      for c in (ligne[j] for ligne in lignes)]
+        minimums.append(int(min(max([*insecables, 3]), 26) * signe + Cm(0.5)))
+        envies.append(int(min(max([len(ligne[j]) for ligne in lignes] + [3]), 60) * signe + Cm(0.5)))
+    if sum(minimums) >= utile:
+        return [utile * m // sum(minimums) for m in minimums]
+    manques = [max(0, e - m) for e, m in zip(envies, minimums, strict=True)]
+    reste = utile - sum(minimums)
+    if sum(manques) <= reste:
+        # Tout tient sur une ligne : le surplus va à la colonne la plus longue.
+        largeurs = list(envies)
+        largeurs[envies.index(max(envies))] += utile - sum(envies)
+        return largeurs
+    return [m + reste * manque // sum(manques) for m, manque in zip(minimums, manques, strict=True)]
+
+
+def _tableau_compose(doc: DocumentObject, lignes: list[list[str]], avec_entete: bool, palette: Palette) -> None:
+    """0.93 : un tableau qu'on peut envoyer. Colonnes à la largeur de leur
+    texte, chiffres à droite, en-tête à la couleur du document et répété à
+    chaque page, totaux relevés, aucune ligne coupée entre deux pages."""
+    ncols = max(len(c) for c in lignes)
+    lignes = [c + [""] * (ncols - len(c)) for c in lignes]
+    corps = lignes[1:] if avec_entete else lignes
+    section = doc.sections[-1]
+    utile = int(section.page_width or 0) - int(section.left_margin or 0) - int(section.right_margin or 0)
+    propres = [[re.sub(r"\*\*|__|`", "", c) for c in ligne] for ligne in lignes]
+    largeurs = _largeurs_de_colonnes(propres, utile, float(doc.styles["Normal"].font.size.pt if doc.styles["Normal"].font.size else 11))
+    droite = [
+        any(ligne[j].strip() for ligne in corps)
+        and all(_VALEUR_CHIFFREE.match(ligne[j]) for ligne in corps if ligne[j].strip() not in ("", "-", "–", "—"))
+        for j in range(ncols)
+    ]
+    entete_clair = contraste("FFFFFF", palette.accent) >= 4.5
+    fond_entete = palette.accent if entete_clair or contraste("111111", palette.accent) >= 7 else palette.accent_texte
+    encre_entete = "FFFFFF" if contraste("FFFFFF", fond_entete) >= 4.5 else "111111"
+
+    table = doc.add_table(rows=0, cols=ncols)
+    table.style = "Table Grid"
+    table.autofit = False
+    for j, largeur in enumerate(largeurs):
+        table.columns[j].width = Emu(largeur)
+    for i, cellules in enumerate(lignes):
+        rangee = table.add_row()
+        proprietes = rangee._tr.get_or_add_trPr()
+        proprietes.append(OxmlElement("w:cantSplit"))
+        entete = avec_entete and i == 0
+        total = not entete and any(_LIGNE_DE_TOTAL.match(c) for c in cellules)
+        if entete:
+            proprietes.append(OxmlElement("w:tblHeader"))
+        for j, texte in enumerate(cellules):
+            cellule = rangee.cells[j]
+            cellule.width = Emu(largeurs[j])
+            # L'ordre du schéma Word : bordures, fond, alignement vertical.
+            _bords_de_cellule(cellule, palette.filet)
+            if entete or total:
+                _ombrage(cellule._tc.get_or_add_tcPr(), fond_entete if entete else melange(palette.surface, palette.accent, 0.06))
+            cellule.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            paragraphe = cellule.paragraphs[0]
+            paragraphe.paragraph_format.space_before = paragraphe.paragraph_format.space_after = Pt(3)
+            paragraphe.paragraph_format.line_spacing = 1.0
+            # Les lignes d'un même tableau court restent ensemble.
+            paragraphe.paragraph_format.keep_with_next = len(lignes) <= 14 and i < len(lignes) - 1
+            _add_formatted_text(paragraphe, texte)
+            if droite[j]:
+                paragraphe.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            for run in paragraphe.runs:
+                if entete or total:
+                    run.bold = True
+                if entete:
+                    run.font.color.rgb = _color(encre_entete)
+    suite = doc.add_paragraph()
+    suite.paragraph_format.space_after = Pt(4)
+    suite.paragraph_format.line_spacing = Pt(6)
+
+
+def _flush_table(doc: DocumentObject, buffer: list[str], palette: Palette | None = None) -> None:
     """Rend un groupe de lignes Markdown en vrai tableau Word.
 
     Avec une ligne de séparation en 2e position, la 1re ligne est l'en-tête
@@ -279,6 +432,10 @@ def _flush_table(doc: DocumentObject, buffer: list[str]) -> None:
         for cellules in lignes:
             para = doc.add_paragraph()
             _add_formatted_text(para, "\t".join(cellules))
+        return
+
+    if palette is not None:
+        _tableau_compose(doc, lignes, avec_entete, palette)
         return
 
     # Largeur = ligne la plus large (revue 10/07 : borner au nombre de

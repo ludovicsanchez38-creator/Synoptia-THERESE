@@ -18,10 +18,13 @@ from app.services.skills.code_executor import (
     CodeGenSkill,
     retirer_code_python,
 )
+from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
+from app.services.style_document import Palette, charte_enregistree, palette_des_pages
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.shared import Pt, RGBColor
+from docx.oxml.ns import qn
+from docx.shared import Cm, Mm, Pt, RGBColor
 
 logger = logging.getLogger(__name__)
 
@@ -203,28 +206,28 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         Returns:
             Résultat avec chemin vers le fichier généré
         """
-        # Créer le document
+        # Créer le document, au format A4 et aux couleurs demandées
+        palette = palette_des_pages(params.metadata.get("_style_demande"))
         doc = Document()
-
-        # Appliquer les styles Synoptia
-        self._setup_styles(doc)
+        self._setup_styles(doc, palette)
 
         # 0.91 : un Markdown qui commence par « # Titre » porte son propre
         # titre. Le poser en plus du titre demandé l'affichait deux fois
         # (Title puis Heading 1, proposition de Karim du 06/12).
         contenu = retirer_code_python(params.content)
-        titre_du_contenu = self._titre_en_tete(contenu)
-        if titre_du_contenu is None:
-            title_para = doc.add_heading(params.title, level=0)
-            self._style_title(title_para)
-
-        # Parser et ajouter le contenu
-        self._add_content(
-            doc, contenu, titre_deja_pose=titre_du_contenu is None
-        )
+        if est_une_lettre(contenu):
+            rendre_la_lettre(doc, contenu)
+        else:
+            titre_du_contenu = self._titre_en_tete(contenu)
+            if titre_du_contenu is None:
+                doc.add_heading(params.title, level=0)
+            self._add_content(
+                doc, contenu, titre_deja_pose=titre_du_contenu is None, palette=palette
+            )
+            self._resserrer(doc)
 
         # Ajouter le footer Synoptia
-        self._add_footer(doc)
+        self._add_footer(doc, palette)
 
         # Sauvegarder
         doc.save(str(output_path))
@@ -243,55 +246,75 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             format=self.output_format,
         )
 
-    def _setup_styles(self, doc: Document) -> None:
-        """Configure les styles du document."""
+    def _setup_styles(self, doc: Any, palette: Palette) -> None:
+        """Page A4, polices et couleurs du document, dans les styles : ce que
+        la personne ajoute ensuite dans Word suit la même mise en forme."""
+        charte = charte_enregistree()
+        for section in doc.sections:
+            section.page_width, section.page_height = Mm(210), Mm(297)
+            marges = charte.margins_cm if charte else None
+            section.top_margin = Cm(marges.top if marges else 2.0)
+            section.bottom_margin = Cm(marges.bottom if marges else 1.8)
+            section.left_margin = Cm(marges.left if marges else 2.3)
+            section.right_margin = Cm(marges.right if marges else 2.3)
+
         styles = doc.styles
-
-        # Style Normal
         normal = styles["Normal"]
-        normal.font.name = "Calibri"
-        normal.font.size = Pt(11)
-        normal.font.color.rgb = SYNOPTIA_COLORS["body"]
-        normal.paragraph_format.space_after = Pt(10)
-        normal.paragraph_format.line_spacing = 1.15
+        normal.font.name = palette.police_corps
+        normal.font.size = Pt(charte.body_size_pt if charte else 11)
+        normal.font.color.rgb = RGBColor.from_string(palette.texte)
+        normal.paragraph_format.space_after = Pt(7)
+        normal.paragraph_format.line_spacing = 1.12
+        for nom in ("List Bullet", "List Number"):
+            if nom in styles:
+                styles[nom].paragraph_format.space_after = Pt(3)
 
-        # Style Heading 1
-        if "Heading 1" in styles:
-            h1 = styles["Heading 1"]
-            h1.font.name = "Outfit"
-            h1.font.size = Pt(24)
-            h1.font.bold = True
-            h1.font.color.rgb = SYNOPTIA_COLORS["heading"]
-            h1.paragraph_format.space_before = Pt(24)
-            h1.paragraph_format.space_after = Pt(12)
+        for nom, taille, teinte, avant, apres in (
+            ("Title", 26, palette.titre, 0, 10), ("Heading 1", 18, palette.titre, 18, 6),
+            ("Heading 2", 15, palette.accent_texte, 14, 5), ("Heading 3", 12.5, palette.titre, 10, 3),
+            ("Heading 4", 11, palette.accent_texte, 8, 2),
+        ):
+            if nom not in styles:
+                continue
+            style = styles[nom]
+            # Le thème du modèle python-docx impose sa police aux titres :
+            # la police nommée ne s'applique qu'une fois ces renvois retirés.
+            police = style.element.get_or_add_rPr().get_or_add_rFonts()
+            for attribut in list(police.attrib):
+                del police.attrib[attribut]
+            for attribut in ("ascii", "hAnsi", "cs", "eastAsia"):
+                police.set(qn(f"w:{attribut}"), palette.police_titre)
+            style.font.size = Pt(taille)
+            style.font.bold = True
+            style.font.color.rgb = RGBColor.from_string(teinte)
+            style.paragraph_format.space_before = Pt(avant)
+            style.paragraph_format.space_after = Pt(apres)
+            style.paragraph_format.keep_with_next = True
+            if nom == "Title":
+                # Le filet bleu du modèle, à la couleur du document.
+                for bord in style.element.iter(qn("w:bottom")):
+                    bord.set(qn("w:color"), palette.accent)
+                    for attribut in ("themeColor", "themeTint", "themeShade"):
+                        bord.attrib.pop(qn(f"w:{attribut}"), None)
 
-        # Style Heading 2
-        if "Heading 2" in styles:
-            h2 = styles["Heading 2"]
-            h2.font.name = "Outfit"
-            h2.font.size = Pt(18)
-            h2.font.bold = True
-            h2.font.color.rgb = SYNOPTIA_COLORS["primary"]
-            h2.paragraph_format.space_before = Pt(18)
-            h2.paragraph_format.space_after = Pt(8)
+    @staticmethod
+    def _resserrer(doc: Any) -> None:
+        """« **Date :** … » puis « **Lieu :** … » : un seul bloc de repères,
+        pas un paragraphe espacé par ligne."""
+        def repere(paragraphe: Any) -> bool:
+            premier = paragraphe.runs[0] if paragraphe.runs else None
+            return bool(
+                premier is not None and premier.bold and paragraphe.style.name == "Normal"
+                and len(paragraphe.text) <= 160 and re.match(r"^[^:]{2,40}:", paragraphe.text)
+                and ":" in premier.text + (paragraphe.runs[1].text[:2] if len(paragraphe.runs) > 1 else ""))
 
-        # Style Heading 3
-        if "Heading 3" in styles:
-            h3 = styles["Heading 3"]
-            h3.font.name = "Outfit"
-            h3.font.size = Pt(14)
-            h3.font.bold = True
-            h3.font.color.rgb = SYNOPTIA_COLORS["heading"]
-            h3.paragraph_format.space_before = Pt(14)
-            h3.paragraph_format.space_after = Pt(6)
-
-    def _style_title(self, para) -> None:
-        """Applique le style au titre principal."""
-        for run in para.runs:
-            run.font.name = "Outfit"
-            run.font.size = Pt(28)
-            run.font.bold = True
-            run.font.color.rgb = SYNOPTIA_COLORS["heading"]
+        paragraphes = doc.paragraphs
+        for avant, apres in zip(paragraphes, paragraphes[1:], strict=False):
+            if repere(avant) and repere(apres) and avant._p.getnext() is apres._p:
+                avant.paragraph_format.space_after = Pt(1)
+        # Une ligne ne reste pas seule sur la dernière page.
+        for paragraphe in [p for p in paragraphes if p.text.strip()][-3:-1]:
+            paragraphe.paragraph_format.keep_with_next = True
 
     def controler_livrable(self, chemin: Path, *, du_code: bool) -> list[str]:
         """Relance 0.91 : le Word du code python-docx (macOS et Windows)
@@ -346,7 +369,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         return None
 
     def _add_content(
-        self, doc: Any, content: str, *, titre_deja_pose: bool = True
+        self, doc: Any, content: str, *, titre_deja_pose: bool = True, palette: Palette | None = None
     ) -> None:
         """
         Parse le contenu Markdown et l'ajoute au document.
@@ -368,8 +391,11 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # suit une fence jamais refermée (BUG-135 + revue 30/08 finding 2).
         # Toutes les lignes ``` restantes sont retirées avec lui.
         content = retirer_code_python(content)
+        profil = ExportProfile()
+        if palette is not None:
+            profil = ExportProfile(title_color=f"#{palette.titre}", heading_font=palette.police_titre[:64])
         ajouter_markdown(
-            doc, content, ExportProfile(), titre_deja_pose=titre_deja_pose
+            doc, content, profil, titre_deja_pose=titre_deja_pose, palette=palette
         )
 
     def _add_formatted_text(self, para, text: str) -> None:
@@ -398,8 +424,8 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             else:
                 para.add_run(part)
 
-    def _add_footer(self, doc: Document) -> None:
-        """Ajoute un footer Synoptia au document."""
+    def _add_footer(self, doc: Any, palette: Palette) -> None:
+        """La mention de l'IA en pied de page."""
         section = doc.sections[-1]
         footer = section.footer
         footer.is_linked_to_previous = False
@@ -409,5 +435,5 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
 
         run = para.add_run("Rédigé avec l’IA de THÉRÈSE")
         run.font.size = Pt(9)
-        run.font.color.rgb = SYNOPTIA_COLORS["muted"]
+        run.font.color.rgb = RGBColor.from_string(palette.doux)
         run.font.italic = True
