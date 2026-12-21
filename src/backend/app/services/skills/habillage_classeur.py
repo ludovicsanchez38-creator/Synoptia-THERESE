@@ -1,0 +1,220 @@
+"""Un classeur qu'on peut montrer et imprimer (0.93).
+
+Banc du 21/12 : les chiffres étaient justes et la feuille brute. Un devis de
+huit colonnes s'imprimait sur trois pages, 52,2191780821918 s'affichait en
+entier, le total ne se distinguait pas des lignes, rien ne disait quelles
+cases se modifient.
+
+L'habillage passe en dernier, sur le classeur calculé : il ne déplace aucune
+ligne et ne change ni valeur ni formule, seulement ce qui se voit.
+"""
+
+from __future__ import annotations
+
+import datetime
+import logging
+import math
+import re
+from collections import defaultdict
+from collections.abc import Iterable
+from typing import Any
+
+from app.services.skills.apercu_classeur import NOTE_DES_SAISIES, valeur_affichee
+from app.services.skills.formules_tableur import references_de, valeurs_des_formules
+from app.services.style_document import Palette, contraste, melange
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+logger = logging.getLogger(__name__)
+
+_FOND_DE_SAISIE = "FFF8E1"
+_ENCRE_DE_SAISIE = "1F4FBF"
+_TOTAL_RE = re.compile(
+    r"^\s*(?:(?:montant|prix)\s+)?(?:(?:sous-)?total|net à payer|reste à payer|résultat|bénéfice|marge nette|solde)\b", re.IGNORECASE)
+_TAUX_RE = re.compile(r"\b(?:taux|marge|part|pourcentage|proportion|occupation|remplissage)\b", re.IGNORECASE)
+_COLONNE_SANS_MILLIERS_RE = re.compile(r"\b(?:année|an|exercice|code|réf|référence|n°|numéro|siret|téléphone|cp|postal)\b", re.IGNORECASE)
+
+
+def _est_formule(valeur: Any) -> bool:
+    return isinstance(valeur, str) and valeur.startswith("=") and len(valeur) > 1
+
+
+def _cases_de_saisie(wb: Any) -> set[tuple[str, int, int]]:
+    """Les nombres écrits qu'une formule lit un par un : une quantité, un prix,
+    un taux. Ceux qu'une somme parcourt en bloc sont des données."""
+    lues: set[tuple[str, int, int]] = set()
+    for ws in wb.worksheets:
+        for rangee in ws.iter_rows():
+            for cellule in rangee:
+                if _est_formule(cellule.value):
+                    for feuille, c1, l1, c2, l2 in references_de(cellule.value, ws.title):
+                        if (c1, l1) == (c2, l2) and feuille in wb.sheetnames:
+                            lues.add((feuille, l1, c1))
+    return {
+        (feuille, ligne, colonne) for feuille, ligne, colonne in lues
+        if isinstance(valeur := wb[feuille].cell(row=ligne, column=colonne).value, (int, float, datetime.date))
+        and not isinstance(valeur, bool)
+    }
+
+
+def _format_lisible(cellule: Any, valeur: Any, entete: str, libelle: str) -> str | None:
+    """Un format pour un nombre qui n'en a pas : milliers séparés, deux
+    décimales au plus, un taux en pourcentage. Les années et les codes restent
+    tels quels."""
+    if cellule.number_format not in ("General", "0"):
+        return None
+    if valeur is None and _est_formule(cellule.value) and re.search(r"/|AVERAGE\(", cellule.value):
+        return "#,##0.00"  # un quotient que le moteur ne sait pas calculer d'avance
+    if not isinstance(valeur, (int, float)) or isinstance(valeur, bool):
+        return None
+    if (0 < abs(valeur) < 1 and "%" not in entete + libelle and _TAUX_RE.search(f"{entete} | {libelle}")):
+        return "0%" if abs(valeur * 100 - round(valeur * 100)) < 1e-6 else "0.0%"
+    if _COLONNE_SANS_MILLIERS_RE.search(entete) or (float(valeur).is_integer() and 1900 <= abs(valeur) <= 2100):
+        return None
+    arrondi = round(float(valeur), 2)
+    if arrondi.is_integer():
+        return "#,##0" if abs(arrondi) >= 1000 or _est_formule(cellule.value) else None
+    return "#,##0.00" if round(arrondi, 1) != arrondi or abs(arrondi) < 10 else "#,##0.0"
+
+
+def _largeurs(ws: Any, lignes: Iterable[int], entetes: Iterable[int], affiches: dict[tuple[int, int], str]) -> dict[int, float]:
+    """Largeur de chaque colonne d'après ce qui s'affiche. Un en-tête se plie
+    sur deux lignes plutôt que d'élargir une colonne de chiffres."""
+    largeurs: dict[int, float] = defaultdict(lambda: 9.0)
+    for ligne in lignes:
+        for (rang, colonne), texte in affiches.items():
+            if rang == ligne:
+                largeurs[colonne] = max(largeurs[colonne], min(len(texte) + 2.5, 46))
+    for ligne in entetes:
+        for cellule in ws[ligne]:
+            texte = str(cellule.value or "")
+            mot = max((len(m) for m in texte.split()), default=0)
+            largeurs[cellule.column] = max(largeurs[cellule.column], min(max(mot, math.ceil(len(texte) / 2)) + 3, 32))
+    return largeurs
+
+
+def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
+    """Couleurs du document, totaux, formats, largeurs."""
+    try:
+        calcules = valeurs_des_formules(wb)
+    except Exception:  # noqa: BLE001 - sans calcul, les formats se devinent moins bien
+        calcules = {}
+    saisies = _cases_de_saisie(wb)
+    accent = palette.accent if contraste("FFFFFF", palette.accent) >= 4.5 or contraste("111111", palette.accent) >= 7 else palette.accent_texte
+    encre = "FFFFFF" if contraste("FFFFFF", accent) >= 4.5 else "111111"
+    fond_entete, fond_total = PatternFill("solid", fgColor=accent), PatternFill("solid", fgColor=melange("FFFFFF", accent, 0.1))
+    fond_saisie, sans_fond = PatternFill("solid", fgColor=_FOND_DE_SAISIE), PatternFill(fill_type=None)
+    filet = Side(style="thin", color=melange(palette.filet, "FFFFFF", 0.15))
+    trait = Side(style="medium", color=accent)
+    corps, titres = palette.police_corps, palette.police_titre
+
+    for ws in wb.worksheets:
+        rangs = [p for p in poses if p.feuille == ws.title]
+        entetes = [p.ligne for p in rangs if p.genre == "entete"]
+        donnees = [p.ligne for p in rangs if p.genre == "donnee"]
+        if not rangs:
+            continue
+        ws.sheet_view.showGridLines = False
+        for plage in [str(m) for m in ws.merged_cells.ranges if m.min_row == m.max_row == 1]:
+            ws.unmerge_cells(plage)
+        titre = ws.cell(row=1, column=1)
+        titre.font = Font(name=titres, size=17, bold=True, color=palette.titre)
+        titre.alignment = Alignment(horizontal="left", vertical="center")
+
+        affiches: dict[tuple[int, int], str] = {}
+        entete_de: dict[int, dict[int, str]] = {}
+        courant: dict[int, str] = {}
+        for pose in rangs:
+            if pose.genre == "entete":
+                rang = [c for c in ws[pose.ligne]]
+                while rang and rang[-1].value in (None, ""):
+                    rang.pop()
+                courant = {c.column: str(c.value or "") for c in rang}
+            entete_de[pose.ligne] = courant
+        for ligne in donnees:
+            largeur = max([*entete_de[ligne], 1]) if entete_de[ligne] else ws.max_column
+            cellules = [ws.cell(row=ligne, column=c) for c in range(1, largeur + 1)]
+            total = any(isinstance(c.value, str) and _TOTAL_RE.match(c.value) for c in cellules)
+            for cellule in cellules:
+                valeur = calcules.get((ws.title, ligne, cellule.column), cellule.value) if _est_formule(cellule.value) else cellule.value
+                if nouveau := _format_lisible(cellule, valeur, entete_de[ligne].get(cellule.column, ""),
+                                                  str(cellules[0].value or "") if cellule.column > 1 else ""):
+                    cellule.number_format = nouveau
+                try:
+                    affiches[(ligne, cellule.column)] = str(valeur_affichee(valeur, cellule.number_format))
+                except Exception:  # noqa: BLE001 - une valeur inattendue garde une largeur moyenne
+                    affiches[(ligne, cellule.column)] = str(valeur or "")[:14]
+                saisie = (ws.title, ligne, cellule.column) in saisies
+                cellule.font = Font(
+                    name=corps, size=11, bold=bool(cellule.font.bold) or total, italic=bool(cellule.font.italic),
+                    color=_ENCRE_DE_SAISIE if saisie else palette.titre if total else palette.texte)
+                cellule.fill = fond_saisie if saisie else fond_total if total else sans_fond
+                cellule.border = Border(bottom=filet, top=trait if total else None)
+                alignement = cellule.alignment.horizontal
+                longue = isinstance(valeur, str) and len(valeur) > 44
+                # Un texte après une colonne de chiffres ne se colle pas à eux.
+                retrait = 1 if alignement == "left" and cellule.column > 1 else 0
+                cellule.alignment = Alignment(horizontal=alignement, vertical="center", wrap_text=longue or None, indent=retrait)
+
+        largeurs = _largeurs(ws, donnees, entetes, affiches)
+        for colonne, largeur_colonne in largeurs.items():
+            ws.column_dimensions[get_column_letter(colonne)].width = round(largeur_colonne, 1)
+        for ligne in donnees:
+            plis = max((math.ceil(len(texte) * 1.05 / largeurs[colonne]) for (rang_lu, colonne), texte in affiches.items()
+                        if rang_lu == ligne), default=1)
+            ws.row_dimensions[ligne].height = 18 if plis <= 1 else 15 * plis + 4
+        for ligne in entetes:
+            plis = 1
+            for cellule in ws[ligne]:
+                if cellule.column > max(entete_de[ligne] or {1: ""}):
+                    continue
+                dessous = next((ws.cell(row=r, column=cellule.column) for r in donnees if r > ligne), None)
+                a_droite = dessous is not None and dessous.alignment.horizontal == "right"
+                cellule.font = Font(name=corps, size=11, bold=True, color=encre)
+                cellule.fill = fond_entete
+                cellule.border = Border()
+                cellule.alignment = Alignment(
+                    horizontal="right" if a_droite else "left", vertical="center", wrap_text=True,
+                    indent=0 if a_droite or cellule.column == 1 else 1)
+                plis = max(plis, math.ceil((len(str(cellule.value or "")) + 1) / largeurs[cellule.column]))
+            ws.row_dimensions[ligne].height = 22 if plis == 1 else 16 * min(plis, 3) + 4
+        for pose in rangs:
+            if pose.genre == "vide" and ws.cell(row=pose.ligne, column=1).value:
+                ws.cell(row=pose.ligne, column=1).font = Font(name=titres, size=13, bold=True, color=palette.titre)
+
+        # La mention reste en bas ; la règle des cases à modifier la précède.
+        derniere = max(donnees + entetes)
+        for ligne in range(derniere + 1, ws.max_row + 1):
+            mention = ws.cell(row=ligne, column=1)
+            if isinstance(mention.value, str) and mention.value.startswith("Rédigé avec"):
+                mention.font = Font(name=corps, size=8, italic=True, color="808080")
+                if any(feuille == ws.title for feuille, _, _ in saisies) and ligne - 1 > derniere:
+                    note = ws.cell(row=ligne - 1, column=1)
+                    if note.value is None:
+                        note.value = NOTE_DES_SAISIES
+                        note.font = Font(name=corps, size=10, italic=True, color=palette.doux)
+        if entetes:
+            large = max(entete_de[entetes[0]] or {1: ""}) > 7
+            ws.freeze_panes = f"{'B' if large else 'A'}{entetes[0] + 1}"
+
+
+def preparer_l_impression(wb: Any, poses: list[Any]) -> None:
+    """A4, toute la largeur sur une page, l'en-tête répété à chaque page.
+    Après la pose des graphiques, qui comptent dans la largeur."""
+    from openpyxl.worksheet.properties import PageSetupProperties
+
+    for ws in wb.worksheets:
+        entetes = [p.ligne for p in poses if p.feuille == ws.title and p.genre == "entete"]
+        largeur = sum(d.width or 0 for d in ws.column_dimensions.values())
+        ws.page_setup.paperSize = 9
+        ws.page_setup.orientation = "landscape" if largeur > 88 or ws._charts else "portrait"
+        ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+        ws.page_setup.fitToWidth = 1
+        # Une feuille qui tient presque sur une page y tient tout à fait.
+        ws.page_setup.fitToHeight = 1 if ws.max_row <= 45 else 0
+        ws.page_margins.left = ws.page_margins.right = 0.5
+        ws.page_margins.top = ws.page_margins.bottom = 0.6
+        ws.oddFooter.right.text = "&P / &N"
+        ws.oddFooter.right.size = 8
+        if len(entetes) == 1 and ws.max_row > 45:
+            ws.print_title_rows = f"{entetes[0]}:{entetes[0]}"

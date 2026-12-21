@@ -29,7 +29,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.services.skills.bilan_classeur import LecteurDuVide
+from app.services.style_document import Palette
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
+from openpyxl.chart.label import DataLabelList
+from openpyxl.chart.series import DataPoint
+from openpyxl.chart.shapes import GraphicalProperties
+from openpyxl.drawing.line import LineProperties
 from openpyxl.utils import get_column_letter
 
 _SERIES_MAX = 4
@@ -88,9 +93,10 @@ def _lire_consigne(reste: str) -> ConsigneGraphique:
         if cle_n in ("x", "abscisse", "abscisses", "axe x", "categories", "categorie"):
             consigne.x = valeur
         elif cle_n in ("y", "series", "serie", "valeurs", "ordonnee", "ordonnees", "axe y", "donnees"):
-            consigne.y = [
-                v.strip().strip("«»\"'` ") for v in re.split(r",|\bet\b", valeur) if v.strip()
-            ]
+            # « Total famille (ligne 8, colonnes B à D) » : la précision entre
+            # parenthèses n'est pas un nom de colonne.
+            sans_precision = re.sub(r"\((?=[^)]*(?:ligne|colonne|,))[^)]*\)", "", valeur)
+            consigne.y = [v.strip().strip("«»\"'` ") for v in sans_precision.split(",") if v.strip()]
         elif cle_n == "titre":
             consigne.titre = valeur
         elif cle_n in ("type", "genre"):
@@ -143,12 +149,40 @@ def _trouver_colonne(entetes: dict[int, str], nom: str) -> int | None:
     return None
 
 
+def _noms_de_colonnes(entetes: dict[int, str], noms: list[str]) -> list[str]:
+    """« Fruits et légumes » est une colonne ; « Cours et Volume » en nomme
+    deux. Seuls les titres du tableau le disent (banc du 21/12 : la courbe
+    des ventes ne se posait jamais)."""
+    rendus: list[str] = []
+    for nom in noms:
+        if _trouver_colonne(entetes, nom) is not None and _norme(nom) in {_norme(e) for e in entetes.values()}:
+            rendus.append(nom)
+            continue
+        morceaux = [m.strip() for m in re.split(r"\bet\b", nom) if m.strip()]
+        if len(morceaux) > 1 and any(_trouver_colonne(entetes, m) is not None for m in morceaux):
+            # « Fruits et légumes et Fromages » : les morceaux se recollent
+            # tant qu'ils forment un titre de colonne.
+            reste = morceaux
+            while reste:
+                for taille in range(len(reste), 0, -1):
+                    essai = " et ".join(reste[:taille])
+                    if taille == 1 or _norme(essai) in {_norme(e) for e in entetes.values()}:
+                        rendus.append(essai)
+                        reste = reste[taille:]
+                        break
+        else:
+            rendus.append(nom)
+    return rendus
+
+
 @dataclass
 class _Tableau:
     feuille: Any
     entete: int
     lignes: list[int]
     entetes: dict[int, str]
+    #: Ligne « Total » qui suit les données, s'il y en a une.
+    total: int | None = None
 
 
 def _tableaux(wb: Any, tableaux: list[tuple[str, int | None, list[int]]]) -> list[_Tableau]:
@@ -158,10 +192,13 @@ def _tableaux(wb: Any, tableaux: list[tuple[str, int | None, list[int]]]) -> lis
             continue
         ws = wb[nom]
         suite: list[int] = []
+        total: int | None = None
         for ligne in sorted(lignes):
             if suite and ligne != suite[-1] + 1:
                 break
             if _ligne_de_synthese(ws, ligne):
+                if re.match(r"^\s*total\b", str(ws.cell(row=ligne, column=1).value), re.IGNORECASE):
+                    total = ligne
                 break
             suite.append(ligne)
         if len(suite) < 2:
@@ -171,7 +208,7 @@ def _tableaux(wb: Any, tableaux: list[tuple[str, int | None, list[int]]]) -> lis
             if c.value is not None and str(c.value).strip()
         }
         if entetes:
-            rendus.append(_Tableau(ws, entete, suite, entetes))
+            rendus.append(_Tableau(ws, entete, suite, entetes, total))
     return rendus
 
 
@@ -181,7 +218,9 @@ def _choisir(
     noms = [n for n in [consigne.x, *consigne.y] if n]
     if noms:
         candidats = [
-            t for t in tableaux if all(_trouver_colonne(t.entetes, n) is not None for n in noms)
+            t for t in tableaux
+            if all(_trouver_colonne(t.entetes, n) is not None for n in [
+                *([consigne.x] if consigne.x else []), *_noms_de_colonnes(t.entetes, consigne.y)])
         ]
         # 0.92 (vague de personas du 16/12, D-13) : deux graphiques sur les
         # mêmes colonnes ne retracent pas le même tableau quand un autre
@@ -227,12 +266,53 @@ def _en_pourcentage(tableau: _Tableau, colonne: int) -> bool:
     return "%" in (tableau.feuille.cell(row=tableau.lignes[0], column=colonne).number_format or "")
 
 
+def _repartition_du_total(tableaux: list[_Tableau]) -> tuple[_Tableau, list[int]] | None:
+    """« Un camembert par famille » quand les familles sont les colonnes : les
+    parts se lisent sur la ligne « Total », sans la colonne du total général."""
+    for tableau in tableaux:
+        if tableau.total is None:
+            continue
+        colonnes = [
+            c for c, e in sorted(tableau.entetes.items())
+            if c != min(tableau.entetes) and not re.match(r"^\s*(?:sous-)?total\b", e, re.IGNORECASE)
+            and (_nombre(v := tableau.feuille.cell(row=tableau.total, column=c).value) or _formule(v))
+            and _colonne_de_nombres(tableau, c)
+        ]
+        if 2 <= len(colonnes) <= 10 and colonnes == list(range(colonnes[0], colonnes[-1] + 1)):
+            return tableau, colonnes
+    return None
+
+
+def _colorer(graphique: Any, teintes: list[str], parts: int | None = None) -> None:
+    """Les couleurs du document au lieu du bleu et du rouge d'usine."""
+    if parts is not None:
+        serie = graphique.series[0]
+        for rang in range(parts):
+            point = DataPoint(idx=rang)
+            point.graphicalProperties.solidFill = teintes[rang % len(teintes)]
+            serie.dPt.append(point)
+        graphique.dataLabels = DataLabelList()
+        graphique.dataLabels.showPercent = True
+        graphique.dataLabels.position = "outEnd"
+        for autre in ("showVal", "showSerName", "showCatName", "showLeaderLines", "showLegendKey"):
+            setattr(graphique.dataLabels, autre, False)
+        return
+    for serie, teinte in zip(graphique.series, teintes, strict=False):
+        if isinstance(graphique, LineChart):
+            serie.graphicalProperties.line.solidFill = teinte
+            serie.graphicalProperties.line.width = 28575
+        else:
+            serie.graphicalProperties.solidFill = teinte
+            serie.graphicalProperties.line.solidFill = teinte
+
+
 def poser_graphiques(
     wb: Any,
     tableaux: list[tuple[str, int | None, list[int]]],
     consignes: list[ConsigneGraphique],
     *,
     demandes: bool = False,
+    palette: Palette | None = None,
 ) -> list[str]:
     """Pose les graphiques ; rend, en mots simples, ceux qui n'ont pas pu l'être."""
     if not consignes and demandes:
@@ -246,6 +326,19 @@ def poser_graphiques(
     deja: set[tuple[str, int, tuple[str, ...]]] = set()
     for consigne in consignes:
         tableau = _choisir(lus, consigne, deja)
+        if tableau is None and (repli := _repartition_du_total(lus) if consigne.genre == "secteurs" else None):
+            tableau_total, colonnes_du_total = repli
+            camembert = PieChart()
+            ws_total, rang_total = tableau_total.feuille, tableau_total.total
+            premiere, derniere = colonnes_du_total[0], colonnes_du_total[-1]
+            camembert.add_data(
+                Reference(ws_total, min_col=premiere, max_col=derniere, min_row=rang_total, max_row=rang_total),
+                from_rows=True, titles_from_data=False)
+            camembert.set_categories(Reference(ws_total, min_col=premiere, max_col=derniere, min_row=tableau_total.entete))
+            camembert.title = consigne.titre or "Répartition"
+            _poser(camembert, ws_total, tableau_total.entetes, tableau_total.entete, poses_par_feuille, palette,
+                   parts=len(colonnes_du_total))
+            continue
         if tableau is not None and (noms_traces := [n for n in [consigne.x, *consigne.y] if n]):
             deja.add((tableau.feuille.title, tableau.entete, tuple(_norme(n) for n in noms_traces)))
         if tableau is None:
@@ -258,7 +351,8 @@ def poser_graphiques(
         entetes = tableau.entetes
         x = _trouver_colonne(entetes, consigne.x) if consigne.x else min(entetes)
         if consigne.y:
-            ys = [c for c in (_trouver_colonne(entetes, n) for n in consigne.y) if c is not None and c != x]
+            ys = [c for c in (_trouver_colonne(entetes, n) for n in _noms_de_colonnes(entetes, consigne.y))
+                  if c is not None and c != x]
         else:
             texte = _norme(consigne.texte)
             cites = [
@@ -326,9 +420,44 @@ def poser_graphiques(
             graphique.y_axis.delete = False
             if x is not None and _colonne_de_dates(tableau, x):
                 graphique.x_axis.number_format = "dd/mm/yyyy"
-        graphique.width, graphique.height = 18, 9
-        rang = poses_par_feuille.get(ws.title, 0)
-        poses_par_feuille[ws.title] = rang + 1
-        colonne_libre = get_column_letter(max(entetes) + 2)
-        ws.add_chart(graphique, f"{colonne_libre}{tableau.entete + rang * 20}")
+        _poser(graphique, ws, entetes, tableau.entete, poses_par_feuille, palette,
+               parts=len(tableau.lignes) if isinstance(graphique, PieChart) else None)
     return constats
+
+
+def _poser(
+    graphique: Any, ws: Any, entetes: dict[int, str], premiere_ligne: int, poses_par_feuille: dict[str, int],
+    palette: Palette | None, *, parts: int | None = None,
+) -> None:
+    """À droite des données, l'un sous l'autre, aux couleurs du document."""
+    graphique.width, graphique.height = 18, 9
+    if palette is not None:
+        _colorer(graphique, palette.suite(max(parts or 0, len(graphique.series))), parts)
+        if not isinstance(graphique, PieChart):
+            graphique.legend = None if len(graphique.series) == 1 else graphique.legend
+            if graphique.legend is not None:
+                graphique.legend.position = "b"
+            graphique.y_axis.majorGridlines.spPr = GraphicalProperties(ln=LineProperties(solidFill="E3E6EA"))
+            premiere = graphique.series[0].val.numRef.f if graphique.series else ""
+            reference = re.search(r"\$([A-Z]+)\$(\d+)", str(premiere))
+            if reference:
+                graphique.y_axis.number_format = ws[f"{reference.group(1)}{reference.group(2)}"].number_format
+            if isinstance(graphique, BarChart):
+                graphique.gapWidth = 60
+    rang = poses_par_feuille.get(ws.title, 0)
+    poses_par_feuille[ws.title] = rang + 1
+    colonne_libre = get_column_letter(max(max(entetes), ws.max_column) + 2)
+    if not rang and sum(d.width or 0 for d in ws.column_dimensions.values()) > 95:
+        # À droite d'un tableau déjà large, il sortait minuscule à l'impression.
+        colonne_libre, premiere_ligne = "A", ws.max_row + 2
+    if rang:
+        colonne_libre = get_column_letter(ws._charts[0].anchor._from.col + 1) if hasattr(
+            ws._charts[0].anchor, "_from") else re.sub(r"\d+", "", str(ws._charts[0].anchor))
+    ws.add_chart(graphique, f"{colonne_libre}{premiere_ligne if not rang else _ligne_du_premier(ws) + rang * 20}")
+
+
+def _ligne_du_premier(ws: Any) -> int:
+    ancre = ws._charts[0].anchor
+    if hasattr(ancre, "_from"):
+        return int(ancre._from.row) + 1
+    return int(re.sub(r"\D+", "", str(ancre)) or 3)

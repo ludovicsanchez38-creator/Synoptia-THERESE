@@ -47,8 +47,10 @@ from app.services.skills.formules_tableur import (
     verifier_classeur,
 )
 from app.services.skills.graphiques_classeur import extraire_consignes, poser_graphiques
+from app.services.skills.habillage_classeur import habiller, preparer_l_impression
 from app.services.skills.markdown_table import cellules_markdown
 from app.services.skills.taux_en_fraction import format_du_taux, fractions_des_taux
+from app.services.style_document import palette_des_pages
 from openpyxl import Workbook
 from openpyxl.styles import (
     Alignment,
@@ -320,10 +322,20 @@ NE génère PAS de code Python. Écris directement les tableaux de données.
         self._formats_des_taux(wb, poses)
         for ws in wb.worksheets:
             self._auto_fit_columns(ws)
+        # 0.93 : couleurs du document, totaux, formats, largeurs. Sur le
+        # classeur calculé, sans déplacer une ligne ni toucher une formule ;
+        # avant les graphiques, dont les axes reprennent les formats.
+        palette = palette_des_pages(params.metadata.get("_style_demande"))
+        try:
+            habiller(wb, poses, palette)
+        except Exception:  # noqa: BLE001 - un classeur juste part même sans habillage
+            logger.exception("[xlsx-pro] habillage du classeur impossible")
         constats = poser_graphiques(
             wb, _tableaux_du_repli(poses), consignes,
             demandes=params.metadata.get("_graphiques_demandes") is True,
+            palette=palette,
         )
+        preparer_l_impression(wb, poses)
         # Sans valeur en cache, demander au tableur de tout recalculer.
         wb.calculation.fullCalcOnLoad = True
         setattr(wb, _CONSTATS_GRAPHIQUES, constats)

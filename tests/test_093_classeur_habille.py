@@ -1,0 +1,157 @@
+"""0.93 : un classeur qu'on peut montrer et imprimer.
+
+Banc du 21/12 : chiffres justes, feuille brute. Devis de huit colonnes sur
+trois pages, 52,2191780821918 en entier, total invisible, « Fruits et légumes »
+coupé en deux au « et » (la courbe demandée ne se posait jamais).
+"""
+import copy
+from pathlib import Path
+
+import pytest
+from app.services.skills.apercu_classeur import NOTE_DES_SAISIES
+from app.services.skills.base import SkillParams
+from app.services.skills.demande_de_document import demande_lue
+from app.services.skills.xlsx_generator import XlsxSkill
+from openpyxl import load_workbook
+from openpyxl.chart import LineChart, PieChart
+
+DEVIS = """## Devis
+| Désignation | Quantité | Unité | Prix unitaire HT (€) | Total HT (€) |
+|---|---|---|---|---|
+| Terre végétale | 12 | m³ | 48 | =B2*D2 |
+| Gazon | 85 | m² | 9.5 | =B3*D3 |
+| Total HT | | | | =SUM(E2:E3) |
+"""
+VENTES = """## Ventes
+| Mois | Fruits et légumes | Fromages | Épicerie sèche | Total |
+|---|---|---|---|---|
+| Janvier | 4200 | 2850 | 3100 | =SUM(B2:D2) |
+| Février | 3950 | 3020 | 2980 | =SUM(B3:D3) |
+| Mars | 4610 | 3140 | 3260 | =SUM(B4:D4) |
+| Total | =SUM(B2:B4) | =SUM(C2:C4) | =SUM(D2:D4) | =SUM(E2:E4) |
+
+Graphique : courbe ; X = Mois ; Y = Fruits et légumes, Fromages, Épicerie sèche
+Graphique : secteurs ; X = Famille ; Y = Total famille (ligne 5, colonnes B à D)
+"""
+
+
+async def _classeur(tmp_path: Path, contenu: str, demande: str = "", titre: str = "Classeur"):
+    resultat = await XlsxSkill(output_dir=tmp_path).execute(
+        SkillParams(title=titre, content=contenu, metadata=demande_lue([demande], "xlsx")))
+    return resultat, load_workbook(resultat.file_path)
+
+
+def _cellule(ws, texte):
+    return next(c for rangee in ws.iter_rows() for c in rangee if c.value == texte)
+
+
+@pytest.mark.asyncio
+async def test_la_feuille_s_imprime_sur_une_page_a4(tmp_path):
+    _, wb = await _classeur(tmp_path, DEVIS)
+    ws = wb.active
+    assert ws.page_setup.paperSize == 9
+    assert ws.sheet_properties.pageSetUpPr.fitToPage and ws.page_setup.fitToWidth == 1 and ws.page_setup.fitToHeight == 1
+    long = DEVIS + "\n## Suite\n| Poste | Montant |\n|---|---|\n" + "\n".join(f"| P{i} | {i} |" for i in range(1, 80))
+    _, wb = await _classeur(tmp_path, long)
+    assert wb["Suite"].page_setup.fitToHeight == 0 and wb["Suite"].print_title_rows, "l'en-tête se répète"
+
+
+@pytest.mark.asyncio
+async def test_les_couleurs_demandees_habillent_le_classeur(tmp_path):
+    _, wb = await _classeur(tmp_path, DEVIS, "un excel aux couleurs du salon : bordeaux et gris")
+    ws = wb.active
+    entete = _cellule(ws, "Désignation")
+    assert entete.fill.fgColor.rgb.endswith("6E1B2E") and entete.font.color.rgb.endswith("FFFFFF")
+    assert ws["A1"].font.color.rgb.endswith("6E1B2E")
+
+
+@pytest.mark.asyncio
+async def test_le_total_et_les_cases_a_modifier_se_voient(tmp_path):
+    _, wb = await _classeur(tmp_path, DEVIS)
+    ws = wb.active
+    total = _cellule(ws, "Total HT")
+    assert total.font.bold and total.fill.fill_type == "solid" and total.border.top.style == "medium"
+    terre = _cellule(ws, "Terre végétale").row
+    quantite, prix, montant = (ws.cell(row=terre, column=c) for c in (2, 4, 5))
+    assert quantite.fill.fgColor.rgb.endswith("FFF8E1") and prix.fill.fgColor.rgb.endswith("FFF8E1")
+    assert montant.fill.fill_type is None, "une formule n'est pas une case à remplir"
+    assert _cellule(ws, NOTE_DES_SAISIES).row > total.row
+
+
+@pytest.mark.asyncio
+async def test_une_simple_liste_n_annonce_pas_de_case_a_modifier(tmp_path):
+    _, wb = await _classeur(tmp_path, "## Liste\n| Nom | Ventes |\n|---|---|\n| A | 1200 |\n| B | 3400 |\n| Total | =SUM(B2:B3) |")
+    assert not any(c.value == NOTE_DES_SAISIES for rangee in wb.active.iter_rows() for c in rangee)
+
+
+@pytest.mark.asyncio
+async def test_les_nombres_se_lisent(tmp_path):
+    contenu = (
+        "## Bilan\n| Indicateur | Valeur | Année |\n|---|---|---|\n| Nuits | 572 | 2027 |\n| Ventes | 48603 | 2027 |\n"
+        "| Prix moyen | =B3/B2 | 2027 |\n| Taux d'occupation | =B2/1095 | 2027 |\n")
+    _, wb = await _classeur(tmp_path, contenu)
+    ws = wb.active
+    formats = {str(ws.cell(row=r, column=1).value): ws.cell(row=r, column=2).number_format for r in range(4, 8)}
+    assert formats["Ventes"] == "#,##0" and formats["Prix moyen"] == "#,##0.00" and formats["Taux d'occupation"] == "0.0%"
+    assert ws.cell(row=4, column=3).number_format == "General", "une année n'a pas de séparateur de milliers"
+
+
+@pytest.mark.asyncio
+async def test_l_habillage_ne_change_ni_valeur_ni_formule(tmp_path, monkeypatch):
+    from app.services.skills import xlsx_generator
+
+    _, habille = await _classeur(tmp_path, DEVIS + VENTES)
+    monkeypatch.setattr(xlsx_generator, "habiller", lambda *a, **k: None)
+    _, brut = await _classeur(tmp_path, DEVIS + VENTES)
+    for ws in brut.worksheets:
+        for rangee in ws.iter_rows():
+            for cellule in rangee:
+                if cellule.value is not None:
+                    assert habille[ws.title][cellule.coordinate].value == cellule.value
+
+
+@pytest.mark.asyncio
+async def test_un_habillage_en_panne_ne_perd_pas_le_classeur(tmp_path, monkeypatch):
+    from app.services.skills import xlsx_generator
+
+    def panne(*_a, **_k):
+        raise RuntimeError("panne")
+
+    monkeypatch.setattr(xlsx_generator, "habiller", panne)
+    _, wb = await _classeur(tmp_path, DEVIS)
+    assert _cellule(wb.active, "Terre végétale")
+
+
+@pytest.mark.asyncio
+async def test_les_deux_graphiques_demandes_se_posent(tmp_path):
+    resultat, wb = await _classeur(tmp_path, VENTES, "une courbe et un camembert")
+    ws = wb.active
+    courbe = next(g for g in ws._charts if isinstance(g, LineChart))
+    camembert = next(g for g in ws._charts if isinstance(g, PieChart))
+    assert len(courbe.series) == 3, "« Fruits et légumes » est une seule colonne"
+    couleurs = [str(getattr(s.graphicalProperties.line.solidFill.srgbClr, "val", s.graphicalProperties.line.solidFill.srgbClr))
+                for s in courbe.series]
+    assert len(set(couleurs)) == 3, couleurs
+    # Les parts se lisent sur la ligne de total, sans le total général.
+    assert camembert.series[0].val.numRef.f.replace("$", "").endswith("B7:D7")
+    assert resultat.avertissement is None
+
+
+def test_deux_colonnes_reliees_par_et_restent_deux_colonnes():
+    from app.services.skills.graphiques_classeur import _noms_de_colonnes
+
+    entetes = {1: "Date", 2: "Cours", 3: "Volume", 4: "Fruits et légumes"}
+    assert _noms_de_colonnes(copy.copy(entetes), ["Cours et Volume"]) == ["Cours", "Volume"]
+    assert _noms_de_colonnes(entetes, ["Fruits et légumes et Cours"]) == ["Fruits et légumes", "Cours"]
+
+
+@pytest.mark.asyncio
+async def test_le_graphique_d_un_tableau_large_se_pose_dessous(tmp_path):
+    colonnes = [f"Poste de dépense {i} (€)" for i in range(1, 11)]
+    contenu = "\n".join([
+        "## Mensuel", "| Mois | " + " | ".join(colonnes) + " |", "|---" * 11 + "|",
+        *("| " + " | ".join([mois, *(str(1000 * i) for i in range(1, 11))]) + " |" for mois in ("Janvier", "Février", "Mars")),
+        "", "Graphique : barres ; X = Mois ; Y = Poste de dépense 1 (€)"])
+    _, wb = await _classeur(tmp_path, contenu)
+    ancre = wb.active._charts[0].anchor._from
+    assert ancre.col == 0 and ancre.row > 6

@@ -25,6 +25,9 @@ from app.services.skills.markdown_table import cellules_markdown
 
 logger = logging.getLogger(__name__)
 
+#: Écrite sous les tableaux dont des cases se modifient (`habillage_classeur`).
+NOTE_DES_SAISIES = "Les cases à fond jaune se modifient, le reste se recalcule."
+
 CLE_APERCU = "_apercu_ecran"
 CLE_GRILLE = "_apercu_classeur"
 _LIMITE_APERCU = 280
@@ -96,6 +99,8 @@ def _lire_cellules(wb: Any) -> tuple[str, GrilleApercu]:
             cellules = [valeur_affichee(c.value, c.number_format) for c in rangee]
             while cellules and cellules[-1] == "":
                 cellules.pop()
+            if cellules == [NOTE_DES_SAISIES]:
+                continue  # mode d'emploi du fichier, pas une donnée à relire
             if cellules:
                 ligne = " | ".join(cellules)
                 lignes.append(ligne)

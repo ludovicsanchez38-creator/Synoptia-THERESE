@@ -195,6 +195,11 @@ def est_sombre(fond: str) -> bool:
     return contraste(fond, "FFFFFF") >= contraste(fond, "111111")
 
 
+def _ecart(a: str, b: str) -> float:
+    """Distance simple entre deux couleurs, de 0 à 1."""
+    return (sum((x - y) ** 2 for x, y in zip(_rvb(a), _rvb(b), strict=True)) / 3) ** 0.5
+
+
 def lisible_sur(couleur: str, fond: str, minimum: float = 4.5) -> str:
     """La même teinte, foncée ou éclaircie jusqu'à se lire sur ce fond."""
     vers = "FFFFFF" if est_sombre(fond) else "000000"
@@ -329,11 +334,18 @@ class Palette:
         return est_sombre(self.fond)
 
     def suite(self, nombre: int) -> list[str]:
-        """Couleurs d'un graphique : l'accent, le second, puis des dégradés."""
-        base = [
-            self.accent, self.accent2, melange(self.accent, self.fond, 0.45), melange(self.accent2, self.fond, 0.45),
-            self.doux, melange(self.accent, self.texte, 0.45), melange(self.doux, self.fond, 0.5),
-        ]
+        """Couleurs distinctes des séries ou des parts d'un graphique.
+
+        Une seule couleur demandée : ses nuances et des gris, rien d'autre.
+        Sinon l'accent, le second accent, puis des teintes qui s'en écartent."""
+        if self.origine == "demande":
+            base = [
+                self.accent, melange(self.doux, self.fond, 0.25), melange(self.accent, self.fond, 0.5),
+                self.accent2, melange(self.doux, self.fond, 0.6), melange(self.accent, self.texte, 0.5),
+            ]
+        else:
+            base = [self.accent, self.accent2, *("E07B2A", "0E8FA8", "7A9E3F", "8A8F98", "B8477F", "D9B23C")]
+            base = [c for i, c in enumerate(base) if all(_ecart(c, autre) > 0.24 for autre in base[:i])]
         return [base[i % len(base)] for i in range(nombre)]
 
 
