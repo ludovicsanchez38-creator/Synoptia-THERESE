@@ -232,6 +232,7 @@ ANNUEL = """## Mensuel
 | Total charges (€) | ={f}+{g} | |
 | Résultat (€) | ={b}-{h} | |
 | Marge | ={i}/{b} | |
+| Résultat moyen par mois (€) | ={i}/12 | |
 
 Graphique : secteurs ; X = Poste ; Y = Valeur
 """
@@ -258,4 +259,19 @@ async def test_un_taux_recopie_reste_un_taux_et_un_camembert_ne_melange_pas_les_
     ws, _ = await _annuel(tmp_path, 2)
     for poste in ("Occupation", "Marge"):
         assert "%" in ws.cell(row=_cellule(ws, poste).row, column=2).number_format, poste
+    assert "%" not in ws.cell(row=_cellule(ws, "Résultat moyen par mois (€)").row, column=2).number_format
     assert not ws._charts
+
+
+async def test_les_totaux_d_un_planning_gardent_une_ligne_ordinaire(tmp_path):
+    contenu = ("| Salarié | Jour | Début | Fin | Total (h) |\n| --- | --- | ---: | ---: | ---: |\n"
+               "| Salarié 1 | Lundi | | | =IF(OR(C2=\"\",D2=\"\"),0,D2-C2) |\n| Total général | | | | =SUM(E2:E2) |\n")
+    ws = (await _classeur(tmp_path, contenu, "un planning"))[1].worksheets[0]
+    assert ws.row_dimensions[_cellule(ws, "Total général").row].height < 25
+
+
+async def test_une_colonne_de_taux_finit_par_un_taux(tmp_path):
+    contenu = ("| Mois | Nuits | Libres | Occupation |\n| --- | ---: | ---: | ---: |\n| Janvier | 27 | 90 | 30 % |\n| Février | 25 | 84 | 30 % |\n"
+               "| Mars | 27 | 90 | 30 % |\n| Total | =SUM(B2:B4) | =SUM(C2:C4) | =B5/C5 |\n")
+    ws = (await _classeur(tmp_path, contenu, "occupation"))[1].worksheets[0]
+    assert "%" in ws.cell(row=_cellule(ws, "Total").row, column=4).number_format

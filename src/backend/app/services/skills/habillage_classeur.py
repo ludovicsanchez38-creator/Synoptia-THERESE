@@ -100,16 +100,21 @@ def _format_lisible(cellule: Any, valeur: Any, entete: str, libelle: str) -> str
 
 def _pourcentage_herite(wb: Any, ws: Any, cellule: Any) -> str | None:
     """Une formule qui recopie un taux, ou qui divise au pied d'une colonne de
-    taux, est un taux : « 52,2 % », pas « 0,52 »."""
+    taux, est un taux : « 52,2 % », pas « 0,52 ». Un seul taux au-dessus ne
+    dit rien : sous « Marge » vient « Chiffre d'affaires moyen par mois »."""
     if cellule.number_format != "General" or not _est_formule(cellule.value):
         return None
-    source = None
+    source, pied = None, False
     if copie := re.fullmatch(r"=(?:'([^']+)'!|([^'!]+)!)?\$?([A-Z]{1,3})\$?(\d+)", cellule.value):
         nom = copie.group(1) or copie.group(2) or ws.title
         source = wb[nom][f"{copie.group(3)}{copie.group(4)}"] if nom in wb.sheetnames else None
-    elif "/" in cellule.value and cellule.row > 1:
-        source = ws.cell(row=cellule.row - 1, column=cellule.column)
-    return str(source.number_format) if source is not None and "%" in str(source.number_format) else None
+    elif "/" in cellule.value and cellule.row > 3:
+        source, pied = ws.cell(row=cellule.row - 1, column=cellule.column), True
+    if source is None or "%" not in str(source.number_format):
+        return None
+    if pied and not all("%" in str(ws.cell(row=cellule.row - pas, column=cellule.column).number_format) for pas in (2, 3)):
+        return None
+    return str(source.number_format)
 
 
 def _largeurs(ws: Any, lignes: Iterable[int], entetes: Iterable[int], affiches: dict[tuple[int, int], str]) -> dict[int, float]:
@@ -231,7 +236,10 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
                         if rang_lu == ligne), default=1)
             # Un planning vide se remplit aussi au stylo : des lignes hautes.
             vides = sum(ws.cell(row=ligne, column=c).value in (None, "") for c in entete_de[ligne])
-            a_remplir = len(entete_de[ligne]) >= 5 and vides >= 0.6 * len(entete_de[ligne])
+            # Une ligne qui ne fait que totaliser n'attend rien de la personne.
+            attendue = (not any(_est_formule(ws.cell(row=ligne, column=c).value) for c in entete_de[ligne])
+                        or any((ws.title, ligne, c) in saisies for c in entete_de[ligne]))
+            a_remplir = len(entete_de[ligne]) >= 5 and vides >= 0.6 * len(entete_de[ligne]) and attendue
             ws.row_dimensions[ligne].height = 34 if a_remplir else 18 if plis <= 1 else 15 * plis + 4
         for ligne in entetes:
             plis = 1
