@@ -5,7 +5,7 @@
  * THÉRÈSE verra avant la clé ; la fiche du connecteur dit la phrase du
  * moteur et « Connecté en tant que … ».
  */
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { _clearEscapeHandlers } from '../../lib/escapeStack';
 import type { MCPPreset, MCPServer } from '../../services/api';
@@ -127,6 +127,18 @@ describe('lot odoo3 : Odoo avec ou sans le module', () => {
     expect(await screen.findByText(aide)).toBeInTheDocument();
     expect(screen.queryByText('THÉRÈSE n’a pas pu ouvrir ton Odoo.')).not.toBeInTheDocument();
     expect(screen.getByText('Détail technique')).toBeInTheDocument();
+  });
+
+  it('une redirection explique quoi vérifier et garde la trace anglaise repliée', async () => {
+    const aide = 'Odoo renvoie THÉRÈSE vers une autre page. Garde ta clé et demande à ton administrateur de vérifier l’adresse de connexion à Odoo. N’ajoute rien à la fin de l’adresse.';
+    const error = 'Odoo redirected the request (HTTP 303) to /en/web/version. Set ODOO_URL to the address it redirects to.';
+    api.listMCPServers.mockResolvedValue([serveur({ status: 'error', error, aide })]);
+    render(<ToolsPanel onError={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Déplier Odoo' }));
+    await waitFor(() => expect(screen.getByText(aide)).toBeVisible());
+    const detail = screen.getByText('Détail technique').closest('details')!;
+    expect(detail.open).toBe(false);
+    expect(within(detail).getByText(error)).not.toBeVisible();
   });
 
   it('une installation en erreur annonce la phrase du moteur', async () => {
