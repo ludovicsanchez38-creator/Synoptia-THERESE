@@ -900,13 +900,13 @@ async def disconnect_account(
             # Ne pas bloquer la deconnexion si la revocation echoue
             logger.warning(f"Failed to revoke OAuth token for {account.email}: {e}. Continuing with deletion.")
 
-    # 0.93 : sans sa boîte, un mail suivi ne peut plus être vérifié.
-    await effacer_les_suivis_du_compte(session, account_id)
-
     # Delete messages
     statement = select(EmailMessage).where(EmailMessage.account_id == account_id)
     result = await session.execute(statement)
     messages = result.scalars().all()
+    if messages:
+        # 0.93 : sans sa boîte, un mail suivi ne peut plus être vérifié.
+        await effacer_les_suivis_du_compte(session, account_id)
     for msg in messages:
         await session.delete(msg)
 

@@ -137,7 +137,7 @@ function EmailDetails({ confirmation }: { confirmation: PendingConfirmation }) {
         .filter(([key]) => !key.startsWith('_') && !CHAMPS_EMAIL_AFFICHES.has(key))
         .map(([key, raw]) => (
           <Detail key={key} label={LIBELLES_DES_ARGUMENTS[key] ?? key}>
-            {raw == null ? '' : typeof raw === 'string' ? raw : typeof raw === 'boolean' ? (raw ? 'oui' : 'non') : JSON.stringify(raw)}
+            {raw == null ? '' : typeof raw === 'string' ? (key === 'prevenir_sans_reponse_le' ? dateDeConfirmation(raw) : raw) : typeof raw === 'boolean' ? (raw ? 'oui' : 'non') : JSON.stringify(raw)}
           </Detail>
         ))}
     </dl>

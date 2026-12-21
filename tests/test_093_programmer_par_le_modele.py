@@ -101,4 +101,4 @@ async def test_une_verification_en_panne_ne_transforme_pas_l_envoi_en_erreur(cli
     boite.lire_en_tetes_suivi.side_effect = TimeoutError
     recu = await executer('send_email', {
         'to': CLIENTE, 'subject': 'Devis', 'body': 'Bonjour', 'prevenir_sans_reponse_le': dans(4)})
-    assert recu.startswith('Email envoye avec succes') and "n'est pas surveillée" in recu
+    assert recu.startswith('E-mail envoyé à') and "n'est pas surveillée" in recu

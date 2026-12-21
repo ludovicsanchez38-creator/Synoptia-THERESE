@@ -1663,7 +1663,7 @@ async def _send_email(args: dict, session: AsyncSession) -> str:
         constat = await _constater_l_envoi(
             session, provider, to_addr, subject, recu, depuis, args.get("prevenir_sans_reponse_le"),
         )
-        return ResultatOutil(f"Email envoye avec succes a {to_addr} (sujet: {subject}){constat}",
+        return ResultatOutil(f"E-mail envoyé à {to_addr} (objet : {subject}){constat}",
                              {"success": True, "message_id": recu})
     except asyncio.TimeoutError:
         logger.error("Timeout envoi email a %s", to_addr)
