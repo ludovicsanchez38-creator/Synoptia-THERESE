@@ -82,6 +82,15 @@ async def realisations(
              **({} if p.contact_id else {"rattachement": "par le nom"})}
             for p in projets[:_PAR_GENRE]
         ]
+    # Un projet né dans une conversation n'est lu que d'elle. Il est compté, sans
+    # son nom : « aucun projet » serait faux, et la personne sait où regarder.
+    ailleurs = (await session.execute(
+        select(Project.id).where(Project.contact_id == contact.id, Project.scope == "conversation",
+                                 col(Project.id).not_in({p.id for p in visibles}))
+    )).scalars().all()
+    if ailleurs:
+        rendu["projets_nes_dans_d_autres_conversations"] = (
+            f"{len(ailleurs)} : dis qu'ils existent ; leur nom se lit dans la rubrique Projets")
     taches = (await session.execute(
         select(Task).where(or_(Task.contact_id == contact.id, col(Task.project_id).in_(ids)))
         .order_by(col(Task.created_at).desc()).limit(5 * _PAR_GENRE)

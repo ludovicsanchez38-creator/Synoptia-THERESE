@@ -94,3 +94,18 @@ async def test_un_suivi_en_panne_laisse_la_fiche(db_session, delmas, monkeypatch
     monkeypatch.setattr(memory_tools, "realisations", panne)
     fiche = json.loads(await execute_read_contact({"query": "Delmas"}, db_session, scope="global"))["contacts"][0]
     assert fiche["company"] == "Delmas Menuiserie" and "indisponible" in fiche["realisations"]
+
+
+@pytest.mark.asyncio
+async def test_un_projet_ne_dans_une_autre_conversation_se_compte_sans_se_nommer(db_session, delmas):
+    """La fiche et le projet créés au même tour : la fiche est au carnet, le projet reste dans sa
+    conversation. D'une autre conversation, « aucun projet » était faux."""
+    contact, _ = delmas
+    db_session.add(Project(name="Verrière discrète", contact_id=contact.id, scope="conversation", scope_id="fil"))
+    await db_session.commit()
+    dehors = await _suivi(db_session, scope="global", conversation_id="un-autre-fil")
+    assert dehors["projets_nes_dans_d_autres_conversations"].startswith("1 :")
+    assert "Verrière" not in json.dumps(dehors, ensure_ascii=False)
+    dedans = await _suivi(db_session, scope="global", conversation_id="fil")
+    assert "Verrière discrète" in {p["nom"] for p in dedans["projets"]}
+    assert "projets_nes_dans_d_autres_conversations" not in dedans
