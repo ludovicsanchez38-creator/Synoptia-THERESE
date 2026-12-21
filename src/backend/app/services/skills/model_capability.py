@@ -3,11 +3,17 @@ THÉRÈSE v2 - Quels modèles écrivent le code d'un document, et pour quel form
 
 0.93 : cette table est le seul endroit qui le dit. Elle vient d'une mesure,
 pas du nom du modèle (« large » ouvrait la voie code, « Flash » la fermait).
-Banc `documents`, décembre 2026 : douze demandes, code exécuté dans un bac à
-sable sans réseau, fichier contrôlé (chiffres, texte, compte, graphiques,
-débordements) puis regardé. Un modèle est admis sur un format quand ses quatre
-documents passent le contrôle au moins trois fois sur quatre et valent au
-moins le gabarit à l'œil.
+Banc `documents` du 22/12/2026 : douze demandes, quatre par format, code
+exécuté dans un bac à sable sans réseau, fichier contrôlé (chiffres, texte,
+compte, graphiques, débordements) puis regardé à côté de celui du gabarit.
+Un modèle est admis sur un format quand au moins trois documents sur quatre
+passent le contrôle et que le résultat se montre plus volontiers que celui du
+gabarit, puisqu'il coûte une à deux minutes d'attente.
+
+Résultat : le code gagne en PowerPoint (compositions plus variées). En Word et
+en Excel, les mêmes modèles passent le contrôle mais rendent moins bien que le
+gabarit (lignes grises illisibles, colonnes coupées, étiquettes empilées,
+classeurs qui ne s'ouvrent pas) : ces formats restent au gabarit.
 """
 
 from app.services.providers.base import LLMProvider
@@ -16,6 +22,9 @@ from app.services.providers.base import LLMProvider
 #: échoué partout y figure avec un ensemble vide : il ne retombe pas sur la
 #: règle d'avant.
 MESURES: dict[tuple[LLMProvider, str], frozenset[str]] = {
+    (LLMProvider.MISTRAL, "mistral-5-0-flash"): frozenset({"pptx"}),  # 4 sur 4 (Word 4 sur 4, Excel 3 sur 4, moins beaux)
+    (LLMProvider.MISTRAL, "mistral-large-4-0"): frozenset({"pptx"}),  # 4 sur 4 (Word 4 sur 4, Excel 2 sur 4)
+    (LLMProvider.SYNTHETIC, "hf:moonshotai/Kimi-K3.1-Pro"): frozenset({"pptx"}),  # 4 sur 4
 }
 
 #: Admis avant la 0.93 dans l'établi (Accueil > Produire), jamais mesurés au
