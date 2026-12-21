@@ -154,6 +154,9 @@ _AMBIANCES = (
 _THEME_DISCRET = "clair"
 
 POLICE_PAR_DEFAUT = "Calibri"
+#: Présente sur Windows, macOS et (par son équivalent de même chasse) Linux :
+#: les diapositives gardent la mise en page mesurée par le moteur.
+POLICE_DES_DIAPOSITIVES = "Arial"
 
 
 # --- Calculs de couleur --------------------------------------------------------
@@ -359,6 +362,7 @@ def _palette(
 PALETTE_PAR_DEFAUT = Palette(
     origine="defaut", fond="0B1226", surface="141D3A", texte="E6EDF7", doux="A9B8D8", filet="2B3658",
     accent="22D3EE", accent_texte="22D3EE", accent2="E11D8D", titre="E6EDF7",
+    police_titre=POLICE_DES_DIAPOSITIVES, police_corps=POLICE_DES_DIAPOSITIVES,
 )
 
 
@@ -400,12 +404,14 @@ def _de_la_demande(demande: dict[str, Any], charte: ExportProfile | None) -> dic
     return {"fond": fond, "accent": accent, "accent2": accent2 if accent2 != accent else None, "titre": titres}
 
 
-def _polices(demande: dict[str, Any] | None, charte: ExportProfile | None) -> tuple[str, str]:
+def _polices(
+    demande: dict[str, Any] | None, charte: ExportProfile | None, defaut: str = POLICE_PAR_DEFAUT
+) -> tuple[str, str]:
     if demande and demande.get("police"):
         return str(demande["police"]), str(demande["police"])
     if charte:
         return charte.heading_font, charte.body_font
-    return POLICE_PAR_DEFAUT, POLICE_PAR_DEFAUT
+    return defaut, defaut
 
 
 def _porte_des_couleurs(demande: dict[str, Any] | None, charte: ExportProfile | None) -> bool:
@@ -417,7 +423,7 @@ def _porte_des_couleurs(demande: dict[str, Any] | None, charte: ExportProfile | 
 def palette_des_diapositives(demande: dict[str, Any] | None) -> Palette:
     """La palette d'un PowerPoint : demande, puis charte, puis défaut."""
     charte = charte_enregistree()
-    police_titre, police_corps = _polices(demande, charte)
+    police_titre, police_corps = _polices(demande, charte, POLICE_DES_DIAPOSITIVES)
     if demande and _porte_des_couleurs(demande, charte):
         return _palette("demande", **_de_la_demande(demande, charte),
                         police_titre=police_titre, police_corps=police_corps)
@@ -427,7 +433,7 @@ def palette_des_diapositives(demande: dict[str, Any] | None) -> Palette:
             titre=_hexa_du_profil(charte.title_color), texte=_hexa_du_profil(charte.body_color),
             police_titre=police_titre, police_corps=police_corps,
         )
-    if police_titre != POLICE_PAR_DEFAUT:
+    if police_titre != POLICE_DES_DIAPOSITIVES:
         return replace(PALETTE_PAR_DEFAUT, police_titre=police_titre, police_corps=police_corps)
     return PALETTE_PAR_DEFAUT
 

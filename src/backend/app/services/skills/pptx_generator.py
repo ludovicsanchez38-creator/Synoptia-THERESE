@@ -13,9 +13,28 @@ from typing import Any
 
 from app.services.skills.base import FileFormat, SkillParams, SkillResult
 from app.services.skills.code_executor import CodeGenSkill, LivrableInexploitable
+from app.services.skills.pptx_composition import (
+    MAX_LIGNES_DE_TABLEAU,
+    ChiffreEnTitre,
+    Composition,
+    PointNumerote,
+    composer,
+    est_un_chiffre,
+    graphiques_annonces,
+)
+from app.services.skills.pptx_mise_en_page import (
+    Toile,
+    couleur,
+    dessiner,
+    ecrire_texte_formate,
+    lignes_estimees,
+    poser_puce,
+    preparer_les_modeles,
+)
+from app.services.style_document import PALETTE_PAR_DEFAUT, Palette, palette_des_diapositives
 from pptx import Presentation
 from pptx.dml.color import RGBColor
-from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
+from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Inches, Pt
 
 logger = logging.getLogger(__name__)
@@ -60,51 +79,6 @@ _MOT_DE_TITRE_RE = re.compile(r"[^\W_]{3,}")
 _ENTREE_DE_SOURCE_RE = re.compile(
     r"https?://|\b[\w-]+\.(?:gouv\.fr|fr|com|org|net|eu|io)\b|^\s*(?:[-*]\s*)?sources?\b", re.IGNORECASE
 )
-_MISE_EN_FORME_RE = re.compile(
-    r"\*\*(?P<gras>[^*\n]+)\*\*|__(?P<gras_s>[^_\n]+)__"
-    r"|(?<!\*)\*(?P<italique>\S(?:[^*\n]*?\S)?)\*(?!\*)"
-    r"|(?<!\w)_(?P<italique_s>\S(?:[^_\n]*?\S)?)_(?!\w)"
-    r"|`(?P<code>[^`\n]+)`|\[(?P<lien>[^\]\n]+)\]\((?P<url>https?://[^\s)]+)\)"
-    # Cinquième vague (Karim, Mistral ; Camille, Kimi, 08/12) : une adresse
-    # écrite en clair restait du texte (0 lien dans le fichier). Elle devient
-    # un lien vers elle-même ; la ponctuation qui la suit n'en fait pas partie.
-    r"|(?P<url_nue>https?://[^\s<>()\[\]«»\"]*[^\s<>()\[\]«»\".,;:!?'])"
-)
-
-
-def _ecrire_texte_formate(paragraphe: Any, texte: str, adresses_nues: bool = False) -> None:
-    """Convertit les marques usuelles en styles et liens PowerPoint.
-
-    `adresses_nues` : une adresse « https://… » écrite en clair devient un
-    lien (corps des diapositives). Pas sur la couverture : centrée, une
-    longue adresse en lien sort de sa zone au rendu LibreOffice (vu le 08/12).
-    """
-    paragraphe.clear()
-    debut = 0
-    for occurrence in _MISE_EN_FORME_RE.finditer(texte):
-        if occurrence.group("url_nue") is not None and not adresses_nues:
-            continue
-        if occurrence.start() > debut:
-            paragraphe.add_run().text = texte[debut:occurrence.start()]
-        run = paragraphe.add_run()
-        groupes = occurrence.groupdict()
-        run.text = next(groupes[cle] for cle in (
-            "gras", "gras_s", "italique", "italique_s", "code", "lien", "url_nue"
-        ) if groupes[cle] is not None)
-        if groupes["gras"] is not None or groupes["gras_s"] is not None:
-            run.font.bold = True
-        if groupes["italique"] is not None or groupes["italique_s"] is not None:
-            run.font.italic = True
-        if groupes["url"] is not None or groupes["url_nue"] is not None:
-            run.hyperlink.address = groupes["url"] or groupes["url_nue"]
-            # Relance 0.91 : le bleu des liens par défaut est illisible sur
-            # le fond marine ; cyan de la palette.
-            run.font.color.rgb = SYNOPTIA_COLORS["accent_cyan"]
-        debut = occurrence.end()
-    if debut < len(texte):
-        paragraphe.add_run().text = texte[debut:]
-
-
 def _sans_prefixe_diapo(titre: str) -> str:
     """« Diapo 3 — Contexte » -> « Contexte » ; « Diapo 3 » seul reste tel quel."""
     entier = re.fullmatch(r"(\*\*|__)(.+)\1", titre)
@@ -512,26 +486,38 @@ def _retirer_prefixe_du_paragraphe(paragraphe: Any) -> bool:
     return True
 
 
-def _liens_du_theme_en_cyan(prs: Any) -> None:
-    """Relance 0.91 : PowerPoint colore un lien d'après le thème (`a:hlink`),
-    bleu par défaut, illisible sur le fond marine. Rien ne change si le
-    thème n'a pas la forme attendue."""
+def _theme_du_fichier(prs: Any, palette: Palette) -> None:
+    """Le thème du fichier prend les couleurs et polices de la palette : ce que
+    la personne ajoute ensuite dans PowerPoint suit le document.
+
+    Relance 0.91 : PowerPoint colore un lien d'après le thème (`a:hlink`),
+    bleu par défaut, illisible sur un fond sombre. Rien ne change si le thème
+    n'a pas la forme attendue."""
     from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 
+    teintes = {
+        "dk1": palette.texte, "lt1": palette.fond, "dk2": palette.titre, "lt2": palette.surface,
+        "accent1": palette.accent, "accent2": palette.accent2, "accent3": palette.doux,
+        "hlink": palette.accent_texte, "folHlink": palette.accent_texte,
+    }
     try:
         theme = prs.slide_master.part.part_related_by(RT.THEME)
         xml = theme.blob.decode("utf-8")
-        cyan = '<a:hlink><a:srgbClr val="22D3EE"/></a:hlink>'
-        nouveau, n = re.subn(r"<a:hlink>.*?</a:hlink>", cyan, xml, count=1, flags=re.S)
-        if n:
-            theme._blob = nouveau.encode("utf-8")
+        for nom, teinte in teintes.items():
+            xml = re.sub(rf"<a:{nom}>.*?</a:{nom}>", f'<a:{nom}><a:srgbClr val="{teinte}"/></a:{nom}>', xml, count=1, flags=re.S)
+        for zone, police in (("majorFont", palette.police_titre), ("minorFont", palette.police_corps)):
+            nom_police = police.replace("&", "").replace('"', "").replace("<", "")
+            xml = re.sub(rf'(<a:{zone}>\s*<a:latin typeface=")[^"]*', lambda m, n=nom_police: m.group(1) + n, xml, count=1)
+        theme._blob = xml.encode("utf-8")
+        remplissage = prs.slide_master.background.fill
+        remplissage.solid()
+        remplissage.fore_color.rgb = couleur(palette.fond)
     except Exception:  # noqa: BLE001 - un thème inattendu ne bloque pas le fichier
-        logger.debug("Thème PowerPoint : couleur des liens non modifiée", exc_info=True)
+        logger.debug("Thème PowerPoint : couleurs non modifiées", exc_info=True)
 
 
 def _lignes(texte: str, taille: float, chasse: float, largeur: float = _LARGEUR_UTILE_PT) -> int:
-    par_ligne = max(1, int(largeur / (taille * chasse)))
-    return sum(max(1, math.ceil(len(morceau) / par_ligne)) for morceau in texte.split("\n"))
+    return lignes_estimees(texte, taille, chasse, largeur)
 
 
 def _espace_avant(taille: int, serre: bool = False) -> int:
@@ -652,7 +638,7 @@ def _coupe_en_colonnes(points: list[str], taille: int, serre: bool) -> tuple[int
     )
 
 
-def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
+def _geometrie(slide_data: dict[str, Any], exact: bool = False) -> dict[str, Any]:
     taille_titre, hauteur_titre, haut_trait = _mise_en_page_du_titre(slide_data["title"])
     haut_corps = haut_trait + _ECART_TRAIT_CORPS_IN
     hauteur_corps = _HAUTEUR_DIAPO_IN - _MARGE_BAS_IN - haut_corps
@@ -671,6 +657,9 @@ def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
     tailles: tuple[tuple[int, bool], ...] = (
         *((taille, False) for taille in (*_TAILLES_DU_CORPS, _TAILLE_MINIMUM_DU_CORPS)),
         (_TAILLE_MINIMUM_DU_CORPS, True),
+        # 0.93 : un nombre exact de diapositives est demandé ; le texte se
+        # resserre au lieu d'ouvrir une diapositive de plus.
+        *(((12, True), (11, True)) if exact else ()),
     )
     taille_corps, serre = next(
         (
@@ -680,17 +669,22 @@ def _geometrie(slide_data: dict[str, Any]) -> dict[str, Any]:
         (None, True),
     )
     colonnes, coupe = 1, len(points)
-    if taille_corps is None and sources and len(points) > 1:
+    if taille_corps is None and (sources or exact) and len(points) > 1:
         for taille, serre_en_colonnes in tailles[2:]:
             rang, plus_haute = _coupe_en_colonnes(points, taille, serre_en_colonnes)
             if plus_haute <= hauteur_corps * 72:
                 taille_corps, serre, colonnes, coupe = taille, serre_en_colonnes, 2, rang
                 break
+    espace = _espace_avant(taille_corps or _TAILLE_MINIMUM_DU_CORPS, serre)
+    if taille_corps == _TAILLES_DU_CORPS[0] and 1 < len(points) <= 6:
+        # 0.93 : quelques points courts respirent au lieu de se serrer en haut.
+        libre = hauteur_corps * 72 - _hauteur_du_corps_pt(points, taille_corps, serre, sources=sources)
+        espace += max(0, min(16, round(libre / len(points) * 0.45)))
     return {
         "taille_titre": taille_titre, "hauteur_titre": hauteur_titre,
         "haut_trait": haut_trait, "haut_corps": haut_corps,
         "hauteur_corps": hauteur_corps, "taille_corps": taille_corps,
-        "espace_avant": _espace_avant(taille_corps or _TAILLE_MINIMUM_DU_CORPS, serre), "serre": serre,
+        "espace_avant": espace, "serre": serre,
         "sources": sources, "colonnes": colonnes, "coupe": coupe,
     }
 
@@ -701,8 +695,17 @@ def _libelle_d_introduction(point: str) -> bool:
     return texte.endswith(":") and len(texte) <= 80 and "://" not in texte
 
 
-def _tenir_dans_les_diapositives(slide_data: dict[str, Any]) -> list[dict[str, Any]]:
-    """Découpe une diapositive trop chargée en « (suite) » plutôt que couper."""
+def _tenir_dans_les_diapositives(slide_data: dict[str, Any], exact: bool = False) -> list[dict[str, Any]]:
+    """Découpe une diapositive trop chargée en « (suite) » plutôt que couper.
+
+    `exact` : le nombre de diapositives est demandé, rien ne se coupe."""
+    if exact:
+        return [slide_data]
+    composition = composer(slide_data["title"], slide_data.get("points", []))
+    if composition.genre == "tableau" and len(composition.tableau) > MAX_LIGNES_DE_TABLEAU + 1:
+        return _tableau_en_suites(slide_data, composition)
+    if composition.genre != "liste":
+        return [slide_data]
     # Seconde vague (Camille, 07/12) : les Sources ne se coupaient jamais et
     # tombaient à 14 pt, dernière ligne sous le bas de la diapositive. Elles se
     # coupent comme le reste quand rien ne tient à 16 pt ; le compte annoncé
@@ -728,6 +731,166 @@ def _tenir_dans_les_diapositives(slide_data: dict[str, Any]) -> list[dict[str, A
             "points": points[milieu:],
         }),
     ]
+
+
+def _tableau_en_suites(slide_data: dict[str, Any], composition: Composition) -> list[dict[str, Any]]:
+    """Un tableau trop long se poursuit sur la diapositive suivante, avec son
+    en-tête ; les remarques restent sous la dernière partie."""
+    entete, *corps = composition.tableau
+    lots = [corps[i:i + MAX_LIGNES_DE_TABLEAU] for i in range(0, len(corps), MAX_LIGNES_DE_TABLEAU)]
+
+    def ligne(cellules: list[str]) -> str:
+        return "| " + " | ".join(cellules) + " |"
+
+    return [
+        {
+            **slide_data, "title": slide_data["title"] if rang == 0 else _titre_de_suite(slide_data["title"]),
+            "points": [ligne(entete), ligne(["---"] * len(entete)), *(ligne(c) for c in lot),
+                       *(composition.notes if rang == len(lots) - 1 else [])],
+        }
+        for rang, lot in enumerate(lots)
+    ]
+
+
+# --- 0.93 : le nombre exact de diapositives demandé --------------------------------
+
+
+_CONSIGNE_GRAPHIQUE_RE = re.compile(
+    r"^\W*(?:direction artistique|consignes? (?:de|pour la) (?:mise en (?:forme|page)|style|design|présentation)|"
+    r"charte graphique|style (?:visuel|graphique)|style|design|mise en page|format|notes? (?:de|pour la) (?:mise en page|design)|"
+    r"présentation (?:de |en )?exactement)\b[^\n]*",
+    re.IGNORECASE,
+)
+_MOT_D_ASPECT_RE = re.compile(r"\b(?:palette|couleurs?|fond|accents?|titres?|typographie|police|style|sobre|épuré|minimaliste|16:9|mise en page)\b")
+_NOTE_VISUELLE_RE = re.compile(
+    r"^\s*(?:[-*]\s+)?[\[(*_]*\s*(?:suggestion (?:visuelle|d'image|d’image)|accroche visuelle|visuels?|illustration|"
+    r"image|photo|picto(?:gramme)?s?|icônes?|note (?:visuelle|de design|de mise en page)|mise en page|arrière-plan|fond)\s*"
+    r"(?:suggérée?s?|proposée?s?|dorée?s?)?\s*[\])*_]*\s*:",
+    re.IGNORECASE,
+)
+_CROCHETS_DE_DIAPO_RE = re.compile(rf"^\s*\[\s*(?P<t>{_PREFIXE_DIAPO}\b[^\]\n]*)\]\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _ligne_d_aspect(ligne: str) -> bool:
+    """« Palette de couleurs : fond bleu nuit, titres dorés », où qu'elle soit."""
+    trouve = re.match(
+        r"^\W*(?:palette|couleurs?|style|design|charte graphique|direction artistique|thème|typographie)\b[^:\n]{0,24}:(?P<r>.+)$",
+        ligne, re.IGNORECASE)
+    return trouve is not None and len(set(_MOT_D_ASPECT_RE.findall(trouve.group("r").lower()))) >= 2
+
+
+def _sans_consignes_graphiques(contenu: str) -> str:
+    """Banc du 21/12 : les modèles écrivent leur direction artistique dans le
+    contenu (« fond blanc, accents dorés… ») et la diapositive l'affichait. Le
+    style est lu ailleurs ; ces notes ne sont pas pour le public. Seuls partent
+    le préambule posé avant le premier titre et les lignes « Visuel : … »."""
+    contenu = _CROCHETS_DE_DIAPO_RE.sub(lambda m: f"## {m.group('t').strip()}", contenu)
+    lignes = contenu.split("\n")
+    premier_titre = next((i for i, ligne in enumerate(lignes) if _titre_de_diapositive(ligne.strip())), 0)
+    preambule = [ligne for ligne in lignes[:premier_titre] if ligne.strip()]
+    if preambule and (_CONSIGNE_GRAPHIQUE_RE.match(preambule[0].strip())
+                      or len(set(_MOT_D_ASPECT_RE.findall(" ".join(preambule).lower()))) >= 3):
+        lignes = lignes[premier_titre:]
+    return "\n".join(ligne for ligne in lignes if not _NOTE_VISUELLE_RE.match(ligne) and not _ligne_d_aspect(ligne))
+
+
+def _blocs(contenu: str) -> list[str]:
+    return [b.strip() for b in re.split(r"\n[ \t]*-{3,}[ \t]*(?=\n|$)", "\n" + contenu) if b.strip()]
+
+
+def _lire_par_blocs(contenu: str) -> list[dict[str, Any]]:
+    """Un bloc entre deux « --- » est une diapositive, quels que soient les
+    titres qu'il contient : « # 9 € » puis « **Panier moyen** » est un grand
+    chiffre, pas une diapositive de plus (Kimi, 16 pour 8)."""
+    slides: list[dict[str, Any]] = []
+    for bloc in _blocs(contenu):
+        titre, points = "", []
+        for ligne in (brute.strip() for brute in bloc.split("\n")):
+            if not ligne:
+                continue
+            lu = _titre_de_diapositive(ligne)
+            if lu is not None and not titre and not est_un_chiffre(lu):
+                titre = lu
+            elif lu is not None:
+                points.append(ChiffreEnTitre(f"**{lu}**") if ligne.startswith("#") and est_un_chiffre(lu) else f"**{lu}**")
+            elif ligne.startswith(("- ", "* ")):
+                points.append(ligne[2:].strip().removeprefix("> "))
+            elif numerote := re.match(r"^(\d{1,2})[.)]\s+(.+)", ligne):
+                points.append(PointNumerote(numerote.group(2).strip(), int(numerote.group(1))))
+            else:
+                points.append(ligne.removeprefix("> "))
+        slides.extend(_en_lots(titre, points))
+    return slides
+
+
+def _reunir(premiere: dict[str, Any], seconde: dict[str, Any]) -> dict[str, Any]:
+    suite = _cle_de_titre(seconde["title"]) in ("", _cle_de_titre(premiere["title"]), _cle_de_titre(_titre_de_suite(premiere["title"])))
+    entre = [] if suite else [f"**{seconde['title']}**"]
+    return {**premiere, "points": [*premiere["points"], *entre, *seconde["points"]]}
+
+
+def _ajuster_au_nombre(slides: list[dict[str, Any]], cible: int) -> list[dict[str, Any]]:
+    """Exactement `cible` diapositives de contenu : les deux voisines les plus
+    légères se réunissent, la plus chargée se coupe. Aucun point n'est perdu."""
+    slides = list(slides)
+
+    def poids(slide: dict[str, Any]) -> float:
+        genre = composer(slide["title"], slide["points"]).genre
+        lourd = 900.0 if genre in ("graphique", "tableau") or _TITRE_SOURCES_RE.match(slide["title"]) else 0.0
+        return lourd + sum(40 + len(p) for p in slide["points"])
+
+    while len(slides) > max(1, cible):
+        rang = min(range(len(slides) - 1), key=lambda i: poids(slides[i]) + poids(slides[i + 1]))
+        slides[rang:rang + 2] = [_reunir(slides[rang], slides[rang + 1])]
+    while len(slides) < cible:
+        candidats = [i for i, s in enumerate(slides) if len(s["points"]) >= 2
+                     and not graphiques_annonces("\n".join(s["points"])) and not _TITRE_SOURCES_RE.match(s["title"])
+                     and composer(s["title"], s["points"]).genre not in ("graphique", "tableau")]
+        if not candidats:
+            break
+        rang = max(candidats, key=lambda i: poids(slides[i]))
+        slide = slides[rang]
+        points = slide["points"]
+        coupes = [i for i, p in enumerate(points) if i and _ligne_de_sous_titre(p)]
+        milieu = min(coupes, key=lambda i: abs(i - len(points) / 2)) if coupes else math.ceil(len(points) / 2)
+        titre = _titre_de_suite(slide["title"])
+        reste = points[milieu:]
+        if coupes and len(reste) > 1:
+            titre, reste = re.sub(r"^\*\*|\*\*$", "", reste[0]).strip(), reste[1:]
+        slides[rang:rang + 1] = [{**slide, "points": points[:milieu]}, {**slide, "title": titre, "points": reste}]
+    return slides
+
+
+def lire_le_plan(
+    contenu: str, titre_demande: str | None, nombre: int | None = None
+) -> tuple[str, str | None, list[dict[str, Any]]]:
+    """(titre, sous-titre, diapositives de contenu) d'un contenu Markdown.
+
+    `nombre` : le compte exact demandé, couverture comprise. Il décide de la
+    lecture par blocs ; l'ajustement final vient après (`_ajuster_au_nombre`)."""
+    contenu = _sans_consignes_graphiques(contenu)
+    blocs = _blocs(contenu)
+    slides = _lire_par_blocs(contenu) if nombre and len(blocs) == nombre else _diapositives_de(contenu)
+    if not slides:
+        return titre_demande or "Présentation", None, []
+    if len(slides) > 2 and not slides[0]["points"] and _TITRE_DE_COUVERTURE_RE.match(slides[1]["title"]):
+        # « # Carte de fidélité » puis « ## Diapositive 1 — Page de titre ».
+        slides = [{**slides[1], "title": slides[0]["title"]}, *slides[2:]]
+    titre, sous_titre, corps = _separer_titre(slides, titre_demande)
+    if nombre and len(slides) == nombre == len(corps):
+        # Le modèle a écrit le compte exact : sa première diapositive est la
+        # couverture, même avec cinq lignes sous son titre.
+        premiere = corps[0]
+        lignes = [_sans_italique(p) for p in premiere["points"]]
+        if premiere["title"] and _tient_en_couverture(premiere["title"], lignes):
+            return premiere["title"], "\n".join(lignes) or None, corps[1:]
+    return titre, sous_titre, corps
+
+
+def nombre_de_diapositives_ecrites(contenu: str, titre: str | None, nombre: int) -> int:
+    """Ce que le contenu donnera, couverture comprise, avant tout ajustement."""
+    _, _, slides = lire_le_plan(contenu, titre, nombre)
+    return 1 + len(slides)
 
 
 class PptxSkill(CodeGenSkill):
@@ -902,6 +1065,26 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
             prs.save(str(chemin))
         return []
 
+    def avertissement_du_livrable(
+        self, chemin: Path, params: SkillParams, *, code: str | None, constats: list[str]
+    ) -> str | None:
+        """0.93 : le nombre de diapositives et les graphiques demandés que le
+        fichier n'a pas, en mots de la personne."""
+        prs = Presentation(str(chemin))
+        avis = []
+        nombre, obtenu = params.metadata.get("_nb_diapositives"), len(prs.slides)
+        if isinstance(nombre, int) and nombre != obtenu:
+            avis.append(f"tu as demandé {nombre} diapositives, ce fichier en compte {obtenu}")
+        if code is None:
+            poses = sum(bool(forme.has_chart) for slide in prs.slides for forme in slide.shapes)
+            manquants = graphiques_annonces(params.content) - poses
+            if manquants > 0:
+                avis.append(
+                    "un graphique prévu n'a pas été posé, faute de chiffres à tracer" if manquants == 1
+                    else f"{manquants} graphiques prévus n'ont pas été posés, faute de chiffres à tracer")
+        texte = " ; ".join(avis)
+        return texte[:1].upper() + texte[1:] + "." if texte else None
+
     async def _fallback_execute(
         self, params: SkillParams, file_id: str, output_path: Path
     ) -> SkillResult:
@@ -920,27 +1103,31 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
         prs = Presentation()
         prs.slide_width = Inches(13.333)  # 16:9
         prs.slide_height = Inches(7.5)
-        _liens_du_theme_en_cyan(prs)
+        palette = palette_des_diapositives(params.metadata.get("_style_demande"))
+        _theme_du_fichier(prs, palette)
+        preparer_les_modeles(prs, palette)
 
-        slides_content = self._parse_content(params.content)
+        nombre = params.metadata.get("_nb_diapositives")
+        nombre = nombre if isinstance(nombre, int) and nombre >= 2 else None
+        # 0.91 : la première diapositive du modèle n'est plus doublée, son
+        # sous-titre n'est plus une puce.
+        titre, sous_titre, slides_content = lire_le_plan(params.content, params.title, nombre)
         if not slides_content:
             # Revue 30/08 : sans slides Markdown, le repli collait le Python
             # (TRIANGLE) ou ne livrait que Titre + Merci.
             raise LivrableInexploitable(
                 "le contenu produit n'est pas exploitable (aucune diapositive de contenu)"
             )
-
-        # Slide de titre (0.91 : la première diapositive du modèle n'est
-        # plus doublée, son sous-titre n'est plus une puce)
-        titre, sous_titre, slides_content = _separer_titre(slides_content, params.title)
-        self._add_title_slide(prs, titre, sous_titre)
+        if nombre:
+            slides_content = _ajuster_au_nombre(slides_content, nombre - 1)
+        self._add_title_slide(prs, titre, sous_titre, palette)
 
         # Slides de contenu
         for slide_data in slides_content:
             if not slide_data["title"]:
                 slide_data = {**slide_data, "title": titre}
-            for morceau in _tenir_dans_les_diapositives(slide_data):
-                self._add_content_slide(prs, morceau)
+            for morceau in _tenir_dans_les_diapositives(slide_data, exact=nombre is not None):
+                self._add_content_slide(prs, morceau, palette, exact=nombre is not None)
 
         # Sauvegarder
         prs.save(str(output_path))
@@ -1072,8 +1259,9 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 # Points
                 elif line.startswith('- ') or line.startswith('* '):
                     points.append(line[2:].strip().removeprefix("> "))
-                elif re.match(r'^\d+\.\s', line):
-                    points.append(re.sub(r'^\d+\.\s', '', line).strip())
+                elif numerote := re.match(r'^(\d+)\.\s', line):
+                    # 0.93 : le point garde son rang (étapes numérotées).
+                    points.append(PointNumerote(line[numerote.end():].strip(), int(numerote.group(1))))
                 # Texte normal (traiter comme point si pas de titre encore)
                 elif title and line:
                     points.append(line)
@@ -1143,106 +1331,105 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
                 return cycle
         return slides
 
+    def _nouvelle_diapositive(self, prs: Any, palette: Palette, modele: int = 5) -> tuple[Any, Any]:
+        """Une diapositive « Titre seul » (ou de couverture) : son titre est un
+        vrai titre, lu par le plan de PowerPoint et par les lecteurs d'écran."""
+        slide = prs.slides.add_slide(prs.slide_layouts[modele])
+        self._set_background(slide, couleur(palette.fond))
+        cadre = slide.shapes.title.text_frame
+        cadre.word_wrap = True
+        cadre.auto_size = MSO_AUTO_SIZE.NONE
+        cadre.vertical_anchor = MSO_ANCHOR.TOP
+        return slide, slide.shapes.title
+
     def _add_title_slide(
-        self, prs: Any, title: str, sous_titre: str | None = None
+        self, prs: Any, title: str, sous_titre: str | None = None, palette: Palette = PALETTE_PAR_DEFAUT
     ) -> None:
         """Ajoute la slide de titre."""
-        blank_layout = prs.slide_layouts[6]  # Blank layout
-        slide = prs.slides.add_slide(blank_layout)
-
-        # Fond sombre
-        self._set_background(slide, SYNOPTIA_COLORS["background"])
+        slide, titre = self._nouvelle_diapositive(prs, palette, modele=0)
 
         # Titre centré (seconde vague : taille et place calculées, sans chevauchement)
         mise = _mise_en_page_de_couverture(title, sous_titre)
-        title_box = slide.shapes.add_textbox(
-            Inches(0.5), Inches(mise["haut_titre"]), Inches(12.333), Inches(mise["hauteur_titre"])
-        )
-        title_frame = title_box.text_frame
-        title_frame.auto_size = MSO_AUTO_SIZE.NONE
-        _ecrire_texte_formate(title_frame.paragraphs[0], title)
-        title_frame.paragraphs[0].font.name = "Outfit"
-        title_frame.paragraphs[0].font.size = Pt(mise["taille_titre"])
-        title_frame.paragraphs[0].font.bold = True
-        title_frame.paragraphs[0].font.color.rgb = SYNOPTIA_COLORS["text"]
-        title_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
-        title_frame.word_wrap = True
+        titre.left, titre.top = Inches(0.5), Inches(mise["haut_titre"])
+        titre.width, titre.height = Inches(12.333), Inches(mise["hauteur_titre"])
+        paragraphe = titre.text_frame.paragraphs[0]
+        ecrire_texte_formate(paragraphe, title, lien=palette.accent_texte)
+        paragraphe.font.name = palette.police_titre
+        paragraphe.font.size = Pt(mise["taille_titre"])
+        paragraphe.font.bold = True
+        paragraphe.font.color.rgb = couleur(palette.titre)
+        paragraphe.alignment = PP_ALIGN.CENTER
 
         # B-1453 : plus de sous-titre « Synoptia - L'entrepreneur augmenté » :
         # la présentation est celle de l'utilisatrice, pas de l'éditeur.
         # 0.91 : le sous-titre écrit par le modèle, s'il y en a un.
+        boite = slide.placeholders[1]
         if sous_titre:
-            boite = slide.shapes.add_textbox(
-                Inches(0.5), Inches(mise["haut_sous_titre"]), Inches(12.333),
-                Inches(mise["hauteur_sous_titre"]),
-            )
+            boite.left, boite.top = Inches(0.5), Inches(mise["haut_sous_titre"])
+            boite.width, boite.height = Inches(12.333), Inches(mise["hauteur_sous_titre"])
             cadre = boite.text_frame
             cadre.word_wrap = True
             cadre.auto_size = MSO_AUTO_SIZE.NONE
+            cadre.vertical_anchor = MSO_ANCHOR.TOP
             for rang, ligne in enumerate(sous_titre.split("\n")):
                 taille = mise["taille_sous_titre"] if rang == 0 else mise["taille_sous_titre_suite"]
                 for indice, partie in enumerate(_lignes_de_liens(ligne, taille)):
                     paragraphe = cadre.add_paragraph() if rang or indice else cadre.paragraphs[0]
-                    _ecrire_texte_formate(paragraphe, partie)
-                    paragraphe.font.name = "Inter"
+                    ecrire_texte_formate(paragraphe, partie, lien=palette.accent_texte)
+                    paragraphe.font.name = palette.police_corps
                     paragraphe.font.size = Pt(taille)
-                    paragraphe.font.color.rgb = SYNOPTIA_COLORS["muted"]
+                    paragraphe.font.color.rgb = couleur(palette.doux)
+                    paragraphe.space_before = Pt(0)
                     # LibreOffice décale hors page un lien centré sur plusieurs lignes.
                     # Quand un seul libellé est trop long, il repart de la marge gauche.
                     lien_long = _lignes(paragraphe.text, taille, 0.55) > 1 and any(
                         run.hyperlink.address for run in paragraphe.runs
                     )
                     paragraphe.alignment = PP_ALIGN.LEFT if lien_long else PP_ALIGN.CENTER
+        else:
+            boite._element.getparent().remove(boite._element)
 
         # 0.91 (personas du 07/12) : plus de diapositive « Merci » ajoutée
         # d'office, elle faussait le nombre annoncé ; la mention reste ici.
-        mention = slide.shapes.add_textbox(
-            Inches(0.5), Inches(6.6), Inches(12.333), Inches(0.5)
-        )
-        mention.text_frame.paragraphs[0].text = "Rédigé avec l’IA de THÉRÈSE"
-        mention.text_frame.paragraphs[0].font.name = "Inter"
-        mention.text_frame.paragraphs[0].font.size = Pt(12)
-        mention.text_frame.paragraphs[0].font.color.rgb = SYNOPTIA_COLORS["muted"]
-        mention.text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
+        toile = Toile(slide, palette)
+        toile.texte(0.5, 6.7, 12.333, 0.35, "Rédigé avec l’IA de THÉRÈSE", 12, teinte=palette.doux, aligne="c")
+        toile.trait(5.967, mise["haut_titre"] + mise["hauteur_titre"] + 0.14, 1.4)
 
-    def _add_content_slide(self, prs: Presentation, slide_data: dict[str, Any]) -> None:
+    def _add_content_slide(
+        self, prs: Any, slide_data: dict[str, Any], palette: Palette = PALETTE_PAR_DEFAUT, exact: bool = False
+    ) -> None:
         """Ajoute une slide de contenu."""
-        blank_layout = prs.slide_layouts[6]  # Blank layout
-        slide = prs.slides.add_slide(blank_layout)
-
-        # Fond sombre
-        self._set_background(slide, SYNOPTIA_COLORS["background"])
-
-        geometrie = _geometrie(slide_data)
+        slide, titre = self._nouvelle_diapositive(prs, palette)
+        toile = Toile(slide, palette)
+        geometrie = _geometrie(slide_data, exact)
 
         # Titre (0.91 : boîte à la hauteur du titre, retour à la ligne)
-        title_box = slide.shapes.add_textbox(
-            Inches(0.75), Inches(_HAUT_DU_TITRE_IN), Inches(11.833),
-            Inches(geometrie["hauteur_titre"]),
-        )
-        title_frame = title_box.text_frame
-        title_frame.word_wrap = True
-        title_frame.auto_size = MSO_AUTO_SIZE.NONE
-        _ecrire_texte_formate(title_frame.paragraphs[0], slide_data["title"])
-        title_frame.paragraphs[0].font.name = "Outfit"
-        title_frame.paragraphs[0].font.size = Pt(geometrie["taille_titre"])
-        title_frame.paragraphs[0].font.bold = True
-        title_frame.paragraphs[0].font.color.rgb = SYNOPTIA_COLORS["text"]
+        titre.text_frame.margin_left = titre.text_frame.margin_right = 0
+        titre.left, titre.top = Inches(0.75), Inches(_HAUT_DU_TITRE_IN)
+        titre.width, titre.height = Inches(11.833), Inches(geometrie["hauteur_titre"])
+        paragraphe = titre.text_frame.paragraphs[0]
+        ecrire_texte_formate(paragraphe, slide_data["title"], lien=palette.accent_texte)
+        paragraphe.font.name = palette.police_titre
+        paragraphe.font.size = Pt(geometrie["taille_titre"])
+        paragraphe.font.bold = True
+        paragraphe.font.color.rgb = couleur(palette.titre)
+        paragraphe.alignment = PP_ALIGN.LEFT
 
         # Barre accent sous le titre (0.91 : sous la boîte, jamais dedans)
-        accent_bar = slide.shapes.add_shape(
-            1,  # Rectangle
-            Inches(0.75), Inches(geometrie["haut_trait"]), Inches(2), Inches(0.05)
-        )
-        accent_bar.fill.solid()
-        accent_bar.fill.fore_color.rgb = SYNOPTIA_COLORS["accent_cyan"]
-        accent_bar.line.fill.background()
+        toile.bloc(0.75, geometrie["haut_trait"], 1.1, 0.05, palette.accent)
 
+        points = slide_data.get("points", [])
+        # 0.93 : chiffres clés, tableau, graphique, étapes, cartes, phrase ou
+        # citation quand les points en sont ; sinon la liste.
+        composition = composer(slide_data["title"], points)
+        if not dessiner(toile, composition, geometrie["haut_corps"]):
+            self._ajouter_la_liste(slide, composition.notes, geometrie, palette)
+
+    def _ajouter_la_liste(self, slide: Any, points: list[str], geometrie: dict[str, Any], palette: Palette) -> None:
         # Points (0.91 : taille calculée pour tenir dans la boîte. Pas de
         # consigne d'ajustement automatique : LibreOffice la rejoue en plus
         # et réduit le texte bien au-delà du nécessaire, vu au rendu.)
         taille = geometrie["taille_corps"] or _TAILLE_MINIMUM_DU_CORPS
-        points = slide_data.get("points", [])
         # Sixième vague : la diapositive des Sources trop longue pour 14 pt
         # passe en deux colonnes plutôt qu'en corps minuscule.
         if geometrie["colonnes"] == 2:
@@ -1264,22 +1451,21 @@ NE génère PAS de code Python. Écris directement le contenu textuel des slides
             content_frame.auto_size = MSO_AUTO_SIZE.NONE
 
             for i, point in enumerate(morceau):
-                if i == 0:
-                    p = content_frame.paragraphs[0]
-                else:
-                    p = content_frame.add_paragraph()
-
-                # Bullet avec accent
-                _ecrire_texte_formate(p, f"  {point}", adresses_nues=True)
-                p.font.name = "Inter"
-                p.font.size = Pt(_taille_du_point(point, taille, geometrie["serre"], geometrie["sources"]))
-                p.font.color.rgb = SYNOPTIA_COLORS["text"]
+                p = content_frame.paragraphs[0] if i == 0 else content_frame.add_paragraph()
+                sous_titre = _ligne_de_sous_titre(point)
+                corps = _taille_du_point(point, taille, geometrie["serre"], geometrie["sources"])
+                ecrire_texte_formate(p, point, adresses_nues=True, lien=palette.accent_texte)
+                p.font.name = palette.police_corps
+                p.font.size = Pt(corps)
+                p.font.color.rgb = couleur(palette.texte)
                 p.space_before = Pt(geometrie["espace_avant"])
                 p.level = 0
-                if _ligne_de_sous_titre(point):
-                    # Quatrième vague : le sous-titre d'une partie, en cyan.
+                if sous_titre:
+                    # Quatrième vague : le sous-titre d'une partie, en accent.
                     for run in p.runs:
-                        run.font.color.rgb = SYNOPTIA_COLORS["accent_cyan"]
+                        run.font.color.rgb = couleur(palette.accent_texte)
+                elif len(points) > 1 and not _libelle_d_introduction(point):
+                    poser_puce(p, min(corps, 20), palette.accent)
 
     def _set_background(self, slide, color: RGBColor) -> None:
         """Définit la couleur de fond d'une slide."""

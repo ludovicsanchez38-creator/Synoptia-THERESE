@@ -1,0 +1,58 @@
+"""Ce que la personne a demandé, lu par le moteur et porté jusqu'au fichier (0.93).
+
+Le modèle écrit le contenu ; le nombre exact de diapositives et le style se
+lisent dans les mots de la personne et suivent le document sous des clés
+internes (préfixe « _ », jamais montrées sur la carte ni rendues au modèle).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from typing import Any
+
+from app.services.style_document import style_demande
+
+_EN_LETTRES = {
+    "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "six": 6, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
+    "onze": 11, "douze": 12, "treize": 13, "quatorze": 14, "quinze": 15, "vingt": 20,
+}
+_DIAPOS = r"(?:slides?|diapositives?|diapos?|planches?)"
+_NOMBRE_RE = re.compile(
+    rf"(?P<avant>[^.;\n]{{0,28}})\b(?P<n>\d{{1,2}}|{'|'.join(_EN_LETTRES)})\s+(?:(?:belles?|petites?|grandes?|jolies?)\s+)?{_DIAPOS}\b(?P<apres>[^.;\n]{{0,24}})",
+    re.IGNORECASE,
+)
+#: « au moins 8 », « 10 maximum », « 8 à 10 », « une dizaine » : une borne,
+#: pas un nombre exact. Le modèle la lit, le gabarit ne la force pas.
+_BORNE_AVANT_RE = re.compile(
+    r"(?:au moins|minimum|min\.?|maximum|max\.?|au plus|jusqu'à|jusqu’à|environ|à peu près|moins de|plus de|entre|autour de|"
+    r"\d\s*(?:à|ou|-|/|et)|pas plus de|la|les|ces|mes|tes|vos|premières?|dernières?|diapo(?:sitive)?|slide)\s*$",
+    re.IGNORECASE,
+)
+_BORNE_APRES_RE = re.compile(r"^\s*(?:au moins|minimum|min\b|maximum|max\b|au plus|environ|à peu près|ou plus|ou moins|grand max|suivantes|précédentes)", re.IGNORECASE)
+
+
+def nombre_de_diapositives(messages: Sequence[str]) -> int | None:
+    """Le nombre exact demandé, dans le message le plus récent qui en parle."""
+    for message in messages:
+        trouves: list[int] = []
+        for m in _NOMBRE_RE.finditer(message or ""):
+            if _BORNE_AVANT_RE.search(m.group("avant")) or _BORNE_APRES_RE.match(m.group("apres")):
+                continue
+            brut = m.group("n").lower()
+            nombre = int(brut) if brut.isdigit() else _EN_LETTRES[brut]
+            if 2 <= nombre <= 40:
+                trouves.append(nombre)
+        if trouves:
+            return trouves[0] if len(set(trouves)) == 1 else None
+    return None
+
+
+def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None = None) -> dict[str, Any]:
+    """Les clés internes de la demande, le message le plus récent d'abord."""
+    lues: dict[str, Any] = {}
+    if style := style_demande(messages, style_du_modele):
+        lues["_style_demande"] = style
+    if fmt == "pptx" and (nombre := nombre_de_diapositives(messages)):
+        lues["_nb_diapositives"] = nombre
+    return lues
