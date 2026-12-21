@@ -67,6 +67,7 @@ from app.services.chat_actions import (
 from app.services.civilite_contact import ranger_civilite
 from app.services.cloisonnement import cloison_contacts, souvenirs_globaux_visibles
 from app.services.contexte_execution import ContexteExecution
+from app.services.demandes_programmees import carte_du_briefing, carte_locale, lire_un_rappel
 from app.services.entity_extractor import (
     get_entity_extractor,
 )
@@ -124,6 +125,7 @@ from app.services.premiers_gestes import (
     demande_de_rappel_horaire,
     demande_de_sauvegarde_des_consignes,
 )
+from app.services.programmations import MODELE_DU_POINT
 from app.services.provenance_documents import (
     AVIS_HISTORIQUE,
     copier_messages_differes,
@@ -172,9 +174,11 @@ from app.services.tool_confirmations import (
     nouveau_tour,
     pop_pending,
     proposition_d_accord_de_tache,
+    rattacher_la_tache_au_contact,
     refus_de_document,
     register_pending,
     requires_confirmation,
+    tache_deja_en_attente,
     tour_de_la_carte,
     tour_du_fil,
 )
@@ -2091,10 +2095,10 @@ async def previsualiser_dossier_projet(
 async def _reponse_premier_geste(
     session: AsyncSession, user_message: Message, contenu: str, stream: bool,
     *, carte: dict[str, Any] | None = None, lieu_en_attente: str | None = None,
-    nom_a_placer: str | None = None,
+    nom_a_placer: str | None = None, carte_locale: dict[str, Any] | None = None,
 ) -> ChatResponse | StreamingResponse:
     _marquer_deterministe(user_message)
-    attente: dict[str, str] = {}
+    attente: dict[str, Any] = {"carte_locale": carte_locale} if carte_locale else {}
     if lieu_en_attente:
         attente["dossier_a_nommer"] = lieu_en_attente
     if nom_a_placer is not None:
@@ -2120,7 +2124,7 @@ async def _reponse_premier_geste(
             yield f"data: {accord.model_dump_json()}\n\n"
         for evenement in (
             StreamChunk(type="text", content=contenu, conversation_id=fil),
-            StreamChunk(type="done", conversation_id=fil, message_id=assistant.id),
+            StreamChunk(type="done", conversation_id=fil, message_id=assistant.id, carte_locale=carte_locale),
         ):
             yield f"data: {evenement.model_dump_json()}\n\n"
 
@@ -2303,9 +2307,13 @@ async def send_message(
 
     if not (dossier or request.rfc_source_ids or request.file_paths or request.skill_id or reprise):
         if demande_de_rappel_horaire(request.message):
-            return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream)
+            return await _reponse_premier_geste(session, user_message, REPONSE_RAPPEL, request.stream,
+                                                carte_locale=lire_un_rappel(request.message, datetime.now()))
         if demande_de_briefing_recurrent(request.message):
-            return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream)
+            return await _reponse_premier_geste(session, user_message, REPONSE_BRIEFING_RECURRENCE, request.stream,
+                                                carte_locale=carte_du_briefing(request.message))
+        if (programmee := carte_locale(request.message, datetime.now())) is not None:
+            return await _reponse_premier_geste(session, user_message, programmee[0], request.stream, carte_locale=programmee[1])
         # Dans un fil général aussi, ces consignes visent un projet.
         # Les confier à la mémoire ici créerait une fiche de portée générale.
         if demande_de_sauvegarde_des_consignes(request.message):
@@ -5495,6 +5503,28 @@ async def _reprendre_tache_liee(
     return None
 
 
+def _taches_du_second_tour(appels: list[ToolCall], conversation_id: str) -> tuple[list[ToolCall], bool]:
+    """0.93 (piste n° 8 de la 0.92) : les tâches appelées après une première carte.
+
+    La garde BUG-121 arrête la chaîne dès qu'une action attend un accord ; une
+    tâche appelée seulement ensuite disparaissait sans carte et sans phrase. Rend
+    les tâches à mettre en carte, et vrai si l'une d'elles a rejoint le contact.
+    """
+    a_presenter: list[ToolCall] = []
+    rattachee = False
+    for appel in appels:
+        if (appel.name != "create_task" or getattr(appel, "arguments_invalides", False)
+                or tache_deja_en_attente(conversation_id, appel.arguments)):
+            continue
+        liee = arguments_tache_apres_contact(appel.arguments)
+        if liee is not None and rattacher_la_tache_au_contact(conversation_id, liee):
+            rattachee = True
+            continue
+        appel.arguments.pop("lier_au_contact_en_attente", None)
+        a_presenter.append(appel)
+    return a_presenter, rattachee
+
+
 def _echeance_avant_emission(arguments: dict[str, Any]) -> str | None:
     """Le refus à rendre au modèle si l'échéance d'un brouillon précède son émission."""
     from datetime import datetime, timedelta
@@ -6026,9 +6056,13 @@ async def _executer_outils_et_continuer(
     compte: CompteDesOutils | None = None,
     accord: AccordDeTache | None = None,
     resultats_deja_obtenus: bool = False,
+    apres_une_carte: bool = False,
 ) -> AsyncGenerator[str, None]:
     """
     Execute MCP tools and continue the conversation.
+
+    0.93 : `apres_une_carte` marque le seul tour repris après une première
+    carte, pour ses tâches ; il n'en ouvre pas un autre.
 
     0.92 : `compte` porte les appels réellement exécutés (limite de 25 par
     message, montrée à l'écran). `accord` est l'accord de tâche donné par la
@@ -7298,10 +7332,21 @@ async def _executer_outils_et_continuer(
             # PAS la chaîne d'outils. Le modèle a déjà sa carte de confirmation ;
             # continuer laisserait un modèle faible re-émettre send_email en boucle
             # (4 cartes quasi identiques observées, args hallucinés body/content).
+            tache_a_presenter = False
+            # 0.93 : seule exception, la tâche demandée qui n'arrive qu'ici ; elle
+            # a sa carte, une seule fois, et le tour n'offre plus que cet outil.
+            if (new_tool_calls and fin_outils and sensitive_pending and not apres_une_carte
+                    and "create_task" in noms_offerts and not annulation_observee()):
+                new_tool_calls, rattachee = _taches_du_second_tour(new_tool_calls, conversation_id)
+                if rattachee and _PHRASE_TACHE_APRES_CONTACT not in phrases_moteur:
+                    phrases_moteur.append(_PHRASE_TACHE_APRES_CONTACT)
+                tache_a_presenter = bool(new_tool_calls)
+                if tache_a_presenter:
+                    tools = [o for o in tools if _nom_d_outil(o) == "create_task"]
             if (
                 new_tool_calls
                 and fin_outils
-                and not sensitive_pending
+                and (not sensitive_pending or tache_a_presenter)
             ):
                 # Recursive call for chained tools
                 async for nested_event in _execute_tools_and_continue(
@@ -7325,6 +7370,7 @@ async def _executer_outils_et_continuer(
                     compte=compte,
                     accord=accord,
                     resultats_deja_obtenus=resultats_deja_obtenus,
+                    apres_une_carte=apres_une_carte or tache_a_presenter,
                     # Le tour qui vient de se jouer rejoint l'historique :
                     # le prochain continue_with_tool_results rejouera TOUS
                     # les tours dans l'ordre avant le nouveau.
@@ -8163,6 +8209,11 @@ def _contenu_rejoue(message: Message, *, relire_contenu: bool = True) -> str:
     0.90.2 : `relire_contenu=False` pour le reçu d'un document plus ancien
     que le dernier créé, relu sans son contenu, avec une mention courte.
     """
+    if message.role == "assistant" and message.model == MODELE_DU_POINT:
+        # 0.93 : le point cite des titres de rendez-vous et de mails écrits par d'autres.
+        from app.services.prompt_security import get_prompt_security
+        point: str = get_prompt_security().sanitize_for_context(message.content or "", source="point")
+        return point
     if message.role == "assistant" and message.model == MODELE_RECU_CONFIRME and _echec_apres_accord(message):
         # 0.92 (réglage 5 de Ludo) : l'échec après un oui n'est pas un refus.
         return ("[Trace du logiciel, pas une réponse rédigée : l'utilisateur a confirmé la carte ; "
@@ -8239,7 +8290,7 @@ RESULTAT_CARTE_EN_ATTENTE = (
 #: (`services/origines_documentaires.py`). Une origine seulement « inconnue »
 #: les ferme, comme avant (relecture 7).
 ECRITURES_SANS_DOCUMENT = frozenset({
-    'create_contact', 'create_project', 'create_task', 'create_invoice', 'create_calendar_event',
+    'create_contact', 'create_project', 'create_task', 'create_invoice', 'create_calendar_event', 'programmer',
 })
 #: Tour 10 (relecture 9) : la vraie cause, sans parler d'un document qui
 #: n'existe pas, et ce que l'attestation change ou non.

@@ -6,7 +6,7 @@
  */
 
 import { useDemandeDeConnexionEmail, type ConnexionEmail } from '../../lib/demandeDeConnexionEmail';
-import { citerPourReponse, destinatairesDeReponse } from '../../lib/reponseCourriel';
+import { citerPourReponse, destinatairesDeReponse, objetDeReponse } from '../../lib/reponseCourriel';
 import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -39,6 +39,7 @@ import { EmailSetupWizard } from './wizard';
 import { SignatureEditorModal } from './SignatureEditorModal';
 import { TriMultiBoitesDialog } from './TriMultiBoitesDialog';
 import { EnAttenteDialog } from './EnAttenteDialog';
+import { RecuDuDernierEnvoi } from './RecuDuDernierEnvoi';
 import type { BrouillonRelance } from '../../services/api/courrierEnAttente';
 import { useDemoStore } from '../../stores/demoStore';
 import * as api from '../../services/api';
@@ -84,6 +85,8 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     needsReauth,
     setNeedsReauth,
     triggerRefresh,
+    dernierEnvoi,
+    suiviDemande,
   } = useEmailStore();
 
   // Cache-first : si le store a déjà des données (localStorage), pas de spinner
@@ -311,7 +314,10 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     setShowAddAccount(false);
     setFournisseurInitial(undefined);
     setShowSetupWizard(true);
-    loadAccounts();
+    // 0.93 : la boîte se branche souvent au moment d'écrire. On revient à ce
+    // mail, sans laisser la personne chercher l'onglet Rédaction.
+    const reprendre = redactionDansLesOnglets && useEmailStore.getState().isComposing;
+    void loadAccounts().then(() => { if (reprendre) demanderLaRedaction(); });
   }
 
   function switchAccount(accountId: string) {
@@ -416,15 +422,16 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
     return true;
   }
   const dialogueEnAttente = enAttenteOuvert && isConnected && !isComposing && !demonstration && (
-    <EnAttenteDialog onClose={() => setEnAttenteOuvert(false)} onOuvrirBrouillon={ouvrirBrouillonRelance} />
+    <EnAttenteDialog suiviDemande={suiviDemande} onOuvrirBrouillon={ouvrirBrouillonRelance}
+      onClose={() => { setEnAttenteOuvert(false); useEmailStore.setState({ suiviDemande: null }); }} />
   );
   const dialogueTri = triMultiBoitesOuvert && accounts.length > 1 && !isComposing && (
     <TriMultiBoitesDialog comptes={accounts} onClose={() => setTriMultiBoitesOuvert(false)}
       onOuvrir={(compteId, message) => {
         setCurrentAccount(compteId);
         startComposing(
-          destinatairesDeReponse(message), `Re: ${message.subject || ''}`,
-          citerPourReponse(message), message.reply_to_emails ?? [], undefined, compteId,
+          destinatairesDeReponse(message), objetDeReponse(message.subject),
+          citerPourReponse(message), message.reply_to_emails ?? [], undefined, compteId, message.id,
         );
         setTriMultiBoitesOuvert(false);
       }} />
@@ -713,6 +720,7 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
                   <Button variant="secondary" size="sm" onClick={demanderLaRedaction}>Reprendre la rédaction</Button>
                 </div>
               )}
+              {dernierEnvoi && <RecuDuDernierEnvoi key={dernierEnvoi.cle} envoi={dernierEnvoi} />}
               {contenuBoite}
             </div>
           )}
@@ -902,7 +910,10 @@ export function EmailPanel({ standalone = false }: EmailPanelProps) {
           ) : isComposing ? (
             <EmailCompose />
           ) : (
-            contenuBoite
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {dernierEnvoi && <RecuDuDernierEnvoi key={dernierEnvoi.cle} envoi={dernierEnvoi} />}
+              {contenuBoite}
+            </div>
           )}
         </div>
       </motion.div>

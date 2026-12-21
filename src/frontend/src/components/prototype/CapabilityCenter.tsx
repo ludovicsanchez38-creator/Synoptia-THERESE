@@ -136,8 +136,9 @@ export const capabilities: CapabilityItem[] = [
     destination: { kind: 'view', view: 'agent_memory' } },
   {
     id: 'daily-brief', group: 'organize', title: 'Brief du jour', icon: CalendarCheck, scenario: 'today',
-    description: 'Regrouper rendez-vous, urgences, relances et notifications dans une seule vue.',
-    features: ['Dashboard', 'Notifications', 'Relances'], keywords: ['aujourd’hui', 'priorités', 'alertes'],
+    description: 'Regrouper rendez-vous, urgences, relances et notifications dans une seule vue, ou recevoir ce point à l’heure choisie.',
+    features: ['Dashboard', 'Notifications', 'Relances'],
+    keywords: ['aujourd’hui', 'priorités', 'alertes', 'point du matin', 'briefing', 'rappel', 'programmer', 'quotidien'],
     prompt: "Qu’est-ce qui demande mon attention aujourd’hui ?",
   },
   {
@@ -181,7 +182,7 @@ export const capabilities: CapabilityItem[] = [
   {
     id: 'attention', group: 'organize', title: 'Relances et alertes', icon: Bell,
     description: 'Faire remonter ce qui risque d’être oublié avant que cela devienne urgent.',
-    features: ['Création depuis un email', 'Échéances', 'Suivi et complétion'], keywords: ['relance', 'retard', 'échéance'],
+    features: ['Création depuis un email', 'Échéances', 'Suivi et complétion'], keywords: ['relance', 'retard', 'échéance', 'sans réponse'],
     prompt: 'Montre-moi les relances et échéances à traiter cette semaine.', destination: { kind: 'follow-ups' },
   },
 

@@ -66,6 +66,7 @@ from app.routers import (
     personalisation_router,
     planning_router,
     prestations_router,
+    programmations_router,  # 0.93 - point qui revient, rappels
     prompts_router,  # Bibliothèque de prompts
     rgpd_router,  # Phase 6 - RGPD Compliance
     skills_router,
@@ -1151,6 +1152,7 @@ app.include_router(follow_ups_router, prefix="/api/follow-ups", tags=["Follow-Up
 
 # US-004 - Notifications push in-app (v0.9.0)
 app.include_router(notifications_router, prefix="/api/notifications", tags=["Notifications"])
+app.include_router(programmations_router, prefix="/api/programmations", tags=["Programmations"])
 #  US-005 - Dashboard Ma journée (v0.9.0)
 app.include_router(dashboard_router, prefix="/api/dashboard", tags=["Dashboard"])
 app.include_router(prompts_router, prefix="/api/prompts", tags=["Prompts"])

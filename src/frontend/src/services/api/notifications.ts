@@ -11,7 +11,7 @@ export interface AppNotification {
   title: string;
   message: string;
   type: "info" | "warning" | "action" | "reminder";
-  source: "crm" | "invoice" | "calendar" | "task" | "agent" | "system" | "courrier_attente";
+  source: "crm" | "invoice" | "calendar" | "task" | "agent" | "system" | "courrier_attente" | "suivi_reponse" | "point" | "rappel";
   action_url: string | null;
   action_label: string | null;
   is_read: boolean;
@@ -47,6 +47,13 @@ export async function getUnreadCount(): Promise<NotificationCount> {
     const d = await response.json().catch(() => ({}));
     throw new Error(d.detail || d.message || `Erreur ${response.status}`);
   }
+  return response.json();
+}
+
+/** Alertes demandées par la personne et pas encore montrées (0.93). */
+export async function alertesAMontrer(): Promise<AppNotification[]> {
+  const response = await apiFetch(`${API_BASE}/api/notifications/a-montrer`);
+  if (!response.ok) throw new Error(`Erreur ${response.status}`);
   return response.json();
 }
 

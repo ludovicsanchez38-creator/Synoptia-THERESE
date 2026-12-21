@@ -23,6 +23,7 @@ import { Alerte } from '../../ui/Alerte';
 import { FormField } from '../../ui/FormField';
 import { Input } from '../../ui/Input';
 import { Select } from '../../ui/Select';
+import { conseilMotDePasse, fournisseurDuDomaine, nomDuFournisseur } from './fournisseurDuDomaine';
 
 interface SmtpConfigStepProps {
   onBack: () => void;
@@ -129,6 +130,30 @@ export function SmtpConfigStep({ onBack, onSuccess, onMicrosoft = onBack }: Smtp
     }
   }
 
+  // 0.93 : fournisseur reconnu à l'adresse. Un choix fait dans la liste l'emporte toujours.
+  const [reconnu, setReconnu] = useState<string | null>(null);
+  const [serveursOuverts, setServeursOuverts] = useState(false);
+  const adresseMicrosoft = !selectedProvider && fournisseurDuDomaine(form.email) === 'outlook';
+
+  function changerAdresse(email: string) {
+    updateField('email', email);
+    if (selectedProvider && !reconnu) return;
+    const trouve = fournisseurDuDomaine(email);
+    const connu = trouve && trouve !== 'outlook'
+      ? providers.find((fournisseur) => fournisseur.name.toLowerCase() === trouve) : undefined;
+    if (connu) {
+      if (reconnu !== connu.name) {
+        handleProviderSelect(connu.name);
+        setReconnu(connu.name);
+        setServeursOuverts(false);
+      }
+    } else if (reconnu) {
+      setReconnu(null);
+      handleProviderSelect('');
+      setForm((prev) => ({ ...DEFAULT_FORM, email: prev.email, password: prev.password }));
+    }
+  }
+
   function updateField<K extends keyof SmtpFormState>(key: K, value: SmtpFormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
     setTestResult(null);
@@ -201,10 +226,13 @@ export function SmtpConfigStep({ onBack, onSuccess, onMicrosoft = onBack }: Smtp
       <Select
         id="smtp-provider"
         value={selectedProvider}
-        onChange={(e) => handleProviderSelect(e.target.value)}
+        onChange={(e) => {
+          setReconnu(null);
+          handleProviderSelect(e.target.value);
+        }}
         placeholder="Sélectionner un fournisseur..."
         options={[
-          ...providers.map((provider) => ({ value: provider.name, label: provider.name })),
+          ...providers.map((provider) => ({ value: provider.name, label: nomDuFournisseur(provider.name) })),
           { value: 'custom', label: 'Autre (configuration manuelle)' },
         ]}
       />
@@ -240,11 +268,9 @@ export function SmtpConfigStep({ onBack, onSuccess, onMicrosoft = onBack }: Smtp
         </div>
         <h3 className="text-lg font-semibold text-text">Configuration SMTP/IMAP</h3>
         <p className="text-sm text-text-muted">
-          Configure ton compte email pour envoyer et recevoir des messages
+          Ton adresse et ton mot de passe suffisent pour les messageries courantes. Pour une adresse à ton nom de domaine, choisis ton hébergeur dans la liste.
         </p>
       </div>
-
-      {selecteurFournisseur}
 
       {/* Email + Password */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -254,7 +280,7 @@ export function SmtpConfigStep({ onBack, onSuccess, onMicrosoft = onBack }: Smtp
             type="email"
             aria-label="Adresse email *"
             value={form.email}
-            onChange={(e) => updateField('email', e.target.value)}
+            onChange={(e) => changerAdresse(e.target.value)}
             placeholder="toi@exemple.fr"
           />
         </FormField>
@@ -285,110 +311,132 @@ export function SmtpConfigStep({ onBack, onSuccess, onMicrosoft = onBack }: Smtp
         </FormField>
       </div>
 
-      {/* IMAP Config */}
-      <div className="grid grid-cols-2 gap-3">
-        <FormField label="Serveur IMAP" htmlFor="smtp-imap-host" required>
-          <Input
-            id="smtp-imap-host"
-            type="text"
-            aria-label="Serveur IMAP *"
-            value={form.imap_host}
-            onChange={(e) => updateField('imap_host', e.target.value)}
-            placeholder="imap.exemple.fr"
-          />
-        </FormField>
-        <FormField label="Port IMAP" htmlFor="smtp-imap-port">
-          <Select
-            id="smtp-imap-port"
-            value={!portsPersonnalises.imap && IMAP_PORT_OPTIONS.some((o) => o.value === form.imap_port) ? String(form.imap_port) : 'custom'}
-            onChange={(e) => {
-              if (e.target.value === 'custom') {
-                setPortsPersonnalises((p) => ({ ...p, imap: true }));
-                return;
-              }
-              setPortsPersonnalises((p) => ({ ...p, imap: false }));
-              updateField('imap_port', parseInt(e.target.value));
-            }}
-            options={[
-              ...IMAP_PORT_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
-              { value: 'custom', label: `Autre : ${form.imap_port}` },
-            ]}
-          />
-          {(portsPersonnalises.imap || !IMAP_PORT_OPTIONS.some((o) => o.value === form.imap_port)) && (
-            <Input
-              id="smtp-imap-port-custom"
-              type="number"
-              min={1}
-              max={65535}
-              aria-label="Port IMAP personnalisé"
-              value={form.imap_port}
-              onChange={(e) => updateField('imap_port', parseInt(e.target.value) || 0)}
-              className="mt-1.5"
-            />
-          )}
-        </FormField>
-      </div>
+      {reconnu && conseilMotDePasse(reconnu) && (
+        <p className="text-sm text-text-muted">{conseilMotDePasse(reconnu)}</p>
+      )}
 
-      {/* SMTP Config */}
-      <div className="grid grid-cols-2 gap-3">
-        <FormField label="Serveur SMTP" htmlFor="smtp-smtp-host" required>
-          <Input
-            id="smtp-smtp-host"
-            type="text"
-            aria-label="Serveur SMTP *"
-            value={form.smtp_host}
-            onChange={(e) => updateField('smtp_host', e.target.value)}
-            placeholder="smtp.exemple.fr"
-          />
-        </FormField>
-        <FormField label="Port SMTP" htmlFor="smtp-smtp-port">
-          <Select
-            id="smtp-smtp-port"
-            value={!portsPersonnalises.smtp && SMTP_PORT_OPTIONS.some((o) => o.value === form.smtp_port) ? String(form.smtp_port) : 'custom'}
-            onChange={(e) => {
-              if (e.target.value === 'custom') {
-                setPortsPersonnalises((p) => ({ ...p, smtp: true }));
-                return;
-              }
-              setPortsPersonnalises((p) => ({ ...p, smtp: false }));
-              const option = SMTP_PORT_OPTIONS.find((o) => String(o.value) === e.target.value);
-              if (option) {
-                // Choisir un port courant règle aussi le mode de sécurité.
-                setForm((prev) => ({ ...prev, smtp_port: option.value, smtp_use_tls: option.use_tls }));
-                setTestResult(null);
-                setError(null);
-              }
-            }}
-            options={[
-              ...SMTP_PORT_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
-              { value: 'custom', label: `Autre : ${form.smtp_port}` },
-            ]}
-          />
-          {(portsPersonnalises.smtp || !SMTP_PORT_OPTIONS.some((o) => o.value === form.smtp_port)) && (
-            <Input
-              id="smtp-smtp-port-custom"
-              type="number"
-              min={1}
-              max={65535}
-              aria-label="Port SMTP personnalisé"
-              value={form.smtp_port}
-              onChange={(e) => updateField('smtp_port', parseInt(e.target.value) || 0)}
-              className="mt-1.5"
-            />
-          )}
-        </FormField>
-      </div>
+      {adresseMicrosoft && (
+        <Alerte ton="attention" action={<Button type="button" size="sm" onClick={onMicrosoft}>Utiliser la connexion Microsoft</Button>}>
+          Outlook.com, Hotmail et Microsoft 365 refusent le mot de passe ici. Passe par la connexion Microsoft.
+        </Alerte>
+      )}
 
-      {/* TLS toggle */}
-      <label className="flex items-center gap-2 cursor-pointer">
-        <input
-          type="checkbox"
-          checked={form.smtp_use_tls}
-          onChange={(e) => updateField('smtp_use_tls', e.target.checked)}
-          className="w-4 h-4 rounded-sm border-border/50 bg-background/60 text-accent-cyan-ink focus:ring-ring/50"
-        />
-        <span className="text-sm text-text-muted">Utiliser TLS/STARTTLS (587) - décocher pour le SSL direct (465)</span>
-      </label>
+      {/* 0.93 : une messagerie reconnue n'a pas à montrer six réglages. */}
+      {reconnu && !serveursOuverts ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm text-text">
+          <p role="status">Serveurs réglés pour {nomDuFournisseur(reconnu)}.</p>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setServeursOuverts(true)}>Voir les serveurs</Button>
+        </div>
+      ) : (
+        <>
+        {selecteurFournisseur}
+
+        {/* IMAP Config */}
+        <div className="grid grid-cols-2 gap-3">
+          <FormField label="Serveur IMAP" htmlFor="smtp-imap-host" required>
+            <Input
+              id="smtp-imap-host"
+              type="text"
+              aria-label="Serveur IMAP *"
+              value={form.imap_host}
+              onChange={(e) => updateField('imap_host', e.target.value)}
+              placeholder="imap.exemple.fr"
+            />
+          </FormField>
+          <FormField label="Port IMAP" htmlFor="smtp-imap-port">
+            <Select
+              id="smtp-imap-port"
+              value={!portsPersonnalises.imap && IMAP_PORT_OPTIONS.some((o) => o.value === form.imap_port) ? String(form.imap_port) : 'custom'}
+              onChange={(e) => {
+                if (e.target.value === 'custom') {
+                  setPortsPersonnalises((p) => ({ ...p, imap: true }));
+                  return;
+                }
+                setPortsPersonnalises((p) => ({ ...p, imap: false }));
+                updateField('imap_port', parseInt(e.target.value));
+              }}
+              options={[
+                ...IMAP_PORT_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
+                { value: 'custom', label: `Autre : ${form.imap_port}` },
+              ]}
+            />
+            {(portsPersonnalises.imap || !IMAP_PORT_OPTIONS.some((o) => o.value === form.imap_port)) && (
+              <Input
+                id="smtp-imap-port-custom"
+                type="number"
+                min={1}
+                max={65535}
+                aria-label="Port IMAP personnalisé"
+                value={form.imap_port}
+                onChange={(e) => updateField('imap_port', parseInt(e.target.value) || 0)}
+                className="mt-1.5"
+              />
+            )}
+          </FormField>
+        </div>
+
+        {/* SMTP Config */}
+        <div className="grid grid-cols-2 gap-3">
+          <FormField label="Serveur SMTP" htmlFor="smtp-smtp-host" required>
+            <Input
+              id="smtp-smtp-host"
+              type="text"
+              aria-label="Serveur SMTP *"
+              value={form.smtp_host}
+              onChange={(e) => updateField('smtp_host', e.target.value)}
+              placeholder="smtp.exemple.fr"
+            />
+          </FormField>
+          <FormField label="Port SMTP" htmlFor="smtp-smtp-port">
+            <Select
+              id="smtp-smtp-port"
+              value={!portsPersonnalises.smtp && SMTP_PORT_OPTIONS.some((o) => o.value === form.smtp_port) ? String(form.smtp_port) : 'custom'}
+              onChange={(e) => {
+                if (e.target.value === 'custom') {
+                  setPortsPersonnalises((p) => ({ ...p, smtp: true }));
+                  return;
+                }
+                setPortsPersonnalises((p) => ({ ...p, smtp: false }));
+                const option = SMTP_PORT_OPTIONS.find((o) => String(o.value) === e.target.value);
+                if (option) {
+                  // Choisir un port courant règle aussi le mode de sécurité.
+                  setForm((prev) => ({ ...prev, smtp_port: option.value, smtp_use_tls: option.use_tls }));
+                  setTestResult(null);
+                  setError(null);
+                }
+              }}
+              options={[
+                ...SMTP_PORT_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
+                { value: 'custom', label: `Autre : ${form.smtp_port}` },
+              ]}
+            />
+            {(portsPersonnalises.smtp || !SMTP_PORT_OPTIONS.some((o) => o.value === form.smtp_port)) && (
+              <Input
+                id="smtp-smtp-port-custom"
+                type="number"
+                min={1}
+                max={65535}
+                aria-label="Port SMTP personnalisé"
+                value={form.smtp_port}
+                onChange={(e) => updateField('smtp_port', parseInt(e.target.value) || 0)}
+                className="mt-1.5"
+              />
+            )}
+          </FormField>
+        </div>
+
+        {/* TLS toggle */}
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={form.smtp_use_tls}
+            onChange={(e) => updateField('smtp_use_tls', e.target.checked)}
+            className="w-4 h-4 rounded-sm border-border/50 bg-background/60 text-accent-cyan-ink focus:ring-ring/50"
+          />
+          <span className="text-sm text-text-muted">Utiliser TLS/STARTTLS (587) - décocher pour le SSL direct (465)</span>
+        </label>
+        </>
+      )}
 
       {/* Incohérence port/mode : dite AVANT le test, au lieu d'un faux timeout après */}
       {smtpSecurityMismatch(form.smtp_port, form.smtp_use_tls) && (

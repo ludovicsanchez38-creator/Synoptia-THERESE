@@ -163,6 +163,38 @@ COMMON_PROVIDERS = {
         "use_ssl": True,
         "smtp_use_tls": True,
     },
+    "orange": {
+        "imap_host": "imap.orange.fr",
+        "imap_port": 993,
+        "smtp_host": "smtp.orange.fr",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "smtp_use_tls": False,  # SSL direct
+    },
+    "free": {
+        "imap_host": "imap.free.fr",
+        "imap_port": 993,
+        "smtp_host": "smtp.free.fr",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "smtp_use_tls": False,  # SSL direct
+    },
+    "sfr": {
+        "imap_host": "imap.sfr.fr",
+        "imap_port": 993,
+        "smtp_host": "smtp.sfr.fr",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "smtp_use_tls": False,  # SSL direct
+    },
+    "laposte": {
+        "imap_host": "imap.laposte.net",
+        "imap_port": 993,
+        "smtp_host": "smtp.laposte.net",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "smtp_use_tls": False,  # SSL direct
+    },
     "infomaniak": {
         "imap_host": "mail.infomaniak.com",
         "imap_port": 993,

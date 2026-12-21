@@ -61,6 +61,31 @@ BOARD_HISTORY_COLUMN_DEFINITIONS: dict[str, str] = {
     "fil_debat": "TEXT",  # NULL pour les décisions antérieures et les avis rapides.
 }
 
+# 0.93 : colonnes ajoutées à email_follow_ups et table des programmations.
+SUIVI_REPONSE_COLUMN_DEFINITIONS: dict[str, str] = {
+    "attend_reponse": "BOOLEAN NOT NULL DEFAULT 0",
+    "message_rfc": "VARCHAR",
+    "issue": "VARCHAR",
+    "issue_detail": "VARCHAR",
+    "verifie_le": "VARCHAR",
+}
+PROGRAMMATIONS_TABLE = """
+    CREATE TABLE IF NOT EXISTS programmations (
+        id VARCHAR NOT NULL PRIMARY KEY,
+        genre VARCHAR NOT NULL,
+        texte VARCHAR,
+        heure VARCHAR NOT NULL,
+        jours VARCHAR,
+        le VARCHAR,
+        actif BOOLEAN NOT NULL DEFAULT 1,
+        conversation_id VARCHAR,
+        derniere_echeance VARCHAR NOT NULL,
+        dernier_passage DATETIME,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL
+    )
+"""
+
 ATELIER_HISTORY_COLUMN_DEFINITIONS: dict[str, str] = {
     "run_phase": "TEXT",
     "plan": "TEXT",
@@ -790,6 +815,17 @@ def apply_adhoc_migrations(db_path) -> None:
         if colonnes_fiches and 'provenance_documents' not in colonnes_fiches:
             conn.execute("ALTER TABLE memory_cards ADD COLUMN provenance_documents TEXT NOT NULL DEFAULT 'inconnue'")
             conn.commit()
+        # 0.93 (c093quotidien) : suivi de la réponse à un mail envoyé, programmations.
+        colonnes_relances = {row[1] for row in conn.execute('PRAGMA table_info(email_follow_ups)')}
+        for nom, definition in SUIVI_REPONSE_COLUMN_DEFINITIONS.items():
+            if colonnes_relances and nom not in colonnes_relances:
+                conn.execute(f'ALTER TABLE email_follow_ups ADD COLUMN {nom} {definition}')
+        if colonnes_mail_ia and 'in_reply_to' not in colonnes_mail_ia:
+            conn.execute('ALTER TABLE email_messages ADD COLUMN in_reply_to VARCHAR')
+        conn.execute(PROGRAMMATIONS_TABLE)
+        for colonne in ('genre', 'actif'):
+            conn.execute(f'CREATE INDEX IF NOT EXISTS ix_programmations_{colonne} ON programmations ({colonne})')
+        conn.commit()
         from app.models.activity_migration import migrer_activites
         migrer_activites(conn)
         from app.models.meeting_note_migration import lier_notes_heritees

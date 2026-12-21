@@ -39,6 +39,8 @@ export interface TodayAttentionItem {
    * Karim » menait à la liste des tâches, jamais à son numéro.
    */
   contactId?: string | null;
+  /** 0.93 : suivi de réponse à montrer dans « En attente ». */
+  suiviId?: string;
 }
 
 function isOverdue(dueDate: string | null, today: string): boolean {
@@ -128,6 +130,21 @@ function eventToAttention(event: DashboardEvent): TodayAttentionItem {
 function followUpToAttention(followUp: DashboardFollowUp, today: string): TodayAttentionItem {
   const overdue = isOverdue(followUp.due_date, today);
   const subject = followUp.email_subject || followUp.note || 'Relance email';
+  if (followUp.issue) {
+    // 0.93 : un mail envoyé dont on attendait la réponse. La ligne ouvre son suivi, avec la relance à relire.
+    const nonRemis = followUp.issue === 'non_remis';
+    return {
+      id: `follow-up-${followUp.id}`,
+      cibleId: null,
+      suiviId: followUp.id,
+      kind: 'follow_up',
+      title: `${nonRemis ? 'Mail non remis' : 'Pas de réponse'} : ${subject}`,
+      detail: `Envoyé à ${followUp.destinataires?.join(', ') || followUp.contact_name || 'ton destinataire'}`,
+      badge: nonRemis ? 'Adresse à vérifier' : 'À relancer',
+      urgent: true,
+      targetView: 'email',
+    };
+  }
   return {
     id: `follow-up-${followUp.id}`,
     // Le message, pas la relance ni le contact : c'est lui qu'on veut rouvrir.

@@ -1,6 +1,6 @@
 """Horloge civile commune aux écrans et relances métier."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -31,6 +31,22 @@ def heure_locale(instant: datetime | None) -> datetime | None:
     if instant.tzinfo is None:
         instant = instant.replace(tzinfo=UTC)
     return instant.astimezone()
+
+
+_JOURS = ('lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche')
+_MOIS = ('janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre',
+         'novembre', 'décembre')
+
+
+def jour_en_clair(jour: date) -> str:
+    """« vendredi 25 décembre », sans dépendre de la langue du système."""
+    quantieme = '1er' if jour.day == 1 else str(jour.day)
+    return f'{_JOURS[jour.weekday()]} {quantieme} {_MOIS[jour.month - 1]}'
+
+
+def heure_en_clair(instant: datetime | time) -> str:
+    """« 22 h 02 », en espaces insécables : l'heure ne se coupe pas en fin de ligne."""
+    return f'{instant.hour}\u00a0h' + (f'\u00a0{instant.minute:02d}' if instant.minute else '')
 
 
 def date_civile_paris(instant: datetime | None = None) -> date:

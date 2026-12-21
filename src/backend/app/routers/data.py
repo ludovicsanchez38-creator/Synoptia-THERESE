@@ -51,6 +51,7 @@ from app.models.entities import (
     PlanningSnapshot,
     Preference,
     Prestation,
+    Programmation,
     Project,
     PromptTemplate,
     RecuBot,
@@ -651,6 +652,7 @@ def _assembler_export_rgpd() -> dict[str, Any]:
         activities = (session.execute(select(Activity))).scalars().all()
         deliverables = (session.execute(select(Deliverable))).scalars().all()
         notifications = (session.execute(select(Notification))).scalars().all()
+        programmations = (session.execute(select(Programmation))).scalars().all()
         agent_tasks = (session.execute(select(AgentTask))).scalars().all()
         agent_messages = (session.execute(select(AgentMessage))).scalars().all()
         code_changes = (session.execute(select(CodeChange))).scalars().all()
@@ -777,6 +779,7 @@ def _assembler_export_rgpd() -> dict[str, Any]:
             ],
             "deliverables": [_export_row(item) for item in deliverables],
             "notifications": [_export_row(item) for item in notifications],
+            "programmations": [_export_row(item) for item in programmations],
             "agent_tasks": [
                 _export_row(item, json_fields=("files_changed",)) for item in agent_tasks
             ],
@@ -1153,6 +1156,7 @@ async def _supprimer_toutes_les_donnees(session: AsyncSession) -> dict[str, Any]
     await session.execute(delete(Activity))
     await session.execute(delete(PromptTemplate))
     await session.execute(delete(Notification))
+    await session.execute(delete(Programmation))
     # -- Tables principales (deja presentes)
     await session.execute(delete(Message))
     await session.execute(delete(Conversation))

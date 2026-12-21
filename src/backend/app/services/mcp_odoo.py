@@ -51,6 +51,11 @@ AIDE_IDENTIFIANT_MANQUANT = (
     "connexion de l'utilisateur de la clé. Réinstalle Odoo en le renseignant."
 )
 AIDE_GENERIQUE = "THÉRÈSE n'a pas pu ouvrir ton Odoo."
+AIDE_REDIRECTION = (
+    "Odoo renvoie THÉRÈSE vers une autre page. Garde ta clé et demande à ton "
+    "administrateur de vérifier l’adresse de connexion à Odoo. "
+    "N’ajoute rien à la fin de l’adresse."
+)
 # 0.90.2 (B1) : c'est le programme du connecteur qui n'a pas pu être
 # téléchargé (uv ou npm), pas Odoo qui a refusé.
 AIDE_TELECHARGEMENT = (
@@ -104,6 +109,29 @@ def est_serveur_odoo(args: list[str] | None) -> bool:
     return False
 
 
+def repli_xmlrpc_possible(args: list[str], env: dict[str, str], trace: str) -> bool:
+    """Le serveur 0.9.0 abandonne sur un 303 de langue au lieu du repli du 404.
+
+    Seule la sonde anonyme donne la cible dans cette erreur. Ne jamais suivre
+    cette cible ni changer un transport choisi manuellement.
+    """
+    if args != ["mcp-server-odoo==0.9.0"] or not est_lecture_seule(env.get("ODOO_YOLO")):
+        return False
+    if any(nom.upper() == "ODOO_RPC_TRANSPORT" for nom in env):
+        return False
+    if not all(env.get(nom, "").strip() for nom in ("ODOO_USER", "ODOO_API_KEY", "ODOO_DB")):
+        return False
+    origine = env.get("ODOO_URL", "").strip().rstrip("/")
+    # Pas de nouveau chemin d'envoi d'identifiants en clair hors du poste.
+    if not re.fullmatch(r"https://[^/@?#\s]+|http://127\.0\.0\.1(?::\d+)?", origine):
+        return False
+    cible = re.search(r"Odoo redirected the request \(HTTP 303\) to (\S+)\. Set ODOO_URL ", trace)
+    if not cible:
+        return False
+    chemin = cible[1].removeprefix(origine)
+    return bool(re.fullmatch(r"/[a-z]{2}(?:[-_][a-zA-Z]{2})?/web/version", chemin))
+
+
 def traduire_erreur_odoo(trace: str | None, sans_module: bool) -> str:
     """Une phrase pour un dirigeant, à partir de la trace du serveur.
 
@@ -114,6 +142,8 @@ def traduire_erreur_odoo(trace: str | None, sans_module: bool) -> str:
     # Avant les causes Odoo : un DNS qui échoue sur pypi n'est pas ton Odoo.
     if est_echec_de_telechargement(texte):
         return AIDE_TELECHARGEMENT
+    if "odoo redirected the request (http 303) to " in texte or "/xmlrpc/2/common: 303" in texte:
+        return AIDE_REDIRECTION
     if (
         "cannot connect to odoo" in texte
         or "does not resolve" in texte

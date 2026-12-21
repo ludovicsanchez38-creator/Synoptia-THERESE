@@ -111,6 +111,9 @@ async def anonymiser_la_personne(session: Any, contact: Contact, maintenant: dat
     # B-1438 : l'identité, l'adresse et la relance datée.
     from app.services.memory_cards import effacer_liees
     await effacer_liees(session, contact_id=contact_id)
+    # 0.93 : les réponses attendues portent son adresse et parfois son nom ; lue avant l'effacement.
+    from app.services.suivi_reponses import effacer_les_suivis_de_la_personne
+    await effacer_les_suivis_de_la_personne(session, contact_id, contact.email)
     effacer_l_identite(contact, maintenant)
 
     # Incident du 30/08 : une prestation sans personne n'a pas de sens.

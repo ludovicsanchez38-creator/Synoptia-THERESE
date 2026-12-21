@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "c093origine"
-down_revision = "c092fil"
+down_revision = "c093quotidien"
 branch_labels = None
 depends_on = None
 

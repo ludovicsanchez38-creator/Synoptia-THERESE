@@ -168,7 +168,7 @@ async def start_server(server_id: str) -> MCPServerResponse:
     if not success and server.status != MCPServerStatus.STOPPED:
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to start server: {server.error}"
+            detail=server.aide or f"Failed to start server: {server.error}"
         )
 
     return MCPServerResponse(**server.to_dict())

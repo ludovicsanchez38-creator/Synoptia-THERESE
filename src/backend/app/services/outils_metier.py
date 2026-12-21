@@ -64,6 +64,21 @@ OUTILS_METIER = [
             }, 'required': ['description', 'quantity', 'unit_price_ht', 'tva_rate'],
         }},
     }, ['contact_id', 'document_type', 'lines']),
+    # 0.93 : le même réglage que la carte locale (services/demandes_programmees.py),
+    # pour les demandes dites autrement.
+    _outil('programmer', (
+        'Programmer un point du jour qui se répète, un rappel UNIQUE à une date et une heure, ou une alerte si un mail ENVOYÉ reste '
+        'sans réponse. Écriture seulement après Confirmer. Sans heure précise, un rappel est une tâche : create_task.'
+    ), {
+        'type': {'type': 'string', 'enum': ['point', 'rappel', 'alerte_sans_reponse'], 'description': (
+            'point : agenda, tâches, relances, factures et mails du jour, rien d’autre (ni actualités ni consigne libre).'
+        )},
+        'heure': {'type': 'string', 'description': 'HH:MM, pour un point ou un rappel.'},
+        'jours': {'type': 'string', 'description': 'Point : jours ISO choisis, 12345 du lundi au vendredi, 1234567 tous les jours.'},
+        'date': {'type': 'string', 'description': 'AAAA-MM-JJ, pour un rappel ou une alerte.'},
+        'texte': {'type': 'string', 'description': 'Rappel : ce qu’il faut rappeler.'},
+        'destinataire': {'type': 'string', 'description': 'Alerte : adresse ou nom de la personne à qui le mail a été envoyé.'},
+    }, ['type']),
 ]
 NOMS_OUTILS_METIER = {o['function']['name'] for o in OUTILS_METIER}
 
@@ -89,6 +104,8 @@ async def executer_outil_metier(
             })
             tache = await tasks.create_task(demande, session)
             return json.dumps({'success': True, 'task_id': tache.id, 'message': f'Tâche créée : {tache.title}.'}, ensure_ascii=False)
+        if nom == 'programmer':
+            return await _programmer(arguments, session)
         if arguments.get('document_type') not in ('facture', 'devis'):
             raise HTTPException(400, 'Choisis une facture ou un devis en brouillon.')
         if not arguments.get('lines'):
@@ -108,3 +125,37 @@ async def executer_outil_metier(
                 'message': f"La tâche n'a pas été créée. {erreur.detail}.",
             }, ensure_ascii=False)
         return json.dumps({'success': False, 'message': str(erreur.detail)}, ensure_ascii=False)
+
+
+async def _programmer(arguments: dict[str, Any], session: AsyncSession) -> str:
+    """Point, rappel ou alerte confirmés sur la carte. Le reçu dit ce qui est vraiment programmé."""
+    from app.routers import programmations as routes
+    from app.routers import suivi_reponses
+
+    genre = arguments.get('type')
+    if genre == 'point':
+        regle = await routes.regler_le_point(routes.ReglagePoint.model_validate(
+            {'heure': arguments.get('heure') or '08:00', 'jours': arguments.get('jours') or '1234567'},
+        ), session)
+        phrase = (f"Point programmé {regle['jours_en_clair']}. Prochain passage : {regle['prochaine_en_clair']}. "
+                  "Il se change ou s'arrête sur l'accueil. THÉRÈSE fermée à l'heure dite, il attend la prochaine ouverture.")
+    elif genre == 'rappel':
+        regle = await routes.poser_un_rappel(routes.DemandeRappel.model_validate(
+            {'texte': arguments.get('texte') or '', 'le': arguments.get('date'), 'heure': arguments.get('heure')},
+        ), session)
+        phrase = f"Rappel programmé {regle['prochaine_en_clair']} : {regle['texte']}. Il s'affichera dans THÉRÈSE, sans sonner."
+    elif genre == 'alerte_sans_reponse':
+        envoi = await suivi_reponses.dernier_envoi_a(session, str(arguments.get('destinataire') or ''))
+        if envoi is None:
+            return json.dumps({'success': False, 'message': (
+                "Je n'ai trouvé aucun mail envoyé à cette personne ces trente derniers jours. Rien n'est surveillé."
+            )}, ensure_ascii=False)
+        suivi = await suivi_reponses.suivre_une_reponse(suivi_reponses.DemandeSuivi.model_validate({
+            'account_id': envoi['account_id'], 'message_id': envoi['message_id'], 'message_rfc': envoi['message_rfc'],
+            'echeance': arguments.get('date'),
+        }), session)
+        phrase = (f"C'est noté : je regarde la boîte {suivi['echeance_en_clair']} pour « {suivi['objet']} », envoyé à "
+                  f"{', '.join(suivi['destinataires'])}. Sans réponse, je préviens et je prépare une relance à relire.")
+    else:
+        raise HTTPException(400, 'Choisis un point, un rappel ou une alerte sans réponse.')
+    return json.dumps({'success': True, 'message': phrase}, ensure_ascii=False)

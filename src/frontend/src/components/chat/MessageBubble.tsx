@@ -93,6 +93,7 @@ import type { Message } from '../../stores/chatStore';
 import { libelleDuCompte, useChatStore } from '../../stores/chatStore';
 import { extraireQuestions, masquerBlocQuestionsEnCours, questionsEnTexte, repondreAuxQuestions } from '../../lib/questionsTherese';
 import { CarteQuestions } from './CarteQuestions';
+import { CarteLocaleDuMessage } from '../programmation/CarteLocaleDuMessage';
 import { useStatusStore } from '../../stores/statusStore';
 
 interface MessageBubbleProps {
@@ -705,6 +706,7 @@ export const MessageBubble = memo(function MessageBubble({
             reponseDuFil={reponseDuFil}
           />
         )}
+        {message.carteLocale && !message.isStreaming && <CarteLocaleDuMessage carte={message.carteLocale} />}
         {message.role === 'assistant' && !message.isStreaming && displayContent.trim() && (
           <BoutonEcouterReponse messageId={message.id} contenu={contenuReponse} />
         )}

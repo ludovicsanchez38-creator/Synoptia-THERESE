@@ -36,6 +36,7 @@ CLASSIFICATION_DES_OUTILS: dict[str, str] = {
     # Outils workspace
     "list_tasks": LECTURE_SEULE,
     "create_task": MUTATION_LOCALE,
+    "programmer": MUTATION_LOCALE,
     "create_invoice": MUTATION_LOCALE,
     "read_emails": LECTURE_SEULE,
     "summarize_emails": LECTURE_SEULE,

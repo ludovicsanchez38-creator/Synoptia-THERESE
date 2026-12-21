@@ -29,6 +29,7 @@ from app.services.mcp_odoo import (
     est_serveur_odoo,
     lire_controle,
     outils_proposes,
+    repli_xmlrpc_possible,
     traduire_erreur_odoo,
 )
 from app.services.sous_processus import ajouter_variables_systeme_windows
@@ -585,7 +586,7 @@ class MCPService:
             self._demarrages.pop(server_id, None)
             self._arrets_demandes.discard(server_id)
 
-    async def _demarrer_serveur(self, server: MCPServer) -> bool:
+    async def _demarrer_serveur(self, server: MCPServer, *, repli_xmlrpc: bool = False) -> bool:
         server_id = server.id
         try:
             # Après une rupture de la liaison, fermer l'ancien transport
@@ -648,6 +649,8 @@ class MCPService:
                 else:
                     decrypted_env[key] = value
             appliquer_env_propre(env, decrypted_env)
+            if repli_xmlrpc:
+                env["ODOO_RPC_TRANSPORT"] = "xmlrpc"
 
             # Build command - résoudre le chemin complet avec le PATH enrichi
             resolved_cmd = resolve_mcp_command(server.command, env.get("PATH")) or server.command
@@ -677,7 +680,17 @@ class MCPService:
             )
 
             # Initialize the server (send initialize request)
-            await self._initialize_server(server_id)
+            try:
+                await self._initialize_server(server_id)
+            except RuntimeError as erreur:
+                # Une seule reprise avant toute authentification. Le début de
+                # cette méthode ferme le premier processus et ses lecteurs,
+                # vérifie les arrêts demandés et réinitialise le diagnostic.
+                if repli_xmlrpc or server.command != "uvx" or not repli_xmlrpc_possible(
+                    server.args, env, str(erreur)
+                ):
+                    raise
+                return await self._demarrer_serveur(server, repli_xmlrpc=True)
 
             # Get available tools
             await self._list_tools(server_id)

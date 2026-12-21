@@ -7,7 +7,7 @@ import { notifyMemoryChange } from './memoryCards';
  */
 
 import { API_BASE, apiFetch, request, ApiError } from './core';
-import type { CompteEtapes, MessageSkillFile } from '../../stores/chatStore';
+import type { CarteLocale, CompteEtapes, MessageSkillFile } from '../../stores/chatStore';
 import type { PendingConfirmation } from '../../stores/toolConfirmationStore';
 
 // Types
@@ -97,6 +97,8 @@ export interface StreamChunk {
   /** RFC : réponses référencées puis supprimées, ignorées par le moteur. */
   rfc_sources_absentes?: string[];
   tool_name?: string;
+  /** 0.93 : point, rappel ou suivi à régler sous la réponse (type `done`). */
+  carte_locale?: CarteLocale | null;
   skill_file?: MessageSkillFile & { download_url: string };
   confirmation?: {
     confirmation_id: string;

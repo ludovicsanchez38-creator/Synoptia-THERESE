@@ -22,6 +22,8 @@ from app.models.entities import (
     Task,
 )
 from app.services.civil_time import date_civile_paris
+from app.services.programmations import passer_les_echeances
+from app.services.suivi_reponses import SOURCE_SUIVI, verifier_les_echeances
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, func, select
@@ -353,6 +355,17 @@ async def generate_automatic_notifications() -> dict[str, int]:
 
 
 SOURCE_COURRIER_EN_ATTENTE = 'courrier_attente'
+#: Alertes nées d'une demande de la personne (0.93), montrées à l'écran une fois.
+SOURCES_DEMANDEES = (SOURCE_SUIVI, 'point', 'rappel')
+
+
+async def alertes_demandees(session: AsyncSession) -> list[Notification]:
+    resultat = await session.execute(
+        select(Notification)
+        .where(col(Notification.source).in_(SOURCES_DEMANDEES), col(Notification.is_read).is_(False))
+        .order_by(col(Notification.created_at)).limit(5)
+    )
+    return list(resultat.scalars().all())
 
 
 def identifiant_rendez_vous_courrier(instant_local: datetime) -> str:
@@ -409,6 +422,14 @@ async def planifier_notifications() -> None:
             await verifier_rendez_vous_courrier()
         except Exception as exc:
             logger.warning('Rendez-vous courrier indisponible (%s)', type(exc).__name__)
+        try:
+            await verifier_les_echeances()
+        except Exception as exc:
+            logger.warning('Suivi des réponses indisponible (%s)', type(exc).__name__)
+        try:
+            await passer_les_echeances()
+        except Exception as exc:
+            logger.warning('Point ou rappel programmé indisponible (%s)', type(exc).__name__)
         if horloge() >= prochaine_generation:
             try:
                 await generate_automatic_notifications()

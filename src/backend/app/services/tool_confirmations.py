@@ -269,6 +269,37 @@ def en_attente_du_fil(conversation_id: str | None) -> list[dict[str, Any]]:
     return [{"tool_name": nom} for nom, _, fil in _pending.values() if fil == conversation_id]
 
 
+def rattacher_la_tache_au_contact(conversation_id: str | None, tache: dict[str, Any]) -> bool:
+    """0.93 : une tâche liée arrivée après la carte du contact rejoint cette carte.
+
+    Vrai si une seule carte de contact, encore sans tâche, attend dans le fil :
+    la tâche sera proposée après le oui sur le contact, comme au même tour.
+    """
+    contacts = [arguments for nom, arguments, fil in _pending.values()
+                if fil == conversation_id and nom == "create_contact"]
+    if len(contacts) != 1 or contacts[0].get("_tache_apres_contact"):
+        return False
+    contacts[0]["_tache_apres_contact"] = deepcopy(tache)
+    return True
+
+
+def tache_deja_en_attente(conversation_id: str | None, arguments: dict[str, Any]) -> bool:
+    """Même titre et même échéance qu'une tâche déjà en carte (ou déjà liée au contact)."""
+    def identite(tache: Any) -> tuple[str, str] | None:
+        if not isinstance(tache, dict):
+            return None
+        return (" ".join(str(tache.get("title") or "").split()).casefold(), str(tache.get("due_date") or "")[:16])
+
+    voulue = identite(arguments)
+    for nom, en_attente, fil in _pending.values():
+        if fil != conversation_id:
+            continue
+        connue = en_attente if nom == "create_task" else en_attente.get("_tache_apres_contact")
+        if identite(connue) == voulue:
+            return True
+    return False
+
+
 _LIBELLES_DES_LIEUX = {"bureau": "Bureau", "documents": "Documents"}
 
 
@@ -420,6 +451,7 @@ def empreinte_action(tool_name: str, arguments: dict[str, Any]) -> str | None:
     connus = {
         "to", "cc", "subject", "is_html", *_ALIAS_CORPS,
         "_compte_ecran", "_confirmation_destination", "_ai_provenance", "_provenance_documents",
+        "prevenir_sans_reponse_le",
     }
     if arguments.keys() - connus:
         # Une copie cachée, une pièce jointe ou tout autre champ inconnu peut

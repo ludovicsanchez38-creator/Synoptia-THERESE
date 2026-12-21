@@ -161,6 +161,33 @@ class MicrosoftEmailProvider(EmailProvider):
         partiel = any(len(dossier) > limite for dossier in (reception, envoyes, archives))
         return reception[:limite] + archives[:limite], envoyes[:limite], partiel
 
+    async def messages_apres_envoi(
+        self, *, message_rfc: str | None, fil: str | None, correspondants: list[str], depuis: datetime,
+    ) -> list[EmailMessageDTO]:
+        def citer(valeur: str) -> str:
+            return valeur.replace("'", "''")
+
+        trouves: dict[str, EmailMessageDTO] = {}
+        filtres = []
+        if fil:
+            filtres.append(f"conversationId eq '{citer(fil)}'")
+        filtres += [
+            f"receivedDateTime ge {depuis.isoformat()} and from/emailAddress/address eq '{citer(adresse)}'"
+            for adresse in correspondants[:10]
+        ]
+        for filtre in filtres:
+            async for distant in self._graph.collection(
+                "/me/messages", {"$select": _CHAMPS_SUIVI, "$top": "25", "$filter": filtre},
+            ):
+                dto = _message(distant)
+                entetes = {h["name"].lower(): h["value"] for h in distant.get("internetMessageHeaders") or []}
+                dto.ajouter_entetes_de_suivi(entetes)
+                dto.message_id = distant.get("internetMessageId") or dto.message_id
+                trouves[dto.id] = dto
+                if len(trouves) >= 100:
+                    return list(trouves.values())
+        return list(trouves.values())
+
     async def list_messages(
         self, folder: str | None = None, max_results: int = 50, page_token: str | None = None,
         query: str | None = None, unread_only: bool = False,

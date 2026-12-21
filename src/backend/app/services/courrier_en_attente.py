@@ -13,8 +13,9 @@ from typing import Any
 from weakref import WeakValueDictionary
 
 from app.models.database import chiffrement_base_actif
-from app.models.entities import EmailAccount, EmailMessage, Preference
+from app.models.entities import EmailAccount, EmailFollowUp, EmailMessage, Preference
 from app.models.schemas import adresse_unique_valide
+from app.services.civil_time import heure_en_clair, heure_locale, jour_en_clair
 from app.services.email.base_provider import EmailMessageDTO, EmailProvider
 from app.services.email_cache import inserer_message_par_compte
 from app.services.maintenance import maintenance_mode
@@ -102,6 +103,12 @@ class Courrier:
         identite = self.message_rfc or (self.dto.id, self.date.isoformat(), self.dto.from_email, self.dto.subject)
         octets = json.dumps((self.compte_id, self.envoye, identite), ensure_ascii=False).encode()
         return sha256(octets).hexdigest()
+
+    @property
+    def identifiant_rfc_exact(self) -> str | None:
+        """Le Message-ID tel que reçu : la comparaison le met en minuscules, un en-tête de réponse non."""
+        trouve = _ID_RFC.search(self.dto.message_id or '')
+        return trouve[1] if trouve else None
 
     @property
     def cles_de_fil(self) -> tuple[str, ...]:
@@ -210,10 +217,13 @@ def verrou_brouillon(identifiant: str) -> asyncio.Lock:
     return _VERROUS_BROUILLON.setdefault(identifiant, asyncio.Lock())
 
 
-async def relever(session: AsyncSession, ouvrir: OuvrirProvider, generation: int) -> Releve:
+async def relever(
+    session: AsyncSession, ouvrir: OuvrirProvider, generation: int, *, forcer: bool = False,
+) -> Releve:
+    """`forcer` : relève demandée autrement que par le rendez-vous courrier (point du jour, 0.93)."""
     releve = Releve([], [], [], [])
     reglages = await lire_reglages(session)
-    if not reglages.actif:
+    if not reglages.actif and not forcer:
         return releve
     autoriser_les_ecritures(generation)
     maintenant = datetime.now(UTC)
@@ -276,7 +286,7 @@ async def preparer_brouillon(session: AsyncSession, courrier: Courrier, contact_
     # Un seul brouillon par courrier, y compris si un clic est répété ou rejoué.
     objet = ' '.join((courrier.dto.subject or 'Message sans objet').split())
     titre = objet if _REPONSE.match(objet) else f'Re: {objet}'
-    corps = 'Bonjour,\n\nJe me permets de revenir vers vous au sujet de mon précédent message.\n\nCordialement,'
+    corps = texte_de_relance(objet, courrier.date)
     if not courrier.envoye:
         corps = 'Bonjour,\n\nMerci pour votre message.\n\nCordialement,'
     maintenant = datetime.now(UTC)
@@ -285,6 +295,56 @@ async def preparer_brouillon(session: AsyncSession, courrier: Courrier, contact_
         thread_id=courrier.dto.thread_id or courrier.dto.id, from_email=courrier.compte,
         subject=titre, to_emails=json.dumps(destinataires), labels='["DRAFT"]', is_draft=True,
         is_read=True, body_plain=corps, date=maintenant, internal_date=maintenant, contact_id=contact_id,
+        in_reply_to=f'<{identifiant}>' if (identifiant := courrier.identifiant_rfc_exact) else None,
+    ))
+
+
+def identifiant_brouillon_du_suivi(suivi_id: str) -> str:
+    return PREFIXE_BROUILLON + sha256(f'suivi:{suivi_id}'.encode()).hexdigest()
+
+
+def texte_de_relance(objet: str, envoye_le: datetime | None, nom: str | None = None) -> str:
+    """Une relance courte qui rappelle de quoi il s'agit ; la personne la relit et la change."""
+    local = heure_locale(envoye_le)
+    quand = f' du {jour_en_clair(local)}' if local else ''
+    return (
+        f'Bonjour,\n\nJe reviens vers vous au sujet de mon message{quand}, « {objet} ». '
+        'Avez-vous pu en prendre connaissance ?\n\nJe reste à votre disposition.\n\nCordialement,'
+        + (f'\n{nom}' if nom else '')
+    )
+
+
+def citer_l_original(corps: str | None, envoye_le: datetime | None, expediteur: str) -> str:
+    texte = (corps or '').strip()
+    if not texte:
+        return ''
+    local = heure_locale(envoye_le)
+    entete = f'Le {jour_en_clair(local)} à {heure_en_clair(local)}, {expediteur} a écrit :' if local else f'{expediteur} a écrit :'
+    lignes = texte[:4000].splitlines()
+    return '\n\n\n' + entete + '\n' + '\n'.join(f'> {ligne}' for ligne in lignes)
+
+
+async def preparer_brouillon_du_suivi(
+    session: AsyncSession, suivi: EmailFollowUp, message: EmailMessage, compte: EmailAccount,
+    corps_original: str | None = None,
+) -> EmailMessage:
+    """Le brouillon local d'une relance demandée sur un mail précis (0.93). Un seul par suivi."""
+    if not chiffrement_base_actif():
+        raise HTTPException(503, 'Le stockage chiffré des brouillons est indisponible.')
+    from app.services.user_profile import get_cached_profile
+
+    objet = ' '.join((message.subject or 'Message sans objet').split())
+    profil = get_cached_profile()
+    # Une signature du compte s'ajoute déjà à l'envoi : ne pas signer deux fois.
+    nom = profil.name if profil and profil.name and not compte.signature_html else None
+    corps = texte_de_relance(objet, message.date, nom) + citer_l_original(corps_original, message.date, compte.email)
+    maintenant = datetime.now(UTC)
+    return await inserer_message_par_compte(session, EmailMessage(
+        id=identifiant_brouillon_du_suivi(suivi.id), account_id=compte.id, thread_id=message.thread_id,
+        from_email=compte.email, subject=objet if _REPONSE.match(objet) else f'Re: {objet}',
+        to_emails=message.to_emails, cc_emails=message.cc_emails, labels='["DRAFT"]', is_draft=True, is_read=True,
+        body_plain=corps, date=maintenant, internal_date=maintenant, contact_id=suivi.contact_id,
+        in_reply_to=suivi.message_rfc,
     ))
 
 

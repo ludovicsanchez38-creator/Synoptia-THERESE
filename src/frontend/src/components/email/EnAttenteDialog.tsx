@@ -11,15 +11,17 @@ import { Button } from '../ui/Button';
 import { DialogShell } from '../ui/DialogShell';
 import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
+import { SuivisDesReponses } from './SuivisDesReponses';
 
 const DATE = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
 
 interface Props {
+  suiviDemande?: string | null;
   onClose: () => void;
   onOuvrirBrouillon: (brouillon: BrouillonRelance) => boolean;
 }
 
-export function EnAttenteDialog({ onClose, onOuvrirBrouillon }: Props) {
+export function EnAttenteDialog({ suiviDemande, onClose, onOuvrirBrouillon }: Props) {
   const [reglages, setReglages] = useState<ReglagesEnAttente | null>(null);
   const [saisie, setSaisie] = useState<ReglagesEnAttente | null>(null);
   const [alias, setAlias] = useState('');
@@ -164,16 +166,17 @@ export function EnAttenteDialog({ onClose, onOuvrirBrouillon }: Props) {
         </Button>
       </header>
       {erreur && <Alerte ton="attention">{erreur}</Alerte>}
+      <SuivisDesReponses suiviDemande={suiviDemande} onOuvrirBrouillon={onOuvrirBrouillon} />
       {saisie && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="ghost" aria-expanded={reglagesOuverts}
-              onClick={() => setReglagesOuverts(!reglagesOuverts)}>Paramètres du rappel</Button>
-            {reglages?.actif && (
+          {reglages?.actif && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="ghost" aria-expanded={reglagesOuverts}
+                onClick={() => setReglagesOuverts(!reglagesOuverts)}>Paramètres du rappel</Button>
               <Button type="button" size="sm" variant="secondary" disabled={operation || chargement}
                 onClick={relancerLecture}>Actualiser la liste</Button>
-            )}
-          </div>
+            </div>
+          )}
           {reglagesOuverts && (
             <form onSubmit={enregistrer} className="space-y-3 rounded-md border border-border p-3">
               <fieldset disabled={operation} className="space-y-3">
@@ -181,7 +184,10 @@ export function EnAttenteDialog({ onClose, onOuvrirBrouillon }: Props) {
                   <input type="checkbox" checked={saisie.actif} onChange={(event) => setSaisie({ ...saisie, actif: event.target.checked })} />
                   Activer le rendez-vous courrier
                 </label>
-                <p className="text-sm text-text-muted">THÉRÈSE relève ces mails à l’ouverture de cette liste et te le rappelle à l’heure de ton poste.</p>
+                <p className="text-sm text-text-muted">Chaque jour, THÉRÈSE te rappelle tous les mails restés sans réponse, envoyés ou reçus. Elle relève la boîte à l’ouverture de cette liste.</p>
+                {/* 0.93 : un seul choix tant que le rendez-vous est éteint ; ses réglages viennent avec lui. */}
+                {(saisie.actif || reglages?.actif) && (
+                <>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <FormField label="Heure du rappel" htmlFor="courrier-attente-heure">
                     <Input id="courrier-attente-heure" type="time" required value={saisie.heure}
@@ -196,6 +202,8 @@ export function EnAttenteDialog({ onClose, onOuvrirBrouillon }: Props) {
                   <Input id="courrier-attente-alias" value={alias} onChange={(event) => setAlias(event.target.value)} />
                 </FormField>
                 <Button type="submit" size="sm" disabled={operation}>Enregistrer les paramètres</Button>
+                </>
+                )}
               </fieldset>
             </form>
           )}

@@ -4,6 +4,7 @@ import unicodedata
 from typing import Any
 
 GROUPES = {
+ 'programmation': {'programmer'},
  'agenda': {'list_calendar_events', 'create_calendar_event'},
  'courrier': {'read_emails', 'search_emails', 'summarize_emails', 'send_email'},
  'taches': {'list_tasks', 'create_task'},
@@ -13,6 +14,7 @@ GROUPES = {
  'web': {'web_search', 'browser_navigate', 'telecharger_donnees_web', 'totaux_des_telechargements'},
 }
 MOTS = {
+ 'programmation': r'rappel|previen|alerte|programm|tous les|chaque|quotidien|sans reponse|pas de reponse',
  'agenda': r'agenda|calendrier|rendez|rdv|reunion|demain|aujourd',
  'courrier': r'mail|courrier|message|envoy|boite',
  'taches': r'tache|todo|a faire',

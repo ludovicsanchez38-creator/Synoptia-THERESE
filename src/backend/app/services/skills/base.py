@@ -154,6 +154,8 @@ class BaseSkill(ABC):
         safe_title = safe_title.rstrip(" .,;:-_\u2010\u2011\u2012\u2013\u2014\u2015\u2212'\u2019").lstrip(" .-") or "Document"
 
         filename = f"{safe_title}_{file_id[:8]}.{self.output_format.value}"
+        # Même garde que `SkillsRegistry.output_dir` (sauvegarde restaurée).
+        self.output_dir.mkdir(parents=True, exist_ok=True)
         return self.output_dir / filename
 
     def get_input_schema(self) -> dict[str, InputField]:

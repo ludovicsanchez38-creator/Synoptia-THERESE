@@ -11,6 +11,7 @@ import { Send, X, ChevronDown, ChevronUp, Paperclip, Sparkles } from '../../lib/
 import { ResponseGeneratorModal } from './ResponseGeneratorModal';
 import { useEmailStore } from '../../stores/emailStore';
 import { PREFIXE_BROUILLON_RELANCE } from '../../services/api/courrierEnAttente';
+import { verifierEnvoi } from '../../services/api/suiviReponses';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
@@ -112,6 +113,9 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
   const envoiIncertain = envoiBrouillon?.etat === 'incertain';
   const [error, setError] = useState<string | null>(null);
   const idErreur = useId();
+  const tentativeRef = useRef<{ accountId: string; destinataires: string[]; objet: string; depuis: string } | null>(null);
+  const [verificationEnCours, setVerificationEnCours] = useState(false);
+  const [constat, setConstat] = useState('');
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [fichiers, setFichiers] = useState<File[]>(() => piecesInitiales ?? (dansLaRedaction ? reprendreLesPieces() ?? [] : []));
   const [panneauVariables, setPanneauVariables] = useState<'inactif' | 'ouvert' | 'replié'>('inactif');
@@ -217,6 +221,7 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
       body: contenu.corps,
       ...provenance,
       ...(reference?.startsWith(PREFIXE_BROUILLON_RELANCE) ? { brouillon_relance_id: reference } : {}),
+      ...(draftReply?.messageId && draftReply.compteReceptionId === compteEnvoiId ? { en_reponse_a: draftReply.messageId } : {}),
       html: draftIsHtml,
     };
 
@@ -253,6 +258,9 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
       const abandon = new AbortController();
       let delai: ReturnType<typeof setTimeout> | undefined;
       let demandePartie = false;
+      let messageId: string | undefined;
+      const depuis = new Date().toISOString();
+      tentativeRef.current = { accountId: compteEnvoiId, destinataires: recipients, objet: email.subject, depuis };
       try {
         const charge = fichiers.length ? { ...email, attachments: await lirePiecesJointes(fichiers) } : email;
         if (!estLaTentativeCourante() || !compteEnvoiDisponible()) return;
@@ -266,8 +274,9 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
             reject(erreur);
           }, 35_000);
           void api.sendEmail(compteEnvoiId, charge, abandon.signal).then(
-            () => {
+            (resultat: { id?: unknown } | undefined) => {
               if (delai !== undefined) clearTimeout(delai);
+              if (typeof resultat?.id === 'string') messageId = resultat.id;
               resolve();
             },
             (erreur: unknown) => {
@@ -277,7 +286,13 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
           );
         });
 
-        if (estLaTentativeCourante()) fermerBrouillon();
+        if (estLaTentativeCourante()) {
+          fermerBrouillon();
+          useEmailStore.setState({ dernierEnvoi: {
+            cle: `${depuis}:${messageId ?? ''}`, accountId: compteEnvoiId, destinataires: recipients,
+            objet: email.subject, depuis, ...(messageId ? { messageId } : {}),
+          } });
+        }
       } catch (err) {
         if (!estLaTentativeCourante()) return;
         console.error('Failed to send email:', err);
@@ -295,6 +310,37 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
         if (estLaTentativeCourante()) useEmailStore.setState({ envoiBrouillon: null });
       }
     });
+  }
+
+  /**
+   * 0.93 : l'accusé du serveur s'est perdu. THÉRÈSE cherche elle-même le mail
+   * dans les messages envoyés, au lieu de renvoyer la personne vers le dossier.
+   */
+  async function verifierLEnvoiIncertain() {
+    const tentative = tentativeRef.current;
+    if (!tentative || verificationEnCours) return;
+    setVerificationEnCours(true);
+    setConstat('');
+    try {
+      const verification = await verifierEnvoi({
+        account_id: tentative.accountId, to: tentative.destinataires, subject: tentative.objet, depuis: tentative.depuis,
+      });
+      if (verification.etat === 'retrouve') {
+        fermerBrouillon();
+        useEmailStore.setState({ dernierEnvoi: { cle: tentative.depuis, ...tentative, verification } });
+      } else if (verification.etat === 'absent' && compteEnvoi?.provider !== 'imap') {
+        setConstat('Ce message n’est pas dans tes messages envoyés : il n’est pas parti. Tu peux l’envoyer de nouveau.');
+        useEmailStore.setState({ envoiBrouillon: null });
+      } else if (verification.etat === 'absent') {
+        setConstat('Je ne trouve pas ce message dans tes messages envoyés. Il a pu partir sans laisser de copie : vérifie avec ton destinataire avant de le renvoyer.');
+      } else {
+        setConstat('Je n’ai pas pu lire tes messages envoyés. Réessaie dans un instant.');
+      }
+    } catch {
+      setConstat('Je n’ai pas pu lire tes messages envoyés. Réessaie dans un instant.');
+    } finally {
+      setVerificationEnCours(false);
+    }
   }
 
   async function handleSaveDraft() {
@@ -642,8 +688,17 @@ function ComposeurEmail({ draftId, sourceMessageId, piecesInitiales, dansLaRedac
             Impossible de confirmer l’envoi. Ce message a peut-être déjà été envoyé.
             Sauvegarde ou ferme ce brouillon, puis vérifie le dossier Envoyés de cette boîte.
             {compteEnvoi?.provider === 'imap' && ' Un envoi peut avoir abouti même si la copie manque.'}
+            {tentativeRef.current && (
+              <div className="mt-2">
+                <Button type="button" variant="secondary" size="sm" disabled={verificationEnCours} onClick={() => void verifierLEnvoiIncertain()}>
+                  {verificationEnCours && <Spinner taille="bouton" className="mr-2" />}
+                  Vérifier dans mes messages envoyés
+                </Button>
+              </div>
+            )}
           </Alerte>
         )}
+        {constat && <p role="status" className="mb-3 text-sm text-text">{constat}</p>}
         {(limiteDepassee || error) && (
           <Alerte id={idErreur} className="mb-3">
             {limiteDepassee ? 'Le poids total dépasse la limite de 25 Mo. Retire une pièce jointe pour continuer.' : error}

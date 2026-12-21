@@ -73,6 +73,7 @@ import {
   type MeetingTarget,
 } from './MeetingConversationCard';
 import { TodayDashboardCard } from './TodayDashboardCard';
+import { LigneDuPoint } from '../programmation/LigneDuPoint';
 import { ligneDuJour } from './ligneDuJour';
 import { IndiceDeDefilement } from './IndiceDeDefilement';
 import { destinationDuPoint } from '../../lib/pointDAttention';
@@ -2612,6 +2613,8 @@ export function ConversationCanvasPrototype() {
   // « aucun envoi » tant qu'elle est là ; la réponse préparée depuis la
   // conversation, elle, reste un brouillon.
   const redactionQuiEnvoie = scenario === 'email' && redactionLibre && vueDuCadre === 'email';
+  // 0.93 : après un envoi, la colonne ne dit plus « aucun envoi » à côté du reçu.
+  const mailVientDePartir = useEmailStore((etat) => etat.dernierEnvoi !== null);
   const canevasDuParcours = scenario === 'today' ? null : (
     <ContextCanvas
                     masque={!parcoursOuvert}
@@ -2943,6 +2946,11 @@ export function ConversationCanvasPrototype() {
                       onOpenItem={(item) => {
                         // B-563 : un point d'attention nommé ouvre l'objet
                         // précis quand on le connaît, pas la liste du module.
+                        if (item.suiviId) {
+                          useEmailStore.setState({ enAttenteDemandee: true, suiviDemande: item.suiviId });
+                          openEmbeddedView('email');
+                          return;
+                        }
                         const cible = destinationDuPoint(item);
                         if (cible.kind === 'invoice') {
                           setSelectedInvoiceId(cible.id);
@@ -2964,6 +2972,8 @@ export function ConversationCanvasPrototype() {
                         // B-1436 : geste explicite, l'assistant s'ouvre.
                         if (openEmbeddedView('email')) demanderLaConnexionEmail();
                       }}
+                      sousLeTitre={<LigneDuPoint montrer="programme" />}
+                      pied={<LigneDuPoint montrer="propose" />}
                     />
                     {/* P-135 : ce qui vient sur sept jours, et deux chiffres sourcés. */}
                     <CetteSemaine
@@ -3101,7 +3111,7 @@ export function ConversationCanvasPrototype() {
                             ? `${libelleCompteEmail(emailInboxResource.data.currentAccount.provider)} connecté`
                             : 'Mail'}
                         />
-                        <SourceChip icon={<ShieldCheck className="h-3 w-3" />} label={redactionQuiEnvoie ? 'Envoi après ta confirmation' : 'Brouillon confirmé, aucun envoi'} />
+                        <SourceChip icon={<ShieldCheck className="h-3 w-3" />} label={redactionQuiEnvoie ? 'Envoi après ta confirmation' : mailVientDePartir ? 'Mail envoyé, reçu dans Mail' : 'Brouillon confirmé, aucun envoi'} />
                       </>
                     ) : scenario === 'meeting' ? (
                       <>

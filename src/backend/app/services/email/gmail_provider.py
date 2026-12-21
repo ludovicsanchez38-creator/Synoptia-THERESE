@@ -70,37 +70,66 @@ class GmailProvider(EmailProvider):
     # Message Operations
     # ============================================================
 
+    @staticmethod
+    def _entetes_vers_dto(message: dict[str, Any]) -> EmailMessageDTO:
+        entetes = {h["name"].lower(): h["value"] for h in message.get("payload", {}).get("headers", [])}
+        expediteurs = getaddresses([entetes.get("from", "")])
+        dto = EmailMessageDTO(
+            id=message["id"], thread_id=message.get("threadId"), subject=entetes.get("subject"),
+            from_email=expediteurs[0][1] if expediteurs else "",
+            from_name=(expediteurs[0][0] or None) if expediteurs else None,
+            to_emails=[adresse for _, adresse in getaddresses([entetes.get("to", "")]) if adresse],
+            cc_emails=[adresse for _, adresse in getaddresses([entetes.get("cc", "")]) if adresse],
+            reply_to_emails=[adresse for _, adresse in getaddresses([entetes.get("reply-to", "")]) if adresse],
+            date=datetime.fromtimestamp(int(message["internalDate"]) / 1000, UTC),
+            is_draft="DRAFT" in message.get("labelIds", []),
+        )
+        dto.ajouter_entetes_de_suivi(entetes)
+        return dto
+
+    async def _lire_les_entetes(self, refs: list[dict[str, Any]]) -> list[EmailMessageDTO]:
+        async def lire(message_id: str) -> EmailMessageDTO:
+            message = await self._service.get_message(message_id, format="metadata")
+            return self._entetes_vers_dto({**message, "id": message_id})
+
+        messages: list[EmailMessageDTO] = []
+        for position in range(0, len(refs), 4):
+            messages.extend(await asyncio.gather(*(lire(ref["id"]) for ref in refs[position:position + 4])))
+        return messages
+
+    async def entetes_du_message(self, message_id: str) -> EmailMessageDTO:
+        return (await self._lire_les_entetes([{"id": message_id}]))[0]
+
     async def lire_en_tetes_suivi(
         self, limite: int, depuis: datetime,
     ) -> tuple[list[EmailMessageDTO], list[EmailMessageDTO], bool]:
         borne = f"after:{int(depuis.timestamp())}"
         recus = await self._service.list_messages(limite, query=f"{borne} -in:sent -in:drafts")
         envoyes = await self._service.list_messages(limite, query=borne, label_ids=["SENT"])
+        return (
+            await self._lire_les_entetes(recus.get("messages", [])[:limite]),
+            await self._lire_les_entetes(envoyes.get("messages", [])[:limite]),
+            bool(recus.get("nextPageToken") or envoyes.get("nextPageToken")),
+        )
 
-        async def lire(message_id: str) -> EmailMessageDTO:
-            message = await self._service.get_message(message_id, format="metadata")
-            entetes = {h["name"].lower(): h["value"] for h in message.get("payload", {}).get("headers", [])}
-            expediteurs = getaddresses([entetes.get("from", "")])
-            dto = EmailMessageDTO(
-                id=message_id, thread_id=message.get("threadId"), subject=entetes.get("subject"),
-                from_email=expediteurs[0][1] if expediteurs else "",
-                to_emails=[adresse for _, adresse in getaddresses([entetes.get("to", "")]) if adresse],
-                cc_emails=[adresse for _, adresse in getaddresses([entetes.get("cc", "")]) if adresse],
-                reply_to_emails=[adresse for _, adresse in getaddresses([entetes.get("reply-to", "")]) if adresse],
-                date=datetime.fromtimestamp(int(message["internalDate"]) / 1000, UTC),
-                is_draft="DRAFT" in message.get("labelIds", []),
+    async def messages_apres_envoi(
+        self, *, message_rfc: str | None, fil: str | None, correspondants: list[str], depuis: datetime,
+    ) -> list[EmailMessageDTO]:
+        trouves: dict[str, EmailMessageDTO] = {}
+        if fil:
+            # Gmail range la réponse, et l'avis de remise refusée, dans le même fil.
+            distant = await self._service.get_thread(fil)
+            for message in distant.get("messages", []):
+                dto = self._entetes_vers_dto({"threadId": fil, **message})
+                trouves[dto.id] = dto
+        if correspondants:
+            emetteurs = " OR ".join(f"from:{adresse}" for adresse in correspondants[:10])
+            liste = await self._service.list_messages(
+                10, query=f"after:{int(depuis.timestamp())} -in:sent -in:drafts ({emetteurs})",
             )
-            dto.ajouter_entetes_de_suivi(entetes)
-            return dto
-
-        async def page(resultat: dict[str, Any]) -> list[EmailMessageDTO]:
-            refs = resultat.get("messages", [])[:limite]
-            messages: list[EmailMessageDTO] = []
-            for position in range(0, len(refs), 4):
-                messages.extend(await asyncio.gather(*(lire(ref["id"]) for ref in refs[position:position + 4])))
-            return messages
-
-        return await page(recus), await page(envoyes), bool(recus.get("nextPageToken") or envoyes.get("nextPageToken"))
+            refs = [ref for ref in liste.get("messages", [])[:10] if ref["id"] not in trouves]
+            trouves.update({dto.id: dto for dto in await self._lire_les_entetes(refs)})
+        return list(trouves.values())
 
     async def list_messages(
         self,

@@ -82,6 +82,13 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
                 "Pour create_task, passe lier_au_contact_en_attente=true et omets contact_id. "
                 "L’application présentera la tâche après l’accord sur le contact.\n"
             )
+    if "programmer" in tool_names:
+        capabilities += (
+            "- **programmer** : Faire revenir un point du jour (agenda, tâches, relances, factures, mails), poser un rappel unique "
+            "à une heure précise, ou alerter si un mail envoyé reste sans réponse. Rien d'autre ne se répète : dis-le si "
+            "on te demande de refaire seul une recherche, un document ou un envoi. THÉRÈSE doit être ouverte ; sinon, "
+            "l'échéance est rattrapée une fois à l'ouverture.\n"
+        )
     if "create_invoice" in tool_names:
         capabilities += "- **create_invoice** : Préparer un brouillon de facture ou de devis dans le module Devis et factures, à confirmer. Aucune émission ni envoi.\n"
     if "search_invoices" in tool_names:
