@@ -20,6 +20,7 @@ façade à repeindre ou des poubelles jaunes ne colorent pas le document.
 from __future__ import annotations
 
 import colorsys
+import math
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -197,7 +198,8 @@ def est_sombre(fond: str) -> bool:
 
 def _ecart(a: str, b: str) -> float:
     """Distance simple entre deux couleurs, de 0 à 1."""
-    return (sum((x - y) ** 2 for x, y in zip(_rvb(a), _rvb(b), strict=True)) / 3) ** 0.5
+    carre: float = sum((x - y) ** 2 for x, y in zip(_rvb(a), _rvb(b), strict=True)) / 3
+    return math.sqrt(carre)
 
 
 def lisible_sur(couleur: str, fond: str, minimum: float = 4.5) -> str:

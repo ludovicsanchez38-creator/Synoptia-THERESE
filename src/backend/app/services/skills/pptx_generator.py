@@ -514,8 +514,8 @@ def _theme_du_fichier(prs: Any, palette: Palette) -> None:
         for nom, teinte in teintes.items():
             xml = re.sub(rf"<a:{nom}>.*?</a:{nom}>", f'<a:{nom}><a:srgbClr val="{teinte}"/></a:{nom}>', xml, count=1, flags=re.S)
         for zone, police in (("majorFont", palette.police_titre), ("minorFont", palette.police_corps)):
-            nom_police = police.replace("&", "").replace('"', "").replace("<", "")
-            xml = re.sub(rf'(<a:{zone}>\s*<a:latin typeface=")[^"]*', lambda m, n=nom_police: m.group(1) + n, xml, count=1)
+            nom_police = police.replace("&", "").replace('"', "").replace("<", "").replace("\\", "")
+            xml = re.sub(rf'(<a:{zone}>\s*<a:latin typeface=")[^"]*', rf"\g<1>{nom_police}", xml, count=1)
         theme._blob = xml.encode("utf-8")
         remplissage = prs.slide_master.background.fill
         remplissage.solid()
@@ -525,7 +525,8 @@ def _theme_du_fichier(prs: Any, palette: Palette) -> None:
 
 
 def _lignes(texte: str, taille: float, chasse: float, largeur: float = _LARGEUR_UTILE_PT) -> int:
-    return lignes_estimees(texte, taille, chasse, largeur)
+    nombre: int = lignes_estimees(texte, taille, chasse, largeur)
+    return nombre
 
 
 def _espace_avant(taille: int, serre: bool = False) -> int:

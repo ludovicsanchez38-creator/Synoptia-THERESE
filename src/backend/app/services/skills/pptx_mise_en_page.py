@@ -44,7 +44,8 @@ _MISE_EN_FORME_RE = re.compile(
 
 
 def couleur(hexa: str) -> RGBColor:
-    return RGBColor.from_string(hexa.lstrip("#").upper())
+    teinte: RGBColor = RGBColor.from_string(hexa.lstrip("#").upper())
+    return teinte
 
 
 def ecrire_texte_formate(paragraphe: Any, texte: str, adresses_nues: bool = False, lien: str = "22D3EE") -> None:
@@ -314,8 +315,8 @@ def _tableau(toile: Toile, c: Composition, haut: float) -> None:
     style = proprietes.find(qn("a:tableStyleId"))
     if style is not None:
         style.text = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"  # aucun style, aucune grille
-    for j, valeur in enumerate(largeurs):
-        table.columns[j].width = Inches(valeur)
+    for j, large in enumerate(largeurs):
+        table.columns[j].width = Inches(large)
     numerique = [all(nombre_lu(ligne[j]) is not None and re.match(r"^[\s+\-−~≈]*\d", ligne[j]) for ligne in c.tableau[1:] if ligne[j].strip())
                  and any(ligne[j].strip() for ligne in c.tableau[1:]) for j in range(colonnes)]
     encre_entete = "FFFFFF" if contraste("FFFFFF", p.accent) >= contraste("111111", p.accent) else "111111"

@@ -97,7 +97,8 @@ class DocxSkill(CodeGenSkill):
     def get_system_prompt_addition(self) -> str:
         """Consigne de la voie code (0.93) : la même que dans une conversation.
         Les couleurs viennent de la demande, plus de ce texte."""
-        return PROMPTS["docx"]
+        consigne: str = PROMPTS["docx"]
+        return consigne
 
     def get_markdown_prompt_addition(self) -> str:
         """Instructions Markdown pour modèles non code-capable."""
