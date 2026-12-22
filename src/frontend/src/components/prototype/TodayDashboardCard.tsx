@@ -26,7 +26,7 @@ import {
 import type { SetupStatus, TodayDashboard } from '../../services/api/dashboard';
 import type { AppView } from '../../stores/navigationStore';
 import { usePersonalisationStore } from '../../stores/personalisationStore';
-import { buildTodayAttentionItems, nombreNonAffiche, nommerLesSources, sourcesPresentes, todayBriefTitle, type AttentionKind, type TodayAttentionItem } from './prototypeReadModels';
+import { buildTodayAttentionItems, nombreNonAffiche, nommerLesSources, rendezVousHorsLignes, sourcesPresentes, todayBriefTitle, type AttentionKind, type TodayAttentionItem } from './prototypeReadModels';
 import type { ReadResource } from './usePrototypeReadData';
 import { Alerte } from '../ui/Alerte';
 import { Button } from '../ui/Button';
@@ -173,6 +173,7 @@ export function TodayDashboardCard({
   const nbRetards = items.filter((item) => item.urgent).length;
   const nonAffiches = donnees ? nombreNonAffiche(donnees) : 0;
   const rappelsDuJour = donnees?.summary?.reminders_count ?? 0;
+  const aLAgenda = donnees ? rendezVousHorsLignes(donnees) : [];
 
   let titre = 'Ta journée';
   let meta = 'Lecture des sources locales';
@@ -186,7 +187,8 @@ export function TodayDashboardCard({
   } else if (lu && sansMessagerie) meta = 'Messagerie non branchée';
   else if (lu && videNonConstate) meta = `${metaDesPannes(sourcesEnPanne)}, lecture incomplète`;
   else if (lu) {
-    titre = rappelsDuJour > 0 ? pluriel(rappelsDuJour, 'Un rappel aujourd’hui', `${rappelsDuJour} rappels aujourd’hui`) : todayBriefTitle(0);
+    titre = rappelsDuJour > 0 ? pluriel(rappelsDuJour, 'Un rappel aujourd’hui', `${rappelsDuJour} rappels aujourd’hui`)
+      : aLAgenda.length > 0 ? pluriel(aLAgenda.length, 'Un rendez-vous aujourd’hui', `${aLAgenda.length} rendez-vous aujourd’hui`) : todayBriefTitle(0);
     meta = 'Aucune échéance, aucune facture en attente';
   }
 
@@ -403,9 +405,11 @@ export function TodayDashboardCard({
         </>
       ) : (
         <>
-          <EtatVide data-testid="today-dashboard-empty" titre={rappelsDuJour > 0 ? 'Rien d’autre aujourd’hui.' : 'Ta journée est dégagée.'}>
-            Quand tu ajouteras une tâche, un rendez-vous ou une facture, ils
-            apparaîtront ici avec leur échéance.
+          <EtatVide data-testid="today-dashboard-empty" titre={aLAgenda.length > 0 ? 'Dans ton agenda aujourd’hui' : rappelsDuJour > 0 ? 'Rien d’autre aujourd’hui.' : 'Ta journée est dégagée.'}>
+            {aLAgenda.length > 0 ? aLAgenda.slice(0, 4).map((rendezVous) => (
+              <span key={rendezVous.id} className="block text-text">{rendezVous.quand} : {maskText(rendezVous.titre)}</span>
+            )) : 'Quand tu ajouteras une tâche, un rendez-vous ou une facture, ils apparaîtront ici avec leur échéance.'}
+            {aLAgenda.length > 4 && <span className="block">et {aLAgenda.length - 4} de plus</span>}
             {/* 0.93 : boîte branchée, « rien ne presse » passait pour un tri des mails. */}
             {setup?.has_email === true && !modulesMasques.includes('email')
               && ' Tes mails n’y sont pas triés : demande « Qu’ai-je d’urgent dans mes mails ? ».'}

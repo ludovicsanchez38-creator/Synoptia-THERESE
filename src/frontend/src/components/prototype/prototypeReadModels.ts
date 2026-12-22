@@ -195,6 +195,15 @@ function liste<T>(valeur: T[] | undefined | null): T[] {
   return Array.isArray(valeur) ? valeur : [];
 }
 
+/** 0.93 : les rendez-vous du jour qui ne font pas de ligne (décision du 16/07 : sans participant ni client).
+ *  La carte les nomme quand rien d'autre ne la remplit : « Ta journée est dégagée » à côté d'une intervention à 15 h trompait. */
+export function rendezVousHorsLignes(data: TodayDashboard): { id: string; quand: string; titre: string }[] {
+  return liste(data.events)
+    .filter((event) => !(event.attendees_count > 0) && !((event.crm_contact_ids ?? []).length > 0))
+    .sort((a, b) => eventTimestamp(a).localeCompare(eventTimestamp(b)))
+    .map((event) => ({ id: event.id, quand: formatEventTime(event), titre: event.summary }));
+}
+
 export function buildTodayAttentionItems(data: TodayDashboard): TodayAttentionItem[] {
   const taches = liste(data.urgent_tasks);
   const relances = liste(data.due_follow_ups);
