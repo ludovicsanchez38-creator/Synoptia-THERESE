@@ -576,8 +576,8 @@ PLAFOND_SEMAINE = 20
 async def get_semaine(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     """P-135 : l'Accueil ne regardait qu'aujourd'hui.
 
-    - `a_venir` : relances datées (fiche) et échéances de tâches ouvertes, de
-      demain à J+7 (aujourd'hui est déjà au brief) ;
+    - `a_venir` : relances datées (fiche), échéances de tâches ouvertes et de
+      factures à encaisser, de demain à J+7 (aujourd'hui est déjà au brief) ;
     - `encaisse_du_mois` : total TTC des factures payées dont le paiement
       tombe dans le mois civil de Paris, par devise (jamais additionnées) ;
     - `prospects_par_etape` : fiches aux étapes de prospect.
@@ -613,6 +613,21 @@ async def get_semaine(session: AsyncSession = Depends(get_session)) -> dict[str,
                 "kind": "tache", "id": tache.id, "contact_id": tache.contact_id,
                 "titre": tache.title,
                 "date": tache.due_date.isoformat() if tache.due_date else None,
+            })
+        # 0.93 : « Rien de daté » avec trois factures à échéance dans la semaine. Une facture émise et pas encore réglée en fait partie.
+        factures = (await session.execute(
+            select(Invoice).where(
+                Invoice.document_type == "facture", Invoice.status.in_(["sent", "overdue"]),
+                Invoice.due_date >= demain, Invoice.due_date < horizon,
+            ).order_by(Invoice.due_date.asc()).limit(PLAFOND_SEMAINE)
+        )).scalars().all()
+        for facture in factures:
+            du = f"{float(facture.total_ttc or 0.0):,.2f}".replace(",", "\u202f").replace(".", ",")
+            devise = {"EUR": "€", None: "€"}.get(facture.currency, facture.currency)
+            a_venir.append({
+                "kind": "facture", "id": facture.id, "contact_id": facture.contact_id,
+                "titre": f"À encaisser : {facture.invoice_number}, {facture.client_name or 'client'} ({du} {devise})",
+                "date": facture.due_date.isoformat() if facture.due_date else None,
             })
         # B-1430 (recette P-146, lot 1) : « Rien de daté » s'affichait au-dessus
         # de deux rendez-vous. Les rendez-vous de demain à J+7 en font partie

@@ -122,8 +122,8 @@ export async function fetchTodayDashboard(): Promise<TodayDashboard> {
 
 /** P-135 : ce qui vient sur sept jours, et deux chiffres sourcés. */
 export interface ElementDeLaSemaine {
-  /** B-1430 : `rdv` pour un rendez-vous de l'agenda. */
-  kind: 'relance' | 'tache' | 'rdv';
+  /** B-1430 : `rdv` pour un rendez-vous de l'agenda ; 0.93 : `facture` pour une facture émise qui arrive à échéance. */
+  kind: 'relance' | 'tache' | 'rdv' | 'facture';
   id: string;
   contact_id: string | null;
   titre: string;

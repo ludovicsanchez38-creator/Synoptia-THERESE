@@ -2983,6 +2983,7 @@ export function ConversationCanvasPrototype() {
                       }}
                       onOpenTasks={() => openEmbeddedView('tasks')}
                       onOpenAgenda={() => openEmbeddedView('calendar')}
+                      onOpenInvoices={() => openEmbeddedView('invoices')}
                     />
                     </>
                   ) : scenario === 'memory' ? (

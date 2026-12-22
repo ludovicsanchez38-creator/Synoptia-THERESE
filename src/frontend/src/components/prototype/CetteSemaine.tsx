@@ -2,7 +2,7 @@
  * P-135 (persona Nathalie, cycle 13) : l'Accueil ne regardait qu'aujourd'hui.
  * Sa relance de jeudi n'apparaissait que jeudi, et ni l'encaissé ni le
  * pipeline n'y figuraient. « Cette semaine » montre ce qui vient sur sept
- * jours (relances datées, échéances de tâches) et deux chiffres, chacun avec
+ * jours (relances datées, échéances de tâches et de factures) et deux chiffres, chacun avec
  * ce qu'il compte. Rien n'est inventé : un bloc illisible se dit tel quel.
  */
 import { useEffect, useState } from 'react';
@@ -64,11 +64,14 @@ export function CetteSemaine({
   onOpenContact,
   onOpenTasks,
   onOpenAgenda,
+  onOpenInvoices,
 }: {
   onOpenContact: (contactId: string) => void;
   onOpenTasks: () => void;
   /** B-1430 : un rendez-vous ouvre l'Agenda. */
   onOpenAgenda?: () => void;
+  /** 0.93 : une facture à encaisser ouvre Devis et factures. */
+  onOpenInvoices?: () => void;
 }) {
   const [semaine, setSemaine] = useState<SemaineDashboard | null>(null);
   const [illisible, setIllisible] = useState(false);
@@ -108,6 +111,7 @@ export function CetteSemaine({
   const totalProspects = etapes.reduce((total, etape) => total + (semaine.prospects_par_etape[etape.id] ?? 0), 0);
   const montrerEncaisse = !modulesMasques.includes('billing');
   const montrerPipeline = !modulesMasques.includes('crm');
+  const aVenir = montrerEncaisse ? semaine.a_venir : semaine.a_venir.filter((element) => element.kind !== 'facture');
 
   return (
     <section aria-label="Cette semaine" className="mt-4 rounded-md border border-border bg-surface px-4 py-3">
@@ -115,16 +119,17 @@ export function CetteSemaine({
 
       {pannes.has('semaine') ? (
         <p className="mt-1 text-sm text-text-muted">Les relances, rendez-vous et échéances à venir n’ont pas pu être lus.</p>
-      ) : semaine.a_venir.length === 0 ? (
+      ) : aVenir.length === 0 ? (
         <p className="mt-1 text-sm text-text-muted">Rien de daté dans les sept prochains jours.</p>
       ) : (
         <ul className="mt-2 grid gap-1">
-          {semaine.a_venir.map((element) => (
+          {aVenir.map((element) => (
             <li key={`${element.kind}-${element.id}`}>
               <button
                 type="button"
                 onClick={() => {
                   if (element.kind === 'rdv') onOpenAgenda?.();
+                  else if (element.kind === 'facture') onOpenInvoices?.();
                   else if (element.contact_id) onOpenContact(element.contact_id);
                   else onOpenTasks();
                 }}
