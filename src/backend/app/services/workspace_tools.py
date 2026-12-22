@@ -1605,6 +1605,7 @@ async def _textes_des_mails(provider: Any, messages: list[Any]) -> dict[str, str
 
     La liste ne donne que les objets et un début de phrase. Quand la recherche désigne
     un, deux ou trois messages, leur texte entier suit : ce que la personne lirait en les ouvrant."""
+    from app.services.email.imap_smtp_provider import ImapSmtpProvider
     from app.services.gmail_service import _texte_depuis_html
 
     textes: dict[str, str] = {}
@@ -1612,9 +1613,11 @@ async def _textes_des_mails(provider: Any, messages: list[Any]) -> dict[str, str
         return textes
     try:
         async with asyncio.timeout(20):
+            vides = [m.id for m in messages if not (m.body_plain or m.body_html)]
+            lus = await provider.lire_des_messages(vides) if vides and isinstance(provider, ImapSmtpProvider) else {}
             for message in messages:
-                lu = message
-                if not (lu.body_plain or lu.body_html):
+                lu = lus.get(message.id, message)
+                if not (lu.body_plain or lu.body_html) and message.id not in lus:
                     lu = await provider.get_message(message.id)
                 texte = (lu.body_plain or (_texte_depuis_html(lu.body_html) if lu.body_html else "") or "").strip()
                 if texte:

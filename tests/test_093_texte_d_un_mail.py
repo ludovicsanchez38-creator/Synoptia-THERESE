@@ -87,3 +87,31 @@ async def test_une_reponse_a_un_autre_message_ne_vaut_pas_pour_celui_ci(monkeypa
     fournisseur = _boite(monkeypatch, [panne, accord], [], [sur_la_panne])
     faites = await wt._reponses_deja_faites(fournisseur, [panne, accord])
     assert set(faites) == {"panne"}
+
+
+async def test_sur_imap_les_textes_se_lisent_en_une_connexion_sans_recherche(monkeypatch):
+    """Trois messages, c'étaient trois connexions et trois recherches de plus."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from app.services.email.imap_smtp_provider import ImapSmtpProvider, _CourrielAvecDateInterne
+
+    demandes = []
+
+    def lire(uids, parties):
+        demandes.append((list(uids), parties))
+        for uid in uids:
+            yield [(f"{uid} (UID {uid} FLAGS () BODY[]".encode(), f"Subject: Objet {uid}\r\n\r\nTexte {uid}".encode()), b")"]
+
+    @contextmanager
+    def connexion(self, initial_folder, timeout):
+        demandes.append(initial_folder)
+        yield SimpleNamespace(_fetch_by_one=lire, email_message_class=_CourrielAvecDateInterne)
+
+    monkeypatch.setattr(ImapSmtpProvider, "_connect_mailbox", connexion)
+    fournisseur = ImapSmtpProvider(email_address=MOI, password="fictif", imap_host="i.test", smtp_host="s.test")
+    ids = [fournisseur._identifiant("INBOX", uid) for uid in ("7", "9")]
+    entetes = [_dto(i, f"Objet {n}", "a@exemple.test") for n, i in enumerate(ids)]
+    textes = await wt._textes_des_mails(fournisseur, entetes)
+    assert textes == {ids[0]: "Texte 7", ids[1]: "Texte 9"}
+    assert demandes == ["INBOX", (["7", "9"], "(BODY.PEEK[] UID FLAGS RFC822.SIZE)")]

@@ -729,6 +729,26 @@ class ImapSmtpProvider(EmailProvider):
             operation_name="IMAP get_message",
         )
 
+    async def lire_des_messages(self, identifiants: Sequence[str]) -> dict[str, EmailMessageDTO]:
+        """Le contenu de quelques messages déjà listés : une connexion, aucune nouvelle recherche."""
+        par_dossier: dict[str, list[str]] = {}
+        for identifiant in identifiants:
+            dossier, uid = self._dossier_et_uid(identifiant)
+            par_dossier.setdefault(dossier, []).append(uid)
+
+        def lire() -> dict[str, EmailMessageDTO]:
+            lus: dict[str, EmailMessageDTO] = {}
+            for dossier, uids in par_dossier.items():
+                with self._connect_mailbox(initial_folder=dossier, timeout=IMAP_CONNECT_TIMEOUT) as mailbox:
+                    for brut in mailbox._fetch_by_one(uids, "(BODY.PEEK[] UID FLAGS RFC822.SIZE)"):
+                        dto = self._imap_to_dto(mailbox.email_message_class(brut), folder=dossier)
+                        lus[dto.id] = dto
+            return lus
+
+        lus: dict[str, EmailMessageDTO] = await self._run_imap_operation(
+            lire, timeout=IMAP_OPERATION_TIMEOUT, operation_name="IMAP lire_des_messages")
+        return lus
+
     async def send_message(self, request: SendEmailRequest) -> str:
         """Send an email via SMTP."""
         # Create message
