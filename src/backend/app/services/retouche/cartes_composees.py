@@ -167,7 +167,9 @@ def _sans_fond(formes: list[tuple[Any, Mesure]]) -> Grille | None:
     for axe, pas, rangee in candidates:
         ensemble = [r for a, p, r in candidates if a == axe and len(r) == len(rangee) and abs(p - pas) <= 0.03 * pas]
         if len(ensemble) >= 2:
-            trouvees.append((axe, pas, sorted(ensemble, key=lambda r, a=axe: r[0][1][1 - a])))
+            en_travers = 1 - axe
+            rangs = sorted((r[0][1][en_travers], k) for k, r in enumerate(ensemble))
+            trouvees.append((axe, pas, [ensemble[k] for _, k in rangs]))
     if not trouvees:
         return None
     axe, pas, rangees = max(trouvees, key=lambda t: (len(t[2]), len(t[2][0])))
