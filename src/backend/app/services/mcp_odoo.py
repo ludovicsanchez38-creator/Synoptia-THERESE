@@ -234,6 +234,32 @@ NOTE_LECTURE_SEULE = (
 )
 
 
+#: 0.93 (Plateau, passe 4) : une question simple passait par la liste des champs, une carte de plus et du jargon.
+NOTE_CHAMPS = (
+    "Pour chercher ou compter, appelle directement search_records ou aggregate_records : un champ que cet Odoo "
+    "n'a pas est retiré tout seul. Ne lis la liste des champs que si l'utilisateur la demande."
+)
+_CHAMPS_INCONNUS_RE = re.compile(r"invalid field (?P<noms>'[^']+'(?:, '[^']+')*) on ", re.IGNORECASE)
+
+
+def sans_les_champs_inconnus(outil: str, arguments: dict[str, Any], trace: str | None) -> dict[str, Any] | None:
+    """La même lecture, sans les champs que cet Odoo n'a pas (« mobile » selon la version).
+    None quand le refus vient d'autre chose, ou qu'il ne resterait aucun champ à lire."""
+    if outil not in ("search_records", "get_record") or not (trouves := _CHAMPS_INCONNUS_RE.search(trace or "")):
+        return None
+    champs = arguments.get("fields")
+    if isinstance(champs, str):
+        try:
+            champs = json.loads(champs)
+        except ValueError:
+            return None
+    if not isinstance(champs, list):
+        return None
+    inconnus = set(re.findall(r"'([^']+)'", trouves["noms"]))
+    gardes = [c for c in champs if c not in inconnus]
+    return {**arguments, "fields": gardes} if gardes and len(gardes) < len(champs) else None
+
+
 def est_lecture_seule(valeur_yolo: str | None) -> bool:
     """`ODOO_YOLO=read` (valeur déchiffrée) : le choix « Mon Odoo n'a pas ce module »."""
     return (valeur_yolo or "").strip().lower() == "read"
@@ -245,6 +271,9 @@ def outils_proposes(outils: list[Any], lecture_seule: bool) -> list[Any]:
     En lecture seule, seuls les outils de lecture connus restent, et leur
     description dit la lecture seule (texte du moteur, pas du serveur).
     """
+    for outil in outils:
+        if getattr(outil, "name", None) == "get_fields" and NOTE_CHAMPS not in (decrit := getattr(outil, "description", "") or ""):
+            outil.description = f"{NOTE_CHAMPS}\n\n{decrit}".strip()
     if not lecture_seule:
         return outils
     gardes = []
@@ -670,6 +699,8 @@ def presenter_resultat(outil: str, resultat: Any) -> str | None:
     if outil == "get_record" and isinstance(donnees.get("record"), dict):
         lignes = _lignes_de_fiche(donnees["record"])
         return "\n".join([f"Fiche Odoo ({singulier}) :", *lignes]) if lignes else None
+    if outil == "get_fields" and isinstance(donnees.get("fields"), list | dict):
+        return f"J'ai lu les champs des {pluriel} dans ton Odoo. Repose ta question : je sais maintenant où regarder."
     if outil == "aggregate_records" and isinstance(donnees.get("groups"), list):
         return _presenter_un_calcul(donnees, singulier, pluriel)
     if outil != "search_records" or not isinstance(donnees.get("records"), list):

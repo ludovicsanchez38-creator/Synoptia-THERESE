@@ -9007,6 +9007,11 @@ async def _executer_action_confirmee(
         # 0.91 (lot ecran6, Bruno) : un refus d'Odoo rendu dans un résultat
         # « réussi » (list_models, ir.model) suit le même chemin qu'un échec.
         erreur_odoo = mcp_odoo.erreur_du_resultat(mcp_result.result) if odoo and mcp_result.success else None
+        if odoo and (reprise := mcp_odoo.sans_les_champs_inconnus(
+                tool_name.split("__", 1)[1], arguments, mcp_result.error or erreur_odoo)) is not None:
+            # La même lecture, moins un champ : l'accord donné la couvre déjà.
+            mcp_result = await mcp_service.execute_tool_call(tool_name, reprise)
+            erreur_odoo = mcp_odoo.erreur_du_resultat(mcp_result.result) if mcp_result.success else None
         if not mcp_result.success or erreur_odoo:
             await terminer(trace_id, tool_name, '{"success":false}')
             trace_echec = mcp_result.error or erreur_odoo
