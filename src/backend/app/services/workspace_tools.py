@@ -493,7 +493,7 @@ async def execute_workspace_tool(
         return resultat_calcul
     _dossier = await _dossier_de_la_conversation(conversation_id, session)
     if tool_name in NOMS_OUTILS_METIER:
-        return str(await executer_outil_metier(tool_name, arguments, session, _dossier))
+        return str(await executer_outil_metier(tool_name, arguments, session, _dossier, conversation_id))
     if tool_name == "read_emails":
         return await _read_emails(arguments, session)
     elif tool_name == "summarize_emails":

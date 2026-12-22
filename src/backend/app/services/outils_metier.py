@@ -38,7 +38,7 @@ def _outil(nom: str, description: str, proprietes: dict[str, Any], requis: list[
 
 
 OUTILS_METIER = [
-    _outil('list_tasks', 'Lire les tâches du module Tâches (pas les rendez-vous), dans le projet courant si choisi, et les rappels posés.', {
+    _outil('list_tasks', 'Lire les tâches du module Tâches (pas les rendez-vous), dans le projet courant si choisi, les rappels posés et les projets en cours.', {
         'status': {'type': 'string', 'enum': ['todo', 'in_progress', 'done', 'cancelled']},
         'priority': {'type': 'string', 'enum': ['low', 'medium', 'high', 'urgent']},
     }, []),
@@ -123,8 +123,34 @@ async def _mention_de_tva_a_declarer(tva_applicable: bool, session: AsyncSession
             'Paramètres, rubrique Profil : je ne te le redemanderai plus.')
 
 
+async def _projets_en_cours(session: AsyncSession, project_id: str | None, conversation_id: str | None) -> dict[str, Any]:
+    """0.93 : « quels sont mes projets en cours ? » répondait « aucun projet » : aucun outil ne les lisait.
+
+    Même cloison que la fiche d'un client : un projet né dans une autre conversation se compte, sans son nom."""
+    from app.models.entities import Project
+    from app.services.memory_tools import _cloison_projets
+    from sqlmodel import col, select
+
+    ouverts = select(Project).where(col(Project.status).in_(("active", "on_hold")))
+    if project_id is not None:
+        visibles = list((await session.execute(ouverts.where(Project.id == project_id))).scalars().all())
+    else:
+        visibles = list((await session.execute(
+            _cloison_projets(ouverts, "global", None, conversation_id).order_by(col(Project.updated_at).desc()).limit(50))).scalars().all())
+    noter_lecture('project', [p.id for p in visibles])
+    ailleurs = 0 if project_id is not None else len((await session.execute(select(Project.id).where(
+        col(Project.status).in_(("active", "on_hold")), Project.scope == "conversation", col(Project.id).not_in([p.id for p in visibles])))).scalars().all())
+    return {
+        **({'projets_en_cours': [
+            {'id': p.id, 'nom': p.name, **({'statut': 'en pause'} if p.status == 'on_hold' else {}),
+             **({'budget': p.budget} if p.budget is not None else {})} for p in visibles]} if visibles else {}),
+        **({'projets_nes_dans_d_autres_conversations': (
+            f"{ailleurs} : dis qu'ils existent ; leur nom se lit dans la rubrique Projets")} if ailleurs else {}),
+    }
+
+
 async def executer_outil_metier(
-    nom: str, arguments: dict[str, Any], session: AsyncSession, project_id: str | None,
+    nom: str, arguments: dict[str, Any], session: AsyncSession, project_id: str | None, conversation_id: str | None = None,
 ) -> str:
     from app.routers import invoices, tasks
     from app.services.workspace_tools import _client_du_dossier
@@ -138,6 +164,7 @@ async def executer_outil_metier(
             noter_lecture('task', [t.id for t in lignes])
             return json.dumps({
                 'tasks': [t.model_dump() for t in lignes], 'limit': 200, **await _programme(session, arguments.get('status')),
+                **(await _projets_en_cours(session, project_id, conversation_id) if arguments.get('status') in (None, 'todo', 'in_progress') else {}),
             }, ensure_ascii=False)
         if nom == 'create_task':
             demande = CreateTaskRequest.model_validate({

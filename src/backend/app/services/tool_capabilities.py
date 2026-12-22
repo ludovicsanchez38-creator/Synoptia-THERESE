@@ -90,7 +90,7 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "en même temps que le rendez-vous.\n"
         )
     if "list_tasks" in tool_names:
-        capabilities += ("- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda, et les rappels posés. "
+        capabilities += ("- **list_tasks** : Lire les tâches du module Tâches, distinctes de l'agenda, les rappels posés et les projets en cours. "
             "Pour « qu'ai-je demain ? », « mes rappels » ou un point, appelle-le aussi.\n")
     if "create_task" in tool_names:
         capabilities += "- **create_task** : Préparer une tâche à confirmer ; ne pas la remplacer par un rendez-vous.\n"
