@@ -404,7 +404,13 @@ class Palette:
                     if contraste(c, self.fond) >= 1.3 and all(_ecart(c, autre) > 0.06 for autre in base[:i])] or [self.accent]
         else:
             base = [self.accent, self.accent2, *("E07B2A", "0E8FA8", "7A9E3F", "8A8F98", "B8477F", "D9B23C")]
-            base = [c for i, c in enumerate(base) if all(_ecart(c, autre) > 0.24 for autre in base[:i])]
+            gardees: list[str] = []
+            for couleur in base:
+                # Comparée aux couleurs gardées seulement : une couleur écartée en chassait
+                # d'autres, et la quatrième série reprenait la couleur de la première.
+                if all(_ecart(couleur, autre) > 0.24 for autre in gardees):
+                    gardees.append(couleur)
+            base = gardees
         return [base[i % len(base)] for i in range(nombre)]
 
 

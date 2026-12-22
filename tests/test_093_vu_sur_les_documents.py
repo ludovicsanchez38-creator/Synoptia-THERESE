@@ -1,9 +1,11 @@
-"""0.93 : deux défauts vus sur les documents produits dans l'application lancée.
+"""0.93 : trois défauts vus sur les documents produits dans l'application lancée.
 
 - « Mairie de Forcalquier », écrit juste au-dessus de « À l'attention de… »,
   restait à gauche, dans l'adresse de l'expéditeur (deux lettres sur cinq).
 - « ##Organisez votre prochain buffet », sans espace, s'imprimait tel quel et
-  la diapositive n'avait plus son titre."""
+  la diapositive n'avait plus son titre.
+- Trois produits et leur total : la quatrième courbe reprenait la couleur de la
+  première."""
 
 from pathlib import Path
 
@@ -11,6 +13,7 @@ import pytest
 from app.services.skills.base import SkillParams
 from app.services.skills.docx_generator import DocxSkill
 from app.services.skills.pptx_generator import PptxSkill
+from app.services.style_document import palette_des_diapositives, palette_des_pages
 from app.services.tool_confirmations import canoniser_arguments
 from docx import Document
 from docx.shared import Cm
@@ -63,3 +66,8 @@ async def test_un_titre_sans_espace_reste_un_titre(tmp_path: Path):
 @pytest.mark.parametrize("contenu", ["## Déjà bien écrit", "#Noël en fête", "| ##N° | Total |", "### ", "Réf. ##12"])
 def test_le_reste_du_texte_ne_bouge_pas(contenu):
     assert canoniser_arguments("generate_document", {"format": "docx", "content": contenu})["content"] == contenu
+
+
+@pytest.mark.parametrize("palette", [palette_des_pages, palette_des_diapositives])
+def test_trois_produits_et_leur_total_ont_quatre_couleurs(palette):
+    assert len(set(palette(None).suite(4))) == 4
