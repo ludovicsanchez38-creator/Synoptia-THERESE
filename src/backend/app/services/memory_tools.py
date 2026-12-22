@@ -492,8 +492,9 @@ async def _find_existing_contact(
     scope: str | None = None,
     scope_id: str | None = None,
     conversation_id: str | None = None,
+    company: str | None = None,
 ) -> Contact | None:
-    """Retourne un contact existant (par email, sinon par prenom+nom).
+    """Retourne un contact existant (par email, sinon par prenom+nom, sinon par entreprise).
 
     Cloisonné (revue 0.43) : sans périmètre, créer un contact depuis le projet B
     renvoyait le nom ET l'identifiant d'un homonyme du projet A — donc son
@@ -515,16 +516,23 @@ async def _find_existing_contact(
     # B-1322 : nom complet comparé sans casse ni accents (comme B-1311,
     # B-1316) ; « Helene » face à « Hélène », ou « Jean » « Pierre Martin »
     # face à « Jean Pierre » « Martin », créaient un doublon.
-    cherche = _nom_complet_normalise(first_name, last_name)
-    if not cherche:
+    cherche, societe = _nom_complet_normalise(first_name, last_name), _nom_complet_normalise(None, company)
+    if not cherche and not societe:
         return None
     result = await session.execute(
         _cloison_contacts(select(Contact), scope, scope_id, conversation_id)
     )
-    for c in result.scalars().all():
-        if _nom_complet_normalise(c.first_name, c.last_name) == cherche:
+    fiches = result.scalars().all()
+    for c in fiches:
+        if cherche and _nom_complet_normalise(c.first_name, c.last_name) == cherche:
             return c
-    return None
+    # 0.93 : « Facture pour SCI du Verdon » créait une seconde fiche, sans adresse, à côté de l'entreprise importée
+    # sans personne. Un client nommé par sa seule entreprise est la seule fiche qui la porte ; à plusieurs, on ne devine pas.
+    if cherche and societe and cherche != societe:
+        return None
+    memes = [c for c in fiches if _nom_complet_normalise(None, c.company) == (societe or cherche)
+             and (societe or not _nom_complet_normalise(c.first_name, c.last_name))]
+    return memes[0] if len(memes) == 1 else None
 
 
 def _nom_complet_normalise(prenom: str | None, nom: str | None) -> str:
@@ -615,11 +623,12 @@ async def contact_deja_present(
     first_name = (arguments.get("first_name") or "").strip()
     last_name = (arguments.get("last_name") or "").strip()
     email = (arguments.get("email") or "").strip() or None
-    if not first_name and not last_name and not email:
+    company = (arguments.get("company") or "").strip() or None
+    if not first_name and not last_name and not email and not company:
         return None
     existing = await _find_existing_contact(
         session, first_name, last_name, email,
-        scope=scope or "global", scope_id=scope_id, conversation_id=conversation_id,
+        scope=scope or "global", scope_id=scope_id, conversation_id=conversation_id, company=company,
     )
     return None if existing is None else _reponse_contact_existant(existing, arguments)
 
@@ -661,7 +670,7 @@ async def execute_create_contact(
     # rangé dans un autre dossier.
     existing = await _find_existing_contact(
         session, first_name, last_name, email,
-        scope=scope or "global", scope_id=scope_id, conversation_id=conversation_id,
+        scope=scope or "global", scope_id=scope_id, conversation_id=conversation_id, company=company,
     )
     if existing is not None:
         # 0.56 : `success: true` PROMETTAIT une ecriture qui n'avait pas lieu.
