@@ -9,6 +9,7 @@ Les heures sont celles du poste, sans fuseau : « 8 h » reste 8 h après un
 changement d'heure.
 """
 
+import json
 import logging
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
@@ -72,6 +73,8 @@ def jours_en_clair(jours: str) -> str:
     if choisis == '12345':
         return 'du lundi au vendredi'
     noms = [_NOMS_DES_JOURS[int(j) - 1] for j in choisis]
+    if len(choisis) == 6:
+        return f'tous les jours sauf le {next(n for i, n in enumerate(_NOMS_DES_JOURS, 1) if str(i) not in choisis)}'
     return 'le ' + (', '.join(noms[:-1]) + ' et ' + noms[-1] if len(noms) > 1 else noms[0])
 
 
@@ -116,6 +119,70 @@ async def rappels_a_venir(
          and (depuis is None or e.date() >= depuis) and (jusqu_a is None or e < jusqu_a)), key=lambda x: x[0])
     noter_lecture('programmation', [p.id for _, p in trouves])
     return [{'quand': quand_en_clair(e, local), 'quoi': p.texte or 'Rappel'} for e, p in trouves]
+
+
+def _carte_du_message(message: Message) -> dict[str, Any] | None:
+    try:
+        carte = json.loads(message.extra_data or '{}').get('carte_locale')
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return carte if isinstance(carte, dict) else None
+
+
+def echanges_avec_carte(messages: list[Message]) -> dict[str, dict[str, Any] | None]:
+    """Les demandes réglées sur le poste (rappel, point, suivi) et leur carte, par identifiant de message."""
+    gardes: dict[str, dict[str, Any] | None] = {}
+    for avant, message in zip([None, *messages], messages, strict=False):
+        if message.role == 'assistant' and (carte := _carte_du_message(message)) is not None:
+            if avant is not None and avant.role == 'user':
+                gardes[avant.id] = None
+            gardes[message.id] = carte
+    return gardes
+
+
+async def relire_la_carte(session: AsyncSession, message: Message, carte: dict[str, Any], suivante: datetime | None = None) -> str:
+    """0.93 (Plateau, passe 5) : « Rappelle-moi demain à 9 h… », puis « en fait plutôt jeudi à 14 h ».
+
+    La demande se règle sur le poste, sans modèle : il n'en savait rien et demandait « quel élément ? ».
+    Il relit maintenant ce que la carte montrait, et ce qui en a été fait."""
+    maintenant = datetime.now()
+    if carte.get('type') == POINT:
+        point = next((p for p in await programmations_actives(session) if p.genre == POINT), None)
+        propose = f"{jours_en_clair(str(carte.get('jours') or '1234567'))} à {carte.get('heure')}"
+        if point is None:
+            etat = f'proposé {propose}, carte non validée ou point arrêté depuis : aucun point n’est programmé'
+        else:
+            etat = f"le point programmé est réglé {jours_en_clair(point.jours or '')} à {point.heure}"
+        suite = ('Pour d’autres jours ou une autre heure : programmer, type point, avec l’heure ET les jours. '
+                 'Pour l’arrêter : modifier_ou_annuler, quoi point.' if point is not None else
+                 'Pour d’autres jours ou une autre heure : programmer, type point, avec l’heure ET les jours. S’il y renonce, il n’y a rien à arrêter.')
+        return f'[Trace du logiciel, pas une réponse rédigée : point qui revient, {etat}. {suite}]'
+    if carte.get('type') == 'suivi':
+        return ('[Trace du logiciel, pas une réponse rédigée : carte affichée pour surveiller la réponse '
+                f"{'de ' + str(carte['destinataire']) if carte.get('destinataire') else 'à un mail'}"
+                f"{', à vérifier le ' + str(carte['echeance']) if carte.get('echeance') else ''}. Le mail et la date se choisissent sur cette carte.]")
+    requete = select(Programmation).where(col(Programmation.genre) == RAPPEL, col(Programmation.created_at) >= message.created_at)
+    if suivante is not None:
+        requete = requete.where(col(Programmation.created_at) < suivante)
+    poses = list((await session.execute(requete.order_by(col(Programmation.created_at)))).scalars().all())
+    texte = ' '.join(str(carte.get('texte') or '').split())
+    pose = next((p for p in poses if (p.texte or '').casefold() == texte.casefold()), poses[0] if poses else None)
+    if pose is None:
+        quand = f"{carte.get('le') or 'jour à choisir'} à {carte.get('heure')}"
+        return (f'[Trace du logiciel, pas une réponse rédigée : carte de rappel affichée, « {texte} », {quand}. PAS encore validée : rien n’est '
+                'programmé. Si l’utilisateur change le jour, l’heure ou le texte, appelle programmer, type rappel, avec les trois valeurs '
+                'à jour : la nouvelle carte remplace celle-ci, dis-lui de valider la nouvelle. S’il renonce, dis que rien n’est programmé.]')
+    prochaine = prochaine_echeance(pose, maintenant) if pose.actif else None
+    if prochaine is None:
+        return f'[Trace du logiciel, pas une réponse rédigée : rappel « {pose.texte} » programmé puis annulé, ou déjà passé. Il n’existe plus.]'
+    return (f'[Trace du logiciel, pas une réponse rédigée : rappel « {pose.texte} » programmé {quand_en_clair(prochaine, maintenant)}, '
+            f'identifiant {pose.id}. Pour le reporter ou l’annuler : modifier_ou_annuler, quoi rappel, cet identifiant dans cible.]')
+
+
+async def relire_les_cartes(session: AsyncSession, messages: list[Message], cartes: dict[str, dict[str, Any] | None]) -> dict[str, str]:
+    avec = [m for m in messages if cartes.get(m.id)]
+    return {m.id: await relire_la_carte(session, m, cartes[m.id] or {}, suivante.created_at if suivante else None)
+            for m, suivante in zip(avec, [*avec[1:], None], strict=False)}
 
 
 async def regler_le_point(session: AsyncSession, heure: str, jours: str, maintenant: datetime | None = None) -> Programmation:

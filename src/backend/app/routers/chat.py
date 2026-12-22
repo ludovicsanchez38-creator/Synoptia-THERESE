@@ -46,6 +46,7 @@ from app.services import (
     dossiers_du_chat,
     mcp_odoo,
     origines_documentaires,
+    programmations,
     project_sync_service,
     projet_du_contact,
     resultats_fichiers,
@@ -2278,19 +2279,23 @@ async def send_message(
     # (message-action + confirmation locale, commandes /) sont EXCLUS du
     # contexte LLM - bruit aujourd'hui, valeurs de variables demain. Les
     # user legacy (avant le tag) restent : bruit sans risque, documenté.
+    # 0.93 : sauf un rappel, un point ou un suivi réglé sur le poste. La phrase
+    # d'après en parle (« en fait plutôt jeudi à 14 h ») : le modèle relit la carte et son état.
+    cartes_du_poste = programmations.echanges_avec_carte(history_messages)
     history_rejouee = [
         msg for msg in history_messages
-        if msg.model not in ("action-deterministe", "commande-deterministe")
-        and not (msg.extra_data and '"deterministic": true' in msg.extra_data)
+        if (msg.id in cartes_du_poste or msg.model not in ("action-deterministe", "commande-deterministe")
+            and not (msg.extra_data and '"deterministic": true' in msg.extra_data))
         # B-1221 : le moteur ne stocke que des tours user et assistant ; un
         # « system » importé avant B-1182 serait rejoué comme consigne.
         and msg.role in ("user", "assistant")
     ]
-    origines_historique = [memoriser_provenance(msg) for msg in history_rejouee]
+    origines_historique = [memoriser_provenance(msg, False if cartes_du_poste.get(msg.id) else None) for msg in history_rejouee]
+    relues = await programmations.relire_les_cartes(session, history_rejouee, cartes_du_poste)
     history = list(rfc_historique)
     dernier_document = _dernier_recu_de_document(history_rejouee)
     for msg, origine in zip(history_rejouee, origines_historique, strict=True):
-        relu = LLMMessage(role=msg.role, content=_contenu_rejoue(msg, relire_contenu=msg is dernier_document),
+        relu = LLMMessage(role=msg.role, content=relues.get(msg.id) or _contenu_rejoue(msg, relire_contenu=msg is dernier_document),
                           contient_documents=origine != "sans_document")
         # Fil 3 : texte fixe qui le remplace si le filtre le retire.
         setattr(relu, "trace_si_retire", _trace_si_retire(msg))  # noqa: B010
