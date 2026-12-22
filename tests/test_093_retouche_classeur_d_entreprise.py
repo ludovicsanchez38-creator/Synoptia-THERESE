@@ -574,11 +574,11 @@ def test_un_en_tete_invente_pour_une_fiche_sans_en_tete_ne_s_ajoute_pas(tmp_path
     f.title = "Base"
     for x in (["Nom", "Prix", "Actif"], ["Mme Blanc", 29, "Oui"], ["M. Coste", 45, "Oui"], ["M. Fabre", 19, "Non"]):
         f.append(x)
-    for x in (["Abonnés actifs", '=COUNTIF(Base!C2:C4,"Oui")'], ["Recette", '=SUMIF(Base!C2:C4,"Oui",Base!B2:B4)'], ["Ville", "Digne"]):
+    for x in (["Abonnés actifs", '=COUNTIF(Base!C2:C4,"Oui")'], ["Recette", '=SUMIF(Base!C2:C4,"Oui",Base!B2:B4)'], ["Prix le plus haut", "=MAX(Base!B2:B4)"]):
         w["Bilan"].append(x) if "Bilan" in w.sheetnames else w.create_sheet("Bilan").append(x)
     w.save(tmp_path / "base.xlsx")
     texte = ("## Feuille : Base\n\n| Nom | Prix | Actif |\n| --- | --- | --- |\n| Mme Blanc | 29 | Oui |\n| M. Coste | 45 | Non |\n| M. Fabre | 19 | Non |\n\n"
-             '## Feuille : Bilan\n\n| Indicateur | Valeur |\n| --- | --- |\n| Abonnés actifs | =COUNTIF(Base!C2:C4,"Oui") |\n| Recette | =SUMIF(Base!C2:C4,"Oui",Base!B2:B4) |\n| Ville | Digne |')
+             '## Feuille : Bilan\n\n| Indicateur | Valeur |\n| --- | --- |\n| Abonnés actifs | =COUNTIF(Base!C2:C4,"Oui") |\n| Recette | =SUMIF(Base!C2:C4,"Oui",Base!B2:B4) |\n| Prix le plus haut | =MAX(Base!B2:B4) |')
     bilan = retoucher_classeur(tmp_path / "base.xlsx", texte, tmp_path / "s.xlsx", permis=permis("M. Coste n'est plus actif"))
     montre = _montre(tmp_path / "s.xlsx")
     assert montre["Bilan!A1"] == "Abonnés actifs" and montre["Bilan!B2"] == 29 and len(bilan.modifies) == 1 and not bilan.ajoutes
