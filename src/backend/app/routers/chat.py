@@ -85,6 +85,7 @@ from app.services.entity_extractor import (
     get_entity_extractor,
 )
 from app.services.error_handler import message_pour_ecran
+from app.services.fiches_concernees import extrait_concerne
 from app.services.file_parser import (
     ERREUR_TAILLE_FICHIER,
     AvisTailleFichier,
@@ -1120,6 +1121,8 @@ async def _get_memory_context(
                 if not inclure_fichiers or hit.get("entity_id") in provisoires:
                     continue
                 file_name = metadata.get("name", "fichier")
+                if not extrait_concerne(user_message, str(text or ""), str(file_name), float(score or 0)):
+                    continue
                 chunk_index = metadata.get("chunk_index", 0)
                 total_chunks = metadata.get("total_chunks", 1)
 
@@ -6742,6 +6745,8 @@ async def _executer_outils_et_continuer(
                     pending_arguments["_confirmation_destination"] = destination
                     if destination.get("calendar_id"):
                         pending_arguments["_agenda_ecran"] = destination["calendar_id"]
+                        # « L'outil ne permet pas de choisir l'agenda », disait le modèle d'un rendez-vous rangé dans le bon.
+                        consigne_suite += f" Le rendez-vous ira dans l'agenda « {destination.get('calendar_name') or 'principal'} », comme l'affiche la carte."
                 except Exception:
                     logger.debug("Destination agenda illisible pour la carte")
             if outil_base == "send_email" and session is not None:

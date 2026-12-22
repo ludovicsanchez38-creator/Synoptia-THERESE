@@ -159,3 +159,30 @@ def trieur(
         return not horaire and (not valeurs or bool(_FACON_RE.search(normaliser(dit))))
 
     return concerne
+
+
+# --- Les extraits de fichiers, même règle ---------------------------------------------------------------
+
+#: La demande parle d'un document sans le nommer : la ressemblance tranche seule.
+_PARLE_D_UN_DOCUMENT_RE = re.compile(
+    r"\b(?:documents?|fichiers?|dossiers?|pieces? jointes?|word|excel|pdf|powerpoint|tableaux?|classeurs?|contrats?|notices?|notes?|compte rendu|rapports?|selon|d'apres|indique|ecrit|prevu)\b")
+#: « Qu'est-ce que je dois payer ? » cherche partout. « Tu peux me bloquer jeudi ? » est un ordre poli.
+_ORDRE_POLI_RE = re.compile(r"\b(?:tu (?:peux|pourrais|veux bien)|peux[- ]tu|pourrais[- ]tu|est-ce que tu (?:peux|pourrais)|vous pouvez|pouvez[- ]vous)\b")
+#: Les empreintes du produit donnent 0,5 à 0,7 à deux textes sans rapport : « bonjour » ressemble à un tableau de clients.
+_TRES_RESSEMBLANT = 0.74
+
+
+def extrait_concerne(message: str, texte: str, nom: str, score: float) -> bool:
+    """0.93 (Plateau, passe 8) : « Bloque-moi jeudi de 14 h à 16 h », dans une conversation neuve, emportait un tableau de clients joint ailleurs ;
+    la carte disait « Informations tirées de salon-clients.csv ». Un extrait accompagne une question ; il accompagne un ordre s'il partage un vrai mot
+    avec lui, si l'ordre parle d'un document, ou s'il lui ressemble vraiment. Pour le reste, le modèle garde search_files."""
+    plat = normaliser(message)
+    question = "?" in message and not _ORDRE_POLI_RE.search(plat)
+    if question or score >= _TRES_RESSEMBLANT or _PARLE_D_UN_DOCUMENT_RE.search(plat):
+        return True
+    demandes = {m for m in mots(message) - _FAIBLES if len(m) > 3 and not m.isdigit()}
+    if not demandes:
+        return False
+    presents = mots(f"{re.sub(r'[_.-]+', ' ', nom)} {texte}")
+    debuts = {m[:6] for m in presents if len(m) >= 6}
+    return any(m in presents or (len(m) >= 6 and m[:6] in debuts) for m in demandes)
