@@ -328,6 +328,10 @@ def traduire_formule(formule: str) -> str:
 _JUSTE_AVANT_UN_APPEL_RE = re.compile(r"([A-Za-z_][\w.]*)\s*$")
 
 
+#: Le « 7 » de « 7,9 », jamais le « 1 » de « A1,2 ».
+_FIN_DE_NOMBRE_RE = re.compile(r"(?<![A-Za-z$\d])\d+$")
+
+
 def _virgules_decimales(formule: str) -> str:
     """0.93 (Plateau, passe 6) : `=ROUND(7,9*1,04,2)` et `=D5/(1-0,55)`, écrites par Mistral Large avec les virgules de la langue.
 
@@ -348,7 +352,7 @@ def _virgules_decimales(formule: str) -> str:
                 pile[-1][1].append(rang)
             elif c == ")" and pile:
                 nom, virgules = pile.pop()
-                entre_chiffres = [v for v in virgules if formule[v - 1].isdigit() and formule[v + 1:v + 2].isdigit()]
+                entre_chiffres = [v for v in virgules if _FIN_DE_NOMBRE_RE.search(formule[:v]) and formule[v + 1:v + 2].isdigit()]
                 if not nom and len(entre_chiffres) == len(virgules):
                     decimales.update(virgules)
                 elif nom in ("ROUND", "ROUNDUP", "ROUNDDOWN") and len(virgules) > 1 and set(virgules[:-1]) <= set(entre_chiffres):

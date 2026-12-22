@@ -15,7 +15,7 @@ from app.services.skills.formules_tableur import traduire_formule, valeurs_des_f
     ("=ROUND(SUM(B2:B4)*1,055,2)", "=ROUND(SUM(B2:B4)*1.055,2)"), ("=B5/(1-0,16)+2,1", "=B5/(1-0.16)+2.1"), ("=ROUND(D5/(1-0,55),1)", "=ROUND(D5/(1-0.55),1)"),
     ("=ROUND(('Feuille, 2'!B4)*1,2,2)", "=ROUND(('Feuille, 2'!B4)*1.2,2)"),
     # Le doute reste entier : ces virgules peuvent séparer.
-    ("=SUM(A1,A2,2)", "=SUM(A1,A2,2)"), ("=IF(A1>0,5,1,2)", "=IF(A1>0,5,1,2)"), ("=MAX(1,5)", "=MAX(1,5)"), ("=ROUND(A1,2)", "=ROUND(A1,2)"), ("=ROUND(1,2)", "=ROUND(1,2)"),
+    ("=SUM(A1,A2,2)", "=SUM(A1,A2,2)"), ("=IF(A1>0,5,1,2)", "=IF(A1>0,5,1,2)"), ("=MAX(1,5)", "=MAX(1,5)"), ("=ROUND(A1,2)", "=ROUND(A1,2)"), ("=ROUND(1,2)", "=ROUND(1,2)"), ("=ROUND(A1,2,2)", "=ROUND(A1,2,2)"), ("=(A1,2)", "=(A1,2)"),
     ("=ROUND(MAX(1,5),2)", "=ROUND(MAX(1,5),2)"), ("=SUM((A1:A3,B1:B3))", "=SUM((A1:A3,B1:B3))"),
 ])
 def test_les_virgules_du_francais(ecrite, lue):
