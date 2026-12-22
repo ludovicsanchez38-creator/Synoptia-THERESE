@@ -793,6 +793,11 @@ class _Copie:
                     if (propose and not neuve and isinstance(cellule.value, int | float) and not isinstance(cellule.value, bool)
                             and self._meme_rang(zone, rang, ligne)):
                         self._changer(zone, zones, rang, cellule, propose)  # « Taux de TVA | 20 % », à côté des en-têtes.
+                    elif propose and not neuve and self._autre_date(cellule, propose):
+                        avant = _montre(cellule.value)
+                        jour = _DATE_RE.match(_jour(propose)) if isinstance(cellule.value, datetime | date) else None
+                        cellule.value = datetime(int(jour[3]), int(jour[2]), int(jour[1])) if jour else sans_marques(propose)
+                        self.bilan.modifies.append((avant, _montre(cellule.value)))
                     elif (neuve and rang == zone.propose.tete) or (
                             propose and isinstance(cellule.value, str) and not cellule.value.startswith("=")
                             and self.permis.renomme(cellule.value, propose)):
@@ -817,6 +822,16 @@ class _Copie:
                     self._ecrire_neuve(zone, zones, rang, b, cellule, propose)
                 else:
                     self._changer(zone, zones, rang, cellule, propose)
+
+    @staticmethod
+    def _autre_date(cellule: Any, propose: str) -> bool:
+        """« 04/01/2027 » devenu « 18/01/2027 », « Semaine 1 » devenu « Semaine 3 » : l'en-tête d'un planning, pas un titre réécrit."""
+        if isinstance(cellule.value, datetime | date):
+            return _DATE_RE.match(_jour(propose)) is not None and _jour(propose) != _affiche(cellule.value)
+        if not isinstance(cellule.value, str) or cellule.value.startswith("="):
+            return False
+        avant, apres = cle(cellule.value).casefold(), cle(propose).casefold()
+        return avant != apres and re.search(r"[^\W\d_]", avant) is not None and re.sub(r"\d+", "#", avant) == re.sub(r"\d+", "#", apres)
 
     def _couper_la_fusion(self, feuille: Any, ligne: int, colonne: int, propose: str) -> Any:
         """« Congés » couvre la semaine, et vendredi devient « Atelier » : la case fusionnée se coupe là."""

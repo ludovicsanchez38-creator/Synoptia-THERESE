@@ -801,6 +801,13 @@ class _Copie:
         for b, ligne in enumerate(neuve):
             valeurs = {colonnes[c]: ligne[c] if c < len(ligne) else "" for c in sorted(colonnes)}
             if b in connues:
+                places = rangs[connues[b]].places
+                for c in [c for c, x in valeurs.items() if x.strip() and c < len(places) and places[c] is None]:
+                    # « Fenêtres », écrit une fois sur trois lignes fusionnées, que le modèle répète à chaque ligne.
+                    dessus = next((cle(neuve[k][c]) for k in range(b - 1, 0, -1) if c < len(neuve[k]) and connues.get(k, 0) and (
+                        rangs[connues[k]].places[c] is not None)), "") if len(colonnes) == largeur else ""
+                    if dessus and dessus == cle(valeurs[c]):
+                        valeurs[c] = ""
                 dernier = rangs[connues[b]].element
                 teintees = [(cle(_contenu_de_cellule(c)), _teinte(c)) for c in rangs[connues[b]].cases]
                 self._cases(rangs[connues[b]], valeurs)

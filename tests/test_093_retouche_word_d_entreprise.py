@@ -470,3 +470,18 @@ def test_une_version_pour_un_seul_cours_retire_les_autres(tmp_path):
     for demande, lignes in (("Fais-en une version pour le cours de taïso uniquement", 2), ("Change le prix pour les adultes uniquement", 4)):
         retoucher_word(tmp_path / "bulletin.docx", texte, tmp_path / "s.docx", permis=permis(demande))
         assert len(Document(str(tmp_path / "s.docx")).tables[0].rows) == lignes
+
+
+def test_une_famille_fusionnee_que_le_modele_repete_se_reconnait(tmp_path):
+    """« Fenêtres », écrit une fois sur trois lignes fusionnées : répété à chaque ligne, il faisait refaire tout le tarif."""
+    d = Document()
+    d.add_paragraph("Tarifs 2027 des menuiseries, prix hors taxes et hors dépose")
+    t = _tableau(d, [("Famille", "Modèle", "Prix"), ("Fenêtres", "Un vantail", "310 €"), ("", "Deux vantaux", "480 €"), ("Portes", "Intérieure", "240 €"), ("", "Entrée", "1 850 €")])
+    t.cell(1, 0).merge(t.cell(2, 0))
+    t.cell(3, 0).merge(t.cell(4, 0))
+    d.save(tmp_path / "tarifs.docx")
+    texte = ("Tarifs 2027 des menuiseries, prix hors taxes et hors dépose\n\n| Famille | Modèle | Prix |\n| --- | --- | --- |\n| Fenêtres | Un vantail | 310 € |\n| Fenêtres | Deux vantaux | 480 € |\n"
+             "| Portes | Intérieure | 240 € |\n| Portes | Entrée | 1 900 € |\n| Dépannage | Week-end | 95 € |")
+    bilan = retoucher_word(tmp_path / "tarifs.docx", texte, tmp_path / "s.docx", permis=permis("La porte d'entrée passe à 1 900 €, et ajoute le dépannage du week-end à 95 €"))
+    lignes = [x for x in extract_text(tmp_path / "s.docx").split("\n") if "\t" in x]
+    assert lignes[-2:] == ["\tEntrée\t1 900 €", "Dépannage\tWeek-end\t95 €"] and bilan.modifies == [("1 850 €", "1 900 €")] and len(bilan.ajoutes) == 1

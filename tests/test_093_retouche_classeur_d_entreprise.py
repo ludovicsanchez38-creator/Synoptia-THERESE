@@ -635,3 +635,18 @@ async def test_le_gabarit_nomme_ses_onglets_comme_le_fichier_lu(tmp_path):
     texte = "## Feuille : Ventes\n\n| Mois | Montant |\n| --- | --- |\n| Janvier | 100 |\n| Février | 200 |\n\n## Feuille : Synthèse\n\n| Nom | Valeur |\n| --- | --- |\n| Ventes | =SUM(Ventes!B2:B3) |"
     rendu = await XlsxSkill(tmp_path).execute(SkillParams(title="Suivi", content=texte))
     assert openpyxl.load_workbook(rendu.file_path).sheetnames == ["Ventes", "Synthèse"]
+
+
+def test_le_planning_des_semaines_suivantes_change_ses_dates(tmp_path):
+    """« Le même planning pour les deux semaines suivantes » : les cases se vidaient, les dates restaient celles d'avant."""
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in ([None, "Semaine 1", None], ["Équipe", D.datetime(2027, 1, 4), D.datetime(2027, 1, 5)], ["Luc", "Les Amandiers", "Atelier"], ["Tom", "Atelier", "École"]):
+        f.append(x)
+    f.merge_cells("B1:C1")
+    w.save(tmp_path / "planning.xlsx")
+    texte = "| | Semaine 3 | |\n| --- | --- | --- |\n| Équipe | 18/01/2027 | 19/01/2027 |\n| Luc | | |\n| Tom | | |"
+    bilan = retoucher_classeur(tmp_path / "planning.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Prépare le même planning pour les deux semaines suivantes, vide"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert f["B1"].value == "Semaine 3" and [f["B2"].value, f["C2"].value] == [D.datetime(2027, 1, 18), D.datetime(2027, 1, 19)]
+    assert [[c.value for c in r] for r in f["A3:C4"]] == [["Luc", None, None], ["Tom", None, None]] and len(bilan.modifies) == 3 and len(bilan.retires) == 4
