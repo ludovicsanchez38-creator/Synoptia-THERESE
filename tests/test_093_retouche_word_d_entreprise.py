@@ -485,3 +485,18 @@ def test_une_famille_fusionnee_que_le_modele_repete_se_reconnait(tmp_path):
     bilan = retoucher_word(tmp_path / "tarifs.docx", texte, tmp_path / "s.docx", permis=permis("La porte d'entrée passe à 1 900 €, et ajoute le dépannage du week-end à 95 €"))
     lignes = [x for x in extract_text(tmp_path / "s.docx").split("\n") if "\t" in x]
     assert lignes[-2:] == ["\tEntrée\t1 900 €", "Dépannage\tWeek-end\t95 €"] and bilan.modifies == [("1 850 €", "1 900 €")] and len(bilan.ajoutes) == 1
+
+
+@pytest.mark.parametrize(("demande", "restent"), [("Fais la même lettre pour le client SCI Les Pins", []), ("Écris à la SCI Les Pins", ["Mairie inventée", "2 place du Marché"])])
+def test_la_meme_lettre_pour_un_autre_client_ne_garde_pas_l_adresse_du_premier(tmp_path, demande, restent):
+    d = Document()
+    for x in ("Menuiserie Fictive", "ZA des Pins", "Mairie inventée", "Service des bâtiments", "2 place du Marché", "Volx, le 21 décembre 2026", "Madame, Monsieur,",
+              "Sauf erreur de notre part, la facture citée en objet reste impayée à ce jour, et nous vous remercions de la régler sous huit jours.", "Luc Fictif", "Gérant"):
+        d.add_paragraph(x)
+    d.save(tmp_path / "lettre.docx")
+    texte = ("Menuiserie Fictive\n\nZA des Pins\n\nSCI Les Pins\n\nVolx, le 22 décembre 2026\n\nMadame, Monsieur,\n\n"
+             "Sauf erreur de notre part, la facture citée en objet reste impayée à ce jour, et nous vous remercions de la régler sous huit jours.\n\nLuc Fictif\n\nGérant")
+    bilan = retoucher_word(tmp_path / "lettre.docx", texte, tmp_path / "s.docx", permis=permis(demande))
+    lus = [p.text for p in Document(str(tmp_path / "s.docx")).paragraphs]
+    assert [x for x in lus if x in ("Mairie inventée", "Service des bâtiments", "2 place du Marché")] == restent
+    assert "SCI Les Pins" in lus and "Volx, le 22 décembre 2026" in lus and lus[-1] == "Gérant" and len(bilan.gardes) == len(restent)

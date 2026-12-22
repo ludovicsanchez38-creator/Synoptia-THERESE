@@ -58,6 +58,8 @@ _ENVELOPPES = tuple(qn(x) for x in (
 #: « [Note de bas de page] Relevé fait en décembre » : ainsi le modèle a lu la note.
 #: « Réserves : aucune. », là où le fichier en listait trois.
 _RIEN_RE = re.compile(r"^(?:aucune?s?|néant|sans objet|rien à signaler|r\.?a\.?s\.?)\b[^,;:]{0,25}$", re.IGNORECASE)
+#: « Fais la même lettre pour… », « remplis cette fiche pour… » : un document repris pour quelqu'un d'autre.
+_REPRISE_RE = re.compile(r"\b(?:m[êe]mes?|pareil\w*|remplis|refais|reprends)\b[^;\n]{0,80}\bpour\b", re.IGNORECASE)
 _NOTE_RE = re.compile(r"^\s*(?:\[Notes? de (?:bas de page|fin)\]|\[\^\d+\]\s*:)\s*", re.IGNORECASE)
 _APPEL_RE = re.compile(r"(?<=\S)\[\^?\d{1,3}\]")
 
@@ -521,7 +523,8 @@ class _Copie:
         inverses = {j: i for i, j in couples}
         self._modifier(anciens, nouveaux, connus)
         self._inserer(anciens, nouveaux, inverses, titre)
-        self._retirer(anciens, connus, self._remplaces_par_rien(anciens, nouveaux, inverses))
+        self._retirer(anciens, connus, self._remplaces_par_rien(anciens, nouveaux, inverses) | self._d_un_autre_destinataire(
+            anciens, nouveaux, inverses))
         self._mettre_en_valeur(contenu)
         return self.bilan
 
@@ -1006,6 +1009,26 @@ class _Copie:
                 _ecrire_case(case, ligne[c] if c < len(ligne) else "")
             copie.append(rang)
         return copie
+
+    def _d_un_autre_destinataire(self, anciens: list[_Unite], nouveaux: list[Bloc], inverses: dict[int, int]) -> set[int]:
+        """« La même lettre pour la SCI Les Pins » : de l'adresse du premier client, rien ne reste au-dessus de la nouvelle."""
+        if not _REPRISE_RE.search(self.permis.message):
+            return set()
+        voulus = {i: cle(nouveaux[j].texte) for j, i in inverses.items()}
+        partis: set[int] = set()
+        debut = 0
+        while debut < len(anciens):
+            fin = debut
+            # Des lignes courtes qui se suivent, oubliées ou changées du tout au tout : c'est l'adresse d'un autre.
+            while fin < len(anciens) and anciens[fin].genre == "paragraphe" and len(cle(anciens[fin].texte)) < 45 and not _est_titre(
+                    anciens[fin].element) and not re.search(r"[:;.!?]$", cle(anciens[fin].texte)) and (
+                    fin not in voulus or ressemblance(voulus[fin], cle(anciens[fin].texte)) < 0.5):
+                fin += 1
+            bloc = range(debut, fin)
+            if 2 <= len(bloc) <= 7 and any(i in voulus for i in bloc):
+                partis |= {i for i in bloc if i not in voulus}
+            debut = fin + 1
+        return partis
 
     @staticmethod
     def _remplaces_par_rien(anciens: list[_Unite], nouveaux: list[Bloc], inverses: dict[int, int]) -> set[int]:
