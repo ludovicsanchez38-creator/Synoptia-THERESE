@@ -31,10 +31,21 @@ _BORNE_AVANT_RE = re.compile(
 )
 _BORNE_APRES_RE = re.compile(r"^\s*(?:au moins|minimum|min\b|maximum|max\b|au plus|environ|à peu près|ou plus|ou moins|grand max|suivantes|précédentes)", re.IGNORECASE)
 
+#: « Enlève la diapo 3 », « ajoute deux slides sur les prix » : le compte du
+#: premier message ne vaut plus, celui du modèle est le bon.
+_COMPTE_CHANGE_RE = re.compile(
+    rf"\b(?:enl[eè]v|supprim|retir|efface|ôte|vire[rz]?\b|ajout|rajout|ins[eè]r|fusionn|regroup|dédoubl|coupe[rz]?\b)\w*[^.;\n]{{0,60}}?\b{_DIAPOS}\b",
+    re.IGNORECASE,
+)
+
 
 def nombre_de_diapositives(messages: Sequence[str]) -> int | None:
     """Le nombre exact demandé, dans le message le plus récent qui en parle."""
     for message in messages:
+        change = _COMPTE_CHANGE_RE.search(message or "")
+        if change:
+            # « Enlève la diapo 3, il m'en faut 5 slides » : la suite compte encore.
+            message = message[: change.start()] + message[change.end():]
         trouves: list[int] = []
         for m in _NOMBRE_RE.finditer(message or ""):
             if _BORNE_AVANT_RE.search(m.group("avant")) or _BORNE_APRES_RE.match(m.group("apres")):
@@ -45,6 +56,8 @@ def nombre_de_diapositives(messages: Sequence[str]) -> int | None:
                 trouves.append(nombre)
         if trouves:
             return trouves[0] if len(set(trouves)) == 1 else None
+        if change:
+            return None
     return None
 
 

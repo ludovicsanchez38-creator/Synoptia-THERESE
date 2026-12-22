@@ -12,6 +12,7 @@ import json
 import pytest
 from app.models.entities import Message
 from app.routers.chat import MODELE_RECU_CONFIRME, TRACE_TOUR_DE_CARTE, _contenu_rejoue
+from app.services.skills.demande_de_document import nombre_de_diapositives
 from app.services.skills.pptx_generator import reprendre_plan_vu
 
 PLAN = (
@@ -72,3 +73,14 @@ def test_la_diapositive_des_sources_peut_se_retirer():
     vu = "J'ai trouvé cette page : [Barème 2027](https://www.exemple.test/bareme)."
     assert "## Sources" in reprendre_plan_vu(_args(PLAN), "", [vu], "Fais le PowerPoint")["content"]
     assert "## Sources" not in reprendre_plan_vu(_args(PLAN), "", [vu], "Refais-le et enlève les sources")["content"]
+
+
+@pytest.mark.parametrize(("retouche", "attendu"), [
+    ("Enlève la diapo 3 et le fond noir", None),
+    ("Ajoute deux diapos sur les prix", None),
+    ("Supprime les diapositives sur les congés", None),
+    ("Enlève la diapo 3, je veux 5 diapositives en tout", 5),
+    ("Mets un fond blanc", 6),
+])
+def test_retirer_ou_ajouter_une_diapositive_change_le_compte(retouche: str, attendu: int | None):
+    assert nombre_de_diapositives([retouche, "Prépare un PowerPoint de 6 diapos"]) == attendu
