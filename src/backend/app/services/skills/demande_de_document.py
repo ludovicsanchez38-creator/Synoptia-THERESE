@@ -47,9 +47,17 @@ _COMPTE_CHANGE_RE = re.compile(
 )
 
 
+#: « La 3 ne sert à rien, vire-la », « on peut se passer de la dernière » : le mot diapo n'y est pas toujours (0.93, passe 8).
+_RETOUCHE_SANS_LE_MOT_RE = re.compile(
+    r"\b(?:enl[eè]v|supprim|retir|efface|ajout|rajout|ins[eè]r|fusionn|regroup|raccourci)\w*|\b(?:ôte|vire|saute|coupe|garde)[rsz]?\b|\b(?:sert à rien|en trop|inutile|de trop|se passer d|laisse tomber)",
+    re.IGNORECASE,
+)
+
+
 def nombre_de_diapositives(messages: Sequence[str]) -> int | None:
     """Le nombre exact demandé, dans le message le plus récent qui en parle."""
     for message in messages:
+        retouche = _RETOUCHE_SANS_LE_MOT_RE.search(message or "")
         change = _COMPTE_CHANGE_RE.search(message or "")
         if change:
             # « Enlève la diapo 3, il m'en faut 5 slides » : la suite compte encore.
@@ -64,7 +72,7 @@ def nombre_de_diapositives(messages: Sequence[str]) -> int | None:
                 trouves.append(nombre)
         if trouves:
             return trouves[0] if len(set(trouves)) == 1 else None
-        if change:
+        if change or retouche:
             return None
     return None
 
