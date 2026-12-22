@@ -35,6 +35,7 @@ import zipfile
 from copy import copy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
@@ -332,14 +333,35 @@ _JUSTE_AVANT_UN_APPEL_RE = re.compile(r"([A-Za-z_][\w.]*)\s*$")
 _FIN_DE_NOMBRE_RE = re.compile(r"(?<![A-Za-z$\d])\d+$")
 
 
+#: Combien d'arguments Excel accepte, au moins et au plus. Un de trop, et il refuse d'ouvrir le fichier.
+_ARITE: dict[str, tuple[int, int]] = {
+    **dict.fromkeys(("ROUND", "ROUNDUP", "ROUNDDOWN", "MROUND", "CEILING", "FLOOR", "MOD", "POWER", "IFERROR", "IFNA", "COUNTIF", "EDATE", "EOMONTH", "TEXT"), (2, 2)),
+    **dict.fromkeys(("ABS", "INT", "SQRT", "EXP", "LN", "YEAR", "MONTH", "DAY", "LEN", "TRIM", "UPPER", "LOWER", "ISBLANK", "NOT"), (1, 1)),
+    **dict.fromkeys(("IF", "SUMIF", "AVERAGEIF"), (2, 3)),
+    "TRUNC": (1, 2), "VLOOKUP": (3, 4), "HLOOKUP": (3, 4), "DATE": (3, 3), "PMT": (3, 5),
+}
+#: « D5*1,2 », « D5/1,2 », « D5*0,2 » : multiplier ou diviser par 1 ou par 0 ne sert à rien, la virgule est décimale.
+_FACTEUR_SANS_EFFET_RE = re.compile(r"[*/]\s*[01]$")
+
+
 def _virgules_decimales(formule: str) -> str:
     """0.93 (Plateau, passe 6) : `=ROUND(7,9*1,04,2)` et `=D5/(1-0,55)`, écrites par Mistral Large avec les virgules de la langue.
 
-    Deux lectures sont certaines : entre deux chiffres, dans une parenthèse qui n'est pas celle d'une fonction, la virgule est
-    décimale ; dans un ROUND, qui n'a que deux arguments, toutes le sont sauf la dernière. Ailleurs, le doute reste."""
+    Trois lectures sont certaines : entre deux chiffres, dans une parenthèse qui n'est pas celle d'une fonction ; après « *1 » ou « /1 »,
+    qui sinon ne feraient rien ; et quand la fonction a trop d'arguments, s'il n'y a qu'une façon de retomber sur le bon nombre.
+    Ailleurs, le doute reste : `formule_refusee` le dit au modèle."""
     pile: list[tuple[str, list[int]]] = []
     decimales: set[int] = set()
     position = 0
+
+    def entre_chiffres(v: int) -> bool:
+        avant = _FIN_DE_NOMBRE_RE.search(formule[:v])
+        return bool(avant and formule[avant.start() - 1:avant.start()] != "." and formule[v + 1:v + 2].isdigit())
+
+    def voisines(v: int, prises: set[int]) -> bool:
+        """« 1,2,0 » n'a qu'une virgule décimale : les deux ne peuvent pas l'être."""
+        return any(re.fullmatch(r"\d+", formule[min(v, w) + 1:max(v, w)]) for w in prises)
+
     for texte, est_code in _segments(formule):
         for i, c in enumerate(texte):
             rang = position + i
@@ -352,11 +374,27 @@ def _virgules_decimales(formule: str) -> str:
                 pile[-1][1].append(rang)
             elif c == ")" and pile:
                 nom, virgules = pile.pop()
-                entre_chiffres = [v for v in virgules if _FIN_DE_NOMBRE_RE.search(formule[:v]) and formule[v + 1:v + 2].isdigit()]
-                if not nom and len(entre_chiffres) == len(virgules):
-                    decimales.update(virgules)
-                elif nom in ("ROUND", "ROUNDUP", "ROUNDDOWN") and len(virgules) > 1 and set(virgules[:-1]) <= set(entre_chiffres):
-                    decimales.update(virgules[:-1])
+                possibles = [v for v in virgules if entre_chiffres(v)]
+                if not nom:
+                    if len(possibles) == len(virgules):
+                        decimales.update(virgules)
+                    continue
+                au_moins, au_plus = _ARITE.get(nom, (1, 10**6))
+                prises: set[int] = set()
+                for v in possibles:
+                    if _FACTEUR_SANS_EFFET_RE.search(formule[:v]) and len(virgules) - len(prises) >= au_moins and not voisines(v, prises):
+                        prises.add(v)
+                de_trop = len(virgules) + 1 - len(prises) - au_plus
+                if de_trop > 0:
+                    # Le second argument d'un ROUND est un nombre de décimales, jamais la fin d'un nombre à virgule.
+                    restantes = [v for v in possibles if v not in prises and not voisines(v, prises) and not (nom.startswith("ROUND") and v == virgules[-1])]
+                    essais = [set(lot) for lot in combinations(restantes, de_trop) if not any(voisines(v, set(lot) - {v}) for v in lot)] if len(restantes) <= 8 else []
+                    if len(essais) > 1 and au_plus == 2 and au_moins == 2:
+                        # « ROUND(62,5*3,2) » : le second argument est un nombre seul, tout ce qui précède est décimal.
+                        essais = [e for e in essais if virgules[-1] not in e]
+                    if len(essais) == 1:
+                        prises |= essais[0]
+                decimales |= prises
         position += len(texte)
     return "".join("." if i in decimales else c for i, c in enumerate(formule)) if decimales else formule
 
@@ -367,7 +405,6 @@ def _virgules_decimales(formule: str) -> str:
 _ARRONDI_A_TROIS = re.compile(
     r"\b(ROUND|ROUNDUP|ROUNDDOWN)\(([^(),]*[*/+-]\s*\d+),(\d+),(\d+)\)", re.IGNORECASE
 )
-_ARRONDI = re.compile(r"\b(ROUND|ROUNDUP|ROUNDDOWN)\(", re.IGNORECASE)
 
 
 def _arguments_de(code: str, ouverture: int) -> int:
@@ -1174,12 +1211,19 @@ def _noms_inconnus(formule: str, noms_definis: set[str]) -> list[str]:
     return inconnus
 
 
+_APPEL_RE = re.compile(rf"\b({'|'.join(_ARITE)})\(", re.IGNORECASE)
+
+
 def formule_refusee(formule: str) -> str:
     """Le nombre d'arguments qu'Excel n'accepte pas ; il refuserait d'ouvrir le fichier. Vide : rien à redire."""
     code = _code(formule)
-    for appel in _ARRONDI.finditer(code):
-        if _arguments_de(code, appel.end() - 1) != 2:
-            return f"{appel.group(1).upper()} attend deux arguments (nombre, décimales)"
+    for appel in _APPEL_RE.finditer(code):
+        nom, combien = appel.group(1).upper(), _arguments_de(code, appel.end() - 1)
+        au_moins, au_plus = _ARITE[nom]
+        if nom.startswith("ROUND") and combien != 2:
+            return f"{nom} attend deux arguments (nombre, décimales)"
+        if combien > au_plus:
+            return f"{nom} attend {au_plus} argument{'s' if au_plus > 1 else ''} au plus, elle en a {combien} : écris les décimales avec un point (1.2, pas 1,2)"
     return ""
 
 
