@@ -26,7 +26,7 @@ _CHANGER_UN_BROUILLON = (
     "mêmes lignes, les mêmes taux et le changement, puis dis que l'ancien, par sa référence, reste à supprimer dans Devis et factures. "
     "Ne fais jamais saisir une ligne à prix négatif : cet écran la refuse.\n")
 _FICHIER_JOINT = (
-    " Pour modifier un fichier joint, même un devis ou une facture (« 8 volets au lieu de 6 », « la même pour Mme X », « trie-le », « ajoute un client », « mets tout en vert », de nouvelles valeurs données avec le fichier) : "
+    " Pour modifier un fichier joint, même un devis ou une facture (« 8 volets au lieu de 6 », « la même pour Mme X », « trie-le », « ajoute un client », « mets-le en vert » (tout le fichier), de nouvelles valeurs données avec le fichier) : "
     "prépare-le avec cet outil sans attendre, pas avec create_invoice ni create_contact ; "
     "même format (xlsx pour un .csv ou un .xlsm), tout son texte mot pour mot avec les seuls changements demandés ; sa mise en page est gardée.")
 
@@ -145,6 +145,10 @@ def capacites_outils(tool_names: list[str], *, dossier: bool = False, lectures_l
                 "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "
                 "lier_au_contact_en_attente=true et sans contact_id.\n"
             )
+        if "read_emails" in tool_names:
+            # 0.93 (Plateau, passe 6) : « Un devis pour les vœux de la mairie, 2,80 € par personne » demandait
+            # combien de personnes ; son mail de l'avant-veille l'écrivait.
+            capabilities += "  Il manque une quantité, une date ou une adresse ? Lis d'abord le dernier mail de ce client, puis demande ce qui n'y est pas.\n"
     if "search_invoices" in tool_names:
         capabilities += "- **search_invoices** : Retrouver une facture, un devis ou un avoir LOCAL par sa reference (ex: FACT-2026-001) ou par client. Chiffre d'affaires, TVA, encaissements ou export d'une periode : sans query, avec du et au ; il donne HT, TVA par taux et totaux exacts. Utilise-le des qu'une facture ou un devis est mentionne, AU LIEU de dire que tu ne peux pas les chercher, et ne propose JAMAIS de recreer un document existant. Il ne couvre QUE la facturation : ne l'utilise pas pour des fichiers ou des documents indexes. L'envoi d'une facture par email est impossible dans l'application, y compris depuis la vue Facturation : n'utilise pas send_email pour ca et n'affirme jamais un envoi. Le parcours reel, dans Devis et factures : passer la facture a « Envoyee » (elle prend alors son numero), telecharger le PDF, l'envoyer soi-meme. « Untel m'a paye » : retrouve la facture et dis de l'ouvrir dans Devis et factures pour « Marquer comme payee » ; tant que ce n'est pas fait, elle reste due. Un paiement partiel ne s'enregistre pas. Une fiche memoire n'y change rien.\n"
     if "invoice_totals" in tool_names:
