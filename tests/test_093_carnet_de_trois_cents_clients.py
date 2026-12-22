@@ -72,3 +72,25 @@ async def test_deux_fiches_d_une_meme_personne_se_completent(db_session):
     await db_session.commit()
     lu = json.loads(await execute_read_contact({"query": "Hugues Lantier"}, db_session, "global"))
     assert lu["count"] == 2 and "se complètent" in lu["consigne"] and "demande laquelle choisir" not in lu["consigne"]
+
+
+async def test_les_clients_pas_revus_depuis_un_an(db_session):
+    """« Quelles voitures je dois rappeler, ça fait plus d'un an ? » faisait vingt-cinq recherches et s'arrêtait sans liste."""
+    from datetime import datetime, timedelta
+
+    from app.models.entities import Invoice
+    from app.services.tool_capabilities import capacites_outils
+
+    fiches = await _garage(db_session, 6)
+    maintenant = datetime.now()
+    for rang, (fiche, jours) in enumerate(((fiches[0], 500), (fiches[1], 400), (fiches[1], 30), (fiches[2], 420), (fiches[3], 10))):
+        jour = maintenant - timedelta(days=jours)
+        db_session.add(Invoice(invoice_number=f"FACT-{rang}", contact_id=fiche.id, document_type="facture", status="paid", issue_date=jour, due_date=jour))
+    await db_session.commit()
+    lu = json.loads(await execute_read_contact({"query": "tous"}, db_session, "global", conversation_id="fil-3"))
+    assert lu["comptes"]["sans_facture_depuis_un_an"] == 2, "celle qui est revenue le mois dernier n'y est pas"
+    assert lu["comptes"]["les_plus_anciens"][0].startswith("Prénom000 Nom000, ")
+    repere = [m[0] for m in releve_facturation.MARQUEUR.finditer(lu["consigne"])][-1]
+    lignes = releve_facturation.inserer(repere, "fil-3", classeur=True).strip().splitlines()
+    assert len(lignes) == 4 and "Dernière facture" in lignes[0] and "Nom000" in lignes[2] and "Nom002" in lignes[3]
+    assert "pas venu depuis un an" in capacites_outils(["read_contact"])

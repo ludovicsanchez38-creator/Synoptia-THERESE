@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
 from itertools import combinations
 from typing import Any
 
+from app.services.civil_time import date_civile_paris
 from app.services.crm_utils import libelle_d_etape
 from app.services.telechargement_web import cellule_pour_classeur
 
@@ -91,8 +93,23 @@ def est_client(contact: Any, factures: set[str]) -> bool:
     return contact.stage == "active" or contact.id in factures
 
 
-def comptes(contacts: Sequence[Any], factures: set[str]) -> dict[str, Any]:
-    """Ce que le modèle n'a plus à compter sur une liste."""
+def pas_revus(contacts: Sequence[Any], dernieres: Mapping[str, date], depuis: date) -> list[tuple[date, Any]]:
+    """Les clients dont la dernière facture est plus ancienne que `depuis`, une fiche par personne, du plus ancien au plus récent."""
+    vus: dict[str, tuple[date, Any]] = {}
+    chefs = {c.id: lot[0].id for lot in doublons(contacts) for c in lot}
+    for c in contacts:
+        if (jour := dernieres.get(c.id)) is not None:
+            tete = chefs.get(c.id, c.id)
+            if tete not in vus or jour > vus[tete][0]:
+                vus[tete] = (jour, c)
+    return sorted((x for x in vus.values() if x[0] < depuis), key=lambda x: x[0])
+
+
+def comptes(contacts: Sequence[Any], dernieres: Mapping[str, date]) -> dict[str, Any]:
+    """Ce que le modèle n'a plus à compter sur une liste. `dernieres` : la date de la dernière facture de chaque fiche."""
+    factures = set(dernieres)
+    il_y_a_un_an = date_civile_paris() - timedelta(days=365)
+    anciens = pas_revus(contacts, dernieres, il_y_a_un_an)
     clients = [c for c in contacts if est_client(c, factures)]
     lots = doublons(clients)
     sans = [c for c in clients if not _courriel(c)]
@@ -106,21 +123,24 @@ def comptes(contacts: Sequence[Any], factures: set[str]) -> dict[str, Any]:
         "clients_sans_email": len(sans),
         "noms_sans_email": [nom(c) for c in sans[:_NOMMEES]],
         "doublons_probables": [" / ".join(nom(c) for c in lot) for lot in lots[:_NOMMEES]],
+        "sans_facture_depuis_un_an": len(anciens),
+        "les_plus_anciens": [f"{nom(c)}, {jour:%d/%m/%Y}" for jour, c in anciens[:_NOMMEES]],
     }
 
 
-def tableau(contacts: Sequence[Any], factures: set[str]) -> str:
+def tableau(contacts: Sequence[Any], dernieres: Mapping[str, date]) -> str:
     """Une ligne par fiche, clients d'abord ; la seconde fiche d'une même personne le dit, et ne répète pas son adresse."""
+    factures = set(dernieres)
     premiers = {c.id: lot[0] for lot in doublons(contacts) for c in lot[1:]}
     vues: set[str] = set()
-    rendu = [["Nom", "Prénom", "Entreprise", "E-mail", "Téléphone", "Adresse", "Client", "Remarque"], ["---"] * 8]
+    rendu = [["Nom", "Prénom", "Entreprise", "E-mail", "Téléphone", "Adresse", "Client", "Dernière facture", "Remarque"], ["---"] * 9]
     for c in contacts:
         repete = bool(_courriel(c)) and _courriel(c) in vues
         vues.add(_courriel(c))
         remarque = f"Doublon probable de {nom(premiers[c.id])}" if c.id in premiers else "Même e-mail qu'une autre fiche" if repete else ""
         rendu.append([cellule_pour_classeur(" ".join(str(x or "").split())) for x in (
             c.last_name, c.first_name, c.company, "" if repete else c.email, c.phone, c.address,
-            "oui" if est_client(c, factures) else libelle_d_etape(c.stage), remarque)])
+            "oui" if est_client(c, factures) else libelle_d_etape(c.stage), f"{dernieres[c.id]:%d/%m/%Y}" if c.id in dernieres else "", remarque)])
     return "\n".join("| " + " | ".join(ligne) + " |" for ligne in rendu)
 
 
@@ -133,20 +153,25 @@ def tableau_a_lire(contacts: Sequence[Any]) -> str:
     return "\n".join("| " + " | ".join(ligne) + " |" for ligne in rendu)
 
 
-def deposer(conversation_id: str | None, contacts: Sequence[Any], factures: set[str]) -> str:
+def deposer(conversation_id: str | None, contacts: Sequence[Any], dernieres: Mapping[str, date]) -> str:
     """La liste attend son fichier. Rend la phrase qui dit au modèle comment la poser."""
     from app.services.releve_facturation import ranger
 
     if not conversation_id or len(contacts) < 2:
         return ""
+    factures = set(dernieres)
     clients = [c for c in contacts if est_client(c, factures)] or list(contacts)
-    cle = ranger(conversation_id, (tableau(clients, factures), tableau_a_lire(clients)))
+    cle = ranger(conversation_id, (tableau(clients, dernieres), tableau_a_lire(clients)))
     quoi = "clients" if len(clients) < len(contacts) or est_client(clients[0], factures) else "contacts"
     entier = ""
     if len(clients) < len(contacts):
-        entier = f" ; [[pieces:{ranger(conversation_id, (tableau(contacts, factures), tableau_a_lire(contacts)))}]] pose les {len(contacts)} fiches du carnet, si on demande tous les contacts"
+        entier = f" ; [[pieces:{ranger(conversation_id, (tableau(contacts, dernieres), tableau_a_lire(contacts)))}]] pose les {len(contacts)} fiches du carnet, si on demande tous les contacts"
+    anciens = [c for _, c in pas_revus(contacts, dernieres, date_civile_paris() - timedelta(days=365))]
+    if anciens:
+        entier += (f" ; [[pieces:{ranger(conversation_id, (tableau(anciens, dernieres), tableau_a_lire(anciens)))}]] pose les {len(anciens)} clients sans facture "
+                   "depuis un an, du plus ancien au plus récent, pour une demande de rappel ou de relance")
     return (f"Pour un fichier (liste, adresses, export) : écris la ligne [[pieces:{cle}]] seule dans content de generate_document, sans recopier de nom. "
-            f"L'application y place les {len(clients)} fiches de {quoi}, avec e-mail, téléphone, adresse et doublons signalés{entier}. ")
+            f"L'application y place les {len(clients)} fiches de {quoi}, avec e-mail, téléphone, adresse, dernière facture et doublons signalés{entier}. ")
 
 
 # --- Une commune, un mot des notes --------------------------------------------------------------------
