@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LISTES_A_RELIRE } from '../../lib/listesARelire';
 import { confirmTool } from '../../services/api/chat';
 import { useChatStore } from '../../stores/chatStore';
 import { useContactsStore } from '../../stores/contactsStore';
@@ -46,12 +47,14 @@ describe('la carte d’un changement', () => {
     expect(screen.getByText(titre)).toBeTruthy();
   });
 
-  it('relit le carnet après l’accord : le nouveau numéro s’affiche tout de suite', async () => {
-    const relire = vi.fn().mockResolvedValue(undefined);
+  it('relit le carnet et les listes ouvertes après l’accord', async () => {
+    const [relire, listes] = [vi.fn().mockResolvedValue(undefined), vi.fn()];
+    window.addEventListener(LISTES_A_RELIRE, listes, { once: true });
     useContactsStore.setState({ fetchContacts: relire });
     vi.mocked(confirmTool).mockResolvedValue({ status: 'executed', result: 'Fiche mise à jour.' } as never);
     poser(REPORT);
     fireEvent.click(screen.getByRole('button', { name: /Confirmer/ }));
     await waitFor(() => expect(relire).toHaveBeenCalled());
+    await waitFor(() => expect(listes).toHaveBeenCalledOnce());
   });
 });

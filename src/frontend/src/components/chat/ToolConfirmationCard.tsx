@@ -14,6 +14,7 @@ import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
 import { auCentime, montantsDeLigne } from '../../lib/auCentime';
 import { joursEnClair } from '../../lib/joursEnClair';
+import { LISTES_A_RELIRE } from '../../lib/listesARelire';
 import { libelleDuCompte, useChatStore, type CompteEtapes } from '../../stores/chatStore';
 import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
 import { nommerLesDocuments } from '../../lib/nommerLesDocuments';
@@ -190,6 +191,8 @@ const TITRES_DES_OUTILS: Record<string, string> = {
   telecharger_donnees_web: 'Confirmer le téléchargement des données',
   poursuivre_la_tache: 'Continuer la tâche : 25 étapes de plus',
 };
+
+const GESTES_QUI_CHANGENT_UNE_LISTE = new Set(['modifier_ou_annuler', 'create_task', 'create_calendar_event']);
 
 /** 0.93 : changer ou annuler ce qui existe. Le titre dit le geste, la carte dit l'élément, avant et après. */
 const TITRES_DU_CHANGEMENT: Record<string, string> = {
@@ -844,6 +847,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         if (toolName === 'create_contact' || toolName === 'modifier_ou_annuler') {
           void useContactsStore.getState().fetchContacts().catch(() => undefined);
         }
+        // 0.93 : l'agenda ou les tâches ouverts à côté du fil montraient encore l'ancienne heure.
+        if (GESTES_QUI_CHANGENT_UNE_LISTE.has(toolName)) window.dispatchEvent(new CustomEvent(LISTES_A_RELIRE));
         const fichiers = response.skill_files ?? [];
         addMessage({
           id: response.message_id,

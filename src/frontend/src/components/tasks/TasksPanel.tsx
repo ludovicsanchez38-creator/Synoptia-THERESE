@@ -27,6 +27,7 @@ import { useDemoMask } from '../../hooks';
 import * as api from '../../services/api';
 import { Z_LAYER } from '../../styles/z-layers';
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
+import { useRelireApresUnGeste } from '../../lib/listesARelire';
 
 interface TasksPanelProps {
   isOpen?: boolean;
@@ -149,6 +150,7 @@ export function TasksPanel({ isOpen, onClose, standalone = false }: TasksPanelPr
     void loadTasks();
     return () => { lectureCourante.current += 1; };
   }, [effectiveOpen, filterStatus, filterPriority, filterProjectId, filterTag]);
+  useRelireApresUnGeste(Boolean(effectiveOpen), () => void loadTasks());
 
   // P-151 : la ligne et la carte nomment la personne liée ; le carnet doit
   // être lu, même si la vue Contacts n'a pas encore été ouverte.

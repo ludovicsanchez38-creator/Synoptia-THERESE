@@ -42,6 +42,7 @@ import { useStatusStore } from '../../stores/statusStore';
 import { Z_LAYER } from '../../styles/z-layers';
 import { Spinner } from '../ui/Spinner';
 import { sortieRetenueParUneSaisie } from '../../lib/saisieEnCours';
+import { useRelireApresUnGeste } from '../../lib/listesARelire';
 import { CopierDiagnosticMicrosoft } from '../email/CopierDiagnosticMicrosoft';
 
 /** Le type de vue, dérivé du store et non recopié : le jour où la liste des
@@ -224,6 +225,7 @@ export function CalendarPanel({ isOpen, onClose, standalone = false, onOuvrirOri
       void loadEvents();
     }
   }, [calendarsReady, currentCalendarId, currentAccountId, selectedDate, viewMode]);
+  useRelireApresUnGeste(Boolean(calendarsReady && currentCalendarId), () => void loadEvents());
 
   async function loadCalendars() {
     const lecture = ++lectureAgendasRef.current;
