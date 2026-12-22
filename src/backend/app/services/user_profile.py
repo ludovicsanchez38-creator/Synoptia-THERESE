@@ -195,7 +195,7 @@ class UserProfile:
         # redemandait à chaque devis « HT ou TTC ? quel taux de TVA ? ».
         if self.sans_tva():
             regime = "franchise en base" if self.regime_tva == "franchise" else "formation exonérée"
-            legal.append(f"aucune TVA ({regime} : prix donnés = prix à payer, tva_applicable=false, ne demande ni HT/TTC ni taux)")
+            legal.append(f"aucune TVA ({regime} : prix donnés = prix à payer, tva_applicable=false, ne demande ni HT/TTC ni taux ; THÉRÈSE imprime seule la mention légale de ce régime : dis-le simplement, sans nom de réglage)")
         if legal:
             parts.append(
                 f" Identité légale exacte (à reprendre telle quelle, ne jamais inventer) : "

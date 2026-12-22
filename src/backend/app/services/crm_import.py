@@ -27,6 +27,13 @@ from app.services.crm_utils import (
     etiquettes_lues,
 )
 from app.services.formules_tableur import neutraliser_formule
+from app.services.import_clients import (
+    champ_de_la_fiche,
+    champ_de_passage,
+    completer,
+    meme_client,
+    rang_de_l_entete,
+)
 from app.services.scoring import calculate_base_score
 from openpyxl import load_workbook
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -274,8 +281,16 @@ def _detect_format(content: bytes, filename: str | None = None) -> ImportFormat:
         return "xlsx"
 
 
+def _rang_de_l_entete(lignes: list[Any]) -> int:
+    """0.93 : « MES CLIENTS 2026 » au-dessus du tableau faisait refuser tout le classeur."""
+    connues = {**DELIVERABLE_COLUMN_MAPPING, **PROJECT_COLUMN_MAPPING, **CONTACT_COLUMN_MAPPING}
+    rang: int = rang_de_l_entete(lignes, lambda case: _colonne_interne(case.strip(), connues) is not None)
+    return rang
+
+
 def _parse_csv(content: bytes) -> list[dict]:
     """Parse CSV content to list of dicts."""
+    text = ""
     # B-1149 : latin-1 accepte tous les octets et masquerait Windows-1252.
     for encoding in ["utf-8-sig", "utf-8", "cp1252", "latin-1"]:
         try:
@@ -290,6 +305,11 @@ def _parse_csv(content: bytes) -> list[dict]:
     # séparateur le plus fréquent de la ligne d'en-tête est retenu.
     entete = text.lstrip("\ufeff").splitlines()[0] if text.strip() else ""
     separateur = max((",", ";", "\t"), key=entete.count) if entete else ","
+    lignes = text.lstrip("\ufeff").splitlines(keepends=True)
+    if (rang := _rang_de_l_entete(list(csv.reader(lignes[:10], delimiter=separateur)))):
+        # 0.93 : un titre au-dessus du tableau ne tient pas lieu d'en-tête.
+        separateur = max((",", ";", "\t"), key=lignes[rang].count)
+        text = "".join(lignes[rang:])
     reader = csv.DictReader(io.StringIO(text), delimiter=separateur)
     # B-551 (05/09/2026) : une ligne plus longue que l'en-tête range ses
     # valeurs excédentaires sous la clé None (comportement de DictReader).
@@ -314,10 +334,11 @@ def _parse_xlsx(content: bytes, sheet_name: str | None = None) -> list[dict]:
     if not rows:
         return []
 
-    headers = [str(h).strip() if h else f"col_{i}" for i, h in enumerate(rows[0])]
+    rang = _rang_de_l_entete(rows)
+    headers = [str(h).strip() if h else f"col_{i}" for i, h in enumerate(rows[rang])]
     data = []
 
-    for row in rows[1:]:
+    for row in rows[rang + 1:]:
         if all(cell is None for cell in row):
             continue
         row_dict = {}
@@ -458,6 +479,18 @@ def _map_columns(row: dict[str, Any], mapping: dict[str, str]) -> dict[str, Any]
             else:
                 result[internal_col] = valeur
     return result
+
+
+def _lire_un_client(row: dict[str, Any], mapping: dict[str, str]) -> dict[str, Any]:
+    """La ligne d'un fichier de clients : nos colonnes d'abord, puis celles des autres logiciels (0.93)."""
+    passages = [
+        (champ, _sanitize_field(valeur)) for colonne, valeur in row.items()
+        if _colonne_interne(colonne, mapping) is None and (champ := champ_de_passage(colonne)) is not None
+    ]
+    fiche = _map_columns(row, mapping)
+    if not passages:
+        return fiche
+    return {champ: _sanitize_field(valeur, champ) for champ, valeur in completer(fiche, passages).items()}
 
 
 def _lire_instant_crm(value: Any) -> datetime | None:
@@ -676,7 +709,7 @@ class CRMImportService:
         used_mapping = {
             col: interne
             for col in detected_columns
-            if (interne := _colonne_interne(col, mapping)) is not None
+            if (interne := _colonne_interne(col, mapping) or champ_de_la_fiche(col)) is not None
         }
 
         validation_errors = []
@@ -691,7 +724,7 @@ class CRMImportService:
 
         bloquantes = []
         for idx, row in enumerate(raw_data[:5]):
-            mapped = _map_columns(row, mapping)
+            mapped = _lire_un_client(row, mapping)
             note = _ecarter_adresse_douteuse(mapped)
             sample_rows.append(mapped)
             if note:
@@ -707,7 +740,7 @@ class CRMImportService:
         # P-130 : l'aperçu dit aussi les étapes qui seront écartées (règle de
         # B-1262), sur toutes les lignes ; un signalement, pas un blocage.
         for idx, row in enumerate(raw_data):
-            cellule_etape = str(_map_columns(row, mapping).get("stage") or "").strip()
+            cellule_etape = str(_lire_un_client(row, mapping).get("stage") or "").strip()
             if cellule_etape and etape_depuis_cellule(cellule_etape) is None:
                 validation_errors.append(ImportError(
                     row=idx + 1,
@@ -764,10 +797,12 @@ class CRMImportService:
             )
 
         result = ImportResult(success=True, total_rows=len(raw_data))
+        # 0.93 : les fiches d'avant l'import ; deux homonymes du même fichier restent deux clients.
+        deja_la = list((await self.session.execute(select(Contact))).scalars().all())
 
         for idx, row in enumerate(raw_data):
             try:
-                mapped = _map_columns(row, mapping)
+                mapped = _lire_un_client(row, mapping)
                 note = _ecarter_adresse_douteuse(mapped)
                 if note:
                     result.errors.append(ImportError(row=idx + 1, column="email", message=note, data=mapped))
@@ -792,6 +827,18 @@ class CRMImportService:
                     stmt = select(Contact).where(Contact.id == contact_id)
                     db_result = await self.session.execute(stmt)
                     existing = db_result.scalar_one_or_none()
+
+                elif trouvees := meme_client(mapped, deja_la):
+                    if len(trouvees) > 1:
+                        result.errors.append(ImportError(
+                            row=idx + 1, column=None, data=mapped,
+                            message="Plusieurs fiches portent déjà ce nom : ligne laissée de côté, complète la bonne fiche à la main.",
+                        ))
+                        result.skipped += 1
+                        continue
+                    existing = trouvees[0]
+                    # Sans identifiant, la ligne ne vient pas d'un export de THÉRÈSE : une case vide n'efface rien.
+                    mapped = {champ: valeur for champ, valeur in mapped.items() if valeur not in (None, "")}
 
                 # B-1262 : même règle que le tableur (B-1187) : seule une étape
                 # du pipeline est retenue ; une autre rendait la fiche

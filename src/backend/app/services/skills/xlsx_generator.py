@@ -2227,6 +2227,7 @@ _ECHEANCE_SUR_DATE_FIXE = re.compile(
 )
 _ECHEANCE_DEPUIS_AUJOURDHUI = re.compile(r"^=\s*TODAY\(\s*\)\s*\+\s*30\s*$", re.IGNORECASE)
 _ECART_DE_DATES = re.compile(rf"^=\s*(TODAY\(\)|{_REF})\s*-\s*({_REF})\s*$", re.IGNORECASE)
+_ECART_DANS_LE_CALCUL = re.compile(rf"(?:TODAY\(\)|{_REF})\s*-\s*((?:(?:'[^']+'|[\w.]+)!)?{_REF})", re.IGNORECASE)
 _TERME = rf"\s*[+-]\s*(?:\d+(?:\.\d+)?|{_REF})"
 _DATE_PLUS_DELAI = re.compile(rf"^=\s*({_REF})((?:{_TERME})*)\s*$", re.IGNORECASE)
 _FONCTION_DE_DATE = re.compile(
@@ -3112,8 +3113,12 @@ def _format_du_resultat(wb: Any, feuille: str, formule: str) -> str | None:
         for nom, c1, l1, _c2, _l2 in references_de(formule, feuille)
         if nom in wb.sheetnames
     ]
-    if _MIN_MAX.match(formule) and references and all(_cellule_date(c) for c in references):
-        return _FORMAT_DATE
+    if _MIN_MAX.match(formule):
+        # 0.93 : `=MAX(0,Paramètres!$B$4-C4)`, les jours de retard d'un impayé, s'affichait « 04/02/1900 ».
+        if any(_cellule_date(_cellule_de(wb, feuille, "=" + e[1])) for e in _ECART_DANS_LE_CALCUL.finditer(formule)):
+            return "0"
+        if references and all(_cellule_date(c) for c in references):
+            return _FORMAT_DATE
     if "/" in formule or any(_cellule_date(c) for c in references):
         return None
     for cell in references:

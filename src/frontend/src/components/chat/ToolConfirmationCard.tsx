@@ -12,6 +12,7 @@ import {
 import { arreterLaTache, confirmTool, etatDeLaTache } from '../../services/api/chat';
 import { ApiError } from '../../services/api/core';
 import { useContactsStore } from '../../stores/contactsStore';
+import { auCentime, montantsDeLigne } from '../../lib/auCentime';
 import { joursEnClair } from '../../lib/joursEnClair';
 import { libelleDuCompte, useChatStore, type CompteEtapes } from '../../stores/chatStore';
 import { useVoletFichiersStore } from '../../stores/voletFichiersStore';
@@ -153,7 +154,7 @@ const CHAMPS_EMAIL_AFFICHES = new Set(['to', 'cc', 'subject', 'body', 'is_html',
 const TITRES_DES_OUTILS: Record<string, string> = {
   create_task: 'Confirmer la création de la tâche',
   programmer: 'Confirmer la programmation',
-  create_invoice: 'Confirmer le brouillon de facture ou de devis',
+  create_invoice: 'Confirmer le brouillon de facture, de devis ou d’avoir',
   create_contact: 'Confirmer la création du contact',
   create_project: 'Confirmer la création du projet',
   web_search: 'Confirmer la recherche sur le web',
@@ -180,6 +181,10 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   contact_name: 'Contact',
   project_name: 'Projet',
   document_type: 'Type de document',
+  facture_origine: 'Facture corrigée',
+  devis_origine: 'Devis facturé, qui passera à « Converti »',
+  service_date: 'Date des travaux ou de la livraison',
+  purchase_order: 'Bon de commande',
   currency: 'Devise',
   tva_applicable: 'TVA',
   lines: 'Lignes du brouillon',
@@ -267,19 +272,31 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
   }
   if (key === 'lines' && Array.isArray(raw)) {
     const sansTva = args.tva_applicable === false;
-    return [libelle, lignesDuBrouillon(args).map((ligne, i) => (
+    const lues = lignesDuBrouillon(args);
+    const montants = lues.map((ligne) => montantsDeLigne(Number(ligne.quantity ?? 1), Number(ligne.unit_price_ht), Number(ligne.tva_rate ?? 20), !sansTva));
+    const ht = auCentime(montants.reduce((somme, m) => somme + m.ht, 0));
+    const ttc = auCentime(montants.reduce((somme, m) => somme + m.ttc, 0));
+    // Le montant qu'on accepte se lit sur la carte : la réponse au-dessus est celle du modèle.
+    const total = Number.isFinite(ht) && Number.isFinite(ttc) && (
+      <div key="total" className="mt-1 font-semibold" data-testid="carte-total">
+        {sansTva || ttc === ht
+          ? <>Total : {montant(ttc, args.currency)}{sansTva ? '' : ' (TVA 0 %)'}</>
+          : <>Total : {montant(ttc, args.currency)} TTC ({montant(ht, args.currency)} HT + {montant(auCentime(ttc - ht), args.currency)} de TVA)</>}
+      </div>
+    );
+    return [libelle, [...lues.map((ligne, i) => (
       <div key={i}>
         {String(ligne.description ?? '')} : {String(ligne.quantity ?? 1).replace('.', ',')} × {montant(ligne.unit_price_ht ?? 0, args.currency)} HT
         {sansTva ? '' : ` ; TVA ${tauxDeLigne(ligne)} %`}
       </div>
-    ))];
+    )), total]];
   }
   if (typeof raw === 'boolean') return [libelle, raw ? 'oui' : 'non'];
   if (typeof raw === 'string') {
     if (key === 'jours' && /^[1-7]+$/.test(raw)) return [libelle, joursEnClair(raw)];
     const traduit = VALEURS_EN_FRANCAIS[key]?.[raw];
     if (traduit) return [libelle, traduit];
-    return [libelle, ['due_date', 'issue_date', 'start', 'end', 'valid_until', 'date'].includes(key) ? dateDeConfirmation(raw) : raw];
+    return [libelle, ['due_date', 'issue_date', 'service_date', 'start', 'end', 'valid_until', 'date'].includes(key) ? dateDeConfirmation(raw) : raw];
   }
   if (Array.isArray(raw) && raw.every((element) => typeof element === 'string' || typeof element === 'number')) {
     return raw.length ? [libelle, raw.join(', ')] : null;

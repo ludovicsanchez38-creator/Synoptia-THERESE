@@ -562,8 +562,9 @@ def refus_de_document(arguments: dict[str, Any], *, conversation_id: str | None 
         problemes.append("« format » manque ou n'est pas docx, pptx, xlsx ou pdf")
     contenu = arguments.get("content")
     # 0.92 : un repère [[telechargement:…]] sans téléchargement de ce fil.
+    from app.services.releve_facturation import refus_de_reference as refus_des_pieces
     from app.services.telechargement_web import refus_de_reference
-    if refus_telechargement := refus_de_reference(contenu, conversation_id):
+    if refus_telechargement := refus_de_reference(contenu, conversation_id) or refus_des_pieces(contenu, conversation_id):
         problemes.append(refus_telechargement)
     if not isinstance(contenu, str) or not contenu.strip():
         problemes.append("« content » est vide")
@@ -622,12 +623,14 @@ def canoniser_arguments(
     fichier lisent les mêmes cellules.
     """
     if tool_name == "generate_document":
+        from app.services import releve_facturation
         from app.services.telechargement_web import inserer_les_telechargements
 
         avec_donnees: dict[str, Any] = inserer_les_telechargements(arguments, conversation_id)
         if isinstance(contenu := avec_donnees.get("content"), str):
             # 0.93 : « ##Contact », sans espace, s'imprimait tel quel sur la diapositive.
-            avec_donnees = {**avec_donnees, "content": _TITRE_COLLE_RE.sub(r"\1 ", contenu)}
+            avec_donnees = {**avec_donnees, "content": releve_facturation.inserer(
+                _TITRE_COLLE_RE.sub(r"\1 ", contenu), conversation_id, classeur=str(arguments.get("format")).strip().lower() == "xlsx")}
         return avec_donnees
     if _base_tool_name(tool_name) != "send_email":
         return arguments

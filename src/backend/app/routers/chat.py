@@ -39,6 +39,7 @@ from app.models.schemas import (
 )
 from app.services import (
     accord_de_tache,
+    brouillon_facture,
     devis_du_contact,
     dossier_projet,
     dossiers_du_chat,
@@ -123,7 +124,7 @@ from app.services.notes_du_logiciel import (
     retirer_notes_du_logiciel,
     sans_paragraphe_redit,
 )
-from app.services.outils_metier import arguments_tache_apres_contact, regime_du_profil
+from app.services.outils_metier import arguments_tache_apres_contact
 from app.services.path_security import validate_file_path
 from app.services.performance import get_performance_monitor, get_search_index
 from app.services.premiers_gestes import (
@@ -6259,10 +6260,17 @@ async def _executer_outils_et_continuer(
         return contexte.annulation_observee() if contexte is not None else _is_cancelled(conversation_id)
 
     result: _ResultatOutil
+    refus_du_brouillon: str | None = None
+    lignes_ecrites: list[tuple[ToolCall, dict[str, Any]]] = []
     for tc in allowed_calls:
         tc.arguments = redresser_les_champs(tc.arguments, champs_d_un_outil(tools or [], tc.name))
         if tc.name == "create_invoice":
-            tc.arguments = regime_du_profil(tc.arguments)
+            lignes_ecrites.append((tc, tc.arguments))
+            tc.arguments, refus_du_brouillon = brouillon_facture.preparer(tc.arguments)
+            if tc.arguments.get("lines") and refus_du_brouillon is None and session is not None:
+                rattacher = (brouillon_facture.rattacher_l_avoir if tc.arguments.get("document_type") == "avoir"
+                             else brouillon_facture.rattacher_le_devis)
+                refus_du_brouillon = await rattacher(tc.arguments, session)
         if tc.name in ("send_email", "generate_document"):
             from app.services.marquage_ia import provenance_ia
             effective = context.config_effective or llm_service.config
@@ -6372,11 +6380,12 @@ async def _executer_outils_et_continuer(
             exec_records.append((tc.name, motif_ecriture, True))
             continue
 
-        if tc.name == "create_invoice" and (refus_echeance := _echeance_avant_emission(tc.arguments)) is not None:
+        if tc.name == "create_invoice" and (refus_echeance := refus_du_brouillon or _echeance_avant_emission(tc.arguments)) is not None:
             # 0.92, troisième vague (N-09) : pas de carte pour une échéance
             # antérieure à l'émission (erreur d'année du modèle). Le modèle la
             # corrige ; le module refuse aussi ces dates à l'enregistrement.
-            logger.info("create_invoice écarté avant la carte : échéance antérieure à l'émission")
+            # 0.93 : pas de carte non plus pour un prix absent ou une remise impossible.
+            logger.info("create_invoice écarté avant la carte : %s", "brouillon" if refus_du_brouillon else "échéance antérieure à l'émission")
             tool_results.append(ToolResult(tool_call_id=tc.id, result=refus_echeance, is_error=True))
             exec_records.append((tc.name, refus_echeance, True))
             continue
@@ -6407,7 +6416,8 @@ async def _executer_outils_et_continuer(
             logger.info("Brouillon sans client : %s", "joint à la fiche en attente" if attend_la_fiche else "refusé")
             tool_results.append(ToolResult(
                 tool_call_id=tc.id, is_error=not attend_la_fiche,
-                result=devis_du_contact.RESULTAT if attend_la_fiche else devis_du_contact.SANS_FICHE,
+                result=(devis_du_contact.RESULTAT + brouillon_facture.note_pour_le_modele(lignes_ecrites[-1][1], tc.arguments)
+                        if attend_la_fiche else devis_du_contact.SANS_FICHE),
             ))
             if not attend_la_fiche:
                 exec_records.append((tc.name, devis_du_contact.SANS_FICHE, True))
@@ -6642,8 +6652,15 @@ async def _executer_outils_et_continuer(
                         continue
                 else:
                     contact_carte = await session.get(Contact, identifiant_contact)
+                    if contact_carte is None and "read_contact" in noms_offerts:
+                        # Un identifiant inventé donnait une carte vouée à « Contact introuvable » après l'accord.
+                        tool_results.append(ToolResult(tool_call_id=tc.id, result=devis_du_contact.SANS_FICHE, is_error=True))
+                        exec_records.append((tc.name, devis_du_contact.SANS_FICHE, True))
+                        continue
                 if contact_carte is not None:
                     pending_arguments["_contact_ecran"] = contact_carte.display_name
+                if tc.name == "create_invoice":
+                    consigne_suite += brouillon_facture.note_pour_le_modele(lignes_ecrites[-1][1], tc.arguments)
             if tc.name == "create_task" and any(
                 carte["tool_name"] == "create_invoice" for carte in en_attente_du_fil(conversation_id)
             ):
@@ -7155,14 +7172,19 @@ async def _executer_outils_et_continuer(
                 yield evenement_confirmation(nom_suite, carte_suite)
                 exec_records.append((nom_suite, _ATTENTE_CONFIRMATION, False))
         for resultat_suite in tool_results:
-            if resultat_suite.result in (devis_du_contact.RESULTAT, _TACHE_APRES_ACCORD):
+            rendu = str(resultat_suite.result)
+            if rendu == _TACHE_APRES_ACCORD or rendu.startswith(devis_du_contact.RESULTAT):
                 resultat_suite.result = (
                     "Action préparée, rattachée à la fiche existante, et en attente de validation de l'utilisateur. "
-                    "NE PAS la considérer comme exécutée : l'utilisateur doit confirmer.")
+                    "NE PAS la considérer comme exécutée : l'utilisateur doit confirmer."
+                    + (rendu.removeprefix(devis_du_contact.RESULTAT) if rendu != _TACHE_APRES_ACCORD else ""))
 
     if lot_recherches:
         yield evenement_confirmation("web_search", _carte_de_recherches(lot_recherches))
 
+    for appel_ecrit, ecrits in lignes_ecrites:
+        # Le modèle relit l'appel qu'il a écrit ; la carte, elle, porte les lignes préparées.
+        appel_ecrit.arguments = ecrits
     # Créations bloquées par le cap : erreur honnête pour le LLM ET l'utilisateur
     for tc in blocked_calls:
         cap_msg = (
@@ -7427,12 +7449,13 @@ async def _executer_outils_et_continuer(
                 # avec la fiche ; sinon, la phrase vraie.
                 devis_tardif = next((lu for a in new_tool_calls if devis_lie is None and a.name == "create_invoice"
                                      and (lu := devis_du_contact.brouillon(a.arguments)) is not None), None)
-                if (devis_lie is None and devis_tardif is None and "create_invoice" in noms_offerts and "create_invoice" not in tool_names
+                if (devis_lie is None and devis_tardif is None and "create_invoice" in noms_offerts
+                        and ("create_invoice" not in tool_names or refus_du_brouillon is not None)
                         and _demande_de_devis(context) and origine_contexte(context) == "sans_document"):
                     relance_devis = await _reprendre_tache_liee(
                         llm_service, context, assistant_content, tool_calls, tool_results, tools,
                         assistant_content_brut, usage_totals, prior_turns, outil="create_invoice",
-                        consigne=devis_du_contact.CONSIGNE, lire=devis_du_contact.brouillon,
+                        consigne=(refus_du_brouillon or "") + devis_du_contact.CONSIGNE, lire=devis_du_contact.brouillon,
                     )
                     if annulation_observee():
                         return
@@ -7796,7 +7819,7 @@ _DEMENTI = re.compile(
 )
 _NOMS_DES_CARTES = {
     "create_task": r"t[âa]che", "create_calendar_event": r"rendez-vous|[ée]v[ée]nement|agenda",
-    "create_contact": r"contact", "create_project": r"projet", "create_invoice": r"devis|facture",
+    "create_contact": r"contact", "create_project": r"projet", "create_invoice": r"devis|facture|\b(?:un |cet |l['’])avoir\b",
 }
 
 

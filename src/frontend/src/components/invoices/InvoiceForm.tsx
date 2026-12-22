@@ -7,7 +7,7 @@ import { libelleStatutPiece } from './statutsFacture';
  * US-018 : Conversion devis -> facture + conditions de paiement
  */
 
-import { auCentime } from '../../lib/auCentime';
+import { auCentime, montantsDeLigne } from '../../lib/auCentime';
 import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { X, Plus, Trash2, Save, FileCheck, AlertTriangle } from '../../lib/icones';
@@ -400,12 +400,10 @@ export function InvoiceForm({ invoice, onClose, onSave, defaultDocumentType }: I
   // 119,99 € pour une pièce enregistrée à 120,00 €.
   function calculateLineTotals(line: InvoiceLineRequest, index: number) {
     const { quantity, unitPrice } = getLineNumericValues(index);
-    const totalHT = arrondirAuCentime(quantity * unitPrice);
     // B-1518 : une pièce sans TVA applicable a TTC = HT, comme le moteur et
     // le PDF ; appliquer le taux des lignes affichait un TTC inexistant.
-    const tauxApplique = invoice?.tva_applicable === false ? 0 : line.tva_rate;
-    const totalTTC = arrondirAuCentime(totalHT * (1 + tauxApplique / 100));
-    return { totalHT, totalTTC };
+    const { ht, ttc } = montantsDeLigne(quantity, unitPrice, line.tva_rate, invoice?.tva_applicable !== false);
+    return { totalHT: ht, totalTTC: ttc };
   }
 
   function calculateInvoiceTotals() {

@@ -1,6 +1,6 @@
 import { libelleStatutPiece } from '../invoices/statutsFacture';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { auCentime } from '../../lib/auCentime';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { auCentime, montantsDeLigne } from '../../lib/auCentime';
 import { ajouterJoursCivils, joursCivilsEntre, localDateKey } from '../../lib/civilDate';
 import { montantAvecDevise } from '../../lib/devise';
 import { BoutonOuvrirLaVue } from './BoutonOuvrirLaVue';
@@ -316,9 +316,18 @@ function DevisDraftForm({
   const [dueDate, setDueDate] = useState(() => ajouterJoursCivils(issueDate, 30));
   const [validity, setValidity] = useState('30');
   const [notes, setNotes] = useState('');
+  // 0.93 : en franchise ou en exonération, « Facturer » proposait 20 % alors que le formulaire
+  // complet partait déjà de 0 % ; un devis partait avec une TVA qui n'est pas due.
+  const tauxParDefaut = data.billingProfile?.sans_tva === true ? 0 : 20;
   const [lines, setLines] = useState<DraftLine[]>([
-    { description: '', quantity: '1', unitPrice: '0', tvaRate: 20 },
+    { description: '', quantity: '1', unitPrice: '0', tvaRate: tauxParDefaut },
   ]);
+  useEffect(() => {
+    // Le régime arrive après l'ouverture : seules les lignes encore vierges le suivent.
+    if (tauxParDefaut === 0) {
+      setLines((avant) => avant.map((ligne) => (!ligne.description && ligne.unitPrice === '0' && ligne.tvaRate === 20 ? { ...ligne, tvaRate: 0 } : ligne)));
+    }
+  }, [tauxParDefaut]);
   const [confirmationSnapshot, setConfirmationSnapshot] = useState<DevisDraftSnapshot | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -345,8 +354,7 @@ function DevisDraftForm({
     const cumul = lines.reduce((result, line) => {
       const quantity = parseDecimal(line.quantity) || 0;
       const unitPrice = parseDecimal(line.unitPrice) || 0;
-      const ligneHt = arrondirCentimes(quantity * unitPrice);
-      const ligneTtc = arrondirCentimes(ligneHt * (1 + line.tvaRate / 100));
+      const { ht: ligneHt, ttc: ligneTtc } = montantsDeLigne(quantity, unitPrice, line.tvaRate);
       return { ht: result.ht + ligneHt, ttc: result.ttc + ligneTtc };
     }, { ht: 0, ttc: 0 });
     const ht = arrondirCentimes(cumul.ht);
@@ -617,7 +625,7 @@ function DevisDraftForm({
         >
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-text">Lignes du devis</h3>
-          <button id="devis-add-line" type="button" aria-invalid={errorFieldId === 'devis-add-line'} aria-describedby={errorFieldId === 'devis-add-line' ? 'devis-form-error' : undefined} onClick={() => { invalidateDraft(); setLines((current) => [...current, { description: '', quantity: '1', unitPrice: '0', tvaRate: 20 }]); }} className="inline-flex min-h-11 items-center gap-1 rounded-sm border border-border px-2.5 py-1.5 text-sm font-semibold text-text"><Plus className="h-3.5 w-3.5" />Ajouter</button>
+          <button id="devis-add-line" type="button" aria-invalid={errorFieldId === 'devis-add-line'} aria-describedby={errorFieldId === 'devis-add-line' ? 'devis-form-error' : undefined} onClick={() => { invalidateDraft(); setLines((current) => [...current, { description: '', quantity: '1', unitPrice: '0', tvaRate: tauxParDefaut }]); }} className="inline-flex min-h-11 items-center gap-1 rounded-sm border border-border px-2.5 py-1.5 text-sm font-semibold text-text"><Plus className="h-3.5 w-3.5" />Ajouter</button>
         </div>
         {/* B-1355 : quantité et prix n'avaient pas d'étiquette visible (« 1 »,
             « 0 ») ; les champs gardent leur nom accessible, l'intitulé est visuel. */}

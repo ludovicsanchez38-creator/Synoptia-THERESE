@@ -4,7 +4,8 @@ Aucun transport HTTP : même validation, calculs et transactions que les modules
 Les mutations sont appelées uniquement par le portillon de confirmation du chat.
 """
 import json
-from datetime import datetime
+import re
+from datetime import UTC, datetime
 from typing import Any
 
 from app.models.schemas import CreateInvoiceRequest, CreateTaskRequest
@@ -51,17 +52,26 @@ OUTILS_METIER = [
             'Dans ce cas, omets contact_id : la carte de la tâche suivra l’accord sur le contact.'
         )},
     }, ['title']),
-    _outil('create_invoice', 'Préparer un BROUILLON de facture ou de devis dans Devis et factures, jamais un document Word/Excel. Demander le client ou les montants manquants. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
+    _outil('create_invoice', 'Préparer un BROUILLON de facture, de devis ou d’avoir dans Devis et factures, jamais un document Word/Excel. Demander le client ou les montants manquants. Écriture seulement après Confirmer ; aucune émission ni envoi.', {
         'contact_id': {'type': 'string', 'description': 'Identifiant obtenu avec read_contact.'},
         'lier_au_contact_en_attente': {'type': 'boolean', 'description': (
             'Vrai si le client n’a pas de fiche et que create_contact est demandé dans ce tour : omets alors contact_id.'
         )},
-        'document_type': {'type': 'string', 'enum': ['facture', 'devis']},
+        'document_type': {'type': 'string', 'enum': ['facture', 'devis', 'avoir']},
+        'facture_origine': {'type': 'string', 'description': (
+            'Avoir seulement : référence de la facture émise qu’il corrige ou annule. Ses lignes portent le montant rendu, en positif.'
+        )},
         'tva_applicable': {'type': 'boolean'},
         'currency': {'type': 'string', 'enum': ['EUR', 'CHF', 'USD', 'GBP', 'CAD']},
+        'devis_origine': {'type': 'string', 'description': (
+            'Facture qui reprend un devis EN ENTIER (« convertis le devis ») : sa référence, avec toutes ses lignes. Il passera à « Converti ». '
+            'Jamais pour un acompte.'
+        )},
+        'service_date': {'type': 'string', 'description': 'AAAA-MM-JJ : date des travaux ou de la livraison, si la personne la donne.'},
+        'purchase_order': {'type': 'string', 'description': 'Numéro du bon de commande du client, s’il est donné.'},
         'due_date': {'type': 'string', 'description': (
             'AAAA-MM-JJ : fin de validité d’un devis (« valable jusqu’au 31 janvier ») ou échéance d’une facture, si la personne '
-            'la donne. Jamais dans notes : le PDF l’imprime.'
+            'la donne (« à réception » : aujourd’hui ; « à 45 jours » : dans 45 jours). Absente, THÉRÈSE pose 30 jours : rien à compléter. Jamais dans notes : le PDF l’imprime.'
         )},
         'client_address': {'type': 'string', 'description': (
             'Adresse postale du client, si la personne la donne. Absente, prépare quand même le brouillon : elle se complète avant le PDF.'
@@ -74,8 +84,14 @@ OUTILS_METIER = [
             'type': 'object', 'properties': {
                 'description': {'type': 'string'}, 'quantity': {'type': 'number'},
                 'unit_price_ht': {'type': 'number'}, 'tva_rate': {'type': 'number'},
-            }, 'required': ['description', 'quantity', 'unit_price_ht', 'tva_rate'],
-        }},
+                'unit_price_ttc': {'type': 'number', 'description': (
+                    'À la place de unit_price_ht quand la personne donne un prix TTC, sans le convertir.'
+                )},
+            }, 'required': ['description', 'quantity', 'tva_rate'],
+        }, 'description': (
+            'Une ligne par prestation, à son plein tarif. Remise ou acompte à déduire : une ligne de plus à prix négatif (« Remise 10 % »), '
+            'avec son taux de TVA ; THÉRÈSE la répartit et l’écrit sur la pièce.'
+        )},
     }, ['document_type', 'lines']),
     # 0.93 : le même réglage que la carte locale (services/demandes_programmees.py),
     # pour les demandes dites autrement.
@@ -118,8 +134,28 @@ async def _mention_de_tva_a_declarer(tva_applicable: bool, session: AsyncSession
     profil = await get_user_profile(session)
     if profil is not None and profil.sans_tva():
         return ''
+    if profil is not None and (profil.tva_intra or '').strip():
+        # Une société assujettie (client étranger, exonération d'un chantier) n'est pas en franchise.
+        return ' Sans TVA : écris-en le motif dans les notes, il s’imprime sur la pièce.'
     return (' Pour y imprimer la mention légale (« TVA non applicable, art. 293 B… »), choisis ton régime de TVA dans '
             'Paramètres, rubrique Profil : je ne te le redemanderai plus.')
+
+
+#: La pièce dit déjà pourquoi elle n'a pas de TVA.
+_MOTIF_SANS_TVA_RE = re.compile(r'autoliquidation|exon[ée]r|293 ?B|article \d|\bart\. ?\d|reverse charge', re.IGNORECASE)
+
+
+async def _marquer_le_devis_converti(facture_id: str, devis_id: str, session: AsyncSession) -> str:
+    """« Convertis le devis en facture » : sans ce lien, le devis restait « Accepté » et se facturait une seconde fois."""
+    from app.models.entities import Invoice
+
+    facture, devis = await session.get(Invoice, facture_id), await session.get(Invoice, devis_id)
+    if facture is None or devis is None or devis.document_type != 'devis' or devis.status in ('converted', 'cancelled'):
+        return ''
+    facture.converted_from_id, devis.status, devis.updated_at = devis.id, 'converted', datetime.now(UTC)
+    session.add_all([facture, devis])
+    await session.commit()
+    return f' Le devis {devis.invoice_number} est marqué « Converti ».'
 
 
 async def executer_outil_metier(
@@ -145,8 +181,10 @@ async def executer_outil_metier(
             return json.dumps({'success': True, 'task_id': tache.id, 'message': f'Tâche créée : {tache.title}.'}, ensure_ascii=False)
         if nom == 'programmer':
             return await _programmer(arguments, session)
-        if arguments.get('document_type') not in ('facture', 'devis'):
-            raise HTTPException(400, 'Choisis une facture ou un devis en brouillon.')
+        if arguments.get('document_type') not in ('facture', 'devis', 'avoir'):
+            raise HTTPException(400, 'Choisis une facture, un devis ou un avoir en brouillon.')
+        if arguments['document_type'] == 'avoir' and not arguments.get('converted_from_id'):
+            raise HTTPException(400, 'Choisis la facture que cet avoir corrige.')
         if not arguments.get('lines'):
             raise HTTPException(400, 'Ajoute au moins une ligne au brouillon.')
         demande_facture = CreateInvoiceRequest.model_validate(arguments)
@@ -154,8 +192,15 @@ async def executer_outil_metier(
         if cloisonne and demande_facture.contact_id != client:
             raise HTTPException(400, 'Choisis le client du projet courant pour ce brouillon.')
         facture = await invoices.create_invoice(demande_facture, session)
-        suite = await _mention_de_tva_a_declarer(facture.tva_applicable, session)
-        return json.dumps({'success': True, 'invoice_id': facture.id, 'message': f'Brouillon de {facture.document_type} créé dans Devis et factures.{suite}'}, ensure_ascii=False)
+        motif_ecrit = _MOTIF_SANS_TVA_RE.search(' '.join([facture.notes or '', *(ligne.description for ligne in facture.lines)]))
+        suite = '' if motif_ecrit else await _mention_de_tva_a_declarer(facture.tva_applicable, session)
+        if isinstance(arguments.get('_devis_origine_id'), str):
+            suite = await _marquer_le_devis_converti(facture.id, arguments['_devis_origine_id'], session) + suite
+        if facture.document_type != 'devis':
+            # Le PDF d'un brouillon n'a pas de numéro : la personne le remettait avant de l'émettre.
+            suite += (" Elle prend son numéro quand tu la passes à « Envoyée »" if facture.document_type == 'facture'
+                      else " Il prend son numéro quand tu le passes à « Envoyé »") + " ; télécharge le PDF ensuite."
+        return json.dumps({'success': True, 'invoice_id': facture.id, 'message': f"Brouillon {'d’avoir' if facture.document_type == 'avoir' else 'de ' + facture.document_type} créé dans Devis et factures.{suite}"}, ensure_ascii=False)
     except ValidationError:
         return json.dumps({'success': False, 'message': 'Vérifie les champs obligatoires, les dates et les montants de la carte.'}, ensure_ascii=False)
     except HTTPException as erreur:
