@@ -164,6 +164,7 @@ READ_CONTACT_TOOL = {
                     "type": "string",
                     "description": (
                         "Nom, prenom, entreprise ou adresse email du contact a retrouver, "
+                        "une commune (« Banon » : les fiches a cette adresse), "
                         "ou « tous » pour la liste complete (« tous mes clients »)"
                     ),
                 },
@@ -1239,6 +1240,13 @@ async def execute_read_contact(
         matches = [c for c in contacts if mots_du_nom <= set(re.findall(
             r"\w+", _fold(f"{c.first_name or ''} {c.last_name or ''} {c.display_name or ''} {c.company or ''}")))]
 
+    # 0.93 (Plateau, passe 7) : « Quels clients j'ai à Banon ? » finissait par « joins un export du carnet », alors que chaque
+    # fiche porte son adresse.
+    autour = carnet.autour(contacts, q, {c.id for c in matches})
+    if not matches and autour:
+        noter_lecture("contact", [c.id for c in autour[:carnet.AUTOUR]])
+        return json.dumps({"found": True, "count": 0, **carnet.lignes_autour(autour), "consigne": carnet.CONSIGNE_AUTOUR}, ensure_ascii=False)
+
     if not matches:
         # BUG-146 : zéro résultat exact -> proposer les orthographes PROCHES
         # (« Baudin » -> « Voulais-tu dire BODIN ? »). Sans cette main tendue,
@@ -1274,7 +1282,7 @@ async def execute_read_contact(
             ensure_ascii=False,
         )
 
-    noter_lecture("contact", [c.id for c in matches[:5]])
+    noter_lecture("contact", [c.id for c in (*matches[:5], *autour[:carnet.AUTOUR])])
     contacts_out = [
         await fiche_selon_le_contrat(c, session)
         | {"realisations": await _realisations_ou_rien(c, session, scope, scope_id, conversation_id)}
@@ -1303,7 +1311,8 @@ async def execute_read_contact(
             "found": True,
             "count": len(contacts_out),
             "contacts": contacts_out,
-            "consigne": consigne,
+            **(carnet.lignes_autour(autour) if autour else {}),
+            "consigne": consigne + (" " + carnet.CONSIGNE_AUTOUR if autour else ""),
         },
         ensure_ascii=False,
     )
