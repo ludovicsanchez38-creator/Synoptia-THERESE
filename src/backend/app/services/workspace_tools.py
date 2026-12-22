@@ -74,7 +74,8 @@ READ_EMAILS_TOOL = {
                     "description": (
                         "Recherche dans les e-mails. Utilise 'subject:moulin' pour chercher "
                         "moulin seulement dans le sujet. Autres exemples : 'from:client@example.com', "
-                        "'is:unread', 'sujet formation'."
+                        "'is:unread', 'after:2026/12/22', 'sujet formation'. "
+                        "Les mails envoyes par l'utilisateur : 'in:sent after:2026/12/22'."
                     ),
                 },
                 "unread_only": {
@@ -1647,6 +1648,55 @@ def _rappel_du_texte(messages: list[Any]) -> list[str]:
         "avec l'adresse de son auteur ou son objet."]
 
 
+_ENVOYES_RE = re.compile(
+    r'(?<!\S)(?:in|is|label|folder|dossier)\s*:\s*"?(?:sent|envoy[ée]s?)"?(?!\S)|\b(?:mes\s+)?(?:e-?mails?|mails?|messages?)\s+envoy[ée]s?\b', re.IGNORECASE)
+ENVOIS_LISTES = 40
+
+
+async def _mails_envoyes(provider: Any, query: str | None) -> str | None:
+    """0.93 : « combien de mails j'ai envoyés aujourd'hui ? » tournait vingt-cinq étapes sans répondre.
+
+    Aucune lecture ne rendait la boîte d'envoi : le modèle écrivait « in:sent », cherché dans la boîte de
+    réception. None quand la demande ne vise pas les envois."""
+    from app.services.email.imap_smtp_provider import _filtres_de_recherche
+
+    if not query or not _ENVOYES_RE.search(query):
+        return None
+    conditions, reste = _filtres_de_recherche(_ENVOYES_RE.sub(" ", query).strip())
+    premier = conditions.get("date_gte") or date.today() - timedelta(days=30)
+    fin = conditions.get("date_lt")
+    mots = [m for m in re.findall(r"[\w@.-]+", re.sub(r"\b(?:from|to|de|à|subject|sujet|objet)\s*:", " ", reste.casefold())) if len(m) > 2]
+    async with asyncio.timeout(20):
+        _, envoyes, incomplet = await provider.lire_en_tetes_suivi(100, datetime.combine(premier, time.min).astimezone())
+    trouves = []
+    for envoi in envoyes:
+        jour = locale.date() if (locale := heure_locale(envoi.date)) else None
+        texte = f"{envoi.subject or ''} {' '.join(envoi.to_emails)}".casefold()
+        if jour and jour >= premier and (fin is None or jour < fin) and all(m in texte for m in mots):
+            trouves.append(envoi)
+    periode = f"depuis le {_date_et_jour(premier)}" + (f", avant le {_date_et_jour(fin)}" if fin else "")
+    if not trouves:
+        return f"Aucun mail envoyé par l'utilisateur {periode}{' pour cette recherche' if mots else ''}."
+    textes = await _textes_des_mails(provider, trouves)
+    lignes = [f"**{len(trouves)}{' ou plus' if incomplet else ''} mail(s) envoyé(s) par l'utilisateur, {periode} :**\n"]
+    for envoi in trouves[:ENVOIS_LISTES]:
+        lignes.append(f"- {_heure_du_mail(envoi.date)}, à {', '.join(envoi.to_emails)} : « {envoi.subject or 'sans objet'} »")
+        lignes += _suite_du_mail(envoi, textes) if envoi.id in textes else []
+    if len(trouves) > ENVOIS_LISTES:
+        lignes.append(f"et {len(trouves) - ENVOIS_LISTES} autres, plus anciens")
+    from app.services.prompt_security import get_prompt_security
+
+    return str(get_prompt_security().sanitize_for_context("\n".join(lignes), source="email"))
+
+
+async def _envoyes_demandes(provider: Any, query: str | None) -> str | None:
+    try:
+        return await _mails_envoyes(provider, query)
+    except Exception as exc:  # noqa: BLE001 - la cause va au journal, la phrase au modèle
+        logger.info("Boîte d'envoi non lue (%s)", type(exc).__name__)
+        return "La boîte d'envoi n'a pas pu être lue. Dis-le, sans donner de nombre ; l'utilisateur la voit dans Mail, « Envoyés »."
+
+
 async def _read_emails(args: dict, session: AsyncSession) -> str:
     """Read recent emails."""
     cible = _id_compte_demande(args=args)
@@ -1659,6 +1709,8 @@ async def _read_emails(args: dict, session: AsyncSession) -> str:
     max_results = min(args.get("max_results", 10), 30)
     query = args.get("query")
     unread_only = args.get("unread_only", False)
+    if (envoyes := await _envoyes_demandes(provider, query)) is not None:
+        return envoyes
 
     try:
         messages, _ = await provider.list_messages(
@@ -2115,6 +2167,8 @@ async def _search_emails(args: dict, session: AsyncSession) -> str:
 
     if not query:
         return "Erreur : une requete de recherche est necessaire."
+    if (demandes := await _envoyes_demandes(provider, query)) is not None:
+        return demandes
 
     try:
         messages, _ = await provider.list_messages(
@@ -2198,7 +2252,7 @@ def _date_et_jour(quand: date) -> str:
 
 
 async def _agenda_de_la_periode(
-    args: dict, session: AsyncSession, project_id: str | None = None
+    args: dict[str, Any], session: AsyncSession, project_id: str | None = None
 ) -> str:
     """List upcoming calendar events.
 
