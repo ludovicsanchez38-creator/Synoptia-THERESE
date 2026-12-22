@@ -2339,10 +2339,35 @@ async def _create_calendar_event(
             # B-1431 : accents rétablis (le message part tel quel à l'écran).
             f"Événement créé : **{event.summary}** "
             f"le {event.start.strftime('%d/%m/%Y %H:%M') if event.start else ''}"
+            + await _rendez_vous_du_meme_nom(provider, cal_id, event)
         )
     except Exception:
         logger.exception("Erreur creation evenement")
         return "Erreur lors de la création de l'événement. Le détail est au journal."
+
+
+async def _rendez_vous_du_meme_nom(provider: Any, calendrier: str, cree: Any) -> str:
+    """0.93 (Plateau, passe 3) : « finalement plutôt vendredi » ajoutait un second
+    rendez-vous et laissait le premier dans l'agenda, sans le dire."""
+    from app.services.calendar.local_provider import LocalCalendarProvider
+    from app.services.civil_time import heure_en_clair, jour_en_clair
+
+    if not isinstance(provider, LocalCalendarProvider) or not cree.start:
+        return ""
+    try:
+        maintenant = datetime.now(UTC)
+        prevus, _ = await provider.list_events(calendrier, time_min=maintenant, time_max=maintenant + timedelta(days=365), max_results=250)
+        nom = " ".join((cree.summary or "").casefold().split())
+        autres = [e for e in prevus if e.id != cree.id and e.start and " ".join((e.summary or "").casefold().split()) == nom
+                  and abs((e.start.replace(tzinfo=None) - cree.start.replace(tzinfo=None)).total_seconds()) > 60]
+    except Exception as exc:  # noqa: BLE001 - le rendez-vous est créé, ce constat est un plus
+        logger.info("Autres rendez-vous non lus (%s)", type(exc).__name__)
+        return ""
+    if not autres:
+        return ""
+    quand = [f"{jour_en_clair(e.start.date())}{'' if getattr(e, 'all_day', False) else ', ' + heure_en_clair(e.start)}" for e in autres[:2]]
+    return (f". Un rendez-vous du même nom est toujours dans ton agenda : {' et '.join(quand)}. "
+            "S'il est remplacé, supprime-le dans Agenda")
 
 
 async def outils_workspace_disponibles(
