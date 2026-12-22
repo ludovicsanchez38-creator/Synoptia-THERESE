@@ -2296,14 +2296,19 @@ async def _agenda_de_la_periode(
             f"**{len(events)} événement(s) dans {periode} :**\n", *avertissements,
         ])
         for event in events:
+            dernier = (event.end.date() if isinstance(event.end, datetime) else event.end) if event.end else None
             if event.all_day:
                 date_str = event.start.strftime("%d/%m/%Y") if event.start else ""
                 time_str = "(journée)"
+                # 0.93 : des congés du 26 au 3 se relisaient comme la seule journée du 26.
+                if event.start and dernier and dernier > (event.start.date() if isinstance(event.start, datetime) else event.start):
+                    date_str, time_str = f"du {date_str} au {dernier.strftime('%d/%m/%Y')} inclus", "(journées entières)"
             else:
                 date_str = event.start.strftime("%d/%m/%Y") if event.start else ""
                 time_str = event.start.strftime("%H:%M") if event.start else ""
                 if event.end:
-                    time_str += f"-{event.end.strftime('%H:%M')}"
+                    fin_ailleurs = event.start and dernier and dernier > (event.start.date() if isinstance(event.start, datetime) else event.start)
+                    time_str += f"-{event.end.strftime('%H:%M')}" if not fin_ailleurs else f" jusqu'au {event.end.strftime('%d/%m/%Y %H:%M')}"
 
             location_str = f" (lieu : {event.location})" if event.location else ""
             attendees_str = f" ({len(event.attendees)} participants)" if event.attendees else ""

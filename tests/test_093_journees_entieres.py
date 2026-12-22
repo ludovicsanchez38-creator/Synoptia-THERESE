@@ -37,3 +37,13 @@ async def test_une_fin_avant_le_debut_reste_refusee(client):
         recu = await execute_workspace_tool("create_calendar_event", {
             "summary": "Visite", "start": "2027-01-12T00:00:00", "end": "2027-01-11T00:00:00"}, session)
     assert "postérieure" in str(recu) and json.dumps(str(recu))
+
+
+@pytest.mark.parametrize("debut,fin", [("2026-12-26T00:00:00", "2027-01-04T00:00:00"), ("2026-12-26T14:00:00", "2027-01-03T12:00:00")])
+@pytest.mark.parametrize("jour,suivant", [("2026-12-26", "2026-12-27"), ("2026-12-29", "2026-12-30")])
+async def test_des_conges_se_relisent_avec_leur_fin(client, debut, fin, jour, suivant):
+    """« C'est quoi mes dates de congés ? » : « le 26 décembre ». Et le 29, rien."""
+    async with get_session_context() as session:
+        await execute_workspace_tool("create_calendar_event", {"summary": "Congés", "start": debut, "end": fin}, session)
+        lu = await execute_workspace_tool("list_calendar_events", {"time_min": jour, "time_max": suivant}, session)
+    assert "Congés" in lu and "03/01/2027" in lu

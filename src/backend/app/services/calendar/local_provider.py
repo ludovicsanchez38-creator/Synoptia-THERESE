@@ -90,6 +90,16 @@ def _occurrences_locales(
         sys.settrace(precedent)
 
 
+def _encore_en_cours(event: CalendarEventDTO, debut: datetime) -> bool:
+    """0.93 : en congés du 26 au 3, « j'ai quoi le 29 ? » répondait « aucun événement », et la semaine
+    suivante de l'agenda s'affichait libre : seul le jour du départ comptait. La fin d'une journée est comprise."""
+    if event.end is None:
+        return False
+    if isinstance(event.end, datetime) and not event.all_day:
+        return event.end > debut
+    return (event.end.date() if isinstance(event.end, datetime) else event.end) >= debut.date()
+
+
 def _developper_occurrences_locales(
     event: CalendarEventDTO, debut: datetime, fin: datetime, limite: int,
 ) -> list[CalendarEventDTO]:
@@ -106,7 +116,7 @@ def _developper_occurrences_locales(
         debut = datetime.combine(debut.date(), datetime.min.time())
     start = event.start if isinstance(event.start, datetime) else datetime.combine(event.start, datetime.min.time())
     if not event.recurrence:
-        return [event] if debut <= start < fin else []
+        return [event] if start < fin and (debut <= start or _encore_en_cours(event, debut)) else []
     regles = []
     jours_exclus: set[date] = set()
     for regle in event.recurrence:
@@ -360,7 +370,10 @@ class LocalCalendarProvider(CalendarProvider):
             borne_min = _borne_murale_paris(time_min)
             filtre = (
                 (CalendarEvent.start_datetime >= borne_min) |
-                (CalendarEvent.start_date >= borne_min.strftime("%Y-%m-%d"))
+                (CalendarEvent.start_date >= borne_min.strftime("%Y-%m-%d")) |
+                # Commencé avant, pas encore fini (`_encore_en_cours`).
+                (CalendarEvent.end_datetime > borne_min) |
+                (CalendarEvent.end_date >= borne_min.strftime("%Y-%m-%d"))
             )
             # Une souche ancienne peut encore produire des occurrences futures.
             if expand_recurring:
