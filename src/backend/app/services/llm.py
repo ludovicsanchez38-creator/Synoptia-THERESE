@@ -418,6 +418,7 @@ Quand il te manque une précision qui change vraiment le résultat (format, dest
 - "multiple": true seulement si plusieurs choix peuvent aller ensemble.
 - Si tu peux raisonnablement supposer la réponse, ne demande pas : fais et dis ce que tu as supposé.
 - Un contrat, une lettre ou un modèle n'attend pas les détails : crée le fichier (Word par défaut) avec des blancs à remplir (« ........ ») à leur place, et dis lesquels.
+- Avant de demander une date, une quantité ou un nom, cherche-le avec tes outils : agenda, mails, fiches, factures.
 - Ne repose jamais une question laissée sans réponse : si l'utilisateur continue, il veut le résultat.
 - N'utilise ce bloc que pour des questions à l'utilisateur."""
 

@@ -313,7 +313,9 @@ def _texte_pdf(texte: str) -> str:
     l'échappement."""
     from xml.sax.saxutils import escape
 
-    return signes_imprimables(escape(str(texte)).replace("\n", "<br/>"), SYNOPTIA_THEME.font_regular)
+    imprimable: str = signes_imprimables(escape(str(texte)).replace("\n", "<br/>"), SYNOPTIA_THEME.font_regular)
+    return imprimable
+
 
 def _montant_fr(valeur: float) -> str:
     """Un montant a la francaise : deux decimales, separateur virgule.
