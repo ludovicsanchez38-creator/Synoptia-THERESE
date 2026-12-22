@@ -215,7 +215,8 @@ def reserves(rendu: Recoloration, fmt: str) -> list[str]:
     if rendu.images:
         dites.append("Les images et les logos gardent leurs couleurs.")
     if rendu.nommees_gardees:
-        dites.append(f"Dans le texte, il est question de {' et de '.join(rendu.nommees_gardees)} : ces cases ou ces mots n'ont pas changé.")
+        noms = " et ".join(f"l'{n}" if n == "orange" else f"le {n}" for n in rendu.nommees_gardees)
+        dites.append(f"{noms[0].upper()}{noms[1:]} {'reste' if len(rendu.nommees_gardees) == 1 else 'restent'}, parce que le texte du fichier en parle.")
     if rendu.etats_gardes:
         dites.append("Les rouges, oranges et verts qui marquent un état n'ont pas changé." if fmt == "xlsx"
                      else "Le rouge, qui alerte, n'a pas changé.")

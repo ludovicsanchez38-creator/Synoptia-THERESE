@@ -173,7 +173,7 @@ def test_une_couleur_dont_parle_le_texte_reste(tmp_path):
     rendu, _ = ecrire("xlsx", tmp_path / "saisies.xlsx", tmp_path / "vert.xlsx", demande_de_couleur("Mets tout en vert"), retoucher)
     f = openpyxl.load_workbook(tmp_path / "vert.xlsx").active
     assert f["B2"].fill.fgColor.rgb[-6:] == "FFF2CC" and f["A1"].fill.fgColor.rgb[-6:] != MARINE
-    assert rendu.nommees_gardees == ["jaune"] and "question de jaune" in " ".join(reserves(rendu, "xlsx"))
+    assert "Le jaune reste, parce que le texte du fichier en parle." in reserves(rendu, "xlsx")
 
 
 def test_remplacer_le_bleu_ne_touche_qu_aux_bleus(tmp_path):
