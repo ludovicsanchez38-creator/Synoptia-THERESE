@@ -28,6 +28,7 @@ from app.services.retouche.commun import (
     sans_marques,
 )
 from app.services.retouche.formules import AdresseInconnue, adresses, transformer
+from app.services.skills.formules_tableur import FORMAT_EUROS_CENTIMES
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.utils import get_column_letter, range_boundaries
@@ -638,7 +639,7 @@ def _format_de(entete: str, valeurs: list[str], zone: _Zone, rang: int, b: int) 
         return "dd/mm/yyyy"
     if re.search(r"€|\b(?:prix|montant|marge|total|co[uû]t|valeur|tva|ht|ttc|salaire|chiffre d'affaires|ca)\b", dit) or any("€" in v for v in valeurs):
         monnaie = next((f for ligne in zone.lignes for c in zone.colonnes
-                        if "€" in (f := zone.feuille.cell(ligne, c).number_format or "")), "#,##0.00 €")
+                        if "€" in (f := zone.feuille.cell(ligne, c).number_format or "")), FORMAT_EUROS_CENTIMES)
         return monnaie
     return "General" if all(not v.startswith("=") for v in valeurs) else "#,##0.##"
 

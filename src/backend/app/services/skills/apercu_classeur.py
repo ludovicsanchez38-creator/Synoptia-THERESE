@@ -79,7 +79,7 @@ def valeur_affichee(valeur: Any, format_: str | None) -> str:
     if "%" in nu:
         texte = _nombre_a_la_francaise(valeur * 100, _decimales(nu.replace("%", "").strip()), False)
         return f"{texte} %"
-    # Ce qui suit le dernier chiffre du format, espaces compris (`#,##0.00 "€"`).
+    # Ce qui suit le dernier chiffre du format, espaces compris (`#,##0.00" €"`).
     fin = max(section.rfind("0"), section.rfind("#"))
     suffixe = section[fin + 1:].replace('"', "").replace("\\", "")
     texte = _nombre_a_la_francaise(float(valeur), _decimales(nu.replace("€", "").strip()), "," in nu)

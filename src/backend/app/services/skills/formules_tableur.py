@@ -399,8 +399,10 @@ _NOMBRE_GROUPE = re.compile(rf"^[+-]?\d{{1,3}}(?:{_ESPACES}\d{{3}})+(?:[.,]\d+)?
 _NOMBRE_SIMPLE = re.compile(r"^[+-]?\d+(?:[.,]\d+)?$")
 
 
-FORMAT_EUROS = '#,##0 "€"'
-FORMAT_EUROS_CENTIMES = '#,##0.00 "€"'
+# L'espace est entre les guillemets : hors d'eux, LibreOffice en français l'enregistre comme un
+# séparateur de milliers, et le classeur rouvert montre 14,38 € pour 14 376,50 €.
+FORMAT_EUROS = '#,##0" €"'
+FORMAT_EUROS_CENTIMES = '#,##0.00" €"'
 
 
 @dataclass
