@@ -85,7 +85,7 @@ def cases_repetees(fusions: Iterable[str], lire: Callable[[int, int], Any]) -> d
         c1, l1, c2, l2 = range_boundaries(fusion)
         if l1 == l2 and 0 < c2 - c1 < 60:
             par_ligne.setdefault(l1, []).append((c1, c2))
-    couvertes = {}
+    couvertes: dict[tuple[int, int], tuple[int, int]] = {}
     for ligne, plages in par_ligne.items():
         for a, b in plages:
             for dessus in range(ligne - 1, max(0, ligne - 60), -1):

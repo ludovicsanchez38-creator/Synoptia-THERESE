@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app.services.retouche.cartes import ajouter, deplier, rangees
 from app.services.retouche.classeur import lire_un_nombre
 from app.services.retouche.commun import (
     PART_RETROUVEE,
@@ -86,14 +87,19 @@ def _du_paragraphe(paragraphe: Any, mobilier: bool = False) -> Iterator[_Ligne]:
             yield _Ligne(paragraphe, ligne, rang=rang, seule=len(lues) == 1, mobilier=mobilier)
 
 
+def _lignes_de(forme: Any) -> Iterator[_Ligne]:
+    if forme.tag == qn("p:grpSp"):
+        yield from _lignes(forme)
+    elif forme.tag == qn("p:sp"):
+        for paragraphe in forme.iter(qn("a:p")):
+            yield from _du_paragraphe(paragraphe, _est_du_mobilier(forme))
+
+
 def _lignes(arbre: Any) -> Iterator[_Ligne]:
     """Les paragraphes et les lignes de tableau, dans l'ordre où le modèle les a lus."""
     for forme in arbre.iterchildren():
-        if forme.tag == qn("p:grpSp"):
-            yield from _lignes(forme)
-        elif forme.tag == qn("p:sp"):
-            for paragraphe in forme.iter(qn("a:p")):
-                yield from _du_paragraphe(paragraphe, _est_du_mobilier(forme))
+        if forme.tag in (qn("p:grpSp"), qn("p:sp")):
+            yield from _lignes_de(forme)
         elif forme.tag == qn("p:graphicFrame"):
             for rang in forme.iter(qn("a:tr")):
                 textes = [_texte_de_case(tc) for tc in rang.iterchildren(qn("a:tc"))]
@@ -185,6 +191,7 @@ class _Copie:
         for i, j in paires.items():
             self._graphiques(graphiques[i], proposees[j])
             self._colonnes(diapos[i], proposees[j])
+            self._cartes(diapos[i], proposees[j])
             lues[i] = list(_lignes(diapos[i].shapes._spTree))
             self._reporter_dans(lues[i], proposees[j])
             self._notes(diapos[i], proposees[j].notes)
@@ -299,6 +306,42 @@ class _Copie:
                     colonne.set("w", str(int(colonne.get("w") or 0) * total // max(1, actuelles)))
                 break
 
+    def _cartes(self, diapo: Any, proposee: _Proposee) -> None:
+        """« Ajoute une formule Solo » : une carte de plus, à l'image de ses voisines."""
+        arbre = diapo.shapes._spTree
+        for rangee in rangees(arbre, lambda f: [x.texte for x in _lignes_de(f)]):
+            proposee.corps = deplier(proposee.corps, rangee)
+            lues = [cle(x.texte) for x in _lignes(arbre)]
+            textes = [cle(b.texte) for b in proposee.lignes()]
+            connues, hauteur = set(lues), rangee.hauteur
+            dernieres = {cle(x[-1]): r for r, x in enumerate(rangee.textes)}
+            premieres = {cle(x[0]): r for r, x in enumerate(rangee.textes)}
+            if len(dernieres) < len(rangee.textes) or len(premieres) < len(rangee.textes):
+                continue  # Deux cartes de même texte : rien ne dit après laquelle.
+            j = 0
+            while j < len(textes):
+                fin = next((k for k in range(j, len(textes)) if textes[k] in connues), len(textes))
+                suite = [b.texte for b in proposee.lignes()[j:fin]]
+                avant = dernieres.get(textes[j - 1]) if j else None
+                apres = premieres.get(textes[fin]) if fin < len(textes) else None
+                if len(suite) < hauteur or (avant is None and apres is None) or len(textes) <= len(lues):
+                    j = fin + 1
+                    continue
+                if avant is None:  # « Quatre formules », le titre corrigé, puis la carte neuve : elle touche la première.
+                    suite = suite[-hauteur:]
+                rang = avant if avant is not None else (apres or 0) - 1
+                neuve = ajouter(arbre, rangee, rang, self.presentation.slide_width or 0, self.presentation.slide_height or 0)
+                for ligne, texte in zip(list(_lignes_de(neuve)), suite[:hauteur], strict=True):
+                    self._changer(ligne, Bloc("texte", texte), dite=False)
+                self.bilan.ajoutes.append(f"« {' / '.join(sans_marques(x) for x in suite[:hauteur])} »")
+                rangee.formes.insert(rang + 1, neuve)
+                rangee.textes.insert(rang + 1, suite[:hauteur])
+                dernieres = {cle(x[-1]): r for r, x in enumerate(rangee.textes)}
+                premieres = {cle(x[0]): r for r, x in enumerate(rangee.textes)}
+                lues = [cle(x.texte) for x in _lignes(arbre)]
+                connues = set(lues)
+                j = fin + 1 if avant is None else j + hauteur
+
     # -- dans une diapositive retrouvée
 
     def _notes(self, diapo: Any, proposees: list[str]) -> None:
@@ -355,18 +398,18 @@ class _Copie:
         for i, ancienne in enumerate(anciennes):
             if i in connus or ancienne.mobilier:
                 continue
-            if self.permis.retrait:
+            if self.permis.retire(ancienne.texte):
                 self._oter(ancienne)
             else:
                 self.bilan.gardes.append(ancienne.texte)
 
-    def _changer(self, ancienne: _Ligne, bloc: Bloc) -> None:
+    def _changer(self, ancienne: _Ligne, bloc: Bloc, *, dite: bool = True) -> None:
         if cle(ancienne.texte) == cle(bloc.texte) or (ancienne.mobilier and ancienne.element.find(qn("a:fld")) is not None):
             return  # Le numéro de la diapositive suit tout seul.
         if not ancienne.tableau:
             lignes = _texte(ancienne.element).split("\n")
             lignes[ancienne.rang] = sans_marques(bloc.texte)
-            if poser_le_texte(_noeuds(ancienne.element), "\n".join(lignes)):
+            if poser_le_texte(_noeuds(ancienne.element), "\n".join(lignes)) and dite:
                 self.bilan.modifies.append((ancienne.texte, _texte(ancienne.element).split("\n")[ancienne.rang]))
             return
         cases, textes = list(ancienne.element.iterchildren(qn("a:tc"))), _cases_ecrites(bloc)
@@ -601,7 +644,8 @@ def _separer(bloc: Bloc, entete: list[str]) -> list[Bloc]:
 
 
 def _cases_ecrites(bloc: Bloc) -> list[str]:
-    return bloc.lignes[0] if bloc.lignes else bloc.texte.split(" | ")
+    cases: list[str] = bloc.lignes[0] if bloc.lignes else bloc.texte.split(" | ")
+    return cases
 
 
 def _ecrire_case(case: Any, texte: str) -> None:
@@ -619,7 +663,8 @@ def _ecrire_case(case: Any, texte: str) -> None:
 
 def _oter_une_ligne(ligne: _Ligne) -> None:
     """Une ligne d'un paragraphe à retours, et le retour qui la suivait."""
-    rang, morceaux = 0, []
+    rang = 0
+    morceaux: list[Any] = []
     for enfant in ligne.element.iterchildren(qn("a:r"), qn("a:br"), qn("a:fld")):
         if enfant.tag == qn("a:br"):
             rang += 1

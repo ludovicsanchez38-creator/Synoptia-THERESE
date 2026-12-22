@@ -326,6 +326,10 @@ _RETRAIT_RE = re.compile(
 )
 
 
+#: « Remplace X par Y », « Y au lieu de X », « Y à la place de X » : X part, s'il est une ligne à lui seul.
+_REMPLACE_RE = re.compile(
+    r"\b(?:remplac\w+|chang\w+)\s+([^.;\n]{3,60}?)\s+(?:par|contre)\b|\b(?:au lieu d|à la place d)(?:e\s+|es\s+|u\s+|['’])([^.;,\n]{3,60})", re.IGNORECASE)
+_MOTS_VIDES = {"dans", "avec", "pour", "tout", "toute", "tous", "cette", "leur", "leurs", "notre", "votre"}
 _FEUILLE_DE_PLUS_RE = re.compile(r"\b(?:r?ajout|nouvel|autre|second|deuxi[èe]me|cr[ée]e|dans une?)\w*\b[^.;\n]{0,30}\b(?:feuille|onglet)\b", re.IGNORECASE)
 _REECRITURE_RE = re.compile(r"\b(?:r[ée][ée]cri|reformul|simplifi|remplac|corrig|am[ée]lior|adoucis|raccourci|condens)", re.IGNORECASE)
 _TRADUCTION_RE = re.compile(r"\b(?:tradui|traduct|translate)|\b(?:en|version)\s+(?:anglais|anglaise|allemand|allemande|italien|"
@@ -347,6 +351,14 @@ class Permis:
     mots: frozenset[str] = frozenset()
     #: Les passages à colorer ou à graisser, lus par `style_document`.
     passages: tuple[dict[str, Any], ...] = ()
+
+    def retire(self, passage: str) -> bool:
+        """« Enlève… », ou « remplace les volets par trois fenêtres » : la ligne des volets s'en va."""
+        if self.retrait:
+            return True
+        dits = " ".join(x or y for x, y in _REMPLACE_RE.findall(self.message))
+        racines = {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(dits).casefold())} - _MOTS_VIDES
+        return bool(racines) and bool(racines & {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(passage).casefold())})
 
     def mises_en_valeur(self, contenu: str) -> list[dict[str, Any]]:
         """« Mets la caution en gras » : le modèle l'écrit parfois dans le texte, entre astérisques."""

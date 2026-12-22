@@ -603,7 +603,7 @@ class _Copie:
             if a in paires:
                 continue
             texte = " | ".join(t for _, t in cases[:4])
-            if self.permis.retrait:
+            if self.permis.retire(texte):
                 self._decaler(feuille, "ligne", ligne, zones, -1)
                 self.bilan.retires.append(f"ligne « {texte} »")
             else:
@@ -971,7 +971,7 @@ class _Copie:
             texte = " | ".join(t for c in zone.colonnes[:4] if (t := self.avant.get(id(zone.feuille.cell(ligne, c)), "")))
             if not texte:
                 continue  # Une ligne prête à remplir, dont les formules ne montrent encore rien.
-            if self.permis.retrait:
+            if self.permis.retire(texte):
                 self._decaler(zone.feuille, "ligne", ligne, zones, -1)
                 self.bilan.retires.append(f"ligne « {texte} »")
             else:
@@ -1496,7 +1496,8 @@ def _arrondi_de(exacte: float, lue: float, ecrite: str, pourcent: bool) -> bool:
     decimales = len(re.split(r"[.,]", re.sub(r"[^\d.,]", "", ecrite))[-1]) if re.search(r"[.,]\d+\D*$", ecrite) else 0
     echelle = 100 if pourcent else 1
     # Au demi près, dans les deux sens : Excel montre 56,25 en « 56,3 », Python l'arrondit à 56,2.
-    return abs(exacte - lue) * echelle <= 0.5 * 10 ** -decimales + 1e-9
+    demi: float = 0.5 / 10 ** decimales
+    return abs(exacte - lue) * echelle <= demi + 1e-9
 
 
 def _format_de(entete: str, valeurs: list[str], zone: _Zone, voisines: Sequence[_Zone] = ()) -> str:

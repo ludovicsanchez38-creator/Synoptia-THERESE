@@ -183,3 +183,39 @@ def test_deux_colonnes_de_texte_recrites_en_tableau(tmp_path):
     texte = "## Avant, après\n| Avant | Après |\n| --- | --- |\n| Simple vitrage | Triple vitrage |\n| Bruit de la route | Silence |"
     bilan = retoucher_presentation(tmp_path / "avant.pptx", texte, tmp_path / "s.pptx", permis=permis("En triple vitrage"))
     assert _tout(tmp_path / "s.pptx") == [x.replace("Double", "Triple") for x in _tout(tmp_path / "avant.pptx")] and len(bilan.modifies) == 1
+
+
+@pytest.fixture
+def formules(tmp_path: Path) -> Path:
+    p = Presentation()
+    p.slide_width, p.slide_height = Inches(13.333), Inches(7.5)
+    s = p.slides.add_slide(p.slide_layouts[6])
+    s.shapes.add_textbox(Inches(1), Inches(0.5), Inches(8), Inches(1)).text_frame.text = "Trois formules"
+    for r, lignes in enumerate((("Découverte", "12 € par semaine"), ("Famille", "19 € par semaine"), ("Bureau", "45 € par semaine"))):
+        carte = s.shapes.add_shape(5, Inches(0.8 + 4.1 * r), Inches(2), Inches(3.7), Inches(3))
+        carte.text_frame.text = "\n".join(lignes)
+    s.shapes.add_textbox(Inches(1), Inches(6), Inches(8), Inches(1)).text_frame.text = "Sans engagement"
+    p.save(tmp_path / "formules.pptx")
+    return tmp_path / "formules.pptx"
+
+
+@pytest.mark.parametrize("texte", [
+    "Quatre formules\nSolo\n8 € par semaine\nDécouverte\n12 € par semaine\nFamille\n19 € par semaine\nBureau\n45 € par semaine\nSans engagement",
+    "## Quatre formules\n- **Solo** : 8 € par semaine\n- **Découverte** : 12 € par semaine\n- **Famille** : 19 € par semaine\n- **Bureau** : 45 € par semaine\n\nSans engagement"])
+def test_une_carte_de_plus_a_cote_des_autres(formules, tmp_path, texte):
+    """« Ajoute une formule Solo » : son texte s'empilait dans la carte voisine."""
+    bilan = retoucher_presentation(formules, texte, tmp_path / "s.pptx", permis=permis("Ajoute une formule Solo à 8 €"))
+    formes = list(Presentation(str(tmp_path / "s.pptx")).slides[0].shapes)
+    cartes = formes[1:5]
+    assert [f.text_frame.text for f in cartes] == [
+        "Solo\n8 € par semaine", "Découverte\n12 € par semaine", "Famille\n19 € par semaine", "Bureau\n45 € par semaine"]
+    assert formes[0].text_frame.text == "Quatre formules" and len(bilan.ajoutes) == 1 and len({f.shape_id for f in formes}) == 6
+    # Même bord à gauche et à droite, cartes égales, aucune sur sa voisine.
+    assert cartes[0].left == Inches(0.8) and abs(cartes[-1].left + cartes[-1].width - Inches(0.8 + 8.2 + 3.7)) < Inches(0.01)
+    assert all(a.left + a.width < b.left and a.width == b.width for a, b in zip(cartes, cartes[1:], strict=False))
+
+
+def test_une_ligne_de_plus_sans_cartes_reste_dans_sa_zone(presentation, tmp_path):
+    texte = _markdown(extract_text(presentation) or "").replace("Garantie de dix ans", "Garantie de dix ans\nPose comprise")
+    bilan = retoucher_presentation(presentation, texte, tmp_path / "s.pptx", permis=permis("Ajoute que la pose est comprise"))
+    assert bilan.ajoutes == ["Pose comprise"] and len(list(Presentation(str(tmp_path / "s.pptx")).slides[0].shapes)) == 4

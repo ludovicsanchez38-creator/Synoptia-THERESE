@@ -72,7 +72,8 @@ def _a_la_maniere(texte: str, modele: str) -> str:
     nombre, exemple = lire_un_nombre(texte), re.fullmatch(r"-?(\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:([.,])(\d+))?", modele.strip())
     if nombre is None or exemple is None:
         return texte
-    decimales = len(exemple[3] or "") or len((re.search(r"[.,](\d+)\D*$", texte) or [None, ""])[1])
+    ecrites = re.search(r"[.,](\d+)\D*$", texte)
+    decimales = len(exemple[3] or "") or (len(ecrites[1]) if ecrites else 0)
     groupe = next((x for x in exemple[1] if not x.isdigit()), "")
     ecrit = f"{nombre:,.{decimales}f}".replace(",", "\0").replace(".", exemple[2] or ",").replace("\0", groupe)
     return ecrit
@@ -139,7 +140,8 @@ def retoucher_csv(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | 
         x, y = lue(a), lue(b)
         utiles = [(u, v) for u, v in zip(x, y, strict=True) if u or v]
         egales = sum(u == v for u, v in utiles) / len(utiles) if utiles else 0.0
-        return max(egales, 0.8 if x[0] and x[0] == y[0] and premiers[x[0]] == 1 else 0.0, ressemblance(" ".join(x), " ".join(y)))
+        note: float = max(egales, 0.8 if x[0] and x[0] == y[0] and premiers[x[0]] == 1 else 0.0, ressemblance(" ".join(x), " ".join(y)))
+        return note
 
     paires = dict(aligner(anciennes, nouvelles, lue, score))
     if len(paires) < PART_RETROUVEE * len(anciennes):
@@ -174,12 +176,12 @@ def retoucher_csv(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | 
     for a, origine in enumerate(lignes):
         if a not in par_rang and a < len(anciennes) and any(x.strip() for x in anciennes[a]):
             dite = " | ".join(x for x in anciennes[a] if x.strip())[:120]
-            (bilan.retires if permis.retrait else bilan.gardes).append(f"ligne « {dite} »")
-            if permis.retrait:
+            (bilan.retires if permis.retire(dite) else bilan.gardes).append(f"ligne « {dite} »")
+            if permis.retire(dite):
                 continue
-        ligne = par_rang.get(a, origine)
-        if neuves.get(a) and not ligne.endswith(("\n", "\r")):
-            ligne += fin
-        ecrites += [ligne, *neuves.get(a, [])]
+        ecrite = par_rang.get(a, origine)
+        if neuves.get(a) and not ecrite.endswith(("\n", "\r")):
+            ecrite += fin
+        ecrites += [ecrite, *neuves.get(a, [])]
     sortie.write_bytes("".join(ecrites).encode(encodage, errors="xmlcharrefreplace" if encodage in ("cp1252", "latin-1") else "strict"))
     return bilan

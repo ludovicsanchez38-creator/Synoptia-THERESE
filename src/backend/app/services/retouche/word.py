@@ -13,6 +13,7 @@ from typing import Any
 
 from app.services.retouche.commun import (
     PART_RETROUVEE,
+    PUCE_RE,
     Bilan,
     Bloc,
     NonRetouchable,
@@ -246,6 +247,7 @@ def _rang_ecrit(ligne: Sequence[str]) -> str:
 def _rendre_les_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
     """« Le mandant ⇥⇥⇥ Le mandataire », que le modèle écrit sur deux lignes, reste une ligne."""
     rendus = list(nouveaux)
+    autres = {cle(a.texte) for a in anciens if a.genre == "paragraphe" and "\t" not in a.texte}
     for ancien in anciens:
         parts = ancien.texte.split("\t") if ancien.genre == "paragraphe" else []
         pleines = [r for r, x in enumerate(parts) if x.strip()]
@@ -254,8 +256,11 @@ def _rendre_les_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list
         for debut in range(len(rendus) - len(pleines) + 1):
             suite = rendus[debut:debut + len(pleines)]
             if all(b.genre != "tableau" and "\t" not in b.texte for b in suite) and all(
-                    cle(b.texte) == cle(parts[r]) for b, r in zip(suite, pleines, strict=True)):
-                rendus[debut:debut + len(pleines)] = [Bloc("texte", ancien.texte)]
+                    ressemblance(cle(b.texte), cle(parts[r])) >= 0.6 for b, r in zip(suite, pleines, strict=True)) and not any(
+                    cle(b.texte) in autres for b in suite):
+                for b, r in zip(suite, pleines, strict=True):
+                    parts[r] = sans_marques(b.texte)
+                rendus[debut:debut + len(pleines)] = [Bloc("texte", "\t".join(parts))]
                 break
     return rendus
 
@@ -381,6 +386,12 @@ def _score(ancien: _Unite, nouveau: Bloc) -> float:
     if (ancien.genre == "tableau") != (nouveau.genre == "tableau"):
         return 0.0
     note: float = ressemblance(cle(ancien.lecture()), cle(nouveau.lecture()))
+    if ancien.genre == "tableau" and nouveau.lignes:
+        # Le même en-tête, ou les mêmes intitulés : le même tableau, si court et si changé soit-il.
+        noms = {x for ligne in ancien.grille[1:] if (x := cle(ligne[0]))}
+        communs = noms & {cle(ligne[0]) for ligne in nouveau.lignes if ligne}
+        if (len(ancien.grille) > 1 and _ligne_lue(ancien.grille[0]) == _ligne_lue(nouveau.lignes[0])) or 2 * len(communs) >= max(2, len(noms)):
+            note = max(note, 0.6 + 0.4 * note)
     return note
 
 
@@ -709,10 +720,10 @@ class _Copie:
             valeurs = {colonnes[c]: ligne[c] if c < len(ligne) else "" for c in sorted(colonnes)}
             if b in connues:
                 dernier = rangs[connues[b]].element
-                avant = [(cle(_contenu_de_cellule(c)), _teinte(c)) for c in rangs[connues[b]].cases]
+                teintees = [(cle(_contenu_de_cellule(c)), _teinte(c)) for c in rangs[connues[b]].cases]
                 self._cases(rangs[connues[b]], valeurs)
                 if connues[b]:
-                    _teindre(rangs[connues[b]].cases, avant, teintes)
+                    _teindre(rangs[connues[b]].cases, teintees, teintes)
                 continue
             # Une ligne nouvelle imite sa voisine du dessus, jamais une ligne à cases fusionnées si une autre existe.
             avant = max((connues[k] for k in connues if k < b), default=0)
@@ -726,11 +737,15 @@ class _Copie:
             _teindre(posees.cases, [(None, "") for _ in posees.cases], teintes)
             dernier = copie
             self.bilan.ajoutes.append(" | ".join(ligne))
-        if self.permis.retrait:
-            for a, rang in enumerate(rangs):
-                if a not in {x for x, _ in paires}:
-                    self.bilan.retires.append(" | ".join(x for x in grille[a] if x))
-                    rang.element.getparent().remove(rang.element)
+        for a, rang in enumerate(rangs):
+            if a in {x for x, _ in paires}:
+                continue
+            dite = " | ".join(x for x in grille[a] if x)
+            if self.permis.retire(" ".join(grille[a])):
+                self.bilan.retires.append(dite)
+                rang.element.getparent().remove(rang.element)
+            elif dite:
+                self.bilan.gardes.append(dite)
         for b in nouvelles:
             self._colonne(tableau, neuve, b)
 
@@ -895,7 +910,7 @@ class _Copie:
         for i, ancien in absents:
             freres = [k for k, a in enumerate(anciens) if a.element is ancien.element]
             seul = all(k not in connus for k in freres)
-            if self.permis.retrait and seul:
+            if seul and self.permis.retire(ancien.lecture()):
                 parent = ancien.element.getparent()
                 if parent is not None and i == freres[0]:
                     proprietes = ancien.element.find(qn("w:pPr"))
@@ -931,8 +946,8 @@ def _teindre(cases: list[Any], avant: Sequence[tuple[str | None, str]], teintes:
     """« Repos » en jaune, « CFA » en bleu : dans un planning, la couleur suit le mot. Une ligne
     ajoutée ne garde pas celles de sa voisine, une case changée ne garde pas celle de l'ancien mot."""
     couleurs: dict[str, set[str]] = {}
-    for texte, teinte in (x for rang in teintes for x in rang):
-        couleurs.setdefault(texte, set()).add(teinte)
+    for mot, couleur in (x for rang in teintes for x in rang):
+        couleurs.setdefault(mot, set()).add(couleur)
     # Des couleurs portées par les mots : chacun a la sienne, et une ligne en mêle plusieurs.
     if not any(len({t for _, t in rang}) > 1 for rang in teintes) or any(len(x) > 1 for t, x in couleurs.items() if t):
         return
@@ -941,7 +956,7 @@ def _teindre(cases: list[Any], avant: Sequence[tuple[str | None, str]], teintes:
         if nouveau == texte or (texte and not teinte and nouveau not in couleurs):
             continue
         colonne = [rang[r][1] for rang in teintes if r < len(rang)]
-        voulue = next(iter(couleurs[nouveau])) if nouveau in couleurs else "" if "" in colonne or not colonne else max(colonne, key=colonne.count)
+        voulue: str = next(iter(couleurs[nouveau])) if nouveau in couleurs else "" if "" in colonne or not colonne else max(colonne, key=colonne.count)
         fond = case.find(f"{qn('w:tcPr')}/{qn('w:shd')}")
         if voulue == _teinte(case):
             continue
@@ -1021,6 +1036,23 @@ def _ecrire_paragraphe(paragraphe: Any, texte: str, *, garder_le_gras: bool) -> 
         paragraphe.append(run)
 
 
+def _recouper(texte: str, anciennes: list[str]) -> list[str]:
+    """« Prévoir : deux personnes ; un accès par la cour. Le camion fait 19 tonnes. », pour une case
+    à trois paragraphes : chacun retrouve le sien, et la phrase de plus prend le sien aussi."""
+    debuts, position, lu = [], 0, texte.casefold()
+    for ligne in anciennes:
+        cherche = PUCE_RE.sub("", ligne).strip().casefold()
+        trouve = lu.find(cherche, position) if cherche else -1
+        if trouve < 0:
+            return [texte]
+        debuts.append(trouve)
+        position = trouve + len(cherche)
+    coupes = [*debuts, *([position] if texte[position:].strip(" .;") else []), len(texte)]
+    if texte[:debuts[0]].strip():
+        coupes.insert(0, 0)
+    return [x for a, b in zip(coupes, coupes[1:], strict=False) if (x := texte[a:b].strip())]
+
+
 def _ecrire_case(case: Any, texte: str) -> None:
     """Le nouveau texte de la case, chaque ligne à sa place."""
     paragraphes = paragraphes_de(case)
@@ -1030,6 +1062,8 @@ def _ecrire_case(case: Any, texte: str) -> None:
     remplis = [p for p in paragraphes if _texte(p).strip()] or paragraphes[:1]
     lignes = texte.split("\n")
     comptes = [_texte(p).count("\n") + 1 for p in remplis]
+    if len(lignes) == 1 < sum(comptes):
+        lignes = _recouper(texte, [x for p in remplis for x in _texte(p).split("\n")])
     if texte.strip() and sum(comptes) == len(lignes) and all(any(n is not None for n, _ in _noeuds(p)) for p in remplis):
         for paragraphe, compte in zip(remplis, comptes, strict=True):
             poser_le_texte(_noeuds(paragraphe), "\n".join(lignes[:compte]))

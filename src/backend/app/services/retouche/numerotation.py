@@ -7,6 +7,7 @@ modèle compter les paragraphes, et la réponse à « que dit l'article 4 ? » s
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from docx.oxml.ns import qn
@@ -24,7 +25,7 @@ def _romain(n: int) -> str:
     return rendu
 
 
-_FORMES = {
+_FORMES: dict[str, Callable[[int], str]] = {
     "decimal": str, "decimalZero": lambda n: f"{n:02d}", "lowerLetter": _lettres, "upperLetter": lambda n: _lettres(n).upper(),
     "lowerRoman": _romain, "upperRoman": lambda n: _romain(n).upper(),
 }

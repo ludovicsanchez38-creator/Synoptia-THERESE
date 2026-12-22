@@ -561,7 +561,8 @@ def _valeur_xlsx(valeur: object, format_cellule: str | None) -> str:
 
     if valeur is None:
         return ""
-    if (heure := heure_affichee(valeur) or masque_de_chiffres(valeur, format_cellule)) is not None:
+    heure: str | None = heure_affichee(valeur) or masque_de_chiffres(valeur, format_cellule)
+    if heure is not None:
         return heure  # « 80:00 » pour une durée, « 04 92 00 33 33 » pour un téléphone.
     if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
         format_taux = _FORMAT_XLSX_POURCENTAGE.fullmatch(format_cellule or "")

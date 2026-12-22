@@ -77,7 +77,7 @@ def _valeur(texte: str, format_: str) -> float | None:
     """« 48 % » dans une série de pourcentages vaut 0,48, écrit avec ou sans son signe."""
     from app.services.retouche.classeur import lire_un_nombre
 
-    lue = lire_un_nombre(texte)
+    lue: float | None = lire_un_nombre(texte)
     if lue is None or "%" not in format_:
         return lue
     return round(lue / 100, 10) if "%" in texte or abs(lue) > 1.5 else lue

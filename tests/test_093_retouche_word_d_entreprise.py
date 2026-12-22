@@ -279,3 +279,32 @@ def test_un_modele_de_facture_a_controles_de_contenu(tmp_path):
                            permis=permis("La pose est à 990 €"))
     assert extract_text(tmp_path / "s.docx") == texte.replace("960", "990").replace("Fourniture", "Volets") and len(bilan.modifies) == 2
     assert len(Document(str(tmp_path / "s.docx")).element.body.findall(".//" + qn("w:sdt"))) == 3
+
+
+def test_une_case_a_puces_garde_ses_lignes(tmp_path):
+    """« Ajoute que le camion fait 19 tonnes » : trois puces d'une case devenaient une seule phrase."""
+    d = Document()
+    t = _tableau(d, [("Sujet", "Discussion"), ("Livraison", "Le camion arrive lundi. Prévoir :")])
+    for x in ("deux personnes ;", "un accès par la cour."):
+        t.cell(1, 1).add_paragraph(x, style="List Bullet")
+    d.save(tmp_path / "cr.docx")
+    texte = "| Sujet | Discussion |\n| --- | --- |\n| Livraison | Le camion arrive lundi. Prévoir : deux personnes ; un accès par la cour. Il fait 19 tonnes. |"
+    retoucher_word(tmp_path / "cr.docx", texte, tmp_path / "s.docx", permis=permis("Ajoute qu'il fait 19 tonnes"))
+    case = Document(str(tmp_path / "s.docx")).tables[0].cell(1, 1)
+    assert [p.text for p in case.paragraphs] == ["Le camion arrive lundi. Prévoir :", "deux personnes ;", "un accès par la cour.", "Il fait 19 tonnes."]
+    assert [p.style.name for p in case.paragraphs[1:3]] == ["List Bullet"] * 2
+
+
+@pytest.mark.parametrize(("demande", "restent"), [
+    ("Remplace les volets par trois fenêtres", 1), ("Des fenêtres à la place des volets", 1), ("Trois fenêtres au lieu des volets", 1), ("Ajoute trois fenêtres", 2)])
+def test_remplacer_une_ligne_retire_l_ancienne(tmp_path, demande, restent):
+    d = Document()
+    d.add_paragraph("Devis établi pour la rénovation des menuiseries, valable un mois à compter de ce jour, pose et évacuation comprises.")
+    _tableau(d, [("Désignation", "Quantité"), ("Volet battant posé", "6"), ("Porte d’entrée", "1")])
+    d.save(tmp_path / "devis.docx")
+    texte = ("Devis établi pour la rénovation des menuiseries, valable un mois à compter de ce jour, pose et évacuation comprises.\n\n"
+             "| Désignation | Quantité |\n| --- | --- |\n| Porte d’entrée | 1 |\n| Fenêtre un vantail avec store intégré, pose comprise | 3 |")
+    bilan = retoucher_word(tmp_path / "devis.docx", texte, tmp_path / "s.docx", permis=permis(demande))
+    assert (bilan.gardes if restent == 2 else bilan.retires) == ["Volet battant posé | 6"] and len(bilan.ajoutes) == 1
+    lus = [r.cells[0].text for r in Document(str(tmp_path / "s.docx")).tables[0].rows[1:]]
+    assert len(lus) == restent + 1 and ("Volet battant posé" in lus) is (restent == 2)
