@@ -380,15 +380,28 @@ def _separer_les_tableaux(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
         actuel, debut = -1, 0
         for r, ligne in enumerate(bloc.lignes):
             lue = _ligne_lue(ligne)
-            note, voisin = max(((max((ressemblance(x, lue) for x in connu), default=0.0), -k) for k, connu in enumerate(connus)), default=(0.0, 0))
-            if note < 0.75 or -voisin == actuel or (actuel >= 0 and max(ressemblance(x, lue) for x in connus[actuel]) >= note):
+            notes = [max((ressemblance(x, lue) for x in connu), default=0.0) for connu in connus]
+            note = max(notes)
+            voisin = notes.index(note)
+            # Un en-tête que deux tableaux partagent (« Café, En tasse, Prix ») ne dit pas duquel il s'agit.
+            if note < 0.75 or notes.count(note) > 1 or voisin == actuel or (actuel >= 0 and notes[actuel] >= note):
                 continue
-            if -voisin > actuel >= 0:
-                rendus.append(_sans_colonnes_vides(bloc.lignes[debut:r]))
-                debut = r
-            actuel = max(actuel, -voisin)
+            if voisin > actuel >= 0:
+                coupe = _debut_du_tableau(bloc.lignes, r, debut, connus[voisin])
+                rendus.append(_sans_colonnes_vides(bloc.lignes[debut:coupe]))
+                debut = coupe
+            actuel = max(actuel, voisin)
         rendus.append(_sans_colonnes_vides(bloc.lignes[debut:]) if debut else bloc)
     return rendus
+
+
+def _debut_du_tableau(lignes: list[list[str]], rang: int, debut: int, connu: list[str]) -> int:
+    """La ligne reconnue n'est pas toujours la première : son en-tête, commun aux deux tableaux, part avec elle."""
+    lue = _ligne_lue(lignes[rang])
+    place = max(range(len(connu)), key=lambda k: ressemblance(connu[k], lue))
+    while place > 0 and rang - 1 > debut and ressemblance(connu[place - 1], _ligne_lue(lignes[rang - 1])) >= 0.75:
+        place, rang = place - 1, rang - 1
+    return rang
 
 
 def _sans_colonnes_vides(lignes: list[list[str]]) -> Bloc:
