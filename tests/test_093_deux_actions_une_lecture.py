@@ -86,3 +86,15 @@ async def test_le_devis_d_un_nouveau_client_reste_attache_a_sa_fiche(client, mon
     _, cartes, _ = await _jouer(client, monkeypatch, "Fais un devis pour Paul Ferrier, pose à 100 €.", [
         outils(("create_contact", CONTACT)), outils(("create_invoice", devis)), flux_texte("C'est prêt.")])
     assert "create_contact" in cartes and "create_invoice" not in cartes
+
+
+@pytest.mark.parametrize("posees,attendu", [
+    ({"abc__search_records"}, ["read_emails", "create_contact"]), ({"web_search"}, []), ({"abc__search_records", "web_search"}, []),
+    ({"create_contact"}, ["read_emails"])])
+def test_une_lecture_de_connecteur_en_carte_n_arrete_pas_la_demande(posees, attendu):
+    """« Fais une fiche pour Sophie avec tout ce que tu trouves » s'arrêtait sur une carte Odoo, sans fiche."""
+    from app.routers.chat import _suites_apres_une_carte
+    from app.services.providers.base import ToolCall
+
+    appels = [ToolCall(id=n, name=n, arguments={}) for n in ("read_emails", "create_contact")]
+    assert [a.name for a in _suites_apres_une_carte(appels, posees, {"read_emails", "create_contact"}, set())] == attendu

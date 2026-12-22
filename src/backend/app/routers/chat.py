@@ -5590,7 +5590,9 @@ def _suites_apres_une_carte(
     La tâche se préparait pendant que le modèle cherchait le mail ; la réponse, prête au
     tour suivant, disparaissait sans un mot. Une AUTRE action a maintenant sa carte. Chaque
     outil déjà en carte est retiré : un modèle qui se répète (BUG-121) s'arrête toujours là."""
-    if not posees or not posees <= _ACTIONS_QUI_S_ENCHAINENT:
+    # Une recherche web rend la main au modèle après l'accord : il attend. Le résultat d'un
+    # connecteur (« __ ») va à l'écran, jamais au modèle : l'attendre arrêtait la demande en chemin.
+    if not posees or not {n for n in posees if "__" not in n} <= _ACTIONS_QUI_S_ENCHAINENT:
         return []
     permis = (_ACTIONS_QUI_S_ENCHAINENT | _LECTURES_D_UNE_SUITE) & offerts - posees - sans - {"create_task"}
     return [a for a in appels if a.name in permis and not getattr(a, "arguments_invalides", False)]
