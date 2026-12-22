@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.skills.formules_tableur import format_pourcentage
 from openpyxl.formula.tokenizer import Token, Tokenizer
 from openpyxl.utils.cell import range_boundaries
 
@@ -289,4 +290,4 @@ def format_du_taux(valeur: Any, decimales_de_colonne: int) -> str:
     if _est_nombre(valeur):
         centiemes = round(valeur * 100, 6)
         decimales = 0 if centiemes == round(centiemes) else (1 if round(centiemes, 1) == centiemes else 2)
-    return "0%" if decimales == 0 else "0." + "0" * decimales + " %"
+    return format_pourcentage(decimales)

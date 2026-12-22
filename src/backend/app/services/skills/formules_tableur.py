@@ -406,6 +406,12 @@ FORMAT_EUROS = '#,##0" €"'
 FORMAT_EUROS_CENTIMES = '#,##0.00" €"'
 
 
+def format_pourcentage(decimales: int) -> str:
+    """« 22 % », « 5,5 % », « 5,25 % ». L'espace est échappée, pour la même raison : nue,
+    LibreOffice en français l'enregistre en séparateur de milliers et 5,5 % se rouvre en 0,0 %."""
+    return "0%" if decimales == 0 else "0." + "0" * decimales + r"\ %"
+
+
 @dataclass
 class Nombre:
     valeur: int | float
@@ -423,7 +429,7 @@ def lire_nombre(texte: str) -> Nombre | None:
     if pourcent:
         chiffres = pourcent.group(1).replace(",", ".")
         decimales = len(chiffres.split(".")[1]) if "." in chiffres else 0
-        format_pct = "0%" if decimales == 0 else "0." + "0" * min(decimales, 2) + " %"
+        format_pct = format_pourcentage(min(decimales, 2))
         return Nombre(float(chiffres) / 100, format_pct)
     monnaie = _MONNAIE.match(brut)
     corps = monnaie.group(1).strip() if monnaie else brut

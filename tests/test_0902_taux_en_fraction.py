@@ -91,7 +91,7 @@ async def test_tva_a_un_taux(tmp_path: Path) -> None:
 async def test_tva_a_plusieurs_taux_selon_la_ligne(tmp_path: Path) -> None:
     wb, ws = await _classeur(tmp_path, TVA_PLUSIEURS_TAUX)
     assert [ws.cell(row=r, column=3).value for r in (4, 5, 6)] == [0.2, 0.1, 0.055]
-    assert [ws.cell(row=r, column=3).number_format for r in (4, 5, 6)] == ["0%", "0%", "0.0 %"]
+    assert [ws.cell(row=r, column=3).number_format for r in (4, 5, 6)] == ["0%", "0%", "0.0\\ %"]
     assert ws["D6"].value == "=B6*(1+C6)"
     valeurs = valeurs_des_formules(wb)
     assert [valeurs[(ws.title, r, 4)] for r in (4, 5, 6)] == pytest.approx([1200, 165, 42.2])
@@ -110,7 +110,7 @@ async def test_commission_a_5_pour_cent(tmp_path: Path) -> None:
 async def test_part_a_22_5_pour_cent_et_son_total(tmp_path: Path) -> None:
     wb, ws = await _classeur(tmp_path, PARTS)
     assert [ws["B4"].value, ws["B5"].value] == [0.225, 0.775]
-    assert ws["B4"].number_format == "0.0 %"
+    assert ws["B4"].number_format == "0.0\\ %"
     assert ws["C4"].value == "=B4*40000"
     assert ws["B6"].value == "=SUM(B4:B5)"
     valeurs = valeurs_des_formules(wb)

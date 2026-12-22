@@ -32,6 +32,7 @@ from app.services.skills.formules_tableur import (
     FORMAT_EUROS_CENTIMES,
     correction_de_formule,
     decaler_lignes,
+    format_pourcentage,
     formule_dangereuse,
     libelle_montant_facture,
     lire_nombre,
@@ -2738,16 +2739,16 @@ def _format_centiemes(cellules: list[Any]) -> str:
 def _format_pourcentage(cellules: list[Any]) -> str:
     """Conserver deux décimales pour les parts dont le diviseur est une somme."""
     if any(_part_sur_somme(cell) for cell in cellules):
-        return "0.00 %"
+        return format_pourcentage(2)
     decimales = 1 if any(c.data_type == "f" for c in cellules) else 0
     for cell in cellules:
         if _est_nombre(cell.value):
             centiemes = round(cell.value * 100, 6)
             if centiemes != round(centiemes):
                 decimales = max(decimales, 1 if round(centiemes, 1) == centiemes else 2)
-    # « 0.0 % » : LibreOffice met l'espace de « 5 % » aussi à « 22,5 % »
-    # (avec « 0.0% », il écrit « 22,5% »). Affichage seul, valeur inchangée.
-    return "0%" if decimales == 0 else "0." + "0" * decimales + " %"
+    # L'espace de « 5 % » vaut aussi pour « 22,5 % » (avec « 0.0% », LibreOffice
+    # écrit « 22,5% »). Affichage seul, valeur inchangée.
+    return format_pourcentage(decimales)
 
 
 def _entete_monetaire(entete: Any) -> bool:

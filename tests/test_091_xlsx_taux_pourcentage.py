@@ -94,7 +94,7 @@ async def test_nadia_taux_honoraires_en_pourcentage(tmp_path: Path):
 async def test_karim_part_en_pourcentage_total_compris(tmp_path: Path, contenu: str):
     ws = await _classeur(tmp_path, contenu)
     assert ws["C4"].value == "=B4/$B$8"
-    assert [ws[f"C{r}"].number_format for r in range(4, 9)] == ["0.0 %"] * 5
+    assert [ws[f"C{r}"].number_format for r in range(4, 9)] == ["0.0\\ %"] * 5
     assert "€" in ws["B4"].number_format
 
 
@@ -150,7 +150,7 @@ async def test_taux_journalier_en_euros_n_est_pas_un_pourcentage(tmp_path: Path)
 @pytest.mark.asyncio
 async def test_libelle_de_taux_a_gauche(tmp_path: Path):
     ws = await _classeur(tmp_path, "| Paramètre | Valeur |\n|---|---|\n| Taux de TVA | 0.055 |\n| Délai (jours) | 30 |\n")
-    assert ws["B4"].number_format == "0.0 %"
+    assert ws["B4"].number_format == "0.0\\ %"
     assert "%" not in ws["B5"].number_format
 
 
@@ -213,7 +213,7 @@ async def test_les_parts_sur_une_somme_restent_des_pourcentages(tmp_path: Path, 
     valeurs = valeurs_des_formules(ws.parent)
     assert valeurs[ws.title, 7, 2] == 265
     assert [valeurs[ws.title, r, 3] for r in range(4, 8)] == pytest.approx([95 / 265, 128 / 265, 42 / 265, 1])
-    assert [ws[f"C{r}"].number_format for r in range(4, 8)] == ["0.00 %"] * 4
+    assert [ws[f"C{r}"].number_format for r in range(4, 8)] == ["0.00\\ %"] * 4
     assert "€" in ws["B4"].number_format
 
 

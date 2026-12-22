@@ -28,7 +28,8 @@ MAX_PDF_PAGES = 100
 MAX_XLSX_LIGNES = 2000
 # Formats de pourcentage simples d'Excel et de THÉRÈSE. Un signe entre
 # guillemets ou précédé d'une barre oblique inverse reste du texte.
-_FORMAT_XLSX_POURCENTAGE = re.compile(r"0(?:\.(0+))?\s*%")
+# L'espace devant « % » s'écrit nue, échappée (Excel et LibreOffice en français) ou entre guillemets.
+_FORMAT_XLSX_POURCENTAGE = re.compile(r'''0(?:\.(0+))?(?:\\?\s|"\s*")*%''')
 # Formats monétaires à une section, avec un symbole visible ou une devise Excel
 # entre crochets. Un marqueur de langue sans devise ne rend pas un montant monétaire.
 _SYMBOLE_MONETAIRE_XLSX = r"[$€£¥₹₽₩]"

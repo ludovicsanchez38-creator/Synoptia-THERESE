@@ -158,7 +158,7 @@ Variables déjà posées : `output_path`, `title`, et `PALETTE`, un dictionnaire
 
 ### Mise en page
 - `ws.sheet_view.showGridLines = False`. Titre en A1, 17 pt gras couleur titre, ligne vide, puis l'en-tête : fond accent, texte blanc gras, `wrap_text`.
-- Montants `#,##0.00" €"`, taux `0%`, dates `DD/MM/YYYY`, quantités `#,##0`. Chiffres à droite, texte à gauche. Largeurs de colonnes selon ce qui s'affiche.
+- Montants `#,##0.00" €"`, taux `0%` ou `0.0%`, dates `DD/MM/YYYY`, quantités `#,##0`. Chiffres à droite, texte à gauche. Largeurs de colonnes selon ce qui s'affiche.
 - Total en gras, fond surface, trait au-dessus. Les cases que la personne modifie (prix, quantités, taux) ont un fond `FFF8E1`.
 - `ws.freeze_panes` sous l'en-tête. A4 (`ws.page_setup.paperSize = 9`), toute la largeur sur une page (`ws.sheet_properties.pageSetUpPr.fitToPage = True`, `fitToHeight = 0`), paysage au-delà de six colonnes.
 - La mention de THÉRÈSE deux lignes sous le tableau, en 8 pt gris. Finis par `wb.save(output_path)`.
