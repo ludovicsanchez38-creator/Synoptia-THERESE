@@ -552,3 +552,27 @@ def test_le_meme_devis_pour_un_autre_client_sans_une_piece(tmp_path):
     f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
     assert f["A1"].value == "Client : M. Paul Aubert, 12 place Colbert, 04000 Digne" and [f[f"B{r}"].value for r in (4, 5)] == ["Murs", "Plafond"]
     assert f["A6"].value == "Total" and _montre(tmp_path / "s.xlsx")[f"{f.title}!C6"] == 783 and len(bilan.retires) == 3 and not bilan.gardes
+
+
+def test_un_en_tete_invente_pour_une_fiche_sans_en_tete_ne_s_ajoute_pas(tmp_path):
+    """« | Indicateur | Valeur | » au-dessus d'une fiche qui n'en a pas : tout le classeur était refait, puis refusé."""
+    w = openpyxl.Workbook()
+    f = w.active
+    f.title = "Base"
+    for x in (["Nom", "Prix", "Actif"], ["Mme Blanc", 29, "Oui"], ["M. Coste", 45, "Oui"], ["M. Fabre", 19, "Non"]):
+        f.append(x)
+    for x in (["Abonnés actifs", '=COUNTIF(Base!C2:C4,"Oui")'], ["Recette", '=SUMIF(Base!C2:C4,"Oui",Base!B2:B4)'], ["Ville", "Digne"]):
+        w["Bilan"].append(x) if "Bilan" in w.sheetnames else w.create_sheet("Bilan").append(x)
+    w.save(tmp_path / "base.xlsx")
+    texte = ("## Feuille : Base\n\n| Nom | Prix | Actif |\n| --- | --- | --- |\n| Mme Blanc | 29 | Oui |\n| M. Coste | 45 | Non |\n| M. Fabre | 19 | Non |\n\n"
+             '## Feuille : Bilan\n\n| Indicateur | Valeur |\n| --- | --- |\n| Abonnés actifs | =COUNTIF(Base!C2:C4,"Oui") |\n| Recette | =SUMIF(Base!C2:C4,"Oui",Base!B2:B4) |\n| Ville | Digne |')
+    bilan = retoucher_classeur(tmp_path / "base.xlsx", texte, tmp_path / "s.xlsx", permis=permis("M. Coste n'est plus actif"))
+    montre = _montre(tmp_path / "s.xlsx")
+    assert montre["Bilan!A1"] == "Abonnés actifs" and montre["Bilan!B2"] == 29 and len(bilan.modifies) == 1 and not bilan.ajoutes
+
+
+def test_un_changement_demande_avec_un_fichier_porte_sur_ce_fichier():
+    """« Ajoute une cliente », fichier joint : elle partait dans les contacts, et le fichier ne changeait pas."""
+    from app.routers.chat import BLOC_PIECES_JOINTES
+
+    assert "porte sur CE fichier" in BLOC_PIECES_JOINTES and "generate_document" in BLOC_PIECES_JOINTES

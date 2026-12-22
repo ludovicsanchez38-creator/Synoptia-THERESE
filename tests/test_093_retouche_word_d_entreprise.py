@@ -388,3 +388,16 @@ def test_un_trait_a_decouper_garde_sa_longueur(tmp_path):
     bilan = retoucher_word(tmp_path / "bulletin.docx", texte, tmp_path / "s.docx", permis=permis("Passe à la saison 2027-2028"))
     lus = [p.text for p in Document(str(tmp_path / "s.docx")).paragraphs]
     assert lus[1] == "- " * 34 + "-" and lus[2].endswith("signature : ..............................") and len(bilan.modifies) == 1
+
+
+@pytest.mark.parametrize(("demande", "vide"), [("Fais-moi le même planning vierge, à remplir, pour la semaine 3", True), ("Passe le planning à la semaine 3", False)])
+def test_le_meme_planning_vierge_ne_garde_pas_les_horaires(tmp_path, demande, vide):
+    d = Document()
+    d.add_paragraph("Planning du salon, semaine 53, affiché en réserve")
+    _tableau(d, [("", "Mardi", "Mercredi"), ("Léa", "9 h - 17 h", "Repos"), ("Tom", "10 h - 19 h", "CFA")])
+    d.save(tmp_path / "planning.docx")
+    texte = "Planning du salon, semaine 3, affiché en réserve\n\n| | Mardi | Mercredi |\n| --- | --- | --- |\n| Léa | | |\n| Tom | | |"
+    bilan = retoucher_word(tmp_path / "planning.docx", texte, tmp_path / "s.docx", permis=permis(demande))
+    lus = [[c.text for c in r.cells] for r in Document(str(tmp_path / "s.docx")).tables[0].rows]
+    assert (lus == [["", "Mardi", "Mercredi"], ["Léa", "", ""], ["Tom", "", ""]]) is vide
+    assert len(bilan.retires) == 4 * vide and len(bilan.gardes) == 4 * (not vide)

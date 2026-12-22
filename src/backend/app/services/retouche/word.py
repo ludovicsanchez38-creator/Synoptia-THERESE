@@ -822,7 +822,7 @@ class _Copie:
             if _d_un_trait(avant) == _d_un_trait(texte):
                 continue
             if not texte.strip():
-                if not self.permis.retrait:
+                if not self.permis.retrait and not self.permis.vide:
                     self.bilan.gardes.append(avant)
                     continue
                 self.bilan.retires.append(avant)

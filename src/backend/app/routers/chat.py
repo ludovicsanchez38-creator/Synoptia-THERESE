@@ -694,7 +694,11 @@ qu'une partie : dis-le clairement à l'utilisateur au lieu de présenter ta
 lecture comme complète, et indique-lui que le document dépasse ce que tu peux
 recevoir d'un coup. Quand une ligne « Document ci-dessus incomplet » suit le
 bloc, elle dit quelles pages tu as reçues et comment lire la suite avec
-read_file : fais-le avant de répondre sur une page que tu n'as pas lue."""
+read_file : fais-le avant de répondre sur une page que tu n'as pas lue.
+Un changement demandé avec un fichier (« ajoute une cliente », « ajoute une
+décision », « efface ce numéro ») porte sur CE fichier : rends-le modifié avec
+generate_document, jamais une fiche mémoire, un contact ou une tâche, sauf si
+la personne nomme sa mémoire, ses contacts ou ses tâches."""
 
 
 def separer_images_et_documents(

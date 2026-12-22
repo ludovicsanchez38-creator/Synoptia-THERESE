@@ -625,6 +625,9 @@ class _Copie:
         for b, neuve in enumerate(nouvelles):
             if b in places:
                 continue
+            if b < min(places, default=0) and not any(x.startswith("=") or lire_un_nombre(x) is not None for _, x in neuve) and not (
+                    _mots(" ".join(x for _, x in neuve)) & self.permis.mots):
+                continue  # « Indicateur | Valeur » : un tableau Markdown veut un en-tête, la fiche n'en a pas.
             if not (avant := [places[k] for k in range(b - 1, -1, -1) if k in places]):
                 raise NonRetouchable("ligne à ajouter avant la première", 1.0)
             place = avant[0] + 1
