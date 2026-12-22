@@ -63,7 +63,8 @@ const apercu: Components = {
   a: ({ href, children }) => (
     <span>
       <span>{children}</span>
-      {href && href !== children && <> (<bdi className="[overflow-wrap:anywhere]">{href}</bdi>)</>}
+      {/* « ada@exemple.test (mailto:ada@exemple.test) » : une adresse qui se dit déjà ne se répète pas. */}
+      {href && href !== children && href !== `mailto:${String(children)}` && <> (<bdi className="[overflow-wrap:anywhere]">{href}</bdi>)</>}
     </span>
   ),
 };
