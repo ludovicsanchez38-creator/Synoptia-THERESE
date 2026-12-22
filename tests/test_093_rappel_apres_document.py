@@ -67,3 +67,26 @@ async def test_une_fiche_importee_n_empeche_pas_le_rappel(db_session):
     assert await od.contexte_a_marquer(db_session)
     assert await od.documents_du_fil(db_session, None) == ["clients.xlsx"]
     assert "programmer" in od.OUTILS
+
+
+async def test_un_extrait_retrouve_par_la_memoire_porte_le_nom_de_son_fichier(db_session, monkeypatch):
+    """« Qu'est-ce que je dois payer ? » : un extrait d'un fichier joint la veille suffisait à refuser le rappel d'après."""
+    class Index:
+        async def async_search(self, **_):
+            return [{"type": "file", "entity_id": "f1", "text": "Caution de 200 €", "score": 0.6,
+                     "metadata": {"name": "contrat.docx", "chunk_index": 0, "total_chunks": 1}}]
+
+    monkeypatch.setattr(chat, "get_qdrant_service", Index)
+    for permis, attendu in ((True, ["contrat.docx"]), (False, [])):
+        od.masquer(False)
+        await chat._get_memory_context("Qu'est-ce que je dois payer ?", session=db_session, inclure_fichiers=permis)
+        assert await od.documents_du_fil(db_session, None) == attendu
+
+
+async def test_un_fichier_ouvert_par_le_modele_se_nomme(db_session):
+    od.nommer_un_document("hors.docx")
+    assert od.documents_du_tour() == [], "hors d'un tour, rien ne se note"
+    od.masquer(False)
+    for nom in ("notes.docx", "notes.docx", None, ""):
+        od.nommer_un_document(nom)
+    assert od.documents_du_tour() == ["notes.docx"]

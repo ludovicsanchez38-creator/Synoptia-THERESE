@@ -1143,6 +1143,10 @@ async def _get_memory_context(
                 if enveloppe:
                     context_parts.append(enveloppe)
                     contient_documents |= memory_type == "file" or issue_d_un_document
+                    if memory_type == "file":
+                        # 0.93 : un extrait porte le nom de son fichier. L'écriture qui
+                        # suit garde cette origine au lieu d'être refusée.
+                        origines_documentaires.nommer_un_document(metadata.get("name"))
 
             logger.debug(f"Memory context hit: {memory_type} (score={score:.2f})")
 
@@ -6966,6 +6970,8 @@ async def _executer_outils_et_continuer(
                     if documents_autorises(context.config_effective or llm_service.config, None):
                         context.contient_documents = True
                         context.documents_averes = True
+                        lu = await session.get(FileMetadata, str(tc.arguments.get("file_id") or ""))
+                        origines_documentaires.nommer_un_document(lu.name if lu else None)
                 executer = partial(
                     execute_memory_tool,
                     scope=perimetre, scope_id=perimetre_id,

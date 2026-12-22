@@ -11,8 +11,9 @@ parce que les deux garanties tiennent maintenant :
    `after_insert`), et la fiche ne se relit vers un modèle en ligne que sous
    l'accord « documents » de ce fournisseur.
 
-Un document que rien ne nomme (extrait retrouvé par la mémoire, ancien fil
-sans pièce jointe) ne donne pas d'origine à garder : l'écriture reste fermée.
+Un document que rien ne nomme (ancien fil sans pièce jointe) ne donne pas
+d'origine à garder : l'écriture reste fermée. Un extrait retrouvé par la
+mémoire porte, lui, le nom de son fichier.
 
 La relecture se ferme à un seul endroit, la session de base : une requête
 lancée pour un modèle sans cet accord ne voit pas ces fiches (`masquer`). Une
@@ -128,6 +129,12 @@ def noter_lecture(genre: str, ids: Iterable[str | None]) -> None:
     """Les fiches qu'un outil vient de rendre au modèle."""
     if (lues := _lues.get()) is not None:
         lues.update((genre, identifiant) for identifiant in ids if identifiant)
+
+
+def nommer_un_document(nom: Any) -> None:
+    """Le fichier dont un extrait, retrouvé par la mémoire, part vers le modèle."""
+    if (documents := _documents.get()) is not None and isinstance(nom, str) and nom and nom not in documents:
+        documents.append(nom)
 
 
 async def contexte_a_marquer(session: Any) -> bool:
