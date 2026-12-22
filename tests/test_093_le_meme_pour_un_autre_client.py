@@ -46,6 +46,14 @@ def test_les_travaux_du_premier_client_ne_restent_pas(ordre, tmp_path):
     assert any("Batterie" in x for x in bilan.retires) and not any("Batterie" in x for x in bilan.gardes)
 
 
+def test_un_travail_au_meme_prix_remplace_aussi_celui_du_premier(ordre, tmp_path):
+    """142 € des deux côtés : « Kit de freins » devient « Plaquettes », et la batterie restait sous un total qui ne la comptait pas."""
+    contenu = AUTRE.replace("Plaquettes et disques avant", "Plaquettes de freins")
+    retoucher("docx", ordre, contenu, tmp_path / "s.docx", message="fais le même pour Hugues : plaquettes, 2 h, le 6 janvier")
+    rangs = [r.cells[0].text for r in Document(str(tmp_path / "s.docx")).tables[0].rows]
+    assert rangs == ["Travaux", "Plaquettes de freins", "Main d’œuvre", "Total HT"]
+
+
 def test_la_ligne_d_en_tete_recopiee_en_deux_garde_sa_place(ordre, tmp_path):
     retoucher("docx", ordre, AUTRE, tmp_path / "s.docx", message="fais le même pour Hugues : plaquettes et disques avant, 2 h, le 6 janvier")
     d = Document(str(tmp_path / "s.docx"))

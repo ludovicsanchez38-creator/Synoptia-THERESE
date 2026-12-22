@@ -871,7 +871,8 @@ class _Copie:
                 continue
             dite = " | ".join(x for x in grille[a] if x)
             # « Le même pour Mme X : plaquettes et disques » : les travaux du premier client laissent la place aux siens.
-            d_un_autre = len(connues) < len(neuve) and _REPRISE_RE.search(self.permis.message) is not None
+            d_un_autre = _REPRISE_RE.search(self.permis.message) is not None and (len(connues) < len(neuve) or any(
+                r and cle(neuve[k][0] if neuve[k] else "") != cle(grille[r][0]) for k, r in connues.items() if grille[r]))
             if d_un_autre or self.permis.retire(" ".join(grille[a])):
                 self.bilan.retires.append(dite)
                 rang.element.getparent().remove(rang.element)
@@ -908,7 +909,7 @@ class _Copie:
                     continue
                 self.bilan.retires.append(avant)
             else:
-                self.bilan.modifies.append((avant, texte))
+                self.bilan.modifies.append((avant, sans_marques(texte)))
             _ecrire_case(rang.cases[r], texte)
 
     def _colonne(self, tableau: Any, neuve: list[list[str]], b: int) -> None:
