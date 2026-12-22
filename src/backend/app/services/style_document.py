@@ -124,6 +124,8 @@ _ECRITURE_RE = re.compile(
     rf"\b(?:caracteres|lettres|ecriture)\s*,?\s*(?:en\s+|couleur\s+)?(?P<c>{_SUITE_DE_COULEURS})"
     rf"|(?P<c2>{_SUITE_DE_COULEURS})\s*,?\s*(?:et\s+|en\s+)?(?:tres\s+)?(?:gros|grands?)\s+(?:caracteres|lettres)\b"
 )
+#: « Fond noir et texte jaune » : une couleur vive de texte est l'accent ; « texte noir » n'en est pas un.
+_TEXTE_RE = re.compile(rf"\btextes?\s+(?:(?:en|de couleur|couleur)\s+)?(?P<c>{_COULEUR})")
 #: Un document qui se lit de loin : une affiche, une consigne au mur.
 _GRAND_RE = re.compile(
     r"\b(?:gros|grands?)\s+(?:caracteres|texte|lettres)\b|\b(?:grosse|grande)\s+(?:police|ecriture|taille de (?:texte|police))\b"
@@ -139,7 +141,7 @@ _RETOUR_CHARTE_RE = re.compile(r"\b(?:ma|notre|la)\s+charte\b(?![^.\n]{0,60}#)|\
 #: propose le modèle n'est pas celui de la personne.
 _PARLE_DE_STYLE_RE = re.compile(
     r"\b(?:couleurs?|styles?|fonds?|themes?|charte|ambiance|tons?|design|look|police|typo|accents?|palette|sobre|"
-    r"elegante?|chic|chaleureu(?:x|se)|esprit|graphi(?:que|sme)|caracteres|lettres|ecriture)\b"
+    r"coloree?s?|elegante?|chic|chaleureu(?:x|se)|esprit|graphi(?:que|sme)|caracteres|lettres|ecriture)\b"
 )
 _AMBIANCE_RE = re.compile(
     rf"\b(?:styles?|themes?|ambiance|esprit|look|design|rendu|mise en page)\b{_ENTRE}(?P<a>clair|lumineu(?:x|se)|epuree?|"
@@ -290,6 +292,8 @@ def style_dans(message: str) -> dict[str, Any] | None:
         couleurs = [c for c in _couleurs_lues(generales or "") if c not in (lu.get("fond"), lu.get("titres"))]
         if couleurs:
             lu["accents"] = couleurs
+        elif (ecrit := _trouver(_TEXTE_RE, texte)) and not _familles(ecrit) <= _NEUTRES and (vive := _couleur_lue(ecrit)):
+            lu["accents"] = [vive]
     if police := _trouver(_POLICE_RE, texte):
         lu["police"] = {"trebuchet": "Trebuchet MS", "times": "Times New Roman", "segoe ui": "Segoe UI",
                         "gill sans": "Gill Sans MT", "palatino": "Palatino Linotype",

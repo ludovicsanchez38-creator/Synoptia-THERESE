@@ -51,3 +51,18 @@ def test_noir_et_blanc_se_comprend_aussi():
 
 def test_la_charte_reprise_efface_aussi_les_couleurs_dites_en_passant():
     assert style.style_demande(["Reprends ma charte", DEMANDE], PROPOSITIONS[0]) is None
+
+
+def test_quelque_chose_de_colore_laisse_le_modele_traduire():
+    lu = style.style_demande(["5 slides sur notre atelier pour enfants, je veux quelque chose de coloré"],
+                             "fond crème, accents framboise et orange")
+    assert lu["accents"] == [style.COULEURS["framboise"], style.COULEURS["orange"]]
+
+
+@pytest.mark.parametrize(("message", "accents"), [
+    ("PowerPoint, 5 diapositives, fond noir et texte jaune", [style.COULEURS["jaune"]]),
+    ("Un PowerPoint fond blanc, texte noir", None),
+    ("Un PowerPoint fond blanc, texte noir, accent rouge", [style.COULEURS["rouge"]]),
+])
+def test_un_texte_de_couleur_vive_donne_l_accent(message, accents):
+    assert style.style_dans(message).get("accents") == accents
