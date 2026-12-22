@@ -395,6 +395,21 @@ def _format_de_l_etiquette(etiquette: Any, format_nombre: str) -> None:
             avant.addprevious(nombre)
 
 
+def _petites_parts_sur_le_cote(trace: Any, valeurs: list[float]) -> None:
+    """Le camembert tourne pour poser sa plus petite part à trois heures : les
+    chiffres voisins s'y empilent au lieu de se recouvrir en haut du disque."""
+    total = sum(valeurs)
+    if not total:
+        return
+    rang = valeurs.index(min(valeurs))
+    milieu = 360 * (sum(valeurs[:rang]) + valeurs[rang] / 2) / total
+    angle = trace._element.find(qn("c:firstSliceAng"))
+    if angle is None:
+        angle = trace._element.makeelement(qn("c:firstSliceAng"), {})
+        trace._element.append(angle)
+    angle.set("val", str(round(90 - milieu) % 360))
+
+
 def _graphique(toile: Toile, c: Composition, haut: float) -> None:
     p = toile.p
     donnees = CategoryChartData()
@@ -403,8 +418,10 @@ def _graphique(toile: Toile, c: Composition, haut: float) -> None:
         donnees.add_series(nom, valeurs)
     a_cote = bool(c.notes)
     largeur = 7.6 if a_cote else LARGEUR if c.graphique != "secteurs" else 9.0
+    # Au-delà de six parts, les chiffres se chevauchaient sur l'anneau : un camembert plein les pose autour.
+    autour = c.graphique == "secteurs" and len(c.categories) > 6
     cadre = toile.slide.shapes.add_chart(
-        _GENRES_DE_GRAPHIQUE[c.graphique], Inches(GAUCHE), Inches(haut - 0.1), Inches(largeur), Inches(BAS_UTILE - haut + 0.1), donnees)
+        XL_CHART_TYPE.PIE if autour else _GENRES_DE_GRAPHIQUE[c.graphique], Inches(GAUCHE), Inches(haut - 0.1), Inches(largeur), Inches(BAS_UTILE - haut + 0.1), donnees)
     graphe = cadre.chart
     graphe.has_title = False
     graphe.font.name = p.police_corps
@@ -429,6 +446,8 @@ def _graphique(toile: Toile, c: Composition, haut: float) -> None:
         etiquettes.show_value = True
         if not secteurs:
             etiquettes.position = XL_LABEL_POSITION.ABOVE if c.graphique == "courbe" else XL_LABEL_POSITION.OUTSIDE_END
+    if autour:
+        _petites_parts_sur_le_cote(trace, [abs(v or 0) for v in c.series[0][1]])
     if secteurs:
         teintes = p.suite(len(c.categories))
         for i, teinte in enumerate(teintes):
@@ -438,10 +457,14 @@ def _graphique(toile: Toile, c: Composition, haut: float) -> None:
             point.format.line.color.rgb = couleur(p.fond)
             # L'étiquette se lit sur sa part, pas sur le fond.
             etiquette = point.data_label
-            etiquette.font.size = Pt(16)
+            etiquette.font.size = Pt(12 if autour else 16)
             etiquette.font.bold = True
             _format_de_l_etiquette(etiquette, c.format_nombre)
-            etiquette.font.color.rgb = couleur("FFFFFF" if contraste("FFFFFF", teinte) >= contraste("111111", teinte) else "111111")
+            if autour:
+                etiquette.position = XL_LABEL_POSITION.OUTSIDE_END
+                etiquette.font.color.rgb = couleur(p.texte)
+            else:
+                etiquette.font.color.rgb = couleur("FFFFFF" if contraste("FFFFFF", teinte) >= contraste("111111", teinte) else "111111")
     else:
         valeurs, categories = graphe.value_axis, graphe.category_axis
         valeurs.has_major_gridlines = not trace.has_data_labels

@@ -645,6 +645,14 @@ class Palette:
                 if all(_ecart(couleur, autre) > 0.24 for autre in gardees):
                     gardees.append(couleur)
             base = gardees
+        # Douze mois en camembert : quatre teintes en boucle donnaient la même couleur à
+        # janvier, mai et septembre. Les suivantes sont des nuances des premières.
+        socle = list(base)
+        for vers, part in ((self.fond, 0.42), (self.texte, 0.45), (self.fond, 0.66), (self.texte, 0.7)):
+            for couleur in socle:
+                nuance = melange(couleur, vers, part)
+                if len(base) < nombre and contraste(nuance, self.fond) >= 1.25 and all(_ecart(nuance, autre) > 0.05 for autre in base):
+                    base.append(nuance)
         return [base[i % len(base)] for i in range(nombre)]
 
 
