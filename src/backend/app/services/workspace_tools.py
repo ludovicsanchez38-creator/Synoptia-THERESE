@@ -348,7 +348,7 @@ SEARCH_INVOICES_TOOL = {
                 "query": {
                     "type": "string",
                     "description": (
-                        "Reference (meme partielle) ou nom/societe du client. Pour compter ou additionner (« combien de "
+                        "Reference, client, ou prestation (son prix deja pratique). Pour compter ou additionner (« combien de "
                         "devis en attente ? »), laisse vide et donne document_type et statut : le total porte sur toutes les pieces."
                     ),
                 },
@@ -1014,6 +1014,15 @@ async def _search_invoices(
                 + (f" Ce que contient le module, à dire en deux phrases : {releve.par_statut(presentes)}. Un brouillon n’est ni facturé "
                    "ni encaissé ; une facture envoyée se marque « Payée » dans Devis et factures quand l’argent arrive."
                    if presentes else " Le module ne contient encore aucune pièce."))
+    if not rows and query:
+        lues = (await session.execute(statement)).all()
+        if deja := releve.prix_pratiques([p for p, _ in lues], {p.id: releve.nom_du_client(p, c) for p, c in lues}, query):
+            from app.services.prompt_security import get_prompt_security
+
+            noter_lecture("invoice", [p.id for p, _ in lues])
+            return ("Aucune pièce ne porte ce numéro ni ce client, mais cette prestation a déjà été facturée. Prix pratiqués, du plus récent au plus ancien :\n"
+                    + get_prompt_security().sanitize_for_context(deja, source="factures")
+                    + "\nPour un nouveau devis ou une facture, reprends le plus récent sans le redemander, et dis d'où il vient.")
     if not rows:
         cherche = f"« {query} »" if query else "cette demande"
         existants = select(Invoice.document_type, func.count()).group_by(Invoice.document_type)

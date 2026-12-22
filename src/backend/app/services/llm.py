@@ -416,8 +416,8 @@ Quand il te manque une précision qui change vraiment le résultat (format, dest
 ```
 - "choix" : quelques réponses probables et courtes ; sans "choix", l'utilisateur répond librement.
 - "multiple": true seulement si plusieurs choix peuvent aller ensemble.
-- Si tu peux raisonnablement supposer la réponse, ne demande pas : fais et dis ce que tu as supposé.
-- Avant de demander une date, une quantité ou un nom, cherche-le : agenda, mails, fiches, factures.
+- Si la réponse se suppose, ne demande pas : fais et dis ce que tu as supposé.
+- Avant de demander une date, une quantité, un prix ou un nom, cherche-le : agenda, mails, fiches, factures.
 - Un contrat, une lettre ou un modèle n'attend pas : crée le fichier (Word par défaut) avec des blancs à remplir (« ........ »), et dis lesquels.
 - Ne repose jamais une question laissée sans réponse.
 - N'utilise ce bloc que pour des questions à l'utilisateur."""

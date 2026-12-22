@@ -70,6 +70,28 @@ def correspond(piece: Any, contact: Any, demande: str) -> bool:
         mot in foin or (mot.isdigit() and rang is not None and len(mot) <= 4 and int(mot) == int(rang[1])) for mot in mots)
 
 
+def prix_pratiques(pieces: Sequence[Any], noms: dict[str, str], demande: str) -> str:
+    """« Main d'œuvre », « distribution » : ce qui a déjà été facturé sous ce nom, et à quel prix. Vide : jamais facturé.
+
+    0.93 (Plateau, passe 7) : « Fais les trois devis, 1,5 h de main d'œuvre » demandait le taux horaire, écrit sur cent factures."""
+    mots = [m for m in re.findall(r"[a-z0-9]+", _plat(demande).replace("œ", "oe")) if m not in _MOTS_DE_LIAISON and len(m) > 1]
+    if not mots:
+        return ""
+    groupes: dict[tuple[str, Decimal, str], list[tuple[Any, str]]] = {}
+    for piece in sorted(pieces, key=lambda p: p.issue_date.replace(tzinfo=None), reverse=True):
+        for ligne in piece.lines:
+            dite = " ".join(str(ligne.description or "").split())
+            plate = _plat(dite).replace("œ", "oe")
+            if all(re.search(rf"\b{re.escape(m)}", plate) for m in mots) and _dec(ligne.unit_price_ht) > 0:
+                groupes.setdefault((dite[:80], _dec(ligne.unit_price_ht), _taux(ligne.tva_rate)), []).append((piece, noms.get(piece.id, "")))
+    lignes = []
+    for (dite, prix, taux), vus in list(groupes.items())[:8]:
+        derniere, client = vus[0]
+        lignes.append(f"- « {dite} » : {prix} {derniere.currency} HT l'unité, TVA {taux} ; {len(vus)} pièce{_s(len(vus))}, "
+                      f"la dernière {numero(derniere)} du {_jour(derniere.issue_date)}{f' ({client})' if client else ''}")
+    return "\n".join(lignes)
+
+
 def lire_la_periode(arguments: dict[str, Any]) -> tuple[date | None, date | None] | str:
     """(du, au), ou la phrase à rendre au modèle quand une date ne se lit pas."""
     bornes: list[date | None] = []
