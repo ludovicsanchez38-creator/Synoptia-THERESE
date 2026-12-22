@@ -21,6 +21,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from app.services.skills.apercu_classeur import NOTE_DES_SAISIES, valeur_affichee
+from app.services.skills.couleur_d_etat import colorer_l_etat
 from app.services.skills.formules_tableur import references_de, valeurs_des_formules
 from app.services.style_document import Palette, contraste, lisible_sur, melange, portions_colorees
 from openpyxl.formatting.rule import CellIsRule, FormulaRule
@@ -326,6 +327,13 @@ def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | 
                     for case in cases:
                         a_colorer.setdefault(case, mot)
         trouve = trouve or bool(a_colorer)
+        for mot in (demande or {}).get("mots") or []:
+            # « Les impayés en rouge » : l'état d'une colonne, souvent encore vide.
+            for titre in sorted(ligne for f, ligne in entetes if f == ws.title):
+                suivantes = [p.ligne for p in poses if p.genre in ("donnee", "vide") and p.feuille == ws.title and (r := p.ligne) > titre and not any(
+                    f2 == ws.title and titre < r2 <= r for f2, r2 in entetes)]
+                if not any(m is mot for m in a_colorer.values()) and mot.get("couleur"):
+                    trouve = colorer_l_etat(ws, titre, suivantes, mot, lisible_sur(mot["couleur"], "FFFFFF", 3.0)) or trouve
         for (ligne, colonne), mot in a_colorer.items():
             case = ws.cell(row=ligne, column=colonne)
             police = copy.copy(case.font)

@@ -11,6 +11,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from app.services.skills.couleur_d_etat import entetes_du_contenu, etat_vise
 from app.services.skills.une_page import une_page_demandee
 from app.services.style_document import (
     aspects_hors_de_portee,
@@ -123,6 +124,11 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
             absents.append(f"le centrage ne change pas dans un {'PowerPoint' if fmt == 'pptx' else 'Excel'}")
     absents += aspects_hors_de_portee(dernier_message)
     presents, manquants = passages_presents(style, str(arguments.get("content") or ""))
+    if fmt == "xlsx":
+        titres = entetes_du_contenu(str(arguments.get("content") or ""))
+        regles = [p for p in manquants if any(etat_vise(p, ligne) for ligne in titres)]
+        appliques += [f"une règle qui colore toute ligne « {p} », même remplie plus tard" for p in regles]
+        manquants = [p for p in manquants if p not in regles]
     aspects: dict[str, str] = {m["texte"]: " et ".join(dit for cle, dit in (("couleur", "en couleur"), ("gras", "en gras"), ("italique", "en italique"),
                                                             ("souligne", "souligné")) if m.get(cle))
                for m in style.get("mots") or []}
