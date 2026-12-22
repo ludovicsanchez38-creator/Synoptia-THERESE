@@ -888,7 +888,8 @@ function ConfirmationItem({ confirmation, passerAuSecondAccord }: {
         }} />
       ) : isCalendar ? <CalendarDetails confirmation={confirmation} /> : isEmail ? <EmailDetails confirmation={confirmation} /> : isDocument ? <DocumentDetails confirmation={confirmation} /> : requetesDuLotDeRecherches ? <RecherchesDetails requetes={requetesDuLotDeRecherches} /> : <GenericDetails confirmation={confirmation} />}
       {tachePossible && <p id={idPortee} className="mb-2 text-xs text-text-muted">{PORTEE_DE_L_ACCORD_DE_TACHE}</p>}
-      {!choixEnEntete && choix}
+      {/* La pile défile : sous un mail ou un devis un peu long, les boutons passaient hors de vue sans que rien ne le dise. */}
+      {!choixEnEntete && <div className="sticky bottom-0 -mx-3 -mb-3 rounded-b-md border-t border-border bg-surface px-3 py-2" data-testid="choix-de-la-carte">{choix}</div>}
       {/* Le compte et l'arrêt ne s'affichent que si le moteur dit qu'une tâche tourne
           (accord donné ici, ou tâche reprise après un oui en cours de route). */}
       {busy === 'approve' && <ProgresDeLaTache conversationId={confirmation.conversationId} />}
