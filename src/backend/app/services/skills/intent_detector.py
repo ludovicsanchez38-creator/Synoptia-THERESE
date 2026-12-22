@@ -139,15 +139,20 @@ def demande_de_tableur_de_facturation_seul(message: str) -> bool:
 # elle-même. Une recherche vide faite par précaution ne doit pas clore le tour.
 # Ancrée en tête de message (après une formule de politesse) ; dans le doute, non.
 _OBJET_A_CREER = (
-    r"(?:un|une|le|la|mon|ma|ce|cette|des)\s+(?:(?:nouveau|nouvelle|petit|petite)\s+)?"
-    r"(?:tableur|classeur|tableau|fichier|document|power\s*point|pptx|docx|xlsx|pr[ée]sentation|"
-    r"diaporama|note|compte[- ]rendu|courrier|lettre|rapport)\b"
+    r"(?:un|une|le|la|mon|ma|ce|cette|des)\s+(?:(?:nouveau|nouvelle|petit|petite|joli|jolie|beau|belle)\s+)?"
+    r"(?:(?:tableur|classeur|tableau|fichier|document|power\s*point|pptx|docx|xlsx|pr[ée]sentation|"
+    r"diaporama|note|compte[- ]rendu|courrier|lettre|rapport|"
+    # 0.93 (Plateau, passe 2) : « Fais une affiche Word pour mon stand » n'était pas une création.
+    r"word|excel|affiche(?:tte)?|flyer|tract|prospectus|plaquette|brochure|menu|carte de menu|[ée]tiquettes?|"
+    r"planning|contrat|attestation|check-?list)\b"
+    # « Un planning d'équipe en Excel », « une carte des vins Word » : le format dit que c'est un fichier.
+    r"|(?!devis\b|factures?\b)[^\n.;:?!]{1,50}?\b(?:word|excel|power\s*point|pptx?|docx|xlsx|pdf)\b)"
 )
 # Une gérante écrit rarement à l'impératif sec : « Bonjour, peux-tu me faire
 # un tableau… », « Je voudrais un courrier… », « J'ai besoin d'une note… ».
 _POLITESSE = r"(?:(?:bonjour|bonsoir|salut|coucou|hello|merci|s['’]il te pla[iî]t|stp)\b[\s,!.]*)*"
 _A_L_IMPERATIF = (
-    r"(?:cr[ée]e|g[ée]n[èe]re|fais|produis|pr[ée]pare|r[ée]dige|[ée]labore|construis)"
+    r"(?:cr[ée]e|g[ée]n[èe]re|fais|produis|pr[ée]pare|r[ée]dige|[ée]labore|construis|[ée]cris)"
     r"(?:[- ](?:moi|nous))?\s+"
 )
 _A_L_INFINITIF = (

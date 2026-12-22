@@ -59,7 +59,10 @@ OUTILS_METIER = [
         'document_type': {'type': 'string', 'enum': ['facture', 'devis']},
         'tva_applicable': {'type': 'boolean'},
         'currency': {'type': 'string', 'enum': ['EUR', 'CHF', 'USD', 'GBP', 'CAD']},
-        'due_date': {'type': 'string'},
+        'due_date': {'type': 'string', 'description': (
+            'AAAA-MM-JJ : fin de validité d’un devis (« valable jusqu’au 31 janvier ») ou échéance d’une facture, si la personne '
+            'la donne. Jamais dans notes : le PDF l’imprime.'
+        )},
         'client_address': {'type': 'string', 'description': (
             'Adresse postale du client, si la personne la donne. Absente, prépare quand même le brouillon : elle se complète avant le PDF.'
         )},
