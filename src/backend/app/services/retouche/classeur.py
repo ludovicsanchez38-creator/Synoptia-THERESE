@@ -66,7 +66,7 @@ _DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _DATE_ISO_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T]00:00(?::00)?)?$")
 _ANNEE_RE = re.compile(r"^(?:19|20)\d\d$")
 _LIGNES_MAX, _COLONNES_MAX = 5000, 80
-_RECAPITULATIF_RE = re.compile(r"\b(?:sous-total|total|remise|rabais|escompte|tva|ttc|net|acompte|solde|reste|cumul)\b", re.IGNORECASE)
+_RECAPITULATIF_RE = re.compile(r"\b(?:sous-total|total|remise|rabais|escompte|tva|ttc|net|acompte|solde|reste|cumul|résultat|marge|bénéfice|différence|écart)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -258,9 +258,17 @@ class _Copie:
         return _affiche(cellule.value, cellule.number_format or "")
 
     def _zone(self, propose: _Propose) -> _Zone:
-        meilleure: tuple[float, Any, int, dict[int, int], int] | None = None
+        meilleure: tuple[float, Any, int, dict[int, int], int, float] | None = None
+
+        def trous(tete: int) -> float:
+            """« | Réalisé | | Prévu | » au-dessus de « Poste | 2025 | 2026 | 2027 » : une ligne de groupes,
+            pas un en-tête. La part des colonnes remplies dessous qu'elle laisse sans titre."""
+            utiles = [b for b in range(len(propose.grille[tete])) if any(x[b].strip() for x in propose.grille[tete + 1:propose.fin])]
+            return sum(not propose.grille[tete][b].strip() for b in utiles) / len(utiles) if utiles else 0.0
+
         tetes = [r for r in range(propose.debut, min(propose.fin, propose.debut + 8))
                  if sum(bool(t.strip()) for t in propose.grille[r]) >= min(2, len(propose.grille[r]))]
+        creux = {tete: trous(tete) for tete in tetes}
         for feuille in self.classeur.worksheets:
             for ligne in range(1, min(feuille.max_row, 200) + 1):
                 textes = {c: self._texte(feuille, ligne, c) for c in range(1, min(feuille.max_column, _COLONNES_MAX) + 1)}
@@ -277,11 +285,12 @@ class _Copie:
                     note += 0.01 * min(len(couples), 20)
                     # « Total | 264 | 2 714,90 € » se recopie mot pour mot, un en-tête à qui on ajoute une colonne, non.
                     note -= 0.3 * sum(lire_un_nombre(textes[c]) is not None and not _ANNEE_RE.match(textes[c]) for c in pleines) / len(pleines)
-                    if len(couples) >= max(1, len(pleines) / 2) and (meilleure is None or note > meilleure[0] + 1e-9):
-                        meilleure = (note, feuille, ligne, {b: pleines[a] for a, b in couples}, tete)
-        if meilleure is None or meilleure[0] < 0.5:
+                    choix = note - 0.3 * creux[tete]
+                    if len(couples) >= max(1, len(pleines) / 2) and (meilleure is None or choix > meilleure[0] + 1e-9):
+                        meilleure = (choix, feuille, ligne, {b: pleines[a] for a, b in couples}, tete, note)
+        if meilleure is None or meilleure[5] < 0.5:
             raise NonRetouchable("tableau introuvable dans le classeur")
-        note, feuille, entete, colonnes_de, propose.tete = meilleure
+        _, feuille, entete, colonnes_de, propose.tete, note = meilleure
         if len(ecarts := {c - b for b, c in colonnes_de.items()}) == 1:
             # « Taux de TVA | 20 % » dans la ligne d'en-tête : un nombre qui change garde sa colonne.
             place = ecarts.pop()
@@ -735,6 +744,9 @@ class _Copie:
                         if not neuve:
                             self.bilan.modifies.append((_affiche(cellule.value), sans_marques(propose)))
                         cellule.value = sans_marques(propose)
+                        if neuve and _ANNEE_RE.match(cellule.value) and any(
+                                isinstance(zone.feuille.cell(zone.entete, c).value, int) for c in zone.colonnes):
+                            cellule.value = int(cellule.value)  # « 2028 », à côté de 2026 et 2027 qui sont des nombres.
                     continue
                 if not propose and rang in zone.neuves and b not in zone.colonnes_neuves and (suite := self._comme_au_dessus(zone, cellule, seule=True)):
                     self.imitees[id(cellule)] = (cellule, "", "")  # « À commander », laissée vide : elle se calcule aussi ici.
@@ -866,6 +878,18 @@ class _Copie:
         suite: str = transformer(dessus, suivre)
         return suite
 
+    def _comme_a_cote(self, zone: _Zone, cellule: Any) -> str:
+        """Le total de la colonne voisine, tiré vers la droite : « =SUM(D6:D8) », puis « =SUM(E6:E8) »."""
+        gauche = cellule.column - 1
+        a_cote = zone.feuille.cell(cellule.row, gauche).value if gauche else None
+        if not isinstance(a_cote, str) or not a_cote.startswith("="):
+            return ""
+        lues = [a for a in adresses(a_cote) if a.feuille is None]
+        if not lues or any(not a.colonne == a.colonne_fin == gauche or a.ligne <= cellule.row <= a.ligne_fin for a in lues):
+            return ""  # Elle lit sa ligne (« quantité x prix ») : la colonne d'à côté n'en est pas une copie.
+        suite: str = transformer(a_cote, lambda f, c, ligne, _: (c + 1 if f is None and c == gauche else c, ligne))
+        return suite
+
     def _sans_adresse(self, feuille: Any, propose: str) -> str:
         """« =19000*0.9 », que le modèle écrit pour baisser une vente de 10 %, s'écrit 17100."""
         if not propose.startswith("=") or adresses(propose) or re.search(r"[A-Za-z_\[]", propose):
@@ -875,7 +899,8 @@ class _Copie:
 
     def _ecrire_neuve(self, zone: _Zone, zones: list[_Zone], rang: int, b: int, cellule: Any, propose: str) -> None:
         propose = self._sans_adresse(zone.feuille, propose)
-        if rang in zone.neuves and b not in zone.colonnes_neuves and (suite := self._comme_au_dessus(zone, cellule)):
+        en_colonne = b in zone.colonnes_neuves and rang not in zone.neuves
+        if suite := self._comme_a_cote(zone, cellule) if en_colonne else self._comme_au_dessus(zone, cellule) if b not in zone.colonnes_neuves else "":
             # Une ligne nouvelle suit les formules de sa colonne : « valeur du stock » se calcule aussi ici.
             sienne = ""
             if propose.startswith("="):
@@ -886,6 +911,8 @@ class _Copie:
                     pass  # Celle du dessus dit la même chose, et lit les bonnes cases.
             self.imitees[id(cellule)] = (cellule, propose, sienne)
             cellule.value = suite
+            if en_colonne:
+                cellule.number_format = zone.feuille.cell(cellule.row, cellule.column - 1).number_format
             return
         if propose.startswith("="):
             self._ecrire_la_formule(zone, zones, cellule, propose)
@@ -1466,7 +1493,8 @@ def _poser(cellule: Any, propose: str) -> None:
 def _arrondi_de(exacte: float, lue: float, ecrite: str, pourcent: bool) -> bool:
     decimales = len(re.split(r"[.,]", re.sub(r"[^\d.,]", "", ecrite))[-1]) if re.search(r"[.,]\d+\D*$", ecrite) else 0
     echelle = 100 if pourcent else 1
-    return round(exacte * echelle, decimales) == round(lue * echelle, decimales)
+    # Au demi près, dans les deux sens : Excel montre 56,25 en « 56,3 », Python l'arrondit à 56,2.
+    return abs(exacte - lue) * echelle <= 0.5 * 10 ** -decimales + 1e-9
 
 
 def _format_de(entete: str, valeurs: list[str], zone: _Zone, voisines: Sequence[_Zone] = ()) -> str:

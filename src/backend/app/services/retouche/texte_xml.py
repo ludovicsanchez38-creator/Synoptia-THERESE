@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 from app.services.retouche.commun import PUCE_RE, NonRetouchable, mots_changes, sans_marques
@@ -22,6 +22,27 @@ def zones_de_texte(paragraphe: Any) -> list[Any]:
         return []
     return [zone for zone in paragraphe.iter(f"{_W}txbxContent")
             if next((a for a in zone.iterancestors() if a is paragraphe or a.tag in (_REPLI, f"{_W}txbxContent")), None) is paragraphe]
+
+
+def _sous(element: Any, balise: str) -> Iterator[Any]:
+    """Les enfants de ce nom, y compris ceux qu'un contrôle de contenu enveloppe (modèles de facture de Word)."""
+    for enfant in element.iterchildren():
+        if enfant.tag == f"{_W}{balise}":
+            yield enfant
+        elif enfant.tag in (f"{_W}sdt", f"{_W}sdtContent"):
+            yield from _sous(enfant, balise)
+
+
+def rangs_du_tableau(tableau: Any) -> list[Any]:
+    return list(_sous(tableau, "tr"))
+
+
+def cases_du_rang(rang: Any) -> list[Any]:
+    return list(_sous(rang, "tc"))
+
+
+def paragraphes_de(case: Any) -> list[Any]:
+    return list(_sous(case, "p"))
 
 
 def _entre_les_tabulations(noeuds: Sequence[tuple[Any, str]]) -> list[list[tuple[Any, str]]]:

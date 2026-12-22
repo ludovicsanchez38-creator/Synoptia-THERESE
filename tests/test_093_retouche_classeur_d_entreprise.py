@@ -391,3 +391,26 @@ def test_la_couleur_d_un_planning_suit_le_mot(planning, tmp_path):
     retoucher_classeur(planning, texte, tmp_path / "s.xlsx", permis=permis("Ada est à l'atelier vendredi, Zoé en congés lundi puis à l'atelier"))
     f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
     assert [f[x].fill.fgColor.rgb if f[x].fill.fill_type else "" for x in ("B3", "F3", "B4", "C4", "D4")] == ["FFBDD7EE", "", "FFBDD7EE", "", ""]
+
+
+@pytest.mark.parametrize("totaux", [("=SUM(E5:E6)", "=E7-E8"), ("8600", "6600")])
+def test_une_annee_de_plus_dans_un_budget(tmp_path, totaux):
+    """« Ajoute 2028, 3 % de plus que 2027 » : la colonne des écarts devenait 2028, avec les anciennes formules dessous."""
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in (["Budget du club"], [], [None, "Réalisé", None, "Prévu", None], ["Poste", 2025, 2026, "Écart 2026 / 2025"], ["Cotisations", 4000, 4500, "=(C5-B5)/B5"],
+              ["Buvette", 860, 1000, "=(C6-B6)/B6"], ["Total", "=SUM(B5:B6)", "=SUM(C5:C6)", "=(C7-B7)/B7"], ["Assurance", 640, 1000, "=(C8-B8)/B8"],
+              ["Résultat", "=B7-B8", "=C7-C8", "=(C9-B9)/B9"]):
+        f.append(x)
+    for r in range(5, 10):
+        f[f"D{r}"].number_format = "0.0%"
+    f.merge_cells("B3:C3")
+    w.save(tmp_path / "budget.xlsx")
+    texte = ("| Budget du club | | | | |\n| --- | --- | --- | --- | --- |\n| | | | | |\n| | Réalisé | | Prévu | |\n| Poste | 2025 | 2026 | 2028 | Écart 2026 / 2025 |\n"
+             "| Cotisations | 4000 | 4500 | =C5*1.6 | 12,5 % |\n| Buvette | 860 | 1000 | 1400 | 16,3 % |\n"
+             f"| Total | 4860 | 5500 | {totaux[0].replace('E', 'D')} | 13,2 % |\n| Assurance | 640 | 1000 | 2000 | 56,3 % |\n| Résultat | 4220 | 4500 | {totaux[1].replace('E', 'D')} | 6,6 % |")
+    bilan = retoucher_classeur(tmp_path / "budget.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Ajoute une colonne 2028"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert [f[f"D{r}"].value for r in range(4, 10)] == [2028, "=C5*1.6", 1400, "=SUM(D5:D6)", 2000, "=D7-D8"]
+    assert f["E4"].value == "Écart 2026 / 2025" and f["E5"].value == "=(C5-B5)/B5" and f["E5"].number_format == "0.0%"
+    assert not bilan.modifies and not bilan.ecarts and bilan.ajoutes == ["colonne « 2028 »"]

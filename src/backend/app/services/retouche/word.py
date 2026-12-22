@@ -27,7 +27,14 @@ from app.services.retouche.commun import (
     une_case,
 )
 from app.services.retouche.numerotation import Numerotation
-from app.services.retouche.texte_xml import XML_ESPACE, poser_le_texte, zones_de_texte
+from app.services.retouche.texte_xml import (
+    XML_ESPACE,
+    cases_du_rang,
+    paragraphes_de,
+    poser_le_texte,
+    rangs_du_tableau,
+    zones_de_texte,
+)
 from app.services.style_document import colorer_les_passages
 from docx import Document
 from docx.opc.constants import RELATIONSHIP_TYPE
@@ -91,7 +98,7 @@ class _Rang:
 
 
 def _lire_un_rang(rang: Any) -> _Rang:
-    lu = _Rang(rang, list(rang.iterchildren(qn("w:tc"))), [], [])
+    lu = _Rang(rang, cases_du_rang(rang), [], [])
     for r, case in enumerate(lu.cases):
         suite = case.vMerge == "continue"
         lu.textes += ["" if suite else _contenu_de_cellule(case), *[""] * (case.grid_span - 1)]
@@ -214,14 +221,14 @@ def _unites(element: Any) -> Iterator[_Unite]:
                     yield _Unite(enfant, "paragraphe", ligne, rang, len(lignes))
         elif enfant.tag == qn("w:tbl"):
             rangs: list[_Rang] = []
-            for tr in enfant.iterchildren(qn("w:tr")):
+            for tr in rangs_du_tableau(enfant):
                 if next(tr.iter(qn("w:tbl")), None) is None:
                     rangs.append(_lire_un_rang(tr))
                     continue
                 if rangs:
                     yield _Unite(enfant, "tableau", grille=[r.textes for r in rangs], rangs=rangs)
                     rangs = []
-                for tc in tr.iterchildren(qn("w:tc")):  # Une ligne de mise en page : des tableaux côte à côte.
+                for tc in cases_du_rang(tr):  # Une ligne de mise en page : des tableaux côte à côte.
                     yield from _unites(tc)
             if rangs:
                 yield _Unite(enfant, "tableau", grille=[r.textes for r in rangs], rangs=rangs)
@@ -723,7 +730,7 @@ class _Copie:
             for a, rang in enumerate(rangs):
                 if a not in {x for x, _ in paires}:
                     self.bilan.retires.append(" | ".join(x for x in grille[a] if x))
-                    tableau.remove(rang.element)
+                    rang.element.getparent().remove(rang.element)
         for b in nouvelles:
             self._colonne(tableau, neuve, b)
 
@@ -760,7 +767,7 @@ class _Copie:
 
     def _colonne(self, tableau: Any, neuve: list[list[str]], b: int) -> None:
         """Une colonne de plus : une case fusionnée qui passe par là s'élargit."""
-        rangs = [_lire_un_rang(tr) for tr in tableau.iterchildren(qn("w:tr"))]
+        rangs = [_lire_un_rang(tr) for tr in rangs_du_tableau(tableau)]
         if len(rangs) != len(neuve):
             raise NonRetouchable("colonne à ajouter sans correspondance des lignes", 1.0)
         for rang, ligne in zip(rangs, neuve, strict=True):
@@ -857,14 +864,14 @@ class _Copie:
     def _tableau_neuf(self, bloc: Bloc, apres: Any) -> Any:
         largeur = max(len(x) for x in bloc.lignes)
         existants = [t for t in self.corps.iterchildren(qn("w:tbl"))
-                     if len(list(t.iterchildren(qn("w:tr")))) >= 2 and not t.findall(".//" + qn("w:gridSpan"))
-                     and len(list(next(t.iterchildren(qn("w:tr"))).iterchildren(qn("w:tc")))) == largeur]
+                     if len(rangs_du_tableau(t)) >= 2 and not t.findall(".//" + qn("w:gridSpan"))
+                     and len(cases_du_rang(rangs_du_tableau(t)[0])) == largeur]
         if existants:
             copie = copy.deepcopy(existants[0])
-            rangs = list(copie.iterchildren(qn("w:tr")))
+            rangs = rangs_du_tableau(copie)
             modeles = [_copie_nue(rangs[0]), _copie_nue(rangs[1])]
             for rang in rangs:
-                copie.remove(rang)
+                rang.getparent().remove(rang)
         else:
             table = self.document.add_table(rows=2, cols=largeur)
             noms = {s.name for s in self.document.styles}
@@ -872,13 +879,13 @@ class _Copie:
                 table.style = "Table Grid"
             copie = table._tbl
             copie.getparent().remove(copie)
-            rangs = list(copie.iterchildren(qn("w:tr")))
+            rangs = rangs_du_tableau(copie)
             modeles = [copy.deepcopy(rangs[0]), copy.deepcopy(rangs[1])]
             for rang in rangs:
-                copie.remove(rang)
+                rang.getparent().remove(rang)
         for r, ligne in enumerate(bloc.lignes):
             rang = copy.deepcopy(modeles[min(r, 1)])
-            for c, case in enumerate(rang.iterchildren(qn("w:tc"))):
+            for c, case in enumerate(cases_du_rang(rang)):
                 _ecrire_case(case, ligne[c] if c < len(ligne) else "")
             copie.append(rang)
         return copie
@@ -1016,7 +1023,7 @@ def _ecrire_paragraphe(paragraphe: Any, texte: str, *, garder_le_gras: bool) -> 
 
 def _ecrire_case(case: Any, texte: str) -> None:
     """Le nouveau texte de la case, chaque ligne à sa place."""
-    paragraphes = list(case.iterchildren(qn("w:p")))
+    paragraphes = paragraphes_de(case)
     if not paragraphes:
         return
     garder = _entierement_gras(paragraphes[0])
@@ -1035,7 +1042,7 @@ def _ecrire_case(case: Any, texte: str) -> None:
     for paragraphe, ligne in zip(remplis, lignes, strict=False):
         _ecrire_paragraphe(paragraphe, ligne, garder_le_gras=garder)
     for autre in remplis[len(lignes):]:
-        case.remove(autre)
+        autre.getparent().remove(autre)
 
 
 def retoucher_word(chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, permis: Permis | None = None) -> Bilan:

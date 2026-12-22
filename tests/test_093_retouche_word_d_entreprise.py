@@ -259,3 +259,23 @@ def test_les_couleurs_d_un_planning_word(tmp_path):
         return fond.get(qn("w:fill")) if fond is not None else ""
 
     assert [teinte(2, 1), teinte(3, 2), teinte(4, 1), teinte(4, 2)] == ["", "BDD7EE", "BDD7EE", ""]
+
+
+def test_un_modele_de_facture_a_controles_de_contenu(tmp_path):
+    """Les modèles de facture de Word enveloppent lignes et cases : elles ne se lisaient pas du tout."""
+    def enveloppe(element, ident):
+        controle = parse_xml(f'<w:sdt {nsdecls("w")}><w:sdtPr><w:id w:val="{ident}"/></w:sdtPr><w:sdtContent/></w:sdt>')
+        element.addprevious(controle)
+        controle.find(qn("w:sdtContent")).append(element)
+
+    d = Document()
+    t = _tableau(d, [("Désignation", "Montant"), ("Pose de volets", "960 €"), ("Fourniture", "2 060 €")])
+    for rang, element in enumerate((t.rows[2].cells[0].paragraphs[0]._p, t.rows[2].cells[1]._tc, t.rows[1]._tr), 11):
+        enveloppe(element, rang)
+    d.save(tmp_path / "facture.docx")
+    texte = extract_text(tmp_path / "facture.docx") or ""
+    assert texte == "Désignation\tMontant\n\nPose de volets\t960 €\n\nFourniture\t2 060 €"
+    bilan = retoucher_word(tmp_path / "facture.docx", _markdown(texte.replace("960", "990").replace("Fourniture", "Volets")), tmp_path / "s.docx",
+                           permis=permis("La pose est à 990 €"))
+    assert extract_text(tmp_path / "s.docx") == texte.replace("960", "990").replace("Fourniture", "Volets") and len(bilan.modifies) == 2
+    assert len(Document(str(tmp_path / "s.docx")).element.body.findall(".//" + qn("w:sdt"))) == 3

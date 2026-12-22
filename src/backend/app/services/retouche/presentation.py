@@ -178,6 +178,8 @@ class _Copie:
         graphiques = [[f.chart for f in d.shapes if f.has_chart] for d in diapos]
         avec_graphiques = [[*x, *(_Ligne(None, " | ".join(t.split("\t")), "\t" in t) for g in gs for t in lire_un_graphique(g))]
                            for x, gs in zip(lues, graphiques, strict=True)]
+        for proposee in proposees:
+            proposee.corps = next((x for lue in lues if len(x := _deplier_les_colonnes(lue, proposee.corps)) > len(proposee.corps)), proposee.corps)
         paires = self._rapprocher(avec_graphiques, proposees)
         inverses = {j: i for i, j in paires.items()}
         for i, j in paires.items():
@@ -545,6 +547,26 @@ def _deplacees(avant: list[Any], apres: list[Any]) -> int:
     for r, valeur in enumerate(rangs):
         longueurs.append(1 + max((longueurs[k] for k in range(r) if rangs[k] < valeur), default=0))
     return len(rangs) - max(longueurs, default=0)
+
+
+def _deplier_les_colonnes(anciennes: list[_Ligne], corps: list[Bloc]) -> list[Bloc]:
+    """« Avant » et « Après », deux colonnes de texte : le modèle en fait un tableau. Chaque
+    colonne redevient sa zone."""
+    lues = [cle(x.texte) for x in anciennes if not x.tableau]
+    rendus: list[Bloc] = []
+    for bloc in corps:
+        cases = [x for ligne in bloc.lignes for x in ligne if x.strip()] if bloc.genre == "tableau" else []
+        if not cases or any(x.tableau for x in anciennes) or sum(cle(x) in lues for x in cases) < 0.6 * len(cases):
+            rendus.append(bloc)
+            continue
+        largeur = max(len(x) for x in bloc.lignes)
+        par_colonne = [ligne[c] for c in range(largeur) for ligne in bloc.lignes if c < len(ligne) and ligne[c].strip()]
+        # Des cartes côte à côte se lisent l'une après l'autre ; une frise, ligne par ligne : l'ordre du fichier tranche.
+        ordres = [par_colonne, cases]
+        suites = [sum(lues.index(a) < lues.index(b) for a, b in zip(x, x[1:], strict=False) if a in lues and b in lues)
+                  for x in ([cle(y) for y in z] for z in ordres)]
+        rendus += [Bloc("texte", y) for x in ordres[suites[1] > suites[0]] for y in x.split("\n")]
+    return rendus
 
 
 def _separer_les_lignes_jointes(anciennes: list[_Ligne], nouvelles: list[Bloc]) -> list[Bloc]:

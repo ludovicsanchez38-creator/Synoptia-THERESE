@@ -170,3 +170,16 @@ def test_un_numero_de_diapositive_recalcule_par_le_modele_ne_gene_pas(tmp_path):
     texte = "## Offre\nUn point\nMenuiserie Fictive\n1\n\n---\n## Garanties\n- Dix ans\n\n---\n## Suite\nUn point\nMenuiserie Fictive\n3"
     bilan = retoucher_presentation(tmp_path / "offre.pptx", texte, tmp_path / "s.pptx", permis=permis("Ajoute les garanties"))
     assert bilan.ajoutes == ["diapositive « Garanties »"] and not bilan.modifies
+
+
+def test_deux_colonnes_de_texte_recrites_en_tableau(tmp_path):
+    """« Avant » et « Après » côte à côte : toute la présentation était refaite."""
+    p = Presentation()
+    s = p.slides.add_slide(p.slide_layouts[3])
+    s.shapes.title.text = "Avant, après"
+    for place, lignes in ((1, ("Avant", "Simple vitrage", "Bruit de la route")), (2, ("Après", "Double vitrage", "Silence"))):
+        s.placeholders[place].text_frame.text = "\n".join(lignes)
+    p.save(tmp_path / "avant.pptx")
+    texte = "## Avant, après\n| Avant | Après |\n| --- | --- |\n| Simple vitrage | Triple vitrage |\n| Bruit de la route | Silence |"
+    bilan = retoucher_presentation(tmp_path / "avant.pptx", texte, tmp_path / "s.pptx", permis=permis("En triple vitrage"))
+    assert _tout(tmp_path / "s.pptx") == [x.replace("Double", "Triple") for x in _tout(tmp_path / "avant.pptx")] and len(bilan.modifies) == 1

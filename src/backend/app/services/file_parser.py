@@ -313,7 +313,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
 
     doc = Document(str(file_path) if isinstance(file_path, Path) else file_path)
     from app.services.retouche.numerotation import Numerotation
-    from app.services.retouche.texte_xml import zones_de_texte
+    from app.services.retouche.texte_xml import cases_du_rang, rangs_du_tableau, zones_de_texte
     from docx.enum.section import WD_HEADER_FOOTER
     from docx.opc.constants import RELATIONSHIP_TYPE
     from docx.oxml import parse_xml
@@ -402,17 +402,17 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                     continue
                 tableau = Table(enfant, parent)
                 tronque = False
-                for ligne in tableau._tbl.iterchildren(qn("w:tr")):
+                for ligne in rangs_du_tableau(tableau._tbl):
                     if next(ligne.iter(qn("w:tbl")), None) is not None:
                         # Des tableaux posés côte à côte dans une ligne de mise en page : chacun se lit à son tour.
-                        for tc in ligne.iterchildren(qn("w:tc")):
+                        for tc in cases_du_rang(ligne):
                             if cellules_lues < MAX_DOCX_CELLULES and (contenu := extraire_blocs(tc, _Cell(tc, tableau), lire_notes=lire_notes)):
                                 morceaux.append(contenu)
                         continue
                     cellules: list[str] = []
                     colonnes = 0
                     colonnes_vides = 0
-                    for tc in ligne.iterchildren(qn("w:tc")):
+                    for tc in cases_du_rang(ligne):
                         span = tc.grid_span
                         colonnes += span
                         if not 1 <= span <= MAX_DOCX_COLONNES or colonnes > MAX_DOCX_COLONNES or cellules_lues >= MAX_DOCX_CELLULES:
