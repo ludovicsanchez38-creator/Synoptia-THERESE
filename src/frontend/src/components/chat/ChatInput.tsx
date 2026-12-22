@@ -1841,12 +1841,12 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
                   est lisible à l'écran (elle n'existait qu'en sr-only). */}
               <span
                 data-testid={`index-status-${file.path}`}
-                role={file.indexStatus === 'error' ? 'alert' : 'status'}
+                role={file.indexStatus === 'error' && !file.outsideWorkspace ? 'alert' : 'status'}
                 aria-live="polite"
                 className={`inline-flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-semibold ${
                   file.indexStatus === 'ready'
                     ? 'bg-[var(--color-success-tint)] text-success'
-                    : file.indexStatus === 'error'
+                    : file.indexStatus === 'error' && !file.outsideWorkspace
                       ? 'bg-[var(--color-error-tint)] text-error'
                       : 'bg-[var(--color-info-tint)] text-info'
                 }`}
@@ -1854,7 +1854,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
                 {file.indexStatus === 'indexing' && (
                   <Spinner taille="ligne" data-testid="index-spinner" />
                 )}
-                {file.indexStatus === 'ready' ? 'Prêt' : file.indexStatus === 'error' ? 'Échec' : 'Indexation en cours'}
+                {file.indexStatus === 'ready' ? 'Prêt' : file.outsideWorkspace ? 'À confirmer' : file.indexStatus === 'error' ? 'Échec' : 'Indexation en cours'}
               </span>
               {file.indexStatus === 'error' && file.retryable !== false && !file.outsideWorkspace && (
                 <button
@@ -1868,12 +1868,14 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
               )}
               {file.indexStatus === 'error' && file.outsideWorkspace && (
                 <div className="w-full text-xs text-text-muted">
-                  Une copie sera créée dans ton dossier de travail ; le fichier d’origine sera conservé.
+                  Ce fichier n’est pas dans ton dossier de travail. Pour le lire, THÉRÈSE en fait une copie dedans ; l’original ne bouge pas.
                   <button type="button" onClick={() => void confirmerCopie(file)} className="min-h-11 px-2 font-semibold text-accent-cyan-ink">Confirmer la copie dans le dossier de travail</button>
                   <button type="button" onClick={() => removeFile(index)} className="min-h-11 px-2">Annuler</button>
                 </div>
               )}
-              {file.indexStatus === 'error' && file.indexError && (
+              {/* 0.93, Plateau (passe 4) : une copie à confirmer n'est pas un échec. Le rouge
+                  « Ce fichier ne sera pas utilisé » contredisait le bouton d'à côté. */}
+              {file.indexStatus === 'error' && file.indexError && !file.outsideWorkspace && (
                 <span className="w-full px-1 text-xs text-error">
                   {file.indexError} Ce fichier ne sera pas utilisé pour répondre.
                 </span>
