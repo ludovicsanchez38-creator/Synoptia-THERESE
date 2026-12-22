@@ -132,3 +132,18 @@ def test_un_devis_de_deux_lignes_avec_note_tient_sur_une_page(tmp_path):
 def test_la_mention_legale_n_est_jamais_seule_en_page_deux(tmp_path, lignes):
     page = next(page for page in _pages(tmp_path, "Acompte à la commande.", lignes) if "Mentionslégales" in page)
     assert "CONDITIONS" in page
+
+
+async def test_le_premier_message_apres_un_demarrage_connait_le_profil(client):
+    """Le profil chiffré n'est pas lu au démarrage : le premier devis partait à 10 % de TVA."""
+    from app.models.database import get_session_context
+
+    async with get_session_context() as session:
+        await user_profile.set_user_profile(session, UserProfile(name="Karima Benali", regime_tva="franchise"), embed_in_qdrant=False)
+    user_profile.set_cached_profile(None)
+    try:
+        await client.post("/api/chat/send", json={"message": "Aide-moi", "stream": False, "locale_seulement": True})
+        lu = user_profile.get_cached_profile()
+        assert lu is not None and lu.sans_tva()
+    finally:
+        user_profile.set_cached_profile(None)

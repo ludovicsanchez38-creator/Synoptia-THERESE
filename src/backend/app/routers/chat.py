@@ -190,6 +190,7 @@ from app.services.tool_confirmations import (
     tour_du_fil,
 )
 from app.services.tool_selection import domaines_demandes
+from app.services.user_profile import get_cached_profile, get_user_profile
 from app.services.web_search import (
     execute_browser_action,
     execute_web_search,
@@ -2218,6 +2219,10 @@ async def send_message(
     # carte née à ce tour retirera les cartes encore en attente des tours
     # précédents de ce fil (tool_confirmations.register_pending).
     nouveau_tour(conversation.id)
+    if get_cached_profile() is None:
+        # 0.93 (Plateau, passe 2) : au démarrage, le profil chiffré n'est pas encore lu.
+        # Le premier devis partait à 10 % de TVA chez une traiteuse en franchise.
+        await get_user_profile(session)
 
     dossier: dossier_projet.DossierConfirme | None = None
     if analyse_dossier:
