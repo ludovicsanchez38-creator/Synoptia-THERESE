@@ -77,7 +77,13 @@ def prix_pratiques(pieces: Sequence[Any], noms: dict[str, str], demande: str) ->
     mots = [m for m in re.findall(r"[a-z0-9]+", _plat(demande).replace("œ", "oe")) if m not in _MOTS_DE_LIAISON and len(m) > 1]
     if not mots:
         return ""
-    rangees = sorted(pieces, key=lambda p: p.issue_date.replace(tzinfo=None), reverse=True)
+    # 0.93 (passe 8) : « à mes prix habituels » reprenait les 9,00 € d'un devis resté en brouillon, contre 9,50 € sur cinq ans de factures. Ce qui a été
+    # facturé passe avant ce qui a été proposé, et un brouillon ne dit un prix que si rien d'autre ne le dit.
+    def rang(p: Any) -> int:
+        statut = getattr(p, "status", "sent")
+        return 0 if p.document_type != "devis" and statut in EMISES else 1 if p.document_type == "devis" and statut != "draft" else 2
+
+    rangees = sorted(sorted(pieces, key=lambda p: p.issue_date.replace(tzinfo=None), reverse=True), key=rang)
 
     def chercher(voulus: list[str]) -> str:
         groupes: dict[tuple[str, Decimal, str], list[tuple[Any, str]]] = {}
@@ -88,10 +94,13 @@ def prix_pratiques(pieces: Sequence[Any], noms: dict[str, str], demande: str) ->
                 if all(re.search(rf"\b{re.escape(m)}", plate) for m in voulus) and _dec(ligne.unit_price_ht) > 0:
                     groupes.setdefault((dite[:80], _dec(ligne.unit_price_ht), _taux(ligne.tva_rate)), []).append((piece, noms.get(piece.id, "")))
         lignes = []
+        if any(rang(vus[0][0]) < 2 for vus in groupes.values()):
+            groupes = {cle: gardes for cle, vus in groupes.items() if (gardes := [v for v in vus if rang(v[0]) < 2])}
         for (dite, prix, taux), vus in list(groupes.items())[:8]:
             derniere, client = vus[0]
             lignes.append(f"- « {dite} » : {prix} {derniere.currency} HT l'unité, TVA {taux} ; {len(vus)} pièce{_s(len(vus))}, "
-                          f"la dernière {numero(derniere)} du {_jour(derniere.issue_date)}{f' ({client})' if client else ''}")
+                          f"la dernière {numero(derniere)} du {_jour(derniere.issue_date)}{f' ({client})' if client else ''}"
+                          + ("" if rang(derniere) == 0 else ", proposé, jamais facturé"))
         return "\n".join(lignes)
 
     if trouvees := chercher(mots):

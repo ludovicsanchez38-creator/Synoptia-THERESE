@@ -1028,8 +1028,8 @@ async def _search_invoices(
 
             noter_lecture("invoice", [p.id for p, _ in lues])
             pratiques: str = get_prompt_security().sanitize_for_context(deja, source="factures")
-            return ("Aucune pièce ne porte ce numéro ni ce client, mais cette prestation a déjà été facturée. Prix pratiqués, du plus récent au plus ancien :\n"
-                    f"{pratiques}\nPour un nouveau devis ou une facture, reprends le plus récent sans le redemander, et dis d'où il vient.")
+            return ("Aucune pièce ne porte ce numéro ni ce client, mais cette prestation a déjà été facturée. Prix pratiqués, facturés d'abord, du plus récent au plus ancien :\n"
+                    f"{pratiques}\nPour un nouveau devis ou une facture, reprends le premier sans le redemander, et dis d'où il vient.")
     if not rows:
         cherche = f"« {query} »" if query else "cette demande"
         existants = select(Invoice.document_type, func.count()).group_by(Invoice.document_type)
