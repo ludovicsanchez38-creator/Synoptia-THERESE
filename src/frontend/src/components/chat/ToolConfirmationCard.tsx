@@ -306,6 +306,11 @@ function ligneDeCarte(key: string, raw: unknown, args: Record<string, unknown>):
     if (key === 'jours' && /^[1-7]+$/.test(raw)) return [libelle, joursEnClair(raw)];
     const traduit = VALEURS_EN_FRANCAIS[key]?.[raw];
     if (traduit) return [libelle, traduit];
+    if (key === 'start' || key === 'end') {
+      // La carte à cocher (document) dit les mêmes jours que la carte simple.
+      const journees = journeesEntieres(value(args, 'start'), value(args, 'end'), value(args, 'timezone') || 'Europe/Paris');
+      if (journees) return [libelle, dateDeConfirmation(journees[key === 'start' ? 0 : 1])];
+    }
     return [libelle, ['due_date', 'issue_date', 'start', 'end', 'valid_until', 'date'].includes(key) ? dateDeConfirmation(raw) : raw];
   }
   if (Array.isArray(raw) && raw.every((element) => typeof element === 'string' || typeof element === 'number')) {

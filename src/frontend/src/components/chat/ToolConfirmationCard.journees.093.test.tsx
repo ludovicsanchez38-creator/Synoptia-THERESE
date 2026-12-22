@@ -5,11 +5,11 @@ import { useChatStore } from '../../stores/chatStore';
 import { useToolConfirmationStore } from '../../stores/toolConfirmationStore';
 import { ToolConfirmationCard } from './ToolConfirmationCard';
 
-function carte(start: string, end: string) {
+function carte(start: string, end: string, plus: Record<string, unknown> = {}) {
   useChatStore.setState({ currentConversationId: 'fil' });
   useToolConfirmationStore.setState({ pending: [] });
   useToolConfirmationStore.getState().add({
-    confirmation_id: 'c', conversationId: 'fil', tool_name: 'create_calendar_event', arguments: { summary: 'Congés', start, end },
+    confirmation_id: 'c', conversationId: 'fil', tool_name: 'create_calendar_event', arguments: { summary: 'Congés', start, end, ...plus },
   });
   return render(<ToolConfirmationCard />).container;
 }
@@ -28,4 +28,13 @@ it('un rendez-vous garde ses heures', () => {
   const rendu = carte('2027-01-12T16:00:00Z', '2027-01-12T17:00:00Z');
   expect(rendu).toHaveTextContent('17:00');
   expect(rendu).not.toHaveTextContent('Journée entière');
+});
+
+it('tirée d’un document, la carte à cocher nomme aussi le dernier jour compris', () => {
+  const rendu = carte('2027-01-03T23:00:00Z', '2027-01-08T23:00:00Z', {
+    _champs_a_valider: ['summary', 'start', 'end'], _documents_d_origine: ['planning.docx'], _provenance_documents: 'documents',
+  });
+  expect(rendu).toHaveTextContent('Début : lundi 4 janvier 2027');
+  expect(rendu).toHaveTextContent('Fin : vendredi 8 janvier 2027');
+  expect(rendu).not.toHaveTextContent('00:00');
 });
