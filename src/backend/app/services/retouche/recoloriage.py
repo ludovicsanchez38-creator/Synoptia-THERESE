@@ -30,7 +30,7 @@ from app.services.style_document import (
 
 #: Les fichiers d'une entreprise, en plus de ceux que `style_document` nomme.
 _FICHIERS = (rf"(?:{_DOCUMENTS}|devis|factures?|contrats?|planning|budget|courriers?|lettre|menu|offre|proposition|catalogue|grille|bilan|"
-             r"compte[- ]rendu|attestation|affiche|flyer|cv|suivi|tableaux|version|page|fiche|ensemble)")
+             r"compte[- ]rendu|attestation|affiche|flyer|cv|suivi|tableaux|version|copie|page|fiche|ensemble)")
 _TOUT_EN_RE = re.compile(
     rf"\b(?:tout|toute|(?:le|la|les|l'|mon|ma|mes|ce|cette|cet|notre|nos|meme|memes|une?)\s*{_FICHIERS}|le|la|refais|(?:les|ses|mes|nos)\s+couleurs|couleurs?)"
     rf"(?:\s+(?:tout|joint|entier|mais|plutot|exactement|passent?|passees?|soi(?:en)?t))*\s+(?:en|au|a la|vers le)\s+(?P<c>{_SUITE_DE_COULEURS})")
@@ -63,7 +63,8 @@ class DemandeDeCouleur:
 
 
 #: « Fais-moi un Word en vert avec ces notes » : un document neuf, le fichier joint n'est que sa matière.
-_DOCUMENT_NEUF_RE = re.compile(r"\b(?:fais|cree|prepare|redige|genere|ecris|monte|produis)\w*(?:[- ]moi)?\s+(?:un|une|des|le|la)\b(?!\s*(?:meme|copie))")
+_DOCUMENT_NEUF_RE = re.compile(r"\b(?:(?:fais|fait|faire)(?:[- ]moi)?\s+(?:un|une|des)|(?:cree|prepare|redige|genere|ecris|monte|produis)\w*(?:[- ]moi)?\s+(?:un|une|des|le|la))\b"
+                               r"(?!\s*(?:meme|copie))")
 
 
 def _dites(message: str, plates: str) -> str:

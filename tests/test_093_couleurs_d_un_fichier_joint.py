@@ -239,7 +239,7 @@ def test_ce_qui_ne_se_recolore_pas_dit_pourquoi(tmp_path, cas):
 
 
 @pytest.mark.parametrize(("message", "cibles", "seule"), [
-    ("Mets tout en vert", (VERT,), True), ("Mets-le en vert", (VERT,), True), ("Je veux tout en vert foncé", ("1D5033",), True),
+    ("Mets tout en vert", (VERT,), True), ("Mets-le en vert", (VERT,), True), ("Fais le tableau en vert", (VERT,), True), ("Fais-moi une copie en vert", (VERT,), True), ("Je veux tout en vert foncé", ("1D5033",), True),
     ("Mets mon devis en vert et garde tout le reste", (VERT,), True), ("Même fichier mais en vert", (VERT,), True),
     ("Peux-tu le mettre aux couleurs de ma charte, vert #1B5E20 ?", ("1B5E20",), True), ("Mets-moi ce PowerPoint en vert et blanc", (VERT,), True),
     ("Remplace le bleu par du vert", (VERT,), True), ("Mets tout en vert et change la date au 12 janvier", (VERT,), False),
@@ -251,7 +251,7 @@ def test_la_demande_se_lit(message, cibles, seule):
 
 @pytest.mark.parametrize("message", [
     "Mets-les en rouge", "Mets la ligne Total en vert", "Mets « Volpi » en vert", "Ajoute une ligne « Peinture en vert » à 300 €",
-    "Fond vert et écriture blanche", "Fais-moi un Word en vert avec ces notes", "Mets la caution à 300 €", "Écris plus gros",
+    "Fond vert et écriture blanche", "Fais-moi un Word en vert avec ces notes", "Rédige la lettre en vert", "Mets les dates en bleu", "Mets la page 2 en vert", "Mets la caution à 300 €", "Écris plus gros",
 ])
 def test_ce_qui_vise_autre_chose_garde_son_chemin(message):
     assert demande_de_couleur(message) is None
