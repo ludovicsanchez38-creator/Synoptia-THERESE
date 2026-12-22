@@ -17,6 +17,7 @@ from app.models.schemas_escalation import (
     UncertaintyCheckRequest,
 )
 from app.services.token_tracker import (
+    LIMITES_CHOISIES,
     TokenLimits,
     TokenTracker,
     detect_uncertainty,
@@ -122,7 +123,8 @@ async def get_token_limits(
     if pref:
         try:
             data = json.loads(pref.value)
-            limits = TokenLimits.from_dict(data)
+            choisies = await session.scalar(select(Preference.id).where(Preference.key == LIMITES_CHOISIES))
+            limits = TokenLimits.from_dict(data, choisies=choisies is not None)
             # Update tracker with saved limits
             tracker = get_token_tracker()
             tracker.set_limits(limits)
@@ -167,6 +169,8 @@ async def set_token_limits(
             category="llm",
         )
         session.add(pref)
+    if await session.scalar(select(Preference.id).where(Preference.key == LIMITES_CHOISIES)) is None:
+        session.add(Preference(key=LIMITES_CHOISIES, value="true", category="llm"))
 
     await session.commit()
 

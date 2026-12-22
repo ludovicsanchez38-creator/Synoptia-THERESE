@@ -409,6 +409,16 @@ ANCIEN_DEFAUT_JETONS_DU_JOUR = 500_000
 DEFAUT_JETONS_DU_JOUR = 20_000_000
 DEFAUT_DOLLARS_DU_JOUR = 5.0
 
+#: 0.93 (décision de Ludo du 22/12) : 100 000 jetons rédigés arrêtaient une journée
+#: chargée vers 0,40 $, bien avant les 5 $. Le défaut passe à un million ; ce sont
+#: les dollars qui arrêtent la journée.
+ANCIEN_DEFAUT_SORTIE_DU_JOUR = 100_000
+DEFAUT_SORTIE_DU_JOUR = 1_000_000
+
+#: Préférence posée avec les limites enregistrées depuis la 0.93 : une valeur égale à un
+#: ancien défaut y est un choix de la personne, plus un reste du bouton « Sauver ».
+LIMITES_CHOISIES = "token_limits_choisies"
+
 
 def plafond_atteint(montant: float, plafond: float) -> bool:
     """Dix fois 0,01 $ peuvent donner un cumul juste inférieur à 0,10 $.
@@ -457,7 +467,7 @@ class TokenLimits:
 
     # Daily limits
     daily_input_limit: int = DEFAUT_JETONS_DU_JOUR
-    daily_output_limit: int = 100000  # 100K tokens/day
+    daily_output_limit: int = DEFAUT_SORTIE_DU_JOUR
 
     # Plafond mensuel, en USD (tarifs fournisseurs en dollars ; le nom du
     # champ reste historique - dette de renommage actée en 0.48.1)
@@ -482,15 +492,19 @@ class TokenLimits:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "TokenLimits":
+    def from_dict(cls, data: dict, *, choisies: bool = False) -> "TokenLimits":
         jetons_du_jour = data.get("daily_input_limit", DEFAUT_JETONS_DU_JOUR)
-        if jetons_du_jour == ANCIEN_DEFAUT_JETONS_DU_JOUR:
-            jetons_du_jour = DEFAUT_JETONS_DU_JOUR
+        sortie_du_jour = data.get("daily_output_limit", DEFAUT_SORTIE_DU_JOUR)
+        if not choisies:
+            if jetons_du_jour == ANCIEN_DEFAUT_JETONS_DU_JOUR:
+                jetons_du_jour = DEFAUT_JETONS_DU_JOUR
+            if sortie_du_jour == ANCIEN_DEFAUT_SORTIE_DU_JOUR:
+                sortie_du_jour = DEFAUT_SORTIE_DU_JOUR
         return cls(
             max_input_tokens=data.get("max_input_tokens", 8000),
             max_output_tokens=data.get("max_output_tokens", 4000),
             daily_input_limit=jetons_du_jour,
-            daily_output_limit=data.get("daily_output_limit", 100000),
+            daily_output_limit=sortie_du_jour,
             monthly_budget_eur=data.get("monthly_budget_eur", 50.0),
             daily_budget_usd=data.get("daily_budget_usd", DEFAUT_DOLLARS_DU_JOUR),
             warn_at_percentage=data.get("warn_at_percentage", 80),
@@ -599,11 +613,12 @@ class TokenTracker:
             from sqlalchemy import text
 
             with get_sync_connection() as conn:
-                row = conn.execute(
-                    text("SELECT value FROM preferences WHERE key = :key"), {"key": "token_limits"}
-                ).fetchone()
-            if row and row[0]:
-                self._limits = TokenLimits.from_dict(json.loads(row[0]))
+                lues = dict(conn.execute(
+                    text("SELECT key, value FROM preferences WHERE key IN (:limites, :choisies)"),
+                    {"limites": "token_limits", "choisies": LIMITES_CHOISIES},
+                ).fetchall())
+            if lues.get("token_limits"):
+                self._limits = TokenLimits.from_dict(json.loads(lues["token_limits"]), choisies=LIMITES_CHOISIES in lues)
                 logger.info(f"[TOKEN] Limits loaded from DB: {self._limits.to_dict()}")
             # Cycle 6 : le drapeau ne se pose qu'après une lecture réussie ; un
             # échec (base verrouillée) figeait les défauts jusqu'au redémarrage.
@@ -938,25 +953,18 @@ class TokenTracker:
                 else 0.0
             )
             if daily_output_pct >= 100:
-                if board or chat_par_cle:
-                    erreur = (
-                        "La limite quotidienne de sortie est atteinte "
-                        f"({_jetons(projected_daily_output)} jetons sur "
-                        f"{_jetons(self._limits.daily_output_limit)}). "
-                        "Le compteur repart à zéro à minuit, heure de Paris. "
-                        f"Pour la relever : {CHEMIN_DES_LIMITES}, champ « Limite quotidienne de sortie »."
-                    )
-                else:
-                    erreur = (
-                        f"Limite quotidienne de sortie atteinte: {projected_daily_output:,} tokens "
-                        f"(limite: {self._limits.daily_output_limit:,})"
-                    )
-                result["errors"].append(erreur)
+                result["errors"].append(
+                    "La limite quotidienne de sortie est atteinte : "
+                    f"{_jetons(projected_daily_output)} jetons sur "
+                    f"{_jetons(self._limits.daily_output_limit)} rédigés aujourd'hui. "
+                    "Le compteur repart à zéro à minuit, heure de Paris. "
+                    f"Pour la relever : {CHEMIN_DES_LIMITES}, champ « Limite quotidienne de sortie »."
+                )
                 result["allowed"] = False
             elif daily_output_pct >= self._limits.warn_at_percentage:
                 result["warnings"].append(
-                    f"Sortie quotidienne: {daily_output_pct:.0f}% "
-                    f"({projected_daily_output:,} / {self._limits.daily_output_limit:,} tokens)"
+                    f"THÉRÈSE a rédigé {daily_output_pct:.0f} % de sa limite quotidienne de sortie "
+                    f"({_jetons(projected_daily_output)} jetons sur {_jetons(self._limits.daily_output_limit)})."
                 )
 
         # Le plafond de taille vise le message, pas l'historique. Sans

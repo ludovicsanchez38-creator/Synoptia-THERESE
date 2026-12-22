@@ -42,7 +42,8 @@ class TokenLimitsRequest(BaseModel):
     # 0.91 : le défaut ne bloque plus une journée de travail ; le plafond du
     # jour se compte en dollars (daily_budget_usd).
     daily_input_limit: int = Field(default=20_000_000, gt=0)
-    daily_output_limit: int = Field(default=100000, gt=0)
+    # 0.93 : même raison, ce sont les 5 $ qui arrêtent la journée.
+    daily_output_limit: int = Field(default=1_000_000, gt=0)
     monthly_budget_eur: float = Field(default=50.0, gt=0)
     daily_budget_usd: float = Field(default=5.0, gt=0)
     warn_at_percentage: int = Field(default=80, ge=1, le=100)
