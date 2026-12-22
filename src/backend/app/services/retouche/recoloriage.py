@@ -31,7 +31,7 @@ from app.services.style_document import (
 
 #: Les fichiers d'une entreprise, en plus de ceux que `style_document` nomme.
 _FICHIERS = (rf"(?:{_DOCUMENTS}|devis|factures?|contrats?|planning|budget|courriers?|lettre|menu|offre|proposition|catalogue|grille|bilan|"
-             r"compte[- ]rendu|attestation|affiche|flyer|cv|suivi|tableaux|version|copie|page|fiche|ensemble|doc|carte|programme|convention|brochure|depliant|guide|notice)")
+             r"compte[- ]rendu|attestation|affiche|flyer|cv|suivi|tableaux|version|copie|page|fiche|ensemble|reste|doc|carte|programme|convention|brochure|depliant|guide|notice)")
 _TOUT_EN_RE = re.compile(
     rf"\b(?:tout|toute|(?:le|la|les|l'|mon|ma|mes|ce|cette|cet|notre|nos|meme|memes|une?)\s*{_FICHIERS}|le|la|refais|(?:les|ses|mes|nos)\s+couleurs|couleurs?)"
     rf"(?:\s+(?:tout|joint|entier|mais|plutot|exactement|passent?|passees?|soi(?:en)?t))*\s+(?:en|au|a la|vers le)\s+(?P<c>{_SUITE_DE_COULEURS})"
@@ -126,9 +126,11 @@ def demande_de_couleur(message: str, style: dict[str, Any] | None = None, fichie
     laisses = [x.strip() for m in _SAUF_RE.finditer(plat) for x in re.split(r",|\bet\b", m["x"]) if x.strip()]
     # Ce qu'il faut garder ou remplacer n'est pas la couleur demandée.
     propre = _BOUDEE_RE.sub(" ", _ANCIENNE_RE.sub(" ", _SAUF_RE.sub(" ", plat)))
-    titres = bool(siens.get("titres")) and not siens.get("accents")
     trouve = _TOUT_EN_RE.search(propre)
     dite = (trouve["c"] or trouve["c2"]) if trouve else ""
+    # « La carte en vert et les titres en bleu » : deux couleurs, le fichier et ses titres.
+    pour_tout = bool(siens.get("accents")) or bool(dite and next((c for m in _UNE_COULEUR_RE.finditer(dite) if (c := _couleur_lue(m[0]))), None) != siens.get("titres"))
+    titres = bool(siens.get("titres")) and not pour_tout
     if not dite and not titres and _sans_cible(propre, fichiers):
         dite = next((m[0] for m in reversed(list(re.finditer(_SUITE_DE_COULEURS, propre)))), "")
     if _SANS_COULEUR_RE.search(propre) and not (dite or titres or siens.get("accents")):
