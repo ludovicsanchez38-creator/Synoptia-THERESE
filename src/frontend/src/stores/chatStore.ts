@@ -1,3 +1,4 @@
+import { titreDuFil } from '../lib/titreDuFil';
 import { create } from 'zustand';
 import type { ContexteTransmis } from '../lib/contexteTransmis';
 import { texteDuContenu } from '../lib/texteDuContenu';
@@ -266,7 +267,7 @@ export const useChatStore = create<ChatStore>()(
             const id = generateId();
             const title =
               message.role === 'user'
-                ? message.content.slice(0, 50) + (message.content.length > 50 ? '...' : '')
+                ? titreDuFil(message.content)
                 : TITRE_NOUVELLE_CONVERSATION;
             return {
               conversations: [
@@ -298,8 +299,7 @@ export const useChatStore = create<ChatStore>()(
                     // Update title from first user message
                     title:
                       c.messages.length === 0 && message.role === 'user'
-                        ? message.content.slice(0, 50) +
-                          (message.content.length > 50 ? '...' : '')
+                        ? titreDuFil(message.content)
                         : c.title,
                   }
                 : c
@@ -526,7 +526,7 @@ export const useChatStore = create<ChatStore>()(
             // Create conversation if it doesn't exist (loaded from backend)
             const firstUserMessage = messages.find((m) => m.role === 'user');
             const title = firstUserMessage
-              ? firstUserMessage.content.slice(0, 50) + (firstUserMessage.content.length > 50 ? '...' : '')
+              ? titreDuFil(firstUserMessage.content)
               : 'Conversation';
 
             const newConversation: Conversation = {

@@ -2212,7 +2212,8 @@ async def send_message(
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
     else:
-        conversation = Conversation(title="Création de commande" if rfc_origine != "sans_document" else request.message[:50])
+        conversation = Conversation(title="Création de commande" if rfc_origine != "sans_document"
+                                    else re.sub(r"\s*\[Fichiers joints: [^\]]*\]\s*$", "", request.message)[:50] or request.message[:50])
         session.add(conversation)
         await session.flush()
     # 0.90.2 (décision de Ludo du 08/12) : chaque envoi ouvre un tour ; une
