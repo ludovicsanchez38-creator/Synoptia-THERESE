@@ -22,7 +22,7 @@ from app.services.skills.code_executor import (
 from app.services.skills.guides_de_format import GUIDE_WORD
 from app.services.skills.lettre_docx import est_une_lettre, rendre_la_lettre
 from app.services.skills.markdown_docx import ajouter_markdown, texte_de_titre
-from app.services.skills.marques_document import montants_insecables
+from app.services.skills.marques_document import SEPARATEUR, montants_insecables
 from app.services.skills.prompts_de_code import PROMPTS
 from app.services.skills.une_page import tenir_sur_une_page
 from app.services.style_document import (
@@ -55,7 +55,7 @@ SYNOPTIA_COLORS = {
 
 
 _GRAS_LITTERAL_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
-_SEPARATEUR_LITTERAL_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+_SEPARATEUR_LITTERAL_RE = re.compile(rf"^\s*{SEPARATEUR}\s*$")
 
 
 def _gras_litteral_repare(paragraphe: Any) -> bool:

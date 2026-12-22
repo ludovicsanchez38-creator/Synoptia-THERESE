@@ -27,7 +27,13 @@ from docx.table import _Cell
 from docx.text.paragraph import Paragraph
 
 from .markdown_table import cellules_markdown
-from .marques_document import est_un_saut_de_page, montants_insecables, positions_des_sauts
+from .marques_document import (
+    SEPARATEUR,
+    est_un_saut_de_page,
+    montants_insecables,
+    positions_des_sauts,
+    rendre_les_lignes_a_remplir,
+)
 
 # Segments inline **gras**, *italique*, `code` - tout le reste (y compris les
 # * ou ` non appariés) est ajouté tel quel, jamais jeté.
@@ -40,7 +46,7 @@ _CONTROLES_HORS_XML = re.compile(
     "[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
 )
 _TABLE_SEPARATOR = re.compile(r"^\|?[\s\-:|]+\|?\s*$")
-_HR_PATTERN = re.compile(r"^(-{3,}|\*{3,}|_{3,})\s*$")
+_HR_PATTERN = re.compile(rf"^{SEPARATEUR}\s*$")
 _LISTE_NUMEROTEE = re.compile(r"^(\d{1,9})\.\s+(.+)$")
 _DEBUT_BLOC = re.compile(r"^(?:#{1,6}\s|[>+*-]\s|\d{1,9}[.)]\s|```)")
 
@@ -126,7 +132,7 @@ def ajouter_markdown(
     """
     _render_blocks(
         doc,
-        nettoyer_controles_xml(markdown),
+        rendre_les_lignes_a_remplir(nettoyer_controles_xml(markdown)),
         profile or ExportProfile(),
         first_h1_done=titre_deja_pose,
         palette=palette,

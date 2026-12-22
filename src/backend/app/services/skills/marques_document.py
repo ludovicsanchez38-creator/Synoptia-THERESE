@@ -42,3 +42,14 @@ _COUPURE_DE_MONTANT_RE = re.compile(
 def montants_insecables(texte: str) -> str:
     """Ni « 19 000 € » ni « ? » ne se coupent en fin de ligne."""
     return _COUPURE_DE_MONTANT_RE.sub("\u00a0", texte)
+
+
+#: Trois tirets, étoiles ou soulignés séparent deux parties. Une longue ligne de
+#: soulignés est une place pour écrire à la main (0.93, Plateau, passe 3) : prise
+#: pour un séparateur, elle disparaissait et le bon à imprimer n'avait plus de lignes.
+SEPARATEUR = r"(?:-{3,}|\*{3,}|_{3,7})"
+
+
+def rendre_les_lignes_a_remplir(texte: str) -> str:
+    """« \\_\\_\\_\\_ », que certains modèles échappent, redevient une ligne à remplir."""
+    return re.sub(r"(?:\\_){3,}", lambda m: "_" * (len(m[0]) // 2), texte)

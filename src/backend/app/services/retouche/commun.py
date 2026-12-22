@@ -181,7 +181,7 @@ class Bloc:
 
 
 _SEPARATEUR_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$")
-_REGLE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,}|\[saut de page\])\s*$", re.IGNORECASE)
+_REGLE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,7}|\[saut de page\])\s*$", re.IGNORECASE)
 
 
 def cellules(ligne: str, *, bordee: bool = True) -> list[str]:

@@ -25,7 +25,12 @@ from reportlab.platypus import (
 
 from .base import BaseSkill, FileFormat, SkillParams, SkillResult
 from .markdown_table import cellules_markdown
-from .marques_document import est_un_saut_de_page, positions_des_sauts
+from .marques_document import (
+    SEPARATEUR,
+    est_un_saut_de_page,
+    positions_des_sauts,
+    rendre_les_lignes_a_remplir,
+)
 
 
 def _texte(texte: str) -> str:
@@ -166,7 +171,7 @@ class PdfSkill(BaseSkill):
             topMargin=20 * serre**2 * mm, bottomMargin=28 * serre * mm,
         )
         elements: list[Flowable] = [Paragraph(_texte(params.title), titre_du_document)]
-        lignes = unicodedata.normalize("NFC", params.content).strip().splitlines()
+        lignes = unicodedata.normalize("NFC", rendre_les_lignes_a_remplir(params.content)).strip().splitlines()
         sauts = positions_des_sauts(lignes)
         paragraphe: list[str] = []
 
@@ -199,7 +204,7 @@ class PdfSkill(BaseSkill):
                     )
                     i += 1
                 elements.append(Spacer(1, 7))
-            elif re.fullmatch(r"-{3,}|\*{3,}|_{3,}", ligne):
+            elif re.fullmatch(SEPARATEUR, ligne):
                 terminer_paragraphe()
                 elements.append(HRFlowable(
                     width="100%", color=theme.c_border, thickness=0.5,

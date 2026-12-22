@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.skills.marques_document import SEPARATEUR
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt, RGBColor
 
@@ -62,7 +63,7 @@ def rendre_la_lettre(doc: Any, contenu: str, *, accent: str | None = None) -> No
     brutes = [ligne.strip() for ligne in nettoyer_controles_xml(contenu).split("\n")]
     while brutes and (not brutes[0] or brutes[0].startswith("# ")):
         brutes.pop(0)
-    lignes = [ligne for ligne in brutes if not re.fullmatch(r"-{3,}|\*{3,}|_{3,}", ligne)]
+    lignes = [ligne for ligne in brutes if not re.fullmatch(SEPARATEUR, ligne)]
     appel = next(i for i, ligne in enumerate(lignes) if _APPEL_RE.match(_sans_marques_de_titre(ligne)))
     en_tete = lignes[:appel]
     # Le bloc d'en-tête : expéditeur, destinataire, date, objet.
