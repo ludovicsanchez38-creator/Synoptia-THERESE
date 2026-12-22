@@ -1,0 +1,39 @@
+"""0.93 : « je suis en congés du 26 décembre au 3 janvier, bloque mon agenda » posait un rendez-vous
+de minuit à minuit, et le reçu disait « le 26/12/2026 00:00 ». Ce sont des journées entières."""
+import json
+
+import pytest
+from app.models.database import get_session_context
+from app.models.entities import CalendarEvent
+from app.services.workspace_tools import execute_workspace_tool, normaliser_arguments_agenda
+from sqlmodel import select
+
+
+@pytest.mark.parametrize("debut,fin,premier,dernier,phrase", [
+    ("2026-12-26T00:00:00", "2027-01-04T00:00:00", "2026-12-26", "2027-01-03", "du samedi 26 décembre au dimanche 3 janvier, journées entières"),
+    ("2026-12-26T00:00:00", "2027-01-03T23:59:00", "2026-12-26", "2027-01-03", "du samedi 26 décembre au dimanche 3 janvier, journées entières"),
+    ("2027-01-12", "2027-01-12", "2027-01-12", "2027-01-12", "le mardi 12 janvier, toute la journée"),
+    ("2027-07-14T00:00:00", "2027-07-15T00:00:00", "2027-07-14", "2027-07-14", "le mercredi 14 juillet, toute la journée")])
+async def test_de_minuit_a_minuit_ce_sont_des_journees(client, debut, fin, premier, dernier, phrase):
+    arguments = normaliser_arguments_agenda({"summary": "Congés", "start": debut, "end": fin})
+    async with get_session_context() as session:
+        recu = await execute_workspace_tool("create_calendar_event", arguments, session)
+    assert phrase in recu and "00:00" not in recu
+    async with get_session_context() as session:
+        pose, = (await session.execute(select(CalendarEvent))).scalars().all()
+    assert pose.all_day and (pose.start_date, pose.end_date) == (premier, dernier)
+
+
+@pytest.mark.parametrize("debut,fin", [("2027-01-12T00:00:00", "2027-01-12T02:00:00"), ("2027-01-12T17:00:00", "2027-01-12T18:00:00")])
+async def test_un_rendez_vous_garde_ses_heures(client, debut, fin):
+    async with get_session_context() as session:
+        recu = await execute_workspace_tool("create_calendar_event", {"summary": "Visite", "start": debut, "end": fin}, session)
+        pose, = (await session.execute(select(CalendarEvent))).scalars().all()
+    assert not pose.all_day and "12/01/2027" in recu
+
+
+async def test_une_fin_avant_le_debut_reste_refusee(client):
+    async with get_session_context() as session:
+        recu = await execute_workspace_tool("create_calendar_event", {
+            "summary": "Visite", "start": "2027-01-12T00:00:00", "end": "2027-01-11T00:00:00"}, session)
+    assert "postérieure" in str(recu) and json.dumps(str(recu))

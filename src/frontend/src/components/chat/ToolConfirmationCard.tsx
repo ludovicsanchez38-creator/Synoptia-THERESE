@@ -77,6 +77,25 @@ function dateDeConfirmation(raw: string, fuseau = 'Europe/Paris'): string {
   } catch { return raw; }
 }
 
+/** De minuit à minuit (ou 23 h 59), le moteur pose des journées entières : la carte nomme le premier et le dernier jour. */
+function journeesEntieres(debut: string, fin: string, fuseau: string): [string, string] | null {
+  const mural = (raw: string) => {
+    const instant = new Date(raw);
+    if (!/^\d{4}-\d{2}-\d{2}T.*Z$/.test(raw) || Number.isNaN(instant.getTime())) return null;
+    try {
+      const [jour, heure] = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: fuseau }).format(instant).split(' ');
+      return { jour, heure };
+    } catch { return null; }
+  };
+  const [a, z] = [mural(debut), mural(fin)];
+  if (!a || !z || a.heure !== '00:00' || z.jour < a.jour || !['00:00', '23:59'].includes(z.heure)) return null;
+  if (z.heure === '23:59') return [a.jour, z.jour];
+  const veille = new Date(`${z.jour}T00:00:00Z`);
+  veille.setUTCDate(veille.getUTCDate() - 1);
+  const dernier = veille.toISOString().slice(0, 10);
+  return [a.jour, dernier < a.jour ? a.jour : dernier];
+}
+
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   if (!children) return null;
   return <div><dt className="inline text-text-muted">{label} : </dt><dd className="inline whitespace-pre-wrap text-text">{children}</dd></div>;
@@ -89,12 +108,20 @@ function CalendarDetails({ confirmation }: { confirmation: PendingConfirmation }
   const provider = value(destination, 'provider');
   const account = value(destination, 'account');
   const willCreateCalendar = Boolean(destination.will_create_calendar);
+  const fuseau = value(args, 'timezone') || 'Europe/Paris';
+  const journees = journeesEntieres(value(args, 'start'), value(args, 'end'), fuseau);
   return (
     <dl className="mb-3 space-y-1 text-xs text-text-muted">
       <Detail label="Événement">{value(args, 'summary')}</Detail>
-      <Detail label="Début">{dateDeConfirmation(value(args, 'start'), value(args, 'timezone') || 'Europe/Paris')}</Detail>
-      <Detail label="Fin">{dateDeConfirmation(value(args, 'end'), value(args, 'timezone') || 'Europe/Paris')}</Detail>
-      <Detail label="Fuseau">{value(args, 'timezone') || 'Europe/Paris'}</Detail>
+      {journees ? (
+        <Detail label="Journée entière">{journees[0] === journees[1] ? dateDeConfirmation(journees[0]) : `du ${dateDeConfirmation(journees[0])} au ${dateDeConfirmation(journees[1])}`}</Detail>
+      ) : (
+        <>
+          <Detail label="Début">{dateDeConfirmation(value(args, 'start'), fuseau)}</Detail>
+          <Detail label="Fin">{dateDeConfirmation(value(args, 'end'), fuseau)}</Detail>
+          <Detail label="Fuseau">{fuseau}</Detail>
+        </>
+      )}
       <Detail label="Calendrier">{value(destination, 'calendar_name') || 'Destination à vérifier'}</Detail>
       {/* Campagne cinq personas : Inès a validé « Séance Martin » en lisant
           « Mon calendrier », sans qu'on lui dise que la ligne serait visible

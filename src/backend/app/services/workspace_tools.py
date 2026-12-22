@@ -12,7 +12,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from contextvars import ContextVar
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -2364,6 +2364,25 @@ def normaliser_arguments_agenda(arguments: dict[str, Any]) -> dict[str, Any]:
     return normalises
 
 
+def _journees_entieres(debut: datetime, fin: datetime) -> tuple[date, date] | None:
+    """0.93 : « je suis en congés du 26 au 3 » posait un rendez-vous à minuit.
+
+    De minuit à minuit (ou 23 h 59), ce sont des journées : premier et dernier jour, compris."""
+    if debut.time() != time.min or fin < debut:
+        return None
+    if fin.time() == time.min:
+        return debut.date(), max(debut.date(), fin.date() - timedelta(days=1))
+    return (debut.date(), fin.date()) if (fin.hour, fin.minute) == (23, 59) else None
+
+
+def _jours_en_clair(premier: date, dernier: date) -> str:
+    from app.services.civil_time import jour_en_clair
+
+    if premier == dernier:
+        return f"le {jour_en_clair(premier)}, toute la journée"
+    return f"du {jour_en_clair(premier)} au {jour_en_clair(dernier)}, journées entières"
+
+
 async def _create_calendar_event(
     args: dict, session: AsyncSession, project_id: str | None = None
 ) -> str:
@@ -2398,7 +2417,8 @@ async def _create_calendar_event(
     except ValueError as e:
         return f"Erreur de format de date : {e}. Utilise le format ISO 8601 (ex: 2026-03-26T14:00:00)."
 
-    if end <= start:
+    journees = _journees_entieres(start, end)
+    if end <= start and journees is None:
         return "Erreur : la fin du rendez-vous doit être postérieure au début."
 
     attendees = [
@@ -2410,8 +2430,9 @@ async def _create_calendar_event(
             project_id=project_id,
             calendar_id=cal_id,
             summary=summary,
-            start=start,
-            end=end,
+            start=journees[0] if journees else start,
+            end=journees[1] if journees else end,
+            all_day=journees is not None,
             description=args.get("description"),
             location=args.get("location"),
             attendees=attendees or [],
@@ -2421,7 +2442,7 @@ async def _create_calendar_event(
         return (
             # B-1431 : accents rétablis (le message part tel quel à l'écran).
             f"Événement créé : **{event.summary}** "
-            f"le {event.start.strftime('%d/%m/%Y %H:%M') if event.start else ''}"
+            + (_jours_en_clair(*journees) if journees else f"le {event.start.strftime('%d/%m/%Y %H:%M') if event.start else ''}")
             + await _rendez_vous_du_meme_nom(provider, cal_id, event)
         )
     except Exception:
