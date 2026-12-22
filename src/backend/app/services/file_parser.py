@@ -559,8 +559,9 @@ def _extract_xlsx(file_path: Path) -> str:
     # Les onglets de graphique ne contiennent pas de cellules à parcourir.
     for ws in wb.worksheets:
         output.append(f"## Feuille : {ws.title}\n")
-        cachees = [get_column_letter(a) if a == b else f"{get_column_letter(a)} à {get_column_letter(b)}"
-                   for a, b in masques(ws, wb._archive.read(ws._worksheet_path))]
+        with wb._archive.open(ws._worksheet_path) as brut:
+            cachees = [get_column_letter(a) if a == b else f"{get_column_letter(a)} à {get_column_letter(b)}"
+                       for a, b in masques(ws, brut.read(200_000))]
         if cachees or ws.sheet_state != "visible":
             quoi = "Cette feuille est masquée" if ws.sheet_state != "visible" else f"Colonnes masquées dans ce fichier : {', '.join(cachees)}"
             output.append(f"[{quoi}. Rien de masqué ne va dans un document neuf sans le dire à l'utilisateur.]\n")

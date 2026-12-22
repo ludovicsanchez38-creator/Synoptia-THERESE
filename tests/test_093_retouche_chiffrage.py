@@ -206,6 +206,24 @@ def test_une_colonne_masquee_oubliee_reste_masquee(chiffrage, tmp_path):
     assert f["F3"].value == "Marge" and f.column_dimensions["F"].hidden and not bilan.retires and f["C9"].value == 25
 
 
+def test_une_colonne_de_cumul_ne_se_recalcule_pas_ligne_par_ligne(tmp_path, monkeypatch):
+    """Huit cents lignes prenaient près d'une minute : chaque cumul relisait tous ceux d'avant."""
+    w = openpyxl.Workbook()
+    w.active.append(["Article", "Quantité", "Prix", "Total", "Cumul"])
+    lignes = ["| Article | Quantité | Prix | Total | Cumul |", "| --- | --- | --- | --- | --- |"]
+    for r in range(2, 122):
+        formules = (f"=B{r}*C{r}", f"=E{r - 1}+D{r}" if r > 2 else "=D2")
+        w.active.append([f"Article {r}", 2, 10, *formules])
+        lignes.append(f"| Article {r} | {5 if r == 60 else 2} | 10 | {formules[0]} | {formules[1]} |")
+    w.save(tmp_path / "c.xlsx")
+    calculs = []
+    d_origine = Calcul.formule
+    monkeypatch.setattr(Calcul, "formule", lambda self, *a: calculs.append(1) or d_origine(self, *a))
+    bilan = retoucher_classeur(tmp_path / "c.xlsx", "\n".join(lignes), tmp_path / "s.xlsx", permis=permis("Mets 5 articles 60"))
+    assert bilan.modifies == [("Article 60 : 2", "5")] and not bilan.ecarts
+    assert len(calculs) < 12 * 240, len(calculs)
+
+
 HEURES = [["Date", "Salarié", "Heures"], ["01/12/2026", "Ada", 7], ["01/12/2026", "Bob", 7.5], ["02/12/2026", "Ada", 8]]
 
 

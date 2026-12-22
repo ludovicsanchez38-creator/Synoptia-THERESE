@@ -35,6 +35,15 @@ class Calcul(_Evaluateur):  # type: ignore[misc]
         except (_NonEvaluable, RecursionError):
             return None
 
+    def essayer(self, feuille: Any, formule: str) -> Any:
+        """Ce que donnerait cette formule sur la feuille, sans l'écrire ni recalculer le reste."""
+        try:
+            return _scalaire(self.formule(formule, feuille))
+        except _ErreurExcel as erreur:
+            raise EnErreur(erreur.code) from erreur
+        except (_NonEvaluable, RecursionError):
+            return None
+
     def bornes(self, texte: str, feuille: Any) -> tuple[Any, int, int, int, int, bool]:
         nom = self.classeur.defined_names.get(texte) or feuille.defined_names.get(texte)
         lues: tuple[Any, int, int, int, int, bool] = super().bornes((nom.value or "").lstrip("=") if nom is not None else texte, feuille)
@@ -77,12 +86,16 @@ class Calcul(_Evaluateur):  # type: ignore[misc]
 #: Une formule enregistrée sans son résultat : le classeur n'a jamais été ouvert dans un tableur.
 _SANS_VALEUR_RE = re.compile(rb"</f>(?:<v\s*/>|<v></v>)?</c>")
 _FORMULES_MAX = 20_000
+#: Au-delà, le classeur se lit au fil de l'eau, sans recalcul : il tiendrait mal en mémoire.
+_POIDS_MAX = 5 * 1024 * 1024
 
 
 def valeurs_manquantes(chemin: Path) -> dict[tuple[str, int, int], Any]:
     """Les résultats que le fichier ne contient pas : (feuille, ligne, colonne) -> valeur.
     Un classeur fait par THÉRÈSE, jamais ouvert dans Excel, se lirait sinon avec des cases vides."""
     try:
+        if chemin.stat().st_size > _POIDS_MAX:
+            return {}
         with ZipFile(chemin) as archive:
             if not any(_SANS_VALEUR_RE.search(archive.read(n)) for n in archive.namelist() if n.startswith("xl/worksheets/sheet")):
                 return {}
@@ -111,9 +124,9 @@ def valeurs_manquantes(chemin: Path) -> dict[tuple[str, int, int], Any]:
 
 
 def masques(feuille: Any, xml: bytes) -> list[tuple[int, int]]:
-    """Les colonnes masquées d'une feuille, lues dans son fichier."""
+    """Les colonnes masquées d'une feuille, lues au début de son fichier."""
     trouvees = []
-    for balise in re.findall(rb"<col [^>]*>", xml[:200_000]):
+    for balise in re.findall(rb"<col [^>]*>", xml):
         lus = dict(re.findall(rb'(\w+)="([^"]*)"', balise))
         if lus.get(b"hidden") in (b"1", b"true"):
             trouvees.append((int(lus[b"min"]), min(int(lus[b"max"]), feuille.max_column or 1)))

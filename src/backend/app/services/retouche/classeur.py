@@ -748,12 +748,12 @@ class _Copie:
             neuve = self._traduire(propose, zone, zones)
         except NonRetouchable:
             return None
-        ancienne, cellule.value = cellule.value, neuve
+        if neuve == cellule.value or any(a.contient(cellule.column, cellule.row) for a in adresses(neuve) if a.feuille is None):
+            return None
         try:
-            autre = type(calcul)(self.classeur).valeur(zone.feuille, cellule.row, cellule.column)
+            autre = calcul.essayer(zone.feuille, neuve)
         except EnErreur:
             autre = None
-        cellule.value = ancienne
         if not isinstance(autre, int | float) or not isinstance(valeur, int | float) or abs(autre - valeur) <= 0.005 * max(1, abs(valeur)):
             return None
         dits = {n for x in re.findall(r"(?<![A-Za-z$\d])\d+(?:[.,]\d+)?", propose) if (n := lire_un_nombre(x)) is not None}
@@ -835,14 +835,10 @@ class _Copie:
         """Ce que donnerait cette formule, sans l'écrire."""
         from app.services.retouche.calcul import Calcul, EnErreur
 
-        libre = feuille.cell(feuille.max_row + 3, 1)
-        libre.value = formule
         try:
-            return Calcul(self.classeur).valeur(feuille, libre.row, 1)
+            return Calcul(self.classeur).essayer(feuille, formule)
         except EnErreur:
             return None
-        finally:
-            del feuille._cells[(libre.row, 1)]
 
     # -- décaler une feuille entière
 
