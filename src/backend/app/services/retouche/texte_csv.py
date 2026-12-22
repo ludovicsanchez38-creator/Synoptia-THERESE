@@ -128,6 +128,18 @@ def retoucher_csv(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | 
         raise NonRetouchable("aucun tableau proposé")
     nouvelles = _sans_formules([[sans_marques(x) for x in ligne] for ligne in max(tableaux, key=len) if any(x.strip() for x in ligne)])
     largeur = max(len(x) for x in anciennes)
+    # « Ajoute une colonne Catégorie » : elle se pose au bout de chaque ligne, le reste ne bouge pas.
+    de_plus = [x[largeur:] for x in nouvelles] if len(lignes) <= _LIGNES_LUES and [cle(x) for x in nouvelles[0][:largeur]] == [
+        cle(x) for x in anciennes[0]] and len(nouvelles[0]) > largeur else []
+    nombre = len(de_plus[0]) if de_plus else 0
+    if de_plus:
+        nouvelles = [x[:largeur] for x in nouvelles]
+        bilan.ajoutes += [f"colonne « {x} »" for x in de_plus[0]]
+
+    def bout(b: int) -> str:
+        cases = [*(x.strip() for x in de_plus[b]), *[""] * nombre][:nombre] if de_plus else []
+        return "".join(signe + _brut(_a_la_maniere(x, ""), signe, "") for x in cases)
+
     if max(len(x) for x in nouvelles) != largeur:
         raise NonRetouchable("colonnes différentes de celles du fichier", 1.0)
 
@@ -159,7 +171,11 @@ def retoucher_csv(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | 
             bruts[c], change = _brut(ecrit, signe, bruts[c]), True
             nom = next((x for x in anciennes[a] if x.strip() and lire_un_nombre(x) is None and not re.fullmatch(r"[\d/.-]+", x)), "")
             bilan.modifies.append((f"{nom} : {_montre(ancien) or 'vide'}" if nom != ancien else ancien, ecrit or "vide"))
-        rendues.append((a, signe.join(bruts) + lignes[a][len(lignes[a].rstrip("\r\n")):] if change else lignes[a]))
+        corps, saut = lignes[a].rstrip("\r\n"), lignes[a][len(lignes[a].rstrip("\r\n")):]
+        if de_plus:  # Une ligne plus courte que les autres se complète d'abord.
+            bruts += [""] * (largeur - len(bruts))
+            change = change or len(anciennes[a]) < largeur
+        rendues.append((a, (signe.join(bruts) if change else corps) + bout(b) + saut))
     neuves: dict[int, list[str]] = {}
     inverses = {b: a for a, b in paires.items()}
     for b, ligne in enumerate(nouvelles):
@@ -169,7 +185,7 @@ def retoucher_csv(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | 
         modeles = anciennes[max(dessus, 1)] if len(anciennes) > 1 else anciennes[0]
         exemples = [modeles[c] if c < len(modeles) and modeles[c].strip() else next((x[c] for x in anciennes[1:] if c < len(x) and x[c].strip()), "")
                     for c in range(largeur)]
-        neuves.setdefault(dessus, []).append(signe.join(_brut(_a_la_maniere(x, e), signe, "") for x, e in zip(ligne, exemples, strict=False)) + fin)
+        neuves.setdefault(dessus, []).append(signe.join(_brut(_a_la_maniere(x, e), signe, "") for x, e in zip(ligne, exemples, strict=False)) + bout(b) + fin)
         bilan.ajoutes.append("ligne « " + " | ".join(x for x in ligne if x.strip())[:120] + " »")
     par_rang = dict(rendues)
     ecrites: list[str] = []

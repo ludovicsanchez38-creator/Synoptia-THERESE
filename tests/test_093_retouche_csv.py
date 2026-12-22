@@ -55,10 +55,20 @@ def test_ce_que_le_modele_n_a_pas_lu_reste(tmp_path):
     assert (tmp_path / "s.csv").read_text(encoding="utf-8") == "\n".join(lignes).replace("A3,3.50", "A3,4.00")
 
 
-def test_une_colonne_de_plus_passe_par_un_classeur(banque, tmp_path):
-    texte = "\n".join(f"{x} Pointé |" if r == 0 else f"{x} |" for r, x in enumerate(_markdown(banque).split("\n")))
+def test_une_colonne_de_plus_au_milieu_passe_par_un_classeur(banque, tmp_path):
+    """Au milieu, chaque ligne du fichier serait à récrire : le reçu dit alors que c'est un classeur Excel."""
+    texte = "\n".join("| Pointé " + x if r == 0 else "| " + x for r, x in enumerate(_markdown(banque).split("\n")))
     with pytest.raises(NonRetouchable):
         retoucher("xlsx", banque, texte, tmp_path / "s.csv")
+
+
+def test_une_colonne_de_plus_au_bout_se_pose_dans_le_fichier(banque, tmp_path):
+    """« Ajoute une colonne Catégorie » à l'export de la banque : il était rendu en classeur Excel."""
+    texte = "\n".join(f"{x} Catégorie |" if r == 0 else f"{x} --- |" if r == 1 else f"{x} Frais; divers |" for r, x in enumerate(_markdown(banque).split("\n")))
+    bilan = retoucher("xlsx", banque, texte, tmp_path / "s.csv", message="Ajoute une colonne Catégorie")
+    avant, apres = BANQUE.splitlines(), (tmp_path / "s.csv").read_bytes().decode("cp1252").splitlines()
+    assert apres == [avant[0] + ";Catégorie", *(x + ';"Frais; divers"' for x in avant[1:])]
+    assert bilan.ajoutes == ["colonne « Catégorie »"] and not bilan.modifies and not bilan.gardes
 
 
 @pytest.mark.parametrize(("demande", "retouche"), [("Le chèque 412 est de 430,00", True), ("Fais-en un Excel avec le chèque à 430,00", False)])
