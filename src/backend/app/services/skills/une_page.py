@@ -24,7 +24,7 @@ UNE_PAGE_RE = re.compile(
     r"(?!\s+(?:à part|séparée|web|internet|facebook|dédiée|spéciale|par\b|chacun))"
     r"|\b(?:document|word|pdf|fiche|courrier|lettre|synthèse|résumé|note|bon|affiche)\s+(?:\w+\s+){0,2}d['’]une\s+(?:seule\s+)?page\b"
     r"|\bune\s+(?:seule\s+page|page\s+(?:maximum|maxi|max|au plus))\b|\b(?:tien\w+|rentr\w+)\b[^.;\n]{0,30}\b(?:une|1)\s+(?:page|feuille)\b"
-    r"|\b(?:deux|trois|quatre|2|3|4)\s+(?:\w+\s+){1,3}(?:par|sur (?:une|la même))\s+(?:page|feuille)\b",
+    r"|\b(?:deux|trois|quatre|2|3|4)\s+(?:\w+\s+){0,3}(?:par|sur (?:une|la même))\s+(?:page|feuille)\b",
     re.IGNORECASE)
 _ANNULE_RE = re.compile(r"\b(?:sur|en)\s+(?:deux|trois|plusieurs|2|3)\s+pages\b|\bune\s+page\s+(?:par|à part)\b", re.IGNORECASE)
 

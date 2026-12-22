@@ -42,7 +42,7 @@ Le client accepte les travaux et le montant.
 
 @pytest.mark.parametrize("phrase,attendu", [
     ("Fais tenir deux bons sur une page", True), ("Il faut que ça tienne sur une seule page", True), ("2 bons par page", True),
-    ("Résume-moi ça en une page", True), ("Une page maximum", True), ("Fais-moi un document d'une page", True),
+    ("il m'en faut deux par page", True), ("Mets-en 4 sur la même feuille", True), ("Résume-moi ça en une page", True), ("Une page maximum", True), ("Fais-moi un document d'une page", True),
     ("Le corrigé sur une page à part", False), ("Publie-le sur une page web", False), ("Une page par client", False),
     ("Sur deux pages", False), ("Mets le total en gras", False)])
 def test_la_phrase_se_lit(phrase, attendu):
