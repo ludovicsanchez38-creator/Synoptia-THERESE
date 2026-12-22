@@ -6808,9 +6808,11 @@ async def _executer_outils_et_continuer(
                 deja_ecrit = "\n".join([*(tour.assistant_content or "" for tour in prior_turns or []), assistant_content or ""])
                 note_d_aspect += await poser_la_retouche(pending_arguments, session, conversation_id, demande_document, deja_ecrit)
                 formule_a_revoir = pending_arguments.pop(CLE_A_REVOIR, None)
-                if formule_a_revoir and remaining_iterations > 1 and not any(
-                        isinstance(r.result, str) and r.result.startswith(MARQUE_A_REVOIR) for tour in prior_turns or [] for r in tour.tool_results):
-                    # « TVA du repas : 6,42 € » annoncé, 0,06 € dans le fichier : le modèle corrige une fois, sinon la carte le dit.
+                deja_rendus = [r.result for tour in prior_turns or [] for r in tour.tool_results
+                               if isinstance(r.result, str) and r.result.startswith(MARQUE_A_REVOIR)]
+                if formule_a_revoir and remaining_iterations > 1 and len(deja_rendus) < 2 and formule_a_revoir not in deja_rendus:
+                    # « TVA du repas : 6,42 € » annoncé, 0,06 € dans le fichier : le modèle corrige, deux fois au plus et
+                    # jamais deux fois pour le même motif. Ensuite, la carte le dit.
                     logger.info("Retouche rendue au modèle : %s", formule_a_revoir[:80])
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=formule_a_revoir, is_error=True))
                     exec_records.append((tc.name, "document à revoir", True))

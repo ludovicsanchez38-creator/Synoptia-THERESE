@@ -1927,7 +1927,9 @@ async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: As
         destinataire = destinataire[0] if len(destinataire) == 1 else None
     trouve = _DEMANDE_DE_REPONSE_RE.search(demande or "")
     if (not isinstance(destinataire, str) or _PREFIXES_RE.match(objet) or not objet.strip()
-            or re.search(r"\b(?:objet|sujet)\b", demande or "", re.IGNORECASE)):
+            # Un transfert ouvre son propre échange : « Re: Transfert : Relance facture » ne répondait à personne.
+            or re.match(r"\s*transf", objet, re.IGNORECASE)
+            or re.search(r"\b(?:objet|sujet|transf[eéè]re[rsz]?|fais suivre)\b", demande or "", re.IGNORECASE)):
         return arguments
     adresse = (re.findall(r"[\w.+-]+@[\w.-]+", destinataire) or [destinataire])[0].strip().casefold()
     try:

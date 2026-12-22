@@ -129,8 +129,10 @@ async def test_un_classeur_sans_aucun_changement_repart_au_modele(db_session, fi
     assert "identique" in note, "au second passage, la carte le dit"
 
 
-@pytest.mark.parametrize("premier", [FAUSSE, contenu("3.50")], ids=["formule-fausse", "sans-changement"])
-async def test_dans_la_conversation_seule_la_version_corrigee_a_sa_carte(client, monkeypatch, frais, premier):
+@pytest.mark.parametrize("essais,attendue", [
+    ([FAUSSE, JUSTE], JUSTE), ([contenu("3.50"), JUSTE], JUSTE), ([contenu("3.50"), FAUSSE, JUSTE], JUSTE), ([FAUSSE, FAUSSE], FAUSSE),
+], ids=["formule-fausse", "sans-changement", "deux-motifs", "le-modele-insiste"])
+async def test_dans_la_conversation_une_seule_carte_se_pose(client, monkeypatch, frais, essais, attendue):
     import httpx
     from app.services.consentements import enregistrer_accord
     from app.services.providers.base import LLMProvider
@@ -150,7 +152,7 @@ async def test_dans_la_conversation_seule_la_version_corrigee_a_sa_carte(client,
     async def transport(requete):
         recus.append(requete.content.decode())
         fin = {"choices": [{"delta": {"content": "À valider."}, "finish_reason": "stop"}]}
-        corps = [reponse(premier), reponse(JUSTE)][len(recus) - 1] if len(recus) <= 2 else f"data: {json.dumps(fin)}\n\ndata: [DONE]\n\n"
+        corps = reponse(essais[len(recus) - 1]) if len(recus) <= len(essais) else f"data: {json.dumps(fin)}\n\ndata: [DONE]\n\n"
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=corps)
 
     monkeypatch.setattr("app.services.path_security.validate_file_path", lambda p, *a, **k: __import__("pathlib").Path(p))
@@ -158,5 +160,5 @@ async def test_dans_la_conversation_seule_la_version_corrigee_a_sa_carte(client,
         moteur(monkeypatch, http)
         flux = evenements(await client.post("/api/chat/send", json={"message": DEMANDE, "stream": True, "file_paths": [str(frais)]}))
     cartes = [e["confirmation"]["arguments"] for e in flux if e["type"] == "confirmation_required"]
-    assert len(cartes) == 1 and cartes[0]["content"] == JUSTE, [(e["type"], str(e.get("content"))[:200]) for e in flux]
-    assert "avis" not in cartes[0]["_retouche_ecran"] and CLE_A_REVOIR not in cartes[0]
+    assert len(cartes) == 1 and cartes[0]["content"] == attendue, [(e["type"], str(e.get("content"))[:200]) for e in flux]
+    assert ("avis" in cartes[0]["_retouche_ecran"]) is (attendue == FAUSSE) and CLE_A_REVOIR not in cartes[0]
