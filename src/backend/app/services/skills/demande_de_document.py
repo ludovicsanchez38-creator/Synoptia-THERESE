@@ -67,11 +67,17 @@ def nombre_de_diapositives(messages: Sequence[str]) -> int | None:
     return None
 
 
+#: « Mets sa case en orange », « surligne les congés » : le fond de la case, pas l'encre.
+_CASE_A_REMPLIR_RE = re.compile(r"\b(?:cases?|cellules?)\b[^.;\n]{0,40}\ben\s+\w|\bsurlign\w+", re.IGNORECASE)
+
+
 def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None = None) -> dict[str, Any]:
     """Les clés internes de la demande, le message le plus récent d'abord."""
     lues: dict[str, Any] = {}
     if style := style_demande(messages, style_du_modele):
         lues["_style_demande"] = style
+    if fmt == "xlsx" and style and any(_CASE_A_REMPLIR_RE.search(m or "") for m in messages):
+        lues["_style_demande"] = {**style, "mots": [{**mot, "case": True} for mot in style.get("mots") or []]} if style.get("mots") else style
     if fmt == "pptx" and (nombre := nombre_de_diapositives(messages)):
         lues["_nb_diapositives"] = nombre
     return lues

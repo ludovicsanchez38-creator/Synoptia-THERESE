@@ -17,7 +17,7 @@ import logging
 import math
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from app.services.skills.apercu_classeur import NOTE_DES_SAISIES, valeur_affichee
@@ -296,11 +296,13 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
             ws.freeze_panes = f"{'B' if large else 'A'}{entetes[0] + 1}"
 
 
-def retoucher_l_aspect(wb: Any, poses: list[Any], demande: dict[str, Any] | None) -> None:
+def retoucher_l_aspect(wb: Any, poses: Sequence[Any], demande: dict[str, Any] | None) -> bool:
     """Les passages colorés et les gros caractères demandés. Un libellé de
     ligne colore sa ligne, un en-tête les valeurs de sa colonne : « mets le
     total en rouge » vise le montant autant que le mot. L'en-tête garde son
-    encre, faite pour son bandeau."""
+    encre, faite pour son bandeau. « Mets sa case en orange » remplit la case.
+    Vrai si un passage a été trouvé."""
+    trouve = False
     entetes = {(p.feuille, p.ligne) for p in poses if p.genre == "entete"}
     donnees = {(p.feuille, p.ligne) for p in poses if p.genre == "donnee"}
     for ws in wb.worksheets:
@@ -319,14 +321,18 @@ def retoucher_l_aspect(wb: Any, poses: list[Any], demande: dict[str, Any] | None
                         while entier and (ws.title, rang) in donnees:
                             cases.add((rang, cellule.column))
                             rang += 1
-                    elif entier and cellule.column == 1 and (ws.title, cellule.row) in donnees:
+                    elif entier and cellule.column == 1 and (ws.title, cellule.row) in donnees and not mot.get("case"):
                         cases = {(cellule.row, c) for c in range(1, ws.max_column + 1)}
                     for case in cases:
                         a_colorer.setdefault(case, mot)
+        trouve = trouve or bool(a_colorer)
         for (ligne, colonne), mot in a_colorer.items():
             case = ws.cell(row=ligne, column=colonne)
             police = copy.copy(case.font)
-            if mot.get("couleur"):
+            if mot.get("couleur") and mot.get("case"):
+                case.fill = PatternFill("solid", fgColor=mot["couleur"])
+                police.color = lisible_sur("111111", mot["couleur"])
+            elif mot.get("couleur"):
                 police.color = lisible_sur(mot["couleur"], "FFFFFF", 3.0)
             if mot.get("gras"):
                 police.b = True
@@ -347,6 +353,7 @@ def retoucher_l_aspect(wb: Any, poses: list[Any], demande: dict[str, Any] | None
             for rang in ws.row_dimensions.values():
                 if rang.height:
                     rang.height = round(rang.height * _AGRANDIR, 1)
+    return trouve
 
 
 def preparer_l_impression(wb: Any, poses: list[Any]) -> None:
