@@ -969,7 +969,8 @@ async def _search_invoices(
     if sur_paiement:
         statement = statement.where(Invoice.status == "paid", Invoice.payment_date.is_not(None))
     if genre:
-        statement = statement.where(Invoice.document_type == genre)
+        # Un avoir corrige une facture : l'écarter gonflait la TVA et le chiffre d'affaires, avec une phrase qui le disait déduit.
+        statement = statement.where(Invoice.document_type.in_(("facture", "avoir") if genre == "facture" and not statut else (genre,)))
     if statut == "en_retard":
         # Le retard est un état du calendrier (B-315) : le mot « overdue » n'est presque jamais écrit en base.
         statement = statement.where(Invoice.status.in_(("sent", "overdue")))
@@ -1016,6 +1017,8 @@ async def _search_invoices(
         "Une facture pas encore échue ne se relance pas."
     )
     reste = f" (les {len(rows)} plus récents sont listés)" if len(toutes) > len(rows) else ""
+    if genre == "facture" and (avoirs := sum(piece.document_type == "avoir" for piece in pieces)):
+        reste += f", dont {avoirs} avoir{'s' if avoirs > 1 else ''} à déduire"
     return (f"{len(toutes)} document(s) trouvé(s){reste} :\n{listing}{guidance}"
             + releve.deposer(conversation_id, pieces, noms))
 

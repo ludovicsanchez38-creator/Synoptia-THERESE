@@ -251,20 +251,29 @@ def deposer(conversation_id: str | None, pieces: Sequence[Any], noms: dict[str, 
     """Le tableau attend son fichier. Rend la phrase qui dit au modèle comment le poser."""
     if not conversation_id or len(pieces) < 2:
         return ""
+    # Un brouillon ou un devis additionné aux factures émises fausse le total remis à la comptable.
+    emises = [p for p in pieces if p.document_type in ("facture", "avoir") and p.status in EMISES]
+    autres = [p for p in pieces if p not in emises]
+    reperes = [(lot, _ranger(conversation_id, tableau(lot, noms))) for lot in (emises, autres) if lot]
+    premier, cle = reperes[0]
+    quoi = "factures et avoirs émis" if premier is emises else "pièces"
+    return (
+        f"\n\nPour un fichier (export, tableau pour la comptabilité) : écris la ligne [[pieces:{cle}]] seule dans content de generate_document, sans aucun "
+        f"tableau recopié. L’application y place ces {len(premier)} {quoi}, une ligne par pièce, avec HT, TVA par taux, TTC, statut, échéance, date de "
+        "paiement et le total. Prépare le fichier sans demander d’autre précision."
+        + (f" Les {len(autres)} brouillons ou devis n’y sont pas ; à ajouter seulement sur demande, à part : [[pieces:{reperes[1][1]}]]." if len(reperes) > 1 else "")
+    )
+
+
+def _ranger(conversation_id: str, contenu: str) -> str:
     fil = _releves.setdefault(conversation_id, {})
-    cle = str(len(fil) + 1)
-    while cle in fil:
-        cle = str(int(cle) + 1)
-    fil[cle] = tableau(pieces, noms)
+    cle = str(max((int(c) for c in fil), default=0) + 1)
+    fil[cle] = contenu
     while len(fil) > _RELEVES_PAR_FIL:
         fil.pop(next(iter(fil)))
     while len(_releves) > _FILS:
         _releves.pop(next(iter(_releves)))
-    return (
-        f"\n\nPour un fichier (export, tableau pour la comptabilité) : écris la ligne [[pieces:{cle}]] seule dans content de generate_document, sans aucun "
-        f"tableau recopié. L’application y place ces {len(pieces)} pièces, une par ligne, avec HT, TVA par taux, TTC, statut, échéance, date de "
-        "paiement et le total. Prépare le fichier sans demander d’autre précision."
-    )
+    return cle
 
 
 def refus_de_reference(contenu: Any, conversation_id: str | None) -> str | None:

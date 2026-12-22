@@ -62,6 +62,13 @@ async def test_la_tva_et_le_ht_d_une_periode_se_lisent(db_session):
     assert "2026-10 : 1 pièce, 1100.00 EUR TTC" in lu and "2026-11 : 2 pièces, 861.50 EUR TTC" in lu
 
 
+async def test_l_avoir_se_deduit_meme_si_la_recherche_dit_facture(db_session):
+    """Le modèle demande les « factures » du trimestre ; écarter l'avoir gonflait la TVA de 10 €."""
+    await _exercice(db_session)
+    lu = await _chercher(db_session, du="2026-10-01", au="2026-12-31", document_type="facture")
+    assert "1901.50 EUR TTC (1730.00 HT, TVA 171.50)" in lu
+
+
 async def test_un_mois_ne_compte_que_ce_mois(db_session):
     await _exercice(db_session)
     lu = await _chercher(db_session, du="2026-11-01", au="2026-11-30", document_type="facture")
@@ -118,10 +125,12 @@ async def test_l_export_porte_toutes_les_pieces_sans_les_recopier(db_session):
     for rang in range(15):
         await _piece(db_session, roux, f"FACT-2026-1{rang:02d}", datetime(2026, 12, 10), (100, 120, 20))
     lu = await _chercher(db_session, du="2026-10-01", au="2026-12-31", document_type="facture", fil="fil-export")
-    assert "[[pieces:1]]" in lu and "19 pièces" in lu
+    assert lu.startswith("20 document(s)") and "dont 1 avoir à déduire" in lu
+    assert "ces 19 factures et avoirs émis" in lu and "[[pieces:1]]" in lu and "[[pieces:2]]" in lu, "le brouillon attend à part"
     appel = {"format": "xlsx", "title": "Factures", "content": "## Factures\n[[pieces:1]]"}
     assert tool_confirmations.refus_de_document(appel, conversation_id="fil-export") is None
     contenu = tool_confirmations.canoniser_arguments("generate_document", appel, conversation_id="fil-export")["content"]
-    assert "| 05/10/2026 | FACT-2026-001 | Facture | Étienne Roux | 1000.00 |" in contenu and contenu.count("FACT-2026-") == 18
+    assert "| 05/10/2026 | FACT-2026-001 | Facture | Étienne Roux | 1000.00 |" in contenu and contenu.count("FACT-2026-") == 19
+    assert "| 01/12/2026 | FACT-2026-004 | Avoir | Lucie Faure | -50.00 |" in contenu
     assert "=SUM(E2:E20)" in contenu and "TVA 5,5 %" in contenu and "PROV-" not in contenu
     assert "search_invoices" in str(tool_confirmations.refus_de_document(appel, conversation_id="autre-fil"))
