@@ -133,6 +133,16 @@ def _affiche(valeur: Any, format_: str = "") -> str:
     return texte
 
 
+def _montre(valeur: Any, format_: str = "") -> str:
+    """Une valeur telle que la personne la lira : « 14 751,60 € », pas « 14751.6 »."""
+    if isinstance(valeur, int | float) and not isinstance(valeur, bool) and "%" not in format_:
+        if "€" in format_:
+            ecrit = f"{valeur:,.2f}" if float(valeur) != int(valeur) else f"{int(valeur):,}"
+            return ecrit.replace(",", "\u202f").replace(".", ",") + " €"
+        return _affiche(valeur, format_).replace(".", ",")
+    return valeur.strip() if isinstance(valeur, str) else _affiche(valeur, format_)
+
+
 def lire_un_nombre(texte: str) -> float | None:
     """« 1 240,50 € » -> 1240.5 ; « 12 % » -> 12 ; « EC-03 » -> None."""
     trouve = _NOMBRE_RE.match(sans_marques(texte).strip())
@@ -345,6 +355,10 @@ class _Copie:
         for groupe in a_creer:
             self._feuille_neuve(groupe, zones)
         self._accorder_les_calculs(zones)
+        for zone in zones:
+            for rang in zone.neuves:
+                for colonne in zone.colonnes_de.values():
+                    self._loger(zone.feuille.cell(zone.lignes_de[rang], colonne))
         self._mettre_en_valeur(contenu, zones)
         return self.bilan
 
@@ -412,12 +426,18 @@ class _Copie:
             if rang in zone.lignes_de or not any(x.strip() for x in zone.propose.grille[rang]) or self._deja_la(zone, rang):
                 continue
             apres = max((zone.lignes_de[r] for r in zone.lignes_de if r < rang), default=zone.entete)
+            suivant = min((r for r in zone.lignes_de if r > rang), default=None)
+            grille = zone.propose.grille
+            avant_le_suivant = suivant is not None and all(any(x.strip() for x in grille[r]) for r in range(rang, suivant)) and not all(
+                any(x.strip() for x in grille[r]) for r in range(max((r for r in zone.lignes_de if r < rang), default=rang), rang))
+            if avant_le_suivant and suivant is not None:
+                apres = zone.lignes_de[suivant] - 1  # « Remise » se range avec les totaux, sous la ligne vide.
             if any(z.feuille is zone.feuille and z is not zone and z.entete > zone.entete for z in zones) or any(
                     zone.feuille.cell(ligne, c).value not in (None, "")
                     for ligne in range(apres + 1, zone.feuille.max_row + 1) for c in range(1, zone.feuille.max_column + 1)):
                 self._decaler(zone.feuille, "ligne", apres + 1, zones)
             place = apres + 1
-            modele = apres if apres != zone.entete else (zone.lignes_de.get(rang + 1) or apres + 2)
+            modele = apres + 2 if avant_le_suivant else apres if apres != zone.entete else (zone.lignes_de.get(rang + 1) or apres + 2)
             for colonne in range(1, zone.feuille.max_column + 1):
                 _copier_l_aspect(zone.feuille.cell(modele, colonne), zone.feuille.cell(place, colonne))
             if (hauteur := zone.feuille.row_dimensions[modele].height) and modele != zone.entete:
@@ -519,8 +539,24 @@ class _Copie:
             cellule.value = datetime(int(jour[3]), int(jour[2]), int(jour[1]))
         else:
             cellule.value = _valeur_a_ecrire(propose)
-        avant = _affiche(actuelle, format_) or "vide"
-        self.bilan.modifies.append((f"{nom} : {avant}" if nom else avant, propose))
+        avant = _montre(actuelle, format_) or "vide"
+        self.bilan.modifies.append((f"{nom} : {avant}" if nom else avant, _montre(cellule.value, format_) if "€" in format_ else propose))
+        self._loger(cellule)
+
+    @staticmethod
+    def _loger(cellule: Any) -> None:
+        """« Total HT avant remise » dans une colonne étroite : elle s'élargit s'il n'y a pas de place à côté."""
+        if not isinstance(cellule.value, str) or cellule.value.startswith("=") or cellule.alignment.wrap_text:
+            return
+        feuille = cellule.parent
+        if feuille.cell(cellule.row, cellule.column + 1).value in (None, "") and not isinstance(feuille.cell(cellule.row, cellule.column + 1), MergedCell):
+            colonne_libre = all(feuille.cell(cellule.row, c).value in (None, "") for c in range(cellule.column + 1, feuille.max_column + 1))
+            if colonne_libre:
+                return
+        dimension = feuille.column_dimensions[get_column_letter(cellule.column)]
+        voulue = min(34, 1.1 * max(map(len, cellule.value.split("\n"))) + 1)
+        if not dimension.hidden and dimension.width and dimension.width < voulue:
+            dimension.width = voulue
 
     def _ecrire_neuve(self, zone: _Zone, zones: list[_Zone], rang: int, b: int, cellule: Any, propose: str) -> None:
         if propose.startswith("="):
@@ -658,7 +694,9 @@ class _Copie:
                     ecrites.add(id(cellule))
                     calcul = Calcul(self.classeur)
                     if not orpheline and propose.startswith("="):
-                        self.bilan.modifies.append((f"{nom} : {self.avant.get(id(cellule)) or 'calculé'}",
+                        lu = lire_un_nombre(self.avant.get(id(cellule), ""))
+                        ancien = _montre(lu, cellule.number_format or "") if lu is not None else "calculé"
+                        self.bilan.modifies.append((f"{nom} : {ancien}",
                                                     self._resultat(calcul, cellule)))
         if any(isinstance(c.value, str) and c.value.startswith("=") and i not in ecrites for i, c in self.orphelines.items()):
             raise NonRetouchable("une formule lisait la ligne retirée", 1.0)
@@ -670,7 +708,7 @@ class _Copie:
         from app.services.retouche.calcul import EnErreur
 
         try:
-            return _affiche(calcul.valeur(cellule.parent, cellule.row, cellule.column), cellule.number_format or "") or "recalculé"
+            return _montre(calcul.valeur(cellule.parent, cellule.row, cellule.column), cellule.number_format or "") or "recalculé"
         except EnErreur as erreur:
             return str(erreur)
 
@@ -704,7 +742,7 @@ class _Copie:
             avant = self.avant.get(id(cellule), "")
             if nombre is not None and isinstance(valeur, int | float) and _affiche(nombre).casefold() != avant.casefold():
                 self.bilan.ecarts.append((_nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)]),
-                                          propose, _affiche(valeur, cellule.number_format or "")))
+                                          propose, _montre(valeur, cellule.number_format or "")))
             return None
         try:
             neuve = self._traduire(propose, zone, zones)
@@ -725,7 +763,7 @@ class _Copie:
         if dits & nombres or any(not a.plage and (a.ligne in neuves or a.colonne in ajoutees) for a in lues):
             return neuve  # « Total TTC » qui part désormais du total après remise.
         self.bilan.ecarts.append((_nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)]),
-                                  _affiche(autre, cellule.number_format or ""), _affiche(valeur, cellule.number_format or "")))
+                                  _montre(autre, cellule.number_format or ""), _montre(valeur, cellule.number_format or "")))
         return None
 
     def _en_erreur(self) -> int:

@@ -179,7 +179,23 @@ def test_une_remise_entre_dans_les_totaux(chiffrage, tmp_path):
     f, _, valeurs = _ouvrir(tmp_path / "s.xlsx")
     assert [f[f"D{r}"].value for r in range(13, 18)] == ["Total HT", "Remise 15 %", "Net HT", "TVA 20 %", "Total TTC"]
     assert [round(valeurs[f"Chiffrage!E{r}"], 2) for r in range(13, 18)] == [3240, -486, 2754, 550.8, 3304.8]
-    assert bilan.modifies == [("TVA 20 % : 648", "550.8"), ("Total TTC : 3888", "3304.8")] and not bilan.ecarts
+    assert bilan.modifies == [("TVA 20 % : 648", "550,8"), ("Total TTC : 3888", "3304,8")] and not bilan.ecarts
+
+
+def test_une_remise_se_range_avec_les_totaux_et_se_lit(chiffrage, tmp_path):
+    """« Remise » se glissait au-dessus de la ligne vide, coupée par la colonne voisine."""
+    for case in ("E13", "E14", "E15"):
+        w = openpyxl.load_workbook(chiffrage)
+        w["Chiffrage"][case].number_format = EUROS
+        w.save(chiffrage)
+    bas = ("| | | | Total HT avant remise | =E7+E11 | | | | |\n| | | | Remise 15 % | =-E13*15% | | | | |\n| | | | Total HT | =E13+E14 | | | | |\n"
+           "| | | | TVA 20 % | =E15*20% | | | | |\n| | | | Total TTC | =E15+E16 | | | | |\n")
+    texte = _texte()[:_texte().index("| | | | Total HT")] + bas
+    bilan = retoucher_classeur(chiffrage, texte, tmp_path / "s.xlsx", permis=permis("15 % de remise sur le total HT"))
+    f, _, valeurs = _ouvrir(tmp_path / "s.xlsx")
+    assert [f[f"D{r}"].value for r in range(12, 18)] == [None, "Total HT avant remise", "Remise 15 %", "Total HT", "TVA 20 %", "Total TTC"]
+    assert round(valeurs["Chiffrage!E17"], 2) == 3304.8 and f.column_dimensions["D"].width > 22
+    assert [apres for _, apres in bilan.modifies][:1] == ["2\u202f754 €"]
 
 
 def test_une_colonne_masquee_oubliee_reste_masquee(chiffrage, tmp_path):
