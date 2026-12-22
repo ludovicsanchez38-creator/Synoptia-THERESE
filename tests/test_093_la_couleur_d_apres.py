@@ -3,6 +3,7 @@
 « Un vert plus foncé » et « un vert plus doux » rendaient une copie « sans aucun changement », « remets les couleurs d'avant » répondait que
 le fichier vert était « déjà dans ces couleurs ». Et « le tableau est tout en rouge, on perd de l'argent » passait l'ordre de réparation en rouge."""
 import json
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
@@ -148,3 +149,15 @@ async def test_sans_autre_version_la_question_se_pose_au_lieu_d_une_copie(db_ses
 def test_le_recu_dit_les_couleurs_rendues():
     assert "avec ses couleurs d'avant" in recu("ordre.docx", Bilan(), "ses couleurs d'avant") and "aucun changement" not in recu("ordre.docx", Bilan(), "ses couleurs d'avant")
     assert relire({"cibles": [VERT], "dites": "vert"}).cibles == (VERT,)
+
+
+@pytest.mark.parametrize(("message", "sens"), [("un vert plus clair", 1), ("un vert plus foncé", -1), ("c'est trop flashy, un vert plus doux", 1)])
+def test_la_nuance_se_voit_dans_le_fichier_et_reste_lisible(ordre, tmp_path, message, sens):
+    from app.services.style_document import contraste
+
+    copie, _ = _copie(ordre, f"ordre_{sens}.docx")
+    demande = suite_de_couleur(message, ["Mets tout en vert"])
+    rendu, _ = ecrire("docx", copie, tmp_path / "s.docx", relire(asdict(demande)), retoucher)
+    avant, apres = rendu.couples[0]
+    assert avant == VERT and (luminance(apres) - luminance(VERT)) * sens > 0.02
+    assert contraste(apres, "FFFFFF") >= 3.0, "un titre clair sur du blanc doit encore se lire"

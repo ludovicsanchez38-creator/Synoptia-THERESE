@@ -72,6 +72,8 @@ class DemandeDeCouleur:
     titres_en: str = ""
     #: « Mets les tableaux en vert » : le reste du Word ou du PowerPoint ne change pas.
     tableaux: bool = False
+    #: « Un vert plus clair » : la clarté elle-même est demandée.
+    nuance: bool = False
 
 
 #: « Fais-moi un Word en vert avec ces notes » : un document neuf, le fichier joint n'est que sa matière.
@@ -195,7 +197,7 @@ def suite_de_couleur(message: str, precedents: Sequence[str], fichiers: Sequence
         famille = nuance.nom or re.sub(r"\s+(?:encore\s+)?(?:plus\s+)?(?:foncé|sombre|clair|pâle|doux|vif|profond)e?s?$", "", avant.dites)
     base = avant or DemandeDeCouleur((), "")
     return DemandeDeCouleur(tuple(cibles[:2]), f"{famille} {nuance.dite}", base.titres, tuple(base.cibles) if base.anciennes else (),
-                            base.dites if base.anciennes else "", True, base.gardees, "", "", base.tableaux)
+                            base.dites if base.anciennes else "", True, base.gardees, "", "", base.tableaux, True)
 
 
 def _nommees(passages: Sequence[str]) -> tuple[str, ...]:
@@ -287,7 +289,7 @@ def ecrire(
             bilan = retoucher(fmt, source, contenu, etape, titre=titre, message=message)
             depart = etape
         if not demande.titres and (rendu := recolorer(fmt, depart, sortie, demande.cibles, demande.anciennes, demande.gardees,
-                                                           tableaux=demande.tableaux and fmt != "xlsx")) is not None:
+                                                           tableaux=demande.tableaux and fmt != "xlsx", nuance=demande.nuance)) is not None:
             if demande.exceptes:
                 rendu.avis.append(f"Attention : je ne sais pas encore garder une partie du fichier à part, « {demande.exceptes} » change de couleur aussi.")
             if demande.titres_en:
@@ -361,7 +363,7 @@ def a_poser(demande: DemandeDeCouleur, *, texte: bool) -> dict[str, Any]:
 def relire(pose: dict[str, Any]) -> DemandeDeCouleur:
     return DemandeDeCouleur(tuple(str(c) for c in pose.get("cibles") or ()), str(pose.get("dites") or ""), bool(pose.get("titres")),
                             tuple(str(c) for c in pose.get("anciennes") or ()), str(pose.get("remplacee") or ""), bool(pose.get("seule")),
-                            tuple(str(c) for c in pose.get("gardees") or ()), str(pose.get("exceptes") or ""), str(pose.get("titres_en") or ""), bool(pose.get("tableaux")))
+                            tuple(str(c) for c in pose.get("gardees") or ()), str(pose.get("exceptes") or ""), str(pose.get("titres_en") or ""), bool(pose.get("tableaux")), bool(pose.get("nuance")))
 
 
 def refus(nom: str, demande: DemandeDeCouleur, motif: str) -> str:

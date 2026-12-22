@@ -143,16 +143,25 @@ def _accent(emploi: Counter[str], dominante: str) -> str | None:
     return max(francs, key=_force) if francs else None
 
 
-def _remplacante(cibles: Sequence[str], dominante: str, accent: str | None = None) -> Callable[[str], str]:
-    """La fonction qui donne à chaque couleur vive sa remplaçante."""
-    principale = cibles[0]
+def _lisible_avec_le_blanc(couleur: str) -> str:
+    """« Un vert plus clair », jusqu'où un titre en blanc posé dessus, ou lui-même sur du blanc, se lit encore."""
+    teinte, saturation, clarte = _tsl(couleur)
+    while contraste(couleur, "FFFFFF") < 3.0 and clarte > 0.05:
+        clarte -= 0.01
+        couleur = _hexa(*colorsys.hls_to_rgb(teinte / 360, clarte, saturation))
+    return couleur
+
+
+def _remplacante(cibles: Sequence[str], dominante: str, accent: str | None = None, *, nuance: bool = False) -> Callable[[str], str]:
+    """La fonction qui donne à chaque couleur vive sa remplaçante. `nuance` : « un vert plus clair » demande justement une autre clarté."""
+    principale = _lisible_avec_le_blanc(cibles[0]) if nuance and contraste(dominante, "FFFFFF") >= 3.0 else cibles[0]
     vives = [c for c in cibles if _vive(c)]
     seconde = next((c for c in cibles[1:] if _vive(c)), None)
     teinte_dominante = _tsl(dominante)[0]
     # La couleur demandée elle-même, là où la dominante servait. Plus foncée, elle se lit toujours ; plus claire, sa clarté
     # doit rester proche : un bleu nuit devenu vert moyen ne laisserait plus lire le texte clair posé dessus.
     plus_foncee = luminance(principale) <= luminance(dominante)
-    exacte = est_sombre(dominante) == est_sombre(principale) and (
+    exacte = nuance or est_sombre(dominante) == est_sombre(principale) and (
         contraste(dominante, principale) <= 1.3 or (plus_foncee and est_sombre(dominante)))
 
     def donner(couleur: str) -> str:
@@ -357,10 +366,10 @@ def _accents_des_themes(parties: dict[str, str]) -> dict[str, list[str]]:
 
 
 def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], anciennes: Sequence[str] = (), gardees: Sequence[str] = (),
-              *, tableaux: bool = False) -> Recoloration | None:
+              *, tableaux: bool = False, nuance: bool = False) -> Recoloration | None:
     """Écrit la copie recolorée dans `sortie`. None : le fichier n'a aucune couleur vive à changer.
     `anciennes` : « remplace le bleu par du vert » ne touche qu'aux bleus. `gardees` : « sauf le rouge ».
-    `tableaux` : dans un Word ou un PowerPoint, seulement les tableaux."""
+    `tableaux` : dans un Word ou un PowerPoint, seulement les tableaux. `nuance` : la même couleur, plus claire ou plus foncée."""
     if anciennes and not any(_vive(c) for c in anciennes):
         raise NonRetouchable("je ne change que les couleurs vives d'un fichier, pas son noir, son blanc ni ses gris", 1.0)
     with ouvrir(source) as archive:
@@ -393,7 +402,7 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
     if not emploi:
         return None
     dominante = _dominante(emploi)
-    donner = _remplacante(cibles, dominante, _accent(directes or emploi, dominante))
+    donner = _remplacante(cibles, dominante, _accent(directes or emploi, dominante), nuance=nuance)
     famille = _tsl(dominante)[0]
 
     def de_la_dominante(couleur: str) -> bool:
