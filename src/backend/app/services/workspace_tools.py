@@ -1709,28 +1709,40 @@ _PREFIXE_DE_REPONSE_RE = re.compile(r"^\s*(?:(?:re|rép|aw|sv)\s*(?:\[\d+\])?\s*
 _PREFIXES_RE = re.compile(r"^\s*(?:(?:re|rép|aw|sv|tr|fwd?)\s*(?:\[\d+\])?\s*:\s*)+", re.IGNORECASE)
 
 
+def _meme_echange(envoye: str, recu: str) -> int:
+    """2 : même objet. 1 : l'un reprend tous les mots de l'autre (« Re : Buffet du
+    12 juin, confirmation pour 95 personnes » répond à « Buffet du 12 juin »). 0 : autre sujet."""
+    def sujet(texte: str) -> str:
+        return " ".join(_PREFIXES_RE.sub("", texte).casefold().split())
+
+    a, b = sujet(envoye), sujet(recu)
+    if a == b:
+        return 2
+    mots_a, mots_b = ({m for m in re.findall(r"\w+", t) if len(m) > 3 or m.isdigit()} for t in (a, b))
+    petit = min(mots_a, mots_b, key=len)
+    return int(len(petit) >= 2 and petit <= (mots_a & mots_b))
+
+
 async def _message_auquel_repondre(provider: Any, destinataire: str, objet: str) -> tuple[str, str, str] | None:
     """0.93 : « réponds à Mme Rolland » part dans son fil.
 
     Sans les en-têtes du message reçu, elle voyait une conversation neuve et
     « En attente » croyait toujours devoir lui répondre. Le message d'origine
-    se lit dans la boîte : même personne, même objet, le plus récent. Rien de
-    trouvé ou boîte lente : le mail que la personne vient d'accepter part quand même.
+    se lit dans la boîte : même personne, même objet (ou un objet qui le
+    complète), le plus récent. Rien de trouvé ou boîte lente : le mail que la
+    personne vient d'accepter part quand même.
     """
     if not _PREFIXE_DE_REPONSE_RE.match(objet):
         return None
 
-    def sujet(texte: str | None) -> str:
-        return " ".join(_PREFIXES_RE.sub("", texte or "").casefold().split())
-
     try:
         async with asyncio.timeout(12):
             recus, _, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
-        candidats = [m for m in recus if (m.from_email or "").strip().casefold() == destinataire.casefold()
-                     and sujet(m.subject) == sujet(objet) and m.message_id]
+        candidats = [(proche, m) for m in recus if (m.from_email or "").strip().casefold() == destinataire.casefold()
+                     and m.message_id and (proche := _meme_echange(objet, m.subject or ""))]
         if not candidats:
             return None
-        origine = max(candidats, key=lambda m: m.date.timestamp() if m.date else 0)
+        origine = max(candidats, key=lambda c: (c[0], c[1].date.timestamp() if c[1].date else 0))[1]
         identifiants = re.findall(r"<[^<>\s]{1,900}>", origine.message_id or "")
         if not identifiants:
             return None

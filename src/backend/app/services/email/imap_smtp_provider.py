@@ -8,6 +8,7 @@ BUG-095: Robust timeout and error handling matching test_connection's approach.
 """
 
 import asyncio
+import contextlib
 import logging
 import re
 import ssl
@@ -181,6 +182,18 @@ def _nom_de_l_expediteur(msg: MailMessage) -> str | None:
     except (LookupError, UnicodeError, ValueError):
         nom = str(getattr(getattr(msg, "from_values", None), "name", "") or "")
     return " ".join(nom.split()) or None
+
+
+def _objet_du_message(msg: MailMessage) -> str:
+    """L'objet, déplié avant d'être décodé : imap-tools perdait l'espace au
+    repli (« pièces à » puis « fournir » donnait « pièces àfournir »)."""
+    from email.header import decode_header, make_header
+
+    brut = msg.obj.get("Subject") if getattr(msg, "obj", None) is not None else None
+    if isinstance(brut, str) and re.search(r"[\r\n]", brut):
+        with contextlib.suppress(LookupError, UnicodeError, ValueError):
+            return str(make_header(decode_header(re.sub(r"\r?\n(?=[ \t])", "", brut)))).strip()
+    return str(msg.subject or "")
 
 
 def _refus_d_identifiants(e: Exception) -> bool:
@@ -1320,7 +1333,7 @@ class ImapSmtpProvider(EmailProvider):
 
         return EmailMessageDTO(
             id=self._identifiant(folder, msg.uid or ""),
-            subject=msg.subject,
+            subject=_objet_du_message(msg),
             snippet=msg.text[:200] if msg.text else None,
             from_email=msg.from_,
             reply_to_emails=reply_to,
