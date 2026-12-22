@@ -13,14 +13,15 @@ export function auCentime(valeur: number): number {
 }
 
 /**
- * HT et TTC d'une ligne, miroir de `_montants_de_ligne` (moteur). Un prix à plus
- * de deux décimales vient d'un prix TTC : le TTC se calcule alors sur lui, sinon
- * « 9,99 € TTC » s'affiche 10,00 € (aucun HT au centime n'y mène à 20 %).
+ * HT et TTC d'une ligne, miroir de `_montants_de_ligne` (moteur). Un prix à plus de
+ * quatre décimales vient d'un prix TTC : le TTC se calcule alors sur lui, sinon
+ * « 9,99 € TTC » s'affiche 10,00 € (aucun HT au centime n'y mène à 20 %). Un prix HT
+ * saisi, même au millième (10,625 €), garde la règle de B-1428.
  */
 export function montantsDeLigne(quantite: number, prixHt: number, taux: number, tvaApplicable = true): { ht: number; ttc: number } {
   const exact = quantite * prixHt;
   const ht = auCentime(exact);
   if (!tvaApplicable) return { ht, ttc: ht };
-  const vientDuTtc = auCentime(prixHt) !== prixHt && Math.abs(exact - ht) > 1e-6;
+  const vientDuTtc = Number(prixHt.toFixed(4)) !== prixHt && Math.abs(exact - ht) > 1e-6;
   return { ht, ttc: auCentime((vientDuTtc ? exact : ht) * (1 + taux / 100)) };
 }

@@ -730,6 +730,10 @@ def _au_centime(valeur: float) -> float:
     return float(Decimal(repr(valeur)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+#: Au-delà, un prix HT n'a pas été saisi : il sort d'une division.
+DECIMALES_D_UN_PRIX_SAISI = 4
+
+
 def _montants_de_ligne(
     ligne: InvoiceLineRequest, tva_applicable: bool = True
 ) -> tuple[float, float]:
@@ -754,10 +758,11 @@ def _montants_de_ligne(
     total_ht = _au_centime(ligne.quantity * ligne.unit_price_ht)
     if not tva_applicable:
         return total_ht, total_ht
-    # 0.93 : « 9,99 € TTC » devenait 10,00 € : aucun HT au centime ne donne 9,99 à 20 %. Un prix à plus de deux
-    # décimales vient d'un prix TTC ; le TTC se calcule alors sur lui. L'écran fait pareil (`montantsDeLigne`).
+    # 0.93 : « 9,99 € TTC » devenait 10,00 € : aucun HT au centime ne donne 9,99 à 20 %. Un prix converti d'un TTC
+    # porte plus de quatre décimales (`brouillon_facture`) ; le TTC se calcule alors sur lui. Un prix HT saisi, même
+    # au millième, suit la règle de B-1428. L'écran fait pareil (`montantsDeLigne`).
     exact = ligne.quantity * ligne.unit_price_ht
-    vient_du_ttc = round(ligne.unit_price_ht, 2) != ligne.unit_price_ht and abs(exact - total_ht) > 1e-6
+    vient_du_ttc = round(ligne.unit_price_ht, DECIMALES_D_UN_PRIX_SAISI) != ligne.unit_price_ht and abs(exact - total_ht) > 1e-6
     total_ttc = _au_centime((exact if vient_du_ttc else total_ht) * (1 + ligne.tva_rate / 100))
     return total_ht, total_ttc
 

@@ -76,6 +76,15 @@ def _ttc(ligne: dict[str, Any]) -> Decimal:
     return (quantite * prix * (1 + taux / 100)).quantize(_CENTIME, ROUND_HALF_UP)
 
 
+def _prix_marque(ligne: dict[str, Any]) -> Decimal:
+    """9,99 € TTC à 20 % tombe juste sur 8,325 € HT, comme un prix HT saisi au millième, qui ne s'arrondit pas pareil
+    (B-1428). Un prix converti d'un TTC garde donc plus de quatre décimales : `_montants_de_ligne` le reconnaît."""
+    prix: Decimal = ligne["unit_price_ht"]
+    if ligne["_du_ttc"] and prix == prix.quantize(Decimal("0.0001")) and prix != prix.quantize(_CENTIME):
+        prix += Decimal("0.00000001")
+    return prix
+
+
 def _lire_les_lignes(brutes: Any) -> tuple[list[dict[str, Any]], str | None]:
     if isinstance(brutes, str):
         try:
@@ -189,8 +198,8 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
                                        "" if demande.get("tva_applicable") is False else " HT")
     if motif is not None:
         return demande, REFUS.format(motif=motif)
-    pretes = [{"description": ligne["description"], **{cle: _simple(ligne[cle]) for cle in ("quantity", "unit_price_ht", "tva_rate")}}
-              for ligne in lignes]
+    pretes = [{"description": ligne["description"], "quantity": _simple(ligne["quantity"]), "unit_price_ht": _simple(_prix_marque(ligne)),
+               "tva_rate": _simple(ligne["tva_rate"])} for ligne in lignes]
     prets = {**demande, "lines": pretes}
     if demande.get("document_type") == "facture" and not str(demande.get("due_date") or "").strip() and (
             (delai := delai_dit(demande.get("notes"))) is not None):

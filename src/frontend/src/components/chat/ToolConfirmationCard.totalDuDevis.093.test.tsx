@@ -46,7 +46,7 @@ describe('la carte d’un devis dit son total', () => {
 });
 
 describe('un prix TTC retombe sur son centime', () => {
-  it.each([[1, 8.325, 20, 8.33, 9.99], [3, 83.33333333, 20, 250, 300], [1, 33.33, 20, 33.33, 40], [2.5, 1.25, 0, 3.13, 3.13]])(
+  it.each([[1, 8.32500001, 20, 8.33, 9.99], [1, 10.625, 20, 10.63, 12.76], [3, 83.33333333, 20, 250, 300], [1, 33.33, 20, 33.33, 40], [2.5, 1.25, 0, 3.13, 3.13]])(
     '%s × %s à %s %% : %s HT, %s TTC', (quantite, prix, taux, ht, ttc) => {
       expect(montantsDeLigne(quantite, prix, taux)).toEqual({ ht, ttc });
     });
