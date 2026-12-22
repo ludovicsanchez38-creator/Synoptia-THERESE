@@ -39,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 # Cycle 6 : le motif est partagé par le choix d'agenda et le message rendu au modèle.
 _PLUSIEURS_AGENDAS = "Plusieurs agendas sont configurés"
+#: Lus ensemble quand la personne demande son programme sans en choisir un.
+_AGENDAS_LUS = 8
 
 
 class ResultatAgendaPourEcran(str):
@@ -2391,7 +2393,7 @@ async def _list_calendar_events(
     args: dict, session: AsyncSession, project_id: str | None = None
 ) -> str:
     """L'agenda, puis les rappels posés sur la même période : « j'ai quoi demain ? » les oubliait."""
-    lu = await _agenda_de_la_periode(args, session, project_id)
+    lu = await _tous_les_agendas(args, session, project_id) or await _agenda_de_la_periode(args, session, project_id)
     if not isinstance(session, AsyncSession):
         return lu
     from app.services import programmations
@@ -2410,6 +2412,32 @@ async def _list_calendar_events(
     suite = f"\n\nRappels posés dans THÉRÈSE sur cette période, à citer aussi (hors agenda) :\n{lignes}\n{programmations.OU_LES_CHANGER}"
     # Une chaîne simple : la phrase toute faite « aucun événement » s'afficherait seule, sans les rappels.
     return str(lu + suite)
+
+
+async def _tous_les_agendas(args: dict[str, Any], session: AsyncSession, project_id: str | None) -> str:
+    """0.93 (Plateau, passe 8) : « c'est quoi mon programme ? » était refusé dès qu'il y avait deux agendas, et un compte Google en a presque toujours
+    plusieurs. Aucun n'est choisi à l'écran : ils se lisent tous, l'un après l'autre, chacun sous son nom. Écrire demande toujours lequel. Vide s'il n'y en a qu'un."""
+    from app.models.entities import Calendar
+
+    if _id_agenda_demande(args=args) or not isinstance(session, AsyncSession):
+        return ""
+    lus = await session.execute(select(Calendar.id, Calendar.summary).order_by(Calendar.created_at, Calendar.id))
+    agendas = [(str(i), " ".join(str(n or "").split())[:80] or "sans nom") for i, n in lus.all()]
+    if len(agendas) < 2:
+        return ""
+    parties, vides = [], []
+    for identifiant, nom in agendas[:_AGENDAS_LUS]:
+        lu = await _agenda_de_la_periode({**args, "calendar_id": identifiant}, session, project_id)
+        if lu.startswith("Aucun événement dans"):
+            vides.append(nom)
+        else:
+            parties.append(f"Agenda « {nom} » :\n{lu}")
+    if vides:
+        parties.append("Rien sur cette période dans : " + ", ".join(f"« {n} »" for n in vides) + ".")
+    if len(agendas) > _AGENDAS_LUS:
+        parties.append(f"{len(agendas) - _AGENDAS_LUS} autres agendas ne sont pas lus : dis-le.")
+    return ("Plusieurs agendas sont lus ensemble, réponds avec tous, sans demander d'en choisir un ; nomme l'agenda si cela aide. N'invente aucun événement.\n\n"
+            + "\n\n".join(parties))
 
 
 def _date_et_jour(quand: date) -> str:
