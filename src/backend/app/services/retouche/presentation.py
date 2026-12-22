@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.services.retouche.cartes import ajouter, deplier, rangees
+from app.services.retouche.cartes import ajouter, deplier, deplier_les_paires, rangees
 from app.services.retouche.classeur import lire_un_nombre
 from app.services.retouche.commun import (
     PART_RETROUVEE,
@@ -113,6 +113,11 @@ def _lignes(arbre: Any) -> Iterator[_Ligne]:
                 yield from _du_paragraphe(paragraphe)
 
 
+def _cadre_de(ligne: _Ligne) -> Any:
+    """La forme qui porte cette ligne."""
+    return next((x for x in ligne.element.iterancestors(qn("p:sp"))), None) if ligne.element is not None else None
+
+
 def _noeuds_de_case(case: Any) -> list[tuple[Any, str]]:
     """Tous les paragraphes d'une case, d'un trait : le modèle les a lus sur une seule ligne."""
     morceaux: list[tuple[Any, str]] = []
@@ -193,6 +198,7 @@ class _Copie:
                            for x, gs in zip(lues, graphiques, strict=True)]
         for proposee in proposees:
             proposee.corps = next((x for lue in lues if len(x := _deplier_les_colonnes(lue, proposee.corps)) > len(proposee.corps)), proposee.corps)
+            proposee.corps = max((deplier_les_paires([(x.texte, _cadre_de(x)) for x in lue if not x.tableau], proposee.corps) for lue in lues), key=len)
         paires = self._rapprocher(avec_graphiques, proposees)
         inverses = {j: i for i, j in paires.items()}
         for i, j in paires.items():

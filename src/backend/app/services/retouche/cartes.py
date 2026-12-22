@@ -83,6 +83,28 @@ def deplier(nouvelles: list[Bloc], rangee: Rangee) -> list[Bloc]:
     return [y for r, b in enumerate(nouvelles) for y in ([Bloc("texte", x) for x in decoupes[r]] if r in en_jeu else [b])]
 
 
+def deplier_les_paires(anciennes: list[tuple[str, Any]], nouvelles: list[Bloc]) -> list[Bloc]:
+    """« La machine : prêtée, entretenue chaque trimestre. » : deux cadres voisins, « La machine » et « Prêtée, entretenue… »,
+    recopiés sur une ligne par un modèle à qui l'on demandait autre chose. Chacun retrouve le sien, majuscule comprise.
+    `anciennes` : chaque texte et le cadre qui le porte ; deux lignes d'un même cadre sont l'affaire de `deplier`."""
+    connues = {cle(x) for x, _ in anciennes}
+    suivantes = {cle(a).casefold(): (a, b) for (a, ca), (b, cb) in zip(anciennes, anciennes[1:], strict=False) if ca is not cb and len(cle(a)) <= 60}
+    rendues: list[Bloc] = []
+    for bloc in nouvelles:
+        gauche, separe, droite = sans_marques(bloc.texte).partition(" : ")
+        paire = suivantes.get(cle(gauche).casefold()) if separe and droite.strip() and bloc.genre != "rang" and cle(bloc.texte) not in connues else None
+        if paire is None or ressemblance(cle(paire[1]).casefold(), cle(droite).casefold()) < 0.6:
+            rendues.append(bloc)
+            continue
+        droite = droite.strip()
+        if cle(droite).casefold() == cle(paire[1]).casefold():
+            droite = paire[1]
+        elif paire[1][:1].isupper():
+            droite = droite[:1].upper() + droite[1:]
+        rendues += [Bloc("texte", paire[0]), Bloc("texte", droite)]
+    return rendues
+
+
 def ajouter(arbre: Any, rangee: Rangee, apres: int, largeur_de_la_diapositive: int, hauteur_de_la_diapositive: int) -> Any:
     """Une forme de plus après la carte `apres` (-1 : avant la première) ; toute la rangée se replace."""
     modele = rangee.formes[max(apres, 0)]
