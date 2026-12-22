@@ -131,6 +131,26 @@ def _regrouper(grille: list[list[str]], neuve: list[list[str]]) -> list[list[str
     return lignes
 
 
+def _replier(fragments: list[str], rang: list[str]) -> tuple[float, list[str]]:
+    """Les lignes d'un bloc de signatures, écrites l'une sous l'autre, rendues à leurs
+    cases : une case après l'autre, ou une ligne de chaque case à son tour."""
+    comptes = [x.count("\n") + 1 for x in rang]
+    if len(fragments) != sum(comptes):
+        return 0.0, []
+    reste, par_case = list(fragments), []
+    for compte in comptes:
+        par_case.append("\n".join(reste[:compte]))
+        reste = reste[compte:]
+    a_tour = [[] for _ in rang]  # type: list[list[str]]
+    reste = list(fragments)
+    for hauteur in range(max(comptes)):
+        for c, compte in enumerate(comptes):
+            if hauteur < compte:
+                a_tour[c].append(reste.pop(0))
+    essais = [par_case, ["\n".join(x) for x in a_tour]]
+    return max(((ressemblance(_ligne_lue(rang), _ligne_lue(x)), x) for x in essais), key=lambda x: x[0])
+
+
 def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
     """Le bloc des signatures, recopié au fil du texte, reste le tableau d'une ligne qu'il est."""
     rendus = list(nouveaux)
@@ -148,8 +168,12 @@ def _tableaux_d_une_ligne(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
             if bloc.genre == "texte" and len(lignes[0]) == len(rang) and (note := ressemblance(seul, _ligne_lue(lignes[0]))) >= 0.75:
                 deplies.append((note, -debut, debut + 1, lignes))
             for fin in range(debut + 1, min(len(rendus), debut + 2 + sum(x.count("\n") + 1 for x in rang)) + 1):
-                if all(x.genre == "texte" for x in rendus[debut:fin]) and cle(" ".join(x.texte for x in rendus[debut:fin])) == suivi:
+                if any(x.genre != "texte" for x in rendus[debut:fin]):
+                    break
+                if cle(" ".join(x.texte for x in rendus[debut:fin])) == suivi:
                     deplies.append((0.99, -debut, fin, [list(rang)]))
+                elif (replie := _replier([y.strip() for x in rendus[debut:fin] for y in re.split(r"\t|\|", x.texte) if y.strip()], rang))[0] >= 0.7:
+                    deplies.append((0.9 * replie[0], -debut, fin, [replie[1]]))
         if deplies:
             _, debut, fin, lignes = max(deplies, key=lambda x: x[:2])
             rendus[-debut:fin] = [Bloc("tableau", lignes=lignes)]

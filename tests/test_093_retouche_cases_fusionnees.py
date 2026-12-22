@@ -104,6 +104,17 @@ def test_un_signataire_change_dans_sa_case(contrat, tmp_path):
     assert _tableaux(tmp_path / "s.docx")[1] == [["Pour l’entreprise\nAda Fictive", "Pour la résidence\nZoé Imaginaire"]]
 
 
+@pytest.mark.parametrize("bloc", [
+    "Pour l’entreprise\nAda Fictive\n\nPour la résidence\nM. Zoé Imaginaire\n",
+    "Pour l’entreprise\tPour la résidence\nAda Fictive\tM. Zoé Imaginaire\n",
+])
+def test_un_signataire_change_dans_un_bloc_deplie(contrat, tmp_path, bloc):
+    texte = TETE + TABLEAU.replace("300,00 € | 4 200", "280,00 € | 3 920") + "| Total annuel HT | | | 5 880,00 € |\n" + FIN
+    bilan = retoucher_word(contrat, texte + bloc, tmp_path / "s.docx")
+    assert _tableaux(tmp_path / "s.docx")[1] == [["Pour l’entreprise\nAda Fictive", "Pour la résidence\nM. Zoé Imaginaire"]]
+    assert not bilan.ajoutes and not bilan.gardes
+
+
 def test_un_montant_efface_par_le_modele_reste_et_se_dit(contrat, tmp_path):
     texte = TETE + TABLEAU.replace("300,00 € | 4 200,00 €", " | 3 920,00 €") + "| Total annuel HT | | | 5 880,00 € |\n" + FIN + SIGNE
     bilan = retoucher_word(contrat, texte, tmp_path / "s.docx")
