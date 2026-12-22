@@ -325,6 +325,8 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
   const [installationsEnCours, setInstallationsEnCours] = useState<ReadonlySet<string>>(() => new Set());
   const demandesInstallation = useRef(new Set<string>());
   const [presetToConfig, setPresetToConfig] = useState<api.MCPPreset | null>(null);
+  // 0.93 : le connecteur en erreur dont on ressaisit les accès ; il cède sa place au nouveau.
+  const [serveurACorriger, setServeurACorriger] = useState<string | null>(null);
   const [presetToConfirm, setPresetToConfirm] = useState<api.MCPPreset | null>(null);
   const questionInstallationRef = useRef<HTMLDivElement>(null);
   useDialogFocusTrap(questionInstallationRef, {
@@ -567,6 +569,18 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
   async function handleEnvVarSubmit(envVars: Record<string, string>, variante?: string) {
     if (!presetToConfig) return;
     setPresetToConfig(null);
+    if (serveurACorriger) {
+      const ancien = serveurACorriger;
+      setServeurACorriger(null);
+      try {
+        await api.deleteMCPServer(ancien);
+      } catch (err) {
+        onError(`Erreur: ${err instanceof Error ? err.message : 'Impossible de corriger les accès'}`);
+        return;
+      }
+      setServers((prev) => prev.filter((s) => s.id !== ancien));
+      onError(null);
+    }
     await doInstallPreset(presetToConfig.id, envVars, variante);
   }
 
@@ -595,6 +609,9 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
         // a une ; la trace reste dans la fiche du connecteur, repliée.
         // Lot odoo3 : la phrase du moteur (refus connu traduit) passe d'abord.
         const aide = installed.aide ?? presets.find((p) => p.id === presetId)?.aide_demarrage;
+        // 0.93 : le message du haut est hors de vue ; la fiche s'ouvre, avec sa cause et de quoi corriger.
+        setExpandedServer(installed.id);
+        window.setTimeout(() => document.getElementById(`mcp-server-details-${installed.id}`)?.scrollIntoView?.({ block: 'nearest' }), 350);
         onError(aide ?? installed.name + ' installé mais erreur au démarrage : ' + (installed.error || 'Consulte les détails du connecteur, puis réessaie de le démarrer.'));
       } else if (installed.status !== 'running') {
         // Auto-start seulement si pas deja running (le backend demarre deja)
@@ -946,6 +963,16 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
                                 : <><Play className="w-4 h-4 mr-2" />Démarrer</>}
                             </Button>
                           )}
+                          {etat === 'error' && entree && (entree.env_required?.length ?? 0) > 0 && (
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              onClick={() => { setServeurACorriger(server.id); setPresetToConfig(entree); }}
+                            >
+                              Corriger mes accès
+                            </Button>
+                          )}
                           {etat === 'running' && (
                             <Button
                               variant="ghost"
@@ -1212,7 +1239,7 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
           <EnvVarModal
             preset={presetToConfig}
             onSubmit={handleEnvVarSubmit}
-            onCancel={() => setPresetToConfig(null)}
+            onCancel={() => { setPresetToConfig(null); setServeurACorriger(null); }}
           />
         )}
       </AnimatePresence>
