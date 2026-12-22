@@ -49,6 +49,7 @@ GUIDE_EXCEL = f"""
 - Garde tous les accents, noms d'onglets compris : 'Prévisionnel mensuel'!B4.
 - L'unité est dans l'en-tête, « Total HT (€) », et les nombres sont nus : 1250.5. Un taux s'écrit 20 %. Pas de colonne pour répéter « € ».
 - Une ligne Total ferme le tableau. Un récapitulatif (TVA par taux, synthèse) vient après une ligne vide, avec les mêmes colonnes.
+- Un total par personne, par client ou par mois s'écrit en formule sur les lignes d'origine : =SUMIF(Heures!B2:B37,"Ada",Heures!D2:D37). Jamais additionné de tête.
 - Un graphique se demande sous le tableau : `Graphique : courbe ; X = Mois ; Y = Ventes, Achats` (courbe, barres ou secteurs), une ligne par graphique voulu.
 - Un planning ou un tableau de présence se lit en grille : une ligne par personne et une colonne par jour, ou l'inverse. Jamais une liste d'une ligne par personne et par jour.
 - Un modèle à remplir (planning, suivi) a toutes ses lignes et ses colonnes, des cases vides et des formules qui l'acceptent : =IF(OR(B2="",C2=""),0,C2-B2). Une case de calcul ne contient jamais de texte comme « Repos ».{_COMMUN}"""

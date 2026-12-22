@@ -221,6 +221,58 @@ def test_une_feuille_de_plus(heures, tmp_path, tout):
         assert w["Totaux"]["A1"].fill.fgColor.rgb.endswith("FFE699"), "l'aspect de la feuille voisine"
 
 
+ANALYSE = """## Heures par salarié
+
+| Salarié | Total heures | Dont heures de nuit |
+| --- | --- | --- |
+| Ada | 16,5 | 14 |
+| Bob | 7,5 | 7 |
+| **Total** | **24** | 21 |
+
+## Jours travaillés par salarié
+
+| Salarié | Nombre de jours |
+| --- | --- |
+| Ada | 2 |
+| Bob | 1 |
+"""
+
+
+def test_un_total_additionne_de_tete_devient_une_formule(heures, tmp_path):
+    """Mistral Large écrivait 91,5 h pour 85,5, dans un fichier propre."""
+    bilan = retoucher_classeur(heures, ANALYSE, tmp_path / "s.xlsx", permis=permis("Ajoute une feuille avec le total des heures par salarié"))
+    w = openpyxl.load_workbook(tmp_path / "s.xlsx")
+    valeurs = _valeurs(w)
+    assert [valeurs[f"Heures par salarié!B{r}"] for r in (2, 3, 4)] == [15, 7.5, 22.5]
+    assert w["Heures par salarié"]["B2"].value == "=SUMIFS('Décembre'!$C$2:$C$4,'Décembre'!$B$2:$B$4,$A2)"
+    assert bilan.ecarts == [("Ada", "16,5", "15"), ("Total", "24", "22,5")]
+    # Une autre grandeur n'est pas cette somme : elle reste comme elle est écrite.
+    assert w["Heures par salarié"]["C2"].value == 14 and w["Jours travaillés par salarié"]["B2"].value == 2
+
+
+def test_un_tableau_croise_se_calcule(tmp_path):
+    w = openpyxl.Workbook()
+    w.active.title = "Relevé"
+    for r in (["Salarié", "Chantier", "Heures"], ["Ada", "Nord", 7], ["Bob", "Sud", 7.5], ["Ada", "Sud", 8], ["Bob", "Nord", 6]):
+        w.active.append(r)
+    w.save(tmp_path / "r.xlsx")
+    texte = "## Croisé\n\n| Salarié | Nord | Sud | Total |\n| --- | --- | --- | --- |\n| Ada | 7 | 8,5 | 15,5 |\n| Bob | 6 | 7,5 | 13,5 |\n| Total | 13 | 16 | 29 |"
+    bilan = retoucher_classeur(tmp_path / "r.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Ajoute une feuille"))
+    valeurs = _valeurs(openpyxl.load_workbook(tmp_path / "s.xlsx"))
+    assert [valeurs[f"Croisé!{c}4"] for c in "BCD"] == [13, 15.5, 28.5] and valeurs["Croisé!D2"] == 15
+    assert ("Ada", "8,5", "8") in bilan.ecarts
+
+
+def test_un_libelle_recopie_dans_la_colonne_voisine_ne_se_double_pas(chiffrage, tmp_path):
+    """Mistral Large rangeait « Lot 1 » et « Total HT » sous « Désignation »."""
+    texte = _texte(dalles=25).replace("| Lot 1 | |", "| | Lot 1 |").replace("| Lot 2 | |", "| | Lot 2 |").replace(
+        "| | | | Total HT |", "| | Total HT | | |").replace("| | | | Total TTC |", "| | Total TTC | | |")
+    bilan = retoucher_classeur(chiffrage, texte, tmp_path / "s.xlsx", permis=permis("Mets 25 m² de dalles"))
+    f, _, _ = _ouvrir(tmp_path / "s.xlsx")
+    assert (f["A4"].value, f["B4"].value, f["D13"].value, f["B13"].value) == ("Lot 1", None, "Total HT", None)
+    assert bilan.modifies == [("DAL : 20", "25")]
+
+
 def test_un_nom_seul_sur_sa_ligne_nomme_la_feuille(heures, tmp_path):
     texte = "Décembre\n\n| Date | Salarié | Heures |\n| --- | --- | --- |\n| 01/12/2026 | Ada | 7 |\n| 01/12/2026 | Bob | 7,5 |\n| 02/12/2026 | Ada | 8 |\n\nTotaux\n\n| Salarié | Heures |\n| --- | --- |\n| Ada | 15 |\n"
     retoucher_classeur(heures, texte, tmp_path / "s.xlsx")

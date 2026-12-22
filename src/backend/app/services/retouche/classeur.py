@@ -29,6 +29,7 @@ from app.services.retouche.commun import (
     sans_marques,
 )
 from app.services.retouche.formules import AdresseInconnue, adresses, transformer
+from app.services.retouche.recapitulatif import calculer_les_totaux
 from app.services.skills.formules_tableur import FORMAT_EUROS_CENTIMES
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
@@ -469,12 +470,23 @@ class _Copie:
                             self.bilan.modifies.append((_affiche(cellule.value), sans_marques(propose)))
                         cellule.value = sans_marques(propose)
                     continue
-                if not propose:
+                if not propose or (not neuve and cellule.value in (None, "") and self._ecrit_a_cote(zone, ligne, propose)):
                     continue
                 if neuve:
                     self._ecrire_neuve(zone, zones, rang, b, cellule, propose)
                 else:
                     self._changer(zone, zones, rang, cellule, propose)
+
+    def _ecrit_a_cote(self, zone: _Zone, ligne: int, propose: str) -> bool:
+        """« Lot 1 - Préparation » recopié dans la colonne voisine : la ligne le porte déjà."""
+        voulu = _valeur_lue(propose).casefold()
+        return any(self._texte_actuel(zone.feuille.cell(x, c)).casefold() == voulu
+                   for x in (ligne, zone.entete) for c in range(1, min(zone.feuille.max_column, _COLONNES_MAX) + 1))
+
+    def _texte_actuel(self, cellule: Any) -> str:
+        if isinstance(cellule.value, str) and cellule.value.startswith("="):
+            return self.avant.get(id(cellule), "")
+        return _affiche(cellule.value, getattr(cellule, "number_format", "") or "")
 
     def _meme_rang(self, zone: _Zone, rang: int, ligne: int) -> bool:
         ecrit = next((cle(x) for x in zone.propose.grille[rang] if x.strip()), "")
@@ -577,6 +589,8 @@ class _Copie:
         gardees = set(zone.colonnes_de.values())
         for colonne in sorted((x for x in zone.colonnes if x not in gardees), reverse=True):
             texte = _affiche(zone.feuille.cell(zone.entete, colonne).value)
+            if isinstance(zone.feuille.cell(zone.entete, colonne).value, int | float):
+                continue  # « 20 % », à côté des en-têtes : une valeur, pas une colonne.
             if zone.feuille.column_dimensions[get_column_letter(colonne)].hidden:
                 continue  # Masquée : le modèle n'a pas à la recopier, et elle reste où elle est.
             if self.permis.retrait:
@@ -733,14 +747,17 @@ class _Copie:
 
     def _feuille_neuve(self, groupe: list[_Propose], zones: list[_Zone]) -> None:
         """« Ajoute une feuille avec les totaux » : écrite dans le classeur, à l'aspect de ses voisines."""
-        nom = re.sub(r"[\[\]:*?/\\]", " ", groupe[0].nom).strip()[:31] or "Feuille"
+        nom = re.sub(r"[\[\]:*?/\\]", " ", groupe[0].nom).strip() or "Feuille"
+        nom = nom if len(nom) <= 31 else nom[:32].rsplit(" ", 1)[0][:31]
         connus = {f.title.casefold() for f in self.classeur.worksheets}
         if nom.casefold() in connus:
             raise NonRetouchable("feuille déjà présente", 1.0)
+        origines = [f for f in self.classeur.worksheets if f.title in self.calcule.sheetnames]
         feuille = self.classeur.create_sheet(nom)
         modele = next((z for z in zones if z.lignes), None)
-        tetiere = modele.feuille.cell(modele.entete, modele.colonnes[0]) if modele else None
-        corps = modele.feuille.cell(modele.lignes[0], modele.colonnes[0]) if modele else None
+        # Sans ligne recopiée par le modèle, l'aspect vient de la première feuille.
+        voisine, entete, premiere = (modele.feuille, modele.entete, modele.colonnes[0]) if modele else (origines[0], *_premier_entete(origines[0]))
+        tetiere, corps = voisine.cell(entete, premiere), voisine.cell(entete + 1, premiere)
         neuves = []
         debut = min(p.debut for p in groupe)
         for propose in groupe:
@@ -772,7 +789,22 @@ class _Copie:
                 long = max(len(x) if not x.startswith("=") else 8 for r in range(zone.propose.debut, zone.propose.fin) if (x := zone.propose.grille[r][b]) is not None)
                 lettre = get_column_letter(colonne)
                 feuille.column_dimensions[lettre].width = max(feuille.column_dimensions[lettre].width or 0, min(40, long + 3))
+        for zone in neuves:
+            calculer_les_totaux(zone, origines, self._calculee, self.bilan)
         self.bilan.ajoutes.append(f"feuille « {nom} »")
+
+    def _calculee(self, feuille: Any, formule: str) -> Any:
+        """Ce que donnerait cette formule, sans l'écrire."""
+        from app.services.retouche.calcul import Calcul, EnErreur
+
+        libre = feuille.cell(feuille.max_row + 3, 1)
+        libre.value = formule
+        try:
+            return Calcul(self.classeur).valeur(feuille, libre.row, 1)
+        except EnErreur:
+            return None
+        finally:
+            del feuille._cells[(libre.row, 1)]
 
     # -- décaler une feuille entière
 
@@ -885,6 +917,14 @@ class _Copie:
 
 def _nom_de_la_ligne(textes: list[str]) -> str:
     return " ".join(x for x in textes if x and not x.startswith("=") and lire_un_nombre(x) is None)[:60]
+
+
+def _premier_entete(feuille: Any) -> tuple[int, int]:
+    for rangee in feuille.iter_rows(max_row=min(feuille.max_row, 40)):
+        pleines = [c for c in rangee if isinstance(c.value, str)]
+        if len(pleines) >= 2:
+            return pleines[0].row, pleines[0].column
+    return 1, 1
 
 
 def _rang_de(zone: _Zone, ligne: int) -> int:
