@@ -6775,12 +6775,32 @@ async def _executer_outils_et_continuer(
                 )
             if tc.name == "send_email" and session is not None:
                 from app.services.email_response_generator import texte_de_courriel
-                from app.services.workspace_tools import reprendre_l_objet
+                from app.services.workspace_tools import (
+                    MAIL_A_REVOIR,
+                    lire_le_courrier,
+                    message_laisse_sans_reponse,
+                    reprendre_l_objet,
+                )
 
                 if not pending_arguments.get("is_html") and isinstance(pending_arguments.get("body"), str):
                     pending_arguments["body"] = texte_de_courriel(pending_arguments["body"])
-                pending_arguments.update(await reprendre_l_objet(
-                    pending_arguments, next((m.content for m in reversed(context.messages) if m.role == "user"), ""), session))
+                demande_mail = next((m.content for m in reversed(context.messages) if m.role == "user"), "")
+                courrier = await lire_le_courrier(pending_arguments, session)
+                if courrier is not None:
+                    pending_arguments.update(await reprendre_l_objet(pending_arguments, demande_mail, session, courrier))
+                if attend := await message_laisse_sans_reponse(pending_arguments, courrier):
+                    # 0.93 (Plateau, passe 5) : la relance partait sans voir que le client venait d'écrire.
+                    lus = [r.result for tour in prior_turns or [] for r in tour.tool_results if isinstance(r.result, str)]
+                    deja_dit = any(lu.startswith(MAIL_A_REVOIR) and attend.adresse in lu for lu in lus) or (
+                        attend.ecrit_depuis is not None and any(attend.objet in lu for lu in lus))
+                    seul_mail = sum(a.name == "send_email" for a in allowed_calls) == 1
+                    if seul_mail and remaining_iterations > 1 and not deja_dit and "read_emails" in noms_offerts:
+                        tool_results.append(ToolResult(tool_call_id=tc.id, result=attend.pour_le_modele(), is_error=True))
+                        exec_records.append((tc.name, "mail à revoir", True))
+                        continue
+                    if attend.ecrit_depuis is None:
+                        pending_arguments["a_savoir"] = attend.pour_la_carte()
+                        consigne_suite += f" Sur la carte : {attend.sans_le_texte()} Dis-le à l’utilisateur."
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
                 from app.services.retouche import (

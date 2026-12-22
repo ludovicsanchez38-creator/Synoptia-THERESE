@@ -12,6 +12,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -1605,10 +1606,15 @@ async def _reponses_deja_faites(provider: Any, messages: list[Any]) -> dict[str,
     except Exception as exc:  # noqa: BLE001 - sans les envoyés, la lecture reste utile
         logger.info("Messages envoyés non lus (%s)", type(exc).__name__)
         return {}
+    return _reponses_parmi(envoyes, messages)
 
-    def instant(date: datetime | None) -> float:
-        return 0.0 if date is None else (date if date.tzinfo else date.replace(tzinfo=UTC)).timestamp()
 
+def _instant(quand: datetime | None) -> float:
+    return 0.0 if quand is None else (quand if quand.tzinfo else quand.replace(tzinfo=UTC)).timestamp()
+
+
+def _reponses_parmi(envoyes: list[Any], messages: list[Any]) -> dict[str, str]:
+    """Pour chaque message reçu, l'envoi qui y répond, s'il existe."""
     faites: dict[str, str] = {}
     for recu in messages:
         identifiants = set(re.findall(r"<[^<>\s]{1,900}>", getattr(recu, "message_id", None) or ""))
@@ -1620,10 +1626,10 @@ async def _reponses_deja_faites(provider: Any, messages: list[Any]) -> dict[str,
         # un mot à la même cliente sur sa panne.
         suites = [e for e in envoyes if e.date and (
             identifiants & (parents := set(re.findall(r"<[^<>\s]{1,900}>", f"{e.in_reply_to or ''} {e.references or ''}")))
-            or (instant(e.date) >= instant(recu.date) and adresse in (a.strip().casefold() for a in e.to_emails)
+            or (_instant(e.date) >= _instant(recu.date) and adresse in (a.strip().casefold() for a in e.to_emails)
                 and (not parents or _meme_echange(e.subject or "", recu.subject or "") > 0)))]
         if suites:
-            derniere = max(suites, key=lambda e: instant(e.date))
+            derniere = max(suites, key=lambda e: _instant(e.date))
             faites[recu.id] = f"déjà répondu par l'utilisateur le {_heure_du_mail(derniere.date)} : « {derniere.subject or 'sans objet'} »"
     return faites
 
@@ -1915,7 +1921,104 @@ _DEMANDE_DE_REPONSE_RE = re.compile(
     re.IGNORECASE)
 
 
-async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: AsyncSession) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Courrier:
+    """Ce qui a été échangé avec une personne, lu une fois pour la carte."""
+
+    adresse: str
+    provider: Any
+    recus: list[Any]
+    envoyes: list[Any]
+
+
+async def lire_le_courrier(arguments: dict[str, Any], session: AsyncSession) -> _Courrier | None:
+    destinataire = arguments.get("to")
+    if isinstance(destinataire, list):
+        destinataire = destinataire[0] if len(destinataire) == 1 else None
+    if not isinstance(destinataire, str) or not destinataire.strip():
+        return None
+    adresse = (re.findall(r"[\w.+-]+@[\w.-]+", destinataire) or [destinataire])[0].strip().casefold()
+    try:
+        provider, erreur = await _get_email_provider(session)
+        if erreur:
+            return None
+        async with asyncio.timeout(8):
+            recus, envoyes, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
+    except Exception as exc:  # noqa: BLE001 - la carte se montre avec ce que le modèle a écrit
+        logger.info("Échanges non lus avant la carte (%s)", type(exc).__name__)
+        return None
+    return _Courrier(adresse, provider, recus, envoyes)
+
+
+MAIL_A_REVOIR = "MAIL À REVOIR"
+#: Au-delà, un message sans réponse n'attend plus rien.
+JOURS_D_ATTENTE = 30
+
+
+@dataclass(frozen=True)
+class MessageSansReponse:
+    """Le dernier message de cette personne, auquel l'utilisateur n'a pas répondu.
+
+    `ecrit_depuis` : l'objet d'un mail parti ensuite sur un autre sujet. La personne n'attend peut-être plus."""
+
+    adresse: str
+    nom: str
+    quand: str
+    objet: str
+    texte: str
+    ecrit_depuis: str | None = None
+
+    def sans_le_texte(self) -> str:
+        return _donnee_de_mail(f"{self.nom} a écrit {self.quand}, « {self.objet} », et n’a pas encore eu de réponse.")
+
+    def pour_la_carte(self) -> str:
+        return f"{self.nom} t’a écrit {self.quand}, « {self.objet} », et n’a pas encore eu de réponse."
+
+    def pour_le_modele(self) -> str:
+        return (
+            f"{MAIL_A_REVOIR} pour {self.adresse}. Aucune carte n'est posée. "
+            + _donnee_de_mail(f"{self.nom} a écrit à l'utilisateur {self.quand}, « {self.objet} », " + (
+                f"et l'utilisateur lui a écrit depuis, sur un autre sujet : « {self.ecrit_depuis} »." if self.ecrit_depuis
+                else "sans réponse depuis.") + f"\n{self.texte}")
+            + f" Si ton mail répond à ce message, ou si ce message change ce que tu écris, rappelle send_email en en tenant compte, avec l'objet "
+            f"« Re: {_PREFIXE_DE_REPONSE_RE.sub('', self.objet).strip()} ». N'accepte rien et ne promets rien que l'utilisateur n'a pas dit : "
+            "s'il doit trancher, demande-lui d'abord, sans carte. Si ce message n'a aucun rapport, rappelle send_email avec le même contenu. "
+            "Dans tous les cas, dis à l'utilisateur en une phrase ce que cette personne attend.")
+
+
+def _donnee_de_mail(texte: str) -> str:
+    from app.services.prompt_security import get_prompt_security
+
+    return str(get_prompt_security().sanitize_for_context(texte, source="email"))
+
+
+async def message_laisse_sans_reponse(arguments: dict[str, Any], courrier: _Courrier | None) -> MessageSansReponse | None:
+    """0.93 (Plateau, passe 5) : « Prépare la relance de l'imprimerie » partait comme si le client n'avait rien
+    dit, alors qu'il demandait la veille de payer en deux fois. « Dis à la syndic que c'est ok » ouvrait une
+    conversation neuve à côté de sa question. Un mail qui reprend déjà l'objet du message y répond : rien à dire."""
+    if courrier is None:
+        return None
+    siens = [m for m in courrier.recus if (m.from_email or "").strip().casefold() == courrier.adresse and m.date]
+    if not siens:
+        return None
+    dernier = max(siens, key=lambda m: _instant(m.date))
+    objet = dernier.subject or ""
+    if (_instant(dernier.date) < _instant(datetime.now(UTC) - timedelta(days=JOURS_D_ATTENTE))
+            or _meme_echange(str(arguments.get("subject") or ""), objet) == 2):
+        return None
+    suites = [e for e in courrier.envoyes if _reponses_parmi([e], [dernier])]
+    if any(e.in_reply_to or e.references or _meme_echange(e.subject or "", objet) for e in suites):
+        return None
+    textes = await _textes_des_mails(courrier.provider, [dernier])
+    return MessageSansReponse(
+        courrier.adresse, str(dernier.from_name or "").strip() or courrier.adresse, f"le {_heure_du_mail(dernier.date)}",
+        objet.strip() or "sans objet", textes.get(dernier.id, "")[:2000],
+        (max(suites, key=lambda e: _instant(e.date)).subject or "sans objet") if suites else None)
+
+
+async def reprendre_l_objet(
+    arguments: dict[str, Any], demande: str, session: AsyncSession, courrier: _Courrier | None = None,
+) -> dict[str, Any]:
     """0.93 (Plateau, passe 3) : « Réponds à Yvan » sous un objet inventé partait hors de son fil.
 
     La carte montre « Re: » et l'objet du message reçu de cette personne ; l'envoi le
@@ -1931,16 +2034,10 @@ async def reprendre_l_objet(arguments: dict[str, Any], demande: str, session: As
             or re.match(r"\s*transf", objet, re.IGNORECASE)
             or re.search(r"\b(?:objet|sujet|transf[eéè]re[rsz]?|fais suivre)\b", demande or "", re.IGNORECASE)):
         return arguments
-    adresse = (re.findall(r"[\w.+-]+@[\w.-]+", destinataire) or [destinataire])[0].strip().casefold()
-    try:
-        provider, erreur = await _get_email_provider(session)
-        if erreur:
-            return arguments
-        async with asyncio.timeout(8):
-            recus, envoyes, _ = await provider.lire_en_tetes_suivi(100, datetime.now(UTC) - timedelta(days=90))
-    except Exception as exc:  # noqa: BLE001 - la carte se montre avec l'objet du modèle
-        logger.info("Message d'origine non lu pour l'objet (%s)", type(exc).__name__)
+    courrier = courrier or await lire_le_courrier(arguments, session)
+    if courrier is None:
         return arguments
+    adresse, recus, envoyes = courrier.adresse, courrier.recus, courrier.envoyes
 
     def plat(texte: str) -> str:
         return "".join(c for c in unicodedata.normalize("NFKD", texte.casefold()) if not unicodedata.combining(c))
