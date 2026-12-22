@@ -2,7 +2,10 @@
 
 « Combien de clients habitent Mane, et combien n'ont pas de mail ? » sur un fichier de 290 lignes : 44, puis « 13 » et « 62 », pour 10 et
 40 en vrai. Le modèle comptait à l'œil, et au-delà de cinq cents lignes il ne voit même pas la suite. Le compte se fait ici, sur tout le
-fichier, en lecture seule, sans carte et sans rien envoyer."""
+fichier, en lecture seule, sans carte et sans rien envoyer.
+
+Passe 8 : « combien de ventes en décembre ? » rendait zéro sur un vrai Excel, dont les dates ne s'écrivent pas comme on les lit. Une colonne
+de dates se compare par périodes et se regroupe par mois ; un filtre qui ne trouve rien montre ce que la colonne contient."""
 
 from __future__ import annotations
 
@@ -10,7 +13,9 @@ import asyncio
 import csv
 import json
 import re
-from collections import OrderedDict
+from calendar import monthrange
+from collections import Counter, OrderedDict
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
@@ -19,7 +24,7 @@ from typing import Any
 from app.services.calcul_exact import _affiche, _cle, _colonne, _nombres_de_la_colonne
 
 COMPTER = "compter_dans_un_fichier"
-_TESTS = ("contient", "egal", "different", "vide", "rempli", "plus_grand", "plus_petit")
+_TESTS = ("contient", "egal", "different", "vide", "rempli", "plus_grand", "plus_petit", "entre")
 _LIGNES_MAX = 100_000
 
 OUTIL_COMPTER: dict[str, Any] = {
@@ -47,13 +52,13 @@ OUTIL_COMPTER: dict[str, Any] = {
                                     "type": "object",
                                     "properties": {
                                         "colonne": {"type": "string"}, "test": {"type": "string", "enum": list(_TESTS)},
-                                        "valeur": {"type": "string"},
+                                        "valeur": {"type": "string", "description": "Plusieurs au choix : séparées par |. Date : « décembre 2026 », « 05/12/2026 ». entre : « 100 et 300 », bornes comprises"},
                                     },
                                     "required": ["colonne", "test"],
                                 },
                             },
                             "somme": {"type": "string", "description": "Colonne de nombres à additionner"},
-                            "par": {"type": "string", "description": "Colonne : un compte par valeur"},
+                            "par": {"type": "string", "description": "Colonne : un compte par valeur, par mois pour des dates (« Date par semaine » sinon)"},
                         },
                         "required": ["libelle"],
                     },
@@ -78,6 +83,13 @@ async def outils_de_comptage(session: Any, conversation_id: str | None, messages
 
 
 # --- Lire --------------------------------------------------------------------------------------------
+
+
+def _ecrite(valeur: Any) -> str:
+    """Une date d'Excel comme la personne la lit dans sa case, pas « 2026-12-05 00:00:00 »."""
+    if isinstance(valeur, datetime):
+        return f"{valeur:%d/%m/%Y}" + (f" {valeur:%H:%M}" if valeur.time() != time(0) else "")
+    return f"{valeur:%d/%m/%Y}" if isinstance(valeur, date) else str(valeur).strip()
 
 
 def _rang_des_titres(lignes: list[list[str]]) -> int:
@@ -105,7 +117,7 @@ def _tableaux(chemin: Path) -> list[tuple[str, list[str], list[list[str]]]]:
         for (nom, ligne, colonne), valeur in valeurs_manquantes(chemin).items():
             classeur[nom].cell(ligne, colonne).value = valeur
         for feuille in classeur.worksheets:
-            feuilles.append((feuille.title, [["" if v is None else str(v).strip() for v in rang] for rang in feuille.iter_rows(values_only=True, max_row=_LIGNES_MAX)]))
+            feuilles.append((feuille.title, [["" if v is None else _ecrite(v) for v in rang] for rang in feuille.iter_rows(values_only=True, max_row=_LIGNES_MAX)]))
     lus = []
     for nom, lignes in feuilles:
         debut = _rang_des_titres(lignes)
@@ -121,19 +133,116 @@ def _tableaux(chemin: Path) -> list[tuple[str, list[str], list[list[str]]]]:
 # --- Compter -----------------------------------------------------------------------------------------
 
 
+_MOIS = {m: r for r, noms in enumerate((
+    "janvier janv jan", "fevrier fevr fev", "mars", "avril avr", "mai", "juin", "juillet juil", "aout", "septembre sept sep", "octobre oct", "novembre nov", "decembre dec"), 1)
+    for m in noms.split()}
+_NOMS_DES_MOIS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
+_GRAINS_RE = re.compile(r"\s*\b(?:par|au|a la|a l)\s+(jour|semaine|mois|trimestre|an|annee)s?$")
+
+
+def _jour(texte: str) -> date | None:
+    """« 05/12/2026 », « 5.12.26 », « 2026-12-05 », « 5 décembre 2026 », avec ou sans heure."""
+    lu = _cle(texte)
+    if m := re.match(r"(\d{4}) (\d{1,2}) (\d{1,2})\b", lu):
+        an, mois, jour = int(m[1]), int(m[2]), int(m[3])
+    elif m := re.match(r"(?:\w+ )?(\d{1,2})(?:er)? (\d{1,2}|[a-z]+) (\d{4}|\d{2})\b", lu):
+        jour, mois, an = int(m[1]), int(m[2]) if m[2].isdigit() else _MOIS.get(m[2], 0), int(m[3]) + (2000 if len(m[3]) == 2 else 0)
+    else:
+        return None
+    try:
+        return date(an, mois, jour)
+    except ValueError:
+        return None
+
+
+def _jours_de_la_colonne(valeurs: list[str]) -> list[date | None] | None:
+    """Les dates d'une colonne de dates ; None pour toute autre colonne."""
+    pleines = [v for v in valeurs if v]
+    jours = [_jour(v) if v and re.search(r"[/.-]|[a-zà-ÿ]", v) else None for v in valeurs]
+    return jours if pleines and sum(j is not None for j in jours) >= 0.8 * len(pleines) else None
+
+
+def _periode(texte: str, jours: list[date | None]) -> tuple[date, date] | None:
+    """« décembre », « 12/2026 », « 2026 », « 05/12/2026 » : le premier et le dernier jour. Un mois sans année : celle de la colonne, si elle est seule."""
+    if (jour := _jour(texte)) is not None:
+        return jour, jour
+    lu = _cle(texte)
+    mois = an = 0
+    if m := re.fullmatch(r"(\d{1,2}) (\d{4})", lu):
+        mois, an = int(m[1]), int(m[2])
+    elif m := re.fullmatch(r"(\d{4}) (\d{1,2})", lu):
+        mois, an = int(m[2]), int(m[1])
+    elif m := re.fullmatch(r"(?:(?:en|mois de|mois d) )?([a-z]+)(?: (\d{4}))?", lu):
+        mois, an = _MOIS.get(m[1], 0), int(m[2] or 0)
+        if not mois:
+            return None
+    elif re.fullmatch(r"(?:en )?\d{4}", lu):
+        return date(int(lu[-4:]), 1, 1), date(int(lu[-4:]), 12, 31)
+    if mois and not an:
+        annees = {j.year for j in jours if j is not None and j.month == mois}
+        if len(annees) > 1:
+            raise ValueError(f"« {texte} » : la colonne couvre plusieurs années ({', '.join(map(str, sorted(annees)))}), précise laquelle ou compte-les à part")
+        an = next(iter(annees), 0) or max((j.year for j in jours if j is not None), default=0)
+    if not an or not 1 <= mois <= 12:
+        return None
+    return date(an, mois, 1), date(an, mois, monthrange(an, mois)[1])
+
+
+def _garde_des_dates(test: str, voulue: str, jours: list[date | None]) -> list[bool] | None:
+    """Le filtre lu comme une période ; None si la valeur n'en est pas une."""
+    bornes = [_periode(x, jours) for x in (re.split(r"\s+(?:et|au|à)\s+|\s*\|\s*", voulue.strip()) if test == "entre" else [voulue])]
+    if not bornes or any(b is None for b in bornes):
+        return None
+    lues = [b for b in bornes if b is not None]
+    debut, fin = lues[0][0], lues[-1][1]
+    if test == "plus_grand":
+        return [j is not None and j > fin for j in jours]
+    if test == "plus_petit":
+        return [j is not None and j < debut for j in jours]
+    return [(j is not None and debut <= j <= fin) is (test != "different") for j in jours]
+
+
 def _garde(filtre: dict[str, Any], valeurs: list[str]) -> list[bool]:
     test, voulue = str(filtre.get("test") or "contient"), str(filtre.get("valeur") or "")
     if test in ("vide", "rempli"):
         return [bool(v) is (test == "rempli") for v in valeurs]
+    jours = _jours_de_la_colonne(valeurs)
+    choix = [x.strip() for x in re.split(r"\||\s+ou\s+", voulue) if x.strip()] if test in ("contient", "egal", "different") else [voulue]
+    if len(choix) > 1 and not any(_cle(voulue) == _cle(v) for v in valeurs):
+        gardes = [_garde({"test": "egal" if test == "different" else test, "valeur": x}, valeurs) for x in choix]
+        return [any(g) is (test != "different") for g in zip(*gardes, strict=True)]
+    if jours is not None and (lues := _garde_des_dates(test, voulue, jours)) is not None:
+        return lues
+    if test == "entre":
+        bornes = _nombres_de_la_colonne(re.split(r"\s+(?:et|à)\s+|\s*\|\s*", voulue.strip()))
+        if len(bornes) != 2 or bornes[0] is None or bornes[1] is None:
+            raise ValueError(f"« {voulue} » : deux bornes attendues, « 100 et 300 »")
+        bas, haut = sorted((bornes[0], bornes[1]))
+        return [n is not None and bas <= n <= haut for n in _nombres_de_la_colonne(valeurs)]
     if test in ("plus_grand", "plus_petit"):
         borne = _nombres_de_la_colonne([voulue])[0]
-        if borne is None:
-            raise ValueError(f"« {voulue} » n'est pas un nombre")
+        if borne is None or jours is not None:
+            raise ValueError(f"« {voulue} » n'est pas {'une date' if jours is not None else 'un nombre'}")
         return [n is not None and (n > borne if test == "plus_grand" else n < borne) for n in _nombres_de_la_colonne(valeurs)]
     cherche = _cle(voulue)
     if test == "contient":
         return [bool(cherche) and re.search(rf"\b{re.escape(cherche)}", _cle(v)) is not None for v in valeurs]
     return [(_cle(v) == cherche) is (test == "egal") for v in valeurs]
+
+
+def _groupe_de_dates(jour: date | None, grain: str) -> tuple[date, str]:
+    if jour is None:
+        return date.max, "(vide)"
+    if grain == "jour":
+        return jour, f"{jour:%d/%m/%Y}"
+    if grain == "semaine":
+        lundi = jour - timedelta(days=jour.weekday())
+        return lundi, f"semaine {jour.isocalendar().week}, du {lundi:%d/%m/%Y}"
+    if grain == "trimestre":
+        return date(jour.year, 3 * ((jour.month - 1) // 3) + 1, 1), f"{(jour.month - 1) // 3 + 1}e trimestre {jour.year}".replace("1e ", "1er ")
+    if grain in ("an", "annee"):
+        return date(jour.year, 1, 1), str(jour.year)
+    return jour.replace(day=1), f"{_NOMS_DES_MOIS[jour.month - 1]} {jour.year}"
 
 
 def _un_compte(compte: dict[str, Any], titres: list[str], lignes: list[list[str]]) -> dict[str, Any]:
@@ -144,19 +253,40 @@ def _un_compte(compte: dict[str, Any], titres: list[str], lignes: list[list[str]
         return rang, [ligne[rang] if rang < len(ligne) else "" for ligne in lignes]
 
     gardees = [True] * len(lignes)
+    muets: dict[str, list[str]] = {}
     for filtre in compte.get("filtres") or []:
         if isinstance(filtre, dict):
-            gardees = [a and b for a, b in zip(gardees, _garde(filtre, colonne(filtre.get("colonne"))[1]), strict=True)]
+            valeurs = colonne(filtre.get("colonne"))[1]
+            siennes = _garde(filtre, valeurs)
+            if not any(siennes):
+                muets[str(filtre.get("colonne"))] = [v[:60] or "(vide)" for v, _ in Counter(valeurs).most_common(12)]
+            gardees = [a and b for a, b in zip(gardees, siennes, strict=True)]
     rendu: dict[str, Any] = {"libelle": str(compte.get("libelle") or "")[:120], "nombre": sum(gardees)}
+    if muets:
+        rendu["aucune_ligne_ne_correspond"] = {"valeurs_presentes": muets, "consigne": "Si la valeur s'écrit autrement dans la colonne, refais ce compte avec elle ; ne dis zéro que si c'est vraiment zéro."}
     nombres = _nombres_de_la_colonne(colonne(compte["somme"])[1]) if compte.get("somme") else None
     if nombres is not None:
         siens = [n for n, g in zip(nombres, gardees, strict=True) if g and n is not None]
         rendu["somme"] = _affiche(sum(siens, Decimal(0)))
         if siens:
             rendu["moyenne"] = _affiche(sum(siens, Decimal(0)) / len(siens))
-    if compte.get("par"):
+    grain = _GRAINS_RE.search(_cle(str(compte.get("par") or "")))
+    par = str(compte.get("par") or "")
+    if grain and _colonne(titres, par) is None:
+        par = " ".join(par.split()[:-len(grain[0].split())])
+    jours = _jours_de_la_colonne(colonne(par)[1]) if par else None
+    if jours is not None:
+        periodes: dict[tuple[date, str], tuple[int, Decimal]] = {}
+        for r, jour in enumerate(jours):
+            if gardees[r]:
+                cle = _groupe_de_dates(jour, grain[1] if grain else "mois")
+                combien, somme = periodes.get(cle, (0, Decimal(0)))
+                periodes[cle] = (combien + 1, somme + ((nombres[r] or Decimal(0)) if nombres is not None else Decimal(0)))
+        rendu["par"] = [{"valeur": nom, "nombre": n, **({"somme": _affiche(t)} if nombres is not None else {})} for (_, nom), (n, t) in sorted(periodes.items())[:120]]
+        rendu["valeurs_differentes"] = len(periodes)
+    elif par:
         groupes: OrderedDict[str, tuple[int, Decimal]] = OrderedDict()
-        for r, valeur in enumerate(colonne(compte["par"])[1]):
+        for r, valeur in enumerate(colonne(par)[1]):
             if gardees[r]:
                 combien, somme = groupes.get(valeur[:80] or "(vide)", (0, Decimal(0)))
                 groupes[valeur[:80] or "(vide)"] = (combien + 1, somme + ((nombres[r] or Decimal(0)) if nombres is not None else Decimal(0)))
