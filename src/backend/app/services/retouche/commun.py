@@ -330,6 +330,10 @@ _RETRAIT_RE = re.compile(
 #: « Remplace X par Y », « Y au lieu de X », « Y à la place de X » : X part, s'il est une ligne à lui seul.
 _REMPLACE_RE = re.compile(
     r"\b(?:remplac\w+|chang\w+)\s+([^.;\n]{3,60}?)\s+(?:par|contre)\b|\b(?:au lieu d|à la place d)(?:e\s+|es\s+|u\s+|['’])([^.;,\n]{3,60})", re.IGNORECASE)
+#: « Le même devis, sans la chambre » : la chambre s'en va, et elle seule.
+_SANS_RE = re.compile(r"\bsans\s+(?:l[ea]s?\s+|l['’]|cet(?:te)?\s+|ces?\s+|aucune?\s+)((?:[\w’'-]+\s*){1,3})", re.IGNORECASE)
+#: « La même pour janvier, vide » : les lignes restent, prêtes à remplir.
+_VIDE_RE = re.compile(r"\b(?:vide[rsz]?|vidée?s?|vierges?|à\s+(?:re)?remplir|remets?\w*\s+à\s+zéro)\b", re.IGNORECASE)
 _MOTS_VIDES = {"dans", "avec", "pour", "tout", "toute", "tous", "cette", "leur", "leurs", "notre", "votre"}
 _FEUILLE_DE_PLUS_RE = re.compile(r"\b(?:r?ajout|nouvel|autre|second|deuxi[èe]me|cr[ée]e|dans une?)\w*\b[^.;\n]{0,30}\b(?:feuille|onglet)\b", re.IGNORECASE)
 _REECRITURE_RE = re.compile(r"\b(?:r[ée][ée]cri|reformul|simplifi|remplac|corrig|am[ée]lior|adoucis|raccourci|condens)", re.IGNORECASE)
@@ -346,6 +350,8 @@ class Permis:
     traduction: bool = False
     #: « Ajoute une feuille » : un tableau que le classeur n'a pas est voulu.
     feuille: bool = False
+    #: « Vide », « vierge », « à remplir » : une valeur que le modèle laisse vide s'efface.
+    vide: bool = False
     #: La demande elle-même : un nombre qu'elle donne remplace une formule.
     message: str = ""
     #: Les mots de la demande : un intitulé ne change que si elle en parle.
@@ -357,7 +363,7 @@ class Permis:
         """« Enlève… », ou « remplace les volets par trois fenêtres » : la ligne des volets s'en va."""
         if self.retrait:
             return True
-        dits = " ".join(x or y for x, y in _REMPLACE_RE.findall(self.message))
+        dits = " ".join([*(x or y for x, y in _REMPLACE_RE.findall(self.message)), *_SANS_RE.findall(self.message)])
         racines = {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(dits).casefold())} - _MOTS_VIDES
         return bool(racines) and bool(racines & {x[:5] for x in re.findall(r"[^\W\d_]{4,}", cle(passage).casefold())})
 
@@ -381,4 +387,4 @@ def permis(message: str, passages: Sequence[dict[str, Any]] = ()) -> Permis:
     """« Enlève l'article 4 », « raccourcis-le », « réécris l'article 3 », « en anglais »."""
     lu = message or ""
     return Permis(bool(_RETRAIT_RE.search(lu)), bool(_REECRITURE_RE.search(lu)), bool(_TRADUCTION_RE.search(lu)),
-                  bool(_FEUILLE_DE_PLUS_RE.search(lu)), lu, mots(lu), tuple(passages))
+                  bool(_FEUILLE_DE_PLUS_RE.search(lu)), bool(_VIDE_RE.search(lu)), lu, mots(lu), tuple(passages))

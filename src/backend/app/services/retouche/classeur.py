@@ -110,6 +110,8 @@ class _Zone:
     neuves: set[int] = field(default_factory=set)
     #: Les mêmes lignes, dans un autre ordre.
     triee: bool = False
+    #: Les lignes gardées, dont les valeurs s'effacent (« la même, vide »).
+    a_vider: set[int] = field(default_factory=set)
     colonnes_neuves: set[int] = field(default_factory=set)
 
 
@@ -429,10 +431,16 @@ class _Copie:
             paires += zip(sorted(en_jeu), sorted(a_poser), strict=True)
         for a, b in paires:
             zone.lignes_de[b + debut] = dessous[a]
+        if self.permis.vide:
+            # Entre deux lignes retrouvées, le modèle n'a mis que des lignes vides : celles d'avant se vident.
+            bornes = [(-1, -1), *sorted(paires), (len(vieilles), len(neuves))]
+            for (a0, b0), (a1, b1) in zip(bornes, bornes[1:], strict=False):
+                if a1 - a0 > 1 and b1 < len(neuves) and not any(x for y in neuves[b0 + 1:b1] for x in y):
+                    zone.a_vider |= {dessous[a] for a in range(a0 + 1, a1)}
         # Ce qui suit la dernière ligne retrouvée (une note, un autre bloc) n'est pas de ce tableau.
         derniere = max([*(dessous[a] for a, _ in paires), *zone.lignes[:contigues]], default=zone.entete)
         zone.lignes = [x for x in dessous if x <= derniere]
-        return len(paires) / len(zone.lignes) if zone.lignes else 1.0
+        return (len(paires) + len(zone.a_vider)) / len(zone.lignes) if zone.lignes else 1.0
 
     # -- reporter
 
@@ -699,7 +707,9 @@ class _Copie:
                  if isinstance(c.value, str) and not c.value.startswith("=")]
         if any(cle(c.value) == cle(texte) for c in cases):
             return
-        proches = [(ressemblance(cle(c.value), cle(texte)), -r) for r, c in enumerate(cases)]
+        etiquette = re.match(r"\s*([^:]{3,25}?)\s*:", sans_marques(texte))
+        proches = [(max(ressemblance(cle(c.value), cle(texte)), 0.9 if etiquette and re.match(  # « Client : … », un autre client.
+            rf"\s*{re.escape(etiquette[1])}\s*:", c.value, re.IGNORECASE) else 0.0), -r) for r, c in enumerate(cases)]
         note, rang = max(proches, default=(0.0, 0))
         if note >= 0.5 and self.permis.renomme(cases[-rang].value, texte):
             self.bilan.modifies.append((cases[-rang].value, sans_marques(texte)))
@@ -786,6 +796,10 @@ class _Copie:
                 if not propose and rang in zone.neuves and b not in zone.colonnes_neuves and (suite := self._comme_au_dessus(zone, cellule, seule=True)):
                     self.imitees[id(cellule)] = (cellule, "", "")  # « À commander », laissée vide : elle se calcule aussi ici.
                     cellule.value = suite
+                    continue
+                if not propose and not neuve and self._s_efface(zone, rang, cellule):
+                    self.bilan.retires.append(f"« {_affiche(cellule.value, cellule.number_format or '')} »")
+                    cellule.value = None
                     continue
                 if not propose or (not neuve and cellule.value in (None, "") and self._ecrit_a_cote(zone, ligne, propose)):
                     continue
@@ -1020,14 +1034,38 @@ class _Copie:
                 raise NonRetouchable("formule qui lit une autre ligne", 1.0)
         cellule.value = formule
 
+    def _s_efface(self, zone: _Zone, rang: int, cellule: Any) -> bool:
+        """« Vide les quantités », « efface le téléphone de Mme Blanc » : la case laissée vide par le modèle se vide."""
+        if cellule.value in (None, "") or _texte_de_formule(cellule.value) or isinstance(cellule.value, ArrayFormula):
+            return False
+        titre = zone.feuille.cell(zone.entete, cellule.column).value
+        dits = {x for x in _mots(f"{titre} {cellule.value}") if len(x) > 3}
+        seule = sum(bool(x.strip()) for x in zone.propose.grille[rang]) >= 1
+        return seule and (self.permis.vide or (self.permis.retrait and bool(dits & self.permis.mots)))
+
+    def _vider(self, zone: _Zone) -> None:
+        for ligne in sorted(zone.a_vider):
+            cases = [zone.feuille.cell(ligne, c) for c in zone.colonnes]
+            texte = " | ".join(_affiche(c.value, c.number_format or "") for c in cases[:4] if c.value not in (None, "") and not _texte_de_formule(c.value))
+            for case in cases:
+                if not isinstance(case, MergedCell) and not _texte_de_formule(case.value):
+                    case.value = None
+            self.bilan.retires.append(f"valeurs de « {texte} »")
+
     def _retirer(self, zone: _Zone, zones: list[_Zone]) -> None:
-        restantes = set(zone.lignes_de.values())
+        self._vider(zone)
+        restantes = {*zone.lignes_de.values(), *zone.a_vider}
+        bloc = ""
+        blocs_: dict[int, str] = {}
+        for ligne in zone.lignes:  # « Chambre », écrit une fois, vaut pour les lignes d'en dessous.
+            bloc = self.avant.get(id(zone.feuille.cell(ligne, zone.colonnes[0])), "") or bloc
+            blocs_[ligne] = bloc
         # Les numéros d'origine ont suivi les ajouts : relire les lignes par ce qu'elles contiennent.
         for ligne in sorted((x for x in zone.lignes if x not in restantes), reverse=True):
             texte = " | ".join(t for c in zone.colonnes[:4] if (t := self.avant.get(id(zone.feuille.cell(ligne, c)), "")))
             if not texte:
                 continue  # Une ligne prête à remplir, dont les formules ne montrent encore rien.
-            if self.permis.retire(texte):
+            if self.permis.retire(f"{texte} {blocs_.get(ligne, '')}"):
                 self._decaler(zone.feuille, "ligne", ligne, zones, -1)
                 self.bilan.retires.append(f"ligne « {texte} »")
             else:

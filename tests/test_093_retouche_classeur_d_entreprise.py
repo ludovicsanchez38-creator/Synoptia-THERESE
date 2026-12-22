@@ -508,3 +508,47 @@ def test_un_bloc_de_plus_ne_prend_pas_l_habit_du_sous_total(tmp_path):
     assert [bool(f[f"B{r}"].font.b) for r in range(2, 8)] == [False, False, True, False, False, True]
     assert [f[f"B{r}"].fill.fill_type for r in range(4, 8)] == ["solid", None, None, "solid"]
     assert _montre(tmp_path / "s.xlsx")[f"{f.title}!E9"] == 783 + 331
+
+
+def test_la_meme_note_vide_garde_sa_forme_et_ses_calculs(tmp_path):
+    """« La même pour janvier, vide » : tout le fichier était refait au gabarit de THÉRÈSE."""
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in (["Note de frais de décembre 2026"], ["Salarié", "Yanis Inventé", None, "Barème", 0.603], [], ["Date", "Objet", "Km", "Montant"], ["02/12", "Chantier Digne", 124, "=C5*$E$2"],
+              ["03/12", "Déjeuner", None, 38.5], ["09/12", "Chantier Gap", 210, "=C7*$E$2"], ["Total", None, "=SUM(C5:C7)", "=SUM(D5:D7)"]):
+        f.append(x)
+    w.save(tmp_path / "note.xlsx")
+    texte = ("| Note de frais de janvier 2027 | | | | |\n| --- | --- | --- | --- | --- |\n| Salarié | Yanis Inventé | | Barème | 0,603 |\n| | | | | |\n| Date | Objet | Km | Montant | |\n"
+             + "| | | | | |\n" * 6 + "| Total | | =SUM(C6:C11) | =SUM(D6:D11) | |")
+    bilan = retoucher_classeur(tmp_path / "note.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Prépare la même note pour janvier 2027, vide, même barème"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert f["A1"].value == "Note de frais de janvier 2027" and f["B2"].value == "Yanis Inventé" and f["E2"].value == 0.603
+    assert [[c.value for c in r] for r in f["A5:D8"]] == [[None, None, None, "=C5*$E$2"], [None] * 4, [None, None, None, "=C7*$E$2"], ["Total", None, "=SUM(C5:C7)", "=SUM(D5:D7)"]]
+    assert len(bilan.retires) == 3 and _montre(tmp_path / "s.xlsx")[f"{f.title}!D8"] == 0
+
+
+@pytest.mark.parametrize(("demande", "vide"), [("Efface le téléphone de Mme Blanc", True), ("Vide la colonne Téléphone", True), ("Mme Blanc habite Digne", False)])
+def test_une_case_a_effacer_s_efface(tmp_path, demande, vide):
+    w = openpyxl.Workbook()
+    for x in (["Nom", "Ville", "Téléphone"], ["Mme Blanc", "Digne", "06 00 00 00 01"], ["M. Coste", "Riez", "06 00 00 00 02"]):
+        w.active.append(x)
+    w.save(tmp_path / "clients.xlsx")
+    texte = "| Nom | Ville | Téléphone |\n| --- | --- | --- |\n| Mme Blanc | Digne | |\n| M. Coste | Riez | 06 00 00 00 02 |"
+    bilan = retoucher_classeur(tmp_path / "clients.xlsx", texte, tmp_path / "s.xlsx", permis=permis(demande))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert (f["C2"].value is None) is vide and bool(bilan.retires) is vide and f["C3"].value == "06 00 00 00 02"
+
+
+def test_le_meme_devis_pour_un_autre_client_sans_une_piece(tmp_path):
+    """« Le même pour M. Aubert, sans la chambre » : le nom du premier client restait, et la chambre aussi."""
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in (["Client : Mme Hélène Roubaud, 8 rue Droite, 04500 Riez"], [], ["Pièce", "Travaux", "Montant"], ["Salon", "Murs", 399], [None, "Plafond", 384], ["Chambre", "Murs", 294], [None, "Vert sauge", 480],
+              [None, "Sous-total chambre", "=SUM(C6:C7)"], ["Total", None, "=C4+C5+C8"]):
+        f.append(x)
+    w.save(tmp_path / "devis.xlsx")
+    texte = "Client : M. Paul Aubert, 12 place Colbert, 04000 Digne\n\n| Pièce | Travaux | Montant |\n| --- | --- | --- |\n| Salon | Murs | 399 |\n| | Plafond | 384 |\n| Total | | =C2+C3 |"
+    bilan = retoucher_classeur(tmp_path / "devis.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Fais le même pour M. Paul Aubert, 12 place Colbert, 04000 Digne, sans la chambre"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert f["A1"].value == "Client : M. Paul Aubert, 12 place Colbert, 04000 Digne" and [f[f"B{r}"].value for r in (4, 5)] == ["Murs", "Plafond"]
+    assert f["A6"].value == "Total" and _montre(tmp_path / "s.xlsx")[f"{f.title}!C6"] == 783 and len(bilan.retires) == 3 and not bilan.gardes
