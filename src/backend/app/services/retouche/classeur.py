@@ -27,6 +27,7 @@ from app.services.retouche.affichage import (
     lire_une_heure,
     masque_de_chiffres,
 )
+from app.services.retouche.annonce import montants
 from app.services.retouche.calcul import valeurs_manquantes
 from app.services.retouche.commun import (
     Bilan,
@@ -196,6 +197,14 @@ def _montre(valeur: Any, format_: str = "") -> str:
             return heure_affichee(timedelta(days=float(valeur))) or ""
         return _affiche(valeur, format_).replace(".", ",")
     return valeur.strip() if isinstance(valeur, str) else _affiche(valeur, format_)
+
+
+def _meme_calcul_decale(neuve: str, sienne: str) -> bool:
+    """Les deux formules ne diffèrent que d'un même nombre de lignes, partout."""
+    rangs = re.compile(r"(?<![A-Za-z])(\$?[A-Z]{1,3}\$?)(\d+)(?!\d)")
+    if rangs.sub(r"\1#", neuve) != rangs.sub(r"\1#", sienne):
+        return False
+    return len({int(a[2]) - int(b[2]) for a, b in zip(rangs.finditer(neuve), rangs.finditer(sienne), strict=True)}) == 1
 
 
 def _dit(valeur: Any, format_: str) -> str:
@@ -1292,6 +1301,8 @@ class _Copie:
         lues = [a for a in adresses(neuve) if a.feuille is None]
         if dits & nombres or any(not a.plage and (a.ligne in neuves or a.colonne in ajoutees) for a in lues):
             return neuve  # « Total TTC » qui part désormais du total après remise.
+        if _meme_calcul_decale(neuve, str(cellule.value)):
+            return None  # « =SUM(B5:D5) » pour « =SUM(B2:D2) » : le modèle a compté les lignes autrement, il n'annonce rien d'autre.
         self.bilan.ecarts.append((_nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)]),
                                   _dit(autre, cellule.number_format or ""), _dit(valeur, cellule.number_format or "")))
         return None
@@ -1313,6 +1324,9 @@ class _Copie:
                             erreurs += 1
                     if isinstance(lue, int | float) and not isinstance(lue, bool):
                         self.bilan.valeurs.append(float(lue))
+                    elif isinstance(lue, str):
+                        # « Main d'œuvre : 65 € HT de l'heure », écrit dans une phrase : le montant annoncé est bien là.
+                        self.bilan.valeurs += montants(lue).values()
         return erreurs
 
     # -- enregistrer
