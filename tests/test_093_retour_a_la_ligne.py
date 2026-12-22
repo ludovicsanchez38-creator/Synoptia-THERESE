@@ -53,4 +53,5 @@ async def test_deux_lignes_dans_la_case():
 
 def test_hors_d_un_tableau():
     assert sans_balises_de_retour("A<br>B\n- C <br/> D\n| E<br>F |") == "A\nB\n- C D\n| E<br>F |"
+    assert sans_balises_de_retour("<br/> reste littéral") == "<br/> reste littéral"
     assert sans_balises_de_retour("rien à faire") == "rien à faire"

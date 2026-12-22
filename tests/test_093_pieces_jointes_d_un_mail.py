@@ -33,4 +33,4 @@ async def test_le_nom_de_la_piece_accompagne_le_mail(db_session, monkeypatch):
 
 def test_la_fiche_memoire_se_dit_sans_jargon():
     assert "Utiliser les fiches mémoire" in CONDITIONS_RELECTURE_FICHE
-    assert all(mot not in CONDITIONS_RELECTURE_FICHE for mot in ("périmètre", "accords", "Analyser le dossier"))
+    assert all(mot not in CONDITIONS_RELECTURE_FICHE for mot in ("périmètre", "accords", "échange"))

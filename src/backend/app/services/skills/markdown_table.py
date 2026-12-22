@@ -16,6 +16,8 @@ def cellules_markdown(ligne: str) -> list[str]:
     return [_RETOUR_RE.sub("\n", cellule.strip()).strip().replace(r"\|", "|") for cellule in re.split(r"(?<!\\)\|", ligne)]
 
 
+#: En tête de ligne, la balise n'ouvre aucune ligne nouvelle : elle reste ce que la personne a écrit.
+_RETOUR_APRES_UN_TEXTE_RE = re.compile(r"(?<=\S)\s*<br\s*/?>\s*", re.IGNORECASE)
 _PUCE_OU_TITRE_RE = re.compile(r"\s*(?:[-*+•]|\d+[.)]|#{1,6})\s")
 
 
@@ -24,5 +26,5 @@ def sans_balises_de_retour(contenu: str) -> str:
     if "<br" not in contenu.casefold():
         return contenu
     return "\n".join(
-        ligne if "|" in ligne else _RETOUR_RE.sub(" " if _PUCE_OU_TITRE_RE.match(ligne) else "\n", ligne)
+        ligne if "|" in ligne else _RETOUR_APRES_UN_TEXTE_RE.sub(" " if _PUCE_OU_TITRE_RE.match(ligne) else "\n", ligne)
         for ligne in contenu.split("\n"))
