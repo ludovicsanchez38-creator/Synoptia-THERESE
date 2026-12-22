@@ -908,7 +908,9 @@ class _Copie:
                     self._ecrire_la_formule(zone, zones, cellule, propose)
                     sienne = cellule.value
                 except NonRetouchable:
-                    pass  # Celle du dessus dit la même chose, et lit les bonnes cases.
+                    if en_colonne:
+                        raise  # Une colonne entière à calculer : dans le doute, rien.
+                    # Celle du dessus dit la même chose, et lit les bonnes cases.
             self.imitees[id(cellule)] = (cellule, propose, sienne)
             cellule.value = suite
             if en_colonne:
