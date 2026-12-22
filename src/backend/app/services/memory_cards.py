@@ -181,10 +181,26 @@ async def autorisees(session: Any, scope: str, scope_id: str | None,
 
 
 async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
-                         conversation_id: str | None = None) -> list[dict[str, Any]]:
+                         conversation_id: str | None = None, reponse_precedente: str = '',
+                         outils: str = '', message_id: str | None = None) -> list[dict[str, Any]]:
+    from app.services.fiches_concernees import Demande, trieur
     async with get_session_context() as session:
         fiches = [f for f in await autorisees(session, scope, scope_id, conversation_id) if f.state == 'active']
         termes = mots(requete)
+        dossier = await session.get(Project, scope_id) if scope == 'project' and scope_id else None
+        contacts = {c.id: c for c in (await session.execute(cloison_contacts(
+            select(Contact), scope, scope_id, conversation_id))).scalars().all()} if fiches else {}
+
+        def du_dossier(f: MemoryCard) -> bool:
+            """Dans la conversation d'un projet, ses fiches et celles de son client le concernent toujours."""
+            if dossier is None:
+                return False
+            client = contacts.get(f.contact_id) if f.contact_id else None
+            return bool(f.project_id == scope_id or (f.scope == 'project' and f.scope_id == scope_id)
+                        or (client and (client.id == dossier.contact_id or client.scope_id == scope_id)))
+
+        concerne = trieur(Demande(requete, reponse_precedente, outils, message_id), contacts, du_dossier)
+
         def liee(f: MemoryCard) -> bool:
             # Les contacts ont déjà passé la cloison dans autorisees.
             return bool(f.contact_id or (scope == 'project' and scope_id and (
@@ -205,9 +221,12 @@ async def lire_pour_chat(requete: str, scope: str, scope_id: str | None,
         # une seule ancienne préférence marquait chaque échange.
         def attestee(f: MemoryCard) -> bool:
             return bool(f.provenance_documents == 'sans_document')
-        return [presenter(f) for f in sorted(fiches, key=rang)
-                if (attestee(f) and (f.kind in ('preference', 'correction') or liee(f)))
-                or termes & mots(texte(f))]
+        if not requete.strip():
+            # Une image seule : rien ne dit ce que le message concerne.
+            return [presenter(f) for f in sorted(fiches, key=rang)
+                    if attestee(f) and (f.kind in ('preference', 'correction') or liee(f))]
+        # 0.93 (décision de Ludo du 22/12) : une fiche n'accompagne un message que si elle le concerne.
+        return [presenter(f) for f in sorted(fiches, key=rang) if concerne(f)]
 
 
 async def compter_a_confirmer(scope: str, scope_id: str | None, conversation_id: str | None = None) -> int:

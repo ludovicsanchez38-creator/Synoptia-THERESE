@@ -269,10 +269,18 @@ def borner_payload(context: ContextWindow, fiches: list[dict[str, Any]], config:
 def attacher_relecture(context: ContextWindow, messages: list[Any], documents: str | None,
                        *, scope: str, scope_id: str | None, conversation_id: str,
                        query: str, grants: list[str], purpose: str = 'llm') -> None:
+    precedente = next((m.content for m in reversed(messages) if getattr(m, 'role', '') == 'assistant'), '')
     context.memory_request = {'scope': scope, 'scope_id': scope_id,
-        'conversation_id': conversation_id, 'requete': query, 'grants': grants, 'purpose': purpose}
+        'conversation_id': conversation_id, 'requete': query, 'grants': grants, 'purpose': purpose,
+        'reponse_precedente': precedente if isinstance(precedente, str) else ''}
     context.memory_documents = documents or ''
     context.memory_original_messages = list(messages)
+
+
+def _accord_des_fiches(config: Any, purpose: str) -> bool:
+    destination = destination_cloud(config)
+    from app.services.consentements import accord_valide
+    return destination is None or accord_valide(purpose, destination, (CATEGORIE,))
 
 
 async def actualiser_fiches(context: ContextWindow, config: Any, tools: list[dict[str, Any]] | None,
@@ -280,7 +288,16 @@ async def actualiser_fiches(context: ContextWindow, config: Any, tools: list[dic
     demande = context.memory_request
     if not demande:
         return  # Board, atelier, agents : aucun chemin de relecture R2.
-    fiches = await lire_pour_chat(demande['requete'], demande['scope'], demande['scope_id'], demande['conversation_id'])
+    outils, message = '', None
+    if suite is not None:
+        from app.services.memory_card_tools import message_du_tour
+        message = await message_du_tour(demande['conversation_id'])
+        # La fiche du contact que l'outil vient de lire. Sans accord, elle attend : la demander
+        # ici arrêterait un tour déjà engagé.
+        if _accord_des_fiches(config, demande['purpose']):
+            outils = _json(suite)
+    fiches = await lire_pour_chat(demande['requete'], demande['scope'], demande['scope_id'], demande['conversation_id'],
+                                  demande.get('reponse_precedente', ''), outils, message)
     if suite is None and getattr(context, 'premier_tour_conversation', False):
         from app.services.memory_cards import compter_a_confirmer
         context.preferences_a_confirmer = await compter_a_confirmer(
@@ -294,10 +311,8 @@ async def actualiser_fiches(context: ContextWindow, config: Any, tools: list[dic
         if retirees:
             fiches = [f for f in fiches if f.get('provenance_documents') == 'sans_document']
             context.fiches_retirees = max(getattr(context, 'fiches_retirees', 0) or 0, len(retirees))
-    if suite is not None and fiches:
-        from app.services.memory_card_tools import message_du_tour
-        tour = await message_du_tour(demande['conversation_id'])
-        fiches = [f | {'ecrite_a_ce_tour': True} if tour and f.get('message_id') == tour else f for f in fiches]
+    if message and fiches:
+        fiches = [f | {'ecrite_a_ce_tour': True} if f.get('message_id') == message else f for f in fiches]
     if not fiches and context.memory_base_system is None and config.provider.value != 'ollama':
         context.memory_used = []
         return

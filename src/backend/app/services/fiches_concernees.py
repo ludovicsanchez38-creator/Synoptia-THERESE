@@ -1,0 +1,158 @@
+"""Quelles fiches mémoire concernent ce message ? (0.93, décision de Ludo du 22/12)
+
+Toute préférence, toute correction et toute fiche liée à un client partaient avec chaque
+message : au bout de deux heures, le numéro d'une cliente et un tarif accompagnaient
+« quel temps de séchage pour cette peinture ? ». Une fiche part maintenant quand :
+
+- elle parle d'une personne, et la demande la nomme (nom, prénom, entreprise), ou l'outil
+  vient de lire sa fiche ;
+- elle donne une valeur (tarif, congés, jours de travail, SIRET…), et la demande en a
+  l'usage : un devis appelle le tarif, un rendez-vous appelle les jours de travail ;
+- elle dit comment répondre (« tutoie-moi », « des phrases courtes ») : toujours, puisque
+  rien dans la demande ne la réclamerait ;
+- sinon, elle partage un vrai mot avec la demande.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+
+from app.models.entities import Contact, MemoryCard
+from app.services.memory_cards import _MOTS_COMMUNS, MOTS_VIDES, _donnees_nommees, mots, normaliser
+
+#: Au-delà, l'outil a lu une liste : il ne parle de personne en particulier.
+_PERSONNES_LUES = 3
+
+
+def _liste(texte: str) -> frozenset[str]:
+    return frozenset(normaliser(texte).split())
+
+
+#: Des mots de toutes les demandes : ils ne disent pas de quoi elle parle.
+_FAIBLES = _MOTS_COMMUNS | _liste(
+    "faire fais fait faut peux peut veux dis dire dit donne donner montre montrer envoie envoyer prépare préparer crée créer ajoute "
+    "mets mettre prends prendre quel quelle quels quelles quoi quand comment combien son leur leurs notre votre nos sans sous vers chez "
+    "entre depuis avant après encore aussi alors donc car puis ensuite bien merci bonjour salut oui non stp svp être été était sera seront ont "
+    "avez avons suis cela ceci celle celui ceux trop très peu beaucoup autre autres même mêmes chaque ici jour jours semaine semaines "
+    "mois année années ans euro euros petit petite grand grande aujourd hui demain hier")
+
+#: Ce qui, dans une demande, appelle une valeur qu'une fiche donne.
+_USAGES: dict[str, frozenset[str]] = {
+    "tarif": _liste("tarif tarifs prix taux coût coûts coûte coûtent combien chiffrer chiffrage chiffre montant montants heure heures horaire "
+                    "devis facture factures facturer facturation avoir proposition offre prestation prestations euros ttc remise acompte budget"),
+    "conge": _liste("congé congés vacances absence absences absent absente agenda rendez rdv dispo disponible disponibilité disponibilités planning "
+                    "semaine demain libre libres créneau créneaux visite visiter réunion livraison passage passer venir "
+                    "horaire horaires heure matin soir midi caler cale planifier reporter décaler déplacer rencontrer intervention commencer délai "
+                    "lundi mardi mercredi jeudi vendredi samedi dimanche janvier février mars avril mai juin juillet août septembre octobre novembre "
+                    "décembre été"),
+}
+_USAGES["siret"] = _USAGES["rib"] = _liste(
+    "siret siren rib iban facture factures devis virement virements paiement payer payé régler réglé règlement banque")
+_USAGES["telephone"] = _USAGES["mail"] = _USAGES["adresse"] = _liste(
+    "téléphone numéro numéros portable mobile fixe mail mails email courriel courrier lettre signature signer coordonnées contact adresse "
+    "écris écrire réponds répondre envoie envoyer appeler appelle rappeler joindre document word devis facture factures attestation")
+
+#: « Je ne travaille jamais le mercredi » se rappelle quand on parle d'agenda, pas de peinture.
+_HORAIRE_RE = re.compile(
+    r"\b(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|matin|matinee|apres-midi|soiree?|disponib\w*|travaille\w*|horaires|fermee?s?|ouverte?s?)\b")
+_CIVILITE_RE = re.compile(r"\b(?:m\.|mr\.?|mme\.?|mlle|dr\.?|monsieur|madame|mademoiselle|docteur|maitre)\s+(?=\w)")
+#: Une façon de travailler, pas une valeur à ressortir au bon moment.
+_FACON_RE = re.compile(
+    r"\b(?:toujours|jamais|prefer\w*|veux|voudrais|souhaite\w*|evite\w*|appelle|appeler|tutoie\w*|vouvoie\w*|reponds?|ecris|utilise\w*|"
+    r"mets|ajoute\w*|commence\w*|termine\w*|n'\w+ pas|ne \w+ pas|sans)\b")
+#: « Envoie-lui », « son numéro » : la personne est dans la réponse précédente.
+_REPRISE_RE = re.compile(r"\b(?:lui|elle|il|son|sa|ses|eux|elles|ils|leur|leurs)\b|-l[ae]s?\b")
+
+
+def noms_de(contact: Contact) -> set[str]:
+    return mots(" ".join(p for p in (contact.first_name, contact.last_name, contact.company) if p))
+
+
+@dataclass
+class Demande:
+    """Le message, et ce qui aide à savoir de qui il parle."""
+
+    texte: str
+    #: La réponse précédente : « envoie-lui » y trouve sa personne.
+    reponse_precedente: str = ""
+    #: Ce que les outils ont rendu pendant ce tour : la fiche du contact qu'ils viennent de lire.
+    outils: str = ""
+    #: Le message de la personne à ce tour : une fiche qu'il a fait écrire le concerne.
+    message_id: str | None = None
+    termes: set[str] = field(init=False)
+    forts: set[str] = field(init=False)
+    noms: set[str] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.termes = mots(self.texte)
+        self.forts = _forts(self.termes)
+        self.noms = _noms_possibles(self.texte)
+
+
+def _noms_possibles(texte: str) -> set[str]:
+    """« M. Petit » nomme quelqu'un, « un petit devis » non : un mot de tous les jours demande sa majuscule."""
+    majuscules = {normaliser(m) for m in re.findall(r"[^\W\d_]+", texte) if m[0].isupper()}
+    return {m for m in mots(texte) if m not in _FAIBLES or m in majuscules} - MOTS_VIDES
+
+
+def _forts(termes: Iterable[str]) -> set[str]:
+    # Un nombre seul ne rapproche rien : « 2 mars » et « deux copies, 2 pages ».
+    return {m for m in termes if not m.isdigit()} - _FAIBLES
+
+
+def _texte(f: MemoryCard) -> str:
+    # L'index ne porte pas le sujet. Vide (fiche ancienne ou importée), les propres mots de la fiche décident.
+    return f"{normaliser(f.subject)} {f.search_text or normaliser(f'{f.title} {f.content}')}"
+
+
+def _personne(f: MemoryCard, contacts: dict[str, Contact]) -> set[str] | None:
+    """Les noms de la personne dont parle la fiche, ou None."""
+    if f.contact_id:
+        contact = contacts.get(f.contact_id)
+        return noms_de(contact) if contact else mots(f.subject)
+    sujet = normaliser(f.subject)
+    dits = mots(_CIVILITE_RE.sub(" ", sujet))
+    if dits and _CIVILITE_RE.search(sujet):
+        return dits
+    for contact in contacts.values():
+        nom = mots(contact.last_name or "")
+        if nom and nom <= dits and dits <= noms_de(contact):
+            return noms_de(contact)
+    return None
+
+
+def trieur(
+    demande: Demande, contacts: dict[str, Contact], du_dossier: Callable[[MemoryCard], bool],
+) -> Callable[[MemoryCard], bool]:
+    """Le tri d'une demande : vrai quand la fiche la concerne."""
+
+    def nommes(texte: str) -> set[str]:
+        lus = _noms_possibles(texte)
+        return {i for i, contact in contacts.items() if noms_de(contact) & lus}
+
+    evoques: set[str] = set()
+    if demande.reponse_precedente and _REPRISE_RE.search(normaliser(demande.texte)):
+        evoques |= trouves if len(trouves := nommes(demande.reponse_precedente)) <= _PERSONNES_LUES else set()
+    if demande.outils:
+        evoques |= lus if len(lus := {i for i in contacts if i in demande.outils}) <= _PERSONNES_LUES else set()
+
+    def concerne(f: MemoryCard) -> bool:
+        if du_dossier(f) or (demande.message_id and f.message_id == demande.message_id):
+            return True
+        communs = demande.forts & _forts(mots(_texte(f)))
+        if (personne := _personne(f, contacts)) is not None:
+            # Deux vrais mots suffisent sans le nom : « qui est en stage en mars ? ».
+            return bool(personne & demande.noms or f.contact_id in evoques or len(communs) >= 2)
+        if communs:
+            return True
+        dit = f"{f.title} {f.content}"
+        horaire = bool(_HORAIRE_RE.search(normaliser(dit)))
+        valeurs = _donnees_nommees(dit) | ({"conge"} if horaire else set())
+        if any(demande.termes & _USAGES.get(v, frozenset()) for v in valeurs):
+            return True
+        if f.provenance_documents != "sans_document" or f.kind not in ("preference", "correction"):
+            return False
+        return not horaire and (not valeurs or bool(_FACON_RE.search(normaliser(dit))))
+
+    return concerne
