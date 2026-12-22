@@ -41,6 +41,8 @@ class Bilan:
     aspects: list[str] = field(default_factory=list)
     #: Nom de la ligne, valeur écrite par le modèle, valeur que le classeur calcule et garde.
     ecarts: list[tuple[str, str, str]] = field(default_factory=list)
+    #: Ce que le modèle recopie sans le changer, et que les formules du fichier viennent de recalculer : nom, avant, après.
+    suivis: list[tuple[str, str, str]] = field(default_factory=list)
     avis: list[str] = field(default_factory=list)
     #: Classeur : nom de la ligne, formule écrite par le modèle, ce qu'elle donne ; puis tous les nombres de la copie, et ceux d'avant.
     calcules: list[tuple[str, str, str]] = field(default_factory=list)
@@ -56,6 +58,12 @@ class Bilan:
 
     def change(self) -> bool:
         return bool(self.modifies or self.ajoutes or self.retires or self.deplaces or self.aspects)
+
+    def suivis_en_clair(self) -> str:
+        """« Prix d'achat à +3,5 % » dans un classeur à coefficient : les prix de vente montent aussi, et il faut le savoir."""
+        dits = " ; ".join(f"{nom}, {avant} devient {apres}" for nom, avant, apres in self.suivis[:2])
+        reste = len(self.suivis) - 2
+        return f"À savoir, les formules du fichier ont suivi : {dits}{f' ; et {reste} autre' + ('s' if reste > 1 else '') if reste > 0 else ''}."
 
     def ecarts_en_clair(self) -> str:
         """Le classeur garde ses formules : quand elles disent autre chose que la réponse, il faut le savoir."""

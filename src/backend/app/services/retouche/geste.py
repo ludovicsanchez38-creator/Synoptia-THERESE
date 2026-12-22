@@ -319,7 +319,7 @@ async def _poser_les_couleurs(
         absents = montants_absents(annonce, message, bilan)
         if revoir := a_revoir(absents, bilan, source.nom):
             arguments[CLE_A_REVOIR] = revoir
-        if a_lire := [x for x in (avis_des_montants(absents, bilan), bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
+        if a_lire := [x for x in (avis_des_montants(absents, bilan), bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
             arguments[CLE_RETOUCHE]["avis"] = " ".join(a_lire)
     return (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {en_clair(demande, rendu, bilan, fmt)}. "
@@ -401,7 +401,7 @@ async def poser_la_retouche(
             "aspects": [x[:200] for x in bilan.aspects[:8]],
         }
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
-        if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
+        if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.suivis_en_clair() if bilan.suivis else "", bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
         if not bilan.change():
             return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
@@ -412,6 +412,8 @@ async def poser_la_retouche(
         if bilan.gardes:
             note += (f" {len(bilan.gardes)} passage(s) absent(s) de ton texte restent dans le fichier : "
                      f"« {bilan.gardes[0][:80]} ». N'annonce pas leur retrait.")
+        if bilan.suivis:
+            note += f" À dire à l'utilisateur : {bilan.suivis_en_clair()}"
         if bilan.ecarts:
             note += f" À dire à l'utilisateur : {bilan.ecarts_en_clair()}"
         if bilan.perdus:
@@ -533,6 +535,8 @@ def recu(nom: str, bilan: Bilan, couleurs: str = "") -> str:
         extrait = " ".join(bilan.gardes[0].split())
         phrase += f" Gardé aussi, faute de demande de retrait : « {extrait[:80]}{'…' if len(extrait) > 80 else ''} »"
         phrase += f" et {len(bilan.gardes) - 1} autre(s) passage(s)." if len(bilan.gardes) > 1 else "."
+    if bilan.suivis:
+        phrase += f" {bilan.suivis_en_clair()}"
     if bilan.ecarts:
         phrase += f" {bilan.ecarts_en_clair()}"
     if bilan.perdus:

@@ -1038,6 +1038,11 @@ class _Copie:
     def _ecrire_neuve(self, zone: _Zone, zones: list[_Zone], rang: int, b: int, cellule: Any, propose: str) -> None:
         propose = self._sans_adresse(zone.feuille, propose)
         en_colonne = b in zone.colonnes_neuves and rang not in zone.neuves
+        if rang in zone.neuves and (total := self._total_deduit(zone, rang, b, propose)):
+            cellule.value = total
+            cellule.number_format = zone.feuille.cell(max(zone.entete + 1, min(zone.lignes_de.values())), cellule.column).number_format if (
+                cellule.number_format == "General") else cellule.number_format
+            return
         if suite := self._comme_a_cote(zone, cellule) if en_colonne else self._comme_au_dessus(zone, cellule) if b not in zone.colonnes_neuves else "":
             # Une ligne nouvelle suit les formules de sa colonne : « valeur du stock » se calcule aussi ici.
             sienne = ""
@@ -1054,11 +1059,11 @@ class _Copie:
             if en_colonne:
                 cellule.number_format = zone.feuille.cell(cellule.row, cellule.column - 1).number_format
             return
-        if propose.startswith("="):
-            self._ecrire_la_formule(zone, zones, cellule, propose)
-        elif en_colonne and lire_un_nombre(propose) is not None and (deduite := self._colonne_deduite(zone, b)):
+        if en_colonne and self._nombre_ecrit(zone, propose) is not None and (deduite := self._colonne_deduite(zone, b)):
             gauche, signe, droite = deduite
             cellule.value = f"={get_column_letter(gauche)}{cellule.row}{signe}{get_column_letter(droite)}{cellule.row}"
+        elif propose.startswith("="):
+            self._ecrire_la_formule(zone, zones, cellule, propose)
         else:
             _poser(cellule, propose)
             self.mots_ecrits.append(cellule)
@@ -1066,11 +1071,27 @@ class _Copie:
             voisines = [zone.propose.grille[r][b] for r in range(zone.propose.tete + 1, zone.propose.fin)]
             cellule.number_format = _format_de(zone.propose.grille[zone.propose.tete][b], voisines, zone)
 
+    def _nombre_ecrit(self, zone: _Zone, texte: str) -> float | None:
+        """« 50,14 » ou « =142.00-(88.75*1.035) », un calcul sans aucune case : dans les deux cas, un nombre."""
+        texte = texte.strip()
+        if not texte.startswith("="):
+            lu = lire_un_nombre(texte)
+            return float(lu) if lu is not None else None
+        if not re.fullmatch(r"=[\d\s.+\-*/()]+", texte):
+            return None
+        from app.services.retouche.calcul import Calcul, EnErreur
+
+        try:
+            valeur = Calcul(self.classeur).essayer(zone.feuille, texte)
+        except EnErreur:
+            return None
+        return float(valeur) if isinstance(valeur, int | float) else None
+
     def _colonne_deduite(self, zone: _Zone, b: int) -> tuple[int, str, int] | None:
         """« Marge (€) » écrite en nombres, 50,14, 41,67… : partout le prix de vente moins le prix d'achat. Elle s'écrit donc en formule,
         sinon elle ne suit pas le prix de vente, que le classeur recalcule. None : aucun lien, ou plus d'un."""
         grille, rangs = zone.propose.grille, [r for r in sorted(zone.lignes_de) if r > zone.propose.tete and r not in zone.neuves]
-        lues = {c: {r: n for r in rangs if (n := lire_un_nombre(grille[r][c].strip())) is not None} for c in zone.colonnes_de}
+        lues = {c: {r: n for r in rangs if (n := self._nombre_ecrit(zone, grille[r][c])) is not None} for c in zone.colonnes_de}
         voulus = lues.get(b, {})
         if len(set(voulus.values())) < 3:
             return None
@@ -1078,6 +1099,31 @@ class _Copie:
                     for signe, calcul in (("-", float.__sub__), ("*", float.__mul__), ("+", float.__add__)) if (signe == "-" or x < y)
                     and all(r in lues[x] and r in lues[y] and abs(calcul(float(lues[x][r]), float(lues[y][r])) - v) <= 0.0101 for r, v in voulus.items())]
         return (zone.colonnes_de[trouvees[0][0]], trouvees[0][1], zone.colonnes_de[trouvees[0][2]]) if len(trouvees) == 1 else None
+
+    def _total_deduit(self, zone: _Zone, rang: int, b: int, propose: str) -> str:
+        """« Marge totale | 683,93 », ou « =SUM((142-88.75)*4, …) » : la somme de la colonne, ou de la colonne par les quantités. Vide sinon."""
+        voulu = self._nombre_ecrit(zone, re.sub(r"(?i)^=SUM\((.+)\)$", lambda m: "=" + re.sub(r",(?=\()", "+", m[1]), propose.strip()))
+        if voulu is None or not _RECAPITULATIF_RE.search(_nom_de_la_ligne(zone.propose.grille[rang])):
+            return ""
+        grille, rangs = zone.propose.grille, [r for r in sorted(zone.lignes_de) if zone.propose.tete < r < rang and r not in zone.neuves]
+        lues = {c: [self._nombre_ecrit(zone, grille[r][c]) for r in rangs] for c in zone.colonnes_de}
+        siennes = [(r, n) for r, n in zip(rangs, lues.get(b, []), strict=False) if n is not None]
+        if len(siennes) < 3 or [r for r, _ in siennes] != list(range(siennes[0][0], siennes[-1][0] + 1)):
+            return ""
+        debut, fin = zone.lignes_de[siennes[0][0]], zone.lignes_de[siennes[-1][0]]
+        if fin - debut != len(siennes) - 1:
+            return ""
+
+        def plage(colonne: int) -> str:
+            lettre = get_column_letter(zone.colonnes_de[colonne])
+            return f"{lettre}{debut}:{lettre}{fin}"
+
+        if abs(sum(n for _, n in siennes) - voulu) <= 0.006 * len(siennes):
+            return f"=SUM({plage(b)})"
+        place = {r: k for k, r in enumerate(rangs)}
+        produits = [c for c in zone.colonnes_de if c != b and all(lues[c][place[r]] is not None for r, _ in siennes)
+                    and abs(sum(n * float(lues[c][place[r]] or 0) for r, n in siennes) - voulu) <= 0.006 * sum(abs(float(lues[c][place[r]] or 0)) for r, _ in siennes)]
+        return f"=SUMPRODUCT({plage(b)},{plage(produits[0])})" if len(produits) == 1 else ""
 
     def _traduire(self, formule: str, zone: _Zone, zones: list[_Zone]) -> str:
         """« =C2*D2 » du tableau proposé -> « =C4*D4 » du classeur."""
@@ -1299,6 +1345,12 @@ class _Copie:
                 nom = _nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)])
                 self.bilan.ecarts.append((nom, propose, _dit(valeur, cellule.number_format or "")))
                 self.bilan.formules_gardees.append((nom or "une case", propose, str(cellule.value)))
+            elif nombre is not None and isinstance(valeur, int | float):
+                # Le modèle recopie l'ancien prix de vente, que la formule du fichier vient de changer avec le prix d'achat.
+                nom = next((cle(sans_marques(x)) for x in zone.propose.grille[_rang_de(zone, cellule.row)] if x.strip()), "")
+                titre = _affiche(zone.feuille.cell(zone.entete, cellule.column).value)
+                self.bilan.suivis.append((f"{titre} de {nom}" if titre and nom else nom or titre or "une case", _montre(nombre, cellule.number_format or ""),
+                                          _montre(valeur, cellule.number_format or "")))
             return None
         try:
             neuve = self._traduire(propose, zone, zones)
