@@ -1,0 +1,56 @@
+"""Relire la copie avant de la rendre : rien en double, et rien de demandé qui manque sans le dire.
+
+Chaque défaut de la retouche avait la même forme : un passage imprimé deux fois, ou un mot
+demandé qui n'arrivait pas, pendant que le reçu annonçait un fichier juste. Ce contrôle relit
+l'original et la copie comme le modèle les lit, et compare.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from pathlib import Path
+
+from app.services.retouche.commun import Bilan, NonRetouchable, Permis, cle
+
+_JETON_RE = re.compile(r"\d[\d\u00a0\u202f ]*(?:[.,]\d+)?|[^\W\d_]{3,}")
+#: Ce que le texte porte pour le modèle, pas pour la personne.
+_REPERES_RE = re.compile(r"^\s*(?:#+\s*feuille\b|graphique\s*:|-{3,}|\[(?:en-tête|pied de page|cette feuille|colonnes masquées)).*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _jetons(texte: str) -> list[str]:
+    """Les mots et les nombres ; « 1 240,50 » et « 1240.5 » sont le même."""
+    lus = []
+    for brut in _JETON_RE.findall(_REPERES_RE.sub("", texte)):
+        if not brut[0].isdigit():
+            lus.append(brut.casefold())
+            continue
+        nombre = re.sub(r"[\s\u00a0\u202f]", "", brut).replace(",", ".")
+        lus.append(nombre.rstrip("0").rstrip(".") if "." in nombre else nombre)
+    return lus
+
+
+def _lignes(texte: str) -> Counter[str]:
+    """Les passages assez longs pour ne pas se répéter par hasard."""
+    lus = (cle(x.replace("<br>", " ").replace("|", " ").replace("\t", " ")).casefold() for x in _REPERES_RE.sub("", texte).split("\n"))
+    return Counter(x for x in lus if len(x) >= 15 and len(x.split()) >= 3)
+
+
+def verifier(fmt: str, avant: str, contenu: str, sortie: Path, bilan: Bilan, permis: Permis) -> None:
+    from app.services.file_parser import extract_text
+
+    apres = extract_text(sortie) or ""
+    lues, proposees, rendues = _lignes(avant), _lignes(contenu), _lignes(apres)
+    # Un pied de page repris sur une diapositive de plus se répète à bon droit ; un passage unique, non.
+    doubles = [x for x, n in rendues.items() if lues[x] and n >= 2 * max(lues[x], proposees[x])]
+    if doubles:
+        raise NonRetouchable(f"passage en double ({len(doubles)})", 1.0)
+    connus, rendus = set(_jetons(avant)), set(_jetons(apres))
+    if fmt == "xlsx":  # Une formule du modèle et un total recalculé ne sont pas des pertes ; ce que la personne a dicté, si.
+        contenu = " ".join(x for ligne in contenu.split("\n") for x in ligne.split("|") if not x.strip().startswith("="))
+        dictes = set(_jetons(permis.message))
+        perdus = [x for x in dict.fromkeys(_jetons(contenu)) if x in dictes and x not in connus and x not in rendus]
+    else:
+        perdus = [x for x in dict.fromkeys(_jetons(contenu)) if x not in connus and x not in rendus and (len(x) >= 4 or x[0].isdigit())]
+    if perdus and not permis.traduction:
+        bilan.perdus = perdus[:4]

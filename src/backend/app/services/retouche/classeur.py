@@ -142,9 +142,11 @@ def _affiche(valeur: Any, format_: str = "") -> str:
         return "VRAI" if valeur else "FAUX"
     if isinstance(valeur, datetime | date):
         return f"{valeur:%d/%m/%Y}"
-    if (heure := heure_affichee(valeur)) is not None:
+    heure: str | None = heure_affichee(valeur)
+    if heure is not None:
         return heure
-    if (masque := masque_de_chiffres(valeur, format_)) is not None and lire_un_nombre(masque) is None:
+    masque: str | None = masque_de_chiffres(valeur, format_)
+    if masque is not None and lire_un_nombre(masque) is None:
         return masque
     if isinstance(valeur, int | float):
         nombre = valeur * 100 if "%" in format_ else valeur
@@ -255,7 +257,7 @@ class _Copie:
                     note = 2 * len(couples) / (len(pleines) + sum(bool(t.strip()) for t in propose.grille[tete]))
                     note += 0.05 if cle(propose.nom).casefold() == feuille.title.casefold() else 0
                     # « Semaine 1 | Semaine 2 » au-dessus des douze jours : l'en-tête est la ligne la plus remplie.
-                    note += 0.002 * min(len(couples), 20)
+                    note += 0.01 * min(len(couples), 20)
                     # « Total | 264 | 2 714,90 € » se recopie mot pour mot, un en-tête à qui on ajoute une colonne, non.
                     note -= 0.3 * sum(lire_un_nombre(textes[c]) is not None for c in pleines) / len(pleines)
                     if len(couples) >= max(1, len(pleines) / 2) and (meilleure is None or note > meilleure[0] + 1e-9):
@@ -505,7 +507,8 @@ class _Copie:
         nouvelles = [x for x in nouvelles if x]
 
         def ecrit(cases: list[tuple[int, str]], lues: bool) -> str:
-            return cle(" ".join(t if lues else _valeur_lue(t) for _, t in cases)).casefold()
+            dit: str = cle(" ".join(t if lues else _valeur_lue(t) for _, t in cases)).casefold()
+            return dit
 
         def score(ancienne: tuple[int, list[tuple[int, str]]], nouvelle: list[tuple[int, str]]) -> float:
             meme_nom = len(ancienne[1]) > 1 and len(nouvelle) > 1 and cle(ancienne[1][0][1]).casefold() == _valeur_lue(nouvelle[0][1]).casefold()
@@ -1210,7 +1213,8 @@ def _meme_valeur(valeur: Any, propose: str, nombre: float | None, format_: str |
     """La valeur recalculée et celle du modèle, à l'arrondi de ce qu'il a écrit."""
     if isinstance(valeur, int | float) and not isinstance(valeur, bool):
         if (heure := lire_une_heure(propose)) is not None and est_une_heure(format_):
-            return abs(float(valeur) - en_jours(heure)) < 1 / 2000  # À la minute près.
+            proche: bool = abs(float(valeur) - en_jours(heure)) < 1 / 2000  # À la minute près.
+            return proche
         if jour := _DATE_RE.match(_jour(propose.strip())):
             return (datetime(int(jour[3]), int(jour[2]), int(jour[1])) - datetime(1899, 12, 30)).days == int(valeur)
     if nombre is None or not isinstance(valeur, int | float) or isinstance(valeur, bool):

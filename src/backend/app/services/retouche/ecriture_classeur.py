@@ -54,7 +54,8 @@ def _place(case: Any) -> tuple[int, int]:
 
 def _glisser(numero: int, decalage: Decalage) -> int:
     """Un numéro compté depuis zéro (ancre d'image, commentaire) après l'ajout ou le retrait."""
-    return decalage.bouger(numero + 1) - 1
+    rang: int = decalage.bouger(numero + 1) - 1
+    return rang
 
 
 class Ecriture:

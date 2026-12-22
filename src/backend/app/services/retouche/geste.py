@@ -61,20 +61,26 @@ class _Source:
 def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, message: str = "",
              passages: Sequence[dict[str, Any]] = ()) -> Bilan:
     """Écrit dans `sortie` une copie de `chemin` où seules les différences sont reportées."""
+    from app.services.file_parser import extract_text
+    from app.services.retouche.controle import verifier
+
     droits = permis(message, passages)
     if fmt == "docx":
         from app.services.retouche.word import retoucher_word
 
-        return retoucher_word(chemin, contenu, sortie, titre=titre, permis=droits)
-    if fmt == "xlsx":
+        bilan = retoucher_word(chemin, contenu, sortie, titre=titre, permis=droits)
+    elif fmt == "xlsx":
         from app.services.retouche.classeur import retoucher_classeur
 
-        return retoucher_classeur(chemin, contenu, sortie, permis=droits)
-    if fmt == "pptx":
+        bilan = retoucher_classeur(chemin, contenu, sortie, permis=droits)
+    elif fmt == "pptx":
         from app.services.retouche.presentation import retoucher_presentation
 
-        return retoucher_presentation(chemin, contenu, sortie, permis=droits)
-    raise NonRetouchable(f"format {fmt}")
+        bilan = retoucher_presentation(chemin, contenu, sortie, permis=droits)
+    else:
+        raise NonRetouchable(f"format {fmt}")
+    verifier(fmt, extract_text(chemin) or "", contenu, sortie, bilan, droits)
+    return bilan
 
 
 async def _fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str) -> list[_Source]:
@@ -176,7 +182,8 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
             "aspects": [x[:200] for x in bilan.aspects[:8]],
         }
         if not bilan.change():
-            return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. Si une "
+            return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
+                    f"{bilan.perdus_en_clair() + ' ' if bilan.perdus else ''}Si une "
                     "modification était demandée, rappelle l'outil avec le contenu modifié.")
         note = (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {bilan.en_clair()}. Sa mise en page "
                 "est gardée et l'original n'est pas touché. N'annonce que cela.")
@@ -185,6 +192,8 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
                      f"« {bilan.gardes[0][:80]} ». N'annonce pas leur retrait.")
         if bilan.ecarts:
             note += f" À dire à l'utilisateur : {bilan.ecarts_en_clair()}"
+        if bilan.perdus:
+            note += f" À dire à l'utilisateur : {bilan.perdus_en_clair()}"
         return note
     if proche is None:
         return ""
@@ -242,7 +251,7 @@ async def deposer_la_retouche(
 def recu(nom: str, bilan: Bilan) -> str:
     """Ce que la personne lit sous son fichier."""
     if not bilan.change():
-        return f"c'est une copie de « {nom} », sans aucun changement."
+        return " ".join([f"c'est une copie de « {nom} », sans aucun changement.", *([bilan.perdus_en_clair()] if bilan.perdus else [])])
     phrase = f"c'est ton fichier « {nom} », avec {bilan.en_clair()}. Le reste n'a pas bougé et l'original est intact."
     if bilan.gardes:
         extrait = " ".join(bilan.gardes[0].split())
@@ -250,4 +259,6 @@ def recu(nom: str, bilan: Bilan) -> str:
         phrase += f" et {len(bilan.gardes) - 1} autre(s) passage(s)." if len(bilan.gardes) > 1 else "."
     if bilan.ecarts:
         phrase += f" {bilan.ecarts_en_clair()}"
+    if bilan.perdus:
+        phrase += f" {bilan.perdus_en_clair()}"
     return " ".join([phrase, *bilan.avis])

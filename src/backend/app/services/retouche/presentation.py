@@ -240,6 +240,7 @@ class _Copie:
         for graphique in graphiques:
             grille = grille_du_graphique(graphique)
             noms = {cle(x[0]).casefold() for x in grille[1:]}
+            proposee.corps = [x for b in proposee.corps for x in _separer(b, [cle(str(y)).casefold() for x in grille[:1] for y in x])]
             tableaux = [r for r, b in enumerate(proposee.corps) if b.genre == "tableau"]
             suivis = [r for r in tableaux if r + 1 < len(proposee.corps) and _GRAPHIQUE_RE.match(proposee.corps[r + 1].texte)]
             semblables = [r for r in tableaux if noms and 2 * len(
@@ -543,6 +544,13 @@ def _deplacees(avant: list[Any], apres: list[Any]) -> int:
     for r, valeur in enumerate(rangs):
         longueurs.append(1 + max((longueurs[k] for k in range(r) if rangs[k] < valeur), default=0))
     return len(rangs) - max(longueurs, default=0)
+
+
+def _separer(bloc: Bloc, entete: list[str]) -> list[Bloc]:
+    """Un tableau de la diapositive, puis les valeurs du graphique : sans ligne vide entre eux, ils se lisent d'un trait."""
+    coupe = next((r for r, x in enumerate(bloc.lignes) if r and [cle(y).casefold() for y in x if y.strip()] == entete), None) if (
+        bloc.genre == "tableau" and entete) else None
+    return [bloc] if coupe is None else [Bloc("tableau", lignes=bloc.lignes[:coupe]), Bloc("tableau", lignes=bloc.lignes[coupe:])]
 
 
 def _cases_ecrites(bloc: Bloc) -> list[str]:

@@ -42,6 +42,11 @@ class Bilan:
     #: Nom de la ligne, valeur écrite par le modèle, valeur que le classeur calcule et garde.
     ecarts: list[tuple[str, str, str]] = field(default_factory=list)
     avis: list[str] = field(default_factory=list)
+    #: Mots et nombres du texte proposé qui ne sont pas dans la copie (voir `controle`).
+    perdus: list[str] = field(default_factory=list)
+
+    def perdus_en_clair(self) -> str:
+        return f"À vérifier : je n'ai pas trouvé où écrire « {' », « '.join(self.perdus)} »."
 
     def change(self) -> bool:
         return bool(self.modifies or self.ajoutes or self.retires or self.deplaces or self.aspects)
