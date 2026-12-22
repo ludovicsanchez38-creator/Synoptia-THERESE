@@ -73,6 +73,21 @@ def nombre_de_diapositives(messages: Sequence[str]) -> int | None:
 _CASE_A_REMPLIR_RE = re.compile(r"\b(?:cases?|cellules?)\b[^.;\n]{0,40}\ben\s+\w|\bsurlign\w+", re.IGNORECASE)
 
 
+#: « Une affiche pour la vitrine » se lit de loin ; « affiche le total en rouge » est un ordre.
+_AFFICHE_RE = re.compile(r"\b(?:une?|l['’]|cette|mon|ma|notre|des|petite|grande|belle)\s*(?:petite\s+|grande\s+|belle\s+)?(?:affiches?|affichettes?|pancartes?|[ée]criteaux?)\b", re.IGNORECASE)
+_AUTRE_DOCUMENT_RE = re.compile(r"\b(?:lettre|courrier|contrat|devis|facture|convention|attestation|rapport|compte[- ]rendu|planning|programme|menu|carte|bon|ordre)\b", re.IGNORECASE)
+
+
+def affiche_demandee(messages: Sequence[str]) -> bool:
+    """Le dernier document nommé dans la conversation est une affiche."""
+    for message in messages:
+        if _AFFICHE_RE.search(message or ""):
+            return True
+        if _AUTRE_DOCUMENT_RE.search(message or ""):
+            return False
+    return False
+
+
 def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None = None) -> dict[str, Any]:
     """Les clés internes de la demande, le message le plus récent d'abord."""
     lues: dict[str, Any] = {}
@@ -84,13 +99,15 @@ def demande_lue(messages: Sequence[str], fmt: str, style_du_modele: str | None =
         lues["_nb_diapositives"] = nombre
     if fmt in ("docx", "pdf") and une_page_demandee(list(messages)):
         lues["_une_page"] = True
+    if fmt == "docx" and affiche_demandee(messages):
+        lues["_affiche"] = True
     return lues
 
 
 #: Ce que le fichier n'aura pas, dit à la personne sur le reçu : le modèle,
 #: prévenu, annonçait parfois quand même « tout est centré, les plats en rouge ».
 ASPECT_INCHANGE = "_aspect_inchange"
-CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives", "_une_page", ASPECT_INCHANGE)
+CLES_DE_LA_DEMANDE = ("_style_demande", "_nb_diapositives", "_une_page", "_affiche", ASPECT_INCHANGE)
 #: Posée quand le moteur a lu les messages de la personne : le registre ne
 #: relit pas la demande dans le titre du document.
 DEMANDE_LUE = "_demande_lue"

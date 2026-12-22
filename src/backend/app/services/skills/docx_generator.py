@@ -34,6 +34,7 @@ from app.services.style_document import (
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Mm, Pt, RGBColor
 
@@ -157,6 +158,10 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         # Créer le document, au format A4 et aux couleurs demandées
         style = params.metadata.get("_style_demande")
         palette = palette_des_pages(style)
+        affiche = bool(params.metadata.get("_affiche"))
+        if affiche:
+            # 0.93 (Plateau, passe 7) : « Une affiche pour la vitrine » sortait en corps 11, en haut d'une page vide.
+            style = {"grand": True, "centre": "tout", **(style or {})}
         doc = Document()
         self._setup_styles(doc, palette, corps=_corps_a_lire_de_loin(params.content) if (style or {}).get("grand") else None)
 
@@ -180,11 +185,13 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             self._colorer_les_passages(doc, style, palette)
         if centre := (style or {}).get("centre"):
             self._centrer(doc, centre)
+        if affiche:
+            self._au_milieu_de_la_page(doc)
 
         # Ajouter le footer Synoptia
         self._add_footer(doc, palette)
 
-        avis = tenir_sur_une_page(doc) if params.metadata.get("_une_page") else None
+        avis = tenir_sur_une_page(doc) if affiche or params.metadata.get("_une_page") else None
 
         # Sauvegarder
         doc.save(str(output_path))
@@ -213,6 +220,21 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         cellules = [c for table in doc.tables for ligne in table.rows for c in ligne.cells]
         for paragraphe in [*doc.paragraphs, *(p for cellule in cellules for p in cellule.paragraphs)]:
             colorer_les_passages(paragraphe, style, palette.fond, poser)
+
+    @staticmethod
+    def _au_milieu_de_la_page(doc: Any) -> None:
+        for section in doc.sections:
+            proprietes = section._sectPr
+            place = proprietes.find(qn("w:vAlign"))
+            if place is None:
+                place = OxmlElement("w:vAlign")
+                # L'ordre du schéma : après les colonnes, avant la grille.
+                grille = proprietes.find(qn("w:docGrid"))
+                if grille is not None:
+                    grille.addprevious(place)
+                else:
+                    proprietes.append(place)
+            place.set(qn("w:val"), "center")
 
     @staticmethod
     def _centrer(doc: Any, centre: str) -> None:
