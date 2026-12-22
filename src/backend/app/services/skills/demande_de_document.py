@@ -98,8 +98,12 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
         else:
             appliques.append("un texte plus gros")
     presents, manquants = passages_presents(style, str(arguments.get("content") or ""))
-    appliques += [f"« {passage} » en couleur" for passage in presents]
-    absents += [f"« {passage} » n'est pas écrit ainsi dans le document, il ne change pas de couleur" for passage in manquants]
+    aspects = {m["texte"]: " et ".join([*(["en couleur"] if m.get("couleur") else []), *(["en gras"] if m.get("gras") else [])])
+               for m in style.get("mots") or []}
+    appliques += [f"« {passage} » {aspects[passage]}" for passage in presents]
+    if not presents:
+        # Un passage trouvé suffit : « mon nom », que le modèle a traduit, n'est pas à signaler.
+        absents += [f"« {passage} » n'est pas écrit ainsi dans le document, son aspect ne change pas" for passage in manquants]
     note = f" Aspect que le fichier aura : {', '.join(appliques)}." if appliques else (
         " Aspect : le fichier garde sa mise en page, aucune des retouches d'aspect du message n'a été comprise.")
     if absents:

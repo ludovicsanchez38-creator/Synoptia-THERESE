@@ -304,12 +304,12 @@ def retoucher_l_aspect(wb: Any, poses: list[Any], demande: dict[str, Any] | None
     entetes = {(p.feuille, p.ligne) for p in poses if p.genre == "entete"}
     donnees = {(p.feuille, p.ligne) for p in poses if p.genre == "donnee"}
     for ws in wb.worksheets:
-        a_colorer: dict[tuple[int, int], str] = {}
+        a_colorer: dict[tuple[int, int], dict[str, Any]] = {}
         for rangee in ws.iter_rows():
             for cellule in rangee:
                 if not isinstance(cellule.value, str) or _est_formule(cellule.value):
                     continue
-                for debut, fin, couleur in portions_colorees(cellule.value, demande):
+                for debut, fin, mot in portions_colorees(cellule.value, demande):
                     cases = {(cellule.row, cellule.column)}
                     libelle = re.sub(r"\s*\([^)]*\)\s*$", "", cellule.value).strip()
                     entier = fin - debut >= len(libelle)
@@ -322,11 +322,14 @@ def retoucher_l_aspect(wb: Any, poses: list[Any], demande: dict[str, Any] | None
                     elif entier and cellule.column == 1 and (ws.title, cellule.row) in donnees:
                         cases = {(cellule.row, c) for c in range(1, ws.max_column + 1)}
                     for case in cases:
-                        a_colorer.setdefault(case, lisible_sur(couleur, "FFFFFF", 3.0))
-        for (ligne, colonne), couleur in a_colorer.items():
+                        a_colorer.setdefault(case, mot)
+        for (ligne, colonne), mot in a_colorer.items():
             case = ws.cell(row=ligne, column=colonne)
             police = copy.copy(case.font)
-            police.color = couleur
+            if mot.get("couleur"):
+                police.color = lisible_sur(mot["couleur"], "FFFFFF", 3.0)
+            if mot.get("gras"):
+                police.b = True
             case.font = police
         if (demande or {}).get("grand"):
             for rangee in ws.iter_rows():

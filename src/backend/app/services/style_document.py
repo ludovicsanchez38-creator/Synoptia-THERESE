@@ -145,14 +145,15 @@ _ENTRE_GUILLEMETS_RE = re.compile(r"[«“\"]\s*(?P<t>[^«»“”\"\n]{2,120}?)
 #: « « Total (h) » et « Total » en rouge » : la couleur vaut pour toute la liste.
 _AUTRES_CITES_RE = re.compile(r"^(?:\s*(?:,|et|ou)\s*[«“\"][^«»“”\"\n]{2,60}[»”\"])+")
 _EN_COULEUR_RE = re.compile(rf"\s*,?\s*(?:(?:soit|est|sera|ecrit|en gras|bien|plutot|et|aussi)\s+){{0,3}}en\s+(?P<c>{_COULEUR})")
+_EN_GRAS_RE = re.compile(rf"\s*,?\s*(?:(?:soit|est|sera|ecrit|bien|plutot|et|aussi|en\s+{_COULEUR})\s+){{0,3}}en\s+gras\b")
 _PASSAGE_RE = re.compile(
-    rf"(?:^|[.;,!?\n]\s*|\b(?:et|puis|mais)\s+)(?:mets|mettez|ecris|affiche|colore)\s+(?P<t>[^.;,:!?\n«»\"]{{2,60}}?)\s+(?:en gras et\s+)?en\s+(?P<c>{_COULEUR})"
+    rf"(?:^|[.;,!?\n]\s*|\b(?:et|puis|mais)\s+)(?:mets|mettez|ecris|affiche|colore)\s+(?P<t>[^.;,:!?\n«»\"]{{2,60}}?)\s+(?:en (?P<g>gras) et\s+)?en\s+(?P<c>{_COULEUR}|gras\b)"
 )
 #: « … et la colonne Statut en vert » : la suite d'une énumération.
-_PASSAGE_SUIVANT_RE = re.compile(rf"\s*(?:,|et|,\s*et)\s+(?P<t>(?:le |la |les |l')[^.;,:!?\n«»\"]{{2,60}}?)\s+en\s+(?P<c>{_COULEUR})")
+_PASSAGE_SUIVANT_RE = re.compile(rf"\s*(?:,|et|,\s*et)\s+(?P<t>(?:le |la |les |l')[^.;,:!?\n«»\"]{{2,60}}?|(?:mon|ma|mes|notre|nos) [^.;,:!?\n«»\"]{{2,60}}?)\s+en\s+(?P<c>{_COULEUR}|gras\b)")
 #: « Mon nom », « la phrase sur les devis » : le modèle, qui a le document,
 #: donne les mots exacts dans l'argument `style`.
-_PASSAGE_A_TRADUIRE_RE = re.compile(r"^(?:mon|ma|mes|notre|nos)\b|^(?:la |les |ce |cette |le )?(?:phrases?|passages?|paragraphes?|parties?)\b")
+_PASSAGE_A_TRADUIRE_RE = re.compile(r"^(?:mon|ma|mes|notre|nos)\b|^(?:la |les |ce |cette |le )?(?:phrases?|passages?|paragraphes?|parties?|dates?|adresses?|montants?|prix|noms?)\b")
 _ARTICLES_RE = re.compile(r"^(?:(?:le|la|les|l'|un|une|ce|cette|moi|mots?|ligne|colonne|cases?)\s*(?:de\s+|du\s+)?(?<=[\s'])\s*)+")
 #: Un document qui se lit de loin : une affiche, une consigne au mur.
 _GRAND_RE = re.compile(
@@ -323,12 +324,18 @@ def _fond_retire(texte: str) -> bool:
     )
 
 
-def _passages_colores(message: str) -> list[dict[str, str]]:
-    """Les passages dont la personne donne la couleur, avec ses mots."""
-    lus: dict[str, str] = {}
+def _passages_colores(message: str) -> list[dict[str, Any]]:
+    """Les passages dont la personne donne la couleur ou le gras, avec ses mots."""
+    lus: dict[str, dict[str, Any]] = {}
+
+    def noter(passage: str, couleur: str | None, gras: bool) -> None:
+        if couleur or gras:
+            lus.setdefault(passage, {"texte": passage, **({"couleur": couleur} if couleur else {}), **({"gras": True} if gras else {})})
+
     for cite in _ENTRE_GUILLEMETS_RE.finditer(message):
-        if (dit := _EN_COULEUR_RE.match(_plat(_AUTRES_CITES_RE.sub("", cite["suite"])))) and (couleur := _couleur_lue(dit["c"])):
-            lus.setdefault(cite["t"].strip(), couleur)
+        suite = _plat(_AUTRES_CITES_RE.sub("", cite["suite"]))
+        dit = _EN_COULEUR_RE.match(suite)
+        noter(cite["t"].strip(), _couleur_lue(dit["c"]) if dit else None, bool(_EN_GRAS_RE.match(suite)))
     plat = _plat(message)
     nommes = []
     for premier in _PASSAGE_RE.finditer(plat):
@@ -340,9 +347,10 @@ def _passages_colores(message: str) -> list[dict[str, str]]:
             continue
         passage = _ARTICLES_RE.sub("", nomme["t"]).strip()
         generique = re.fullmatch(rf"(?:{_LE_DOCUMENT}|titres?|sous-titres?|en-?tetes?|bandeaux?|textes?|fonds?|accents?|[-\s]*)", passage)
-        if len(passage) > 2 and not generique and (couleur := _couleur_lue(nomme["c"])):
-            lus.setdefault(passage, couleur)
-    return [{"texte": texte, "couleur": couleur} for texte, couleur in lus.items()]
+        if len(passage) > 2 and not generique:
+            gras = nomme["c"] == "gras" or bool(nomme.groupdict().get("g"))
+            noter(passage, None if nomme["c"] == "gras" else _couleur_lue(nomme["c"]), gras)
+    return list(lus.values())
 
 
 def style_dans(message: str) -> dict[str, Any] | None:
@@ -412,7 +420,7 @@ def parle_d_aspect(message: str) -> bool:
     """Le message demande un aspect : couleur, taille, police, fond."""
     plat = _plat(message or "")
     return bool(style_dans(message)) or bool(_PARLE_DE_STYLE_RE.search(plat)) or bool(
-        re.search(rf"\ben\s+{_COULEUR}", plat) and re.search(r"\bmet(?:s|tre|tez)\b", plat))
+        re.search(rf"\ben\s+(?:{_COULEUR}|gras\b)", plat) and re.search(r"\bmet(?:s|tre|tez)\b", plat))
 
 
 def _style_propose(proposition: str) -> dict[str, Any]:
@@ -434,7 +442,7 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
     personne a parlé d'aspect sans que ses mots soient compris, ou si elle a
     nommé elle-même ces couleurs : le modèle traduit, il ne choisit pas à sa place.
     """
-    parle_de_style = False
+    parle_de_style = parle_de_gras = False
     siennes: set[str] = set()
     partiel: dict[str, Any] = {}
     for message in messages:
@@ -449,10 +457,12 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
         if _RETOUR_CHARTE_RE.search(plat):
             return partiel or None
         parle_de_style = parle_de_style or bool(_PARLE_DE_STYLE_RE.search(plat))
+        parle_de_gras = parle_de_gras or bool(re.search(r"\ben gras\b", plat))
         siennes |= _familles(message or "")
-    if proposition_du_modele and (parle_de_style or _reprend_ses_couleurs(proposition_du_modele, siennes)):
+    couleurs_admises = bool(proposition_du_modele) and (parle_de_style or _reprend_ses_couleurs(proposition_du_modele or "", siennes))
+    if proposition_du_modele and (couleurs_admises or parle_de_gras):
         propose = _style_propose(proposition_du_modele)
-        if "mots" in partiel:
+        if "mots" in partiel or (parle_de_gras and "mots" in propose) or not couleurs_admises:
             # La personne a coloré un passage : le reste du document ne change pas.
             propose = {cle: valeur for cle, valeur in propose.items() if cle in ("mots", "grand", "police")}
         if "mots" in partiel and "mots" in propose:
@@ -480,16 +490,16 @@ def passages_presents(demande: dict[str, Any] | None, contenu: str) -> tuple[lis
     return presents, absents
 
 
-def portions_colorees(texte: str, demande: dict[str, Any] | None) -> list[tuple[int, int, str]]:
-    """(début, fin, couleur) de chaque passage à colorer dans ce texte, sans
-    recouvrement, dans l'ordre."""
+def portions_colorees(texte: str, demande: dict[str, Any] | None) -> list[tuple[int, int, dict[str, Any]]]:
+    """(début, fin, passage) de chaque passage à colorer ou à graisser dans ce
+    texte, sans recouvrement, dans l'ordre."""
     plat = _lettre_a_lettre(texte)
-    prises: list[tuple[int, int, str]] = []
+    prises: list[tuple[int, int, dict[str, Any]]] = []
     for mot in (demande or {}).get("mots") or []:
         for trouve in re.finditer(rf"(?<!\w){re.escape(_lettre_a_lettre(mot['texte']))}(?!\w)", plat):
             if all(trouve.end() <= a or trouve.start() >= b for a, b, _ in prises):
-                prises.append((trouve.start(), trouve.end(), str(mot["couleur"])))
-    return sorted(prises)
+                prises.append((trouve.start(), trouve.end(), mot))
+    return sorted(prises, key=lambda prise: prise[:2])
 
 
 def colorer_les_passages(paragraphe: Any, demande: dict[str, Any] | None, fond: str, poser: Any) -> bool:
@@ -499,7 +509,7 @@ def colorer_les_passages(paragraphe: Any, demande: dict[str, Any] | None, fond: 
     portions = portions_colorees("".join(run.text for run in paragraphe.runs), demande)
     if not portions:
         return False
-    for debut, fin, couleur in portions:
+    for debut, fin, mot in portions:
         for borne in (debut, fin):
             position = 0
             for run in paragraphe.runs:
@@ -515,7 +525,10 @@ def colorer_les_passages(paragraphe: Any, demande: dict[str, Any] | None, fond: 
         position = 0
         for run in paragraphe.runs:
             if debut <= position < fin and run.text:
-                poser(run, lisible_sur(couleur, fond, 3.0))
+                if mot.get("couleur"):
+                    poser(run, lisible_sur(mot["couleur"], fond, 3.0))
+                if mot.get("gras"):
+                    run.font.bold = True
             position += len(run.text)
     return True
 

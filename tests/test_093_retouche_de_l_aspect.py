@@ -80,6 +80,35 @@ def test_mon_nom_en_bleu_attend_les_mots_du_modele():
     assert lu["mots"] == [{"texte": "Sonia Volpi", "couleur": BLEU}] and "accents" not in lu
 
 
+def test_la_date_en_gras_et_mon_nom_en_bleu():
+    message = "Mets la date en gras et mon nom en bleu."
+    lu = style.style_demande([message], "« 22 décembre 2026 » en gras ; « Sonia Volpi » en bleu, aux deux occurrences.")
+    assert lu == {"mots": [{"texte": "22 décembre 2026", "gras": True}, {"texte": "Sonia Volpi", "couleur": BLEU}]}
+    carte = {"format": "docx", "content": LETTRE, "style": "« 22 décembre 2026 » en gras ; « Sonia Volpi » en bleu"}
+    poser_la_demande(carte, [message])
+    note = note_sur_l_aspect(carte, message)
+    assert "« 22 décembre 2026 » en gras" in note and "« Sonia Volpi » en couleur" in note and "pas écrit ainsi" not in note
+
+
+@pytest.mark.parametrize(("message", "mots"), [
+    ("Mets « Objet » en gras", [{"texte": "Objet", "gras": True}]),
+    ("Mets « Objet » en gras et en bleu", [{"texte": "Objet", "couleur": BLEU, "gras": True}]),
+    ("Mets le total en gras", [{"texte": "total", "gras": True}]),
+])
+def test_le_gras_se_lit_comme_la_couleur(message, mots):
+    assert style.style_dans(message)["mots"] == mots
+
+
+def test_le_gras_n_ouvre_pas_les_couleurs_au_modele():
+    assert style.style_demande(["Mets la date en gras"], "titres bleus, accent terracotta") is None
+
+
+@pytest.mark.asyncio
+async def test_la_date_de_la_lettre_passe_en_gras(tmp_path: Path):
+    doc = Document(await _produire(DocxSkill(output_dir=tmp_path), LETTRE, ["Mets « 22 décembre 2026 » en gras"], "docx"))
+    assert [r.text for p in doc.paragraphs for r in p.runs if r.bold] == ["22 décembre 2026", "Objet :"]
+
+
 def test_deux_retouches_de_suite_se_gardent():
     lu = style.style_demande(["Mets « Objet » en rouge", RETOUCHE])
     assert [m["texte"] for m in lu["mots"]] == ["Objet", "Volpi Plomberie"] and lu["grand"] is True
