@@ -1716,9 +1716,8 @@ async def generate_invoice_pdf(
         raise HTTPException(
             status_code=400,
             detail=(
-                "Profil émetteur incomplet : renseigne "
-                + ", ".join(missing)
-                + " dans Paramètres > Profil avant de générer un document de facturation."
+                "Profil émetteur incomplet. À renseigner dans Paramètres > Profil avant de générer "
+                "un document de facturation : " + ", ".join(missing) + "."
             ),
         )
 

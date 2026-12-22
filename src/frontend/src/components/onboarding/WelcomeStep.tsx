@@ -56,7 +56,7 @@ export function WelcomeStep({ onNext }: WelcomeStepProps) {
         <h2 className="mb-3 text-3xl font-bold text-text sm:text-4xl">
           Bienvenue sur THÉRÈSE
         </h2>
-        <p className="text-text-muted text-lg max-w-md">
+        <p className="mx-auto max-w-md text-lg text-text-muted">
           Tes données sont stockées sur ton ordinateur. Tu choisis le service d’IA qui traite tes demandes.
         </p>
         <p className="mt-3 text-sm text-text">Préparer une relance pour un devis resté sans réponse est un premier exemple.</p>

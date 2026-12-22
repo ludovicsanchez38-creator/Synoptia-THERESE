@@ -12,6 +12,7 @@ import { Select } from '../ui/Select';
 import { Textarea } from '../ui/Textarea';
 import { useDemoStore } from '../../stores/demoStore';
 import * as api from '../../services/api';
+import { remarqueSiret } from '../../lib/siret';
 import { ConsignesDialog } from './ConsignesDialog';
 
 // Types des props du formulaire profil
@@ -63,6 +64,7 @@ export function ProfileTab({
   void _onSave;
 
   const [consignesOuvertes, setConsignesOuvertes] = useState(false);
+  const [saisieDuSiret, setSaisieDuSiret] = useState(false);
 
   return (
     <div className="space-y-4">
@@ -242,11 +244,13 @@ export function ProfileTab({
               placeholder="FR 00 123 456 789"
             />
           </FormField>
-          <FormField label="SIRET (requis pour facturer)" htmlFor="settings-profile-siret">
+          <FormField label="SIRET (requis pour facturer)" htmlFor="settings-profile-siret" error={saisieDuSiret ? undefined : remarqueSiret(profileForm.siret)}>
             <Input
               id="settings-profile-siret"
               type="text"
               value={profileForm.siret}
+              onFocus={() => setSaisieDuSiret(true)}
+              onBlur={() => setSaisieDuSiret(false)}
               onChange={(e) => setProfileForm((prev) => ({ ...prev, siret: e.target.value }))}
               placeholder="123 456 789 00010"
             />

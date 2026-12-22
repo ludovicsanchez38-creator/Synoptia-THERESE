@@ -123,7 +123,7 @@ class UserProfile:
         missing = self.missing_billing_fields()
         forme = (self.legal_form or '').strip().upper()
         if not forme:
-            missing.append('forme juridique (EI pour un entrepreneur individuel)')
+            missing.append('forme juridique : EI pour un entrepreneur individuel')
         if forme == 'EI' and not (self.name or '').strip():
             missing.append('nom et prénom de l’entrepreneur individuel')
         if forme in {'SAS', 'SASU', 'SARL', 'EURL', 'SA', 'SNC', 'SCA', 'SCI', 'SCOP'}:

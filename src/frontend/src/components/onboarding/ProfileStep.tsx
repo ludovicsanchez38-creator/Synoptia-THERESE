@@ -15,6 +15,7 @@ import { Alerte } from '../ui/Alerte';
 import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
+import { remarqueSiret } from '../../lib/siret';
 
 interface ProfileStepProps {
   onNext: (profilEnregistre: boolean) => void;
@@ -26,8 +27,6 @@ function donneesDeFacturationHorsFormulaire(profil: api.UserProfile): Partial<ap
     siren: profil.siren ?? undefined,
     code_ape: profil.code_ape ?? undefined,
     nda: profil.nda ?? undefined,
-    legal_form: profil.legal_form,
-    share_capital: profil.share_capital,
     billing_address: profil.billing_address,
     regime_tva: profil.regime_tva,
   };
@@ -72,7 +71,11 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
     address: '',
     siret: '',
     tva_intra: '',
+    legal_form: '',
+    share_capital: '',
   });
+  // La remarque attend la fin de la saisie : pas d'alerte à chaque chiffre.
+  const [saisieDuSiret, setSaisieDuSiret] = useState(false);
   // P-112 : la facturation se réglait ensuite, par une carte de l'Accueil puis
   // un défilement dans Paramètres. Volet facultatif, replié par défaut.
   const [factureAvecTherese, setFactureAvecTherese] = useState(false);
@@ -115,6 +118,8 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
               address: profil.address || '',
               siret: profil.siret || '',
               tva_intra: profil.tva_intra || '',
+              legal_form: profil.legal_form || '',
+              share_capital: profil.share_capital || '',
             };
             for (const champ of champsModifies.current) fusion[champ] = prev[champ];
             return fusion;
@@ -168,6 +173,8 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
           address: importedProfile.address || prev.address,
           siret: importedProfile.siret || prev.siret,
           tva_intra: importedProfile.tva_intra || prev.tva_intra,
+          legal_form: importedProfile.legal_form || prev.legal_form,
+          share_capital: importedProfile.share_capital || prev.share_capital,
         }));
       }
     } catch (err) {
@@ -219,6 +226,9 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
         address: profileForm.address.trim(),
         siret: profileForm.siret.trim(),
         tva_intra: profileForm.tva_intra.trim(),
+        // Laissés vides sans y toucher, ils ne changent rien à la fiche.
+        ...(profileForm.legal_form.trim() || champsModifies.current.has('legal_form') ? { legal_form: profileForm.legal_form.trim() } : {}),
+        ...(profileForm.share_capital.trim() || champsModifies.current.has('share_capital') ? { share_capital: profileForm.share_capital.trim() } : {}),
       });
       saved = true;
       setSaveState('success');
@@ -396,12 +406,33 @@ export function ProfileStep({ onNext, onBack }: ProfileStepProps) {
                 />
               </FormField>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <FormField label="SIRET (requis pour facturer)" htmlFor="profile-siret">
+                <FormField label="Forme juridique" htmlFor="profile-legal-form" description="EI si tu es entrepreneur individuel, micro-entreprise comprise.">
+                  <Input
+                    id="profile-legal-form"
+                    type="text"
+                    value={profileForm.legal_form}
+                    onChange={(e) => modifierChamp('legal_form', e.target.value)}
+                    placeholder="EI, SARL, SAS…"
+                  />
+                </FormField>
+                <FormField label="Capital social en euros" htmlFor="profile-share-capital" description="Seulement pour une société.">
+                  <Input
+                    id="profile-share-capital"
+                    type="text"
+                    inputMode="decimal"
+                    value={profileForm.share_capital}
+                    onChange={(e) => modifierChamp('share_capital', e.target.value)}
+                    placeholder="1 000"
+                  />
+                </FormField>
+                <FormField label="SIRET (requis pour facturer)" htmlFor="profile-siret" error={saisieDuSiret ? undefined : remarqueSiret(profileForm.siret)}>
                   <Input
                     id="profile-siret"
                     type="text"
                     inputMode="numeric"
                     value={profileForm.siret}
+                    onFocus={() => setSaisieDuSiret(true)}
+                    onBlur={() => setSaisieDuSiret(false)}
                     onChange={(e) => modifierChamp('siret', e.target.value)}
                     placeholder="14 chiffres"
                   />

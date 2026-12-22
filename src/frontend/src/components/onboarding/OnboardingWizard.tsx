@@ -236,7 +236,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
             {/* Progress Header */}
             <div className="shrink-0 border-b border-border/30 px-3 py-3 sm:px-8 sm:py-4">
               {/* Step Indicators */}
-              <ol className="grid grid-cols-6 items-center" aria-label="Étapes de configuration">
+              <ol className="grid grid-cols-5 items-center" aria-label="Étapes de configuration">
                 {STEPS.map((step, index) => (
                   <li key={step.id} className="flex min-w-0 items-center justify-center" aria-current={index === currentStep ? 'step' : undefined}>
                     <span className="sr-only">{step.title}</span>
@@ -273,7 +273,7 @@ export function OnboardingWizard({ isOpen, onComplete }: OnboardingWizardProps) 
                 ))}
               </ol>
 
-              <div className="mt-1 hidden grid-cols-6 gap-1 text-center text-xs font-medium text-text-muted sm:grid" aria-hidden="true">
+              <div className="mt-1 hidden grid-cols-5 gap-1 text-center text-xs font-medium text-text-muted sm:grid" aria-hidden="true">
                 {STEPS.map((step) => <span key={step.id}>{step.title}</span>)}
               </div>
               <p id="onboarding-etape-courante" className="mt-2 text-center text-xs font-semibold text-text">
