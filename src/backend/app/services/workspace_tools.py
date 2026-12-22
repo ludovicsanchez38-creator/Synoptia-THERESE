@@ -13,16 +13,15 @@ import unicodedata
 from collections.abc import Iterable
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from app.services.civil_time import heure_locale
+from app.services.civil_time import PARIS, heure_locale
 from app.services.contexte_execution import ContexteExecution
 from app.services.error_handler import ErreurPourEcran
 from app.services.origines_documentaires import noter_lecture
 from app.services.outils_metier import NOMS_OUTILS_METIER, OUTILS_METIER, executer_outil_metier
-from sqlalchemy import func, select, true
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -353,6 +352,13 @@ SEARCH_INVOICES_TOOL = {
                     "type": "string", "enum": list(_STATUTS_DEMANDES),
                     "description": "en_attente : ni accepte, ni refuse, ni paye (brouillons compris).",
                 },
+                # 0.93 : « combien j'ai facturé en novembre ? » ne tenait qu'aux dix dernières pièces.
+                "du": {"type": "string", "description": "AAAA-MM-JJ, début de la période demandée (mois, trimestre, année)."},
+                "au": {"type": "string", "description": "AAAA-MM-JJ, fin de la période, comprise."},
+                "date_de": {
+                    "type": "string", "enum": ["emission", "paiement"],
+                    "description": "paiement pour ce qui a été encaissé dans la période ; sinon emission.",
+                },
             },
             "required": [],
         },
@@ -509,7 +515,7 @@ async def execute_workspace_tool(
     elif tool_name == "generate_document":
         return await _generate_document(arguments, session, contexte=contexte)
     elif tool_name == "search_invoices":
-        return await _search_invoices(arguments, session, project_id=_dossier)
+        return await _search_invoices(arguments, session, project_id=_dossier, conversation_id=conversation_id)
     elif tool_name == "invoice_totals":
         return await _invoice_totals(arguments, session, project_id=_dossier)
     else:
@@ -694,7 +700,9 @@ def _totaux_des_documents(documents: list[Any], maintenant: Any) -> dict[str, An
     # facture marquee « overdue » dont l'echeance tombe dans cinq jours entrait
     # dans le montant en retard avec un age de zero jour : le resultat disait
     # « 1 000 EUR en retard depuis 0 jour ». Patcher l'age laissait le tas faux.
-    en_retard = [f for f in factures if f.due_date is not None and f.due_date < maintenant]
+    # Une facture est due jusqu'à la fin de son dernier jour, comme à l'écran (`statut_effectif_facture`) :
+    # comparer les heures l'annonçait « en retard » le jour même de l'échéance.
+    en_retard = [f for f in factures if f.due_date is not None and f.due_date.date() < maintenant.date()]
     retard = round(sum(montants[id(f)] for f in en_retard), 2)
     # Arrondir a CHAQUE addition fait diverger deux champs du meme resultat :
     # deux documents a 1,055 donnaient retard_ttc 2,11 et retard_par_devise
@@ -717,13 +725,7 @@ def _totaux_des_documents(documents: list[Any], maintenant: Any) -> dict[str, An
     # les echeances reellement depassees, et on ne rend rien s'il n'y en a pas.
     plus_ancienne = None
     if en_retard:
-        echeances = [
-            f.due_date
-            for f in en_retard
-            if f.due_date is not None and f.due_date < maintenant
-        ]
-        if echeances:
-            plus_ancienne = (maintenant - min(echeances)).days
+        plus_ancienne = (maintenant.date() - min(f.due_date for f in en_retard).date()).days
 
     detail = [
         {
@@ -746,12 +748,23 @@ def _totaux_des_documents(documents: list[Any], maintenant: Any) -> dict[str, An
             "devise": _devise(f),
             "echeance": f.due_date.date().isoformat() if f.due_date else None,
             "jours_de_retard": (
-                (maintenant - f.due_date).days if f.due_date and f.due_date < maintenant else 0
+                max(0, (maintenant.date() - f.due_date.date()).days) if f.due_date else 0
             ),
         }
         for f in sorted(
             documents, key=lambda x: (x.due_date is None, x.due_date or maintenant)
         )
+    ]
+
+    # 0.93 : « qui me doit de l'argent ? » se répond par client ; l'addition est faite ici.
+    par_client: dict[tuple[str, str], list[float]] = {}
+    for f, ligne in zip(sorted(documents, key=lambda x: (x.due_date is None, x.due_date or maintenant)), detail, strict=True):
+        cumul = par_client.setdefault((ligne["client"] or getattr(f, "client_name", None) or "client inconnu", ligne["devise"]), [0.0, 0.0])
+        cumul[0] += ligne["montant_ttc"]
+        cumul[1] += ligne["montant_ttc"] if ligne["jours_de_retard"] and f.document_type == "facture" else 0
+    clients = [
+        {"client": nom, "devise": devise, "reste_du_ttc": round(du, 2), "dont_en_retard_ttc": round(tard, 2)}
+        for (nom, devise), (du, tard) in sorted(par_client.items(), key=lambda c: -c[1][0]) if round(du, 2) > 0
     ]
 
     # Sommer des devises différentes produit un chiffre qui n'existe pas : on
@@ -810,6 +823,7 @@ def _totaux_des_documents(documents: list[Any], maintenant: Any) -> dict[str, An
             # sous un compteur qui en disait une.
             "documents": detail,
             "nombre_documents": len(detail),
+            "par_client": clients,
             "note": (
                 "Devis exclus : un devis n'est pas une creance. Factures "
                 "payees exclues."
@@ -863,11 +877,11 @@ async def _invoice_totals(
     borne a 10 resultats, et « un total sur 10 lignes est un mensonge ».
     """
     import json
-    from datetime import UTC, datetime
+    from datetime import datetime
 
     from app.models.entities import Invoice
 
-    maintenant = datetime.now(UTC).replace(tzinfo=None)
+    maintenant = datetime.now(PARIS).replace(tzinfo=None)
 
     cloisonne, client_id = await _client_du_dossier(project_id, session)
     if cloisonne and client_id is None:
@@ -926,43 +940,48 @@ def _filtres_de_facturation(args: dict[str, Any]) -> tuple[str, str | None, str 
 
 
 async def _search_invoices(
-    args: dict, session: AsyncSession, *, project_id: str | None = None
+    args: dict, session: AsyncSession, *, project_id: str | None = None, conversation_id: str | None = None,
 ) -> str:
-    """BUG-148 : retrouve les factures/devis/avoirs locaux par reference ou client."""
+    """BUG-148 : retrouve les factures/devis/avoirs locaux par reference ou client.
+
+    0.93 : HT, TVA, échéance, paiement et totaux viennent de `releve_facturation`."""
     from app.models.entities import Contact, Invoice
+    from app.services import releve_facturation as releve
 
     query, genre, statut = _filtres_de_facturation(args)
-    if not (query or genre or statut or "query" not in args):
+    periode = releve.lire_la_periode(args)
+    if isinstance(periode, str):
+        return periode
+    if not (query or genre or statut or any(periode) or "query" not in args):
         return "Erreur : indique une référence (ex: FACT-2026-001) ou un nom de client."
     cloisonne, client_id = await _client_du_dossier(project_id, session)
     if cloisonne and client_id is None:
         return _DOSSIER_SANS_CLIENT
 
-    # F8 revue : % et _ sont des jokers ILIKE - échappés, sinon une requête
-    # « % » retourne arbitrairement les dernières factures.
-    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    pattern = f"%{escaped}%"
+    sur_paiement = args.get("date_de") == "paiement"
     statement = (
         select(Invoice, Contact)
         .outerjoin(Contact, Contact.id == Invoice.contact_id)
-        .where(
-            true() if not query else Invoice.invoice_number.ilike(pattern, escape="\\")
-            | Invoice.client_name.ilike(pattern, escape="\\")
-            | Invoice.client_company.ilike(pattern, escape="\\")
-            | Contact.first_name.ilike(pattern, escape="\\")
-            | Contact.last_name.ilike(pattern, escape="\\")
-            | Contact.company.ilike(pattern, escape="\\")
-        )
+        .options(selectinload(Invoice.lines))
+        .where(*releve.dans_la_periode(Invoice.payment_date if sur_paiement else Invoice.issue_date, *periode))
         .order_by(Invoice.issue_date.desc(), Invoice.created_at.desc())
     )
+    if sur_paiement:
+        statement = statement.where(Invoice.status == "paid", Invoice.payment_date.is_not(None))
     if genre:
         statement = statement.where(Invoice.document_type == genre)
-    if statut:
+    if statut == "en_retard":
+        # Le retard est un état du calendrier (B-315) : le mot « overdue » n'est presque jamais écrit en base.
+        statement = statement.where(Invoice.status.in_(("sent", "overdue")))
+    elif statut:
         statement = statement.where(Invoice.status.in_(_STATUTS_DEMANDES[statut]))
     if cloisonne:
         statement = statement.where(Invoice.contact_id == client_id)
-    toutes = (await session.execute(statement)).all()
-    rows = toutes[:10]
+    toutes = [
+        (piece, contact) for piece, contact in (await session.execute(statement)).all()
+        if (not query or releve.correspond(piece, contact, query)) and (statut != "en_retard" or releve.statut_reel(piece) == "overdue")
+    ]
+    rows = toutes[:releve.LISTEES]
 
     if not rows:
         cherche = f"« {query} »" if query else "cette demande"
@@ -977,48 +996,28 @@ async def _search_invoices(
             + (f" Le module contient pourtant {autres} : dis-le, n'écris pas qu'il n'y en a aucun." if autres else "")
         )
 
-    from app.services.invoice_pdf import libelle_statut_pdf
-
-    noter_lecture("invoice", [piece.id for piece, _ in rows])
-    types = {"facture": "Facture", "devis": "Devis", "avoir": "Avoir"}
-    lines = []
-    for invoice, contact in rows:
-        client = invoice.client_name or (
-            contact.display_name if contact else "client inconnu"
-        )
-        lines.append(
-            f"- {types.get(invoice.document_type, invoice.document_type)} "
-            f"{invoice.invoice_number} : {client}, "
-            f"{invoice.total_ttc:.2f} {invoice.currency} TTC, "
-            # 0.91 (Hélène, vague 4) : « brouillon (statut draft) » ; le statut
-            # part dans le mot de l'écran et du PDF, jamais l'identifiant.
-            f"statut : {libelle_statut_pdf(invoice.status, invoice.document_type).lower()}, "
-            f"émise le {invoice.issue_date.date().isoformat()}"
-            + (f", adresse du client : {' '.join(invoice.client_address.split())[:160]}" if (invoice.client_address or "").strip() else "")
-        )
+    noter_lecture("invoice", [piece.id for piece, _ in toutes])
+    lines = [releve.en_une_ligne(piece, contact, detail=len(toutes) <= releve.DETAILLEES) for piece, contact in rows]
+    pieces = [piece for piece, _ in toutes]
+    noms = {piece.id: releve.nom_du_client(piece, contact) for piece, contact in toutes}
     # F9 revue : les noms/sociétés des contacts sont des données NON FIABLES
     # réinjectées dans la boucle LLM - mêmes délimiteurs que les emails.
     from app.services.prompt_security import get_prompt_security
 
-    listing = get_prompt_security().sanitize_for_context("\n".join(lines), source="factures")
+    listing = get_prompt_security().sanitize_for_context(
+        "\n".join(lines) + releve.totaux(pieces, noms, sur_paiement=sur_paiement), source="factures")
     guidance = (
         "\n\nL'envoi par email n'existe nulle part dans l'application — ni "
         "depuis le chat, ni depuis la vue Facturation. N'appelle PAS send_email "
         "pour transmettre ce document et ne prétends jamais l'avoir envoyé. Le "
         "parcours qui aboutit : télécharger le PDF, l'envoyer par ses propres "
         "moyens, puis marquer le document « Envoyée » à la main dans son "
-        "formulaire."
+        "formulaire.\nCes montants sont exacts et portent leurs taux : cite-les, ne suppose jamais un taux de TVA. "
+        "Une facture pas encore échue ne se relance pas."
     )
-    sommes: dict[tuple[str, str, str], list[Decimal]] = {}
-    for piece, _ in toutes:
-        libelle = libelle_statut_pdf(piece.status, piece.document_type).lower()
-        sommes.setdefault((types.get(piece.document_type, piece.document_type), libelle, piece.currency), []).append(
-            Decimal(str(piece.total_ttc)))
-    total = "" if len(toutes) == 1 else "\nTotal, toutes pièces trouvées : " + " ; ".join(
-        f"{len(montants)} {type_.lower()}{'s' if len(montants) > 1 and type_ != 'Devis' else ''} ({libelle}), "
-        f"{sum(montants):.2f} {devise} TTC" for (type_, libelle, devise), montants in sommes.items()) + "."
     reste = f" (les {len(rows)} plus récents sont listés)" if len(toutes) > len(rows) else ""
-    return f"{len(toutes)} document(s) trouvé(s){reste} :\n{listing}{total}{guidance}"
+    return (f"{len(toutes)} document(s) trouvé(s){reste} :\n{listing}{guidance}"
+            + releve.deposer(conversation_id, pieces, noms))
 
 
 _CONSIGNE_FORMULES_FAUSSES = (

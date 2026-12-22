@@ -1,0 +1,282 @@
+"""Ce que THÉRÈSE sait dire de ses propres pièces de facturation (0.93).
+
+La recherche ne rendait que le TTC. « Combien de TVA ai-je collectée ? » finissait
+donc par « 5 001 €, si tout est à 20 % » pour 3 406,60 € réels, le classeur pour la
+comptable sortait avec des colonnes HT et TVA vides, et une relance réclamait des
+factures qui n'étaient pas échues. HT, TVA par taux, échéance, paiement et totaux
+se lisent ici, sur les montants enregistrés, sans aucun calcul du modèle.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Iterable, Sequence
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from app.services.civil_time import date_civile_paris
+from app.services.invoice_pdf import libelle_statut_pdf
+from app.services.invoice_status import statut_effectif_facture
+from app.services.telechargement_web import cellule_pour_classeur
+
+#: Statuts d'une pièce sortie du brouillon.
+EMISES = ("sent", "paid", "overdue")
+#: Pièces listées une par une ; au-delà, les totaux portent sur toutes.
+LISTEES = 10
+#: Jusqu'à ce nombre, chaque ligne de la pièce est donnée : de quoi préparer un acompte.
+DETAILLEES = 3
+_TYPES = {"facture": "Facture", "devis": "Devis", "avoir": "Avoir"}
+_MOTS_DE_LIAISON = {"la", "le", "les", "l", "de", "du", "des", "d", "et", "a", "au", "chez", "pour", "facture", "factures", "devis", "avoir",
+                    "avoirs", "n", "no", "numero"}
+
+
+def _dec(valeur: Any) -> Decimal:
+    return Decimal(str(valeur or 0)).quantize(Decimal("0.01"))
+
+
+def _taux(valeur: Any) -> str:
+    return f"{Decimal(str(valeur)).normalize():f}".replace(".", ",") + " %"
+
+
+def _s(nombre: int) -> str:
+    return "s" if nombre > 1 else ""
+
+
+def _plat(texte: Any) -> str:
+    replie = unicodedata.normalize("NFKD", str(texte or "").casefold())
+    return "".join(c for c in replie if not unicodedata.combining(c)).replace("’", "'")
+
+
+# --- Retrouver ---------------------------------------------------------------------------------------
+
+def correspond(piece: Any, contact: Any, demande: str) -> bool:
+    """La référence ou le client, sans tenir compte des accents ni de l'ordre des mots.
+
+    « Mme Faure », « etienne roux » et « la facture 7 » désignent une pièce ; SQLite
+    ne replie que l'ASCII et ne lisait que la suite exacte des lettres.
+    """
+    from app.services.civilite_contact import retirer_civilite
+
+    foin = _plat(" ".join(str(x or "") for x in (
+        piece.invoice_number, piece.client_name, piece.client_company,
+        *((contact.first_name, contact.last_name, contact.company) if contact is not None else ()))))
+    if (entiere := _plat(demande).strip()) and entiere in foin:
+        return True
+    mots = [m for m in re.findall(r"[a-z0-9@._-]+", _plat(retirer_civilite(demande))) if m not in _MOTS_DE_LIAISON]
+    rang = re.search(r"(\d+)$", piece.invoice_number or "")
+    return bool(mots) and all(
+        mot in foin or (mot.isdigit() and rang is not None and len(mot) <= 4 and int(mot) == int(rang[1])) for mot in mots)
+
+
+def lire_la_periode(arguments: dict[str, Any]) -> tuple[date | None, date | None] | str:
+    """(du, au), ou la phrase à rendre au modèle quand une date ne se lit pas."""
+    bornes: list[date | None] = []
+    for cle in ("du", "au"):
+        brut = str(arguments.get(cle) or "").strip()
+        try:
+            bornes.append(date.fromisoformat(brut[:10]) if brut else None)
+        except ValueError:
+            return f"Erreur : la date « {brut} » de {cle} ne se lit pas. Écris AAAA-MM-JJ."
+    du, au = bornes
+    return (au, du) if du and au and du > au else (du, au)
+
+
+def dans_la_periode(colonne: Any, du: date | None, au: date | None) -> list[Any]:
+    debut = datetime.combine(du, datetime.min.time()) if du else None
+    fin = datetime.combine(au + timedelta(days=1), datetime.min.time()) if au else None
+    return [*([colonne >= debut] if debut else []), *([colonne < fin] if fin else [])]
+
+
+# --- Dire --------------------------------------------------------------------------------------------
+
+def statut_reel(piece: Any) -> str:
+    """Une facture envoyée et échue est en retard, quel que soit le mot gardé en base."""
+    return str(statut_effectif_facture(piece.status, piece.document_type, piece.due_date))
+
+
+def _jour(valeur: datetime | None) -> str:
+    return valeur.date().isoformat() if valeur else ""
+
+
+def tva_par_taux(pieces: Iterable[Any]) -> dict[Decimal, tuple[Decimal, Decimal]]:
+    """{taux: (base HT, TVA)}, sur les montants enregistrés ligne à ligne ; un avoir se retranche."""
+    groupes: dict[Decimal, tuple[Decimal, Decimal]] = {}
+    for piece in pieces:
+        signe = -1 if piece.document_type == "avoir" else 1
+        for ligne in piece.lines:
+            taux = Decimal(str(ligne.tva_rate)).normalize() if piece.tva_applicable else Decimal(0)
+            base, taxe = groupes.get(taux, (Decimal(0), Decimal(0)))
+            groupes[taux] = (base + signe * _dec(ligne.total_ht), taxe + signe * (_dec(ligne.total_ttc) - _dec(ligne.total_ht)))
+    return dict(sorted(groupes.items()))
+
+
+def _montants(piece: Any) -> str:
+    texte = f"{piece.total_ttc:.2f} {piece.currency} TTC ({_dec(piece.subtotal_ht)} HT, TVA {_dec(piece.total_tax)}"
+    taux = tva_par_taux([piece])
+    if len(taux) == 1:
+        texte += f" à {_taux(next(iter(taux)))}"
+    elif taux:
+        texte += " : " + ", ".join(f"{abs(taxe)} à {_taux(t)} sur {abs(base)} HT" for t, (base, taxe) in taux.items())
+    return texte + ")"
+
+
+def _dates(piece: Any) -> str:
+    emise = piece.document_type != "devis" and piece.status in EMISES
+    if piece.document_type == "devis":
+        texte = f"daté du {_jour(piece.issue_date)}, valable jusqu’au {_jour(piece.due_date)}"
+    elif emise:
+        texte = f"émise le {_jour(piece.issue_date)}" if piece.document_type == "facture" else f"émis le {_jour(piece.issue_date)}"
+    else:
+        texte = f"préparée le {_jour(piece.issue_date)}, jamais émise" if piece.document_type == "facture" else (
+            f"préparé le {_jour(piece.issue_date)}, jamais émis")
+    if piece.document_type == "facture":
+        texte += f", échéance le {_jour(piece.due_date)}"
+        if statut_reel(piece) == "overdue" and (jours := (date_civile_paris(datetime.now(UTC)) - piece.due_date.date()).days) > 0:
+            texte += f" ({jours} jour{_s(jours)} de retard)"
+        elif piece.status == "sent":
+            texte += " (pas encore échue)"
+    if piece.payment_date and piece.status == "paid":
+        texte += f", {'remboursé' if piece.document_type == 'avoir' else 'payée'} le {_jour(piece.payment_date)}"
+    return texte
+
+
+def nom_du_client(piece: Any, contact: Any) -> str:
+    return str(piece.client_name or (contact.display_name if contact is not None else "") or "client inconnu")
+
+
+def numero(piece: Any) -> str:
+    """Un brouillon n'a pas encore de numéro ; son jeton sert à le retrouver, il ne se cite pas à la personne."""
+    if str(piece.invoice_number).startswith("PROV-"):
+        return f"sans numéro avant l’émission (repère interne {piece.invoice_number}, à ne jamais citer)"
+    return str(piece.invoice_number)
+
+
+def en_une_ligne(piece: Any, contact: Any, *, detail: bool) -> str:
+    texte = (f"- {_TYPES.get(piece.document_type, piece.document_type)} {numero(piece)} : {nom_du_client(piece, contact)}, "
+             f"{_montants(piece)}, statut : {libelle_statut_pdf(statut_reel(piece), piece.document_type).lower()}, {_dates(piece)}")
+    if (piece.client_address or "").strip():
+        texte += f", adresse du client : {' '.join(piece.client_address.split())[:160]}"
+    if detail:
+        texte += "".join(
+            f"\n    · {' '.join(ligne.description.split())[:160]} : {ligne.quantity:g} × {ligne.unit_price_ht:.10g} HT, "
+            f"TVA {_taux(ligne.tva_rate)}, {_dec(ligne.total_ht)} HT, {_dec(ligne.total_ttc)} TTC" for ligne in piece.lines[:20])
+        if (piece.notes or "").strip():
+            texte += f"\n    · Notes : {' '.join(piece.notes.split())[:300]}"
+    return texte
+
+
+def _sommes(pieces: Sequence[Any]) -> str:
+    """« 1524.00 EUR TTC (1270.00 HT, TVA 254.00) », avoirs retranchés."""
+    signees = [(-1 if p.document_type == "avoir" else 1, p) for p in pieces]
+    ht, tva, ttc = (sum((s * _dec(getattr(p, champ)) for s, p in signees), Decimal(0)) for champ in ("subtotal_ht", "total_tax", "total_ttc"))
+    return f"{ttc:.2f} {pieces[0].currency} TTC ({ht:.2f} HT, TVA {tva:.2f})"
+
+
+def _par_groupe(titre: str, pieces: Sequence[Any], cle: Any, *, limite: int) -> str:
+    groupes: dict[tuple[str, str], list[Any]] = {}
+    for piece in pieces:
+        groupes.setdefault((cle(piece), piece.currency), []).append(piece)
+    if len(groupes) < 2:
+        return ""
+    ordre = sorted(groupes.items()) if titre.startswith("Par mois") else sorted(
+        groupes.items(), key=lambda g: -sum(_dec(p.total_ttc) * (-1 if p.document_type == "avoir" else 1) for p in g[1]))
+    lignes = [f"- {nom} : {len(lot)} pièce{_s(len(lot))}, {_sommes(lot)}" for (nom, _), lot in ordre[:limite]]
+    reste = len(ordre) - len(lignes)
+    return f"\n{titre} :\n" + "\n".join(lignes) + (f"\n- et {reste} autre{_s(reste)}" if reste > 0 else "")
+
+
+def totaux(pieces: Sequence[Any], noms: dict[str, str], *, sur_paiement: bool) -> str:
+    """Tous les totaux utiles, sur toutes les pièces trouvées et non sur les dix listées."""
+    if len(pieces) < 2:
+        return ""
+    par_statut: dict[tuple[str, str, str], list[Any]] = {}
+    for piece in pieces:
+        libelle = libelle_statut_pdf(statut_reel(piece), piece.document_type).lower()
+        par_statut.setdefault((_TYPES.get(piece.document_type, piece.document_type).lower(), libelle, piece.currency), []).append(piece)
+    # Chaque groupe est d'un seul type : son total se dit positif, avoir compris.
+    texte = "\nTotal, toutes pièces trouvées : " + " ; ".join(
+        f"{len(lot)} {type_}{_s(len(lot)) if type_ != 'devis' else ''} ({libelle}), {_sommes(lot).replace('-', '')}"
+        for (type_, libelle, _), lot in par_statut.items()) + "."
+    emises = [p for p in pieces if p.document_type in ("facture", "avoir") and p.status in EMISES]
+    for devise in dict.fromkeys(p.currency for p in emises):
+        lot = [p for p in emises if p.currency == devise]
+        if not any(p.document_type == "facture" for p in lot):
+            continue
+        texte += (f"\n{'Encaissé' if sur_paiement else 'Facturé'} net (factures émises moins avoirs émis, brouillons et devis exclus) : {_sommes(lot)}. "
+                  "TVA par taux : " + " ; ".join(f"{_taux(t)} : {taxe:.2f} sur {base:.2f} HT" for t, (base, taxe) in tva_par_taux(lot).items()) + ".")
+    if len(emises) > 1:
+        instant = (lambda p: p.payment_date or p.issue_date) if sur_paiement else (lambda p: p.issue_date)
+        texte += _par_groupe("Par mois (émises, avoirs déduits)", emises, lambda p: f"{instant(p):%Y-%m}", limite=24)
+        if len(pieces) > LISTEES:
+            texte += _par_groupe("Par client (émises, avoirs déduits)", emises, lambda p: noms[p.id], limite=12)
+    return texte
+
+
+# --- Le tableau complet, pour un fichier ---------------------------------------------------------------
+
+MARQUEUR = re.compile(r"\[\[\s*pieces\s*:\s*([\w-]+)\s*\]\]", re.IGNORECASE)
+_releves: dict[str, dict[str, str]] = {}
+_RELEVES_PAR_FIL, _FILS = 8, 50
+
+
+def tableau(pieces: Sequence[Any], noms: dict[str, str]) -> str:
+    """Une ligne par pièce, de la plus ancienne à la plus récente. Un avoir est négatif : les sommes donnent le net."""
+    ordre = sorted(pieces, key=lambda p: (p.issue_date.replace(tzinfo=None), p.invoice_number))
+    taux = [t for t in tva_par_taux(ordre) if t]
+    devises = len({p.currency for p in ordre}) > 1
+    entetes = ["Date", "Numéro", "Type", "Client", "Total HT", *(f"TVA {_taux(t)}" for t in taux), *(["TVA totale"] if len(taux) != 1 else []),
+               "Total TTC", *(["Devise"] if devises else []), "Statut", "Échéance", "Payée le"]
+    lignes = []
+    for p in ordre:
+        signe = -1 if p.document_type == "avoir" else 1
+        des_taux = tva_par_taux([p])
+        lignes.append([
+            f"{p.issue_date:%d/%m/%Y}", "Brouillon" if str(p.invoice_number).startswith("PROV-") else p.invoice_number,
+            _TYPES.get(p.document_type, p.document_type), noms[p.id], f"{signe * _dec(p.subtotal_ht):.2f}",
+            *(f"{des_taux.get(t, (Decimal(0), Decimal(0)))[1]:.2f}" for t in taux), *([f"{signe * _dec(p.total_tax):.2f}"] if len(taux) != 1 else []),
+            f"{signe * _dec(p.total_ttc):.2f}", *([p.currency] if devises else []),
+            libelle_statut_pdf(statut_reel(p), p.document_type), f"{p.due_date:%d/%m/%Y}" if p.document_type != "avoir" else "",
+            f"{p.payment_date:%d/%m/%Y}" if p.payment_date and p.status == "paid" else "",
+        ])
+    if not devises:
+        premiere, derniere = entetes.index("Total HT"), entetes.index("Total TTC")
+        lignes.append(["Total", "", "", "", *(f"=SUM({chr(65 + c)}2:{chr(65 + c)}{len(ordre) + 1})" for c in range(premiere, derniere + 1)), "", "", ""])
+    rendu = [entetes, ["---"] * len(entetes), *([cellule_pour_classeur(str(c)) if not str(c).startswith("=SUM(") else c for c in ligne] for ligne in lignes)]
+    return "\n".join("| " + " | ".join(ligne) + " |" for ligne in rendu)
+
+
+def deposer(conversation_id: str | None, pieces: Sequence[Any], noms: dict[str, str]) -> str:
+    """Le tableau attend son fichier. Rend la phrase qui dit au modèle comment le poser."""
+    if not conversation_id or len(pieces) < 2:
+        return ""
+    fil = _releves.setdefault(conversation_id, {})
+    cle = str(len(fil) + 1)
+    while cle in fil:
+        cle = str(int(cle) + 1)
+    fil[cle] = tableau(pieces, noms)
+    while len(fil) > _RELEVES_PAR_FIL:
+        fil.pop(next(iter(fil)))
+    while len(_releves) > _FILS:
+        _releves.pop(next(iter(_releves)))
+    return (
+        f"\n\nPour un fichier (export, tableau pour la comptabilité) : écris la ligne [[pieces:{cle}]] seule dans content de generate_document, sans aucun "
+        f"tableau recopié. L’application y place ces {len(pieces)} pièces, une par ligne, avec HT, TVA par taux, TTC, statut, échéance, date de "
+        "paiement et le total. Prépare le fichier sans demander d’autre précision."
+    )
+
+
+def refus_de_reference(contenu: Any, conversation_id: str | None) -> str | None:
+    if not isinstance(contenu, str):
+        return None
+    fil = _releves.get(conversation_id or "", {})
+    if all(m[1] in fil for m in MARQUEUR.finditer(contenu)):
+        return None
+    return "le tableau des pièces n'est plus disponible : appelle d'abord search_invoices, puis reprends le repère qu'il donne"
+
+
+def inserer(contenu: str, conversation_id: str | None) -> str:
+    """Le repère devient le tableau, sur la carte comme dans le fichier."""
+    fil = _releves.get(conversation_id or "", {})
+    return MARQUEUR.sub(lambda m: f"\n{fil[m[1]]}\n" if m[1] in fil else m[0], contenu)
