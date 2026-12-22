@@ -54,6 +54,12 @@ async def test_un_petit_carnet_se_dit_encore_nom_par_nom(db_session):
     assert "lesquelles" in lu["consigne"] and "N'appelle pas send_email" not in lu["consigne"]
 
 
+async def test_vingt_clients_se_nomment_mais_ne_font_pas_vingt_cartes(db_session):
+    await _garage(db_session, 20)
+    lu = json.loads(await execute_read_contact({"query": "tous"}, db_session, "global"))
+    assert "lesquelles" in lu["consigne"] and "N'appelle pas send_email" in lu["consigne"]
+
+
 @pytest.mark.parametrize(("a", "b", "meme"), [
     ({"first_name": "Hugues", "last_name": "Lantier", "phone": "06 00 31 22 08"}, {"last_name": "LANTIER Hugues", "phone": "0600312208"}, True),
     ({"last_name": "Mme Faure", "phone": "06 00 31 22 11"}, {"first_name": "Maryse", "last_name": "Faure", "phone": "0600312211"}, True),

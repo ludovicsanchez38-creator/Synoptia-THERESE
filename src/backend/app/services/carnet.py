@@ -19,6 +19,8 @@ from app.services.telechargement_web import cellule_pour_classeur
 
 #: Au-delà, les noms ne se récitent plus : le nombre, les doublons, et un fichier.
 SE_LIT_D_UN_COUP = 40
+#: Au-delà, un envoi et une carte par personne ne se font plus : le texte, et les adresses à coller en copie cachée.
+S_ECRIT_UN_PAR_UN = 10
 _NOMMEES = 20
 
 
