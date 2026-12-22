@@ -1551,6 +1551,9 @@ class CodeGenSkill(BaseSkill):
         )
         # Celui du gabarit (« ne tient pas sur une page ») reste dit.
         result.avertissement = " ".join(p for p in (result.avertissement, avis) if p) or None
+        # 0.93 (décision de Ludo du 22/12) : « certaines options avancées peuvent manquer »
+        # s'affichait sous chaque document. Un code écarté ou une réserve : là, quelque chose manque.
+        result.rien_ne_manque = code_tente is None and result.avertissement is None
         return result
 
     def _palette_du_code(self, params: SkillParams) -> dict[str, str]:

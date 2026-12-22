@@ -1188,6 +1188,7 @@ async def _generate_document(
             "download_url": resp.download_url,
             "format": fmt,
             "gabarit_standard": resp.gabarit_standard,
+            "rien_ne_manque": getattr(resp, "rien_ne_manque", False),
             "avertissement": getattr(resp, "avertissement", None),
             "local_dir": str(registry.output_dir),
             **({"retouche_de": args["_retouche"]["nom"]} if getattr(resp, "retouche", False) else {}),

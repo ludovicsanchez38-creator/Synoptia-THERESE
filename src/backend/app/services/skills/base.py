@@ -66,6 +66,8 @@ class SkillResult(BaseModel):
     mime_type: str = Field(..., description="Type MIME du fichier")
     format: FileFormat = Field(..., description="Format du fichier")
     gabarit_standard: bool = False
+    #: 0.93 : le gabarit a tout rendu, sans code écarté ni réserve. L'écran n'a rien à en dire.
+    rien_ne_manque: bool = False
     # 0.92 (défauts du 14/12) : ce que le fichier n'a pas et qui était attendu
     # (graphiques, onglets, formules), ou ses calculs sur des cellules vides,
     # en mots de l'utilisateur. None : rien à signaler.
@@ -96,6 +98,7 @@ class SkillExecuteResponse(BaseModel):
     preview: str | None = Field(None, description="Aperçu textuel du contenu généré")
     error: str | None = None
     gabarit_standard: bool = False
+    rien_ne_manque: bool = False
     avertissement: str | None = None
     #: 0.93 : une copie retouchée du fichier de la personne, pas un document au gabarit.
     retouche: bool = False

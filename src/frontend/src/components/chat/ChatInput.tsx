@@ -1072,6 +1072,8 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             file_size: sf.file_size,
             format: sf.format,
             gabarit_standard: sf.gabarit_standard,
+            rien_ne_manque: sf.rien_ne_manque,
+            avertissement: sf.avertissement,
             local_dir: sf.local_dir,
           });
         } else if (chunk.type === 'client_action') {

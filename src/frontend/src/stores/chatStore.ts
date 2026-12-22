@@ -36,6 +36,8 @@ export interface MessageSkillFile {
   file_size: number;
   format: string;
   gabarit_standard?: boolean;
+  /** 0.93 : le gabarit a tout rendu ; l'écran n'annonce plus d'options manquantes. */
+  rien_ne_manque?: boolean;
   /** 0.92 : ce que le contrôle du fichier a constaté (graphiques absents, formules sur du vide). */
   avertissement?: string | null;
   /** Dossier local des sorties (~/.therese/outputs) - permet « Afficher dans

@@ -286,6 +286,7 @@ async def produire(
     secours = await registre.execute(skill_id, requete, contenu)
     if secours.success:
         secours.avertissement = " ".join(p for p in (PHRASE_DU_RETOUR_AU_GABARIT, secours.avertissement) if p)
+        secours.rien_ne_manque = False
     return secours
 
 

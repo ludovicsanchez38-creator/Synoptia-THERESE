@@ -5210,6 +5210,7 @@ async def _do_stream_response(
                         "download_url": result.download_url,
                         "format": skill.output_format.value,
                         "gabarit_standard": result.gabarit_standard,
+                        "rien_ne_manque": getattr(result, "rien_ne_manque", False),
                         # 0.92 : ce que le contrôle du fichier a constaté
                         # (graphiques absents, formules sur du vide).
                         "avertissement": getattr(result, "avertissement", None),
