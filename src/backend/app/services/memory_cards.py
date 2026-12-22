@@ -583,11 +583,15 @@ async def _meme_sujet(session: Any, a: MemoryCard, b: MemoryCard) -> bool:
     """0.93 : après « le numéro de Mme Delorme a changé », « souviens-toi que mon tarif est de 48 € »
     était refusé, comme toute fiche nouvelle : la protection ne regardait que les dossiers et les contacts.
 
-    Elle garde ce qu'elle protégeait, une seconde fiche qui contredit la correction : même fiche, même
-    sujet, ou un mot en commun hors des noms du contact. Le contenu reste tenu aux mots de la personne."""
-    if a.id == b.id or a.subject == b.subject and not (a.contact_id or b.contact_id):
+    Elle garde ce qu'elle protégeait, une seconde fiche qui contredit la correction : même fiche, ou un
+    mot en commun hors des noms de personnes. Le contenu reste tenu aux mots de la personne."""
+    from app.services.user_profile import get_user_profile
+
+    if a.id == b.id:
         return True
-    noms: set[str] = set()
+    # Le sujet d'une fiche sur soi est souvent son propre nom : il ne rapproche rien.
+    profil = await get_user_profile(session)
+    noms = mots(f"{getattr(profil, 'name', '') or ''} {getattr(profil, 'company', '') or ''}") if profil else set()
     for identifiant in {a.contact_id, b.contact_id} - {None}:
         if (contact := await session.get(Contact, identifiant)) is not None:
             noms |= mots(' '.join(p for p in (contact.first_name, contact.last_name, contact.company) if p))

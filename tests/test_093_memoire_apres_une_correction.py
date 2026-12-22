@@ -64,3 +64,15 @@ async def test_une_demande_en_passant_ne_touche_pas_a_la_correction(db_session):
     assert fiche["protected"]
     with pytest.raises(service.RefusMemoire, match="protégée"):
         await dire(db_session, "Écris ce mail en phrases courtes", id=fiche["id"], version=1, content="Phrases courtes")
+
+
+async def test_deux_fiches_sur_soi_ne_se_genent_pas(db_session, monkeypatch):
+    """Le modèle donne ton nom pour sujet à tout ce qui te concerne."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("app.services.user_profile.get_user_profile", AsyncMock(return_value=SimpleNamespace(name="Julien Morel", company="Morel Électricité")))
+    await dire(db_session, "En fait mon tarif horaire est de 50 € HT", subject="Julien Morel", title="Tarif horaire", content="Mon tarif horaire est de 50 € HT")
+    fiche = await dire(db_session, "Je voudrais des réponses courtes", kind="preference", subject="Julien Morel", title="Réponses courtes",
+                       content="Je voudrais des réponses courtes")
+    assert fiche["receipt"]["operation"] == "creation"
