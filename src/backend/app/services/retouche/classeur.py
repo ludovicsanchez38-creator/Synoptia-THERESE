@@ -1251,8 +1251,9 @@ class _Copie:
                 return _valeur_a_ecrire(propose, cellule.number_format or "")
             avant = self.avant.get(id(cellule), "")
             if nombre is not None and isinstance(valeur, int | float) and _affiche(nombre).casefold() != avant.casefold():
-                self.bilan.ecarts.append((_nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)]),
-                                          propose, _dit(valeur, cellule.number_format or "")))
+                nom = _nom_de_la_ligne(zone.propose.grille[_rang_de(zone, cellule.row)])
+                self.bilan.ecarts.append((nom, propose, _dit(valeur, cellule.number_format or "")))
+                self.bilan.formules_gardees.append((nom or "une case", propose, str(cellule.value)))
             return None
         try:
             neuve = self._traduire(propose, zone, zones)

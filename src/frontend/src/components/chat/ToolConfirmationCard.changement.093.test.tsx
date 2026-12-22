@@ -35,8 +35,8 @@ describe('la carte d’un changement', () => {
     const texte = container.textContent ?? '';
     expect(screen.getByText('Confirmer la modification')).toBeTruthy();
     expect(texte).toContain('Concerne : Rappel « Appeler l’assurance »');
-    expect(texte).toContain('Aujourd’hui : jeudi 24 décembre à 9 h');
-    expect(texte).toContain('Après ton accord : demain à 10 h');
+    expect(texte).toContain('Avant : jeudi 24 décembre à 9 h');
+    expect(texte).toContain('Après : demain à 10 h');
     expect(texte).toContain('« Gaines »');
     expect(texte).not.toMatch(/c75536a8|modifier|geste|_cible/);
   });

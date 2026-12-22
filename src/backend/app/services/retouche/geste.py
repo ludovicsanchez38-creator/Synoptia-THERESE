@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 CLE_RETOUCHE = "_retouche"
 #: La même chose pour l'écran, sans le chemin du fichier.
 CLE_ECRAN = "_retouche_ecran"
-#: La formule du modèle contredit sa réponse : le motif, à lui rendre une fois à la place de la carte.
+#: La formule du modèle contredit sa réponse, ou rien ne change : le motif, à lui rendre une fois à la place de la carte.
 CLE_A_REVOIR = "_retouche_a_revoir"
 FORMATS = frozenset({"docx", "xlsx", "pptx"})
 #: Un classeur à macros reste un classeur à macros : son bouton continue de marcher.
@@ -214,7 +214,7 @@ async def poser_la_retouche(
             break
         absents = montants_absents(annonce, message, bilan)
         avis_annonce = avis_des_montants(absents, bilan)
-        if revoir := a_revoir(absents, bilan):
+        if revoir := a_revoir(absents, bilan, source.nom):
             arguments[CLE_A_REVOIR] = revoir
         arguments[CLE_RETOUCHE] = {
             "chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu, "passages": passages,

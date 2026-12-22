@@ -204,8 +204,8 @@ const OUTILS_QUI_OUVRENT = new Set(['web_search', 'browser_navigate', 'telecharg
 const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   title: 'Titre',
   element: 'Concerne',
-  avant: 'Aujourd’hui',
-  apres: 'Après ton accord',
+  avant: 'Avant',
+  apres: 'Après',
   a_savoir: 'À savoir',
   due_date: 'Échéance',
   prevenir_sans_reponse_le: 'Me prévenir sans réponse le',

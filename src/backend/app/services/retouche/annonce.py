@@ -52,14 +52,26 @@ def avis_des_montants(absents: list[str], bilan: Bilan) -> str:
             + (f" Il calcule : {calcules}." if calcules else " C'est le fichier qui fait foi."))
 
 
-def a_revoir(absents: list[str], bilan: Bilan) -> str:
-    """Rendu une fois au modèle, sans carte, quand c'est SA formule qui contredit sa réponse."""
-    if not absents or not bilan.calcules:
+def _formules_a_ecrire(bilan: Bilan) -> str:
+    """Un nombre posé sur une formule du fichier ne la remplace pas : elle se corrige en formule."""
+    return " ".join(
+        f"Dans le fichier, {nom} se calcule par {formule} : le nombre {ecrit} ne remplace pas une formule. Écris à sa place la formule corrigée."
+        for nom, ecrit, formule in bilan.formules_gardees[:3])
+
+
+def a_revoir(absents: list[str], bilan: Bilan, nom: str) -> str:
+    """Rendu une fois au modèle, sans carte : sa formule contredit sa réponse, ou ce qu'il a écrit ne change rien."""
+    if bilan.change() and not (absents and (bilan.calcules or bilan.formules_gardees)):
         return ""
-    formules = " ; ".join(f"{nom} : {formule} donne {resultat}" for nom, formule, resultat in bilan.calcules[:4])
-    return (f"{MARQUE_A_REVOIR} : ta réponse annonce {', '.join(absents[:3])}, mais le classeur calcule autre chose. {formules}. Aucune carte n'est posée. "
-            "Vérifie le calcul (une TVA comprise dans un TTC à 20 % vaut TTC*20/120), corrige la formule ou le chiffre annoncé, puis "
-            "rappelle generate_document avec tout le contenu. Dis le bon chiffre en une phrase, sans parler de cette vérification.")
+    if not bilan.change():
+        motif = _formules_a_ecrire(bilan) or f"ce contenu est identique à « {nom} », la modification demandée n'y est pas."
+    else:
+        formules = " ; ".join(f"{ligne} : {formule} donne {resultat}" for ligne, formule, resultat in bilan.calcules[:4])
+        motif = " ".join(x for x in (
+            f"ta réponse annonce {', '.join(absents[:3])}, mais le classeur calcule autre chose.", f"{formules}." if formules else "", _formules_a_ecrire(bilan),
+            "Vérifie le calcul (une TVA comprise dans un TTC à 20 % vaut TTC*20/120), corrige la formule ou le chiffre annoncé.") if x)
+    return (f"{MARQUE_A_REVOIR} : {motif} Aucune carte n'est posée. Rappelle generate_document avec tout le contenu et le changement écrit à sa place. "
+            "Dis le bon chiffre en une phrase, sans parler de cette vérification.")
 
 
-MARQUE_A_REVOIR = "CHIFFRE À REVOIR"
+MARQUE_A_REVOIR = "DOCUMENT À REVOIR"

@@ -6811,9 +6811,9 @@ async def _executer_outils_et_continuer(
                 if formule_a_revoir and remaining_iterations > 1 and not any(
                         isinstance(r.result, str) and r.result.startswith(MARQUE_A_REVOIR) for tour in prior_turns or [] for r in tour.tool_results):
                     # « TVA du repas : 6,42 € » annoncé, 0,06 € dans le fichier : le modèle corrige une fois, sinon la carte le dit.
-                    logger.info("Retouche rendue au modèle : un montant annoncé n'est pas dans le classeur")
+                    logger.info("Retouche rendue au modèle : %s", formule_a_revoir[:80])
                     tool_results.append(ToolResult(tool_call_id=tc.id, result=formule_a_revoir, is_error=True))
-                    exec_records.append((tc.name, "chiffre annoncé à revoir", True))
+                    exec_records.append((tc.name, "document à revoir", True))
                     continue
                 pending_arguments.pop("_filtres_colonnes", None)
                 pending_arguments.pop("_echeance_30_jours", None)

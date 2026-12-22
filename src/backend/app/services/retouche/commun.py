@@ -44,6 +44,8 @@ class Bilan:
     avis: list[str] = field(default_factory=list)
     #: Classeur : nom de la ligne, formule écrite par le modèle, ce qu'elle donne ; puis tous les nombres de la copie, et ceux d'avant.
     calcules: list[tuple[str, str, str]] = field(default_factory=list)
+    #: Et les formules d'origine gardées malgré le nombre écrit à leur place : nom de la ligne, nombre écrit, formule.
+    formules_gardees: list[tuple[str, str, str]] = field(default_factory=list)
     valeurs: list[float] = field(default_factory=list)
     valeurs_avant: list[float] = field(default_factory=list)
     #: Mots et nombres du texte proposé qui ne sont pas dans la copie (voir `controle`).
