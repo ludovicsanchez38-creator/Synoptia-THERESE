@@ -32,10 +32,12 @@ def test_un_connecteur_garde_ses_noms():
 
 async def test_l_alerte_demandee_est_sur_la_carte(client, monkeypatch):
     async with get_session_context() as session:
-        session.add(EmailAccount(id="b", email="moi@exemple.test", provider="imap", imap_host="i.test", smtp_host="s.test"))
-    _, cartes, _ = await _jouer(client, monkeypatch, "Envoie un mail à luc@clients.test et préviens-moi s'il ne répond pas d'ici mercredi.", [
+        session.add(EmailAccount(id="b", email="moi@exemple.test", provider="imap", imap_host="i.test",
+                                 imap_password="factice", smtp_host="s.test"))
+    appels, cartes, texte = await _jouer(client, monkeypatch, "Envoie un mail à luc@clients.test et préviens-moi s'il ne répond pas d'ici mercredi.", [
         flux_outils(LLMProvider.SYNTHETIC, [("send_email", {
             "to": "luc@clients.test", "subject": "Devis", "body": "Bonjour", "preven_sans_reponse_le": "2026-12-23"})]),
         flux_texte("Le mail est prêt."),
     ])
+    assert "send_email" in cartes, (texte, [o["function"]["name"] for o in appels[0]["tools"]])
     assert cartes["send_email"]["confirmation"]["arguments"]["prevenir_sans_reponse_le"] == "2026-12-23"
