@@ -256,11 +256,44 @@ def _tenir_sur_une_page(story: list[Any], largeur: float, hauteur: float) -> Non
     """0.93 (Plateau, passe 4) : deux lignes à deux taux de TVA envoyaient les conditions seules
     en page 2. Quand il manque peu, les blancs entre les blocs se resserrent ; sinon rien ne bouge."""
     blocs = [piece for bloc in story for piece in (bloc._content if isinstance(bloc, KeepTogether) else [bloc])]
-    besoin = sum(piece.wrap(largeur, 100_000)[1] + piece.getSpaceBefore() + piece.getSpaceAfter() for piece in blocs)
+    def besoin() -> float:
+        return float(sum(piece.wrap(largeur, 100_000)[1] + piece.getSpaceBefore() + piece.getSpaceAfter() for piece in blocs))
+
     blancs = [piece for piece in blocs if isinstance(piece, Spacer) and piece.height > 2 * mm]
-    if 0 < besoin - hauteur + 6 <= 0.6 * sum(blanc.height for blanc in blancs):
-        for blanc in blancs:
-            blanc.height *= 0.4
+    trop = besoin() - hauteur + 6
+    if trop <= 0:
+        return
+    if trop > (gain := 0.6 * sum(blanc.height for blanc in blancs)):
+        # Une remise ou trois taux de TVA : les cases des tableaux se resserrent aussi, si cela suffit.
+        tableaux = [t for bloc in blocs for t in _tableaux(bloc)]
+        rangees = sum(len(t._cellvalues) for t in tableaux)
+        prestations = max((len(t._cellvalues) - 1 for t in tableaux if t._ncols == 6), default=0)
+        if prestations > _PETITE_PIECE or trop > gain + rangees * 2 * _RESSERRE * 0.95:
+            return
+        for tableau in tableaux:
+            for rangee in tableau._cellStyles:
+                for case in rangee:
+                    case.topPadding = max(1, case.topPadding - _RESSERRE)
+                    case.bottomPadding = max(1, case.bottomPadding - _RESSERRE)
+            # La hauteur déjà mesurée ne vaut plus.
+            tableau._rowHeights = list(tableau._argH)
+    for blanc in blancs:
+        blanc.height *= 0.4
+
+
+#: Points retirés en haut et en bas d'une case quand la pièce déborde de peu.
+_RESSERRE = 3
+#: Au-delà, deux pages sont attendues : la pièce garde son dessin aéré.
+_PETITE_PIECE = 5
+
+
+def _tableaux(bloc: Any) -> list[Any]:
+    """Un tableau et ceux qu'il porte (le cadre des totaux en contient un)."""
+    if not isinstance(bloc, Table):
+        return []
+    dedans = [t for rangee in bloc._cellvalues for case in rangee for piece in (case if isinstance(case, (list, tuple)) else [case])
+              for t in _tableaux(piece)]
+    return [*dedans, bloc]
 
 
 def _texte_pdf(texte: str) -> str:
@@ -507,7 +540,9 @@ class InvoicePDFGenerator:
             [numero_label, invoice_data["invoice_number"]],
             ["Date d’émission", issue_date],
             ["Valable jusqu’au" if document_type == "devis" else "Date d’échéance", due_date],
-            ["Statut", status_label],
+            # 0.93 : le PDF d'un devis se remet au client avant d'être marqué « Envoyé » ;
+            # « Statut : Brouillon » s'imprimait donc sur la pièce qu'il signe.
+            *([] if document_type == "devis" and invoice_data["status"] == "draft" else [["Statut", status_label]]),
         ]
         if invoice_data.get('service_date'):
             service_date = datetime.fromisoformat(invoice_data['service_date'].replace('Z', '')).strftime('%d/%m/%Y')
@@ -518,7 +553,7 @@ class InvoicePDFGenerator:
         # Ajouter la duree de validite pour les devis
         validite = invoice_data.get("validite_jours")
         if document_type == "devis" and validite:
-            info_data.insert(3, ["Validité", f"{validite} jours"])
+            info_data.insert(3, ["Validité", f"{validite} jour{'s' if validite > 1 else ''}"])
 
         cell_label = ParagraphStyle(
             "InfoLabel",
@@ -825,8 +860,12 @@ class InvoicePDFGenerator:
         # mentions calculées à la conversion remplacent les pénalités génériques.
         payment_terms = (donnees.get("payment_terms") or "").strip()
         payment_method = (donnees.get("payment_method") or "").strip()
+        convenu = donnees.get("reglement")
         legal_mentions = (donnees.get("legal_mentions") or "").strip()
-        if payment_terms:
+        if convenu is not None:
+            # 0.93 : « Paiement à 30 jours » s'imprimait sous une échéance à 15 ou 60 jours.
+            reglement = f"{_texte_pdf(convenu)}<br/>" if convenu else ""
+        elif payment_terms:
             # Revue COCO 0.67 : textes libres, donc échappés comme les autres (B-507).
             reglement = f"Paiement à {_texte_pdf(payment_terms)}"
             if payment_method:

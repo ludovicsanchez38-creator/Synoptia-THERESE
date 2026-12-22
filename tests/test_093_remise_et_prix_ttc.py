@@ -4,6 +4,8 @@
 en silence et la personne ne voyait que la fiche client, jamais le devis annoncé. Données inventées.
 """
 
+import re
+
 import pytest
 from app.models.schemas import InvoiceLineRequest
 from app.routers.invoices import _calculate_invoice_totals, _montants_de_ligne
@@ -44,8 +46,8 @@ def test_une_remise_se_repartit_au_centime(lignes, ht, ttc, prix):
     assert (obtenu[0], obtenu[2]) == (ht, ttc)
     if prix:
         assert [ligne["unit_price_ht"] for ligne in prets["lines"]] == prix
-    touchees = [ligne["description"] for ligne in prets["lines"] if "avant " in ligne["description"]]
-    assert touchees and all(("remise" in d) or ("déduction" in d) for d in touchees), "la réduction se lit sur la pièce"
+    touchees = [ligne["description"] for ligne in prets["lines"] if "HT, " in ligne["description"]]
+    assert touchees and all(re.search(r"HT, (?:remise|geste|acompte)[^:]* : -", d) for d in touchees), "la réduction se lit sur la pièce"
 
 
 @pytest.mark.parametrize(("ttc", "quantite", "taux", "attendu"), [

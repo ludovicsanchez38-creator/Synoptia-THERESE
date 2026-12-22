@@ -334,8 +334,8 @@ SEARCH_INVOICES_TOOL = {
             "Recherche les factures, devis et avoirs LOCAUX par reference (meme partielle) "
             "ou client ; utilise-le des qu'un document est mentionne ainsi. L'envoi par "
             "email est impossible, meme dans Facturation : n'utilise pas send_email et "
-            "n'affirme jamais un envoi. Telecharger le PDF, l'envoyer soi-meme, puis "
-            "marquer le document « Envoyee » a la main."
+            "n'affirme jamais un envoi. Passer la facture a « Envoyee » (elle prend "
+            "son numero), telecharger le PDF, l'envoyer soi-meme."
         ),
         "parameters": {
             "type": "object",
@@ -1011,9 +1011,9 @@ async def _search_invoices(
         "\n\nL'envoi par email n'existe nulle part dans l'application — ni "
         "depuis le chat, ni depuis la vue Facturation. N'appelle PAS send_email "
         "pour transmettre ce document et ne prétends jamais l'avoir envoyé. Le "
-        "parcours qui aboutit : télécharger le PDF, l'envoyer par ses propres "
-        "moyens, puis marquer le document « Envoyée » à la main dans son "
-        "formulaire.\nCes montants sont exacts et portent leurs taux : cite-les, ne suppose jamais un taux de TVA. "
+        "parcours qui aboutit, dans Devis et factures : passer la facture à « Envoyée » dans "
+        "son formulaire, ce qui lui donne son numéro définitif, puis télécharger le PDF et "
+        "l'envoyer par ses propres moyens. Un devis a déjà son numéro.\nCes montants sont exacts et portent leurs taux : cite-les, ne suppose jamais un taux de TVA. "
         "Une facture pas encore échue ne se relance pas."
     )
     reste = f" (les {len(rows)} plus récents sont listés)" if len(toutes) > len(rows) else ""

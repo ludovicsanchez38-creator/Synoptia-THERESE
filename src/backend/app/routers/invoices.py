@@ -1651,6 +1651,29 @@ async def billing_profile_status(session: AsyncSession = Depends(get_session)):
     }
 
 
+_NOTE_DE_REGLEMENT = re.compile(r"\b(?:paiement|r[èe]glement|acompte|solde|comptant|payable|arrhes)\b", re.IGNORECASE)
+
+
+def _reglement_convenu(invoice: Invoice) -> str | None:
+    """La phrase de règlement quand « à 30 jours » contredirait la pièce ; None garde le texte par défaut.
+
+    L'échéance se choisit au formulaire, dans la conversation et après une conversion :
+    « Paiement à 30 jours » restait imprimé dessous. Sur un devis, une note qui parle
+    déjà de paiement (acompte à la commande) remplace le texte par défaut.
+    """
+    if invoice.document_type == "devis":
+        return "" if not invoice.payment_terms and _NOTE_DE_REGLEMENT.search(invoice.notes or "") else None
+    if invoice.document_type != "facture":
+        return None
+    termes = (invoice.payment_terms or "30 jours").strip()
+    annonce = re.fullmatch(r"(\d+)\s*jours?", termes, re.IGNORECASE)
+    jours = (invoice.due_date.date() - invoice.issue_date.date()).days
+    if annonce is None or int(annonce.group(1)) == jours:
+        return None
+    moyen = f", par {invoice.payment_method.strip()}" if (invoice.payment_method or "").strip() else ""
+    return f"Paiement à réception de la facture{moyen}." if jours == 0 else f"Paiement au plus tard le {invoice.due_date:%d/%m/%Y}{moyen}."
+
+
 async def _facture_d_origine_pour_le_pdf(session: AsyncSession, invoice: Invoice) -> dict[str, str] | None:
     """P-154 : numéro et date de la facture qu'un avoir corrige."""
     if invoice.document_type != "avoir" or not invoice.converted_from_id:
@@ -1767,6 +1790,7 @@ async def generate_invoice_pdf(
         # imprimait « net à 30 jours » sous une échéance à 90 jours.
         "payment_terms": invoice.payment_terms,
         "payment_method": invoice.payment_method,
+        "reglement": _reglement_convenu(invoice),
         "late_penalty_rate": invoice.late_penalty_rate,
         "legal_mentions": invoice.legal_mentions,
         "facture_origine": await _facture_d_origine_pour_le_pdf(session, invoice),
