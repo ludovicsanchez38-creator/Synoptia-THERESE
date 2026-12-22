@@ -25,6 +25,8 @@ def test_une_autre_phrase_ne_change_pas():
     phrase = "Range mes sous-dossiers de factures par année"
     assert d.demande_de_dossier(d.separer_les_sous_dossiers(phrase)[0], None) is None
     assert d.separer_les_sous_dossiers("Quel temps fait-il ?") == ("Quel temps fait-il ?", [])
+    colle = "un dossier" + " " * 200_000 + "sous"
+    assert d.separer_les_sous_dossiers(colle) == (colle, []), "un long collage n'arrête pas le moteur"
 
 
 @pytest.fixture

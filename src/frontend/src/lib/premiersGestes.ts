@@ -63,7 +63,7 @@ const SOUS_DOSSIERS = new RegExp(
 );
 
 function demandeDeDossier(texte: string): boolean {
-  const sous = SOUS_DOSSIERS.exec(texte);
+  const sous = texte.length <= 600 && /dossier/iu.test(texte) ? SOUS_DOSSIERS.exec(texte) : null;
   const message = sous ? texte.slice(0, sous.index) + (sous.groups?.fin ?? '') : texte;
   const demande = DEMANDE_DOSSIER.exec(message);
   return demande !== null && !DOSSIER_DOCUMENT.test(demande.groups?.nom ?? '');

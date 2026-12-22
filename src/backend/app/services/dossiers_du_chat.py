@@ -352,7 +352,8 @@ _NOMBRE_DE_SOUS_DOSSIERS = 12
 def separer_les_sous_dossiers(message: str) -> tuple[str, list[str]]:
     """La demande sans ses sous-dossiers, et leurs noms. « Un par client » ne donne aucun
     nom : le dossier se crée, et la réponse demande lesquels."""
-    trouves = _SOUS_DOSSIERS.search(message)
+    # Une demande tient en une phrase : un long texte collé ne passe pas dans le motif.
+    trouves = _SOUS_DOSSIERS.search(message) if len(message) <= 600 and "dossier" in message.casefold() else None
     if trouves is None:
         return message, []
     entre_guillemets = re.findall(r"[«“\"]\s*([^»”\"]+?)\s*[»”\"]", trouves["noms"])

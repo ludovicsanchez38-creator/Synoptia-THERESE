@@ -21,7 +21,7 @@ _PUCE_OU_TITRE_RE = re.compile(r"\s*(?:[-*+•]|\d+[.)]|#{1,6})\s")
 
 def sans_balises_de_retour(contenu: str) -> str:
     """Hors d'un tableau, « <br> » passe à la ligne ; dans une puce ou un titre, il se lit comme une espace."""
-    if not _RETOUR_RE.search(contenu):
+    if "<br" not in contenu.casefold():
         return contenu
     return "\n".join(
         ligne if "|" in ligne else _RETOUR_RE.sub(" " if _PUCE_OU_TITRE_RE.match(ligne) else "\n", ligne)
