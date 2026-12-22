@@ -4328,7 +4328,8 @@ async def _do_stream_response(
             nom: dossier_lu for nom in tool_names
             if (dossier_lu := _perimetre_local_du_connecteur(mcp_service, nom)) is not None
         }
-        context.system_prompt += capacites_outils(tool_names, lectures_locales=lectures_fichiers.keys())
+        context.system_prompt += capacites_outils(
+            tool_names, dossier=dossier is not None, lectures_locales=lectures_fichiers.keys())
         if lectures_fichiers:
             context.system_prompt += (
                 "\nAprès confirmation d’une lecture locale par Fichiers, le résultat est affiché à la personne "
