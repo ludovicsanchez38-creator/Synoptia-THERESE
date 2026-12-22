@@ -65,7 +65,7 @@ def test_revenir_aux_couleurs(message, retour):
 
 @pytest.mark.parametrize("message", [
     "Le tableau est tout en rouge, on perd de l'argent : ajoute une phrase d'explication", "Mon budget est en rouge depuis mars, dis-le dans la lettre",
-    "Les comptes sont dans le rouge", "Ajoute que le client a donné son feu vert", "Le budget est dans le vert",
+    "Les comptes sont dans le rouge", "Le forfait Pneus est tout en rouge dans mes ventes, on en vend trop peu : baisse-le à 410 €", "Ajoute que le client a donné son feu vert", "Le budget est dans le vert",
 ])
 def test_un_constat_n_est_pas_une_couleur_demandee(message):
     assert demande_de_couleur(message, None, ["ordre.docx"]) is None

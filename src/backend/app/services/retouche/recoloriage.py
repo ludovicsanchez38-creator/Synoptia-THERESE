@@ -100,17 +100,15 @@ _LES_TABLEAUX_RE = re.compile(rf"\b(?:les?|mes|mon|ces?|du|des|chaque)\s+(?:(?:d
 
 
 #: « Le tableau est tout en rouge, on perd de l'argent » : l'état des choses, pas une demande.
-_ETAT_DES_CHOSES_RE = re.compile(r"\b(?:est|sont|était|étaient|etait|passe|passent)\s+(?:(?:tout|toute|tous|toutes|déjà|deja|encore|toujours|trop|actuellement)\s+)*"
-                                 r"(?:en|dans\s+le|au)\s+(?P<c>\w+(?:\s+(?:foncé|clair|marine|nuit))?)(?=\s*(?:[,.;:!?]|$|et\b|mais\b|car\b|depuis\b))", re.IGNORECASE)
+_ETAT_DES_CHOSES_RE = re.compile(r"\b(?:est|sont|était|étaient|etait)\s+(?:(?:tout|toute|tous|toutes|déjà|deja|encore|toujours|trop|actuellement)\s+)*"
+                                 r"(?:en|dans\s+le|au)\s+(?P<c>\w+(?:\s+(?:foncé|clair|marine|nuit))?)\b(?!\s+que\b)", re.IGNORECASE)
 
 
 def _sans_les_constats(message: str) -> str:
     """« Le bon est en bleu, je le voudrais en vert » : il ne reste que le vert."""
     def ote(m: re.Match[str]) -> str:
-        # « Que tout passe en vert » ordonne ; « ma carte passe en vert » aussi.
-        if m[0].casefold().startswith("pass") or _couleur_lue(_plat(m["c"])) is None:
-            return m[0]
-        return " "
+        mots = m["c"].split()
+        return " " if any(_couleur_lue(_plat(" ".join(mots[:n]))) for n in (len(mots), 1)) else m[0]
     return _ETAT_DES_CHOSES_RE.sub(ote, message)
 
 
