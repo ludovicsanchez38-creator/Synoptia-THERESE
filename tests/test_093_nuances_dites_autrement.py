@@ -1,7 +1,7 @@
 """0.93 (Plateau, passe 8) : « un poil plus clair » rendait le même fichier ; « dans les verts » refaisait toute la présentation."""
 import pytest
 from app.services.retouche.recoloriage import demande_de_couleur
-from app.services.style_document import nuance_relative, retour_aux_couleurs
+from app.services.style_document import nuance_relative, portions_colorees, retour_aux_couleurs
 
 
 @pytest.mark.parametrize(("dite", "mots"), [
@@ -36,3 +36,8 @@ def test_les_totaux_en_vert_ne_colorent_pas_tout():
 @pytest.mark.parametrize("dite", ["finalement je préfère mon bordeaux d'avant", "remets le bleu d'origine"])
 def test_la_couleur_nommee_revient(dite):
     assert retour_aux_couleurs(dite) in ("avant", "origine")
+
+
+def test_le_passage_le_plus_long_est_colore_en_entier():
+    demande = {"mots": [{"texte": "Rouge", "couleur": "6E1B2E"}, {"texte": "Rouge, magnum", "couleur": "6E1B2E"}]}
+    assert [(a, b) for a, b, _ in portions_colorees("Rouge, magnum", demande)] == [(0, 13)]

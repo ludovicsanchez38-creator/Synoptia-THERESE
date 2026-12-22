@@ -700,7 +700,8 @@ def portions_colorees(texte: str, demande: dict[str, Any] | None) -> list[tuple[
     texte, sans recouvrement, dans l'ordre."""
     plat = _lettre_a_lettre(texte)
     prises: list[tuple[int, int, dict[str, Any]]] = []
-    for mot in (demande or {}).get("mots") or []:
+    # Le plus long d'abord : « Rouge », pris avant « Rouge, magnum », laissait « magnum » en noir (0.93, passe 8).
+    for mot in sorted((demande or {}).get("mots") or [], key=lambda m: -len(m["texte"])):
         motif = _MONTANT_ECRIT_RE if mot["texte"] == PRIX else re.compile(rf"(?<!\w){re.escape(_lettre_a_lettre(mot['texte']))}(?!\w)")
         for trouve in motif.finditer(texte if mot["texte"] == PRIX else plat):
             if all(trouve.end() <= a or trouve.start() >= b for a, b, _ in prises):
