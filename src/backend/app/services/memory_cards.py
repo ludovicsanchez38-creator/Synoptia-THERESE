@@ -643,6 +643,17 @@ async def _meme_sujet(session: Any, a: MemoryCard, b: MemoryCard) -> bool:
     def tout(fiche: MemoryCard) -> str:
         return f'{fiche.subject} {fiche.title} {fiche.content}'
 
+    # « Franck a dit oui à 21 € le kilo » ne contredit pas « Mon prix est de 24,90 € le kilo » : l'une parle d'un client, l'autre non.
+    contacts = (await session.execute(select(Contact))).scalars().all()
+
+    def dont_elle_parle(fiche: MemoryCard) -> set[str]:
+        ecrits = mots(tout(fiche))
+        nommes = {c.id for c in contacts if any((m := mots(nom or '')) and m <= ecrits for nom in (c.last_name, c.company))}
+        return {fiche.contact_id} if fiche.contact_id else nommes
+
+    de_a, de_b = dont_elle_parle(a), dont_elle_parle(b)
+    if (de_a or de_b) and not de_a & de_b and not clients & mots(tout(a)) & mots(tout(b)):
+        return False
     meme_personne = bool((a.contact_id and a.contact_id == b.contact_id) or mots(a.subject) & mots(b.subject)
                          or (bool(a.contact_id) != bool(b.contact_id) and clients & mots(tout(a)) & mots(tout(b))))
 
