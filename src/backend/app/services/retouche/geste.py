@@ -384,7 +384,7 @@ async def _deposer_les_couleurs(
         rendu, bilan = ecrire_les_couleurs(fmt, source, sortie, demande, retoucher, contenu=str(pose.get("contenu") or "") if couleurs.get("texte") else "",
                                            titre=requete.title, message=str(pose.get("message") or ""))
         marquer_document(sortie, requete.context.get("_ai_provenance"))
-        return recu_des_couleurs(nom, demande, rendu, bilan, fmt)
+        return str(recu_des_couleurs(nom, demande, rendu, bilan, fmt))
 
     try:
         dit = await asyncio.to_thread(ecrire)

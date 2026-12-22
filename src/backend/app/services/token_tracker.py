@@ -613,12 +613,11 @@ class TokenTracker:
             from sqlalchemy import text
 
             with get_sync_connection() as conn:
-                lues = dict(conn.execute(
-                    text("SELECT key, value FROM preferences WHERE key IN (:limites, :choisies)"),
-                    {"limites": "token_limits", "choisies": LIMITES_CHOISIES},
-                ).fetchall())
-            if lues.get("token_limits"):
-                self._limits = TokenLimits.from_dict(json.loads(lues["token_limits"]), choisies=LIMITES_CHOISIES in lues)
+                lecture = text("SELECT value FROM preferences WHERE key = :key")
+                row = conn.execute(lecture, {"key": "token_limits"}).fetchone()
+                choisies = conn.execute(lecture, {"key": LIMITES_CHOISIES}).fetchone()
+            if row and row[0]:
+                self._limits = TokenLimits.from_dict(json.loads(row[0]), choisies=choisies is not None)
                 logger.info(f"[TOKEN] Limits loaded from DB: {self._limits.to_dict()}")
             # Cycle 6 : le drapeau ne se pose qu'après une lecture réussie ; un
             # échec (base verrouillée) figeait les défauts jusqu'au redémarrage.
