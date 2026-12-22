@@ -10,7 +10,7 @@ GROUPES = {
  'courrier': {'read_emails', 'search_emails', 'summarize_emails', 'send_email'},
  'taches': {'list_tasks', 'create_task'},
  'factures': {'create_invoice', 'search_invoices', 'invoice_totals', 'calculer'},
- 'fichiers': {'search_files', 'read_file', 'generate_document'},
+ 'fichiers': {'search_files', 'read_file', 'generate_document', 'compter_dans_un_fichier'},
  'memoire': {'upsert_memory_card', 'create_contact', 'create_project', 'read_contact'},
  'web': {'web_search', 'browser_navigate', 'telecharger_donnees_web', 'totaux_des_telechargements'},
 }

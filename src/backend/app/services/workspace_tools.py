@@ -442,7 +442,7 @@ WORKSPACE_TOOL_NAMES = {t["function"]["name"] for t in WORKSPACE_TOOLS}
 # ajouter dans le chat).
 WORKSPACE_TOOL_NAMES.add("telecharger_donnees_web")
 # 0.93 : offerts selon la demande (`calcul_exact.outils_de_calcul`).
-WORKSPACE_TOOL_NAMES |= {"calculer", "totaux_des_telechargements"}
+WORKSPACE_TOOL_NAMES |= {"calculer", "totaux_des_telechargements", "compter_dans_un_fichier"}
 
 
 # ============================================================
@@ -502,6 +502,11 @@ async def execute_workspace_tool(
         resultat_calcul: str = (executer_calcul(arguments) if tool_name == "calculer"
                                 else executer_totaux(arguments, conversation_id))
         return resultat_calcul
+    if tool_name == "compter_dans_un_fichier":
+        from app.services.comptage_fichier import executer as compter_dans_un_fichier
+
+        compte: str = await compter_dans_un_fichier(arguments, session, conversation_id)
+        return compte
     _dossier = await _dossier_de_la_conversation(conversation_id, session)
     if tool_name in NOMS_OUTILS_METIER:
         return str(await executer_outil_metier(tool_name, arguments, session, _dossier, conversation_id))

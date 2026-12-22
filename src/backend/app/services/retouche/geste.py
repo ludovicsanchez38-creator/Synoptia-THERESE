@@ -123,7 +123,7 @@ def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str 
     return bilan
 
 
-async def _fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str) -> list[_Source]:
+async def fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str) -> list[_Source]:
     """Les fichiers de ce format, joints ou produits ici, du plus récent au plus ancien."""
     from app.services.path_security import validate_file_path
     from app.services.skills import get_skills_registry
@@ -201,7 +201,7 @@ async def _couleurs_d_avant(
     from app.services.retouche.couleurs import palette
     from app.services.skills.demande_de_document import ASPECT_INCHANGE
 
-    sources = [s for s in await _fichiers_du_fil(session, conversation_id, fmt) if s.chemin.suffix.lower() not in (".csv", ".tsv")]
+    sources = [s for s in await fichiers_du_fil(session, conversation_id, fmt) if s.chemin.suffix.lower() not in (".csv", ".tsv")]
     if not sources or sources[0].du_gabarit:
         return None
     meme = [s for s in sources if s.nom == sources[0].nom]
@@ -247,7 +247,7 @@ def _meme_document(source: Path, contenu: str) -> bool:
 
 async def _deja_retouche(session: AsyncSession, conversation_id: str, fmt: str) -> bool:
     """Le dernier fichier du fil est une copie retouchée : l'aspect demandé avant elle, elle le porte déjà."""
-    fichiers = await _fichiers_du_fil(session, conversation_id, fmt)
+    fichiers = await fichiers_du_fil(session, conversation_id, fmt)
     return bool(fichiers) and not fichiers[0].du_gabarit and fichiers[0].produit
 
 
@@ -277,7 +277,7 @@ async def _poser_les_couleurs(
     from app.services.retouche.annonce import a_revoir, avis_des_montants, montants_absents
     from app.services.skills.demande_de_document import ASPECT_INCHANGE
 
-    sources = [s for s in await _fichiers_du_fil(session, conversation_id, fmt) if s.chemin.suffix.lower() not in (".csv", ".tsv")]
+    sources = [s for s in await fichiers_du_fil(session, conversation_id, fmt) if s.chemin.suffix.lower() not in (".csv", ".tsv")]
     source = await asyncio.to_thread(choisir, sources, contenu, _meme_document, seule=demande.seule)
     if source is None or source.du_gabarit:
         return None  # Un document de THÉRÈSE se refait au gabarit, avec ses nouvelles couleurs.
@@ -341,7 +341,7 @@ async def poser_la_retouche(
     contenu = str(arguments.get("content") or "")
     if fmt not in FORMATS or not conversation_id or not contenu.strip() or not isinstance(session, AsyncSession):
         return ""
-    siens = [s for s in await _fichiers_du_fil(session, conversation_id, fmt) if not s.du_gabarit]
+    siens = [s for s in await fichiers_du_fil(session, conversation_id, fmt) if not s.du_gabarit]
     noms = [s.nom for s in siens]
     if siens and (retour := retour_aux_couleurs(message)) and (
             note := await _couleurs_d_avant(arguments, session, conversation_id, message, fmt, contenu, retour)) is not None:
@@ -364,7 +364,7 @@ async def poser_la_retouche(
         passages, aspect = [*passages, *designees], False
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
     proche: _Source | None = None
-    for source in await _fichiers_du_fil(session, conversation_id, fmt):
+    for source in await fichiers_du_fil(session, conversation_id, fmt):
         if source.chemin.suffix.lower() in (".csv", ".tsv") and _EN_CLASSEUR_RE.search(message):
             continue
         try:

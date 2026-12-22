@@ -73,6 +73,7 @@ from app.services.chat_actions import (
 )
 from app.services.civilite_contact import ranger_civilite
 from app.services.cloisonnement import cloison_contacts, souvenirs_globaux_visibles
+from app.services.comptage_fichier import OUTIL_COMPTER, outils_de_comptage
 from app.services.contexte_execution import ContexteExecution
 from app.services.demandes_programmees import (
     REPONSE_POINT,
@@ -4248,6 +4249,8 @@ async def _do_stream_response(
             tools = web_tools() + tools
         # 0.93 : calcul exact et totaux, seulement quand la demande en parle.
         tools = tools + outils_de_calcul(_messages_de_la_personne(context, 3), conversation_id)
+        # 0.93 (Plateau, passe 7) : « combien de clients sans mail ? » sur un fichier joint se comptait à l'œil.
+        tools = tools + await outils_de_comptage(session, conversation_id, _messages_de_la_personne(context, 2))
 
         # Une action sensible déjà en attente ne doit pas être re-proposée au
         # modèle : sinon il la rappelle et une seconde carte s'affiche pour la
@@ -7956,7 +7959,7 @@ async def _outils_de_reprise(
     from app.services.workspace_tools import outils_workspace_disponibles
 
     candidats = list(MEMORY_TOOLS) + await outils_workspace_disponibles(session, WORKSPACE_TOOLS)
-    candidats += [OUTIL_CALCULER, OUTIL_TOTAUX]
+    candidats += [OUTIL_CALCULER, OUTIL_TOTAUX, OUTIL_COMPTER]
     if accord is not None:
         candidats += web_tools()
     try:

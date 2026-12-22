@@ -55,6 +55,7 @@ CLASSIFICATION_DES_OUTILS: dict[str, str] = {
     # 0.93 : calculs et totaux locaux, sans écriture ni envoi.
     "calculer": LECTURE_SEULE,
     "totaux_des_telechargements": LECTURE_SEULE,
+    "compter_dans_un_fichier": LECTURE_SEULE,
     "search_files": LECTURE_SEULE,
     "read_file": LECTURE_SEULE,
     # Outils intégrés
