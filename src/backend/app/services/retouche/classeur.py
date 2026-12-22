@@ -49,6 +49,7 @@ from app.services.retouche.formules import (
     transformer,
 )
 from app.services.retouche.recapitulatif import calculer_les_totaux
+from app.services.retouche.tableau_rassemble import remettre_en_feuilles
 from app.services.skills.formules_tableur import (
     FORMAT_EUROS_CENTIMES,
     formule_refusee,
@@ -1055,12 +1056,28 @@ class _Copie:
             return
         if propose.startswith("="):
             self._ecrire_la_formule(zone, zones, cellule, propose)
+        elif en_colonne and lire_un_nombre(propose) is not None and (deduite := self._colonne_deduite(zone, b)):
+            gauche, signe, droite = deduite
+            cellule.value = f"={get_column_letter(gauche)}{cellule.row}{signe}{get_column_letter(droite)}{cellule.row}"
         else:
             _poser(cellule, propose)
             self.mots_ecrits.append(cellule)
         if b in zone.colonnes_neuves:
             voisines = [zone.propose.grille[r][b] for r in range(zone.propose.tete + 1, zone.propose.fin)]
             cellule.number_format = _format_de(zone.propose.grille[zone.propose.tete][b], voisines, zone)
+
+    def _colonne_deduite(self, zone: _Zone, b: int) -> tuple[int, str, int] | None:
+        """« Marge (€) » écrite en nombres, 50,14, 41,67… : partout le prix de vente moins le prix d'achat. Elle s'écrit donc en formule,
+        sinon elle ne suit pas le prix de vente, que le classeur recalcule. None : aucun lien, ou plus d'un."""
+        grille, rangs = zone.propose.grille, [r for r in sorted(zone.lignes_de) if r > zone.propose.tete and r not in zone.neuves]
+        lues = {c: {r: n for r in rangs if (n := lire_un_nombre(grille[r][c].strip())) is not None} for c in zone.colonnes_de}
+        voulus = lues.get(b, {})
+        if len(set(voulus.values())) < 3:
+            return None
+        trouvees = [(x, signe, y) for x in zone.colonnes_de for y in zone.colonnes_de if b not in (x, y) and x != y
+                    for signe, calcul in (("-", float.__sub__), ("*", float.__mul__), ("+", float.__add__)) if (signe == "-" or x < y)
+                    and all(r in lues[x] and r in lues[y] and abs(calcul(float(lues[x][r]), float(lues[y][r])) - v) <= 0.0101 for r, v in voulus.items())]
+        return (zone.colonnes_de[trouvees[0][0]], trouvees[0][1], zone.colonnes_de[trouvees[0][2]]) if len(trouvees) == 1 else None
 
     def _traduire(self, formule: str, zone: _Zone, zones: list[_Zone]) -> str:
         """« =C2*D2 » du tableau proposé -> « =C4*D4 » du classeur."""
@@ -1771,6 +1788,6 @@ def _format_de(entete: str, valeurs: list[str], zone: _Zone, voisines: Sequence[
 
 def retoucher_classeur(chemin: Path, contenu: str, sortie: Path, *, permis: Permis | None = None) -> Bilan:
     copie = _Copie(chemin, permis or Permis())
-    bilan = copie.reporter(contenu)
+    bilan = copie.reporter(remettre_en_feuilles(contenu, copie.classeur))
     copie.enregistrer(sortie)
     return bilan
