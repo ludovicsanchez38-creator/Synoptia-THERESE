@@ -1695,7 +1695,7 @@ export function ChatInput({ onOpenCommandPalette, initialPrompt, initialSkillId,
             ) : currentProvider === 'ollama' ? (
               <>
                 <p className="text-sm font-semibold text-text">Choisis d’abord un modèle</p>
-                <p className="mt-1 text-xs leading-5 text-text-muted">Aucun modèle ne peut répondre avec Ollama. Vérifie qu’Ollama fonctionne et qu’un modèle y est installé.</p>
+                <p className="mt-1 text-xs leading-5 text-text-muted">Aucun modèle ne peut répondre avec Ollama. Vérifie qu’Ollama fonctionne et qu’un modèle y est installé. Tu n’utilises pas Ollama ? Choisis un autre service dans les réglages IA.</p>
               </>
             ) : (
               <>
