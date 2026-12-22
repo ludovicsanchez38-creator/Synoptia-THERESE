@@ -222,6 +222,29 @@ def totaux(pieces: Sequence[Any], noms: dict[str, str], *, sur_paiement: bool) -
     return texte
 
 
+#: Une consigne au modèle : elle vit hors des données, qui portent des noms de clients.
+CONSIGNE_DE_RELANCE = (
+    " Pour relancer, tiens-toi aux factures en retard, sans demander lesquelles. Celles qui ne sont pas encore à échéance se citent dans ta réponse, avec leur "
+    "date : aucun mail pour elles, et aucune mention dans le mail d'une facture en retard, sauf si l'utilisateur a nommé lui-même "
+    "cette facture ou ce client.")
+
+
+def a_relancer(pieces: Sequence[Any], noms: dict[str, str]) -> str:
+    """0.93 : « relance tous ceux qui me doivent de l'argent » écrivait aussi aux clients dont l'échéance n'est
+    pas passée. Le tri se fait ici, sur les dates, pas dans la phrase du modèle."""
+    dues = [p for p in pieces if p.document_type == "facture" and p.status in ("sent", "overdue")]
+    a_venir = [p for p in dues if statut_reel(p) != "overdue"]
+    if not a_venir:
+        return ""
+    def dire(lot: list[Any]) -> str:
+        ordre = sorted(lot, key=lambda p: p.due_date.replace(tzinfo=None))
+        return " ; ".join(f"{numero(p)}, {noms[p.id]}, {_montants(p)}, échéance le {_jour(p.due_date)}" for p in ordre[:30])
+
+    retards = [p for p in dues if statut_reel(p) == "overdue"]
+    return (f"\nEn retard, à relancer : {dire(retards) if retards else 'aucune'}."
+            f"\nPas encore à échéance, à citer sans relancer : {dire(a_venir)}.")
+
+
 # --- Le tableau complet, pour un fichier ---------------------------------------------------------------
 
 MARQUEUR = re.compile(r"\[\[\s*pieces\s*:\s*([\w-]+)\s*\]\]", re.IGNORECASE)

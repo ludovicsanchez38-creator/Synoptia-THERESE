@@ -1035,8 +1035,9 @@ async def _search_invoices(
     # réinjectées dans la boucle LLM - mêmes délimiteurs que les emails.
     from app.services.prompt_security import get_prompt_security
 
+    relances = "" if sur_paiement else releve.a_relancer(pieces, noms)
     listing = get_prompt_security().sanitize_for_context(
-        "\n".join(lines) + releve.totaux(pieces, noms, sur_paiement=sur_paiement), source="factures")
+        "\n".join(lines) + releve.totaux(pieces, noms, sur_paiement=sur_paiement) + relances, source="factures")
     guidance = (
         "\n\nL'envoi par email n'existe nulle part dans l'application — ni "
         "depuis le chat, ni depuis la vue Facturation. N'appelle PAS send_email "
@@ -1050,7 +1051,7 @@ async def _search_invoices(
     if genre == "facture" and (avoirs := sum(piece.document_type == "avoir" for piece in pieces)):
         reste += f", dont {avoirs} avoir{'s' if avoirs > 1 else ''} à déduire"
     pose: str = releve.deposer(conversation_id, pieces, noms)
-    return f"{len(toutes)} document(s) trouvé(s){reste} :\n{listing}{guidance}{pose}"
+    return f"{len(toutes)} document(s) trouvé(s){reste} :\n{listing}{guidance}{releve.CONSIGNE_DE_RELANCE if relances else ''}{pose}"
 
 
 _CONSIGNE_FORMULES_FAUSSES = (
