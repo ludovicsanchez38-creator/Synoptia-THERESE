@@ -795,9 +795,10 @@ class _Copie:
             if apres == 0:
                 raise NonRetouchable("colonne à ajouter avant la première")
             self._decaler(feuille, "colonne", apres + 1, zones)
+            modele = _colonne_a_imiter(feuille, zone.lignes, zone.colonnes, apres)
             for ligne in range(1, feuille.max_row + 1):
                 if zone.entete <= ligne <= max([zone.entete, *zone.lignes]):
-                    _copier_l_aspect(feuille.cell(ligne, apres), feuille.cell(ligne, apres + 1))
+                    _copier_l_aspect(feuille.cell(ligne, apres if ligne == zone.entete else modele), feuille.cell(ligne, apres + 1))
             largeur = feuille.column_dimensions[get_column_letter(apres)].width
             feuille.column_dimensions[get_column_letter(apres + 1)].width = max(largeur or 0, min(28, len(titre) + 3))
             self.a_elargir[id(feuille.cell(zone.entete, apres + 1))] = feuille.cell(zone.entete, apres + 1)
@@ -1676,6 +1677,14 @@ class _Copie:
 def _fond(cellule: Any) -> str:
     fond = cellule.fill
     return f"{fond.fgColor.rgb}/{fond.fgColor.theme}" if fond is not None and fond.fill_type else ""
+
+
+def _colonne_a_imiter(feuille: Any, lignes: list[int], colonnes: list[int], apres: int) -> int:
+    """« Ajoute la marge » après une colonne « État » verte, jaune et rouge : une marge en rouge se lirait comme une alerte. La colonne
+    neuve prend l'aspect de la première, vers la gauche, qui a le fond ordinaire de chaque ligne."""
+    ordinaires = {x: Counter(_fond(feuille.cell(x, c)) for c in colonnes if c <= apres).most_common(1)[0][0] for x in lignes}
+    return next((c for c in sorted((c for c in colonnes if c <= apres), reverse=True)
+                 if 2 * sum(_fond(feuille.cell(x, c)) == ordinaires[x] for x in lignes) >= len(lignes)), apres)
 
 
 def _contenu(feuille: Any, ligne: int, colonne: int) -> Any:
