@@ -57,7 +57,8 @@ export function useProgrammations() {
   return {
     lu: liste !== null, operation, erreur, effectuer,
     point: liste?.find(({ genre }) => genre === 'point') ?? null,
-    rappels: liste?.filter(({ genre }) => genre === 'rappel') ?? [],
+    // Du plus proche au plus lointain : l'ordre de création mettait celui de tout à l'heure en troisième.
+    rappels: (liste?.filter(({ genre }) => genre === 'rappel') ?? []).sort((a, b) => `${a.le} ${a.heure}`.localeCompare(`${b.le} ${b.heure}`)),
     regler: (heure: string, jours: string) => effectuer(() => reglerLePoint(heure, jours)),
     arreter: (id: string) => effectuer(() => arreterProgrammation(id)),
     voirMaintenant: () => effectuer(async () => {

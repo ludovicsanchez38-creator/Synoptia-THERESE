@@ -18,7 +18,7 @@ export function LigneDuPoint({ montrer }: { montrer: 'programme' | 'propose' }) 
   const [ouvert, setOuvert] = useState(false);
   const programme = point !== null || rappels.length > 0;
   // Un rappel du jour se lit ici : « 1 rappel à venir » laissait croire à une journée vide.
-  const duJour = rappels.filter((rappel) => rappel.prochaine_en_clair?.startsWith('aujourd')).sort((a, b) => a.heure.localeCompare(b.heure));
+  const duJour = rappels.filter((rappel) => rappel.prochaine_en_clair?.startsWith('aujourd'));
   const plusTard = rappels.length - duJour.length;
   if (!lu || demonstration || (!ouvert && programme !== (montrer === 'programme'))) return null;
   return (
@@ -55,7 +55,7 @@ export function FenetreDuPoint({ onClose }: { onClose: () => void }) {
           <ul className="divide-y divide-border rounded-md border border-border px-3">
             {rappels.map((rappel) => (
               <li key={rappel.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]"><strong>{rappel.texte}</strong>, {rappel.prochaine_en_clair}</span>
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]"><strong>{rappel.texte?.replace(/[\s.]+$/, '')}</strong>, {rappel.prochaine_en_clair}</span>
                 <Button size="sm" variant="ghost" disabled={operation} onClick={() => void arreter(rappel.id)}>Annuler</Button>
               </li>
             ))}
