@@ -1042,8 +1042,8 @@ async def _search_invoices(
     reste = f" (les {len(rows)} plus récents sont listés)" if len(toutes) > len(rows) else ""
     if genre == "facture" and (avoirs := sum(piece.document_type == "avoir" for piece in pieces)):
         reste += f", dont {avoirs} avoir{'s' if avoirs > 1 else ''} à déduire"
-    return (f"{len(toutes)} document(s) trouvé(s){reste} :\n{listing}{guidance}"
-            + releve.deposer(conversation_id, pieces, noms))
+    pose: str = releve.deposer(conversation_id, pieces, noms)
+    return f"{len(toutes)} document(s) trouvé(s){reste} :\n{listing}{guidance}{pose}"
 
 
 _CONSIGNE_FORMULES_FAUSSES = (

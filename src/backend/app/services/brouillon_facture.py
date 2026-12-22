@@ -64,7 +64,16 @@ def _euros(valeur: Decimal, devise: str = "EUR") -> str:
 
 
 def _total(ligne: dict[str, Any]) -> Decimal:
-    return (ligne["quantity"] * ligne["unit_price_ht"]).quantize(_CENTIME, ROUND_HALF_UP)
+    quantite: Decimal = ligne["quantity"]
+    prix: Decimal = ligne["unit_price_ht"]
+    return (quantite * prix).quantize(_CENTIME, ROUND_HALF_UP)
+
+
+def _ttc(ligne: dict[str, Any]) -> Decimal:
+    quantite: Decimal = ligne["quantity"]
+    prix: Decimal = ligne["unit_price_ht"]
+    taux: Decimal = ligne["tva_rate"]
+    return (quantite * prix * (1 + taux / 100)).quantize(_CENTIME, ROUND_HALF_UP)
 
 
 def _lire_les_lignes(brutes: Any) -> tuple[list[dict[str, Any]], str | None]:
@@ -100,7 +109,7 @@ def _lire_les_lignes(brutes: Any) -> tuple[list[dict[str, Any]], str | None]:
             ht = converti
         if ht is None:
             return [], f"le prix de « {nom} » manque. Demande-le, n’en suppose aucun."
-        lignes.append({"description": nom, "quantity": quantite, "unit_price_ht": ht, "tva_rate": taux})
+        lignes.append({"description": nom, "quantity": quantite, "unit_price_ht": ht, "tva_rate": taux, "_du_ttc": ttc is not None and ttc != 0})
     return lignes, None
 
 
@@ -126,19 +135,27 @@ def _deduire(deduction: dict[str, Any], lignes: list[dict[str, Any]], devise: st
     if montant > base:
         return (f"« {deduction['description']} » ({_euros(montant, devise)} HT) dépasse ce qu’il y a à facturer ({_euros(base, devise)} HT). "
                 "Un montant à rendre au client est un avoir : document_type avoir, avec facture_origine.")
-    parts = [(montant * _total(ligne) / base).quantize(_CENTIME, ROUND_FLOOR) for ligne in visees]
+    en_ttc = all(ligne["_du_ttc"] for ligne in visees)
+    avants = [_total(ligne) for ligne in visees]
+    if en_ttc:
+        # Des prix TTC : répartir le HT donnait 387,59 € pour 408 € moins 5 %. C'est le TTC qui se partage.
+        avants = [_ttc(ligne) for ligne in visees]
+        base, montant = sum(avants, Decimal(0)), -_ttc(deduction)
+        dit = _TAUX_DIT_RE.search(deduction["description"])
+        if dit and (part_dite := _nombre(dit[1])) and abs(base * part_dite / 100 - montant) <= Decimal("0.03"):
+            montant = (base * part_dite / 100).quantize(_CENTIME, ROUND_HALF_UP)
+    parts = [(montant * avant / base).quantize(_CENTIME, ROUND_FLOOR) for avant in avants]
     reste = int((montant - sum(parts)) / _CENTIME)
-    for rang in sorted(range(len(visees)), key=lambda r: montant * _total(visees[r]) / base - parts[r], reverse=True)[:reste]:
+    for rang in sorted(range(len(visees)), key=lambda r: montant * avants[r] / base - parts[r], reverse=True)[:reste]:
         parts[rang] += _CENTIME
     # « Remise de 10 % sur la pose d'une borne » : la ligne dit déjà la pose. Un acompte garde sa référence.
     entier = deduction["description"].strip(" .")
     libelle = re.split(r"\s+(?:sur|appliquée|appliqué|accordée|accordé)\b|\s+[—–-]\s+", entier, flags=re.IGNORECASE)[0].strip(" :,-") or entier
     if (piece := re.search(r"\b(?:FACT|DEV)-\d{4}-\d+\b", entier)) and piece[0] not in libelle:
         libelle += f", {piece[0]}"
-    for ligne, part in zip(visees, parts, strict=True):
-        avant = _total(ligne)
-        ligne["unit_price_ht"] = (avant - part) / ligne["quantity"]
-        ligne["description"] += f" ({_euros(avant, devise)}{hors_taxe}, {libelle[:1].lower() + libelle[1:]} : -{_euros(part, devise)})"
+    for ligne, avant, part in zip(visees, avants, parts, strict=True):
+        ligne["unit_price_ht"] = (avant - part) / ligne["quantity"] / (1 + ligne["tva_rate"] / 100 if en_ttc else 1)
+        ligne["description"] += f" ({_euros(avant, devise)}{hors_taxe.replace('HT', 'TTC') if en_ttc else hors_taxe}, {libelle[:1].lower() + libelle[1:]} : -{_euros(part, devise)})"
     return None
 
 

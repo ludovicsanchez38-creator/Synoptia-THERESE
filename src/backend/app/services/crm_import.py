@@ -284,11 +284,13 @@ def _detect_format(content: bytes, filename: str | None = None) -> ImportFormat:
 def _rang_de_l_entete(lignes: list[Any]) -> int:
     """0.93 : « MES CLIENTS 2026 » au-dessus du tableau faisait refuser tout le classeur."""
     connues = {**DELIVERABLE_COLUMN_MAPPING, **PROJECT_COLUMN_MAPPING, **CONTACT_COLUMN_MAPPING}
-    return rang_de_l_entete(lignes, lambda case: _colonne_interne(case.strip(), connues) is not None)
+    rang: int = rang_de_l_entete(lignes, lambda case: _colonne_interne(case.strip(), connues) is not None)
+    return rang
 
 
 def _parse_csv(content: bytes) -> list[dict]:
     """Parse CSV content to list of dicts."""
+    text = ""
     # B-1149 : latin-1 accepte tous les octets et masquerait Windows-1252.
     for encoding in ["utf-8-sig", "utf-8", "cp1252", "latin-1"]:
         try:

@@ -164,3 +164,15 @@ async def test_le_modele_sait_que_la_carte_est_juste(client, monkeypatch, client
     assert "-100" in relu and "-54,84" not in relu, "son appel reste celui qu'il a écrit"
     if client_connu:
         assert "-54,84" in str(cartes["create_invoice"]["confirmation"]["arguments"]["lines"]).replace("\\xa0", " ")
+
+
+@pytest.mark.parametrize(("deduction", "attendu"), [
+    ({"description": "Remise 5 %", "unit_price_ttc": -20.4}, 387.6), ({"description": "Remise 5 %", "unit_price_ht": -18.55}, 387.6),
+    ({"description": "Remise fidélité", "unit_price_ttc": -8}, 400.0), ({"description": "Remise 10 %", "unit_price_ttc": -40.8}, 367.2),
+])
+def test_une_remise_sur_des_prix_ttc_tombe_au_centime(deduction, attendu):
+    prets, refus = brouillon_facture.preparer({"document_type": "devis", "lines": [
+        {"description": "Néons", "quantity": 6, "unit_price_ttc": 48, "tva_rate": 10}, {"description": "Pose", "quantity": 1, "unit_price_ttc": 120, "tva_rate": 10},
+        {"quantity": 1, "tva_rate": 10, **deduction}]})
+    assert refus is None and _totaux(prets["lines"])[2] == attendu
+    assert all(set(ligne) == {"description", "quantity", "unit_price_ht", "tva_rate"} for ligne in prets["lines"])

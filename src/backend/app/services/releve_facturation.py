@@ -211,8 +211,8 @@ def totaux(pieces: Sequence[Any], noms: dict[str, str], *, sur_paiement: bool) -
         texte += (f"\n{'Encaissé' if sur_paiement else 'Facturé'} net (factures émises moins avoirs émis, brouillons et devis exclus) : {_sommes(lot)}. "
                   "TVA par taux : " + " ; ".join(f"{_taux(t)} : {taxe:.2f} sur {base:.2f} HT" for t, (base, taxe) in tva_par_taux(lot).items()) + ".")
     if len(emises) > 1:
-        instant = (lambda p: p.payment_date or p.issue_date) if sur_paiement else (lambda p: p.issue_date)
-        texte += _par_groupe("Par mois (émises, avoirs déduits)", emises, lambda p: f"{instant(p):%Y-%m}", limite=24)
+        texte += _par_groupe("Par mois (émises, avoirs déduits)", emises, lambda p: (
+            f"{(p.payment_date if sur_paiement and p.payment_date else p.issue_date):%Y-%m}"), limite=24)
         if len(pieces) > LISTEES:
             # Dix pièces seulement sont listées : la plus grosse peut ne pas y être.
             grosses = sorted((p for p in emises if p.document_type == "facture"), key=lambda p: -_dec(p.total_ttc))[:3]
