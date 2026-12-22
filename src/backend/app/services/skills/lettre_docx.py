@@ -74,6 +74,9 @@ def rendre_la_lettre(doc: Any, contenu: str) -> None:
     a_plat = [(ligne, rang) for rang, bloc in enumerate(blocs) for ligne in bloc]
     explicite = next((i for i, (ligne, _) in enumerate(a_plat) if i and _DESTINATAIRE_RE.match(ligne)
                       and not _DATE_RE.match(ligne) and not _OBJET_RE.match(ligne)), None)
+    if explicite is not None and (rang := a_plat[explicite][1]) > 0:
+        # « Mairie de Forcalquier », écrit juste au-dessus de « À l'attention de », est au destinataire.
+        explicite = next(i for i, (_, r) in enumerate(a_plat) if r == rang)
     # Sans destinataire nommé, le second bloc qui n'est ni date ni objet l'est.
     blocs_d_adresse = [r for r, bloc in enumerate(blocs) if bloc and not _DATE_RE.match(bloc[0]) and not _OBJET_RE.match(bloc[0])]
     premier_du_second = (next((i for i, (_, r) in enumerate(a_plat) if r == blocs_d_adresse[1]), None)

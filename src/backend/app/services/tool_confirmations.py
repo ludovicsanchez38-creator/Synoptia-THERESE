@@ -584,6 +584,10 @@ def refus_de_document(arguments: dict[str, Any], *, conversation_id: str | None 
     )
 
 
+#: Un titre Markdown sans son espace. « #Noël » seul reste un mot-dièse.
+_TITRE_COLLE_RE = re.compile(r"(?m)^([ \t]*#{2,6})(?=[^\s#])")
+
+
 def canoniser_arguments(
     tool_name: str, arguments: dict[str, Any], *, conversation_id: str | None = None,
 ) -> dict[str, Any]:
@@ -605,6 +609,9 @@ def canoniser_arguments(
         from app.services.telechargement_web import inserer_les_telechargements
 
         avec_donnees: dict[str, Any] = inserer_les_telechargements(arguments, conversation_id)
+        if isinstance(contenu := avec_donnees.get("content"), str):
+            # 0.93 : « ##Contact », sans espace, s'imprimait tel quel sur la diapositive.
+            avec_donnees = {**avec_donnees, "content": _TITRE_COLLE_RE.sub(r"\1 ", contenu)}
         return avec_donnees
     if _base_tool_name(tool_name) != "send_email":
         return arguments
