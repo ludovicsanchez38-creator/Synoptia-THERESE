@@ -1074,7 +1074,7 @@ async def create_invoice(
     snapshot_client = _snapshot_du_contact(contact)
     if request.client_address is not None:
         snapshot_client['client_address'] = request.client_address.strip()
-    elif not (snapshot_client['client_address'] or '').strip():
+    elif document_type != 'avoir' and not (snapshot_client['client_address'] or '').strip():
         snapshot_client['client_address'] = await _adresse_de_sa_derniere_piece(session, request.contact_id)
     date_prestation = _date_du_client(request.service_date, "Date de livraison ou de prestation") if request.service_date else None
 
