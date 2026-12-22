@@ -107,6 +107,8 @@ class _Zone:
     note: float = 0.0
     titree: bool = False
     neuves: set[int] = field(default_factory=set)
+    #: Les mêmes lignes, dans un autre ordre.
+    triee: bool = False
     colonnes_neuves: set[int] = field(default_factory=set)
 
 
@@ -244,6 +246,10 @@ class _Copie:
         self.bilan = Bilan()
         #: Cases d'une ligne ajoutée qui suivent la formule du dessus, et ce que le modèle y écrivait.
         self.imitees: dict[int, tuple[Any, str, str]] = {}
+        #: Les feuilles qui restent à créer, les formules qui les attendent, et leurs tableaux une fois écrits.
+        self.noms_a_creer: set[str] = set()
+        self.a_finir: list[tuple[_Zone, Any, str]] = []
+        self.zones_neuves: list[_Zone] = []
         #: Un nombre devenu formule (« =B6*0.9 ») : son résultat se dira une fois calculé.
         self.devenues: list[tuple[str, Any]] = []
         #: Ce que chaque case montrait avant la retouche ; elle peut changer de place.
@@ -405,6 +411,21 @@ class _Copie:
             if a1 - a0 == b1 - b0:
                 paires += [(a, b) for a, b in zip(range(a0 + 1, a1), range(b0 + 1, b1), strict=True)
                            if {x.casefold() for x in vieilles[a] if x} & {x.casefold() for x in neuves[b] if x}]
+        # « Trie du plus gros au plus petit » : les mêmes lignes dans un autre ordre. Chaque place reçoit
+        # les valeurs de la ligne qui y vient, et les formules, qui lisent leur ligne, ne bougent pas.
+        prises, posees = {a for a, _ in paires}, {b for _, b in paires}
+        seules = sorted(a for a in range(len(vieilles)) if a not in prises and any(vieilles[a]))
+        voulues = sorted(b for b in range(len(neuves)) if b not in posees and any(neuves[b]))
+        noms = [sorted(nom(x) + x[0].casefold() for x in y) for y in ([vieilles[a] for a in seules], [neuves[b] for b in voulues])]
+        if seules and noms[0] == noms[1] and all(noms[0]):
+            zone.triee = True
+            en_jeu, a_poser = set(seules), set(voulues)
+            while suivantes := [(a, b) for a, b in paires if a not in en_jeu and (
+                    min(en_jeu) < a < max(en_jeu) or min(a_poser) < b < max(a_poser) or (a < min(en_jeu)) != (b < min(a_poser)))]:
+                en_jeu |= {a for a, _ in suivantes}
+                a_poser |= {b for _, b in suivantes}
+            paires = [(a, b) for a, b in paires if a not in en_jeu]
+            paires += zip(sorted(en_jeu), sorted(a_poser), strict=True)
         for a, b in paires:
             zone.lignes_de[b + debut] = dessous[a]
         # Ce qui suit la dernière ligne retrouvée (une note, un autre bloc) n'est pas de ce tableau.
@@ -422,19 +443,27 @@ class _Copie:
         for zone in zones:
             self.avant |= {id(zone.feuille.cell(x, c)): self._texte(zone.feuille, x, c) for x in [zone.entete, *zone.lignes] for c in zone.colonnes}
         self.erreurs = self._en_erreur()
+        self.noms_a_creer = {g[0].nom.casefold() for g in a_creer}
         for nom, texte in seuls:
-            self._texte_seul(nom, texte)
+            if nom.casefold() not in self.noms_a_creer:  # Le titre d'une feuille à créer n'en corrige aucune autre.
+                self._texte_seul(nom, texte)
         for zone in zones:
             self._ajouter_les_colonnes(zone, zones)
             self._ajouter_les_lignes(zone, zones)
         for zone in zones:
             zone.decalage = _decalage(zone.propose)
         for zone in zones:
+            deja = len(self.bilan.modifies)
             self._remplir(zone, zones)
+            if zone.triee and len(self.bilan.modifies) > deja:
+                self.bilan.modifies[deja:] = [(f"ordre des lignes de « {zone.feuille.title} »", "nouvel ordre")]
         for zone in zones:
             self._retirer(zone, zones)
         for groupe in a_creer:
             self._feuille_neuve(groupe, zones)
+        self.noms_a_creer = set()
+        for zone, cellule, propose in self.a_finir:  # « ='Janvier 2027'!C6 » : la feuille existe maintenant.
+            self._ecrire_la_formule(zone, [*zones, *self.zones_neuves], cellule, propose)
         for grille, feuille in dict((id(z.propose.grille), (z.propose.grille, z.feuille)) for z in zones).values():
             self._calquer(feuille, grille, [z for z in zones if z.propose.grille is grille], zones)
         for feuille, grille in self.calques:
@@ -872,6 +901,9 @@ class _Copie:
         if not isinstance(dessus, str) or not dessus.startswith("=") or rang not in zone.lignes_de.values() or rang == zone.entete:
             return ""
         lues = [a for a in adresses(dessus) if a.feuille is None and not a.fixe]
+        if not any(a.ligne <= rang <= a.ligne_fin for a in lues) and "[#This Row]" not in dessus and not any(
+                a.colonne == cellule.column for a in lues):
+            return ""  # « =Décembre!C7 » ne dit rien de janvier.
         if seule and (any(not a.ligne == a.ligne_fin == rang for a in lues) or not (lues or "[#This Row]" in dessus)):
             return ""
 
@@ -953,6 +985,10 @@ class _Copie:
     def _ecrire_la_formule(self, zone: _Zone, zones: list[_Zone], cellule: Any, propose: str) -> None:
         """Une formule traduite ne s'écrit que si elle lit sa propre ligne (ou celle
         du dessus, pour un cumul), et jamais sa propre case. Dans le doute, rien."""
+        if any(a.feuille is not None and a.feuille.casefold() in self.noms_a_creer for a in adresses(propose)):
+            self.a_finir.append((zone, cellule, propose))
+            cellule.value = None
+            return
         formule = self._traduire(propose, zone, zones)
         lignes = {*zone.lignes_de.values()} - {zone.entete}
         rang = next((r for r, x in zone.lignes_de.items() if x == cellule.row), None)
@@ -1019,18 +1055,19 @@ class _Copie:
         calcul = Calcul(self.classeur)
         for cellule, propose, sienne in self.imitees.values():
             # La nouvelle ligne suit la formule du dessus si elle dit la même chose que le modèle.
-            nombre = lire_un_nombre(propose)
+            nombre, ratee = lire_un_nombre(propose), False
             try:
                 valeur = calcul.valeur(cellule.parent, cellule.row, cellule.column)
             except EnErreur:
-                valeur = ""
+                valeur, ratee = "", True
             if not propose:
                 if valeur == "" and self._calculee(cellule.parent, cellule.value) is None:
                     cellule.value = None  # Elle serait en erreur : la case reste vide, comme le modèle l'a laissée.
                 continue
             if propose.startswith("="):
                 autre = self._calculee(cellule.parent, sienne) if sienne else None
-                if autre is not None and not (isinstance(autre, int | float) and isinstance(valeur, int | float) and abs(autre - valeur) < 0.006) and autre != valeur:
+                if autre is not None and (ratee or autre != valeur) and not (
+                        isinstance(autre, int | float) and isinstance(valeur, int | float) and abs(autre - valeur) < 0.006):
                     cellule.value = sienne
                 continue
             if valeur is not None and not _meme_valeur(valeur, propose, nombre, cellule.number_format):
@@ -1173,6 +1210,9 @@ class _Copie:
                 for lettre, dimension in feuille.column_dimensions.items():
                     if dimension.width:
                         ecriture.largeur(feuille.title, column_index_from_string(lettre), dimension.width)
+                for ligne, rangee in feuille.row_dimensions.items():
+                    if rangee.height:
+                        ecriture.hauteur(feuille.title, ligne, rangee.height)
         for case in self.a_elargir.values():
             if case.parent.column_dimensions[get_column_letter(case.column)].width:
                 ecriture.largeur(case.parent.title, case.column, case.parent.column_dimensions[get_column_letter(case.column)].width)
@@ -1215,6 +1255,10 @@ class _Copie:
             raise NonRetouchable("feuille déjà présente", 1.0)
         origines = [f for f in self.classeur.worksheets if f.title in self.calcule.sheetnames]
         feuille = self.classeur.create_sheet(nom)
+        if len(groupe) == 1 and (soeur := self._soeur(groupe[0], zones)):
+            self._comme_sa_soeur(feuille, groupe[0], soeur, zones)
+            self.bilan.ajoutes.append(f"feuille « {nom} »")
+            return
         modele = next((z for z in zones if z.lignes), None)
         # Sans ligne recopiée par le modèle, l'aspect vient de la première feuille.
         voisine, entete, premiere = (modele.feuille, modele.entete, modele.colonnes[0]) if modele else (origines[0], *_premier_entete(origines[0]))
@@ -1229,6 +1273,7 @@ class _Copie:
             zone.decalage = _decalage(propose)
             neuves.append(zone)
         toutes = [*zones, *neuves]
+        self.zones_neuves += neuves
         for zone in neuves:
             for rang, ligne in zone.lignes_de.items():
                 for b, colonne in zone.colonnes_de.items():
@@ -1250,9 +1295,70 @@ class _Copie:
                 long = max(len(x) if not x.startswith("=") else 8 for r in range(zone.propose.debut, zone.propose.fin) if (x := zone.propose.grille[r][b]) is not None)
                 lettre = get_column_letter(colonne)
                 feuille.column_dimensions[lettre].width = max(feuille.column_dimensions[lettre].width or 0, min(40, long + 3))
+        self._sans_division_par_zero(feuille)
         for zone in neuves:
             calculer_les_totaux(zone, origines, self._calculee, self.bilan)
         self.bilan.ajoutes.append(f"feuille « {nom} »")
+
+    @staticmethod
+    def _soeur(propose: _Propose, zones: list[_Zone]) -> _Zone | None:
+        """« Janvier » après « Octobre, Novembre, Décembre » : la dernière feuille qui a les mêmes colonnes."""
+        def titres(textes: list[str]) -> list[str]:
+            return [cle(sans_marques(x)).casefold() for x in textes if x.strip()]
+
+        return next((z for z in reversed(zones) if z.titree and len(z.colonnes_de) == len(z.propose.grille[0]) and titres(
+            [str(z.feuille.cell(z.entete, c).value or "") for c in z.colonnes]) == titres(propose.grille[propose.debut])), None)
+
+    def _comme_sa_soeur(self, feuille: Any, propose: _Propose, soeur: _Zone, zones: list[_Zone]) -> None:
+        """La nouvelle feuille a le titre, la place, l'aspect et les calculs de sa sœur ; ses valeurs viennent du modèle."""
+        modele, propose.tete = soeur.feuille, propose.debut
+        ecart = soeur.entete - propose.tete
+        zone = _Zone(feuille, propose, soeur.entete, [r + ecart for r in range(propose.debut + 1, propose.fin)],
+                     list(soeur.colonnes_de.values()), {r: r + ecart for r in range(propose.debut, propose.fin)}, dict(soeur.colonnes_de))
+        zone.decalage = _decalage(propose)
+        self.zones_neuves.append(zone)
+        noms = {cle(self._texte(modele, x, zone.colonnes[0])).casefold(): x for x in reversed(range(1, modele.max_row + 1))}
+        derniere = soeur.entete + 1
+        for rang, ligne in enumerate(propose.grille):
+            place = rang + ecart
+            if place < 1:
+                continue
+            nom = cle(sans_marques(ligne[0])).casefold()
+            pareille = place if place <= soeur.entete else noms.get(nom, 0) if nom else 0
+            source = pareille or (derniere if propose.debut < rang < propose.fin else place)
+            if propose.debut < rang < propose.fin and not _RECAPITULATIF_RE.search(nom):
+                derniere = source
+            feuille.row_dimensions[place].height = modele.row_dimensions[source].height
+            for colonne in range(1, modele.max_column + 1):
+                _copier_l_aspect(modele.cell(source, colonne), feuille.cell(place, colonne))
+            for b, colonne in zone.colonnes_de.items():
+                propose_, case, sienne = ligne[b].strip(), feuille.cell(place, colonne), _texte_de_formule(modele.cell(source, colonne).value)
+                if source == place and sienne and (not propose_ or propose_.startswith("=")) and all(a.feuille is None for a in adresses(sienne)):
+                    case.value = sienne  # Le même calcul, à la même place.
+                elif propose_.startswith("="):
+                    case.value = self._traduire(propose_, zone, [*zones, *self.zones_neuves])
+                elif propose_:
+                    case.value = sans_marques(propose_) if rang <= propose.debut else _valeur_a_ecrire(propose_)
+        for plage in modele.merged_cells.ranges:
+            if plage.max_row <= soeur.entete:
+                feuille.merge_cells(str(plage))
+        for lettre, dimension in modele.column_dimensions.items():
+            feuille.column_dimensions[lettre].width = dimension.width
+        self._sans_division_par_zero(feuille)
+
+    def _sans_division_par_zero(self, feuille: Any) -> None:
+        """Une feuille de janvier encore vide : « recettes / séances » s'y lit vide, pas « #DIV/0! »."""
+        from app.services.retouche.calcul import Calcul, EnErreur
+
+        calcul = Calcul(self.classeur)
+        for case in list(feuille._cells.values()):
+            if not (formule := _texte_de_formule(case.value)) or not adresses(formule):
+                continue  # « =1/0 » n'attend aucune valeur : elle est fausse.
+            try:
+                calcul.valeur(feuille, case.row, case.column)
+            except EnErreur as erreur:
+                if str(erreur) == "#DIV/0!":
+                    case.value = f'=IFERROR({case.value[1:]},"")'
 
     def _calculee(self, feuille: Any, formule: str) -> Any:
         """Ce que donnerait cette formule, sans l'écrire."""

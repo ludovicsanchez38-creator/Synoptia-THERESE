@@ -339,3 +339,41 @@ def test_un_passage_deplace_ne_se_recopie_pas(tmp_path):
         lus = [p.text for p in Document(str(tmp_path / "s.docx")).paragraphs]
         assert len(lus) == attendus and lus.count("Assurer la plonge et le nettoyage") == 1 and not bilan.ajoutes
         assert lus.index("Assurer la plonge et le nettoyage") == 1
+
+
+def test_les_cases_vides_de_la_fin_restent_des_cases():
+    (tableau,) = blocs("Code\tDésignation\tTotal\n\nLot 1\t\t\n\nTER\tTerrassement\t1 056 €")
+    assert [len(x) for x in tableau.lignes] == [3, 3, 3] and tableau.lignes[1] == ["Lot 1", "", ""]
+
+
+def test_un_total_recrit_en_lignes_change_d_intitule_et_de_taux(tmp_path):
+    """« TVA 20 % : 1 080,00 € », en texte, pour la ligne « TVA 10 % | 540,00 € » du tableau."""
+    d = Document()
+    d.add_paragraph("Devis établi pour la réfection de la façade, échafaudage compris.")
+    _tableau(d, [("Total HT", "5 400,00 €"), ("TVA 10 %", "540,00 €"), ("Total TTC", "5 940,00 €"), ("Valable jusqu’au", "18/01/2027")])
+    d.save(tmp_path / "devis.docx")
+    texte = ("Devis établi pour la réfection de la façade, échafaudage compris.\n\n**Total HT :** 5 400,00 €  \n**TVA 20 % :** 1 080,00 €  \n"
+             "**Total TTC :** 6 480,00 €  \n**Valable jusqu’au :** 18/01/2027")
+    bilan = retoucher_word(tmp_path / "devis.docx", texte, tmp_path / "s.docx", permis=permis("Mets la TVA à 20 %"))
+    lus = [[c.text for c in r.cells] for r in Document(str(tmp_path / "s.docx")).tables[0].rows]
+    assert lus == [["Total HT", "5 400,00 €"], ["TVA 20 %", "1 080,00 €"], ["Total TTC", "6 480,00 €"], ["Valable jusqu’au", "18/01/2027"]]
+    assert len(bilan.modifies) == 3 and not bilan.ajoutes and not bilan.gardes
+
+
+def test_une_carte_recrite_sur_le_meme_plan_se_retouche(tmp_path):
+    """« Fais-en la carte de printemps » : chaque plat change, la page reste celle du restaurant."""
+    d = Document()
+    d.add_heading("Le Bistrot inventé", 0)
+    d.add_paragraph("Carte d’hiver, du 1er décembre au 28 février")
+    for rubrique, plats in (("Entrées", ("Velouté de potimarron\t9 €", "Terrine maison, pickles\t10 €")),
+                            ("Plats", ("Daube d’agneau, polenta\t22 €", "Risotto aux truffes\t26 €")), ("Desserts", ("Tarte aux noix\t8 €", "Poire au miel\t8 €"))):
+        d.add_heading(rubrique, 1)
+        for plat in plats:
+            d.add_paragraph(plat, style="Quote")
+    d.save(tmp_path / "carte.docx")
+    texte = ("# Le Bistrot inventé\n\nCarte de printemps, du 1er mars au 31 mai\n\n## Entrées\n\nPetits pois et menthe\t9 €\n\nAsperges vertes, œuf mollet\t10 €\n\n"
+             "## Plats\n\nAgneau rôti, primeurs\t22 €\n\nTruite, beurre blanc\t26 €\n\n## Desserts\n\nFraises, crème légère\t8 €\n\nTarte au citron\t8 €")
+    bilan = retoucher_word(tmp_path / "carte.docx", texte, tmp_path / "s.docx", permis=permis("Fais-en la carte de printemps, en gardant les prix et la présentation"))
+    p = Document(str(tmp_path / "s.docx")).paragraphs
+    assert [x.text for x in p if x.style.name == "Quote"] == [x for x in texte.split("\n\n") if "€" in x]
+    assert p[0].style.name == "Title" and len(p) == 11 and len(bilan.modifies) == 7 and not bilan.ajoutes

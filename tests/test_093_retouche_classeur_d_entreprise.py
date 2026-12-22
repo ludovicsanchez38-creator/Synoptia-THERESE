@@ -17,6 +17,7 @@ from app.services.file_parser import extract_text
 from app.services.retouche.calcul import Calcul, EnErreur
 from app.services.retouche.classeur import retoucher_classeur
 from app.services.retouche.commun import permis
+from openpyxl.styles import Font
 
 _LISTE_2010 = (
     '<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">'
@@ -431,3 +432,58 @@ def test_le_titre_d_une_feuille_n_est_pas_le_nom_d_une_feuille_neuve(tmp_path):
     rendu = openpyxl.load_workbook(tmp_path / "s.xlsx")
     assert rendu.sheetnames == ["Octobre", "Novembre"] and rendu["Novembre"]["A6"].value == "Stages" and len(bilan.ajoutes) == 1
     assert _montre(tmp_path / "s.xlsx")["Novembre!C7"] == 5290 and not bilan.ecarts
+
+
+def _trimestre(chemin, mois=("Novembre", "Décembre")):
+    w = openpyxl.Workbook()
+    w.remove(w.active)
+    for m in mois:
+        f = w.create_sheet(m)
+        for x in ([f"Recettes de {m.lower()}"], [], ["Activité", "Séances", "Recettes", "Moyenne"], ["Cours", 42, 4200, "=C4/B4"],
+                  ["Boutique", 16, 640, "=C5/B5"], ["Total", "=SUM(B4:B5)", "=SUM(C4:C5)"]):
+            f.append(x)
+        f["A1"].font = Font(size=16, bold=True)
+        f["C4"].number_format = f["C5"].number_format = f["C6"].number_format = '#,##0" €"'
+        f.column_dimensions["A"].width, f.row_dimensions[1].height = 31, 28
+        f.merge_cells("A1:D1")
+    f = w.create_sheet("Trimestre")
+    for x in (["Quatrième trimestre"], [], ["Mois", "Recettes", "Part"], *([m, f"={m}!C6", f"=B{r}/B{4 + len(mois)}"] for r, m in enumerate(mois, 4)),
+              ["Total", f"=SUM(B4:B{3 + len(mois)})"]):
+        f.append(x)
+    w.save(chemin)
+
+
+@pytest.mark.parametrize("total", ["=SUM(C4:C5)", '=IF(COUNT(C4:C5)=0,"",SUM(C4:C5))'])
+def test_une_feuille_de_plus_nait_comme_ses_soeurs(tmp_path, total):
+    """« Ajoute Janvier, vide, et mets-la dans le récapitulatif » : la ligne de janvier lisait décembre,
+    la feuille n'avait ni titre ni moyennes, et son total vide mettait le récapitulatif en erreur."""
+    _trimestre(tmp_path / "t.xlsx")
+    vide = "| Recettes de {m} | | | |\n| --- | --- | --- | --- |\n| | | | |\n| Activité | Séances | Recettes | Moyenne |\n"
+    pleine = "| Cours | 42 | 4200 | =C4/B4 |\n| Boutique | 16 | 640 | =C5/B5 |\n| Total | =SUM(B4:B5) | =SUM(C4:C5) | |\n\n"
+    texte = ("## Feuille : Novembre\n" + vide.format(m="novembre") + pleine + "## Feuille : Décembre\n" + vide.format(m="décembre") + pleine
+             + "## Feuille : Janvier 2027\n" + vide.format(m="janvier 2027") + f"| Cours | | | |\n| Boutique | | | |\n| Total | =SUM(B4:B5) | {total} | |\n\n"
+             "## Feuille : Trimestre\n| Quatrième trimestre | | |\n| --- | --- | --- |\n| | | |\n| Mois | Recettes | Part |\n| Novembre | =Novembre!C6 | =B4/$B$7 |\n"
+             "| Décembre | =Décembre!C6 | =B5/$B$7 |\n| Janvier 2027 | ='Janvier 2027'!C6 | =IF(B6=\"\",\"\",B6/$B$7) |\n| Total | =SUM(B4:B6) | |")
+    bilan = retoucher_classeur(tmp_path / "t.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Ajoute une feuille Janvier 2027 comme les autres, vide, et mets-la dans le récapitulatif"))
+    w = openpyxl.load_workbook(tmp_path / "s.xlsx")
+    neuve, recap = w["Janvier 2027"], w["Trimestre"]
+    assert neuve["A1"].value == "Recettes de janvier 2027" and neuve["A1"].font.sz == 16 and w["Décembre"]["A1"].value == "Recettes de décembre"
+    assert neuve["C6"].value == "=SUM(C4:C5)" and neuve["C4"].number_format == '#,##0" €"' and "C4/B4" in neuve["D4"].value
+    assert neuve.column_dimensions["A"].width == 31 and neuve.row_dimensions[1].height == 28 and [str(x) for x in neuve.merged_cells.ranges] == ["A1:D1"]
+    assert recap["A6"].value == "Janvier 2027" and recap["B6"].value == "='Janvier 2027'!C6"
+    montre = _montre(tmp_path / "s.xlsx")
+    assert montre["Trimestre!B6"] == 0 and montre["Trimestre!B7"] == 9680 and montre["Trimestre!C6"] == 0 and not bilan.modifies
+
+
+def test_un_tri_change_l_ordre_pas_les_calculs(tmp_path):
+    """« Trie du plus cher au moins cher » : le fichier gardait son ordre."""
+    w = openpyxl.Workbook()
+    f = w.active
+    for x in (["Article", "Quantité", "Prix", "Total"], ["Vis", 10, 2, "=B2*C2"], ["Perceuse", 1, 180, "=B3*C3"], ["Peinture", 4, 35, "=B4*C4"], ["Total", None, None, "=SUM(D2:D4)"]):
+        f.append(x)
+    w.save(tmp_path / "stock.xlsx")
+    texte = "| Article | Quantité | Prix | Total |\n| --- | --- | --- | --- |\n| Perceuse | 1 | 180 | 180 |\n| Peinture | 4 | 35 | 140 |\n| Vis | 10 | 2 | 20 |\n| Total | | | 340 |"
+    bilan = retoucher_classeur(tmp_path / "stock.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Trie du plus cher au moins cher"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert [[c.value for c in r] for r in f["A2:D5"]] == [["Perceuse", 1, 180, "=B2*C2"], ["Peinture", 4, 35, "=B3*C3"], ["Vis", 10, 2, "=B4*C4"], ["Total", None, None, "=SUM(D2:D4)"]]
+    assert _montre(tmp_path / "s.xlsx")[f"{f.title}!D2"] == 180 and len(bilan.modifies) == 1 and not bilan.ajoutes and not bilan.gardes

@@ -258,14 +258,14 @@ def _cases_coupees(lignes: list[str]) -> list[str]:
     rendues: list[str] = []
     rang = 0
     while rang < len(lignes):
-        ligne = lignes[rang].rstrip()
+        ligne = lignes[rang]  # Telle quelle : les tabulations de la fin sont des cases vides.
         rang += 1
         # « [espace]| | Échéance | 17/01 » est une ligne entière du fichier, dont la première case est vide.
-        if ligne.startswith("|") and not ligne.endswith("|"):
+        if ligne.startswith("|") and not ligne.rstrip().endswith("|"):
             fin = next((r for r in range(rang, min(rang + 8, len(lignes))) if not lignes[r].strip() or lignes[r].lstrip().startswith("|")
                         or lignes[r].rstrip().endswith("|")), None)
             if fin is not None and lignes[fin].rstrip().endswith("|") and not lignes[fin].lstrip().startswith("|"):
-                ligne = "<br>".join([ligne, *(x.strip() for x in lignes[rang:fin + 1])])
+                ligne = "<br>".join([ligne.rstrip(), *(x.strip() for x in lignes[rang:fin + 1])])
                 rang = fin + 1
         rendues.append(ligne)
     return rendues

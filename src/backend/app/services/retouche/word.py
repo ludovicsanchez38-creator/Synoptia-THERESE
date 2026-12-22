@@ -271,6 +271,8 @@ def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
     alignees = [cle(a.texte) for a in anciens if a.genre == "paragraphe" and "\t" in a.texte.strip()]
     if not alignees:
         return nouveaux
+    comptes = [len([y for y in a.texte.split("\t") if y.strip()]) for a in anciens if a.genre == "paragraphe" and "\t" in a.texte.strip()]
+    parties = max(comptes, key=comptes.count)
     tableaux = [_ligne_lue(x) for a in anciens if a.genre == "tableau" for x in a.grille]
     rendus: list[Bloc] = []
     for bloc in _rendre_les_tabulations(nouveaux, anciens):
@@ -280,9 +282,11 @@ def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
         lues = [_rang_ecrit(x) for x in bloc.lignes if any(y.strip() for y in x)]
         fidele = [max(ressemblance(a, cle(x)) for a in alignees) for x in lues]
         en_tableau = [max((ressemblance(t, _ligne_lue(x)) for t in tableaux), default=0.0) for x in bloc.lignes if any(y.strip() for y in x)]
-        if 2 * sum(f >= 0.7 and f >= t for f, t in zip(fidele, en_tableau, strict=True)) >= len(lues) > 0:
+        # Un fichier sans aucun tableau, dont les lignes ont autant de parties : une carte, tous les plats changés.
+        meme_forme = not tableaux and lues and sum(len(x.split("\t")) == parties for x in lues) >= 0.8 * len(lues)
+        if meme_forme or 2 * sum(f >= 0.7 and f >= t for f, t in zip(fidele, en_tableau, strict=True)) >= len(lues) > 0:
             # « Article | Titre | Page » : un en-tête que le modèle ajoute au sommaire, et que le fichier n'a pas.
-            de_trop = len(lues) > 2 and fidele[0] < 0.5 and min(fidele[1:3]) >= 0.7
+            de_trop = len(lues) > 2 and not meme_forme and fidele[0] < 0.5 and min(fidele[1:3]) >= 0.7
             rendus += [Bloc("texte", x) for x in lues[de_trop:]]
         else:
             rendus.append(bloc)
@@ -316,9 +320,18 @@ def _tableaux_dits_en_lignes(nouveaux: list[Bloc], anciens: list[_Unite]) -> lis
                 dite = "\n".join(sans_marques(b.texte) for b in suite)
                 debut_dit = re.match(rf"\s*{re.escape(cle(intitule))}\s*:?\s*", cle(suite[0].texte), re.IGNORECASE)
                 lue = cle(dite.split("\n")[0])
+                if debut_dit is None and re.search(r"\s:\s", sans_marques(suite[0].texte)) and trouves and ressemblance(
+                        cle(sans_marques(suite[0].texte).partition(":")[0]), cle(intitule)) >= 0.6:
+                    # « TVA 20 % : 1 080 € », pour la ligne « TVA 10 % | 540 € ».
+                    dits = sans_marques(suite[0].texte).partition(":")
+                    trouves.append([dits[0].strip(), "\n".join([dits[2].strip(), *dite.split("\n")[1:]])])
+                    place += hauteur
+                    continue
                 if debut_dit is None or max((ressemblance(p, lue) for p in paragraphes), default=0.0) >= 0.95:
                     break
-                trouves.append([intitule, "\n".join([lue[debut_dit.end():], *dite.split("\n")[1:]]).strip()])
+                etiquette = r"\s+".join(map(re.escape, cle(intitule).split())).replace("'", "['’]")
+                premiere = re.sub(rf"^\W*{etiquette}\s*:?\s*", "", dite.split("\n")[0], flags=re.IGNORECASE)
+                trouves.append([intitule, "\n".join([premiere, *dite.split("\n")[1:]]).strip()])
                 place += hauteur
             if len(trouves) == len(rangs):
                 rendus[debut:place] = [Bloc("tableau", lignes=trouves)]
@@ -646,6 +659,8 @@ class _Copie:
         if self.permis.traduction and [a.genre == "tableau" for a in anciens] == [b.genre == "tableau" for b in nouveaux]:
             return [(r, r) for r in range(len(anciens))]
         couples = aligner(anciens, nouveaux, lambda x: cle(x.lecture()), _score)
+        if self._meme_plan(anciens, nouveaux, couples):
+            return [(r, r) for r in range(len(anciens))]
         self._reperer_les_deplaces(anciens, nouveaux, couples)
         # Entre deux passages retrouvés, ce qui reste des deux côtés est une réécriture.
         bornes = [(-1, -1), *couples, (len(anciens), len(nouveaux))]
@@ -659,6 +674,21 @@ class _Copie:
                                   0.1 if self.permis.reecriture else 0.8)
                 couples += [(restes[0][a], restes[1][b]) for a, b in genres]
         return sorted([*couples, *((i, j) for j, i in self.deplaces.items())])
+
+    def _meme_plan(self, anciens: list[_Unite], nouveaux: list[Bloc], couples: list[tuple[int, int]]) -> bool:
+        """« Fais-en la carte de printemps » : tous les plats changent, la carte est la même. Autant de
+        passages, de même forme et dans le même ordre : chacun prend la place de l'ancien."""
+        total = sum(len(a.lecture()) for a in anciens)
+        retrouve = sum(len(anciens[i].lecture()) for i, _ in couples)
+        if len(anciens) != len(nouveaux) or len(anciens) < 5 or not 0.15 * total <= retrouve < 0.7 * total:
+            return False
+
+        def forme(texte: str, tableau: bool) -> tuple[bool, int, bool]:
+            return tableau, texte.count("\t"), len(texte) > 120
+
+        memes = sum(forme(a.texte, a.genre == "tableau") == forme(b.texte, b.genre == "tableau") for a, b in zip(anciens, nouveaux, strict=True))
+        return memes >= 0.9 * len(anciens) and all(
+            (a.genre == "tableau") == (b.genre == "tableau") for a, b in zip(anciens, nouveaux, strict=True))
 
     def _reperer_les_deplaces(self, anciens: list[_Unite], nouveaux: list[Bloc], couples: list[tuple[int, int]]) -> None:
         """Le même paragraphe, mot pour mot, à une autre place : il se déplace, il ne se recopie pas."""
@@ -963,7 +993,7 @@ def _comme_a_l_origine(ancien: str, nouveau: str) -> str:
 
 def _d_un_trait(texte: str) -> str:
     """Deux lignes d'une case, que le modèle réunit d'un tiret ou d'une barre, disent la même chose."""
-    lu: str = cle(re.sub(r"\s*\n\s*|\s+[—–/-]\s+", " ", texte))
+    lu: str = cle(re.sub(r"\s*\n\s*|\s+[—–/-]\s+|\s*;\s+", " ", texte))
     return lu
 
 
