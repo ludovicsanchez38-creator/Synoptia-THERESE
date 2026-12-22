@@ -5114,6 +5114,12 @@ async def _do_stream_response(
             arguments, demande=detection_source,
             premiere_demande=context.premier_tour_conversation and not tool_outcomes,
         )
+        from app.services.retouche import CLE_RETOUCHE, poser_la_retouche
+
+        await poser_la_retouche(arguments, session, conversation_id, detection_source)
+        if CLE_RETOUCHE in arguments:
+            for cle_d_apercu in ("_apercu_ecran", "_apercu_classeur"):
+                arguments.pop(cle_d_apercu, None)
         confirmation_id = register_pending("generate_document", arguments, conversation_id)
         confirmation_tableur = StreamChunk(
             type="confirmation_required", conversation_id=conversation_id, tool_name="generate_document",

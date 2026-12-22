@@ -339,7 +339,8 @@ def test_la_lecture_des_nombres_et_des_mots():
 
 @pytest.mark.parametrize("phrase,retrait,traduction", [
     ("Enlève l'article 4", True, False), ("raccourcis-le", True, False), ("mets la caution à 300 €", False, False),
-    ("la même en anglais", False, True), ("Ajoute un article", False, False)])
+    ("la même en anglais", False, True), ("Ajoute un article", False, False), ("Remplace 200 par 300", False, False),
+    ("Mets les prix sans la TVA", False, False), ("Passe la coupe homme à 25 €", False, False), ("Coupe le dernier paragraphe", True, False)])
 def test_ce_que_la_phrase_permet(phrase, retrait, traduction):
     assert (permis(phrase).retrait, permis(phrase).traduction) == (retrait, traduction)
 

@@ -24,7 +24,7 @@ TACHES_EN_ATTENTE = "_taches_en_attente"
 
 
 def _cle(nom: Any) -> str:
-    return " ".join(str(nom or "").casefold().split())
+    return " ".join(str(nom or "").replace("’", "'").casefold().split())
 
 
 async def projet_de_la_tache(
@@ -38,7 +38,7 @@ async def projet_de_la_tache(
         return None
     du_fil = (await session.execute(select(Project.name).where(
         Project.scope == "conversation", Project.scope_id == conversation_id))).scalars().all()
-    cites = [nom for nom in du_fil if _cle(nom) and _cle(nom) in _cle(demande.replace("’", "'"))]
+    cites = [nom for nom in du_fil if _cle(nom) and _cle(nom) in _cle(demande)]
     return cites[0] if len(cites) == 1 else None
 
 
