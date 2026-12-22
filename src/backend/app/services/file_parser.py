@@ -34,7 +34,7 @@ _FORMAT_XLSX_POURCENTAGE = re.compile(r"0(?:\.(0+))?\s*%")
 _SYMBOLE_MONETAIRE_XLSX = r"[$€£¥₹₽₩]"
 _DEVISE_XLSX = (
     rf'(?:\[\$(?:{_SYMBOLE_MONETAIRE_XLSX}|[A-Z]{{3}})(?:-[A-Za-z0-9-]+)?\]'
-    rf'|"{_SYMBOLE_MONETAIRE_XLSX}"|\\?{_SYMBOLE_MONETAIRE_XLSX})'
+    rf'|"[ \u00a0\u202f]*{_SYMBOLE_MONETAIRE_XLSX}[ \u00a0\u202f]*"|\\?{_SYMBOLE_MONETAIRE_XLSX})'
 )
 _ESPACE_FORMAT_XLSX = r"(?:\\?[ \u00a0\u202f])*"
 _FORMAT_XLSX_MONETAIRE = re.compile(
@@ -387,7 +387,7 @@ def _extract_docx(file_path: Path | BinaryIO, *, inclure_entetes_et_pieds: bool 
                             continue
                         cellules.extend([""] * colonnes_vides)
                         contenu = extraire_blocs(tc, _Cell(tc, tableau), lire_notes=lire_notes)
-                        if tc.find(qn("w:tbl")) is None:
+                        if next(tc.iter(qn("w:tbl")), None) is None:
                             # Deux lignes dans une case : sans marque, la ligne du tableau se coupe en deux.
                             contenu = re.sub(r"\s*\n\s*", "<br>", contenu.strip())
                         cellules.append(contenu)
@@ -501,7 +501,7 @@ def _montant_xlsx(valeur: int | float, format_cellule: str) -> str | None:
         return None
 
     jeton = prefixe or suffixe
-    devise = jeton.removeprefix("[$").partition("-")[0].strip(']"\\')
+    devise = jeton.removeprefix("[$").partition("-")[0].strip(']"\\ \u00a0\u202f')
     decimales = len(format_montant["decimales"] or "")
     groupement = "," if format_montant["groupement"] else ""
     with localcontext(rounding=ROUND_HALF_UP):

@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
+from app.services.skills.markdown_table import sans_balises_de_retour
+
 #: Sous cette part du texte d'origine retrouvée, ce n'est plus une retouche.
 PART_RETROUVEE = 0.5
 #: Deux passages de cette ressemblance sont le même, modifié.
@@ -235,7 +237,7 @@ def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int
 def blocs(contenu: str) -> list[Bloc]:
     """Une ligne du texte, un bloc ; un tableau Markdown, un seul bloc."""
     lus: list[Bloc] = []
-    lignes = contenu.replace("\r\n", "\n").split("\n")
+    lignes = sans_balises_de_retour(contenu.replace("\r\n", "\n")).split("\n")
     rang = 0
     while rang < len(lignes):
         ligne = lignes[rang].rstrip().removesuffix("\\")

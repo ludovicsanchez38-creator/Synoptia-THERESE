@@ -16,6 +16,7 @@ from app.services.skills.base import (
     SkillParams,
     SkillResult,
 )
+from app.services.skills.markdown_table import sans_balises_de_retour
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +134,8 @@ class SkillsRegistry:
                 error=f"Skill '{skill_id}' not found",
             )
 
+        if skill_id in ("docx-pro", "xlsx-pro", "pptx-pro", "pdf-pro") and "import " not in llm_content:
+            llm_content = sans_balises_de_retour(llm_content)
         try:
             # Préparer les paramètres
             # Priorité : titre explicite > titre dans le contenu LLM > titre du prompt

@@ -89,7 +89,7 @@ def _format_lisible(cellule: Any, valeur: Any, entete: str, libelle: str) -> str
             and "€" not in entete + libelle and _TAUX_RE.search(libelle or entete)):
         return "0.0%"
     if valeur is None and _est_formule(cellule.value) and re.search(r"€|\bEUR\b", libelle or entete):
-        return '#,##0.00 "€"'
+        return '#,##0.00" €"'
     if valeur is None and _est_formule(cellule.value) and re.search(r"/|AVERAGE\(", cellule.value):
         return "#,##0.00"  # un quotient que le moteur ne sait pas calculer d'avance
     if not isinstance(valeur, (int, float)) or isinstance(valeur, bool):
@@ -132,7 +132,7 @@ def _largeurs(ws: Any, lignes: Iterable[int], entetes: Iterable[int], affiches: 
     for ligne in lignes:
         for (rang, colonne), texte in affiches.items():
             if rang == ligne:
-                largeurs[colonne] = max(largeurs[colonne], min(len(texte) + 2.5, 46))
+                largeurs[colonne] = max(largeurs[colonne], min(max(map(len, texte.split("\n"))) + 2.5, 46))
     for ligne in entetes:
         for cellule in ws[ligne]:
             texte = str(cellule.value or "")
@@ -237,7 +237,7 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
                 alignement = cellule.alignment.horizontal
                 if _est_formule(cellule.value) and isinstance(valeur, str) and re.search(r"[^\W\d_]{2}", valeur):
                     alignement = "left"  # la réponse d'une formule en mots, « Stock OK »
-                longue = isinstance(valeur, str) and len(valeur) > 44
+                longue = isinstance(valeur, str) and (len(valeur) > 44 or "\n" in valeur)
                 # Un texte après une colonne de chiffres ne se colle pas à eux.
                 retrait = 1 if alignement == "left" and cellule.column > 1 else 0
                 cellule.alignment = Alignment(horizontal=alignement, vertical="center", wrap_text=longue or None, indent=retrait)
@@ -246,8 +246,8 @@ def habiller(wb: Any, poses: list[Any], palette: Palette) -> None:
         for colonne, largeur_colonne in largeurs.items():
             ws.column_dimensions[get_column_letter(colonne)].width = round(largeur_colonne, 1)
         for ligne in donnees:
-            plis = max((math.ceil(len(texte) * 1.05 / largeurs[colonne]) for (rang_lu, colonne), texte in affiches.items()
-                        if rang_lu == ligne), default=1)
+            plis = max((sum(max(1, math.ceil(len(x) * 1.05 / largeurs[colonne])) for x in texte.split("\n"))
+                        for (rang_lu, colonne), texte in affiches.items() if rang_lu == ligne), default=1)
             # Un planning vide se remplit aussi au stylo : des lignes hautes.
             vides = sum(ws.cell(row=ligne, column=c).value in (None, "") for c in entete_de[ligne])
             # Une ligne qui ne fait que totaliser n'attend rien de la personne.

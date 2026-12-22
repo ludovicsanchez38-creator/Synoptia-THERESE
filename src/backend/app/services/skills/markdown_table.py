@@ -2,10 +2,27 @@
 
 import re
 
+_RETOUR_RE = re.compile(r"\s*<br\s*/?>\s*", re.IGNORECASE)
+
 
 def cellules_markdown(ligne: str) -> list[str]:
-    """Garde les cellules vides et les barres échappées, avec ou sans bordures."""
+    """Garde les cellules vides et les barres échappées, avec ou sans bordures.
+
+    « <br> » est la seule façon d'écrire deux lignes dans une case en Markdown :
+    il devient un retour à la ligne, jamais un texte à imprimer."""
     ligne = ligne.strip().removeprefix("|")
     if ligne.endswith("|") and not ligne.endswith(r"\|"):
         ligne = ligne[:-1]
-    return [cellule.strip().replace(r"\|", "|") for cellule in re.split(r"(?<!\\)\|", ligne)]
+    return [_RETOUR_RE.sub("\n", cellule.strip()).strip().replace(r"\|", "|") for cellule in re.split(r"(?<!\\)\|", ligne)]
+
+
+_PUCE_OU_TITRE_RE = re.compile(r"\s*(?:[-*+•]|\d+[.)]|#{1,6})\s")
+
+
+def sans_balises_de_retour(contenu: str) -> str:
+    """Hors d'un tableau, « <br> » passe à la ligne ; dans une puce ou un titre, il se lit comme une espace."""
+    if not _RETOUR_RE.search(contenu):
+        return contenu
+    return "\n".join(
+        ligne if "|" in ligne else _RETOUR_RE.sub(" " if _PUCE_OU_TITRE_RE.match(ligne) else "\n", ligne)
+        for ligne in contenu.split("\n"))
