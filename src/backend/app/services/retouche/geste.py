@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,13 @@ TAILLE_MAXIMALE = 25 * 1024 * 1024
 _PART_COMMUNE = 0.3
 #: Un aspect demandé pour tout le document : le gabarit le porte, pas la copie.
 _ASPECT_DU_DOCUMENT = ("fond", "accents", "titres", "theme", "police", "grand", "centre")
+
+#: « Remets-le en forme », « plus joli » : la personne veut une autre présentation, pas la sienne.
+_AUTRE_PRESENTATION_RE = re.compile(
+    r"\bre?mets?[-\s\w]{0,20}\b(?:en forme|au propre)\b|\bmettre\b[^.;\n]{0,30}\b(?:en forme|au propre)\b|\b(?:améliore|refais|revois|change|soigne)\w*\b"
+    r"[^.;\n]{0,25}\b(?:mise en (?:page|forme)|présentation|look|design|style)\b|\bplus\s+(?:joli|beau|belle|présentable|pro(?:fessionnel)?)\w*\b"
+    r"|\brelook\w*", re.IGNORECASE)
+_GARDER_RE = re.compile(r"\b(?:gard|conserv|même\s|sans\s+(?:toucher|changer|modifier))", re.IGNORECASE)
 
 REFAIT = (
     "« {nom} » est refait avec la mise en page de THÉRÈSE : ses couleurs, ses polices, son en-tête et son pied de page "
@@ -118,6 +126,8 @@ async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversatio
     fmt = str(arguments.get("format") or "").strip().lower()
     contenu = str(arguments.get("content") or "")
     if fmt not in FORMATS or not conversation_id or not contenu.strip() or not isinstance(session, AsyncSession):
+        return ""
+    if _AUTRE_PRESENTATION_RE.search(message) and not _GARDER_RE.search(message):
         return ""
     style = arguments.get("_style_demande") or {}
     aspect = any(style.get(cle) for cle in _ASPECT_DU_DOCUMENT)

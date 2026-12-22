@@ -382,6 +382,17 @@ async def test_un_autre_aspect_passe_par_le_gabarit_et_le_dit(db_session, contra
     assert "« contrat.docx » est refait" in arguments["_aspect_inchange"]
 
 
+@pytest.mark.parametrize("message,reprise", [
+    ("Remets-moi ce contrat en forme", False), ("Fais-le plus joli", False), ("Améliore la mise en page", False),
+    ("Mets la caution à 300 € en gardant ma mise en page", True), ("Refais-le avec la même présentation, caution à 300 €", True)])
+async def test_une_autre_presentation_passe_par_le_gabarit(db_session, contrat, message, reprise):
+    """Un document mal présenté se remet en forme : rendre sa copie serait ne rien faire."""
+    await _fil(db_session, ("user", {"attachments": [{"path": str(contrat), "name": "contrat.docx"}]}))
+    arguments = {"format": "docx", "content": TEXTE.replace("200 €", "300 €")}
+    await poser_la_retouche(arguments, db_session, "fil-retouche", message)
+    assert (CLE_RETOUCHE in arguments) is reprise
+
+
 async def test_un_courrier_neuf_apres_un_contrat_joint_ne_dit_rien(db_session, contrat):
     await _fil(db_session, ("user", {"attachments": [{"path": str(contrat), "name": "contrat.docx"}]}))
     arguments = {"format": "docx", "content": "Madame,\n\nVoici le contrat signé.\n\nCordialement"}
