@@ -35,6 +35,7 @@ from app.services.retouche.recoloriage import (
     reserves,
 )
 from app.services.retouche.recoloriage import ecrire as ecrire_les_couleurs
+from app.services.style_document import style_dans
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -64,7 +65,7 @@ _PART_COMMUNE = 0.3
 _ASPECT_DU_DOCUMENT = ("fond", "accents", "titres", "theme", "police", "grand", "centre")
 
 #: « Mets-les en rouge », « surligne ceux qui sont en retard » : des lignes, pas tout le document.
-_DES_LIGNES_RE = re.compile(r"-les\b|\b(?:ceux|celles|lignes?|surlign\w*)\b", re.IGNORECASE)
+_DES_LIGNES_RE = re.compile(r"-les\b|\bles\s+(?:tous\s+|toutes\s+)?en\s|\b(?:ceux|celles|lignes?|surlign\w*)\b", re.IGNORECASE)
 
 #: « Remets-le en forme », « plus joli » : la personne veut une autre présentation, pas la sienne.
 _AUTRE_PRESENTATION_RE = re.compile(
@@ -85,6 +86,8 @@ class _Source:
     nom: str
     #: Un fichier du gabarit : sa nouvelle version se refait au gabarit.
     du_gabarit: bool = False
+    #: Rendu par THÉRÈSE dans ce fil, et non joint par la personne.
+    produit: bool = False
 
 
 def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, message: str = "",
@@ -139,7 +142,7 @@ async def _fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str
             chemin = Path(get_skills_registry().output_dir) / Path(nom).name
             if nom and chemin.suffix.lower() in _SUFFIXES[fmt] and str(chemin) not in vus and chemin.is_file():
                 vus.add(str(chemin))
-                sources.append(_Source(chemin, str(fichier.get("retouche_de") or nom), not fichier.get("retouche_de")))
+                sources.append(_Source(chemin, str(fichier.get("retouche_de") or nom), not fichier.get("retouche_de"), True))
         for piece in donnees.get("attachments") or []:
             brute = str((piece or {}).get("path") or "") if isinstance(piece, dict) else ""
             if not brute.lower().endswith(_SUFFIXES[fmt]) or brute in vus:
@@ -154,6 +157,25 @@ async def _fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str
     return sources[:6]
 
 
+async def _couleur_en_attente(session: AsyncSession, conversation_id: str, message: str, fichiers: list[str]) -> DemandeDeCouleur | None:
+    """« Tu peux me le mettre en vert ? », « Quelle partie ? », « Tout le classeur » : la couleur est deux messages plus haut.
+    Un document rendu depuis l'a déjà reçue : elle ne se demande plus."""
+    lignes = (await session.execute(
+        select(Message.role, Message.content, Message.extra_data).where(Message.conversation_id == conversation_id)
+        .order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(6)
+    )).all()
+    for role, texte, extra in lignes:
+        if role != "user" and '"skill_files"' in (extra or ""):
+            return None
+        if role == "user" and (dite := demande_de_couleur(texte or "", None, fichiers)) is not None and dite.seule:
+            if len(message.split()) > 8:
+                return None  # Une vraie phrase est une autre demande.
+            partie = re.sub(r"^\s*(?:uniquement|seulement|juste|que)\s+", "", message, flags=re.IGNORECASE).strip(" .!")
+            return demande_de_couleur(f"Mets {partie} en {dite.dites}", None, fichiers) or (
+                dite if re.match(r"\s*(?:oui|ok|d'accord|vas-y|c'est ça|voilà|exact)", message, re.IGNORECASE) else None)
+    return None
+
+
 def _meme_document(source: Path, contenu: str) -> bool:
     """Le texte proposé reprend l'essentiel de ce fichier, même quand la retouche n'y arrive pas."""
     from app.services.file_parser import extract_text
@@ -163,6 +185,12 @@ def _meme_document(source: Path, contenu: str) -> bool:
     return len(mots) >= 5 and len(communs) >= 0.5 * len(mots)
 
 
+async def _deja_retouche(session: AsyncSession, conversation_id: str, fmt: str) -> bool:
+    """Le dernier fichier du fil est une copie retouchée : l'aspect demandé avant elle, elle le porte déjà."""
+    fichiers = await _fichiers_du_fil(session, conversation_id, fmt)
+    return bool(fichiers) and not fichiers[0].du_gabarit and fichiers[0].produit
+
+
 def _essayer(fmt: str, source: _Source, contenu: str, titre: str | None, message: str, passages: list[dict[str, Any]]) -> Bilan:
     with TemporaryDirectory(prefix="therese-retouche-") as dossier:
         return retoucher(fmt, source.chemin, contenu, Path(dossier) / f"essai{source.chemin.suffix.lower()}", titre=titre, message=message, passages=passages)
@@ -170,8 +198,6 @@ def _essayer(fmt: str, source: _Source, contenu: str, titre: str | None, message
 
 def _lignes_designees(arguments: dict[str, Any], message: str, contenu: str) -> list[dict[str, Any]]:
     """« Mets-les en rouge » : la personne dit la couleur, le modèle nomme les lignes. Le reste du fichier ne change pas."""
-    from app.services.style_document import style_dans
-
     couleur = next(iter((arguments.get("_style_demande") or {}).get("accents") or []), None)
     dit, siens = str(arguments.get("style") or ""), style_dans(message) or {}
     if not couleur or any(siens.get(x) for x in _ASPECT_DU_DOCUMENT if x != "accents") or not _DES_LIGNES_RE.search(message):
@@ -212,6 +238,10 @@ async def _poser_les_couleurs(
         rendu, bilan = await asyncio.to_thread(essayer)
     except NonRetouchable as motif:
         logger.info("Couleurs inchangées pour ce fichier : %s", motif)
+        if texte:
+            # « … et ajoute un café » : ce qui se peut se fait, les couleurs seules sont refusées.
+            arguments[CLE_REFUS] = f"Les couleurs de « {source.nom} » n'ont pas changé : {motif}."
+            return None
         arguments[CLE_REFUS] = refus(source.nom, demande, str(motif))
         return ""
     except Exception as exc:  # noqa: BLE001 - un fichier illisible ne se refait pas à la place de la personne
@@ -222,7 +252,7 @@ async def _poser_les_couleurs(
                                "passages": [], CLE_COULEURS: a_poser(demande, texte=texte)}
     arguments[CLE_ECRAN] = pour_l_ecran(source.nom, demande, rendu, bilan, fmt)
     arguments.pop(ASPECT_INCHANGE, None)
-    return (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {en_clair(demande, rendu, bilan)}. "
+    return (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {en_clair(demande, rendu, bilan, fmt)}. "
             f"Texte, chiffres{', formules, graphiques' if fmt == 'xlsx' else ''} et mise en page sont gardés, l'original n'est pas touché. {' '.join(reserves(rendu, fmt))} N'annonce que cela.")
 
 
@@ -241,14 +271,21 @@ async def poser_la_retouche(
     contenu = str(arguments.get("content") or "")
     if fmt not in FORMATS or not conversation_id or not contenu.strip() or not isinstance(session, AsyncSession):
         return ""
-    demande = demande_de_couleur(message, arguments.get("_style_demande"))
+    siens = [s for s in await _fichiers_du_fil(session, conversation_id, fmt) if not s.du_gabarit]
+    noms = [s.nom for s in siens]
+    demande = demande_de_couleur(message, arguments.get("_style_demande"), noms) or (
+        await _couleur_en_attente(session, conversation_id, message, noms) if siens else None)
     if demande is not None and (note := await _poser_les_couleurs(arguments, session, conversation_id, message, fmt, contenu, demande)) is not None:
         return note
+    couleurs_refusees = arguments.pop(CLE_REFUS, None)
     if _AUTRE_PRESENTATION_RE.search(message) and not _GARDER_RE.search(message):
         return ""
     style = arguments.get("_style_demande") or {}
     aspect = any(style.get(cle) for cle in _ASPECT_DU_DOCUMENT)
     passages = [m for m in style.get("mots") or [] if isinstance(m, dict)]
+    if couleurs_refusees or not any((style_dans(message) or {}).get(cle) for cle in _ASPECT_DU_DOCUMENT) and await _deja_retouche(session, conversation_id, fmt):
+        # « Mets tout en vert », puis « enlève la diapo du graphique » : la copie est déjà verte, il ne reste que la diapositive.
+        aspect = False
     if designees := _lignes_designees(arguments, message, contenu):
         passages, aspect = [*passages, *designees], False
     titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
@@ -280,7 +317,7 @@ async def poser_la_retouche(
             arguments[CLE_A_REVOIR] = revoir
         arguments[CLE_RETOUCHE] = {
             "chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu, "passages": passages,
-            **({"avis": avis_annonce} if avis_annonce else {}),
+            **({"avis": " ".join(x for x in (couleurs_refusees, avis_annonce) if x)} if couleurs_refusees or avis_annonce else {}),
         }
         if bilan.aspects:
             arguments.pop(ASPECT_INCHANGE, None)
@@ -290,7 +327,7 @@ async def poser_la_retouche(
             "aspects": [x[:200] for x in bilan.aspects[:8]],
         }
         # Ce qui contredit la réponse se lit sur la carte, pas seulement sous le fichier une fois créé.
-        if a_lire := [x for x in (avis_annonce, bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
+        if a_lire := [x for x in (couleurs_refusees, avis_annonce, bilan.ecarts_en_clair() if bilan.ecarts else "", bilan.perdus_en_clair() if bilan.perdus else "") if x]:
             arguments[CLE_ECRAN]["avis"] = a_lire
         if not bilan.change():
             return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. "
@@ -307,6 +344,8 @@ async def poser_la_retouche(
             note += f" À dire à l'utilisateur : {bilan.perdus_en_clair()}"
         if bilan.calcules:
             note += " Résultats calculés par le fichier, les seuls à citer : " + " ; ".join(f"{nom}, {lu}" for nom, _, lu in bilan.calcules[:4]) + "."
+        if couleurs_refusees:
+            note += f" À dire à l'utilisateur : {couleurs_refusees}"
         if avis_annonce:
             note += f" À dire à l'utilisateur : {avis_annonce}"
         return note

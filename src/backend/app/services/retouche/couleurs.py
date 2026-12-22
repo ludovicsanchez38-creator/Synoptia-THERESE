@@ -24,6 +24,7 @@ from zipfile import BadZipFile, ZipFile
 from app.services.retouche.commun import NonRetouchable
 from app.services.style_document import (
     COULEURS,
+    _ecart,
     _hexa,
     _rvb,
     contraste,
@@ -33,6 +34,8 @@ from app.services.style_document import (
 
 #: En dessous, une couleur se lit grise : elle reste comme elle est.
 _GRIS = 0.12
+#: En dessous, personne ne voit que la couleur a changé.
+_IMPERCEPTIBLE = 0.02
 #: Les trois styles « Satisfaisant », « Insatisfaisant », « Neutre » d'Excel disent un état.
 _ETATS_D_EXCEL = frozenset({"FFC7CE", "9C0006", "C6EFCE", "006100", "FFEB9C", "9C6500", "9C5700"})
 
@@ -71,6 +74,8 @@ class Recoloration:
     images: bool = False
     #: Un document sans couleur : le nombre de titres colorés.
     titres: int = 0
+    #: Ce qui était demandé et que le moteur ne sait pas faire : « sauf les titres ».
+    avis: list[str] = field(default_factory=list)
 
 
 # --- Lire et transformer une couleur ---------------------------------------------------------
@@ -97,6 +102,15 @@ def _meme_nom(couleur: str, nommee: str) -> bool:
     return abs(_ecart_de_teinte(_tsl(couleur)[0], teinte)) <= (18 if teinte < 70 or teinte > 330 else 35)
 
 
+def _porte_le_nom(couleur: str, nom: str) -> bool:
+    """« Les cases jaunes » : la couleur que l'œil appelle ainsi. Un brun a la teinte d'un jaune, personne ne le dit jaune."""
+    if nom == "jaune":
+        return 38 <= _tsl(couleur)[0] <= 70 and luminance(couleur) >= 0.35 and _force(couleur) >= 0.12
+    if nom == "orange":
+        return 14 <= _tsl(couleur)[0] <= 42 and luminance(couleur) >= 0.2 and _force(couleur) >= 0.25
+    return _meme_nom(couleur, COULEURS[nom])
+
+
 def _force(couleur: str) -> float:
     """L'écart des composantes : 0 pour un gris, 1 pour un rouge pur. Un bleu très pâle en a peu."""
     composantes = _rvb(couleur)
@@ -121,7 +135,15 @@ def _meme_clarte(teinte: float, saturation: float, force: float, vise: float) ->
     return a_la_clarte((bas + haut) / 2)
 
 
-def _remplacante(cibles: Sequence[str], dominante: str) -> Callable[[str], str]:
+def _accent(emploi: Counter[str], dominante: str) -> str | None:
+    """« En bleu marine et doré » sur un document tout en bruns : son filet clair et vif prend la seconde couleur."""
+    if any(abs(_ecart_de_teinte(_tsl(c)[0], _tsl(dominante)[0])) > 40 for c in emploi):
+        return None
+    francs = [c for c in emploi if c != dominante and _force(c) >= 0.35 and contraste(c, dominante) >= 1.8]
+    return max(francs, key=_force) if francs else None
+
+
+def _remplacante(cibles: Sequence[str], dominante: str, accent: str | None = None) -> Callable[[str], str]:
     """La fonction qui donne à chaque couleur vive sa remplaçante."""
     principale = cibles[0]
     vives = [c for c in cibles if _vive(c)]
@@ -138,7 +160,7 @@ def _remplacante(cibles: Sequence[str], dominante: str) -> Callable[[str], str]:
             return principale
         teinte, saturation, _ = _tsl(couleur)
         ecart = _ecart_de_teinte(teinte, teinte_dominante)
-        cible = seconde if seconde and abs(ecart) > 40 else principale
+        cible = seconde if seconde and (abs(ecart) > 40 or couleur == accent) else principale
         if not vives:
             return _meme_clarte(0, 0, 0, luminance(couleur))
         teinte_cible, saturation_cible, _ = _tsl(cible)
@@ -160,6 +182,45 @@ def _famille_d_etat(couleur: str) -> str | None:
     return "rouge" if teinte >= 345 or teinte < 16 else "orange" if teinte < 56 else "vert" if 75 <= teinte < 165 else None
 
 
+#: Un fond pris dans la palette du ruban : « Or, Accent 4, plus clair 60 % ».
+_FOND_DU_THEME_RE = re.compile(r'<fgColor\b(?=[^>]*?\btheme="([4-9])")(?:(?=[^>]*?\btint="(-?[\d.Ee-]+)"))?[^>]*?/>')
+
+
+def _nuance_du_theme(trouve: re.Match[str], accents: Sequence[str]) -> str:
+    """La couleur que montre Excel pour cet accent et cette nuance."""
+    rang, nuance = int(trouve[1]) - 4, float(trouve[2] or 0)
+    if rang >= len(accents):
+        return ""
+    teinte, clarte, saturation = colorsys.rgb_to_hls(*_rvb(accents[rang]))
+    clarte = clarte * (1 + nuance) if nuance < 0 else clarte + (1 - clarte) * nuance
+    return str(_hexa(*colorsys.hls_to_rgb(teinte, clarte, saturation)))
+
+
+def _couleurs_des_etats(parties: dict[str, str], accents: Sequence[str]) -> set[str]:
+    """Classeur : les fonds pâles d'une colonne « État », vert ici, orange ou rouge là, et nulle part ailleurs dans la feuille.
+    « Rupture » en vert parce que tout le classeur devait l'être tromperait plus qu'un fond resté orange."""
+    styles = parties.get("xl/styles.xml", "")
+    fonds = [m[1][-6:].upper() if (m := re.search(r'<fgColor\b[^>]*?\brgb="([0-9A-Fa-f]{8})"', f))
+             else _nuance_du_theme(t, accents) if (t := _FOND_DU_THEME_RE.search(f)) else ""
+             for f in re.findall(r"<fill\b[^>]*/>|<fill\b.*?</fill>", styles, re.DOTALL)]
+    formats = re.search(r"<cellXfs\b.*?</cellXfs>", styles, re.DOTALL)
+    du_style = [fonds[int(m)] if int(m) < len(fonds) else "" for m in re.findall(r'<xf\b[^>]*?\bfillId="(\d+)"', formats[0])] if formats else []
+    etats: set[str] = set()
+    for nom, texte in parties.items():
+        if not nom.startswith("xl/worksheets/sheet"):
+            continue
+        colonnes: dict[str, set[str]] = {}
+        for colonne, rang in re.findall(r'<c r="([A-Z]+)\d+"[^>]*?\bs="(\d+)"', texte):
+            if (style := int(rang)) < len(du_style) and du_style[style]:
+                colonnes.setdefault(colonne, set()).add(du_style[style])
+        portees = Counter(c for vues in colonnes.values() for c in vues)
+        for vues in colonnes.values():
+            propres = {c for c in vues if portees[c] == 1 and _vive(c) and _famille_d_etat(c)}
+            if len({_famille_d_etat(c) for c in propres}) > 1:
+                etats |= propres
+    return etats
+
+
 # --- Les parties du fichier --------------------------------------------------------------------
 
 
@@ -177,8 +238,32 @@ def _motifs(fmt: str, nom: str) -> tuple[re.Pattern[str], ...]:
     return ()
 
 
+def _blocs_de_tableau(fmt: str, texte: str) -> list[tuple[int, int]]:
+    """« Mets les tableaux en vert » : le début et la fin de chaque tableau, ceux qu'il contient compris."""
+    ouvre, ferme = ("<w:tbl>", "</w:tbl>") if fmt == "docx" else ("<a:tbl>", "</a:tbl>")
+    rendus, profondeur, debut = [], 0, 0
+    for m in re.finditer(f"{ouvre}|{ferme}", texte):
+        if m[0] == ouvre:
+            debut, profondeur = (m.start() if profondeur == 0 else debut), profondeur + 1
+        elif profondeur:
+            profondeur -= 1
+            if not profondeur:
+                rendus.append((debut, m.end()))
+    return rendus
+
+
 def _hors_regles(texte: str) -> str:
     return _REGLES_RE.sub("", texte)
+
+
+#: Une forme dessinée porte le style par défaut du logiciel, bleu, sous le fond choisi par la personne : ce bleu ne se voit pas.
+_FORME_RE = re.compile(r"<(?P<p>p|xdr|wps):(?P<e>sp|wsp|cxnSp)\b.*?</(?P=p):(?P=e)>", re.DOTALL)
+_STYLE_DE_FORME_RE = re.compile(r"<(?:p|xdr|wps):style>.*?</(?:p|xdr|wps):style>", re.DOTALL)
+_FOND_CHOISI_RE = re.compile(r"<(?:p|xdr|wps):spPr\b(?:(?!</(?:p|xdr|wps):spPr>|<a:ln\b).)*<a:(?:solidFill|noFill|gradFill|blipFill|pattFill)\b", re.DOTALL)
+
+
+def _ce_qui_se_voit(texte: str) -> str:
+    return _FORME_RE.sub(lambda m: _STYLE_DE_FORME_RE.sub("", m[0]) if _FOND_CHOISI_RE.search(m[0]) else m[0], _hors_regles(texte))
 
 
 def _palette_indexee(styles: str) -> dict[int, str]:
@@ -214,7 +299,7 @@ def _emploi(fmt: str, parties: dict[str, str], themes: dict[str, list[str]], ind
     for nom, texte in parties.items():
         if nom in themes or "/glossary/" in nom or nom == "word/stylesWithEffects.xml":
             continue
-        vu = _styles_employes(parties) if nom == "word/styles.xml" else _hors_regles(texte)
+        vu = _styles_employes(parties) if nom == "word/styles.xml" else _ce_qui_se_voit(texte)
         # Dans un Word, ce qui est écrit sur le texte passe devant ce que son style prévoyait.
         poids = 4 if fmt == "docx" and nom != "word/styles.xml" else 1
         for motif in _motifs(fmt, nom):
@@ -252,9 +337,11 @@ def ouvrir(chemin: Path) -> ZipFile:
     return archive
 
 
-def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], anciennes: Sequence[str] = ()) -> Recoloration | None:
+def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], anciennes: Sequence[str] = (), gardees: Sequence[str] = (),
+              *, tableaux: bool = False) -> Recoloration | None:
     """Écrit la copie recolorée dans `sortie`. None : le fichier n'a aucune couleur vive à changer.
-    `anciennes` : « remplace le bleu par du vert » ne touche qu'aux bleus."""
+    `anciennes` : « remplace le bleu par du vert » ne touche qu'aux bleus. `gardees` : « sauf le rouge ».
+    `tableaux` : dans un Word ou un PowerPoint, seulement les tableaux."""
     if anciennes and not any(_vive(c) for c in anciennes):
         raise NonRetouchable("je ne change que les couleurs vives d'un fichier, pas son noir, son blanc ni ses gris", 1.0)
     with ouvrir(source) as archive:
@@ -268,19 +355,27 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
                 raise NonRetouchable("son contenu est écrit dans un codage que je ne sais pas relire", 1.0) from exc
     themes = {n: [m.upper() for m in re.findall(r"<a:accent[1-6]>.*?(?:val|lastClr)=\"([0-9A-Fa-f]{6})\"", bloc[0], re.DOTALL)]
               for n, t in sorted(parties.items()) if "/theme/" in n and (bloc := _THEME_RE.search(t))}
+    if tableaux:
+        # Les couleurs prises au thème sont communes à tout le fichier : seules celles écrites dans les tableaux changent.
+        blocs = {n: b for n, t in parties.items() if n not in themes and (b := _blocs_de_tableau(fmt, t))}
+        entieres, parties = parties, {n: "".join(parties[n][d:f] for d, f in b) for n, b in blocs.items()}
     indexees = _palette_indexee(parties.get("xl/styles.xml", "")) if fmt == "xlsx" else {}
     directes, du_theme = _emploi(fmt, parties, themes, indexees)
     emploi = du_theme + directes
 
     def visee(couleur: str) -> bool:
+        if any(_meme_nom(couleur, g) for g in gardees if _vive(g)):
+            return False
         return not anciennes or any(_meme_nom(couleur, a) for a in anciennes if _vive(a))
 
     if emploi and not (emploi := Counter({c: n for c, n in emploi.items() if visee(c)})):
         raise NonRetouchable("je n'y trouve pas la couleur à remplacer", 1.0)
+    if not emploi and tableaux:
+        raise NonRetouchable("ses tableaux n'ont pas de couleur à eux. Dis quelle ligne ou quel mot doit changer de couleur", 1.0)
     if not emploi:
         return None
     dominante = _dominante(emploi)
-    donner = _remplacante(cibles, dominante)
+    donner = _remplacante(cibles, dominante, _accent(emploi, dominante))
     famille = _tsl(dominante)[0]
 
     def de_la_dominante(couleur: str) -> bool:
@@ -290,9 +385,12 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
     # disent un état eux aussi. Une couleur du thème habille le document : elle change partout, ou nulle part.
     du_decor = {c for accents in themes.values() for c in accents}
 
+    accents = next(iter(themes.values()), [])
+    des_etats = _couleurs_des_etats(parties, accents) if fmt == "xlsx" else set()
+
     def dit_un_etat(couleur: str) -> bool:
         famille_d_etat = _famille_d_etat(couleur)
-        if couleur in _ETATS_D_EXCEL:
+        if couleur in _ETATS_D_EXCEL or couleur in des_etats:
             return True
         return bool(famille_d_etat and couleur not in du_decor and not de_la_dominante(couleur)
                     and (famille_d_etat == "rouge" or feux))
@@ -302,7 +400,7 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
 
     def nommee(couleur: str) -> str | None:
         """Le nom que le texte donne à cette couleur, sauf pour la dominante, que la demande vise."""
-        return next((d for d in sorted(dites) if _meme_nom(couleur, COULEURS[d]) and not de_la_dominante(couleur)), None)
+        return next((d for d in sorted(dites) if _porte_le_nom(couleur, d) and not _porte_le_nom(dominante, d)), None)
 
     feux = fmt == "xlsx" and any(_famille_d_etat(c) == "rouge" and c not in du_decor and not de_la_dominante(c) for c in directes)
     rendu = Recoloration(images=any("/media/" in info.filename for info, _ in entrees))
@@ -310,7 +408,7 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
 
     def nouvelle(couleur: str, *, directe: bool = True) -> str:
         brut = couleur.upper()
-        if not _vive(brut) or not visee(brut):
+        if not _vive(brut) or not visee(brut) or (directe and brut in fixes):
             return couleur
         if directe and not anciennes and (dite := nommee(brut)):
             rendu.nommees_gardees = sorted({*rendu.nommees_gardees, *([dite] if brut in directes else [])})
@@ -320,6 +418,19 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
             return couleur
         changes[brut] = donner(brut)
         return changes[brut]
+
+    def fond_garde(m: re.Match[str]) -> str:
+        """Le thème change pour tout le fichier : un fond qui marque un état, ou que le texte nomme, se détache de lui."""
+        couleur = _nuance_du_theme(m, accents)
+        dite = nommee(couleur) if couleur else None
+        if not dite and couleur not in des_etats:
+            return m[0]
+        rendu.nommees_gardees = sorted({*rendu.nommees_gardees, *([dite] if dite else [])})
+        rendu.etats_gardes = rendu.etats_gardes or not dite
+        fixes.add(couleur)
+        return f'<fgColor rgb="FF{couleur}"/>'
+
+    fixes: set[str] = set()
 
     def reecrire(nom: str, texte: str) -> str:
         directe = nom not in themes
@@ -338,6 +449,8 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
             return code
 
         motif_excel = _motifs(fmt, nom) is _EXCEL
+        if nom == "xl/styles.xml" and not anciennes:
+            texte = _FOND_DU_THEME_RE.sub(fond_garde, texte)
         morceaux, fin = [], 0
         for regle in _REGLES_RE.finditer(texte) if motif_excel else ():
             rendu.regles_gardees = rendu.regles_gardees or bool(not regle[0].startswith("<indexed") and re.search(r"rgb=|theme=", regle[0]))
@@ -345,9 +458,21 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
             fin = regle.end()
         return "".join([*morceaux, segment(texte[fin:])])
 
-    nouveaux = {nom: reecrire(nom, texte) for nom, texte in parties.items()}
-    if not any(changes[c] != c for c in changes):
-        return None
+    if tableaux:
+        nouveaux = {}
+        for nom, spans in blocs.items():
+            code, fin, bouts = entieres[nom], 0, []
+            for d, f in spans:
+                bouts += [code[fin:d], reecrire(nom, code[d:f])]
+                fin = f
+            nouveaux[nom] = "".join([*bouts, code[fin:]])
+    else:
+        nouveaux = {nom: reecrire(nom, texte) for nom, texte in parties.items()}
+    visibles = [c for c in emploi if c in changes]
+    if not visibles:
+        raise NonRetouchable("ses seules couleurs marquent un état, ou son texte en parle : les changer le rendrait faux", 1.0)
+    if all(_ecart(c, changes[c]) < _IMPERCEPTIBLE for c in visibles):
+        raise NonRetouchable("il est déjà dans cette couleur", 1.0)
     with ZipFile(sortie, "w") as archive:
         for info, octets in entrees:
             nom = info.filename
@@ -358,7 +483,7 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
 
 
 #: Attributs où une couleur s'écrit, par élément ; « * » : partout.
-_ATTRIBUTS = {"color": {"val", "rgb", "indexed"}, "srgbClr": {"val"}, "fgColor": {"rgb", "indexed"}, "bgColor": {"rgb", "indexed"},
+_ATTRIBUTS = {"color": {"val", "rgb", "indexed"}, "srgbClr": {"val"}, "fgColor": {"rgb", "indexed", "theme", "tint"}, "bgColor": {"rgb", "indexed"},
               "tabColor": {"rgb", "indexed"}, "rgbColor": {"rgb"}, "*": {"fill", "color", "fillcolor", "strokecolor", "color2"}}
 
 
@@ -386,6 +511,8 @@ def _sans_couleur(octets: bytes) -> list[tuple[Any, ...]]:
             if local(attribut) in propres and re.fullmatch(r"#?(?:[0-9A-Fa-f]{2})?[0-9A-Fa-f]{6}(?: \[\d+\])?|\d{1,2}", valeur):
                 del element.attrib[attribut]
                 element.set("couleur", "")
+            elif local(attribut) == "tint" and "tint" in propres:
+                del element.attrib[attribut]
     return empreinte(racine)
 
 

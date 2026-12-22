@@ -385,7 +385,8 @@ def _passages_colores(message: str) -> list[dict[str, Any]]:
         if _PASSAGE_A_TRADUIRE_RE.match(nomme["t"].strip()):
             continue
         passage = _ARTICLES_RE.sub("", nomme["t"]).strip()
-        generique = re.fullmatch(rf"(?:{_LE_DOCUMENT}|titres?|sous-titres?|en-?tetes?|bandeaux?|textes?|fonds?|accents?|[-\s]*)", passage)
+        # « Mets moi tout ça en vert », « les deux fichiers » : le document entier, pas un passage nommé « tout ça ».
+        generique = re.fullmatch(rf"(?:(?:{_LE_DOCUMENT}s?|titres?|sous-titres?|en-?tetes?|bandeaux?|textes?|fonds?|accents?|moi|le|la|les|mon|ma|mes|ces?|deux|entiere?|jointe?s?)?[-\s]*)+", passage)
         if len(passage) > 2 and not generique:
             gras = nomme["c"] == "gras" or bool(nomme.groupdict().get("g"))
             noter(passage, None if nomme["c"] == "gras" else _couleur_lue(nomme["c"]), gras)
