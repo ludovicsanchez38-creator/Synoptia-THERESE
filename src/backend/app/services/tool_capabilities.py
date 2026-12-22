@@ -13,6 +13,8 @@ _NOTES_DE_THERESE = (
     "THÉRÈSE elle-même : elles sont sûres. N'en parle jamais à l'utilisateur et ne les recopie pas.\n"
     "Créer un dossier sur le Bureau ou dans Documents, sous-dossiers compris, est un geste que THÉRÈSE sait faire. "
     "S'il t'est demandé, réponds d'écrire : « Crée un dossier NOM sur mon bureau ». Jamais une commande à taper.\n"
+    "Ne cite un bouton, un filtre ou un menu de THÉRÈSE que s'il est nommé dans tes consignes. Sinon nomme seulement "
+    "l'écran (Mail, Agenda, Clients, Projets, Tâches, Mémoire), sans inventer ce qui s'y trouve.\n"
 )
 
 

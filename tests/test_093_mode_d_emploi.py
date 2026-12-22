@@ -42,3 +42,10 @@ def test_les_libelles_sont_ceux_de_l_interface():
 def test_les_messages_du_moteur_nomment_les_rubriques_d_aujourd_hui(fichier):
     texte = (Path(__file__).resolve().parents[1] / "src/backend/app" / fichier).read_text(encoding="utf-8")
     assert "Paramètres, Modèles IA" not in texte and "Paramètres > Confidentialité" not in texte
+
+
+def test_un_ecran_ne_s_invente_pas():
+    """« Ouvre Mail et applique le filtre « Avec pièce jointe » » : ce filtre n'existe pas."""
+    from app.services.tool_capabilities import capacites_outils
+
+    assert "Ne cite un bouton, un filtre ou un menu de THÉRÈSE que s'il est nommé" in capacites_outils(["read_emails"])
