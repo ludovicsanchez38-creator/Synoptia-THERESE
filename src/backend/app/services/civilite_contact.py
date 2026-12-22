@@ -87,6 +87,24 @@ def _civilite_suivie_de(message: str, mot: str) -> bool:
     return False
 
 
+#: « Mets ces gens dans mes clients », « j'ai une nouvelle cliente » : la fiche naît à l'étape « client actif » (0.93, passe 8).
+_EN_CLIENT_RE = re.compile(
+    r"\b(?:dans|à|parmi|comme|en)\s+(?:(?:mes|nos|les|ma|mon|la|le)\s+)?(?:(?:liste|fichier|base|carnet)\s+(?:de\s+(?:mes\s+)?)?)?client(?:e|s|es)?\b(?!\s+(?:potentiel|à\s+prospecter))"
+    r"|\b(?:nouveau|nouvelle|nouveaux|nouvelles)\s+client(?:e|s|es)?\b"
+    r"|\b(?:ajout|enregistr|cré|not|rentr|import)\w*\s+(?:(?:un|une|ce|cette|ces|le|la|les|\w{1,2}['’])\s*)?(?:\w+\s+)?client(?:e|s|es)?\b(?!\s+potentiel)",
+    re.IGNORECASE)
+_PAS_ENCORE_RE = re.compile(r"\bprospects?\b|\bclient(?:e|s|es)?\s+potentiel|\bfutur(?:e|s|es)?\s+client|\bpas\s+(?:encore\s+)?(?:un\s+|une\s+)?client", re.IGNORECASE)
+CLIENT = "client actif"
+
+
+def noter_l_etape(arguments: dict[str, Any], message: str) -> dict[str, Any]:
+    """L'étape dite par la personne, jamais celle qu'un modèle ajouterait de lui-même."""
+    ranges = {k: v for k, v in arguments.items() if k not in ("stage", "etape")}
+    if _EN_CLIENT_RE.search(message or "") and not _PAS_ENCORE_RE.search(message or ""):
+        ranges["etape"] = CLIENT
+    return ranges
+
+
 def ranger_civilite(arguments: dict[str, Any], message_utilisateur: str = "") -> dict[str, Any]:
     """Rend une copie des arguments de create_contact sans civilité mal rangée.
 

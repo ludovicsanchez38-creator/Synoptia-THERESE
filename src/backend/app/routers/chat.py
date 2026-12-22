@@ -71,7 +71,7 @@ from app.services.chat_actions import (
     available_actions_text,
     parse_action_message,
 )
-from app.services.civilite_contact import ranger_civilite
+from app.services.civilite_contact import noter_l_etape, ranger_civilite
 from app.services.cloisonnement import cloison_contacts, souvenirs_globaux_visibles
 from app.services.comptage_fichier import OUTIL_COMPTER, outils_de_comptage
 from app.services.contexte_execution import ContexteExecution
@@ -6602,9 +6602,10 @@ async def _executer_outils_et_continuer(
                 # Remise en ordre AVANT le doublon et la carte : la carte, la
                 # file et l'enregistrement lisent ces mêmes arguments. L'appel
                 # du modèle (historique, signature) reste tel qu'il l'a émis.
-                arguments_appel = ranger_civilite(tc.arguments, next(
+                demande_du_contact = next(
                     (m.content for m in reversed(context.messages)
-                     if m.role == "user" and isinstance(m.content, str)), ""))
+                     if m.role == "user" and isinstance(m.content, str)), "")
+                arguments_appel = noter_l_etape(ranger_civilite(tc.arguments, demande_du_contact), demande_du_contact)
             # 0.91 (lot cartes, persona Hélène) : pas de carte pour un contact
             # qui existe déjà (créé au tour précédent) ; le modèle le dit.
             if tc.name == "create_contact" and (

@@ -29,6 +29,7 @@ from app.models.entities import (
     Project,
 )
 from app.models.schemas import adresse_unique_valide
+from app.services.civilite_contact import CLIENT
 from app.services.cloisonnement import cloison_contacts as _cloison_contacts
 from app.services.contexte_execution import ContexteExecution
 from app.services.crm_utils import DEFINITIONS_ETAPES, libelle_d_etape
@@ -720,6 +721,7 @@ async def execute_create_contact(
                 phone=arguments.get("phone"),
                 address=arguments.get("address"),
                 notes=arguments.get("notes"),
+                **({"stage": "active"} if arguments.get("etape") == CLIENT else {}),
                 last_interaction=datetime.now(UTC),
                 # Le carnet partagé suit la même règle que le module Contacts.
                 scope=_perimetre_creation[0],
@@ -1171,6 +1173,8 @@ async def _tout_le_carnet(contacts: list[Contact], session: AsyncSession, conver
     } for c in rangees[:_FICHES_LISTEES]]
     comptes = carnet.comptes(contacts, dernieres)
     long = comptes["fiches_clients"] > carnet.SE_LIT_D_UN_COUP
+    # 0.93 (passe 8) : cinq clients prévenus sur huit, sans un mot de Mme Vial, qui attend son carton.
+    laissees = [carnet.nom(c) for c in rangees if not carnet.est_client(c, factures)]
     return json.dumps({
         "found": bool(lignes), "total": len(contacts), "comptes": comptes, "contacts": lignes,
         "consigne": (
@@ -1180,7 +1184,8 @@ async def _tout_le_carnet(contacts: list[Contact], session: AsyncSession, conver
           "Les nombres viennent de « comptes », jamais d'un compte sur la liste. « Qui n'est pas revenu depuis un an ? » : sans_facture_depuis_un_an, "
           "avec les_plus_anciens et leur date ; propose l'Excel de ceux-la, sans fouiller ailleurs. "
         + ("Ne recite pas les noms : donne clients_differents, le nombre d'adresses, combien n'ont pas d'e-mail, et les doublons en une phrase. "
-           if long else "Dis combien tu en retiens et lesquelles, y compris celles sans e-mail quand il faut ecrire. ")
+           if long else "Dis combien tu en retiens et lesquelles, y compris celles sans e-mail quand il faut ecrire. "
+           + (f"Jamais facturees, donc laissees de cote : {', '.join(laissees[:12])}. Nomme-les en une phrase et propose de les ajouter. " if laissees else ""))
         + ("Un mail a tous : ecris-en le texte tout de suite dans ta reponse, avec les dates lues dans l'agenda, sans redemander qui sont les clients. "
            "N'appelle pas send_email : a ce nombre, un envoi et une carte par personne ne se font pas, et une adresse commune montrerait chacun aux autres. "
            "Prepare a la place, dans la meme reponse, l'Excel des adresses, a coller en copie cachee (Cci) dans sa messagerie, et dis-le. "

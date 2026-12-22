@@ -237,6 +237,7 @@ const LIBELLES_DES_ARGUMENTS: Record<string, string> = {
   email: 'E-mail',
   phone: 'Téléphone',
   address: 'Adresse',
+  etape: 'Étape',
   notes: 'Notes',
   client_address: 'Adresse du client',
   name: 'Nom',
