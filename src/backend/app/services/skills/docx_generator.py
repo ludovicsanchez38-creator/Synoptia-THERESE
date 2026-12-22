@@ -167,7 +167,7 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
         if est_une_lettre(contenu):
             rendre_la_lettre(doc, contenu, accent=palette.accent_texte if palette.origine == "demande" else None)
         else:
-            titre_du_contenu = self._titre_en_tete(contenu)
+            titre_du_contenu = self._titre_en_tete(contenu) or self._titre_sous_une_adresse(contenu, params.title)
             if titre_du_contenu is None:
                 doc.add_heading(montants_insecables(params.title), level=0)
             self._add_content(
@@ -382,6 +382,19 @@ NE génère PAS de code Python. Écris directement le contenu textuel du documen
             if ligne.startswith("# "):
                 return texte_de_titre(ligne[2:]) or None
             return None
+        return None
+
+    @staticmethod
+    def _titre_sous_une_adresse(contenu: str, titre: str | None) -> str | None:
+        """0.93 : « Atelier Fictif, 3 rue des Lilas » puis « # Contrat » : le titre est là,
+        sous l'en-tête recopié. Le poser au-dessus l'imprimait deux fois."""
+        lignes = [ligne.strip() for ligne in contenu.splitlines() if ligne.strip()][:7]
+        for rang, ligne in enumerate(lignes):
+            if ligne.startswith("# "):
+                lu = texte_de_titre(ligne[2:])
+                return lu if rang and lu.casefold() == texte_de_titre(titre or "").casefold() else None
+            if ligne.startswith(("#", "|", "-", "*")) and not ligne.startswith("**") or len(ligne) > 120:
+                return None
         return None
 
     def _add_content(
