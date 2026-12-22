@@ -6624,7 +6624,10 @@ async def _executer_outils_et_continuer(
                 )
             if tc.name == "generate_document":
                 # 0.90.2 (Nadia, défaut 4) : la carte d'un classeur montre ce qui sera écrit.
+                from app.services.retouche import CLE_RETOUCHE, poser_la_retouche
                 from app.services.skills.apercu_classeur import (
+                    CLE_APERCU,
+                    CLE_GRILLE,
                     poser_apercu_du_classeur,
                     repere_du_filtre,
                 )
@@ -6637,6 +6640,8 @@ async def _executer_outils_et_continuer(
                 # 0.93 : le style et le nombre demandés suivent le document.
                 poser_la_demande(pending_arguments, _messages_de_la_personne(context))
                 note_d_aspect = note_sur_l_aspect(pending_arguments, demande_document)
+                # 0.93 : un fichier joint se retouche, il ne se refait pas.
+                note_d_aspect += await poser_la_retouche(pending_arguments, session, conversation_id, demande_document)
                 pending_arguments.pop("_filtres_colonnes", None)
                 pending_arguments.pop("_echeance_30_jours", None)
                 if str(pending_arguments.get("format", "")).strip().lower() == "xlsx":
@@ -6648,6 +6653,11 @@ async def _executer_outils_et_continuer(
                     pending_arguments, demande=demande_document,
                     premiere_demande=not prior_turns and sum(m.role == "user" for m in context.messages) == 1,
                 )
+                if CLE_RETOUCHE in pending_arguments:
+                    # L'aperçu montre le gabarit : ici le classeur garde sa mise en page.
+                    plages = ()
+                    pending_arguments.pop(CLE_APERCU, None)
+                    pending_arguments.pop(CLE_GRILLE, None)
                 if plages:
                     consigne_suite = (
                         " Après confirmation et création du classeur, les filtres seront actifs sur le premier "

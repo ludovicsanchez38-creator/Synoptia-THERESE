@@ -275,7 +275,9 @@ GENERATE_DOCUMENT_TOOL = {
             "paragraphes, listes, tableaux simples), sans code Python. Excel : tableau Markdown "
             "avec | entre colonnes et | --- | --- | après l’en-tête (ligne 1). Ni CSV ni tabulations. "
             "Donne toute valeur calculée en formule anglaise (=D2+E2, =SUM(D2:D7), =EDATE(C2,1), "
-            "=TODAY()-C2). Dates en jj/mm/aaaa. Word : aucun saut de page sans [saut de page]."
+            "=TODAY()-C2). Dates en jj/mm/aaaa. Word : aucun saut de page sans [saut de page]. "
+            "Modifier un fichier joint : même format, content reprend tout son texte mot pour mot, avec les seuls "
+            "changements demandés ; sa mise en page est gardée."
         ),
         "parameters": {
             "type": "object",
@@ -1158,6 +1160,7 @@ async def _generate_document(
             "gabarit_standard": resp.gabarit_standard,
             "avertissement": getattr(resp, "avertissement", None),
             "local_dir": str(registry.output_dir),
+            **({"retouche_de": args["_retouche"]["nom"]} if getattr(resp, "retouche", False) else {}),
         })
         # BUG-173 : ne JAMAIS donner l'URL au modèle - il la recopiait en
         # lien markdown, qui s'ouvre en navigateur externe sur

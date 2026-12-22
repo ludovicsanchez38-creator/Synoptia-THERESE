@@ -358,6 +358,9 @@ def _arguments_de_la_carte(nom: str, arguments: dict[str, Any]) -> dict[str, Any
         carte["_apercu_ecran"] = arguments["_apercu_ecran"]
     if isinstance(arguments.get("_apercu_classeur"), dict):
         carte["_apercu_classeur"] = deepcopy(arguments["_apercu_classeur"])
+    # 0.93 : ce qui change dans le fichier de la personne, sans son chemin.
+    if isinstance(arguments.get("_retouche_ecran"), dict):
+        carte["_retouche_ecran"] = deepcopy(arguments["_retouche_ecran"])
     if isinstance(carte.get("recherches"), list):
         carte["recherches"] = [
             {cle: valeur for cle, valeur in recherche.items() if not str(cle).startswith("_")}

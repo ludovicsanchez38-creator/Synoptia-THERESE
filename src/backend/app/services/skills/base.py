@@ -97,6 +97,8 @@ class SkillExecuteResponse(BaseModel):
     error: str | None = None
     gabarit_standard: bool = False
     avertissement: str | None = None
+    #: 0.93 : une copie retouchée du fichier de la personne, pas un document au gabarit.
+    retouche: bool = False
 
 
 class BaseSkill(ABC):

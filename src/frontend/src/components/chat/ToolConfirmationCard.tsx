@@ -499,7 +499,30 @@ function ApercuClasseur({ feuilles, tronque, constats = [] }: DonneesApercuClass
   );
 }
 
+interface Retouche { nom: string; bilan: string; changements: [string, string][]; ajouts: string[]; retires: string[]; aspects?: string[] }
+
+/** 0.93 : la carte d'un fichier de la personne montre ce qui y change, pas tout son texte. */
+function RetoucheDetails({ retouche }: { retouche: Retouche }) {
+  return (
+    <div className="space-y-2 text-xs text-text-muted" data-testid="carte-retouche">
+      <p className="text-text [overflow-wrap:anywhere]">
+        Ton fichier « {retouche.nom} » est repris dans une copie, avec {retouche.bilan}.
+        Le reste garde sa mise en page.
+      </p>
+      <ul className="list-disc space-y-1 pl-4 [overflow-wrap:anywhere]">
+        {retouche.changements.map(([avant, apres], rang) => (
+          <li key={`change-${rang}`}>« {avant} » devient <span className="text-text">« {apres} »</span></li>
+        ))}
+        {retouche.ajouts.map((ajout, rang) => <li key={`ajout-${rang}`}>Ajout : <span className="text-text">{ajout}</span></li>)}
+        {retouche.retires.map((retire, rang) => <li key={`retire-${rang}`}>Retiré : {retire}</li>)}
+        {retouche.aspects?.map((aspect, rang) => <li key={`aspect-${rang}`}>Mis en valeur : {aspect}</li>)}
+      </ul>
+    </div>
+  );
+}
+
 function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }) {
+  const retouche = confirmation.arguments._retouche_ecran as Retouche | undefined;
   const format = String(confirmation.arguments.format ?? '').toLowerCase();
   // 0.90.2 (Nadia, défaut 4) : pour un classeur, le moteur lit le classeur
   // construit en mémoire et rend ce qui sera écrit (« 5 % », `=C4*D4`).
@@ -508,6 +531,7 @@ function DocumentDetails({ confirmation }: { confirmation: PendingConfirmation }
   const texteDuClasseur = typeof apercuDuMoteur === 'string' && apercuDuMoteur.trim() ? apercuDuMoteur : '';
   const contenu = texteDuClasseur || String(confirmation.arguments.content ?? '');
   const apercu = contenu.length > 280 ? `${contenu.slice(0, 280)}…` : contenu;
+  if (retouche) return <RetoucheDetails retouche={retouche} />;
   return (
     <dl className="space-y-1 text-xs text-text-muted">
       {/* N1 (Karim, 08/12) : la ligne Format ne disparaît jamais ; le moteur refuse déjà un appel sans format. */}

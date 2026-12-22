@@ -261,6 +261,10 @@ async def produire(
 ) -> SkillExecuteResponse:
     """Le fichier d'un contenu accepté : par le code quand la voie est ouverte
     et que le fichier dit ce que la carte montrait, sinon par le gabarit."""
+    from app.services.retouche.geste import CLE_RETOUCHE, deposer_la_retouche
+
+    if CLE_RETOUCHE in arguments and (repris := await deposer_la_retouche(registre, skill_id, requete, arguments)):
+        return repris
     fmt = skill_id.removesuffix("-pro")
     titre = requete.title or requete.prompt
     code = await code_pour(fmt, titre, contenu, arguments)

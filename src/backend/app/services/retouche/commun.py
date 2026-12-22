@@ -1,0 +1,299 @@
+"""Ce que Word, Excel et PowerPoint partagent : lire le texte du modèle, le
+rapprocher de celui du fichier, compter ce qui change."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from typing import Any
+
+#: Sous cette part du texte d'origine retrouvée, ce n'est plus une retouche.
+PART_RETROUVEE = 0.5
+#: Deux passages de cette ressemblance sont le même, modifié.
+RESSEMBLANCE = 0.55
+
+
+class NonRetouchable(ValueError):
+    """Le texte proposé ne se reporte pas sûrement dans le fichier d'origine.
+    `part` : la part de l'original retrouvée dans ce texte."""
+
+    def __init__(self, motif: str, part: float = 0.0) -> None:
+        super().__init__(motif)
+        self.part = part
+
+
+@dataclass
+class Bilan:
+    """Ce qui a changé dans la copie, pour la carte, le modèle et le reçu."""
+
+    modifies: list[tuple[str, str]] = field(default_factory=list)
+    ajoutes: list[str] = field(default_factory=list)
+    retires: list[str] = field(default_factory=list)
+    #: Présents dans le fichier, absents du texte proposé, gardés faute de demande de retrait.
+    gardes: list[str] = field(default_factory=list)
+    deplaces: int = 0
+    #: Passages mis en couleur, en gras, en italique ou soulignés à la demande.
+    aspects: list[str] = field(default_factory=list)
+    avis: list[str] = field(default_factory=list)
+
+    def change(self) -> bool:
+        return bool(self.modifies or self.ajoutes or self.retires or self.deplaces or self.aspects)
+
+    def en_clair(self) -> str:
+        def compte(nombre: int, un: str, plusieurs: str) -> str:
+            return f"{nombre} {un if nombre == 1 else plusieurs}"
+
+        faits = [compte(len(liste), un, plusieurs) for liste, un, plusieurs in (
+            (self.modifies, "passage modifié", "passages modifiés"),
+            (self.ajoutes, "ajout", "ajouts"),
+            (self.retires, "passage retiré", "passages retirés"),
+            (self.aspects, "passage mis en valeur", "passages mis en valeur"),
+        ) if liste]
+        if self.deplaces:
+            faits.append(compte(self.deplaces, "diapositive déplacée", "diapositives déplacées"))
+        return ", ".join(faits) or "aucun changement"
+
+
+# --- Comparer deux textes -----------------------------------------------------
+
+_ESPACES_RE = re.compile(r"[\s\u00a0\u202f\u2009]+")
+_POINTILLES_RE = re.compile(r"([_.…·])(?:\s*\1){2,}")
+PUCE_RE = re.compile(r"^\s*(?:[•◦▪‣●○–*+-])\s+")
+_EQUIVALENTS = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "\u2011": "-", "\u00ad": None})
+
+
+def sans_marques(texte: str) -> str:
+    """Le texte tel qu'il se lit : sans gras, italique ni échappement Markdown."""
+    texte = re.sub(r"(\*\*|__)(?=[^\s_*])(.+?)(?<=[^\s_*])\1", r"\2", texte)
+    texte = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])", r"\1", texte)
+    texte = re.sub(r"(?<![\w`])`([^`\n]+)`", r"\1", texte)
+    texte = re.sub(r"</?(?:u|b|i|strong|em)>", "", texte)
+    return re.sub(r"\\([\\`*_{}\[\]()#+\-.!|>~])", r"\1", texte)
+
+
+def cle(texte: str) -> str:
+    """Deux passages de même clé sont le même : espaces, apostrophes, guillemets
+    et longueur des pointillés ne comptent pas ; la casse compte."""
+    texte = sans_marques(texte).translate(_EQUIVALENTS)
+    texte = _POINTILLES_RE.sub(r"\1\1\1", PUCE_RE.sub("", texte))
+    texte = re.sub(r"\s+(?=[,.;:!?%€»)])|(?<=«)\s+", "", _ESPACES_RE.sub(" ", texte))
+    return texte.strip()
+
+
+def ressemblance(a: str, b: str) -> float:
+    if a == b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    court, long = sorted((len(a), len(b)))
+    if 2 * court / (court + long) < 0.4 and not (court >= 12 and (a in b or b in a)):
+        return 0.0
+    mots = SequenceMatcher(None, a.casefold().split(), b.casefold().split(), autojunk=False).ratio()
+    return max(mots, SequenceMatcher(None, a.casefold(), b.casefold(), autojunk=False).ratio() - 0.1)
+
+
+def apparier(
+    anciens: Sequence[Any], nouveaux: Sequence[Any], score: Callable[[Any, Any], float], minimum: float = RESSEMBLANCE,
+) -> list[tuple[int, int]]:
+    """Les couples de même rang croissant dont la ressemblance totale est la plus grande."""
+    n, m = len(anciens), len(nouveaux)
+    if not n or not m:
+        return []
+    if n * m > 40_000:
+        raise NonRetouchable("trop de passages différents")
+    notes = [[score(a, b) for b in nouveaux] for a in anciens]
+    total = [[0.0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            meilleur = max(total[i + 1][j], total[i][j + 1])
+            if notes[i][j] >= minimum:
+                meilleur = max(meilleur, total[i + 1][j + 1] + notes[i][j])
+            total[i][j] = meilleur
+    couples, i, j = [], 0, 0
+    while i < n and j < m:
+        if notes[i][j] >= minimum and total[i][j] == total[i + 1][j + 1] + notes[i][j]:
+            couples.append((i, j))
+            i, j = i + 1, j + 1
+        elif total[i][j] == total[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    return couples
+
+
+def aligner(
+    anciens: Sequence[Any], nouveaux: Sequence[Any], cle_de: Callable[[Any], Any], score: Callable[[Any, Any], float],
+) -> list[tuple[int, int]]:
+    """Les passages identiques d'abord, puis, entre eux, ceux qui se ressemblent."""
+    couples: list[tuple[int, int]] = []
+    comparateur = SequenceMatcher(None, [cle_de(a) for a in anciens], [cle_de(b) for b in nouveaux], autojunk=False)
+    for sorte, i1, i2, j1, j2 in comparateur.get_opcodes():
+        if sorte == "equal":
+            couples += zip(range(i1, i2), range(j1, j2), strict=True)
+        elif sorte == "replace":
+            couples += [(i1 + i, j1 + j) for i, j in apparier(anciens[i1:i2], nouveaux[j1:j2], score)]
+    return couples
+
+
+_JETONS_RE = re.compile(r"[_.…·]{3,}|[^\W_]+|\s+|[^\w\s]|_")
+
+
+def mots_changes(ancien: str, nouveau: str) -> list[tuple[int, int, str]]:
+    """Les remplacements (début, fin, texte) à faire dans l'ancien, mot par mot.
+    Une différence d'espace ou d'apostrophe n'en est pas un."""
+    a, b = _JETONS_RE.findall(ancien), _JETONS_RE.findall(nouveau)
+
+    def forme(jeton: str) -> str:
+        if jeton.isspace():
+            return " "
+        return jeton[0] * 3 if len(jeton) > 2 and not jeton[0].isalnum() else jeton.translate(_EQUIVALENTS)
+
+    debuts = [0]
+    for jeton in a:
+        debuts.append(debuts[-1] + len(jeton))
+    comparateur = SequenceMatcher(None, [forme(x) for x in a], [forme(x) for x in b], autojunk=False)
+    changes = []
+    for sorte, i1, i2, j1, j2 in comparateur.get_opcodes():
+        neuf = "".join(b[j1:j2])
+        vieux = "".join(a[i1:i2])
+        if sorte == "equal" or (not neuf.strip() and not vieux.strip()):
+            continue
+        changes.append((debuts[i1], debuts[i2], neuf))
+    return changes
+
+
+# --- Lire le texte du modèle ----------------------------------------------------
+
+
+@dataclass
+class Bloc:
+    """Un passage du texte proposé : titre, texte, puce ou tableau."""
+
+    genre: str
+    texte: str = ""
+    niveau: int = 0
+    lignes: list[list[str]] = field(default_factory=list)
+
+    def lecture(self) -> str:
+        return "\n".join(" | ".join(ligne) for ligne in self.lignes) if self.genre == "tableau" else self.texte
+
+
+_SEPARATEUR_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$")
+_REGLE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,}|\[saut de page\])\s*$", re.IGNORECASE)
+
+
+def cellules(ligne: str) -> list[str]:
+    ligne = ligne.strip()
+    ligne = ligne.removeprefix("|")
+    if ligne.endswith("|") and not ligne.endswith("\\|"):
+        ligne = ligne[:-1]
+    return [x.strip().replace("\\|", "|") for x in re.split(r"(?<!\\)\|", ligne)]
+
+
+def _tableau_recopie(lignes: list[str], rang: int) -> tuple[list[list[str]], int]:
+    """Un tableau écrit comme le moteur l'a lu : des tabulations, ou des barres
+    sans ligne de tirets, et parfois une ligne vide entre deux rangs."""
+    signe = "\t" if "\t" in lignes[rang].strip() else "|"
+    nombre = lignes[rang].strip().count(signe)
+    grille: list[list[str]] = []
+    suivante = fin = rang
+    while suivante < len(lignes):
+        ligne = lignes[suivante].strip()
+        suivante += 1
+        if not ligne:
+            continue
+        if ligne.count(signe) != nombre:
+            break
+        grille.append([x.strip() for x in ligne.split("\t")] if signe == "\t" else cellules(ligne))
+        fin = suivante
+    return grille, fin
+
+
+def blocs(contenu: str) -> list[Bloc]:
+    """Une ligne du texte, un bloc ; un tableau Markdown, un seul bloc."""
+    lus: list[Bloc] = []
+    lignes = contenu.replace("\r\n", "\n").split("\n")
+    rang = 0
+    while rang < len(lignes):
+        ligne = lignes[rang].rstrip().removesuffix("\\")
+        rang += 1
+        if not ligne.strip():
+            continue
+        if "|" in ligne and rang < len(lignes) and _SEPARATEUR_RE.match(lignes[rang]) and "-" in lignes[rang]:
+            tableau = [cellules(ligne)]
+            rang += 1
+            while rang < len(lignes) and "|" in lignes[rang] and lignes[rang].strip():
+                tableau.append(cellules(lignes[rang]))
+                rang += 1
+            lus.append(Bloc("tableau", lignes=tableau))
+        elif ("\t" in ligne.strip() or "|" in ligne) and not ligne.lstrip().startswith("#") and len(
+                (recopie := _tableau_recopie(lignes, rang - 1))[0]) > 1:
+            lus.append(Bloc("tableau", lignes=recopie[0]))
+            rang = recopie[1]
+        elif _REGLE_RE.match(ligne):
+            lus.append(Bloc("regle", ligne.strip()))
+        elif titre := re.match(r"^\s*(#{1,6})\s+(.*?)\s*#*$", ligne):
+            lus.append(Bloc("titre", titre[2], len(titre[1])))
+        elif puce := PUCE_RE.match(ligne):
+            lus.append(Bloc("puce", ligne[puce.end():].strip()))
+        else:
+            lus.append(Bloc("texte", re.sub(r"^\s*>\s?", "", ligne).strip()))
+    return lus
+
+
+def morceaux_en_gras(texte: str) -> list[tuple[str, bool]]:
+    """« **Caution** : 300 € » -> [("Caution", vrai), (" : 300 €", faux)]."""
+    rendus = [(sans_marques(m[1] if m[1] is not None else m[0]), m[1] is not None)
+              for m in re.finditer(r"\*\*(?=\S)(.+?)(?<=\S)\*\*|(?:(?!\*\*(?=\S).+?(?<=\S)\*\*).)+", texte)]
+    return [(passage, gras) for passage, gras in rendus if passage]
+
+
+# --- Ce que la personne permet ---------------------------------------------------
+
+_RETRAIT_RE = re.compile(
+    r"\b(?:enl[eè]v|supprim|retir|efface|ôte|vire[rz]?\b|garde\w*\s+(?:que|seulement|uniquement)|raccourci|all[eè]g|condens|"
+    r"résum|resum|coupe[rz]?\b|simplifi|moins\s+(?:de|d['’])|plus\s+court|fusionn|regroup|remplac|sans\s+(?:la|le|les|l['’]))",
+    re.IGNORECASE,
+)
+
+
+_REECRITURE_RE = re.compile(r"\b(?:r[ée][ée]cri|reformul|simplifi|remplac|corrig|am[ée]lior|adoucis|raccourci|condens)", re.IGNORECASE)
+_TRADUCTION_RE = re.compile(r"\b(?:tradui|traduct|translate)|\b(?:en|version)\s+(?:anglais|anglaise|allemand|allemande|italien|"
+                            r"italienne|espagnol|espagnole|néerlandais|portugais)\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Permis:
+    """Ce que la demande permet au-delà d'un mot changé ou d'un ajout."""
+
+    retrait: bool = False
+    reecriture: bool = False
+    traduction: bool = False
+    #: Les mots de la demande : un intitulé ne change que si elle en parle.
+    mots: frozenset[str] = frozenset()
+    #: Les passages à colorer ou à graisser, lus par `style_document`.
+    passages: tuple[dict[str, Any], ...] = ()
+
+    def mises_en_valeur(self, contenu: str) -> list[dict[str, Any]]:
+        """« Mets la caution en gras » : le modèle l'écrit parfois dans le texte, entre astérisques."""
+        connus = {m["texte"] for m in self.passages}
+        gras = [sans_marques(x) for x in re.findall(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", contenu)] if "gras" in self.mots else []
+        return [*self.passages, *({"texte": x, "gras": True} for x in dict.fromkeys(gras) if x not in connus)]
+
+    def renomme(self, ancien: str, nouveau: str) -> bool:
+        """« Valeur du stock » devenu « Valeur du stock HT (€) » sans qu'on l'ait demandé n'est pas un changement."""
+        neufs = _mots(nouveau) - _mots(ancien)
+        return bool(neufs) and neufs <= self.mots
+
+
+def _mots(texte: str) -> frozenset[str]:
+    return frozenset(re.findall(r"\w+", cle(texte).casefold()))
+
+
+def permis(message: str, passages: Sequence[dict[str, Any]] = ()) -> Permis:
+    """« Enlève l'article 4 », « raccourcis-le », « réécris l'article 3 », « en anglais »."""
+    lu = message or ""
+    return Permis(bool(_RETRAIT_RE.search(lu)), bool(_REECRITURE_RE.search(lu)), bool(_TRADUCTION_RE.search(lu)), _mots(lu),
+                  tuple(passages))

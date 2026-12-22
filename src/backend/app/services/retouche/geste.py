@@ -1,0 +1,222 @@
+"""Quel fichier de la conversation cette demande retouche, et le geste lui-même."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Any
+
+from app.models.entities import Message
+from app.services.retouche.commun import Bilan, NonRetouchable, permis
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+
+if TYPE_CHECKING:
+    from app.services.skills.base import SkillExecuteRequest, SkillExecuteResponse
+    from app.services.skills.registry import SkillsRegistry
+
+logger = logging.getLogger(__name__)
+
+#: Clé posée par le moteur sur la carte : le fichier repris et ce qui y change.
+CLE_RETOUCHE = "_retouche"
+#: La même chose pour l'écran, sans le chemin du fichier.
+CLE_ECRAN = "_retouche_ecran"
+FORMATS = frozenset({"docx", "xlsx", "pptx"})
+#: Au-delà, le fichier se relit trop lentement pour préparer une carte.
+TAILLE_MAXIMALE = 25 * 1024 * 1024
+#: Sous cette part commune, la demande porte sur un autre document : rien à dire.
+_PART_COMMUNE = 0.3
+#: Un aspect demandé pour tout le document : le gabarit le porte, pas la copie.
+_ASPECT_DU_DOCUMENT = ("fond", "accents", "titres", "theme", "police", "grand", "centre")
+
+REFAIT = (
+    "« {nom} » est refait avec la mise en page de THÉRÈSE : ses couleurs, ses polices, son en-tête et son pied de page "
+    "ne sont pas repris.")
+
+
+@dataclass(frozen=True)
+class _Source:
+    chemin: Path
+    nom: str
+    #: Un fichier du gabarit : sa nouvelle version se refait au gabarit.
+    du_gabarit: bool = False
+
+
+def retoucher(fmt: str, chemin: Path, contenu: str, sortie: Path, *, titre: str | None = None, message: str = "",
+             passages: Sequence[dict[str, Any]] = ()) -> Bilan:
+    """Écrit dans `sortie` une copie de `chemin` où seules les différences sont reportées."""
+    droits = permis(message, passages)
+    if fmt == "docx":
+        from app.services.retouche.word import retoucher_word
+
+        return retoucher_word(chemin, contenu, sortie, titre=titre, permis=droits)
+    if fmt == "xlsx":
+        from app.services.retouche.classeur import retoucher_classeur
+
+        return retoucher_classeur(chemin, contenu, sortie, permis=droits)
+    if fmt == "pptx":
+        from app.services.retouche.presentation import retoucher_presentation
+
+        return retoucher_presentation(chemin, contenu, sortie, permis=droits)
+    raise NonRetouchable(f"format {fmt}")
+
+
+async def _fichiers_du_fil(session: AsyncSession, conversation_id: str, fmt: str) -> list[_Source]:
+    """Les fichiers de ce format, joints ou produits ici, du plus récent au plus ancien."""
+    from app.services.path_security import validate_file_path
+    from app.services.skills import get_skills_registry
+
+    bruts = (await session.execute(
+        select(Message.extra_data).where(Message.conversation_id == conversation_id, col(Message.extra_data).is_not(None))
+        .order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(40)
+    )).scalars().all()
+    sources: list[_Source] = []
+    vus: set[str] = set()
+    for brut in bruts:
+        try:
+            donnees = json.loads(brut or "{}")
+        except ValueError:
+            continue
+        if not isinstance(donnees, dict):
+            continue
+        for fichier in reversed(donnees.get("skill_files") or []):
+            nom = str((fichier or {}).get("file_name") or "") if isinstance(fichier, dict) else ""
+            chemin = Path(get_skills_registry().output_dir) / Path(nom).name
+            if nom and chemin.suffix.lower() == f".{fmt}" and str(chemin) not in vus and chemin.is_file():
+                vus.add(str(chemin))
+                sources.append(_Source(chemin, str(fichier.get("retouche_de") or nom), not fichier.get("retouche_de")))
+        for piece in donnees.get("attachments") or []:
+            brute = str((piece or {}).get("path") or "") if isinstance(piece, dict) else ""
+            if not brute.lower().endswith(f".{fmt}") or brute in vus:
+                continue
+            vus.add(brute)
+            try:
+                chemin = validate_file_path(brute)
+                if chemin.is_file() and chemin.stat().st_size <= TAILLE_MAXIMALE:
+                    sources.append(_Source(chemin, chemin.name))
+            except (OSError, RuntimeError, ValueError):
+                continue
+    return sources[:6]
+
+
+def _essayer(fmt: str, source: _Source, contenu: str, titre: str | None, message: str, passages: list[dict[str, Any]]) -> Bilan:
+    with TemporaryDirectory(prefix="therese-retouche-") as dossier:
+        return retoucher(fmt, source.chemin, contenu, Path(dossier) / f"essai.{fmt}", titre=titre, message=message, passages=passages)
+
+
+async def poser_la_retouche(arguments: dict[str, Any], session: Any, conversation_id: str | None, message: str) -> str:
+    """Pose sur la carte le fichier à retoucher. Rend ce que le modèle peut en dire."""
+    from app.services.skills.demande_de_document import ASPECT_INCHANGE
+
+    for cle in (CLE_RETOUCHE, CLE_ECRAN):
+        arguments.pop(cle, None)
+    fmt = str(arguments.get("format") or "").strip().lower()
+    contenu = str(arguments.get("content") or "")
+    if fmt not in FORMATS or not conversation_id or not contenu.strip() or not isinstance(session, AsyncSession):
+        return ""
+    style = arguments.get("_style_demande") or {}
+    aspect = any(style.get(cle) for cle in _ASPECT_DU_DOCUMENT)
+    passages = [m for m in style.get("mots") or [] if isinstance(m, dict)]
+    titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
+    proche: _Source | None = None
+    for source in await _fichiers_du_fil(session, conversation_id, fmt):
+        try:
+            bilan = await asyncio.to_thread(_essayer, fmt, source, contenu, titre, message, passages)
+        except NonRetouchable as refus:
+            logger.info("Retouche écartée pour ce fichier : %s", refus)
+            if not source.du_gabarit and (refus.part >= _PART_COMMUNE or permis(message).traduction):
+                proche = proche or source
+            continue
+        except Exception as exc:  # noqa: BLE001 - un fichier qu'on ne sait pas reprendre se refait au gabarit
+            logger.warning("Retouche impossible (%s), gabarit", type(exc).__name__)
+            proche = proche or (None if source.du_gabarit else source)
+            continue
+        if source.du_gabarit:
+            return ""  # Sa dernière version vient du gabarit : la suivante aussi, avec le même aspect.
+        if aspect:
+            proche = source
+            break
+        arguments[CLE_RETOUCHE] = {
+            "chemin": str(source.chemin), "nom": source.nom, "message": message[:2000], "contenu": contenu, "passages": passages,
+        }
+        if bilan.aspects:
+            arguments.pop(ASPECT_INCHANGE, None)
+        arguments[CLE_ECRAN] = {
+            "nom": source.nom, "bilan": bilan.en_clair(), "changements": [[a[:200], b[:200]] for a, b in bilan.modifies[:8]],
+            "ajouts": [x[:200] for x in bilan.ajoutes[:8]], "retires": [x[:200] for x in bilan.retires[:8]],
+            "aspects": [x[:200] for x in bilan.aspects[:8]],
+        }
+        if not bilan.change():
+            return (f" Attention : ce contenu est identique à « {source.nom} », le fichier ne changera pas. Si une "
+                    "modification était demandée, rappelle l'outil avec le contenu modifié.")
+        note = (f" Le fichier « {source.nom} » de l'utilisateur est repris tel quel, avec : {bilan.en_clair()}. Sa mise en page "
+                "est gardée et l'original n'est pas touché. N'annonce que cela.")
+        if bilan.gardes:
+            note += (f" {len(bilan.gardes)} passage(s) absent(s) de ton texte restent dans le fichier : "
+                     f"« {bilan.gardes[0][:80]} ». N'annonce pas leur retrait.")
+        return note
+    if proche is None:
+        return ""
+    avis = REFAIT.format(nom=proche.nom)
+    arguments[ASPECT_INCHANGE] = " ".join(p for p in (arguments.get(ASPECT_INCHANGE), avis) if p)
+    return f" À dire à l'utilisateur : {avis} N'écris pas que le reste est conservé tel quel."
+
+
+async def deposer_la_retouche(
+    registre: SkillsRegistry, skill_id: str, requete: SkillExecuteRequest, arguments: dict[str, Any],
+) -> SkillExecuteResponse | None:
+    """Le fichier retouché, rangé comme tout document produit. None : le gabarit prend le relais."""
+    from app.services.marquage_ia import marquer_document
+    from app.services.path_security import validate_file_path
+    from app.services.skills.base import SkillExecuteResponse, SkillResult
+
+    pose = arguments.get(CLE_RETOUCHE)
+    skill = registre.get(skill_id)
+    if not isinstance(pose, dict) or skill is None:
+        return None
+    fmt = skill_id.removesuffix("-pro")
+    identifiant = skill.generate_file_id()
+    nom = str(pose.get("nom") or "")
+    sortie = skill.get_output_path(identifiant, Path(nom).stem or requete.title or "document")
+
+    def ecrire() -> Bilan:
+        source = validate_file_path(str(pose.get("chemin") or ""))
+        bilan = retoucher(fmt, source, str(pose.get("contenu") or ""), sortie,
+                          titre=requete.title, message=str(pose.get("message") or ""), passages=pose.get("passages") or ())
+        marquer_document(sortie, requete.context.get("_ai_provenance"))
+        return bilan
+
+    try:
+        bilan = await asyncio.to_thread(ecrire)
+    except Exception as exc:  # noqa: BLE001 - l'original a pu être déplacé entre la carte et l'accord
+        logger.warning("Retouche non écrite (%s), gabarit", type(exc).__name__)
+        sortie.unlink(missing_ok=True)
+        arguments["_aspect_inchange"] = REFAIT.format(nom=nom)
+        return None
+    resultat = SkillResult(
+        file_id=identifiant, file_path=sortie, file_name=sortie.name, file_size=sortie.stat().st_size,
+        mime_type=skill.get_mime_type(), format=skill.output_format,
+        avertissement=recu(nom, bilan),
+    )
+    registre._file_cache[identifiant] = resultat
+    return SkillExecuteResponse(
+        success=True, file_id=identifiant, file_name=sortie.name, file_size=resultat.file_size,
+        download_url=f"/api/skills/download/{identifiant}", preview=None, avertissement=resultat.avertissement, retouche=True,
+    )
+
+
+def recu(nom: str, bilan: Bilan) -> str:
+    """Ce que la personne lit sous son fichier."""
+    if not bilan.change():
+        return f"c'est une copie de « {nom} », sans aucun changement."
+    phrase = f"c'est ton fichier « {nom} », avec {bilan.en_clair()}. Le reste n'a pas bougé et l'original est intact."
+    if bilan.gardes:
+        extrait = " ".join(bilan.gardes[0].split())
+        phrase += f" Gardé aussi, faute de demande de retrait : « {extrait[:80]}{'…' if len(extrait) > 80 else ''} »"
+        phrase += f" et {len(bilan.gardes) - 1} autre(s) passage(s)." if len(bilan.gardes) > 1 else "."
+    return " ".join([phrase, *bilan.avis])

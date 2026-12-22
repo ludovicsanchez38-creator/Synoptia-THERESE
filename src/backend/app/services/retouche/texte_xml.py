@@ -1,0 +1,52 @@
+"""Changer des mots dans un paragraphe Word ou PowerPoint sans toucher à son aspect."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+from app.services.retouche.commun import PUCE_RE, NonRetouchable, mots_changes, sans_marques
+
+XML_ESPACE = "{http://www.w3.org/XML/1998/namespace}space"
+
+
+def poser_le_texte(noeuds: Sequence[tuple[Any, str]], nouveau: str) -> bool:
+    """`noeuds` : les morceaux du paragraphe, dans l'ordre. Un nœud de texte
+    (`w:t`, `a:t`) se réécrit ; une tabulation ou un retour (nœud None) reste.
+
+    Seuls les mots qui changent sont remplacés, chacun dans le morceau où il
+    était : la police, la couleur et le gras voisins ne bougent pas."""
+    ancien = "".join(texte for _, texte in noeuds)
+    puce = PUCE_RE.match(ancien)
+    nouveau = sans_marques(nouveau)
+    if puce:
+        nouveau = puce[0] + PUCE_RE.sub("", nouveau)
+    changes = mots_changes(ancien, nouveau)
+    if not changes:
+        return False
+    if not any(noeud is not None for noeud, _ in noeuds):
+        raise NonRetouchable("paragraphe sans texte modifiable")
+    textes = [texte for _, texte in noeuds]
+    debuts, position = [], 0
+    for texte in textes:
+        debuts.append(position)
+        position += len(texte)
+    for debut, fin, neuf in reversed(changes):
+        restant = neuf
+        touches = [r for r, (noeud, _) in enumerate(noeuds) if noeud is not None
+                   and debuts[r] <= fin and debuts[r] + len(noeuds[r][1]) >= debut]
+        # Le morceau qui contient le premier mot remplacé reçoit le nouveau ; un
+        # ajout pur suit le morceau qui finit là, sinon ouvre le suivant.
+        porteurs = [r for r in touches if debuts[r] < fin and debuts[r] + len(noeuds[r][1]) > debut] or touches[:1]
+        if not porteurs:
+            raise NonRetouchable("mots introuvables dans le paragraphe")
+        for r in reversed(porteurs):
+            a, b = max(0, debut - debuts[r]), min(len(textes[r]), max(0, fin - debuts[r]))
+            pose = restant if r == porteurs[0] else ""
+            textes[r] = textes[r][:a] + pose + textes[r][b:]
+    for (noeud, avant), apres in zip(noeuds, textes, strict=True):
+        if noeud is not None and avant != apres:
+            noeud.text = apres
+            if noeud.tag.endswith("}t") and "wordprocessingml" in noeud.tag and apres != apres.strip():
+                noeud.set(XML_ESPACE, "preserve")
+    return True
