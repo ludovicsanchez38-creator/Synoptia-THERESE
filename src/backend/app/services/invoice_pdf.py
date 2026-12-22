@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.pdf_theme import SYNOPTIA_THEME, PDFTheme
+from app.services.signes_pdf import signes_imprimables
 from app.services.user_profile import forme_juridique
 from reportlab.lib import colors
 from reportlab.lib.colors import HexColor
@@ -312,7 +313,7 @@ def _texte_pdf(texte: str) -> str:
     l'échappement."""
     from xml.sax.saxutils import escape
 
-    return escape(str(texte)).replace("\n", "<br/>")
+    return signes_imprimables(escape(str(texte)).replace("\n", "<br/>"), SYNOPTIA_THEME.font_regular)
 
 def _montant_fr(valeur: float) -> str:
     """Un montant a la francaise : deux decimales, separateur virgule.
