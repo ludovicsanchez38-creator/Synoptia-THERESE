@@ -5570,6 +5570,27 @@ def _taches_du_second_tour(appels: list[ToolCall], conversation_id: str) -> tupl
     return a_presenter, rattachee
 
 
+#: 0.93 : écritures qui peuvent suivre une première carte, et lectures qui les préparent.
+_ACTIONS_QUI_S_ENCHAINENT = frozenset({
+    "create_calendar_event", "create_contact", "create_invoice", "create_project", "create_task", "programmer", "send_email"})
+_LECTURES_D_UNE_SUITE = frozenset({
+    "invoice_totals", "list_calendar_events", "list_tasks", "read_contact", "read_emails", "search_emails", "search_invoices"})
+
+
+def _suites_apres_une_carte(
+    appels: list[ToolCall], posees: set[str], offerts: set[str], sans: set[str],
+) -> list[ToolCall]:
+    """0.93 : « Réponds à Lucas et note dans mes tâches de préparer la convention ».
+
+    La tâche se préparait pendant que le modèle cherchait le mail ; la réponse, prête au
+    tour suivant, disparaissait sans un mot. Une AUTRE action a maintenant sa carte. Chaque
+    outil déjà en carte est retiré : un modèle qui se répète (BUG-121) s'arrête toujours là."""
+    if not posees or not posees <= _ACTIONS_QUI_S_ENCHAINENT:
+        return []
+    permis = (_ACTIONS_QUI_S_ENCHAINENT | _LECTURES_D_UNE_SUITE) & offerts - posees - sans - {"create_task"}
+    return [a for a in appels if a.name in permis and not getattr(a, "arguments_invalides", False)]
+
+
 def _echeance_avant_emission(arguments: dict[str, Any]) -> str | None:
     """Le refus à rendre au modèle si l'échéance d'un brouillon précède son émission."""
     from datetime import datetime, timedelta
@@ -7500,13 +7521,21 @@ async def _executer_outils_et_continuer(
             tache_a_presenter = False
             # 0.93 : seule exception, la tâche demandée qui n'arrive qu'ici ; elle
             # a sa carte, une seule fois, et le tour n'offre plus que cet outil.
-            if (new_tool_calls and fin_outils and sensitive_pending and not apres_une_carte
-                    and "create_task" in noms_offerts and not annulation_observee()):
-                new_tool_calls, rattachee = _taches_du_second_tour(new_tool_calls, conversation_id)
-                if rattachee and _PHRASE_TACHE_APRES_CONTACT not in phrases_moteur:
-                    phrases_moteur.append(_PHRASE_TACHE_APRES_CONTACT)
+            # Une autre action, jamais encore en carte, a la sienne aussi (`_suites_apres_une_carte`).
+            if new_tool_calls and fin_outils and sensitive_pending and not annulation_observee():
+                posees = {nom for nom, resultat, _ in exec_records if _ATTENTE_CONFIRMATION in resultat}
+                suites_a_presenter = _suites_apres_une_carte(
+                    new_tool_calls, posees, {n for n in noms_offerts if n}, {"create_invoice"} if devis_lie is not None else set())
+                taches: list[ToolCall] = []
+                if not apres_une_carte and "create_task" in noms_offerts:
+                    taches, rattachee = _taches_du_second_tour(new_tool_calls, conversation_id)
+                    if rattachee and _PHRASE_TACHE_APRES_CONTACT not in phrases_moteur:
+                        phrases_moteur.append(_PHRASE_TACHE_APRES_CONTACT)
+                new_tool_calls = [*suites_a_presenter, *taches]
                 tache_a_presenter = bool(new_tool_calls)
-                if tache_a_presenter:
+                if suites_a_presenter:
+                    tools = [o for o in tools if _nom_d_outil(o) not in posees or (taches and _nom_d_outil(o) == "create_task")]
+                elif taches:
                     tools = [o for o in tools if _nom_d_outil(o) == "create_task"]
             if (
                 new_tool_calls
