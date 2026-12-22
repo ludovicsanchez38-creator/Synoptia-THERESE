@@ -176,7 +176,12 @@ def _dates(piece: Any) -> str:
 
 
 def nom_du_client(piece: Any, contact: Any) -> str:
-    return str(piece.client_name or (contact.display_name if contact is not None else "") or "client inconnu")
+    """L'entreprise facturée d'abord, la personne ensuite : « La Table des Lices (Sandrine Coustet) »."""
+    personne = str(piece.client_name or (contact.display_name if contact is not None else "") or "").strip()
+    societe = str(piece.client_company or (contact.company if contact is not None else "") or "").strip()
+    if societe and personne and societe.casefold() not in personne.casefold():
+        return f"{societe} ({personne})"
+    return societe or personne or "client inconnu"
 
 
 def numero(piece: Any) -> str:
@@ -294,17 +299,22 @@ def tableau(pieces: Sequence[Any], noms: dict[str, str]) -> str:
     des_devis = all(p.document_type == "devis" for p in ordre)
     entetes = ["Date", "Numéro", "Type", "Client", "Total HT", *(f"TVA {_taux(t)}" for t in taux), *(["TVA totale"] if len(taux) != 1 else []),
                "Total TTC", *(["Devise"] if devises else []), "Statut", *(["Valable jusqu’au"] if des_devis else ["Échéance", "Payée le"])]
+    # L'entreprise facturée, au bout : l'export pour la comptable disait « Sandrine Coustet » pour un restaurant (0.93, passe 8).
+    societes = {p.id: (p.client_company or "").strip() for p in ordre}
+    avec_societe = any(societes[p.id] and societes[p.id] != p.client_name for p in ordre)
+    entetes += ["Entreprise"] if avec_societe else []
     lignes = []
     for p in ordre:
         signe = -1 if p.document_type == "avoir" else 1
         des_taux = tva_par_taux([p])
         lignes.append([
             f"{p.issue_date:%d/%m/%Y}", "Brouillon" if str(p.invoice_number).startswith("PROV-") else p.invoice_number,
-            _TYPES.get(p.document_type, p.document_type), noms[p.id], f"{signe * _dec(p.subtotal_ht):.2f}",
+            _TYPES.get(p.document_type, p.document_type), p.client_name or noms[p.id], f"{signe * _dec(p.subtotal_ht):.2f}",
             *(f"{des_taux.get(t, (Decimal(0), Decimal(0)))[1]:.2f}" for t in taux), *([f"{signe * _dec(p.total_tax):.2f}"] if len(taux) != 1 else []),
             f"{signe * _dec(p.total_ttc):.2f}", *([p.currency] if devises else []),
             libelle_statut_pdf(statut_reel(p), p.document_type), f"{p.due_date:%d/%m/%Y}" if p.document_type != "avoir" else "",
             *([] if des_devis else [f"{p.payment_date:%d/%m/%Y}" if p.payment_date and p.status == "paid" else ""]),
+            *([societes[p.id]] if avec_societe else []),
         ])
     if not devises:
         premiere, derniere = entetes.index("Total HT"), entetes.index("Total TTC")
