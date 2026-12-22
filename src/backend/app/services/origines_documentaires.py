@@ -37,6 +37,7 @@ from app.models.entities import (
     Invoice,
     Message,
     OrigineDocumentaire,
+    Programmation,
     Project,
     Task,
 )
@@ -47,6 +48,7 @@ from sqlmodel import col, select
 
 TYPES: dict[type[Any], str] = {
     Contact: "contact", Project: "project", Task: "task", Invoice: "invoice", CalendarEvent: "event",
+    Programmation: "programmation",
 }
 
 #: Clé des données d'un message : documents d'origine des fiches reprises.
@@ -300,7 +302,10 @@ REFUS_CHAMPS_NON_VALIDES = (
     "vérifié, puis confirme.")
 
 
-OUTILS = frozenset({"create_contact", "create_project", "create_task", "create_invoice", "create_calendar_event"})
+#: « Rappelle-moi lundi d'appeler Yvan » était refusé dès que la fiche d'Yvan venait d'un tableau joint.
+OUTILS = frozenset({
+    "create_contact", "create_project", "create_task", "create_invoice", "create_calendar_event", "programmer",
+})
 
 
 def ecriture_possible(session: Any, config: Any, outil: str) -> bool:

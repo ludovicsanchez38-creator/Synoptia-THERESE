@@ -1187,7 +1187,7 @@ class OrigineDocumentaire(SQLModel, table=True):
 
     __tablename__ = "origines_documentaires"
 
-    entity_type: str = Field(primary_key=True)  # contact, project, task, invoice, event
+    entity_type: str = Field(primary_key=True)  # contact, project, task, invoice, event, programmation
     entity_id: str = Field(primary_key=True)
     documents: str  # JSON : noms des documents
     conversation_id: str | None = None
