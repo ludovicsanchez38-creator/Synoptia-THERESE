@@ -64,6 +64,7 @@ def test_un_prix_ttc_retombe_sur_son_montant(ttc, quantite, taux, attendu):
 @pytest.mark.parametrize(("arguments", "dit"), [
     ({"lines": [POSE, _ligne("Remise", 1, -2000, 20)]}, "dépasse ce qu’il y a à facturer"),
     ({"lines": [_ligne("Trop-perçu", 1, -100, 20)]}, "avoir"),
+    ({"lines": [POSE, _ligne("Escompte de 3 % pour paiement comptant", 1, -25.2, 20)]}, "dans notes"),
     ({"lines": [{"description": "Pose", "quantity": 1, "tva_rate": 20}]}, "Demande-le"),
     ({"lines": [{**POSE, "quantity": 0}]}, "quantité"),
     ({"lines": [POSE], "remise_pourcent": 10}, "ligne de plus"),

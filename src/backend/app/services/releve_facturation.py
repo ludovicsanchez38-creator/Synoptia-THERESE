@@ -235,8 +235,9 @@ def tableau(pieces: Sequence[Any], noms: dict[str, str]) -> str:
     ordre = sorted(pieces, key=lambda p: (p.issue_date.replace(tzinfo=None), p.invoice_number))
     taux = [t for t in tva_par_taux(ordre) if t]
     devises = len({p.currency for p in ordre}) > 1
+    des_devis = all(p.document_type == "devis" for p in ordre)
     entetes = ["Date", "Numéro", "Type", "Client", "Total HT", *(f"TVA {_taux(t)}" for t in taux), *(["TVA totale"] if len(taux) != 1 else []),
-               "Total TTC", *(["Devise"] if devises else []), "Statut", "Échéance", "Payée le"]
+               "Total TTC", *(["Devise"] if devises else []), "Statut", *(["Valable jusqu’au"] if des_devis else ["Échéance", "Payée le"])]
     lignes = []
     for p in ordre:
         signe = -1 if p.document_type == "avoir" else 1
@@ -247,11 +248,11 @@ def tableau(pieces: Sequence[Any], noms: dict[str, str]) -> str:
             *(f"{des_taux.get(t, (Decimal(0), Decimal(0)))[1]:.2f}" for t in taux), *([f"{signe * _dec(p.total_tax):.2f}"] if len(taux) != 1 else []),
             f"{signe * _dec(p.total_ttc):.2f}", *([p.currency] if devises else []),
             libelle_statut_pdf(statut_reel(p), p.document_type), f"{p.due_date:%d/%m/%Y}" if p.document_type != "avoir" else "",
-            f"{p.payment_date:%d/%m/%Y}" if p.payment_date and p.status == "paid" else "",
+            *([] if des_devis else [f"{p.payment_date:%d/%m/%Y}" if p.payment_date and p.status == "paid" else ""]),
         ])
     if not devises:
         premiere, derniere = entetes.index("Total HT"), entetes.index("Total TTC")
-        lignes.append(["Total", "", "", "", *(f"=SUM({chr(65 + c)}2:{chr(65 + c)}{len(ordre) + 1})" for c in range(premiere, derniere + 1)), "", "", ""])
+        lignes.append(["Total", "", "", "", *(f"=SUM({chr(65 + c)}2:{chr(65 + c)}{len(ordre) + 1})" for c in range(premiere, derniere + 1)), *[""] * (len(entetes) - derniere - 1)])
     rendu = [entetes, ["---"] * len(entetes), *([cellule_pour_classeur(str(c)) if not str(c).startswith("=SUM(") else c for c in ligne] for ligne in lignes)]
     return "\n".join("| " + " | ".join(ligne) + " |" for ligne in rendu)
 

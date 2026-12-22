@@ -162,6 +162,10 @@ def preparer(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         lignes = [ligne for ligne in lignes if _total(ligne) >= 0]
         if not lignes:
             motif = "il ne porte que des montants négatifs. Un montant à rendre au client est un avoir : document_type avoir, avec facture_origine."
+        if escompte := next((d for d in deductions if "escompte" in _plat(d["description"])), None):
+            # « 3 % si elle paie comptant » : la condition n'est pas remplie, le prix entier reste dû.
+            motif = (f"« {escompte['description']} » dépend du paiement et ne se déduit pas d’avance. Garde le prix entier, sans cette ligne, "
+                     "et écris l’escompte et sa condition dans notes.")
         for deduction in deductions:
             motif = motif or _deduire(deduction, lignes, str(demande.get("currency") or "EUR"),
                                        "" if demande.get("tva_applicable") is False else " HT")

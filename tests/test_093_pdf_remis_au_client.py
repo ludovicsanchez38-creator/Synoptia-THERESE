@@ -121,3 +121,13 @@ def test_une_piece_tient_sur_une_page_ou_garde_son_dessin(tmp_path, mots):
     finally:
         invoice_pdf._tenir_sur_une_page = ordinaire
     assert len(pages) == 1 or pages == aerees
+
+
+@pytest.mark.parametrize(("note", "neant"), [("Escompte de 3 % en cas de paiement comptant.", False), ("Accès par la cour.", True)])
+@pytest.mark.parametrize("converti", [False, True])
+async def test_un_escompte_accorde_n_est_pas_dementi(client, monkeypatch, tmp_path, note, neant, converti):
+    async def convertir(devis):
+        return (await client.post(f"/api/invoices/{devis}/convert-to-invoice")).json()["id"]
+
+    _, texte = await _pdf(client, monkeypatch, tmp_path, document_type="devis", notes=note, modifier=convertir if converti else None)
+    assert note in texte and ("Escompte pour paiement anticipé : néant" in texte) == neant

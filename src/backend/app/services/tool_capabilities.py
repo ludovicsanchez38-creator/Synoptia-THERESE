@@ -107,7 +107,7 @@ def capacites_outils(tool_names: list[str], *, lectures_locales: Collection[str]
             "l'échéance est rattrapée une fois à l'ouverture.\n"
         )
     if "create_invoice" in tool_names:
-        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Les numéros sont automatiques, à la suite, à l'émission (FACT-2026-001) : aucun réglage ne permet d'en choisir le départ, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
+        capabilities += "- **create_invoice** : Préparer un brouillon de facture, de devis ou d'avoir dans le module Devis et factures, à confirmer. Aucune émission ni envoi. Rembourser, annuler ou corriger une facture émise : un avoir, jamais un document Word ou PDF. Le numéro et la date d'une facture se posent seuls à l'émission, à la suite (FACT-2026-001) : elle ne s'antidate pas (service_date porte la date des travaux) et aucun réglage ne permet de choisir le premier numéro, dis-le au lieu de le retenir comme une préférence. Le PDF est toujours en français, même pour un client étranger : dis-le.\n"
         if "create_contact" in tool_names:
             capabilities += (
                 "  Client sans fiche : prépare create_contact et create_invoice dans le même tour, avec "

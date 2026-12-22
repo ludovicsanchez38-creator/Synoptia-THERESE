@@ -856,7 +856,8 @@ class InvoicePDFGenerator:
             penalty_lines = (
                 f"{mention_penalite}<br/>"
                 f"Indemnité forfaitaire pour frais de recouvrement : 40 {currency_symbol}.<br/>"
-                "Escompte pour paiement anticipé : néant.<br/>"
+                # Une note qui accorde un escompte ne se fait pas démentir deux lignes plus bas.
+                + ("" if "escompte" in str(donnees.get("notes") or "").casefold() else "Escompte pour paiement anticipé : néant.<br/>")
             )
         else:
             penalty_lines = (
@@ -885,6 +886,8 @@ class InvoicePDFGenerator:
             # B-1357 : « à réception de facture, net à 30 jours » se contredisait.
             reglement = "Paiement à 30 jours à compter de la réception de la facture.<br/>"
         if legal_mentions:
+            if "escompte" in str(donnees.get("notes") or "").casefold():
+                legal_mentions = legal_mentions.replace("Escompte pour paiement anticipé : néant.", "").strip()
             penalty_lines = _texte_pdf(legal_mentions) + "<br/>"
 
         if self._current_document_type == "avoir":

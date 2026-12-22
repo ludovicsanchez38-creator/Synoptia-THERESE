@@ -186,3 +186,14 @@ async def test_ce_qui_reste_a_encaisser_signale_les_factures_jamais_emises(db_se
     await _piece(db_session, faure, "PROV-1", datetime(2026, 12, 3), (437.5, 437.5, 0), statut="draft")
     encours = await execute_workspace_tool("invoice_totals", {}, db_session)
     assert '"encours_ttc": 0' in encours and '"factures_en_brouillon": {"nombre": 1, "total_ttc_par_devise": {"EUR": 437.5}' in encours
+
+
+async def test_un_tableau_de_devis_parle_de_validite(db_session):
+    faure = await _client(db_session, "Lucie", "Faure")
+    for rang in range(2):
+        await _piece(db_session, faure, f"DEV-2026-00{rang}", datetime(2026, 12, 3), (400, 480, 20), genre="devis")
+    await _chercher(db_session, document_type="devis", fil="fil-devis")
+    contenu = tool_confirmations.canoniser_arguments(
+        "generate_document", {"format": "xlsx", "title": "Devis", "content": "[[pieces:1]]"}, conversation_id="fil-devis")["content"]
+    lignes = [ligne for ligne in contenu.splitlines() if ligne.startswith("|")]
+    assert "Valable jusqu’au" in lignes[0] and "Payée le" not in contenu and len({ligne.count("|") for ligne in lignes}) == 1
