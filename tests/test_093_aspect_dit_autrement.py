@@ -92,7 +92,7 @@ async def test_centrer_le_titre_laisse_le_texte_a_gauche(tmp_path: Path):
     ("docx", "Mets les plats en rouge foncé", "« plats » n'est pas écrit ainsi"),
     ("docx", "Ajoute mon logo en haut et passe en paysage", "les images et les logos"),
     ("pptx", "Centre tout", "centrage ne change pas dans un PowerPoint"),
-    ("docx", "Souligne les prix", "n'a pas été comprise"),
+    ("docx", "Souligne les dates", "n'a pas été comprise"),
     ("pdf", "Mets les titres en vert", "mise en page standard"),
 ])
 def test_ce_que_le_fichier_n_aura_pas_se_lit_sur_le_recu(fmt, message, sur_le_recu):
@@ -111,3 +111,39 @@ def test_rien_a_signaler_quand_l_aspect_est_la(message):
     poser_la_demande(carte, [message])
     note_sur_l_aspect(carte, message)
     assert "_aspect_inchange" not in carte
+
+
+AFFICHE = "# Les Tables de Karima\n\n## Tajine : 13,50 €\n\nCouscous : 14 €\n\n| Plat | Prix |\n| --- | --- |\n| Lasagnes | 9,50 € |\n\n12 parts par plat"
+EN_PASSANT = "Fais une affiche Word pour mon stand. Écris gros, centré, souligne les prix et ajoute mon logo"
+
+
+@pytest.mark.asyncio
+async def test_l_affiche_du_marche_a_tout_ce_qui_se_dit_en_passant(tmp_path: Path):
+    """Chez Mistral Large, la carte est partie sans centrage ni souligné, et rien ne le disait."""
+    carte = {"format": "docx", "content": AFFICHE, "style": "fond blanc, titres en terracotta foncé, les prix 13,50 €, 14 € et 9,50 € en rouge vif"}
+    poser_la_demande(carte, [EN_PASSANT])
+    note = note_sur_l_aspect(carte, EN_PASSANT)
+    assert "« les prix » souligné" in note and "centré" in note
+    assert carte["_aspect_inchange"] == "les images et les logos s'ajoutent dans le fichier, THÉRÈSE ne sait pas encore les y mettre."
+    resultat = await DocxSkill(output_dir=tmp_path).execute(
+        SkillParams(title="Affiche", content=AFFICHE, metadata={cle: carte[cle] for cle in ("_style_demande", "_demande_lue")}))
+    doc = Document(str(resultat.file_path))
+    tous = [*doc.paragraphs, *(p for t in doc.tables for c in t._cells for p in c.paragraphs)]
+    assert [r.text.replace("\u00a0", " ") for p in tous for r in p.runs if r.font.underline] == ["13,50 €", "14 €", "9,50 €"]
+    assert all(p.alignment == WD_ALIGN_PARAGRAPH.CENTER for p in tous if p.text.strip())
+    assert doc.styles["Normal"].font.size.pt > 14
+
+
+@pytest.mark.parametrize(("message", "aspect"), [
+    ("Mets les prix en rouge foncé", {"couleur": ROUGE}), ("Mets tous les prix en gras", {"gras": True}),
+    ("souligne les tarifs", {"souligne": True}), ("Une affiche bleue, avec les prix en vert", {"couleur": VERT}),
+])
+def test_les_prix_sont_tous_les_montants(message, aspect):
+    assert _mots(style.style_dans(message))["les prix"] == aspect
+
+
+@pytest.mark.parametrize("message", [
+    "Mets les prix négatifs en rouge", "Une lettre qui souligne les prix cassés du concurrent", "Augmente les prix de 3 %",
+])
+def test_un_prix_du_sujet_ne_souligne_rien(message):
+    assert "les prix" not in _mots(style.style_dans(message))

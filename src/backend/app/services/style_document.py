@@ -161,6 +161,13 @@ _PASSAGE_SUIVANT_RE = re.compile(rf"\s*(?:,|et|,\s*et)\s+(?P<t>(?:le |la |les |l
 #: « Mon nom », « la phrase sur les devis » : le modèle, qui a le document,
 #: donne les mots exacts dans l'argument `style`.
 _PASSAGE_A_TRADUIRE_RE = re.compile(r"^(?:mon|ma|mes|notre|nos)\b|^(?:la |les |ce |cette |le )?(?:phrases?|passages?|paragraphes?|parties?|dates?|adresses?|montants?|prix|noms?)\b")
+#: « Les prix en rouge », « souligne les tarifs » : tous les montants écrits, sans attendre le modèle.
+_LES_PRIX = r"(?:tous\s+)?(?:les|mes)\s+(?:prix|tarifs|montants)"
+_PRIX_RE = re.compile(
+    rf"\b(?:mets|mettez|mettre|ecris|affiche|colore)\s+(?:aussi\s+|bien\s+)?{_LES_PRIX}\s+(?P<a>{_ASPECTS})|\b(?P<s>souligne)[rz]?\s+(?:aussi\s+|bien\s+)?{_LES_PRIX}(?=\s*(?:[,.;!?\n]|$|et\b|en\b))"
+    rf"|(?:,|\bet|\bavec)\s+{_LES_PRIX}\s+(?P<a2>{_ASPECTS})")
+PRIX = "les prix"
+_MONTANT_ECRIT_RE = re.compile(r"(?<![\w,.])\d[\d\u00a0\u202f ]*(?:[.,]\d{1,2})?\s?(?:€|euros?\b)")
 _ARTICLES_RE = re.compile(r"^(?:(?:le|la|les|l'|un|une|ce|cette|moi|mots?|ligne|colonne|cases?)\s*(?:de\s+|du\s+)?(?<=[\s'])\s*)+")
 #: Un document qui se lit de loin : une affiche, une consigne au mur.
 _GRAND_RE = re.compile(
@@ -189,6 +196,8 @@ _CENTRER_RE = re.compile(
     rf"\bcentre[rz]?(?:[-\s]moi)?\s+{_A_CENTRER}\b|(?:^|[.;,!?\n]\s*|\bet\s+)centre[rz]?-(?:le|la|les)\b"
     rf"|\b(?:{_A_CENTRER}|texte|contenu|mise\s+en\s+page|document|menu)\s+(?:soit\s+|bien\s+|entierement\s+)?centree?s?\b(?!-|\s+(?:de|du|d'|commercial|sur|social))"
     r"|\bau\s+(?:centre|milieu)\s+de\s+la\s+(?:page|feuille)\b"
+    # « Écris gros, centré, souligne les prix » : le mot seul, entre deux virgules.
+    r"|(?:,|\bet|\ben)\s+(?:tout\s+|bien\s+)?centree?s?(?=\s*(?:[,.;!?\n]|$|et\b))"
 )
 _CENTRER_LE_TITRE_RE = re.compile(r"\bcentre[rz]?(?:[-\s]moi)?\s+(?:le|les|mon)\s+(?:grand\s+)?titres?\b|\btitres?\s+(?:soit\s+|bien\s+)?centree?s?\b(?!-|\s+(?:de|du|d'|sur))")
 _ALIGNER_RE = re.compile(r"\b(?:aligne\w*|remets?|remettre|cale\w*)\b[^.;\n]{0,30}?\ba\s+gauche\b|\b(?:enleve|retire|annule)\w*\s+le\s+centrage\b|\b(?:pas|plus|ne\s+\w+\s+plus)\s+centree?s?\b")
@@ -352,6 +361,11 @@ def _passages_colores(message: str) -> list[dict[str, Any]]:
             lus.setdefault(passage, {"texte": passage, **({"couleur": couleur} if couleur else {}), **({"gras": True} if gras else {}),
                                      **({"italique": True} if italique else {}), **({"souligne": True} if souligne else {})})
 
+    for prix in _PRIX_RE.finditer(_plat(message)):
+        dit = prix["a"] or prix["a2"] or "souligne"
+        couleur = _UNE_COULEUR_RE.search(dit)
+        noter(PRIX, _couleur_lue(couleur[0]) if couleur else None, bool(re.search(r"\bgras\b", dit)),
+              italique="italique" in dit, souligne="soulign" in dit)
     for cite in _ENTRE_GUILLEMETS_RE.finditer(message):
         apres = _ASPECT_APRES_RE.match(_plat(_AUTRES_CITES_RE.sub("", cite["suite"])))
         avant = _CITES_AVANT_RE.sub("", message[: cite.start()])
@@ -451,12 +465,12 @@ def _reprend_ses_couleurs(proposition: str, siennes: set[str]) -> bool:
 
 #: Ce que THÉRÈSE ne sait pas faire dans un fichier, à dire plutôt qu'à promettre.
 _HORS_DE_PORTEE: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("l'orientation paysage", re.compile(r"\b(?:en|format|mode|orientation)\s+(?:format\s+)?paysage\b")),
-    ("les images et les logos", re.compile(
+    ("l'orientation paysage se règle dans le fichier, THÉRÈSE ne sait pas encore la changer", re.compile(r"\b(?:en|format|mode|orientation)\s+(?:format\s+)?paysage\b")),
+    ("les images et les logos s'ajoutent dans le fichier, THÉRÈSE ne sait pas encore les y mettre", re.compile(
         r"\b(?:ajoute|mets|mettre|insere|place|colle|integre)\w*\s+[^.;\n]{0,24}?\b(?:logos?|photos?|images?|illustrations?)\b(?!\s+de\s+marque)")),
-    ("les marges et l'interligne", re.compile(r"\b(?:reduis|reduire|augmente|elargis|agrandi|change|diminue)\w*\s+[^.;\n]{0,16}?\b(?:marges|interlignes?)\b")),
-    ("les cadres et les bordures", re.compile(r"\bencadre[rz]?\s+(?:le|la|les|«|\")|\b(?:ajoute|mets|mettre)\w*\s+(?:un|une|des)\s+(?:cadres?|bordures?|filigranes?)\b")),
-    ("le texte en colonnes", re.compile(r"\b(?:texte|menu|page|le|tout|ca)\s+(?:en|sur)\s+(?:deux|trois|2|3)\s+colonnes\b")),
+    ("les marges et l'interligne se règlent dans le fichier", re.compile(r"\b(?:reduis|reduire|augmente|elargis|agrandi|change|diminue)\w*\s+[^.;\n]{0,16}?\b(?:marges|interlignes?)\b")),
+    ("les cadres et les bordures s'ajoutent dans le fichier", re.compile(r"\bencadre[rz]?\s+(?:le|la|les|«|\")|\b(?:ajoute|mets|mettre)\w*\s+(?:un|une|des)\s+(?:cadres?|bordures?|filigranes?)\b")),
+    ("le texte en colonnes se règle dans le fichier", re.compile(r"\b(?:texte|menu|page|le|tout|ca)\s+(?:en|sur)\s+(?:deux|trois|2|3)\s+colonnes\b")),
 )
 
 
@@ -543,7 +557,8 @@ def passages_presents(demande: dict[str, Any] | None, contenu: str) -> tuple[lis
     presents: list[str] = []
     absents: list[str] = []
     for mot in (demande or {}).get("mots") or []:
-        (presents if _lettre_a_lettre(mot["texte"]) in plat else absents).append(mot["texte"])
+        trouve = _MONTANT_ECRIT_RE.search(contenu) if mot["texte"] == PRIX else _lettre_a_lettre(mot["texte"]) in plat
+        (presents if trouve else absents).append(mot["texte"])
     return presents, absents
 
 
@@ -553,7 +568,8 @@ def portions_colorees(texte: str, demande: dict[str, Any] | None) -> list[tuple[
     plat = _lettre_a_lettre(texte)
     prises: list[tuple[int, int, dict[str, Any]]] = []
     for mot in (demande or {}).get("mots") or []:
-        for trouve in re.finditer(rf"(?<!\w){re.escape(_lettre_a_lettre(mot['texte']))}(?!\w)", plat):
+        motif = _MONTANT_ECRIT_RE if mot["texte"] == PRIX else re.compile(rf"(?<!\w){re.escape(_lettre_a_lettre(mot['texte']))}(?!\w)")
+        for trouve in motif.finditer(texte if mot["texte"] == PRIX else plat):
             if all(trouve.end() <= a or trouve.start() >= b for a, b, _ in prises):
                 prises.append((trouve.start(), trouve.end(), mot))
     return sorted(prises, key=lambda prise: prise[:2])

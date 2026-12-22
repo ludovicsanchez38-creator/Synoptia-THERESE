@@ -112,25 +112,26 @@ def note_sur_l_aspect(arguments: dict[str, Any], dernier_message: str) -> str:
             appliques.append("tout le texte centré" if centre == "tout" else "le titre centré")
         else:
             absents.append(f"le centrage ne change pas dans un {'PowerPoint' if fmt == 'pptx' else 'Excel'}")
-    absents += [f"{retouche} : THÉRÈSE ne sait pas encore le faire, c'est à régler dans le fichier"
-                for retouche in aspects_hors_de_portee(dernier_message)]
+    absents += aspects_hors_de_portee(dernier_message)
     presents, manquants = passages_presents(style, str(arguments.get("content") or ""))
-    aspects = {m["texte"]: " et ".join(dit for cle, dit in (("couleur", "en couleur"), ("gras", "en gras"), ("italique", "en italique"),
+    aspects: dict[str, str] = {m["texte"]: " et ".join(dit for cle, dit in (("couleur", "en couleur"), ("gras", "en gras"), ("italique", "en italique"),
                                                             ("souligne", "souligné")) if m.get(cle))
                for m in style.get("mots") or []}
     appliques += [f"« {passage} » {aspects[passage]}" for passage in presents]
     if not presents:
         # Un passage trouvé suffit : « mon nom », que le modèle a traduit, n'est pas à signaler.
         absents += [f"« {passage} » n'est pas écrit ainsi dans le document, son aspect ne change pas" for passage in manquants]
+    sans_passage = not style.get("mots") and mise_en_valeur_demandee(dernier_message) and not any(
+        style.get(cle) for cle in ("fond", "accents", "titres", "theme"))
+    if sans_passage:
+        absents.append("la mise en valeur demandée n'a pas été comprise, ces mots gardent leur aspect")
     if absents:
         arguments[ASPECT_INCHANGE] = f"{' ; '.join(absents)}."
-    elif not appliques and mise_en_valeur_demandee(dernier_message):
-        arguments[ASPECT_INCHANGE] = "la mise en forme demandée n'a pas été comprise, le document garde la sienne."
     note = f" Aspect que le fichier aura : {', '.join(appliques)}." if appliques else (
         " Aspect : le fichier garde sa mise en page, aucune des retouches d'aspect du message n'a été comprise.")
     if absents:
         note += f" À dire à l'utilisateur : {' ; '.join(absents)}."
-    if manquants and not presents:
+    if (manquants and not presents) or sans_passage:
         note += (" Si ces mots désignent plusieurs lignes du document, rappelle l'outil avec, dans style, chaque ligne citée "
                  "telle qu'elle est écrite dans content.")
     return note + " N'annonce aucun autre changement d'aspect."
