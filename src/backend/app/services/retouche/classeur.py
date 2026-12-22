@@ -781,6 +781,7 @@ class _Copie:
             self.bilan.ajoutes.append(f"colonne « {sans_marques(titre)} »")
 
     def _remplir(self, zone: _Zone, zones: list[_Zone]) -> None:
+        videes: list[Any] = []
         for rang, ligne in sorted(zone.lignes_de.items()):
             for b, colonne in zone.colonnes_de.items():
                 propose = zone.propose.grille[rang][b].strip()
@@ -814,6 +815,8 @@ class _Copie:
                     continue
                 if not propose and not neuve and self._s_efface(zone, rang, cellule):
                     self.bilan.retires.append(f"« {_dit(cellule.value, cellule.number_format or '')} »")
+                    if isinstance(cellule.value, str):
+                        videes.append(cellule)
                     cellule.value = None
                     continue
                 if not propose or (not neuve and cellule.value in (None, "") and self._ecrit_a_cote(zone, ligne, propose)):
@@ -822,6 +825,22 @@ class _Copie:
                     self._ecrire_neuve(zone, zones, rang, b, cellule, propose)
                 else:
                     self._changer(zone, zones, rang, cellule, propose)
+        if len({_fond(c) for c in videes}) > 1:
+            self._sans_barres_de_couleur(videes)
+
+    @staticmethod
+    def _sans_barres_de_couleur(videes: list[Any]) -> None:
+        """« Le même planning, vide » : la barre orange disait « Les Amandiers » sur trois jours. Sans le mot, ni barre ni couleur."""
+        for case in videes:
+            feuille, colonnes = case.parent, [case.column]
+            for plage in [m for m in feuille.merged_cells.ranges if m.min_row == m.max_row == case.row and m.min_col == case.column]:
+                feuille.unmerge_cells(str(plage))
+                colonnes = list(range(plage.min_col, plage.max_col + 1))
+            for colonne in colonnes:
+                voisine = feuille.cell(case.row, colonne)
+                _copier_l_aspect(case, voisine)
+            for colonne in colonnes:
+                feuille.cell(case.row, colonne).fill = PatternFill()
 
     @staticmethod
     def _autre_date(cellule: Any, propose: str) -> bool:

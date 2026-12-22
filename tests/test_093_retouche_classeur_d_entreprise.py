@@ -644,9 +644,14 @@ def test_le_planning_des_semaines_suivantes_change_ses_dates(tmp_path):
     for x in ([None, "Semaine 1", None], ["Équipe", D.datetime(2027, 1, 4), D.datetime(2027, 1, 5)], ["Luc", "Les Amandiers", "Atelier"], ["Tom", "Atelier", "École"]):
         f.append(x)
     f.merge_cells("B1:C1")
+    f.append(["Zoé", "Congés", None])
+    f.merge_cells("B5:C5")
+    for case, teinte in (("B3", "F4B183"), ("C4", "F4B183"), ("B5", "BDD7EE")):
+        f[case].fill = PatternFill("solid", fgColor=teinte)
     w.save(tmp_path / "planning.xlsx")
-    texte = "| | Semaine 3 | |\n| --- | --- | --- |\n| Équipe | 18/01/2027 | 19/01/2027 |\n| Luc | | |\n| Tom | | |"
+    texte = "| | Semaine 3 | |\n| --- | --- | --- |\n| Équipe | 18/01/2027 | 19/01/2027 |\n| Luc | | |\n| Tom | | |\n| Zoé | | |"
     bilan = retoucher_classeur(tmp_path / "planning.xlsx", texte, tmp_path / "s.xlsx", permis=permis("Prépare le même planning pour les deux semaines suivantes, vide"))
     f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
     assert f["B1"].value == "Semaine 3" and [f["B2"].value, f["C2"].value] == [D.datetime(2027, 1, 18), D.datetime(2027, 1, 19)]
-    assert [[c.value for c in r] for r in f["A3:C4"]] == [["Luc", None, None], ["Tom", None, None]] and len(bilan.modifies) == 3 and len(bilan.retires) == 4
+    assert [[c.value for c in r] for r in f["A3:C4"]] == [["Luc", None, None], ["Tom", None, None]] and len(bilan.modifies) == 3 and len(bilan.retires) == 5
+    assert [f[c].fill.fill_type for c in ("B3", "C4", "B5", "C5")] == [None] * 4 and [str(x) for x in f.merged_cells.ranges] == ["B1:C1"]
