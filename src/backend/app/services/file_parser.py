@@ -475,7 +475,8 @@ def _extract_pptx(file_path: Path) -> str:
         lignes: list[str] = []
         for forme in formes_de_contenu(diapositive.shapes):
             if isinstance(forme, Shape):
-                texte = forme.text_frame.text.strip()
+                # Un retour à l'intérieur d'un paragraphe : python-pptx le rend par une tabulation verticale.
+                texte = forme.text_frame.text.replace("\v", "\n").strip()
                 if texte:
                     lignes.append(texte)
             elif isinstance(forme, GraphicFrame) and forme.has_table:
@@ -493,7 +494,7 @@ def _extract_pptx(file_path: Path) -> str:
         if diapositive.has_notes_slide:
             zone_de_notes = diapositive.notes_slide.notes_text_frame
             if zone_de_notes is not None:
-                notes = zone_de_notes.text.strip()
+                notes = zone_de_notes.text.replace("\v", "\n").strip()
         if not lignes and not notes:
             continue
         bloc = f"--- Diapositive {numero} ---"

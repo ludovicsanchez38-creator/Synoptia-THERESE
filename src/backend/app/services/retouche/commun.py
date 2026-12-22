@@ -249,7 +249,7 @@ def blocs(contenu: str) -> list[Bloc]:
     """Une ligne du texte, un bloc ; un tableau Markdown, un seul bloc."""
     lus: list[Bloc] = []
     # Une ligne à tabulations garde ses « <br> » : ce sont peut-être les cases d'un tableau.
-    lignes = [y for x in contenu.replace("\r\n", "\n").split("\n")
+    lignes = [y for x in contenu.replace("\r\n", "\n").replace("\v", "\n").split("\n")
               for y in ([x] if "\t" in x.strip() else sans_balises_de_retour(x).split("\n"))]
     rang = 0
     while rang < len(lignes):

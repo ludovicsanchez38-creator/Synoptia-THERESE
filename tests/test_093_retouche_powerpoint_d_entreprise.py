@@ -1,0 +1,144 @@
+"""0.93, chasse « retouche » : la présentation d'une entreprise, retouchée sans rien y imprimer de trop.
+
+Note du présentateur sur deux lignes, case de tableau sur deux paragraphes, retour à la ligne
+dans une forme, barres et courbe sur le même graphique, pied de page posé sur chaque
+diapositive : chacun sortait faux. Données inventées.
+"""
+import copy
+import re
+from io import BytesIO
+from pathlib import Path
+
+import openpyxl
+import pytest
+from app.services.file_parser import extract_text
+from app.services.retouche.commun import permis
+from app.services.retouche.presentation import retoucher_presentation
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE
+from pptx.oxml import parse_xml
+from pptx.oxml.ns import qn
+from pptx.util import Inches
+
+_C = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"'
+
+
+def _pied(diapo, numero):
+    for place in diapo.slide_layout.placeholders:
+        if place.placeholder_format.idx in (11, 12):
+            forme = copy.deepcopy(place.element)
+            corps = forme.find(qn("p:txBody"))
+            for p in corps.findall(qn("a:p")):
+                corps.remove(p)
+            texte = "Menuiserie Fictive" if place.placeholder_format.idx == 11 else str(numero)
+            corps.append(parse_xml(f'<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:t>{texte}</a:t></a:r></a:p>'))
+            diapo.shapes._spTree.append(forme)
+
+
+@pytest.fixture
+def presentation(tmp_path: Path) -> Path:
+    p = Presentation()
+    s = p.slides.add_slide(p.slide_layouts[1])
+    s.shapes.title.text, s.placeholders[1].text_frame.text = "Notre offre", "Six semaines de travaux"
+    s.placeholders[1].text_frame.add_paragraph().text = "Garantie de dix ans"
+    s.notes_slide.notes_text_frame.text = "Insister sur le délai.\nNe pas parler du retard de Volx."
+    _pied(s, 1)
+    s = p.slides.add_slide(p.slide_layouts[1])
+    s.shapes.title.text, s.placeholders[1].text_frame.text = "Horaires", "Du lundi au jeudi"
+    _pied(s, 2)
+    s = p.slides.add_slide(p.slide_layouts[5])
+    s.shapes.title.text = "Ce que nous changeons"
+    t = s.shapes.add_table(2, 2, Inches(1), Inches(2), Inches(7), Inches(1)).table
+    for (r, c), x in {(0, 0): "Constat", (0, 1): "Décision", (1, 0): "Huit semaines\nObjectif : six", (1, 1): "Embaucher un poseur\nCommander en janvier"}.items():
+        t.cell(r, c).text = x
+    _pied(s, 3)
+    s = p.slides.add_slide(p.slide_layouts[5])
+    s.shapes.title.text = "Étapes"
+    b = s.shapes.add_textbox(Inches(1), Inches(2), Inches(3), Inches(1))
+    b.text_frame.paragraphs[0].text = "11 janvier\vRelevé de cotes"
+    s = p.slides.add_slide(p.slide_layouts[5])
+    s.shapes.title.text = "Marge"
+    d = CategoryChartData(number_format="0%")
+    d.categories = ["T1", "T2"]
+    d.add_series("Ventes", (86000, 104500), "#,##0")
+    d.add_series("Marge", (0.31, 0.34))
+    espace = s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(2), Inches(7), Inches(4), d).chart._chartSpace
+    barres = espace.find(".//" + qn("c:barChart"))
+    serie = barres.findall(qn("c:ser"))[1]
+    for x in serie.findall(qn("c:invertIfNegative")):
+        serie.remove(x)
+    courbe = parse_xml(f'<c:lineChart {_C}><c:grouping val="standard"/><c:varyColors val="0"/><c:marker val="1"/><c:axId val="51"/><c:axId val="52"/></c:lineChart>')
+    courbe.insert(2, serie)
+    barres.addnext(courbe)
+    p.save(tmp_path / "bilan.pptx")
+    return tmp_path / "bilan.pptx"
+
+
+def _markdown(texte: str) -> str:
+    """Ce qu'un modèle récrit : un titre par diapositive, et chaque ligne de l'original."""
+    return re.sub(r"--- Diapositive \d ---\n", "---\n## ", texte).replace("\t", " | ")
+
+
+def _tout(chemin: Path) -> list[str]:
+    lus = []
+    for d in Presentation(str(chemin)).slides:
+        lus += [p.text for f in d.shapes if f.has_text_frame for p in f.text_frame.paragraphs]
+        lus += [p.text for f in d.shapes if f.has_table for r in f.table.rows for c in r.cells for p in c.text_frame.paragraphs]
+        lus += [f"{x.name} {v}" for f in d.shapes if f.has_chart for t in f.chart.plots for x in t.series for v in x.values]
+        lus += [f"note {p.text}" for p in d.notes_slide.notes_text_frame.paragraphs] if d.has_notes_slide else []
+    return lus
+
+
+@pytest.mark.parametrize("ecrire", [str, _markdown])
+def test_relue_telle_quelle_elle_ne_bouge_pas(presentation, tmp_path, ecrire):
+    bilan = retoucher_presentation(presentation, ecrire(extract_text(presentation) or ""), tmp_path / "s.pptx")
+    assert not bilan.change() and not bilan.gardes, bilan
+    assert _tout(tmp_path / "s.pptx") == _tout(presentation)
+
+
+@pytest.mark.parametrize("ecrire", [str, _markdown])
+@pytest.mark.parametrize(("avant", "apres", "ecrit"), [
+    ("Six semaines", "Sept semaines", None),
+    ("retard de Volx", "retard de Peipin", None),  # la seconde ligne d'une note
+    ("Commander en janvier", "Commander en février", None),  # le second paragraphe d'une case
+    ("Objectif : six", "Objectif : sept", None),
+    ("Relevé de cotes", "Prise de cotes", None),  # après un retour dans le même paragraphe
+    ("34 %", "36 %", ("Marge 0.34", "Marge 0.36")),  # la courbe d'un graphique combiné
+    ("104500", "110000", ("Ventes 104500.0", "Ventes 110000.0")),
+])
+def test_un_mot_change_ou_qu_il_soit(presentation, tmp_path, ecrire, avant, apres, ecrit):
+    texte = extract_text(presentation) or ""
+    assert avant in texte
+    bilan = retoucher_presentation(presentation, ecrire(texte.replace(avant, apres)), tmp_path / "s.pptx", permis=permis("change ce mot"))
+    x, y = ecrit or (avant, apres)
+    assert _tout(tmp_path / "s.pptx") == [t.replace(x, y) for t in _tout(presentation)]
+    assert len(bilan.modifies) == 1 and not bilan.ajoutes and not bilan.gardes, bilan
+
+
+def test_un_pourcentage_du_graphique_garde_son_format(presentation, tmp_path):
+    texte = (extract_text(presentation) or "").replace("34 %", "36 %")
+    retoucher_presentation(presentation, texte, tmp_path / "s.pptx")
+    graphique = next(f.chart for d in Presentation(str(tmp_path / "s.pptx")).slides for f in d.shapes if f.has_chart)
+    formats = [x.text for x in graphique._chartSpace.iter(qn("c:formatCode"))]
+    assert formats.count("0%") == 1 and formats.count("#,##0") == 1
+    donnees = openpyxl.load_workbook(BytesIO(graphique.part.chart_workbook.xlsx_part.blob)).active
+    assert donnees["C3"].value == 0.36  # « Modifier les données » dans PowerPoint montre la même valeur
+
+
+def test_le_pied_oublie_par_le_modele_reste_sur_chaque_diapositive(presentation, tmp_path):
+    texte = _markdown(extract_text(presentation) or "").replace("Garantie de dix ans\n", "").replace("Menuiserie Fictive\n", "").replace("Menuiserie Fictive", "")
+    bilan = retoucher_presentation(presentation, texte, tmp_path / "s.pptx", permis=permis("Enlève la garantie"))
+    assert bilan.retires == ["Garantie de dix ans"] and not bilan.gardes
+    assert _tout(tmp_path / "s.pptx").count("Menuiserie Fictive") == 3
+
+
+@pytest.mark.parametrize("corps", ["- Un devis\n- Un planning", "| Travaux | Semaines |\n| --- | --- |\n| Volets | 4 |"])
+def test_une_diapositive_de_plus_malgre_le_pied(presentation, tmp_path, corps):
+    texte = _markdown(extract_text(presentation) or "") + f"\n\n---\n## La suite\n{corps}"
+    bilan = retoucher_presentation(presentation, texte, tmp_path / "s.pptx", permis=permis("Ajoute une diapositive à la fin"))
+    diapos = list(Presentation(str(tmp_path / "s.pptx")).slides)
+    lus = [f.text_frame.text for f in diapos[-1].shapes if f.has_text_frame]
+    assert len(diapos) == 6 and bilan.ajoutes == ["diapositive « La suite »"] and lus[0] == "La suite" and "Menuiserie Fictive" in lus
+    tableaux = [f.table for f in diapos[-1].shapes if f.has_table]
+    assert ("Un devis\nUn planning" in lus) if corps.startswith("-") else (tableaux and tableaux[0].cell(1, 0).text == "Volets")

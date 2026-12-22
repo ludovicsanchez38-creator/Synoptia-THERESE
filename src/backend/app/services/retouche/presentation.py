@@ -66,6 +66,23 @@ class _Ligne:
     element: Any  # a:p, a:tr d'un tableau, ou rien pour une valeur de graphique
     texte: str
     tableau: bool = False
+    #: Son rang dans un paragraphe à retours à la ligne : « 11 janvier ⏎ Relevé de cotes ».
+    rang: int = 0
+    seule: bool = True
+    #: Date, pied et numéro, posés sur chaque diapositive : le modèle les oublie ou les répète.
+    mobilier: bool = False
+
+
+def _est_du_mobilier(forme: Any) -> bool:
+    place = forme.find(f".//{qn('p:nvPr')}/{qn('p:ph')}")
+    return place is not None and place.get("type") in ("dt", "ftr", "sldNum")
+
+
+def _du_paragraphe(paragraphe: Any, mobilier: bool = False) -> Iterator[_Ligne]:
+    lues = _texte(paragraphe).split("\n")
+    for rang, ligne in enumerate(lues):
+        if ligne.strip():
+            yield _Ligne(paragraphe, ligne, rang=rang, seule=len(lues) == 1, mobilier=mobilier)
 
 
 def _lignes(arbre: Any) -> Iterator[_Ligne]:
@@ -75,26 +92,40 @@ def _lignes(arbre: Any) -> Iterator[_Ligne]:
             yield from _lignes(forme)
         elif forme.tag == qn("p:sp"):
             for paragraphe in forme.iter(qn("a:p")):
-                if _texte(paragraphe).strip():
-                    yield _Ligne(paragraphe, _texte(paragraphe))
+                yield from _du_paragraphe(paragraphe, _est_du_mobilier(forme))
         elif forme.tag == qn("p:graphicFrame"):
             for rang in forme.iter(qn("a:tr")):
-                textes = [" ".join(_texte(p) for p in tc.iter(qn("a:p"))).strip() for tc in rang.iterchildren(qn("a:tc"))]
+                textes = [_texte_de_case(tc) for tc in rang.iterchildren(qn("a:tc"))]
                 if any(textes):
                     yield _Ligne(rang, " | ".join(textes), True)
+
+
+def _noeuds_de_case(case: Any) -> list[tuple[Any, str]]:
+    """Tous les paragraphes d'une case, d'un trait : le modèle les a lus sur une seule ligne."""
+    morceaux: list[tuple[Any, str]] = []
+    for paragraphe in case.iter(qn("a:p")):
+        if (lus := _noeuds(paragraphe)) and "".join(t for _, t in lus).strip():
+            morceaux += [*([(None, "\n")] if morceaux else []), *lus]
+    return morceaux
+
+
+def _texte_de_case(case: Any) -> str:
+    return " ".join("".join(t for _, t in _noeuds_de_case(case)).split())
 
 
 @dataclass
 class _Proposee:
     titre: str
     corps: list[Bloc] = field(default_factory=list)
+    #: Les notes du présentateur : elles ne vont jamais sur la diapositive.
+    notes: list[str] = field(default_factory=list)
 
     def lignes(self) -> list[Bloc]:
         """Titre compris ; une ligne de tableau compte pour une ligne."""
         lues = [Bloc("titre", self.titre)] if self.titre else []
         for bloc in self.corps:
             if bloc.genre == "tableau":
-                lues += [Bloc("rang", " | ".join(rang)) for rang in bloc.lignes]
+                lues += [Bloc("rang", " | ".join(rang), lignes=[rang]) for rang in bloc.lignes]
             else:
                 lues.append(bloc)
         return lues
@@ -104,13 +135,18 @@ def _proposees(contenu: str) -> list[_Proposee]:
     """Les diapositives du texte : un « --- » ou un nouveau « ## » en ouvre une."""
     diapos: list[_Proposee] = []
     for morceau in _ENTRE_DIAPOS_RE.split(contenu):
-        lus = [b for b in blocs(morceau) if b.genre != "regle" and b.lecture().strip() and not _NOTES_RE.match(b.texte)]
+        lus = [b for b in blocs(morceau) if b.genre != "regle" and b.lecture().strip()]
         while lus:
             coupe = next((r for r, b in enumerate(lus) if r and b.genre == "titre" and b.niveau <= 2
                           and lus[0].genre == "titre" and lus[0].niveau >= b.niveau), len(lus))
             bloc, lus = lus[:coupe], lus[coupe:]
-            titre = bloc[0].texte if bloc[0].genre == "titre" else ""
-            diapos.append(_Proposee(titre, bloc[1:] if titre else bloc))
+            # Les notes ferment la diapositive, sur autant de lignes qu'il en faut.
+            debut_des_notes = next((r for r, b in enumerate(bloc) if _NOTES_RE.match(b.texte)), len(bloc))
+            notes = [_NOTES_RE.sub("", b.texte) for b in bloc[debut_des_notes:]]
+            bloc = bloc[:debut_des_notes]
+            titre = bloc[0].texte if bloc and bloc[0].genre == "titre" else ""
+            if bloc or notes:
+                diapos.append(_Proposee(titre, bloc[1:] if titre else bloc, [x for x in notes if x.strip()]))
     return diapos
 
 
@@ -148,6 +184,7 @@ class _Copie:
             self._colonnes(diapos[i], proposees[j])
             lues[i] = list(_lignes(diapos[i].shapes._spTree))
             self._reporter_dans(lues[i], proposees[j])
+            self._notes(diapos[i], proposees[j].notes)
         ordre: list[Any] = []
         ids = {id(d): x for d, x in zip(diapos, list(self.presentation.slides._sldIdLst), strict=True)}
         for j, proposee in enumerate(proposees):
@@ -260,6 +297,29 @@ class _Copie:
 
     # -- dans une diapositive retrouvée
 
+    def _notes(self, diapo: Any, proposees: list[str]) -> None:
+        """Une note du présentateur corrigée se corrige dans les notes ; une note oubliée reste."""
+        zone = diapo.notes_slide.notes_text_frame if proposees and diapo.has_notes_slide else None
+        if zone is None:
+            if proposees:
+                raise NonRetouchable("notes à créer", 1.0)
+            return
+        anciennes = [x for p in zone._txBody.iterchildren(qn("a:p")) for x in _du_paragraphe(p)]
+        nouvelles = [Bloc("texte", x) for x in proposees]
+        connues = dict(_couples(anciennes, nouvelles))
+        if len(anciennes) == len(nouvelles):
+            connues = {r: r for r in range(len(anciennes))}
+        for i, j in connues.items():
+            self._changer(anciennes[i], nouvelles[j])
+        dernier = anciennes[-1].element if anciennes else None
+        for j, nouvelle in enumerate(nouvelles):
+            if j not in connues.values() and dernier is not None:
+                copie = copy.deepcopy(dernier)
+                _ecrire(copie, nouvelle.texte)
+                dernier.addnext(copie)
+                dernier = copie
+                self.bilan.ajoutes.append(f"note : {sans_marques(nouvelle.texte)}")
+
     def _reporter_dans(self, anciennes: list[_Ligne], proposee: _Proposee) -> None:
         nouvelles = proposee.lignes()
         couples = [(r, r) for r in range(len(anciennes))] if (
@@ -289,7 +349,7 @@ class _Copie:
                 raise NonRetouchable("titre sans place dans la diapositive")
             dernier = self._ajouter(dernier, anciennes, inverses, j, bloc)
         for i, ancienne in enumerate(anciennes):
-            if i in connus:
+            if i in connus or ancienne.mobilier:
                 continue
             if self.permis.retrait:
                 self._oter(ancienne)
@@ -300,21 +360,29 @@ class _Copie:
         if cle(ancienne.texte) == cle(bloc.texte):
             return
         if not ancienne.tableau:
-            if poser_le_texte(_noeuds(ancienne.element), bloc.texte):
-                self.bilan.modifies.append((ancienne.texte, _texte(ancienne.element)))
+            lignes = _texte(ancienne.element).split("\n")
+            lignes[ancienne.rang] = sans_marques(bloc.texte)
+            if poser_le_texte(_noeuds(ancienne.element), "\n".join(lignes)):
+                self.bilan.modifies.append((ancienne.texte, _texte(ancienne.element).split("\n")[ancienne.rang]))
             return
-        cases = list(ancienne.element.iterchildren(qn("a:tc")))
-        textes = bloc.texte.split(" | ")
+        cases, textes = list(ancienne.element.iterchildren(qn("a:tc"))), _cases_ecrites(bloc)
         if len(cases) != len(textes):
             raise NonRetouchable("tableau de forme différente")
         for case, texte in zip(cases, textes, strict=True):
-            paragraphes = [p for p in case.iter(qn("a:p"))]
-            if paragraphes and cle(" ".join(_texte(p) for p in paragraphes)) != cle(texte) and texte.strip():
-                _ecrire(paragraphes[0], texte)
-        self.bilan.modifies.append((ancienne.texte, bloc.texte))
+            avant = _texte_de_case(case)
+            if cle(avant) == cle(texte) or not texte.strip():
+                continue
+            if avant:
+                # Mot par mot, dans le paragraphe où il est : les autres lignes de la case ne bougent pas.
+                poser_le_texte(_noeuds_de_case(case), texte)
+            else:
+                _ecrire(next(case.iter(qn("a:p"))), texte)
+            self.bilan.modifies.append((avant or "vide", texte))
 
     def _ajouter(self, dernier: _Ligne | None, anciennes: list[_Ligne], inverses: dict[int, int], j: int, bloc: Bloc) -> _Ligne:
         voisine = dernier
+        if voisine is not None and voisine.mobilier:  # Le nouveau point va au-dessus du pied, avec les autres.
+            dernier = voisine = next((x for x in reversed(anciennes) if not x.mobilier and x.tableau == (bloc.genre == "rang")), None)
         if voisine is not None and not voisine.tableau and voisine is anciennes[0] and len(anciennes) > 1 and bloc.genre != "rang":
             voisine = anciennes[1]  # Sous le titre : l'aspect du corps, pas celui du titre.
         if voisine is None:
@@ -323,11 +391,11 @@ class _Copie:
             raise NonRetouchable("ligne sans voisine du même genre")
         copie = copy.deepcopy(voisine.element)
         if voisine.tableau:
-            cases, textes = list(copie.iterchildren(qn("a:tc"))), bloc.texte.split(" | ")
+            cases, textes = list(copie.iterchildren(qn("a:tc"))), _cases_ecrites(bloc)
             if len(cases) != len(textes):
                 raise NonRetouchable("tableau de forme différente")
             for case, texte in zip(cases, textes, strict=True):
-                _ecrire(next(case.iter(qn("a:p"))), texte)
+                _ecrire_case(case, texte)
         else:
             _ecrire(copie, bloc.texte)
         if voisine is dernier:
@@ -341,7 +409,9 @@ class _Copie:
         parent = ligne.element.getparent()
         if parent is None:
             return
-        if ligne.tableau or len(list(parent.iterchildren(qn("a:p")))) > 1:
+        if not ligne.seule and not ligne.tableau:
+            _oter_une_ligne(ligne)
+        elif ligne.tableau or len(list(parent.iterchildren(qn("a:p")))) > 1:
             parent.remove(ligne.element)
         else:
             for noeud, _ in _noeuds(ligne.element):
@@ -354,20 +424,26 @@ class _Copie:
     def _modele(self, diapos: list[Any], lues: list[list[_Ligne]], inverses: dict[int, int], j: int) -> int:
         """Une diapositive simple à imiter : la plus proche avant, jamais la première si une autre convient."""
         def simple(i: int) -> bool:
-            arbre = diapos[i].shapes._spTree
-            corps = {id(x.element.getparent()) for x in lues[i][1:]}
-            return (len(lues[i]) >= 2 and len(corps) == 1 and not any(x.tableau for x in lues[i])
+            arbre, utiles = diapos[i].shapes._spTree, [x for x in lues[i] if not x.mobilier]
+            corps = {id(x.element.getparent()) for x in utiles[1:]}
+            return (len(utiles) >= 2 and len(corps) == 1 and not any(x.tableau for x in utiles)
                     and not list(arbre.iter(qn("p:pic"))) and not list(arbre.iter(qn("p:graphicFrame"))))
 
+        def en_place(i: int) -> bool:
+            """Le texte est dans l'emplacement prévu par le modèle, pas dans une petite zone posée à la main."""
+            corps = next(x.element for x in lues[i][1:] if not x.mobilier)
+            return next(corps.iterancestors(qn("p:sp"))).find(f".//{qn('p:nvPr')}/{qn('p:ph')}") is not None
+
         avant = next((inverses[k] for k in range(j - 1, -1, -1) if k in inverses), 0)
-        ordre = sorted((i for i in range(len(diapos)) if simple(i)), key=lambda i: (i == 0, abs(i - avant), i > avant))
+        ordre = sorted((i for i in range(len(diapos)) if simple(i)), key=lambda i: (i == 0, not en_place(i), abs(i - avant), i > avant))
         if not ordre:
             raise NonRetouchable("aucune diapositive simple à imiter")
         return ordre[0]
 
     def _diapo_neuve(self, modele: Any, lues: list[_Ligne], proposee: _Proposee) -> Any:
-        if any(b.genre == "tableau" for b in proposee.corps) or not proposee.titre:
-            raise NonRetouchable("diapositive nouvelle avec tableau, ou sans titre")
+        tableaux = [b for b in proposee.corps if b.genre == "tableau"]
+        if len(tableaux) > 1 or not proposee.titre:
+            raise NonRetouchable("diapositive nouvelle à plusieurs tableaux, ou sans titre", 1.0)
         neuve = self.presentation.slides.add_slide(modele.slide_layout)
         arbre = neuve.shapes._spTree
         for forme in list(arbre.iterchildren()):
@@ -388,8 +464,10 @@ class _Copie:
         if fond is not None and not list(fond.iter(qn("a:blip"))):
             neuve._element.cSld.insert(0, copy.deepcopy(fond))
         _ecrire(correspondances[id(lues[0].element)], proposee.titre)
-        corps = [correspondances[id(x.element)] for x in lues[1:]]
-        textes = [b.texte for b in proposee.corps] or [""]
+        meubles = {cle(x.texte) for x in lues if x.mobilier}
+        corps = [correspondances[id(x.element)] for x in lues[1:] if not x.mobilier and not x.rang]
+        textes = [b.texte for b in proposee.corps if b.genre != "tableau" and cle(b.texte) not in meubles
+                  and not (meubles and b.texte.strip().isdigit())] or [""]
         for paragraphe, texte in zip(corps, textes, strict=False):
             _ecrire(paragraphe, texte)
         for texte in textes[len(corps):]:
@@ -399,8 +477,39 @@ class _Copie:
             corps.append(suivant)
         for paragraphe in corps[len(textes):]:
             paragraphe.getparent().remove(paragraphe)
+        if tableaux:
+            self._tableau_neuf(neuve, corps[0], tableaux[0].lignes, seul=not any(x.strip() for x in textes))
         self.bilan.ajoutes.append(f"diapositive « {sans_marques(proposee.titre)} »")
         return list(self.presentation.slides._sldIdLst)[-1]
+
+    def _tableau_neuf(self, diapo: Any, corps: Any, lignes: list[list[str]], *, seul: bool) -> None:
+        """Le tableau d'une diapositive ajoutée : à la place du texte, à l'aspect d'un tableau de la présentation."""
+        zone = next(f for f in diapo.shapes if any(p is corps for p in f._element.iter(qn("a:p"))))
+        gauche, haut, largeur, hauteur = zone.left, zone.top, zone.width, zone.height
+        if seul:
+            zone._element.getparent().remove(zone._element)
+        else:
+            zone.height = hauteur // 3
+            haut, hauteur = haut + hauteur // 3, hauteur - hauteur // 3
+        colonnes = max(len(x) for x in lignes)
+        cadre = diapo.shapes.add_table(len(lignes), colonnes, gauche, haut, largeur, min(hauteur, len(lignes) * 420_000))
+        modele = next((t for d in self.presentation.slides if d is not diapo for t in d.shapes._spTree.iter(qn("a:tbl"))
+                       if t is not cadre.table._tbl and len(t.findall(qn("a:tr"))) >= 2), None)
+        if modele is not None and (style := modele.find(qn("a:tblPr"))) is not None:
+            neuf = cadre.table._tbl.find(qn("a:tblPr"))
+            neuf.getparent().replace(neuf, copy.deepcopy(style))
+        for r, ligne in enumerate(lignes):
+            rang = modele.findall(qn("a:tr"))[min(r, 1)] if modele is not None else None
+            for c in range(colonnes):
+                case, texte = cadre.table.cell(r, c)._tc, ligne[c] if c < len(ligne) else ""
+                voisines = rang.findall(qn("a:tc")) if rang is not None else []
+                if voisines:  # Fond, marges, police et alignement de la case de même rang.
+                    copie = copy.deepcopy(voisines[min(c, len(voisines) - 1)])
+                    for attribut in ("gridSpan", "rowSpan", "hMerge", "vMerge"):
+                        copie.attrib.pop(attribut, None)
+                    case.getparent().replace(case, copie)
+                    case = copie
+                _ecrire_case(case, texte)
 
     def _ranger(self, diapos: list[Any], lues: list[list[_Ligne]], ids: dict[int, Any], paires: dict[int, int], ordre: list[Any]) -> None:
         liste = self.presentation.slides._sldIdLst
@@ -434,6 +543,37 @@ def _deplacees(avant: list[Any], apres: list[Any]) -> int:
     for r, valeur in enumerate(rangs):
         longueurs.append(1 + max((longueurs[k] for k in range(r) if rangs[k] < valeur), default=0))
     return len(rangs) - max(longueurs, default=0)
+
+
+def _cases_ecrites(bloc: Bloc) -> list[str]:
+    return bloc.lignes[0] if bloc.lignes else bloc.texte.split(" | ")
+
+
+def _ecrire_case(case: Any, texte: str) -> None:
+    """Une case neuve : un paragraphe par ligne, à l'aspect du premier."""
+    premier, *autres = list(case.iter(qn("a:p")))
+    for autre in autres:
+        autre.getparent().remove(autre)
+    lignes = texte.split("\n")
+    for ligne in reversed(lignes[1:]):
+        copie = copy.deepcopy(premier)
+        _ecrire(copie, ligne)
+        premier.addnext(copie)
+    _ecrire(premier, lignes[0])
+
+
+def _oter_une_ligne(ligne: _Ligne) -> None:
+    """Une ligne d'un paragraphe à retours, et le retour qui la suivait."""
+    rang, morceaux = 0, []
+    for enfant in ligne.element.iterchildren(qn("a:r"), qn("a:br"), qn("a:fld")):
+        if enfant.tag == qn("a:br"):
+            rang += 1
+            if rang in (ligne.rang + 1, ligne.rang) and not any(x.tag == qn("a:br") for x in morceaux):
+                morceaux.append(enfant)
+        elif rang == ligne.rang:
+            morceaux.append(enfant)
+    for morceau in morceaux:
+        ligne.element.remove(morceau)
 
 
 def _ecrire(paragraphe: Any, texte: str) -> None:
