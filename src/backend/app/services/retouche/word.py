@@ -236,6 +236,23 @@ def _rang_ecrit(ligne: Sequence[str]) -> str:
     return "\t".join(ligne).rstrip("\t")
 
 
+def _rendre_les_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
+    """« Le mandant ⇥⇥⇥ Le mandataire », que le modèle écrit sur deux lignes, reste une ligne."""
+    rendus = list(nouveaux)
+    for ancien in anciens:
+        parts = ancien.texte.split("\t") if ancien.genre == "paragraphe" else []
+        pleines = [r for r, x in enumerate(parts) if x.strip()]
+        if len(pleines) < 2 or any(cle(b.texte) == cle(ancien.texte) for b in rendus if b.genre != "tableau"):
+            continue
+        for debut in range(len(rendus) - len(pleines) + 1):
+            suite = rendus[debut:debut + len(pleines)]
+            if all(b.genre != "tableau" and "\t" not in b.texte for b in suite) and all(
+                    cle(b.texte) == cle(parts[r]) for b, r in zip(suite, pleines, strict=True)):
+                rendus[debut:debut + len(pleines)] = [Bloc("texte", ancien.texte)]
+                break
+    return rendus
+
+
 def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[Bloc]:
     """Un sommaire, « Réf. : ⇥ F-097 ⇥ Échéance : ⇥ 30/11 » : des paragraphes à tabulations, que le
     modèle recopie en tableau. Ils redeviennent des lignes de texte."""
@@ -244,7 +261,7 @@ def _lignes_a_tabulations(nouveaux: list[Bloc], anciens: list[_Unite]) -> list[B
         return nouveaux
     tableaux = [_ligne_lue(x) for a in anciens if a.genre == "tableau" for x in a.grille]
     rendus: list[Bloc] = []
-    for bloc in nouveaux:
+    for bloc in _rendre_les_tabulations(nouveaux, anciens):
         if bloc.genre != "tableau":
             rendus.append(bloc)
             continue

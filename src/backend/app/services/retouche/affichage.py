@@ -74,19 +74,24 @@ def en_jours(valeur: time | timedelta) -> float:
     return duree / timedelta(days=1)
 
 
-def cases_repetees(fusions: Iterable[str], remplie: Callable[[int, int], bool], largeur: int) -> dict[tuple[int, int], tuple[int, int]]:
+def cases_repetees(fusions: Iterable[str], lire: Callable[[int, int], Any]) -> dict[tuple[int, int], tuple[int, int]]:
     """« Congés », sur une case qui couvre lundi à vendredi : chacun de ces jours se lit « Congés ».
 
-    Une fusion sur une seule ligne, à côté d'autres cases remplies. Le titre d'une feuille, seul sur
-    sa ligne, ne se répète pas. Rend, pour chaque case couverte, celle qui porte le texte."""
+    Seulement sous un en-tête qui distingue ces colonnes (les jours, les mois). Une case élargie
+    pour faire de la place, dans un formulaire, ne se répète pas. Rend, pour chaque case couverte,
+    celle qui porte le texte."""
     par_ligne: dict[int, list[tuple[int, int]]] = {}
     for fusion in fusions:
         c1, l1, c2, l2 = range_boundaries(fusion)
-        if l1 == l2 and c2 > c1 and c2 - c1 < 60:
+        if l1 == l2 and 0 < c2 - c1 < 60:
             par_ligne.setdefault(l1, []).append((c1, c2))
     couvertes = {}
     for ligne, plages in par_ligne.items():
-        dedans = {c for a, b in plages for c in range(a, b + 1)}
-        if len(plages) > 1 or any(remplie(ligne, c) for c in range(1, largeur + 1) if c not in dedans):
-            couvertes |= {(ligne, c): (ligne, a) for a, b in plages for c in range(a + 1, b + 1)}
+        for a, b in plages:
+            for dessus in range(ligne - 1, max(0, ligne - 60), -1):
+                titres = [lire(dessus, c) for c in range(a, b + 1)]
+                if all(x not in (None, "") for x in titres):
+                    if len({str(x) for x in titres}) == len(titres):
+                        couvertes |= {(ligne, c): (ligne, a) for c in range(a + 1, b + 1)}
+                        break
     return couvertes

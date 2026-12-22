@@ -609,6 +609,7 @@ def _extract_xlsx(file_path: Path) -> str:
         if cachees or ws.sheet_state != "visible":
             quoi = "Cette feuille est masquée" if ws.sheet_state != "visible" else f"Colonnes masquées dans ce fichier : {', '.join(cachees)}"
             output.append(f"[{quoi}. Rien de masqué ne va dans un document neuf sans le dire à l'utilisateur.]\n")
+        rangees: list[tuple[str, ...]] = []
         for numero, row in enumerate(ws.iter_rows(), 1):
             if lignes_lues >= MAX_XLSX_LIGNES:
                 lignes_ignorees += 1
@@ -617,9 +618,10 @@ def _extract_xlsx(file_path: Path) -> str:
                 _valeur_xlsx(manquantes.get((ws.title, numero, colonne)) if cellule.value is None else cellule.value,
                              getattr(cellule, "number_format", None))
                 for colonne, cellule in enumerate(row, 1)]
+            rangees.append(tuple(valeurs))
             for (_, colonne), (_, porteuse) in cases_repetees(
                     [x for x in fusions if re.fullmatch(rf"[A-Z]+{numero}:[A-Z]+{numero}", x)],
-                    lambda _, c, lues=tuple(valeurs): bool(lues[c - 1]), len(valeurs)).items():
+                    lambda r, c, lues=rangees: lues[r - 1][c - 1] if c <= len(lues[r - 1]) else "").items():
                 if colonne <= len(valeurs):
                     valeurs[colonne - 1] = valeurs[porteuse - 1]
             output.append(_ligne_de_tableur(valeurs))

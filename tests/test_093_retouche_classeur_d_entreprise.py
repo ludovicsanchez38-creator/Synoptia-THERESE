@@ -286,3 +286,72 @@ def test_le_total_d_une_ligne_ne_prend_pas_la_ligne_ajoutee_dessous(tmp_path):
     f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
     assert [f[f"D{r}"].value for r in range(2, 6)] == ["=SUM(B2:C2)", "=SUM(B3:C3)", "=SUM(B4:C4)", "=SUM(D2:D4)"]
     assert _montre(tmp_path / "s.xlsx")["Sheet!D5"] == 6200 and not bilan.ecarts
+
+
+@pytest.fixture
+def ordre(tmp_path: Path) -> Path:
+    """Un ordre de réparation : pas d'en-tête de tableau, des étiquettes et des cases élargies partout."""
+    w = xlsxwriter.Workbook(str(tmp_path / "ordre.xlsx"))
+    f = w.add_worksheet("OR")
+    euros, km = w.add_format({"num_format": '#,##0.00 "€"'}), w.add_format({"num_format": '#,##0" km"'})
+    f.merge_range("A1:F1", "Garage fictif, ordre de réparation", w.add_format({"bold": True}))
+    f.write("A3", "Client")
+    f.merge_range("B3:C3", "Mme Inventée", w.add_format())
+    f.write("D3", "Kilométrage")
+    f.write("E3", 87450, km)
+    f.merge_range("A5:C5", "Travaux", w.add_format())
+    f.write_row("D5", ["Heures", "Taux", "Montant HT"])
+    for r, (x, h, t) in enumerate((("Vidange", 0.8, 62), ("Plaquettes", 1.2, 62)), 5):
+        f.merge_range(r, 0, r, 2, x, w.add_format())
+        f.write(r, 3, h)
+        f.write(r, 4, t, euros)
+        f.write_formula(r, 5, f"=D{r + 1}*E{r + 1}", euros, h * t)
+    f.write("E9", "Total HT")
+    f.write_formula("F9", "=SUM(F6:F7)", euros, 124)
+    w.close()
+    return tmp_path / "ordre.xlsx"
+
+
+def test_un_formulaire_se_retouche_sans_etre_refait(ordre, tmp_path):
+    texte = _markdown(ordre)
+    assert texte.count("Mme Inventée") == 1  # une case élargie pour faire de la place ne se répète pas
+    assert not retoucher_classeur(ordre, texte, tmp_path / "s.xlsx").change()
+    texte = texte.replace("Mme Inventée", "M. Blanc").replace("87450", "92 300").replace("| Vidange |  |  | 0.8 |", "| Vidange |  |  | 1 |")
+    retoucher_classeur(ordre, texte, tmp_path / "s.xlsx", permis=permis("C'est pour M. Blanc, 92 300 km, la vidange a pris 1 heure"))
+    lues = _montre(tmp_path / "s.xlsx")
+    assert (lues["OR!B3"], lues["OR!E3"], lues["OR!D6"], lues["OR!F9"]) == ("M. Blanc", 92300, 1, pytest.approx(136.4))
+
+
+@pytest.mark.parametrize(("ecrit", "demande", "attendu"), [
+    ("0,85", "Relis", 0.8472), ("0,8472", "Relis", 0.8472), ("0,85", "Passe-le à 0,85", 0.85), ("1", "Une heure en tout", 1)])
+def test_un_arrondi_n_est_pas_une_correction_sauf_s_il_est_demande(tmp_path, ecrit, demande, attendu):
+    w = openpyxl.Workbook()
+    for x in (["Travaux", "Heures"], ["Vidange", 0.8472], ["Pneus", 1.5]):
+        w.active.append(x)
+    w.save(tmp_path / "h.xlsx")
+    retoucher_classeur(tmp_path / "h.xlsx", f"| Travaux | Heures |\n| --- | --- |\n| Vidange | {ecrit} |\n| Pneus | 1,5 |", tmp_path / "s.xlsx", permis=permis(demande))
+    assert openpyxl.load_workbook(tmp_path / "s.xlsx").active["B2"].value == attendu
+
+
+def test_une_ligne_de_plus_dans_un_formulaire(ordre, tmp_path):
+    texte = _markdown(ordre).replace("| Plaquettes |  |  | 1.2 | 62,00 € | 74,40 € |", "| Plaquettes |  |  | 1.2 | 62 | =D7*E7 |\n| Bougies |  |  | 0.5 | 62 | =D8*E8 |")
+    bilan = retoucher_classeur(ordre, texte, tmp_path / "s.xlsx", permis=permis("Ajoute les bougies, une demi-heure"))
+    f = openpyxl.load_workbook(tmp_path / "s.xlsx").active
+    assert (f["A8"].value, f["D8"].value, f["F8"].value, f["F10"].value) == ("Bougies", 0.5, "=D8*E8", "=SUM(F6:F8)")
+    assert "A8:C8" in {str(x) for x in f.merged_cells.ranges} and len(bilan.ajoutes) == 1 and not bilan.modifies
+
+
+def test_des_annees_en_en_tete_sous_un_titre_de_groupe(tmp_path):
+    """« Réalisé | Prévu » au-dessus de « Poste | 2025 | 2026 | 2027 » : le tableau commence aux années."""
+    w = openpyxl.Workbook()
+    for x in (["Budget du club"], [], [None, "Réalisé", None, "Prévu"], ["Poste", 2025, 2026, 2027], ["Cotisations", 4200, 4480, 4800],
+              ["Buvette", 860, 1120, 1200], ["Total", "=SUM(B5:B6)", "=SUM(C5:C6)", "=SUM(D5:D6)"]):
+        w.active.append(x)
+    w.active.merge_cells("B3:C3")
+    w.save(tmp_path / "budget.xlsx")
+    texte = ("| Budget du club | | | |\n| --- | --- | --- | --- |\n| | | | |\n| | | Réalisé | Prévu |\n| Poste | 2025 | 2026 | 2027 |\n"
+             "| Cotisations | 4200 | 4480 | 4900 |\n| Buvette | 860 | 1120 | 1200 |\n| Tombola | | | 450 |\n| Total | =SUM(B5:B7) | =SUM(C5:C7) | =SUM(D5:D7) |")
+    bilan = retoucher_classeur(tmp_path / "budget.xlsx", texte, tmp_path / "s.xlsx", permis=permis("4900 de cotisations, et une tombola à 450"))
+    lues = _montre(tmp_path / "s.xlsx")
+    assert (lues["Sheet!D5"], lues["Sheet!A7"], lues["Sheet!D7"], lues["Sheet!D8"]) == (4900, "Tombola", 450, 6550)
+    assert len(bilan.modifies) == 1 and len(bilan.ajoutes) == 1 and not bilan.ecarts

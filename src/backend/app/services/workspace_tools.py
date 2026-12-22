@@ -592,7 +592,9 @@ def texte_du_document_pour_l_ecran(texte: str) -> str:
         if texte.endswith(consigne):
             trouve = _BASE_DU_DOCUMENT_RE.match(texte[: -len(consigne)])
             if trouve:
-                ecran = f"Document {trouve['fmt']} créé : {trouve['nom']}."
+                # Un .csv ou un classeur à macros retouché garde son format, et son nom le dit.
+                propre = re.search(r"\.(csv|tsv|xlsm)$", trouve["nom"], re.IGNORECASE)
+                ecran = f"Document {propre[1].upper() if propre else trouve['fmt']} créé : {trouve['nom']}."
                 if trouve["avis"]:
                     ecran += f"\n\n{_AVIS_DU_DOCUMENT}{trouve['avis']}"
                 return ecran

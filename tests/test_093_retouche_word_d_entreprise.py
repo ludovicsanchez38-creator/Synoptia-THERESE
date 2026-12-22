@@ -227,3 +227,16 @@ def test_un_article_ajoute_prend_le_numero_de_sa_liste(numerote, tmp_path):
     retoucher_word(numerote, texte, tmp_path / "s.docx", permis=permis("Ajoute que le prix est révisé chaque année"))
     lu = (extract_text(tmp_path / "s.docx") or "").split("\n\n")
     assert lu[-2:] == ["2.2 Il est révisé chaque année.", "2.3 Il est payé à trente jours."]
+
+
+def test_une_carte_a_points_de_conduite_et_deux_signatures(tmp_path):
+    """« Gnocchis à la ⇥ sauge ⇥ 18 € » : le nouveau plat débordait sur la colonne des prix."""
+    d = Document()
+    for x in ("Risotto aux truffes\t26 €", "Tarte aux noix\t8 €", "Le client\t\t\tLe restaurant"):
+        d.add_paragraph(x)
+    d.save(tmp_path / "carte.docx")
+    texte = "Gnocchis à la sauge\t18 €\n\nTarte aux noix\t8 €\n\nLe client\n\nLe restaurant"
+    bilan = retoucher_word(tmp_path / "carte.docx", texte, tmp_path / "s.docx", permis=permis("Des gnocchis à la sauge au lieu du risotto, 18 €"))
+    s = Document(str(tmp_path / "s.docx"))
+    assert [p.text for p in s.paragraphs] == ["Gnocchis à la sauge\t18 €", "Tarte aux noix\t8 €", "Le client\t\t\tLe restaurant"]
+    assert len(s.paragraphs[0]._p.findall(".//" + qn("w:tab"))) == 1 and len(bilan.modifies) == 1 and not bilan.ajoutes

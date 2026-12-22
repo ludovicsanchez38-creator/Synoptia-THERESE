@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -23,6 +24,16 @@ def zones_de_texte(paragraphe: Any) -> list[Any]:
             if next((a for a in zone.iterancestors() if a is paragraphe or a.tag in (_REPLI, f"{_W}txbxContent")), None) is paragraphe]
 
 
+def _entre_les_tabulations(noeuds: Sequence[tuple[Any, str]]) -> list[list[tuple[Any, str]]]:
+    troncons: list[list[tuple[Any, str]]] = [[]]
+    for noeud, texte in noeuds:
+        if noeud is None and texte == "\t":
+            troncons.append([])
+        else:
+            troncons[-1].append((noeud, texte))
+    return troncons
+
+
 def poser_le_texte(noeuds: Sequence[tuple[Any, str]], nouveau: str) -> bool:
     """`noeuds` : les morceaux du paragraphe, dans l'ordre. Un nœud de texte
     (`w:t`, `a:t`) se réécrit ; une tabulation ou un retour (nœud None) reste.
@@ -37,6 +48,9 @@ def poser_le_texte(noeuds: Sequence[tuple[Any, str]], nouveau: str) -> bool:
     changes = mots_changes(ancien, nouveau)
     if not changes:
         return False
+    if len(troncons := _entre_les_tabulations(noeuds)) > 1 and len(voulus := nouveau.split("\t")) == len(troncons):
+        # « Risotto ⇥ 26 € » devenu « Gnocchis à la sauge ⇥ 18 € » : chacun de son côté de la tabulation.
+        return any([poser_le_texte(t, x) for t, x in zip(troncons, voulus, strict=True) if any(n is not None for n, _ in t)])
     if not any(noeud is not None for noeud, _ in noeuds):
         raise NonRetouchable("paragraphe sans texte modifiable")
     textes = [texte for _, texte in noeuds]
@@ -55,7 +69,7 @@ def poser_le_texte(noeuds: Sequence[tuple[Any, str]], nouveau: str) -> bool:
             raise NonRetouchable("mots introuvables dans le paragraphe")
         for r in reversed(porteurs):
             a, b = max(0, debut - debuts[r]), min(len(textes[r]), max(0, fin - debuts[r]))
-            pose = restant if r == porteurs[0] else ""
+            pose = re.sub(r"[\t\n]+", " ", restant) if r == porteurs[0] else ""
             textes[r] = textes[r][:a] + pose + textes[r][b:]
     for (noeud, avant), apres in zip(noeuds, textes, strict=True):
         if noeud is not None and avant != apres:
