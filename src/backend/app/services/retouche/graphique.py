@@ -87,8 +87,8 @@ def corriger_un_graphique(graphique: Any, lignes: list[list[str]], permis: Permi
             bilan.gardes.append(f"graphique, « {ancienne[0]} »")
     if neuve == [list(x) for x in grille[1:]] and noms == grille[0]:
         return
-    donnees = CategoryChartData()
+    donnees = CategoryChartData()  # type: ignore[no-untyped-call]
     donnees.categories = [x[0] for x in neuve]
     for serie, nom in enumerate(noms[1:], 1):
-        donnees.add_series(str(nom), [x[serie] if serie < len(x) else None for x in neuve])
+        donnees.add_series(str(nom), [x[serie] if serie < len(x) else None for x in neuve])  # type: ignore[no-untyped-call]
     graphique.replace_data(donnees)

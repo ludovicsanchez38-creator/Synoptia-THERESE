@@ -151,7 +151,8 @@ def _replier(fragments: list[str], rang: list[str]) -> tuple[float, list[str]]:
     def note(cases: list[str]) -> float:
         # « Le même contrat pour la mairie » : une partie reste, l'autre change de nom et de titre.
         gardees = sum(ressemblance(cle(a), cle(b)) >= 0.85 for a, b in zip(rang, cases, strict=True))
-        return max(ressemblance(_ligne_lue(rang), _ligne_lue(cases)), 0.7 if 2 * gardees >= len(rang) else 0.0)
+        proche: float = max(ressemblance(_ligne_lue(rang), _ligne_lue(cases)), 0.7 if 2 * gardees >= len(rang) else 0.0)
+        return proche
 
     return max(((note(x), x) for x in (par_case, ["\n".join(x) for x in a_tour])), key=lambda x: x[0])
 

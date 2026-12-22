@@ -22,7 +22,7 @@ class EnErreur(Exception):
     """La formule donne une erreur dans le classeur (« #N/A », « circulaire »)."""
 
 
-class Calcul(_Evaluateur):
+class Calcul(_Evaluateur):  # type: ignore[misc]
     """L'évaluateur des classeurs produits, plus ce que contiennent ceux des entreprises :
     RECHERCHEV, RECHERCHEH et les noms définis."""
 
@@ -37,7 +37,8 @@ class Calcul(_Evaluateur):
 
     def bornes(self, texte: str, feuille: Any) -> tuple[Any, int, int, int, int, bool]:
         nom = self.classeur.defined_names.get(texte) or feuille.defined_names.get(texte)
-        return super().bornes((nom.value or "").lstrip("=") if nom is not None else texte, feuille)
+        lues: tuple[Any, int, int, int, int, bool] = super().bornes((nom.value or "").lstrip("=") if nom is not None else texte, feuille)
+        return lues
 
     def _fonction(self, nom: str, arguments: list[Any], feuille: Any) -> Any:
         if nom in ("VLOOKUP", "HLOOKUP") and len(arguments) in (3, 4):

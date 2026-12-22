@@ -972,7 +972,8 @@ def _rang_de(zone: _Zone, ligne: int) -> int:
 def _meme_valeur(valeur: Any, propose: str, nombre: float | None, format_: str | None) -> bool:
     """La valeur recalculée et celle du modèle, à l'arrondi de ce qu'il a écrit."""
     if nombre is None or not isinstance(valeur, int | float) or isinstance(valeur, bool):
-        return cle(str(valeur)).casefold() == cle(propose).casefold()
+        egales: bool = cle(str(valeur)).casefold() == cle(propose).casefold()
+        return egales
     pourcent = "%" in (format_ or "") and "%" in propose
     return _arrondi_de(float(valeur), nombre / 100 if pourcent else nombre, propose, pourcent)
 
