@@ -23,15 +23,17 @@ from app.services.style_document import (
     _DOCUMENTS,
     _SUITE_DE_COULEURS,
     _UNE_COULEUR_RE,
+    _avec_les_nuances,
     _couleur_lue,
     _plat,
     luminance,
+    nuance_relative,
     style_dans,
 )
 
 #: Les fichiers d'une entreprise, en plus de ceux que `style_document` nomme.
 _FICHIERS = (rf"(?:{_DOCUMENTS}|devis|factures?|contrats?|planning|budget|courriers?|lettre|menu|offre|proposition|catalogue|grille|bilan|"
-             r"compte[- ]rendu|attestation|affiche|flyer|cv|suivi|tableaux|version|copie|page|fiche|ensemble|reste|doc|carte|programme|convention|brochure|depliant|guide|notice)")
+             r"compte[- ]rendu|bons?(?: de \w+)?|ordre(?: de \w+)?|releve|rapport|formulaire|inventaire|etiquettes?|attestation|affiche|flyer|cv|suivi|tableaux|version|copie|page|fiche|ensemble|reste|doc|carte|programme|convention|brochure|depliant|guide|notice)")
 _TOUT_EN_RE = re.compile(
     rf"\b(?:tout|toute|(?:le|la|les|l'|mon|ma|mes|ce|cette|cet|notre|nos|meme|memes|une?)\s*{_FICHIERS}|le|la|refais|(?:les|ses|mes|nos)\s+couleurs|couleurs?)"
     rf"(?:\s+(?:tout|joint|entier|mais|plutot|exactement|passent?|passees?|soi(?:en)?t))*\s+(?:en|au|a la|vers le)\s+(?P<c>{_SUITE_DE_COULEURS})"
@@ -83,7 +85,7 @@ _SANS_COULEUR_RE = re.compile(r"\b(?:enleve\w*|retire\w*|supprime\w*|vire\w*|san
 #: Les mots qui demandent une couleur sans rien montrer du doigt dans le fichier. Quand il ne reste qu'eux, c'est tout le fichier :
 #: « tu peux me le mettre en vert ? », « je le voudrais plutôt en vert stp ». Un seul mot de plus, « les prix », vise autre chose.
 _SANS_CIBLE = frozenset(
-    ["mets", "met", "mettre", "mettez", "metre", "passe", "passer", "passez", "passes", "change", "changer", "changez", "changes", "fais", "fait", "faire", "faites", "refais", "refaire", "colore", "colorer", "rends", "rendre", "transforme", "transformer", "bascule", "basculer", "remets", "remettre", "donne", "donner", "utilise", "utiliser", "choisis", "prends", "adapte", "adapter", "decline", "decliner", "habille", "peux", "peut", "pourrais", "pourrait", "pourriez", "pouvez", "veux", "veut", "voudrais", "voudrait", "aimerais", "aimerait", "prefere", "prefererais", "souhaite", "souhaiterais", "faudrait", "faut", "tu", "vous", "je", "j", "on", "il", "elle", "me", "m", "moi", "nous", "le", "la", "l", "lui", "en", "y", "de", "du", "d", "dans", "au", "aux", "a", "par", "pour", "avec", "sur", "un", "une", "et", "mais", "que", "qu", "ce", "c", "ca", "cela", "cette", "cet", "son", "sa", "ses", "mon", "ma", "mes", "notre", "nos", "ton", "est", "soit", "serait", "sera", "etre", "etait", "bien", "mieux", "plutot", "juste", "simplement", "seulement", "maintenant", "finalement", "alors", "donc", "aussi", "stp", "svp", "s", "te", "t", "vous", "plait", "merci", "bonjour", "ok", "oui", "non", "les", "des", "tout", "toute", "tous", "toutes", "entier", "entiere", "entierement", "completement", "partout", "meme", "pareil", "pareille", "chose", "autre", "autres", "joint", "jointe", "ci", "dessus", "couleur", "couleurs", "ton", "tons", "teinte", "teintes", "nuance", "nuances", "gamme", "style", "version", "variante", "copie", "deux", "trois", "dominante"])
+    ["mets", "met", "mettre", "mettez", "metre", "passe", "passer", "passez", "passes", "change", "changer", "changez", "changes", "fais", "fait", "faire", "faites", "refais", "refaire", "colore", "colorer", "colorie", "colorier", "repeins", "repeindre", "peins", "peindre", "rends", "rendre", "transforme", "transformer", "bascule", "basculer", "remets", "remettre", "donne", "donner", "utilise", "utiliser", "choisis", "prends", "adapte", "adapter", "decline", "decliner", "habille", "peux", "peut", "pourrais", "pourrait", "pourriez", "pouvez", "veux", "veut", "voudrais", "voudrait", "aimerais", "aimerait", "prefere", "prefererais", "souhaite", "souhaiterais", "faudrait", "faut", "tu", "vous", "je", "j", "on", "il", "elle", "me", "m", "moi", "nous", "le", "la", "l", "lui", "en", "y", "de", "du", "d", "dans", "au", "aux", "a", "par", "pour", "avec", "sur", "un", "une", "et", "mais", "que", "qu", "ce", "c", "ca", "cela", "cette", "cet", "son", "sa", "ses", "mon", "ma", "mes", "notre", "nos", "ton", "est", "soit", "serait", "sera", "etre", "etait", "bien", "mieux", "plutot", "juste", "simplement", "seulement", "maintenant", "finalement", "alors", "donc", "aussi", "stp", "svp", "s", "te", "t", "vous", "plait", "merci", "bonjour", "ok", "oui", "non", "les", "des", "tout", "toute", "tous", "toutes", "entier", "entiere", "entierement", "completement", "partout", "meme", "pareil", "pareille", "chose", "autre", "autres", "joint", "jointe", "ci", "dessus", "couleur", "couleurs", "ton", "tons", "teinte", "teintes", "nuance", "nuances", "gamme", "style", "version", "variante", "copie", "deux", "trois", "dominante"])
 #: « Sauf les titres », « garde le rouge » : ce que la personne veut garder.
 _SAUF_RE = re.compile(r"\b(?:sauf|hormis|excepte|a part|garde\w*|laisse\w*|conserve\w*|ne touche pas|sans toucher)\s+(?P<x>[^,.;:!?]+?)(?=\s*(?:[,.;:!?]|$)|\s+(?:et|mais)\s+(?:mets|passe|change|le reste|tout))")
 #: Ce qui ne bouge jamais quand on recolore : le promettre n'est pas une réserve.
@@ -92,6 +94,21 @@ _JAMAIS_TOUCHE_RE = re.compile(r"\b(?:logos?|images?|photos?|textes?|contenus?|r
 
 #: « Mets les tableaux en vert », « le fond du tableau en bleu » : les tableaux d'un Word ou d'un PowerPoint, pas le reste.
 _LES_TABLEAUX_RE = re.compile(rf"\b(?:les?|mes|mon|ces?|du|des|chaque)\s+(?:(?:deux|trois|\d)\s+)?tableaux?\s+(?:(?:soi(?:en)?t|passent?|tout|tous|entiers?|aussi)\s+)*en\s+(?P<c>{_SUITE_DE_COULEURS})")
+
+
+#: « Le tableau est tout en rouge, on perd de l'argent » : l'état des choses, pas une demande.
+_ETAT_DES_CHOSES_RE = re.compile(r"\b(?:est|sont|était|étaient|etait|passe|passent)\s+(?:(?:tout|toute|tous|toutes|déjà|deja|encore|toujours|trop|actuellement)\s+)*"
+                                 r"(?:en|dans\s+le|au)\s+(?P<c>\w+(?:\s+(?:foncé|clair|marine|nuit))?)(?=\s*(?:[,.;:!?]|$|et\b|mais\b|car\b|depuis\b))", re.IGNORECASE)
+
+
+def _sans_les_constats(message: str) -> str:
+    """« Le bon est en bleu, je le voudrais en vert » : il ne reste que le vert."""
+    def ote(m: re.Match[str]) -> str:
+        # « Que tout passe en vert » ordonne ; « ma carte passe en vert » aussi.
+        if m[0].casefold().startswith("pass") or _couleur_lue(_plat(m["c"])) is None:
+            return m[0]
+        return " "
+    return _ETAT_DES_CHOSES_RE.sub(ote, message)
 
 
 def _sans_cible(plat: str, fichiers: Sequence[str]) -> bool:
@@ -113,7 +130,7 @@ def _dites(message: str, plates: str) -> str:
 
 def demande_de_couleur(message: str, style: dict[str, Any] | None = None, fichiers: Sequence[str] = ()) -> DemandeDeCouleur | None:
     """La couleur demandée pour tout le fichier, ou None : des lignes, un fond ou une police suivent leur propre chemin."""
-    message = _JOINTS_RE.sub("", message)
+    message = _sans_les_constats(_JOINTS_RE.sub("", message))
     siens = style_dans(message) or {}
     if (tableaux := _LES_TABLEAUX_RE.search(_plat(message))) and not any(siens.get(x) for x in ("fond", "theme", "police", "grand", "centre", "titres")):
         siens = {"accents": [c for m in _UNE_COULEUR_RE.finditer(tableaux["c"]) if (c := _couleur_lue(m[0]))]}
@@ -159,6 +176,26 @@ def demande_de_couleur(message: str, style: dict[str, Any] | None = None, fichie
                             _dites(message, parties[0]) if parties else "", not _AUTRE_CHANGEMENT_RE.search(reste),
                             _nommees(laisses), _dites(message, exceptes) if exceptes else "",
                             str(siens["titres"]) if siens.get("titres") and not titres and siens["titres"] not in vives else "", bool(tableaux))
+
+
+def suite_de_couleur(message: str, precedents: Sequence[str], fichiers: Sequence[str] = ()) -> DemandeDeCouleur | None:
+    """« Un vert plus foncé », « c'est trop flashy », « plus clair » : la couleur demandée plus haut, dans une autre nuance.
+    `precedents` : ce que la personne a écrit avant, le plus récent d'abord."""
+    nuance = nuance_relative(_JOINTS_RE.sub("", message))
+    if nuance is None:
+        return None
+    avant = next((d for k, m in enumerate(precedents)
+                  if (d := demande_de_couleur(m, None, fichiers) or suite_de_couleur(m, precedents[k + 1:], fichiers))), None)
+    if avant is None and not nuance.couleur:
+        return None
+    if avant is None:
+        cibles, famille = _avec_les_nuances([str(nuance.couleur)], [nuance]), nuance.nom
+    else:
+        cibles = _avec_les_nuances(avant.cibles, [nuance])
+        famille = nuance.nom or re.sub(r"\s+(?:encore\s+)?(?:plus\s+)?(?:foncé|sombre|clair|pâle|doux|vif|profond)e?s?$", "", avant.dites)
+    base = avant or DemandeDeCouleur((), "")
+    return DemandeDeCouleur(tuple(cibles[:2]), f"{famille} {nuance.dite}", base.titres, tuple(base.cibles) if base.anciennes else (),
+                            base.dites if base.anciennes else "", True, base.gardees, "", "", base.tableaux)
 
 
 def _nommees(passages: Sequence[str]) -> tuple[str, ...]:

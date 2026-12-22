@@ -24,7 +24,7 @@ import copy
 import math
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -70,7 +70,8 @@ def _plat(texte: str) -> str:
 _NOMS = "|".join(re.escape(nom).replace(r"\ ", r"[\s-]+") for nom in sorted(COULEURS, key=len, reverse=True))
 #: « vert foncé », « rouges », « #B8532F ».
 _COULEUR = (
-    rf"(?:#[0-9a-f]{{6}}\b|(?:{_NOMS})(?:e?s|e)?(?:[\s-]+(?:{'|'.join(_NUANCES)}|vif|vive|uni|mat)s?)?(?![\w-]))"
+    # « Encore », « trésor » : le mot « or » ne s'y lit pas.
+    rf"(?:#[0-9a-f]{{6}}\b|(?<!\w)(?:{_NOMS})(?:e?s|e)?(?:[\s-]+(?:{'|'.join(_NUANCES)}|vif|vive|uni|mat)s?)?(?![\w-]))"
 )
 _LIEN = r"(?:\s*(?:,|/|\+|&|\bet\b|\bavec\b|\bou\b)\s*(?:(?:du|de la|le|la|un|une|en|touches? de|des touches de)\s+)?)"
 _SUITE_DE_COULEURS = rf"{_COULEUR}(?:{_LIEN}{_COULEUR})*"
@@ -328,6 +329,72 @@ def _couleur_lue(texte: str) -> str | None:
     return None
 
 
+# --- La suite d'une couleur : « un vert plus foncé », « remets les couleurs d'avant » ---
+
+
+@dataclass(frozen=True)
+class Nuance:
+    """Ce que « plus foncé » change à la couleur du moment : sa clarté, sa vivacité."""
+
+    clarte: float
+    vivacite: float
+    #: Les mots de la personne : « plus foncé ».
+    dite: str
+    #: « Un vert plus foncé » nomme la couleur ; « plus foncé » tout court la reprend.
+    couleur: str | None = None
+    nom: str = ""
+
+    def appliquer(self, couleur: str) -> str:
+        teinte, clarte, saturation = colorsys.rgb_to_hls(*_rvb(_nuance(couleur, self.clarte)))
+        return _hexa(*colorsys.hls_to_rgb(teinte, clarte, min(1.0, saturation * self.vivacite)))
+
+
+_PLUS_SOMBRE, _PLUS_CLAIR, _PLUS_DOUX, _PLUS_VIF = (-0.3, 1.0), (0.28, 1.0), (0.2, 0.6), (0.0, 1.5)
+#: Adjectif -> (« plus … », « trop … » ou « moins … »).
+_SENS = {
+    **dict.fromkeys(("fonce", "sombre", "soutenu", "profond", "intense"), (_PLUS_SOMBRE, _PLUS_CLAIR)),
+    **dict.fromkeys(("clair", "lumineux", "pale"), (_PLUS_CLAIR, _PLUS_SOMBRE)),
+    **dict.fromkeys(("doux", "douce", "discret", "discrete", "sobre", "pastel"), (_PLUS_DOUX, _PLUS_VIF)),
+    **dict.fromkeys(("vif", "vive", "flashy", "criard", "fluo", "eclatant", "voyant", "agressif"), (_PLUS_VIF, _PLUS_DOUX)),
+    **dict.fromkeys(("terne", "fade"), (_PLUS_DOUX, _PLUS_VIF)),
+}
+_NUANCE_DITE_RE = re.compile(rf"\b(?:(?P<peu>un peu|legerement)\s+)?(?:(?:encore|beaucoup|bien|nettement|bcp)\s+)?(?P<sens>plus|moins|trop)\s+(?P<a>{'|'.join(_SENS)})(?:es?|s)?\b")
+_MOTS_AUTOUR_D_UNE_NUANCE = frozenset(
+    ["un", "une", "le", "la", "les", "l", "de", "du", "d", "en", "dans", "mets", "met", "mettre", "mettez", "fais", "faire", "passe", "passer", "je", "j", "voudrais", "veux", "aimerais", "prefere", "preferais", "tu", "peux", "pourrais", "me", "moi", "svp", "stp", "s", "te", "t", "il", "elle", "plait", "merci", "c", "ce", "ca", "est", "etait", "trop", "mais", "et", "ou", "alors", "donc", "plutot", "juste", "finalement", "encore", "non", "oui", "ok", "bon", "couleur", "teinte", "ton", "vert", "faut", "faudrait", "on", "y", "a", "que", "qu", "soit", "serait", "mieux", "bien", "stp", "the", "ton", "tons", "tout", "toujours", "assez", "pas", "maintenant", "pour", "document", "fichier", "rends"])
+
+
+def nuance_relative(message: str) -> Nuance | None:
+    """« Un vert plus foncé », « c'est trop flashy », « plus clair stp » : la couleur du moment change de nuance. None dès que la
+    phrase vise autre chose (« écris le total en plus foncé », « une peinture d'un vert plus foncé dans les travaux »)."""
+    plat = _plat(message or "")
+    dites = list(_NUANCE_DITE_RE.finditer(plat))
+    if not dites:
+        return None
+    couleurs = list(_UNE_COULEUR_RE.finditer(plat))
+    reste = _UNE_COULEUR_RE.sub(" ", _NUANCE_DITE_RE.sub(" ", plat))
+    if len(couleurs) > 1 or any(m not in _MOTS_AUTOUR_D_UNE_NUANCE for m in re.findall(r"[a-z0-9]+", reste)):
+        return None
+    # « C'est trop flashy, un vert plus doux » : ce qu'elle veut passe avant ce qu'elle reproche.
+    dite = next((d for d in reversed(dites) if d["sens"] != "trop"), dites[-1])
+    clarte, vivacite = _SENS[dite["a"]][0 if dite["sens"] == "plus" else 1]
+    if dite["peu"]:
+        clarte, vivacite = clarte / 2, (1 + vivacite) / 2
+    mots = {_PLUS_SOMBRE: "plus foncé", _PLUS_CLAIR: "plus clair", _PLUS_DOUX: "plus doux", _PLUS_VIF: "plus vif"}[_SENS[dite["a"]][0 if dite["sens"] == "plus" else 1]]
+    nom = couleurs[0][0] if couleurs else ""
+    return Nuance(clarte, vivacite, mots, _couleur_lue(nom) if nom else None, nom)
+
+
+_RETOUR_AUX_COULEURS_RE = re.compile(
+    r"\b(?:remet\w*|revien\w*|reveni\w*|retour\w*|rend\w*|redonne\w*|retrouve\w*|repren\w*|repasse\w*|garde\w*|laisse\w*|prefer\w*|veux|voudrais|avec)\b[^.;!?\n]{0,40}"
+    r"\b(?:couleurs?|teintes?)\s+(?:(?P<avant>d'avant|precedentes?|comme avant)|d'origine|de depart|du depart|du debut|initiales?|originales?|de base|qu'il y avait|normales?)\b")
+
+
+def retour_aux_couleurs(message: str) -> str | None:
+    """« avant » (la version d'avant le dernier changement), « origine » (le fichier de la personne), ou None."""
+    trouve = _RETOUR_AUX_COULEURS_RE.search(_plat(message or ""))
+    return ("avant" if trouve["avant"] else "origine") if trouve else None
+
+
 def _couleurs_lues(texte: str) -> list[str]:
     lues = [_couleur_lue(m.group(0)) for m in _UNE_COULEUR_RE.finditer(texte)]
     return list(dict.fromkeys(c for c in lues if c))
@@ -508,6 +575,20 @@ def _style_propose(proposition: str) -> dict[str, Any]:
     return lu
 
 
+def _avec_les_nuances(couleurs: Sequence[str], nuances: Sequence[Nuance]) -> list[str]:
+    """Les nuances demandées ensuite, de la plus ancienne à la plus récente. « Un bleu plus foncé » après du vert repart du bleu."""
+    rendues = [str(c) for c in couleurs]
+    for nuance in reversed(nuances):
+        if nuance.couleur and abs(_teinte(nuance.couleur) - _teinte(rendues[0])) > 0.09:
+            rendues = [nuance.couleur]
+        rendues = [nuance.appliquer(c) for c in rendues]
+    return rendues
+
+
+def _teinte(couleur: str) -> float:
+    return colorsys.rgb_to_hls(*_rvb(couleur))[0]
+
+
 def style_demande(messages: Iterable[str], proposition_du_modele: str | None = None) -> dict[str, Any] | None:
     """Le style demandé dans la conversation, le message le plus récent d'abord.
 
@@ -518,8 +599,26 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
     parle_de_style = parle_de_gras = False
     siennes: set[str] = set()
     partiel: dict[str, Any] = {}
+    nuances: list[Nuance] = []
+    a_oublier = 0
     for message in messages:
+        if retour := retour_aux_couleurs(message):
+            if retour == "origine":
+                return partiel or None
+            a_oublier += 1
+            continue
+        if nuance := nuance_relative(message):
+            if a_oublier:
+                a_oublier -= 1
+            else:
+                nuances.append(nuance)
+            continue
         if lu := style_dans(message):
+            if a_oublier and any(cle in lu for cle in ("fond", "accents", "titres", "theme")):
+                a_oublier -= 1  # « Remets les couleurs d'avant » : cette demande-là ne vaut plus.
+                continue
+            if nuances and lu.get("accents"):
+                lu = {**lu, "accents": _avec_les_nuances(lu["accents"], nuances)}
             # « En plus gros » complète les couleurs déjà demandées.
             deja = {mot["texte"] for mot in partiel.get("mots", [])}
             mots = [*partiel.get("mots", []), *(m for m in lu.get("mots", []) if m["texte"] not in deja)]
@@ -532,6 +631,8 @@ def style_demande(messages: Iterable[str], proposition_du_modele: str | None = N
         parle_de_style = parle_de_style or bool(_PARLE_DE_STYLE_RE.search(plat))
         parle_de_gras = parle_de_gras or bool(_MISE_EN_VALEUR_RE.search(plat))
         siennes |= _familles(message or "")
+    if nommee := next((n for n in reversed(nuances) if n.couleur), None):
+        return {**partiel, "accents": _avec_les_nuances([str(nommee.couleur)], nuances)}
     couleurs_admises = bool(proposition_du_modele) and (parle_de_style or _reprend_ses_couleurs(proposition_du_modele or "", siennes))
     if proposition_du_modele and (couleurs_admises or parle_de_gras):
         propose = _style_propose(proposition_du_modele)

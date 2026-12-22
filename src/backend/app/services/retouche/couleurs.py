@@ -339,6 +339,23 @@ def ouvrir(chemin: Path) -> ZipFile:
     return archive
 
 
+def palette(fmt: str, chemin: Path) -> frozenset[str]:
+    """Les couleurs vives que ce fichier montre : deux versions d'un même fichier se distinguent à elles."""
+    try:
+        with ouvrir(chemin) as archive:
+            parties = {n: archive.read(n).decode("utf-8", "replace") for n in archive.namelist() if _motifs(fmt, n)}
+    except NonRetouchable:
+        return frozenset()
+    themes = _accents_des_themes(parties)
+    directes, du_theme = _emploi(fmt, parties, themes, _palette_indexee(parties.get("xl/styles.xml", "")) if fmt == "xlsx" else {})
+    return frozenset(directes) | frozenset(du_theme)
+
+
+def _accents_des_themes(parties: dict[str, str]) -> dict[str, list[str]]:
+    return {n: [m.upper() for m in re.findall(r"<a:accent[1-6]>.*?(?:val|lastClr)=\"([0-9A-Fa-f]{6})\"", bloc[0], re.DOTALL)]
+            for n, t in sorted(parties.items()) if "/theme/" in n and (bloc := _THEME_RE.search(t))}
+
+
 def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], anciennes: Sequence[str] = (), gardees: Sequence[str] = (),
               *, tableaux: bool = False) -> Recoloration | None:
     """Écrit la copie recolorée dans `sortie`. None : le fichier n'a aucune couleur vive à changer.
@@ -355,8 +372,7 @@ def recolorer(fmt: str, source: Path, sortie: Path, cibles: Sequence[str], ancie
                 parties[info.filename] = octets.decode("utf-8")
             except UnicodeDecodeError as exc:
                 raise NonRetouchable("son contenu est écrit dans un codage que je ne sais pas relire", 1.0) from exc
-    themes = {n: [m.upper() for m in re.findall(r"<a:accent[1-6]>.*?(?:val|lastClr)=\"([0-9A-Fa-f]{6})\"", bloc[0], re.DOTALL)]
-              for n, t in sorted(parties.items()) if "/theme/" in n and (bloc := _THEME_RE.search(t))}
+    themes = _accents_des_themes(parties)
     if tableaux:
         # Les couleurs prises au thème sont communes à tout le fichier : seules celles écrites dans les tableaux changent.
         blocs = {n: b for n, t in parties.items() if n not in themes and (b := _blocs_de_tableau(fmt, t))}

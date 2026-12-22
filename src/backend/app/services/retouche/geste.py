@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,9 +34,10 @@ from app.services.retouche.recoloriage import (
     refus,
     relire,
     reserves,
+    suite_de_couleur,
 )
 from app.services.retouche.recoloriage import ecrire as ecrire_les_couleurs
-from app.services.style_document import style_dans
+from app.services.style_document import nuance_relative, retour_aux_couleurs, style_dans
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -51,6 +53,8 @@ CLE_RETOUCHE = "_retouche"
 CLE_ECRAN = "_retouche_ecran"
 #: La formule du modèle contredit sa réponse, ou rien ne change : le motif, à lui rendre une fois à la place de la carte.
 CLE_A_REVOIR = "_retouche_a_revoir"
+#: « Remets les couleurs d'avant » : ce que le reçu en dit.
+CLE_D_AVANT = "couleurs_d_avant"
 FORMATS = frozenset({"docx", "xlsx", "pptx"})
 #: Un classeur à macros reste un classeur à macros : son bouton continue de marcher.
 _SUFFIXES = {"docx": (".docx",), "xlsx": (".xlsx", ".xlsm", ".csv", ".tsv"), "pptx": (".pptx",)}
@@ -176,6 +180,62 @@ async def _couleur_en_attente(session: AsyncSession, conversation_id: str, messa
     return None
 
 
+async def _suite_des_couleurs(session: AsyncSession, conversation_id: str, message: str, fichiers: list[str]) -> DemandeDeCouleur | None:
+    """« Mets tout en vert », puis « un vert plus foncé » : la copie sortait sans aucun changement."""
+    if nuance_relative(message) is None:
+        return None
+    dits = (await session.execute(
+        select(Message.content).where(Message.conversation_id == conversation_id, Message.role == "user")
+        .order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(20)
+    )).scalars().all()
+    precedents = [d or "" for d in dits]
+    if precedents and precedents[0].strip().startswith(message.strip()[:80]):
+        precedents = precedents[1:]
+    return suite_de_couleur(message, precedents, fichiers)
+
+
+async def _couleurs_d_avant(
+    arguments: dict[str, Any], session: AsyncSession, conversation_id: str, message: str, fmt: str, contenu: str, retour: str,
+) -> str | None:
+    """« Remets les couleurs d'avant » : la version qui les portait, avec le texte d'aujourd'hui."""
+    from app.services.retouche.couleurs import palette
+    from app.services.skills.demande_de_document import ASPECT_INCHANGE
+
+    sources = [s for s in await _fichiers_du_fil(session, conversation_id, fmt) if s.chemin.suffix.lower() not in (".csv", ".tsv")]
+    if not sources or sources[0].du_gabarit:
+        return None
+    meme = [s for s in sources if s.nom == sources[0].nom]
+    siennes = await asyncio.to_thread(palette, fmt, meme[0].chemin)
+    autres = [s for s in meme[1:] if await asyncio.to_thread(palette, fmt, s.chemin) != siennes]
+    source = next((s for s in reversed(meme) if not s.produit), None) if retour == "origine" else next(iter(autres), None)
+    if source is None or source is meme[0]:
+        arguments[CLE_REFUS] = (f"DOCUMENT NON CRÉÉ : je n'ai pas d'autre version de « {meme[0].nom} » dans cette conversation, avec d'autres couleurs. "
+                                "Dis-le en une phrase, et demande quelle couleur mettre. Ne prépare aucun autre document à la place.")
+        return ""
+    # Ce qui a été demandé depuis cette version vaut toujours, retraits compris.
+    dits = (await session.execute(
+        select(Message.content).where(Message.conversation_id == conversation_id, Message.role == "user").order_by(col(Message.created_at), col(Message.id))
+    )).scalars().all()
+    depuis = "\n".join([*(d or "" for d in dits[-12:]), message])[-4000:]
+    titre = arguments.get("title") if isinstance(arguments.get("title"), str) else None
+    bilan: Bilan | None = None
+    try:
+        bilan = await asyncio.to_thread(_essayer, fmt, source, contenu, titre, depuis, [])
+    except Exception:  # noqa: BLE001 - le texte d'aujourd'hui ne s'y reporte pas : la version d'avant, telle quelle, et c'est dit
+        logger.info("Couleurs d'avant : la version est rendue sans report de texte")
+    dites = "ses couleurs d'origine" if retour == "origine" or not source.produit else "ses couleurs d'avant"
+    change = bilan is not None and bilan.change()
+    arguments[CLE_RETOUCHE] = {"chemin": str(source.chemin), "nom": source.nom, "message": depuis, "contenu": contenu if change else "",
+                               "passages": [], CLE_D_AVANT: dites}
+    arguments[CLE_ECRAN] = {
+        "nom": source.nom, "bilan": f"{dites}{' et ' + bilan.en_clair() if bilan is not None and change else ''}",
+        "changements": [[a[:200], b[:200]] for a, b in bilan.modifies[:8]] if bilan else [],
+        "ajouts": [x[:200] for x in bilan.ajoutes[:8]] if bilan else [], "retires": [x[:200] for x in bilan.retires[:8]] if bilan else [],
+    }
+    arguments.pop(ASPECT_INCHANGE, None)
+    return (f" Le fichier « {source.nom} » de l'utilisateur est rendu avec {arguments[CLE_ECRAN]['bilan']}. Sa mise en page est gardée. N'annonce que cela.")
+
+
 def _meme_document(source: Path, contenu: str) -> bool:
     """Le texte proposé reprend l'essentiel de ce fichier, même quand la retouche n'y arrive pas."""
     from app.services.file_parser import extract_text
@@ -283,7 +343,11 @@ async def poser_la_retouche(
         return ""
     siens = [s for s in await _fichiers_du_fil(session, conversation_id, fmt) if not s.du_gabarit]
     noms = [s.nom for s in siens]
-    demande = demande_de_couleur(message, arguments.get("_style_demande"), noms) or (
+    if siens and (retour := retour_aux_couleurs(message)) and (
+            note := await _couleurs_d_avant(arguments, session, conversation_id, message, fmt, contenu, retour)) is not None:
+        return note
+    demande = (await _suite_des_couleurs(session, conversation_id, message, noms) if siens else None) or demande_de_couleur(
+        message, arguments.get("_style_demande"), noms) or (
         await _couleur_en_attente(session, conversation_id, message, noms) if siens else None)
     if demande is not None and (note := await _poser_les_couleurs(arguments, session, conversation_id, message, fmt, contenu, demande, annonce)) is not None:
         return note
@@ -391,6 +455,10 @@ async def deposer_la_retouche(
 
     def ecrire() -> Bilan:
         source = validate_file_path(str(pose.get("chemin") or ""))
+        if CLE_D_AVANT in pose and not pose.get("contenu"):
+            shutil.copyfile(source, sortie)
+            marquer_document(sortie, requete.context.get("_ai_provenance"))
+            return Bilan()
         bilan = retoucher(fmt, source, str(pose.get("contenu") or ""), sortie,
                           titre=requete.title, message=str(pose.get("message") or ""), passages=pose.get("passages") or ())
         if isinstance(pose.get("avis"), str):
@@ -408,7 +476,7 @@ async def deposer_la_retouche(
     resultat = SkillResult(
         file_id=identifiant, file_path=sortie, file_name=sortie.name, file_size=sortie.stat().st_size,
         mime_type=_MIMES.get(suffixe) or skill.get_mime_type(), format=skill.output_format,
-        avertissement=recu(nom, bilan),
+        avertissement=recu(nom, bilan, str(pose.get(CLE_D_AVANT) or "")),
     )
     registre._file_cache[identifiant] = resultat
     return SkillExecuteResponse(
@@ -454,11 +522,13 @@ async def _deposer_les_couleurs(
     )
 
 
-def recu(nom: str, bilan: Bilan) -> str:
-    """Ce que la personne lit sous son fichier."""
+def recu(nom: str, bilan: Bilan, couleurs: str = "") -> str:
+    """Ce que la personne lit sous son fichier. `couleurs` : « ses couleurs d'avant », quand c'est la demande."""
+    if couleurs and not bilan.change():
+        return f"c'est ton fichier « {nom} », avec {couleurs}. Le reste n'a pas bougé et l'original est intact."
     if not bilan.change():
         return " ".join([f"c'est une copie de « {nom} », sans aucun changement.", *([bilan.perdus_en_clair()] if bilan.perdus else [])])
-    phrase = f"c'est ton fichier « {nom} », avec {bilan.en_clair()}. Le reste n'a pas bougé et l'original est intact."
+    phrase = f"c'est ton fichier « {nom} », avec {couleurs + ' et ' if couleurs else ''}{bilan.en_clair()}. Le reste n'a pas bougé et l'original est intact."
     if bilan.gardes:
         extrait = " ".join(bilan.gardes[0].split())
         phrase += f" Gardé aussi, faute de demande de retrait : « {extrait[:80]}{'…' if len(extrait) > 80 else ''} »"
