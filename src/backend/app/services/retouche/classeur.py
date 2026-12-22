@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
 
+from app.services.retouche.calcul import valeurs_manquantes
 from app.services.retouche.commun import (
     Bilan,
     NonRetouchable,
@@ -163,6 +164,8 @@ class _Copie:
     def __init__(self, chemin: Path, permis: Permis) -> None:
         self.classeur = load_workbook(chemin)
         self.calcule = load_workbook(chemin, data_only=True)
+        for (feuille, ligne, colonne), valeur in valeurs_manquantes(chemin).items():
+            self.calcule[feuille].cell(ligne, colonne).value = valeur
         self.permis = permis
         self.bilan = Bilan()
         #: Cases d'une ligne ajoutée qui suivent la formule du dessus, et ce que le modèle y écrivait.

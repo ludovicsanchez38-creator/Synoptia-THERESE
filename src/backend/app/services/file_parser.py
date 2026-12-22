@@ -543,6 +543,10 @@ def _extract_xlsx(file_path: Path) -> str:
         logger.warning("openpyxl not installed, cannot extract XLSX")
         return "[XLSX extraction unavailable - install openpyxl]"
 
+    from app.services.retouche.calcul import masques, valeurs_manquantes
+    from openpyxl.utils import get_column_letter
+
+    manquantes = valeurs_manquantes(file_path)
     wb = load_workbook(file_path, read_only=True, data_only=True)
     output: list[str] = []
     lignes_lues = 0
@@ -551,11 +555,19 @@ def _extract_xlsx(file_path: Path) -> str:
     # Les onglets de graphique ne contiennent pas de cellules à parcourir.
     for ws in wb.worksheets:
         output.append(f"## Feuille : {ws.title}\n")
-        for row in ws.iter_rows():
+        cachees = [get_column_letter(a) if a == b else f"{get_column_letter(a)} à {get_column_letter(b)}"
+                   for a, b in masques(ws, wb._archive.read(ws._worksheet_path))]
+        if cachees or ws.sheet_state != "visible":
+            quoi = "Cette feuille est masquée" if ws.sheet_state != "visible" else f"Colonnes masquées dans ce fichier : {', '.join(cachees)}"
+            output.append(f"[{quoi}. Rien de masqué ne va dans un document neuf sans le dire à l'utilisateur.]\n")
+        for numero, row in enumerate(ws.iter_rows(), 1):
             if lignes_lues >= MAX_XLSX_LIGNES:
                 lignes_ignorees += 1
                 continue
-            output.append(_ligne_de_tableur(_valeur_xlsx(cellule.value, cellule.number_format) for cellule in row))
+            output.append(_ligne_de_tableur(
+                _valeur_xlsx(manquantes.get((ws.title, numero, colonne)) if cellule.value is None else cellule.value,
+                             getattr(cellule, "number_format", None))
+                for colonne, cellule in enumerate(row, 1)))
             lignes_lues += 1
     wb.close()
 

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile, ZipFile
 
 from app.services.skills.formules_tableur import (
     _booleen,
@@ -68,3 +71,49 @@ class Calcul(_Evaluateur):
         if isinstance(trouvee[rang - 1], _ErreurExcel):
             raise trouvee[rang - 1]
         return trouvee[rang - 1]
+
+
+#: Une formule enregistrée sans son résultat : le classeur n'a jamais été ouvert dans un tableur.
+_SANS_VALEUR_RE = re.compile(rb"</f>(?:<v\s*/>|<v></v>)?</c>")
+_FORMULES_MAX = 20_000
+
+
+def valeurs_manquantes(chemin: Path) -> dict[tuple[str, int, int], Any]:
+    """Les résultats que le fichier ne contient pas : (feuille, ligne, colonne) -> valeur.
+    Un classeur fait par THÉRÈSE, jamais ouvert dans Excel, se lirait sinon avec des cases vides."""
+    try:
+        with ZipFile(chemin) as archive:
+            if not any(_SANS_VALEUR_RE.search(archive.read(n)) for n in archive.namelist() if n.startswith("xl/worksheets/sheet")):
+                return {}
+    except (OSError, BadZipFile):
+        return {}
+    from openpyxl import load_workbook
+
+    formules, valeurs = load_workbook(chemin), load_workbook(chemin, data_only=True)
+    calcul, rendues = Calcul(formules), {}
+    for feuille in formules.worksheets:
+        for rangee in feuille.iter_rows():
+            for case in rangee:
+                if not (isinstance(case.value, str) and case.value.startswith("=")) or valeurs[feuille.title].cell(case.row, case.column).value is not None:
+                    continue
+                try:
+                    valeur = calcul.valeur(feuille, case.row, case.column)
+                except EnErreur as erreur:
+                    valeur = str(erreur) if str(erreur).startswith("#") else None
+                if isinstance(valeur, float):
+                    valeur = int(valeur) if valeur.is_integer() else round(valeur, 6)
+                if valeur is not None:
+                    rendues[(feuille.title, case.row, case.column)] = valeur
+                if len(rendues) >= _FORMULES_MAX:
+                    return rendues
+    return rendues
+
+
+def masques(feuille: Any, xml: bytes) -> list[tuple[int, int]]:
+    """Les colonnes masquées d'une feuille, lues dans son fichier."""
+    trouvees = []
+    for balise in re.findall(rb"<col [^>]*>", xml[:200_000]):
+        lus = dict(re.findall(rb'(\w+)="([^"]*)"', balise))
+        if lus.get(b"hidden") in (b"1", b"true"):
+            trouvees.append((int(lus[b"min"]), min(int(lus[b"max"]), feuille.max_column or 1)))
+    return [(a, b) for a, b in trouvees if a <= b]
