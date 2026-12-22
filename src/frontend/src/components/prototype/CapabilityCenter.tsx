@@ -201,7 +201,8 @@ export const capabilities: CapabilityItem[] = [
   },
   {
     id: 'connecter-odoo', group: 'business', title: 'Connecter Odoo', icon: Plug,
-    description: 'Ouvre le Pont Odoo pour saisir l’adresse et la clé de ton serveur.',
+    titrePalette: 'Connecter Odoo 19 par le Pont',
+    description: 'Ouvre le Pont Odoo, pour Odoo 19 seulement : la fiche d’un client à la fois.',
     features: ['Fiche client Odoo'], keywords: ['odoo', 'pont odoo', 'erp'],
     prompt: '', destination: { kind: 'connexion', service: 'odoo' },
   },

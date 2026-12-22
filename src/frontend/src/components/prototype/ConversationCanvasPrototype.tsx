@@ -2563,11 +2563,14 @@ export function ConversationCanvasPrototype() {
     const capacite = capabilities.find((c) => c.id === id);
     if (!capacite || !capaciteVisible(id, modulesMasques)) return [];
     const Icone = capacite.icon;
+    // 0.93 (décision de Ludo du 22/12) : dans la barre, « Connecter Odoo » mène au connecteur
+    // dont se sert la conversation ; le Pont, d'Odoo 19 seulement, garde son onglet dans Clients.
+    const ouverte = (id === 'connecter-odoo' && capabilities.find((c) => c.id === 'connecter-odoo-complet')) || capacite;
     return [{
       entree: id,
       libelle: id === 'office' ? 'Documents Office' : capacite.title,
       icone: icone ?? <Icone className={ICONE_DE_BARRE} />,
-      onClick: () => chooseCapability(capacite, document.querySelector<HTMLButtonElement>(`[data-entree="${id}"]`)),
+      onClick: () => chooseCapability(ouverte, document.querySelector<HTMLButtonElement>(`[data-entree="${id}"]`)),
     }];
   };
   const rubriques: EntreeDeBarre[] = [

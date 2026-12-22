@@ -340,13 +340,25 @@ export function ToolsPanel({ onError, presetAOuvrir }: ToolsPanelProps) {
   // sur le filtre ensuite.
   const presetDejaOuvert = useRef<string | null>(null);
   useEffect(() => {
-    if (!presetAOuvrir || presetDejaOuvert.current === presetAOuvrir) return;
+    if (loading || !presetAOuvrir || presetDejaOuvert.current === presetAOuvrir) return;
     const entree = presets.find((p) => p.id === presetAOuvrir);
     if (!entree) return;
     presetDejaOuvert.current = presetAOuvrir;
-    setShowPresets(true);
-    setPresetFilter(entree.name);
-  }, [presetAOuvrir, presets]);
+    // 0.93 : la fenêtre restait en haut, sur le bouton du Pont. On amène sous les yeux
+    // la fiche du connecteur déjà installé, sinon son entrée au catalogue.
+    const installe = servers.find((s) => correspondAuCatalogue(s, entree));
+    if (installe) {
+      setExpandedServer(installe.id);
+    } else {
+      setShowPresets(true);
+      setPresetFilter(entree.name);
+    }
+    window.setTimeout(() => {
+      const cible = document.getElementById(installe ? `mcp-server-details-${installe.id}` : 'mcp-presets-panel');
+      cible?.scrollIntoView?.({ block: installe ? 'nearest' : 'start' });
+      if (!installe) cible?.querySelector<HTMLElement>('input')?.focus({ preventScroll: true });
+    }, 350);
+  }, [loading, presetAOuvrir, presets, servers]);
   // BUG-083 : vérification des prérequis système (npx, etc.)
   const [requirementsCheck, setRequirementsCheck] = useState<api.MCPRequirementsCheck | null>(null);
   const commandesAbsentes: Record<string, string> = {};
