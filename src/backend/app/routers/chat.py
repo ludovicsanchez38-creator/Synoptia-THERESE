@@ -4372,8 +4372,10 @@ async def _do_stream_response(
         from app.services.tool_capabilities import note_des_connecteurs_en_panne
         context.system_prompt = (context.system_prompt or "") + note_des_connecteurs_en_panne(
             mcp_service, _messages_de_la_personne(context, 1))
-    from app.services.mode_d_emploi import note_du_mode_d_emploi
-    context.system_prompt = (context.system_prompt or "") + note_du_mode_d_emploi(_messages_de_la_personne(context, 1))
+    from app.services.mode_d_emploi import note_des_donnees, note_du_mode_d_emploi
+    derniere = _messages_de_la_personne(context, 1)
+    context.system_prompt = (context.system_prompt or "") + note_du_mode_d_emploi(derniere) + note_des_donnees(
+        derniere, getattr(llm_service, "config", None))
     if "generate_document" in noms_offerts and dossier is None:
         # 0.93 : les données déjà reçues restent utilisables au message suivant.
         context.system_prompt = (context.system_prompt or "") + note_des_depots(conversation_id)

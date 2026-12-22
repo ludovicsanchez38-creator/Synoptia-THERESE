@@ -4,11 +4,14 @@ import re
 from pathlib import Path
 
 import pytest
+from app.services.llm import LLMConfig
 from app.services.mode_d_emploi import (
     EMPLACEMENTS,
+    note_des_donnees,
     note_du_mode_d_emploi,
     question_sur_l_application,
 )
+from app.services.providers.base import LLMProvider
 
 INTERFACE = Path(__file__).resolve().parents[1] / "src/frontend/src"
 
@@ -49,3 +52,19 @@ def test_un_ecran_ne_s_invente_pas():
     from app.services.tool_capabilities import capacites_outils
 
     assert "Ne cite un bouton, un filtre ou un menu de THÉRÈSE que s'il est nommé" in capacites_outils(["read_emails"])
+
+
+@pytest.mark.parametrize("question", [
+    "Mes données restent chez moi ou pas ?", "Où vont mes données ?", "C'est sécurisé ?", "Est-ce que mes infos clients partent sur internet, elles sont stockées où ?",
+])
+def test_ou_vont_les_donnees_se_dit_avec_le_service_actif(question):
+    en_ligne = note_des_donnees([question], LLMConfig(LLMProvider.MISTRAL, "mistral-5-0-flash", api_key="fictive"))
+    assert "Mistral" in en_ligne and "service en ligne" in en_ligne
+    local = note_des_donnees([question], LLMConfig(LLMProvider.OLLAMA, "mistral:7b"))
+    assert "installé sur cet ordinateur" in local
+    assert "service en ligne" in note_des_donnees([question], LLMConfig(LLMProvider.OLLAMA, "gros:cloud"))
+
+
+@pytest.mark.parametrize("demande", ["Mets les données du chantier dans un Excel", "Écris à mes clients que je ferme", "Combien de messages non lus ?"])
+def test_une_autre_demande_ne_recoit_pas_cette_note(demande):
+    assert note_des_donnees([demande], LLMConfig(LLMProvider.MISTRAL, "m", api_key="fictive")) == ""

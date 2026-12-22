@@ -7,6 +7,7 @@ les emplacements exacts, relevés à l'écran. Un libellé qui change ici change
 """
 
 import re
+from typing import Any
 
 _QUESTION_RE = re.compile(
     r"\b(?:o[uù] (?:est[- ]ce|se|je|on|puis|peut|sont|est|dois|trouve|faut)|comment (?:je|on|faire|puis|est[- ]ce|se|brancher|connecter|changer|"
@@ -53,3 +54,27 @@ def note_du_mode_d_emploi(messages: list[str]) -> str:
     return ("\n\n## Où se trouve quoi dans THÉRÈSE\nSi la question porte sur l'application que l'utilisateur a devant lui, réponds avec ces "
             "emplacements exacts, sans recherche sur le web et sans inventer un menu. Ce qui n'y figure pas : dis que tu n'en es pas sûre et "
             f"propose « Rechercher » (la loupe en haut à droite, ou Ctrl+K), qui ouvre n'importe quel écran.\n{lignes}\n")
+
+
+_DONNEES_RE = re.compile(
+    r"\b(?:donn[ée]es|informations?|infos?|fichiers|clients?|conversations?|messages?)\b.{0,60}\b(?:restent?|partent?|vont|sont (?:envoy|stock|h[ée]berg|gard)\w*|"
+    r"sort(?:ent)?|chez (?:moi|vous|toi)|en s[ée]curit[ée]|prot[ée]g\w+|quelque part|voir|lire)\b|\bo[uù] (?:vont|sont|partent) (?:mes|les|nos) (?:donn[ée]es|infos?|informations)|"
+    r"\bc['’ ]?est (?:bien )?(?:s[ée]curis[ée]|confidentiel|s[uû]r|priv[ée])\b|\brgpd\b", re.IGNORECASE)
+
+
+def note_des_donnees(messages: list[str], config: Any) -> str:
+    """0.93 : « mes données restent chez moi ou pas ? » recevait SQLCipher, Qdrant, puis « je ne connais pas ta
+    configuration ». Le service actif est connu : la réponse le nomme d'abord, en mots simples."""
+    if not messages or not _DONNEES_RE.search(messages[0]) or config is None:
+        return ""
+    from app.services.providers.base import nom_fournisseur
+
+    modele = str(getattr(config, "model", "") or "")
+    fournisseur = getattr(config, "provider", None)
+    local = str(getattr(fournisseur, "value", fournisseur)) == "ollama" and not modele.endswith((":cloud", "-cloud"))
+    ou = (f"un modèle installé sur cet ordinateur ({modele}) : le message y est traité"
+          if local else f"{nom_fournisseur(fournisseur)} ({modele}), un service en ligne : ce message et ce que tu lis pour y répondre lui sont envoyés")
+    return ("\n\n## Où vont les données en ce moment\nSi la question porte sur les données de l'utilisateur, commence par la réponse, en trois phrases simples "
+            f"au plus : elles sont rangées sur son ordinateur ; tu réponds en ce moment avec {ou} ; « Contrôle des données », en bas de la barre "
+            "de gauche, le montre. Les noms techniques et le détail du chiffrement ne viennent que s'il les demande. N'affirme rien de plus absolu "
+            "que ce qui est écrit plus haut.\n")
