@@ -178,6 +178,8 @@ def documents_du_tour() -> list[str]:
 async def documents_du_fil(session: Any, conversation_id: str | None) -> list[str]:
     """Les documents que ce fil peut nommer : pièces jointes, et documents
     d'origine des fiches qui y ont été relues."""
+    # Les fiches rapportées par la mémoire, avant tout outil, se nomment ici aussi.
+    await contexte_a_marquer(session)
     noms = documents_du_tour()
     if not conversation_id or not isinstance(session, AsyncSession):
         return noms

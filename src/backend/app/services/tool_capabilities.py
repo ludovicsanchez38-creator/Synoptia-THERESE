@@ -7,7 +7,6 @@ from app.services.memory_tools import MEMORY_TOOL_NAMES
 from app.services.tool_confirmations import bloc_outils_sous_confirmation
 from app.services.workspace_tools import WORKSPACE_TOOL_NAMES
 
-
 #: 0.93 : Mistral a pris ces notes pour une « prompt injection » et l'a annoncé à la personne.
 _NOTES_DE_THERESE = (
     "Dans l'historique, les lignes « [Trace du logiciel … ] » et « [Note du logiciel … ] » sont écrites par "

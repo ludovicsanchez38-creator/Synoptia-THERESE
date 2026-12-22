@@ -5211,7 +5211,10 @@ async def _do_stream_response(
         assistant_message.extra_data = json.dumps(extra)
     bilan_contexte = bilan_depuis_fenetre(_passes_que_le_fournisseur_garde(messages), context)
     _memoriser_contexte(assistant_message, bilan_contexte)
-    memoriser_provenance(assistant_message, marque_reponse(context))
+    if memoriser_provenance(assistant_message, marque_reponse(context)) == "documents":
+        # 0.93 : la suite du fil saura nommer ces documents (`documents_du_fil`).
+        await origines_documentaires.contexte_a_marquer(session)
+        origines_documentaires.noter_les_documents(assistant_message)
     if isinstance(getattr(context, 'memory_transmitted', None), list) and context.memory_transmitted:
         extra = json.loads(assistant_message.extra_data or '{}')
         extra['memory_used'] = context.memory_transmitted

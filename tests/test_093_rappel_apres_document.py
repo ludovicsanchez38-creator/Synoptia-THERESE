@@ -9,8 +9,10 @@ import json
 from datetime import date, timedelta
 
 import app.routers.chat as chat
-from app.models.entities import Contact, OrigineDocumentaire, Programmation
+import httpx
+from app.models.entities import Contact, Message, OrigineDocumentaire, Programmation
 from app.services import origines_documentaires as od
+from app.services.consentements import enregistrer_accord as chat_accord
 from sqlmodel import select
 
 from tests.test_092_accord_de_tache import _files_isolees  # noqa: F401
@@ -90,3 +92,31 @@ async def test_un_fichier_ouvert_par_le_modele_se_nomme(db_session):
     for nom in ("notes.docx", "notes.docx", None, ""):
         od.nommer_un_document(nom)
     assert od.documents_du_tour() == ["notes.docx"]
+
+
+async def test_le_fil_entier_garde_le_nom_du_document(client, db_session, monkeypatch):
+    """« Qu'est-ce que je dois payer ? » puis « Rappelle-le-moi » : la mémoire avait rapporté des fiches
+    clients importées d'un tableau, la réponse n'en gardait pas le nom et tout refusait ensuite."""
+    from tests.test_t4_7_rfc import evenements, preparer
+    from tests.test_t4_10_finitions import transport_factory
+
+    db_session.add(Contact(id="yvan", first_name="Yvan", last_name="Pradal"))
+    db_session.add(OrigineDocumentaire(entity_type="contact", entity_id="yvan", documents='["clients.xlsx"]'))
+    await db_session.commit()
+
+    async def recherche(**_):
+        return [{"type": "contact", "entity_id": "yvan", "text": "Yvan Pradal", "score": 0.6, "metadata": {"name": "Yvan"}}]
+
+    for finalite in ("llm", "documents"):
+        chat_accord(finalite, "openai", True, "3", ["memory_cards_r2_v1"])
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport_factory([]))) as http:
+        preparer(monkeypatch, http, recherche)
+        premier = await client.post("/api/chat/send", json={"message": "Qu'est-ce que je dois payer ?", "stream": True})
+        fil = next(e for e in evenements(premier) if e.get("type") == "done")["conversation_id"]
+        second = await client.post("/api/chat/send", json={"message": "Crée une tâche : relancer Paul demain.", "stream": True,
+                                                            "conversation_id": fil, "include_memory": False})
+    reponse = (await db_session.execute(select(Message).where(Message.conversation_id == fil, Message.role == "assistant")
+                                        .order_by(Message.created_at, Message.id))).scalars().first()
+    assert json.loads(reponse.extra_data)["documents_d_origine"] == ["clients.xlsx"]
+    [carte] = [e["confirmation"] for e in evenements(second) if e.get("type") == "confirmation_required"]
+    assert carte["arguments"]["_documents_d_origine"] == ["clients.xlsx"]
