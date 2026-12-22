@@ -273,6 +273,17 @@ export function LimitsTab({ lectureSeule = false }: { lectureSeule?: boolean } =
                 className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text focus:outline-none focus:ring-2 focus:ring-ring"
               />
             </div>
+            {/* Le refus « limite quotidienne de sortie atteinte » envoyait ici, où rien ne la réglait. */}
+            <div>
+              <label htmlFor="settings-limit-daily-output" className="text-xs text-text-muted mb-1 block">Limite quotidienne de sortie (tokens)</label>
+              <input
+                id="settings-limit-daily-output"
+                type="number"
+                value={limits.daily_output_limit}
+                onChange={(e) => setLimits({ ...limits, daily_output_limit: parseInt(e.target.value) || 0 })}
+                className="w-full px-3 py-2 bg-background/60 border border-border/50 rounded-md text-sm text-text focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
             <div>
               <label htmlFor="settings-limit-budget" className="text-xs text-text-muted mb-1 block">Budget mensuel ({UNITE_COUT})</label>
               <p className="text-xs text-text-muted mb-1">

@@ -944,7 +944,7 @@ class TokenTracker:
                         f"({_jetons(projected_daily_output)} jetons sur "
                         f"{_jetons(self._limits.daily_output_limit)}). "
                         "Le compteur repart à zéro à minuit, heure de Paris. "
-                        f"Tu peux consulter ta consommation dans {CHEMIN_DES_LIMITES}."
+                        f"Pour la relever : {CHEMIN_DES_LIMITES}, champ « Limite quotidienne de sortie »."
                     )
                 else:
                     erreur = (
