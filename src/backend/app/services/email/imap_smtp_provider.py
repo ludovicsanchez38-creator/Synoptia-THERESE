@@ -14,7 +14,7 @@ import re
 import ssl
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from email import encoders
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
@@ -25,6 +25,7 @@ from imaplib import IMAP4
 from typing import Any
 
 import aiosmtplib
+from app.services.civil_time import date_civile_paris
 from app.services.email.base_provider import (
     EmailAttachmentDTO,
     EmailFolderDTO,
@@ -192,6 +193,76 @@ def _personnes_cherchees(query: str) -> tuple[list[tuple[str, str]], str]:
     trouvees = [("from" if m["sens"].casefold() in ("from", "de") else "to", m["nom"].strip('"').strip())
                 for m in _PERSONNE_CHERCHEE_RE.finditer(query)]
     return [(sens, nom) for sens, nom in trouvees if nom], " ".join(_PERSONNE_CHERCHEE_RE.sub(" ", query).split())
+
+
+_FILTRE_RE = re.compile(
+    r'(?<!\S)(?P<cle>is|in|label|category|has|after|since|depuis|newer|before|avant|older|on|date|newer_than|older_than)'
+    r'\s*:\s*(?P<valeur>"[^"]*"|\S+)', re.IGNORECASE)
+_SUJET_CHERCHE_RE = re.compile(r'(?<!\S)(?:subject|sujet|objet)\s*:\s*("[^"]+"|\S+)', re.IGNORECASE)
+_DUREE_RE = re.compile(r"(\d{1,4})\s*([dwmyj])", re.IGNORECASE)
+_JOURS_PAR_UNITE = {"d": 1, "j": 1, "w": 7, "m": 30, "y": 365}
+#: Une recherche faite de ces seuls mots demande une période ou un tri, pas un texte.
+_MOTS_DE_TRI = frozenset({
+    "mail", "mails", "email", "emails", "message", "messages", "important", "importants", "importante", "importantes", "urgent",
+    "urgents", "récent", "récents", "reçu", "reçus", "du", "de", "d", "les", "mes", "jour", "inbox"})
+
+
+def _jour_cherche(valeur: str, aujourdhui: date) -> date | None:
+    valeur = valeur.strip('"').casefold().replace("’", "'")
+    if valeur in ("today", "aujourd'hui"):
+        return aujourdhui
+    if valeur in ("yesterday", "hier"):
+        return aujourdhui - timedelta(days=1)
+    if trouve := re.fullmatch(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:t.*)?", valeur):
+        annee, mois, jour = map(int, trouve.groups())
+    elif trouve := re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", valeur):
+        jour, mois, annee = map(int, trouve.groups())
+    else:
+        return None
+    try:
+        return date(annee, mois, jour)
+    except ValueError:
+        return None
+
+
+def _filtres_de_recherche(query: str, aujourdhui: date | None = None) -> tuple[dict[str, Any], str]:
+    """0.93 : « mes mails d'aujourd'hui sans réponse ? » répondait « aucun e-mail » sur une boîte pleine.
+
+    Les filtres que le modèle écrit (« is:unread », « after:2026/12/22 », « newer_than:2d ») se
+    cherchaient comme des mots du message. Rend les conditions IMAP et ce qui reste à chercher ;
+    un filtre que ce serveur n'a pas (« is:important ») se retire au lieu de vider la réponse."""
+    present = aujourdhui or date_civile_paris()
+    conditions: dict[str, Any] = {}
+    for trouve in _FILTRE_RE.finditer(query):
+        cle, valeur = trouve["cle"].casefold(), trouve["valeur"].strip('"').casefold()
+        if cle == "is":
+            if valeur in ("unread", "read"):
+                conditions["seen"] = valeur == "read"
+            elif valeur in ("starred", "flagged"):
+                conditions["flagged"] = True
+        elif cle in ("newer_than", "older_than"):
+            if duree := _DUREE_RE.fullmatch(valeur):
+                jour = present - timedelta(days=int(duree[1]) * _JOURS_PAR_UNITE[duree[2].casefold()])
+                conditions["date_gte" if cle == "newer_than" else "date_lt"] = jour
+        elif (jour_dit := _jour_cherche(valeur, present)) is not None:
+            if cle in ("on", "date"):
+                conditions["date_gte"], conditions["date_lt"] = jour_dit, jour_dit + timedelta(days=1)
+            elif cle in ("before", "avant", "older"):
+                conditions["date_lt"] = jour_dit
+            else:
+                conditions["date_gte"] = jour_dit
+    reste = " ".join(_FILTRE_RE.sub(" ", query).split())
+    mots = reste.casefold().replace("’", "'").replace("d'aujourd'hui", "aujourd'hui").replace("non lus", "unread").replace("non lu", "unread").split()
+    if mots and all(m in _MOTS_DE_TRI or m in ("aujourd'hui", "today", "hier", "yesterday", "unread") for m in mots) and (
+            conditions or {"aujourd'hui", "today", "hier", "yesterday", "unread"} & set(mots)):
+        if (jour_dit := next((j for m in mots if (j := _jour_cherche(m, present))), None)) is not None:
+            conditions["date_gte"] = jour_dit
+            if jour_dit < present:
+                conditions["date_lt"] = present
+        if "unread" in mots:
+            conditions["seen"] = False
+        reste = ""
+    return conditions, reste
 
 
 def _objet_du_message(msg: MailMessage) -> str:
@@ -362,6 +433,9 @@ class ImapSmtpProvider(EmailProvider):
         if flagged_only:
             conditions["flagged"] = True
         if query:
+            lues, query = _filtres_de_recherche(query)
+            conditions = {**lues, **conditions}
+        if query:
             champ, _, valeur = query.strip().partition(":")
             if champ.casefold() == "subject":
                 sujet = valeur.strip()
@@ -369,7 +443,15 @@ class ImapSmtpProvider(EmailProvider):
                     sujet = sujet[1:-1].strip()
                 if sujet:
                     return AND(subject=sujet, **conditions)
+            # « sujet formation » est un exemple donné au modèle.
+            if (nomme := re.fullmatch(r"(?:sujet|objet|subject)\s+(\S.*)", query.strip(), re.IGNORECASE)):
+                return AND(subject=nomme[1].strip('"'), **conditions)
             personnes, reste = _personnes_cherchees(query)
+            sujets = [m[1].strip('"') for m in _SUJET_CHERCHE_RE.finditer(reste)]
+            reste = " ".join(_SUJET_CHERCHE_RE.sub(" ", reste).split())
+            if sujets:
+                de_qui = [AND(from_=nom) if sens == "from" else AND(to=nom) for sens, nom in personnes]
+                return AND(*de_qui, *(AND(subject=sujet) for sujet in sujets), *([OR(subject=reste, body=reste)] if reste else []), **conditions)
             if personnes:
                 # « from:comptable » est annoncé au modèle : en IMAP, il cherchait ces mots dans le corps.
                 par_personne = [AND(from_=nom) if sens == "from" else AND(to=nom) for sens, nom in personnes]
@@ -380,12 +462,13 @@ class ImapSmtpProvider(EmailProvider):
     @classmethod
     def _criteres_elargis(cls, unread_only: bool, query: str | None, flagged_only: bool) -> Any | None:
         """Rien dans l'objet ni dans le corps : la même demande, chez l'expéditeur et mot à mot."""
+        lues, query = _filtres_de_recherche(query or "")
         if not query or ":" in query:
             return None
         mots = [mot for mot in re.findall(r"[\w@.-]+", query) if len(mot) > 2][:6]
         if not mots:
             return None
-        conditions: dict[str, Any] = {**({"seen": False} if unread_only else {}), **({"flagged": True} if flagged_only else {})}
+        conditions: dict[str, Any] = {**lues, **({"seen": False} if unread_only else {}), **({"flagged": True} if flagged_only else {})}
         return AND(*(OR(subject=mot, body=mot, from_=mot, to=mot) for mot in mots), **conditions)
 
     def _connect_mailbox(
