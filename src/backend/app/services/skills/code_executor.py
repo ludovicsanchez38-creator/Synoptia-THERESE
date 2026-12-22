@@ -403,6 +403,11 @@ def _validate_document_content(
                 for p in doc.paragraphs
                 if p.text.strip() and not _ligne_est_du_python(p.text)
             )
+            # 0.93 (Plateau, passe 4) : un tableau est du contenu. « Mes tarifs dans un
+            # Word » était refusé après l'accord, faute de trois paragraphes.
+            non_empty += sum(
+                sum(bool(tc.xpath("string(.)").strip()) for tc in rang._tr.tc_lst) >= 2 for tableau in doc.tables for rang in tableau.rows
+            )
             logger.debug(
                 "Validation DOCX : %d paragraphes non vides (min=%d)",
                 non_empty, min_elements,
