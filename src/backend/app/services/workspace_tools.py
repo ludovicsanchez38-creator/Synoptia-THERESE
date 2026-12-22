@@ -9,9 +9,11 @@ import asyncio
 import contextlib
 import logging
 import re
+import unicodedata
 from collections.abc import Iterable
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +21,7 @@ from app.services.contexte_execution import ContexteExecution
 from app.services.error_handler import ErreurPourEcran
 from app.services.origines_documentaires import noter_lecture
 from app.services.outils_metier import NOMS_OUTILS_METIER, OUTILS_METIER, executer_outil_metier
-from sqlalchemy import select
+from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -316,13 +318,22 @@ GENERATE_DOCUMENT_TOOL = {
 # BUG-148 : sans cet outil, « envoie la facture FACT-2026-001 » finissait en
 # « je n'ai pas d'outil de recherche pour les documents locaux » et le modele
 # proposait de RECREER la facture.
+#: 0.93 : « combien j'ai de devis en attente ? » cherchait un client nommé
+#: « devis en attente », et la réponse disait « aucun devis ».
+_STATUTS_DEMANDES: dict[str, tuple[str, ...]] = {
+    "en_attente": ("draft", "sent", "overdue"), "brouillon": ("draft",), "envoye": ("sent", "overdue"),
+    "en_retard": ("overdue",), "accepte": ("accepted",), "refuse": ("refused",), "expire": ("expired",),
+    "converti": ("converted",), "paye": ("paid",), "annule": ("cancelled",),
+}
 SEARCH_INVOICES_TOOL = {
     "type": "function",
     "function": {
         "name": "search_invoices",
         "description": (
             "Recherche les factures, devis et avoirs LOCAUX par reference (meme partielle) "
-            "ou client ; utilise-le des qu'un document est mentionne ainsi. L'envoi par "
+            "ou client ; utilise-le des qu'un document est mentionne ainsi. Pour compter ou additionner "
+            "(« combien de devis en attente ? »), donne document_type et statut sans query : le total porte "
+            "sur toutes les pieces. L'envoi par "
             "email est impossible, meme dans Facturation : n'utilise pas send_email et "
             "n'affirme jamais un envoi. Telecharger le PDF, l'envoyer soi-meme, puis "
             "marquer le document « Envoyee » a la main."
@@ -332,10 +343,15 @@ SEARCH_INVOICES_TOOL = {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Reference (meme partielle) ou nom/societe du client",
+                    "description": "Reference (meme partielle) ou nom/societe du client. Vide pour tout voir.",
+                },
+                "document_type": {"type": "string", "enum": ["devis", "facture", "avoir"]},
+                "statut": {
+                    "type": "string", "enum": list(_STATUTS_DEMANDES),
+                    "description": "en_attente : ni accepte, ni refuse, ni paye (brouillons compris).",
                 },
             },
-            "required": ["query"],
+            "required": [],
         },
     },
 }
@@ -871,14 +887,49 @@ async def _invoice_totals(
     return json.dumps(_totaux_des_documents(documents, maintenant), ensure_ascii=False)
 
 
+_GENRES_DITS = {"devis": "devis", "facture": "facture", "avoir": "avoir"}
+_STATUTS_DITS = {
+    "attente": "en_attente", "cours": "en_attente", "brouillon": "brouillon", "envoye": "envoye", "retard": "en_retard",
+    "impaye": "envoye", "accepte": "accepte", "signe": "accepte", "refuse": "refuse", "expire": "expire",
+    "converti": "converti", "paye": "paye", "regle": "paye", "annule": "annule",
+}
+_MOTS_VIDES = {"mes", "mon", "ma", "les", "le", "la", "l", "des", "de", "du", "d", "en", "tous", "toutes", "tout", "liste",
+               "total", "montant", "nombre", "combien", "non", "pas", "encore", "a", "et"}
+
+
+def _filtres_de_facturation(args: dict) -> tuple[str, str | None, str | None]:
+    """Le client ou la référence, le type et le statut. « devis en attente »
+    écrit dans `query` est un filtre, pas le nom d'un client."""
+    query = str(args.get("query") or "").strip()
+    genre = args.get("document_type") if args.get("document_type") in _GENRES_DITS else None
+    statut = args.get("statut") if args.get("statut") in _STATUTS_DEMANDES else None
+    plat = unicodedata.normalize("NFKD", query.casefold())
+    mots = re.findall(r"[a-z0-9]+", "".join(c for c in plat if not unicodedata.combining(c)))
+    singuliers = [mot if mot in _GENRES_DITS else re.sub(r"(?:es|s|e)$", "", mot) for mot in mots]
+    genres = {_GENRES_DITS[m] for m in (*mots, *(s + "e" for s in singuliers), *singuliers) if m in _GENRES_DITS}
+    statuts = {_STATUTS_DITS[m] for m in (*mots, *singuliers, *(s + "e" for s in singuliers)) if m in _STATUTS_DITS}
+    connus = [mot in _MOTS_VIDES or any(f in _GENRES_DITS or f in _STATUTS_DITS for f in (mot, s, s + "e"))
+              for mot, s in zip(mots, singuliers, strict=True)]
+    if mots and all(connus) and (genres or statuts):
+        lu = statuts.pop() if len(statuts) == 1 else None
+        if lu and {"non", "pas"} & set(mots):
+            lu = {"paye": "envoye", "envoye": "brouillon"}.get(lu, "en_attente")
+        return "", genre or (genres.pop() if len(genres) == 1 else None), statut or lu
+    if genres and not statuts and not all(connus):
+        # « devis Garcin » : le client Garcin, et seulement ses devis.
+        reste = re.sub(r"\b(?:devis|factures?|avoirs?)\b(?:\s+(?:de|du|pour|à)\b)?", " ", query, flags=re.IGNORECASE)
+        return " ".join(reste.split()) or query, genre or (genres.pop() if len(genres) == 1 else None), statut
+    return query, genre, statut
+
+
 async def _search_invoices(
     args: dict, session: AsyncSession, *, project_id: str | None = None
 ) -> str:
     """BUG-148 : retrouve les factures/devis/avoirs locaux par reference ou client."""
     from app.models.entities import Contact, Invoice
 
-    query = (args.get("query") or "").strip()
-    if not query:
+    query, genre, statut = _filtres_de_facturation(args)
+    if not (query or genre or statut or "query" not in args):
         return "Erreur : indique une référence (ex: FACT-2026-001) ou un nom de client."
     cloisonne, client_id = await _client_du_dossier(project_id, session)
     if cloisonne and client_id is None:
@@ -892,24 +943,35 @@ async def _search_invoices(
         select(Invoice, Contact)
         .outerjoin(Contact, Contact.id == Invoice.contact_id)
         .where(
-            Invoice.invoice_number.ilike(pattern, escape="\\")
+            true() if not query else Invoice.invoice_number.ilike(pattern, escape="\\")
             | Invoice.client_name.ilike(pattern, escape="\\")
             | Invoice.client_company.ilike(pattern, escape="\\")
             | Contact.first_name.ilike(pattern, escape="\\")
             | Contact.last_name.ilike(pattern, escape="\\")
             | Contact.company.ilike(pattern, escape="\\")
         )
-        .order_by(Invoice.issue_date.desc())
-        .limit(10)
+        .order_by(Invoice.issue_date.desc(), Invoice.created_at.desc())
     )
+    if genre:
+        statement = statement.where(Invoice.document_type == genre)
+    if statut:
+        statement = statement.where(Invoice.status.in_(_STATUTS_DEMANDES[statut]))
     if cloisonne:
         statement = statement.where(Invoice.contact_id == client_id)
-    rows = (await session.execute(statement)).all()
+    toutes = (await session.execute(statement)).all()
+    rows = toutes[:10]
 
     if not rows:
+        cherche = f"« {query} »" if query else "cette demande"
+        existants = select(Invoice.document_type, func.count()).group_by(Invoice.document_type)
+        if cloisonne:
+            existants = existants.where(Invoice.contact_id == client_id)
+        autres = " et ".join(f"{nombre} {type_}{'s' if nombre > 1 and type_ != 'devis' else ''}"
+                             for type_, nombre in (await session.execute(existants)).all())
         return (
-            f"Aucune facture ni devis local ne correspond à « {query} ». "
+            f"Aucune facture ni devis local ne correspond à {cherche}. "
             "Vérifie la référence dans la vue Facturation."
+            + (f" Le module contient pourtant {autres} : dis-le, n'écris pas qu'il n'y en a aucun." if autres else "")
         )
 
     from app.services.invoice_pdf import libelle_statut_pdf
@@ -943,7 +1005,16 @@ async def _search_invoices(
         "moyens, puis marquer le document « Envoyée » à la main dans son "
         "formulaire."
     )
-    return f"{len(rows)} document(s) trouvé(s) :\n{listing}{guidance}"
+    sommes: dict[tuple[str, str, str], list[Decimal]] = {}
+    for piece, _ in toutes:
+        libelle = libelle_statut_pdf(piece.status, piece.document_type).lower()
+        sommes.setdefault((types.get(piece.document_type, piece.document_type), libelle, piece.currency), []).append(
+            Decimal(str(piece.total_ttc)))
+    total = "" if len(toutes) == 1 else "\nTotal, toutes pièces trouvées : " + " ; ".join(
+        f"{len(montants)} {type_.lower()}{'s' if len(montants) > 1 and type_ != 'Devis' else ''} ({libelle}), "
+        f"{sum(montants):.2f} {devise} TTC" for (type_, libelle, devise), montants in sommes.items()) + "."
+    reste = f" (les {len(rows)} plus récents sont listés)" if len(toutes) > len(rows) else ""
+    return f"{len(toutes)} document(s) trouvé(s){reste} :\n{listing}{total}{guidance}"
 
 
 _CONSIGNE_FORMULES_FAUSSES = (
